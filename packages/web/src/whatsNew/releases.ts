@@ -10,6 +10,40 @@ export interface Line { pt: string; en: string }
 export interface ReleaseNotes { features: Line[]; fixes: Line[] }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.234.0': {
+    features: [
+      {
+        pt: 'Lista de sessões: no menu ⋮, a nova opção "Status" filtra pelo estado ao vivo de cada sessão, com o mesmo ícone da linha (trabalhando, rodando, na fila, esperando você, esperando workers…). Dá para marcar vários; "Todos" limpa, e a escolha fica salva.',
+        en: 'Session list: in the ⋮ menu, the new "Status" option filters by each session\'s live state, with the same icon the row shows (working, running, queued, waiting for you, waiting on workers…). Pick several; "All" clears it, and the choice is remembered.',
+      },
+      {
+        pt: 'Com o filtro, a equipe continua junta: se só os workers combinam, o líder aparece esmaecido em cima deles, e a aba Ativas mostra "2 de 9".',
+        en: 'With the filter on, teams stay together: when only the workers match, their leader shows dimmed above them, and the Active tab reads "2 of 9".',
+      },
+    ],
+    fixes: [
+      {
+        pt: 'As sessões agora sabem que, quando você pede para abrir, conferir ou testar uma página, devem usar o navegador integrado do agentistics, que você acompanha ao vivo no card da sessão. Vale para sessões novas ou reabertas, quando o navegador está ligado e disponível nesta máquina.',
+        en: 'Sessions are now told that when you ask them to open, check or test a page, they must use the built-in agentistics browser, which you watch live in the session card. Applies to new or reopened sessions, when the browser is on and available on this machine.',
+      },
+      {
+        pt: 'Sessões que leram um aviso agora têm ícone próprio na lista (envelope aberto).',
+        en: 'Sessions that read a notice now have their own icon in the list (an open envelope).',
+      },
+      {
+        pt: 'Quando uma conta de assinatura estava no ritmo acelerado, a recomendação de limites podia mandar todos os agentes pararem, mesmo com outras contas com folga. Agora ela escolhe uma conta com folga, e a pausa vale só para a conta pausada.',
+        en: 'When one subscription account was going too fast, the usage-limits recommendation could tell every assistant to stop, even with other accounts to spare. It now picks an account with room, and the pause applies only to the paused account.',
+      },
+      {
+        pt: 'Uma sessão nova ou trocada automaticamente de conta não vai mais para uma conta no ritmo acelerado quando outra tem folga. Sem nenhuma folga, a sessão que parou no limite ainda é trocada para uma conta que não esgotou.',
+        en: 'A new session, or one moved to another account automatically, no longer lands on an account going too fast while another has room. With no room anywhere, a session stopped at its limit is still moved to an account that is not used up.',
+      },
+      {
+        pt: 'Os assistentes não leem mais "nenhuma vaga livre" quando a vaga simplesmente ainda não foi medida.',
+        en: 'Assistants no longer read "no free slot" when the number of free slots has simply not been measured yet.',
+      },
+    ],
+  },
   '2.233.1': {
     features: [],
     fixes: [

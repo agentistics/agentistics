@@ -140,6 +140,7 @@ export async function runAutoSwitchTick(d: AutoSwitchDeps): Promise<AutoSwitchRe
         out.none.push(row.id)
         continue
       }
+      if (decision.fallback) console.warn(`[auto-switch] ${row.id}: ${decision.fallback}`)
       inFlight.add(row.id)
       try {
         // A switch that throws is a failed switch like any other: counted, said once, never retried on the same target every tick.

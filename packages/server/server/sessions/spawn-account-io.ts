@@ -9,7 +9,7 @@ import { readAccounts, type AccountsFile } from '../harness-accounts'
 import { resolveChatTranscriptPath } from './chat-tail'
 import { storeDirOf, transcriptMtimeMs } from './account-transcript-roots'
 import {
-  decideRecordedAccount, decideSpawnAccount, routerPicks, spawnAccountMessage, type SpawnAccountContext, type SpawnAccountDecision, type SpawnAccountRefusal, type SpawnAccountRow,
+  decideRecordedAccount, decideSpawnAccount, routerFallbacks, routerPicks,spawnAccountMessage, type SpawnAccountContext, type SpawnAccountDecision, type SpawnAccountRefusal, type SpawnAccountRow,
 } from './spawn-account'
 
 /**
@@ -68,6 +68,7 @@ export async function spawnAccountContext(
   try {
     const [{ planLimitsPayload }, { readPreferences }] = await Promise.all([import('../plan-limits'), import('../preferences')])
     const payload = await planLimitsPayload((await readPreferences()).billing)
+    for (const why of routerFallbacks(payload.budgets.filter(b => several.includes(b.harness)))) console.warn(`[spawn-account] ${why}`)
     return { enabled: true, accounts, picks: routerPicks(payload.budgets) }
   } catch {
     return { enabled: true, accounts }

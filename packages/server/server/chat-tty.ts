@@ -12,7 +12,7 @@ export type ChatMessage = { role: 'user' | 'assistant'; content: string }
 
 // Written to ~/.agentistics/nay-chat/CLAUDE.md on every server start
 // so git pull + restart always gets the latest instructions.
-const NAY_CLAUDE_MD = `# agentistics — Nay chat
+const NAY_CLAUDE_MD_BASE = `# agentistics — Nay chat
 
 This workspace connects to the agentistics analytics dashboard via MCP tools.
 The agentistics server must be running at http://localhost:47291.
@@ -165,6 +165,20 @@ Filter query params (append to route when result is project-specific):
 - ?projects=PATH — filter by one project path (exact value from agentistics_projects)
 - ?projects=PATH1|PATH2 — filter by multiple projects (pipe-separated)
 `
+
+// The browser rule is spliced in at runtime so the pinned base text above stays byte-identical
+// for the delivery guard's reach inventory (doors.lint).
+const NAY_BROWSER_SECTION = `## Browsing for the person
+
+When your agentistics context lists the built-in browser, it is the browser for any page or URL the person asks you to open, visit, check, test, log into or screenshot: \`agentistics_browser_navigate\`, then \`agentistics_browser_snapshot\` / \`click\` / \`type\` / \`screenshot\`. They watch it live in this session's browser card. Do not use another browser for that (Playwright or Chrome MCP servers, Claude in Chrome, computer use, \`xdg-open\`, a headless browser from the shell) unless they name that tool. Fetching a page's raw text only serves your own research, never to check a page for the person. The padlock is theirs: while they hold it, wait (\`agentistics_browser_wait_unlock\`).
+
+---
+
+`
+export const NAY_CLAUDE_MD = NAY_CLAUDE_MD_BASE.replace(
+  '## PDF report generation',
+  `${NAY_BROWSER_SECTION}## PDF report generation`,
+)
 
 /**
  * Nay's PROJECT settings (`~/.agentistics/nay-chat/.claude/settings.json`).

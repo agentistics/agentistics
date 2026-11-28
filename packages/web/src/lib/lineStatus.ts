@@ -6,37 +6,17 @@
  * prototype `leader/estado-icones`) is a coloured ICON in place of the old dot, the short time beside
  * it ("1 min") and the full sentence on hover / focus / tap of the icon.
  *
- * Only the PRESENTATION changes: the kind is read from the same `state` and `activeSignal` the
- * activity code already computes (`@agentistics/core/sessionActivity`) — nothing here infers a state
- * of its own. There is no queue POSITION on the row, so the queue icon carries none rather than an
- * invented one.
+ * The MAPPING (row -> kind) and the state words live in `@agentistics/core`'s `sessionLineStatus.ts`
+ * since SESSOES.FILTRO-STATUS: the icon, the list's "Status" filter and the MCP `state` parameter read
+ * one rule. This module keeps the presentation — the colours and the tooltip sentence.
  */
-import type { ActivitySignal } from '@agentistics/core'
-import type { SessionState } from '@agentistics/tui/control/session-fleet'
+import { lineStatusWord, type LineStatusKind } from '@agentistics/core'
 
-export type LineStatusKind =
-  /** Working, writing (no open command): the turn is in progress or the output moved. */
-  | 'writing'
-  /** A tool call is open or the session holds the heavy-job lock and runs its job. */
-  | 'cmd'
-  /** A background task of the session is still running. */
-  | 'task'
-  /** Waiting in the heavy-job queue. */
-  | 'queue'
-  /** A dialog (question / approval) is open on the session. */
-  | 'approval'
-  /** The turn ended: the session is at its prompt, waiting for a person. */
-  | 'you'
-  /** The turn ended and the session waits on busy workers it started: nothing for a person to answer. */
-  | 'workers'
-  /** The turn ended after a notice from another session: nothing for a person to answer. */
-  | 'notice'
-  /** Alive and quiet (`idle`, `unknown`). */
-  | 'idle'
-  /** Finished (`exited`, `closed`). */
-  | 'ended'
-  /** The machine says it fell (`lost`, or the fell section). */
-  | 'fell'
+export {
+  lineStatusKind, lineStatusWord, rowLineStatusKind, STATE_FILTER_KINDS, stateFilterMatches, applyStateFilter,
+  toggleStateFilterKind, parseStateFilter, stateFilterCountLabel, filterTeamsByMatch,
+} from '@agentistics/core'
+export type { LineStatusKind } from '@agentistics/core'
 
 /** The icon's colour per kind — the prototype's palette, on the product's own tokens where they exist. */
 export const LINE_STATUS_COLOR: Record<LineStatusKind, string> = {
@@ -52,43 +32,6 @@ export const LINE_STATUS_COLOR: Record<LineStatusKind, string> = {
   idle: 'var(--text-tertiary)',
   ended: 'var(--text-tertiary)',
   fell: 'var(--accent-red)',
-}
-
-/** The kind a row wears. `fell` is the caller's knowledge (the machine said so); everything else is the row's. */
-export function lineStatusKind(state: SessionState, signal: ActivitySignal | null | undefined, fell = false, waitingOnWorkers = 0, afterNotice = false): LineStatusKind {
-  if (fell || state === 'lost') return 'fell'
-  if (state === 'exited' || state === 'closed') return 'ended'
-  // A dialog outranks activity evidence, the same precedence `liveAge` applies.
-  if (state === 'waiting-approval') return 'approval'
-  if (signal === 'heavy-lock') return 'queue'
-  if (signal === 'tool' || signal === 'heavy-hold') return 'cmd'
-  if (signal === 'task') return 'task'
-  if (signal === 'output' || state === 'working') return 'writing'
-  if (state === 'waiting') return waitingOnWorkers > 0 ? 'workers' : afterNotice ? 'notice' : 'you'
-  return 'idle'
-}
-
-const BASE: Record<LineStatusKind, { pt: string; en: string }> = {
-  writing: { pt: 'trabalhando', en: 'working' },
-  cmd: { pt: 'rodando', en: 'running' },
-  task: { pt: 'tarefa em segundo plano rodando', en: 'background task running' },
-  queue: { pt: 'na fila de trabalho pesado', en: 'queued for heavy work' },
-  approval: { pt: 'esperando sua resposta (pergunta ou aprovação)', en: 'waiting for your answer (question or approval)' },
-  you: { pt: 'esperando você', en: 'waiting for you' },
-  workers: { pt: 'esperando workers', en: 'waiting on workers' },
-  notice: { pt: 'leu um aviso', en: 'read a notice' },
-  idle: { pt: 'parada', en: 'idle' },
-  ended: { pt: 'encerrada', en: 'ended' },
-  fell: { pt: 'caiu', en: 'fell' },
-}
-
-/** The state's word alone ("na fila de trabalho pesado") — the icon's accessible name. */
-export function lineStatusWord(kind: LineStatusKind, pt: boolean, workers = 0): string {
-  if (kind === 'workers' && workers > 0) {
-    const noun = workers === 1 ? 'worker' : 'workers'
-    return pt ? `esperando ${workers} ${noun}` : `waiting on ${workers} ${noun}`
-  }
-  return pt ? BASE[kind].pt : BASE[kind].en
 }
 
 /**
