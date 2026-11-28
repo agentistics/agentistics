@@ -20,6 +20,7 @@ import { HARNESS_ORDER, hasRolePrefix, type CanonicalMode, type HarnessId } from
 import { GROUPINGS, sessionRunning } from '@agentistics/tui/control/sessions'
 import { controlStrings, sessionWordBook } from '@agentistics/tui/control/i18n'
 import { wrapText } from '@agentistics/tui/control/surface'
+import type { ControlHost } from '@agentistics/tui/control'
 import { parseSessionArgs, LS_DEFAULT, type BatchSpec, type SessionCommand } from './cli-parse'
 import { checkTopTier } from './top-tier-gate'
 import { readHarnessDefaults } from './harness-defaults'
@@ -120,7 +121,9 @@ const USAGE = `Usage:
                                   every leader's. Same server rules as agentistics_session_leads.
   agentop session switch-account <id|name> [<account-id>] [--harness <h>] [--resend]
                                   Continue the session on another account of its harness (no
-                                  account: list the ones it can move to). --resend re-sends the
+                                  account: list the ones it can move to). A session cannot switch
+                                  ITSELF (the switch ends it): from inside it, hand off instead with
+                                  \`agentop session <harness> --handoff --account <acc>\`. --resend re-sends the
                                   message a usage limit refused.
   agentop session note   <id|name> "text"
   agentop session archive|unarchive|delete <ses_…>
@@ -1702,11 +1705,17 @@ async function liveAgentFor(ref: string): Promise<
 }
 
 /** CONTA.TROCA — the same host verb the browser's dialog calls (`account-switch-host.ts`). */
-async function switchAccount(
+export async function switchAccount(
   cmd: { ref: string; accountId?: string; harness?: string; resend?: boolean; json?: boolean },
   backend: SessionBackend,
+  deps: {
+    readRows?: typeof readRegistry
+    host?: (lang: CliLang) => Promise<Pick<ControlHost, 'switchSessionAccount'>>
+  } = {},
 ): Promise<number> {
-  const registry = await readRegistry()
+  // A pane that lost `AGENTOP_MANAGED_ID` is still that session: found again from the process tree.
+  const caller = await recoverCallerFromTree(backend)
+  const registry = await (deps.readRows ?? readRegistry)()
   const reconciled = reconcileSessions(registry, await backend.list())
   const found = resolveSessionRef(reconciled.map(toRefCandidate), cmd.ref)
   if (!found.ok) { console.error(refError(cmd.ref, found.reason, found.matches)); return 1 }
@@ -1715,7 +1724,7 @@ async function switchAccount(
   if (!cmd.accountId) {
     const row = registry.find(r => r.id === id)
     const { listSwitchOptions } = await import('./account-switch-io')
-    const all = row ? await listSwitchOptions({ harness: row.harness, ...(row.accountId ? { accountId: row.accountId } : {}), agentCaller: !!callerSessionId() }) : []
+    const all = row ? await listSwitchOptions({ harness: row.harness, ...(row.accountId ? { accountId: row.accountId } : {}), agentCaller: !!caller }) : []
     // --harness narrows the list to one harness; without it every harness that can take the session is listed.
     const options = cmd.harness ? all.filter(o => o.harness === cmd.harness) : all
     if (cmd.json) { console.log(JSON.stringify({ options }, null, 2)); return 0 }
@@ -1723,11 +1732,10 @@ async function switchAccount(
     for (const o of options) console.log(`${o.harness}\t${o.id}\t${o.label}${o.plan ? ` (${o.plan})` : ''}${o.recommended ? '\t*' : ''}`)
     return 0
   }
-  const { hostForFleet } = await import('./fleet-web')
-  const host = await hostForFleet(lang)
+  const host = await (deps.host ?? (async l => (await import('./fleet-web')).hostForFleet(l)))(lang)
   if (!host.switchSessionAccount) { console.error('unavailable'); return 1 }
   const out = await host.switchSessionAccount({
-    id, accountId: cmd.accountId, ...(cmd.harness ? { harness: cmd.harness } : {}), ...(cmd.resend ? { resendPending: true } : {}), ...(callerSessionId() ? { callerVerified: true } : {}),
+    id, accountId: cmd.accountId, ...(cmd.harness ? { harness: cmd.harness } : {}), ...(cmd.resend ? { resendPending: true } : {}), ...(caller ? { callerVerified: true, callerSessionId: caller } : {}),
   })
   if (cmd.json) console.log(JSON.stringify(out))
   else (out.ok ? console.log : console.error)(out.ok && out.id ? `${out.message} (${out.id})` : out.message)

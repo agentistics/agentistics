@@ -32,6 +32,54 @@ export const RELEASES: Record<string, ReleaseNotes> = {
       },
     ],
   },
+  '2.233.1': {
+    features: [],
+    fixes: [
+      {
+        pt: 'Uma sessão que pedia para trocar a própria conta era encerrada na hora e deixava o trabalho dela sem ninguém. Agora o pedido é recusado, nada muda, e a resposta mostra como passar o trabalho para uma sessão nova na outra conta.',
+        en: 'A session that asked to switch its own account was ended on the spot and left its work with nobody. The request is now refused, nothing changes, and the answer shows how to hand the work to a new session on the other account.',
+      },
+      {
+        pt: 'Quando um aviso entre sessões não chega a quem deveria, o Agentask não cria mais um tópico "Aviso" para ele.',
+        en: 'When a notice between sessions does not reach its recipient, Agentask no longer creates a "Notice" topic for it.',
+      },
+      {
+        pt: 'Uma sessão que só leu um aviso de outra não é mais sugerida para encerrar na revisão de sessões ociosas.',
+        en: 'A session that only read a notice from another one is no longer suggested for closing in the idle sessions review.',
+      },
+    ],
+  },
+  '2.233.0': {
+    features: [
+      {
+        pt: 'Agora dá para desinstalar um assistente que você não usa mais: o botão "Desinstalar" fica em Ajustes, junto dos assistentes, e na janela de nova sessão. Antes de remover, ele mostra o que sai e o que fica.',
+        en: 'You can now uninstall an assistant you no longer use: the "Uninstall" button is in Settings, next to the assistants, and in the new-session window. Before removing anything it shows what goes and what stays.',
+      },
+      {
+        pt: 'Suas sessões, configurações, login e o histórico de métricas são mantidos. Depois, o assistente volta a aparecer apenas como "Instalar".',
+        en: 'Your sessions, settings, sign-in and metrics history are kept. Afterwards the assistant only shows up as "Install" again.',
+      },
+    ],
+    fixes: [
+      {
+        pt: 'Campo de mensagem: enquanto uma ação está ativa, o botão que a encerra fica logo à esquerda do Enviar/Parar, em vez de no canto oposto.',
+        en: 'Message field: while an action is active, the button that ends it now sits right to the left of Send/Stop, instead of at the opposite corner.',
+      },
+    ],
+  },
+  '2.232.1': {
+    features: [],
+    fixes: [
+      {
+        pt: 'Em Custos, um modelo do Ollama Cloud usado pelo Hermes aparecia com custo zero na tabela "Uso por modelo". Agora ele aparece como desconhecido, porque não tem preço publicado.',
+        en: 'In Costs, an Ollama Cloud model used through Hermes showed a cost of zero in the "Usage by model" table. It now shows as unknown, because it has no published price.',
+      },
+      {
+        pt: 'O total da tabela "Uso por modelo" agora avisa "+ uso sem preço" quando algum modelo não tem preço, como o resumo no topo já fazia.',
+        en: 'The "Usage by model" table total now says "+ unpriced usage" when a model has no price, like the summary at the top already did.',
+      },
+    ],
+  },
   '2.232.0': {
     features: [
       {

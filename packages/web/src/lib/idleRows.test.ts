@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test'
+import { idleCandidates } from '@agentistics/core'
 import { lastPromptOf, toIdleRow } from './idleRows'
 
 const base = { id: 'a', title: 't', harness: 'claude', cwd: '/x', project: 'x', state: 'waiting', stateLabel: '', actionable: true, attached: false, searchFields: {} } as never
@@ -34,6 +35,19 @@ describe('toIdleRow', () => {
   it('carries contextFraction from context.fraction when present', () => {
     const r = toIdleRow({ ...(base as object), context: { fraction: 0.92, label: '92%', used: '1', window: '2' } } as never, [])
     expect(r.contextFraction).toBe(0.92)
+  })
+})
+
+describe('a read notice is not idle waiting', () => {
+  const NOW = 1_800_000_000_000
+  const opts = { now: NOW, thresholdMs: 1, pressureThresholdMs: 1, underPressure: false, openSessionId: null, kept: {} }
+  const judged = (extra: object) => idleCandidates([toIdleRow({ ...(base as object), lastUserMessageAt: NOW - 10, ...extra } as never, [])], opts)
+
+  it('a fleet row marked afterNotice is never offered for ending', () => {
+    expect(judged({ afterNotice: true })).toEqual([])
+  })
+  it('the same row without the mark still is', () => {
+    expect(judged({})).toHaveLength(1)
   })
 })
 
