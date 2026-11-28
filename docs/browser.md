@@ -21,6 +21,14 @@ in `packages/web/src/pages/settings/BrowserSettings.tsx` (pure sentences in `lib
 The model's tools reach **only the browser of its own session** — the MCP proves which session is
 calling, and your own browser is not a target of any tool. A session cannot open, read or unlock it.
 
+## What a session is told
+
+A session's agentistics context carries one `Browser:` rule: for any page the user asks to open, check, test,
+log into or screenshot, use `agentistics_browser_*`, not another browser, unless the user names one
+(`BROWSER_RULE_LINE`, `sessions/agentistics-context.ts`). It is printed only where the tools would answer
+(`resolveContextBrowser`: exposure profile, the `browserEnabled` switch, an executable found, not Hermes) and is
+decided at spawn, so a running session keeps what it was told until it is reopened.
+
 ## The padlock
 
 A session's browser starts **locked**: the model drives, you watch. Unlock it to use the page yourself

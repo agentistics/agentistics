@@ -29,7 +29,8 @@ import { taskCommentRequest } from "./task-comment-args.js";
 import { ancestorSession, sessionProof, withTaskWriteProof } from "./session-proof.js";
 import { evidenceRequestOf } from "./evidence-args.js";
 import { bookTakeoverPayload } from "./book-takeover-payload.js";
-import { HARNESS_CAPABILITIES, contextReading, nativeVisibleFrom, projectionSurfaceOn, type RouteKind } from "@agentistics/core";
+import { HARNESS_CAPABILITIES, STATE_FILTER_KINDS, contextReading, nativeVisibleFrom, parseStateFilter, projectionSurfaceOn, type LineStatusKind, type RouteKind } from "@agentistics/core";
+import { fetchLiveStates, sessionsInState } from "./session-state";
 import { planLimitsTool } from "./plan-limits-tool.js";
 import { benchmarkObservedTool, benchmarkQueryFromArgs } from "./benchmark-tool.js";
 import { harnessesTool } from "./harnesses-tool.js";
@@ -1005,7 +1006,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "agentistics_plan_limits",
-    description: "Read this BEFORE opening sessions; follow the recommendation; a plan on hold gets no new worker. Returns subscription budgets, pacing, and a routing recommendation.",
+    description: "Read this BEFORE opening sessions; follow the recommendation; a plan on hold gets no new worker. Returns subscription budgets, pacing, and a routing recommendation. A pause on one budget row is that account's only (the top-level pauseUntil appears only when no account can take work). The top-level freeSlots is the sum of the MEASURED values only (accounts with headroom); when nothing is measured it is absent and freeSlotsMeasured is false. An absent freeSlots means not measured, not zero: use recommendation.cadence.parallel.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1046,6 +1047,11 @@ const TOOLS: Tool[] = [
           description: "Max sessions to return (default 20, max 50)",
         },
         harness: HARNESS_PARAM,
+        state: {
+          type: "array",
+          items: { type: "string", enum: [...STATE_FILTER_KINDS] },
+          description: "Optional live-state filter — the same states the sessions list's status ICON shows (and its ⋮ → Status filter): writing (working), cmd (running a command), task (background task), queue (heavy-work queue), approval (question/approval open), you (waiting for the person), workers (waiting on its workers), notice (read a notice), idle. Several = any of them. Only sessions alive in the fleet have a live state; each returned row then carries `liveState`.",
+        },
       },
     },
   },
@@ -1254,7 +1260,7 @@ const TOOLS: Tool[] = [
   {
     name: "agentistics_browser_navigate",
     description:
-      "Drives THIS session's own built-in browser (a throwaway headless Chromium agentistics starts on the first call; the person can watch it). Open a URL in this session's browser and wait for it to load. file:, chrome: and agentistics' own ports are refused (redirects too); other localhost ports (your dev server) are allowed. / Abre uma URL no navegador desta sessão.",
+      "The browser for any browsing the user asks for; shown live to the user. Drives THIS session's own built-in browser (a throwaway headless Chromium agentistics starts on the first call). Open a URL in this session's browser and wait for it to load. file:, chrome: and agentistics' own ports are refused (redirects too); other localhost ports (your dev server) are allowed. / Abre uma URL no navegador desta sessão.",
     inputSchema: { type: "object", properties: { url: { type: "string", description: "http(s) URL" }, tab: { type: "string", description: "Tab id from agentistics_browser_tabs (default: the active tab)" } }, required: ["url"] },
   },
   {
@@ -2015,7 +2021,12 @@ async function callTool(
         const startedBy = await apiGet("/api/fleet?format=links-v1").then((f: any) => startedByFleetPayload(f ?? {})).catch(() => new Map<string, { id: string; title?: string }>());
         // SESSÕES.FECHAR: delivered workers still open (flows off / older server = none).
         const delivered = await apiGet("/api/flows/delivered-open").then((d: any) => deliveredOpenByConversation(d)).catch(() => new Map<string, Record<string, unknown>>());
-        const rows = filterSessions((data.sessions ?? []) as AnySession[], harness)
+        // SESSOES.FILTRO-STATUS: the row icon's live state, read off the fleet through core's one mapping.
+        const stateKinds = parseStateFilter((args as any)?.state);
+        const liveStates = stateKinds.length > 0
+          ? await fetchLiveStates(() => apiGet("/api/fleet"))
+          : new Map<string, LineStatusKind>();
+        const rows = sessionsInState(filterSessions((data.sessions ?? []) as AnySession[], harness), liveStates, stateKinds)
           .slice(0, limit)
           .map((s: any) => {
             const { input, output, cacheRead, cacheWrite, cost, unpriced } = sessionTokens(s);
@@ -2044,6 +2055,7 @@ async function callTool(
               ...(Object.values(s.model_usage ?? {}).some((u: any) => u.costSource === 'harness') ? { costSource: 'harness', costNote: 'declared by the harness' } : {}),
               ...(startedBy.get(s.session_id) ? { startedBy: startedBy.get(s.session_id) } : {}),
               ...(delivered.get(s.session_id) ? { deliveredStillOpen: delivered.get(s.session_id) } : {}),
+              ...(liveStates.get(s.session_id) ? { liveState: liveStates.get(s.session_id) } : {}),
             };
           });
         return text(withStaleNote(rows, data));

@@ -11,14 +11,16 @@
  *     codex says only "usage limit exceeded", a hard stop, and a session blocked on no clock is exactly the stuck one);
  *  4. this episode already acted on this account (moved from it, or said there is nobody) → nothing, never twice;
  *  5. candidates = the accounts the switch itself would accept (`options`: same harness, agentic, signed in, not the
- *     current one) that ALSO pass the budget thresholds (5 h < 85 %, week < 95 %), have a FRESH reading, and are ON
+ *     current one) that ALSO have headroom (`accountHasHeadroom`: not over pace, 5 h < 85 %, week < 95 %), have a FRESH reading, and are ON
  *     for agents right now (`agentUse.on`: inside the schedule, or the override on); minus every account that already
  *     limited this conversation in this episode (the loop guard); and minus every account whose login the harness
  *     refused (`expired`: no room, ever, until re-signed in). The router's `freeSlots` is NOT a rule for a move
  *     (CONTA.AUTO-TROCA-REAL): it counts the room for one MORE session, and a move adds none — the session already
  *     runs, its load only changes account. Judged by slots, every account read `freeSlots: 0` whenever the fleet's
  *     pace was "over" (the normal state of a busy machine), and 25 of 30 real episodes said "nobody has room";
- *  6. the plan router's own policy (`pickAccount`, the one place it lives) chooses among them.
+ *  6. the plan router's own order (`pickWithHeadroom`, the one place it lives) chooses among them; with NONE having
+ *     headroom, a move still goes to an account that is not exhausted (not on hold, 5 h < 100 %, week < 100 %) and the
+ *     reason is logged. Only with none of those does the session stay and resume at the reset.
  *
  * QA round 1 (F1–F9): a move writes `seenAt` = the move's own time, and a limit line that is not NEWER than it is the copy
  * of the OLD account's limit, not a new one (a resumed conversation's transcript still ends with it); an unknown current
@@ -31,7 +33,7 @@
  * slots left after the live sessions' MEASURED burn); an account measured to have none is out. A MOVE (`{ move: true }`)
  * is judged on the account's own windows and its agent switch only, for the reason in step 5.
  */
-import { accountName, noticeSubject, pickAccount, switchFailureSentence, type AccountBudget, type HarnessId, type SwitchFailureKind, type SwitchOutcome } from '@agentistics/core'
+import { accountHasHeadroom, accountName, noticeSubject, pickAccount, pickWithHeadroom,switchFailureSentence,type AccountBudget, type HarnessId, type SwitchFailureKind, type SwitchOutcome } from '@agentistics/core'
 import type { SwitchOption } from './account-switch'
 
 export const AUTO_MIN_RESET_MS = 10 * 60_000
@@ -39,8 +41,6 @@ export const AUTO_MIN_RESET_MS = 10 * 60_000
 export const SETTLE_MS = 5 * 60_000
 /** The one resume after a "nobody has room" stop is sent this long after the window opens. */
 export const RESUME_AFTER_RESET_MS = 60_000
-export const FIVE_HOUR_MAX_PCT = 85
-export const WEEK_MAX_PCT = 95
 
 /** What the policy remembers about ONE conversation's current limit episode. */
 export interface AutoEpisode {
@@ -94,7 +94,8 @@ export type AutoWhy = 'disabled' | 'unsupported' | 'reset_soon' | 'already_handl
 export type AutoDecision =
   | { kind: 'skip'; why: AutoWhy }
   | { kind: 'clear' }
-  | { kind: 'move'; target: SwitchOption; resetsAt?: number; episode: AutoEpisode }
+  /** `fallback`: why the target has no headroom (set only when no account had it). */
+  | { kind: 'move'; target: SwitchOption; fallback?: string; resetsAt?: number; episode: AutoEpisode }
   | { kind: 'none'; resetsAt?: number; episode: AutoEpisode }
 
 /** The budget row as `planLimitsPayload` serves it: the agent switch's live verdict rides along (schedule / override). */
@@ -104,30 +105,50 @@ type BudgetRow = AccountBudget & { agentUse?: { on: boolean } }
 export interface RoomOpts { move?: boolean }
 
 /**
+ * The numbers that count for `model`. A per-model limit (Opus weekly, a Gemini group…) is judged on the model's own
+ * group; without the session's model there is no number for it, so the account answers `undefined` (not room).
+ */
+function rowForModel(b: BudgetRow, model?: string): BudgetRow | undefined {
+  if (!b.scopes?.length) return b
+  const m = model?.toLowerCase()
+  const sb = m ? b.scopes.find(x => x.scope.models.some(n => n.toLowerCase() === m || m.includes(n.toLowerCase()) || n.toLowerCase().includes(m))) : undefined
+  if (!sb) return undefined
+  const { scopes: _scopes, paceStatus: _pace, freeSlots: _slots, freeSlotsMeasured, ...row } = b
+  return {
+    ...row,
+    weekPct: sb.weekPct, weekResetsAt: sb.weekResetsAt, daysToWeekReset: sb.daysToWeekReset, status: sb.status,
+    ...(sb.paceStatus ? { paceStatus: sb.paceStatus } : {}),
+    ...(typeof sb.freeSlots === 'number' ? { freeSlots: sb.freeSlots, ...(freeSlotsMeasured !== undefined ? { freeSlotsMeasured } : {}) } : {}),
+  }
+}
+
+/**
  * PURE. May a budget row take work now for `model`? Fresh, registered, startable, on for agents (schedule or override),
- * not yielding to a fresher reading, under both thresholds — and, for a NEW session only, a slot left.
+ * not yielding to a fresher reading, with headroom (`accountHasHeadroom`, the shared rule) — and, for a NEW session
+ * only, a slot left.
  */
 export function hasRoom(b: BudgetRow, model?: string, opts: RoomOpts = {}): boolean {
-  if (b.stale || b.spawnable === false || b.plan === 'unregistered' || b.status === 'hold') return false
-  if (b.agentUse?.on === false || b.yieldsTo !== undefined) return false
-  if (!Number.isFinite(b.fiveHourPct) || !Number.isFinite(b.weekPct)) return false
-  if (b.fiveHourPct >= FIVE_HOUR_MAX_PCT) return false
-  let weekPct = b.weekPct
-  let freeSlots = b.freeSlots
-  let measured = b.freeSlotsMeasured
-  if (b.scopes?.length) {
-    // A per-model limit (Opus weekly, a Gemini group…): the number that counts is the model's own group. Without the
-    // session's model there is no number for it, so the account is NOT room for that model.
-    const m = model?.toLowerCase()
-    const sb = m ? b.scopes.find(x => x.scope.models.some(n => n.toLowerCase() === m || m.includes(n.toLowerCase()) || n.toLowerCase().includes(m))) : undefined
-    if (!sb || sb.status === 'hold' || !Number.isFinite(sb.weekPct)) return false
-    weekPct = sb.weekPct
-    freeSlots = sb.freeSlots
-    measured = typeof sb.freeSlots === 'number' ? b.freeSlotsMeasured : undefined
-  }
-  if (weekPct >= WEEK_MAX_PCT) return false
-  if (!opts.move && measured === true && typeof freeSlots === 'number' && freeSlots < 1) return false
+  const row = targetRow(b, model)
+  if (!row || !accountHasHeadroom(row)) return false
+  if (!opts.move && row.freeSlotsMeasured === true && typeof row.freeSlots === 'number' && row.freeSlots < 1) return false
   return true
+}
+
+/** The numbers of a row that may be a target at all (a trusted reading, on for agents), or `undefined`. */
+function targetRow(b: BudgetRow, model?: string): BudgetRow | undefined {
+  if (b.stale || b.plan === 'unregistered' || b.status === 'hold') return undefined
+  if (b.agentUse?.on === false || b.yieldsTo !== undefined) return undefined
+  const row = rowForModel(b, model)
+  return row && Number.isFinite(row.fiveHourPct) && Number.isFinite(row.weekPct) ? row : undefined
+}
+
+/**
+ * PURE. Not yet at the limit: the fallback for a MOVE when no account has headroom. A session that stopped at a limit
+ * must not wait for the reset while another account can still answer, even over pace or near its hold line.
+ */
+function notExhausted(b: BudgetRow, model?: string): boolean {
+  const row = targetRow(b, model)
+  return !!row && row.status !== 'hold' && row.spawnable !== false && row.fiveHourPct < 100 && row.weekPct < 100
 }
 
 /** PURE. The row of an account (an unscoped record; a scoped one carries its top-level numbers). */
@@ -137,7 +158,13 @@ const rowOf = (budgets: readonly AccountBudget[], harness: HarnessId, id: string
 /** PURE. The account the router would put a new worker on, among `ids` that have room — or none. */
 export function bestAccount(harness: HarnessId, ids: readonly string[], budgets: readonly AccountBudget[], model?: string, opts: RoomOpts = {}): string | undefined {
   const rows = ids.map(id => rowOf(budgets, harness, id)).filter((r): r is AccountBudget => !!r && hasRoom(r, model, opts))
-  return pickAccount(rows)?.account
+  return pickWithHeadroom(rows.map(r => rowForModel(r, model)!))?.account
+}
+
+/** PURE. The account a MOVE falls back to when none has headroom: not exhausted, in `pickAccount`'s order. */
+function fallbackAccount(harness: HarnessId, ids: readonly string[], budgets: readonly AccountBudget[], model?: string): string | undefined {
+  const rows = ids.map(id => rowOf(budgets, harness, id)).filter((r): r is AccountBudget => !!r && notExhausted(r, model))
+  return pickAccount(rows.map(r => rowForModel(r, model)!))?.account
 }
 
 export function decideAutoSwitch(i: AutoInput): AutoDecision {
@@ -160,11 +187,14 @@ export function decideAutoSwitch(i: AutoInput): AutoDecision {
   }
   const tried = new Set([...(ep?.tried ?? []), current])
   const candidates = i.options.filter(o => o.harness === i.harness && !tried.has(o.id) && !i.takenThisTick?.has(o.id) && !i.expired?.has(o.id))
-  const pick = bestAccount(i.harness, candidates.map(o => o.id), i.budgets, i.model, { move: true })
+  const ids = candidates.map(o => o.id)
+  const best = bestAccount(i.harness, ids, i.budgets, i.model, { move: true })
+  const pick = best ?? fallbackAccount(i.harness, ids, i.budgets, i.model)
   const target = candidates.find(o => o.id === pick)
   const when = resetsAt !== undefined ? { resetsAt } : {}
   if (target) {
-    return { kind: 'move', target, ...when, episode: { account: target.id, tried: [...tried], handled: false, at: i.now, seenAt: i.now, movedAt: i.now } }
+    const fallback = best ? {} : { fallback: `no account has headroom; ${target.id} is not exhausted yet` }
+    return { kind: 'move', target, ...fallback, ...when, episode: { account: target.id, tried: [...tried], handled: false, at: i.now, seenAt: i.now, movedAt: i.now } }
   }
   // Nobody has room: stay, and (reset known) resume the session ONCE when its window opens.
   const episode: AutoEpisode = {

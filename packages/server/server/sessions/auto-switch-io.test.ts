@@ -130,7 +130,7 @@ describe('runAutoSwitchTick — a limit-blocked row through the real switch', ()
   })
 
   test('no candidate (nobody under the thresholds): leaves it, says so once', async () => {
-    const w = world({ budgets: [budget('acc_a', { fiveHourPct: 100 }), budget('acc_b', { fiveHourPct: 90 }), budget('acc_c', { weekPct: 96 })] })
+    const w = world({ budgets: [budget('acc_a', { fiveHourPct: 100 }), budget('acc_b', { fiveHourPct: 90, status: 'hold' }), budget('acc_c', { weekPct: 96, status: 'hold' })] })
     await runAutoSwitchTick(w.deps)
     await runAutoSwitchTick(w.deps)
     expect(w.resumed).toEqual([])
@@ -220,7 +220,7 @@ describe('a failed switch is said, with its reason (CONTA.AUTO ressalvas)', () =
   })
 
   test('a switch that THROWS is reported once and its target counted as tried, not retried every tick', async () => {
-    const w = world({ budgets: [budget('acc_a', { fiveHourPct: 100 }), budget('acc_b', { fiveHourPct: 5 }), budget('acc_c', { fiveHourPct: 90 })] })
+    const w = world({ budgets: [budget('acc_a', { fiveHourPct: 100 }), budget('acc_b', { fiveHourPct: 5 }), budget('acc_c', { fiveHourPct: 90, status: 'hold' })] })
     let calls = 0
     w.deps.switchAccount = async () => { calls++; throw new Error('kaboom') }
     await runAutoSwitchTick(w.deps)
@@ -282,7 +282,7 @@ describe('no id, path or command ever reaches an auto-switch notice or board com
 
 describe('an account whose login the harness refused is never a move target', () => {
   test('room in the budget, offered by the switch, but expired: nothing is resumed', async () => {
-    const w = world({ budgets: [budget('acc_a', { fiveHourPct: 100 }), budget('acc_b', { fiveHourPct: 5 }), budget('acc_c', { fiveHourPct: 90 })] })
+    const w = world({ budgets: [budget('acc_a', { fiveHourPct: 100 }), budget('acc_b', { fiveHourPct: 5 }), budget('acc_c', { fiveHourPct: 90, status: 'hold' })] })
     w.deps.expired = async () => new Set(['acc_b'])
     await runAutoSwitchTick(w.deps)
     expect(w.resumed).toEqual([])
@@ -348,7 +348,7 @@ describe('QA fixes through the tick', () => {
 
   test('F2 — nobody has room: the pending message is re-sent ONCE at reset + 1 min, on the same account, and the notice says exactly that', async () => {
     const reset = NOW + 2 * 3_600_000
-    const w = world({ limited: () => ({ resetsAt: reset, at: NOW - 60_000, pendingPrompt: 'continue o trabalho' }), budgets: [budget('acc_a', { fiveHourPct: 100 }), budget('acc_b', { fiveHourPct: 95 }), budget('acc_c', { weekPct: 99 })] })
+    const w = world({ limited: () => ({ resetsAt: reset, at: NOW - 60_000, pendingPrompt: 'continue o trabalho' }), budgets: [budget('acc_a', { fiveHourPct: 100 }), budget('acc_b', { fiveHourPct: 95, status: 'hold' }), budget('acc_c', { weekPct: 99, status: 'hold' })] })
     await runAutoSwitchTick(w.deps)
     expect(w.notices.map(n => n.code)).toEqual(['account.auto_none'])
     expect(w.notices[0]!.message).toContain('reenvia a última mensagem, uma única vez')

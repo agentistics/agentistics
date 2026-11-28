@@ -61,7 +61,7 @@ describe('decideAutoSwitch', () => {
   })
   test('not agentic / signed out: the switch itself never offers them, so they are never a target', () => {
     // `options` is what `listSwitchTargets(..., agentCaller: true)` returns; an account it leaves out is not here.
-    expect(decideAutoSwitch(base({ options: [opt('b')], budgets: [row('a', { fiveHourPct: 100 }), row('b', { fiveHourPct: 99 }), row('c')] })).kind).toBe('none')
+    expect(decideAutoSwitch(base({ options: [opt('b')], budgets: [row('a', { fiveHourPct: 100 }), row('b', { fiveHourPct: 99, status: 'hold' }), row('c')] })).kind).toBe('none')
   })
   test('same harness only: another harness\'s account is never a target', () => {
     expect(decideAutoSwitch(base({ options: [opt('z', 'codex')], budgets: [row('a', { fiveHourPct: 100 }), row('z', { harness: 'codex' } as never)] })).kind).toBe('none')
@@ -174,7 +174,7 @@ describe('QA fixes in the policy', () => {
 })
 
 describe('an expired login (HOTFIX.LOGIN-EXPIRADO) on the move path', () => {
-  const budgets = [row('a', { fiveHourPct: 100 }), row('b'), row('c', { fiveHourPct: 90 })]
+  const budgets = [row('a', { fiveHourPct: 100 }), row('b'), row('c', { fiveHourPct: 90, status: 'hold' })]
   test('room in the budget and offered by the switch, but its login was refused: never the target', () => {
     expect(decideAutoSwitch(base({ budgets }))).toMatchObject({ kind: 'move', target: { id: 'b' } }) // control: b is the pick
     expect(decideAutoSwitch(base({ budgets, expired: new Set(['b']) })).kind).toBe('none')
@@ -197,7 +197,17 @@ const realInput = (budgets: AccountBudget[]) => base({ currentAccount: 'principa
 
 describe('CONTA.AUTO-TROCA-REAL — the real machine\'s shape', () => {
   test('Principal limited, Nayara inside its schedule, Vini override on but on hold: moves to Nayara (every row read freeSlots 0)', () => {
-    expect(decideAutoSwitch(realInput(real()))).toMatchObject({ kind: 'move', target: { id: 'nayara' }, episode: { account: 'nayara', tried: ['principal'] } })
+    expect(decideAutoSwitch(realInput(real()))).toMatchObject({ kind: 'move', target: { id: 'nayara' }, fallback: expect.stringContaining('no account has headroom'), episode: { account: 'nayara', tried: ['principal'] } })
+  })
+  test('over pace is only the fallback: another account with headroom is preferred', () => {
+    const d = decideAutoSwitch(realInput(real({ vini: { fiveHourPct: 20, status: 'ok' } })))
+    expect(d).toMatchObject({ kind: 'move', target: { id: 'vini' } })
+    expect(d).not.toHaveProperty('fallback')
+  })
+  test('every other account exhausted: stays and resumes at the reset', () => {
+    for (const nayara of [{ fiveHourPct: 100 }, { weekPct: 100 }, { status: 'hold' as const }, { spawnable: false }]) {
+      expect(decideAutoSwitch(realInput(real({ nayara })))).toMatchObject({ kind: 'none', episode: { handled: true } })
+    }
   })
   test('schedule closed and no override: never a target, even with room', () => {
     // Free slots and a healthy pace, so the schedule is the ONLY reason left: the pre-fix code (no agentUse rule) moved here.
@@ -209,6 +219,6 @@ describe('CONTA.AUTO-TROCA-REAL — the real machine\'s shape', () => {
     expect(decideAutoSwitch(realInput(real({ nayara: { agentUse: { reason: 'agenda-off', on: false, enabled: true, override: false } }, vini: overridden })))).toMatchObject({ kind: 'move', target: { id: 'vini' } })
   })
   test('Nayara with her 5-hour window spent: nobody has room, said once', () => {
-    expect(decideAutoSwitch(realInput(real({ nayara: { fiveHourPct: 85 } }))).kind).toBe('none')
+    expect(decideAutoSwitch(realInput(real({ nayara: { fiveHourPct: 85, status: 'hold' } }))).kind).toBe('none')
   })
 })
