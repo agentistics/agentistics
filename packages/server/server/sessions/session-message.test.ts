@@ -83,33 +83,53 @@ describe('kind=notice is information, never a delivery', () => {
     })
     const out = await sendSessionMessage('child-1', { to: 'parent-1', kind: 'notice', body: 'Motor leader is now 514ce7bc43' }, f.deps)
     expect(out).toMatchObject({ ok: true, kind: 'notice', delivered: true, mirrored: true })
-    // The fake board returns no thread id here, so the text carries the thread-less instruction.
-    expect(f.prompts).toEqual([{ id: 'parent-1', text: `[from session child-1 · notice — no reply needed]\nMotor leader is now 514ce7bc43\n${noticeInstruction()}` }])
+    // The id is chosen before typing, so the text names the thread that is opened after delivery.
+    const threadId = f.comments[0]!.c.newThread!.id!
+    expect(threadId).toMatch(/^th-[0-9a-f]{10}$/)
+    expect(f.prompts).toEqual([{ id: 'parent-1', text: `[from session child-1 · notice — no reply needed]\nMotor leader is now 514ce7bc43\n${noticeInstruction({ taskId: 't1', threadId })}` }])
     expect(messageHeader('child-1', 'notice')).toBe('[from session child-1 · notice — no reply needed]')
     expect(f.comments).toHaveLength(1)
     expect(f.comments[0]!.c.kind).toBeUndefined()
     expect(f.comments[0]!.c.message).toEqual({ to: 'parent-1', kind: 'notice' })
-    expect(f.comments[0]!.c.newThread).toEqual({ title: 'Motor leader is now 514ce7bc43', kind: 'notice' })
+    expect(f.comments[0]!.c.newThread).toEqual({ id: threadId, title: 'Motor leader is now 514ce7bc43', kind: 'notice' })
     expect(moved).toEqual([])
     expect(events).toEqual([])
     expect(stamped).toEqual([])
   })
-  test('a notice opens a thread on the sender\'s task BEFORE typing, and the typed text names it', async () => {
+  test('a notice is typed in first and opens its thread only after delivery, under the id the text names', async () => {
     const order: string[] = []
+    let opened: string | undefined
     const f = fake({
       senderTask: async () => ({ taskId: 't-e1', subtaskId: 's-1' }),
-      comment: async (_taskId, c) => { order.push('comment'); return c.newThread ? { ok: true, threadId: 'th-abc' } : { ok: true } },
+      comment: async (_taskId, c) => { order.push('comment'); opened = c.newThread?.id; return { ok: true, threadId: opened! } },
       prompt: async (id, text) => { order.push('prompt'); f.prompts.push({ id, text }); return { ok: true } },
     })
     const out = await sendSessionMessage('child-1', { to: 'parent-1', kind: 'notice', body: 'Leader handed over\nmore detail' }, f.deps)
-    expect(out).toMatchObject({ ok: true, threadId: 'th-abc', mirrored: true })
-    expect(order).toEqual(['comment', 'prompt'])
+    expect(order).toEqual(['prompt', 'comment'])
+    expect(out).toMatchObject({ ok: true, threadId: opened!, mirrored: true })
     const text = f.prompts[0]!.text
-    expect(text).toContain('threadId=th-abc')
+    expect(text).toContain(`threadId=${opened}`)
     expect(text).toContain('ref=t-e1')
     expect(text).toContain('no reply to the user')
-    expect(text.split('\n').at(-1)).toBe(noticeInstruction({ taskId: 't-e1', threadId: 'th-abc' }))
-    expect(f.comments).toEqual([])  // the custom comment fake does not record; the one call is the thread
+    expect(text.split('\n').at(-1)).toBe(noticeInstruction({ taskId: 't-e1', threadId: opened! }))
+  })
+  test('a notice that is NOT delivered opens no thread, whatever the failure', async () => {
+    for (const failure of ['prompt', 'unconfirmed', 'ended', undefined] as const) {
+      resetMessageRateLimit()
+      const f = fake({
+        senderTask: async () => ({ taskId: 't1', subtaskId: 's1' }),
+        prompt: async () => ({ ok: false, ...(failure ? { failure } : {}) }),
+      })
+      const out = await sendSessionMessage('child-1', { to: 'parent-1', kind: 'notice', body: 'FYI' }, f.deps)
+      expect(out.ok).toBe(false)
+      expect(f.comments).toEqual([])
+    }
+  })
+  test('a board that refuses the thread does not undo the delivery', async () => {
+    const f = fake({ senderTask: async () => ({ taskId: 't1' }), comment: async () => ({ ok: false }) })
+    const out = await sendSessionMessage('child-1', { to: 'parent-1', kind: 'notice', body: 'FYI' }, f.deps)
+    expect(out).toMatchObject({ ok: true, delivered: true, mirrored: false })
+    expect(out.ok && out.threadId).toBeFalsy()
   })
   test('a notice from an unfiled sender still carries the no-reply instruction, without a thread', async () => {
     const f = fake()

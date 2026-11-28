@@ -780,7 +780,7 @@ export async function addComment(
     /** Post INTO this thread (must be on the same task). */
     threadId?: string
     /** Open a thread and post into it, in one call. A session may only use `handback`/`block`. */
-    newThread?: { title: string; kind?: ThreadKind }
+    newThread?: { title: string; kind?: ThreadKind; id?: string }
     /** A VERIFIED session id — the route verifies (`session-identity.ts`), never this function. */
     session?: string
     message?: { to: string; kind: 'handback' | 'block' | 'question' | 'notice'; /** FLUXO.AVISOS 8: one slice of a longer piece, not the end of it. */ intermediate?: boolean }
@@ -808,7 +808,7 @@ export async function addComment(
   let subtaskId: string | undefined = o.subtaskId
   if (o.newThread) {
     const opened = await openThread(task.id, {
-      title: o.newThread.title, ...(o.newThread.kind ? { kind: o.newThread.kind } : {}),
+      title: o.newThread.title, ...(o.newThread.kind ? { kind: o.newThread.kind } : {}), ...(o.newThread.id ? { id: o.newThread.id } : {}),
       ...(o.subtaskId ? { subtaskId: o.subtaskId } : {}), openedBy: author, ...(o.session ? { session: o.session } : {}),
     })
     if (!opened.ok) return opened as Extract<typeof opened, { ok: false }> & { reason: 'bad_title' | 'session_kind' | CommentTargetRefusal | 'no_such_task' }

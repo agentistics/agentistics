@@ -17,7 +17,7 @@
  */
 
 import {
-  canSessionOpenThread, planQueuedFlush, planThreadFanout, threadDeliveryText, withParticipant,
+  canSessionOpenThread, newThreadId, planQueuedFlush, planThreadFanout, threadDeliveryText, withParticipant,
   type CommentKind, type FleetRowLike, type ThreadDelivery, type ThreadKind, type ThreadParticipant,
 } from '@agentistics/core'
 import { loadTaskBoard, loadTaskBoardShared } from './task-source'
@@ -28,10 +28,6 @@ import { readRegistry } from './registry'
 import type { CliLang } from '../cli-lang'
 
 const MAX_TITLE = 140
-
-export function newThreadId(): string {
-  return `th-${crypto.randomUUID().replace(/-/g, '').slice(0, 10)}`
-}
 
 /** A participant record for a VERIFIED session id, filled from the registry where it can be. */
 export async function participantFor(sessionId: string): Promise<ThreadParticipant> {
@@ -55,6 +51,8 @@ export interface OpenThreadInput {
   openedBy: string
   /** A VERIFIED session id — the route verifies, never this function. */
   session?: string
+  /** An id chosen beforehand by in-process code (`newThreadId`); the HTTP routes never pass one. */
+  id?: string
 }
 
 /** Open a thread. A session may open one only for a `handback` or a `block`. */
@@ -73,7 +71,7 @@ export async function openThread(ref: string, o: OpenThreadInput): Promise<
   const target = planCommentTarget(task.id, o.subtaskId, w.book.subtasks)
   if (!target.ok) return target
   const thread: TaskThread = {
-    id: newThreadId(),
+    id: o.id ?? newThreadId(),
     taskId: task.id,
     title,
     kind,
