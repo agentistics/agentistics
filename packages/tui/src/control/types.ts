@@ -2139,6 +2139,11 @@ export interface SwitchAccountRequest {
   /** Re-send the prompt the usage limit refused, once, as the resumed session's first prompt. */
   resendPending?: boolean
   callerVerified?: boolean
+  /**
+   * The managed session asking, when a SESSION asks (CLI inside a pane, a verified MCP). Absent for
+   * the owner and the server's own automatic switch. A session may not switch itself (`self_switch`).
+   */
+  callerSessionId?: string
 }
 
 export interface SpawnSessionResult {

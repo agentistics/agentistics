@@ -11,6 +11,7 @@
  * (CONTA.TROCA v2); the same harness is offered only where its conversation can be carried.
  */
 import { featureOn, type HarnessId } from '@agentistics/core'
+import type { ControlHost } from '@agentistics/tui/control'
 import { readJsonLimited } from '../limits'
 import { readRegistry } from './registry'
 import { readAccounts } from '../harness-accounts'
@@ -87,7 +88,15 @@ async function authOf(accountId: string | undefined, refused: AuthState | null):
 const PREVIEW = 160
 const preview = (s: string) => s.length > PREVIEW ? `${s.slice(0, PREVIEW - 1)}…` : s
 
-export async function handleAccountSwitchRoute(req: Request, url: URL, cors: Record<string, string>): Promise<Response | null> {
+/** The POST's collaborators, replaceable by a test. */
+export interface SwitchRouteDeps {
+  readRows?: typeof readRegistry
+  verify?: (id: unknown, token: unknown) => Promise<string | null>
+  host?: (lang: 'en' | 'pt') => Promise<Pick<ControlHost, 'switchSessionAccount'>>
+  kick?: (id?: string) => void
+}
+
+export async function handleAccountSwitchRoute(req: Request, url: URL, cors: Record<string, string>, deps: SwitchRouteDeps = {}): Promise<Response | null> {
   if (url.pathname !== '/api/fleet/switch-account') return null
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
     status, headers: { ...cors, 'Content-Type': 'application/json' },
@@ -144,20 +153,23 @@ export async function handleAccountSwitchRoute(req: Request, url: URL, cors: Rec
   if (req.method === 'POST') {
     const read = await readJsonLimited<Record<string, unknown> | null>(req, 4096).catch(() => null)
     const body = read && read.ok && read.value && typeof read.value === 'object' ? read.value : null
-    const id = typeof body?.id === 'string' ? body.id : ''
     const accountId = typeof body?.accountId === 'string' ? body.accountId : ''
     const harness = typeof body?.harness === 'string' && body.harness ? body.harness : undefined
-    if (!id || !accountId) return json({ ok: false, message: 'id and accountId are required' }, 400)
     const { markCallerVerified } = await import('./session-roles')
     const { verifySessionIdentity } = await import('./session-identity')
-    const callerVerified = await markCallerVerified({ session: body?.session }, verifySessionIdentity)
+    let callerSessionId: string | null = null
+    const callerVerified = await markCallerVerified({ session: body?.session }, async (sid, token) =>
+      (callerSessionId = await (deps.verify ?? verifySessionIdentity)(sid, token)))
+    // A verified session that names no target means ITSELF: it gets the `self_switch` sentence below.
+    const id = typeof body?.id === 'string' && body.id ? body.id : callerSessionId ?? ''
+    if (!id || !accountId) return json({ ok: false, message: 'id and accountId are required' }, 400)
     // The MCP passes whatever reference it holds: a managed id, or the conversation id of a live row.
     // CONTA.IDENTIDADE: the same row the GET resolved — exact id, else the live, newest of the conversation.
-    const target = sessionAccountRow(await readRegistry(), { id, conversationId: id })
-    const host = await hostForFleet(fleetLang(url.searchParams.get('lang')))
+    const target = sessionAccountRow(await (deps.readRows ?? readRegistry)(), { id, conversationId: id })
+    const host = await (deps.host ?? hostForFleet)(fleetLang(url.searchParams.get('lang')))
     if (!host.switchSessionAccount) return json({ ok: false, message: 'unavailable' }, 501)
-    const out = await host.switchSessionAccount({ id: target?.id ?? id, accountId, ...(harness ? { harness } : {}), resendPending: body?.resendPending === true, ...(callerVerified ? { callerVerified: true } : {}) })
-    if (out.ok) kickFleet(out.id)
+    const out = await host.switchSessionAccount({ id: target?.id ?? id, accountId, ...(harness ? { harness } : {}), resendPending: body?.resendPending === true, ...(callerVerified ? { callerVerified: true } : {}), ...(callerSessionId ? { callerSessionId } : {}) })
+    if (out.ok) (deps.kick ?? kickFleet)(out.id)
     const { status, ...rest } = out as typeof out & { status?: number }
     return json(rest, out.ok ? 200 : status ?? 409)
   }

@@ -63,6 +63,12 @@ describe('posting into a thread', () => {
     const bad = await addComment(t.id, { author: 's', body: 'x', newThread: { title: 'T', kind: 'topic' }, session: 'sess-n' })
     expect(bad.ok).toBe(false)
   })
+  test('newThread honours an id chosen by the caller (a notice names its thread before it exists)', async () => {
+    const t = await freshTask('th-id')
+    const r = await addComment(t.id, { author: 's', body: 'FYI', newThread: { id: 'th-0123456789', title: 'N', kind: 'notice' }, session: 'sess-n' })
+    expect(r).toMatchObject({ ok: true, threadId: 'th-0123456789' })
+    expect((await loadTaskBoard()).book.threads.find(x => x.id === 'th-0123456789')?.kind).toBe('notice')
+  })
   test('the task detail carries the threads, and legacy comments stay loose', async () => {
     const t = await freshTask('th-detail')
     await addComment(t.id, { author: 'me', body: 'loose' })
