@@ -80,7 +80,8 @@ test("plan limits MCP tool excludes unavailable harnesses and preserves their us
   const out = planLimitsTool({ kind: "spec-impl" }, { budgets: [budget], now });
   expect(out.budgets[0].fiveHourPct).toBe(11);
   expect(out.budgets[0].spawnable).toBe(false);
-  expect(out.freeSlots).toBe(0);
+  expect(out.freeSlots).toBeUndefined();
+  expect(out.freeSlotsMeasured).toBe(false);
   expect(out.freeSlotsByHarness.codex).toBe(0);
   expect(out.recommendation).toMatchObject({ harness: null, alternatives: [], cadence: { parallel: 0 } });
 });

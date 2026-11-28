@@ -717,6 +717,71 @@ export function harnessAggregate(rows: readonly AccountBudget[]): HarnessAggrega
   })
 }
 
+/**
+ * A zero nobody measured: no per-session burn was observed, the cadence still allows workers, and only
+ * the count of live sessions brought `freeSlots` down to 0. It means "unknown", never "no free slot".
+ */
+export function unmeasuredFreeSlots(r: Partial<AccountBudget>): boolean {
+  return r.freeSlotsMeasured === false && (r.freeSlots ?? 0) === 0 && (r.suggestedParallel ?? 0) > 0
+    && r.status !== 'hold' && r.spawnable !== false && !r.yieldsTo
+}
+
+/**
+ * The free-slot totals every reader is served. The top-level `total` is the sum of the MEASURED values
+ * of the accounts with headroom, and is ABSENT (with `measured: false`) when nothing was measured. The per-harness and
+ * per-account maps leave out an unmeasured zero.
+ */
+export function freeSlotTotals(rows: readonly AccountBudget[]): {
+  total?: number
+  measured: boolean
+  byHarness: Partial<Record<HarnessId, number>>
+  byAccount: Record<string, number>
+} {
+  const byAccount: Record<string, number> = {}
+  for (const r of rows) {
+    if (r.account && !unmeasuredFreeSlots(r)) byAccount[r.account] = r.freeSlots ?? 0
+  }
+  const byHarness: Partial<Record<HarnessId, number>> = {}
+  for (const a of harnessAggregate(rows)) {
+    const unknown = a.freeSlots === 0 && rows.some(r => r.harness === a.harness && unmeasuredFreeSlots(r))
+    if (!unknown) byHarness[a.harness] = a.freeSlots
+  }
+  // A paused or held account's zero is its own: it says nothing about the accounts that can take work.
+  const known = rows.filter(r => r.freeSlotsMeasured === true && !r.yieldsTo && accountHasHeadroom(r))
+  return {
+    ...(known.length ? { total: known.reduce((sum, r) => sum + (r.freeSlots ?? 0), 0) } : {}),
+    measured: known.length > 0,
+    byHarness,
+    byAccount,
+  }
+}
+
+/**
+ * Whether an account can be given work without waiting: not on hold, not over pace, its 5-hour window
+ * and its week under the hold lines, and startable here. The ONE headroom rule: the recommendation,
+ * the spawn router and the auto-switch all read it.
+ */
+export function accountHasHeadroom(
+  b: Pick<AccountBudget, 'status' | 'paceStatus' | 'fiveHourPct' | 'weekPct' | 'spawnable'>,
+): boolean {
+  return b.status !== 'hold' && b.paceStatus !== 'over' && b.spawnable !== false
+    && b.fiveHourPct < PLAN_BUDGET_HOLD_5H_PCT && b.weekPct < PLAN_BUDGET_HOLD_WEEK_PCT
+}
+
+/** The account to give work to among those with headroom: best headroom rank, then `pickAccount`. */
+export function pickWithHeadroom<T extends AccountBudget>(candidates: readonly T[]): T | undefined {
+  const ready = candidates.filter(accountHasHeadroom)
+  const best = Math.min(...ready.map(headroomRank))
+  return pickAccount(ready.filter(b => headroomRank(b) === best))
+}
+
+/** Headroom rank: under pace, then on pace, then a tight week. */
+const headroomRank = (b: AccountBudget): number =>
+  b.status === 'tight' ? (b.paceStatus === 'under' ? 2 : 3) : b.paceStatus === 'under' ? 0 : 1
+
+/** The earliest moment any of these rows can be considered again. */
+const earliestPause = (rows: readonly AccountBudget[]): number => Math.min(...rows.map(b => b.pauseUntil ?? b.weekResetsAt))
+
 const roomOf = (b: AccountBudget): number => Math.max(b.fiveHourPct, b.weekPct)
 
 /**
@@ -780,15 +845,18 @@ export function routeRecommendation(
     return (ai < 0 ? 999 : ai) - (bi < 0 ? 999 : bi)
   })
   const preference = ROUTE_PREFERENCES[kind]
-  const chosen = ordered.find(a => preference.some(([h]) => h === a.harness))
-  const pickAgg = chosen ?? ordered[0]
+  // A pause of one account must not stop the others: a harness (and below, an account) that has to
+  // wait is only picked when nothing else has headroom.
+  const withHeadroom = ordered.filter(a => eligibleAccounts(a.harness).some(accountHasHeadroom))
+  const pool = withHeadroom.length ? withHeadroom : ordered
+  const pickAgg = pool.find(a => preference.some(([h]) => h === a.harness)) ?? pool[0]
   const noRoute = (): RouteRecommendation => {
     const base = { harness: null, alternatives: [], accountAlternatives: [], confidence: 'none' as const, ...unknown }
     if (budgets.length && budgets.every(b => b.spawnable === false)) {
       return { ...base, reason: 'No harness can start a new session.', cadence: { parallel: 0, note: 'Install or repair a harness before opening workers.' } }
     }
     if (budgets.length && budgets.every(b => b.status === 'hold')) {
-      const earliest = Math.min(...budgets.map(b => b.pauseUntil ?? b.weekResetsAt))
+      const earliest = earliestPause(budgets)
       return { ...base, reason: `all plans on hold until ${new Date(earliest).toISOString()}`, cadence: { parallel: 0, note: 'Wait for a plan to renew.' } }
     }
     const registered = budgets.filter(b => b.plan !== 'unregistered' && b.spawnable !== false && b.status !== 'hold')
@@ -799,20 +867,33 @@ export function routeRecommendation(
   }
   if (!pickAgg) return noRoute()
   const candidates = eligibleAccounts(pickAgg.harness)
-  const pick = pickAccount(candidates)
+  const ready = candidates.filter(accountHasHeadroom)
+  // Most headroom first, then the order of `pickAccount`. With none ready in the pool (so none anywhere),
+  // the account that can be tried soonest, whichever harness it is.
+  const waiting = ready.length ? [] : ordered.flatMap(a => eligibleAccounts(a.harness))
+  const pick = ready.length
+    ? pickWithHeadroom(ready)
+    : waiting.find(b => (b.pauseUntil ?? b.weekResetsAt) === earliestPause(waiting))
   if (!pick) return noRoute()
   const selected = preference.find(([h]) => h === pick.harness)
   const alternatives = ordered.filter(a => a.harness !== pick.harness).map(a => a.harness)
-  const accountAlternatives = ordered.flatMap(a =>
-    eligibleAccounts(a.harness)
-      .filter(b => !(b.harness === pick.harness && b.account === pick.account))
-      .map(b => ({ harness: b.harness, account: b.account ?? 'default' })))
+  const others = ordered.flatMap(a => eligibleAccounts(a.harness))
+    .filter(b => !(b.harness === pick.harness && b.account === pick.account))
+  const accountAlternatives = (ready.length ? others.filter(accountHasHeadroom) : others)
+    .map(b => ({ harness: b.harness, account: b.account ?? 'default' }))
   const paceText = pick.note ? ` ${pick.note}` : ''
   const budgetText = pick.status === 'tight' ? ' Tight budget warning.' : ''
-  const measured = candidates.some(b => b.freeSlotsMeasured)
-  const parallel = measured
-    ? pickAgg.freeSlots
-    : (candidates.length > 1 ? candidates.reduce((sum, b) => sum + (b.suggestedParallel ?? 1), 0) : (pick.suggestedParallel ?? 1))
+  // Each account with headroom adds its own: its measured free slots, or else its suggested cadence. A
+  // paused account adds nothing, and one measured row never turns another's unmeasured 0 into the answer.
+  const parallel = ready.reduce((sum, b) => sum + (b.freeSlotsMeasured ? b.freeSlots ?? 0 : b.suggestedParallel ?? 1), 0)
+  const note = !ready.length
+    // Held accounts count here too: one of them may renew before any over-pace pause ends.
+    ? `Every account is over pace or on hold: pause until ${new Date(earliestPause(
+        budgets.filter(b => b.plan !== 'unregistered' && b.spawnable !== false && !b.yieldsTo && !b.stale && !accountHasHeadroom(b)),
+      )).toISOString()}.`
+    : ready.length > 1
+      ? `${ready.length} accounts have headroom: keep up to ${parallel} parallel worker${parallel === 1 ? '' : 's'} across them.`
+      : pick.note ?? 'Keep one worker running.'
   return {
     harness: pick.harness,
     ...(pick.account ? { account: pick.account } : {}),
@@ -821,7 +902,7 @@ export function routeRecommendation(
     reason: `${pick.harness} is the preferred eligible plan for ${kind}.${budgetText}${paceText}`,
     alternatives,
     accountAlternatives,
-    cadence: { parallel, note: pick.note ?? 'Keep one worker running.' },
+    cadence: { parallel, note },
     confidence: 'fresh',
     ...unknown,
   }

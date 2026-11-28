@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { flowBriefing } from './briefing-flow'
 import { AUTONOMOUS_APPROVAL_RULE, AUTONOMOUS_ON_RULE, type HarnessId } from '@agentistics/core'
 
-export const BRIEFING_VERSION = 4
+export const BRIEFING_VERSION = 5
 export const MANAGED_OPEN = '<!-- agentistics-managed-briefing: v'
 export const MANAGED_CLOSE = '<!-- /agentistics-managed-briefing -->'
 export const PLAN_LIMITS_TOOL = 'agentistics_plan_limits'
@@ -112,7 +112,7 @@ const skills: readonly BriefingSkill[] = [
   {
     name: 'agentistics-qa-releases',
     description: 'Use when validating a delivery, preparing a release, or reviewing another harness output.',
-    body: '# QA and releases\nQA is independent: use a different harness/model than the author. Test in agentop run --rm with throwaway HOME and ports, inspect desktop and 390px mobile when UI changes, and attach evidence to the task. With the owner present, a release is published only after QA and owner validation; do not mark work done automatically. ' + AUTONOMOUS_APPROVAL_RULE.en,
+    body: '# QA and releases\nQA is independent: use a different harness/model than the author. Test in agentop run --rm with throwaway HOME and ports, inspect desktop and 390px mobile when UI changes, and attach evidence to the task. When the user asks to open, check or screenshot a page and your session context lists the agentistics built-in browser, use it (agentistics_browser_navigate, then snapshot/click/type/screenshot), which they watch live — not another browser. With the owner present, a release is published only after QA and owner validation; do not mark work done automatically. ' + AUTONOMOUS_APPROVAL_RULE.en,
   },
 ]
 

@@ -47,17 +47,27 @@ confirmed later). `GET /api/plan-limits` answers:
   meters use the harness name without a number.
 - `limits[]` — owner surfaces: every account, with the owner-only login `label`.
 - `registered[]` — a Billing plan for an account that has reported no window yet, per account.
-- `freeSlotsByHarness` — the sum over the harness's visible accounts that are not on hold;
-  `freeSlotsByAccount` carries the parts.
+- `freeSlots` — the sum of the MEASURED free slots only, over the accounts with headroom (a paused or
+  held account's zero is its own). When nothing is measured it is omitted and
+  `freeSlotsMeasured` is `false`: absent means unknown, never 0. The rows in `budgets[]` keep their
+  numbers.
+- `freeSlotsByHarness` — the sum over the harness's visible accounts that are not on hold (an
+  unmeasured zero is left out); `freeSlotsByAccount` carries the parts.
 - `hiddenFromAgents` — the rows of accounts switched off (owner API only).
 
 The MCP tool forwards `budgets`, `freeSlotsByAccount` and the recommendation `account` /
 `accountLabel`; never `limits`, owner labels or `hiddenFromAgents`. The check-in report has one
 line per visible account.
 
-When a harness has several accounts with room, the router takes the one whose week resets first
-(its quota is lost soonest), then the one with the most room (`pickAccount`). An account without
-a weekly window sorts after accounts with a reported weekly reset; ties still use room.
+One headroom rule (`accountHasHeadroom`) serves the recommendation, the spawn router and the
+auto-switch: not on hold, not over pace, 5-hour window under 85 %, week under 95 %, startable.
+Among the accounts with headroom the order is under pace, then on pace, then a tight week; within
+that, the one whose week resets first (its quota is lost soonest), then the one with the most room
+(`pickAccount`). An account without a weekly window sorts after accounts with a reported weekly
+reset. With no account having headroom, a spawn keeps the previous order and the server logs why.
+The auto-switch (a session already stopped at its limit) still moves, to an account that is not
+exhausted (not on hold, 5-hour window and week under 100 %), and logs why; only with none of those
+does the session stay and resume at the reset.
 
 Live sessions use the managed session’s immutable account id, then the account bound to the
 transcript's configuration root (the longest matching root wins). Without either, they use the

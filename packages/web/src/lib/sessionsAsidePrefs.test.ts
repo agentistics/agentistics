@@ -109,6 +109,7 @@ describe('writeAsideGroupPrefs', () => {
       leadersOnly: false,
       tab: 'active',
       foldedTeams: [],
+      stateFilter: [],
     })
   })
 
@@ -117,6 +118,13 @@ describe('writeAsideGroupPrefs', () => {
     expect(read().tab).toBe('ended')
     expect(read().foldedTeams).toEqual(['conv-1'])
     expect(parseAsideGroupPrefs({ tab: 'nonsense', foldedTeams: [1, 'k'] })).toMatchObject({ tab: 'active', foldedTeams: ['k'] })
+  })
+
+  test('the Status filter persists like leadersOnly, and junk is dropped', () => {
+    writeAsideGroupPrefs({ stateFilter: ['you', 'writing'] })
+    expect(read().stateFilter).toEqual(['writing', 'you'])
+    expect(parseAsideGroupPrefs({ stateFilter: ['you', 'bogus', 7] }).stateFilter).toEqual(['you'])
+    expect(parseAsideGroupPrefs({}).stateFilter).toEqual([])
   })
 
   test('a partial write merges over what is already stored', () => {

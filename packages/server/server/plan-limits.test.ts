@@ -86,7 +86,7 @@ test('missing binary keeps usage but removes slots and routing eligibility', asy
   })
   expect(body.harnesses.codex?.unavailableReason).toContain('PATH')
   expect(body.freeSlotsByHarness.codex).toBe(0)
-  expect(body.freeSlots).toBe(body.freeSlotsByHarness.claude!)
+  expect(body.freeSlots).toBeUndefined() // nothing measured: no top-level number
   const rec = routeRecommendation(body.budgets, 'spec-impl')
   expect(rec.harness).toBe('claude')
   expect(rec.alternatives).not.toContain('codex')
@@ -110,7 +110,7 @@ test('when every binary is missing there are no aggregate slots or recommended w
   unlinkSync(join(dir, 'codex'))
   unlinkSync(join(dir, 'claude'))
   const body = await spawnabilityBudget(Date.now())
-  expect(body.freeSlots).toBe(0)
+  expect(body.freeSlots).toBeUndefined()
   expect(body.freeSlotsByHarness).toEqual({ claude: 0, codex: 0 })
   expect(body.limits).toHaveLength(2)
   expect(routeRecommendation(body.budgets, 'spec-impl')).toMatchObject({
@@ -309,6 +309,35 @@ test('pacing pools are per harness: Claude over does not remove Codex slots', as
   expect(rec.cadence.parallel).toBe(1)
 })
 
+test('a pause of one account is not the payload pause, and an unmeasured zero is not a free-slot total', async () => {
+  const store = createHarnessAccounts({ file: join(dir, 'accounts.json'), probe: async () => { throw new Error('No probe') } })
+  __setHarnessAccountsForTest(store)
+  const { account: hot } = await store.bind(join(dir, 'r1'), { harness: 'codex', key: 'hot', label: 'Hot' })
+  const { account: calm } = await store.bind(join(dir, 'r2'), { harness: 'codex', key: 'calm', label: 'Calm' })
+  const now = Date.parse('2026-11-28T16:00:00Z')
+  const hour = 3_600_000
+  const record = (account: string, used: number, at: number) => ingestPlanLimits({
+    harness: 'codex', account, plan: 'Plus', updatedAt: at, source: 'codex-rollout',
+    windows: [{ kind: '5h', usedPct: 48, resetsAt: now + 4 * hour }, { kind: 'week', usedPct: used, resetsAt: now + 20 * hour }],
+  })
+  await record(hot.id, 60, now - hour)
+  await record(hot.id, 91, now)
+  await record(calm.id, 20, now)
+  const live = [{ id: 'w1', harness: 'codex' as const, account: calm.id, model: 'unknown', burnPctPerHour: 0 }]
+  const body = await planLimitsPayload(undefined, now, live)
+  expect(body.budgets.find(b => b.account === hot.id)).toMatchObject({ paceStatus: 'over' })
+  expect(body.budgets.find(b => b.account === hot.id)!.pauseUntil).toBeDefined()
+  expect(body.budgets.find(b => b.account === calm.id)).toMatchObject({ freeSlots: 0, freeSlotsMeasured: false, suggestedParallel: 1 })
+  expect(body.pauseUntil).toBeUndefined()
+  expect(body.freeSlotsByAccount[calm.id]).toBeUndefined()
+  expect(body.freeSlots).toBeUndefined()
+  const agent = planLimitsTool({ kind: 'spec-impl' }, body)
+  expect(agent.recommendation).toMatchObject({ account: calm.id, cadence: { parallel: 1 } })
+  expect(agent).not.toHaveProperty('pauseUntil')
+  expect(agent).not.toHaveProperty('freeSlots')
+  expect(agent.budgets.find((b: { account: string }) => b.account === calm.id)).not.toHaveProperty('freeSlots')
+})
+
 test('aggregate free slots ignore held plans', async () => {
   const now = Date.parse('2026-11-10T20:00:00Z')
   const hour = 3_600_000
@@ -324,7 +353,7 @@ test('aggregate free slots ignore held plans', async () => {
   await record('codex', 10, 35)
   const body = await planLimitsPayload(undefined, now)
   expect(body.freeSlotsByHarness.claude).toBe(0)
-  expect(body.freeSlots).toBe(body.freeSlotsByHarness.codex ?? 0)
+  expect(body.freeSlots).toBeUndefined()
 })
 
 test('notices fire once per threshold, the 100% one names an alternative with room', async () => {
@@ -404,7 +433,7 @@ test('unavailable current accounts disappear from agent budgets, slots, sessions
   expect(body.hiddenFromAgents.map(b => b.harness)).toEqual(['claude'])
   expect(body.readings.map(r => r.harness).sort()).toEqual(['claude', 'codex'])
   expect(body.freeSlotsByHarness.claude).toBeUndefined()
-  expect(body.freeSlots).toBe(body.freeSlotsByHarness.codex!)
+  expect(body.freeSlots).toBeUndefined()
   expect(body.liveSessions).toEqual([])
   const rec = routeRecommendation(body.budgets, 'spec-impl')
   expect(rec.harness).toBe('codex')
@@ -415,7 +444,7 @@ test('unavailable current accounts disappear from agent budgets, slots, sessions
   await store.setAvailable('codex', 'codex-login', false)
   const hidden = await planLimitsPayload(undefined, now)
   expect(hidden.budgets).toEqual([])
-  expect(hidden.freeSlots).toBe(0)
+  expect(hidden.freeSlots).toBeUndefined()
   expect(hidden.freeSlotsByHarness).toEqual({})
   expect(hidden.pauseUntil).toBeUndefined()
   expect(routeRecommendation(hidden.budgets, 'spec-impl').harness).toBeNull()
@@ -474,7 +503,7 @@ test('disabled account stays hidden through probe timeout, restart, error and su
   const assertHidden = async () => {
     const body = await planLimitsPayload(undefined, now, [{ id: 'disabled-session', harness: 'claude', model: 'opus', burnPctPerHour: 1 }])
     expect(body.budgets).toEqual([])
-    expect(body.freeSlots).toBe(0)
+    expect(body.freeSlots).toBeUndefined()
     expect(body.freeSlotsByHarness).toEqual({})
     expect(body.liveSessions).toEqual([])
     expect(body.hiddenFromAgents.map(b => b.harness)).toEqual(['claude'])
@@ -999,11 +1028,11 @@ test('L7: default legacy labels do not duplicate real #1; hidden rows do not ski
 test('L8: MCP fallback sums free slots per harness and excludes held accounts', () => {
   const now = now0()
   const mk = (harness: 'claude' | 'codex', account: string, freeSlots: number, status: 'ok' | 'hold' = 'ok') => ({
-    harness, account, freeSlots, status, fiveHourPct: 0, weekPct: 0, weekResetsAt: now + H,
+    harness, account, freeSlots, freeSlotsMeasured: true, status, fiveHourPct: 0, weekPct: 0, weekResetsAt: now + H,
   })
   const result = planLimitsTool(undefined, { budgets: [mk('claude', 'a', 2), mk('claude', 'b', 3), mk('claude', 'held', 9, 'hold'), mk('codex', 'c', 4)] })
   expect(result.freeSlotsByHarness).toEqual({ claude: 5, codex: 4 })
-  expect(result.freeSlots).toBe(5)
+  expect(result.freeSlots).toBe(9)
 })
 
 test('C2 LOW L1: a transcript that appears on the second poll does not drop that sample\'s burn', async () => {

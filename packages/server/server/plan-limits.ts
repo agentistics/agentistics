@@ -16,7 +16,7 @@ import { readFile, readdir, stat, writeFile, rename, mkdir } from 'node:fs/promi
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { watch as fsWatch } from 'node:fs'
 import {
-  accountProfileKey, agentVisible, alternativeWithRoom, harnessAggregate, HARNESS_LABELS, HARNESS_ORDER, meterDiscontinuity, newerLimits, parseClaudeRateLimitEvent,
+  accountProfileKey, agentVisible, alternativeWithRoom, freeSlotTotals, HARNESS_LABELS, HARNESS_ORDER, meterDiscontinuity, newerLimits, parseClaudeRateLimitEvent,
   parseCodexRateLimits, planBudget, planPace, planThresholdNotices, registeredPlanLabel, resetNoticesFor, scopeForModel, scopeIds, withPlanLabel, yieldStaleRows,
   type HarnessId,
   type LivePlanSession, type PlanLimits, type PlanNoticeState, type PlanThresholdNotice, type ScopeBudget,
@@ -813,7 +813,9 @@ export interface PlanLimitsPayload {
   hiddenFromAgents: AccountBudgetRow[]
   /** Owner-only in-memory history, including accounts hidden from agents. Times are epoch ms. */
   readings: { account: string; harness: HarnessId; points: HistoryPoint[] }[]
-  freeSlots: number
+  /** The sum of the MEASURED free slots; absent when nothing was measured (`freeSlotTotals`). */
+  freeSlots?: number
+  freeSlotsMeasured: boolean
   freeSlotsByHarness: Partial<Record<HarnessId, number>>
   freeSlotsByAccount: Record<string, number>
   /** Live sessions of a harness whose account could not be resolved; each is counted conservatively in every budget of that harness. */
@@ -1057,13 +1059,13 @@ export async function planLimitsPayload(
       registered.push({ harness: h, account, plan, accountLabel: labelOf(h, account) })
     }
   }
-  const aggregates = harnessAggregate(budgets)
-  const freeSlotsByHarness = Object.fromEntries(aggregates.map(a => [a.harness, a.freeSlots])) as Partial<Record<HarnessId, number>>
-  const freeSlotsByAccount = Object.fromEntries(budgets.map(b => [b.account, b.freeSlots ?? 0]))
-  // A caller choosing a harness must not be blocked by another harness's exhausted plan.
-  const open = aggregates.filter(a => spawnability[a.harness]?.spawnable !== false && a.status !== 'hold')
-  const freeSlots = open.length ? Math.max(...open.map(a => a.freeSlots)) : 0
-  const pauseUntil = budgets.map(b => b.pauseUntil).filter((v): v is number => v !== undefined).sort((a, b) => a - b)[0]
+  const { total: freeSlots, measured: freeSlotsMeasured, byHarness: freeSlotsByHarness, byAccount: freeSlotsByAccount } = freeSlotTotals(budgets)
+  // The payload's pause is the whole fleet's: one account's pause stays on its row while another can take work.
+  const usable = budgets.filter(b => b.spawnable !== false && !b.yieldsTo && b.plan !== 'unregistered' && !b.stale)
+  const pauses = usable.some(b => b.pauseUntil === undefined)
+    ? []
+    : budgets.map(b => b.pauseUntil).filter((v): v is number => v !== undefined)
+  const pauseUntil = pauses.sort((a, b) => a - b)[0]
   const unassignedLive: Partial<Record<HarnessId, number>> = {}
   for (const s of resolvedSessions) if (!s.account && s.harness) unassignedLive[s.harness] = (unassignedLive[s.harness] ?? 0) + 1
   const publicLiveSessions = resolvedSessions
@@ -1104,7 +1106,7 @@ export async function planLimitsPayload(
     if (why) publicHarnesses[h] = { spawnable: false, unavailableReason: why }
   }
   const unmeasured = agentVisible(limits, visibility).filter(l => l.unmeasuredReason).map(l => ({ harness: l.harness, account: l.account, status: 'hold' as const, reason: l.unmeasuredReason! }))
-  return { harnesses: publicHarnesses, limits, registered, budgets, unmeasured, hiddenFromAgents, readings, freeSlots, freeSlotsByHarness, freeSlotsByAccount, unassignedLive, liveSessions: publicLiveSessions, ...(pauseUntil !== undefined ? { pauseUntil } : {}), now: nowMs }
+  return { harnesses: publicHarnesses, limits, registered, budgets, unmeasured, hiddenFromAgents, readings, ...(freeSlots !== undefined ? { freeSlots } : {}), freeSlotsMeasured, freeSlotsByHarness, freeSlotsByAccount, unassignedLive, liveSessions: publicLiveSessions, ...(pauseUntil !== undefined ? { pauseUntil } : {}), now: nowMs }
 }
 
 /**

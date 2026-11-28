@@ -201,6 +201,35 @@ export async function withPassagem<T extends { taskId?: string }>(i: T, handoff:
   }
 }
 
+/** Harnesses the agentistics browser tools are never registered for (docs/browser.md, "Per-harness support"). */
+const NO_BROWSER_TOOLS: ReadonlySet<string> = new Set(['hermes'])
+
+export interface ContextBrowserDeps {
+  capable?: boolean
+  preference?: () => Promise<boolean | undefined>
+  binFound?: () => boolean
+}
+
+/**
+ * Whether the briefing may name the built-in browser: exactly the refusals the tools have — the exposure
+ * profile and the person's switch (`browserAllowed`, applied by `index.ts` before every `/api/browser/*`),
+ * no browser executable (`findBrowserBin`, the host's own lookup) and a harness without the tools. A check
+ * that cannot answer promises nothing. Never throws.
+ */
+export async function resolveContextBrowser(harness: string, deps: ContextBrowserDeps = {}): Promise<Pick<ContextInput, 'browser'>> {
+  if (NO_BROWSER_TOOLS.has(harness)) return {}
+  try {
+    const { browserAllowed } = await import('../browser/browser-gate')
+    const capable = deps.capable ?? (await import('../exposure')).CAPS.localShell
+    const preference = deps.preference ?? (async () => (await (await import('../preferences')).readPreferences()).browserEnabled)
+    if (!browserAllowed(capable, await preference())) return {}
+    const found = deps.binFound ? deps.binFound() : (await import('../browser/browser-bin')).findBrowserBin().found
+    return found ? { browser: true } : {}
+  } catch {
+    return {}
+  }
+}
+
 export function buildSpawnContext(i: Omit<ContextInput, 'harnesses' | 'specSkills'> & { harnesses?: readonly string[]; specSkills?: readonly string[]; harness?: string }): NonNullable<SpawnRequest['context']> {
   const full: ContextInput = {
     ...i,

@@ -31,13 +31,31 @@ function glyph(kind: LineStatusKind): ReactNode {
       return <><path d="M3 4.5a2 2 0 012-2h8a2 2 0 012 2v6a2 2 0 01-2 2H8l-3.5 3v-3H5a2 2 0 01-2-2z" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" /><circle cx="9" cy="7.5" r="1.2" fill="currentColor" /></>
     case 'workers':
       return <Users x={1} y={1} width={16} height={16} aria-hidden />
+    // An OPENED envelope: already read, nothing to answer (never the bubble-with-a-dot of 'you').
+    case 'notice':
+      return <path d="M2.5 7.5L9 2.5l6.5 5V14a1.5 1.5 0 01-1.5 1.5H4A1.5 1.5 0 012.5 14zM2.5 7.5L9 12l6.5-4.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
     case 'fell':
       return <><circle cx="9" cy="9" r="7" fill="none" stroke="currentColor" strokeWidth="1.8" /><path d="M7 6v6M11 6v6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></>
     case 'ended':
       return <><circle cx="9" cy="9" r="7" fill="none" stroke="currentColor" strokeWidth="1.8" /><path d="M5.5 9.2l2.4 2.3 4.6-4.8" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></>
     case 'idle':
       return <circle cx="9" cy="9" r="4" fill="none" stroke="currentColor" strokeWidth="1.8" />
+    default: {
+      // A new kind with no glyph fails the type check here instead of drawing an empty slot.
+      const unhandled: never = kind
+      return unhandled
+    }
   }
+}
+
+/** The bare glyph in its colour, no tooltip — what a menu option naming this state draws beside its
+ *  words (the list's "Status" filter), so the option and the row wear the same icon. */
+export function LineStatusGlyph({ kind, size = 14 }: { kind: LineStatusKind; size?: number }) {
+  return (
+    <svg viewBox="0 0 18 18" width={size} height={size} aria-hidden focusable="false" style={{ color: LINE_STATUS_COLOR[kind], flexShrink: 0 }}>
+      {glyph(kind)}
+    </svg>
+  )
 }
 
 export interface LineStatusIconProps {

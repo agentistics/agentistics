@@ -22,6 +22,8 @@
  * that need it most (SESSAO.MENU-ENCERRAR, owner 2026-11-17).
  */
 
+import type { LineStatusKind } from '@agentistics/core'
+
 export interface RowVerb {
   action: string
   label: string
@@ -47,6 +49,10 @@ export interface RowVerb {
   icon?: string
   /** Red, destructive. */
   danger?: boolean
+  /** Draws the row's live-state ICON (the very glyph `LineStatusIcon` draws) before the label. */
+  statusKind?: LineStatusKind
+  /** A multi-select toggle: picking it keeps the menu open (the "Status" filter). */
+  keepOpen?: boolean
 }
 
 /** Tallest a fixed menu may be, in CSS px. `innerHeight` is ALREADY in CSS px: `zoomGeometry.ts`
