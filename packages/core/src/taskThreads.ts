@@ -51,6 +51,11 @@ export function canSessionOpenThread(kind: ThreadKind): boolean {
   return SESSION_THREAD_KINDS.includes(kind)
 }
 
+/** The one shape of a thread id. A `notice` picks its id before the thread exists (it is typed in first). */
+export function newThreadId(): string {
+  return `th-${crypto.randomUUID().replace(/-/g, '').slice(0, 10)}`
+}
+
 export interface ThreadParticipant {
   /** The managed session id (verified — see `session-identity.ts` on the server). */
   sessionId: string

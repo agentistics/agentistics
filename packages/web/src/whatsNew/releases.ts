@@ -10,6 +10,19 @@ export interface Line { pt: string; en: string }
 export interface ReleaseNotes { features: Line[]; fixes: Line[] }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.233.1': {
+    features: [],
+    fixes: [
+      {
+        pt: 'Quando um aviso entre sessões não chega a quem deveria, o Agentask não cria mais um tópico "Aviso" para ele.',
+        en: 'When a notice between sessions does not reach its recipient, Agentask no longer creates a "Notice" topic for it.',
+      },
+      {
+        pt: 'Uma sessão que só leu um aviso de outra não é mais sugerida para encerrar na revisão de sessões ociosas.',
+        en: 'A session that only read a notice from another one is no longer suggested for closing in the idle sessions review.',
+      },
+    ],
+  },
   '2.233.0': {
     features: [
       {

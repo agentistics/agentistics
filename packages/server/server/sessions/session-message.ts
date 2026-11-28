@@ -13,7 +13,7 @@
  * injected so the rules are testable with a fake host.
  */
 
-import { noticeInstruction, resolveSessionForGroup, type NoticeThreadRef } from '@agentistics/core'
+import { newThreadId, noticeInstruction, resolveSessionForGroup,type NoticeThreadRef } from '@agentistics/core'
 import type { FleetRowForGroups } from './session-groups-web'
 import { noteMessageTo } from './last-message'
 import { intermediateNote, judgeHandback, type HandbackVerdict } from './handback-intent'
@@ -63,7 +63,7 @@ export interface MessageDeps {
    * Record the mirror comment on the board. With `newThread` (kind=notice) the comment OPENS a thread and the
    * reply names it, so the receiver can be told where its reaction goes.
    */
-  comment: (taskId: string, c: { author: string; body: string; subtaskId?: string; kind?: 'handback' | 'block'; session: string; message?: { to: string; kind: MessageKind; intermediate?: boolean }; newThread?: { title: string; kind: 'notice' } }) => Promise<{ ok: boolean; threadId?: string }>
+  comment: (taskId: string, c: { author: string; body: string; subtaskId?: string; kind?: 'handback' | 'block'; session: string; message?: { to: string; kind: MessageKind; intermediate?: boolean }; newThread?: { id: string; title: string; kind: 'notice' } }) => Promise<{ ok: boolean; threadId?: string }>
   /** `handback` from a session filed on a subtask: move that subtask in_progress → in_review. */
   /**
    * Move the subtask to review. ENTREGA.GARANTIDA S2a: resolves `{ held }` — the guard's own sentence — when the store REFUSED
@@ -166,24 +166,12 @@ export async function sendSessionMessage(
 
   const filed = await deps.senderTask(senderId).catch((): SenderTask => ({}))
   let mirrored = false
-  // A NOTICE is recorded first, as a THREAD on the sender's task, so the text typed into the receiver can
-  // name the one place a reaction goes (owner, 27/11: the reply belongs in the notice's thread, never in a
-  // turn addressed to the person). No task, or the board refused: the notice still goes, minus the thread.
-  let noticeThread: NoticeThreadRef | undefined
-  if (kind === 'notice' && filed.taskId) {
-    const res = await deps.comment(filed.taskId, {
-      author: `session:${senderId.slice(0, 8)}`,
-      body,
-      ...(filed.subtaskId ? { subtaskId: filed.subtaskId } : {}),
-      session: senderId,
-      message: { to: target.id, kind },
-      newThread: { title: noticeThreadTitle(body), kind: 'notice' },
-    }).catch((): { ok: boolean; threadId?: string } => ({ ok: false }))
-    mirrored = res.ok
-    if (res.ok && res.threadId) noticeThread = { taskId: filed.taskId, threadId: res.threadId }
-  }
+  // The text typed into a NOTICE's receiver names the one place a reaction goes: a thread on the sender's
+  // task (owner, 27/11: the reply belongs there, never in a turn addressed to the person). Only the ID is
+  // chosen here — the thread is opened AFTER delivery, so the board never shows a notice nobody received.
+  const planned: NoticeThreadRef | undefined = kind === 'notice' && filed.taskId ? { taskId: filed.taskId, threadId: newThreadId() } : undefined
 
-  const typed = kind === 'notice' ? `${body}\n${noticeInstruction(noticeThread)}` : body
+  const typed = kind === 'notice' ? `${body}\n${noticeInstruction(planned)}` : body
   const sent = await deps.prompt(target.id, `${messageHeader(senderId, kind)}\n${typed}`, { from: senderId, kind })
   if (!sent.ok) {
     // Three different facts, three different answers: a dialog is open (nothing was typed — retry
@@ -196,6 +184,21 @@ export async function sendSessionMessage(
   }
   lastSent.set(pair, t)
   noteMessageTo(target.id, t, { from: senderId, kind })
+
+  // Delivered: now record the notice. A board refusal does not undo the delivery.
+  let noticeThread: NoticeThreadRef | undefined
+  if (planned) {
+    const res = await deps.comment(planned.taskId, {
+      author: `session:${senderId.slice(0, 8)}`,
+      body,
+      ...(filed.subtaskId ? { subtaskId: filed.subtaskId } : {}),
+      session: senderId,
+      message: { to: target.id, kind },
+      newThread: { id: planned.threadId, title: noticeThreadTitle(body), kind: 'notice' },
+    }).catch((): { ok: boolean; threadId?: string } => ({ ok: false }))
+    mirrored = res.ok
+    if (res.ok && res.threadId) noticeThread = { taskId: planned.taskId, threadId: res.threadId }
+  }
 
   let held: { held: string; code: string; missing: string[] } | undefined
   // FLUXO.AVISOS 8: an `awaiting` handback — or one whose text says it is part N of M — is one slice of a longer piece. It is

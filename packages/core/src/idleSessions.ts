@@ -5,8 +5,11 @@
  * session stopped waiting on them. A session working on its own for hours is not idle, and one
  * asking for approval is BLOCKED on the user, which is a different notice. An unknown last message
  * is never a candidate — suggesting to end a session on a guessed clock is suggesting to end work.
+ * A turn that only reacted to a notice from another session is not a wait on the person either
+ * (`isAfterNotice`), so offering to end it would be asking them about a notice.
  */
 import { sessionIdentityKey } from './sessionGroups'
+import { isAfterNotice } from './waitingOnWorkers'
 
 export interface IdleRowInput {
   id: string
@@ -20,6 +23,8 @@ export interface IdleRowInput {
   rssBytes?: number | null
   cpuPercent?: number | null
   contextFraction?: number | null
+  /** The finished turn only reacted to a notice — see `OwnerWaitRow.afterNotice`. */
+  afterNotice?: boolean
 }
 
 export interface IdleOptions {
@@ -47,7 +52,7 @@ export function idleCandidates(rows: readonly IdleRowInput[], o: IdleOptions): I
   const threshold = o.underPressure ? o.pressureThresholdMs : o.thresholdMs
   const out: IdleCandidate[] = []
   for (const row of rows) {
-    if (!row.managed || row.state !== 'waiting') continue
+    if (!row.managed || row.state !== 'waiting' || isAfterNotice(row)) continue
     if (typeof row.lastUserMessageAt !== 'number' || !Number.isFinite(row.lastUserMessageAt)) continue
     const idleMs = o.now - row.lastUserMessageAt
     if (idleMs < threshold) continue

@@ -23,6 +23,7 @@ export function toIdleRow(r: ControlSession, finishedTasks: readonly string[]): 
     rssBytes: r.rssBytes ?? null,
     cpuPercent: r.cpuPercent ?? null,
     contextFraction: r.context?.fraction ?? null,
+    ...(r.afterNotice ? { afterNotice: true as const } : {}),
   }
 }
 

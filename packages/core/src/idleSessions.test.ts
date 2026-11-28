@@ -17,6 +17,9 @@ describe('idleCandidates', () => {
       expect(idleCandidates([row({ state })], opts)).toEqual([])
     }
   })
+  it('never takes a row whose finished turn only reacted to a notice', () => {
+    expect(idleCandidates([row({ afterNotice: true })], { ...opts, underPressure: true })).toEqual([])
+  })
   it('never takes an external row', () => {
     expect(idleCandidates([row({ managed: false })], opts)).toEqual([])
   })
