@@ -48,7 +48,7 @@ export const claudeProjectDir = (cwd: string): string => cwd.replace(/[^a-zA-Z0-
 export type SwitchRefusal =
   | SpawnAccountRefusal
   | 'switch_unsupported' | 'no_conversation' | 'same_account' | 'not_running_here' | 'no_transcript' | 'no_target'
-  | 'harness_unavailable' | 'in-use'
+  | 'harness_unavailable' | 'in-use' | 'self_switch'
 
 /** One copy: a file, or a directory copied recursively. Never a move. */
 export interface SwitchCopy { from: string; to: string; kind: 'file' | 'dir' }
@@ -367,8 +367,23 @@ export function decideSwitch(o: {
 export function switchStatus(reason: SwitchRefusal): 403 | 404 | 409 | 422 {
   if (reason === 'account_unavailable') return 403
   if (reason === 'no_target') return 404
-  if (reason === 'account_retired' || reason === 'account_signed_out' || reason === 'not_running_here' || reason === 'no_transcript' || reason === 'in-use') return 409
+  if (reason === 'account_retired' || reason === 'account_signed_out' || reason === 'not_running_here' || reason === 'no_transcript' || reason === 'in-use' || reason === 'self_switch') return 409
   return 422
+}
+
+/**
+ * Is the session asking to switch the one being switched? Switching ends the target's process, so a
+ * session that switches itself kills its own command and is left with no successor. The caller's own
+ * CONVERSATION counts too: an older row of it names the same session.
+ */
+export function switchesItself(
+  rows: readonly { id: string; conversationId?: string }[],
+  target: { id: string; conversationId?: string },
+  callerSessionId: string,
+): boolean {
+  if (target.id === callerSessionId) return true
+  const conversation = rows.find(r => r.id === callerSessionId)?.conversationId
+  return !!conversation && conversation === target.conversationId
 }
 
 /** The sentence for a refusal, in the caller's language. Spawn-account refusals reuse their own words. */
@@ -395,6 +410,13 @@ export function switchMessage(reason: SwitchRefusal, detail: string, lang: 'en' 
     case 'in-use':
       return pt ? 'Esta sessão está em uso agora: tente a troca de conta de novo quando isso terminar. Nada mudou.'
         : 'This session is in use right now: try the account switch again once that ends. Nothing changed.'
+    case 'self_switch': {
+      // `detail` is "<harness> <account>": the two values of the command that works instead.
+      const [harness, account] = detail.split(' ')
+      const command = `agentop session ${harness} --handoff --account ${account} --bg -p "<briefing>"`
+      return pt ? `Uma sessão não pode trocar a própria conta: a troca reinicia o processo e encerra quem pediu. Nada mudou. Passe o trabalho para uma sessão nova na outra conta: ${command}`
+        : `A session cannot switch its own account: the switch restarts the process and ends whoever asked. Nothing changed. Hand the work to a new session on the other account instead: ${command}`
+    }
     case 'no_target':
       return pt ? 'Essa sessão não existe mais. Atualize a lista.' : 'That session no longer exists. Refresh the list.'
     default:

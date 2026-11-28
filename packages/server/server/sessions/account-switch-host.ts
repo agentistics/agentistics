@@ -18,7 +18,7 @@ import { HARNESS_LABELS, type HarnessId } from '@agentistics/core'
 import type { ResumeSessionRequest, SpawnSessionRequest, SpawnSessionResult, SwitchAccountRequest } from '@agentistics/tui/control'
 import {
   crossSwitchPrompt, decideCrossSwitch, decideSwitch, planSwitchCopies, startFailureSentence, switchFallbackMessage,
-  switchLostMessage, switchMessage, switchStatus,
+  switchesItself, switchLostMessage, switchMessage, switchStatus,
   type SummaryTurn, type SwitchRefusal,
 } from './account-switch'
 import { accountLabel, executeCopies, findSourceFiles, readLimitState, resolveRoot, startableHere } from './account-switch-io'
@@ -117,6 +117,10 @@ export async function switchSessionAccountImpl(req: SwitchAccountRequest, deps: 
   const row = rows.find(m => m.id === req.id)
   if (!row) return refuse('not_running_here', '', lang)
   const harness = row.harness as HarnessId
+  // Before anything else, on both paths (same harness or another): each one ends this row's process.
+  if (req.callerSessionId && switchesItself(rows, row, req.callerSessionId)) {
+    return refuse('self_switch', `${req.harness ?? harness} ${req.accountId}`, lang)
+  }
   if (req.harness && req.harness !== harness) return crossHarnessSwitch(row, rows, req, deps, io)
   // A session something live is using is idle between turns: ending it for a switch would cut that off. The switch waits
   // (the auto-switch tries again on its next tick; a person is told, in words, that it is deferred) — never a kill mid-use.

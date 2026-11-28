@@ -14,6 +14,10 @@ export const RELEASES: Record<string, ReleaseNotes> = {
     features: [],
     fixes: [
       {
+        pt: 'Uma sessão que pedia para trocar a própria conta era encerrada na hora e deixava o trabalho dela sem ninguém. Agora o pedido é recusado, nada muda, e a resposta mostra como passar o trabalho para uma sessão nova na outra conta.',
+        en: 'A session that asked to switch its own account was ended on the spot and left its work with nobody. The request is now refused, nothing changes, and the answer shows how to hand the work to a new session on the other account.',
+      },
+      {
         pt: 'Quando um aviso entre sessões não chega a quem deveria, o Agentask não cria mais um tópico "Aviso" para ele.',
         en: 'When a notice between sessions does not reach its recipient, Agentask no longer creates a "Notice" topic for it.',
       },
