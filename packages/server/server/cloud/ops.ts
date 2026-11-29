@@ -5,7 +5,8 @@
  * The device code, both tokens and the private keys never leave this process.
  */
 import { randomUUID } from 'node:crypto'
-import { CloudError, MachineClient, PairingRequiredError, type CloudFetch } from './client'
+import { CloudError, MachineClient, PairingRequiredError, type CloudFetch, type LoopbackStart } from './client'
+import { isCode, isState } from './loopback'
 import { CloudStoreError, loadCredential, loadOrCreateIdentity, publicIdentity, removeCredential, type SealedStore } from './identity'
 import { normalizeCloudUrl } from './url'
 
@@ -19,12 +20,16 @@ export interface CloudDeps {
   now?: () => number
 }
 
-export const CLOUD_OPS = ['cloud-login-start', 'cloud-login-poll', 'cloud-status', 'cloud-logout'] as const
+export const CLOUD_OPS = ['cloud-login-start', 'cloud-login-par', 'cloud-login-exchange', 'cloud-login-poll', 'cloud-status', 'cloud-logout'] as const
 export type CloudOp = (typeof CLOUD_OPS)[number]
 
 /** Pairings waiting for the person's approval: in memory only, gone with the code or a restart. */
 const MAX_PENDING = 4
 const pending = new Map<string, { client: MachineClient; deviceCode: string; url: string; expiresAt: number }>()
+/** (1.5) Loopback pairings waiting for the browser's code; the PKCE verifier lives here and nowhere else. */
+const pendingLoopback = new Map<string, { client: MachineClient; start: LoopbackStart; url: string; expiresAt: number }>()
+const OS_TOKEN = /^[A-Za-z0-9._-]{1,32}$/
+const osOf = (v: unknown): { os?: string } => (typeof v === 'string' && OS_TOKEN.test(v) ? { os: v } : {})
 
 const refuse = (code: string, sentence: string): CloudReply => ({ ok: false, code, sentence })
 
@@ -46,10 +51,13 @@ export async function handleCloudOp(op: CloudOp, header: Record<string, unknown>
   const client = (url: string) => new MachineClient({ cloudUrl: url, store, ...(deps.fetch ? { fetch: deps.fetch } : {}), now })
   let url = ''
   try {
-    if (op === 'cloud-login-start') {
+    if (op === 'cloud-login-start' || op === 'cloud-login-par') {
       const target = normalizeCloudUrl(header.url)
       const name = typeof header.name === 'string' ? header.name.trim() : ''
       if (!target || !name || name.length > 80) return refuse('bad-request', 'bad request')
+      const port = Number(header.port)
+      const state = typeof header.state === 'string' ? header.state : ''
+      if (op === 'cloud-login-par' && (!Number.isInteger(port) || port < 1024 || port > 65535 || !isState(state))) return refuse('bad-request', 'bad request')
       url = target
       const existing = await loadCredential(store)
       if (existing) {
@@ -64,7 +72,15 @@ export async function handleCloudOp(op: CloudOp, header: Record<string, unknown>
         url = target
       }
       const c = client(url)
-      const start = await c.startPairing({ name })
+      if (op === 'cloud-login-par') {
+        const start = await c.startLoopback({ name, ...osOf(header.os), redirectUri: `http://127.0.0.1:${port}/cb`, state })
+        for (const [h, p] of pendingLoopback) if (p.expiresAt <= now()) pendingLoopback.delete(h)
+        while (pendingLoopback.size >= MAX_PENDING) pendingLoopback.delete(pendingLoopback.keys().next().value!)
+        const handle = randomUUID()
+        pendingLoopback.set(handle, { client: c, start, url, expiresAt: now() + start.expiresIn * 1000 })
+        return { ok: true, handle, authorizationUrl: start.authorizationUrl, expiresIn: start.expiresIn }
+      }
+      const start = await c.startPairing({ name, ...osOf(header.os) })
       for (const [h, p] of pending) if (p.expiresAt <= now()) pending.delete(h)
       while (pending.size >= MAX_PENDING) pending.delete(pending.keys().next().value!)
       const handle = randomUUID()
@@ -77,6 +93,18 @@ export async function handleCloudOp(op: CloudOp, header: Record<string, unknown>
         expiresIn: start.expiresIn,
         interval: start.interval,
       }
+    }
+
+    if (op === 'cloud-login-exchange') {
+      const handle = typeof header.handle === 'string' ? header.handle : ''
+      const code = typeof header.code === 'string' ? header.code : ''
+      const p = pendingLoopback.get(handle)
+      if (!p) return refuse('no_pairing', 'That sign-in is no longer waiting (the service may have restarted). Run `agentop cloud login` again.')
+      if (!isCode(code)) return refuse('bad-request', 'bad request')
+      url = p.url
+      // One try: a code is single-use whatever the answer.
+      pendingLoopback.delete(handle)
+      return { ok: true, ...(await p.client.exchangeCode(code, p.start)) }
     }
 
     if (op === 'cloud-login-poll') {
@@ -99,7 +127,7 @@ export async function handleCloudOp(op: CloudOp, header: Record<string, unknown>
         const m = await client(url).getMachine()
         return {
           ok: true, connected: true, cloudUrl: url,
-          machine: { id: m.id, name: m.name, kind: m.kind, workspaceId: m.workspaceId, pairedAt: m.pairedAt, flows: m.flows },
+          machine: { id: m.id, name: m.name, kind: m.kind, os: m.os ?? null, plan: m.plan ?? null, workspaceId: m.workspaceId, pairedAt: m.pairedAt, flows: m.flows },
           signingFingerprint: local.signingFingerprint,
           envelopeFingerprint: local.envelopeFingerprint,
         }

@@ -470,7 +470,11 @@ if (command === 'cloud') {
   const { runCloud } = await import('../server/cli-cloud.ts')
   const { cloudCliIo } = await import('../server/vault/client.ts')
   const { readPreferences } = await import('../server/preferences.ts')
-  process.exit(await runCloud(args, { ...cloudCliIo(), prefs: readPreferences }))
+  // The process runner for the browser sign-in is injected here: the cloud modules spawn nothing.
+  const { openBrowser, readLoginEnv } = await import('../server/cloud/login-env.ts')
+  const { runAsync } = await import('../server/macos-processes-io.ts')
+  const loginEnv = readLoginEnv()
+  process.exit(await runCloud(args, { ...cloudCliIo(), prefs: readPreferences, loginEnv, openBrowser: (url) => openBrowser(url, loginEnv, runAsync) }))
 }
 
 if (command === 'journal') process.exit(await (await import('../server/cli-journal.ts')).runJournal(args))

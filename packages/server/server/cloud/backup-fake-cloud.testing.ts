@@ -84,12 +84,12 @@ export class FakeBackupCloud {
     expect(req.headers.get('dpop')).toBeTruthy()
 
     if (path === PATHS.machine && method === 'GET') {
-      return this.json(200, { id: this.machineId, name: 'test machine', kind: 'device', ownerUserId: randomUUID(), signingFingerprint: 'aaaa', envelopeFingerprint: 'bbbb', flows: { metrics: true, sessionTitles: true, sessionSync: true, remoteAccess: true, backup: true }, pairedAt: this.iso(), lastRefreshAt: this.iso(), revokedAt: null, workspaceId: this.workspaceId })
+      return this.json(200, { id: this.machineId, name: 'test machine', kind: 'device', os: 'linux', plan: { id: 'free', backup: { quotaBytes: 2147483648, usedBytes: 0 } }, ownerUserId: randomUUID(), signingFingerprint: 'aaaa', envelopeFingerprint: 'bbbb', flows: { metrics: true, sessionTitles: true, sessionSync: true, remoteAccess: true, backup: true }, pairedAt: this.iso(), lastRefreshAt: this.iso(), revokedAt: null, workspaceId: this.workspaceId })
     }
 
     if (path === PATHS.backupKey && method === 'GET') {
       if (!this.key) return this.json(404, { error: 'not_set' })
-      const body = { ...this.key, senderCerts: [...this.certs.values()] }
+      const body = { ...this.key, senderCerts: [...this.certs.values()], prfUserHandle: null, prfWraps: [], retiredKeys: [] }
       conforms('BackupKey', body)
       return this.json(200, body)
     }
@@ -128,7 +128,7 @@ export class FakeBackupCloud {
     if (path === PATHS.backups && method === 'GET') {
       const machine = url.searchParams.get('machine')
       const mine = this.committed().filter(s => !s.upgradeRequired && (!machine || s.machineId === machine))
-      const summary = (s: FakeSnapshot) => ({ id: s.id, machineId: s.machineId, state: 'committed', chunks: s.chunks, totalBytes: s.totalBytes, manifestBytes: s.manifestBytes, createdAt: s.createdAt, committedAt: s.committedAt })
+      const summary = (s: FakeSnapshot) => ({ id: s.id, machineId: s.machineId, state: 'committed', chunks: s.chunks, totalBytes: s.totalBytes, manifestBytes: s.manifestBytes, createdAt: s.createdAt, committedAt: s.committedAt, keyFingerprint: null, legacyKey: false })
       const out = {
         backups: mine.map(summary),
         recoverable: this.recoverable.map(r => ({ ...summary(this.snapshots.get(r.id)!), state: 'recoverable', recoverableUntil: r.recoverableUntil })),
@@ -171,7 +171,7 @@ export class FakeBackupCloud {
       if (s.upgradeRequired) return this.json(402, { error: 'upgrade_required', reason: 'This backup is in the Free recovery window: upgrade to Pro to recover it.' })
       const out = {
         id: s.id, machineId: s.machineId, state: 'committed', chunks: s.chunks, totalBytes: s.totalBytes, manifestBytes: s.manifestBytes,
-        createdAt: s.createdAt, committedAt: s.committedAt, dekWrap: s.dekWrap, chunkDigests: s.chunkDigests,
+        createdAt: s.createdAt, committedAt: s.committedAt, keyFingerprint: null, legacyKey: false, dekWrap: s.dekWrap, chunkDigests: s.chunkDigests,
         download: ['manifest', ...Array.from({ length: s.chunks }, (_, i) => String(i))].map(part => ({ part, url: `${this.blob}/${s.id}/${part}?sig=${this.now}`, headers: { 'x-download-token': 'tok' }, expiresIn: 900 })),
       }
       conforms('BackupDetail', out)

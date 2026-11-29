@@ -1,0 +1,16 @@
+{
+  "contract": "1.4.0",
+  "description": "Recovery passkeys (1.4): a ceremony is opened only with a purpose the Cloud knows and a raw 32-byte X25519 ephemeral key in base64url; anything else is refused before the backup key is even looked up.",
+  "steps": [
+    {
+      "operation": "openPrfSession",
+      "body": { "purpose": "export", "ephemeralPublicKey": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" },
+      "expect": { "status": 400, "subset": { "error": "invalid_body", "field": "purpose" } }
+    },
+    {
+      "operation": "openPrfSession",
+      "body": { "purpose": "unlock", "ephemeralPublicKey": "MCowBQYDK2VuAyEA1sacX4ATwOxt5/b1K3ADv8HVvy7iBUqn/gRQSridmnE=" },
+      "expect": { "status": 400, "subset": { "error": "invalid_body", "field": "ephemeralPublicKey" } }
+    }
+  ]
+}

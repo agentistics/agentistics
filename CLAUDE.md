@@ -70,6 +70,9 @@ packages/server/bin/cli.ts  (binary entry point — agentop)
   │                          no default URL: `AGENTISTICS_CLOUD_URL` or `preferences.cloud.url`. The CLI
   │                          is a vault client, so pairing runs in the SERVICE: `cloud-*` ops on
   │                          vault.sock → server/cloud/ (docs/cloud-pairing.md))
+  │                          PV.9b: `login` signs in through the browser (PAR + DPoP + PKCE + a one-shot 127.0.0.1
+  │                          loopback listener, contract 1.5); `--device`, SSH/headless, a 404 `loopback_disabled`
+  │                          or no browser fall back to the device flow (docs/cloud-pairing.md)
   │                          PV.4c: `agentop cloud keys setup|recover|status` (the person's backup key + 24
   │                          recovery words) and the `cloud` backup destination (`agentop backup --to cloud`,
   │                          `agentop restore cloud`): sealing, upload, unwrap and download all run in the

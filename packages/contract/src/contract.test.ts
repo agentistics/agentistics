@@ -39,6 +39,10 @@ describe('@agentistics/contract', () => {
     expect(K.contractVersion).toBe(C.CONTRACT_VERSION)
     expect(K.clientId).toBe(C.MACHINE_CLIENT_ID)
     expect(K.deviceCodeGrant).toBe(C.DEVICE_CODE_GRANT)
+    expect(K.pushedAuthorization).toEqual({ ...C.PUSHED_AUTHORIZATION, callbackErrors: [...C.PUSHED_AUTHORIZATION.callbackErrors] })
+    expect(K.osValues).toEqual([...C.OS_VALUES])
+    expect(K.pairingModes).toEqual([...C.PAIRING_MODES])
+    expect(K.plans).toEqual(C.PLANS)
     expect(K.dpop).toEqual({ ...C.DPOP })
     const { deviceCodeExpiresInS, pollIntervalS, slowDownIncrementS, accessTokenExpiresInS, refreshIdleDays, userCodeAlphabet, maxFormBytes } = K
     expect({ deviceCodeExpiresInS, pollIntervalS, slowDownIncrementS, accessTokenExpiresInS, refreshIdleDays, userCodeAlphabet, maxFormBytes }).toEqual({ ...C.PAIRING })
@@ -85,9 +89,11 @@ describe('@agentistics/contract', () => {
     expect(names.length).toBeGreaterThan(0)
     const problems: string[] = []
     for (const name of names) {
-      const fixture = (await Bun.file(join(ROOT, FIXTURE_DIR, name)).json()) as { contract: string; steps: { operation: string; body?: unknown; expect: { status: number } }[] }
+      const fixture = (await Bun.file(join(ROOT, FIXTURE_DIR, name)).json()) as { contract: string; steps?: { operation: string; body?: unknown; expect: { status: number } }[] }
       expect(fixture.contract.split('.')[0]).toBe(C.CONTRACT_VERSION.split('.')[0])
-      for (const [i, step] of fixture.steps.entries()) {
+      // (1.5) The pairing-* and machine-plan fixtures are case tables, not step lists: the pairing client's
+      // own tests read them (server/cloud/pairing-loopback.test.ts); there is no request body to validate here.
+      for (const [i, step] of (fixture.steps ?? []).entries()) {
         const op = ops.get(step.operation)
         if (!op) problems.push(`${name} step ${i}: unknown operation ${step.operation}`)
         else if (step.body !== undefined && step.expect.status < 300) {
