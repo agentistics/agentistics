@@ -13,6 +13,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { migratedSentence } from '@agentistics/vault'
 import { AGENTISTICS_DATA_DIR } from '../config'
+import { CLOUD_SEALED_KINDS, cloudSealedPath } from '../data-dir'
 import {
   allRestoreWith, becomeVaultHolder, hardenThisProcess, displayPath, ensureVaultOpen, pendingPlaintext, runMigrations, vaultExists, vaultLang,
   vaultStatus,
@@ -34,6 +35,7 @@ export async function loadVaultConsumers(): Promise<void> {
 export function sealedFiles(): string[] {
   return [
     GITHUB_BACKUP_SEALED_FILE,
+    ...CLOUD_SEALED_KINDS.map(kind => cloudSealedPath(kind)),
   ].filter(p => existsSync(p))
 }
 

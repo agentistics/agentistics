@@ -38,7 +38,7 @@ import { checkVaultPassword } from '@agentistics/core'
 import { currentVaultPassword } from './password-context'
 import { AGENTISTICS_DATA_DIR } from '../config'
 import { hostWhich } from '../host-which'
-import { underTest } from '../data-dir'
+import { cloudBackupPrefix, cloudPurpose, underTest } from '../data-dir'
 import { realProtectorIo, realSecretFs } from './io'
 import { applyHardening, loadLibc, readYamaFile, type HardeningPlatform, type HardeningReport } from './hardening'
 import { omittedSecrets } from '../backup/backup-plan'
@@ -63,6 +63,8 @@ export function displayPath(p: string): string {
 const RESTORE_ROW: Record<string, string> = {
   'github-backup': '.agentistics/github-backup.',
   'engine/provider-key': '.agentistics/provider-keys',
+  [cloudPurpose('identity')]: cloudBackupPrefix('identity'),
+  [cloudPurpose('credential')]: cloudBackupPrefix('credential'),
 }
 
 /**
