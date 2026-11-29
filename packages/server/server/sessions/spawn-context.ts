@@ -6,15 +6,14 @@
  */
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { HARNESS_LABELS } from '@agentistics/core'
 import { AGENTISTICS_DATA_DIR } from '../config'
 import { CONTEXT_TOOL_NAMES, contextBlock, contextText, type ContextInput } from './agentistics-context'
 import { availableHarnesses } from './harness-available'
 import { specificationSkillsFor } from './specification-skills'
 import type { SpawnPlan, SpawnRequest } from './types'
 
-const HARNESS_NAMES: Record<string, string> = {
-  claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI', copilot: 'Copilot', antigravity: 'Antigravity', kimi: 'Kimi', opencode: 'OpenCode',
-}
+const HARNESS_NAMES: Record<string, string> = HARNESS_LABELS
 
 /**
  * Display names of the harnesses installed here — the SAME memoized detection `/api/fleet/new` uses

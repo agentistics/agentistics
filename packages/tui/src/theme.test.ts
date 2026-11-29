@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import { HARNESS_LABELS } from '@agentistics/core'
 import { applyTheme, COLORS, currentTheme, harnessColor, harnessLabel, THEME_IDS } from './theme'
 
 afterEach(() => applyTheme('dark'))
@@ -21,7 +22,7 @@ describe('ST-04 — the palette follows the theme', () => {
 
 describe('harness names for any id the data carries', () => {
   test('the native harness and an unknown id never come back undefined', () => {
-    expect(harnessLabel('claude')).toBe('Claude')
+    expect(harnessLabel('claude')).toBe(HARNESS_LABELS.claude)
     expect(harnessLabel('agentistics')).toBe('Agentistics')
     expect(harnessLabel('some-new-cli')).toBe('some-new-cli')
     expect(typeof harnessColor('some-new-cli')).toBe('string')

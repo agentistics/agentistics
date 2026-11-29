@@ -15,5 +15,5 @@ test('an OpenCode session never reads "transcript not found": it records no comp
 })
 
 test('the sentence names the harness by its label', () => {
-  expect(compactionAbsent('codex', false)).toBe('Codex CLI does not record conversation compactions.')
+  expect(compactionAbsent('codex', false)).toBe('Codex does not record conversation compactions.')
 })

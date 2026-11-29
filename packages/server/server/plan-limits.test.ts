@@ -870,7 +870,7 @@ test('C2: one row per visible account; off accounts only in hiddenFromAgents; sl
   expect(body.hiddenFromAgents.map(b => b.account).sort()).toEqual([c2, x2].sort())
   const labels = Object.fromEntries(body.budgets.map(b => [b.account, b.accountLabel]))
   expect(labels[c1]).toBe('Work')
-  expect(labels[x1]).toMatch(/^Codex CLI #\d+$/)
+  expect(labels[x1]).toMatch(/^Codex #\d+$/)
   expect(labels[c3]).toMatch(/^Claude Code #\d+$/)
   // Σ over the harness's visible accounts, with the parts alongside.
   expect(Object.keys(body.freeSlotsByAccount).sort()).toEqual([c1, c3, x1].sort())
@@ -1019,10 +1019,10 @@ test('L7: default legacy labels do not duplicate real #1; hidden rows do not ski
     windows: [{ kind: 'week', usedPct: 10, resetsAt: now + 24 * H }] })
   const body = await planLimitsPayload(undefined, now)
   const labels = Object.fromEntries([...body.budgets, ...body.hiddenFromAgents].map(b => [b.account, b.accountLabel]))
-  expect(labels[first.id]).toBe('Codex CLI #1')
-  expect(labels[second.id]).toBe('Codex CLI #2')
+  expect(labels[first.id]).toBe('Codex #1')
+  expect(labels[second.id]).toBe('Codex #2')
   // BILLING.SIMPLE §7.3: beside other rows the legacy meter never wears the bare harness name.
-  expect(labels.default).toBe('Codex CLI #3')
+  expect(labels.default).toBe('Codex #3')
 })
 
 test('L8: MCP fallback sums free slots per harness and excludes held accounts', () => {
@@ -1430,7 +1430,7 @@ describe('a `default` meter beside identified accounts (BILLING.SIMPLE §7)', ()
     expect(body.limits.map(l => l.account)).toEqual(['acc_codex000001'])
     expect(body.limits[0]!.plan).toBe('ChatGPT Plus')
     expect(body.registered).toEqual([])
-    expect(body.budgets.map(b => [b.account, b.accountLabel])).toEqual([['acc_codex000001', 'Codex CLI']])
+    expect(body.budgets.map(b => [b.account, b.accountLabel])).toEqual([['acc_codex000001', 'Codex']])
   })
 
   test('a nameless `root:` fallback beside the one real account is not a second account', async () => {
@@ -1440,7 +1440,7 @@ describe('a `default` meter beside identified accounts (BILLING.SIMPLE §7)', ()
     writeFileSync(join(dir, 'accounts.json'), JSON.stringify({ version: 2, bindings: {}, segments: {}, accounts: [real, ghost] }))
     await ingestPlanLimits({ harness: 'codex', account: 'acc_real0000001', windows: [{ kind: 'week', usedPct: 10, resetsAt: now + 72 * H }], updatedAt: now, source: 'codex-rollout' })
     const body = await planLimitsPayload(undefined, now)
-    expect(body.budgets.map(b => b.accountLabel)).toEqual(['Codex CLI'])
+    expect(body.budgets.map(b => b.accountLabel)).toEqual(['Codex'])
   })
 
   test('one account per assistant, a legacy `default` meter each: plain names, never numbered across assistants', async () => {
@@ -1457,7 +1457,7 @@ describe('a `default` meter beside identified accounts (BILLING.SIMPLE §7)', ()
     expect(body.limits.map(l => l.account).sort()).toEqual(['acc_codex000002', 'default'])
     const labels = [...body.budgets, ...body.hiddenFromAgents].filter(b => b.harness === 'codex').map(b => b.accountLabel)
     expect(labels).toHaveLength(2)
-    expect(labels).not.toContain('Codex CLI')
+    expect(labels).not.toContain('Codex')
     expect(new Set(labels).size).toBe(2)
   })
 

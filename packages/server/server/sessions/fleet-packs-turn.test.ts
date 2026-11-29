@@ -143,6 +143,65 @@ describe('J.7 packs metadata on the prompt path', () => {
     expect(rewound[0]![1]).toBe(lineFor(['site-builder']))
   })
 
+  // PACKS.BALAO-PENDENTE: a message the session has NOT read yet is drawn from the server's pending queue, which
+  // held only `text` + `at` — so the bubble lost its chips until the harness read it. The queue keeps the ids.
+  test('a PENDING message keeps its chips (ids only) through the queue and the chat payload', async () => {
+    const s = await session()
+    const conversation = crypto.randomUUID()
+    const typed: string[] = []
+    __setFleetHostForTest('en', {
+      sessions: async () => ({ sessions: [{ id: s.id, harness: 'claude', conversationId: conversation, cwd: process.cwd(), state: 'working' }] }),
+      promptSession: async (_id: string, text: string) => { typed.push(text); return { ok: true } },
+    } as never)
+    const out = await runFleetAction('en', { action: 'prompt', id: s.id, text: 'pending with chips', packs: ['site-builder'] } as never)
+    expect(out.ok).toBe(true)
+    const { pendingFor } = await import('./pending-prompts')
+    let held = pendingFor(conversation, [])
+    for (let i = 0; i < 100 && held.length === 0; i++) { await Bun.sleep(10); held = pendingFor(conversation, []) }
+    expect(held.map(p => ({ text: p.text, packs: p.packs }))).toEqual([{ text: 'pending with chips', packs: ['site-builder'] }])
+    const { finishChatRead } = await import('./chat-web')
+    const payload = await finishChatRead(s.id, conversation, { turns: [{ role: 'assistant', text: 'busy' }] }, true, 'en', s.id, t => t)
+    expect(payload.pending?.map(p => ({ text: p.text, packs: p.packs }))).toEqual([{ text: 'pending with chips', packs: ['site-builder'] }])
+    const wire = JSON.stringify(payload)
+    expect(wire).not.toContain('agentistics_x_pack_load')
+    expect(wire).not.toContain('[agentistics]')
+    expect(wire).not.toContain(CANARY)
+    // Once the transcript carries it, the pending copy retires — the delivered bubble is the one that draws the chips.
+    const after = await finishChatRead(s.id, conversation, { turns: [{ role: 'user', text: typed[0]! }] }, true, 'en', s.id, t => t)
+    expect(after.pending ?? []).toEqual([])
+    expect(after.turns[0]).toMatchObject({ role: 'user', text: 'pending with chips', packs: ['site-builder'] })
+  })
+
+  test('a PENDING message with no chips carries no packs key', async () => {
+    const s = await session()
+    const conversation = crypto.randomUUID()
+    __setFleetHostForTest('en', {
+      sessions: async () => ({ sessions: [{ id: s.id, harness: 'claude', conversationId: conversation, cwd: process.cwd(), state: 'working' }] }),
+      promptSession: async () => ({ ok: true }),
+    } as never)
+    await runFleetAction('en', { action: 'prompt', id: s.id, text: 'plain pending' } as never)
+    const { pendingFor } = await import('./pending-prompts')
+    let held = pendingFor(conversation, [])
+    for (let i = 0; i < 100 && held.length === 0; i++) { await Bun.sleep(10); held = pendingFor(conversation, []) }
+    expect(held).toHaveLength(1)
+    expect('packs' in held[0]!).toBe(false)
+  })
+
+  test('an EXTERNAL continue queues the pending message WITH its chips', async () => {
+    const conversationId = crypto.randomUUID()
+    const extId = `external:claude:${conversationId}`
+    const newId = `pk-${crypto.randomUUID().slice(0, 8)}`
+    filed.push(newId)
+    __setFleetHostForTest('en', {
+      sessions: async () => ({ sessions: [{ id: extId, harness: 'claude', conversationId, cwd: process.cwd(), title: 'ext', pid: 4242, state: 'unknown' }] }),
+      promptSession: async () => ({ ok: true }),
+      resumeSession: async () => ({ ok: true, id: newId }),
+    } as never)
+    await runFleetAction('en', { action: 'prompt', id: extId, text: 'continue with chips', confirm: true, packs: ['site-builder'] } as never)
+    const { pendingFor } = await import('./pending-prompts')
+    expect(pendingFor(conversationId, []).map(p => ({ text: p.text, packs: p.packs }))).toEqual([{ text: 'continue with chips', packs: ['site-builder'] }])
+  })
+
   test('the web payloads (catalog, suggestion card) carry no pack text or canary', async () => {
     const load = await import('../engine/load')
     const st = load.engineStatus()

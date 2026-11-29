@@ -93,7 +93,7 @@ for (const width of [390, 1440]) for (const lang of ['pt', 'en'] as const) {
       const line = host.querySelector('[data-add-account] [data-not-installed]')!
       expect(line).not.toBeNull()
       // every assistant but gemini is missing, the three with no second account included
-      const missing = ['Claude Code', 'Codex CLI', 'Copilot CLI', 'Antigravity', 'Kimi Code', 'OpenCode', 'Hermes']
+      const missing = ['Claude Code', 'Codex', 'Copilot', 'Antigravity', 'Kimi', 'OpenCode', 'Hermes']
       for (const name of missing) expect(line.textContent).toContain(name)
       expect(line.textContent).not.toContain('Gemini CLI')
       expect(line.textContent!.endsWith(` ${t.installSettings}.`)).toBe(true)
@@ -324,7 +324,7 @@ describe('HARNESS.LOGIN.TODOS: a CLI installed a moment ago opens its sign-in', 
     const { accountSignInStore } = await import('../../lib/accountSignIn')
     installedNow = ['codex']; wire()
     await mount(['claude'])
-    expect(host.querySelector(`[aria-label="${ADD_COPY(true).addTo('Codex CLI')}"]`)).not.toBeNull()
+    expect(host.querySelector(`[aria-label="${ADD_COPY(true).addTo('Codex')}"]`)).not.toBeNull()
     await act(async () => { accountSignInStore.request('codex'); await new Promise(r => setTimeout(r, 20)) })
     expect(document.querySelector('[role="dialog"]')).not.toBeNull()
     expect(host.querySelector('[data-sign-in-notice]')).toBeNull()
@@ -333,7 +333,7 @@ describe('HARNESS.LOGIN.TODOS: a CLI installed a moment ago opens its sign-in', 
     const { accountSignInStore } = await import('../../lib/accountSignIn')
     installedNow = []; wire()
     await mount(['claude'])
-    expect(host.querySelector(`[aria-label="${ADD_COPY(true).addTo('Codex CLI')}"]`)).toBeNull()
+    expect(host.querySelector(`[aria-label="${ADD_COPY(true).addTo('Codex')}"]`)).toBeNull()
     installedNow = ['codex'] // installed meanwhile
     await act(async () => { accountSignInStore.request('codex'); await new Promise(r => setTimeout(r, 30)) })
     expect(document.querySelector('[role="dialog"]')).not.toBeNull()
@@ -345,7 +345,7 @@ describe('HARNESS.LOGIN.TODOS: a CLI installed a moment ago opens its sign-in', 
     await act(async () => { accountSignInStore.request('codex'); await new Promise(r => setTimeout(r, 30)) })
     const note = host.querySelector('[data-sign-in-notice="codex"]')!
     expect(note.getAttribute('role')).toBe('alert')
-    expect(note.textContent).toContain(ADD_COPY(true).notFound('Codex CLI'))
+    expect(note.textContent).toContain(ADD_COPY(true).notFound('Codex'))
     expect(document.querySelector('[role="dialog"]')).toBeNull()
     installedNow = ['codex']
     await act(async () => { button(ADD_COPY(true).rescan, note).click(); await new Promise(r => setTimeout(r, 30)) })

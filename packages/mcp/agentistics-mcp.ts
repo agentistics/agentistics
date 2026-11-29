@@ -29,7 +29,7 @@ import { taskCommentRequest } from "./task-comment-args.js";
 import { ancestorSession, sessionProof, withTaskWriteProof } from "./session-proof.js";
 import { evidenceRequestOf } from "./evidence-args.js";
 import { bookTakeoverPayload } from "./book-takeover-payload.js";
-import { HARNESS_CAPABILITIES, STATE_FILTER_KINDS, contextReading, nativeVisibleFrom, parseStateFilter, projectionSurfaceOn, type LineStatusKind, type RouteKind } from "@agentistics/core";
+import { HARNESS_CAPABILITIES, HARNESS_LABELS, STATE_FILTER_KINDS, surfaceHarnesses,contextReading, nativeVisibleFrom, parseStateFilter, projectionSurfaceOn, type LineStatusKind, type RouteKind } from "@agentistics/core";
 import { fetchLiveStates, sessionsInState } from "./session-state";
 import { planLimitsTool } from "./plan-limits-tool.js";
 import { benchmarkObservedTool, benchmarkQueryFromArgs } from "./benchmark-tool.js";
@@ -44,8 +44,8 @@ import { PROJECTED_TOOLS, ProjectionUnavailable, type MetricsQueryFn, type Proje
 const API = process.env.AGENTISTICS_API ?? "http://localhost:47291";
 
 // Multi-harness helpers
-// agentistics tracks sessions from every registered harness (Claude Code, Codex CLI, Gemini CLI,
-// Copilot CLI, Antigravity CLI, Kimi Code). Sessions carry a `harness` field; legacy/missing defaults to claude.
+// agentistics tracks sessions from every registered harness (names: HARNESS_LABELS).
+// Sessions carry a `harness` field; legacy/missing defaults to claude.
 
 // Hidden by default: the native harness is experimental, and `ListTools` re-derives this per gate answer.
 const HARNESS_PARAM = harnessParam(false);
@@ -995,7 +995,7 @@ const TOOLS: Tool[] = [
   {
     name: "agentistics_summary",
     description:
-      "Get an overview of AI coding usage metrics (across all tracked harnesses — Claude Code, Codex, Gemini, Copilot, Antigravity — or scoped to one): total tokens, estimated cost, sessions, streak, most used model, and top project. Good starting point for any metrics question.",
+      `Get an overview of AI coding usage metrics (across all tracked harnesses — ${surfaceHarnesses(false).map(h => HARNESS_LABELS[h]).join(", ")} — or scoped to one): total tokens, estimated cost, sessions, streak, most used model, and top project. Good starting point for any metrics question.`,
     inputSchema: { type: "object", properties: { harness: HARNESS_PARAM }, required: [] },
   },
   {

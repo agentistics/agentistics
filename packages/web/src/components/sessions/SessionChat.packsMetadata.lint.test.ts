@@ -18,9 +18,11 @@ describe('SessionChat sends the chosen packs as metadata', () => {
     expect(source).not.toMatch(/action:\s*'prompt'[^\n]*\b(packs:|sentPacks|packChips)/)
   })
   test('the pack ids never reach the text', () => {
-    // `sentPacks` is used only to build the request and to restore the chips after a failed send
+    // `sentPacks` is used only to build the request, to restore the chips after a failed send, and (PACKS.BALAO-PENDENTE)
+    // as the local echo's chip METADATA — a map keyed by the text, never joined into it
     const uses = source.match(/\bsentPacks\b/g) ?? []
-    expect(uses.length).toBe(4)
+    expect(uses.length).toBe(5)
+    expect(source).toContain('echoPacks.current.set(full, sentPacks)')
     expect(source).toMatch(/const sentPacks = answeringNow \? \[\] : keptChips\(packChips, packCatalog\.packs\)/)
     expect(source).toContain('setPackChips(sentPacks)')
     expect(source).not.toMatch(/\bfull\b[^\n]*\bsentPacks\b[^\n]*(join|map|`)/)

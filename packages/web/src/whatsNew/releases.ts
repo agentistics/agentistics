@@ -10,6 +10,23 @@ export interface Line { pt: string; en: string }
 export interface ReleaseNotes { features: Line[]; fixes: Line[] }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.239.1': {
+    features: [],
+    fixes: [
+      {
+        pt: 'Uma mensagem enviada enquanto o agente trabalhava não aparece mais repetida no fim da conversa como se estivesse sem resposta depois que o agentistics reinicia: ela fica uma vez só, no horário em que foi enviada, com a resposta logo abaixo.',
+        en: 'A message sent while the agent was working no longer shows up again at the bottom of the chat, looking unanswered, after agentistics restarts: it appears once, at the time it was sent, with its reply right below.',
+      },
+      {
+        pt: 'Uma mensagem enviada com Agentiskills mostra as etiquetas delas também enquanto a sessão ainda não leu, inclusive depois de recarregar a página.',
+        en: 'A message sent with Agentiskills now shows their tags while the session has not read it yet, even after you reload the page.',
+      },
+      {
+        pt: 'Os assistentes agora têm o mesmo nome em todas as telas (Ajustes, Contas, nova sessão...).',
+        en: 'Assistants now have the same name on every screen (Settings, Accounts, new session...).',
+      },
+    ],
+  },
   '2.239.0': {
     features: [
       {

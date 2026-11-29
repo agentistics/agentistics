@@ -4,7 +4,7 @@ import type { HarnessAnswer } from './wizardSteps'
 
 const H: HarnessAnswer[] = [
   { id: 'claude', label: 'Claude Code', modelSuggestions: ['opus'], models: [{ id: 'opus', label: 'Opus 5.5' }], supportsModel: true, efforts: ['low', 'high'] },
-  { id: 'kimi', label: 'Kimi Code', modelSuggestions: [], models: [], supportsModel: false, efforts: [] },
+  { id: 'kimi', label: 'Kimi', modelSuggestions: [], models: [], supportsModel: false, efforts: [] },
   { id: 'codex', label: 'Codex', modelSuggestions: ['gpt-5.5'], models: [{ id: 'gpt-5.5', label: 'GPT-5.5' }], modelFreeText: true, supportsModel: true, efforts: [] },
 ]
 
@@ -29,7 +29,7 @@ describe('nay launch options', () => {
   test('the header summary never implies a choice nobody made', () => {
     expect(launchSummary({ harness: 'claude', model: 'opus', effort: 'high' }, 'Claude Code', H[0], false)).toBe('Claude Code · Opus 5.5 · high')
     expect(launchSummary({ harness: 'claude' }, 'Claude Code', H[0], true)).toBe('Claude Code · modelo padrão')
-    expect(launchSummary({ harness: 'kimi' }, 'Kimi Code', H[1], false)).toBe('Kimi Code')
+    expect(launchSummary({ harness: 'kimi' }, 'Kimi', H[1], false)).toBe('Kimi')
   })
 })
 

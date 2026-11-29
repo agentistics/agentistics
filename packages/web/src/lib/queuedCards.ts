@@ -60,7 +60,42 @@ export function sendNowPillOffered(shown: boolean, personQueued: number): boolea
   return shown && personQueued >= 2
 }
 
-export interface QueuedCard { text: string; at?: number }
+/** `packs`: the Agentiskill chips (ids only) the message went with — PACKS.BALAO-PENDENTE. */
+export interface QueuedCard { text: string; at?: number; packs?: string[] }
+
+/**
+ * WHAT IS STILL WAITING, from BOTH sides — this tab's local echo (instant) and the server's pending queue (every
+ * device, survives a reload) — unioned by TEXT, the key both sides retire on. Where both have a message the SERVER's
+ * `at` and `packs` win: it records when the message was handed over and which chips went with it, while the local
+ * copy only knows what this tab drew. A local-only entry takes its chips from `localPacks` (set at send), so the
+ * bubble shows them before the first poll. Ordered by hand-over time; one with no time yet is the newest, last.
+ */
+export function mergeQueued(
+  echo: readonly string[],
+  pending: readonly { text: string; at: number; packs?: string[] }[] | undefined,
+  seenAt: ReadonlyMap<string, number>,
+  localPacks: ReadonlyMap<string, readonly string[]>,
+): QueuedCard[] {
+  const server = new Map((pending ?? []).map(p => [p.text, p]))
+  const out: QueuedCard[] = []
+  const seen = new Set<string>()
+  const card = (text: string, at: number | undefined, packs: readonly string[] | undefined): QueuedCard => ({
+    text, ...(at !== undefined ? { at } : {}), ...(packs && packs.length > 0 ? { packs: [...packs] } : {}),
+  })
+  for (const text of echo) {
+    if (seen.has(text)) continue
+    seen.add(text)
+    const s = server.get(text)
+    out.push(card(text, s?.at ?? seenAt.get(text), s ? s.packs ?? localPacks.get(text) : localPacks.get(text)))
+  }
+  for (const p of pending ?? []) {
+    if (seen.has(p.text)) continue
+    seen.add(p.text)
+    out.push(card(p.text, p.at, p.packs))
+  }
+  const when = (q: QueuedCard) => q.at ?? seenAt.get(q.text) ?? Number.MAX_SAFE_INTEGER
+  return out.sort((a, b) => when(a) - when(b))
+}
 
 /** Only the person's messages offer send-now; injected notices still appear in the queue. */
 export function personQueuedCount(queued: readonly QueuedCard[]): number {

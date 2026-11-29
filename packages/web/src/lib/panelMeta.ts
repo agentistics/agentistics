@@ -20,6 +20,7 @@
  * `bandControls.tsx` already keeps between `lib/panelMenu.ts`'s icon IDS and their pictures.
  */
 
+import { HARNESS_LABELS } from '@agentistics/core'
 import type { PanelId } from './panelSlots'
 
 export interface PanelMetaEntry {
@@ -144,7 +145,7 @@ export const PANEL_META: Record<PanelId, PanelMetaEntry> = {
     },
   },
   cli: {
-    title: { en: 'Claude Code', pt: 'Claude Code' },
+    title: { en: HARNESS_LABELS.claude, pt: HARNESS_LABELS.claude },
     description: {
       en: 'The session’s own assistant pane.',
       pt: 'O painel do próprio assistente da sessão.',

@@ -136,7 +136,7 @@ describe('L4/L5 saveErrorPlace', () => {
 })
 
 const sub = (planId: string, from = '2026-09-01') => ({ id: newId(), mode: 'subscription' as const, planId, price: { amount: 100, currency: 'USD' as const }, from })
-const L = (h: string) => ({ claude: 'Claude Code', codex: 'Codex CLI', gemini: 'Gemini CLI' } as Record<string, string>)[h] ?? h
+const L = (h: string) => ({ claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI' } as Record<string, string>)[h] ?? h
 
 describe('rowScope — the timeline a row prices on is the one core counts', () => {
   test('own first; the default goes to the FIRST account without one; nobody else inherits it', () => {
@@ -169,12 +169,12 @@ describe('billingRows — one row per account, nothing said twice', () => {
   test('the reserve row (id "") never becomes a row beside an identified account', () => {
     const rows = billingRows([acc('acc_1', { harness: 'codex', label: 'Conta padrão' }), acc('', { harness: 'codex', label: 'Conta padrão' })], none, ['codex'], L as never, true)
     expect(rows).toHaveLength(1)
-    expect(rows[0]!.title).toBe('Codex CLI')
+    expect(rows[0]!.title).toBe('Codex')
     expect(rows[0]!.sub).toBe('')
   })
   test('an assistant with no identified account is one row on its own timeline; two unnamed accounts are numbered', () => {
     const rows = billingRows([acc('', { harness: 'gemini', label: 'Conta padrão' }), acc('k1', { harness: 'codex', label: 'Conta padrão' }), acc('k2', { harness: 'codex', label: 'Default account', firstSeen: Date.parse('2026-09-05T00:00:00Z') })], none, ['codex', 'gemini'], L as never, false)
-    expect(rows.map(r => [r.key, r.title])).toEqual([['codex:k1', 'Codex CLI #1'], ['codex:k2', 'Codex CLI #2'], ['harness:gemini', 'Gemini CLI']])
+    expect(rows.map(r => [r.key, r.title])).toEqual([['codex:k1', 'Codex #1'], ['codex:k2', 'Codex #2'], ['harness:gemini', 'Gemini CLI']])
     expect(rows[2]!.scope).toEqual({ kind: 'default', harness: 'gemini' })
     expect(rows[2]!.account).toBeNull()
     expect(rows[2]!.sub).toBe('account not reported')
@@ -293,11 +293,11 @@ describe('defaultStart', () => {
 test('Codex billing never prints the generated ChatGPT id label, keeping real names and emails', () => {
   const make = (label: string, nickname?: string) => billingRows([
     acc('codex-id', { harness: 'codex', label, ...(nickname ? { nickname } : {}) }),
-  ], none, ['codex'], () => 'Codex CLI', true)[0]!
-  expect(make('ChatGPT 1a583a5f', 'Principal')).toMatchObject({ title: 'Principal', sub: 'Codex CLI' })
-  expect(make('ChatGPT 1a583a5f')).toMatchObject({ title: 'Codex CLI', sub: '' })
-  expect(make('person@example.com', 'Principal')).toMatchObject({ title: 'Principal', sub: 'Codex CLI · person@example.com' })
-  expect(make('Jane Doe', 'Principal').sub).toBe('Codex CLI · Jane Doe')
+  ], none, ['codex'], () => 'Codex', true)[0]!
+  expect(make('ChatGPT 1a583a5f', 'Principal')).toMatchObject({ title: 'Principal', sub: 'Codex' })
+  expect(make('ChatGPT 1a583a5f')).toMatchObject({ title: 'Codex', sub: '' })
+  expect(make('person@example.com', 'Principal')).toMatchObject({ title: 'Principal', sub: 'Codex · person@example.com' })
+  expect(make('Jane Doe', 'Principal').sub).toBe('Codex · Jane Doe')
   expect(make('Jane Doe').title).toBe('Jane Doe')
 })
 

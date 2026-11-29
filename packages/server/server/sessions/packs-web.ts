@@ -242,6 +242,17 @@ export function packRewindAnchor(
   try { return engine?.turnLine([...ids], lang) ?? null } catch { return null }
 }
 
+/**
+ * PACKS.BALAO-PENDENTE — the chips a message typed with `packLine` in front will show once DELIVERED, read through the
+ * very lookup the delivered bubble is annotated with, so the pending bubble can never show a different set. Ids only.
+ */
+export function packIdsOfLine(packLine: string | null, lookup: (line: string) => string[] | null = book.lookup): string[] {
+  if (!packLine) return []
+  const ids: string[] = []
+  for (const line of packLine.split('\n')) for (const id of lookup(line) ?? []) if (!ids.includes(id)) ids.push(id)
+  return ids
+}
+
 /** The load line fleet-web typed is made of the engine's lines, one per `\n`; each names the ids it was built for. */
 export function notePackLines(packLine: string, req: { packs?: string[]; packAnswer?: { packId: string; accepted: boolean } }): void {
   const lines = packLine.split('\n').filter(Boolean)

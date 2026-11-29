@@ -91,7 +91,7 @@ import {
 } from '../../lib/quoteCards'
 import { ROW_FLASH } from '../../lib/noteFocus'
 import { isNayCwd, modelLabel, pendingEchoes, sessionIdentityKey } from '@agentistics/core'
-import { personQueuedCount, queuedBubbleActions, sendNowPillOffered, shouldRestoreDraft, strandedCards, visibleQueued } from '../../lib/queuedCards'
+import { personQueuedCount, queuedBubbleActions, sendNowPillOffered, shouldRestoreDraft, strandedCards, visibleQueued, mergeQueued } from '../../lib/queuedCards'
 import { StrandedList } from './StrandedList'
 import { SendNowControl, type SendNowRun } from './SendNowControl'
 import { AgentisticsLoader } from '../AgentisticsLoader'
@@ -183,7 +183,7 @@ interface ChatPayload {
   /** Already-localized: these turns are the END of a longer conversation. See `chat-web.ts`. */
   older?: string
   /** Messages the SERVER is holding for this conversation — see `pending-prompts.ts`. */
-  pending?: { text: string; at: number }[]
+  pending?: { text: string; at: number; packs?: string[] }[]
   /** MENSAGENS.KILL: handed to a session that is not running and never read — offered back (see `strandedCards`). */
   stranded?: { text: string; at: number }[]
   /**
@@ -1534,27 +1534,14 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
    * transcript read or for the server to drop its copy.
    */
   const deliveredRef = useRef(new Set<string>())
+  /** The chips (ids) each message sent from this tab went with — the local echo's half of PACKS.BALAO-PENDENTE. */
+  const echoPacks = useRef(new Map<string, string[]>())
   const [deliveredTick, setDeliveredTick] = useState(0)
   useEffect(() => { deliveredRef.current = new Set(); setDeliveredTick(n => n + 1) }, [session.id])
   const queued = useMemo(() => {
-    const out: { text: string; at?: number }[] = []
-    const server = new Map((payload?.pending ?? []).map(p => [p.text, p.at]))
-    const seen = new Set<string>()
-    for (const text of echo) {
-      if (seen.has(text)) continue
-      seen.add(text)
-      const at = server.get(text) ?? echoSeen.current.get(text)
-      out.push(at === undefined ? { text } : { text, at })
-    }
-    for (const p of payload?.pending ?? []) {
-      if (seen.has(p.text)) continue
-      seen.add(p.text)
-      out.push({ text: p.text, at: p.at })
-    }
-    // IN THE ORDER THEY WERE SENT (owner report, 2026-09-30: the second message was drawn first).
-    // A stable sort on the hand-over time; one with no time yet is the newest and goes last.
-    const when = (q: { text: string; at?: number }) => q.at ?? echoSeen.current.get(q.text) ?? Number.MAX_SAFE_INTEGER
-    out.sort((a, b) => when(a) - when(b))
+    // The union of both sides, IN THE ORDER THEY WERE SENT (owner report, 2026-09-30: the second message was drawn
+    // first), carrying the chips each went with (PACKS.BALAO-PENDENTE) — see `mergeQueued`.
+    const out = mergeQueued(echo, payload?.pending, echoSeen.current, echoPacks.current)
     // RECONCILED AGAINST THE TRANSCRIPT, both halves. Only the local echo used to be retired when
     // its text showed up as a user turn; the SERVER's copy was drawn until the server dropped it,
     // so a message the session had already taken in stayed "delivered — not read yet" and kept
@@ -2610,6 +2597,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
     // A SOURCE draws its own optimistic turn (the native runtime's `sent`); an echo would be a second copy.
     if (sentHere.current.id !== session.id) sentHere.current = { id: session.id, texts: new Set() }
     sentHere.current.texts.add(full)
+    echoPacks.current.set(full, sentPacks)
     if (!source) editEcho(list => [...list, full])
     setDraft('')
     sessionScratch.clearDraft(scratchId)
@@ -2822,7 +2810,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
           {(sessionEnded ? [] : queued).map((q, i) => (
             <ChatBubble
               key={`echo-${i}`}
-              turn={{ role: 'user', text: q.text }}
+              turn={{ role: 'user', text: q.text, ...(q.packs ? { packs: q.packs } : {}) }}
               sessionId={session.id}
               lang={lang}
               harness={session.harness}
