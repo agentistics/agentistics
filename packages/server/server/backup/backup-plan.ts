@@ -204,6 +204,12 @@ const CROSS_HARNESS_SECRETS: ExcludeRule[] = [
     why: 'The Cloud refresh token (cloud/identity.ts, sealed by the vault), bound to this machine\'s key.',
   },
   {
+    pattern: cloudBackupPrefix('backup'), match: 'prefix', reason: 'secret',
+    restoreWith: 'agentop cloud keys recover',
+    why: 'The backup private key and this device\'s sender key (cloud/backup-keys.ts, sealed by the vault). '
+      + 'A new machine opens the key again with the 24 recovery words and makes a sender key of its own.',
+  },
+  {
     // The TRAILING SLASH matters: `.agentistics/accounts.json` (the registry, in ALWAYS) must not match.
     pattern: '.agentistics/accounts/', match: 'prefix', reason: 'secret',
     restoreWith: 'Billing → Add account (sign in again)',

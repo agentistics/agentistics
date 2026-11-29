@@ -9,7 +9,8 @@
 import { hostWhich } from '../host-which'
 import { open, mkdir, rename, chmod, readFile, unlink, lstat, readdir, link } from 'node:fs/promises'
 import { dirname } from 'node:path'
-import { existsSync } from 'node:fs'
+import { renameSynced } from '../durable-file'
+import { createReadStream, existsSync, statSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { writePrivateAtomic, type ProtectorIo, type RunResult, type SecretFs } from '@agentistics/vault'
 
@@ -64,6 +65,33 @@ export const realSecretFs: SecretFs = {
     try { return await readdir(dir) } catch { return [] }
   },
   randomBytes: (n) => new Uint8Array(randomBytes(n)),
+}
+
+/**
+ * Streamed whole files (cloud/backup-snapshot.ts `SnapshotFiles`): a Cloud backup is read in pieces, and
+ * a restored one is written to a temporary file that takes its name only once it verified.
+ */
+export const realStreamFiles = {
+  async size(path: string): Promise<number> { return statSync(path).size },
+  read(path: string): AsyncIterable<Uint8Array> { return createReadStream(path) },
+  async create(path: string) {
+    const tmp = `${path}.part-${randomBytes(6).toString('hex')}`
+    await realSecretFs.mkdirp(dirname(path), 0o700)
+    const handle = await realSecretFs.openExclusive(tmp, 0o600)
+    return {
+      write: (data: Uint8Array) => handle.write(data),
+      async commit() {
+        await handle.sync()
+        await handle.close()
+        await renameSynced(tmp, path)
+      },
+      async abort() {
+        await handle.close().catch(() => {})
+        await realProtectorIo().removeFile(tmp)
+      },
+    }
+  },
+  moveInto: (from: string, to: string): Promise<void> => renameSynced(from, to),
 }
 
 async function readAll(stream: ReadableStream<Uint8Array> | null | undefined): Promise<Uint8Array> {

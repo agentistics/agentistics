@@ -2,7 +2,8 @@
 #
 # The ONLY surface a public build (agentop, the desktop app) speaks to Agentistics Cloud over HTTP:
 # pairing (RFC 8628 device grant), key-bound tokens (RFC 9449 DPoP), the machine's own record,
-# metrics ingest and the encrypted backup (1.1). Browser routes (sign-in, the pairing approval screen, consent switches, API
+# metrics ingest and the encrypted backup (1.1; 1.2 adds its retention: the recovery window and the
+# warnings feed; 1.3 lets a machine read its owner's backup key to restore). Browser routes (sign-in, the pairing approval screen, consent switches, API
 # tokens) are the Cloud's own product surface and are NOT part of this contract.
 #
 # This file describes what services/cloud serves TODAY, byte for byte. It is pinned by
@@ -19,7 +20,7 @@
 openapi: 3.1.0
 info:
   title: Agentistics machine contract
-  version: 1.1.0
+  version: 1.3.0
   description: |
     Machine ↔ Agentistics Cloud. All paths are relative to the Cloud's public URL (the `cloudUrl`
     the machine was paired against). A DPoP proof's `htu` is that public URL plus the path, without
@@ -31,7 +32,7 @@ info:
   license:
     name: Same licence as the public agentistics repository
 x-agentistics-constants:
-  contractVersion: 1.1.0
+  contractVersion: 1.3.0
   clientId: agentop
   deviceCodeGrant: urn:ietf:params:oauth:grant-type:device_code
   dpop:
@@ -66,6 +67,9 @@ x-agentistics-constants:
     purgeWithinDays: 30
     manifestPart: manifest
     snapshotIdPattern: ^[A-Za-z0-9_-]{16,64}$
+    recoveryWindowDays: 15
+    noticesPageSize: 50
+    noticesMaxPageSize: 100
   metrics:
     bodyVersion: 1
     maxBodyBytes: 2097152
@@ -190,11 +194,11 @@ components:
       additionalProperties: false
       properties:
         error: { type: string, pattern: '^[a-z_]+$' }
-        field: { type: string, description: 'invalid_body / invalid_session / content_not_accepted: the offending key' }
+        field: { type: string, description: 'invalid_body / invalid_query / invalid_session / content_not_accepted: the offending key' }
         index: { type: integer, minimum: 0, description: 'invalid_session / content_not_accepted: the session index' }
         maxBatch: { type: integer, minimum: 1, description: batch_too_large }
         flow: { type: string, description: flow_disabled }
-        reason: { type: string, description: 'flow_disabled: a sentence to show the person' }
+        reason: { type: string, description: 'flow_disabled, quota_exceeded, upgrade_required: a sentence to show the person' }
         requestId: { type: string, description: internal }
         missing: { type: array, items: { type: string }, description: 'missing_parts: parts not uploaded (the first 100)' }
         quotaBytes: { type: integer, minimum: 0, description: quota_exceeded }
@@ -601,6 +605,33 @@ components:
         publicKey: { description: 'The backup key (X25519), standard base64 SPKI DER.', type: string, maxLength: 256, pattern: '^[A-Za-z0-9+/]+={0,2}$' }
         fingerprint: { description: Of publicKey; checked by the Cloud., $ref: '#/components/schemas/Fingerprint' }
         recoveryWrap: { $ref: '#/components/schemas/RecoveryWrap' }
+    BackupKey:
+      description: (1.3) What a machine needs to restore. Nothing in it opens without the recovery words.
+      type: object
+      required: [publicKey, fingerprint, recoveryWrap, wrapVersion, senderCerts]
+      additionalProperties: false
+      properties:
+        publicKey: { description: 'The backup key (X25519), standard base64 SPKI DER.', type: string, maxLength: 256, pattern: '^[A-Za-z0-9+/]+={0,2}$' }
+        fingerprint: { $ref: '#/components/schemas/Fingerprint' }
+        recoveryWrap: { $ref: '#/components/schemas/RecoveryWrap' }
+        wrapVersion: { type: integer, minimum: 1 }
+        senderCerts:
+          type: array
+          maxItems: 100
+          items: { $ref: '#/components/schemas/HeldSenderCert' }
+    HeldSenderCert:
+      description: 'A published sender certificate. `revokedAt` set: its machine was revoked then.'
+      type: object
+      required: [v, senderPublicKey, cert, revokedAt]
+      additionalProperties: false
+      properties:
+        v: { const: 1 }
+        senderPublicKey: { $ref: '#/components/schemas/Base64' }
+        cert: { $ref: '#/components/schemas/Base64' }
+        revokedAt:
+          oneOf:
+            - { type: 'null' }
+            - { $ref: '#/components/schemas/IsoOut' }
     BackupKeySet:
       type: object
       required: [fingerprint, wrapVersion]
@@ -680,12 +711,55 @@ components:
         manifestBytes: { type: integer, minimum: 1 }
         createdAt: { $ref: '#/components/schemas/IsoOut' }
         committedAt: { $ref: '#/components/schemas/IsoOut' }
-    BackupList:
+    BackupRecoverable:
+      description: |
+        (1.2) A snapshot that left the Free plan's active window. It cannot be read until the workspace is
+        on Pro, and is destroyed at `recoverableUntil`. DELETE still works on it.
       type: object
-      required: [backups]
+      required: [id, machineId, state, chunks, totalBytes, manifestBytes, createdAt, committedAt, recoverableUntil]
       additionalProperties: false
       properties:
-        backups: { description: 'Committed snapshots, newest first (at most 1000).', type: array, items: { $ref: '#/components/schemas/BackupSummary' } }
+        id: { $ref: '#/components/schemas/SnapshotId' }
+        machineId: { $ref: '#/components/schemas/Uuid' }
+        state: { const: recoverable }
+        chunks: { type: integer, minimum: 1 }
+        totalBytes: { type: integer, minimum: 0 }
+        manifestBytes: { type: integer, minimum: 1 }
+        createdAt: { $ref: '#/components/schemas/IsoOut' }
+        committedAt: { $ref: '#/components/schemas/IsoOut' }
+        recoverableUntil: { $ref: '#/components/schemas/IsoOut' }
+    BackupList:
+      type: object
+      required: [backups, recoverable, overQuota]
+      additionalProperties: false
+      properties:
+        backups: { description: 'Committed snapshots that can be read, newest first (at most 1000, `recoverable` included).', type: array, items: { $ref: '#/components/schemas/BackupSummary' } }
+        recoverable: { description: '(1.2) Free only: what is in the recovery window, newest first. A list of its own, so a 1.1 client sees nothing it cannot read.', type: array, items: { $ref: '#/components/schemas/BackupRecoverable' } }
+        overQuota: { description: '(1.2) The workspace holds more than its plan keeps (an upgrade gave back more than fits). Nothing is deleted; new uploads get 413.', type: boolean }
+    BackupNotice:
+      description: '(1.2) A warning before a backup leaves the active window (`recovery`) or is destroyed (`deletion`).'
+      type: object
+      required: [id, snapshotId, machineId, step, daysBefore, dueAt, createdAt]
+      additionalProperties: false
+      properties:
+        id: { type: string, pattern: '^[0-9a-f]{64}$' }
+        snapshotId: { $ref: '#/components/schemas/SnapshotId' }
+        machineId: { $ref: '#/components/schemas/Uuid' }
+        step: { type: string, enum: [recovery, deletion] }
+        daysBefore: { type: integer, minimum: 1 }
+        dueAt: { $ref: '#/components/schemas/IsoOut' }
+        createdAt: { $ref: '#/components/schemas/IsoOut' }
+    BackupNotices:
+      type: object
+      required: [notices, nextCursor]
+      additionalProperties: false
+      properties:
+        notices: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/BackupNotice' } }
+        nextCursor:
+          description: Send it back as `cursor` for the next page; null on the last one.
+          oneOf:
+            - { type: 'null' }
+            - { type: string }
     BackupDetail:
       type: object
       required: [id, machineId, state, chunks, totalBytes, manifestBytes, createdAt, committedAt, dekWrap, chunkDigests, download]
@@ -875,6 +949,28 @@ paths:
           content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
 
   /v1/machine/keys/backup:
+    get:
+      operationId: getBackupKey
+      summary: '(1.3) Read the owner''s backup key, to restore on this machine.'
+      description: |
+        Only the key of the person who paired the machine. The recovery wrap opens only with the
+        recovery words and the certificates verify only with the key, both on the device. Accept a
+        sender with `revokedAt` only for snapshots made before that instant, and warn. Audited. Rate
+        limited per person, together with the browser's read.
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }]
+      responses:
+        '200':
+          description: 'The key.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/BackupKey' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '403':
+          description: '`flow_disabled` with `flow: backup` and a `reason` sentence: the switch is off for this machine.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '404':
+          description: 'not_set: the person has no backup key yet.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
     put:
       operationId: setBackupKey
       summary: 'Register the person''s backup key, once. Public half, fingerprint and the opaque recovery wrap.'
@@ -1023,7 +1119,7 @@ paths:
         '429': { $ref: '#/components/responses/RateLimited' }
     get:
       operationId: listBackups
-      summary: 'The person''s committed snapshots, from any of their machines.'
+      summary: 'The person''s committed snapshots, from any of their machines, and (1.2) those in the recovery window.'
       security: [{ dpop: [] }]
       parameters: [{ $ref: '#/components/parameters/DPoPProof' }, { name: machine, in: query, required: false, schema: { type: string } }]
       responses:
@@ -1033,6 +1129,45 @@ paths:
         '401': { $ref: '#/components/responses/MachineUnauthorized' }
         '403':
           description: '`flow_disabled` with `flow: backup` and a `reason` sentence: the switch is off for this machine.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/machine/backups/notices:
+    get:
+      operationId: listBackupNotices
+      summary: '(1.2) The person''s unread retention warnings in this workspace, newest first, paged.'
+      security: [{ dpop: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/DPoPProof' }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100 } }
+        - { name: cursor, in: query, required: false, schema: { type: string } }
+      responses:
+        '200':
+          description: 'A page.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/BackupNotices' } } }
+        '400':
+          description: 'invalid_query with `field` (`limit`, `cursor`).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '403':
+          description: '`flow_disabled` with `flow: backup` and a `reason` sentence: the switch is off for this machine.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/machine/backups/notices/{noticeId}/read:
+    post:
+      operationId: readBackupNotice
+      summary: '(1.2) Mark one warning read. Marking it again changes nothing.'
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }, { name: noticeId, in: path, required: true, schema: { type: string } }]
+      responses:
+        '204': { description: Read. }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '403':
+          description: '`flow_disabled` with `flow: backup` and a `reason` sentence: the switch is off for this machine.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '404':
+          description: 'notice_not_found.'
           content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
         '429': { $ref: '#/components/responses/RateLimited' }
 
@@ -1088,6 +1223,9 @@ paths:
           description: 'The snapshot.'
           content: { application/json: { schema: { $ref: '#/components/schemas/BackupDetail' } } }
         '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '402':
+          description: '(1.2) `upgrade_required` with a `reason` sentence: the snapshot is in the Free recovery window.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
         '403':
           description: '`flow_disabled` with `flow: backup` and a `reason` sentence: the switch is off for this machine.'
           content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
