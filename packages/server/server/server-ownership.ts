@@ -106,7 +106,7 @@ export interface UnitCommands {
  *
  * macOS has no `systemctl` — sending it there is what made "Start (background)" fail with
  * `Executable not found in $PATH: "systemctl"` (2026-11-29). There the server is the LaunchAgent
- * `com.agentistics.agentop-server`: `bootstrap` loads it (it fails harmlessly when it is already
+ * named by autostart's `launchdAgentOf`: `bootstrap` loads it (it fails harmlessly when it is already
  * loaded, so that step may fail), `kickstart` runs it, and `bootout` is the only stop that holds —
  * the plist has `KeepAlive`, so signalling the process is answered by launchd relaunching it. A
  * bootout only unloads it for this login; the plist stays and loads again at the next one.
@@ -114,7 +114,7 @@ export interface UnitCommands {
  */
 export function serverUnitCommands(
   platform: string,
-  o: { unit: string; uid: string; plist: string; logFile: string },
+  o: { unit: string; uid: string; label: string; plist: string; logFile: string },
 ): UnitCommands | null {
   const manager = serverManagerFor(platform)
   if (manager === 'systemd') {
@@ -129,7 +129,7 @@ export function serverUnitCommands(
     }
   }
   if (manager === 'launchd') {
-    const label = `com.agentistics.${o.unit}`
+    const label = o.label
     return {
       manager,
       start: [

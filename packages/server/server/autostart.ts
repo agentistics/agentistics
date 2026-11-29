@@ -319,6 +319,13 @@ function launchdPaths(spec: ServiceSpec) {
   }
 }
 
+/** The LaunchAgent of `mode`: its label, plist and log — what the server's start/stop route asks launchctl about. */
+export function launchdAgentOf(mode: AutostartMode): { label: string; plist: string; logFile: string } {
+  const spec = { name: `agentop-${mode}`, description: '', command: '', keepsRunning: true }
+  const paths = launchdPaths(spec)
+  return { label: launchdPlistName(spec).replace(/\.plist$/, ''), plist: paths.plist, logFile: paths.stdout }
+}
+
 /** The LaunchAgent path shared by autostart and upgrade restart/rollback. */
 export function launchdPlistPath(mode: AutostartMode): string {
   return join(homedir(), 'Library', 'LaunchAgents', `com.agentistics.agentop-${mode}.plist`)

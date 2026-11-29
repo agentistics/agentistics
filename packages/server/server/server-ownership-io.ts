@@ -6,8 +6,7 @@
  * on a machine whose service manager owns it.
  */
 import { readFileSync } from 'fs'
-import { homedir, platform } from 'os'
-import { join } from 'path'
+import { platform } from 'os'
 import {
   FOREGROUND_ENV, isInsideUnit, planServerStart, planStrayReclaim, serverUnitCommands, serviceOwnsServer,
   type OwnershipFacts, type ReclaimPlan, type StartRoute,
@@ -140,7 +139,7 @@ export async function startServerUnit(deps: StartUnitDeps = {}): Promise<StartUn
     // would only be refused, and "started" would be read off THAT process answering.
     return { ok: false, unreachable: false, message: `pid ${reclaimed.pid} holds the data directory and is not an agentop server this machine can stop — it was left alone` }
   }
-  const cmds = serverUnitCommands(deps.platform ?? platform(), unitTarget(deps.uid))
+  const cmds = serverUnitCommands(deps.platform ?? platform(), await unitTarget(deps.uid))
   if (!cmds) {
     // No service manager here: the caller runs the server detached instead.
     return { ok: false, unreachable: true, message: 'no service manager on this platform' }
@@ -166,19 +165,14 @@ export async function startServerUnit(deps: StartUnitDeps = {}): Promise<StartUn
   return { ok: false, unreachable: false, message: `${SERVER_UNIT} started but the server did not answer within ${Math.round(timeoutMs / 1000)}s — \`${cmds.logsHint}\` says why` }
 }
 
-function unitTarget(uid?: string) {
-  const home = homedir()
-  return {
-    unit: SERVER_UNIT,
-    uid: uid ?? String(process.getuid?.() ?? ''),
-    plist: join(home, 'Library', 'LaunchAgents', `com.agentistics.${SERVER_UNIT}.plist`),
-    logFile: join(home, '.agentistics', `${SERVER_UNIT}.log`),
-  }
+async function unitTarget(uid?: string) {
+  const { launchdAgentOf } = await import('./autostart.ts')
+  return { unit: SERVER_UNIT, uid: uid ?? String(process.getuid?.() ?? ''), ...launchdAgentOf('server') }
 }
 
 /** Where this machine's service writes its log, as a command the user can paste (null: no manager). */
-export function serverLogsHint(plat: string = platform()): string | null {
-  return serverUnitCommands(plat, unitTarget())?.logsHint ?? null
+export async function serverLogsHint(plat: string = platform()): Promise<string | null> {
+  return serverUnitCommands(plat, await unitTarget())?.logsHint ?? null
 }
 
 /**
@@ -186,7 +180,7 @@ export function serverLogsHint(plat: string = platform()): string | null {
  * `false` = no manager here, nothing was asked; the caller stops the process itself.
  */
 export async function stopServerUnit(deps: { run?: typeof exec; platform?: string; uid?: string } = {}): Promise<boolean> {
-  const cmds = serverUnitCommands(deps.platform ?? platform(), unitTarget(deps.uid))
+  const cmds = serverUnitCommands(deps.platform ?? platform(), await unitTarget(deps.uid))
   if (!cmds) return false
   const run = deps.run ?? exec
   for (const step of cmds.stop) await run(step.argv)

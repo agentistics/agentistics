@@ -131,7 +131,7 @@ describe('reclaimStrayServer / startServerUnit (faked IO)', () => {
 // HOTFIX 2026-11-29: on macOS "Start (background)" ran `systemctl --user start agentop-server` and
 // failed with `Executable not found in $PATH: "systemctl"`. Each platform gets ITS manager.
 describe('the service manager per platform', () => {
-  const target = { unit: 'agentop-server', uid: '501', plist: '/Users/u/Library/LaunchAgents/com.agentistics.agentop-server.plist', logFile: '/Users/u/.agentistics/agentop-server.log' }
+  const target = { unit: 'agentop-server', uid: '501', label: 'com.agentistics.agentop-server', plist: '/Users/u/Library/LaunchAgents/com.agentistics.agentop-server.plist', logFile: '/Users/u/.agentistics/agentop-server.log' }
   const argvs = (steps: { argv: string[] }[]) => steps.map(s => s.argv.join(' '))
 
   test('darwin -> launchd, linux -> systemd, anything else -> none', () => {

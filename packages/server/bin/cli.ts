@@ -839,7 +839,7 @@ if (command === 'server' || command === 'start' || !command) {
       if (r.ok) {
         console.log(`\n  agentop-server is installed as a service — ${r.message} instead of a second copy here.`)
         console.log(`  web:  http://localhost:${process.env.WEB_PORT ?? '47292'}`)
-        console.log(`  logs: ${serverLogsHint() ?? 'journalctl --user -u agentop-server -f'}`)
+        console.log(`  logs: ${(await serverLogsHint()) ?? 'journalctl --user -u agentop-server -f'}`)
         console.log('  (AGENTISTICS_SERVER_FOREGROUND=1 agentop server runs one in this terminal anyway.)\n')
         process.exit(0)
       }
