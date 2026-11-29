@@ -18,6 +18,9 @@ export interface SegmentedTab<Id extends string> {
   icon?: React.ReactNode
   /** A count drawn after the label (or over the icon when collapsed). Absent or 0 draws nothing. */
   badge?: number
+  /** A worded count drawn in place of `badge` ("4 de 9" while a filter narrows the list); drawn even
+   *  when it starts with 0, because "0 de 9" is an answer. */
+  badgeText?: string
   /** Already-worded label for the badge — it never carries its meaning in colour alone. */
   badgeLabel?: string
   /** `accent` is the solid orange pill (needs a person); `quiet` a neutral count; `alert` the fell tint. */
@@ -60,7 +63,7 @@ export function SegmentedTabs<Id extends string>({ tabs, value, onChange, collap
     >
       {tabs.map(tab => {
         const on = tab.id === value
-        const badge = (tab.badge ?? 0) > 0
+        const badge = (tab.badge ?? 0) > 0 || tab.badgeText !== undefined
         return (
           <button
             key={tab.id}
@@ -103,7 +106,7 @@ export function SegmentedTabs<Id extends string>({ tabs, value, onChange, collap
                     ? { background: 'var(--bg-surface)', boxShadow: 'inset 0 0 0 1px var(--border)' } : {}),
                 }}
               >
-                {tab.badge}
+                {tab.badgeText ?? tab.badge}
               </span>
             )}
           </button>

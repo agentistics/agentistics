@@ -6,7 +6,7 @@
  * (titles, states, harnesses, folder names), plus team links written by hand where the fleet has
  * them (each worker filed under the leader that started it), a few fallen and finished-today rows.
  *
- * Query: ?tab=active|groups|ended &theme=dark|light &rail=1 &fold=<leader id> &lang=pt|en
+ * Query: ?tab=active|groups|ended &theme=dark|light &rail=1 &fold=<leader id> &lang=pt|en &state=<kinds,…> (the Status filter)
  */
 import ReactDOM from 'react-dom/client'
 import { MemoryRouter } from 'react-router-dom'
@@ -38,14 +38,14 @@ const rows: ControlSession[] = [
   // Live — leaders and their teams.
   row('side', '[ LÍDER ] - Side Tasks', 'waiting', 'claude', { startedAt: NOW - 300 * MIN, lastUserMessageAt: NOW - 1 * MIN }),
   row('painel', 'Painel de sessões A+C+D (Opus)', 'working', 'claude', { parentSessionId: 'side', startedAt: NOW - 95 * MIN, lastUserMessageAt: NOW - 4 * MIN }),
-  row('soar', '[ LÍDER ] - SOAR SITE', 'waiting', 'claude', { startedAt: NOW - 400 * MIN, lastUserMessageAt: NOW - 0.5 * MIN }),
+  row('soar', '[ LÍDER ] - SOAR SITE', 'waiting', 'claude', { waitingOnWorkers: 2, startedAt: NOW - 400 * MIN, lastUserMessageAt: NOW - 0.5 * MIN }),
   row('sori', 'SOAR · Sori joelho e tornozelo (Opus)', 'waiting', 'claude', { parentSessionId: 'soar', startedAt: NOW - 80 * MIN, lastUserMessageAt: NOW - 12 * MIN }),
   row('estudo06', 'SOAR · Estudo 06 Forma', 'working', 'claude', { parentSessionId: 'soar', startedAt: NOW - 40 * MIN, lastUserMessageAt: NOW - 6 * MIN }),
   row('qaest', 'SOAR · QA estudos (Codex)', 'working', 'codex', { parentSessionId: 'soar', startedAt: NOW - 35 * MIN, lastUserMessageAt: NOW - 2 * MIN }),
   row('motor', '[ LÍDER ] - Motor', 'waiting', 'claude', { startedAt: NOW - 500 * MIN, lastUserMessageAt: NOW - 8 * MIN }),
   row('trust', 'ADAPTER.TRUST · confiar na pasta + formulários no card (Opus)', 'waiting', 'claude', { parentSessionId: 'motor', startedAt: NOW - 120 * MIN, lastUserMessageAt: NOW - 20 * MIN }),
   row('orq', 'ORQ.FORA · app aplica o fluxo do líder sozinho (Codex sol)', 'waiting', 'codex', { parentSessionId: 'motor', startedAt: NOW - 110 * MIN, lastUserMessageAt: NOW - 25 * MIN }),
-  row('perf', 'OPEN-PERF · abrir sessão sem travar o app (Opus)', 'waiting', 'claude', { parentSessionId: 'motor', startedAt: NOW - 70 * MIN, lastUserMessageAt: NOW - 3 * MIN }),
+  row('perf', 'OPEN-PERF · abrir sessão sem travar o app (Opus)', 'working', 'claude', { activeSignal: 'tool', parentSessionId: 'motor', startedAt: NOW - 70 * MIN, lastUserMessageAt: NOW - 3 * MIN }),
   // Live — no leader.
   row('perguntas', 'Teste de perguntas', 'waiting', 'claude', { startedAt: NOW - 90 * MIN, lastUserMessageAt: NOW - 60 * MIN }),
   // Fell (the machine's crash group).
@@ -62,7 +62,7 @@ const rows: ControlSession[] = [
 ]
 
 const prefs = {
-  sessionsAside: { tab, foldedTeams: fold ? [fold] : [], collapsedUserGroups: ['g-pront'], leadersOnly: false },
+  sessionsAside: { tab, foldedTeams: fold ? [fold] : [], collapsedUserGroups: ['g-pront'], leadersOnly: false, stateFilter: (q.get('state') ?? '').split(',').filter(Boolean) },
   pinnedSessions: ['side', 'soar'],
   sessionGroups: { groups: [
     { id: 'g-side', name: 'Agentistics Side Tasks', sessionKeys: [] },

@@ -21,6 +21,7 @@ import { isInsidePortalledMenu, menuMaxHeight, type MenuEntry } from '../../lib/
 import { useIsMobile } from '../../hooks/useIsMobile'
 import { RoleChip } from './RoleChip'
 import { SESSION_ROW_MENU_Z } from '../../lib/zLayers'
+import { LineStatusGlyph } from '../nav/LineStatusIcon'
 
 export interface SessionRowMenuProps {
   x: number
@@ -165,7 +166,7 @@ export function SessionRowMenu({ x, y, entries, onPick, onClose, below = false, 
 
 
   const renderItem = (e: MenuEntry, i: number, inSub: boolean, siblings: readonly MenuEntry[]): ReactNode => {
-    const hasIcons = siblings.some(s => s.icon)
+    const hasIcons = siblings.some(s => s.icon || s.statusKind)
     const cascades = !!e.children && e.children.length > 0
     const Icon = e.icon ? ICONS[e.icon] : undefined
     const isOpen = !inSub && !isMobile && openIdx === i
@@ -190,7 +191,8 @@ export function SessionRowMenu({ x, y, entries, onPick, onClose, below = false, 
               else if (!inSub) { cancelClose(); focusSub.current = true; setOpenIdx(i) }
               return
             }
-            onPick(e.action); onClose()
+            onPick(e.action)
+            if (!e.keepOpen) onClose()
           }}
           style={{
             display: 'flex', alignItems: 'center', width: '100%', gap: 8,
@@ -218,6 +220,7 @@ export function SessionRowMenu({ x, y, entries, onPick, onClose, below = false, 
           {hasIcons && (
             <span aria-hidden style={{ width: 14, height: 14, flexShrink: 0, display: 'inline-flex', color: e.danger ? 'var(--accent-red)' : 'var(--text-secondary)' }}>
               {Icon && <Icon size={14} />}
+              {!Icon && e.statusKind && <LineStatusGlyph kind={e.statusKind} />}
             </span>
           )}
           <span style={{ flex: e.hint ? '0 0 auto' : 1, minWidth: 0, whiteSpace: e.hint ? 'nowrap' : 'normal', overflowWrap: 'anywhere', lineHeight: 1.4 }}>

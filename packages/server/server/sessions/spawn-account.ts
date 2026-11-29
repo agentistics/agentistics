@@ -26,7 +26,7 @@
  *   says now, and is never moved to another one. An AGENT reopening a row whose account is now off
  *   for agents is refused in words; the owner may still reopen it.
  */
-import { pickAccount, type AccountBudget, type HarnessId } from '@agentistics/core'
+import { pickAccount, pickWithHeadroom, type AccountBudget, type HarnessId } from '@agentistics/core'
 import type { AccountRefusalCode } from '@agentistics/tui/control'
 
 /** What a spawn needs to know about one registered account — a structural subset of `HarnessAccount`. */
@@ -167,21 +167,39 @@ export function decideRecordedAccount(
   return { ok: true, account: at(found) }
 }
 
+/** The accounts a harness's spawn may be routed to: named, startable, registered and not on hold. */
+function routable(budgets: readonly AccountBudget[], harness: HarnessId): AccountBudget[] {
+  return budgets.filter(b => b.harness === harness && b.account && b.account !== 'default'
+    && b.spawnable !== false && b.plan !== 'unregistered' && b.status !== 'hold')
+}
+
+/** The rows whose headroom can be trusted: a stale or duplicated meter never proves room. */
+const fresh = (rows: readonly AccountBudget[]): AccountBudget[] => rows.filter(b => !b.stale && !b.yieldsTo)
+
 /**
  * The router's account per harness, from the AGENT-VISIBLE budgets (`planLimitsPayload().budgets`):
- * among the accounts that can take work, `pickAccount`'s policy (the one place it lives). A harness
- * whose accounts are all on hold or unregistered gets no pick, so the default rule applies.
+ * the shared headroom rule (`pickWithHeadroom`). With no account having headroom the older order
+ * (`pickAccount` over the accounts not on hold) still answers, and `routerFallbacks` says why. A
+ * harness whose accounts are all on hold or unregistered gets no pick, so the default rule applies.
  */
 export function routerPicks(budgets: readonly AccountBudget[]): Partial<Record<HarnessId, string>> {
   const out: Partial<Record<HarnessId, string>> = {}
-  const harnesses = [...new Set(budgets.map(b => b.harness))]
-  for (const h of harnesses) {
-    const eligible = budgets.filter(b => b.harness === h && b.account && b.account !== 'default'
-      && b.spawnable !== false && b.plan !== 'unregistered' && b.status !== 'hold')
-    const pick = pickAccount(eligible)
+  for (const h of new Set(budgets.map(b => b.harness))) {
+    const eligible = routable(budgets, h)
+    const pick = pickWithHeadroom(fresh(eligible)) ?? pickAccount(eligible)
     if (pick?.account) out[h] = pick.account
   }
   return out
+}
+
+/** One sentence per harness whose router pick has no headroom (the fallback of `routerPicks`). */
+export function routerFallbacks(budgets: readonly AccountBudget[]): string[] {
+  return [...new Set(budgets.map(b => b.harness))].flatMap(h => {
+    const eligible = routable(budgets, h)
+    return eligible.length && !pickWithHeadroom(fresh(eligible))
+      ? [`${h}: no account has headroom (over pace, 5-hour window or week at its hold line, or no fresh reading); the spawn keeps the previous order.`]
+      : []
+  })
 }
 
 /** HTTP status of a refusal: an agent kept off an account is 403, the rest are the caller's input. */

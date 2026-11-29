@@ -41,6 +41,8 @@ export interface ContextInput {
   folder?: { path: string; siblings: readonly string[]; /** A top-level folder: its `siblings` are its sub-folders. */ top?: boolean }
   lang?: ContextLang
   toolNames?: readonly string[]
+  /** The built-in browser answers for this session (`resolveContextBrowser`); absent = the context never names it. */
+  browser?: boolean
   /** AUTONOMOUS MODE as stored (`server/away.ts`); the line is printed only while it is active at `now`. */
   away?: AwayState
   /** The clock `away` is judged against (ms). Defaults to `Date.now()`; tests pass it. */
@@ -100,8 +102,7 @@ const TOOL_GROUPS = {
   // DOCKER.AMBIENTES S1: where a worker's environment runs (status, scoped choice, install hint) — behind the
   // `docker-env` flag, so not listed in the briefing; the tools stay discoverable through the MCP.
   Env: ['agentistics_env_status', 'agentistics_env_use', 'agentistics_env_install_hint'],
-  // NAVEGADOR S1-S3: status, the session's own browser verbs and the padlock — not listed in the briefing until
-  // the visible card (S5) arrives; the tools stay discoverable through the MCP.
+  // The built-in browser: not listed tool by tool — `BROWSER_RULE_LINE` names the group, and only where it works.
   Browser: [
     'agentistics_browser_status', 'agentistics_browser_navigate', 'agentistics_browser_back', 'agentistics_browser_forward',
     'agentistics_browser_reload', 'agentistics_browser_snapshot', 'agentistics_browser_click', 'agentistics_browser_type',
@@ -127,6 +128,15 @@ export const METRICS_DASHBOARDS_LINE = 'There are also metrics and dashboard/lay
  */
 export const SESSION_VERB_LINE = `\`<harness>\` is any of ${HARNESS_ORDER.join(', ')} — the same verb for every harness, yours included. Only \`agentop session\` creates a session agentistics manages: never start one by running an assistant CLI directly (\`claude\`, \`opencode\`, \`codex\`, …), and never with \`agentop code\` (that is the native engine's own harness, not a session launcher).`
 
+/**
+ * The built-in browser's ONE line: the tool group named, and the rule that it is the browser for what the user
+ * asks. Printed only when `ContextInput.browser` says the tools would answer (`resolveContextBrowser`).
+ */
+export const BROWSER_RULE_LINE: Record<ContextLang, string> = {
+  en: "- Browser: for any page or URL the user asks you to open, visit, check, test, log into or screenshot, USE the agentistics built-in browser (`agentistics_browser_navigate`, then `agentistics_browser_snapshot`/`click`/`type`/`screenshot`); the user watches it live in this session's browser card. Never another browser for that (Playwright/Chrome MCP, Claude in Chrome, computer use, `xdg-open`/`open`, a headless browser) unless the user names it. `curl`/web fetch only to read text for your own research, never to check a page for the user. The padlock is the user's: wait (`agentistics_browser_wait_unlock`).",
+  pt: '- Navegador: para qualquer página ou URL que o usuário pedir para abrir, visitar, conferir, testar, fazer login ou tirar print, USE o navegador integrado do agentistics (`agentistics_browser_navigate`, depois `agentistics_browser_snapshot`/`click`/`type`/`screenshot`); o usuário acompanha ao vivo no card do navegador desta sessão. Nunca outro navegador para isso (MCP de Playwright/Chrome, Claude in Chrome, computer use, `xdg-open`/`open`, navegador headless), a menos que o usuário o cite. `curl`/web fetch só para ler texto na sua própria pesquisa, nunca para conferir uma página para o usuário. O cadeado é do usuário: espere (`agentistics_browser_wait_unlock`).',
+}
+
 /** The context's tool inventory, kept explicit so the MCP registry parity test can guard it. */
 export const CONTEXT_TOOL_NAMES = Object.values(TOOL_GROUPS).flat()
 
@@ -151,6 +161,7 @@ export function contextText(i: ContextInput): string {
     'Tools — the "agentistics" MCP server gives you:',
     `- Tasks (Agentask): ${TOOL_GROUPS.Tasks.join(', ')} — plan, claim, edit, link, comment, coordinate, and close work.`,
     `- Sessions: ${TOOL_GROUPS.Sessions.join(', ')} — list, message another session, notify the user, organise sidebar folders, and read or (leaders) set autonomous mode.`,
+    ...(i.browser ? [BROWSER_RULE_LINE[i.lang ?? 'en']] : []),
     METRICS_DASHBOARDS_LINE,
     briefingText(i.lang ?? 'en', { planLimitsAvailable: planLimits && !worker, away }),
     roleLine(i.role),

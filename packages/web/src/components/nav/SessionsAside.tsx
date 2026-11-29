@@ -107,10 +107,14 @@ import { COUNT_BADGE } from './countBadge'
 import { SegmentedTabs } from './SegmentedTabs'
 import { GoToSessionContext, SessionLine, type SessionLineProps } from './SessionLine'
 import {
-  autoUnfold, buildTeams, endedAge, endedSections, fellAge, liveAge, teamSummary, waitingIds, type AsideTab, type Team,
+  autoUnfold, buildTeams, endedAge, endedSections, fellAge, liveAge, teamSummary, waitingIds, type AsideTab,
 } from '../../lib/asideTabs'
 import { offerHeldKill } from '../../lib/heldKill'
-import { toggleFoldedTeam, useAsideTab, useFoldedTeams } from '../../lib/sessionsAsidePrefs'
+import { toggleFoldedTeam, useAsideTab, useFoldedTeams, useStateFilter } from '../../lib/sessionsAsidePrefs'
+import {
+  applyStateFilter, filterTeamsByMatch, rowLineStatusKind, stateFilterCountLabel, toggleStateFilterKind, type LineStatusKind,
+} from '../../lib/lineStatus'
+import { STATE_ALL_ACTION, stateFilterMenuEntry, stateKindOfAction } from '../../lib/stateFilterMenu'
 
 /** The row menu's client-side "open beside" entry — see `openSessionBeside`. */
 // OPEN_BESIDE / PIN_TOGGLE live in lib/rowMenuCascade.ts (the grouping reads them too).
@@ -334,6 +338,9 @@ export function SessionsAside({
   const [summaryFilter, setSummaryFilter] = useState<SummaryPart | null>(null)
   /** "Só líderes" — PERSISTED with the rest of how this person reads the list (`leadersFilter.ts`). */
   const leadersOnly = useLeadersOnly()
+  /** "Status" — the live-state kinds (the row icon's) the list keeps. PERSISTED beside `leadersOnly`. */
+  const stateFilter = useStateFilter()
+  const stateFiltered = stateFilter.length > 0
   const sessionRoles = useSessionRoles()
   const roleOfRow = useCallback((r: ControlSession) => getSessionRole(pinKeyOf(r)), [sessionRoles]) // eslint-disable-line react-hooks/exhaustive-deps
   const [creating, setCreating] = useState(false)
@@ -830,14 +837,14 @@ export function SessionsAside({
   // `searched` like every other harness, so the summary counts them through the same rule.
   const summaryNumbers = useMemo(() => summaryCounts(searched), [searched])
   const beforeLeaders = useMemo(
-    () => applySummaryFilter(activeOnly ? searched.filter(r => active.has(r.state)) : searched, summaryFilter),
-    [searched, activeOnly, active, summaryFilter],
+    () => applyStateFilter(applySummaryFilter(activeOnly ? searched.filter(r => active.has(r.state)) : searched, summaryFilter), stateFilter),
+    [searched, activeOnly, active, summaryFilter, stateFilter],
   )
   // Leaders-only is a flat view of the active leaders matching search/value filters. Summary
   // and arrangement choices stay stored for when the person switches back to the normal view.
   const activeLeaders = useMemo(
-    () => sortSessions(applyLeadersOnly(searched, true, roleOfRow), sortOrder),
-    [searched, roleOfRow, sortOrder],
+    () => sortSessions(applyStateFilter(applyLeadersOnly(searched, true, roleOfRow), stateFilter), sortOrder),
+    [searched, roleOfRow, sortOrder, stateFilter],
   )
   const matched = leadersOnly ? activeLeaders : beforeLeaders
   const leaderCount = useMemo(() => countLeaders(searched, roleOfRow), [searched, roleOfRow])
@@ -853,7 +860,7 @@ export function SessionsAside({
    * the list (value filters → search → active only); `groupRowsResolved` stays whole for the TOTAL
    * in the header (`3/61`) and for the menu's attention count.
    */
-  const narrowing = summaryFilter !== null || leadersOnly || listNarrowed({ activeOnly, query, valueFiltered: valueFiltered.length, total: rows.length })
+  const narrowing = summaryFilter !== null || leadersOnly || stateFiltered || listNarrowed({ activeOnly, query, valueFiltered: valueFiltered.length, total: rows.length })
   const groupRowsShown = useMemo(() => {
     if (!narrowing) return groupRowsResolved
     const ids = new Set(matched.map(r => r.id))
@@ -913,18 +920,21 @@ export function SessionsAside({
   )
   /** What the search and the "show only" choice let through. */
   const liveMatch = useMemo(
-    () => new Set(applySummaryFilter(withPins(searched, filterSessions(rows, query)).filter(r => active.has(r.state)), summaryFilter).map(r => r.id)),
-    [searched, rows, query, withPins, active, summaryFilter],
+    () => new Set(applyStateFilter(applySummaryFilter(withPins(searched, filterSessions(rows, query)).filter(r => active.has(r.state)), summaryFilter), stateFilter).map(r => r.id)),
+    [searched, rows, query, withPins, active, summaryFilter, stateFilter],
   )
-  const narrowedLive = query.trim() !== '' || summaryFilter !== null
+  const narrowedLive = query.trim() !== '' || summaryFilter !== null || stateFiltered
   const teamsAll = useMemo(
     () => buildTeams(liveSorted, { isLeader: isLeaderRow, pinned: isPinnedRow, keyOf: pinKeyOf }),
     [liveSorted, isLeaderRow, isPinnedRow],
   )
-  const shownTeams = useMemo(() => teamsAll.teams.flatMap((t): Team<ControlSession>[] => {
-    const members = t.members.filter(m => liveMatch.has(m.id))
-    return liveMatch.has(t.leader.id) || members.length > 0 ? [{ ...t, members }] : []
-  }), [teamsAll, liveMatch])
+  // A leader that does not match itself but leads matching workers stays as CONTEXT: drawn dimmed and
+  // not counted (`filterTeamsByMatch`, SESSOES.FILTRO-STATUS). Leaders-only draws leaders alone, so
+  // there a leader must match on its own.
+  const shownTeams = useMemo(
+    () => filterTeamsByMatch(teamsAll.teams, m => liveMatch.has(m.id), { leadersOnly }),
+    [teamsAll, liveMatch, leadersOnly],
+  )
   const shownLoose = useMemo(() => (leadersOnly ? [] : teamsAll.loose.filter(r => liveMatch.has(r.id))), [teamsAll, liveMatch, leadersOnly])
   /*
    * A folded team UNFOLDS on its own when one of its members starts waiting on the person — the
@@ -950,6 +960,18 @@ export function SessionsAside({
   // The ended history is paged in on demand: the tab that draws it is what asks for it.
   useEffect(() => { if (tab === 'ended') loadClosedFleet() }, [tab])
   const liveCount = useMemo(() => valueFiltered.filter(r => active.has(r.state) && !fellIdSet.has(r.id)).length, [valueFiltered, active, fellIdSet])
+  /** What the Ativas list DRAWS under the Status filter — a context leader is not counted. */
+  const shownLiveCount = shownTeams.reduce((n, t) => n + (t.leaderContext ? 0 : 1) + (leadersOnly ? 0 : t.members.length), 0) + shownLoose.length
+  /** Each Status option's count, over the same rows the list is built from (before the Status filter
+   *  itself), so ticking one never changes the numbers the others show. */
+  const stateCounts = useMemo(() => {
+    const c = new Map<LineStatusKind, number>()
+    for (const r of liveSorted) {
+      const k = rowLineStatusKind(r)
+      c.set(k, (c.get(k) ?? 0) + 1)
+    }
+    return c
+  }, [liveSorted])
   /** The overflow menu (filters, arrange, broadcast, muted, "show only", fold all) and where it opened. */
   const [overflow, setOverflow] = useState<{ x: number; y: number } | null>(null)
   const [arrangeAt, setArrangeAt] = useState<{ left: number; top: number } | null>(null)
@@ -1562,7 +1584,7 @@ export function SessionsAside({
           )}
         </div>
         {(() => {
-          const narrowed = (filtersCount ?? 0) + (summaryFilter ? 1 : 0) + (leadersOnly ? 1 : 0)
+          const narrowed = (filtersCount ?? 0) + (summaryFilter ? 1 : 0) + (leadersOnly ? 1 : 0) + (stateFiltered ? 1 : 0)
           const label = pt ? 'Mais opções da lista' : 'More list options'
           return (
             <button
@@ -1629,8 +1651,12 @@ export function SessionsAside({
             else if (id === 'active' || id === 'groups' || id === 'ended') { setExtraId(null); setTab(id) }
           }}
           tabs={[
-            { id: 'active', label: pt ? 'Ativas' : 'Active', badge: liveCount, badgeTone: 'quiet',
-              badgeLabel: pt ? `${liveCount} ativas` : `${liveCount} active` },
+            stateFiltered
+              ? { id: 'active', label: pt ? 'Ativas' : 'Active', badgeTone: 'quiet' as const,
+                  badgeText: stateFilterCountLabel(shownLiveCount, liveCount, pt, true),
+                  badgeLabel: pt ? `${shownLiveCount} de ${liveCount} ativas` : `${shownLiveCount} of ${liveCount} active` }
+              : { id: 'active', label: pt ? 'Ativas' : 'Active', badge: liveCount, badgeTone: 'quiet' as const,
+                  badgeLabel: pt ? `${liveCount} ativas` : `${liveCount} active` },
             { id: 'groups', label: pt ? 'Grupos' : 'Groups' },
             { id: 'ended', label: pt ? 'Encerradas' : 'Ended', badge: fellCount, badgeTone: 'alert',
               badgeLabel: pt ? (fellCount === 1 ? '1 caiu' : `${fellCount} caíram`) : `${fellCount} fell` },
@@ -1651,6 +1677,9 @@ export function SessionsAside({
             { action: 'ov:label-only', label: pt ? 'Mostrar só' : 'Show only', enabled: false, separatorBefore: true },
             ...summaryParts(summaryNumbers, pt).map(v => ({ action: `ov:part:${v.part}`, label: v.text, enabled: true, checked: summaryFilter === v.part })),
             ...(leaderCount > 0 || leadersOnly ? [{ action: 'ov:leaders', label: leadersText(leaderCount, pt), enabled: true, checked: leadersOnly }] : []),
+            // "Status" — the row icon's live state (SESSOES.FILTRO-STATUS): one option per kind, with
+            // the icon and the tooltip's words; multi-select (the submenu stays open), "Todos" clears.
+            stateFilterMenuEntry(stateFilter, stateCounts, pt),
             { action: 'ov:collapse', label: pt ? 'Recolher tudo' : 'Collapse all', enabled: true, separatorBefore: true },
             { action: 'ov:expand', label: pt ? 'Expandir tudo' : 'Expand all', enabled: true },
             ...(capacityLabel ? [{ action: 'ov:capacity', label: capacityLabel, enabled: false, separatorBefore: true }] : []),
@@ -1663,6 +1692,10 @@ export function SessionsAside({
             else if (action === 'ov:muted' && r) setMutedPopover({ x: r.right, y: r.bottom + 6 })
             else if (action.startsWith('ov:part:')) setSummaryFilter(toggleSummaryPart(summaryFilter, action.slice('ov:part:'.length) as SummaryPart))
             else if (action === 'ov:leaders') writeAsideGroupPrefs({ leadersOnly: !leadersOnly })
+            else if (action === STATE_ALL_ACTION) writeAsideGroupPrefs({ stateFilter: [] })
+            else if (stateKindOfAction(action)) {
+              writeAsideGroupPrefs({ stateFilter: toggleStateFilterKind(readAsideGroupPrefs().stateFilter, stateKindOfAction(action)!) })
+            }
             else if (action === 'ov:collapse') collapseAll()
             else if (action === 'ov:expand') expandAll()
           }}
@@ -1894,6 +1927,9 @@ export function SessionsAside({
                 <div key={t.key} data-team={t.key} style={{
                   background: 'var(--bg-card)', border: '1px solid var(--border-subtle)', borderRadius: 10, padding: 4,
                 }}>
+                  {/* Under the Status filter a CONTEXT leader (it does not match, its workers do) is dimmed
+                      and not counted; a plain search leaves it at full opacity. */}
+                  <div data-team-leader-context={stateFiltered && t.leaderContext ? '' : undefined} style={stateFiltered && t.leaderContext ? { opacity: 0.5 } : undefined}>
                   {renderLine(t.leader, {
                     lead: true,
                     ...(!showMembers && hasTeam ? { summary: teamSummary(teamsAll.teams.find(x => x.key === t.key)!.members, pt) } : {}),
@@ -1925,6 +1961,7 @@ export function SessionsAside({
                       openLabel: pt ? `Mostrar a equipe de ${leaderTitle}` : `Show ${leaderTitle}'s team`,
                     } : {}),
                   })}
+                  </div>
                   {showMembers && (
                     <div data-team-members style={{ display: 'flex', flexDirection: 'column', marginLeft: 13, paddingLeft: 10, borderLeft: '1px solid var(--border)' }}>
                       {t.members.map(m => renderLine(m))}

@@ -17,6 +17,7 @@ import { useMemo, useSyncExternalStore } from 'react'
 import { createPersonalDoc } from './sharedPref'
 import { DEFAULT_ORDER, SESSION_SORTS, type SessionOrder } from '@agentistics/tui/control/session-order'
 import { isAsideTab, type AsideTab } from './asideTabs'
+import { parseStateFilter, type LineStatusKind } from '@agentistics/core'
 
 const doc = createPersonalDoc('agentistics-sessions-aside-v1', 'sessionsAside')
 
@@ -76,12 +77,16 @@ export interface AsideGroupPrefs {
   tab: AsideTab
   /** Leader teams folded in Ativas, keyed by the leader's identity key (`sessionIdentityKey`). */
   foldedTeams: string[]
+  /** The "Status" filter: the live-state kinds (the row ICON's, `sessionLineStatus.ts`) the Ativas list
+   *  keeps. Empty = all ("Todos"). Persisted like `leadersOnly`. */
+  stateFilter: LineStatusKind[]
 }
 
 export const DEFAULT_ASIDE_GROUP_PREFS: AsideGroupPrefs = {
   groupBy: 'project', order: {}, collapsed: [], cardColor: 'wash', collapsedUserGroups: [],
   sort: DEFAULT_ORDER, hiddenUserGroups: [], foldedPinned: false, foldedGroupsSection: false,
   expandedEndedGroups: [], foldedEndedSections: ['older'], sortExplicit: false, leadersOnly: false, tab: 'active', foldedTeams: [],
+  stateFilter: [],
 }
 
 /** Total: anything that is not a known key and direction reads as the default. */
@@ -159,6 +164,7 @@ export function parseAsideGroupPrefs(stored: unknown): AsideGroupPrefs {
       foldedTeams: Array.isArray(p.foldedTeams)
         ? p.foldedTeams.filter((x): x is string => typeof x === 'string')
         : [],
+      stateFilter: parseStateFilter(p.stateFilter),
       foldedEndedSections: Array.isArray(p.foldedEndedSections)
         ? p.foldedEndedSections.filter((x): x is string => typeof x === 'string')
         : DEFAULT_ASIDE_GROUP_PREFS.foldedEndedSections,
@@ -202,6 +208,12 @@ export function arrangeChangedCount(o: {
 /** Is the leaders-only filter on — followed live, so the Filtros badge in App and the aside agree. */
 export function useLeadersOnly(): boolean {
   return useSyncExternalStore(subscribeAsideGroupPrefs, () => readAsideGroupPrefs().leadersOnly, () => false)
+}
+
+/** The "Status" filter, followed live (joined so the snapshot is a stable primitive). */
+export function useStateFilter(): readonly LineStatusKind[] {
+  const joined = useSyncExternalStore(subscribeAsideGroupPrefs, () => readAsideGroupPrefs().stateFilter.join(','), () => '')
+  return useMemo(() => parseStateFilter(joined), [joined])
 }
 
 /** The aside's current tab — followed live, so the open aside and the 64px rail always agree. */
