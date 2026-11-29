@@ -8,10 +8,12 @@
  * refused for the same reason. The access token lives in memory only.
  */
 import {
-  DEVICE_CODE_GRANT, FLOW_NAMES, MACHINE_CLIENT_ID, PAIRING, PATHS,
+  AUTHORIZATION_CODE_GRANT, DEVICE_CODE_GRANT, FLOW_NAMES, MACHINE_CLIENT_ID, PAIRING, PATHS, PUSHED_AUTHORIZATION,
   type MachineKind, type MachineSelf, type PairingFlows,
 } from '@agentistics/contract'
 import { createProof } from './dpop'
+import { newPkce } from './loopback'
+import { SAFE_URL } from './login-env'
 import {
   loadCredential, loadOrCreateIdentity, removeCredential, saveCredential,
   type MachineIdentity, type SealedStore, type StoredCredential,
@@ -30,6 +32,15 @@ export interface PairingStart {
   verificationUriComplete: string
   expiresIn: number
   interval: number
+}
+
+/** (1.5) A pushed authorization request: open `authorizationUrl`, wait for the callback, then redeem with `verifier`. */
+export interface LoopbackStart {
+  authorizationUrl: string
+  expiresIn: number
+  /** PKCE verifier: stays in the service, only ever sent to the Cloud with the code. */
+  verifier: string
+  redirectUri: string
 }
 
 export type PollResult =
@@ -136,12 +147,13 @@ export class MachineClient {
   }
 
   /** Step 1: register the public keys and get the code the person types in the browser. */
-  async startPairing(machine: { name: string; kind?: MachineKind }): Promise<PairingStart> {
+  async startPairing(machine: { name: string; kind?: MachineKind; os?: string }): Promise<PairingStart> {
     const identity = await this.loadIdentity()
     const { status, body } = await this.post(this.opts.cloudUrl, PATHS.deviceAuthorization, {
       envelope_key: identity.envelope.publicKey,
       name: machine.name,
       kind: machine.kind ?? 'device',
+      ...(machine.os ? { os: machine.os } : {}),
     })
     if (status !== 200) throw new CloudError(errorCode(body, status), status)
     const expiresIn = Number(body.expires_in)
@@ -157,22 +169,63 @@ export class MachineClient {
     }
   }
 
+  /**
+   * (1.5) Push a loopback pairing request (PAR + PKCE S256, bound to this machine's key). A 404 means this
+   * Cloud does not offer it (older, or switched off): `loopback_disabled`, and the caller uses the device grant.
+   */
+  async startLoopback(req: { name: string; kind?: MachineKind; os?: string; redirectUri: string; state: string }): Promise<LoopbackStart> {
+    const identity = await this.loadIdentity()
+    const pkce = newPkce()
+    const { status, body } = await this.post(this.opts.cloudUrl, PATHS.pushedAuthorization, {
+      envelope_key: identity.envelope.publicKey,
+      name: req.name,
+      kind: req.kind ?? 'device',
+      ...(req.os ? { os: req.os } : {}),
+      redirect_uri: req.redirectUri,
+      code_challenge: pkce.challenge,
+      code_challenge_method: PUSHED_AUTHORIZATION.codeChallengeMethod,
+      state: req.state,
+    })
+    if (status === 404) throw new CloudError('loopback_disabled', status)
+    if (status !== 201) throw new CloudError(errorCode(body, status), status)
+    const authorizationUrl = need(body, 'authorization_url', status)
+    // Opened as given, but only a plain web URL is ever handed to a launcher.
+    if (!SAFE_URL.test(authorizationUrl)) throw new CloudError('invalid_response', status)
+    const expiresIn = Number(body.expires_in)
+    return { authorizationUrl, expiresIn: expiresIn > 0 ? expiresIn : PUSHED_AUTHORIZATION.expiresInS, verifier: pkce.verifier, redirectUri: req.redirectUri }
+  }
+
+  /** (1.5) Redeem the loopback code. Same result and same sealed credential as the device grant. */
+  async exchangeCode(code: string, start: Pick<LoopbackStart, 'verifier' | 'redirectUri'>): Promise<Extract<PollResult, { status: 'paired' }>> {
+    const { status, body } = await this.post(this.opts.cloudUrl, PATHS.token, {
+      grant_type: AUTHORIZATION_CODE_GRANT,
+      code,
+      code_verifier: start.verifier,
+      redirect_uri: start.redirectUri,
+    })
+    if (status !== 200) throw new CloudError(errorCode(body, status), status)
+    return this.adopt(body, status)
+  }
+
+  /** Seals the credential from a paired-token answer BEFORE returning. */
+  private async adopt(body: Body, status: number): Promise<Extract<PollResult, { status: 'paired' }>> {
+    const credential = {
+      cloudUrl: this.opts.cloudUrl,
+      machineId: need(body, 'machine_id', status),
+      workspaceId: need(body, 'workspace_id', status),
+      refreshToken: need(body, 'refresh_token', status),
+    }
+    const token = need(body, 'access_token', status)
+    await saveCredential(this.opts.store, credential)
+    this.credential = { version: 1, ...credential }
+    this.setAccess(token, body)
+    return { status: 'paired', machineId: credential.machineId, workspaceId: credential.workspaceId, flows: readFlows(body.flows) }
+  }
+
   /** Step 2: one poll. On success the credential is sealed on disk before this returns. */
   async poll(deviceCode: string): Promise<PollResult> {
     const { status, body } = await this.post(this.opts.cloudUrl, PATHS.token, { grant_type: DEVICE_CODE_GRANT, device_code: deviceCode })
-    if (status === 200) {
-      const credential = {
-        cloudUrl: this.opts.cloudUrl,
-        machineId: need(body, 'machine_id', status),
-        workspaceId: need(body, 'workspace_id', status),
-        refreshToken: need(body, 'refresh_token', status),
-      }
-      const token = need(body, 'access_token', status)
-      await saveCredential(this.opts.store, credential)
-      this.credential = { version: 1, ...credential }
-      this.setAccess(token, body)
-      return { status: 'paired', machineId: credential.machineId, workspaceId: credential.workspaceId, flows: readFlows(body.flows) }
-    }
+    if (status === 200) return this.adopt(body, status)
     switch (body.error) {
       case 'authorization_pending':
         return { status: 'pending' }

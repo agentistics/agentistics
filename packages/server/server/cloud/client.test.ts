@@ -87,7 +87,7 @@ class FakeCloud {
       const iso = new Date(this.now).toISOString()
       const fp = '0123 4567 89ab cdef 0123 4567 89ab cdef'
       return this.json(200, 'MachineSelf', {
-        id: this.machineId, name: 'test-box', kind: 'device', ownerUserId: randomUUID(), signingFingerprint: fp,
+        id: this.machineId, name: 'test-box', kind: 'device', os: 'linux', plan: { id: 'free', backup: { quotaBytes: 2147483648, usedBytes: 0 } }, ownerUserId: randomUUID(), signingFingerprint: fp,
         envelopeFingerprint: fp, flows: FLOWS, pairedAt: iso, lastRefreshAt: iso, revokedAt: null, workspaceId: this.workspaceId,
       })
     }
@@ -306,6 +306,8 @@ describe('agentop cloud (CLI over the service ops)', () => {
       out: (l) => lines.push(l),
       err: (l) => lines.push(l),
       sleep: noSleep,
+      // These tests are the device flow: never a browser or a listener from a test.
+      loginEnv: { platform: 'linux', env: {}, procVersion: '' },
     })
     return { run, lines, replies, text: () => lines.splice(0).join('\n') }
   }

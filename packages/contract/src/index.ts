@@ -8,15 +8,45 @@
  * Change them only by applying the Cloud leader's patch, never by hand here.
  *
  * Tolerant reader: ignore response fields you do not know; treat an unknown `error` by its HTTP
- * status class. Response types below list what v1.3.0 sends; a MINOR may add fields.
+ * status class. Response types below list what v1.5.0 sends; a MINOR may add fields.
  */
 
-export const CONTRACT_VERSION = '1.3.0'
+export const CONTRACT_VERSION = '1.5.0'
 
 // ── pairing and tokens ──────────────────────────────────────────────────────────────────────
 
 export const MACHINE_CLIENT_ID = 'agentop'
 export const DEVICE_CODE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code'
+export const AUTHORIZATION_CODE_GRANT = 'authorization_code'
+
+/** (1.5) Login = pairing: PAR + PKCE S256 + a one-shot loopback redirect (RFC 8252 §7.3). */
+export const PUSHED_AUTHORIZATION = {
+  requestUriPrefix: 'urn:ietf:params:oauth:request_uri:',
+  expiresInS: 600,
+  codeExpiresInS: 60,
+  codeGrant: 'authorization_code',
+  codeChallengeMethod: 'S256',
+  codeChallengePattern: '^[A-Za-z0-9_-]{43}$',
+  codeVerifierPattern: '^[A-Za-z0-9._~-]{43,128}$',
+  codePattern: '^[A-Za-z0-9_-]{43,128}$',
+  redirectUriPattern: '^http://127\\.0\\.0\\.1:([0-9]{4,5})/cb$',
+  redirectPortRange: { min: 1024, max: 65535 },
+  statePattern: '^[A-Za-z0-9._~-]{1,128}$',
+  maxStateLength: 128,
+  callbackPath: '/cb',
+  callbackErrors: ['access_denied', 'server_error'],
+} as const
+
+export const OS_VALUES = ['linux', 'macos', 'windows', 'wsl', 'other'] as const
+export type MachineOs = (typeof OS_VALUES)[number]
+export const PAIRING_MODES = ['device', 'loopback'] as const
+export type PairingMode = (typeof PAIRING_MODES)[number]
+
+/** (1.5) What a plan keeps; the copy promises "up to N days or the quota, whichever comes first". */
+export const PLANS = {
+  free: { backupQuotaBytes: 2147483648, backupActiveDays: 15, backupRecoverableDays: 15 },
+  pro: { backupQuotaBytes: 21474836480, backupDaily: 30, backupMonthly: 12 },
+} as const
 
 /** RFC 9449 proofs signed with the machine's Ed25519 key. `htu` = the Cloud's public URL + path. */
 export const DPOP = {
@@ -31,12 +61,18 @@ export const DPOP = {
 
 export const PATHS = {
   deviceAuthorization: '/oauth/device_authorization',
+  pushedAuthorization: '/oauth/par',
   token: '/oauth/token',
   machine: '/v1/machine',
   disconnect: '/v1/machine/disconnect',
   metrics: '/v1/machine/metrics',
   sharing: '/v1/machine/metrics/sharing',
   backupKey: '/v1/machine/keys/backup',
+  prfSessions: '/v1/machine/keys/backup/prf-sessions',
+  prfSession: '/v1/machine/keys/backup/prf-sessions/{sessionId}',
+  prfSessionDone: '/v1/machine/keys/backup/prf-sessions/{sessionId}/done',
+  prfWrap: '/v1/machine/keys/backup/prf-wraps/{credentialId}',
+  prfRelay: '/v1/prf-relay/{sessionId}',
   recoveryWrap: '/v1/machine/keys/backup/recovery-wrap',
   senderCerts: '/v1/machine/keys/backup/sender-certs',
   backups: '/v1/machine/backups',
@@ -72,6 +108,32 @@ export interface DeviceAuthorizationForm {
   envelope_key: string
   name: string
   kind?: MachineKind
+  /** (1.5) Open set: any 1-32 char token; an unknown one is stored as `other`. */
+  os?: string
+}
+
+/** (1.5) POST /oauth/par — the same fields plus the PKCE challenge and the loopback redirect. */
+export interface PushedAuthorizationForm extends DeviceAuthorizationForm {
+  redirect_uri: string
+  code_challenge: string
+  code_challenge_method: 'S256'
+  state: string
+}
+
+export interface PushedAuthorizationResponse {
+  request_uri: string
+  expires_in: number
+  /** Open it in the system browser AS IS. */
+  authorization_url: string
+}
+
+/** (1.5) POST /oauth/token, grant `authorization_code`. */
+export interface AuthorizationCodeTokenForm {
+  client_id: typeof MACHINE_CLIENT_ID
+  grant_type: typeof AUTHORIZATION_CODE_GRANT
+  code: string
+  code_verifier: string
+  redirect_uri: string
 }
 
 export interface DeviceAuthorizationResponse {
@@ -106,11 +168,22 @@ export type OAuthErrorCode =
   | 'slow_down'
   | 'expired_token'
   | 'access_denied'
+  | 'invalid_redirect_uri'
+  | 'loopback_disabled'
+
+/** (1.5) The workspace's plan; `id` is an open set. `backup` is null where the Cloud serves none. */
+export interface MachinePlan {
+  id: string
+  backup: { quotaBytes: number; usedBytes: number } | null
+}
 
 export interface MachineSelf {
   id: string
   name: string
   kind: MachineKind
+  /** (1.5) Null when the machine did not say (or paired before 1.5). */
+  os: MachineOs | null
+  plan: MachinePlan
   ownerUserId: string
   signingFingerprint: string
   envelopeFingerprint: string
@@ -141,6 +214,22 @@ export const BACKUP = {
   recoveryWindowDays: 15,
   noticesPageSize: 50,
   noticesMaxPageSize: 100,
+  prf: {
+    maxWraps: 5,
+    pendingExpiresInH: 24,
+    sessionExpiresInS: 600,
+    pollMaxWaitS: 25,
+    maxRelaySealBytes: 512,
+    maxRelayBodyBytes: 1024,
+    maxLabel: 64,
+    credentialIdBytes: { min: 16, max: 64 },
+    userHandleBytes: 16,
+    sessionIdPattern: '^[A-Za-z0-9_-]{22}$',
+    relayInfo: 'agentistics/bk/prf-relay/v1',
+    wrapInfo: 'agentistics/bk/prf-wrap/v1',
+  },
+  rotationWindowMin: 15,
+  maxRetiredKeys: 10,
 } as const
 
 /** A snapshot's data key wrapped to the backup key. All byte fields are standard base64. */
@@ -270,8 +359,22 @@ export interface BackupNotice {
   createdAt: string
 }
 
+/** (1.5, `include=machine_paired`) A computer was connected to the person's account. */
+export interface MachinePairedNotice {
+  id: string
+  snapshotId: null
+  machineId: string
+  step: 'machine_paired'
+  daysBefore: null
+  dueAt: string
+  createdAt: string
+  machineName: string
+  os: MachineOs | null
+  mode: PairingMode
+}
+
 export interface BackupNotices {
-  notices: BackupNotice[]
+  notices: (BackupNotice | MachinePairedNotice)[]
   nextCursor: string | null
 }
 

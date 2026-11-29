@@ -11,7 +11,7 @@
  *   github-config               the GitHub-backup config with the token REMOVED (`hasToken` instead)
  *   github-fetch                one GitHub REST call to the CONFIGURED repository, the token added
  *                               here; the reply is GitHub's answer (never the token)
- *   cloud-login-start / cloud-login-poll / cloud-status / cloud-logout
+ *   cloud-login-start / cloud-login-par / cloud-login-exchange / cloud-login-poll / cloud-status / cloud-logout
  *                               Agentistics Cloud pairing, run where the sealed keys are
  *                               (cloud/ops.ts); no reply carries a code, token or private key
  *   vault-init / vault-rekey / vault-add-passphrase / vault-reset
@@ -460,6 +460,8 @@ export async function handleVaultOp(ctx: OpContext, deps: { fetch?: typeof fetch
     case 'github-config': return opGithubConfig()
     case 'github-fetch': return opGithubFetch(ctx, deps.fetch)
     case 'cloud-login-start':
+    case 'cloud-login-par':
+    case 'cloud-login-exchange':
     case 'cloud-login-poll':
     case 'cloud-status':
     case 'cloud-logout': {
@@ -509,7 +511,7 @@ export async function handleVaultOp(ctx: OpContext, deps: { fetch?: typeof fetch
 export const VAULT_OPS = [
   'fresh-spawn', 'status', 'lock', 'unlock', 'unlock-code', 'recover', 'authenticator-begin', 'authenticator-confirm',
   'recovery-begin', 'recovery-confirm', 'setup-code', 'presence-enroll', 'set-auto-lock', 'activity', 'seal', 'github-config', 'github-fetch',
-  'cloud-login-start', 'cloud-login-poll', 'cloud-status', 'cloud-logout',
+  'cloud-login-start', 'cloud-login-par', 'cloud-login-exchange', 'cloud-login-poll', 'cloud-status', 'cloud-logout',
   'cloud-keys-status', 'cloud-keys-setup-begin', 'cloud-keys-setup-commit', 'cloud-keys-recover',
   'cloud-backup-confirm', 'cloud-backup-upload', 'cloud-backup-list', 'cloud-backup-download', 'cloud-backup-notices',
   'vault-init', 'vault-rekey', 'vault-add-passphrase', 'vault-reset',

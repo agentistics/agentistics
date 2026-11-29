@@ -1,0 +1,67 @@
+{
+  "contract": "1.5.0",
+  "kind": "pairing-code-grant",
+  "description": "(1.5) Redeeming the loopback code at /oauth/token (grant authorization_code). Each case starts from a request approved for its own machine; the exchange is the right one with the changes named. Everything that is not yours or no longer valid is invalid_grant.",
+  "cases": [
+    {
+      "name": "ok",
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "name": "wrong verifier",
+      "change": {
+        "code_verifier": "wrong-verifier-wrong-verifier-wrong-verifier-0"
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_grant"
+      }
+    },
+    {
+      "name": "another key",
+      "anotherKey": true,
+      "expect": {
+        "status": 400,
+        "error": "invalid_grant"
+      }
+    },
+    {
+      "name": "code used twice",
+      "redeemTwice": true,
+      "expect": {
+        "status": 400,
+        "error": "invalid_grant"
+      }
+    },
+    {
+      "name": "code 61 s old",
+      "afterS": 61,
+      "expect": {
+        "status": 400,
+        "error": "invalid_grant"
+      }
+    },
+    {
+      "name": "redirect_uri with another port",
+      "change": {
+        "redirect_uri": "http://127.0.0.1:53683/cb"
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_grant"
+      }
+    },
+    {
+      "name": "unknown code",
+      "change": {
+        "code": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_grant"
+      }
+    }
+  ]
+}
