@@ -464,6 +464,9 @@ async function restartRunningServices(newBin: string, wantVersion?: string, back
       const uid = String(process.getuid?.() ?? '')
       const label = 'com.agentistics.agentop-server'
       process.stdout.write(`  Restarting the macOS LaunchAgent ${label}…\n`)
+      // A stopped agent is not loaded (`bootout`): load it first, or kickstart has nothing to kick.
+      // Fails harmlessly when it is already loaded.
+      await sh(['launchctl', 'bootstrap', `gui/${uid}`, plist])
       const kick = await sh(['launchctl', 'kickstart', '-k', `gui/${uid}/${label}`])
       if (kick.code !== 0) {
         failures.push(`macOS LaunchAgent: launchctl kickstart failed (${kick.out || `exit ${kick.code}`})`)

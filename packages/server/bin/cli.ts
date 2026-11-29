@@ -833,13 +833,13 @@ if (command === 'server' || command === 'start' || !command) {
   // outside-unit.md). A hand-run `agentop server` / `--bg` here would be a second, unsupervised copy
   // that holds the data dir and leaves the unit failed — so it starts the unit instead and returns.
   if (portIdx === -1) {
-    const { serverStartRoute, startServerUnit } = await import('../server/server-ownership-io.ts')
+    const { serverStartRoute, startServerUnit, serverLogsHint } = await import('../server/server-ownership-io.ts')
     if ((await serverStartRoute()).kind === 'delegate') {
       const r = await startServerUnit()
       if (r.ok) {
         console.log(`\n  agentop-server is installed as a service — ${r.message} instead of a second copy here.`)
         console.log(`  web:  http://localhost:${process.env.WEB_PORT ?? '47292'}`)
-        console.log('  logs: journalctl --user -u agentop-server -f')
+        console.log(`  logs: ${(await serverLogsHint()) ?? 'journalctl --user -u agentop-server -f'}`)
         console.log('  (AGENTISTICS_SERVER_FOREGROUND=1 agentop server runs one in this terminal anyway.)\n')
         process.exit(0)
       }
