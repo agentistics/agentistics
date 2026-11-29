@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
-import { ADD_COPY, MANUAL_SIGN_IN, addAccountView, addErrorText, anyResolved, failureText, offeredHarnesses, pendingRoots, signInOutcome, type RootRowView } from './addAccountLogic'
+import { ADD_COPY, INSTALL_SETTINGS_PATH, MANUAL_SIGN_IN, addAccountView, notInstalledHere, withoutSecondAccount, addErrorText, anyResolved, failureText, offeredHarnesses, pendingRoots, signInOutcome, type RootRowView } from './addAccountLogic'
 
 const root = (o: Partial<RootRowView>): RootRowView => ({ harness: 'claude', root: '/r', status: 'pending', pendingId: 'p1', ...o })
 
@@ -120,5 +120,35 @@ describe('HARNESS.LOGIN.TODOS: an installed assistant is always offered, and "En
     expect(MANUAL_SIGN_IN.antigravity!.en).toContain('agy')
     expect(ADD_COPY(true).notFound('Codex')).toContain('Codex')
     expect(ADD_COPY(false).rescan).toBe('Look again')
+  })
+  test('not-found points to the section by its exact name, "Assistentes de IA" / "AI assistants"', () => {
+    expect(ADD_COPY(true).notFound('Codex')).toContain('Ajustes → Assistentes de IA.')
+    expect(ADD_COPY(false).notFound('Codex')).toContain('Settings → AI assistants.')
+    expect(ADD_COPY(true).installSettings).toBe('Ajustes → Assistentes de IA')
+    expect(ADD_COPY(false).installSettings).toBe('Settings → AI assistants')
+  })
+})
+
+describe('not installed here / no second account are two separate questions', () => {
+  const ALL = ['claude', 'codex', 'gemini', 'copilot', 'antigravity', 'kimi', 'opencode', 'hermes']
+  const catalog = (installed: readonly string[]) => ALL.map(id => ({ id, installed: installed.includes(id) }))
+  test('every assistant not installed here is named, with or without second-account support', () => {
+    expect<string[]>([...notInstalledHere(catalog([]))].sort()).toEqual([...ALL].sort() as string[])
+    expect<string[]>([...notInstalledHere(catalog(['claude', 'codex']))].sort()).toEqual(ALL.filter(h => h !== 'claude' && h !== 'codex').sort())
+    expect(notInstalledHere(catalog(ALL))).toEqual([])
+    expect(notInstalledHere([])).toEqual([]) // no answer yet is not "not installed"
+    expect(INSTALL_SETTINGS_PATH).toBe('/settings/harnesses')
+  })
+  test('the ones with no second account are named for that, installed or not', () => {
+    expect([...withoutSecondAccount(notInstalledHere(catalog([])))].sort()).toEqual(['antigravity', 'hermes', 'opencode'])
+    expect(withoutSecondAccount(['claude', 'opencode'])).toEqual(['opencode'])
+    expect(withoutSecondAccount(['claude'])).toEqual([])
+    expect(ADD_COPY(true).noSecond(['A', 'B'])).toContain('não permitem')
+    expect(ADD_COPY(true).noSecond(['A'])).toContain('não permite ')
+  })
+  test('the line says so in one sentence, singular and plural, in both languages', () => {
+    expect(ADD_COPY(true).notInstalled(['Kimi Code'])).toBe('Kimi Code não está instalado neste computador. Instale em')
+    expect(ADD_COPY(true).notInstalled(['Gemini CLI', 'Kimi Code'])).toBe('Gemini CLI, Kimi Code não estão instalados neste computador. Instale em')
+    expect(ADD_COPY(false).notInstalled(['Kimi Code'])).toBe('Kimi Code is not installed on this computer. Install in')
   })
 })

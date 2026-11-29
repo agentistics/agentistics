@@ -490,6 +490,12 @@ export interface ManagedSession {
    */
   retire?: RetireRequest
   /**
+   * This worker has no leader (the session that started it ended with no successor): since when, and whether somebody was
+   * already told — so a notice goes out ONCE, restarts included. Written and cleared by the sweep in
+   * `orphan-worker-notice.ts`.
+   */
+  orphanNotice?: import('./orphan-worker-notice').OrphanEntry
+  /**
    * When this session was FINISHED, ISO — set instead of deleting the entry.
    *
    * Killing used to remove the registry row outright, so a session you ended vanished from the

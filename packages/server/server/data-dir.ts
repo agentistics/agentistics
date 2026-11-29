@@ -40,9 +40,14 @@ export function underTest(env: Record<string, string | undefined>): boolean {
   return env.NODE_ENV === 'test'
 }
 
+/** PURE. The default data directory under a home. The one place outside `config.ts` that spells its folder name. */
+export function defaultDataDir(home: string): string {
+  return join(home, '.agentistics')
+}
+
 export function resolveDataDir({ env, home, ownerHome, makeTemp }: DataDirInputs): DataDirResult {
-  const real = join(home, '.agentistics')
-  const owners = join(ownerHome, '.agentistics')
+  const real = defaultDataDir(home)
+  const owners = defaultDataDir(ownerHome)
   const explicit = env.AGENTISTICS_DIR
   if (!underTest(env)) return { dir: explicit || real, isolated: false }
   if (explicit !== undefined && explicit !== '') {

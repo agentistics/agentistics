@@ -1,0 +1,30 @@
+/**
+ * harnessRowActions.ts — PURE. Which verbs one row of Settings → AI assistants offers.
+ *
+ * One answer for every harness in the catalog, with or without a Nay chat driver: a harness agentistics cannot
+ * install here gets the official link (never a dead Install button), a harness whose sign-in state cannot be read
+ * (`authKnown: false`) is offered sign-in through Contas instead of being stuck on "needs sign-in".
+ */
+import type { HarnessChatStatus } from '../hooks/useChatHarnesses'
+
+export type HarnessPrimaryAction = 'install' | 'update' | 'sign-in' | 'link' | null
+
+export interface HarnessRowActions {
+  primary: HarnessPrimaryAction
+  /** A secondary "sign in" (Contas) for a harness whose sign-in state agentistics cannot read. */
+  signIn: boolean
+  uninstall: boolean
+}
+
+type Row = Pick<HarnessChatStatus, 'installed' | 'canInstall' | 'authReady' | 'ready' | 'updateAvailable' | 'installKind' | 'authKnown'>
+
+export function harnessRowActions(h: Row): HarnessRowActions {
+  const uninstall = h.installed && h.canInstall === true
+  if (!h.installed) {
+    const installable = h.canInstall === true && h.installKind !== 'link'
+    return { primary: installable ? 'install' : 'link', signIn: false, uninstall: false }
+  }
+  if (h.authKnown === false) return { primary: h.updateAvailable ? 'update' : null, signIn: true, uninstall }
+  if (!h.authReady) return { primary: 'sign-in', signIn: false, uninstall }
+  return { primary: h.updateAvailable ? 'update' : null, signIn: false, uninstall }
+}

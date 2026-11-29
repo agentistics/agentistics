@@ -77,4 +77,12 @@ export interface HarnessChatStatus {
    */
   defaultModel: string
   setup: ChatDriverSetup
+  /** How `process.platform` installs it (`@agentistics/core` HARNESS_CATALOG); `link` = the official page only. */
+  installKind?: import('@agentistics/core').HarnessInstallKind
+  /** `managed` only: where agentistics installs it, home-relative (`~/…`). */
+  installDir?: string
+  /** Has a Nay chat driver. `false` rows are still listed (install / sign in / uninstall), with chat shown absent. */
+  chat?: boolean
+  /** `false`: agentistics cannot read this harness's sign-in state, so `authReady` says nothing (no driver). */
+  authKnown?: boolean
 }

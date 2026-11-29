@@ -29,6 +29,7 @@ import { randomUUID } from 'node:crypto'
 import { MANAGED_SESSIONS_FILE } from '../config'
 import { CONVERSATION_LINK_REASONS as LINK_REASONS, KILL_END_REASONS, type ConversationLinkReason, type KillEndReason } from '@agentistics/core'
 import type { ManagedSession, RetireRequest } from './types'
+import { orphanEntryOf } from './orphan-worker-notice'
 import { withFileLock } from './file-lock'
 import { RefusalLog } from './refusal-log'
 import { withIdentityPreferences } from './session-identity-prefs'
@@ -162,6 +163,8 @@ export interface SessionPatch {
   away?: true | null
   /** See `ManagedSession.retire`. `null` clears it (carried out or cancelled). */
   retire?: RetireRequest | null
+  /** See `ManagedSession.orphanNotice`. `null` clears it (the worker ended or was adopted). */
+  orphanNotice?: import('./orphan-worker-notice').OrphanEntry | null
 }
 
 export interface SessionRegistry {
@@ -296,6 +299,7 @@ function sanitize(raw: unknown): ManagedSession | null {
       : {}),
     ...sanitizeRepo(s.repo),
     ...sanitizeRetire(s.retire),
+    ...(orphanEntryOf(s.orphanNotice) ? { orphanNotice: orphanEntryOf(s.orphanNotice)! } : {}),
   }
 }
 
@@ -387,6 +391,7 @@ export function createSessionRegistry(file: string, deps: { lock?: typeof withFi
     const c = { ...e }
     if (e.repo) c.repo = { ...e.repo }
     if (e.retire) c.retire = { ...e.retire }
+    if (e.orphanNotice) c.orphanNotice = { ...e.orphanNotice }
     return c
   })
 

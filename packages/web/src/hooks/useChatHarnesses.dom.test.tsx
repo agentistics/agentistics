@@ -15,7 +15,9 @@ beforeAll(async () => {
   globalThis.fetch = (async (url: string) => {
     requests.push(String(url))
     const ids = String(url).includes('all=1') ? [...drivers, 'antigravity', 'kimi', 'opencode', 'hermes'] : drivers
-    return Response.json(ids.map(id => ({ id, label: id, installed: true, authReady: true, ready: true, models: [], defaultModel: '', setup: {} })))
+    return Response.json(ids.map(id => drivers.includes(id)
+      ? { id, label: id, installed: true, authReady: true, ready: true, models: [], defaultModel: '', setup: {}, chat: true, authKnown: true }
+      : { id, label: id, installed: id !== 'hermes', canInstall: true, installKind: 'script', authReady: false, ready: false, models: [], defaultModel: '', setup: { docUrl: 'https://example.invalid' }, chat: false, authKnown: false }))
   }) as typeof fetch
   ;(Element.prototype as unknown as { animate: unknown }).animate = undefined
   createRoot = (await import('react-dom/client')).createRoot
@@ -24,7 +26,7 @@ beforeAll(async () => {
 })
 afterAll(async () => { globalThis.fetch = originalFetch; await GlobalRegistrator.unregister() })
 
-test('Nay settings request only chat backends and exclude session-only harnesses from the ready count', async () => {
+test('Settings → AI assistants lists the WHOLE catalog, marking the harnesses without a Nay chat driver', async () => {
   const host = document.createElement('div'); document.body.append(host)
   const root = createRoot(host)
   try {
@@ -32,9 +34,18 @@ test('Nay settings request only chat backends and exclude session-only harnesses
       createElement(router.Routes, null,
         createElement(router.Route, { element: createElement(router.Outlet, { context: { lang: 'en' } }) },
           createElement(router.Route, { index: true, element: createElement(Settings) }))))))
-    expect(requests).toContain('/api/chat-harnesses')
-    expect(requests.some(r => r.includes('all=1'))).toBe(false)
-    expect(host.textContent).toContain('4 of 4 backends ready')
-    for (const id of ['antigravity', 'kimi', 'opencode', 'hermes']) expect(host.textContent).not.toContain(id)
+    expect(requests).toContain('/api/chat-harnesses?all=1')
+    expect(host.textContent).toContain('AI assistants')
+    expect(host.textContent).toContain('7 of 8 assistants installed')
+    for (const id of ['antigravity', 'kimi', 'opencode', 'hermes']) expect(host.textContent).toContain(id)
+    expect(host.querySelectorAll('[data-harness-no-chat]')).toHaveLength(4)
+    // a harness without a driver is never stuck on "Needs sign-in": installed reads installed, sign-in goes to Contas
+    expect(host.textContent).not.toContain('Needs sign-in')
+    const buttons = Array.from(host.querySelectorAll('button')).map(b => b.textContent)
+    expect(buttons.filter(t => t === 'Sign in')).toHaveLength(3)
+    expect(buttons).toContain('Install') // hermes, not installed
+    // a row with no eligibility notice links to the official site in neutral words
+    expect(host.textContent).toContain('Official site')
+    expect(host.textContent).not.toContain('check eligibility')
   } finally { await act(async () => root.unmount()); host.remove() }
 })

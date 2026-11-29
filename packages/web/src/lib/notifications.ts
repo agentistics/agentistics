@@ -55,6 +55,11 @@ export const NOTIFICATION_TEXT: Record<string, { pt: Localized; en: Localized }>
     pt: { title: 'Entregas antigas esperando revisão sem líder', message: '{count} peças estão em revisão há mais de {hours} h sem líder vivo. Ação: revisar e concluir, ou abandonar cada uma.' },
     en: { title: 'Old deliveries waiting for review with no leader', message: '{count} pieces have been in review for over {hours} h with no live leader. Action: review and finish, or abandon each.' },
   },
+  // A live worker whose leader ended with no successor and no live leader on its task (sessions/orphan-worker-notice.ts).
+  'session.orphan_worker': {
+    pt: { title: 'Worker sem líder', message: '"{title}" ficou sem líder desde {since}: a sessão que o iniciou terminou e nenhum líder vivo acompanha a tarefa. Abra a sessão para decidir o que fazer com ela.' },
+    en: { title: 'Worker with no leader', message: '"{title}" has had no leader since {since}: the session that started it ended and no live leader follows its task. Open the session to decide what to do with it.' },
+  },
   // Spawn-filing refusals (spawn-filing-io.ts): shown when a session could not be started.
   'subtask_refused': {
     pt: { title: 'Sessão não iniciada', message: 'A subtarefa escolhida não pode receber uma sessão.' },
