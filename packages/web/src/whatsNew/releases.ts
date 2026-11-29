@@ -10,6 +10,15 @@ export interface Line { pt: string; en: string }
 export interface ReleaseNotes { features: Line[]; fixes: Line[] }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.239.2': {
+    features: [],
+    fixes: [
+      {
+        pt: 'No macOS, o agentistics volta a iniciar em segundo plano pelo painel de serviços.',
+        en: 'On macOS, agentistics starts in the background again from the services panel.',
+      },
+    ],
+  },
   '2.239.1': {
     features: [],
     fixes: [

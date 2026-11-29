@@ -878,12 +878,16 @@ async function stopLocal(s: CliStrings): Promise<void> {
   // The service owns this server: STOP THE UNIT. Signalling its process instead is a crash to
   // systemd, which restarts it — racing whatever this caller starts next (2026-10-04 12:22: the
   // cockpit's restart killed the unit's server and its own `nohup` copy won the data dir).
-  const { serviceOwnsServerHere, reclaimStrayServer, SERVER_UNIT } = await import('./server-ownership-io')
+  const { serviceOwnsServerHere, reclaimStrayServer, stopServerUnit } = await import('./server-ownership-io')
   if (await serviceOwnsServerHere()) {
-    await sh(['systemctl', '--user', 'stop', SERVER_UNIT])
+    // systemd on Linux, launchd (bootout) on macOS — never systemctl where it does not exist.
+    await stopServerUnit()
     await reclaimStrayServer()
     for (let i = 0; i < 20; i++) { if (!(await isServerRunning())) return; await sleep(150) }
-    return
+    // Still answering on macOS: a server that runs OUTSIDE the LaunchAgent (started detached
+    // because launchd could not be asked) — fall through and stop it by its own pid. Linux keeps
+    // its old answer: the unit was stopped, and a kill there races systemd.
+    if (process.platform !== 'darwin') return
   }
   const targets = planLocalStop({
     listeners: await listeningServerPids(),
@@ -3280,9 +3284,16 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
         const { serviceOwnsServerHere, startServerUnit } = await import('./server-ownership-io')
         if (await serviceOwnsServerHere()) {
           const r = await startServerUnit()
-          if (!r.ok) return { ok: false, message: r.message }
+          if (r.ok) {
+            const hint = (await archivePending()) ? ` · ${s.archiveUnsetHint}` : ''
+            return { ok: true, message: `${s.startedBg} http://localhost:${WEB_PORT}${hint}` }
+          }
+          // The service manager could not be asked at all (none installed here, no user bus): run
+          // the server detached instead of showing the person a raw "executable not found".
+          if (!r.unreachable) return { ok: false, message: r.message }
+          startBackground()
           const hint = (await archivePending()) ? ` · ${s.archiveUnsetHint}` : ''
-          return { ok: true, message: `${s.startedBg} http://localhost:${WEB_PORT}${hint}` }
+          return { ok: true, message: `${s.startedBg} http://localhost:${WEB_PORT} · ${s.startedDetachedNoManager}${hint}` }
         }
       }
       startBackground()

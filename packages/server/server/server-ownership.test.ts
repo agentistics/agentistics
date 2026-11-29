@@ -4,8 +4,8 @@
  * manager, lock or process: every fact is a value, every action a fake.
  */
 import { describe, expect, test } from 'bun:test'
-import { isInsideUnit, planServerStart, planStrayReclaim, serviceOwnsServer, type OwnershipFacts } from './server-ownership'
-import { reclaimStrayServer, startServerUnit } from './server-ownership-io'
+import { isInsideUnit, planServerStart, planStrayReclaim, serverManagerFor, serverUnitCommands, serviceOwnsServer, type OwnershipFacts } from './server-ownership'
+import { reclaimStrayServer, startServerUnit, stopServerUnit } from './server-ownership-io'
 
 const UNIT_CG = '0::/user.slice/user-1000.slice/user@1000.service/app.slice/agentop-server.service\n'
 const TERM_CG = '0::/user.slice/user-1000.slice/user@1000.service/init.scope\n'
@@ -125,5 +125,83 @@ describe('reclaimStrayServer / startServerUnit (faked IO)', () => {
     expect(res.ok).toBe(false)
     expect(res.ok === false && res.unreachable).toBe(false)
     expect(res.message).toContain('did not answer')
+  })
+})
+
+// HOTFIX 2026-11-29: on macOS "Start (background)" ran `systemctl --user start agentop-server` and
+// failed with `Executable not found in $PATH: "systemctl"`. Each platform gets ITS manager.
+describe('the service manager per platform', () => {
+  const target = { unit: 'agentop-server', uid: '501', plist: '/Users/u/Library/LaunchAgents/com.agentistics.agentop-server.plist', logFile: '/Users/u/.agentistics/agentop-server.log' }
+  const argvs = (steps: { argv: string[] }[]) => steps.map(s => s.argv.join(' '))
+
+  test('darwin -> launchd, linux -> systemd, anything else -> none', () => {
+    expect(serverManagerFor('darwin')).toBe('launchd')
+    expect(serverManagerFor('linux')).toBe('systemd')
+    expect(serverManagerFor('win32')).toBeNull()
+    expect(serverManagerFor('freebsd')).toBeNull()
+    expect(serverUnitCommands('win32', target)).toBeNull()
+  })
+  test('macOS starts and stops through launchctl, and never names systemctl', () => {
+    const c = serverUnitCommands('darwin', target)!
+    expect(argvs(c.start)).toEqual([
+      'launchctl bootstrap gui/501 ' + target.plist,
+      'launchctl kickstart gui/501/com.agentistics.agentop-server',
+    ])
+    // bootstrap fails harmlessly when the agent is already loaded; kickstart must work.
+    expect(c.start.map(s => s.mustSucceed)).toEqual([false, true])
+    expect(argvs(c.stop)).toEqual(['launchctl bootout gui/501/com.agentistics.agentop-server'])
+    expect(c.logsHint).toBe('tail -f ' + target.logFile)
+    expect(JSON.stringify(c)).not.toContain('systemctl')
+  })
+  test('Linux keeps systemd exactly as before', () => {
+    const c = serverUnitCommands('linux', target)!
+    expect(argvs(c.start)).toEqual(['systemctl --user reset-failed agentop-server', 'systemctl --user start agentop-server'])
+    expect(argvs(c.stop)).toEqual(['systemctl --user stop agentop-server'])
+    expect(JSON.stringify(c)).not.toContain('launchctl')
+  })
+})
+
+describe('startServerUnit / stopServerUnit per platform (faked IO)', () => {
+  const recorder = (code: (cmd: string[]) => number, stderr = '') => {
+    const calls: string[][] = []
+    return { calls, run: async (cmd: string[]) => { calls.push(cmd); const c = code(cmd); return { code: c, stdout: '', stderr: c ? stderr : '' } } }
+  }
+  const base = { reclaim: async () => ({ kind: 'none' as const }), sleep: async () => {}, intervalMs: 10, timeoutMs: 100 }
+
+  test('macOS: bootstrap (already loaded is fine) then kickstart, and the server answers', async () => {
+    const r = recorder(cmd => cmd[1] === 'bootstrap' ? 5 : 0, 'Bootstrap failed: 5: Input/output error')
+    const res = await startServerUnit({ ...base, run: r.run, platform: 'darwin', uid: '501', answering: async () => true })
+    expect(res.ok).toBe(true)
+    expect(r.calls.map(c => c[0] + ' ' + c[1])).toEqual(['launchctl bootstrap', 'launchctl kickstart'])
+    expect(r.calls.flat()).not.toContain('systemctl')
+  })
+  test('macOS: a kickstart that fails is a failure in a sentence, not "executable not found"', async () => {
+    const r = recorder(cmd => cmd[1] === 'kickstart' ? 113 : 0, 'Could not find service')
+    const res = await startServerUnit({ ...base, run: r.run, platform: 'darwin', uid: '501', answering: async () => false })
+    expect(res.ok).toBe(false)
+    expect(res.message).toContain('launchctl kickstart')
+    expect(res.message).not.toContain('systemctl')
+  })
+  test('the manager command missing (exit 127) is unreachable, so the caller runs the server detached', async () => {
+    const r = recorder(() => 127, 'Executable not found in $PATH: "launchctl"')
+    const res = await startServerUnit({ ...base, run: r.run, platform: 'darwin', uid: '501', answering: async () => false })
+    expect(res.ok === false && res.unreachable).toBe(true)
+  })
+  test('no service manager on the platform: unreachable, and nothing is run', async () => {
+    const r = recorder(() => 0)
+    const res = await startServerUnit({ ...base, run: r.run, platform: 'win32', answering: async () => true })
+    expect(res.ok === false && res.unreachable).toBe(true)
+    expect(r.calls).toEqual([])
+  })
+  test('stop: macOS boots the agent out, Linux stops the unit, elsewhere nothing is asked', async () => {
+    const mac = recorder(() => 0)
+    expect(await stopServerUnit({ run: mac.run, platform: 'darwin', uid: '501' })).toBe(true)
+    expect(mac.calls).toEqual([['launchctl', 'bootout', 'gui/501/com.agentistics.agentop-server']])
+    const lin = recorder(() => 0)
+    expect(await stopServerUnit({ run: lin.run, platform: 'linux' })).toBe(true)
+    expect(lin.calls).toEqual([['systemctl', '--user', 'stop', 'agentop-server']])
+    const win = recorder(() => 0)
+    expect(await stopServerUnit({ run: win.run, platform: 'win32' })).toBe(false)
+    expect(win.calls).toEqual([])
   })
 })

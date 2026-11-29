@@ -755,7 +755,13 @@ export async function restartAutostart(mode: AutostartMode, deps: RestartDeps = 
     const uid = String(process.getuid?.() ?? '')
     const label = `com.agentistics.agentop-${mode}`
     const target = `gui/${uid}/${label}`
-    const beforePrint = await exec(['launchctl', 'print', target])
+    let beforePrint = await exec(['launchctl', 'print', target])
+    if (beforePrint.code !== 0) {
+      // Not loaded in this login (stopped with `bootout`, or never bootstrapped since the plist was
+      // written): load it, then ask again. A restart of a stopped agent is a start.
+      await exec(['launchctl', 'bootstrap', `gui/${uid}`, plist])
+      beforePrint = await exec(['launchctl', 'print', target])
+    }
     if (beforePrint.code !== 0) {
       return { ok: false, message: `launchd could not inspect ${label}: ${beforePrint.stderr || `exit ${beforePrint.code}`}` }
     }
