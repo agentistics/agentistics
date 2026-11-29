@@ -34,7 +34,7 @@ export interface PackCard {
 export type PackCatalogState = 'ready' | 'empty' | 'community' | 'unavailable'
 export interface PackCatalogPayload { state: PackCatalogState; packs: PackCard[] }
 
-export interface PackActiveView { packId: string; title: string; by: 'user' | 'agent' | 'leader'; stage?: string; index?: number; of: number; done: boolean }
+export interface PackActiveView { packId: string; title: string; by: 'user' | 'agent' | 'leader'; stage?: string; index?: number; of: number; done: boolean; /** when it was loaded (ISO) — the pill's elapsed time while no stage was reported */ since?: string }
 export interface PackSuggestionView { packId: string; reason: string; at: string; card: PackCard | null; answer?: 'accepted' | 'declined' }
 export interface PackSessionPayload { suggestions: PackSuggestionView[]; active: PackActiveView[] }
 
@@ -99,10 +99,12 @@ function projectActive(a: unknown): PackActiveView | null {
   const stage = str(r.stage, 60)
   const index = typeof r.index === 'number' && Number.isFinite(r.index) ? r.index : undefined
   const of = typeof r.of === 'number' && Number.isFinite(r.of) ? r.of : 0
+  const sinceRaw = str(r.since, 40)
+  const since = sinceRaw && Number.isFinite(Date.parse(sinceRaw)) ? sinceRaw : null
   return {
     packId, title: str(r.title, 120) ?? packId, by,
     ...(stage !== null ? { stage } : {}), ...(index !== undefined ? { index } : {}),
-    of, done: r.done === true,
+    of, done: r.done === true, ...(since ? { since } : {}),
   }
 }
 

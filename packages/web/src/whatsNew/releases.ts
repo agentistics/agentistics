@@ -5,11 +5,63 @@
  * purpose: only changes a person can notice belong here (no refactors, tests or internal plumbing),
  * 3–8 short plain-language lines per group, in both languages. A version with no entry announces
  * nothing. EVERY RELEASE ADDS ITS ENTRY IN THE SAME COMMIT (CLAUDE.md release checklist).
+ *
+ * Agentistics Cloud pieces ship a little at a time and are not usable until the Cloud launches, so
+ * they add NO line here until then (owner, 2026-11-29). A release whose only changes are such pieces
+ * ships an `internal: true` entry: it announces nothing, yet still counts as the shipped version's
+ * own entry. `releases.test.ts` refuses a line that announces a Cloud feature.
  */
 export interface Line { pt: string; en: string }
-export interface ReleaseNotes { features: Line[]; fixes: Line[] }
+export interface ReleaseNotes {
+  features: Line[]
+  fixes: Line[]
+  /** Nothing a person can use yet (e.g. a Cloud-only release): carries no lines, announces nothing. */
+  internal?: true
+}
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.240.0': {
+    features: [
+      {
+        pt: 'Contas: a agenda dos agentes agora abre numa grade com as 24 horas de cada dia — clique ou arraste para marcar quando eles podem usar a conta — e a aba Digitar mostra os mesmos horários para escrever à mão.',
+        en: 'Accounts: the agents’ schedule now opens on a grid with all 24 hours of every day — click or drag to mark when they may use the account — and the Type tab shows the same hours to write by hand.',
+      },
+      {
+        pt: 'Mensagem de voz no chat da sessão: segure o botão de ondas ao lado do Enviar para gravar (arraste para cima para travar, para o lado para cancelar); a bolha toca o áudio e tem "Mostrar transcrição", e a sessão recebe a transcrição.',
+        en: 'Voice messages in the session chat: hold the waves button next to Send to record (drag up to lock, sideways to cancel); the bubble plays the audio and has "Show transcription", and the session receives the transcription.',
+      },
+    ],
+    fixes: [
+      {
+        pt: 'A pílula de uma Agentiskill em execução agora avança de etapa: o agente é avisado de quais são as etapas e as informa, e quando o líder passa o trabalho para outra sessão, o andamento dela aparece na pílula do líder.',
+        en: 'A running Agentiskill pill now moves from stage to stage: the agent is told what the stages are and reports them, and when a leader hands the work to another session, that session\'s progress shows on the leader\'s pill.',
+      },
+      {
+        pt: 'Enquanto nenhuma etapa foi informada, a pílula mostra só "em execução" e há quanto tempo, em vez de "começando" e traços vazios parados.',
+        en: 'Until a stage is reported, the pill shows only "running" and for how long, instead of "starting" over empty dashes that never moved.',
+      },
+      {
+        pt: 'As Novidades deixam de anunciar recursos que ainda não estão disponíveis.',
+        en: 'What\'s New no longer announces features that are not available yet.',
+      },
+      {
+        pt: 'O Calendário de entregas só chama de "atrasada" o trabalho ainda aberto cujo prazo, digitado por alguém, já passou. Peças entregues esperando sua validação e peças com prazo estimado pelo sistema não entram mais nessa conta.',
+        en: 'The Delivery calendar only calls "late" the work still open whose due date, typed by someone, has passed. Pieces delivered and waiting on your validation, and pieces whose date the system estimated, no longer count there.',
+      },
+      {
+        pt: 'Peças já publicadas não ficam mais presas em "CI · publicando" no Live: a versão que as levou é encontrada sozinha.',
+        en: 'Pieces already published no longer get stuck in "CI · publishing" on Live: the release that shipped them is found on its own.',
+      },
+      {
+        pt: 'Os cartões em "Revisão do líder" mostram a porcentagem da etapa assim que o líder escreve na peça depois da entrega.',
+        en: 'Cards in "Leader review" show the stage percentage as soon as the leader writes on the piece after the handback.',
+      },
+      {
+        pt: 'Instalar o Hermes pelo agentistics agora funciona: ele já vem pronto para conversar e para usar as ferramentas do agentistics.',
+        en: 'Installing Hermes from agentistics now works: it comes ready to chat and to use the agentistics tools.',
+      },
+    ],
+  },
   '2.239.1': {
     features: [],
     fixes: [
@@ -27,15 +79,7 @@ export const RELEASES: Record<string, ReleaseNotes> = {
       },
     ],
   },
-  '2.239.0': {
-    features: [
-      {
-        pt: 'agentop cloud login agora entra pelo navegador: abre a página de login da Agentistics Cloud e volta sozinho para o terminal quando você confirma. Sem navegador (SSH ou servidor), mostra um código para digitar em outro aparelho. Fica inativo até a Cloud abrir.',
-        en: 'agentop cloud login now signs in through the browser: it opens the Agentistics Cloud sign-in page and comes back to the terminal by itself once you confirm. With no browser (SSH or a server), it shows a code to type on another device. Inactive until the Cloud opens.',
-      },
-    ],
-    fixes: [],
-  },
+  '2.239.0': { features: [], fixes: [], internal: true },
   '2.238.0': {
     features: [
       {
@@ -57,24 +101,8 @@ export const RELEASES: Record<string, ReleaseNotes> = {
     ],
     fixes: [],
   },
-  '2.237.0': {
-    features: [
-      {
-        pt: 'Backup na Agentistics Cloud: agentop backup --to cloud envia o backup criptografado neste computador (a Cloud só guarda dados cifrados), com chave própria e 24 palavras de recuperação. Fica inativo até a Cloud abrir.',
-        en: 'Backup to Agentistics Cloud: agentop backup --to cloud sends the backup encrypted on this computer (the Cloud only stores ciphertext), with your own key and 24 recovery words. Inactive until the Cloud opens.',
-      },
-    ],
-    fixes: [],
-  },
-  '2.236.0': {
-    features: [
-      {
-        pt: 'Novo comando agentop cloud login, status e logout: prepara o pareamento deste computador com a Agentistics Cloud. Fica inativo até a Cloud abrir.',
-        en: 'New agentop cloud login, status and logout commands: they prepare pairing this computer with Agentistics Cloud. Inactive until the Cloud opens.',
-      },
-    ],
-    fixes: [],
-  },
+  '2.237.0': { features: [], fixes: [], internal: true },
+  '2.236.0': { features: [], fixes: [], internal: true },
   '2.235.0': {
     features: [
       {
@@ -222,15 +250,7 @@ export const RELEASES: Record<string, ReleaseNotes> = {
       },
     ],
   },
-  '2.231.0': {
-    features: [
-      {
-        pt: 'Base do backup cifrado das conversas: a cifragem em partes e as palavras de recuperação já estão no app, preparando o backup na nuvem que vem a seguir. Nada muda no uso por enquanto.',
-        en: 'Groundwork for encrypted conversation backups: chunked encryption and recovery words are now in the app, getting ready for the cloud backup that comes next. Nothing changes in day-to-day use yet.',
-      },
-    ],
-    fixes: [],
-  },
+  '2.231.0': { features: [], fixes: [], internal: true },
   '2.230.9': {
     features: [],
     fixes: [

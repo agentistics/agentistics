@@ -48,11 +48,12 @@ const SPELL: Record<HarnessId, { ours: string; playwright: string; chrome: strin
     chrome: 'claude-in-chrome_navigate',
     nearMiss: 'playwrightx_browser_click',
   },
+  // measured 2026-11-29 on a live Hermes: `mcp__agentistics__ping` (two underscores, like Claude)
   hermes: {
-    ours: 'mcp_agentistics_agentistics_browser_click',
-    playwright: 'mcp_playwright_browser_click',
-    chrome: 'mcp_claude-in-chrome_navigate',
-    nearMiss: 'mcp_agentistic_agentistic_browser_click',
+    ours: 'mcp__agentistics__agentistics_browser_click',
+    playwright: 'mcp__playwright__browser_click',
+    chrome: 'mcp__claude-in-chrome__navigate',
+    nearMiss: 'mcp__agentistic__agentistic_browser_click',
   },
 }
 
@@ -88,10 +89,15 @@ describe('isBrowserTool', () => {
     expect(isBrowserTool('gemini', 'mcp__playwright__browser_click')).toBeNull()
   })
 
+  test('Hermes spells an MCP tool with two underscores (the name a live Hermes wrote)', () => {
+    expect(isBrowserTool('hermes', 'mcp__agentistics__agentistics_browser_navigate')).toEqual({ kind: 'ours' })
+    expect(isBrowserTool('hermes', 'mcp_agentistics_agentistics_browser_navigate')).toBeNull()
+  })
+
   test('browser/chrome-named servers and the old prefix-matched names stay foreign (per harness spelling)', () => {
     const spell: Record<HarnessId, (s: string, t: string) => string> = {
       claude: (s, t) => `mcp__${s}__${t}`, codex: (s, t) => `mcp__${s}__${t}`, kimi: (s, t) => `mcp__${s}__${t}`,
-      gemini: (s, t) => `mcp_${s}_${t}`, antigravity: (s, t) => `mcp_${s}_${t}`, hermes: (s, t) => `mcp_${s}_${t}`,
+      gemini: (s, t) => `mcp_${s}_${t}`, antigravity: (s, t) => `mcp_${s}_${t}`, hermes: (s, t) => `mcp__${s}__${t}`,
       copilot: (s, t) => `${s}-${t}`, opencode: (s, t) => `${s}_${t}`,
     }
     for (const h of HARNESS_ORDER)

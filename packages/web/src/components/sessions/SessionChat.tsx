@@ -35,6 +35,9 @@ import { ComposerAttachButton, ComposerAttachments, ComposerMicButton, ComposerS
 import { mutedTooltip, useMutedKeys } from '../../lib/notifyMenu'
 import { toggleSessionMuted } from '../../lib/mutedSessions'
 import { markDictated, stripDictatedMark } from '../../lib/dictationMark'
+import { ComposerTip, VoiceLockedToolbar, VoiceMessageButton, VoiceRecordBar } from '../chat/VoiceMessage'
+import { useVoiceRecorder, type VoiceRecording } from '../../lib/useVoiceRecorder'
+import { composeVoiceMessage, voiceFileName } from '../../lib/voiceMessage'
 import { AlertTriangle, ArrowDown, Bell, BellOff, ChevronDown, ChevronRight, ChevronUp, CornerUpLeft, Cpu, History, Loader, Mic, Paperclip, RotateCcw, Send, SlidersHorizontal, Square, X } from 'lucide-react'
 import { hasSomethingToSend, stopShown as isStopShown } from '../../lib/composerAction'
 import type { ControlSession } from '@agentistics/tui/control/session-fleet'
@@ -1993,6 +1996,13 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
   // verb is ENABLED when a write can continue it here — the server decides, the row says so.
   const promptOffered = session.actionable || row?.verbs.some(v => v.action === 'prompt' && v.enabled) === true
   const canPrompt = !loading && promptOffered && (!blocked || answeringNow) && payload.live !== false
+  // VOICE MESSAGE (owner 27/11 + 29/11): hold the waves button beside Send. The recording goes to the
+  // chat's own attachment store and the session reads its transcription — see `voiceMessage.ts`.
+  const voice = useVoiceRecorder({
+    lang: pt ? 'pt' : 'en',
+    onSend: rec => { void sendVoice(rec) },
+    onNotice: setNotice,
+  })
   // F4.D — a STRUCTURED row lists the modes its protocol can set; those are chosen directly. A terminal
   // row has only the harness's cycle key, so its menu is the measured table and a choice is N cycles.
   const directModes = row?.modes && row.modes.length > 0 ? row.modes : null
@@ -2417,6 +2427,65 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
             ))}
             </Fragment>
   )
+
+  /**
+   * A VOICE MESSAGE goes out on its own, beside whatever is in the field (the draft is left alone):
+   * the recording is uploaded to the chat's own attachment store, exactly like a picked file, and
+   * the session receives its path plus the marked transcription (`composeVoiceMessage`). It travels
+   * the same `prompt` route as a typed message and draws the same echo until the transcript has it.
+   * If the delivery fails the recording is NOT lost: it is left attached in the composer.
+   */
+  async function sendVoice(rec: VoiceRecording): Promise<void> {
+    if (!canPrompt) {
+      setNotice(pt ? 'Esta sessão não está aceitando mensagens agora — a gravação não foi enviada.' : 'This session is not taking messages right now — the recording was not sent.')
+      return
+    }
+    setSending(true)
+    let path: string
+    let name: string
+    try {
+      const body = new FormData()
+      body.append('file', new File([rec.blob], voiceFileName(rec.mime, new Date(), pt), { type: rec.mime }))
+      body.append('session', session.id)
+      const res = await fetch(`/api/fleet/attach?lang=${lang}`, { method: 'POST', body })
+      const json = await res.json() as { ok: boolean; path?: string; name?: string; message?: string }
+      if (!json.ok || !json.path || !json.name) {
+        setSending(false)
+        setNotice(json.message ?? (pt ? 'Não foi possível guardar o áudio.' : 'The audio could not be stored.'))
+        return
+      }
+      path = json.path
+      name = json.name
+    } catch {
+      setSending(false)
+      setNotice(pt ? 'Erro de rede ao enviar o áudio.' : 'Network error uploading the audio.')
+      return
+    }
+    const full = composeVoiceMessage(path, rec.durationMs, rec.transcript)
+    if (sentHere.current.id !== session.id) sentHere.current = { id: session.id, texts: new Set() }
+    sentHere.current.texts.add(full)
+    if (!source) editEcho(list => [...list, full])
+    setAtTail(true)
+    toTail()
+    const out = await act(promptActRequest(session.id, full, {}, []))
+    setSending(false)
+    if (out.ok) {
+      if (out.id && out.id !== session.id) onReopened?.(out.id)
+      nudgeChat.current()
+      if (rec.transcript === null) {
+        setNotice(pt
+          ? 'Mensagem de voz enviada sem transcrição: este navegador não transcreveu o áudio.'
+          : 'Voice message sent without a transcription: this browser did not transcribe the audio.')
+      }
+      return
+    }
+    if (out.failure === 'unconfirmed') { setNotice(out.message); return }
+    editEcho(list => list.filter(t => t !== full))
+    editAttached(a => a.some(x => x.path === path) ? a : [...a, { name, path }])
+    setNotice(pt
+      ? `${out.message} O áudio ficou anexado na caixa de mensagem.`
+      : `${out.message} The audio was left attached in the message box.`)
+  }
 
   async function upload(files: readonly File[]): Promise<void> {
     if (files.length === 0) return
@@ -3441,7 +3510,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
                   field that holds it; dropping both leaves it the same colour as its container. */}
               {/* An engine surface asked to sit inline mounts here, directly above the composer. */}
               <EngineSurfaceInlineSlot sessionId={session.id} slotId={engineSlotId} />
-              <ComposerShell hidden={showReopen} dimmed={!canPrompt}>
+              <ComposerShell hidden={showReopen} dimmed={!canPrompt} recording={voice.active}>
                 <input
                   ref={fileRef}
                   type="file"
@@ -3565,7 +3634,10 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
                     of the command turn it back into plain text with no flag to remember.
                     The mirror scrolls with the field, is `aria-hidden` (the text is already in the
                     field, and a screen reader must not hear it twice) and takes no pointer events. */}
-                <div style={{ position: 'relative' }}>
+                {/* RECORDING A VOICE MESSAGE: the field becomes the recording bar (timer, live wave,
+                    "slide to cancel"). The text is kept, only hidden — the draft is untouched. */}
+                {voice.active && <VoiceRecordBar voice={voice} pt={pt} isMobile={isMobile} />}
+                <div style={{ position: 'relative', display: voice.active ? 'none' : undefined }}>
                   {needsMirror(cmdToken, mentions) && (
                     <div
                       aria-hidden
@@ -3792,7 +3864,9 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
                   onClick={() => composerTask.setOptions({ priority: 'medium' })}>
                   {pt ? 'Parece um pedido — criar tarefa?' : 'Looks like a request — create a task?'}
                 </button>}
-                <ComposerToolbar>
+                {/* LOCKED: the row becomes the recording's own controls (discard, pause, send). */}
+                {voice.locked && <VoiceLockedToolbar voice={voice} pt={pt} sending={sending} />}
+                <ComposerToolbar hidden={voice.locked}>
                 {/* ANSWERING A QUESTION IS NOT WRITING A PROMPT, so the row is not the same row.
                     An answer travels a different route — `answerSession` presses the option's
                     digit, waits for the field to open, then types ONE line and returns — and an
@@ -3825,12 +3899,19 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
                     work it is still in the menu, on a phone exactly as anywhere else, because there
                     is the only place the reason fits. */}
                 {dictation.state === 'ready' && !engineSurfaceActive && (
-                  <ComposerMicButton
-                    onClick={toggleDictation}
-                    disabled={!canPrompt}
-                    listening={listening}
-                    label={listening ? (pt ? 'Parar de ouvir' : 'Stop listening') : (pt ? 'Ditar' : 'Dictate')}
-                  />
+                  <ComposerTip
+                    title={pt ? 'Ditado' : 'Dictation'}
+                    body={pt ? 'Toque e fale: a fala vira texto no campo.' : 'Tap and speak: your speech becomes text in the field.'}
+                    align="start"
+                  >
+                    <ComposerMicButton
+                      onClick={toggleDictation}
+                      disabled={!canPrompt}
+                      listening={listening}
+                      untitled
+                      label={listening ? (pt ? 'Parar de ouvir' : 'Stop listening') : (pt ? 'Ditar' : 'Dictate')}
+                    />
+                  </ComposerTip>
                 )}
 
                 {!answeringNow && (
@@ -3977,6 +4058,13 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
                     is the control that ends what is running, so while active it leaves the tool row
                     (`only="inactive"` there) and sits immediately before the send slot — the next tab
                     stop before Send. Idle and parked faces stay in the tool row. */}
+                {/* VOICE MESSAGE, right next to Send (placement R, owner 29/11): orange waves, never
+                    the grey dictation mic. Only an ACTIVE surface's button (the rule above) may sit
+                    between them. Not while answering a question — an attachment is a path line, and
+                    a path is not an answer. */}
+                {!answeringNow && (
+                  <VoiceMessageButton voice={voice} disabled={!canPrompt || sending} pt={pt} />
+                )}
                 {!answeringNow && (
                   <EngineSurfaceButtons placement="composer" only="active" sessionId={session.id} sessionKind={isNayCwd(session.cwd) ? 'nay' : 'session'} slotId={engineSlotId} lang={pt ? 'pt' : 'en'} />
                 )}

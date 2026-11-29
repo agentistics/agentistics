@@ -3423,6 +3423,8 @@ an update the first load announces "Updated to vX — see what's new" and opens 
 file (`whatsNew/select.ts` picks every version between the one last seen and the running one). Only
 changes a person can notice belong there — `features` and `fixes`, 3–8 short plain-language lines each,
 PT and EN, no refactors/tests/internal items. A version with no entry announces nothing.
+Agentistics Cloud pieces never add a What's New line until the Cloud launches; a Cloud-only release
+ships an `internal: true` entry (no lines), which `releases.test.ts` enforces.
 
 
 ## The built-in browser — see docs/browser.md

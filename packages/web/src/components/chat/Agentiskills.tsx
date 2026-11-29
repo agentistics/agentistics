@@ -220,7 +220,9 @@ export function PackPopover({ card, lang, anchor, place, onClose, active }: {
     const t = setTimeout(() => document.addEventListener('mousedown', onDown), 0)
     return () => { clearTimeout(t); document.removeEventListener('keydown', onKey); document.removeEventListener('mousedown', onDown) }
   }, [])
-  const cur = active && !active.done ? (active.index ?? 0) : active?.done ? card.stages.length + 1 : 0
+  // only the stages actually reported are lit — a pack closed by its session ending did not reach every stage
+  const reached = active?.stage ? (active.index ?? 0) : 0
+  const cur = active && !active.done ? reached : reached + 0.5
   return createPortal(
     <div className="ags-root ags-popover" ref={ref} role="dialog" aria-label={card.title} style={pos} data-agentiskills-popover>
       <div className="ags-card flat"><PackCardBody card={card} lang={lang} /></div>
@@ -303,7 +305,15 @@ export function PackSuggestionCard({ suggestion, lang, disabled, onAnswer }: {
 
 export function PackRunPill({ active, card, lang }: { active: PackActive; card?: PackCard; lang: SkillLang }) {
   const [open, setOpen] = useState<DOMRect | null>(null)
-  const p = pillParts(active, lang)
+  // the elapsed time is the only thing that moves while no stage is reported: re-render it every 30 s
+  const [now, setNow] = useState(() => Date.now())
+  const ticking = !active.done && !active.stage && !!active.since
+  useEffect(() => {
+    if (!ticking) return
+    const t = setInterval(() => setNow(Date.now()), 30_000)
+    return () => clearInterval(t)
+  }, [ticking])
+  const p = pillParts(active, lang, now)
   return (
     <div className="ags-root ags-run-wrap" data-pack-running={active.packId}>
       <button type="button" className={`ags-run${active.done ? ' fin' : ''}`} aria-live="polite"
@@ -311,7 +321,7 @@ export function PackRunPill({ active, card, lang }: { active: PackActive; card?:
         {!active.done && <span className="ags-ring" />}
         <span className="in">
           <span className="ags-m"><img src={MARK()} alt="" /></span>
-          <span className="txt"><b>{p.title}</b> · {p.status} · <span className="st">{p.stage}</span></span>
+          <span className="txt"><b>{p.title}</b> · {p.status}{p.stage && <> · <span className="st">{p.stage}</span></>}</span>
           {p.dots.length > 0 && <span className="ags-dots" aria-hidden>{p.dots.map((d, i) => <i key={i} className={d} />)}</span>}
         </span>
       </button>

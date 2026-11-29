@@ -142,6 +142,13 @@ describe('packSessionPayload', () => {
     const out = packSessionPayload({ packs, ids: ['m1'], answers: new Map() })
     expect(out.active).toEqual([{ packId: 'prototype', title: 'Title prototype', by: 'user', stage: 'Build', index: 2, of: 2, done: false }])
   })
+  test('`since` (when the pack was loaded) is kept when it is a real instant, dropped otherwise', () => {
+    const at = '2026-11-29T14:04:20.825Z'
+    const mk = (since: unknown) => packSessionPayload({ packs: { ...packs, activeAll: () => ({ m1: [{ packId: 'prototype', title: 'T', by: 'agent', of: 5, done: false, since } as never] }) }, ids: ['m1'], answers: new Map() }).active[0]
+    expect(mk(at)!.since).toBe(at)
+    expect(mk('not a date')!.since).toBeUndefined()
+    expect(mk(42)!.since).toBeUndefined()
+  })
   test('no engine packs: empty, never a throw', () => {
     expect(packSessionPayload({ packs: undefined, ids: ['m1'], answers: new Map() })).toEqual({ suggestions: [], active: [] })
     const broken = { catalog: () => { throw new Error('x') }, suggestions: () => { throw new Error('x') }, activeAll: () => { throw new Error('x') } }

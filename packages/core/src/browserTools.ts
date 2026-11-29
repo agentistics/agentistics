@@ -3,7 +3,7 @@
  * spec §2 "Correção de paridade embutida").
  *
  * The same MCP tool is written differently by every harness (`mcp__agentistics__agentistics_browser_click`
- * in Claude, Codex and Kimi; `mcp_agentistics_…` in Gemini, Antigravity and Hermes; `server-tool` in
+ * in Claude, Codex, Kimi and Hermes; `mcp_agentistics_…` in Gemini and Antigravity; `server-tool` in
  * Copilot; `server_tool` in OpenCode). A regex written for Claude's format silently saw no browser at all in
  * the other seven, so `BROWSER_FORMATS` is a `Record<HarnessId, …>`: adding a harness fails the build until
  * somebody says how it spells an MCP tool.
@@ -45,7 +45,8 @@ const asWritten: Splitter = (name) => norm(name)
 /**
  * How each harness spells an MCP tool in its transcript. Measured: Claude/Kimi `mcp__server__tool`; Codex the
  * same (the prefix is optional in a rollout's function name); Antigravity `mcp_` with ONE underscore (and a
- * `call_mcp_tool` wrapper that does not name the tool, so it is never a match); Gemini/Hermes `mcp_<server>_<tool>`
+ * `call_mcp_tool` wrapper that does not name the tool, so it is never a match); Hermes `mcp__<server>__<tool>`
+ * (measured 2026-11-29 on a live Hermes @1e0c7730: `mcp__agentistics__ping`); Gemini `mcp_<server>_<tool>`
  * (not measured here — spec §2 "a medir"); Copilot `<server>-<tool>`; OpenCode `<server>_<tool>`.
  */
 export const BROWSER_TOOL_FORMATS: Record<HarnessId, Splitter> = {
@@ -56,7 +57,7 @@ export const BROWSER_TOOL_FORMATS: Record<HarnessId, Splitter> = {
   antigravity: mcpUnderscore, // `mcp_` measured; the `call_mcp_tool` wrapper form is unmeasured
   kimi: dunder(false),
   opencode: asWritten, // unmeasured: spelling in a real transcript not yet captured (spec §2 "a medir")
-  hermes: mcpUnderscore, // unmeasured: spelling in a real transcript not yet captured (spec §2 "a medir")
+  hermes: dunder(false), // measured 2026-11-29: `mcp__agentistics__ping` from a live Hermes
 }
 
 const OURS = /^(agentistics_)?agentistics_browser_[a-z0-9_]+$/

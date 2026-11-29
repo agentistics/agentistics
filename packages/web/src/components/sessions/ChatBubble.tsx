@@ -25,6 +25,8 @@ import { OpenCheckinButton } from './CheckinModal'
 import { useEscapeOwner } from '../../lib/overlayStack'
 import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { stripDictatedMark } from '../../lib/dictationMark'
+import { parseVoiceMessage } from '../../lib/voiceMessage'
+import { VoiceMessageBody } from '../chat/VoiceMessage'
 import ReactMarkdown from 'react-markdown'
 import { codeCopyComponents } from '../chat/CodeCopyPre'
 import remarkGfm from 'remark-gfm'
@@ -541,6 +543,9 @@ const ChatBubbleInner = memo(function ChatBubbleInner({ turn, lang, harness, ses
   // A DICTATED message carries a one-line mark for the model (`dictationMark.ts`); the person sees
   // their words and a small microphone instead of the mark.
   const { text: spokenText, dictated } = mine ? stripDictatedMark(turn.text) : { text: turn.text, dictated: false }
+  // A VOICE MESSAGE (`voiceMessage.ts`): its audio path and transcription mark become a player and a
+  // "show transcription" toggle — the same in every harness's chat, read from the text alone.
+  const voiceMsg = mine ? parseVoiceMessage(spokenText) : null
   // Only the person's message has composer attachment lines. Scanning assistant prose here turns
   // example names (including `{uuid}-arquivo.jpg`) and code samples into broken image chips.
   const { images, text: prose } = mine
@@ -994,7 +999,15 @@ const ChatBubbleInner = memo(function ChatBubbleInner({ turn, lang, harness, ses
           <ReasoningBlock text={reasoningShown} pt={pt} />
         )}
 
-        {text.trim() !== '' && (
+        {voiceMsg ? (
+          <VoiceMessageBody
+            message={voiceMsg}
+            src={imageUrl(voiceMsg.audioPath)}
+            pt={pt}
+            isMobile={isMobile}
+            stamp={!awaiting && stamp ? { ...stamp, ...(turn.at ? { iso: turn.at } : {}) } : null}
+          />
+        ) : text.trim() !== '' && (
           <div
             className="ag-chat-md"
             style={{
@@ -1071,7 +1084,7 @@ const ChatBubbleInner = memo(function ChatBubbleInner({ turn, lang, harness, ses
             awaiting delivery: the status line below already occupies that spot and says something
             more urgent, and a message that has not landed has no send time to state. The `title`
             carries the whole instant — the stamp is abbreviated by design. */}
-        {!awaiting && stamp && (
+        {!awaiting && stamp && !voiceMsg && (
           <time
             dateTime={turn.at}
             title={stamp.full}
