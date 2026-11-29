@@ -285,6 +285,9 @@ export interface Preferences {
      *  Absent = the default (3 GiB); 0 = no size cap (count only). */
     maxTotalBytes?: number
     maxBundleBytes?: number
+    /** Also send every backup (manual and scheduled) to Agentistics Cloud, sealed on this machine. Absent = off.
+     *  Turned on only by `agentop backup --to cloud`, after the vault's own confirmation (PV.4c). */
+    toCloud?: boolean
   }
   /**
    * How the cockpit's fleet list was last arranged.

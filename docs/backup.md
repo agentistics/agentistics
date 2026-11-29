@@ -195,3 +195,7 @@ releases.
 
 All three call the same pure modules and the same `BackupHost` interface. A rule that lives in only
 one of them is a rule the other two will eventually contradict — the reason `task-reopen.ts` exists.
+
+## Backing up to Agentistics Cloud
+
+`agentop backup --to cloud` adds the Cloud as a destination, sealed on this machine before it leaves. See [cloud-backup.md](cloud-backup.md).

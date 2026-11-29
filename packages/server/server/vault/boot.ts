@@ -36,6 +36,7 @@ export function sealedFiles(): string[] {
     GITHUB_BACKUP_SEALED_FILE,
     join(AGENTISTICS_DATA_DIR, 'cloud-identity.sealed'),
     join(AGENTISTICS_DATA_DIR, 'cloud-credential.sealed'),
+    join(AGENTISTICS_DATA_DIR, 'cloud-backup.sealed'),
   ].filter(p => existsSync(p))
 }
 

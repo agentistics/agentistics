@@ -44,6 +44,7 @@ import {
 import { BACKUP_DOC_WORKFLOW_PATH, installGithubBackupWorkflow } from './backup/github-workflow'
 import type { ReleaseSummary } from './backup/backup-github'
 import type { GithubBackupConfig } from './backup/github-store'
+import { cloudAsk, surfaceCloudNotices, syncBackupToCloud, type CloudAsk } from './cloud/backup-destination'
 
 const DEFAULT_LAYERS: BackupLayer[] = ['metrics', 'repos']
 const DEFAULT_KEEP = 7
@@ -69,6 +70,8 @@ export interface BackupPrefs {
   /** Total bytes of local archives kept (0 = no size cap). */
   maxTotalBytes: number
   maxBundleBytes: number
+  /** Also send every backup to Agentistics Cloud (standing choice; see `--to cloud`). */
+  toCloud: boolean
 }
 
 /** Read the preference block, clamped. Absent reads as OFF — a machine must not start writing
@@ -97,6 +100,7 @@ export function readBackupPrefs(p: Preferences): BackupPrefs {
     maxTotalBytes: typeof b.maxTotalBytes === 'number' && Number.isFinite(b.maxTotalBytes) && b.maxTotalBytes >= 0 ? b.maxTotalBytes : DEFAULT_MAX_TOTAL_BYTES,
     maxBundleBytes: typeof b.maxBundleBytes === 'number' && b.maxBundleBytes > 0
       ? b.maxBundleBytes : DEFAULT_MAX_BUNDLE,
+    toCloud: b.toCloud === true,
   }
 }
 
@@ -209,6 +213,10 @@ export type BackupArgs =
       destDir?: string
       maxBundleBytes?: number
       planOnly: boolean
+      /** `--to cloud` / `--to disk`: send this backup (and the next ones) to the Cloud, or stop doing so. */
+      to?: 'cloud' | 'disk'
+      /** `--confirm`: ask for the vault's confirmation again, whatever was confirmed before. */
+      confirmCloud?: boolean
     }
   | { kind: 'schedule'; schedule: ScheduleId; customHours?: number; atHour?: number; days?: number[] }
   | {
@@ -371,6 +379,14 @@ export function parseBackupArgs(argv: string[]): BackupArgs {
   const di = args.indexOf('--dest')
   const destDir = di !== -1 ? args[di + 1] : undefined
 
+  let to: 'cloud' | 'disk' | undefined
+  const ti = args.indexOf('--to')
+  if (ti !== -1) {
+    const v = args[ti + 1]
+    if (v !== 'cloud' && v !== 'disk') return { kind: 'error', message: '--to takes `cloud` (also send the backup to Agentistics Cloud) or `disk` (stop sending it)' }
+    to = v
+  }
+
   // A repository with no remote has no other home, so it gets a FULL bundle — and a full bundle of
   // a large repository is tens of megabytes. The ceiling is what stops one such repo dominating the
   // archive; over it, the repo is reported by name rather than silently omitted.
@@ -387,12 +403,13 @@ export function parseBackupArgs(argv: string[]): BackupArgs {
   return {
     kind: 'run', layers, layersFromFlags: wantsArchive || wantsRaw,
     harnesses, destDir, maxBundleBytes, planOnly: args.includes('--plan'),
+    ...(to ? { to } : {}), ...(args.includes('--confirm') ? { confirmCloud: true } : {}),
   }
 }
 
 const USAGE = `Usage:
   agentop backup [--with-archive] [--with-raw] [--harness a,b] [--dest DIR]
-                 [--max-bundle MB] [--plan]
+                 [--max-bundle MB] [--plan] [--to cloud|disk] [--confirm]
   agentop backup schedule <off|daily|weekly|custom [hours]> [--at HOUR] [--days mon,wed,fri]
   agentop backup config [--layers a,b] [--schedule <off|daily|weekly|custom>] [--schedule-layers a,b]
                  [--at HOUR] [--days mon,wed,fri]
@@ -402,6 +419,8 @@ const USAGE = `Usage:
   agentop backup github install-workflow
   agentop restore <archive|repository-url> [--repos] [--only <repo>] [--release <tag>] [--from <machine>]
   agentop restore github --list <repository-url>
+  agentop restore cloud [--list] [--snapshot <id>] [--from <machine id>] [--repos] [--only <repo>]
+  agentop backup restore --from cloud …        (the same as agentop restore cloud …)
 
 Carry this machine's whole agentistics history to another one.
 
@@ -438,7 +457,14 @@ Carry this machine's whole agentistics history to another one.
   the ordinary restore above. \`--release <tag>\` restores a specific release instead of the newest,
   and \`--from <machine>\` takes the newest backup of ONE machine — needed whenever several machines
   version to the same repository, where "the newest" would otherwise be whichever ran last.
-  \`agentop restore github --list <url>\` shows what is there without downloading anything.`
+  \`agentop restore github --list <url>\` shows what is there without downloading anything.
+
+  \`--to cloud\` also sends the backup to Agentistics Cloud, sealed on this machine first (the Cloud only
+  ever holds ciphertext). It needs \`agentop cloud login\` and a backup key (\`agentop cloud keys setup\`).
+  The first upload, and the first after the destination changes, asks for the vault's own confirmation;
+  \`--confirm\` asks again. After that, scheduled backups go there too until \`--to disk\`.
+  \`agentop restore cloud\` lists snapshots of all your machines and restores one; on a machine that
+  lost every device it asks for your 24 recovery words first.`
 
 /**
  * Build the repository manifest: probe every directory the store knows, bundle, patch.
@@ -569,7 +595,7 @@ export async function pruneOldBackups(keep: number, log: (l: string) => void, ma
  */
 export async function performBackup(
   prefs: BackupPrefs,
-  run: { layers: BackupLayer[]; harnesses: HarnessId[]; destDir: string },
+  run: { layers: BackupLayer[]; harnesses: HarnessId[]; destDir: string; toCloud?: boolean; confirmFirst?: () => Promise<boolean> },
   log: (l: string) => void,
   /** True when the DAEMON started this. Travels into every toast: a notification nobody asked for
    *  has to say why it appeared. */
@@ -632,6 +658,20 @@ export async function performBackup(
     })
 
     await syncBackupToGithub(result.record, { log, onOutcome: notify, scheduled })
+
+    // The Cloud copy: sealed here before it leaves, and only under the person's own confirmation. A scheduled
+    // run carries no `confirmFirst` — it works under the standing choice and says so when the destination moved.
+    if (run.toCloud ?? prefs.toCloud) {
+      const sent = await syncBackupToCloud(result.record, {
+        log, scheduled, onOutcome: notify, ...(run.confirmFirst ? { confirmFirst: run.confirmFirst } : {}),
+      })
+      if (sent.ok) {
+        await surfaceCloudNotices({
+          log,
+          notify: n => notify({ phase: 'cloud-notice', layers: run.layers, scheduled, tag: n.snapshotId, days: n.daysBefore, noticeStep: n.step }),
+        }).catch(() => 0)
+      }
+    }
     return result
   } catch (e) {
     // A throw here is the case the `!result.ok` branch above cannot see — a staging failure, a full
@@ -647,6 +687,13 @@ export async function performBackup(
 }
 
 export async function runBackupCli(argv: string[]): Promise<number> {
+  // `agentop backup restore --from cloud …` is `agentop restore cloud …`: one restore, two doors.
+  if (argv[0] === 'restore') {
+    const rest = argv.slice(1)
+    const fi = rest.indexOf('--from')
+    if (fi === -1 || rest[fi + 1] !== 'cloud') { console.error('usage: agentop backup restore --from cloud [--list] [--snapshot <id>] [--repos] [--only <repo>]'); return 1 }
+    return runRestoreCli(['cloud', ...rest.filter((_, i) => i !== fi && i !== fi + 1)])
+  }
   const parsed = parseBackupArgs(argv)
   const log = (l: string) => console.log(l)
 
@@ -802,6 +849,9 @@ export async function runBackupCli(argv: string[]): Promise<number> {
     log(st.kind === 'inactive-no-server'
       ? s.backupScheduleNoServer
       : st.kind === 'off' ? s.backupScheduleOff : `schedule: next at ${new Date(st.nextAtMs).toISOString()}`)
+    log(prefs.toCloud ? 'cloud: every backup is also sent to Agentistics Cloud (sealed on this machine)' : 'cloud: off (`agentop backup --to cloud` turns it on)')
+    // Retention warnings the Cloud keeps for you appear where every other backup warning does, and are marked read once shown.
+    if (prefs.toCloud) await surfaceCloudNotices({ log }).catch(() => 0)
     return 0
   }
 
@@ -841,9 +891,63 @@ export async function runBackupCli(argv: string[]): Promise<number> {
     }
   }
 
-  const result = await performBackup(effective, { layers, harnesses: parsed.harnesses, destDir }, log)
+  let toCloud: boolean | undefined
+  if (parsed.to === 'disk') {
+    const p = await readPreferences()
+    await writePreferences({ ...p, backup: { ...(p.backup ?? {}), toCloud: false } })
+    log('cloud: backups are no longer sent to Agentistics Cloud (what is already there stays until you delete it).')
+  } else if (parsed.to === 'cloud') {
+    const ready = await cloudReady(log)
+    if (!ready) return 1
+    toCloud = true
+  }
+  const confirmFirst = toCloud || prefs.toCloud ? () => confirmCloudDestination(log) : undefined
+
+  if (parsed.confirmCloud) {
+    if (!toCloud) { console.error('--confirm goes with --to cloud'); return 1 }
+    if (!(await confirmCloudDestination(log))) return 1
+  }
+
+  const result = await performBackup(effective, { layers, harnesses: parsed.harnesses, destDir, ...(toCloud !== undefined ? { toCloud } : {}), ...(confirmFirst ? { confirmFirst } : {}) }, log)
   if (!result.ok) { console.error(`backup failed: ${result.reason}`); return 1 }
+  if (toCloud) {
+    // The standing choice for scheduled runs is written only once a run went through.
+    const p = await readPreferences()
+    await writePreferences({ ...p, backup: { ...(p.backup ?? {}), toCloud: true } })
+  }
   return 0
+}
+
+/** Connected and holding a backup key, or a sentence saying which step is missing. */
+async function cloudReady(log: (l: string) => void, ask: CloudAsk = cloudAsk): Promise<boolean> {
+  const st = await ask({ op: 'cloud-keys-status' })
+  if (!st) { console.error('the agentop service is not running; it holds the keys that seal a Cloud backup. Start it with `agentop server`.'); return false }
+  if (!st.ok) { console.error(String(st.sentence)); return false }
+  if (!st.local) {
+    console.error(st.cloud
+      ? 'You have a backup key in the Cloud but not on this machine. Run `agentop cloud keys recover` and type your 24 recovery words.'
+      : 'You have no backup key yet. Run `agentop cloud keys setup` first: it creates the key and shows the 24 words that recover your backups.')
+    return false
+  }
+  log(`cloud: ${String(st.cloudUrl)} · backup key ${String(st.fingerprint)}`)
+  return true
+}
+
+/**
+ * The person's own confirmation before backups leave this machine: they are told where, then the vault's
+ * step-up (its gesture) is raised by the service. Opening the socket is not consent.
+ */
+export async function confirmCloudDestination(log: (l: string) => void, ask: CloudAsk = cloudAsk, yes: (q: string) => Promise<boolean> = q => confirm(q, false)): Promise<boolean> {
+  const st = await ask({ op: 'cloud-keys-status' })
+  if (!st || !st.ok) { console.error(st ? String(st.sentence) : 'the agentop service is not running.'); return false }
+  log(`A copy of your backups will be sealed on this machine and sent to ${String(st.cloudUrl)} (workspace ${String(st.workspaceId)}).`)
+  log('The Cloud only ever holds ciphertext; only your 24 recovery words (or this machine\'s key) open it.')
+  if (!(await yes('Send backups to this Cloud?'))) { log('cancelled — nothing was sent.'); return false }
+  const r = await ask({ op: 'cloud-backup-confirm' })
+  if (!r) { console.error('the agentop service is not running.'); return false }
+  if (!r.ok) { console.error(String(r.sentence)); return false }
+  log('confirmed.')
+  return true
 }
 
 /**
@@ -992,11 +1096,90 @@ async function resolveRestoreToken(
   return token
 }
 
+/**
+ * `agentop restore cloud` — list the person's snapshots (all their machines), pick one, and hand the
+ * verified archive to the same restore every other door uses. The service does the opening: it unwraps
+ * the key only for a sender whose certificate verifies, checks every part against its digest, and renames
+ * the file into place only when the whole stream verified — so an interrupted restore leaves no archive.
+ */
+export async function runRestoreCloud(argv: string[], log: (l: string) => void, s: CliStrings, deps: { ask?: CloudAsk; words?: () => Promise<string | null>; yes?: (q: string) => Promise<boolean> } = {}): Promise<number> {
+  const ask = deps.ask ?? cloudAsk
+  const arg = (name: string): string | undefined => { const i = argv.indexOf(name); return i === -1 ? undefined : argv[i + 1] }
+  const snapshotArg = arg('--snapshot')
+  const fromMachine = arg('--from')
+  if ((argv.includes('--snapshot') && !snapshotArg) || (argv.includes('--from') && !fromMachine)) { console.error('--snapshot and --from each take a value'); return 1 }
+
+  const st = await ask({ op: 'cloud-keys-status' })
+  if (!st) { console.error('the agentop service is not running; it holds the keys that open a Cloud backup. Start it with `agentop server`.'); return 1 }
+  if (!st.ok) { console.error(String(st.sentence)); return 1 }
+  if (!st.local) {
+    if (!st.cloud) { console.error('You have no backup in the Cloud: there is no backup key yet.'); return 1 }
+    log('This machine does not have your backup key yet. It opens with your 24 recovery words (they never leave this machine).')
+    const words = await (deps.words ?? (() => maskedInput('Your 24 recovery words, separated by spaces (never echoed)')))()
+    if (!words) { console.error('the recovery words are required.'); return 1 }
+    const r = await ask({ op: 'cloud-keys-recover', words })
+    if (!r) { console.error('the agentop service is not running.'); return 1 }
+    if (!r.ok) { console.error(String(r.sentence)); return 1 }
+    log('The backup key was opened and sealed on this machine.')
+  }
+
+  const listed = await ask({ op: 'cloud-backup-list', ...(fromMachine ? { machine: fromMachine } : {}) })
+  if (!listed) { console.error('the agentop service is not running.'); return 1 }
+  if (!listed.ok) { console.error(String(listed.sentence)); return 1 }
+  const backups = listed.backups as { id: string; machineId: string; createdAt: string; totalBytes: number }[]
+  const recoverable = listed.recoverable as { id: string; createdAt: string; recoverableUntil: string }[]
+  const mine = String(listed.machineId)
+  const machines = [...new Set(backups.map(b => b.machineId))]
+
+  if (argv.includes('--list')) {
+    log(`${backups.length} backup(s) in the Cloud, ${machines.length} machine(s), newest first:`)
+    for (const b of backups) log(`  ${b.id}  ${b.createdAt}  ${formatBytes(b.totalBytes)}  machine ${b.machineId}${b.machineId === mine ? ' (this one)' : ''}`)
+    if (recoverable.length) {
+      log('')
+      log(`${recoverable.length} more backup(s) left the active window of the Free plan. They can only be recovered with an upgrade (and are destroyed after their date):`)
+      for (const r of recoverable) log(`  ${r.id}  ${r.createdAt}  recoverable until ${r.recoverableUntil}`)
+    }
+    if (listed.overQuota) log('\nNote: the workspace holds more than its plan keeps. Nothing was deleted; new uploads are refused until you delete some backups or upgrade.')
+    return 0
+  }
+
+  let pick = snapshotArg ? backups.find(b => b.id === snapshotArg) : undefined
+  if (snapshotArg && !pick) {
+    if (recoverable.some(r => r.id === snapshotArg)) { console.error('That backup left the active window of the Free plan: upgrade to recover it. (`agentop restore cloud --list` shows the date it is destroyed.)'); return 1 }
+    console.error(`no backup ${snapshotArg} in the Cloud (see \`agentop restore cloud --list\`).`); return 1
+  }
+  if (!pick) {
+    if (!backups.length) {
+      console.error(recoverable.length
+        ? `The Cloud holds no backup you can open right now: ${recoverable.length} are in the recovery window of the Free plan — upgrade to recover them.`
+        : 'The Cloud holds no backups for you.')
+      return 1
+    }
+    if (!fromMachine && machines.length > 1) {
+      console.error(`The Cloud holds backups from ${machines.length} machines, so "the newest" would pick whichever ran last. Name one:`)
+      for (const m of machines) console.error(`  --from ${m}${m === mine ? '   (this machine)' : ''}   newest ${backups.find(b => b.machineId === m)!.createdAt}`)
+      return 1
+    }
+    pick = backups[0]!
+  }
+  log(`about to download: ${pick.id} · ${pick.createdAt} · ${formatBytes(pick.totalBytes)} · machine ${pick.machineId}`)
+  if (!(await (deps.yes ?? (q => confirm(q, true)))('Download, verify and restore from this backup?'))) { log('cancelled — nothing was downloaded.'); return 0 }
+
+  const got = await ask({ op: 'cloud-backup-download', snapshotId: pick.id, destDir: join(AGENTISTICS_DATA_DIR, 'backups') }, { onLine: log })
+  if (!got) { console.error('the agentop service is not running.'); return 1 }
+  if (!got.ok) { console.error(String(got.sentence)); return 1 }
+  for (const w of (got.warnings as string[] | undefined) ?? []) log(`WARNING: ${w}`)
+  log(`verified and downloaded: ${String(got.path)}`)
+  return runRestorePhases(String(got.path), { reposPhase: argv.includes('--repos'), only: arg('--only') }, log, s)
+}
+
 export async function runRestoreCli(argv: string[]): Promise<number> {
   const log = (l: string) => console.log(l)
   const s = cliStrings(await resolveLang())
   const first = argv[0]
   if (!first || first === '--help') { console.log(USAGE); return first ? 0 : 1 }
+
+  if (first === 'cloud') return runRestoreCloud(argv.slice(1), log, s)
 
   if (first === 'github') {
     const rest = argv.slice(1)

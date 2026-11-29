@@ -1,6 +1,6 @@
 {
   "name": "@agentistics/contract",
-  "version": "1.1.0",
+  "version": "1.3.0",
   "private": true,
   "license": "Apache-2.0",
   "description": "The versioned wire contract between agentistics on your machine and Agentistics Cloud (pairing, DPoP tokens, metrics ingest, encrypted backup).",

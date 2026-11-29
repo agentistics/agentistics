@@ -331,6 +331,23 @@ export const NOTIFICATION_TEXT: Record<string, { pt: Localized; en: Localized }>
     pt: { title: 'Backup salvo, envio falhou', message: 'O arquivo está no disco desta máquina e restaura normalmente — só a cópia no GitHub não foi feita. Motivo: {reason}' },
     en: { title: 'Backup saved, upload failed', message: 'The archive is on this machine and restores normally — only the GitHub copy was not made. Reason: {reason}' },
   },
+  'backup.cloud_uploaded': {
+    pt: { title: 'Backup enviado para a Cloud', message: 'Cifrado nesta máquina antes de sair. Identificador: {tag}' },
+    en: { title: 'Backup sent to the Cloud', message: 'Sealed on this machine before it left. Snapshot: {tag}' },
+  },
+  // A WARNING like the GitHub one: the archive is on this machine and restores; only the Cloud copy was not made.
+  'backup.cloud_upload_failed': {
+    pt: { title: 'Backup salvo, envio para a Cloud falhou', message: 'O arquivo está no disco desta máquina e restaura normalmente — só a cópia na Cloud não foi feita. Motivo: {reason}' },
+    en: { title: 'Backup saved, Cloud upload failed', message: 'The archive is on this machine and restores normally — only the Cloud copy was not made. Reason: {reason}' },
+  },
+  'backup.cloud_notice_recovery': {
+    pt: { title: 'Um backup na Cloud vai sair da janela ativa', message: 'O backup {tag} passa a só poder ser recuperado com upgrade em até {days} dia(s).' },
+    en: { title: 'A Cloud backup is leaving the active window', message: 'Backup {tag} can only be recovered with an upgrade in {days} day(s) or less.' },
+  },
+  'backup.cloud_notice_deletion': {
+    pt: { title: 'Um backup na Cloud vai ser apagado', message: 'O backup {tag} será destruído em até {days} dia(s). Restaure antes se ainda precisar dele.' },
+    en: { title: 'A Cloud backup will be destroyed', message: 'Backup {tag} will be destroyed in {days} day(s) or less. Restore it before then if you still need it.' },
+  },
   // RES.1 — the process governor (resources/governor.ts). A stop is said once; an alert once per
   // (process, reason) for as long as it holds. {label} is `agentop mcp`, a helper's name, …
   'hardware.orphan_stopped': {

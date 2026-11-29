@@ -65,6 +65,7 @@ const RESTORE_ROW: Record<string, string> = {
   'engine/provider-key': '.agentistics/provider-keys',
   'cloud-identity': '.agentistics/cloud-identity.',
   'cloud-credential': '.agentistics/cloud-credential.',
+  'cloud-backup': '.agentistics/cloud-backup.',
 }
 
 /**

@@ -467,6 +467,27 @@ export async function handleVaultOp(ctx: OpContext, deps: { fetch?: typeof fetch
       const fetchImpl = deps.fetch
       return { reply: await handleCloudOp(h.op, h, { store: cloudSealedStore(), ...(fetchImpl ? { fetch: (req: Request) => fetchImpl(req) } : {}) }) }
     }
+    case 'cloud-keys-status':
+    case 'cloud-keys-setup-begin':
+    case 'cloud-keys-setup-commit':
+    case 'cloud-keys-recover':
+    case 'cloud-backup-confirm':
+    case 'cloud-backup-upload':
+    case 'cloud-backup-list':
+    case 'cloud-backup-download':
+    case 'cloud-backup-notices': {
+      const { handleCloudBackupOp } = await import('../cloud/backup-ops')
+      const fetchImpl = deps.fetch
+      return {
+        reply: await handleCloudBackupOp(h.op, h, {
+          store: cloudSealedStore(),
+          destRoot: join(AGENTISTICS_DATA_DIR, 'backups'),
+          ...(fetchImpl ? { fetch: (req: Request) => fetchImpl(req) } : {}),
+          log: line => ctx.emit('out', `${line}\n`),
+          confirm: hh => _gate('cloud-backup-confirm', hh),
+        }),
+      }
+    }
     case 'vault-init': return opInit(h)
     case 'vault-rekey': return opRekey(h)
     case 'vault-add-passphrase': return opAddPassphrase(h)
@@ -489,6 +510,8 @@ export const VAULT_OPS = [
   'fresh-spawn', 'status', 'lock', 'unlock', 'unlock-code', 'recover', 'authenticator-begin', 'authenticator-confirm',
   'recovery-begin', 'recovery-confirm', 'setup-code', 'presence-enroll', 'set-auto-lock', 'activity', 'seal', 'github-config', 'github-fetch',
   'cloud-login-start', 'cloud-login-poll', 'cloud-status', 'cloud-logout',
+  'cloud-keys-status', 'cloud-keys-setup-begin', 'cloud-keys-setup-commit', 'cloud-keys-recover',
+  'cloud-backup-confirm', 'cloud-backup-upload', 'cloud-backup-list', 'cloud-backup-download', 'cloud-backup-notices',
   'vault-init', 'vault-rekey', 'vault-add-passphrase', 'vault-reset',
   'personal-refs', 'personal-ref', 'personal-scrub', 'vault-bundle', 'vault-stage-bundle',
 ] as const
@@ -501,7 +524,7 @@ export function installVaultOps(): void {
   setVaultOpHandler(ctx => withVaultPassword(passwordInput(ctx.header.password), () => handleVaultOp(ctx)))
   // The CLI proves the code with each gated op (no grants on the socket: a CLI call is one action).
   setSocketGate(async (action, h) => {
-    const map: Record<string, VaultAction> = { 'lock-local': 'lock-local', rekey: 'rekey', 'add-passphrase': 'add-passphrase', reset: 'reset' }
+    const map: Record<string, VaultAction> = { 'lock-local': 'lock-local', rekey: 'rekey', 'add-passphrase': 'add-passphrase', reset: 'reset', 'cloud-backup-confirm': 'cloud-backup-confirm' }
     const a = map[action]
     if (!a) return { ok: false, code: 'bad-request', sentence: 'unknown vault action' }
     const g = await requireVaultStepUp(a, { code: codeOf(h), session: SOCKET })

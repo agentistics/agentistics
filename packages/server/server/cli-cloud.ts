@@ -4,6 +4,7 @@
  *   agentop cloud login [--name <machine name>]
  *   agentop cloud status
  *   agentop cloud logout [--local]        (--local: forget the credential without telling the Cloud)
+ *   agentop cloud keys setup | recover | status   (the backup key of your Cloud backups, PV.4c)
  *
  * This process is a vault CLIENT: it holds no key and no token. It resolves the Cloud URL, asks the
  * running service (`vault.sock`, cloud/ops.ts) and prints the answer. Exit 0 only when the command
@@ -18,18 +19,21 @@ const USAGE = [
   'usage: agentop cloud login [--name <machine name>]',
   '       agentop cloud status',
   '       agentop cloud logout [--local]',
+  '       agentop cloud keys setup | recover | status',
 ].join('\n')
 
 export type CloudCommand =
   | { kind: 'login'; name?: string }
   | { kind: 'status' }
   | { kind: 'logout'; local: boolean }
+  | { kind: 'keys'; verb: 'setup' | 'recover' | 'status' }
   | { kind: 'error'; message: string }
 
 export function parseCloudArgs(args: readonly string[]): CloudCommand {
   const [verb, ...rest] = args
   if (verb === 'status' && rest.length === 0) return { kind: 'status' }
   if (verb === 'logout' && (rest.length === 0 || (rest.length === 1 && rest[0] === '--local'))) return { kind: 'logout', local: rest.length === 1 }
+  if (verb === 'keys' && rest.length === 1 && (rest[0] === 'setup' || rest[0] === 'recover' || rest[0] === 'status')) return { kind: 'keys', verb: rest[0] }
   if (verb === 'login') {
     if (rest.length === 0) return { kind: 'login' }
     if (rest.length === 2 && rest[0] === '--name' && rest[1]!.trim()) return { kind: 'login', name: rest[1]! }
@@ -53,6 +57,10 @@ export interface CloudCliDeps {
   out?: (line: string) => void
   err?: (line: string) => void
   sleep?: (ms: number) => Promise<unknown>
+  /** Typed text (the 3 confirmation words). Defaults to the terminal prompt. */
+  prompt?: (question: string) => Promise<string>
+  /** Typed text with the echo off (the 24 recovery words). Defaults to the terminal's masked prompt. */
+  secret?: (question: string) => Promise<string>
 }
 
 class Refused extends Error {}
@@ -62,6 +70,7 @@ export async function runCloud(args: readonly string[], deps: CloudCliDeps): Pro
   const err = deps.err ?? ((l) => console.error(l))
   const cmd = parseCloudArgs(args)
   if (cmd.kind === 'error') { err(cmd.message); return 2 }
+  if (cmd.kind === 'keys') return runKeys(cmd.verb, deps, out, err)
   const url = resolveCloudUrl(deps.env ?? process.env, await deps.prefs())
   if (!url.ok) { err(url.sentence); return 1 }
 
@@ -130,6 +139,66 @@ export async function runCloud(args: readonly string[], deps: CloudCliDeps): Pro
     if (!(e instanceof Refused)) throw e
     err(e.message)
     if (cmd.kind === 'logout' && !cmd.local) err('Nothing was removed. `agentop cloud logout --local` forgets the credential without telling the Cloud.')
+    return 1
+  }
+}
+
+/**
+ * `agentop cloud keys …`. The service makes and holds the keys; this process only shows the 24 words once,
+ * asks for three of them back, and relays the typed words of a recovery. Nothing here is stored or logged.
+ */
+async function runKeys(verb: 'setup' | 'recover' | 'status', deps: CloudCliDeps, out: (l: string) => void, err: (l: string) => void): Promise<number> {
+  const call = async (req: { op: string } & Record<string, unknown>) => {
+    const r = await deps.ask(req) as CloudReply | null
+    if (!r) throw new Refused(deps.serviceDown)
+    if (!r.ok) throw new Refused(r.code === 'bad-request' ? 'The running agentop service did not accept this command. Restart it (`agentop restart server`) and try again.' : clean(r.sentence) || clean(r.code))
+    return r as Record<string, unknown>
+  }
+  const ui = async () => await import('./cli-ui')
+  const prompt = deps.prompt ?? (async (q: string) => (await ui()).input(q))
+  const secret = deps.secret ?? (async (q: string) => (await ui()).maskedInput(q))
+  try {
+    if (verb === 'status') {
+      const r = await call({ op: 'cloud-keys-status' })
+      out(`backup key on this machine: ${r.local ? 'yes' : 'no'}`)
+      out(`backup key in the Cloud:    ${r.cloud ? 'yes' : 'no'}`)
+      if (r.fingerprint) out(`fingerprint:                ${clean(r.fingerprint)}`)
+      out(r.confirmedDestination ? 'backups were confirmed to leave this machine for the Cloud.' : 'backups have not been confirmed to leave this machine yet (`agentop backup --to cloud`).')
+      return 0
+    }
+    if (verb === 'recover') {
+      out('Type your 24 recovery words, separated by spaces. They open your backup key on this machine and are never stored.')
+      const words = await secret('Recovery words (never echoed)')
+      if (!words.trim()) { err('The words are required.'); return 1 }
+      const r = await call({ op: 'cloud-keys-recover', words: words.trim() })
+      out(`Done. This machine now holds your backup key (${clean(r.fingerprint)}) and published its own device key.`)
+      return 0
+    }
+    const begin = await call({ op: 'cloud-keys-setup-begin' })
+    const words = (begin.words as unknown[]).map(clean)
+    out('These 24 words are the ONLY way to recover your backups if you lose every machine.')
+    out('Nobody can read them back for you — not even us. Write them on paper and keep them somewhere safe. They are shown once.')
+    out('')
+    for (let i = 0; i < words.length; i += 6) out(words.slice(i, i + 6).map((w, j) => `${String(i + j + 1).padStart(2)}. ${w.padEnd(10)}`).join(' '))
+    out('')
+    const positions = (begin.positions as number[]).map(Number)
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const typed: string[] = []
+      for (const p of positions) typed.push((await prompt(`Type word number ${p}`)).trim())
+      try {
+        const r = await call({ op: 'cloud-keys-setup-commit', handle: begin.handle, typed })
+        out(`Your backup key is set (${clean(r.fingerprint)}). Only these words — or a machine that already holds the key — can open your backups.`)
+        out('Next: `agentop backup --to cloud`.')
+        return 0
+      } catch (e) {
+        if (!(e instanceof Refused) || attempt === 2 || !/not the words/.test(e.message)) throw e
+        err(e.message)
+      }
+    }
+    return 1
+  } catch (e) {
+    if (!(e instanceof Refused)) throw e
+    err(e.message)
     return 1
   }
 }

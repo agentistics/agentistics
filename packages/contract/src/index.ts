@@ -8,10 +8,10 @@
  * Change them only by applying the Cloud leader's patch, never by hand here.
  *
  * Tolerant reader: ignore response fields you do not know; treat an unknown `error` by its HTTP
- * status class. Response types below list what v1.1.0 sends; a MINOR may add fields.
+ * status class. Response types below list what v1.3.0 sends; a MINOR may add fields.
  */
 
-export const CONTRACT_VERSION = '1.1.0'
+export const CONTRACT_VERSION = '1.3.0'
 
 // ── pairing and tokens ──────────────────────────────────────────────────────────────────────
 
@@ -42,6 +42,8 @@ export const PATHS = {
   backups: '/v1/machine/backups',
   backup: '/v1/machine/backups/{snapshotId}',
   backupCommit: '/v1/machine/backups/{snapshotId}/commit',
+  backupNotices: '/v1/machine/backups/notices',
+  backupNoticeRead: '/v1/machine/backups/notices/{noticeId}/read',
 } as const
 
 export const PAIRING = {
@@ -136,6 +138,9 @@ export const BACKUP = {
   purgeWithinDays: 30,
   manifestPart: 'manifest',
   snapshotIdPattern: '^[A-Za-z0-9_-]{16,64}$',
+  recoveryWindowDays: 15,
+  noticesPageSize: 50,
+  noticesMaxPageSize: 100,
 } as const
 
 /** A snapshot's data key wrapped to the backup key. All byte fields are standard base64. */
@@ -168,6 +173,20 @@ export interface BackupKeyRequest {
   publicKey: string
   fingerprint: string
   recoveryWrap: RecoveryWrap
+}
+
+/** (1.3) A published sender certificate; `revokedAt` set = its machine was revoked then. */
+export interface HeldSenderCert extends SenderCert {
+  revokedAt: string | null
+}
+
+/** (1.3) What a machine needs to restore. Nothing in it opens without the recovery words. */
+export interface BackupKey {
+  publicKey: string
+  fingerprint: string
+  recoveryWrap: RecoveryWrap
+  wrapVersion: number
+  senderCerts: HeldSenderCert[]
 }
 
 export interface BackupKeySet {
@@ -228,8 +247,32 @@ export interface BackupSummary {
   committedAt: string
 }
 
+/** (1.2) A snapshot that left the Free plan's active window: unreadable until Pro, destroyed at `recoverableUntil`. */
+export interface BackupRecoverable extends Omit<BackupSummary, 'state'> {
+  state: 'recoverable'
+  recoverableUntil: string
+}
+
 export interface BackupList {
   backups: BackupSummary[]
+  recoverable: BackupRecoverable[]
+  overQuota: boolean
+}
+
+/** (1.2) A warning before a backup leaves the active window (`recovery`) or is destroyed (`deletion`). */
+export interface BackupNotice {
+  id: string
+  snapshotId: string
+  machineId: string
+  step: 'recovery' | 'deletion'
+  daysBefore: number
+  dueAt: string
+  createdAt: string
+}
+
+export interface BackupNotices {
+  notices: BackupNotice[]
+  nextCursor: string | null
 }
 
 export interface BackupDetail extends BackupSummary {

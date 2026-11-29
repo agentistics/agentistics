@@ -13,15 +13,18 @@
 import type { BackupLayer } from './backup-plan'
 
 export interface BackupNotifyInput {
-  phase: 'started' | 'done' | 'failed' | 'uploaded' | 'upload-failed'
+  phase: 'started' | 'done' | 'failed' | 'uploaded' | 'upload-failed' | 'cloud-uploaded' | 'cloud-upload-failed' | 'cloud-notice'
   layers: BackupLayer[]
   /** True when the daemon started it rather than a person. */
   scheduled: boolean
   bytesLabel?: string
   skipped?: number
   reason?: string
-  /** The release tag, for the upload phases. */
+  /** The release tag (or Cloud snapshot id), for the upload phases. */
   tag?: string
+  /** `cloud-notice` only. */
+  days?: number
+  noticeStep?: 'recovery' | 'deletion'
 }
 
 export interface BackupNotification {
@@ -57,6 +60,7 @@ export function backupNotification(input: BackupNotifyInput): BackupNotification
   if (input.bytesLabel !== undefined) meta.size = input.bytesLabel
   if (input.reason !== undefined) meta.reason = input.reason
   if (input.tag !== undefined) meta.tag = input.tag
+  if (input.days !== undefined) meta.days = input.days
 
   switch (input.phase) {
     case 'started':
@@ -75,5 +79,13 @@ export function backupNotification(input: BackupNotifyInput): BackupNotification
       return { type: 'success', code: 'backup.uploaded', meta }
     case 'upload-failed':
       return { type: 'warning', code: 'backup.upload_failed', meta }
+    // The Cloud copy is its own pair, like GitHub's: a backup written locally and not sent is a WARNING.
+    case 'cloud-uploaded':
+      return { type: 'success', code: 'backup.cloud_uploaded', meta }
+    case 'cloud-upload-failed':
+      return { type: 'warning', code: 'backup.cloud_upload_failed', meta }
+    // A retention warning from the Cloud: a backup is about to leave the active window or be destroyed.
+    case 'cloud-notice':
+      return { type: 'warning', code: input.noticeStep === 'deletion' ? 'backup.cloud_notice_deletion' : 'backup.cloud_notice_recovery', meta }
   }
 }
