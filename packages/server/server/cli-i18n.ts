@@ -85,6 +85,7 @@ export interface CliStrings {
   pauseMsg: string
 
   startedBg: string
+  startedDetachedNoManager: string
   logsLabel: string
   webLabel: string
   bootLabel: string
@@ -595,6 +596,7 @@ const EN: CliStrings = {
   pauseMsg: 'Press Enter to go back',
 
   startedBg: 'started in the background.',
+  startedDetachedNoManager: 'running on its own (no service manager answered here, so it will not come back by itself after a restart)',
   logsLabel: 'logs',
   webLabel: 'web',
   bootLabel: 'boot',
@@ -1043,6 +1045,7 @@ const PT: CliStrings = {
   pauseMsg: 'Pressione Enter para voltar',
 
   startedBg: 'iniciado em background.',
+  startedDetachedNoManager: 'rodando por conta própria (nenhum gerenciador de serviços respondeu aqui, então ele não volta sozinho depois de reiniciar)',
   logsLabel: 'logs',
   webLabel: 'web',
   bootLabel: 'boot',

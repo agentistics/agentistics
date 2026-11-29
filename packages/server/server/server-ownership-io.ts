@@ -8,7 +8,7 @@
 import { readFileSync } from 'fs'
 import { platform } from 'os'
 import {
-  FOREGROUND_ENV, isInsideUnit, planServerStart, planStrayReclaim, serviceOwnsServer,
+  FOREGROUND_ENV, isInsideUnit, planServerStart, planStrayReclaim, serverUnitCommands, serviceOwnsServer,
   type OwnershipFacts, type ReclaimPlan, type StartRoute,
 } from './server-ownership.ts'
 import type { ServerProc } from './server-restart-plan.ts'
@@ -108,6 +108,9 @@ export interface StartUnitDeps {
   timeoutMs?: number
   intervalMs?: number
   sleep?: (ms: number) => Promise<void>
+  /** Default `os.platform()`; a test names the platform whose manager it exercises. */
+  platform?: string
+  uid?: string
 }
 
 export type StartUnitResult =
@@ -136,12 +139,19 @@ export async function startServerUnit(deps: StartUnitDeps = {}): Promise<StartUn
     // would only be refused, and "started" would be read off THAT process answering.
     return { ok: false, unreachable: false, message: `pid ${reclaimed.pid} holds the data directory and is not an agentop server this machine can stop — it was left alone` }
   }
-  await run(['systemctl', '--user', 'reset-failed', SERVER_UNIT])
-  const r = await run(['systemctl', '--user', 'start', SERVER_UNIT])
-  if (r.code !== 0) {
+  const cmds = serverUnitCommands(deps.platform ?? platform(), await unitTarget(deps.uid))
+  if (!cmds) {
+    // No service manager here: the caller runs the server detached instead.
+    return { ok: false, unreachable: true, message: 'no service manager on this platform' }
+  }
+  for (const step of cmds.start) {
+    const r = await run(step.argv)
+    if (r.code === 0 || !step.mustSucceed) continue
     const why = (r.stderr || r.stdout).trim()
-    const unreachable = /bus|XDG_RUNTIME_DIR|Failed to connect/i.test(why) || r.code === 127
-    return { ok: false, unreachable, message: `systemctl --user start ${SERVER_UNIT} failed: ${why || `exit ${r.code}`}` }
+    // 127 = the manager's own command is not installed (macOS has no systemctl; a container may
+    // lack both): there is nobody to ask, so the caller may run the server detached instead.
+    const unreachable = /bus|XDG_RUNTIME_DIR|Failed to connect|not found/i.test(why) || r.code === 127
+    return { ok: false, unreachable, message: `${step.argv.slice(0, 3).join(' ')} failed: ${why || `exit ${r.code}`}` }
   }
   const timeoutMs = deps.timeoutMs ?? 60_000
   const intervalMs = deps.intervalMs ?? 500
@@ -152,5 +162,27 @@ export async function startServerUnit(deps: StartUnitDeps = {}): Promise<StartUn
     }
     await sleep(intervalMs)
   }
-  return { ok: false, unreachable: false, message: `${SERVER_UNIT} started but the server did not answer within ${Math.round(timeoutMs / 1000)}s — \`journalctl --user -u ${SERVER_UNIT}\` says why` }
+  return { ok: false, unreachable: false, message: `${SERVER_UNIT} started but the server did not answer within ${Math.round(timeoutMs / 1000)}s — \`${cmds.logsHint}\` says why` }
+}
+
+async function unitTarget(uid?: string) {
+  const { launchdAgentOf } = await import('./autostart.ts')
+  return { unit: SERVER_UNIT, uid: uid ?? String(process.getuid?.() ?? ''), ...launchdAgentOf('server') }
+}
+
+/** Where this machine's service writes its log, as a command the user can paste (null: no manager). */
+export async function serverLogsHint(plat: string = platform()): Promise<string | null> {
+  return serverUnitCommands(plat, await unitTarget())?.logsHint ?? null
+}
+
+/**
+ * Stop THIS machine's server through its service manager (systemd on Linux, launchd on macOS).
+ * `false` = no manager here, nothing was asked; the caller stops the process itself.
+ */
+export async function stopServerUnit(deps: { run?: typeof exec; platform?: string; uid?: string } = {}): Promise<boolean> {
+  const cmds = serverUnitCommands(deps.platform ?? platform(), await unitTarget(deps.uid))
+  if (!cmds) return false
+  const run = deps.run ?? exec
+  for (const step of cmds.stop) await run(step.argv)
+  return true
 }

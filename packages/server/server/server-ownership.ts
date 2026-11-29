@@ -80,3 +80,65 @@ export function planStrayReclaim(o: { holder: number | null; proc: ServerProc | 
   if (!isAgentopServerArgv(o.proc.argv)) return { kind: 'unproven', pid: o.holder, reason: 'not-agentop-server' }
   return { kind: 'reclaim', pid: o.holder }
 }
+
+/** The service manager that owns `agentop-server` on a platform, or null where there is none. */
+export type ServerManager = 'systemd' | 'launchd'
+
+export function serverManagerFor(platform: string): ServerManager | null {
+  if (platform === 'linux') return 'systemd'
+  if (platform === 'darwin') return 'launchd'
+  return null
+}
+
+/** One command of a start/stop. `mustSucceed: false` = a step whose failure is expected and harmless. */
+export interface UnitStep { argv: string[]; mustSucceed: boolean }
+
+export interface UnitCommands {
+  manager: ServerManager
+  start: UnitStep[]
+  stop: UnitStep[]
+  /** Where the service writes its log, in the words the user can paste. */
+  logsHint: string
+}
+
+/**
+ * PURE: the commands that start / stop THIS machine's `agentop-server` through its service manager.
+ *
+ * macOS has no `systemctl` — sending it there is what made "Start (background)" fail with
+ * `Executable not found in $PATH: "systemctl"` (2026-11-29). There the server is the LaunchAgent
+ * named by autostart's `launchdAgentOf`: `bootstrap` loads it (it fails harmlessly when it is already
+ * loaded, so that step may fail), `kickstart` runs it, and `bootout` is the only stop that holds —
+ * the plist has `KeepAlive`, so signalling the process is answered by launchd relaunching it. A
+ * bootout only unloads it for this login; the plist stays and loads again at the next one.
+ * `null` = no service manager here: the caller runs the server detached instead.
+ */
+export function serverUnitCommands(
+  platform: string,
+  o: { unit: string; uid: string; label: string; plist: string; logFile: string },
+): UnitCommands | null {
+  const manager = serverManagerFor(platform)
+  if (manager === 'systemd') {
+    return {
+      manager,
+      start: [
+        { argv: ['systemctl', '--user', 'reset-failed', o.unit], mustSucceed: false },
+        { argv: ['systemctl', '--user', 'start', o.unit], mustSucceed: true },
+      ],
+      stop: [{ argv: ['systemctl', '--user', 'stop', o.unit], mustSucceed: true }],
+      logsHint: `journalctl --user -u ${o.unit} -f`,
+    }
+  }
+  if (manager === 'launchd') {
+    const label = o.label
+    return {
+      manager,
+      start: [
+        { argv: ['launchctl', 'bootstrap', `gui/${o.uid}`, o.plist], mustSucceed: false },
+        { argv: ['launchctl', 'kickstart', `gui/${o.uid}/${label}`], mustSucceed: true },
+      ],
+      stop: [{ argv: ['launchctl', 'bootout', `gui/${o.uid}/${label}`], mustSucceed: false }],
+      logsHint: `tail -f ${o.logFile}`,
+    }
+  }
+  return null
+}
