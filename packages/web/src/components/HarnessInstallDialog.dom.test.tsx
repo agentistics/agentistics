@@ -60,4 +60,24 @@ for (const lang of ['pt', 'en'] as const) {
     expect(host.textContent).not.toContain('Verificando a versão')
     await cleanup()
   })
+  test(`hermes (managed): the confirm text says agentistics installs it in its own folder at a pinned version (${lang})`, async () => {
+    const before = globalThis.fetch
+    globalThis.fetch = (async () => Response.json([{ id: 'hermes', installed: false, installDir: '~/.agentistics/harnesses/hermes' }])) as unknown as typeof fetch
+    const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host)
+    await act(async () => { root.render(<HarnessInstallDialog target={{ id: 'hermes', label: 'Hermes Agent' }} pt={lang === 'pt'} onClose={() => {}} onDone={() => {}} />) })
+    await act(async () => { await new Promise(r => setTimeout(r, 0)) })
+    globalThis.fetch = before
+    const text = document.body.textContent ?? ''
+    expect(text).not.toContain(lang === 'pt' ? 'instalador oficial' : 'official installer')
+    expect(text).toContain('~/.agentistics/harnesses/hermes')
+    expect(text).toContain(lang === 'pt' ? 'O agentistics vai instalar o Hermes Agent, da Nous Research, sozinho' : 'agentistics will install Hermes Agent from Nous Research by itself')
+    expect(text).toContain(lang === 'pt' ? 'versão fixa' : 'pinned')
+    await act(async () => root.unmount()); host.remove()
+  })
+  test(`a vendor-installed harness keeps the official-installer text (${lang})`, async () => {
+    const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host)
+    await act(async () => { root.render(<HarnessInstallDialog target={{ id: 'kimi', label: 'Kimi Code' }} pt={lang === 'pt'} onClose={() => {}} onDone={() => {}} />) })
+    expect(document.body.textContent).toContain(lang === 'pt' ? 'pelo instalador oficial' : 'using its official installer')
+    await act(async () => root.unmount()); host.remove()
+  })
 }

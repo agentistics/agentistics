@@ -1,20 +1,19 @@
 import { hostWhich, resetHostWhich } from '../host-which'
-import { appendFile, access, constants, realpath } from 'node:fs/promises'
+import { appendFile, access, constants, readdir, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { redactSecrets, type HarnessId } from '@agentistics/core'
-import { getChatDriver } from '../chat-drivers'
+import { HARNESS_CATALOG, redactSecrets, type HarnessId, type HarnessLibc } from '@agentistics/core'
 import { forgetHarnessVersion } from './harness-version'
 import { resetHarnessAvailability } from './harness-available'
 import { userSearchPath } from './user-path'
 import {
-  cleanInstallLine, HARNESS_INSTALLERS, installFailureDetail, installSearchPath, planHarnessInstall, planNodeInstall, parseHarnessVersion,
+  cleanInstallLine, detectLibc, HARNESS_INSTALLERS, installFailureDetail, installSearchPath, planHarnessInstall, planNodeInstall, parseHarnessVersion,
   type HarnessInstallFacts, type HarnessInstallPlan,
 } from './harness-install-plan'
 import { npmPrefixOf, UNINSTALL_PACKAGES, type HarnessUninstallFacts, type HarnessUninstallPlan, type UninstallHarness } from './harness-uninstall-plan'
 import { liveRowsOf, previewUninstall, UNINSTALL_SAY, type UninstallChecks } from './harness-uninstall'
 
-type Harness = Extract<HarnessId, 'claude' | 'codex' | 'gemini' | 'copilot' | 'opencode'>
+type Harness = HarnessId
 type Event = { type: 'progress' | 'done' | 'error'; message: string; version?: string }
 export type Runner = (argv: string[], onLine: (line: string, stream?: 'stdout' | 'stderr') => void, timeoutMs: number) => Promise<number>
 export interface InstallDeps {
@@ -57,12 +56,25 @@ export function installEnv(): Record<string, string | undefined> {
   return { ...process.env, PATH: installSearchPath(userSearchPath()) }
 }
 
+let libcMemo: Promise<HarnessLibc> | undefined
+
+/**
+ * This host's C library, read once from the dynamic loaders in `/lib` (the question `install.sh` asks with
+ * `ldd --version`, answered without spawning a process). It does not change under a running server.
+ */
+export function hostLibc(): Promise<HarnessLibc> {
+  libcMemo ??= (process.platform === 'linux' ? readdir('/lib').catch(() => null) : Promise.resolve(null))
+    .then(entries => detectLibc(process.platform, () => entries))
+  return libcMemo
+}
+
 async function realFacts(): Promise<HarnessInstallFacts> {
   const env = installEnv()
   const path = env.PATH ?? ''
   return {
     platform: process.platform,
     arch: process.arch,
+    libc: await hostLibc(),
     home: homedir(),
     nodePresent: hostWhich('node', { PATH: path, negativeTtlMs: 30_000 }) !== null && hostWhich('npm', { PATH: path, negativeTtlMs: 30_000 }) !== null,
     npmGlobalWritable: await npmPrefixWritable(env),
@@ -125,14 +137,14 @@ async function realUninstallFacts(harness: UninstallHarness): Promise<HarnessUni
   const path = platform === 'win32' ? (process.env.PATH ?? '') : `${installEnv().PATH ?? ''}:${home}/.npm-global/bin`
   // Looked up fresh: this decides what gets deleted, so a remembered answer is not good enough.
   resetHostWhich()
-  const binPath = hostWhich(harness, { PATH: path, negativeTtlMs: 0 })
+  const binPath = hostWhich(HARNESS_CATALOG[harness].bin, { PATH: path, negativeTtlMs: 0 })
   const real = binPath ? await realpath(binPath).catch(() => binPath) : null
   const pkg = UNINSTALL_PACKAGES[harness]
-  const prefix = real ? npmPrefixOf(real, pkg) : null
+  const prefix = real && pkg ? npmPrefixOf(real, pkg) : null
   const prefixWritable = prefix
     ? await access(join(prefix, 'lib', 'node_modules'), constants.W_OK).then(() => true, () => false)
     : undefined
-  const shimHasPackage = platform === 'win32' && binPath
+  const shimHasPackage = platform === 'win32' && binPath && pkg
     ? await access(join(dirname(binPath), 'node_modules', pkg)).then(() => true, () => false)
     : undefined
   return {
@@ -221,7 +233,8 @@ export async function handleHarnessInstallRoute(
     : { runner: deps.runner ?? defaultRunner, facts: deps.facts ?? realFacts, keepaliveMs: deps.keepaliveMs }
   const { runner } = resolved
   // opencode has no chat driver (its sessions run over ACP) but has an installer: the table is what decides.
-  const known = Object.hasOwn(HARNESS_INSTALLERS, id) && (id === 'opencode' || !!getChatDriver(id as Exclude<Harness, 'opencode'>))
+  // Every catalog harness — a Nay chat driver is NOT a condition for installing an assistant (HARNESS.CATALOGO-UNICO).
+  const known = Object.hasOwn(HARNESS_INSTALLERS, id)
   if (!known) return json(404, { error: 'unknown_harness' })
   const body = await req.json().catch(() => null) as { confirmed?: boolean; installNode?: boolean; lang?: string } | null
   if (body?.confirmed !== true) return json(400, { error: 'confirmation_required' })

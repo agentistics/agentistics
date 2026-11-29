@@ -17,3 +17,17 @@ test('chat settings retain only usable chat drivers, while catalog shares fleet 
     if (!ALL_DRIVERS.some(d => d.id === h.id)) expect(h.ready).toBe(false)
   }
 })
+
+test('the catalog lists every harness as installable on unix, and says which have a Nay chat driver', async () => {
+  const catalog = await chatHarnessStatus(true)
+  for (const h of catalog) {
+    const hasDriver = ALL_DRIVERS.some(d => d.id === h.id)
+    expect(h.chat).toBe(hasDriver)
+    expect(h.authKnown).toBe(hasDriver)
+    expect(h.canInstall).toBe(true)
+    expect(h.setup.docUrl).toMatch(/^https:\/\//)
+  }
+  for (const id of ['kimi', 'antigravity', 'hermes', 'opencode']) expect(catalog.find(h => h.id === id)?.chat).toBe(false)
+  // The web cannot compose the managed folder: the row states it, and only for a managed install.
+  expect(catalog.filter(h => h.installDir).map(h => [h.id, h.installDir])).toEqual([['hermes', '~/.agentistics/harnesses/hermes']])
+})

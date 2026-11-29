@@ -50,7 +50,7 @@ export function UsageNowContent({ lang, sessions = [], harnesses = [], accounts 
         onDone={() => reload()}
       />
     </div>}
-    {accounts && <BillingAccountsPanel />}
+    {accounts && <BillingAccountsPanel catalog={chatHarnesses} />}
     <ApiUsageSection items={apis} now={now} lang={lang} emptyNotice />
   </div>
 }

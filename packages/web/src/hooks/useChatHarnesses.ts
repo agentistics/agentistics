@@ -49,6 +49,14 @@ export interface HarnessChatStatus {
   /** The machine's configured default, or `''` — the CLI's own, with no `--model` at all. */
   defaultModel: string
   setup: ChatDriverSetup
+  /** How this machine installs it (`@agentistics/core` HARNESS_CATALOG); `link` = the official page only. */
+  installKind?: 'script' | 'npm' | 'managed' | 'link'
+  /** `managed` only: where agentistics installs it, home-relative (`~/…`). */
+  installDir?: string
+  /** Has a Nay chat driver. A `false` row is still listed — chat is shown as absent, never hidden. */
+  chat?: boolean
+  /** `false`: the sign-in state cannot be read here (no driver), so `authReady` says nothing. */
+  authKnown?: boolean
 }
 
 export interface UseChatHarnessesResult {
@@ -59,7 +67,8 @@ export interface UseChatHarnessesResult {
 
 /** PURE. Is there still something worth re-asking about: no answer yet, or an installed harness not signed in. */
 export function chatHarnessesNeedPolling(harnesses: readonly HarnessChatStatus[]): boolean {
-  return harnesses.length === 0 || harnesses.some(h => h.installed && !h.ready)
+  // A row whose sign-in state cannot be read (`authKnown: false`) never flips by itself: it must not keep this alive.
+  return harnesses.length === 0 || harnesses.some(h => h.installed && !h.ready && h.authKnown !== false)
 }
 
 export const HARNESS_POLL_FAST_MS = 4000
@@ -229,7 +238,7 @@ export async function uninstallHarness(
 /** One harness's current status (fresh GET), or null when it is not listed (e.g. the native one) or the read fails. */
 export async function fetchHarnessStatus(id: string): Promise<HarnessChatStatus | null> {
   try {
-    const data = await (await fetch('/api/chat-harnesses')).json() as HarnessChatStatus[]
+    const data = await (await fetch('/api/chat-harnesses?all=1')).json() as HarnessChatStatus[]
     return Array.isArray(data) ? data.find(h => h.id === id) ?? null : null
   } catch { return null }
 }

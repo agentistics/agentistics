@@ -29,8 +29,21 @@ describe('harness install route', () => {
   })
 
   test('refuses an unknown harness', async () => {
-    const res = await handleHarnessInstallRoute(post(ok), 'kimi', 'install', { runner: fake(), facts: facts() })
+    const res = await handleHarnessInstallRoute(post(ok), 'nope', 'install', { runner: fake(), facts: facts() })
     expect(res.status).toBe(404)
+  })
+
+  test('installs harnesses that have no Nay chat driver (kimi, antigravity, hermes managed) — through a fake runner only', async () => {
+    for (const [id, verify] of [['kimi', 'kimi 0.41.0'], ['antigravity', 'agy 1.1.27'], ['hermes', 'Hermes Agent v0.21.5']] as const) {
+      const calls: string[][] = []
+      const text = await (await handleHarnessInstallRoute(post(ok), id, 'install', { runner: fake({ calls, verify }), facts: facts({ nodePresent: false }) })).text()
+      expect(text).toContain('"type":"done"')
+      expect(calls[0]?.slice(0, 2)).toEqual(['/bin/sh', '-c'])
+      if (id === 'hermes') {
+        expect(calls[0]?.[2]).toContain('/h/.agentistics/harnesses/hermes/uv/uv')
+        expect(calls[1]).toEqual(['/h/.agentistics/harnesses/hermes/bin/hermes', '--version'])
+      }
+    }
   })
 
   test('streams the installer lines as progress, then verifies the version', async () => {

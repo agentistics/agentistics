@@ -9,7 +9,25 @@ export type Lang = 'pt' | 'en'
 
 /** Assistants that cannot keep a second login apart (the server's `LOGIN_START` is `null` for them). */
 // @harness-adapters-only: a second login is a per-adapter fact (each vendor CLI's own login dir)
-export const NO_SECOND_ACCOUNT: ReadonlySet<HarnessId> = new Set<HarnessId>(['antigravity', 'opencode'])
+// hermes: the server's ROOT_SHARED.hermes / LOGIN_START.hermes are null too (no isolated login root yet).
+export const NO_SECOND_ACCOUNT: ReadonlySet<HarnessId> = new Set<HarnessId>(['antigravity', 'opencode', 'hermes'])
+
+/** Where an assistant is installed (Settings → AI assistants). The ONE name every pointer uses. */
+export const INSTALL_SETTINGS_PATH = '/settings/harnesses'
+
+/**
+ * PURE. Every assistant the catalog says is NOT installed here, in the app's order — the same fact the
+ * "Install" row above the accounts reads. Whether it can hold a second account is a separate question
+ * (`withoutSecondAccount`). No catalog answer yet names nobody: unknown is not "not installed".
+ */
+export function notInstalledHere(catalog: readonly { id: string; installed: boolean }[]): HarnessId[] {
+  return HARNESS_ORDER.filter(h => catalog.some(row => row.id === h && !row.installed)) // @harness-adapters-only: login recipes are per adapter
+}
+
+/** PURE. Of the assistants this area names (offered or not installed), those with no second account here. */
+export function withoutSecondAccount(named: readonly HarnessId[]): HarnessId[] {
+  return HARNESS_ORDER.filter(h => NO_SECOND_ACCOUNT.has(h) && named.includes(h)) // @harness-adapters-only: login recipes are per adapter
+}
 
 /** A row of `GET /api/accounts/roots`; declared here because the web never imports `packages/server`. */
 export interface RootRowView {
@@ -184,10 +202,16 @@ export const ADD_COPY = (pt: boolean) => ({
   openLogin: pt ? 'Abrir login' : 'Open login',
   cancelPending: pt ? 'Cancelar' : 'Cancel',
   cancelAria: (label: string) => (pt ? `Cancelar login do ${label}` : `Cancel ${label} sign-in`),
-  noSecond: (labels: string) => (pt ? `${labels}: ainda não permite manter uma segunda conta separada.` : `${labels}: cannot keep a second account apart yet.`),
+  noSecond: (labels: readonly string[]) => (pt
+    ? `${labels.join(', ')}: ainda não ${labels.length === 1 ? 'permite' : 'permitem'} manter uma segunda conta separada.`
+    : `${labels.join(', ')}: cannot keep a second account apart yet.`),
   notFound: (label: string) => pt
-    ? `${label} não foi encontrado neste computador. Se você acabou de instalar, procure de novo; senão instale em Ajustes → Assistentes.`
-    : `${label} was not found on this computer. If you just installed it, look again; otherwise install it in Settings → Assistants.`,
+    ? `${label} não foi encontrado neste computador. Se você acabou de instalar, procure de novo; senão instale em Ajustes → Assistentes de IA.`
+    : `${label} was not found on this computer. If you just installed it, look again; otherwise install it in Settings → AI assistants.`,
+  notInstalled: (labels: readonly string[]) => pt
+    ? `${labels.join(', ')} ${labels.length === 1 ? 'não está instalado' : 'não estão instalados'} neste computador. Instale em`
+    : `${labels.join(', ')} ${labels.length === 1 ? 'is' : 'are'} not installed on this computer. Install in`,
+  installSettings: pt ? 'Ajustes → Assistentes de IA' : 'Settings → AI assistants',
   rescan: pt ? 'Procurar de novo' : 'Look again',
   flagOff: pt
     ? 'Várias contas é uma função experimental e está desligada neste computador.'

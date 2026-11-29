@@ -1,7 +1,7 @@
 import { hostWhich } from '../host-which'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { installSearchPath, withUserBin } from './harness-install-plan'
+import { hermesManagedDir, installSearchPath, withUserBin } from './harness-install-plan'
 
 /**
  * The per-user directories the assistants' OWN installers use besides `~/.local/bin` (the table in
@@ -12,7 +12,8 @@ import { installSearchPath, withUserBin } from './harness-install-plan'
  * exist are added, so an isolated HOME gets nothing it cannot use.
  */
 // `.opencode/bin`: opencode's official installer (opencode.ai/install) — measured on the owner's machine, 2026-10-30.
-export const USER_FALLBACK_BIN_DIRS = ['.bun/bin', '.volta/bin', '.kimi-code/bin', '.opencode/bin']
+// The last entry: Hermes installed by agentistics itself (`planHermesManagedInstall`); never an rc-file edit.
+export const USER_FALLBACK_BIN_DIRS = ['.bun/bin', '.volta/bin', '.kimi-code/bin', '.opencode/bin', `${hermesManagedDir('')}/bin`]
 
 /**
  * THE one PATH every harness lookup shares — install, version check, availability, spawn.
