@@ -12,6 +12,7 @@ import { readPreferences } from '../preferences'
 import { performBackup, readBackupPrefs } from '../cli-backup'
 import { lastBackupRun, loadBackupHistory } from './backup-store'
 import { isDue } from './schedule'
+import { remindUnsavedWords } from '../cloud/words-reminder'
 
 const CHECK_MS = 15 * 60_000
 
@@ -28,6 +29,7 @@ export function startScheduledBackup(log: (line: string) => void = console.log):
     if (running) return
     running = true
     try {
+      await remindUnsavedWords(log)
       const prefs = readBackupPrefs(await readPreferences())
       const entries = await loadBackupHistory()
       // `lastBackupRun`, NOT `lastBackup`: the schedule asks when one last RAN, and a run whose

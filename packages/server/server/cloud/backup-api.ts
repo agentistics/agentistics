@@ -134,6 +134,11 @@ export class BackupApi {
     return (await this.call<BackupDetail>(`${PATHS.backups}/${encodeURIComponent(snapshotId)}`, undefined, [200])).data
   }
 
+  /** Crypto-shred one snapshot (the Cloud destroys the wrapped key at once, the objects within 30 days). */
+  async deleteBackup(snapshotId: string): Promise<void> {
+    await this.call(`${PATHS.backups}/${encodeURIComponent(snapshotId)}`, { method: 'DELETE' }, [204])
+  }
+
   async notices(limit = 100, cursor?: string): Promise<BackupNotices> {
     const q = new URLSearchParams({ limit: String(limit), ...(cursor ? { cursor } : {}) })
     return (await this.call<BackupNotices>(`${PATHS.backupNotices}?${q}`, undefined, [200])).data

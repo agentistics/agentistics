@@ -13,7 +13,7 @@
 import type { BackupLayer } from './backup-plan'
 
 export interface BackupNotifyInput {
-  phase: 'started' | 'done' | 'failed' | 'uploaded' | 'upload-failed' | 'cloud-uploaded' | 'cloud-upload-failed' | 'cloud-notice'
+  phase: 'started' | 'done' | 'failed' | 'uploaded' | 'upload-failed' | 'cloud-uploaded' | 'cloud-upload-failed' | 'cloud-notice' | 'cloud-left' | 'cloud-full'
   layers: BackupLayer[]
   /** True when the daemon started it rather than a person. */
   scheduled: boolean
@@ -85,6 +85,10 @@ export function backupNotification(input: BackupNotifyInput): BackupNotification
     case 'cloud-upload-failed':
       return { type: 'warning', code: 'backup.cloud_upload_failed', meta }
     // A retention warning from the Cloud: a backup is about to leave the active window or be destroyed.
+    case 'cloud-left':
+      return { type: 'warning', code: 'backup.cloud_left', meta }
+    case 'cloud-full':
+      return { type: 'warning', code: 'backup.cloud_full', meta }
     case 'cloud-notice':
       return { type: 'warning', code: input.noticeStep === 'deletion' ? 'backup.cloud_notice_deletion' : 'backup.cloud_notice_recovery', meta }
   }

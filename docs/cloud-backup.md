@@ -13,6 +13,36 @@ agentop backup restore --from cloud      # the same command, from the backup sid
 agentop cloud keys recover               # a machine that lost the others: open your key with the 24 words
 ```
 
+## Automatic after sign-in (PV.9c)
+
+Signing in (`agentop cloud login`, browser or code) sets backups up by itself. Nothing here needs a second
+command and nothing asks for the vault's gesture for the *first* destination of a key born on this machine
+(the sign-in is the consent).
+
+- **First computer (the account has no backup key).** The service makes the key here with its 24 words, uploads
+  the recovery wrap, publishes this device's certificate and records the destination as confirmed. The words
+  stay **sealed** in `cloud-backup.sealed` until you type three back (`agentop cloud keys words`, which does ask the
+  vault's gesture, because the words are the key). Then they are deleted from this machine; the key stays. The
+  schedule becomes **daily at 10:00** if it was `off` (a schedule you chose is kept) and one backup starts in the
+  background. Until the words are confirmed: a line in `agentop backup status`, `agentop cloud keys status` and a
+  notification in the web app (at once, then weekly; monthly when a tested recovery passkey is active).
+- **Second computer (the account already has a key this machine lacks).** "Waiting for your key": scheduled
+  backups go to the disk only; run `agentop cloud keys recover` (words; the gesture is asked in that same step, an
+  external key being a new destination) to unlock it. GitHub does *not* come back meanwhile, so the destination
+  never alternates by itself.
+- **Where a backup goes** is `backup.toCloud`, three-state: `auto` (the default, also when absent) = Cloud while
+  there is a live credential, the `backup` flow is on and this machine holds the key; `on` and `off` are
+  `agentop backup --to cloud` / `--to disk`; `agentop backup --to auto` goes back to the default. The rule is the pure
+  `cloud/backup-mode.ts`.
+- **GitHub** is only a destination of *scheduled* backups when the Cloud is not active. It resumes by itself, with a
+  notice, after logout, a machine removed from the web, or a refresh `invalid_grant`. Nothing is ever deleted on
+  GitHub, its config and token stay sealed, and `agentop restore github` is unchanged; `agentop restore cloud --list`
+  points at the GitHub repository as the other origin. Someone with GitHub configured sees a **one-time** migration
+  notice at sign-in.
+- **Quota (413 `quota_exceeded`).** The client deletes this machine's oldest snapshot (`DELETE /v1/machine/backups/{id}`),
+  keeping at least three of its own, retries **once**, and otherwise leaves the backup on the disk and says so
+  (Free keeps up to 15 days *or* 2 GB, whichever comes first).
+
 ## The keys
 
 - **Backup key (BK)** — an X25519 pair, one per person. Its private half exists only on your machines
@@ -37,7 +67,8 @@ vault's sealed bundle as a second snapshot of its own (`vault-bundle.json`, as o
 
 ## Confirmation
 
-Opening the vault socket is not consent to send your data anywhere. The **first** upload, and the first
+(PV.9c: a key born on this machine at sign-in is confirmed for its first destination by the sign-in itself; what
+follows is the rule for every other case.) Opening the vault socket is not consent to send your data anywhere. The **first** upload, and the first
 one after the destination (Cloud, workspace or backup key) changes, needs the vault's own step-up
 (`cloud-backup-confirm`: the same gesture the vault asks for a rekey). After that, scheduled backups run
 under your standing choice and refuse in words — instead of asking — if the destination moved.

@@ -477,7 +477,11 @@ export async function handleVaultOp(ctx: OpContext, deps: { fetch?: typeof fetch
     case 'cloud-backup-upload':
     case 'cloud-backup-list':
     case 'cloud-backup-download':
-    case 'cloud-backup-notices': {
+    case 'cloud-backup-notices':
+    case 'cloud-keys-auto':
+    case 'cloud-keys-words-begin':
+    case 'cloud-keys-words-confirm':
+    case 'cloud-keys-words-toasted': {
       const { handleCloudBackupOp } = await import('../cloud/backup-ops')
       const fetchImpl = deps.fetch
       return {
@@ -514,6 +518,7 @@ export const VAULT_OPS = [
   'cloud-login-start', 'cloud-login-par', 'cloud-login-exchange', 'cloud-login-poll', 'cloud-status', 'cloud-logout',
   'cloud-keys-status', 'cloud-keys-setup-begin', 'cloud-keys-setup-commit', 'cloud-keys-recover',
   'cloud-backup-confirm', 'cloud-backup-upload', 'cloud-backup-list', 'cloud-backup-download', 'cloud-backup-notices',
+  'cloud-keys-auto', 'cloud-keys-words-begin', 'cloud-keys-words-confirm', 'cloud-keys-words-toasted',
   'vault-init', 'vault-rekey', 'vault-add-passphrase', 'vault-reset',
   'personal-refs', 'personal-ref', 'personal-scrub', 'vault-bundle', 'vault-stage-bundle',
 ] as const

@@ -15,19 +15,22 @@
  */
 import { hostname } from 'node:os'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { MachineClient, type CloudFetch } from './client'
+import { MachineClient, PairingRequiredError, type CloudFetch } from './client'
 import { BackupApi, BackupApiError } from './backup-api'
 import {
-  backupKeyOf, beginSetup, commitSetup, describeKeysError, keysStatus, readBackupState, recoverKeys, senderOf, writeBackupState,
+  autoSetup, backupKeyOf, beginSetup, commitSetup, wordsBegin, wordsConfirm, describeKeysError, keysStatus, readBackupState, recoverKeys, senderOf, writeBackupState,
   type BackupState,
 } from './backup-keys'
 import { downloadSnapshot, pinsFrom, snapshotKindOf, unwrapSnapshot, uploadSnapshot, type SnapshotManifest } from './backup-snapshot'
+import { oldestToRemove, wordsNotice, type OwnSnapshot } from './backup-mode'
 import { loadCredential, type SealedStore } from './identity'
 import type { CloudReply } from './ops'
 
 export const CLOUD_BACKUP_OPS = [
   'cloud-keys-status', 'cloud-keys-setup-begin', 'cloud-keys-setup-commit', 'cloud-keys-recover',
   'cloud-backup-confirm', 'cloud-backup-upload', 'cloud-backup-list', 'cloud-backup-download', 'cloud-backup-notices',
+  // PV.9c: the key born at sign-in, its words, and the bookkeeping of the unsaved-words toast.
+  'cloud-keys-auto', 'cloud-keys-words-begin', 'cloud-keys-words-confirm', 'cloud-keys-words-toasted',
 ] as const
 export type CloudBackupOp = (typeof CLOUD_BACKUP_OPS)[number]
 export const isCloudBackupOp = (op: unknown): op is CloudBackupOp => (CLOUD_BACKUP_OPS as readonly unknown[]).includes(op)
@@ -64,9 +67,23 @@ export async function handleCloudBackupOp(op: CloudBackupOp, header: Record<stri
 
   try {
     switch (op) {
-      case 'cloud-keys-status': {
-        const s = await keysStatus(store, api)
-        return s.ok ? { ...s, cloudUrl: credential.cloudUrl, workspaceId: credential.workspaceId } : s
+      case 'cloud-keys-status': return await status(store, api, client, credential)
+      case 'cloud-keys-auto': return await autoSetup(store, api, { cloudUrl: credential.cloudUrl, workspaceId: credential.workspaceId }, deps.now?.())
+      case 'cloud-keys-words-begin': {
+        // The words are the equivalent of the key: they leave the vault only behind the vault's own gesture.
+        if (!deps.confirm) return refuse('refused', 'The vault service cannot ask for your confirmation here.')
+        const g = await deps.confirm(header)
+        if (!g.ok) return g
+        return await wordsBegin(store, deps.now?.())
+      }
+      case 'cloud-keys-words-confirm': {
+        if (!str(header.handle, 64) || !Array.isArray(header.typed) || header.typed.length !== 3 || !header.typed.every((w) => str(w, 32))) return refuse('bad-request', 'bad request')
+        return await wordsConfirm(store, header.handle, header.typed as string[], deps.now?.())
+      }
+      case 'cloud-keys-words-toasted': {
+        const st = await readBackupState(store)
+        if (st?.pendingWords) await writeBackupState(store, { ...st, wordsToastAt: new Date((deps.now ?? Date.now)()).toISOString() })
+        return { ok: true }
       }
       case 'cloud-keys-setup-begin': return await beginSetup(store, api, deps.now?.())
       case 'cloud-keys-setup-commit': {
@@ -76,7 +93,18 @@ export async function handleCloudBackupOp(op: CloudBackupOp, header: Record<stri
       case 'cloud-keys-recover': {
         const w = header.words
         if (!(str(w, 1024) || (Array.isArray(w) && w.length <= 48 && w.every((x) => str(x, 32))))) return refuse('bad-request', 'bad request')
-        return await recoverKeys(store, api, w as string | string[])
+        // An external key: from here on the person's data goes to a key that did not originate on this machine, so the
+        // vault's gesture is asked in THIS step (one moment of attention, not two). Absent only in tests that stub it.
+        if (deps.confirm) {
+          const g = await deps.confirm(header)
+          if (!g.ok) return g
+        }
+        const r = await recoverKeys(store, api, w as string | string[])
+        if (r.ok && deps.confirm) {
+          const st = await readBackupState(store)
+          if (st) await writeBackupState(store, { ...st, confirmed: { destination: destinationOf(credential.cloudUrl, credential.workspaceId, st.backupKey.fingerprint), at: new Date((deps.now ?? Date.now)()).toISOString() } })
+        }
+        return r
       }
     }
 
@@ -97,7 +125,7 @@ export async function handleCloudBackupOp(op: CloudBackupOp, header: Record<stri
         await writeBackupState(store, next)
         return { ok: true, destination: credential.cloudUrl, workspaceId: credential.workspaceId, fingerprint: state.backupKey.fingerprint }
       }
-      case 'cloud-backup-upload': return await upload(header, state, dest, credential.cloudUrl, api, deps, log)
+      case 'cloud-backup-upload': return await upload(header, state, dest, credential.cloudUrl, api, client, deps, log)
       case 'cloud-backup-download': {
         if (deps.destRoot && str(header.destDir, 4096)) {
           const rel = relative(resolve(deps.destRoot), resolve(header.destDir))
@@ -112,7 +140,7 @@ export async function handleCloudBackupOp(op: CloudBackupOp, header: Record<stri
 }
 
 async function upload(
-  h: Record<string, unknown>, state: BackupState, dest: string, cloudUrl: string, api: BackupApi, deps: CloudBackupDeps, log: (l: string) => void,
+  h: Record<string, unknown>, state: BackupState, dest: string, cloudUrl: string, api: BackupApi, client: MachineClient, deps: CloudBackupDeps, log: (l: string) => void,
 ): Promise<CloudReply> {
   if (!str(h.path, 4096) || (h.bundlePath !== undefined && !str(h.bundlePath, 4096))) return refuse('bad-request', 'bad request')
   const m = (h.manifest ?? {}) as Record<string, unknown>
@@ -143,9 +171,60 @@ async function upload(
     ...(typeof m.sessions === 'number' ? { sessions: m.sessions } : {}),
     vaultBundle,
   }
-  const r = await uploadSnapshot(common, { kind: 'ab', path: h.path, manifest })
-  if (!r.ok) return refuse(r.retryable ? 'upload_failed' : 'refused', r.reason)
-  return { ok: true, snapshotId: r.snapshotId, bytes: r.bytes, sealedBytes: r.sealedBytes, vaultBundle, ...(bundleNote ? { bundleNote } : {}) }
+  let r = await uploadSnapshot(common, { kind: 'ab', path: h.path, manifest })
+  let freed: string | null = null
+  if (!r.ok && r.status === 413 && r.code === 'quota_exceeded') {
+    // L9: "up to 15 days or 2 GB, whichever comes first". Remove THIS machine's oldest snapshot (never below three of
+    // its own) and try ONCE more; if it still does not fit, the backup stays on the disk and the person is told.
+    freed = await freeOldest(api, client, log)
+    if (freed) r = await uploadSnapshot(common, { kind: 'ab', path: h.path, manifest })
+  }
+  if (!r.ok) {
+    if (r.status === 413 && r.code === 'quota_exceeded') return { ...refuse('quota_full', `${r.reason}${freed ? ' This computer\'s oldest backup was removed and it still did not fit.' : ''} It stays on this disk only.`), ...(freed ? { removed: freed } : {}) }
+    return refuse(r.retryable ? 'upload_failed' : 'refused', r.reason)
+  }
+  return { ok: true, snapshotId: r.snapshotId, bytes: r.bytes, sealedBytes: r.sealedBytes, vaultBundle, ...(freed ? { removedOldest: freed } : {}), ...(bundleNote ? { bundleNote } : {}) }
+}
+
+/** The oldest of this machine's own snapshots goes (never below the floor). Returns its id, or null when nothing may go. */
+async function freeOldest(api: BackupApi, client: MachineClient, log: (l: string) => void): Promise<string | null> {
+  const [res, self] = await Promise.all([api.listBackups(), client.getMachine()])
+  const own: OwnSnapshot[] = res.backups.filter(b => b.machineId === self.id && snapshotKindOf(b.id) === 'ab').map(b => ({ id: b.id, committedAt: b.committedAt }))
+  const victim = oldestToRemove(own)
+  if (!victim) { log('cloud backup: the Cloud is full and this computer has no more than its three newest backups there: nothing was removed.'); return null }
+  await api.deleteBackup(victim.id)
+  log(`cloud backup: the Cloud is full: removed this computer's oldest backup (${victim.id}) to make room.`)
+  return victim.id
+}
+
+/** Everything the CLI/daemon/UI need to decide where a backup goes and what to say about the words. Never a secret. */
+async function status(store: SealedStore, api: BackupApi, client: MachineClient, credential: { cloudUrl: string; workspaceId: string }): Promise<CloudReply> {
+  const k = await keysStatus(store, api)
+  // The Cloud no longer accepts this machine's credential (logout elsewhere, machine removed, invalid_grant).
+  if (!k.ok && k.code === 'pairing_required') return { ok: true, connected: false, cloudUrl: credential.cloudUrl, local: false, cloud: false, fingerprint: null, confirmedDestination: null }
+  if (!k.ok) return k
+  let flowBackup = true
+  let plan: unknown = null
+  try {
+    const m = await client.getMachine()
+    flowBackup = m.flows?.backup !== false
+    plan = m.plan ?? null
+  } catch (e) {
+    // The Cloud no longer accepts this machine's credential (logout elsewhere, machine removed, invalid_grant).
+    if (e instanceof PairingRequiredError) return { ok: true, connected: false, cloudUrl: credential.cloudUrl, local: k.local, cloud: false, fingerprint: null, confirmedDestination: null }
+    // Unreachable: the Cloud is not told it is off; the caller keeps what it knew.
+  }
+  const st = await readBackupState(store).catch(() => null)
+  const pending = !!st?.pendingWords
+  return {
+    ...k, connected: true, cloudUrl: credential.cloudUrl, workspaceId: credential.workspaceId, flowBackup, plan,
+    origin: st?.origin ?? null,
+    waitingForKey: !k.local && k.cloud,
+    wordsPending: pending,
+    wordsSince: st?.pendingWords?.createdAt ?? null,
+    wordsToastAt: st?.wordsToastAt ?? null,
+    wordsNotice: wordsNotice({ pending, passkey: st?.recoveryPasskey }),
+  }
 }
 
 async function list(h: Record<string, unknown>, api: BackupApi, client: MachineClient): Promise<CloudReply> {

@@ -348,6 +348,27 @@ export const NOTIFICATION_TEXT: Record<string, { pt: Localized; en: Localized }>
     pt: { title: 'Um backup na Cloud vai ser apagado', message: 'O backup {tag} será destruído em até {days} dia(s). Restaure antes se ainda precisar dele.' },
     en: { title: 'A Cloud backup will be destroyed', message: 'Backup {tag} will be destroyed in {days} day(s) or less. Restore it before then if you still need it.' },
   },
+  // PV.9c — backups on by themselves once the person is signed in (spec §7.4–7.8).
+  'backup.cloud_words_unsaved': {
+    pt: { title: 'Anote suas 24 palavras', message: 'Seus backups já estão indo para a Cloud. Falta uma coisa: anote suas 24 palavras de recuperação (`agentop cloud keys words`). Sem elas, se você perder este computador, ninguém abre esses backups — nem nós.' },
+    en: { title: 'Write down your 24 words', message: 'Your backups are already going to Cloud. One thing left: write down your 24 recovery words (`agentop cloud keys words`). Without them, if you lose this computer, nobody can open these backups — not even us.' },
+  },
+  'backup.cloud_waiting_for_key': {
+    pt: { title: 'Falta abrir sua chave de backup', message: 'Seus backups ficam cifrados com uma chave que só você tem. Até abrir (`agentop cloud keys recover`), os backups daqui ficam só no disco.' },
+    en: { title: 'Unlock your backup key on this computer', message: 'Your backups are encrypted with a key only you have. Until you unlock it (`agentop cloud keys recover`), backups from here stay on this disk only.' },
+  },
+  'backup.github_migration': {
+    pt: { title: 'Seus backups agora vão para a Cloud', message: 'O GitHub parou de receber backups novos; os que já estão em {repo} continuam lá e você pode restaurá-los quando quiser. Se sair da Cloud, o GitHub volta a ser usado.' },
+    en: { title: 'Your backups now go to Cloud', message: 'GitHub no longer receives new backups; the ones already in {repo} stay there and you can restore them anytime. If you sign out of Cloud, GitHub is used again.' },
+  },
+  'backup.cloud_left': {
+    pt: { title: 'Este computador saiu da Cloud', message: 'Os próximos backups voltam para o GitHub (se configurado) e para o disco. Entre de novo com `agentop cloud login`.' },
+    en: { title: 'This computer is no longer connected to Cloud', message: 'The next backups go to GitHub (if configured) and to this disk. Sign in again with `agentop cloud login`.' },
+  },
+  'backup.cloud_full': {
+    pt: { title: 'Sua Cloud está cheia', message: 'Apagamos o backup mais antigo deste computador para caber o novo; o plano guarda até 15 dias ou 2 GB, o que vier primeiro. {reason}' },
+    en: { title: 'Your Cloud is full', message: 'We removed this computer\'s oldest backup to fit the new one; the plan keeps up to 15 days or 2 GB, whichever comes first. {reason}' },
+  },
   // RES.1 — the process governor (resources/governor.ts). A stop is said once; an alert once per
   // (process, reason) for as long as it holds. {label} is `agentop mcp`, a helper's name, …
   'hardware.orphan_stopped': {

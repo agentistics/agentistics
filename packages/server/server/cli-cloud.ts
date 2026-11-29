@@ -4,7 +4,7 @@
  *   agentop cloud login [--name <machine name>] [--device]
  *   agentop cloud status
  *   agentop cloud logout [--local]        (--local: forget the credential without telling the Cloud)
- *   agentop cloud keys setup | recover | status   (the backup key of your Cloud backups, PV.4c)
+ *   agentop cloud keys setup | recover | status | words   (the backup key of your Cloud backups, PV.4c)
  *
  * This process is a vault CLIENT: it holds no key and no token. It resolves the Cloud URL, asks the
  * running service (`vault.sock`, cloud/ops.ts) and prints the answer. Exit 0 only when the command
@@ -21,21 +21,21 @@ const USAGE = [
   'usage: agentop cloud login [--name <machine name>] [--device]',
   '       agentop cloud status',
   '       agentop cloud logout [--local]',
-  '       agentop cloud keys setup | recover | status',
+  '       agentop cloud keys setup | recover | status | words',
 ].join('\n')
 
 export type CloudCommand =
   | { kind: 'login'; name?: string; device: boolean }
   | { kind: 'status' }
   | { kind: 'logout'; local: boolean }
-  | { kind: 'keys'; verb: 'setup' | 'recover' | 'status' }
+  | { kind: 'keys'; verb: 'setup' | 'recover' | 'status' | 'words' }
   | { kind: 'error'; message: string }
 
 export function parseCloudArgs(args: readonly string[]): CloudCommand {
   const [verb, ...rest] = args
   if (verb === 'status' && rest.length === 0) return { kind: 'status' }
   if (verb === 'logout' && (rest.length === 0 || (rest.length === 1 && rest[0] === '--local'))) return { kind: 'logout', local: rest.length === 1 }
-  if (verb === 'keys' && rest.length === 1 && (rest[0] === 'setup' || rest[0] === 'recover' || rest[0] === 'status')) return { kind: 'keys', verb: rest[0] }
+  if (verb === 'keys' && rest.length === 1 && (rest[0] === 'setup' || rest[0] === 'recover' || rest[0] === 'status' || rest[0] === 'words')) return { kind: 'keys', verb: rest[0] }
   if (verb === 'login') {
     let name: string | undefined
     let device = false
@@ -75,6 +75,10 @@ export interface CloudCliDeps {
   hintMs?: number
   /** Typed text (the 3 confirmation words). Defaults to the terminal prompt. */
   prompt?: (question: string) => Promise<string>
+  /** After a successful sign-in: the automatic backup set-up (PV.9c). Absent = nothing is set up. */
+  afterLogin?: () => Promise<void>
+  /** `owner/repo` of the configured GitHub backup, for what logout says comes next. */
+  githubRepo?: () => Promise<string | null>
   /** Typed text with the echo off (the 24 recovery words). Defaults to the terminal's masked prompt. */
   secret?: (question: string) => Promise<string>
 }
@@ -114,9 +118,11 @@ export async function runCloud(args: readonly string[], deps: CloudCliDeps): Pro
     const os = detectOs(lenv)
     const sleep = deps.sleep
 
-    const paired = (r: Record<string, unknown>): number => {
+    const paired = async (r: Record<string, unknown>): Promise<number> => {
       out(`Connected. Machine ${clean(r.machineId)}, workspace ${clean(r.workspaceId)}.`)
       out(`Allowed: ${flows(r.flows)}`)
+      // The sign-in worked; whatever the automatic backup set-up says, it never turns that into a failure.
+      await deps.afterLogin?.().catch(() => out('Backups to Cloud were not set up. Run `agentop cloud keys status` to see what is missing.'))
       return 0
     }
 
@@ -236,6 +242,9 @@ export async function runCloud(args: readonly string[], deps: CloudCliDeps): Pro
       : r.outcome === 'already-revoked'
         ? `${clean(r.cloudUrl)} had already revoked this machine. The local credential was removed.`
         : `Disconnected from ${clean(r.cloudUrl)}. Local data stays on this machine.`)
+    // §7.7: what happens to the next backups. Nothing is deleted anywhere.
+    const repo = await deps.githubRepo?.().catch(() => null)
+    out(repo ? `Backups already in Cloud stay until your plan's retention ends. The next ones go to GitHub (${clean(repo)}) again.` : 'Backups already in Cloud stay until your plan\'s retention ends. The next ones stay on this disk only.')
     otherUrl(r.cloudUrl)
     return 0
   } catch (e) {
@@ -250,7 +259,7 @@ export async function runCloud(args: readonly string[], deps: CloudCliDeps): Pro
  * `agentop cloud keys …`. The service makes and holds the keys; this process only shows the 24 words once,
  * asks for three of them back, and relays the typed words of a recovery. Nothing here is stored or logged.
  */
-async function runKeys(verb: 'setup' | 'recover' | 'status', deps: CloudCliDeps, out: (l: string) => void, err: (l: string) => void): Promise<number> {
+async function runKeys(verb: 'setup' | 'recover' | 'status' | 'words', deps: CloudCliDeps, out: (l: string) => void, err: (l: string) => void): Promise<number> {
   const call = async (req: { op: string } & Record<string, unknown>) => {
     const r = await deps.ask(req) as CloudReply | null
     if (!r) throw new Refused(deps.serviceDown)
@@ -266,8 +275,32 @@ async function runKeys(verb: 'setup' | 'recover' | 'status', deps: CloudCliDeps,
       out(`backup key on this machine: ${r.local ? 'yes' : 'no'}`)
       out(`backup key in the Cloud:    ${r.cloud ? 'yes' : 'no'}`)
       if (r.fingerprint) out(`fingerprint:                ${clean(r.fingerprint)}`)
+      if (r.wordsPending) out('your 24 recovery words are NOT written down yet: run `agentop cloud keys words`.')
+      if (r.waitingForKey) out('waiting for your key: backups from here stay on this disk until you run `agentop cloud keys recover`.')
       out(r.confirmedDestination ? 'backups were confirmed to leave this machine for the Cloud.' : 'backups have not been confirmed to leave this machine yet (`agentop backup --to cloud`).')
       return 0
+    }
+    if (verb === 'words') {
+      const r = await call({ op: 'cloud-keys-words-begin' })
+      const words = (r.words as unknown[]).map(clean)
+      out('These 24 words are the ONLY way to recover your backups if you lose every machine. Nobody can read them back for you — not even us.')
+      out('')
+      for (let i = 0; i < words.length; i += 6) out(words.slice(i, i + 6).map((w, j) => `${String(i + j + 1).padStart(2)}. ${w.padEnd(10)}`).join(' '))
+      out('')
+      const positions = (r.positions as number[]).map(Number)
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const typed: string[] = []
+        for (const p of positions) typed.push((await prompt(`Type word number ${p}`)).trim())
+        try {
+          await call({ op: 'cloud-keys-words-confirm', handle: r.handle, typed })
+          out('Confirmed. The words were deleted from this machine; your backup key stays. Keep your paper safe.')
+          return 0
+        } catch (e) {
+          if (!(e instanceof Refused) || attempt === 2 || !/not the words/.test(e.message)) throw e
+          err(e.message)
+        }
+      }
+      return 1
     }
     if (verb === 'recover') {
       out('Type your 24 recovery words, separated by spaces. They open your backup key on this machine and are never stored.')

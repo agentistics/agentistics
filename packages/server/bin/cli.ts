@@ -470,7 +470,20 @@ if (command === 'cloud') {
   const { runCloud } = await import('../server/cli-cloud.ts')
   const { cloudCliIo } = await import('../server/vault/client.ts')
   const { readPreferences } = await import('../server/preferences.ts')
-  process.exit(await runCloud(args, { ...cloudCliIo(), prefs: readPreferences }))
+  const io = cloudCliIo()
+  const { autoBackupAfterLogin } = await import('../server/cloud/auto-backup.ts')
+  const { autoBackupIo, githubRepoName } = await import('../server/cloud/auto-backup-io.ts')
+  const { confirm } = await import('../server/cli-ui.ts')
+  const interactive = process.stdin.isTTY === true
+  process.exit(await runCloud(args, {
+    ...io, prefs: readPreferences, githubRepo: githubRepoName,
+    afterLogin: async () => {
+      await autoBackupAfterLogin({
+        ...autoBackupIo(io.ask), out: l => console.log(l), interactive, yes: q => confirm(q, true),
+        showWords: async () => await runCloud(['keys', 'words'], { ...io, prefs: readPreferences }),
+      })
+    },
+  }))
 }
 
 if (command === 'journal') process.exit(await (await import('../server/cli-journal.ts')).runJournal(args))

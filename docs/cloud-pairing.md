@@ -68,6 +68,13 @@ Launchers are argv lists (never a shell string) and only a plain `http(s)` URL o
 one. The machine's `os` (`linux | macos | windows | wsl | other`) is sent in the pushed request and in the
 device grant; the Cloud shows it on the approval and in the "new computer connected" notice.
 
+## After the sign-in: backups
+
+A successful sign-in (loopback or device) also sets up backups to the Cloud: the backup key is made here when the
+account has none, the schedule is switched on when it was off, one backup starts, and a persistent notice asks for the
+24 words. See [cloud-backup.md](cloud-backup.md#automatic-after-sign-in-pv9c). `agentop cloud logout` says what the
+next backups do (GitHub if configured, otherwise the disk) and deletes nothing.
+
 ## How it works
 
 - The wire contract is `packages/contract` (`@agentistics/contract`, 1.5.0): the pushed authorization
