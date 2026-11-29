@@ -64,8 +64,8 @@ export function resolveDataDir({ env, home, ownerHome, makeTemp }: DataDirInputs
 // ── the sealed files of Agentistics Cloud ───────────────────────────────────────────────────
 // Their names, paths and backup prefixes are built HERE and nowhere else.
 
-export type CloudSealedKind = 'identity' | 'credential'
-export const CLOUD_SEALED_KINDS: readonly CloudSealedKind[] = ['identity', 'credential']
+export type CloudSealedKind = 'identity' | 'credential' | 'backup'
+export const CLOUD_SEALED_KINDS: readonly CloudSealedKind[] = ['identity', 'credential', 'backup']
 
 /** The vault purpose of one record; its file name and backup prefix derive from it. */
 export function cloudPurpose<K extends CloudSealedKind>(kind: K): `cloud-${K}` {
@@ -93,6 +93,14 @@ export function rememberDataDir(dir: string): void {
 export function resolvedDataDir(): string {
   if (processDir === undefined) throw new Error('the data dir is not resolved yet: import config first')
   return processDir
+}
+
+/** Home-relative prefix of the consolidated sessions, as a backup manifest names them. */
+export const SESSIONS_BACKUP_PREFIX = `${basename(defaultDataDir(''))}/sessions/`
+
+/** Where a Cloud restore puts what it downloads: beside the local backups. */
+export function cloudDownloadDir(dir = resolvedDataDir()): string {
+  return join(dir, 'backups')
 }
 
 export function cloudSealedPath(kind: CloudSealedKind, dir = resolvedDataDir()): string {

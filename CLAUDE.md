@@ -70,6 +70,12 @@ packages/server/bin/cli.ts  (binary entry point — agentop)
   │                          no default URL: `AGENTISTICS_CLOUD_URL` or `preferences.cloud.url`. The CLI
   │                          is a vault client, so pairing runs in the SERVICE: `cloud-*` ops on
   │                          vault.sock → server/cloud/ (docs/cloud-pairing.md))
+  │                          PV.4c: `agentop cloud keys setup|recover|status` (the person's backup key + 24
+  │                          recovery words) and the `cloud` backup destination (`agentop backup --to cloud`,
+  │                          `agentop restore cloud`): sealing, upload, unwrap and download all run in the
+  │                          SERVICE (`cloud/backup-*.ts`, `cloud-keys-*`/`cloud-backup-*` ops); the first upload and
+  │                          every change of destination need the vault's step-up `cloud-backup-confirm`
+  │                          (docs/cloud-backup.md)
   ├── agentop events …     → server/cli-events.ts (watch/unwatch/status/tail/run/emit/test — the
   │                          EVENT CHANNEL: a state TRANSITION reaches a person and the assistant
   │                          orchestrating the fleet. See `events/` below and docs/session-events.md.

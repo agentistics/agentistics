@@ -82,6 +82,9 @@ export type VaultAction =
   // NAVEGADOR S4b: the person's fresh proof before a session's browser is unlocked (they take the controls).
   // Same primitive as 'delivery-owner' (`requireBrowserUnlockOwner`); never in ACTION_KIND_OF / REMOTE_ROWS.
   | 'browser-unlock'
+  // PV.4c: the person's own confirmation before backups start leaving this machine for Agentistics Cloud, and again
+  // whenever the destination changes (vault.sock is reachable by any same-user process, so the socket alone is not consent).
+  | 'cloud-backup-confirm'
 
 export interface ActionRow { code: boolean; gesture: boolean; grant: 'read' | 'delivery' | null }
 
@@ -150,6 +153,8 @@ export const VAULT_ACTION_ROWS: Readonly<Record<VaultAction, ActionRow>> = {
   'delivery-owner': { code: false, gesture: true, grant: null },
   // Dedicated gate too (`requireBrowserUnlockOwner`): fresh proof, single-use grant for ONE browser.
   'browser-unlock': { code: false, gesture: true, grant: null },
+  // Sending a copy of everything the backup holds somewhere new: the code AND the gesture, fresh, every time.
+  'cloud-backup-confirm': { code: true, gesture: true, grant: null },
 }
 
 /**

@@ -10,6 +10,15 @@ export interface Line { pt: string; en: string }
 export interface ReleaseNotes { features: Line[]; fixes: Line[] }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.237.0': {
+    features: [
+      {
+        pt: 'Backup na Agentistics Cloud: `agentop backup --to cloud` envia o backup criptografado neste computador (a Cloud só guarda dados cifrados), com chave própria e 24 palavras de recuperação. Fica inativo até a Cloud abrir.',
+        en: 'Backup to Agentistics Cloud: `agentop backup --to cloud` sends the backup encrypted on this computer (the Cloud only stores ciphertext), with your own key and 24 recovery words. Inactive until the Cloud opens.',
+      },
+    ],
+    fixes: [],
+  },
   '2.236.0': {
     features: [
       {
