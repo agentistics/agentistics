@@ -250,6 +250,32 @@ jobs:
           AGENTISTICS_PUBLIC_DIR: ..
         run: bun install --frozen-lockfile
 
+      # J.5 D1: the capability packs come from the PRIVATE maestro at the commit the ENGINE pins (`.engine/maestro.pin`),
+      # read by a second read-only deploy key (MAESTRO_DEPLOY_KEY). Missing key or ref = a FAILED official release.
+      # `.maestro/` sits outside `packages/*` like `.engine/` (gitignore it too); the engine's `embed.ts --official`
+      # reads it in "Embed frontend assets" below, before `build:assets` (engine-slot.ts only refuses a slot on the stub).
+      - name: Read maestro.pin
+        if: env.OFFICIAL == 'true' && steps.skip_check.outputs.skip != 'true' && steps.version.outputs.skip != 'true'
+        id: maestro_pin
+        env:
+          HAS_MAESTRO_KEY: ${{ secrets.MAESTRO_DEPLOY_KEY != '' }}
+        run: |
+          if [ "$HAS_MAESTRO_KEY" != "true" ]; then
+            echo "::error::MAESTRO_DEPLOY_KEY is not set — an official release cannot be built without the packs."
+            exit 1
+          fi
+          echo "ref=$(jq -r .ref .engine/maestro.pin)" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the maestro at maestro.pin
+        if: env.OFFICIAL == 'true' && steps.skip_check.outputs.skip != 'true' && steps.version.outputs.skip != 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: agentistics/agentistics-maestro
+          ref: ${{ steps.maestro_pin.outputs.ref }}
+          path: .maestro
+          ssh-key: ${{ secrets.MAESTRO_DEPLOY_KEY }}
+          persist-credentials: false
+
       - name: Bump version in package.json
         if: github.ref == 'refs/heads/main' && steps.skip_check.outputs.skip != 'true' && steps.version.outputs.skip != 'true'
         run: |
@@ -274,12 +300,17 @@ jobs:
         if: steps.skip_check.outputs.skip != 'true' && steps.version.outputs.skip != 'true'
         env:
           AGENTISTICS_ENGINE_DIR: ${{ env.OFFICIAL == 'true' && '.engine' || '' }}
+          AGENTISTICS_MAESTRO_DIR: ${{ env.OFFICIAL == 'true' && '.maestro' || '' }}
         run: |
+          # J.5 D1: the engine embeds the packs of its pin FIRST (engine-slot.ts refuses an official slot still on the stub)
+          if [ "$OFFICIAL" = "true" ]; then bun .engine/engine/scripts/packs/embed.ts --official || exit 1; fi
           bun run build:assets
           if [ "$OFFICIAL" = "true" ] && ! grep -q "engineSlot = 'dir'" packages/server/server/engine-slot.generated.ts; then
             echo "::error::the engine slot does not point at the checked-out engine — refusing to build an official binary without it"
             exit 1
           fi
+          # J.5 D1: the packs of the pin are in (a stub or another ref fails here, loudly)
+          if [ "$OFFICIAL" = "true" ]; then (cd .engine && bun engine/scripts/packs/embed.ts --verify) || exit 1; fi
 
       # EVERY compile below is `--minify` (whitespace + syntax + identifiers) and NONE takes
       # `--sourcemap`: these binaries are public (GitHub Releases), and an

@@ -58,6 +58,8 @@ export interface ContextInput {
   usageRulesSaved?: boolean
   /** ORQ.H1: the owner's open requests on this leader's task (`PEDIDOS ABERTOS DO DONO`), always on top. */
   ownerRequests?: string
+  /** J.5 §3.1: the OPAQUE packs block the engine wrote (`manifest.packsBriefing`); the host prints it as is, never pack text. */
+  packsBriefing?: { pt: string; en: string }
   /** ORQ.H2: the hand-off GENERATED from the board for this successor, delivered as a system item. */
   passagem?: string
   /**
@@ -161,6 +163,7 @@ export function contextText(i: ContextInput): string {
     ...(i.browser ? [BROWSER_RULE_LINE[i.lang ?? 'en']] : []),
     METRICS_DASHBOARDS_LINE,
     briefingText(i.lang ?? 'en', { planLimitsAvailable: planLimits && !worker, away }),
+    ...(i.packsBriefing ? [i.packsBriefing[i.lang === 'pt' ? 'pt' : 'en']] : []),
     roleLine(i.role),
     ...awayBriefingLines(i.away, i.role, now, { planLimitsInBriefing: planLimits, ruleInBriefing: true, lang: i.lang }),
     ...flowLines(i.lang ?? 'en', i.role, !!i.taskId),

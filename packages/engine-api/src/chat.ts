@@ -39,6 +39,8 @@ export interface EngineChatTurn {
   role: 'user' | 'assistant'
   text: string
   composer?: boolean
+  /** 1.32 (J.7): pack ids the person attached to this user turn (host-set; ids only). */
+  packs?: string[]
   tools?: Array<{
     name: string
     canonical?: string

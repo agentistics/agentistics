@@ -93,3 +93,5 @@ packages/web/public/*.webm
 
 # The private engine, checked out by release.yml for the official build (engine.pin)
 /.engine/
+# The private maestro (capability packs), checked out by release.yml at the engine's maestro.pin (J.5 D1)
+/.maestro/
