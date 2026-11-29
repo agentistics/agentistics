@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { accountHome } from './account-home'
-import { resolveDataDir } from './data-dir'
+import { rememberDataDir, resolveDataDir } from './data-dir'
 import { loadEnvConfig } from './env-config'
 import { opencodePaths } from './opencode-paths'
 import { featureOn, type HarnessId } from '@agentistics/core'
@@ -65,6 +65,7 @@ const _dataDir = resolveDataDir({
 })
 if (_dataDir.isolated) process.env.AGENTISTICS_DIR = _dataDir.dir
 export const AGENTISTICS_DATA_DIR = _dataDir.dir
+rememberDataDir(_dataDir.dir)
 // EVERY path below is derived from AGENTISTICS_DATA_DIR, never from HOME_DIR directly. They used
 // to be built from the home directory, so `AGENTISTICS_DIR` relocated preferences and the
 // connection state while the consolidate store, the archive and the workflow runs silently stayed

@@ -24,6 +24,7 @@
  * a refactor fails the build rather than shipping a leak.
  */
 import { HARNESS_ORDER, type HarnessId } from '@agentistics/core'
+import { cloudBackupPrefix } from '../data-dir'
 
 export type BackupLayer = 'metrics' | 'repos' | 'archive' | 'raw'
 
@@ -190,6 +191,17 @@ const CROSS_HARNESS_SECRETS: ExcludeRule[] = [
     why: 'The GitHub PAT used to upload versioned backups (github-store.ts, sealed by the vault). A backup-'
       + 'configuration file holding a key and living where the backups live is exactly what this '
       + 'table exists to keep out of an archive.',
+  },
+  {
+    pattern: cloudBackupPrefix('identity'), match: 'prefix', reason: 'secret',
+    restoreWith: 'agentop cloud login',
+    why: 'The machine keys paired with Agentistics Cloud (cloud/identity.ts, sealed by the vault). A copy '
+      + 'would let a second machine answer as this one; a new machine generates its own and pairs again.',
+  },
+  {
+    pattern: cloudBackupPrefix('credential'), match: 'prefix', reason: 'secret',
+    restoreWith: 'agentop cloud login',
+    why: 'The Cloud refresh token (cloud/identity.ts, sealed by the vault), bound to this machine\'s key.',
   },
   {
     // The TRAILING SLASH matters: `.agentistics/accounts.json` (the registry, in ALWAYS) must not match.
