@@ -1,0 +1,271 @@
+{
+  "contract": "1.5.0",
+  "kind": "pairing-par",
+  "description": "(1.5) POST /oauth/par forms the Cloud accepts and refuses. Each case is the valid form with the fields named replaced (null = left out). `$envelope_key` and `$code_challenge` stand for a fresh X25519 SPKI and a fresh S256 challenge.",
+  "valid": {
+    "client_id": "agentop",
+    "envelope_key": "$envelope_key",
+    "name": "Fixture laptop",
+    "kind": "device",
+    "os": "linux",
+    "redirect_uri": "http://127.0.0.1:53682/cb",
+    "code_challenge": "$code_challenge",
+    "code_challenge_method": "S256",
+    "state": "u7Vb1x3Qk9ZpT0cX4eL2Hw"
+  },
+  "cases": [
+    {
+      "name": "loopback ok",
+      "form": {},
+      "expect": {
+        "status": 201
+      }
+    },
+    {
+      "name": "an unknown os is kept as other",
+      "form": {
+        "os": "freebsd"
+      },
+      "expect": {
+        "status": 201
+      }
+    },
+    {
+      "name": "lowest port",
+      "form": {
+        "redirect_uri": "http://127.0.0.1:1024/cb"
+      },
+      "expect": {
+        "status": 201
+      }
+    },
+    {
+      "name": "highest port",
+      "form": {
+        "redirect_uri": "http://127.0.0.1:65535/cb"
+      },
+      "expect": {
+        "status": 201
+      }
+    },
+    {
+      "name": "localhost",
+      "form": {
+        "redirect_uri": "http://localhost:53682/cb"
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_redirect_uri"
+      }
+    },
+    {
+      "name": "0.0.0.0",
+      "form": {
+        "redirect_uri": "http://0.0.0.0:53682/cb"
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_redirect_uri"
+      }
+    },
+    {
+      "name": "IPv6 loopback",
+      "form": {
+        "redirect_uri": "http://[::1]:53682/cb"
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_redirect_uri"
+      }
+    },
+    {
+      "name": "https",
+      "form": {
+        "redirect_uri": "https://127.0.0.1:53682/cb"
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_redirect_uri"
+      }
+    },
+    {
+      "name": "port 80",
+      "form": {
+        "redirect_uri": "http://127.0.0.1:80/cb"
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_redirect_uri"
+      }
+    },
+    {
+      "name": "port 1023",
+      "form": {
+        "redirect_uri": "http://127.0.0.1:1023/cb"
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_redirect_uri"
+      }
+    },
+    {
+      "name": "port 70000",
+      "form": {
+        "redirect_uri": "http://127.0.0.1:70000/cb"
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_redirect_uri"
+      }
+    },
+    {
+      "name": "path /callback",
+      "form": {
+        "redirect_uri": "http://127.0.0.1:53682/callback"
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_redirect_uri"
+      }
+    },
+    {
+      "name": "query in the redirect",
+      "form": {
+        "redirect_uri": "http://127.0.0.1:53682/cb?x=1"
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_redirect_uri"
+      }
+    },
+    {
+      "name": "fragment in the redirect",
+      "form": {
+        "redirect_uri": "http://127.0.0.1:53682/cb#x"
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_redirect_uri"
+      }
+    },
+    {
+      "name": "no redirect",
+      "form": {
+        "redirect_uri": null
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_redirect_uri"
+      }
+    },
+    {
+      "name": "method plain",
+      "form": {
+        "code_challenge_method": "plain"
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_request"
+      }
+    },
+    {
+      "name": "no method",
+      "form": {
+        "code_challenge_method": null
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_request"
+      }
+    },
+    {
+      "name": "no challenge",
+      "form": {
+        "code_challenge": null
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_request"
+      }
+    },
+    {
+      "name": "challenge of 42 characters",
+      "form": {
+        "code_challenge": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_request"
+      }
+    },
+    {
+      "name": "empty state",
+      "form": {
+        "state": ""
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_request"
+      }
+    },
+    {
+      "name": "state of 129 characters",
+      "form": {
+        "state": "sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss"
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_request"
+      }
+    },
+    {
+      "name": "state of 128 characters",
+      "form": {
+        "state": "ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss"
+      },
+      "expect": {
+        "status": 201
+      }
+    },
+    {
+      "name": "malformed os",
+      "form": {
+        "os": "linux 6.1"
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_request"
+      }
+    },
+    {
+      "name": "no name",
+      "form": {
+        "name": null
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_request"
+      }
+    },
+    {
+      "name": "unknown kind",
+      "form": {
+        "kind": "agentistics-runner"
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_request"
+      }
+    },
+    {
+      "name": "another client",
+      "form": {
+        "client_id": "someone-else"
+      },
+      "expect": {
+        "status": 401,
+        "error": "invalid_client"
+      }
+    }
+  ]
+}

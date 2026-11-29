@@ -10,6 +10,15 @@ export interface Line { pt: string; en: string }
 export interface ReleaseNotes { features: Line[]; fixes: Line[] }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.239.0': {
+    features: [
+      {
+        pt: 'agentop cloud login agora entra pelo navegador: abre a página de login da Agentistics Cloud e volta sozinho para o terminal quando você confirma. Sem navegador (SSH ou servidor), mostra um código para digitar em outro aparelho. Fica inativo até a Cloud abrir.',
+        en: 'agentop cloud login now signs in through the browser: it opens the Agentistics Cloud sign-in page and comes back to the terminal by itself once you confirm. With no browser (SSH or a server), it shows a code to type on another device. Inactive until the Cloud opens.',
+      },
+    ],
+    fixes: [],
+  },
   '2.238.0': {
     features: [
       {

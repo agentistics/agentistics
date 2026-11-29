@@ -1,7 +1,7 @@
 /**
  * `agentop cloud login | status | logout` — pairing this machine with Agentistics Cloud.
  *
- *   agentop cloud login [--name <machine name>]
+ *   agentop cloud login [--name <machine name>] [--device]
  *   agentop cloud status
  *   agentop cloud logout [--local]        (--local: forget the credential without telling the Cloud)
  *   agentop cloud keys setup | recover | status   (the backup key of your Cloud backups, PV.4c)
@@ -12,18 +12,20 @@
  */
 import { hostname } from 'node:os'
 import { pollUntilFinal } from './cloud/client'
+import { CALLBACK_HINT_MS, detectOs, planLogin, type LoginEnv } from './cloud/login-env'
+import type { LoopbackListener } from './cloud/loopback'
 import { resolveCloudUrl } from './cloud/url'
 import type { CloudReply } from './cloud/ops'
 
 const USAGE = [
-  'usage: agentop cloud login [--name <machine name>]',
+  'usage: agentop cloud login [--name <machine name>] [--device]',
   '       agentop cloud status',
   '       agentop cloud logout [--local]',
   '       agentop cloud keys setup | recover | status',
 ].join('\n')
 
 export type CloudCommand =
-  | { kind: 'login'; name?: string }
+  | { kind: 'login'; name?: string; device: boolean }
   | { kind: 'status' }
   | { kind: 'logout'; local: boolean }
   | { kind: 'keys'; verb: 'setup' | 'recover' | 'status' }
@@ -35,8 +37,14 @@ export function parseCloudArgs(args: readonly string[]): CloudCommand {
   if (verb === 'logout' && (rest.length === 0 || (rest.length === 1 && rest[0] === '--local'))) return { kind: 'logout', local: rest.length === 1 }
   if (verb === 'keys' && rest.length === 1 && (rest[0] === 'setup' || rest[0] === 'recover' || rest[0] === 'status')) return { kind: 'keys', verb: rest[0] }
   if (verb === 'login') {
-    if (rest.length === 0) return { kind: 'login' }
-    if (rest.length === 2 && rest[0] === '--name' && rest[1]!.trim()) return { kind: 'login', name: rest[1]! }
+    let name: string | undefined
+    let device = false
+    for (let i = 0; i < rest.length; i++) {
+      if (rest[i] === '--device') device = true
+      else if (rest[i] === '--name' && rest[i + 1]?.trim() && name === undefined) name = rest[++i]
+      else return { kind: 'error', message: USAGE }
+    }
+    return { kind: 'login', device, ...(name !== undefined ? { name } : {}) }
   }
   return { kind: 'error', message: USAGE }
 }
@@ -57,13 +65,26 @@ export interface CloudCliDeps {
   out?: (line: string) => void
   err?: (line: string) => void
   sleep?: (ms: number) => Promise<unknown>
+  /** Where the browser sign-in can work (defaults to this machine). */
+  loginEnv?: LoginEnv
+  /** The one-shot loopback listener (defaults to a real one on 127.0.0.1). */
+  listen?: (state: string) => LoopbackListener | Promise<LoopbackListener>
+  /** Hands a URL to the desktop browser; false when nothing took it. Without it, the code path is used. */
+  openBrowser?: (url: string) => Promise<boolean>
+  /** After this long without a callback the code path is offered too. */
+  hintMs?: number
   /** Typed text (the 3 confirmation words). Defaults to the terminal prompt. */
   prompt?: (question: string) => Promise<string>
   /** Typed text with the echo off (the 24 recovery words). Defaults to the terminal's masked prompt. */
   secret?: (question: string) => Promise<string>
 }
 
-class Refused extends Error {}
+class Refused extends Error {
+  /** The Cloud does not offer this way in: the caller may use the other one. */
+  constructor(message: string, readonly fallback = false) {
+    super(message)
+  }
+}
 
 export async function runCloud(args: readonly string[], deps: CloudCliDeps): Promise<number> {
   const out = deps.out ?? ((l) => console.log(l))
@@ -78,7 +99,7 @@ export async function runCloud(args: readonly string[], deps: CloudCliDeps): Pro
     const r = await deps.ask(req) as CloudReply | null
     if (!r) throw new Refused(deps.serviceDown)
     // An older running service does not know these ops and answers a bare `bad-request`.
-    if (!r.ok) throw new Refused(r.code === 'bad-request' ? 'The running agentop service did not accept this command. Restart it (`agentop restart server`) and try again.' : clean(r.sentence) || clean(r.code))
+    if (!r.ok) throw new Refused(r.code === 'bad-request' ? 'The running agentop service did not accept this command. Restart it (`agentop restart server`) and try again.' : clean(r.sentence) || clean(r.code), r.code === 'loopback_disabled' || (r.code === 'bad-request' && req.op === 'cloud-login-par'))
     return r as Record<string, unknown>
   }
   const flows = (f: unknown) => Object.entries((f ?? {}) as Record<string, unknown>).map(([k, v]) => `${clean(k)} ${v === true ? 'on' : 'off'}`).join(', ')
@@ -87,26 +108,105 @@ export async function runCloud(args: readonly string[], deps: CloudCliDeps): Pro
     if (paired && paired !== url.url) out(`Note: this machine is paired with ${clean(paired)}, not the configured ${url.url}.`)
   }
 
-  try {
-    if (cmd.kind === 'login') {
-      const start = await call({ op: 'cloud-login-start', url: url.url, name: machineName(cmd.name ?? hostname()) })
+  const login = async (cmd: { name?: string; device: boolean }): Promise<number> => {
+    const name = machineName(cmd.name ?? hostname())
+    const lenv = deps.loginEnv ?? (await import('./cloud/login-env')).readLoginEnv()
+    const os = detectOs(lenv)
+    const sleep = deps.sleep
+
+    const paired = (r: Record<string, unknown>): number => {
+      out(`Connected. Machine ${clean(r.machineId)}, workspace ${clean(r.workspaceId)}.`)
+      out(`Allowed: ${flows(r.flows)}`)
+      return 0
+    }
+
+    /** The device flow: a link and a code approved in any browser, on any device. */
+    const deviceFlow = async (cancelled: { value: boolean } = { value: false }): Promise<Record<string, unknown> | null> => {
+      const start = await call({ op: 'cloud-login-start', url: url.url, name, os })
       out(`To connect this machine, open ${clean(start.verificationUriComplete)}`)
       out(`and confirm the code ${clean(start.userCode)} (or type it at ${clean(start.verificationUri)}).`)
       out('Waiting for approval… (Ctrl+C to give up)')
       const result = await pollUntilFinal(
         { interval: Number(start.interval), expiresIn: Number(start.expiresIn) },
-        async () => await call({ op: 'cloud-login-poll', handle: start.handle }) as Record<string, unknown> & { status: string },
-        deps.sleep,
+        async () => cancelled.value
+          ? { status: 'expired' }
+          : await call({ op: 'cloud-login-poll', handle: start.handle }) as Record<string, unknown> & { status: string },
+        // A cancelled wait must not hold the process for a whole interval.
+        sleep ?? ((ms) => new Promise((r) => { const t = setTimeout(r, ms); if (cancelled.value) { clearTimeout(t); r(undefined) } })),
       )
-      if (result.status !== 'paired') {
-        err(result.status === 'denied' ? 'The pairing was refused.' : 'The code expired before it was approved. Run `agentop cloud login` again.')
+      if (result.status === 'paired') return result as Record<string, unknown>
+      if (cancelled.value) return null
+      err(result.status === 'denied' ? 'The pairing was refused.' : 'The code expired before it was approved. Run `agentop cloud login` again.')
+      return null
+    }
+    const viaDevice = async (): Promise<number> => {
+      const r = await deviceFlow()
+      return r ? paired(r) : 1
+    }
+
+    const plan = planLogin(lenv, { device: cmd.device })
+    if (plan.mode === 'device') {
+      if (plan.reason === 'ssh') out('This looks like an SSH session, so there is no browser to sign in on this machine: using a code instead.')
+      else if (plan.reason === 'headless') out('No display was found, so there is no browser to sign in on this machine: using a code instead.')
+      return viaDevice()
+    }
+
+    const { newState } = await import('./cloud/loopback')
+    const state = newState()
+    let listener: LoopbackListener
+    try {
+      listener = await (deps.listen ?? (await import('./cloud/loopback')).startLoopbackListener)(state)
+    } catch {
+      out('Could not open a local address for the browser to come back to: using a code instead.')
+      return viaDevice()
+    }
+    try {
+      let par: Record<string, unknown>
+      try {
+        par = await call({ op: 'cloud-login-par', url: url.url, name, os, port: listener.port, state })
+      } catch (e) {
+        if (!(e instanceof Refused) || !e.fallback) throw e
+        out('Signing in through the browser is not offered by this Cloud right now: using a code instead.')
+        return viaDevice()
+      }
+      const launched = await (deps.openBrowser?.(String(par.authorizationUrl)) ?? false)
+      if (!launched) {
+        out('No browser could be opened on this machine: using a code instead.')
+        return viaDevice()
+      }
+      out('Opened your browser to sign in. Waiting for you to finish there… (Ctrl+C to give up)')
+      const total = Math.max(1, Number(par.expiresIn)) * 1000
+      const hint = Math.min(deps.hintMs ?? CALLBACK_HINT_MS, total)
+
+      let outcome = await listener.wait(hint)
+      let deviceResult: Promise<Record<string, unknown> | null> | null = null
+      const cancelled = { value: false }
+      if (outcome.status === 'timeout') {
+        out('The browser has not come back yet. Prefer a code? Use this one instead (either finishes the sign-in):')
+        deviceResult = deviceFlow(cancelled).catch((e) => { if (e instanceof Refused) { err(e.message); return null } throw e })
+        const first = await Promise.race([
+          listener.wait(total - hint).then((o) => ({ from: 'loopback' as const, o })),
+          deviceResult.then((r) => ({ from: 'device' as const, r })),
+        ])
+        if (first.from === 'device') {
+          return first.r ? paired(first.r) : 1
+        }
+        outcome = first.o
+        cancelled.value = true
+      }
+      if (outcome.status === 'timeout') { err('The sign-in was not finished in time. Run `agentop cloud login` again.'); return 1 }
+      if (outcome.status === 'error') {
+        err(outcome.error === 'access_denied' ? 'The sign-in was declined in the browser. Nothing was connected.' : 'The Cloud could not finish the sign-in. Run `agentop cloud login` again.')
         return 1
       }
-      const paired = result as Record<string, unknown>
-      out(`Connected. Machine ${clean(paired.machineId)}, workspace ${clean(paired.workspaceId)}.`)
-      out(`Allowed: ${flows(paired.flows)}`)
-      return 0
+      return paired(await call({ op: 'cloud-login-exchange', handle: par.handle, code: outcome.code }))
+    } finally {
+      listener.close()
     }
+  }
+
+  try {
+    if (cmd.kind === 'login') return await login(cmd)
 
     if (cmd.kind === 'status') {
       const r = await call({ op: 'cloud-status' })
@@ -117,6 +217,9 @@ export async function runCloud(args: readonly string[], deps: CloudCliDeps): Pro
       const m = r.machine as Record<string, unknown>
       out(`Connected to ${clean(r.cloudUrl)}`)
       out(`  machine    ${clean(m.name)} (${clean(m.kind)}) ${clean(m.id)}`)
+      if (m.os) out(`  os         ${clean(m.os)}`)
+      const plan = m.plan as { id?: unknown; backup?: { quotaBytes?: unknown; usedBytes?: unknown } | null } | null
+      if (plan?.id) out(`  plan       ${clean(plan.id)}${plan.backup ? ` (backup ${clean(plan.backup.usedBytes)} of ${clean(plan.backup.quotaBytes)} bytes)` : ''}`)
       out(`  workspace  ${clean(m.workspaceId)}`)
       out(`  paired     ${clean(m.pairedAt)}`)
       out(`  allowed    ${flows(m.flows)}`)

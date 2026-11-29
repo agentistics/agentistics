@@ -46,6 +46,8 @@ describe('every vault.sock op, with marker secrets in the vault', () => {
     'github-config': { req: { op: 'github-config' } },
     // No URL and no pairing: each answers without a network call.
     'cloud-login-start': { req: { op: 'cloud-login-start' } },
+    'cloud-login-par': { req: { op: 'cloud-login-par' } },
+    'cloud-login-exchange': { req: { op: 'cloud-login-exchange', handle: 'none', code: 'x' } },
     'cloud-login-poll': { req: { op: 'cloud-login-poll', handle: 'none' } },
     'cloud-status': { req: { op: 'cloud-status' } },
     'cloud-logout': { req: { op: 'cloud-logout' } },

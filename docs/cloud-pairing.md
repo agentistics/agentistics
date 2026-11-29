@@ -1,7 +1,8 @@
 # Pairing a machine with Agentistics Cloud
 
-`agentop cloud login | status | logout`. Pairing only: nothing is uploaded yet, and there is no web
-screen yet. The contract already describes the encrypted backup (1.1); the app does not call it yet.
+`agentop cloud login | status | logout`. Login IS pairing: signing in at the Cloud's login page connects this
+machine, with no code to type and no second "approve this machine" screen. A code (the device flow) stays
+for machines with no browser of their own.
 
 ## Configuration
 
@@ -19,16 +20,58 @@ fragment. With none set, every `agentop cloud` command says so and exits 1.
 
 | Command | What it does |
 |---|---|
-| `agentop cloud login [--name <name>]` | Prints a link and a code to approve in the browser, then waits |
-| `agentop cloud status` | The machine as the Cloud holds it, its allowed flows and key fingerprints; exit 1 when not connected |
+| `agentop cloud login [--name <name>]` | Opens your browser to sign in; this machine connects when you finish |
+| `agentop cloud login --device` | Skips the browser: prints a link and a code to approve on any device, then waits |
+| `agentop cloud status` | The machine as the Cloud holds it (os, plan, allowed flows, key fingerprints); exit 1 when not connected |
 | `agentop cloud logout` | Revokes the machine at the Cloud and removes the local credential. Local data stays |
 | `agentop cloud logout --local` | Removes the local credential without telling the Cloud |
 
 The agentop service must be running (`agentop server`).
 
+## Signing in through the browser (contract 1.5)
+
+1. The CLI opens a one-shot listener on `http://127.0.0.1:<ephemeral port>/cb` (the IPv4 loopback literal
+   only, never `localhost`; RFC 8252 §7.3) and asks the service to push an authorization request
+   (`POST /oauth/par`: PKCE S256, DPoP-bound to the machine key, `redirect_uri` = that listener, a fresh
+   `state`, the machine's `os`).
+2. It opens the returned `authorization_url` in the system browser, as given. You sign in there.
+3. The browser is redirected to the listener with `code` and `state`. The listener checks the state
+   (and the `Host`, against DNS rebinding), takes exactly one valid callback, shows a minimal page and
+   closes. The code is never printed, logged or put in an error.
+4. The service redeems it at `/oauth/token` (`authorization_code`, the PKCE verifier, the same
+   `redirect_uri`, a proof by the same key) within 60 seconds and seals the credential exactly as the
+   device flow does. The verifier never leaves the service.
+
+The code only redeems with this machine's key and verifier, so a code that leaks from the URL is useless
+to anybody else; the listener still tells the browser not to cache it or send it as a referrer.
+
+### When the browser path does not apply — the device flow takes over
+
+| Situation | What happens |
+|---|---|
+| `--device` | Device flow, nothing else is tried |
+| SSH session (`SSH_CONNECTION`, `SSH_CLIENT`, `SSH_TTY`) | Device flow, and it says why |
+| Linux with no `DISPLAY` / `WAYLAND_DISPLAY` | Device flow, and it says why |
+| The Cloud answers 404 `loopback_disabled` on `/oauth/par` (switched off or older) | Device flow |
+| An older running agentop service that does not know the new op | Device flow |
+| No local address to listen on, or no browser launcher took the URL | Device flow |
+| The browser opened but never called back (20 s) | The code path is shown beside it; whichever finishes first wins and the other is cancelled |
+| The person declines in the browser | Exit 1, nothing connected |
+| The 10-minute request expires | Exit 1, run login again |
+
+**WSL**: loopback is tried (WSL2 forwards Windows' `localhost` to the distro) and the browser is opened
+through `wslview`, then `powershell.exe Start-Process`, then `xdg-open`. If the Windows browser cannot
+reach the listener (mirrored networking off, a firewall), the 20-second path offers the code, or use
+`agentop cloud login --device`. `os` is declared as `wsl`.
+
+Launchers are argv lists (never a shell string) and only a plain `http(s)` URL of URL characters is handed to
+one. The machine's `os` (`linux | macos | windows | wsl | other`) is sent in the pushed request and in the
+device grant; the Cloud shows it on the approval and in the "new computer connected" notice.
+
 ## How it works
 
-- The wire contract is `packages/contract` (`@agentistics/contract`): the OAuth device grant
+- The wire contract is `packages/contract` (`@agentistics/contract`, 1.5.0): the pushed authorization
+  with PKCE and the loopback redirect (above), the OAuth device grant
   (RFC 8628), DPoP proofs signed with the machine's Ed25519 key (RFC 9449) and a refresh token bound
   to that key.
 - The keys and the credential are sealed by the vault (`cloud-identity.sealed`,
