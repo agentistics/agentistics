@@ -24,6 +24,6 @@ export function harnessSetupNote(id: string, lang: Lang): string | undefined {
 /** One sentence pointing at the action itself, for any place that used to print a command. */
 export function harnessActionHint(installed: boolean, lang: Lang): string {
   return installed
-    ? (lang === 'pt' ? 'Use o botão Entrar em Configurações → Harnesses.' : 'Use the Sign in button in Settings → Harnesses.')
-    : (lang === 'pt' ? 'Use o botão Instalar em Configurações → Harnesses.' : 'Use the Install button in Settings → Harnesses.')
+    ? (lang === 'pt' ? 'Use o botão Entrar em Ajustes → Assistentes de IA.' : 'Use the Sign in button in Settings → AI assistants.')
+    : (lang === 'pt' ? 'Use o botão Instalar em Ajustes → Assistentes de IA.' : 'Use the Install button in Settings → AI assistants.')
 }

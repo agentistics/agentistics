@@ -36,7 +36,7 @@ describe('harness uninstall route', () => {
     const calls: string[][] = []
     const res = await handleHarnessUninstallRoute(post({}), 'codex', fakes({ calls }))
     expect(await res.json()).toEqual({ error: 'confirmation_required' })
-    expect((await handleHarnessUninstallRoute(post(), 'kimi', fakes({ calls }))).status).toBe(404)
+    expect((await handleHarnessUninstallRoute(post(), 'nope', fakes({ calls }))).status).toBe(404)
     expect(calls).toEqual([])
   })
 

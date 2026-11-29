@@ -8,11 +8,22 @@ import { MetricNote } from '../../components/MetricNote'
 import { dialogButtonStyle } from './primitives'
 import { AccountLoginModal, PendingLoginCard } from './AccountLoginModal'
 import { accountSignInStore } from '../../lib/accountSignIn'
-import { ADD_COPY, MANUAL_SIGN_IN, addAccountView, offeredHarnesses, signInOutcome, addErrorText, alreadyGone, failureText, anyResolved, attemptIsOver, pendingRoots, refusalCode, type Lang, type LoginInfoView, type RootRowView } from './addAccountLogic'
+import { Link, useInRouterContext } from 'react-router-dom'
+import { ADD_COPY, INSTALL_SETTINGS_PATH, MANUAL_SIGN_IN, addAccountView, notInstalledHere, withoutSecondAccount, offeredHarnesses, signInOutcome, addErrorText, alreadyGone, failureText, anyResolved, attemptIsOver, pendingRoots, refusalCode, type Lang, type LoginInfoView, type RootRowView } from './addAccountLogic'
 
 interface ActiveLogin { harness: HarnessId; pendingId?: string; login?: LoginInfoView; bound?: RootRowView; errorCode?: string }
-export default function AddAccount({ lang, harnesses, onBound, onSignInUnavailable }: {
+/** In-app navigation to Settings → AI assistants; a plain link where no router is mounted (isolated renders). */
+function InstallSettingsLink({ children }: { children: React.ReactNode }) {
+  const style: React.CSSProperties = { color: 'var(--anthropic-orange)', fontWeight: 600 }
+  return useInRouterContext()
+    ? <Link to={INSTALL_SETTINGS_PATH} style={style}>{children}</Link>
+    : <a href={INSTALL_SETTINGS_PATH} style={style}>{children}</a>
+}
+
+export default function AddAccount({ lang, harnesses, catalog = [], onBound, onSignInUnavailable }: {
   lang: Lang; harnesses: readonly HarnessId[]; onBound: () => void
+  /** The install catalog the page already read (`/api/chat-harnesses?all=1`). */
+  catalog?: readonly { id: string; installed: boolean }[]
   /** An "Entrar" this dialog cannot serve (multiple accounts off, or the assistant keeps one login). */
   onSignInUnavailable?: (harness: string, message: string) => void
 }) {
@@ -181,7 +192,7 @@ export default function AddAccount({ lang, harnesses, onBound, onSignInUnavailab
   }, [])
   const noticeText = (h: HarnessId, reason: 'flag-off' | 'no-recipe' | 'not-found') =>
     reason === 'flag-off' ? t.signInNeedsFlag
-      : reason === 'no-recipe' ? (MANUAL_SIGN_IN[h]?.[pt ? 'pt' : 'en'] ?? t.noSecond(HARNESS_LABELS[h] ?? h))
+      : reason === 'no-recipe' ? (MANUAL_SIGN_IN[h]?.[pt ? 'pt' : 'en'] ?? t.noSecond([HARNESS_LABELS[h] ?? h]))
       : t.notFound(HARNESS_LABELS[h] ?? h)
   const requestSignIn = async (h: HarnessId, known: HarnessId[] | null) => {
     let outcome = signInOutcome(flagOn === true, h, harnesses, known ?? [])
@@ -198,7 +209,9 @@ export default function AddAccount({ lang, harnesses, onBound, onSignInUnavailab
     void requestSignIn(signInRequest.harness as HarnessId, installed)
   }, [signInRequest, flagOn, harnesses])
   if (flagOn === null) return null
-  const view = addAccountView(flagOn, offeredHarnesses(harnesses, installed ?? []))
+  const offered = offeredHarnesses(harnesses, installed ?? [])
+  const view = addAccountView(flagOn, offered)
+  const missing = notInstalledHere(catalog)
   const noticeEl = notice && <div role="alert" data-sign-in-notice={notice.harness} style={{ margin: '0 0 10px', fontSize: 13, color: 'var(--accent-red)' }}>
     {notice.message}
     {notice.reason === 'not-found' && <button type="button" style={{ ...dialogButtonStyle('secondary', mobile), marginLeft: 10 }} onClick={() => { void requestSignIn(notice.harness, null) }}>{t.rescan}</button>}
@@ -206,6 +219,7 @@ export default function AddAccount({ lang, harnesses, onBound, onSignInUnavailab
   if (view.kind === 'off') return <><MetricNote>{t.flagOff}</MetricNote>{noticeEl}</>
   const label = (h: HarnessId) => HARNESS_LABELS[h] ?? h
   const button = dialogButtonStyle('secondary', mobile)
+  const noSecond = withoutSecondAccount([...view.unsupported, ...missing])
   return <div data-add-account style={{ marginTop: 14 }}>
     {waiting.map(row => <PendingLoginCard key={row.pendingId} row={row} lang={lang} mobile={mobile} own={active?.pendingId === row.pendingId}
       busy={!!row.pendingId && cancelling.has(row.pendingId)} onResume={() => resume(row)} onRetry={() => { void retry(row.harness, row.pendingId) }}
@@ -216,7 +230,8 @@ export default function AddAccount({ lang, harnesses, onBound, onSignInUnavailab
     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
       {view.addable.map(h => <button key={h} type="button" style={button} aria-label={t.addTo(label(h))} onClick={() => { void begin(h) }}><HarnessMark harness={h} size={16} />{label(h)}</button>)}
     </div>
-    {view.unsupported.length > 0 && <MetricNote>{t.noSecond(view.unsupported.map(label).join(', '))}</MetricNote>}
+    {missing.length > 0 && <MetricNote><span data-not-installed>{t.notInstalled(missing.map(label))} <InstallSettingsLink>{t.installSettings}</InstallSettingsLink>.</span></MetricNote>}
+    {noSecond.length > 0 && <MetricNote><span data-no-second>{t.noSecond(noSecond.map(label))}</span></MetricNote>}
     {active && <AccountLoginModal key={`${active.harness}:${active.pendingId ?? 'starting'}`} harness={active.harness} lang={lang} login={active.login} bound={active.bound}
       busy={busy} submitted={submitted} error={error} expired={expired} onSubmit={code => { void submit(code) }} onCancel={() => { void close() }}
       onRetry={() => { void retry(active.harness) }} onVerify={() => { void verify() }} errorCode={errorCode ?? active.errorCode} />}

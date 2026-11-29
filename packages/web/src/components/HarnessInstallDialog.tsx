@@ -1,7 +1,8 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ConfirmModal } from '../pages/settings/primitives'
 import { fetchHarnessStatus, installHarness } from '../hooks/useChatHarnesses'
 import { useOpenAccountSignIn } from '../lib/accountSignIn'
+import { HARNESS_CATALOG, type HarnessId } from '@agentistics/core'
 
 export interface HarnessInstallTarget {
   id: string
@@ -12,11 +13,16 @@ export interface HarnessInstallTarget {
 
 type Phase = 'confirm' | 'running' | 'failed' | 'needs-node' | 'success' | 'login-offer'
 
-const VENDOR: Record<string, string> = { claude: 'Anthropic', codex: 'OpenAI', gemini: 'Google', copilot: 'GitHub' }
+const VENDOR: Record<string, string> = { claude: 'Anthropic', codex: 'OpenAI', gemini: 'Google', copilot: 'GitHub', antigravity: 'Google', kimi: 'Moonshot AI', hermes: 'Nous Research' }
 const MAX_LINES = 8
 
+/** PURE. agentistics installs this harness itself (the catalog's `managed` kind), not its vendor's installer. */
+export function isManagedInstall(id: string): boolean {
+  return Object.hasOwn(HARNESS_CATALOG, id) && Object.values(HARNESS_CATALOG[id as HarnessId].install).includes('managed')
+}
+
 /**
- * The ONE install flow: Settings → Harnesses and the new-session picker both open this. It explains
+ * The ONE install flow: Settings → AI assistants and the new-session picker both open this. It explains
  * what will run, asks, then streams the official installer's progress inside the app's own
  * ConfirmModal. Nothing starts before the confirm button.
  */
@@ -35,6 +41,15 @@ export function HarnessInstallDialog({ target, pt, onClose, onDone, onSignIn }: 
   const signingIn = false
   const openSignIn = useOpenAccountSignIn()
   const withNode = useRef(false)
+  // A managed install names the folder it goes into; only the server knows it (`installDir`).
+  const [folder, setFolder] = useState<{ id: string; dir: string } | null>(null)
+  const managedId = target && isManagedInstall(target.id) ? target.id : null
+  useEffect(() => {
+    if (!managedId) return
+    let cancelled = false
+    void fetchHarnessStatus(managedId).then(s => { if (!cancelled && s?.installDir) setFolder({ id: managedId, dir: s.installDir }) })
+    return () => { cancelled = true }
+  }, [managedId])
 
   // The state is per-open: a target change starts a clean confirm.
   const lastId = useRef<string | null>(null)
@@ -94,6 +109,14 @@ export function HarnessInstallDialog({ target, pt, onClose, onDone, onSignIn }: 
     if (phase === 'success') return pt ? `Pronto! O ${name} está disponível para usar.` : `Done! ${name} is ready to use.`
     if (phase === 'running') return pt ? `${update ? 'Atualizando' : 'Instalando'} ${name}… pode levar alguns minutos.` : `${update ? 'Updating' : 'Installing'} ${name}… this can take a few minutes.`
     const from = vendor ? (pt ? `, da ${vendor},` : ` from ${vendor}`) : ''
+    // A MANAGED harness (Hermes) is not run through its vendor's installer: agentistics installs it itself, into a
+    // folder it owns, at a pinned version (server: planHermesManagedInstall). Saying "official installer" was false.
+    if (isManagedInstall(target.id)) {
+      const where = folder?.id === target.id ? ` (${folder.dir})` : ''
+      return pt
+        ? `O agentistics vai ${update ? 'atualizar' : 'instalar'} o ${name}${from} sozinho, numa pasta própria${where}, numa versão fixa e conferida. Sem sudo, sem usar o Python do sistema e sem mexer nos arquivos do seu shell.`
+        : `agentistics will ${update ? 'update' : 'install'} ${name}${from} by itself, in its own folder${where}, at a pinned, checked version. No sudo, no system Python, and no changes to your shell files.`
+    }
     return pt
       ? `Vamos ${update ? 'atualizar' : 'instalar'} o ${name}${from} pelo instalador oficial, como seu usuário. Nenhum sudo será usado.`
       : `We will ${update ? 'update' : 'install'} ${name}${from} using its official installer, as your user. sudo will not be used.`

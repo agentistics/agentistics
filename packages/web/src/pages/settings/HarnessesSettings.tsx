@@ -9,6 +9,7 @@ import { SectionHeader, dialogButtonStyle } from './primitives'
 import { HarnessInstallDialog } from '../../components/HarnessInstallDialog'
 import { HarnessUninstallDialog, UninstallButton } from '../../components/HarnessUninstallDialog'
 import { harnessSetupNote } from '../../lib/harnessNotes'
+import { harnessRowActions } from '../../lib/harnessRowActions'
 import { CenteredLoader } from '../../components/CenteredLoader'
 import { Pill } from '../../components/Pill'
 
@@ -18,7 +19,7 @@ export function HarnessStatusBadge({ h, pt = false }: { h: HarnessChatStatus; pt
   if (h.updateAvailable) {
     return <Pill tone="warn">{pt ? 'Atualização disponível' : 'Update available'}</Pill>
   }
-  if (h.ready) {
+  if (h.ready || (h.installed && h.authKnown === false)) {
     return (
       <Pill tone="ok">
         <CircleDot size={10} />
@@ -45,7 +46,8 @@ export function HarnessStatusBadge({ h, pt = false }: { h: HarnessChatStatus; pt
 function HarnessCard({ h, pt, action }: { h: HarnessChatStatus; pt: boolean; action?: React.ReactNode }) {
   const { setup } = h
   const note = harnessSetupNote(h.id, pt ? 'pt' : 'en')
-  const hasGuidance = !h.ready && (setup.docUrl || note)
+  const settled = h.ready || (h.installed && h.authKnown === false)
+  const hasGuidance = !settled && (setup.docUrl || note)
 
   return (
     <div style={{
@@ -69,6 +71,7 @@ function HarnessCard({ h, pt, action }: { h: HarnessChatStatus; pt: boolean; act
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)' }}>{h.label}</span>
             <HarnessStatusBadge h={h} pt={pt} />
+            {h.chat === false && <span data-harness-no-chat><Pill tone="muted">{pt ? 'Sem chat na Nay' : 'No Nay chat'}</Pill></span>}
           </div>
           {h.ready && h.models.length > 0 && (
             <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 2 }}>
@@ -106,7 +109,10 @@ function HarnessCard({ h, pt, action }: { h: HarnessChatStatus; pt: boolean; act
               }}
             >
               <ExternalLink size={11} />
-              {pt ? 'Saiba mais / confira a elegibilidade' : 'Learn more / check eligibility'}
+              {/* "eligibility" only where a notice above talks about it (gemini, copilot); everywhere else it is just the official page. */}
+              {note
+                ? (pt ? 'Saiba mais / confira a elegibilidade' : 'Learn more / check eligibility')
+                : (pt ? 'Site oficial' : 'Official site')}
             </a>
           )}
         </div>
@@ -118,7 +124,8 @@ function HarnessCard({ h, pt, action }: { h: HarnessChatStatus; pt: boolean; act
 export default function HarnessesSettings() {
   const ctx = useOutletContext<AppContext>()
   const pt = ctx.lang === 'pt'
-  const { harnesses, loading, reload } = useChatHarnesses()
+  // The WHOLE catalog (all=1): every assistant agentistics supports, with or without a Nay chat driver.
+  const { harnesses, loading, reload } = useChatHarnesses(true)
   const isMobile = useIsMobile()
   const [target, setTarget] = useState<HarnessChatStatus | null>(null)
   const [removing, setRemoving] = useState<HarnessChatStatus | null>(null)
@@ -127,42 +134,52 @@ export default function HarnessesSettings() {
   const openSignIn = useOpenAccountSignIn()
   // "Entrar" opens Usage → Accounts' "Add account" dialog (the one in-app login), never a session.
   const signIn = (h: HarnessChatStatus) => { setNotice(''); openSignIn(h.id) }
-  const readyCount = harnesses.filter(h => h.ready).length
+  const installedCount = harnesses.filter(h => h.installed).length
 
   return (
     <div>
-      <SectionHeader label={pt ? 'Backends de IA (Nay chat)' : 'AI backends (Nay chat)'} />
+      <SectionHeader label={pt ? 'Assistentes de IA' : 'AI assistants'} />
       <p style={{ fontSize: 12.5, color: 'var(--text-tertiary)', lineHeight: 1.55, margin: '0 0 14px' }}>
         {pt
-          ? 'Cada backend pode ser usado para conversar via Nay. Mostramos o status de instalação e autenticação de cada um.'
-          : 'Each backend can be used for chat in Nay. Showing installation and authentication status for all known harnesses.'}
+          ? 'Todos os assistentes que o agentistics suporta. Instale, entre na conta ou desinstale cada um daqui; os que não conversam pela Nay aparecem marcados.'
+          : 'Every assistant agentistics supports. Install, sign in or uninstall each one here; the ones that do not chat through Nay are marked.'}
       </p>
 
       {loading ? (
         <CenteredLoader size={40} label={pt ? 'Verificando' : 'Checking'} testId="harnesses-loading" />
       ) : harnesses.length === 0 ? (
         <div style={{ fontSize: 13, color: 'var(--text-tertiary)', textAlign: 'center', padding: '24px 0' }}>
-          {pt ? 'Nenhum backend encontrado.' : 'No backends found.'}
+          {pt ? 'Nenhum assistente encontrado.' : 'No assistants found.'}
         </div>
       ) : (
         <>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {harnesses.map(h => {
-              const needsSignIn = h.installed && !h.authReady
-              const actionable = !h.ready || h.updateAvailable === true
-              const removable = h.installed && h.canInstall === true
-              const primary = actionable ? (
+              const verbs = harnessRowActions(h)
+              const buttonStyle = { ...dialogButtonStyle('secondary', isMobile), width: undefined, flexShrink: 0, color: 'var(--text-primary)', background: 'var(--bg-card)' }
+              const primary = verbs.primary === 'link' ? (
+                h.setup.docUrl ? (
+                  <a href={h.setup.docUrl} target="_blank" rel="noopener noreferrer" data-harness-official-link
+                    style={{ ...buttonStyle, display: 'inline-flex', alignItems: 'center', gap: 6, textDecoration: 'none' }}>
+                    <ExternalLink size={12} />{pt ? 'Instalar pelo site oficial' : 'Install from the official site'}
+                  </a>
+                ) : null
+              ) : verbs.primary ? (
                 <button type="button" disabled={signingIn === h.id} onClick={() => {
-                  if (needsSignIn) { void signIn(h); return }
+                  if (verbs.primary === 'sign-in') { void signIn(h); return }
                   setTarget(h)
-                }} style={{ ...dialogButtonStyle('secondary', isMobile), width: undefined, flexShrink: 0, color: 'var(--text-primary)', background: 'var(--bg-card)' }}>
-                  {needsSignIn ? (pt ? 'Entrar' : 'Sign in') : h.installed ? (pt ? 'Atualizar' : 'Update') : (pt ? 'Instalar' : 'Install')}
+                }} style={buttonStyle}>
+                  {verbs.primary === 'sign-in' ? (pt ? 'Entrar' : 'Sign in') : verbs.primary === 'update' ? (pt ? 'Atualizar' : 'Update') : (pt ? 'Instalar' : 'Install')}
                 </button>
               ) : null
-              const action = primary || removable ? (
+              const secondarySignIn = verbs.signIn ? (
+                <button type="button" onClick={() => { void signIn(h) }} style={buttonStyle}>{pt ? 'Entrar' : 'Sign in'}</button>
+              ) : null
+              const action = primary || secondarySignIn || verbs.uninstall ? (
                 <div style={{ display: 'flex', gap: 8, flexShrink: 0, marginLeft: 'auto', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
                   {primary}
-                  {removable && <UninstallButton pt={pt} label={h.label} onClick={() => setRemoving(h)} />}
+                  {secondarySignIn}
+                  {verbs.uninstall && <UninstallButton pt={pt} label={h.label} onClick={() => setRemoving(h)} />}
                 </div>
               ) : undefined
               return <HarnessCard key={h.id} h={h} pt={pt} action={action} />
@@ -174,8 +191,8 @@ export default function HarnessesSettings() {
             fontSize: 11, color: 'var(--text-tertiary)', lineHeight: 1.6,
           }}>
             {pt
-              ? `${readyCount} de ${harnesses.length} backends prontos. Instale e entre na conta pelos botões acima.`
-              : `${readyCount} of ${harnesses.length} backends ready. Install and sign in with the buttons above.`}
+              ? `${installedCount} de ${harnesses.length} assistentes instalados. Instale e entre na conta pelos botões acima.`
+              : `${installedCount} of ${harnesses.length} assistants installed. Install and sign in with the buttons above.`}
           </div>
         </>
       )}
