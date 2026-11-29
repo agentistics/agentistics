@@ -9,7 +9,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { entropyToWords, newBackupKeypair, newRecoveryEntropy } from '@agentistics/vault'
+import { entropyToWords, newBackupKeypair, newRecoveryEntropy, wordsToEntropy } from '@agentistics/vault'
 import { AGENTISTICS_DATA_DIR } from '../config'
 import { __resetVaultForTests, ensureVaultOpen } from '../vault/service'
 import { cloudSealedStore } from '../vault/ops'
@@ -121,7 +121,7 @@ describe('the backup key', () => {
     const phrases = [words.join(' '), JSON.stringify(words).slice(1, -1), words.join(','), words.join('\n')]
     const needles = [state.backupKey.privateKey, state.sender.privateKey, ...phrases, 'REFRESH-' + MARKER]
     const files: string[] = []
-    const walk = (d: string) => { for (const e of readdirSync(d, { withFileTypes: true })) { const p = join(d, e.name); if (e.isDirectory()) walk(p); else files.push(p) } }
+    const walk = (d: string) => { for (const e of readdirSync(d, { withFileTypes: true })) { const p = join(d, e.name); if (e.isDirectory()) walk(p); else if (e.isFile()) files.push(p) } }  // sockets (vault.sock) are not files
     walk(AGENTISTICS_DATA_DIR)
     expect(files.some(f => f.endsWith(BACKUP_FILE))).toBe(true)
     for (const f of files) {
@@ -156,7 +156,12 @@ describe('recovering the key on a machine that lost the others', () => {
     const words = await setupKeys()
     await store.remove(BACKUP_FILE)
     const wrong = [...words]
-    wrong[5] = words[5] === 'ability' ? 'abandon' : 'ability'
+    // A swapped word keeps a valid checksum ~1 time in 256: pick a swap the checksum really rejects.
+    for (const w of ['ability', 'abandon', 'about', 'above', 'absent', 'absorb', 'abstract', 'absurd']) {
+      if (w === words[5]) continue
+      wrong[5] = w
+      if (!wordsToEntropy(wrong).ok) break
+    }
     const r = refused(await op('cloud-keys-recover', { words: wrong.join(' ') }))
     expect(r.code).toBe('bad_words') // one swapped word breaks the checksum
     // Valid words that are simply not THESE words: the cipher says no.
