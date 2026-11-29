@@ -1,4 +1,4 @@
-import { HARNESS_LABELS, HARNESS_ORDER, type HarnessId } from '@agentistics/core'
+import { HARNESS_CATALOG, HARNESS_LABELS, HARNESS_ORDER, harnessInstallKind, type HarnessId } from '@agentistics/core'
 import type { ChatDriver, HarnessChatStatus } from './types'
 import { claudeDriver } from './claude'
 import { codexDriver } from './codex'
@@ -8,7 +8,8 @@ import { modelCatalog } from '../model-catalog'
 import { readHarnessDefaults } from '../sessions/harness-defaults'
 import { readHarnessVersion } from '../sessions/harness-version'
 import { availableHarnesses } from '../sessions/harness-available'
-import { HARNESS_INSTALLERS } from '../sessions/harness-install-plan'
+import { hostLibc } from '../sessions/harness-install'
+import { HARNESS_INSTALLERS, hermesManagedDir } from '../sessions/harness-install-plan'
 
 /** Backends that can actually serve Nay chat. */
 export const ALL_DRIVERS: ChatDriver[] = [claudeDriver, codexDriver, geminiDriver, copilotDriver]
@@ -36,23 +37,32 @@ export async function chatHarnessStatus(all = false): Promise<HarnessChatStatus[
   const detected = all ? availableHarnesses() : null
   const installedIds = new Set(detected && !detected.blind ? detected.ids : [])
   const ids = all ? HARNESS_ORDER : ALL_DRIVERS.map(d => d.id)
+  const libc = await hostLibc()
   return Promise.all(ids.map(async id => {
     const driver = byId.get(id)
     const catalog = await modelCatalog(id)
     if (!driver) {
+      const installed = installedIds.has(id)
+      const version = installed ? await readHarnessVersion(HARNESS_CATALOG[id].bin) : undefined
       return {
         id,
         label: HARNESS_LABELS[id],
-        installed: installedIds.has(id),
+        installed,
         canInstall: Object.hasOwn(HARNESS_INSTALLERS, id),
+        installKind: harnessInstallKind(id, process.platform, libc),
+        // Only a MANAGED install has a folder of agentistics' own to name; the web cannot compose it.
+        ...(harnessInstallKind(id, process.platform, libc) === 'managed' ? { installDir: hermesManagedDir('~') } : {}),
         authReady: false,
         ready: false,
+        ...(version ? { version } : {}),
         updateAvailable: false,
         models: catalog.models.map(m => ({ id: m.id, label: m.label })),
         modelsSource: catalog.source,
         modelFreeText: catalog.freeText,
         defaultModel: '',
-        setup: { docUrl: CATALOG_DOCS[id], note: 'This harness has no Nay chat driver.' },
+        setup: { docUrl: HARNESS_CATALOG[id].docUrl, note: 'This harness has no Nay chat driver.' },
+        chat: false,
+        authKnown: false,
       }
     }
     const installed = all ? installedIds.has(id) : driver.isAvailable()
@@ -71,15 +81,10 @@ export async function chatHarnessStatus(all = false): Promise<HarnessChatStatus[
       modelsSource: catalog.source,
       modelFreeText: catalog.freeText,
       defaultModel: await chatDefaultModel(driver.id),
-      setup: driver.setup,
+      setup: { ...driver.setup, docUrl: driver.setup.docUrl ?? HARNESS_CATALOG[id].docUrl },
+      installKind: harnessInstallKind(id, process.platform, libc),
+      chat: true,
+      authKnown: true,
     }
   }))
-}
-
-/** Official guidance for catalog entries without an integrated chat setup. */
-const CATALOG_DOCS: Partial<Record<HarnessId, string>> = {
-  antigravity: 'https://antigravity.google/download',
-  kimi: 'https://www.kimi.com/code/docs/en/kimi-code-cli/guides/getting-started.html',
-  opencode: 'https://opencode.ai/docs/',
-  hermes: 'https://hermes-agent.nousresearch.com/docs/',
 }

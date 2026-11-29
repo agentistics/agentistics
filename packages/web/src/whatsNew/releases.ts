@@ -32,6 +32,36 @@ export const RELEASES: Record<string, ReleaseNotes> = {
       },
     ],
   },
+  '2.235.0': {
+    features: [
+      {
+        pt: 'Ajustes → Assistentes de IA agora lista todos os assistentes que o agentistics suporta, inclusive Antigravity, Kimi, OpenCode e Hermes. Os que não conversam pela Nay aparecem marcados, em vez de sumirem.',
+        en: 'Settings → AI assistants now lists every assistant agentistics supports, including Antigravity, Kimi, OpenCode and Hermes. The ones that do not chat through Nay are marked instead of hidden.',
+      },
+      {
+        pt: 'Kimi e Antigravity agora podem ser instalados e desinstalados com um clique, pelo instalador oficial de cada um.',
+        en: 'Kimi and Antigravity can now be installed and uninstalled with one click, using each one\'s official installer.',
+      },
+      {
+        pt: 'O Hermes é instalado pelo próprio agentistics, numa pasta só dele, sem nenhum passo fora do app. Desinstalar remove só essa cópia; suas sessões e configurações do Hermes ficam.',
+        en: 'Hermes is installed by agentistics itself, in a folder of its own, with no step outside the app. Uninstalling removes only that copy; your Hermes sessions and settings stay.',
+      },
+      {
+        pt: 'Onde a instalação automática não existe (Windows), o assistente continua na lista com o link do site oficial para instalar.',
+        en: 'Where automatic install is not available (Windows), the assistant stays on the list with a link to install it from the official site.',
+      },
+    ],
+    fixes: [
+      {
+        pt: 'Quando a sessão líder termina e um worker dela continua rodando sem ninguém para quem entregar, agora você recebe um aviso (uma vez só, depois de 10 minutos) dizendo desde quando ele ficou sem líder. Se outro líder estiver acompanhando a mesma tarefa, é ele quem recebe o aviso.',
+        en: 'When a leader session ends and one of its workers keeps running with nobody to report to, you now get a notice (only once, after 10 minutes) saying since when it has had no leader. If another leader is following the same task, that leader gets the notice instead.',
+      },
+      {
+        pt: 'A lista de assistentes não diverge mais entre Ajustes, a janela de nova sessão e o MCP: todos leem a mesma lista.',
+        en: 'The list of assistants no longer differs between Settings, the new-session window and the MCP: they all read the same list.',
+      },
+    ],
+  },
   '2.234.0': {
     features: [
       {

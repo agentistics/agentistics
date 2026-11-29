@@ -100,7 +100,7 @@ export default function BillingSettings() {
 /** The anchor `/usage#contas` (and every old "adjust limits" / "manage plans" link) lands on. */
 export const ACCOUNTS_ANCHOR = 'contas'
 
-export function BillingAccountsPanel() {
+export function BillingAccountsPanel({ catalog }: { catalog?: readonly { id: string; installed: boolean }[] } = {}) {
   const ctx = useOutletContext<AppContext>()
   const pt = ctx.lang === 'pt'
   const isMobile = useIsMobile()
@@ -454,7 +454,7 @@ export function BillingAccountsPanel() {
         <ReloginModal accountId={relogin.id} harness={relogin.harness} who={relogin.who} lang={pt ? 'pt' : 'en'}
           onClose={() => { setRelogin(null); reloadAccounts() }} onDone={() => reloadAccounts()} />
       )}
-      <AddAccount lang={ctx.lang} harnesses={harnesses} onBound={reloadAccounts} />
+      <AddAccount lang={ctx.lang} harnesses={harnesses} catalog={catalog} onBound={reloadAccounts} />
       <OpenCodeProviders lang={ctx.lang} show={harnesses.includes('opencode')} onChanged={reloadAccounts} />
       {removeError && <div role="alert" style={{ margin: '0 0 10px', fontSize: 12, color: 'var(--accent-red)' }}>{removeError}</div>}
 

@@ -28,6 +28,7 @@ import {
   type HoldObservation, type QuietStreak, type RetireDecision,
 } from './retire-plan'
 import type { HarnessTranscript } from './harness-transcript'
+import { ORPHAN_WORKER_SWEEP_EVERY_MS, clockOf, sweepOrphanWorkers, type OrphanRow } from './orphan-worker-notice'
 import { WORK_CHILDREN_TRUSTED, type WorkChildrenResult } from './work-children'
 
 export interface RetireRunnerDeps {
@@ -383,10 +384,76 @@ async function attachRetireRunner(log: (line: string) => void): Promise<(() => v
     })
     const off = hub.subscribe(snap => { void runner.consume(snap).catch(() => {}) }, { background: true })
     log('[retire] carrying out retire requests on the server\'s poller')
-    return off
+    // CUSTODIA.WORKER-ORFAO: a live worker whose leader ended with no successor is told once — a passive observer of the same
+    // poll (no demand of its own), independent of custody rule C.
+    const offOrphans = hub.observe(orphanWorkerObserver(log))
+    return () => { off(); offOrphans() }
   } catch (e) {
     log(`[retire] not started: ${e instanceof Error ? e.message : String(e)}`)
     return null
+  }
+}
+
+/*
+ * CUSTODIA.WORKER-ORFAO — the wiring around the pure `orphan-worker-notice.ts`. It lives here, beside the runner it is
+ * attached by, because a new module may not import a writer (`delivery/doors.lint`). It rides the server's one fleet poller
+ * as a passive observer, at most once a minute, independent of custody rule C. It reads the fleet, the registry and the
+ * stored roles; it writes only each worker's own mark, a bell notice or a message to a task's live leader. A snapshot that
+ * carries `unavailable`, an unreadable registry or an unreadable roles document decides NOTHING (an unreadable fleet must
+ * never read as "the leader is dead").
+ */
+async function orphanRowsOf(snap: SessionSnapshot): Promise<OrphanRow[] | null> {
+  if (snap.unavailable) return null
+  const [{ readRegistry, registryUnreadable }, { loadRoles, defaultRoleDeps, roleOfRow, rolesDocUnreadable, leadsOfRows }] =
+    await Promise.all([import('./registry'), import('./session-roles')])
+  const roleDeps = await defaultRoleDeps()
+  if (await registryUnreadable() || await rolesDocUnreadable(roleDeps.dataDir)) return null
+  const registry = await readRegistry()
+  const doc = await loadRoles(roleDeps)
+  const views = new Map(snap.sessions.map(v => [v.id, v]))
+  const leads = leadsOfRows(doc, registry)
+  return registry.map(r => {
+    const v = views.get(r.id)
+    const ended = r.endedAt ? Date.parse(r.endedAt) : NaN
+    const role = roleOfRow(doc.roles, r)
+    return {
+      id: r.id,
+      alive: !r.endedAt && v?.status === 'running',
+      // The stored role wins (a demotion counts); the spawn-time flag only fills in when none is stored.
+      leader: (role ?? (r.leader ? 'leader' : undefined)) === 'leader',
+      title: v?.label ?? r.label ?? r.harnessName,
+      taskId: r.taskId,
+      conversationId: r.conversationId,
+      parentSessionId: r.parentSessionId,
+      parentConversationId: r.parentConversationId,
+      handoffTo: r.handoffTo,
+      mark: r.orphanNotice,
+      ...(Number.isFinite(ended) ? { endedMs: ended } : {}),
+      ...(r.lastSeenMs !== undefined ? { lastSeenMs: r.lastSeenMs } : {}),
+      ...(leads.get(r.id) ? { leads: leads.get(r.id) } : {}),
+    }
+  })
+}
+
+/** The hub observer: throttled, single flight (inside the sweep), never throws. */
+function orphanWorkerObserver(log: (line: string) => void): (snap: SessionSnapshot) => void {
+  let lastMs = -Infinity
+  return snap => {
+    const now = Date.now()
+    if (now - lastMs < ORPHAN_WORKER_SWEEP_EVERY_MS) return
+    lastMs = now
+    void (async () => {
+      const [{ patchSession }, { broadcastNotification }, { runFleetAction }] =
+        await Promise.all([import('./registry'), import('../sse'), import('./fleet-web')])
+      const plan = await sweepOrphanWorkers({
+        now,
+        rows: await orphanRowsOf(snap).catch(() => null),
+        saveMark: (id, orphanNotice) => patchSession(id, { orphanNotice }),
+        messageLeader: async (id, text) => (await runFleetAction('en', { action: 'prompt', id, text })).ok,
+        notifyOwner: async n => broadcastNotification({ type: 'info', code: 'session.orphan_worker', meta: { sessionId: n.workerId, title: n.title, since: clockOf(n.since) } }),
+      })
+      for (const n of plan?.notices ?? []) log(`[orphan-worker] ${n.workerId} has had no leader since ${clockOf(n.since)} — told ${plan?.ledger[n.workerId]?.to ?? 'nobody yet (retried next sweep)'}`)
+    })().catch(() => {})
   }
 }
 
