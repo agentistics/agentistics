@@ -65,6 +65,9 @@ import { MagnifierLayer } from './components/a11y/MagnifierLayer'
 import { HideLensesButton } from './components/a11y/HideLensesButton'
 import { MagnifierButton } from './components/a11y/MagnifierButton'
 import { NotificationBell } from './components/NotificationBell'
+import { CloudAsideBlock, CloudChip } from './components/cloud/CloudChrome'
+import { CloudBanners } from './components/cloud/CloudBanners'
+import { CloudHost } from './components/cloud/CloudDialogs'
 import { AgentisticsLoader } from './components/AgentisticsLoader'
 import { TopBarGroup } from './components/nav/TopBarGroup'
 import { AwayChip, AwayDialogHost, awayMenuItems } from './components/sessions/AwayChip'
@@ -646,6 +649,7 @@ function SideNav({
         </CollapsedTip>
         {collapsed && <PlanUsageFootButton lang={pt ? 'pt' : 'en'} collapsed footBtn={footBtn} />}
       </div>
+      <CloudAsideBlock lang={pt ? 'pt' : 'en'} collapsed={collapsed} />
     </div>
   )
   return (
@@ -3091,6 +3095,7 @@ export default function AppLayout() {
         <EngineSurfaceIndicators lang={lang === 'pt' ? 'pt' : 'en'} />
         <EngineSurfaceButtons placement="app-bar" sessionId={null} lang={lang === 'pt' ? 'pt' : 'en'} />
         <TopBarGroup lang={lang === 'pt' ? 'pt' : 'en'} enabled={hostSession?.capabilities?.localShell !== false} onOpenHardware={() => setHardwareOpen(true)} />
+        <CloudChip lang={lang === 'pt' ? 'pt' : 'en'} />
         <NotificationBell lang={lang} buttonStyle={{
           display: 'flex', alignItems: 'center', justifyContent: 'center',
           width: 32, height: 32, borderRadius: 8,
@@ -3452,6 +3457,7 @@ export default function AppLayout() {
         <EngineSurfaceIndicators lang={lang === 'pt' ? 'pt' : 'en'} />
         <EngineSurfaceButtons placement="app-bar" sessionId={null} lang={lang === 'pt' ? 'pt' : 'en'} />
         <TopBarGroup lang={lang === 'pt' ? 'pt' : 'en'} enabled={hostSession?.capabilities?.localShell !== false} onOpenHardware={() => setHardwareOpen(true)} />
+        <CloudChip lang={lang === 'pt' ? 'pt' : 'en'} />
         <NotificationBell lang={lang} buttonStyle={{
           display: 'flex', alignItems: 'center', justifyContent: 'center',
           width: 32, height: 32, borderRadius: 8,
@@ -3932,6 +3938,7 @@ export default function AppLayout() {
         <EngineSurfaceIndicators lang={lang === 'pt' ? 'pt' : 'en'} />
         <EngineSurfaceButtons placement="app-bar" sessionId={null} lang={lang === 'pt' ? 'pt' : 'en'} />
               <TopBarGroup lang={lang === 'pt' ? 'pt' : 'en'} enabled={hostSession?.capabilities?.localShell !== false} onOpenHardware={() => setHardwareOpen(true)} />
+              <CloudChip lang={lang === 'pt' ? 'pt' : 'en'} />
               <NotificationBell lang={lang} buttonStyle={{
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
                 width: 32, height: 32, borderRadius: 8,
@@ -4146,6 +4153,7 @@ export default function AppLayout() {
             {!inSessionsWorkspace && !isMobile && fleetOpen && dashboardTopBar && (
               <div style={{ display: 'flex', justifyContent: 'flex-end', minWidth: 0 }}>{fleetStrip}</div>
             )}
+            {!inSessionsWorkspace && <CloudBanners lang={lang === 'pt' ? 'pt' : 'en'} />}
             {!inSessionsWorkspace && backfillNote}
           </>}>
           <Outlet context={appCtx} />
@@ -4346,6 +4354,7 @@ export default function AppLayout() {
       {retryImportModal}
       {/* Global notification toasts (auto-dismiss with an exit animation; history in the bell) */}
       <NotificationToasts lang={lang} />
+      <CloudHost lang={lang === 'pt' ? 'pt' : 'en'} />
       <StatusWriteFeedback lang={lang} />
       {/* The Live's external window belongs to the app, not to the popover that opened it. */}
       <LivePipHost lang={lang === 'pt' ? 'pt' : 'en'} />

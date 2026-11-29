@@ -204,6 +204,12 @@ export async function writeBackupSchedule(
   })
 }
 
+/** The person's choice of where scheduled backups go (PV.9c/9d): the CLI's `--to`, the web's switch and radios. */
+export async function writeBackupToCloud(toCloud: ToCloud): Promise<void> {
+  const p = await readPreferences()
+  await writePreferences({ ...p, backup: { ...(p.backup ?? {}), toCloud } })
+}
+
 export type BackupArgs =
   | {
       kind: 'run'

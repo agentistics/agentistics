@@ -149,6 +149,9 @@ const PREFIXES: ReadonlyArray<readonly [string, keyof Capabilities]> = [
   // (`~/.claude`, `~/.codex`, …) into an archive on disk — the same shell-and-filesystem power
   // `/api/exec` carries, so it rides the same capability rather than a softer one.
   ['/api/backup', 'localShell'],
+  // The web app's Cloud pairing and keys (PV.9d, cloud-routes.ts): it signs this machine in or out of a
+  // remote account, shows recovery words and decides where backups leave this machine for.
+  ['/api/cloud', 'localShell'],
   // Settings → Vault: which secrets are sealed on this machine (metadata only, never a value) and the
   // "lock now" action. It is about THIS host's key material, so it rides the host-power gate.
   ['/api/vault', 'localShell'],

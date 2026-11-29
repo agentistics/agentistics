@@ -287,12 +287,12 @@ async function notices(h: Record<string, unknown>, api: BackupApi): Promise<Clou
   const all = []
   let cursor: string | undefined
   for (let page = 0; page < 5; page++) {
-    const r = await api.notices(100, cursor)
+    const r = await api.notices(100, cursor, h.include === 'machine_paired' ? 'machine_paired' : undefined)
     all.push(...r.notices)
     if (!r.nextCursor) break
     cursor = r.nextCursor
   }
-  if (h.markRead === true) for (const n of all) await api.readNotice(n.id).catch(() => {})
+  if (h.markRead === true && h.include === undefined) for (const n of all) await api.readNotice(n.id).catch(() => {})
   return { ok: true, notices: all }
 }
 

@@ -139,8 +139,9 @@ export class BackupApi {
     await this.call(`${PATHS.backups}/${encodeURIComponent(snapshotId)}`, { method: 'DELETE' }, [204])
   }
 
-  async notices(limit = 100, cursor?: string): Promise<BackupNotices> {
-    const q = new URLSearchParams({ limit: String(limit), ...(cursor ? { cursor } : {}) })
+  /** `include: 'machine_paired'` (1.5) also returns the "new computer connected" notices. */
+  async notices(limit = 100, cursor?: string, include?: 'machine_paired'): Promise<BackupNotices> {
+    const q = new URLSearchParams({ limit: String(limit), ...(cursor ? { cursor } : {}), ...(include ? { include } : {}) })
     return (await this.call<BackupNotices>(`${PATHS.backupNotices}?${q}`, undefined, [200])).data
   }
 

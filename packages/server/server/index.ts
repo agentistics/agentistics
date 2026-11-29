@@ -1344,6 +1344,19 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
       }
     }
 
+    // Agentistics Cloud pages (PV.9d). The capability guard (localShell) has already run by here.
+    if (url.pathname.startsWith('/api/cloud/')) {
+      try {
+        const { handleCloudRoute } = await import('./cloud-routes')
+        const res = await handleCloudRoute(req, url, { cors: CORS_HEADERS, peer: server.requestIP(req)?.address ?? null, origins: { allowlist: ALLOWED_ORIGINS, dev: !SERVE_STATIC } })
+        if (res) return res
+      } catch (err) {
+        const safe = safeError(err, { verbose: PROFILE === 'local' })
+        console.error(safe.logLine)
+        return new Response(JSON.stringify(safe.body), { status: safe.status ?? 500, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } })
+      }
+    }
+
     if (url.pathname === '/api/backup/status' && req.method === 'GET') {
       // The capability guard (localShell) has already run by here.
       try {

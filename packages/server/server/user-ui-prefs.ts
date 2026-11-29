@@ -97,6 +97,8 @@ export const USER_UI_PREF_REGISTRY = {
   vaultKinds: { machine: 'ui', maxBytes: SMALL },
   areaOpen: { machine: 'ui', maxBytes: SMALL },
   signedOutHidden: { machine: 'ui', maxBytes: SMALL },
+  /** PV.9d: Cloud banners put away ("remind me later", the migration notice, "that was me"). */
+  cloudNotices: { machine: 'ui', maxBytes: MEDIUM },
   cronogramaCollapsed: { machine: 'ui', maxBytes: MEDIUM },
 } as const satisfies Record<string, KeySpec>
 
