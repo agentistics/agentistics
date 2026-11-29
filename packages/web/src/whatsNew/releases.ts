@@ -10,11 +10,32 @@ export interface Line { pt: string; en: string }
 export interface ReleaseNotes { features: Line[]; fixes: Line[] }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.238.0': {
+    features: [
+      {
+        pt: 'Agentiskills: um novo botão com a logo do agentistics no campo de mensagem abre as habilidades exclusivas que você pode dar ao agente, cada uma com o que ela permite fazer e resultados reais feitos com ela.',
+        en: 'Agentiskills: a new button with the agentistics logo in the message field opens the exclusive skills you can give the agent, each with what it lets the agent do and real results made with it.',
+      },
+      {
+        pt: 'As Agentiskills escolhidas aparecem como etiquetas acima da mensagem e seguem junto com ela; a mensagem enviada mostra quais foram usadas.',
+        en: 'The Agentiskills you pick show as tags above your message and go along with it; the sent message shows which ones were used.',
+      },
+      {
+        pt: 'O agente pode sugerir uma Agentiskill na própria resposta, com os botões Usar, Agora não e Ver detalhes.',
+        en: 'The agent can suggest an Agentiskill right in its reply, with Use, Not now and See details buttons.',
+      },
+      {
+        pt: 'Enquanto uma Agentiskill trabalha, a conversa mostra em que etapa ela está, e a sessão ganha um pequeno selo na lista e no Live.',
+        en: 'While an Agentiskill works, the conversation shows which step it is on, and the session gets a small badge in the list and in Live.',
+      },
+    ],
+    fixes: [],
+  },
   '2.237.0': {
     features: [
       {
-        pt: 'Backup na Agentistics Cloud: `agentop backup --to cloud` envia o backup criptografado neste computador (a Cloud só guarda dados cifrados), com chave própria e 24 palavras de recuperação. Fica inativo até a Cloud abrir.',
-        en: 'Backup to Agentistics Cloud: `agentop backup --to cloud` sends the backup encrypted on this computer (the Cloud only stores ciphertext), with your own key and 24 recovery words. Inactive until the Cloud opens.',
+        pt: 'Backup na Agentistics Cloud: agentop backup --to cloud envia o backup criptografado neste computador (a Cloud só guarda dados cifrados), com chave própria e 24 palavras de recuperação. Fica inativo até a Cloud abrir.',
+        en: 'Backup to Agentistics Cloud: agentop backup --to cloud sends the backup encrypted on this computer (the Cloud only stores ciphertext), with your own key and 24 recovery words. Inactive until the Cloud opens.',
       },
     ],
     fixes: [],
@@ -22,8 +43,8 @@ export const RELEASES: Record<string, ReleaseNotes> = {
   '2.236.0': {
     features: [
       {
-        pt: 'Novo comando `agentop cloud login`, `status` e `logout`: prepara o pareamento deste computador com a Agentistics Cloud. Fica inativo até a Cloud abrir.',
-        en: 'New `agentop cloud login`, `status` and `logout` commands: they prepare pairing this computer with Agentistics Cloud. Inactive until the Cloud opens.',
+        pt: 'Novo comando agentop cloud login, status e logout: prepara o pareamento deste computador com a Agentistics Cloud. Fica inativo até a Cloud abrir.',
+        en: 'New agentop cloud login, status and logout commands: they prepare pairing this computer with Agentistics Cloud. Inactive until the Cloud opens.',
       },
     ],
     fixes: [],

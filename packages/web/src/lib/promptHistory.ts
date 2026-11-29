@@ -95,6 +95,8 @@ export interface PromptEntry {
   occurrence: number | null
   /** The first row: the most recent message. */
   latest: boolean
+  /** J.7: the Agentiskill ids the message was sent with (metadata, never text) — editing puts them back. */
+  packs?: string[]
 }
 
 export interface QueuedPrompt { text: string; at?: number }
@@ -109,7 +111,7 @@ export interface QueuedPrompt { text: string; at?: number }
  */
 export function buildPromptList(
   ns: string,
-  turns: readonly (SentTurn & AnchorTurn)[],
+  turns: readonly (SentTurn & AnchorTurn & { packs?: readonly string[] })[],
   queued: readonly QueuedPrompt[] = [],
 ): PromptEntry[] {
   const ids = turnAnchorIds(ns, turns)
@@ -130,8 +132,12 @@ export function buildPromptList(
   for (let i = turns.length - 1; i >= 0; i--) {
     const t = turns[i]!
     if (!isPersonMessage(t)) continue
-    const n = seenText.get(t.text) ?? 0
-    seenText.set(t.text, n + 1)
+    // J.7: a message sent with chips opens with the engine's load line in the harness, so its rewind row is THAT line
+    // — it is counted among the messages carrying the same chips, never among the ones with the same words.
+    const packs = Array.isArray(t.packs) && t.packs.length > 0 ? t.packs : null
+    const key = packs ? `\u0000packs:${packs.join(',')}` : t.text
+    const n = seenText.get(key) ?? 0
+    seenText.set(key, n + 1)
     out.push({
       anchor: ids[i]!,
       kind: 'turn',
@@ -140,6 +146,7 @@ export function buildPromptList(
       ...(t.at !== undefined ? { at: t.at } : {}),
       occurrence: n,
       latest: false,
+      ...(packs ? { packs: [...packs] } : {}),
     })
   }
   if (out[0]) out[0] = { ...out[0], latest: true }

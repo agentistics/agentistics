@@ -137,6 +137,8 @@ export const RARE_EVENT_TYPES: readonly string[] = [
   'artifact.created', 'artifact.versioned', 'artifact.blocked', 'artifact.pinned', 'artifact.unpinned', 'artifact.expired',
   // ADAPTER.LIMITES: a keyed action on a structured session and its result — a few per session, read back by session on a repeat.
   'action.claimed', 'action.settled',
+  // J.5 D1b / J.7 §C: a capability pack loaded / at a stage / done / answered — a handful per session, read back by session.
+  'pack.loaded', 'pack.stage', 'pack.done', 'pack.accepted', 'pack.declined',
 ]
 const RARE_DDL = 'CREATE TABLE IF NOT EXISTS rare_events (rowid INTEGER PRIMARY KEY, type TEXT NOT NULL)'
 

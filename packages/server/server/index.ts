@@ -2356,6 +2356,25 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
       const { readNativeNotes } = await import('./sessions/native-notes')
       return json({ notes: await readNativeNotes(AGENTISTICS_DATA_DIR) })
     }
+    // J.7 P1 — Agentiskills: the picker's PUBLIC catalog, and one session's suggestion cards + running packs
+    // (`packs-web.ts` projects every card to its public keys; a community build answers `community`).
+    if (url.pathname === '/api/fleet/packs/catalog' && req.method === 'GET') {
+      const load = await import('./engine/load')
+      await load.loadEngine({ log: () => {} }).catch(() => {})
+      const { packCatalogPayload } = await import('./sessions/packs-web')
+      const st = load.engineStatus()
+      const packs = load.engine()?.packs
+      return json(packCatalogPayload({ present: st.present, ...(!st.present ? { reason: st.reason } : {}), ...(packs ? { packs } : {}) }))
+    }
+    if (url.pathname === '/api/fleet/packs' && req.method === 'GET') {
+      const id = url.searchParams.get('id') ?? ''
+      const conv = url.searchParams.get('conversation') ?? ''
+      const load = await import('./engine/load')
+      await load.loadEngine({ log: () => {} }).catch(() => {})
+      const { packSessionPayload, packAnswers } = await import('./sessions/packs-web')
+      const packs = load.engine()?.packs
+      return json(packSessionPayload({ ...(packs ? { packs } : {}), ids: [id, conv].filter(Boolean), answers: packAnswers() }))
+    }
     // Every native session's filing at once (UI.UNIFY) — the fleet list's native rows read it.
     if (url.pathname === '/api/tasks/native-filings' && req.method === 'GET') {
       const { nativeFilingsAll } = await import('./sessions/task-web')

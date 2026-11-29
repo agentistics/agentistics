@@ -53,6 +53,8 @@ import type { SurfaceMark } from '../projections/session-surface'
 import { planSessionSource } from './session-source'
 import type { SessionSurfaceDeps } from './session-surface-deps'
 import { CLAUDE_DIR } from '../config'
+import { annotatePackTurns, packLineLookup } from './packs-web'
+import { engine as loadedEngine } from '../engine/load'
 import { safeReadJson } from '../utils'
 import { readComposerMessages } from './composer-message'
 import { forkCapabilitySentence } from './fork-capability'
@@ -491,6 +493,9 @@ export async function finishChatRead(
   read.turns = read.turns.map(turn => turn.role === 'user' && isComposerMessage(turn.text)
     ? { ...turn, composer: true }
     : turn)
+  // J.7 P1: the one load line the host typed in front of a message with Agentiskill chips comes back off, and the
+  // ids ride on `packs` — the bubble shows the person's words and read-only chips (`packs-web.ts`).
+  read.turns = annotatePackTurns(read.turns, packLineLookup(loadedEngine()?.packs))
   // What is still waiting, judged against the user turns THIS read returned. The window matters and
   // is the right one: a message queued a minute ago cannot be older than the last 400 turns, and
   // comparing against a wider slice would cost a second read to learn nothing.

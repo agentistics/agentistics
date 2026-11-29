@@ -2009,6 +2009,8 @@ async function callTool(
         const startedBy = await apiGet("/api/fleet?format=links-v1").then((f: any) => startedByFleetPayload(f ?? {})).catch(() => new Map<string, { id: string; title?: string }>());
         // SESSÕES.FECHAR: delivered workers still open (flows off / older server = none).
         const delivered = await apiGet("/api/flows/delivered-open").then((d: any) => deliveredOpenByConversation(d)).catch(() => new Map<string, Record<string, unknown>>());
+        // J.5 D1b: the packs each session runs (public fields only), keyed by managed AND conversation id (community = none).
+        const packsActive = await apiGet("/api/engine/x/packs/active").then((d: any) => (d && typeof d.packsActive === "object" && d.packsActive) || {}).catch(() => ({} as Record<string, unknown[]>));
         // SESSOES.FILTRO-STATUS: the row icon's live state, read off the fleet through core's one mapping.
         const stateKinds = parseStateFilter((args as any)?.state);
         const liveStates = stateKinds.length > 0
@@ -2044,6 +2046,7 @@ async function callTool(
               ...(startedBy.get(s.session_id) ? { startedBy: startedBy.get(s.session_id) } : {}),
               ...(delivered.get(s.session_id) ? { deliveredStillOpen: delivered.get(s.session_id) } : {}),
               ...(liveStates.get(s.session_id) ? { liveState: liveStates.get(s.session_id) } : {}),
+              ...(Array.isArray((packsActive as any)[s.session_id]) && (packsActive as any)[s.session_id].length ? { packsActive: (packsActive as any)[s.session_id] } : {}),
             };
           });
         return text(withStaleNote(rows, data));

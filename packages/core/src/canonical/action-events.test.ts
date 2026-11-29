@@ -12,8 +12,9 @@ const envelope = {
 }
 
 describe('ADAPTER.LIMITES action events', () => {
-  test('both types are in the closed vocabulary, once, at the tail', () => {
-    expect(EVENT_TYPES.slice(-2)).toEqual(['action.claimed', 'action.settled'] as never)
+  test('both types are in the closed vocabulary, once, side by side (J.5 D1b appended the pack.* types after them)', () => {
+    const at = EVENT_TYPES.indexOf('action.claimed')
+    expect(EVENT_TYPES.slice(at, at + 2)).toEqual(['action.claimed', 'action.settled'] as never)
     expect(isEventType('action.claimed')).toBe(true)
     expect(isEventType('action.settled')).toBe(true)
     expect(new Set(EVENT_TYPES).size).toBe(EVENT_TYPES.length)

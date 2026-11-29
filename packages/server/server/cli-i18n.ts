@@ -44,6 +44,7 @@ const ENGINE_VERB_WHAT: Record<CliLang, Record<EngineVerb, string>> = {
     ingest: 'feeds live events from your harnesses into the journal',
     flow: 'runs deterministic experimental flows',
     book: 'reads the local hand-off book',
+    pack: 'checks that no agentistics pack (proprietary text) is committed or published',
   },
   pt: {
     code: 'roda o harness nativo',
@@ -51,11 +52,12 @@ const ENGINE_VERB_WHAT: Record<CliLang, Record<EngineVerb, string>> = {
     ingest: 'alimenta o journal com eventos ao vivo dos seus harnesses',
     flow: 'roda fluxos determinísticos experimentais',
     book: 'lê o Livro local de handoff',
+    pack: 'verifica que nenhum pacote do agentistics (texto proprietário) é commitado ou publicado',
   },
 }
 
 /** The engine verbs every build recognises, in the order the help lists them. */
-export const ENGINE_VERBS: readonly EngineVerb[] = ['code', 'provider', 'ingest', 'flow', 'book']
+export const ENGINE_VERBS: readonly EngineVerb[] = ['code', 'provider', 'ingest', 'flow', 'book', 'pack']
 
 /** English one-liners for `agentop --help`, used when this build's engine does not provide a verb. */
 export const ENGINE_VERB_HELP: Record<EngineVerb, string> = {
@@ -64,6 +66,7 @@ export const ENGINE_VERB_HELP: Record<EngineVerb, string> = {
   ingest: 'Feed live events from your harnesses into the journal',
   flow: 'Run deterministic experimental flows',
   book: 'Read the local hand-off book',
+  pack: 'Check that no agentistics pack is committed or published',
 }
 
 /** A subject that opens a sentence (`the server on :47291` → `The server on :47291`). */

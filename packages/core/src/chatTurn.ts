@@ -30,6 +30,12 @@ export interface ChatTurn {
   /** The web composer delivered this user turn; unlike an external paste, unwrap it. */
   composer?: boolean
   /**
+   * J.7: the Agentiskills (pack ids) the person attached to this user turn as chips. The host strips the one load
+   * line it typed in front of the message and states the ids here instead, so the bubble shows read-only chips.
+   * Ids only — never a pack's text.
+   */
+  packs?: string[]
+  /**
    * The tools this turn INVOKED, with the first line of each call's own input.
    *
    * The chat view renders these as the actions the assistant took, the way the terminal shows

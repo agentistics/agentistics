@@ -40,7 +40,47 @@ export interface EngineManifest {
   surfaces?: EngineSurface[]
   /** 1.30 — MCP tools the public MCP server proxies to this engine's `/api/engine/x/` routes (`mcp-tools.ts`). Absent: none. */
   mcpTools?: EngineMcpTool[]
+  /** 1.32 — the capability packs this engine serves (J.5 §3.1): id + when to use it, NEVER their text. The host prints
+   *  them in the briefing as an opaque block. Absent or empty: no block (community build). */
+  packs?: EnginePackDeclaration[]
+  /** 1.32 — the OPAQUE briefing block the ENGINE wrote for those packs (pt/en: names, when, routing, the tool, the
+   *  refusal). The host prints it as is; it never writes pack rules of its own. Absent: no block. */
+  packsBriefing?: { pt: string; en: string }
 }
+
+/** 1.32 — one pack as the briefing names it. */
+export interface EnginePackDeclaration { name: string; when: string }
+
+/** 1.32 — a pack's PUBLIC metadata (J.7 picker card). No instruction text ever travels here. */
+export interface EnginePackCatalogEntry {
+  id: string
+  title: string
+  oneLiner: string
+  canDo: string[]
+  proofs: { label: string; kind: 'image' | 'video' | 'site'; url: string; thumb: string }[]
+  /** D1b — the PUBLIC stage names (the "pack running" pill). */
+  stages: string[]
+  status: string
+}
+
+/** 1.32 — what the host asks the engine about packs. The text is served only by the engine's own MCP tool. */
+export interface EnginePacks {
+  catalog(): EnginePackCatalogEntry[]
+  /** The ONE line the host puts in front of a message that carries `packs` metadata; null when none is known. */
+  turnLine(ids: string[], lang: 'pt' | 'en'): string | null
+  /** Does `text` carry a pack (canary or a window of its text)? Lines and kinds only, never the text. */
+  check(text: string): { clean: boolean; hits: { kind: 'canary' | 'window' | 'generated'; line: number }[] }
+  /** D1b — a user turn about packs: chips on a message, or a suggestion card's [Usar] / [Agora não]. Returns the ONE
+   *  line the host types in front of the person's text (null: nothing to add). The engine records attached/declined. */
+  userTurn(sessionId: string, t: { type: 'message'; packs?: string[] } | { type: 'pack.accepted' | 'pack.declined'; packId: string }, lang: 'pt' | 'en'): string | null
+  /** D1b — `packsActive`: keyed by managed id AND by the conversation id the fleet linked. Public fields only. */
+  activeAll(): Record<string, EnginePackActive[]>
+  /** D1b — the suggestion cards a session asked for (`agentistics_x_ui_suggest_pack`), for the host to render. */
+  suggestions(sessionId: string): { packId: string; reason: string; at: string }[]
+}
+
+/** D1b — one pack running in a session (the "pack running" pill). */
+export interface EnginePackActive { packId: string; title: string; by: 'user' | 'agent' | 'leader'; stage?: string; index?: number; of: number; done: boolean }
 
 /** What the host knows about a request that the `Request` itself does not carry. */
 export interface EngineRequestContext {
@@ -169,7 +209,7 @@ export interface EnginePresentation {
 }
 
 export interface EngineCommand {
-  verb: 'code' | 'provider' | 'ingest' | 'flow' | 'book'
+  verb: 'code' | 'provider' | 'ingest' | 'flow' | 'book' | 'pack'
   /** Help text in both languages; the host prints it in `agentop --help`. */
   summary: Record<'en' | 'pt', string>
   /** Exit code. */
@@ -237,6 +277,8 @@ export interface Engine<E extends EngineEvent = EngineEvent> {
   holds?: EngineHolds
   /** 1.29 — how a conversation's turns are presented to a person. Absent: they are shown as read. */
   presentation?: EnginePresentation
+  /** 1.32 — the capability packs (catalog, turn line, leak check). Absent: none (community build). */
+  packs?: EnginePacks
   /** 1.16 — built-in deterministic flow definitions and durable run status. */
   flows?: {
     list(): readonly string[]

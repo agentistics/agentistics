@@ -17,7 +17,7 @@
  * `--if-missing` leaves an existing slot alone — what `bun run stub` uses, so a fresh checkout
  * typechecks and a slot somebody generated on purpose is not overwritten behind them.
  */
-import { existsSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 
 const SERVER_PKG = new URL('..', import.meta.url).pathname
@@ -87,6 +87,22 @@ if (import.meta.main) {
     engineDir: process.env.AGENTISTICS_ENGINE_DIR,
     packageExists: existsSync(join(ROOT, 'packages', 'engine', 'package.json')),
   })
+  // J.5 D1: an OFFICIAL slot carries the packs. The official paths say so — release.yml (`OFFICIAL=true`) or a build
+  // pointed at a maestro (`AGENTISTICS_MAESTRO_DIR`, build-official.md). The engine's own `embed.ts --official` fills
+  // them BEFORE this step (release.yml runs it; this script spawns nothing — it is not a writer of anyone's files but
+  // the slot's), and here a slot that still points at the STUB stops the build, loudly. A dev slot (engine-ci,
+  // `bun run dev`) is said once and left without packs; `--verify` (release smoke) refuses that binary.
+  // `AGENTISTICS_PACKS=none` is the engine's explicit opt-out.
+  const official = process.env.OFFICIAL === 'true' || !!process.env.AGENTISTICS_MAESTRO_DIR
+  if (src.kind === 'dir' && !official) process.stderr.write('engine slot: dev slot — the agentistics packs are NOT embedded (official builds set OFFICIAL=true or AGENTISTICS_MAESTRO_DIR)\n')
+  if (src.kind === 'dir' && official && process.env.AGENTISTICS_PACKS !== 'none') {
+    const generated = join(resolve(src.dir), 'engine', 'src', 'packs', 'embedded.generated.ts')
+    const embed = join(resolve(src.dir), 'engine', 'scripts', 'packs', 'embed.ts')
+    if (existsSync(embed) && (!existsSync(generated) || /"source":\{"kind":"stub"\}/.test(readFileSync(generated, 'utf8')))) {
+      process.stderr.write(`engine slot: the engine's packs are still the stub — run \`bun ${relative(ROOT, embed) || embed} --official\` first; refusing to point an official build at it\n`)
+      process.exit(1)
+    }
+  }
   writeFileSync(SLOT_PATH, renderSlot(src, join(SERVER_PKG, 'server')))
   process.stdout.write(`engine slot: ${src.kind}${src.kind === 'dir' ? ` (${src.dir})` : ''} → packages/server/server/engine-slot.generated.ts\n`)
 }

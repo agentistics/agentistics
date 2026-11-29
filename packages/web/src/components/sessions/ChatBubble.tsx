@@ -60,12 +60,22 @@ import { dialogButtonStyle } from '../../pages/settings/primitives'
 import { sentSegments } from '../../lib/replyQuote'
 import { QuoteBlock } from '../chat/QuoteBlock'
 import { shellRunViewModel } from '../../lib/shellRun'
+import { AgentiskillChips } from '../chat/Agentiskills'
+import { usePackCatalog } from '../../lib/agentiskills'
+
+/** J.7: the Agentiskills a sent message carried, read-only (click → the card). Titles from the public catalog. */
+function SentPackChips({ ids, lang }: { ids: string[]; lang: 'pt' | 'en' }) {
+  const catalog = usePackCatalog()
+  return <AgentiskillChips ids={ids} packs={catalog.packs} lang={lang} readOnly />
+}
 
 export interface ChatTurn {
   role: 'user' | 'assistant'
   text: string
   /** The server matched this turn to a durable send fingerprint from our composer. */
   composer?: boolean
+  /** J.7: the Agentiskills the person attached (ids; the server stripped the load line). Drawn as read-only chips. */
+  packs?: string[]
   pending?: boolean
   /**
    * A background TASK this turn started, by the label the assistant gave it.
@@ -217,6 +227,8 @@ export interface ChatBubbleProps {
   onToggleSelect?: (turn: ChatTurn) => void
   /** Metadata for a user message that granted vault credentials. Values are never carried here. */
   vaultGrant?: VaultGrantMessage
+  /** J.7 0.2 §B: what this assistant turn asked to show INSIDE its message (the Agentiskill suggestion cards). */
+  inside?: ReactNode
 }
 
 /** How long a finger must rest on a bubble before its menu opens, ms — the platform's own feel. */
@@ -388,7 +400,7 @@ function SystemNote({ note, noteRef, pt, sessionId }: { note: string; noteRef?: 
 /** One action on a queued message's caption: its words and what it runs. */
 export interface AwaitingAction { label: string; hint: string; run: () => void }
 
-const ChatBubbleInner = memo(function ChatBubbleInner({ turn, lang, harness, sessionId, provisional, awaiting, awaitingWorking, awaitingSinceMs, awaitingActions, stranded, onReply, onReplyExcerpt, onQuoteClick, anchorId, attachmentSends, attachmentMessages, markerSinceMs, onForward, onSelectStart, selectMode, selected, onToggleSelect, vaultGrant, surfaceSubmitted }: ChatBubbleProps & { surfaceSubmitted?: boolean }) {
+const ChatBubbleInner = memo(function ChatBubbleInner({ turn, lang, harness, sessionId, provisional, awaiting, awaitingWorking, awaitingSinceMs, awaitingActions, stranded, onReply, onReplyExcerpt, onQuoteClick, anchorId, attachmentSends, attachmentMessages, markerSinceMs, onForward, onSelectStart, selectMode, selected, onToggleSelect, vaultGrant, surfaceSubmitted, inside }: ChatBubbleProps & { surfaceSubmitted?: boolean }) {
   const isMobile = useIsMobile()
   const pt = lang === 'pt'
   const mine = turn.role === 'user'
@@ -946,6 +958,8 @@ const ChatBubbleInner = memo(function ChatBubbleInner({ turn, lang, harness, ses
             path nobody can read at a glance. Absent rows carry no rule of their own: an image that
             fails to load (moved, or outside `ATTACHMENT_DIR`) falls back to a plain chip with its
             name, never a broken-image icon with nothing to click. */}
+        {mine && turn.packs && turn.packs.length > 0 && <SentPackChips ids={turn.packs} lang={lang} />}
+
         {shownImages.length > 0 && (
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
             {shownImages.map((path, i) => (
@@ -1047,6 +1061,8 @@ const ChatBubbleInner = memo(function ChatBubbleInner({ turn, lang, harness, ses
             })()}
           </div>
         )}
+
+        {inside}
 
         {/* WHEN IT WAS SAID, under the message, the way a chat client does it. Asked for directly.
             

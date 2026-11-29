@@ -1,2 +1,9 @@
 bun run stub
 bun scripts/precommit.ts
+# J.5 D3: never commit an agentistics pack. Canaries are refused everywhere; pack TEXT (window hashes) needs the official
+# engine — through an engine checkout, else an official `agentop` that offers the `pack` verb (scripts/pack-text-check.sh).
+if git diff --cached -U0 --no-color | grep -Eq '^\+.*agentistics-pack [a-z0-9-]{2,40}@[0-9a-f]{7,40} s:[0-9a-z]{8} h:[0-9a-f]{12}'; then
+  echo "refused: a staged line carries an agentistics pack canary (proprietary text)" >&2; exit 1
+fi
+# The text check FAILS LOUD on an official build where it cannot run (exit 3); a community build gets a note.
+scripts/pack-text-check.sh --staged || exit 1

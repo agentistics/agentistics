@@ -131,7 +131,9 @@ export function pendingContextFor(plan: SpawnPlan, context: SpawnRequest['contex
  * requests on its task, literal text and age (`PEDIDOS ABERTOS DO DONO`, from the engine's flows). A
  * worker, a session with no task, flows off or no engine: unchanged. Never throws.
  */
-export async function withOwnerRequests<T extends { role?: string; taskId?: string }>(i: T): Promise<T & { ownerRequests?: string }> {
+export async function withOwnerRequests<T extends { role?: string; taskId?: string }>(input: T): Promise<T & { ownerRequests?: string; packsBriefing?: { pt: string; en: string } }> {
+  // J.5 §3.1: both spawn paths (`cli-start`, `cli-session`) build the context through here, so the packs ride along.
+  const i = await withEnginePacks(input)
   if (i.role !== 'leader' || !i.taskId) return i
   try {
     const { flowsExperimentalOn } = await import('../native-gate')
@@ -150,6 +152,20 @@ export async function withOwnerRequests<T extends { role?: string; taskId?: stri
 export async function withCustodyQueue<T extends { sessionId?: string; role?: string; taskId?: string }>(i: T): Promise<T & { custodyQueue?: string }> {
   if (i.role !== 'leader' || !i.taskId) return i
   try { return await (await import('../delivery/host')).withCustodyDiscovery(i) } catch { return i }
+}
+
+/**
+ * J.5 §3.1: every managed session's briefing carries the packs block the loaded engine WROTE (`manifest.packsBriefing`,
+ * pt/en) — the host prints it as is (opaque: names, when, the routing rule and the refusal are the engine's).
+ * Community build, no engine or none declared: unchanged. Never throws.
+ */
+export async function withEnginePacks<T extends object>(i: T): Promise<T & { packsBriefing?: { pt: string; en: string } }> {
+  try {
+    const load = await import('../engine/load')
+    await load.loadEngine({ log: () => {} })
+    const b = load.engine()?.manifest.packsBriefing
+    return b && typeof b.pt === 'string' && typeof b.en === 'string' && b.pt.length <= 4000 && b.en.length <= 4000 ? { ...i, packsBriefing: { pt: b.pt, en: b.en } } : i
+  } catch { return i }
 }
 
 export interface WithPassagemDeps {

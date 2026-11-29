@@ -35,6 +35,8 @@ import { needsOwner } from '@agentistics/core'
 import type { RowVerb } from '../../lib/rowMenu'
 import { AgentisticsLoader } from '../AgentisticsLoader'
 import { IconButton } from '../sessions/RepoSearchView'
+import { PackBadge } from '../chat/Agentiskills'
+import { fleetPacksOf } from '../../lib/fleet'
 
 /**
  * How a row reaches `onGoToSession` without threading it through every list between the aside and
@@ -95,6 +97,7 @@ export function SessionLine({
   const role: RoleIconKind = storedRole ?? (hasLeaderTitle(session.title) ? 'leader' : 'auto')
   useEffect(() => { registerSessionRoleAlias(session.id, roleKey) }, [session.id, roleKey])
   const muted = useMutedKeys().includes(roleKey)
+  const packs = fleetPacksOf(session.id)
   const reopening = useReopening().has(session.id)
   const endingMark = useEnding(session.id)
   const endingTimedOut = useEndingTimedOut(session.id)
@@ -185,6 +188,8 @@ export function SessionLine({
           )}
         </span>
         </span>
+        {/* J.7 0.2 §C — the small Agentiskills mark: this session runs a pack (public title in the tooltip). */}
+        {packs && <span style={{ display: 'flex', alignItems: 'center', height: TITLE_LINE_PX, flexShrink: 0 }}><PackBadge packs={packs} lang={pt ? 'pt' : 'en'} /></span>}
         {/* Muted sits with the title, not in the trailing columns, so time and icon keep their x. */}
         {muted && (
           <span role="img" aria-label={mutedTooltip(pt)} title={mutedTooltip(pt)}
