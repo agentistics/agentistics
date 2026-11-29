@@ -9,7 +9,7 @@
  *    An experiment carries a core `VerdictResult` and may carry per-task rows and session buckets.
  */
 import type { Compared, HistoryBucket, HistoryComparison, HistorySubtaskRow, HistoryTaskRow, Observed, ObservedHistory, ScoreType, Verdict, VerdictResult } from '@agentistics/core/benchmark'
-import { percentile } from '@agentistics/core'
+import { HARNESS_LABELS, percentile } from '@agentistics/core'
 import { COMPARISON_SIDES, type ComparisonKey, type TaskSides } from '@agentistics/core/benchmark'
 import { MIN_MEASURED_TYPES, measuredTypes, pointTone, scoreOf, scoreTone, taskScore, vezes, firmness, type Ratios, type ScoreTypeKey } from './benchmarkScore'
 import { METRIC_LABEL, fmtInterval, fmtValue, harnessState, nf, cardCoverage, cardHeadline, cardSubline, type Lang, type MetricKey, type Money } from './benchmarkFormat'
@@ -130,7 +130,7 @@ export function groupReason(key: 'models' | 'harnesses', history: ObservedHistor
   const rows = history?.tasks.flatMap(t => t.subtasks) ?? []
   const { a, b } = COMPARISON_SIDES[key]
   const nA = rows.filter(a).length, nB = rows.filter(b).length
-  const names = key === 'models' ? ['Sonnet', 'Opus'] : ['Claude Code', 'Codex']
+  const names = key === 'models' ? ['Sonnet', 'Opus'] : [HARNESS_LABELS.claude, HARNESS_LABELS.codex]
   if (!rows.length) return pt ? 'ainda não há peça entregue com sessão vinculada' : 'there is no delivered piece with a linked session yet'
   return pt
     ? `poucas peças para comparar: ${names[0]} ${nA} × ${names[1]} ${nB} (mínimo ${GROUP_MIN_PIECES} de cada lado, no mesmo tamanho)`
@@ -416,7 +416,7 @@ export function comparisonWords(lang: Lang): Record<ComparisonKey, { name: strin
     qa: { name: pt ? '1 rodada de QA × 2+ rodadas' : '1 QA round × 2+ rounds', a: pt ? '1 rodada de QA' : '1 QA round', b: pt ? '2+ rodadas de QA' : '2+ QA rounds' },
     sessions: { name: pt ? '1 sessão × 5+ sessões' : '1 session × 5+ sessions', a: pt ? '1 sessão' : '1 session', b: pt ? '5+ sessões' : '5+ sessions' },
     models: { name: 'Sonnet × Opus', a: 'Sonnet', b: 'Opus' },
-    harnesses: { name: 'Claude Code × Codex', a: 'Claude Code', b: 'Codex' },
+    harnesses: { name: `${HARNESS_LABELS.claude} × ${HARNESS_LABELS.codex}`, a: HARNESS_LABELS.claude, b: HARNESS_LABELS.codex },
   }
 }
 export function comparisonsOf(h: ObservedHistory, lang: Lang): Comparison[] {

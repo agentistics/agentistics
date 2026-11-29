@@ -2671,8 +2671,8 @@ export default function AppLayout() {
         + '~/.claude/usage-data/session-meta/*.json (when present) and '
         + '~/.agentistics/sessions/<harness>/<id>.json (local store — revives sessions Claude already deleted).'
     const CLAUDE_ONLY = pt
-      ? 'stats-cache.json é exclusivo do Claude Code. Métricas de Codex, Gemini, Copilot, Antigravity e Kimi são sempre somadas sessão a sessão.'
-      : 'stats-cache.json is Claude Code only. Codex, Gemini, Copilot, Antigravity and Kimi metrics are always summed session by session.'
+      ? `stats-cache.json é exclusivo do ${HARNESS_LABELS.claude}. Métricas de ${HARNESS_LABELS.codex}, ${HARNESS_LABELS.gemini}, ${HARNESS_LABELS.copilot}, ${HARNESS_LABELS.antigravity} e ${HARNESS_LABELS.kimi} são sempre somadas sessão a sessão.`
+      : `stats-cache.json is ${HARNESS_LABELS.claude} only. ${HARNESS_LABELS.codex}, ${HARNESS_LABELS.gemini}, ${HARNESS_LABELS.copilot}, ${HARNESS_LABELS.antigravity} and ${HARNESS_LABELS.kimi} metrics are always summed session by session.`
     const twoPaths = (cacheField: string, sessionField: string) => scoped
       ? `${sessionField}  ${pt ? '(escopo filtrado → soma por sessão)' : '(filtered scope → per-session sum)'}`
       : `${cacheField}  ${pt ? '(sem filtro de escopo)' : '(no scope filter)'}`

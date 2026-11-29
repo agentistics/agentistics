@@ -96,7 +96,7 @@ export const HARNESS_SECRETS: Record<HarnessId, ExcludeRule[]> = {
     {
       pattern: '.codex/auth.json', match: 'prefix', reason: 'secret',
       restoreWith: 'codex login',
-      why: 'Codex CLI credentials, including the id token whose payload carries the tier.',
+      why: 'Codex credentials, including the id token whose payload carries the tier.',
     },
   ],
   gemini: [
@@ -108,7 +108,7 @@ export const HARNESS_SECRETS: Record<HarnessId, ExcludeRule[]> = {
     {
       pattern: '.gemini/gemini-credentials.json', match: 'prefix', reason: 'secret',
       restoreWith: 'gemini  (sign in on first run)',
-      why: 'A second Gemini credential file the oauth_creds rule does not reach — verified present on a real machine.',
+      why: 'A second Gemini CLI credential file the oauth_creds rule does not reach — verified present on a real machine.',
     },
     {
       pattern: '.gemini/google_accounts.json', match: 'prefix', reason: 'secret',
@@ -120,7 +120,7 @@ export const HARNESS_SECRETS: Record<HarnessId, ExcludeRule[]> = {
     {
       pattern: '.copilot/token', match: 'contains', reason: 'secret',
       restoreWith: 'copilot  (sign in on first run)',
-      why: 'Copilot CLI token files.',
+      why: 'Copilot token files.',
     },
     {
       pattern: '.copilot/mcp-oauth-config', match: 'prefix', reason: 'secret',

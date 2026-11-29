@@ -32,7 +32,6 @@ export interface ChatDriverSetup {
 
 export interface ChatDriver {
   id: HarnessId
-  label: string
   isAvailable(): boolean
   /** Best-effort check: does the auth/config file exist for this harness? */
   authReady(): boolean

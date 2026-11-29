@@ -8,7 +8,6 @@ function claudeIsAvailable(): boolean {
 
 export const claudeDriver: ChatDriver = {
   id: 'claude',
-  label: 'Claude',
 
   isAvailable() {
     return claudeIsAvailable()

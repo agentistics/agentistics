@@ -19,7 +19,7 @@ export interface ForkCapability {
 export const FORK_CAPABILITIES: Record<HarnessId, ForkCapability> = {
   claude: { follow: true, probe: 'transcript successor UUID overlap + pending prompt' },
   codex: { follow: false, absent: 'Codex account-switch/fork continuation is not verified on this machine.', probe: 'not verified' },
-  gemini: { follow: false, absent: 'Gemini account-switch/fork continuation is not verified on this machine.', probe: 'not verified' },
+  gemini: { follow: false, absent: 'Gemini CLI account-switch/fork continuation is not verified on this machine.', probe: 'not verified' },
   kimi: { follow: false, absent: 'Kimi account-switch/fork continuation is not verified on this machine.', probe: 'not verified' },
   copilot: { follow: false, absent: 'Copilot account-switch/fork continuation is not verified on this machine.', probe: 'not verified' },
   antigravity: { follow: false, absent: 'Antigravity account-switch/fork continuation is not verified on this machine.', probe: 'not verified' },

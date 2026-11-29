@@ -4441,7 +4441,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
         // - Installed-but-not-authed harnesses still route to their driver
         const requestedDriver = harness ? getChatDriver(harness as import('@agentistics/core').HarnessId) : undefined
         if (harness && requestedDriver && !requestedDriver.isAvailable()) {
-          const label = requestedDriver.label
+          const label = (await import('@agentistics/core')).HARNESS_LABELS[requestedDriver.id]
           const errBody = new TextEncoder().encode(`data: ${JSON.stringify({ error: `${label} is not installed. Install it to use it as a Nay backend.` })}
 
 `)

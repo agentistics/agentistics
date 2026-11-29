@@ -38,6 +38,24 @@ export interface PendingPrompt {
   text: string
   /** When, as epoch ms — so any device can age it, not just the one that sent it. */
   at: number
+  /**
+   * PACKS.BALAO-PENDENTE — the Agentiskill chips the message went with, as pack IDS only (never a pack's
+   * text, never the engine's load line). Without them a message the session had not read yet drew as bare
+   * text, on every device and after a reload, while the same message showed its chips once delivered.
+   * Absent when the message carried none.
+   */
+  packs?: string[]
+}
+
+/** A pack id as the composer sends it (`enginePackLine`'s own rule); anything else is dropped, never stored. */
+const PACK_ID = /^[a-z0-9][a-z0-9-]{1,39}$/
+function packIds(v: unknown): string[] | undefined {
+  if (!Array.isArray(v) || v.length === 0 || v.length > 8 || !v.every(p => typeof p === 'string' && PACK_ID.test(p))) return undefined
+  return [...v] as string[]
+}
+function entry(text: string, at: number, packs: unknown): PendingPrompt {
+  const ids = packIds(packs)
+  return ids ? { text, at, packs: ids } : { text, at }
 }
 
 /**
@@ -98,7 +116,7 @@ function load(): void {
       if (!id || !Array.isArray(value)) continue
       const prompts = value.filter((p): p is PendingPrompt => Boolean(p) && typeof p === 'object'
         && typeof (p as PendingPrompt).text === 'string' && (p as PendingPrompt).text.trim() !== ''
-        && Number.isFinite((p as PendingPrompt).at))
+        && Number.isFinite((p as PendingPrompt).at)).map(p => entry(p.text, p.at, p.packs))
       if (prompts.length) byConversation.set(id, prompts.slice(-MAX_PER_SESSION))
     }
     trimTotal()
@@ -114,14 +132,17 @@ function persist(): void {
   } catch { /* a display queue must never make a successful prompt fail */ }
 }
 
-/** Record a message just handed to a session. Called only on a delivery the backend confirmed. */
-export function recordPrompt(conversationId: string, text: string, now = Date.now()): void {
+/**
+ * Record a message just handed to a session. Called only on a delivery the backend confirmed. `packs` is the
+ * chips' ids the message went with (validated here; a malformed list is dropped, the message is kept).
+ */
+export function recordPrompt(conversationId: string, text: string, now = Date.now(), packs?: readonly string[]): void {
   load()
   if (conversationId === '' || text.trim() === '') return
   const list = byConversation.get(conversationId) ?? []
   // A resend of words still held (stranded or expired) REPLACES the old copy: one message, one entry.
   const rest = list.filter(p => p.text !== text)
-  rest.push({ text, at: now })
+  rest.push(entry(text, now, packs))
   byConversation.set(conversationId, rest.slice(-MAX_PER_SESSION))
   trimTotal(now)
   persist()

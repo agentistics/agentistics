@@ -17,6 +17,8 @@ export type HarnessInstallKind = 'script' | 'npm' | 'managed' | 'link'
 export type HarnessCatalogPlatform = 'linux' | 'darwin' | 'win32'
 
 export interface HarnessCatalogEntry {
+  /** The ONE display name of the assistant, in every language and on every screen (Settings, Accounts, sessions, MCP). */
+  label: string
   /** The executable name looked up on PATH. */
   bin: string
   /** The official install / getting-started page. */
@@ -37,16 +39,16 @@ const unix = (kind: HarnessInstallKind): HarnessCatalogEntry['install'] => ({ li
 export const HERMES_MANAGED_SUBDIR = 'harnesses/hermes'
 
 export const HARNESS_CATALOG: Record<HarnessId, HarnessCatalogEntry> = {
-  claude: { bin: 'claude', docUrl: 'https://docs.anthropic.com/en/docs/claude-code', install: unix('script'), keptData: ['~/.claude'] },
-  codex: { bin: 'codex', docUrl: 'https://github.com/openai/codex', install: unix('npm'), keptData: ['~/.codex'] },
-  gemini: { bin: 'gemini', docUrl: 'https://goo.gle/gemini-cli', install: unix('npm'), keptData: ['~/.gemini'] },
-  copilot: { bin: 'copilot', docUrl: 'https://docs.github.com/en/copilot/using-github-copilot/using-github-copilot-in-the-command-line', install: unix('npm'), keptData: ['~/.copilot'] },
+  claude: { label: 'Claude Code', bin: 'claude', docUrl: 'https://docs.anthropic.com/en/docs/claude-code', install: unix('script'), keptData: ['~/.claude'] },
+  codex: { label: 'Codex', bin: 'codex', docUrl: 'https://github.com/openai/codex', install: unix('npm'), keptData: ['~/.codex'] },
+  gemini: { label: 'Gemini CLI', bin: 'gemini', docUrl: 'https://goo.gle/gemini-cli', install: unix('npm'), keptData: ['~/.gemini'] },
+  copilot: { label: 'Copilot', bin: 'copilot', docUrl: 'https://docs.github.com/en/copilot/using-github-copilot/using-github-copilot-in-the-command-line', install: unix('npm'), keptData: ['~/.copilot'] },
   // antigravity.google/download § Antigravity CLI (read 2026-11-28): `curl -fsSL https://antigravity.google/cli/install.sh | bash`.
-  antigravity: { bin: 'agy', docUrl: 'https://antigravity.google/download', install: unix('script'), keptData: ['~/.gemini/antigravity-cli'] },
+  antigravity: { label: 'Antigravity', bin: 'agy', docUrl: 'https://antigravity.google/download', install: unix('script'), keptData: ['~/.gemini/antigravity-cli'] },
   // kimi.com/code/docs … getting-started (read 2026-11-28): `curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash`.
-  kimi: { bin: 'kimi', docUrl: 'https://www.kimi.com/code/docs/en/kimi-code-cli/guides/getting-started.html', install: unix('script'), keptData: ['~/.kimi-code'] },
-  opencode: { bin: 'opencode', docUrl: 'https://opencode.ai/docs/', install: unix('script'), keptData: ['~/.config/opencode', '~/.local/share/opencode'] },
-  hermes: { bin: 'hermes', docUrl: 'https://hermes-agent.nousresearch.com/docs/', install: unix('managed'), keptData: ['~/.hermes'], muslLink: true },
+  kimi: { label: 'Kimi', bin: 'kimi', docUrl: 'https://www.kimi.com/code/docs/en/kimi-code-cli/guides/getting-started.html', install: unix('script'), keptData: ['~/.kimi-code'] },
+  opencode: { label: 'OpenCode', bin: 'opencode', docUrl: 'https://opencode.ai/docs/', install: unix('script'), keptData: ['~/.config/opencode', '~/.local/share/opencode'] },
+  hermes: { label: 'Hermes', bin: 'hermes', docUrl: 'https://hermes-agent.nousresearch.com/docs/', install: unix('managed'), keptData: ['~/.hermes'], muslLink: true },
 }
 
 /**

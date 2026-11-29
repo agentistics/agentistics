@@ -1,5 +1,5 @@
 import type { SurfaceHarnessId, HarnessCapabilities } from '@agentistics/core'
-import { HARNESS_CAPABILITIES } from '@agentistics/core'
+import { HARNESS_CAPABILITIES, HARNESS_LABELS } from '@agentistics/core'
 
 /** Anthropic doc explaining Dynamic Workflows (Claude Code's multi-agent orchestration / subagents).
  *  Surfaced as a "what is this?" doc link next to the Dynamic Workflows headings. */
@@ -155,8 +155,8 @@ export const HARNESS_INFO: Record<SurfaceHarnessId, HarnessInfo> = {
       pt: 'Arquivos JSON ricos de chat com tokens por mensagem {entrada,saída,cache} e modelo; stubs JSONL legados são filtrados.',
     },
     retention: {
-      en: 'Gemini CLI applies a session retention window (~30 days) similar to Claude.',
-      pt: 'O Gemini CLI aplica uma janela de retenção de sessão (~30 dias) similar ao Claude.',
+      en: `${HARNESS_LABELS.gemini} applies a session retention window (~30 days) similar to ${HARNESS_LABELS.claude}.`,
+      pt: `O ${HARNESS_LABELS.gemini} aplica uma janela de retenção de sessão (~30 dias) similar ao ${HARNESS_LABELS.claude}.`,
     },
     source: [
       '~/.gemini/tmp/<project>/chats/*.json (rich session format)',
@@ -176,16 +176,16 @@ export const HARNESS_INFO: Record<SurfaceHarnessId, HarnessInfo> = {
     missing: [
       {
         item: { en: 'Sub-agent metrics', pt: 'Métricas de sub-agentes' },
-        why: { en: 'Gemini CLI does not record per-subagent breakdowns.', pt: 'O Gemini CLI não registra detalhamentos por sub-agente.' },
+        why: { en: `${HARNESS_LABELS.gemini} does not record per-subagent breakdowns.`, pt: `O ${HARNESS_LABELS.gemini} não registra detalhamentos por sub-agente.` },
       },
       {
         item: { en: 'Git line counts', pt: 'Contagem de linhas Git' },
-        why: { en: 'Not present in Gemini session files.', pt: 'Não está presente nos arquivos de sessão do Gemini.' },
+        why: { en: `Not present in ${HARNESS_LABELS.gemini} session files.`, pt: `Não está presente nos arquivos de sessão do ${HARNESS_LABELS.gemini}.` },
       },
     ],
     note: {
-      en: 'Many local Gemini files are bootstrap-only stubs with no real conversation — only sessions containing genuine user messages are counted. Token/cost/model data comes from the rich ~/.gemini/tmp/<project>/chats/*.json format. Agent metrics and git line counts are N/A. Sessions are listed in the Sessions tab above.',
-      pt: 'Muitos arquivos locais do Gemini são stubs somente de bootstrap sem conversa real — apenas sessões com mensagens genuínas de usuário são contadas. Dados de tokens/custo/modelo vêm do formato rico ~/.gemini/tmp/<projeto>/chats/*.json. Métricas de agentes e contagem de linhas Git são N/A. As sessões estão listadas na aba Sessões acima.',
+      en: `Many local ${HARNESS_LABELS.gemini} files are bootstrap-only stubs with no real conversation — only sessions containing genuine user messages are counted. Token/cost/model data comes from the rich ~/.gemini/tmp/<project>/chats/*.json format. Agent metrics and git line counts are N/A. Sessions are listed in the Sessions tab above.`,
+      pt: `Muitos arquivos locais do ${HARNESS_LABELS.gemini} são stubs somente de bootstrap sem conversa real — apenas sessões com mensagens genuínas de usuário são contadas. Dados de tokens/custo/modelo vêm do formato rico ~/.gemini/tmp/<projeto>/chats/*.json. Métricas de agentes e contagem de linhas Git são N/A. As sessões estão listadas na aba Sessões acima.`,
     },
     pricingUrl: 'https://ai.google.dev/gemini-api/docs/pricing',
   },
@@ -222,7 +222,7 @@ export const HARNESS_INFO: Record<SurfaceHarnessId, HarnessInfo> = {
     missing: [
       {
         item: { en: 'Tool usage', pt: 'Uso de ferramentas' },
-        why: { en: 'Copilot CLI does not record per-tool call breakdowns.', pt: 'O Copilot CLI não registra detalhamentos por chamada de ferramenta.' },
+        why: { en: `${HARNESS_LABELS.copilot} does not record per-tool call breakdowns.`, pt: `O ${HARNESS_LABELS.copilot} não registra detalhamentos por chamada de ferramenta.` },
       },
       {
         item: { en: 'Sub-agent metrics', pt: 'Métricas de sub-agentes' },

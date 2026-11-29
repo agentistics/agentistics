@@ -874,11 +874,13 @@ async function runFleetActionOnce(
             const conv = row ? conversationOfRow(row) : ''
             // No link yet (codex, gemini, kimi, antigravity before their first message is claimed):
             // hold the echo (and any attachment record) under the ROW id; `readSessionChat` migrates the echo and reads the record under both keys once the link lands.
+            // PACKS.BALAO-PENDENTE: the chips ride the pending entry (ids only) so an unread bubble shows them too.
+            const packs = packLine ? (await import('./packs-web')).packIdsOfLine(packLine) : []
             if (conv) {
               await recordComposerMessage(conv, text)
               if (taskNote || packLine) await recordComposerMessage(conv, deliveredText)
-              recordPrompt(conv, text)
-            } else if (row) recordPrompt(row.id, text)
+              recordPrompt(conv, text, Date.now(), packs)
+            } else if (row) recordPrompt(row.id, text, Date.now(), packs)
             const carried = attachmentMessageOf(conv || row?.id || '', sentAtMs, text)
             if (carried) await recordAttachmentMessage(carried)
           } catch { /* the message went; the queue is a view of it, not the record */ }
@@ -1456,7 +1458,7 @@ export async function readNewOptions(lang: CliLang, query: string, disk?: string
     // An EMPTY list with a reason is a fault the wizard must say out loud — see `harnessNotice`.
     const notice = harnesses.length === 0 ? host.harnessNotice?.() : undefined
     // Harnesses with an official one-click installer stay listed (greyed, with Install) when missing.
-    const labels: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', copilot: 'Copilot' }
+    const labels: Record<string, string> = { claude: HARNESS_LABELS.claude, codex: HARNESS_LABELS.codex, gemini: HARNESS_LABELS.gemini, copilot: HARNESS_LABELS.copilot }
     type NewHarness = { id: string; label: string; modelSuggestions: string[]; supportsModel: boolean; efforts: string[]; installed?: boolean; defaultModel?: string; defaultModelStale?: true; defaultEffort?: string; modes?: CanonicalMode[] }
     const missing: NewHarness[] = Object.keys(labels).filter(id => !harnesses.some(h => h.id === id)).map(id => ({
       id, label: labels[id]!, modelSuggestions: [], supportsModel: false, efforts: [], installed: false,
@@ -1963,7 +1965,7 @@ async function continueExternal(lang: CliLang, req: FleetActionRequest, text: st
     ...(req.callerVerified === true ? { callerVerified: true } : {}),
   })
   if (out.ok) {
-    recordPrompt(plan.conversationId, text)
+    recordPrompt(plan.conversationId, text, Date.now(), packLine ? (await import('./packs-web')).packIdsOfLine(packLine) : [])
     await recordComposerMessage(req.id, text)
     await recordComposerMessage(plan.conversationId, text)
     if (out.id) await recordComposerMessage(out.id, text)

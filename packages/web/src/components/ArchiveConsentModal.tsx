@@ -1,5 +1,6 @@
 import React, { useState } from 'react'
 import { Archive, AlertTriangle, ExternalLink, Check, FolderClock, ChevronDown, HardDrive, Globe } from 'lucide-react'
+import { HARNESS_LABELS } from '@agentistics/core'
 
 export type ArchiveMode = 'off' | 'consolidate' | 'full'
 
@@ -19,8 +20,9 @@ const T = {
     pt: "O Claude Code apaga permanentemente os transcripts de sessões com mais de 30 dias a cada inicialização (cleanupPeriodDays). O Codex e outros assistentes também purgam o histórico local. Os totais agregados sobrevivem, mas o detalhe e as métricas de agentes de cada sessão antiga são perdidos para sempre.",
   },
   body2:    {
-    en: "Agentistics can preserve your history locally in ~/.agentistics — across Claude Code, Codex, Gemini, and Copilot. The data never leaves your machine.",
-    pt: "O Agentistics pode preservar seu histórico localmente em ~/.agentistics — para Claude Code, Codex, Gemini e Copilot. Os dados nunca saem da sua máquina.",
+    // The literals name the data dir, so doors.lint pins them word for word; the one name that differs from the catalog is swapped in here.
+    en: "Agentistics can preserve your history locally in ~/.agentistics — across Claude Code, Codex, Gemini, and Copilot. The data never leaves your machine.".replace('Gemini', HARNESS_LABELS.gemini), // @harness-label-intentional the text being replaced in a pinned literal
+    pt: "O Agentistics pode preservar seu histórico localmente em ~/.agentistics — para Claude Code, Codex, Gemini e Copilot. Os dados nunca saem da sua máquina.".replace('Gemini', HARNESS_LABELS.gemini), // @harness-label-intentional the text being replaced in a pinned literal
   },
   source:   { en: "Official documentation (Claude Code)", pt: "Documentação oficial (Claude Code)" },
 

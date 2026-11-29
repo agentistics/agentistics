@@ -76,7 +76,7 @@ for (const lang of ['pt', 'en'] as const) {
   })
   test(`a vendor-installed harness keeps the official-installer text (${lang})`, async () => {
     const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host)
-    await act(async () => { root.render(<HarnessInstallDialog target={{ id: 'kimi', label: 'Kimi Code' }} pt={lang === 'pt'} onClose={() => {}} onDone={() => {}} />) })
+    await act(async () => { root.render(<HarnessInstallDialog target={{ id: 'kimi', label: 'Kimi' }} pt={lang === 'pt'} onClose={() => {}} onDone={() => {}} />) })
     expect(document.body.textContent).toContain(lang === 'pt' ? 'pelo instalador oficial' : 'using its official installer')
     await act(async () => root.unmount()); host.remove()
   })

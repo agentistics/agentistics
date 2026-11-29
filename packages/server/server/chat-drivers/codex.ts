@@ -128,7 +128,6 @@ type CodexExecEvent =
 
 export const codexDriver: ChatDriver = {
   id: 'codex',
-  label: 'Codex',
 
   isAvailable() {
     return codexIsAvailable()

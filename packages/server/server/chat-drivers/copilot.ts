@@ -95,7 +95,6 @@ function copilotAuthReady(): boolean {
 export const copilotDriver: ChatDriver = {
   id: 'copilot',
 
-  label: 'Copilot',
 
   isAvailable() {
     return copilotIsAvailable()

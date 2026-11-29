@@ -27,6 +27,7 @@
 import { stripContextTurns } from './agentistics-context'
 import { anyGrant, scrubDeep } from '../vault/grants'
 import { presentChatTurns } from '../engine/present-turns'
+import { dropEchoedTwins } from './chat-twins'
 import { isExternalRowId } from './external-continue'
 import type { StartHost } from '../cli-start'
 import { applyPendingRewind, forgetRewind, pendingRewindFor } from './rewind-pending'
@@ -478,6 +479,9 @@ export async function finishChatRead(
 ): Promise<ChatPayload> {
   // What the person sees of a turn is the engine's call (transport metadata out, an emptied turn dropped).
   read.turns = present(read.turns)
+  // A message sent mid-turn that a reader holds twice (in place, and re-appended by the structured
+  // driver after a re-attach) is shown once, at its own time — see `chat-twins.ts`.
+  read.turns = dropEchoedTwins(read.turns)
   // The fenced agentistics context (a harness with no invisible channel gets it in its first message)
   // never reaches a bubble: the person's own words stay, and one small chip says it was sent.
   read.turns = stripContextTurns(read.turns)

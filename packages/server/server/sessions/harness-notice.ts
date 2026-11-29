@@ -8,11 +8,10 @@
  * `action` is data: a surface that has an "update" affordance offers it; none is invented here.
  */
 import type { StructuredBlocked } from '@agentistics/engine-api'
-import type { HarnessId } from '@agentistics/core'
+import { HARNESS_LABELS, type HarnessId } from '@agentistics/core'
 import { SessionNotice } from './action-error'
 
-const NAMES: Partial<Record<HarnessId, string>> = { opencode: 'OpenCode' }
-const nameOf = (h: HarnessId): string => NAMES[h] ?? h
+const nameOf = (h: HarnessId): string => HARNESS_LABELS[h] ?? h
 
 export function harnessBlockedNotice(harness: HarnessId, b: StructuredBlocked): SessionNotice {
   const name = nameOf(harness)
