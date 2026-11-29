@@ -116,7 +116,10 @@ describe('the backup key', () => {
     const a = await archive('a.tar')
     await confirmed()
     ok(await op('cloud-backup-upload', { path: a.path, manifest: MANIFEST }))
-    const needles = [state.backupKey.privateKey, state.sender.privateKey, ...words.filter(w => w.length > 4), 'REFRESH-' + MARKER]
+    // The words are looked for as a PHRASE (any of the shapes a leak would take), never one by one: a single
+    // dictionary word ("false", "level"...) sits in ordinary JSON written by other tests sharing the data dir.
+    const phrases = [words.join(' '), JSON.stringify(words).slice(1, -1), words.join(','), words.join('\n')]
+    const needles = [state.backupKey.privateKey, state.sender.privateKey, ...phrases, 'REFRESH-' + MARKER]
     const files: string[] = []
     const walk = (d: string) => { for (const e of readdirSync(d, { withFileTypes: true })) { const p = join(d, e.name); if (e.isDirectory()) walk(p); else files.push(p) } }
     walk(AGENTISTICS_DATA_DIR)
