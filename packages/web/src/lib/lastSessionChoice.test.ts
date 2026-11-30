@@ -23,7 +23,8 @@ describe('lastSessionChoice', () => {
     const writers: string[] = []
     for (const root of ['../../../server', '../../../mcp', '../../../tui/src']) {
       for await (const f of new Glob('**/*.{ts,tsx}').scan({ cwd: new URL(root, import.meta.url).pathname })) {
-        if (f.includes('node_modules') || f.endsWith('.test.ts')) continue
+        // Build output (embedded-dist.generated.ts bundles the web app itself) is not a writer.
+        if (f.includes('node_modules') || f.endsWith('.test.ts') || f.endsWith('.generated.ts')) continue
         const src = await Bun.file(new URL(`${root}/${f}`, import.meta.url).pathname).text()
         if (/rememberLastChoice|newSessionLast/.test(src) && !f.endsWith('user-ui-prefs.ts')) writers.push(f)
       }
