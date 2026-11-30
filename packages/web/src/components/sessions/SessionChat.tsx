@@ -2451,7 +2451,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
       const body = new FormData()
       body.append('file', new File([rec.blob], voiceFileName(rec.mime, new Date(), pt), { type: rec.mime }))
       body.append('session', session.id)
-      const res = await fetch(`/api/fleet/attach?lang=${lang}`, { method: 'POST', body })
+      const res = await fetch(`/api/fleet/attach?lang=${lang}`, { method: 'POST', headers: { 'X-Agentistics-Request': '1' }, body })
       const json = await res.json() as { ok: boolean; path?: string; name?: string; message?: string }
       if (!json.ok || !json.path || !json.name) {
         setSending(false)
@@ -2508,7 +2508,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
       // harness substitutes when it QUEUES the message can still find the file it stands for.
       body.append('session', session.id)
       try {
-        const res = await fetch(`/api/fleet/attach?lang=${lang}`, { method: 'POST', body })
+        const res = await fetch(`/api/fleet/attach?lang=${lang}`, { method: 'POST', headers: { 'X-Agentistics-Request': '1' }, body })
         const json = await res.json() as { ok: boolean; path?: string; name?: string; message?: string }
         if (json.ok && json.path && json.name) {
           editAttached(a => [...a, { name: json.name!, path: json.path! }])

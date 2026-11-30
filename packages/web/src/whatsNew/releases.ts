@@ -20,6 +20,15 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.243.1': {
+    features: [],
+    fixes: [
+      {
+        pt: 'Mais proteção contra páginas de outros sites: um script antigo que envia arquivo ou pedido sem corpo para a API agora precisa do cabeçalho X-Agentistics-Request: 1 (sem ele, recebe 415 com a explicação). O app, o terminal, o MCP e a extensão do VS Code já mandam essa prova.',
+        en: 'Stronger protection against pages from other sites: an old script that uploads a file or sends a bodiless request to the API now needs the header X-Agentistics-Request: 1 (without it, it gets a 415 that says why). The app, the CLI, the MCP server and the VS Code extension already send it.',
+      },
+    ],
+  },
   '2.243.0': {
     features: [
       {

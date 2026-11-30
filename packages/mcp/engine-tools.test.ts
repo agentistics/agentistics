@@ -43,6 +43,13 @@ describe('engine tools in the MCP', () => {
     const last = calls.at(-1)!
     expect(last.url).toBe('http://x/api/engine/x/act')
     expect(JSON.parse(String(last.init!.body))).toEqual({ n: 1, session: { id: 's1', token: 't' } })
+    // S8: a state-changing call of the MCP bridge carries X-Agentistics-Request: 1.
+    expect(last.init!.headers).toEqual({ 'Content-Type': 'application/json', 'X-Agentistics-Request': '1' })
+  })
+  it('a GET call carries no S8 header (reads are left untouched)', async () => {
+    const { et, calls } = fake([tool()])
+    await et.call('agentistics_x_example', { q: 'a' }, undefined)
+    expect(new Headers(calls.at(-1)!.init?.headers).has('X-Agentistics-Request')).toBe(false)
   })
   it('a session the model passes in the args never replaces the environment proof', async () => {
     const { et, calls } = fake([tool({ name: 'agentistics_x_act', risk: 'W', method: 'POST', path: '/api/engine/x/act' })])

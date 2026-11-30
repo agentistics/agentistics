@@ -48,7 +48,7 @@ import {
   followFleet, HARNESS_ORDER, repoShortName, sendNowDelivered,
   type ConversationLinkReason, type HarnessId,
   CANONICAL_MODES, type CanonicalMode, CANONICAL_MODE_TEXT, canonicalOfTuiMode,
-  hasRolePrefix,
+  hasRolePrefix, withAgentisticsRequest,
 } from '@agentistics/core'
 import type {
   ActionResult,
@@ -5484,7 +5484,7 @@ export async function runStart(codeStart?: CodeStart): Promise<StartResult> {
   // ── settings (ST-01…ST-07): the same routes and preferences the web's Settings uses ──────────────
   const api = async (path: string, init: RequestInit = {}, ms = 8000): Promise<{ status: number; body: Record<string, unknown> | null }> => {
     try {
-      const r = await fetch(`http://127.0.0.1:${PORT}${path}`, { ...init, signal: AbortSignal.timeout(ms) })
+      const r = await fetch(`http://127.0.0.1:${PORT}${path}`, withAgentisticsRequest({ ...init, signal: AbortSignal.timeout(ms) }))
       const body = await r.json().catch(() => null) as Record<string, unknown> | null
       return { status: r.status, body }
     } catch {

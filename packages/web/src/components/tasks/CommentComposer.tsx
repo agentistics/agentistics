@@ -70,7 +70,7 @@ export function CommentComposer({ lang, value, onChange, attachments, onAttachme
       const body = new FormData()
       body.append('file', file)
       try {
-        const res = await fetch(`/api/fleet/attach?lang=${lang}`, { method: 'POST', body })
+        const res = await fetch(`/api/fleet/attach?lang=${lang}`, { method: 'POST', headers: { 'X-Agentistics-Request': '1' }, body })
         const json = await res.json() as { ok: boolean; path?: string; name?: string; message?: string }
         if (json.ok && json.path && json.name) {
           attachedRef.current = [...attachedRef.current, { name: json.name, path: json.path }]

@@ -151,7 +151,7 @@ export function SessionPickModal({ kind, rows, lang, busy, forwardPreview, onClo
        */
       body.append('session', '')
       try {
-        const res = await fetch(`/api/fleet/attach?lang=${lang}`, { method: 'POST', body })
+        const res = await fetch(`/api/fleet/attach?lang=${lang}`, { method: 'POST', headers: { 'X-Agentistics-Request': '1' }, body })
         const json = await res.json() as { ok: boolean; path?: string; name?: string; message?: string }
         if (json.ok && json.path && json.name) {
           setAttached(a => [...a, { name: json.name!, path: json.path! }])
