@@ -44,9 +44,28 @@ group=$$
     fi
     sleep 0.1
   done
-) </dev/null >/dev/null 2>&1 &
+) </dev/null >/dev/null 2>&1 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- &
 export AGENTISTICS_HEAVY_JOB=1
 exec "$@"
+`
+
+/**
+ * D·R1.1 M2: with `--pass-fd`, `flock <file> <cmd>` would keep the passed descriptors open in its waiting parent for the whole job.
+ * This shell takes the same slot on a descriptor of its own (3), starts the job without it, then closes ITS copies of the passed
+ * descriptors and waits; the lock lives as long as this shell holds 3. Args: lock file, blocking (1/0), busy code, passed fds, job.
+ */
+export const PASS_FD_LOCK_SHELL = `
+lock=$1; block=$2; busy=$3; fds=$4
+shift 4
+exec 3<>"$lock" || exit 1
+if [ "$block" = 1 ]; then flock 3 || exit 1; else flock -n -E "$busy" 3 || exit $?; fi
+"$@" 3<&- &
+p=$!
+for f in $fds; do case "$f" in [4-9]) eval "exec $f<&-";; esac; done
+trap 'kill -TERM "$p" 2>/dev/null' TERM INT HUP
+wait "$p"; rc=$?
+while kill -0 "$p" 2>/dev/null; do wait "$p"; rc=$?; done
+exit "$rc"
 `
 
 export type { HeavyRunning } from './heavy'
@@ -240,7 +259,10 @@ export async function runHeavy(argv: string[], say: (line: string) => void, dir 
       for (const { slot, blocking } of attempts) {
         if (blocking && state) reportWaiting(state)
         // One spawn site for both paths: the slotted argv wraps the job in setsid + the parent watchdog + flock.
-        const cmd = slotted ? [setsid!, 'sh', '-c', PARENT_WATCHDOG, 'agentop-heavy-watch', String(process.pid), waitFile, runFile, flock!, ...heavyFlockArgs({ slot, blocking }, job, lockDir)] : job
+        const locked = passFds.length
+          ? ['sh', '-c', PASS_FD_LOCK_SHELL, 'agentop-heavy-lock', heavyLockPath(slot, lockDir), blocking ? '1' : '0', String(FLOCK_BUSY_CODE), passFds.join(' '), ...job]
+          : [flock!, ...heavyFlockArgs({ slot, blocking }, job, lockDir)]
+        const cmd = slotted ? [setsid!, 'sh', '-c', PARENT_WATCHDOG, 'agentop-heavy-watch', String(process.pid), waitFile, runFile, ...locked] : job
         const child = activeChild = Bun.spawn(cmd, { stdio: stdio as ['inherit', 'inherit', 'inherit'] })
         if (blocking) {
           // Keep the parent at the head until the child really acquires the lock. Readers use

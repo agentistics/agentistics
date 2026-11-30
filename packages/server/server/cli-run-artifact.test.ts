@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { memoryMaxBytes, parseArgs, planRun, roBindTarget, artifactTarget, runCapabilities, RunRefusal, RUN_CONTAINMENT, RUN_REFUSAL_EXIT, refusalLine, stateRoot } from './cli-run'
-import { ARTIFACT_WORK, artifactRootSteps, homeOf, netnsInnerScript, probeNetns, submountsUnder } from './run-netns'
+import { ARTIFACT_WORK, artifactRootSteps, homeOf, netnsArgv, netnsInnerScript, probeNetns, submountsUnder } from './run-netns'
 import { CURRENT_VERSION } from './version'
 
 // D·R1 artefact mode (maestro spec 2026-11-30-local-artifacts §3.2): AC24, AC4c (runner), AC10 (queue part).
@@ -44,13 +44,24 @@ const runContained = (args: string[], env: Record<string, string> = {}) =>
   finish(Bun.spawn([process.execPath, '-e', `const { runRun } = await import(${JSON.stringify(CLI_RUN)}); process.exit(await runRun(${JSON.stringify(args)}, { containment: 1 }))`],
     { stdout: 'pipe', stderr: 'pipe', env: childEnv(env) }))
 const lastLine = (s: string) => s.trimEnd().split('\n').at(-1)
+/** Every process on this host holding `target` open (pid + cmdline), read from /proc. */
+const holdersOf = (target: string): { pid: number; cmd: string }[] => readdirSync('/proc').filter(n => /^\d+$/.test(n)).flatMap(n => {
+  let fds: string[] = []
+  try { fds = readdirSync(`/proc/${n}/fd`) } catch { return [] }
+  if (!fds.some(f => { try { return readlinkSync(`/proc/${n}/fd/${f}`) === target } catch { return false } })) return []
+  let cmd = ''
+  try { cmd = readFileSync(`/proc/${n}/cmdline`, 'utf8').replace(/\0/g, ' ').trim() } catch {}
+  return [{ pid: Number(n), cmd }]
+})
 const refusalOf = (fn: () => unknown): string => { try { fn() } catch (e) { return e instanceof RunRefusal ? e.code : `error: ${(e as Error).message}` } return 'accepted' }
 
 describe('--capabilities', () => {
-  test('the §3.2 shape is pinned; this build has no containment (R2) and no offline (R3)', () => {
-    expect(runCapabilities()).toEqual({ v: 1, agentop: CURRENT_VERSION, artifact: 1, passFd: 1, roBind: 1, memoryMax: 1, containment: 0, offline: 0 })
+  test('the §3.2 shape is pinned; this build HAS the owner containment (R2, AC22) and no offline (R3)', () => {
+    expect(runCapabilities()).toEqual({ v: 1, agentop: CURRENT_VERSION, artifact: 1, passFd: 1, roBind: 1, memoryMax: 1, containment: 1, offline: 0 })
     expect(Object.keys(runCapabilities())).toEqual(['v', 'agentop', 'artifact', 'passFd', 'roBind', 'memoryMax', 'containment', 'offline'])
-    expect(RUN_CONTAINMENT).toBe(0)
+    expect(RUN_CONTAINMENT).toBe(1)
+    // a build without R2 (the seam) reports 0, which is how the engine knows not to play an app there
+    expect(runCapabilities(0).containment).toBe(0)
     expect(parseArgs(['--capabilities'])).toEqual({ action: 'capabilities' })
   })
 
@@ -210,22 +221,28 @@ describe.skipIf(!exportRoot)('--artifact path rules (78) and no_isolation (75)',
     for (const bad of ['../x', 'app/../..', '/etc', 'out', 'file', 'missing', '']) expect([bad, target(dir, bad)]).toEqual([bad, 'bad_path'])
   })
 
-  test('no netns, or no containment (this build), is no_isolation; a bad path is reported first', () => {
+  test('no netns, or a build without containment (the seam), is no_isolation; a bad path is reported first', () => {
     const dir = makeExport()
     const opts = { artifact: dir, workdir: null, passFds: [], roBinds: [], noNetns: false }
     const none = () => ({ mode: 'none' as const, reason: 'user namespaces are not available', deliberate: false })
     const yes = () => ({ mode: 'netns' as const })
-    expect(refusalOf(() => planRun(opts, { containment: 1 }, none))).toBe('no_isolation')
-    expect(refusalOf(() => planRun(opts, {}, yes))).toBe('no_isolation')
+    expect(refusalOf(() => planRun(opts, {}, none))).toBe('no_isolation')
+    expect(refusalOf(() => planRun(opts, { containment: 0 }, yes))).toBe('no_isolation')
+    expect(refusalOf(() => planRun(opts, {}, yes))).toBe('accepted')
     expect(refusalOf(() => planRun({ ...opts, artifact: scratch }, {}, yes))).toBe('bad_path')
   })
 
-  test('on the command line: this build refuses 75 before anything starts; path and combination errors keep their codes', async () => {
+  test('the checked export is pinned by device + inode (TOCTOU, D·R1.1 M4)', () => {
+    const dir = makeExport()
+    const st = Bun.spawnSync(['stat', '-c', '%d:%i', dir]).stdout.toString().trim()
+    expect(artifactTarget(dir, null, env, uid).exportId).toBe(st)
+  })
+
+  test('on the command line: path and combination errors keep their codes, before anything starts', async () => {
     const dir = makeExport()
     const home = mkdtempSync(join(scratch, 'h-'))
     const marker = join(scratch, 'started')
     const cases: [string[], number, string][] = [
-      [['--artifact', dir], 75, 'no_isolation'],
       [['--artifact', scratch], 78, 'bad_path'],
       [['--artifact', dir, '--workdir', '../x'], 78, 'bad_path'],
       [['--artifact', dir, '--serve'], 77, 'bad_combination'],
@@ -241,7 +258,7 @@ describe.skipIf(!exportRoot)('--artifact path rules (78) and no_isolation (75)',
 })
 
 describe('the setup script', () => {
-  const art = { exportDir: '/rt/e', workdir: 'app', stage: '/h/.agr-art', root: '/h/.agr-root', refusedMarker: '/h/.agr-refused' }
+  const art = { exportDir: '/rt/e', workdir: 'app', stage: '/h/.agr-art', root: '/h/.agr-root', exportId: '64:7' }
 
   test('without the new flags it carries none of their steps', () => {
     const s = netnsInnerScript(1000, 1000)
@@ -271,24 +288,25 @@ describe('the setup script', () => {
 describe.skipIf(skipReason !== null)(`D·R1 real runs${skipReason ? ` (skipped: ${skipReason})` : ''}`, () => {
   const bash = (script: string) => ['bash', '-c', script]
 
-  test('--pass-fd: the command reads fd 4 and 6, fd 5 is absent, and slirp4netns holds none of them', async () => {
+  test('--pass-fd: the command reads fd 4 and 6, fd 5 is absent, and NOTHING else holds them: not slirp, not the waiting shell, not the launcher (D·R1.1 M2)', async () => {
     const f4 = join(scratch, 'f4'), f6 = join(scratch, 'f6'), hold = join(scratch, 'hold')
     writeFileSync(f4, 'four\n'); writeFileSync(f6, 'six\n')
-    const inside = join(mkdtempSync(join(scratch, 'sync-')), 'x')
     const name = `r1fd-${process.pid}`
-    // waits on the host file `hold` (visible inside: /tmp outside the home) so the test can look at slirp while the command runs
+    // waits on `hold`: the run starts in `scratch` (a directory outside the home is brought back read-write), so the host file is visible
     const script = `cat <&4; cat <&6; [ -e /proc/$$/fd/5 ] && echo has5; [ -e /proc/$$/fd/3 ] && echo has3; ls -l /proc/$$/fd | grep -c f4; while [ ! -e ${hold} ]; do sleep 0.1; done`
     const proc = Bun.spawn(['bash', '-c', `exec "$0" "$@" 4<${f4} 6<${f6}`, process.execPath, CLI, 'run', '--rm', '--name', name, '--pass-fd', '4', '--pass-fd', '6', '--', ...bash(script)],
-      { stdout: 'pipe', stderr: 'pipe', env: childEnv() })
+      { stdout: 'pipe', stderr: 'pipe', env: childEnv(), cwd: scratch })
     const result = finish(proc)
     const statePath = join(stateRoot(), `${name}.json`)
     let slirp: number | undefined
     try {
       for (let i = 0; i < 300 && !slirp; i++) { await Bun.sleep(100); try { slirp = JSON.parse(readFileSync(statePath, 'utf8')).slirpPid } catch {} }
       expect(slirp).toBeDefined()
-      const held = readdirSync(`/proc/${slirp}/fd`).map(n => { try { return readlinkSync(`/proc/${slirp}/fd/${n}`) } catch { return '' } })
-      expect(held.filter(t => t === realpathSync(f4) || t === realpathSync(f6))).toEqual([])
-    } finally { writeFileSync(hold, inside) }
+      await Bun.sleep(500)
+      const holders = [...holdersOf(realpathSync(f4)), ...holdersOf(realpathSync(f6))]
+      expect(holders.length).toBeGreaterThan(0)
+      for (const h of holders) expect([h.cmd, h.pid === proc.pid || h.pid === slirp || !/^(bash|sleep)\b/.test(h.cmd)]).toEqual([h.cmd, false])
+    } finally { writeFileSync(hold, 'x') }
     const r = await result
     expect(r.code).toBe(0)
     expect(r.out).toContain('four\nsix\n1\n')
@@ -303,25 +321,56 @@ describe.skipIf(skipReason !== null)(`D·R1 real runs${skipReason ? ` (skipped: 
     }
   }, 90_000)
 
-  test('a plain run goes through `agentop heavy`: it hands the passed descriptors to the command too', async () => {
+  test('a plain run goes through `agentop heavy`: it hands the passed descriptors to the command, and neither the slot\'s lock nor its watchdog holds them (D·R1.1 M2)', async () => {
     const f5 = join(scratch, 'h5'); writeFileSync(f5, 'through-heavy\n')
+    const hold = join(scratch, 'hold-heavy')
     // a private lock directory: a test must never queue on the machine's real heavy lock
     const dirs = [mkdtempSync(join(scratch, 'hq-')), mkdtempSync(join(scratch, 'hl-'))]
+    const job = `cat <&5; while [ ! -e ${hold} ]; do sleep 0.1; done`
     const js = `const { runHeavy } = await import(${JSON.stringify(join(import.meta.dir, 'resources', 'heavy-io.ts'))});
-      process.exit(await runHeavy(['--pass-fd', '5', '--', 'sh', '-c', 'cat <&5'], () => {}, ${JSON.stringify(dirs[0])}, ${JSON.stringify(dirs[1])}))`
-    const r = await finish(Bun.spawn(['bash', '-c', `exec "$0" "$@" 5<${f5}`, process.execPath, '-e', js], { stdout: 'pipe', stderr: 'pipe', env: childEnv() }))
+      process.exit(await runHeavy(['--pass-fd', '5', '--', 'sh', '-c', ${JSON.stringify(job)}], () => {}, ${JSON.stringify(dirs[0])}, ${JSON.stringify(dirs[1])}))`
+    const proc = Bun.spawn(['bash', '-c', `exec "$0" "$@" 5<${f5}`, process.execPath, '-e', js], { stdout: 'pipe', stderr: 'pipe', env: childEnv() })
+    const result = finish(proc)
+    try {
+      let holders: { pid: number; cmd: string }[] = []
+      for (let i = 0; i < 100 && !holders.some(h => h.cmd.startsWith('sh -c cat')); i++) { await Bun.sleep(100); holders = holdersOf(realpathSync(f5)) }
+      expect(holders.some(h => h.cmd.startsWith('sh -c cat'))).toBe(true)
+      // the lock shell, the watchdog (and its sleep) and flock hold none of them; the queue process itself (bun) may, until the job ends
+      for (const h of holders) expect([h.cmd, /agentop-heavy-(watch|lock)|^flock\b/.test(h.cmd)]).toEqual([h.cmd, false])
+      expect(holders.filter(h => h.cmd.startsWith('sleep')).every(h => h.cmd === 'sleep 0.1')).toBe(true)
+    } finally { writeFileSync(hold, 'x') }
+    const r = await result
     expect([r.code, r.out]).toEqual([0, 'through-heavy\n'])
   }, 60_000)
 
-  test('--ro-bind makes the path read-only inside while the rest of /tmp stays writable', async () => {
+  test('--ro-bind makes the path read-only inside; the rest of /tmp is the run\'s own (private: nothing reaches the host)', async () => {
     const dir = mkdtempSync(join(scratch, 'ro-'))
     writeFileSync(join(dir, 'tool'), 'present')
-    const r = await run(['--rm', '--ro-bind', dir, '--', 'sh', '-c', `cat ${dir}/tool; echo; touch ${dir}/new 2>&1 || echo REFUSED; touch ${scratch}/outside && echo outside-ok`])
+    const r = await run(['--rm', '--ro-bind', dir, '--', 'sh', '-c', `cat ${dir}/tool; echo; touch ${dir}/new 2>&1 || echo REFUSED; ls ${scratch} | wc -l; touch ${scratch}/outside && echo outside-ok`])
     expect(r.out).toContain('present')
     expect(r.out).toContain('REFUSED')
     expect(r.out).toContain('outside-ok')
+    // only the bound directory of `scratch` exists inside
+    expect(r.out).toMatch(/^1$/m)
     expect(existsSync(join(dir, 'new'))).toBe(false)
+    expect(existsSync(join(scratch, 'outside'))).toBe(false)
   }, 60_000)
+
+  test('D·R1.1 M3: --ro-bind refuses what a relocation variable points at (read at run time) and the Windows profiles', () => {
+    const creds = mkdtempSync(join(scratch, 'creds-')); writeFileSync(join(creds, 'c.json'), '{}')
+    const arch = mkdtempSync(join(scratch, 'arch-'))
+    const mnt = mkdtempSync(join(scratch, 'mnt-')); mkdirSync(join(mnt, 'c', 'Users', 'me', '.ssh'), { recursive: true })
+    const ctx = (env: Record<string, string>) => ({ homes: [homeOf()], env, uid, mntRoot: mnt })
+    const refused = (p: string, env: Record<string, string>) => refusalOf(() => roBindTarget(p, ctx(env)))
+    for (const [p, env] of [
+      [join(creds, 'c.json'), { CLAUDE_CREDENTIALS_FILE: join(creds, 'c.json') }], [creds, { CODEX_AUTH_FILE: join(creds, 'c.json') }],
+      [arch, { AGENTISTICS_ARCHIVE_DIR: arch }], [arch, { AGENTISTICS_JOURNAL_DIR: arch }], [arch, { AGENTISTICS_SOMETHING_NEW_FILE: join(arch, 'x') }],
+      [join(mnt, 'c', 'Users', 'me'), {}], [join(mnt, 'c'), {}],
+    ] as [string, Record<string, string>][]) expect([p, refused(p, env)]).toEqual([p, 'bad_path'])
+    // the same paths without the variable are fine
+    expect(refused(arch, {})).toBe('accepted')
+    if (existsSync('/mnt/c/Users')) expect(refusalOf(() => roBindTarget('/mnt/c/Users'))).toBe('bad_path')
+  })
 
   test.skipIf(!userManager)('--memory-max sets the scope\'s memory cap', async () => {
     const r = await run(['--rm', '--memory-max', '512M', '--', 'sh', '-c', 'cat "/sys/fs/cgroup$(sed -n "s/^0::\\(.*\\)/\\1/p" /proc/self/cgroup)/memory.max"'])
@@ -341,7 +390,7 @@ describe.skipIf(skipReason !== null)(`D·R1 real runs${skipReason ? ` (skipped: 
       delete env.AGENTISTICS_HEAVY_JOB
       const r = await finish(Bun.spawn(['bash', '-c', `exec "$0" "$@" 4<${f4}`, process.execPath, '-e', `const { runRun } = await import(${JSON.stringify(CLI_RUN)}); process.exit(await runRun(${JSON.stringify(args)}, { containment: 1 }))`],
         { stdout: 'pipe', stderr: 'pipe', env }))
-      expect([r.code, r.err.includes('refused')]).toEqual([0, false])
+      expect([r.code, r.err.includes('refused'), lastLine(r.err)]).toEqual([0, false, 'agentop-run: exit 0'])
       expect(r.out).toContain(`${ARTIFACT_WORK}/app\nfrom-the-export\nenv-block\n0\nROOT-RO\n${uid}\nheavy=none\n`)
       expect(r.err).not.toContain('heavy')
       expect(readFileSync(join(dir, 'written'), 'utf8')).toBe('made\n')
@@ -355,27 +404,59 @@ describe.skipIf(skipReason !== null)(`D·R1 real runs${skipReason ? ` (skipped: 
       expect(r.err).not.toContain('agentop-run: refused')
     }, 60_000)
 
+    test('D·R1.1 M1: the command cannot forge the refusal — the old marker, the refusal line and exit 75 are still the command\'s exit', async () => {
+      const dir = makeExport()
+      const forge = 'mkdir -p "$HOME"; : > "$HOME/.agr-refused"; echo "agentop-run: refused no_isolation" >&2; exit 75'
+      const r = await runContained(['--rm', '--artifact', dir, '--', 'sh', '-c', `echo ran > /art/work/ran; ${forge}`])
+      expect(readFileSync(join(dir, 'ran'), 'utf8')).toBe('ran\n')
+      expect([r.code, lastLine(r.err)]).toEqual([75, 'agentop-run: exit 75'])
+      // the forged line is there (printed by the command) but it is never the last one
+      expect(r.err).toContain('agentop-run: refused no_isolation\n')
+    }, 60_000)
+
     test('three artefact runs are up at the same time (none waits for another)', async () => {
       const dirs = [makeExport(), makeExport(), makeExport()]
-      const meet = mkdtempSync(join(scratch, 'meet-'))
-      // each one waits until all three have arrived: serialised runs would never see the other two
-      const script = (i: number) => `touch ${meet}/${i}; n=0; while [ "$(ls ${meet} | wc -l)" -lt 3 ] && [ $n -lt 300 ]; do n=$((n+1)); sleep 0.1; done; ls ${meet} | wc -l`
+      // each prints when it started and when it ended (after 2 s): serialised runs would not overlap
+      const script = 'echo "t0=$(date +%s%N)"; sleep 2; echo "t1=$(date +%s%N)"'
       const env = childEnv()
       delete env.AGENTISTICS_HEAVY_JOB
       const results = await Promise.all(dirs.map((dir, i) => finish(Bun.spawn([process.execPath, '-e',
-        `const { runRun } = await import(${JSON.stringify(CLI_RUN)}); process.exit(await runRun(${JSON.stringify(['--rm', '--name', `r1three-${process.pid}-${i}`, '--artifact', dir, '--', 'sh', '-c', script(i)])}, { containment: 1 }))`],
+        `const { runRun } = await import(${JSON.stringify(CLI_RUN)}); process.exit(await runRun(${JSON.stringify(['--rm', '--name', `r1three-${process.pid}-${i}`, '--artifact', dir, '--', 'sh', '-c', script])}, { containment: 1 }))`],
         { stdout: 'pipe', stderr: 'pipe', env }))))
-      for (const r of results) { expect(r.code).toBe(0); expect(r.out).toMatch(/^3$/m) }
+      const span = (out: string, k: string) => Number(new RegExp(`^${k}=(\\d+)$`, 'm').exec(out)?.[1])
+      for (const r of results) expect(r.code).toBe(0)
+      const starts = results.map(r => span(r.out, 't0')), ends = results.map(r => span(r.out, 't1'))
+      expect(Math.max(...starts)).toBeLessThan(Math.min(...ends))
     }, 120_000)
 
     test('a setup that fails refuses with 75 and the refusal is the last stderr line', async () => {
       // a `pivot_root` that fails, first on PATH: the setup cannot be completed, so the command must never start
       const shim = mkdtempSync(join(scratch, 'shim-'))
       writeFileSync(join(shim, 'pivot_root'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
-      const marker = join(scratch, 'ran-after-failed-setup')
-      const r = await runContained(['--rm', '--artifact', makeExport(), '--', 'touch', marker], { PATH: `${shim}:${process.env.PATH}` })
+      const dir = makeExport()
+      const r = await runContained(['--rm', '--artifact', dir, '--', 'touch', '/art/work/ran-after-failed-setup'], { PATH: `${shim}:${process.env.PATH}` })
       expect([r.code, lastLine(r.err)]).toEqual([75, 'agentop-run: refused no_isolation'])
+      expect(existsSync(join(dir, 'ran-after-failed-setup'))).toBe(false)
+    }, 60_000)
+
+    test('D·R1.1 M4: an export swapped after the check (another directory at the same path) is refused, never mounted', async () => {
+      const dir = makeExport()
+      const plan = planRun({ artifact: dir, workdir: null, passFds: [], roBinds: [], noNetns: false }, {})
+      expect(plan.artifact?.exportId).toBeDefined()
+      // the swap: the checked directory goes, a new one (another inode) takes its place before the mount
+      rmSync(dir, { recursive: true }); mkdirSync(dir, { mode: 0o700 }); writeFileSync(join(dir, 'planted'), 'x')
+      const steps = netnsInnerScript(uid, uid, [47291], [], [], { artifact: { ...plan.artifact!, stage: '/x', root: '/y' } })
+      expect(steps).toContain(`[ "$(stat -c %d:%i -- '/x')" = '${plan.artifact!.exportId}' ]`)
+      expect(Bun.spawnSync(['stat', '-c', '%d:%i', dir]).stdout.toString().trim()).not.toBe(plan.artifact!.exportId)
+      // and the check really refuses in a namespace: a bind whose object is not the checked one never lets the command start
+      const marker = join(scratch, `toctou-${process.pid}`)
+      const argv = netnsArgv(['touch', marker], uid, uid, [47291], [], [], { roBinds: [{ path: dir, submounts: [], id: '0:0' }] })
+      const r = await finish(Bun.spawn(argv, { stdout: 'pipe', stderr: 'pipe', env: childEnv() }))
+      expect(r.code).toBe(126)
       expect(existsSync(marker)).toBe(false)
+      const ok = netnsArgv(['touch', marker], uid, uid, [47291], [], [], { roBinds: [{ path: dir, submounts: [], id: Bun.spawnSync(['stat', '-c', '%d:%i', dir]).stdout.toString().trim() }] })
+      expect((await finish(Bun.spawn(ok, { stdout: 'pipe', stderr: 'pipe', env: childEnv() }))).code).toBe(0)
+      expect(existsSync(marker)).toBe(true)
     }, 60_000)
 
     // the account's home, not $HOME: inside a run $HOME is the throwaway

@@ -20,6 +20,15 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.244.0': {
+    features: [
+      {
+        pt: 'O ambiente isolado usado pelos testes e pelos artefatos agora esconde seus arquivos pessoais e seus segredos.',
+        en: 'The isolated environment used by tests and artefacts now hides your own files and secrets.',
+      },
+    ],
+    fixes: [],
+  },
   '2.243.2': {
     features: [
       {

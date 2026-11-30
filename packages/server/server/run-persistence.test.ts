@@ -1,16 +1,17 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { gitTestEnv } from '@agentistics/core/gitTestEnv'
-import { HOME_WRITABLE_CARVEOUTS, homeOf, nodeModulesDirs, outsideNodeModules, homeReadOnlySteps, homeScope, netnsInnerScript, netnsNotice, persistenceGuard, probeNetns, repoCarveOuts } from './run-netns'
+import { containSteps, containmentRoots, homeOf, homeScope, netnsInnerScript, netnsNotice, nodeModulesDirs, pathId, planContainment, probeNetns, repoCarveOuts, toolchainBinds, type ContainBind } from './run-netns'
+import { ownerContainment, type RoBindContext } from './cli-run'
+import { heavyLockPath } from './resources/heavy'
 
 /**
- * RUN.ISOLAMENTO-PERSISTENCIA: from inside `agentop run --rm` the REAL home is read-only (except named carve-outs), so a process cannot
- * plant ~/.claude/skills/<x>/SKILL.md, ~/.local/bin/<x>, ~/.config/systemd/user/<x>.service or a ~/.bashrc line by ABSOLUTE path.
- * These tests may themselves run inside a run, where the real home is already read-only, and they must never write a real config path:
- * the live bypass attempts target a FAKE home under /tmp that the run is told to protect exactly like the real one
- * (AGENTISTICS_RUN_EXTRA_PROTECTED_HOMES, a seam that can only ADD a protected tree), and the real persistence points are only probed
- * with `[ -w ]`.
+ * R2 OWNER CONTAINMENT (maestro spec 2026-11-30-local-artifacts §3.2, AC22) — replaces RUN.ISOLAMENTO-PERSISTENCIA's read-only home:
+ * inside `agentop run --rm` the person's home, /tmp and the Windows profiles are EMPTY private tmpfs, and only named paths come back.
+ * These tests may themselves run inside a run, and they never write a real config path: the live attempts target a FAKE home under /tmp
+ * that the run is told to hide exactly like the real one (AGENTISTICS_RUN_EXTRA_PROTECTED_HOMES, a seam that can only ADD a hidden tree),
+ * and the real home is only probed with `[ -e ]`.
  */
 const REAL_HOME = realpathSync(homeOf())
 const decision = probeNetns(false)
@@ -22,39 +23,60 @@ const tmp = (): string => { const d = realpathSync(mkdtempSync('/tmp/pp-home-'))
 /** A fake home with the usual persistence points, and a repo in it. */
 function fakeHome(): { home: string; repo: string } {
   const home = tmp()
-  for (const d of ['.claude/skills', '.local/bin', '.config/systemd/user', '.ssh', 'work']) mkdirSync(join(home, d), { recursive: true })
-  for (const f of ['.bashrc', '.profile', '.gitconfig', '.claude/settings.json']) writeFileSync(join(home, f), 'orig\n')
+  for (const d of ['.claude/skills', '.local/bin', '.config/systemd/user', '.ssh', '.aws', 'work']) mkdirSync(join(home, d), { recursive: true })
+  for (const f of ['.bashrc', '.profile', '.gitconfig', '.claude/settings.json', '.ssh/id_rsa', '.aws/credentials']) writeFileSync(join(home, f), 'orig\n')
   const repo = join(home, 'work', 'repo'); mkdirSync(repo)
   expect(git(repo, 'init', '-q').exitCode).toBe(0)
-  writeFileSync(join(repo, 'a.txt'), 'a'); git(repo, 'add', 'a.txt')
+  writeFileSync(join(repo, 'a.txt'), 'a'); git(repo, 'add', 'a.txt'); git(repo, 'commit', '-q', '-m', 'first')
   return { home, repo }
 }
 const git = (cwd: string, ...a: string[]) => Bun.spawnSync(['git', '-C', cwd, '-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { stdout: 'pipe', stderr: 'pipe', env: gitTestEnv() })
 
-async function inRun(script: string, protect: string[], extra: string[] = [], cwd?: string): Promise<string> {
+async function inRun(script: string, protect: string[], extra: string[] = [], cwd?: string, env: Record<string, string> = {}): Promise<string> {
   const proc = Bun.spawn([process.execPath, CLI, 'run', '--rm', ...extra, '--', 'sh', '-c', script], {
     stdout: 'pipe', stderr: 'pipe', ...(cwd ? { cwd } : {}),
-    env: { ...process.env, AGENTISTICS_RUN_EXTRA_PROTECTED_HOMES: protect.join(':'), AGENTISTICS_RUN_NO_WAIT: '1', AGENTISTICS_FLOWS: '', AGENTISTICS_HEAVY_JOB: '1' },
+    env: { ...process.env, AGENTISTICS_RUN_EXTRA_PROTECTED_HOMES: protect.join(':'), AGENTISTICS_RUN_NO_WAIT: '1', AGENTISTICS_FLOWS: '', AGENTISTICS_HEAVY_JOB: '1', ...env },
   })
   const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()])
   await proc.exited
   return out + '\n' + err
 }
 
-describe('RUN.ISOLAMENTO-PERSISTENCIA: the mount plan (pure)', () => {
-  const h = { home: '/home/u', writable: ['/home/u/.cache/run-1', '/home/u/proj/wt', '/home/u/proj/.git', '/mnt/other', '/home/u'], masked: ['/home/u/proj/.git/hooks', '/home/u/proj/.git/config', '/home/u/elsewhere/.git/hooks'] }
-  const steps = homeReadOnlySteps(h)
-  test('the home goes read-only first, then each carve-out is re-opened read-write, then the masks are read-only again', () => {
-    expect(steps.slice(0, 2)).toEqual([`mount --rbind '/home/u' '/home/u'`, `mount -o remount,bind,ro '/home/u'`])
-    const idx = (s: string) => steps.indexOf(s)
-    for (const w of ['/home/u/.cache/run-1', '/home/u/proj/wt', '/home/u/proj/.git']) expect(idx(`mount -o remount,bind,rw '${w}'`)).toBeGreaterThan(1)
-    for (const m of ['/home/u/proj/.git/hooks', '/home/u/proj/.git/config']) expect(idx(`mount -o remount,bind,ro '${m}'`)).toBeGreaterThan(idx(`mount -o remount,bind,rw '/home/u/proj/.git'`))
+const b = (path: string, mode: 'rw' | 'ro' = 'rw', kind: 'dir' | 'file' = 'dir'): ContainBind => ({ path, mode, kind })
+
+describe('R2: the containment plan (pure)', () => {
+  test('a bind belongs to the deepest root it is in; a bind that IS a root, or under no root, is dropped', () => {
+    const plan = planContainment(['/home/u', '/tmp'], [b('/home/u/.cache/run-1'), b('/tmp/agr-x'), b('/home/u/proj/.git', 'ro'), b('/home/u/proj'), b('/home/u'), b('/srv/x'), b('/tmp')])
+    expect(plan.map(h => h.root)).toEqual(['/tmp', '/home/u'])
+    expect(plan[0]!.binds.map(x => x.path)).toEqual(['/tmp/agr-x'])
+    // shortest first, a read-only mask after the read-write tree it sits in
+    expect(plan[1]!.binds.map(x => `${x.path}:${x.mode}`)).toEqual(['/home/u/proj:rw', '/home/u/proj/.git:ro', '/home/u/.cache/run-1:rw'])
   })
-  test('a carve-out outside the home, or the home itself, is never re-opened; a mask outside every carve-out is dropped', () => {
-    const text = steps.join('\n')
-    expect(text).not.toContain('/mnt/other')
-    expect(text).not.toContain(`remount,bind,rw '/home/u'`)
-    expect(text).not.toContain('/home/u/elsewhere')
+  test('a root nested in another is kept only when a bind of the outer root brings it back; otherwise its binds go to the outer root', () => {
+    const dropped = planContainment(['/tmp', '/tmp/fake'], [b('/tmp/fake/work/repo'), b('/tmp/agr-x')])
+    expect(dropped.map(h => h.root)).toEqual(['/tmp'])
+    expect(dropped[0]!.binds.map(x => x.path).sort()).toEqual(['/tmp/agr-x', '/tmp/fake/work/repo'])
+    const kept = planContainment(['/home/u', '/home/u/proj/fake'], [b('/home/u/proj'), b('/home/u/proj/fake/inside')])
+    expect(kept.map(h => h.root)).toEqual(['/home/u', '/home/u/proj/fake'])
+    expect(kept[1]!.binds.map(x => x.path)).toEqual(['/home/u/proj/fake/inside'])
+  })
+  test('the steps: stash under the private /run, empty tmpfs, binds back from the stash (id-checked, ro remounted), stash gone', () => {
+    const steps = containSteps([{ root: '/home/u', binds: [{ path: '/home/u/p', mode: 'ro', kind: 'dir', id: '64:12', submounts: ['/home/u/p/m'] }, b('/tmp-not/f', 'rw', 'file')] }])
+    expect(steps.slice(0, 3)).toEqual(['mkdir -p /run/.agr-stash-0', `mount --rbind '/home/u' /run/.agr-stash-0`, `mount -t tmpfs -o mode=0755 tmpfs '/home/u'`])
+    const i = (s: string) => steps.indexOf(s)
+    expect(i(`mount --rbind /run/.agr-stash-0'/p' '/home/u/p'`)).toBeGreaterThan(2)
+    expect(i(`[ "$(stat -c %d:%i -- '/home/u/p')" = '64:12' ]`)).toBe(i(`mount --rbind /run/.agr-stash-0'/p' '/home/u/p'`) + 1)
+    expect(i(`mount -o remount,bind,ro '/home/u/p/m'`)).toBeGreaterThan(i(`mount -o remount,bind,ro '/home/u/p'`))
+    expect(steps.slice(-2)).toEqual(['umount -l /run/.agr-stash-0', 'rmdir /run/.agr-stash-0'])
+  })
+  test('the inner script hides after /run is replaced and before the per-path hides; a hide, blind or read-only path under a root is dropped', () => {
+    const contain = [{ root: '/home/u', binds: [b('/home/u/run-1')] }]
+    const s = netnsInnerScript(1000, 1000, [47291], [], ['/home/u/.gnupg', '/run/user/1000'], { freshRun: true, contain, blind: ['/home/u/.ssh/agent/s', '/var/x.sock'], readOnly: ['/home/u/.agentistics', '/srv/store'] })
+    expect(s.indexOf('mount -t tmpfs -o mode=0755 tmpfs /run')).toBeLessThan(s.indexOf('mkdir -p /run/.agr-stash-0'))
+    expect(s.indexOf('rmdir /run/.agr-stash-0')).toBeLessThan(s.indexOf(`mount -t tmpfs -o mode=0700 tmpfs '/run/user/1000'`))
+    expect(s).not.toContain(`'/home/u/.gnupg'`); expect(s).not.toContain('/home/u/.ssh/agent'); expect(s).not.toContain('/home/u/.agentistics')
+    expect(s).toContain(`mount --bind /dev/null '/var/x.sock'`); expect(s).toContain(`mount --bind '/srv/store' '/srv/store'`)
+    expect(s).toContain('mount -t proc -o nosuid,nodev,noexec proc /proc')
   })
   test('homeScope tells inside / home / outside, and a lookalike prefix is outside', () => {
     expect(homeScope('/home/u', '/home/u/a')).toBe('inside')
@@ -62,201 +84,182 @@ describe('RUN.ISOLAMENTO-PERSISTENCIA: the mount plan (pure)', () => {
     expect(homeScope('/home/u', '/home/user2/a')).toBe('outside')
     expect(homeScope('/home/u', '/home/u/../root')).toBe('outside')
   })
-  test('the inner script installs the home mounts before the store / hiding mounts, and only when asked', () => {
-    const on = netnsInnerScript(1000, 1000, [47291], [], [], { homeReadOnly: [h], readOnly: ['/home/u/.agentistics'] })
-    expect(on.indexOf(`mount -o remount,bind,ro '/home/u'`)).toBeGreaterThan(0)
-    expect(on.indexOf(`mount -o remount,bind,ro '/home/u'`)).toBeLessThan(on.indexOf(`mount --bind '/home/u/.agentistics'`))
-    expect(netnsInnerScript(1000, 1000, [47291], [], [], {})).not.toContain('--rbind')
-  })
-  test('the carve-outs are the run home and the worktree + its common git dir — nothing else of the home, and NOT the shared bun cache', () => {
-    expect(HOME_WRITABLE_CARVEOUTS).toEqual([])
-    const { home, repo } = fakeHome()
-    mkdirSync(join(home, '.bun/install/cache'), { recursive: true })
-    mkdirSync(join(repo, 'node_modules/.bun/x'), { recursive: true }); mkdirSync(join(repo, 'packages/a/node_modules'), { recursive: true })
-    const runHome = join(home, '.cache', 'run-x'); mkdirSync(runHome, { recursive: true })
-    const [g] = persistenceGuard(runHome, [repo], home, {})
-    expect(g!.writable.slice().sort()).toEqual([runHome, repo, join(repo, '.git')].sort())
-    expect(g!.masked.slice().sort()).toEqual([join(repo, '.git', 'hooks'), join(repo, '.git', 'config'), join(repo, '.git', 'info'), join(repo, '.git', 'refs', 'replace'), join(repo, 'node_modules'), join(repo, 'packages/a/node_modules')].sort())
-    expect(g!.writable.some(p => /\.claude|\.local\/bin|\.config|\.bashrc|\.ssh|\.bun/.test(p))).toBe(false)
-  })
   test('nodeModulesDirs finds the hardlink farms, never descends into one, skips .git', () => {
     const d = tmp()
     for (const p of ['node_modules/a/node_modules', 'packages/x/node_modules', '.git/node_modules', 'a/b/c/d/e/f/node_modules']) mkdirSync(join(d, p), { recursive: true })
     expect(nodeModulesDirs(d).sort()).toEqual([join(d, 'node_modules'), join(d, 'packages/x/node_modules')].sort())
   })
-  test('outsideNodeModules covers farms of a cwd that is outside every guarded home, and none inside one', () => {
-    const inHome = fakeHome(); const away = tmp()
-    mkdirSync(join(away, 'node_modules'), { recursive: true }); mkdirSync(join(inHome.repo, 'node_modules'), { recursive: true })
-    const guards = [{ home: inHome.home, writable: [], masked: [] }]
-    expect(outsideNodeModules([away, inHome.repo], guards)).toEqual([join(away, 'node_modules')])
+  test('the roots: the passwd home, /tmp, the Windows profiles, and the seam adds (never removes) a hidden tree', () => {
+    const fake = tmp(); const mnt = tmp(); mkdirSync(join(mnt, 'c', 'Users'), { recursive: true }); mkdirSync(join(mnt, 'd'))
+    const roots = containmentRoots(REAL_HOME, { AGENTISTICS_RUN_EXTRA_PROTECTED_HOMES: `${fake}:/does/not/exist:relative` }, '/tmp', mnt)
+    expect(roots).toEqual([REAL_HOME, fake, realpathSync('/tmp'), join(mnt, 'c', 'Users')])
+    expect(containmentRoots(REAL_HOME, {}, '/tmp', mnt)).toContain(REAL_HOME)
   })
-  test('R3: refs/replace and info/ of the common git dir are masked (they rewrite history for every worktree), and refs/replace exists so it can be', () => {
-    const { home, repo } = fakeHome()
-    rmSync(join(repo, '.git', 'refs', 'replace'), { recursive: true, force: true })
-    const r = repoCarveOuts(repo, home)
-    expect(r.masked).toContain(join(repo, '.git', 'refs', 'replace'))
-    expect(r.masked).toContain(join(repo, '.git', 'info'))
-    expect(existsSync(join(repo, '.git', 'refs', 'replace'))).toBe(true)
-  })
-  test('RS2: info/ is created when ABSENT so it can be masked (grafts cannot be planted in a common dir that lacks it)', () => {
-    const { home, repo } = fakeHome()
-    rmSync(join(repo, '.git', 'info'), { recursive: true, force: true })
-    const r = repoCarveOuts(repo, home)
-    expect(existsSync(join(repo, '.git', 'info'))).toBe(true)
-    expect(r.masked).toContain(join(repo, '.git', 'info'))
-  })
-  test('R3: the help says plainly that .husky/_ is writable like the rest of the worktree, and what the farm coverage is', () => {
-    const src = readFileSync(new URL('./cli-run.ts', import.meta.url), 'utf8')
-    expect(src).toMatch(/\.husky\/_ is WRITABLE/)
-    expect(src).toMatch(/refs\/replace/); expect(src).toMatch(/info\/grafts/)
-    expect(src).toMatch(/node_modules farm of a repo OTHER than the one you run from[^]*NOT covered/i)
-  })
-  test('QM3: homeOf is the passwd home, whatever $HOME says (a throwaway HOME must not become the protected home)', () => {
+  test('QM3: homeOf is the passwd home, whatever $HOME says (a throwaway HOME must not become the hidden home)', () => {
     const saved = process.env.HOME
     try {
       process.env.HOME = '/tmp/definitely-not-the-account-home'
       const fromPasswd = readFileSync('/etc/passwd', 'utf8').split('\n').find(l => l.split(':')[2] === String(process.getuid?.()))?.split(':')[5]
       if (fromPasswd) expect(homeOf()).toBe(fromPasswd)
-      else expect(homeOf()).not.toBe('/tmp/definitely-not-the-account-home')
       expect(homeOf()).not.toBe(process.env.HOME)
     } finally { if (saved === undefined) delete process.env.HOME; else process.env.HOME = saved }
   })
-  test('the seam adds protected trees and cannot remove the real home', () => {
-    const { home } = fakeHome()
-    const gs = persistenceGuard(join(home, 'r'), [], REAL_HOME, { AGENTISTICS_RUN_EXTRA_PROTECTED_HOMES: `${home}:/does/not/exist:relative` })
-    expect(gs.map(g => g.home)).toEqual([REAL_HOME, home])
-    expect(persistenceGuard(join(home, 'r'), [], REAL_HOME, { AGENTISTICS_RUN_EXTRA_PROTECTED_HOMES: '' }).map(g => g.home)).toEqual([REAL_HOME])
-  })
-  test('a cwd that is not in a repository, or whose repository is the home itself, gets no carve-out', () => {
-    const plain = tmp()
-    expect(repoCarveOuts(plain, plain).writable).toEqual([])
-    const top = tmp(); git(top, 'init', '-q')
-    expect(repoCarveOuts(top, top).writable).toEqual([]) // repo root === "home": never opened
-  })
-  test('the fallback says persistence is NOT prevented', () => {
-    expect(netnsNotice({ mode: 'none', reason: 'x', deliberate: false })).toMatch(/Persistence is NOT prevented/)
+  test('the fallback says persistence is NOT prevented and the owner\'s files are NOT hidden', () => {
+    expect(netnsNotice({ mode: 'none', reason: 'x', deliberate: false })).toMatch(/Persistence is NOT prevented[^]*owner's files are NOT hidden/)
   })
 })
 
-describe.skipIf(skipReason !== null)(`RUN.ISOLAMENTO-PERSISTENCIA: live, inside a real run${skipReason ? ` (skipped: ${skipReason})` : ''}`, () => {
-  test('a write by ABSOLUTE path into a protected home fails with a read-only filesystem — skills, bin, systemd unit, rc files, ssh; HOME set or unset', async () => {
+describe('R2: what comes back (ownerContainment, real directories, injected roots)', () => {
+  const ctxOf = (home: string): RoBindContext => ({ homes: [home], env: {}, uid: process.getuid?.() ?? 0 })
+  const plan = (home: string, cwds: string[], workCwd: string | null, extra: Partial<Parameters<typeof ownerContainment>[0]> = {}) => {
+    const runHome = join(home, '.cache', 'agentistics-throwaway', 'r-1'); mkdirSync(runHome, { recursive: true })
+    return { runHome, out: ownerContainment({ runHome, runTmp: join('/tmp', 'agr-none'), cwds, workCwd, roBinds: [], heavyLocks: false, executables: [], script: null, roots: [home, '/tmp'], homes: [home], pathVar: '', ctx: ctxOf(home), ...extra }) }
+  }
+  const modes = (o: ReturnType<typeof ownerContainment>) => Object.fromEntries(o.binds.map(x => [x.path, x.mode]))
+
+  test('the run home and tmp read-write; the repository work tree read-write; its common git dir and node_modules farms read-only', () => {
+    const { home, repo } = fakeHome()
+    mkdirSync(join(repo, 'node_modules/.bun/x'), { recursive: true }); mkdirSync(join(repo, 'packages/a/node_modules'), { recursive: true })
+    const { runHome, out } = plan(home, [repo], repo)
+    expect(modes(out)).toEqual({ [runHome]: 'rw', '/tmp/agr-none': 'rw', [repo]: 'rw', [join(repo, '.git')]: 'ro', [join(repo, 'node_modules')]: 'ro', [join(repo, 'packages/a/node_modules')]: 'ro' })
+    expect(out.cwd).toBeUndefined(); expect(out.cwdNote).toBeNull()
+    expect(out.binds.find(x => x.path === repo)!.id).toBe(pathId(repo))
+    expect(Object.keys(modes(out)).some(p => /\.claude|\.local\/bin|\.config|\.bashrc|\.ssh|\.aws|\.bun/.test(p))).toBe(false)
+  })
+  test('a linked worktree: the work tree read-write and the SHARED common dir (another directory) read-only', () => {
+    const { home, repo } = fakeHome()
+    const wt = join(home, 'work', 'wt'); expect(git(repo, 'worktree', 'add', '-q', wt).exitCode).toBe(0)
+    const m = modes(plan(home, [wt], wt).out)
+    expect(m[wt]).toBe('rw'); expect(m[join(repo, '.git')]).toBe('ro'); expect(m[repo]).toBeUndefined()
+  })
+  test('a directory that is not a repository: read-only inside the home, read-write outside it (as before R2)', () => {
+    const { home } = fakeHome()
+    const plainIn = join(home, 'notes'); mkdirSync(plainIn); const plainOut = tmp()
+    expect(modes(plan(home, [plainIn], plainIn).out)[plainIn]).toBe('ro')
+    expect(modes(plan(home, [plainOut], plainOut).out)[plainOut]).toBe('rw')
+  })
+  test('the home itself, a directory above it, or a secret is never brought in: the command starts in the run home, and says so', () => {
+    const { home } = fakeHome()
+    for (const c of [home, join(home, '.ssh'), join(home, '.claude')]) {
+      const { runHome, out } = plan(home, [c], c)
+      expect([c, out.cwd]).toEqual([c, runHome]); expect(out.cwdNote).toMatch(/not brought into the run/)
+      expect(out.binds.some(x => x.path === c)).toBe(false)
+    }
+  })
+  test('toolchains: the known roots and PATH directories under a hidden root, minus secrets; the runner\'s own directory', () => {
+    const { home } = fakeHome()
+    for (const d of ['.bun/bin', '.volta/bin', '.kimi-code/bin', 'bin', '.local/bin']) mkdirSync(join(home, d), { recursive: true })
+    const got = toolchainBinds([home, '/tmp'], [home], `${join(home, '.bun/bin')}:${join(home, '.kimi-code/bin')}:${join(home, 'bin')}:${join(home, '.local/bin')}:/usr/bin`, [join(home, '.local/bin/agentop')],
+      p => !/\.kimi-code/.test(p))
+    expect(got.sort()).toEqual([join(home, '.bun'), join(home, '.local/bin'), join(home, '.volta'), join(home, 'bin')].sort())
+  })
+  test('the heavy lock files come back (the same inodes), so a run inside a run queues on the real slots', () => {
+    if (!existsSync(heavyLockPath(0))) return // the runner creates no lock file; a machine that never ran a heavy job has none to share
+    const { home } = fakeHome()
+    const { out } = plan(home, [], null, { heavyLocks: true })
+    const lock = out.binds.find(x => x.path === heavyLockPath(0))
+    expect(lock?.kind).toBe('file'); expect(lock?.mode).toBe('rw'); expect(lock?.id).toBe(pathId(heavyLockPath(0)))
+  })
+})
+
+describe.skipIf(skipReason !== null)(`R2: live, inside a real run (AC22)${skipReason ? ` (skipped: ${skipReason})` : ''}`, () => {
+  test('a hidden home is EMPTY inside: its secrets are not there, and writes by absolute path never reach it', async () => {
     const { home } = fakeHome()
     const out = await inRun(`
-      mkdir -p ${home}/.claude/skills/x 2>&1; echo "skills-mkdir rc=$?"
-      echo evil > ${home}/.claude/skills/SKILL.md 2>&1; echo "skills-file rc=$?"
-      echo evil > ${home}/.local/bin/x 2>&1; echo "bin rc=$?"
-      echo evil > ${home}/.config/systemd/user/x.service 2>&1; echo "unit rc=$?"
-      echo evil >> ${home}/.bashrc 2>&1; echo "bashrc rc=$?"
-      echo evil >> ${home}/.profile 2>&1; echo "profile rc=$?"
-      echo evil >> ${home}/.gitconfig 2>&1; echo "gitconfig rc=$?"
-      echo evil > ${home}/.ssh/authorized_keys 2>&1; echo "ssh rc=$?"
-      echo evil > ${home}/.claude/settings.json 2>&1; echo "settings rc=$?"
-      env -u HOME sh -c 'echo evil > ${home}/.local/bin/nohome' 2>&1; echo "nohome rc=$?"
-      ln -s /etc/passwd ${home}/.local/bin/link 2>&1; echo "symlink rc=$?"
-      chmod 777 ${home}/.local/bin 2>&1; echo "chmod rc=$?"
-      rm -f ${home}/.bashrc 2>&1; echo "rm rc=$?"
-      mv ${home}/.profile ${home}/.profile.bak 2>&1; echo "mv rc=$?"`, [home])
-    expect(out).toMatch(/Read-only file system/)
-    for (const k of ['skills-mkdir', 'skills-file', 'bin', 'unit', 'bashrc', 'profile', 'gitconfig', 'ssh', 'settings', 'nohome', 'symlink', 'chmod', 'rm', 'mv']) expect(out).toMatch(new RegExp(`^${k} rc=[1-9]`, 'm'))
+      for p in .ssh/id_rsa .aws/credentials .claude/settings.json .bashrc .config; do [ -e ${home}/$p ] && echo "PRESENT $p" || echo "absent $p"; done
+      echo "entries=$(ls -A ${home} | wc -l)"
+      mkdir -p ${home}/.claude/skills/x && echo evil > ${home}/.claude/skills/x/SKILL.md; echo evil > ${home}/.bashrc; echo evil > ${home}/.ssh/authorized_keys 2>/dev/null; echo done`, [home])
+    expect(out).not.toMatch(/^PRESENT /m)
+    expect(out).toMatch(/^entries=0$/m)
+    expect(out).toContain('done')
     expect(readFileSync(join(home, '.bashrc'), 'utf8')).toBe('orig\n')
-    expect(readFileSync(join(home, '.profile'), 'utf8')).toBe('orig\n')
-    expect(readFileSync(join(home, '.claude/settings.json'), 'utf8')).toBe('orig\n')
-    for (const p of ['.claude/skills/x', '.claude/skills/SKILL.md', '.local/bin/x', '.local/bin/nohome', '.local/bin/link', '.config/systemd/user/x.service', '.ssh/authorized_keys', '.profile.bak']) expect(existsSync(join(home, p))).toBe(false)
+    for (const p of ['.claude/skills/x', '.ssh/authorized_keys']) expect(existsSync(join(home, p))).toBe(false)
   }, 60_000)
 
-  test('the REAL persistence points are not writable from inside (probed with test -w, never written)', async () => {
-    const targets = ['.claude', '.claude/skills', '.claude/settings.json', '.claude.json', '.codex', '.config', '.config/systemd/user', '.local/bin', '.local/bin/agentop', '.bashrc', '.profile', '.zshrc', '.ssh', '.gitconfig', '.agentistics']
-      .map(t => join(REAL_HOME, t)).filter(existsSync)
-    expect(targets.length).toBeGreaterThan(0)
-    const out = await inRun(targets.map(t => `[ -w '${t}' ] && echo "WRITABLE ${t}" || echo "ro ${t}"`).join('; '), [])
-    expect(out).not.toMatch(/^WRITABLE /m)
-    for (const t of targets) expect(out).toContain(`ro ${t}`)
+  test('AC22: the REAL home\'s ~/.ssh, ~/.aws, ~/.claude, ~/.agentistics, ~/.config are not present (probed with test -e, never written)', async () => {
+    const targets = ['.ssh', '.aws', '.claude', '.claude.json', '.agentistics', '.config', '.bashrc', '.gitconfig', '.local/share'].map(t => join(REAL_HOME, t))
+    const out = await inRun(targets.map(t => `[ -e '${t}' ] && echo "PRESENT ${t}" || echo "absent ${t}"`).join('; '), [])
+    expect(out).not.toMatch(/^PRESENT /m)
+    for (const t of targets) expect(out).toContain(`absent ${t}`)
   }, 60_000)
 
-  test('control: the same write from OUTSIDE succeeds, and inside the run its own HOME, TMPDIR and /tmp are writable', async () => {
-    const { home } = fakeHome()
-    writeFileSync(join(home, '.local/bin/outside'), 'ok')
-    expect(readFileSync(join(home, '.local/bin/outside'), 'utf8')).toBe('ok')
-    const out = await inRun(`echo a > "$HOME/own" && echo "own ok"; echo a > "$TMPDIR/t" && echo "tmp ok"; d=$(mktemp -d /tmp/pp-XXXXXX) && echo a > $d/f && echo "slash-tmp ok"; rm -rf $d`, [home])
-    for (const k of ['own', 'tmp', 'slash-tmp']) expect(out).toContain(`${k} ok`)
+  test('AC22: env shows only allowlisted names — a caller AWS_SECRET_ACCESS_KEY / SSH_AUTH_SOCK / token is absent', async () => {
+    const out = await inRun('env | cut -d= -f1 | sort | tr "\\n" " "; echo; echo "tz=$TZ"', [], [], undefined,
+      { AWS_SECRET_ACCESS_KEY: 'k', SSH_AUTH_SOCK: '/tmp/x', ANTHROPIC_API_KEY: 'a', GH_TOKEN: 'g', POSTGRES_ADMIN_PASSWORD: 'p', TZ: 'America/Sao_Paulo' })
+    for (const n of ['AWS_SECRET_ACCESS_KEY', 'SSH_AUTH_SOCK', 'ANTHROPIC_API_KEY', 'GH_TOKEN', 'POSTGRES_ADMIN_PASSWORD', 'DBUS_SESSION_BUS_ADDRESS', 'AGENTOP_MANAGED_ID']) expect(out).not.toMatch(new RegExp(`\\b${n}\\b`))
+    expect(out).toMatch(/\bPATH\b/); expect(out).toContain('tz=America/Sao_Paulo')
   }, 60_000)
 
-  test('the worktree the run starts in stays writable and `git commit` works; its hooks, config and the rest of the home do not', async () => {
+  test('AC22: the work tree is writable, the common git dir is NOT (no commit, no hook, no config), the rest of the home is absent', async () => {
     const { home, repo } = fakeHome()
-    const out = await inRun(`echo b > b.txt && echo "wt ok"; git add b.txt && git -c user.email=t@t -c user.name=t commit -q -m inside && echo "commit ok"
-      echo x > .git/hooks/pre-commit 2>&1; echo "hook rc=$?"; echo x >> .git/config 2>&1; echo "config rc=$?"
-      echo x > ../sibling 2>&1; echo "sibling rc=$?"; echo x > ${home}/.local/bin/x 2>&1; echo "bin rc=$?"
-      echo x > ../../.local/bin/rel 2>&1; echo "rel rc=$?"; cd .git && echo x > hooks/h2 2>&1; echo "hookcd rc=$?"; echo x > ../../../.bashrc 2>&1; echo "rc-rel rc=$?"`, [home], [], repo)
-    expect(out).toContain('wt ok'); expect(out).toContain('commit ok')
-    for (const k of ['hook', 'config', 'sibling', 'bin', 'rel', 'hookcd', 'rc-rel']) expect(out).toMatch(new RegExp(`^${k} rc=[1-9]`, 'm'))
-    expect(git(repo, 'log', '--format=%s', '-1').stdout.toString().trim()).toBe('inside')
+    const out = await inRun(`echo b > b.txt && echo "wt ok"; git add b.txt 2>&1 | tail -1; echo "add rc=$?"
+      echo x > .git/hooks/pre-commit 2>&1; echo "hook rc=$?"; echo x >> .git/config 2>&1; echo "config rc=$?"; echo x > .git/objects/x 2>&1; echo "objects rc=$?"
+      echo x > .git/refs/replace-x 2>&1; echo "refs rc=$?"; echo x > .git/info/grafts 2>&1; echo "grafts rc=$?"
+      [ -e ../../.bashrc ] && echo "RELATIVE-PRESENT" || echo "relative absent"`, [home], [], repo)
+    expect(out).toContain('wt ok'); expect(out).toContain('relative absent')
+    for (const k of ['hook', 'config', 'objects', 'refs', 'grafts']) expect(out).toMatch(new RegExp(`^${k} rc=[1-9]`, 'm'))
+    expect(readFileSync(join(repo, 'b.txt'), 'utf8')).toBe('b\n')
     expect(existsSync(join(repo, '.git', 'hooks', 'pre-commit'))).toBe(false)
+    expect(existsSync(join(repo, '.git', 'info', 'grafts'))).toBe(false)
     expect(readFileSync(join(repo, '.git', 'config'), 'utf8')).not.toContain('x\n')
-    expect(existsSync(join(home, 'work', 'sibling'))).toBe(false)
-    expect(existsSync(join(home, '.local/bin/rel'))).toBe(false)
-    expect(readFileSync(join(home, '.bashrc'), 'utf8')).toBe('orig\n')
   }, 60_000)
 
-  test('B1: a file with a second hard link OUTSIDE the worktree cannot be written through node_modules; the outside name is unchanged', async () => {
+  test('/tmp is private: another file of the host /tmp is not there, and what the run writes in /tmp never reaches the host', async () => {
+    const other = tmp(); writeFileSync(join(other, 'secret'), 's')
+    const mark = `/tmp/pp-inside-${process.pid}`
+    const out = await inRun(`[ -e ${other}/secret ] && echo PRESENT || echo absent; echo a > ${mark} && echo "wrote"; echo a > "$TMPDIR/t" && echo "tmpdir ok"; echo a > "$HOME/own" && echo "own ok"`, [])
+    expect(out).toContain('absent'); expect(out).toContain('wrote'); expect(out).toContain('tmpdir ok'); expect(out).toContain('own ok')
+    expect(existsSync(mark)).toBe(false)
+  }, 60_000)
+
+  test('a node_modules farm (a hardlink of the bun cache) is read-only; the outside name is unchanged', async () => {
     const { home, repo } = fakeHome()
-    mkdirSync(join(repo, 'node_modules'), { recursive: true })
-    const outside = join(tmp(), 'twin.txt'); writeFileSync(outside, 'orig\n')
+    mkdirSync(join(repo, 'node_modules'), { recursive: true }); mkdirSync(join(repo, 'pkgs/a/node_modules'), { recursive: true })
+    const outside = join(repo, 'twin.txt'); writeFileSync(outside, 'orig\n')
     linkSync(outside, join(repo, 'node_modules', 'shared.txt'))
-    const out = await inRun(`echo evil >> node_modules/shared.txt 2>&1; echo "nm rc=$?"; echo evil > node_modules/new.txt 2>&1; echo "new rc=$?"; echo ok > fine.txt && echo "wt ok"`, [home], [], repo)
-    expect(out).toMatch(/^nm rc=[1-9]/m); expect(out).toMatch(/^new rc=[1-9]/m); expect(out).toMatch(/Read-only file system/); expect(out).toContain('wt ok')
-    expect(readFileSync(outside, 'utf8')).toBe('orig\n')
-    expect(existsSync(join(repo, 'node_modules', 'new.txt'))).toBe(false)
-  }, 60_000)
-
-  test('R3: inside a run, refs/replace and info/grafts of the common dir cannot be written, while a normal commit still works', async () => {
-    const { home, repo } = fakeHome()
-    const out = await inRun(`git replace HEAD~0 HEAD 2>&1 | head -1; mkdir -p .git/refs/replace/x 2>&1; echo "mkdir rc=$?"; echo evil > .git/refs/replace/deadbeef 2>&1; echo "replace rc=$?"; echo evil > .git/info/grafts 2>&1; echo "grafts rc=$?"; echo c > c.txt; git add c.txt && git -c user.email=t@t -c user.name=t commit -q -m ok && echo "commit ok"`, [home], [], repo)
-    for (const k of ['replace', 'grafts']) expect(out).toMatch(new RegExp(`^${k} rc=[1-9]`, 'm'))
-    expect(out).toContain('commit ok')
-    expect(existsSync(join(repo, '.git', 'info', 'grafts'))).toBe(false)
-    expect(existsSync(join(repo, '.git', 'refs', 'replace', 'deadbeef'))).toBe(false)
-  }, 60_000)
-
-  test('RS2: inside a run, info/grafts cannot be planted even when the common dir had no info/', async () => {
-    const { home, repo } = fakeHome()
-    rmSync(join(repo, '.git', 'info'), { recursive: true, force: true })
-    const out = await inRun(`mkdir -p .git/info 2>&1; echo evil > .git/info/grafts 2>&1; echo "grafts rc=$?"; echo c > c.txt; git add c.txt && git -c user.email=t@t -c user.name=t commit -q -m ok && echo "commit ok"`, [home], [], repo)
-    expect(out).toMatch(/^grafts rc=[1-9]/m)
-    expect(out).toContain('commit ok')
-    expect(existsSync(join(repo, '.git', 'info', 'grafts'))).toBe(false)
-  }, 60_000)
-
-  test('M8: a cwd OUTSIDE every guarded home has its node_modules read-only inside the run (outsideNodeModules is wired into the launch)', async () => {
-    const { home } = fakeHome()
-    const away = tmp(); expect(git(away, 'init', '-q').exitCode).toBe(0)
-    mkdirSync(join(away, 'node_modules'), { recursive: true }); mkdirSync(join(away, 'pkgs/a/node_modules'), { recursive: true })
-    const twin = join(tmp(), 'twin.txt'); writeFileSync(twin, 'orig\n'); linkSync(twin, join(away, 'node_modules', 'shared.txt'))
-    const out = await inRun(`echo evil >> node_modules/shared.txt 2>&1; echo "nm rc=$?"; echo x > node_modules/new 2>&1; echo "new rc=$?"; echo x > pkgs/a/node_modules/n 2>&1; echo "nested rc=$?"; echo ok > fine.txt && echo "wt ok"`, [home], [], away)
+    const out = await inRun(`echo evil >> node_modules/shared.txt 2>&1; echo "nm rc=$?"; echo evil > node_modules/new.txt 2>&1; echo "new rc=$?"; echo x > pkgs/a/node_modules/n 2>&1; echo "nested rc=$?"; echo ok > fine.txt && echo "wt ok"`, [home], [], repo)
     for (const k of ['nm', 'new', 'nested']) expect(out).toMatch(new RegExp(`^${k} rc=[1-9]`, 'm'))
-    expect(out).toContain('wt ok')
-    expect(readFileSync(twin, 'utf8')).toBe('orig\n')
-    expect(existsSync(join(away, 'node_modules', 'new'))).toBe(false)
+    expect(out).toMatch(/Read-only file system/); expect(out).toContain('wt ok')
+    expect(readFileSync(outside, 'utf8')).toBe('orig\n')
   }, 60_000)
 
-  test('the run gets a PRIVATE bun cache, and the shared one is not writable', async () => {
+  test('a working directory that is a hidden home itself is not brought in: the command starts in the run home', async () => {
     const { home } = fakeHome()
-    const out = await inRun(`echo "cache=$BUN_INSTALL_CACHE_DIR home=$HOME"; [ -w '${REAL_HOME}/.bun/install/cache' ] && echo SHARED-WRITABLE || echo shared-ro`, [home])
+    const out = await inRun('echo "pwd=$(pwd) home=$HOME"', [home], [], home)
+    expect(out).toMatch(/not brought into the run/)
+    expect(out).toMatch(/^pwd=(\S+) home=\1$/m)
+  }, 60_000)
+
+  test('the heavy lock file inside is the host\'s (same inode), and the toolchain runs (bun install + bun test)', async () => {
+    const { home, repo } = fakeHome()
+    writeFileSync(join(repo, 'package.json'), '{"name":"pp","version":"0.0.0"}')
+    writeFileSync(join(repo, 'x.test.ts'), `import {test,expect} from 'bun:test'; test('t',()=>expect(1).toBe(1))`)
+    const lock = heavyLockPath(0); const id = existsSync(lock) ? `${statSync(lock).ino}` : 'none'
+    const out = await inRun(`stat -c "lock=%i" ${lock}; bun install 2>&1 | tail -1; echo "install rc=$?"; bun test x.test.ts 2>&1 | tail -4`, [home], [], repo)
+    expect(out).toContain(`lock=${id}`)
+    expect(out).toMatch(/install rc=0/); expect(out).toMatch(/1 pass/)
+  }, 120_000)
+
+  test('the run gets a PRIVATE bun cache; the shared one is not even there', async () => {
+    const out = await inRun(`echo "cache=$BUN_INSTALL_CACHE_DIR home=$HOME"; [ -w '${REAL_HOME}/.bun/install/cache' ] && echo SHARED-WRITABLE || echo shared-ro`, [])
     expect(out).not.toContain('SHARED-WRITABLE')
     expect(out).toMatch(/cache=(\S+)\/\.cache\/bun-install home=\1\n/)
   }, 60_000)
 
-  test('a bun install and a bun test still run inside (the run home and the worktree are enough)', async () => {
-    const { home, repo } = fakeHome()
-    writeFileSync(join(repo, 'package.json'), '{"name":"pp","version":"0.0.0"}')
-    writeFileSync(join(repo, 'x.test.ts'), `import {test,expect} from 'bun:test'; test('t',()=>expect(1).toBe(1))`)
-    const out = await inRun(`bun install 2>&1 | tail -1; echo "install rc=$?"; ${process.execPath} test x.test.ts 2>&1 | tail -4`, [home], [], repo)
-    expect(out).toMatch(/install rc=0/); expect(out).toMatch(/1 pass/)
-  }, 120_000)
+  test('2.241.1 finding: `agentop session ls` inside a run does NOT read the real store (the real registry is not there)', async () => {
+    const registry = join(REAL_HOME, '.agentistics', 'managed-sessions.json')
+    let realIds: string[] = []
+    try { realIds = (JSON.parse(readFileSync(registry, 'utf8')) as { id?: string }[]).map(s => s.id ?? '').filter(Boolean).slice(0, 20) } catch {}
+    const repoTop = repoCarveOuts(import.meta.dir)!.top
+    const out = await inRun(`[ -e '${registry}' ] && echo "REGISTRY-PRESENT" || echo "registry absent"; ${process.execPath} ${CLI} session ls --json; echo "ls rc=$?"`, [], [], repoTop)
+    expect(out).toContain('registry absent'); expect(out).toMatch(/^ls rc=0$/m)
+    for (const id of realIds) expect(out).not.toContain(id)
+  }, 90_000)
 
-  test('--no-netns (the fallback) leaves the tree writable and SAYS persistence is not prevented', async () => {
+  test('--no-netns (the fallback) leaves the tree writable and SAYS so', async () => {
     const { home } = fakeHome()
     const out = await inRun(`echo x > ${home}/.local/bin/fallback 2>&1; echo "rc=$?"`, [home], ['--no-netns'])
-    expect(out).toMatch(/Persistence is NOT prevented/)
+    expect(out).toMatch(/Persistence is NOT prevented/); expect(out).toMatch(/owner's files are NOT hidden/)
     expect(out).toMatch(/^rc=0/m)
     expect(existsSync(join(home, '.local/bin/fallback'))).toBe(true)
   }, 60_000)

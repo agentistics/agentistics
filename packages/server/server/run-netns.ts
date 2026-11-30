@@ -55,7 +55,7 @@ export function decideNetns(i: NetnsInputs): NetnsDecision {
 /** The one line a run prints when the network is NOT isolated (also when `--no-netns` asked for that); null when it is isolated. */
 export function netnsNotice(d: NetnsDecision): string | null {
   if (d.mode === 'netns') return null
-  return `agentop run: network NOT isolated (${d.reason}); only the agentop CLI refuses the real server on :${NETNS_BLOCKED_PORTS.join('/:')}, other programs in this run can still reach it. Persistence is NOT prevented either: the real home (~/.claude/skills, ~/.local/bin, ~/.bashrc, ...) stays writable by absolute path.`
+  return `agentop run: network NOT isolated (${d.reason}); only the agentop CLI refuses the real server on :${NETNS_BLOCKED_PORTS.join('/:')}, other programs in this run can still reach it. Persistence is NOT prevented either: the real home (~/.claude/skills, ~/.local/bin, ~/.bashrc, ...) stays writable by absolute path. The owner's files are NOT hidden either (~/.ssh, ~/.aws, ~/.claude, the agentistics store and /tmp stay readable); only the environment allowlist still applies.`
 }
 
 export type NetnsHardening = {
@@ -73,12 +73,12 @@ export type NetnsHardening = {
   freshRun?: boolean
   keepUnderRun?: readonly string[]
   /**
-   * RUN.ISOLAMENTO-PERSISTENCIA: the user's REAL home is bound read-only (recursively visible, top mount ro) so nothing in the run can
-   * write ~/.claude/skills, ~/.local/bin, ~/.config/systemd/user, ~/.bashrc, ~/.ssh ... by ABSOLUTE path (the run's own HOME is a
-   * throwaway, but a path is a path). Only `writable` is re-opened read-write; `masked` is made read-only again inside them (a repo's
-   * hooks/config: code the owner's next `git commit` would execute).
+   * R2 OWNER CONTAINMENT (maestro spec 2026-11-30-local-artifacts §3.2): every root here (the person's home, /tmp, the Windows profiles
+   * under /mnt/<drive>/Users) is replaced by an EMPTY tmpfs, and only the listed binds come back: the run's own home and tmp, the
+   * worktree (read-write), its common git dir and node_modules farms (read-only), the toolchains and `--ro-bind` paths (read-only).
+   * Nothing else of the person's files exists inside the run: not ~/.ssh, ~/.aws, ~/.claude, ~/.agentistics, ~/.config.
    */
-  homeReadOnly?: readonly HomeGuard[]
+  contain?: readonly HiddenRoot[]
   /** `--ro-bind`: host paths bound read-only at the same path. `submounts` are remounted read-only too (a bind remount is not recursive). */
   roBinds?: readonly RoBind[]
   /** `--pass-fd`: descriptors meant for the command only: closed around every setup helper and dropped by the waiting shell. */
@@ -86,9 +86,73 @@ export type NetnsHardening = {
   /** `--artifact`: the export appears at /art/work (in a rebuilt root) and the command starts in /art/work/<workdir>. */
   artifact?: ArtifactMounts
 }
-export type RoBind = { path: string; submounts: readonly string[] }
-/** `stage` and `root` are two empty directories the launcher made (and removes with the run); `refusedMarker` is written when setup fails. */
-export type ArtifactMounts = { exportDir: string; workdir: string; stage: string; root: string; refusedMarker: string }
+/** `id` = `<st_dev>:<st_ino>` of the path when it was CHECKED: the mount is refused unless the object mounted is that very one (D·R1.1 TOCTOU). */
+export type RoBind = { path: string; submounts: readonly string[]; id?: string }
+/** `stage` and `root` are two empty directories the launcher made (and removes with the run); `exportId` pins the checked export. */
+export type ArtifactMounts = { exportDir: string; workdir: string; stage: string; root: string; exportId?: string }
+/** One path brought back into a hidden root (same path inside), read-write or read-only. */
+export type ContainBind = { path: string; mode: 'rw' | 'ro'; kind: 'dir' | 'file'; id?: string; submounts?: readonly string[] }
+/** A directory replaced by an empty tmpfs, and the binds that come back into it. */
+export type HiddenRoot = { root: string; binds: readonly ContainBind[] }
+
+/**
+ * The descriptor the setup reports on, written ONLY by the setup and closed before the command exists (D·R1.1 M1): `ok` when the
+ * command is about to start, `refused` when the setup failed. The command cannot forge it (it never holds the descriptor), so a
+ * command's own `exit 75` and a `refused` line it prints are never taken for the runner's refusal.
+ */
+export const SETUP_STATUS_FD = 3
+
+/** IO. `<st_dev>:<st_ino>` (what `stat -c %d:%i` prints), or undefined when the path is gone. */
+export function pathId(p: string): string | undefined {
+  try { const s = statSync(p, { bigint: true }); return `${s.dev}:${s.ino}` } catch { return undefined }
+}
+/** PURE. The shell test that the object now at `p` is the one checked (`id`); always true without an id. */
+const idCheck = (p: string, id: string | undefined): string[] => id && /^\d+:\d+$/.test(id) ? [`[ "$(stat -c %d:%i -- ${shq(p)})" = '${id}' ]`] : []
+
+const under = (p: string, dir: string): boolean => p === dir || p.startsWith(dir.endsWith('/') ? dir : dir + '/')
+
+/**
+ * PURE. Which roots to hide and which binds come back into each. A bind belongs to the DEEPEST root it is inside. A root nested in
+ * another is kept only when one of the outer root's binds brings it back (otherwise the outer tmpfs already hides it, and its binds
+ * belong to the outer root). A bind that IS a root is dropped (it would undo the hide); so is a bind under no root. A bind that
+ * CONTAINS a deeper root keeps that root, which is hidden again right after (roots go shallowest first).
+ */
+export function planContainment(roots: readonly string[], binds: readonly ContainBind[]): HiddenRoot[] {
+  const rs = [...new Set(roots.filter(r => r.startsWith('/') && r !== '/'))].sort((a, b) => a.length - b.length)
+  const ok = binds.filter(b => b.path.startsWith('/') && b.path !== '/' && !b.path.split('/').includes('..') && !rs.includes(b.path))
+  const kept: string[] = []
+  for (const r of rs) {
+    const outer = kept.filter(k => under(r, k)).at(-1)
+    if (!outer || ok.some(b => under(r, b.path) && !under(b.path, r) && under(b.path, outer))) kept.push(r)
+  }
+  return kept.map(root => ({
+    root,
+    binds: ok.filter(b => under(b.path, root) && kept.filter(k => under(b.path, k)).at(-1) === root)
+      .filter((b, i, all) => all.findIndex(o => o.path === b.path) === i)
+      .sort((a, b) => a.path.length - b.path.length || (a.mode === b.mode ? 0 : a.mode === 'rw' ? -1 : 1)),
+  }))
+}
+
+/**
+ * PURE. The mount steps of `contain`. Each root is parked (rbind) in a private stash under the run's own fresh /run, covered by an
+ * empty tmpfs, the binds are mounted back from the stash (each checked against its recorded id), and the stash goes. Must run after
+ * /run was replaced (the stash lives there) and before the per-directory hides.
+ */
+export function containSteps(roots: readonly HiddenRoot[]): string[] {
+  const steps: string[] = []
+  roots.forEach((h, i) => {
+    const s = `/run/.agr-stash-${i}`
+    steps.push(`mkdir -p ${s}`, `mount --rbind ${shq(h.root)} ${s}`, `mount -t tmpfs -o mode=0755 tmpfs ${shq(h.root)}`)
+    for (const b of h.binds) {
+      const p = shq(b.path), src = `${s}${shq(b.path.slice(h.root.length))}`
+      steps.push(b.kind === 'dir' ? `mkdir -p ${p}` : `mkdir -p ${shq(b.path.replace(/\/[^/]+$/, '') || '/')} && { [ -e ${p} ] || : > ${p}; }`)
+      steps.push(`mount --rbind ${src} ${p}`, ...idCheck(b.path, b.id))
+      if (b.mode === 'ro') steps.push(...[b.path, ...(b.submounts ?? [])].map(q => `mount -o remount,bind,ro ${shq(q)}`))
+    }
+    steps.push(`umount -l ${s}`, `rmdir ${s}`)
+  })
+  return steps
+}
 /** The descriptor numbers `--pass-fd` accepts (single digits: a POSIX shell can only redirect 0-9). */
 export const PASS_FD_MIN = 4
 export const PASS_FD_MAX = 9
@@ -104,7 +168,7 @@ export function submountsUnder(dir: string, table: string = readFileOr('/proc/se
 
 /** PURE. The read-only binds of `--ro-bind`. */
 export function roBindSteps(binds: readonly RoBind[]): string[] {
-  return binds.flatMap(b => [`mount --rbind ${shq(b.path)} ${shq(b.path)}`, ...[b.path, ...b.submounts].map(p => `mount -o remount,bind,ro ${shq(p)}`)])
+  return binds.flatMap(b => [`mount --rbind ${shq(b.path)} ${shq(b.path)}`, ...idCheck(b.path, b.id), ...[b.path, ...b.submounts].map(p => `mount -o remount,bind,ro ${shq(p)}`)])
 }
 
 /**
@@ -133,22 +197,10 @@ export function artifactRootSteps(a: ArtifactMounts): string[] {
   ]
 }
 
-export type HomeGuard = { home: string; writable: readonly string[]; masked: readonly string[] }
-
-/** PURE. Every writable/masked path must be the home itself or inside it; a path outside needs no mount (and one that is the home or above it would defeat the point). */
+/** PURE. Is `p` the home itself, inside it, or outside it (a lookalike prefix and a `..` are outside). */
 export function homeScope(home: string, p: string): 'inside' | 'home' | 'outside' {
   if (p === home) return 'home'
-  return p.startsWith(home.endsWith('/') ? home : home + '/') && !p.includes('/../') ? 'inside' : 'outside'
-}
-
-/** PURE. The mount steps for `homeReadOnly`. Order matters: home ro, then the carve-outs rw, then the masks ro again. */
-export function homeReadOnlySteps(h: HomeGuard): string[] {
-  const steps = [`mount --rbind ${shq(h.home)} ${shq(h.home)}`, `mount -o remount,bind,ro ${shq(h.home)}`]
-  const inside = (l: readonly string[]) => [...new Set(l)].filter(p => homeScope(h.home, p) === 'inside').sort((a, b) => a.length - b.length)
-  const writable = inside(h.writable)
-  for (const w of writable) steps.push(`mount --rbind ${shq(w)} ${shq(w)}`, `mount -o remount,bind,rw ${shq(w)}`)
-  for (const m of inside(h.masked)) if (writable.some(w => m === w || m.startsWith(w + '/'))) steps.push(`mount --rbind ${shq(m)} ${shq(m)}`, `mount -o remount,bind,ro ${shq(m)}`)
-  return steps
+  return p.startsWith(home.endsWith('/') ? home : home + '/') && !p.split('/').includes('..') ? 'inside' : 'outside'
 }
 
 /**
@@ -199,40 +251,45 @@ export function netnsInnerScript(uid: number, gid: number, ports: readonly numbe
     steps.push(`nft add rule inet agrun out ${fam} daddr '${l}' ct state new meta l4proto != '{ tcp, udp }' drop`)
   }
   steps.push(`nft add rule inet agrun out tcp dport '{ ${set} }' reject with tcp reset`)
-  // The real home read-only FIRST, with its few writable carve-outs; everything below mounts on top of it.
-  for (const g of hardening.homeReadOnly ?? []) steps.push(...homeReadOnlySteps(g))
+  // the run's own /proc (its pid namespace): the outer shell is not the namespace's init, so it is mounted here (was unshare --mount-proc)
+  steps.push('mount -t proc -o nosuid,nodev,noexec proc /proc')
+  const contain = hardening.contain ?? []
+  // Under a hidden root a per-path mount has nothing to land on (the tmpfs is empty) and nothing to protect: dropped.
+  const hiddenByRoot = (p: string): boolean => contain.some(h => under(p, h.root))
   // The real store read-only (a non-recursive bind would otherwise cover the tmpfs mounted below it).
-  for (const d of hardening.readOnly ?? []) steps.push(`mount --bind ${shq(d)} ${shq(d)}`, `mount -o remount,bind,ro ${shq(d)}`)
+  for (const d of (hardening.readOnly ?? []).filter(d => !hiddenByRoot(d))) steps.push(`mount --bind ${shq(d)} ${shq(d)}`, `mount -o remount,bind,ro ${shq(d)}`)
   // Before the hide steps on purpose: a bind of something under a hidden directory is covered again, never re-exposed.
-  steps.push(...roBindSteps(hardening.roBinds ?? []))
+  steps.push(...roBindSteps((hardening.roBinds ?? []).filter(b => !hiddenByRoot(b.path))))
   const art = hardening.artifact
-  if (art) steps.push(`mount --bind ${shq(art.exportDir)} ${shq(art.stage)}`)
+  if (art) steps.push(`mount --bind ${shq(art.exportDir)} ${shq(art.stage)}`, ...idCheck(art.stage, art.exportId))
   if (hardening.freshRun) {
     steps.push('T=$(mktemp -d /tmp/agr-oldrun.XXXXXX)', 'mount --rbind /run "$T"', 'mount -t tmpfs -o mode=0755 tmpfs /run')
     for (const k of hardening.keepUnderRun ?? []) if (/^\/run\/[\w./-]+$/.test(k) && !k.includes('..')) steps.push(`mkdir -p ${shq(k)}`, `mount --rbind "$T"${shq(k.slice(4))} ${shq(k)}`)
     steps.push('umount -l "$T"', 'rmdir "$T"')
-  }
+  } else if (contain.length) steps.push('mount -t tmpfs -o mode=0755 tmpfs /run') // the stashes need a private place
+  steps.push(...containSteps(contain))
   // a hidden dir under /run was just emptied away with the rest of /run: recreate its mount point first
-  for (const d of hide) steps.push(...(hardening.freshRun && d.startsWith('/run/') ? [`mkdir -p ${shq(d)}`] : []), `mount -t tmpfs -o mode=0700 tmpfs ${shq(d)}`)
-  for (const f of hardening.blind ?? []) steps.push(`mount --bind /dev/null ${shq(f)}`)
+  for (const d of hide.filter(d => !hiddenByRoot(d))) steps.push(...((hardening.freshRun || contain.length) && d.startsWith('/run/') ? [`mkdir -p ${shq(d)}`] : []), `mount -t tmpfs -o mode=0700 tmpfs ${shq(d)}`)
+  for (const f of (hardening.blind ?? []).filter(f => !hiddenByRoot(f))) steps.push(`mount --bind /dev/null ${shq(f)}`)
   if (art) steps.push(...artifactRootSteps(art))
   const unset = (hardening.unsetEnv ?? []).filter(n => /^[A-Za-z_][A-Za-z0-9_]*$/.test(n))
   const fds = (hardening.passFds ?? []).filter(n => Number.isInteger(n) && n >= PASS_FD_MIN && n <= PASS_FD_MAX)
   // The numbers between the passed ones hold the launcher's /dev/null fillers: closed for the command too.
   const gaps = fds.length ? Array.from({ length: Math.max(...fds) - PASS_FD_MIN + 1 }, (_, i) => PASS_FD_MIN + i).filter(n => !fds.includes(n)) : []
   const close = (list: readonly number[]): string => list.map(n => `${n}<&-`).join(' ')
-  // An artefact run that cannot be set up refuses with 75; the marker lets the launcher say the refusal as the LAST stderr line.
-  const fail = (why: string): string => art
-    ? `{ echo "agentop run: ${why}; refusing to start" >&2; : > ${shq(art.refusedMarker)}; exit 75; }`
-    : `{ echo "agentop run: ${why}; refusing to start" >&2; exit 126; }`
+  // The setup reports on SETUP_STATUS_FD, which only it holds: `refused` on failure, `ok` right before the command starts (D·R1.1 M1).
+  const status = (word: 'ok' | 'refused'): string => `{ echo ${word} >&${SETUP_STATUS_FD}; } 2>/dev/null`
+  // An artefact run that cannot be set up refuses with 75; the launcher says the refusal as the LAST stderr line.
+  const fail = (why: string): string => `{ echo "agentop run: ${why}; refusing to start" >&2; ${status('refused')}; exit ${art ? 75 : 126}; }`
   const setup = [
     'while ! ip link show tap0 >/dev/null 2>&1 && [ "$i" -lt 200 ]; do i=$((i+1)); sleep 0.05; done',
     'ip link set lo up',
-    `${steps.join(' && ')} || ${fail('could not install the network firewall')}`,
+    `${steps.join(' && ')} || ${fail(contain.length ? 'could not install the network firewall or hide the owner\'s files' : 'could not install the network firewall')}`,
     art ? `cd -- ${shq(art.workdir === '.' ? ARTIFACT_WORK : `${ARTIFACT_WORK}/${art.workdir}`)} || ${fail('could not enter the artefact working directory')}`
-      : 'cd -- "$d" || { echo "agentop run: could not re-enter the working directory" >&2; exit 126; }',
+      : `cd -- "$d" || ${fail('could not re-enter the working directory')}`,
     ...(art ? ['unset OLDPWD'] : []),
     ...(unset.length ? [`unset ${unset.join(' ')}`] : []),
+    status('ok'),
   ]
   return [
     'i=0',
@@ -242,7 +299,8 @@ export function netnsInnerScript(uid: number, gid: number, ports: readonly numbe
     'trap \'if [ -n "$p" ]; then kill -TERM "$p" 2>/dev/null; else exit 143; fi\' TERM INT HUP',
     // passed descriptors are closed around every setup helper and restored for the command
     ...(fds.length ? ['{', ...setup, `} ${close(fds)}`] : setup),
-    'exec 3<&0',
+    // replaces SETUP_STATUS_FD: from here on nothing in the run holds the status channel
+    `exec ${SETUP_STATUS_FD}<&0`,
     `env --default-signal=INT,TERM,QUIT,HUP unshare --user --map-user=${uid} --map-group=${gid} -- "$@" <&3 3<&-${gaps.length ? ` ${close(gaps)}` : ''} &`,
     'p=$!',
     // the waiting shell must not hold the command's descriptors (a socket or pipe would never be seen closed)
@@ -318,13 +376,6 @@ export function socketDirs(uid: number, home: string, tmpRoot = '/tmp', mntRoot 
 export const RUN_KEEP: readonly string[] = ['/run/systemd/resolve', '/run/resolvconf']
 
 /**
- * Real-home paths a run legitimately writes: NONE. The bun install cache used to be one, but bun installs `node_modules` by HARDLINK from
- * it (nlink up to 32, shared with every other worktree), so a write through the carve-out changed code the owner runs elsewhere. A run
- * gets a private cache in its own throwaway home instead (`BUN_INSTALL_CACHE_DIR`, set by `buildThrowawayEnv`).
- */
-export const HOME_WRITABLE_CARVEOUTS: readonly string[] = []
-
-/**
  * IO. Every `node_modules` directory at or under `root` (bounded depth, never descending into one, `.git` skipped). They are the
  * hardlink farm of the bun cache: the same inode is named in the cache and in other worktrees, so a path-based read-only mount of
  * the OTHER names does not protect it. Returned as real paths.
@@ -349,60 +400,54 @@ export function nodeModulesDirs(root: string, maxDepth = 4): string[] {
   return out
 }
 
+const realOf = (p: string): string => { try { return realpathSync(p) } catch { return p } }
+
 /**
- * IO. The git work tree `cwd` is in and its common git dir, for the writable carve-out (a `git commit` in the worktree writes objects, refs,
- * the index and logs under the common dir). `hooks` and `config` of the common dir are masked read-only again: they are code / settings the
- * owner's next git command in that repo would run; `info` (grafts) and `refs/replace` rewrite history for every worktree. Nothing when `cwd` is not in a repo, or when the repo root is the home (or above it).
+ * IO (repoCarveOuts keeps its historical name). The repository a directory is in: its work tree, its COMMON git dir (objects, refs, hooks, config shared by every worktree) and
+ * the node_modules farms of the work tree. null outside a repository.
  */
-export function repoCarveOuts(cwd: string, home: string): { writable: string[]; masked: string[] } {
-  const real = (p: string): string => { try { return realpathSync(p) } catch { return p } }
+export function repoCarveOuts(cwd: string): { top: string; common: string | null; farms: string[] } | null {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')))
   const git = (a: string[]): string => { try { return spawnSync('git', ['-C', cwd, ...a], { encoding: 'utf8', env, timeout: 5000 }).stdout.trim() } catch { return '' } }
   const top = git(['rev-parse', '--show-toplevel'])
-  if (!top) return { writable: [], masked: [] }
+  if (!top) return null
   const common = git(['rev-parse', '--git-common-dir'])
-  const commonAbs = common ? real(common.startsWith('/') ? common : join(cwd, common)) : ''
-  if (homeScope(home, real(top)) !== 'inside') return { writable: [], masked: [] } // the home itself (or a repo above it): opening it would defeat the guard
-  const writable = [real(top), ...(commonAbs ? [commonAbs] : [])].filter(p => homeScope(home, p) === 'inside')
-  // node_modules is the bun cache's hardlink farm (shared inodes): read-only, so no write reaches another worktree or the cache
-  // refs/replace and info/ (info/grafts) rewrite the history EVERY worktree of the repo sees: read-only too. refs/replace is created empty when
-  // absent (git tolerates it) because a path that does not exist cannot be bind-mounted, and git would create it on the first `git replace`.
-  // info/ is created the same way: a common dir without it (git init makes info/exclude, a hand-built or pruned one may not) would leave
-  // nothing to mask, and the run could create info/ and plant info/grafts in the writable common dir.
-  if (commonAbs) { for (const d of [join('refs', 'replace'), 'info']) { try { mkdirSync(join(commonAbs, d), { recursive: true }) } catch {} } }
-  const commonMasks = commonAbs ? ['hooks', 'config', 'info', join('refs', 'replace')].map(n => join(commonAbs, n)).filter(existsSync) : []
-  return { writable, masked: [...commonMasks, ...nodeModulesDirs(real(top)).map(real)] }
+  return { top: realOf(top), common: common ? realOf(common.startsWith('/') ? common : join(cwd, common)) : null, farms: nodeModulesDirs(realOf(top)).map(realOf) }
 }
 
 /**
- * IO. The `homeReadOnly` hardening for a run: the real home, minus the run's own dir, the worktrees it works in and the listed caches.
- * Test seam: `AGENTISTICS_RUN_EXTRA_PROTECTED_HOMES=/tmp/a:/tmp/b` protects those directories exactly like the home (a test cannot
- * write the real ~/.claude); it can only ADD a protected tree, never remove one.
+ * IO. The roots R2 hides: the account's home (passwd, never $HOME), /tmp, and every Windows profile directory WSL mounts
+ * (/mnt/<drive>/Users: .ssh, .aws, browser profiles). Test seam: `AGENTISTICS_RUN_EXTRA_PROTECTED_HOMES=/tmp/a:/tmp/b` hides those
+ * directories exactly like the home (a test cannot plant a file in the real ~/.ssh); it can only ADD a hidden tree, never remove one.
  */
-export function persistenceGuard(runHome: string, cwds: readonly string[], home: string = homeOf(), env: Record<string, string | undefined> = process.env): HomeGuard[] {
-  const real = (p: string): string => { try { return realpathSync(p) } catch { return p } }
-  const extra = (env.AGENTISTICS_RUN_EXTRA_PROTECTED_HOMES ?? '').split(':').filter(d => d.startsWith('/') && !d.includes('/../') && existsSync(d)).map(real)
-  return [...new Set([real(home), ...extra])].map(h => {
-    const repos = cwds.map(c => repoCarveOuts(c, h))
-    const writable = [real(runHome), ...HOME_WRITABLE_CARVEOUTS.map(c => join(h, c)).filter(existsSync).map(real), ...repos.flatMap(r => r.writable)]
-    return { home: h, writable: writable.filter(p => homeScope(h, p) === 'inside'), masked: repos.flatMap(r => r.masked) }
-  })
+export function containmentRoots(home: string = homeOf(), env: Record<string, string | undefined> = process.env, tmpRoot = '/tmp', mntRoot = '/mnt'): string[] {
+  const isDir = (d: string): boolean => { try { return statSync(d).isDirectory() } catch { return false } }
+  const extra = (env.AGENTISTICS_RUN_EXTRA_PROTECTED_HOMES ?? '').split(':').filter(d => d.startsWith('/') && !d.split('/').includes('..') && isDir(d))
+  let users: string[] = []
+  try { users = readdirSync(mntRoot).map(d => join(mntRoot, d, 'Users')) } catch {}
+  return [...new Set([home, ...extra, tmpRoot, ...users].filter(isDir).map(realOf))].filter(r => r !== '/')
 }
 
+/** Toolchain installs that live under a home and that a run needs read-only once the home is hidden (`--ro-bind` done by the runner itself). */
+export const TOOLCHAIN_ROOTS: readonly string[] = ['.bun', '.volta', '.nvm', '.fnm', '.local/share/fnm', '.deno', '.proto', '.rustup', '.pyenv', '.asdf', '.cargo/bin', 'go/bin']
+
 /**
- * IO. `node_modules` farms under a cwd's repo (or the cwd itself) that sit OUTSIDE every guarded home: the home mounts do not reach them,
- * and a hardlink from the bun cache is just as shared there. They are bound read-only like the real store.
+ * IO. What the run's own programs need from the hidden homes, read-only: the known toolchain roots that exist, every `PATH` directory
+ * under a hidden root, and the directory of each executable in `executables` (the runner itself, the command) when it lives there.
+ * `allowed` is the `--ro-bind` denylist (a home, a secret, assistant data): a PATH entry such as ~/.kimi-code/bin is left out.
  */
-export function outsideNodeModules(cwds: readonly string[], guards: readonly HomeGuard[]): string[] {
-  const real = (p: string): string => { try { return realpathSync(p) } catch { return p } }
-  const out = new Set<string>()
-  for (const c of cwds) {
-    const r = real(c)
-    const top = (() => { try { return spawnSync('git', ['-C', r, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', timeout: 5000, env: Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_'))) }).stdout.trim() } catch { return '' } })()
-    for (const d of nodeModulesDirs(real(top || r)).map(real)) if (!guards.some(g => homeScope(g.home, d) !== 'outside')) out.add(d)
-  }
-  return [...out]
+export function toolchainBinds(roots: readonly string[], homes: readonly string[], pathVar: string, executables: readonly string[], allowed: (p: string) => boolean): string[] {
+  const isDir = (d: string): boolean => { try { return statSync(d).isDirectory() } catch { return false } }
+  const inRoot = (p: string): boolean => roots.some(r => under(p, r) && p !== r)
+  const cands = [
+    ...homes.flatMap(h => TOOLCHAIN_ROOTS.map(t => join(h, t))),
+    ...pathVar.split(':').filter(d => d.startsWith('/')),
+    ...executables.filter(Boolean).map(e => realOf(e).replace(/\/[^/]+$/, '')),
+  ].filter(isDir).map(realOf).filter(p => inRoot(p) && allowed(p))
+  const uniq = [...new Set(cands)].sort((a, b) => a.length - b.length)
+  return uniq.filter((p, i) => !uniq.slice(0, i).some(q => under(p, q)))
 }
+
 
 /** The account's home as the system records it: `$HOME` may be a throwaway (a run started from inside a run), the passwd entry may not. */
 export function homeOf(): string {
@@ -412,7 +457,7 @@ export function homeOf(): string {
 }
 
 /** IO. Everything the inner script must cover besides the network: see NetnsHardening. Resolved to real paths, de-duplicated. */
-export function netnsHardening(realDataDir: string, uid: number, home: string = homedir(), env: Record<string, string | undefined> = process.env, extraHide: readonly string[] = [], tmpRoot = '/tmp', homeReadOnly?: readonly HomeGuard[]): { hide: string[]; hardening: NetnsHardening } {
+export function netnsHardening(realDataDir: string, uid: number, home: string = homedir(), env: Record<string, string | undefined> = process.env, extraHide: readonly string[] = [], tmpRoot = '/tmp', contain?: readonly HiddenRoot[]): { hide: string[]; hardening: NetnsHardening } {
   const real = (p: string): string => { try { return realpathSync(p) } catch { return p } }
   const isDir = (d: string): boolean => { try { return statSync(d).isDirectory() } catch { return false } }
   const freshRun = isDir('/run')
@@ -421,7 +466,7 @@ export function netnsHardening(realDataDir: string, uid: number, home: string = 
   const covered = (f: string): boolean => hide.some(h => f === h || f.startsWith(h + '/')) || (freshRun && f.startsWith('/run/'))
   const blind = [...new Set(socketCandidates(uid, home, realDataDir, env).map(real))].filter(f => !covered(f))
   const readOnly = (() => { try { return statSync(realDataDir).isDirectory() ? [real(realDataDir)] : [] } catch { return [] } })()
-  return { hide, hardening: { homeReadOnly, readOnly, blind, freshRun, keepUnderRun: RUN_KEEP.filter(isDir), unsetEnv: ['DBUS_SESSION_BUS_ADDRESS', 'SSH_AUTH_SOCK', 'GPG_AGENT_INFO', 'DOCKER_HOST', 'WSL_INTEROP', 'WSL2_GUI_APPS_ENABLED'] } }
+  return { hide, hardening: { contain, readOnly, blind, freshRun, keepUnderRun: RUN_KEEP.filter(isDir), unsetEnv: ['DBUS_SESSION_BUS_ADDRESS', 'SSH_AUTH_SOCK', 'GPG_AGENT_INFO', 'DOCKER_HOST', 'WSL_INTEROP', 'WSL2_GUI_APPS_ENABLED'] } }
 }
 
 /**
@@ -477,7 +522,28 @@ export function pollHostAddresses(pid: number, known: Set<string>, list: () => s
  * util-linux 2.37's --kill-child leaves SIGTERM/SIGINT IGNORED in the child (measured: SigIgn 0x4002), so nothing in the run could be stopped.
  */
 export function netnsArgv(argv: readonly string[], uid: number, gid: number, ports: readonly number[] = NETNS_BLOCKED_PORTS, hostAddrs: readonly string[] = [], hide: readonly string[] = [], hardening: NetnsHardening = {}): string[] {
-  return ['unshare', '--map-root-user', '--net', '--mount', '--pid', '--fork', '--mount-proc', '--', 'env', '--default-signal=INT,TERM,QUIT,HUP', 'setpriv', '--pdeathsig', 'SIGKILL', 'sh', '-c', netnsInnerScript(uid, gid, ports, hostAddrs, hide, hardening), NETNS_MARKER, ...argv]
+  return ['unshare', '--map-root-user', '--net', '--mount', '--pid', '--', 'env', '--default-signal=INT,TERM,QUIT,HUP', 'sh', '-c', netnsOuterScript(hardening.passFds ?? []), `${NETNS_MARKER}-outer`,
+    netnsInnerScript(uid, gid, ports, hostAddrs, hide, hardening), ...argv]
+}
+
+/**
+ * PURE. The process that waits for the run (D·R1.1 M2). `unshare --fork` kept every inherited descriptor open in its waiting parent for
+ * the whole run (a passed listening socket, the setup status pipe). This shell starts the inner script as its first child (the pid
+ * namespace's init), then CLOSES its own copies of the status descriptor and every passed one, and only then waits.
+ */
+export function netnsOuterScript(passFds: readonly number[]): string {
+  const fds = [SETUP_STATUS_FD, ...passFds.filter(n => Number.isInteger(n) && n >= PASS_FD_MIN && n <= PASS_FD_MAX)]
+  return [
+    's=$1; shift',
+    // a background child starts with SIGINT/SIGQUIT ignored (no job control): reset them, or the inner shell's traps cannot take them
+    `setpriv --pdeathsig SIGKILL env --default-signal=INT,TERM,QUIT,HUP sh -c "$s" ${NETNS_MARKER} "$@" &`,
+    'p=$!',
+    `exec ${fds.map(n => `${n}>&-`).join(' ')}`,
+    'trap \'kill -TERM "$p" 2>/dev/null\' TERM INT HUP',
+    'wait "$p"; rc=$?',
+    'while kill -0 "$p" 2>/dev/null; do wait "$p"; rc=$?; done',
+    'exit "$rc"',
+  ].join('\n')
 }
 
 /**
