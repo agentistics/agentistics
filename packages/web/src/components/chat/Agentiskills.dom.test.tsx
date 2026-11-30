@@ -185,6 +185,16 @@ test('running pill: title · em execução · stage (n/m), then a calm check', a
   expect(host.querySelector('.ags-ring')).toBeNull()
 })
 
+test('running pill with no stage reported (owner 29/11): "em execução · há N min", no dashes, no "começando"', async () => {
+  const since = new Date(Date.now() - 7 * 60_000 - 5_000).toISOString()
+  await mount(<M.PackRunPill active={{ packId: 'site-builder', title: 'Sites 3D e animados', by: 'leader', of: 3, done: false, since }} card={PACKS[0]} lang="pt" />)
+  expect(host.textContent).toContain('Sites 3D e animados · em execução · há 7 min')
+  expect(host.textContent).not.toContain('começando')
+  expect(host.querySelector('.ags-dots')).toBeNull()
+  await act(async () => { root!.render(<M.PackRunPill active={{ packId: 'site-builder', title: 'Sites 3D e animados', by: 'leader', of: 3, done: false }} card={PACKS[0]} lang="pt" />) })
+  expect(host.querySelector('.txt')!.textContent).toBe('Sites 3D e animados · em execução')
+})
+
 test('badge names the running pack', async () => {
   await mount(<M.PackBadge packs={[{ packId: 'site-builder', title: 'Sites 3D e animados', done: false }]} lang="pt" />)
   expect(host.querySelector('[data-pack-badge]')!.getAttribute('aria-label')).toBe('Rodando: Sites 3D e animados')

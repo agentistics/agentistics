@@ -66,7 +66,9 @@ describe('C4 — no observed act in review / PR is no step, never "0% · lendo a
     const r = live()
     const cards = all(r).filter(d => d.stage === 'leader' || d.stage === 'merge')
     expect(cards.length).toBeGreaterThan(0)
-    expect(cards.filter(d => d.step !== null).map(d => d.key)).toEqual([])
+    // QUADRO.ESTADO-REAL: the one observed act a record-less review has is the leader writing on it after the handback
+    // (step 1, `leader-note`). Anything else would be a step nobody observed.
+    expect(cards.filter(d => d.step !== null && !(d.stage === 'leader' && d.step === 1 && d.stepSignal === 'leader-note')).map(d => d.key)).toEqual([])
   })
 })
 

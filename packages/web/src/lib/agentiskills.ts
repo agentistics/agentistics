@@ -45,7 +45,9 @@ const PT = {
   'agentiskills.declineText': 'Agora não — siga sem «{title}».',
   'agentiskills.running': 'em execução',
   'agentiskills.done': 'concluída',
-  'agentiskills.starting': 'começando',
+  'agentiskills.elapsed.now': 'agora mesmo',
+  'agentiskills.elapsed.min': 'há {n} min',
+  'agentiskills.elapsed.h': 'há {h} h {m} min',
   'agentiskills.by.user': 'escolhida por você',
   'agentiskills.by.agent': 'escolhida pelo agente',
   'agentiskills.by.leader': 'escolhida pelo líder',
@@ -89,7 +91,9 @@ const EN: Record<SkillKey, string> = {
   'agentiskills.declineText': 'Not now — go on without «{title}».',
   'agentiskills.running': 'running',
   'agentiskills.done': 'done',
-  'agentiskills.starting': 'starting',
+  'agentiskills.elapsed.now': 'just now',
+  'agentiskills.elapsed.min': '{n} min ago',
+  'agentiskills.elapsed.h': '{h} h {m} min ago',
   'agentiskills.by.user': 'picked by you',
   'agentiskills.by.agent': 'picked by the agent',
   'agentiskills.by.leader': 'picked by the leader',
@@ -184,7 +188,7 @@ export function promptActRequest<E extends object>(id: string, text: string, ext
 // ---- the suggestion card (0.2 §B) ------------------------------------------------------------------------------
 
 export interface PackSuggestion { packId: string; reason: string; at: string; card: PackCard | null; answer?: 'accepted' | 'declined' }
-export interface PackActive { packId: string; title: string; by: 'user' | 'agent' | 'leader'; stage?: string; index?: number; of: number; done: boolean }
+export interface PackActive { packId: string; title: string; by: 'user' | 'agent' | 'leader'; stage?: string; index?: number; of: number; done: boolean; since?: string }
 export interface SessionPacks { suggestions: PackSuggestion[]; active: PackActive[] }
 
 export function parseSessionPacks(raw: unknown): SessionPacks {
@@ -223,20 +227,38 @@ export function answerText(title: string, accepted: boolean, lang: SkillLang): s
 
 // ---- the running pill (0.2 §C) ---------------------------------------------------------------------------------
 
+/** `stage` is '' when there is nothing true to say after the status (the pill then draws no trailing " · "). */
 export interface PillParts { title: string; status: string; stage: string; dots: ('on' | 'cur' | '')[] }
 
-export function pillParts(a: PackActive, lang: SkillLang): PillParts {
+/** "há 12 min" / "12 min ago" since `since`; '' when the instant is unknown. Minutes round DOWN, never ahead. */
+export function elapsedLabel(since: string | undefined, nowMs: number, lang: SkillLang): string {
+  const t = since ? Date.parse(since) : NaN
+  if (!Number.isFinite(t)) return ''
+  const min = Math.max(0, Math.floor((nowMs - t) / 60_000))
+  if (min < 1) return skillText(lang, 'agentiskills.elapsed.now')
+  if (min < 60) return skillText(lang, 'agentiskills.elapsed.min', { n: String(min) })
+  return skillText(lang, 'agentiskills.elapsed.h', { h: String(Math.floor(min / 60)), m: String(min % 60) })
+}
+
+/**
+ * What the running pill says — and it never claims progress nobody reported (owner 29/11: the pill sat on
+ * "começando" over five empty dashes for an hour while the work went on). No stage reported yet → "em execução" +
+ * the elapsed time and NO dashes (an empty track reads as "stuck at zero", which is a measurement we do not have);
+ * a stage reported → "<stage> (n/m)" with the track; done → the dashes that were actually reached, all of them only
+ * when the last stage was reported.
+ */
+export function pillParts(a: PackActive, lang: SkillLang, nowMs: number = Date.now()): PillParts {
   const of = Math.max(0, a.of)
+  const i = a.index && a.index > 0 && a.stage ? Math.min(a.index, of || a.index) : 0
+  const track = (cur: boolean) => i === 0 ? [] : Array.from({ length: of }, (_, k) => (k < i - 1 || (!cur && k === i - 1) ? 'on' : cur && k === i - 1 ? 'cur' : '') as 'on' | 'cur' | '')
   if (a.done) {
-    return { title: a.title, status: skillText(lang, 'agentiskills.done'), stage: `${a.stage ?? ''} ✓`.trim(), dots: Array.from({ length: of }, () => 'on' as const) }
+    return { title: a.title, status: skillText(lang, 'agentiskills.done'), stage: a.stage && i ? `${a.stage} ✓` : '', dots: track(false) }
   }
-  const i = a.index && a.index > 0 ? a.index : 0
-  const stage = a.stage && i ? `${a.stage} (${i}/${of})` : skillText(lang, 'agentiskills.starting')
   return {
     title: a.title,
     status: skillText(lang, 'agentiskills.running'),
-    stage,
-    dots: Array.from({ length: of }, (_, k) => (k < i - 1 ? 'on' : k === i - 1 ? 'cur' : '') as 'on' | 'cur' | ''),
+    stage: i ? `${a.stage} (${i}/${of})` : elapsedLabel(a.since, nowMs, lang),
+    dots: track(true),
   }
 }
 

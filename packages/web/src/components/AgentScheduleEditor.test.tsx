@@ -9,25 +9,29 @@ const NOW = Date.parse('2026-11-02T12:00:00Z')
 const sched: AgentSchedule = { enabled: true, days: { mon: { windows: [{ from: '09:00', to: '12:00' }, { from: '22:00', to: '02:00' }], maxDailyPct: 20 } } }
 const limits: PlanLimits = { harness: 'claude', account: 'acc_1', plan: 'Max 5x', source: 'claude-usage-api', updatedAt: NOW, windows: [{ kind: 'week', usedPct: 30, resetsAt: NOW + 86_400_000 }] }
 
-describe('AgentScheduleEditor', () => {
+describe('AgentScheduleEditor (CONTAS.AGENDA-GRADE: Grade | Digitar over one draft)', () => {
   const html = renderToStaticMarkup(<AgentScheduleEditor draft={sched} onChange={() => {}} who="Claude Code · Vini" lang="pt"
     view={{ reason: 'outside-window', on: false, dayUsedPct: 4, maxDailyPct: 20 }} />)
-  test('seven day chips, the selected one pressed', () => {
-    expect(html.match(/data-agent-day="/g)?.length).toBe(7)
-    expect(html).toContain('aria-pressed="true" data-agent-day="mon"')
-    expect(html).toContain('aria-pressed="false" data-agent-day="tue"')
+  test('Grade is the default tab: 7 × 24 hour cells, the overnight tail painted on Tuesday', () => {
+    expect(html).toContain('data-agent-schedule-tabs="grade"')
+    expect(html.match(/data-grid-cell/g)?.length).toBe(7 * 24)
+    expect(html).toContain('data-d="1" data-h="1" data-on="on"')
   })
-  test('windows, the midnight crossing, the ceiling and the copy action of a selected day', () => {
-    expect(html.match(/data-agent-window/g)?.length).toBe(2)
-    expect(html).toContain('value="22:00"')
-    expect(html).toContain('termina no dia seguinte')
-    expect(html).toContain('value="20"')
-    expect(html).toContain('% da semana')
+  const typed = renderToStaticMarkup(<AgentScheduleEditor draft={sched} onChange={() => {}} who="x" lang="pt" initialTab="digitar" />)
+  test('Digitar: windows, the midnight crossing, the ceiling and the copy action of a selected day', () => {
+    expect(typed.match(/data-agent-window/g)?.length).toBe(2)
+    expect(typed).toContain('value="22:00"')
+    expect(typed).toContain('termina no dia seguinte')
+    expect(typed).toContain('value="20"')
+    expect(typed).toContain('% da semana')
+    expect(typed).toContain('data-agent-copy="mon"')
+    expect(typed.match(/data-agent-day-row="/g)?.length).toBe(7)
   })
   test('English', () => {
     const en = renderToStaticMarkup(<AgentScheduleEditor draft={sched} onChange={() => {}} who="x" lang="en" />)
     expect(en).toContain('Stop agents when the week reaches')
     expect(en).toContain('Mon')
+    expect(en).toContain('>Grid<')
   })
 })
 
@@ -95,27 +99,30 @@ describe('F2: the popup row shows the off-by-schedule reason', () => {
 
 describe('all day + weekly ceiling in the editor', () => {
   const full: AgentSchedule = { enabled: true, maxWeeklyPct: 60, days: { mon: { windows: [{ from: '09:00', to: '18:00' }], allDay: true, maxDailyPct: 20 } } }
-  const html = renderToStaticMarkup(<AgentScheduleEditor draft={full} onChange={() => {}} who="x" lang="pt"
+  const html = renderToStaticMarkup(<AgentScheduleEditor draft={full} onChange={() => {}} who="x" lang="pt" initialTab="digitar"
     view={{ reason: 'in-window', on: true, dayUsedPct: 4, weekUsedPct: 30, maxDailyPct: 20, maxWeeklyPct: 60 }} />)
-  test('all-day hides the time inputs and the add-window button, keeps the daily ceiling', () => {
-    expect(html).toContain('data-agent-allday="mon"')
-    expect(html).not.toContain('data-agent-window')
-    expect(html).not.toContain('type="time"')
-    expect(html).not.toContain('>janela<')
+  test('all day is listed as 00:00 às 23:59 with the "Dia inteiro" pill, and keeps the daily ceiling', () => {
+    expect(html).toContain('data-agent-allday-pill')
+    expect(html).toContain('value="00:00"')
+    expect(html).toContain('value="23:59"')
+    expect(html).not.toContain('data-agent-allday="mon"')
     expect(html).toContain('value="20"')
     expect(html).toContain('Gastar no máximo')
     expect(html).toContain('% da semana neste dia')
   })
-  test('F1: no "00:00 – 24:00" beside the chip, and the summary says "dia inteiro"', () => {
-    expect(html).not.toContain('00:00 – 24:00')
+  test('F1: no "00:00 – 24:00", and the Resumo says "dia inteiro"', () => {
+    expect(html).not.toContain('24:00')
     expect(html).toContain('data-agent-schedule-line')
-    expect(html).toContain('seg: dia inteiro')
-    expect(html).toContain('aria-pressed="true" data-agent-allday="mon"')
+    expect(html).toContain('segunda, dia inteiro.')
   })
-  test('weekly ceiling field above the days, with the live reading', () => {
-    expect(html.indexOf('data-agent-weekly-cap')).toBeLessThan(html.indexOf('data-agent-day-editor'))
+  test('weekly ceiling field under the Resumo, with the live reading', () => {
+    expect(html.indexOf('data-agent-schedule-line')).toBeLessThan(html.indexOf('data-agent-weekly-cap'))
     expect(html).toContain('Parar os agentes quando a semana chegar a')
     expect(html).toContain('value="60"')
     expect(html).toContain('semana em 30% agora')
+  })
+  test('override on: the schedule is said to be ignored and kept', () => {
+    const o = renderToStaticMarkup(<AgentScheduleEditor draft={full} onChange={() => {}} who="x" lang="pt" muted overridden />)
+    expect(o).toContain('A agenda está sendo ignorada enquanto “Sobrescrever” estiver ligado. Ela fica guardada.')
   })
 })

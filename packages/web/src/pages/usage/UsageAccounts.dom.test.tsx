@@ -267,7 +267,8 @@ describe('the agent use in the account editor (CONTAS.AGENDA-SALVAR)', () => {
   test('the switches, the schedule and the nickname go in ONE PATCH, at Save', async () => {
     const dialog = await openEditor()
     act(() => sw(dialog, 'Override the schedule').click())
-    act(() => (dialog.querySelector('[data-agent-day="sat"]') as HTMLButtonElement).click())
+    act(() => (dialog.querySelector('[role=tab][data-segment="digitar"]') as HTMLButtonElement).click())
+    act(() => sw(dialog, 'Saturday').click())
     const input = dialog.querySelector('input[maxlength="40"]') as HTMLInputElement
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Work')
@@ -299,7 +300,8 @@ describe('the agent use in the account editor (CONTAS.AGENDA-SALVAR)', () => {
   test('leaving with changes lists WHAT changed; Discard closes without writing', async () => {
     const dialog = await openEditor()
     act(() => sw(dialog, 'Schedule').click())
-    act(() => (dialog.querySelector('[data-agent-day="sat"]') as HTMLButtonElement).click())
+    act(() => (dialog.querySelector('[role=tab][data-segment="digitar"]') as HTMLButtonElement).click())
+    act(() => sw(dialog, 'Saturday').click())
     await flush()
     expect(dialog.querySelector('[data-drawer-unsaved]')?.textContent).toBe('2 unsaved changes')
     act(() => (dialog.querySelector('button[aria-label="Close"]') as HTMLButtonElement).click())

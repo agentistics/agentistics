@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import {
   AGENTISKILLS_TEXT, addDisabled, addLabel, answerText, byLine, keptChips, parseCatalog, parseSessionPacks,
-  pillParts, placeSuggestions, promptActRequest, selectionSummary, skillText, toggleDraft, type PackCard,
+  elapsedLabel, pillParts, placeSuggestions, promptActRequest, selectionSummary, skillText, toggleDraft, type PackCard,
 } from './agentiskills'
 
 const card = (id: string): PackCard => ({ id, title: `T ${id}`, oneLiner: 'o', canDo: ['a'], proofs: [], stages: ['A', 'B', 'C'], status: 'ready' })
@@ -83,8 +83,25 @@ describe('running pill', () => {
     expect(p.stage).toBe('Paleta e movimento (3/5)')
     expect(p.dots).toEqual(['on', 'on', 'cur', '', ''])
   })
-  test('loaded, no stage yet', () => {
-    expect(pillParts({ packId: 'a1', title: 'T', by: 'agent', of: 5, done: false }, 'pt').stage).toBe('começando')
+  test('loaded, no stage yet (owner 29/11): "em execução" + elapsed time, and NO empty dashes — never "começando" forever', () => {
+    const since = '2026-11-29T14:04:20.000Z', t0 = Date.parse(since)
+    const p = pillParts({ packId: 'character-3d', title: 'Personagens e objetos 3D', by: 'user', of: 5, done: false, since }, 'pt', t0 + 12 * 60_000 + 59_000)
+    expect(p.status).toBe('em execução')
+    expect(p.stage).toBe('há 12 min')
+    expect(p.dots).toEqual([])
+    expect(pillParts({ packId: 'a1', title: 'T', by: 'agent', of: 5, done: false, since }, 'en', t0 + 20_000).stage).toBe('just now')
+    expect(pillParts({ packId: 'a1', title: 'T', by: 'agent', of: 5, done: false, since }, 'pt', t0 + 65 * 60_000).stage).toBe('há 1 h 5 min')
+    expect(pillParts({ packId: 'a1', title: 'T', by: 'agent', of: 5, done: false, since }, 'en', t0 + 3 * 60_000).stage).toBe('3 min ago')
+    // no load time (an older engine): the status alone, still no dashes
+    expect(pillParts({ packId: 'a1', title: 'T', by: 'agent', of: 5, done: false }, 'pt')).toMatchObject({ stage: '', dots: [] })
+    // an index without a stage name is not a report
+    expect(pillParts({ packId: 'a1', title: 'T', by: 'agent', index: 2, of: 5, done: false }, 'pt').dots).toEqual([])
+    expect(elapsedLabel('garbage', t0, 'pt')).toBe('')
+  })
+  test('closed by the session ending with no stage ever reported: done, no fake full track', () => {
+    expect(pillParts({ packId: 'a1', title: 'T', by: 'agent', of: 5, done: true }, 'pt')).toMatchObject({ status: 'concluída', stage: '', dots: [] })
+    const part = pillParts({ packId: 'a1', title: 'T', by: 'agent', stage: 'Modelagem', index: 2, of: 5, done: true }, 'pt')
+    expect(part.dots).toEqual(['on', 'on', '', '', ''])
   })
   test('done: calm check', () => {
     const p = pillParts({ packId: 'a1', title: 'T', by: 'agent', stage: 'Aprovado', index: 5, of: 5, done: true }, 'pt')

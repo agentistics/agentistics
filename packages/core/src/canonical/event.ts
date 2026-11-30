@@ -852,8 +852,11 @@ export interface EventData {
 
 /** J.5 D1b: who put the pack to work — the person (chip / [Usar]), the agent itself, or the leader that opened the worker. */
 export interface PackLoadedData { packId: string; by: 'user' | 'agent' | 'leader' }
-/** J.7 §C: a PUBLIC stage name from the catalog (`stages`), 1-based `index` of `of`. */
-export interface PackStageData { packId: string; stage: string; index: number; of: number }
+/**
+ * J.7 §C: a PUBLIC stage name from the catalog (`stages`), 1-based `index` of `of`. `from` = the worker session whose
+ * report rolled up onto this (leader's) session — a leader that delegated the pack's work sees its worker's stage.
+ */
+export interface PackStageData { packId: string; stage: string; index: number; of: number; from?: string }
 export interface PackDoneData { packId: string; reason: 'last-stage' | 'session-ended' }
 export interface PackAnswerData { packId: string }
 

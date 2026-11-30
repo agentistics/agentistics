@@ -10,7 +10,7 @@
  */
 
 import {
-  activityState, type ActivitySignal, humanizeAction, inPublishedPeriod, isLiveState, liveCapOmitted, type LiveCutFacts, liveComparator, LIVE_PERIOD_DEFAULT, LIVE_SORT_DEFAULT, liveTabCounts, liveTabMatches, plainLeaderName,
+  activityState, type ActivitySignal, humanizeAction, inPublishedPeriod, isLiveState, liveCapOmitted, type LiveCutFacts, liveComparator, LIVE_PERIOD_DEFAULT, LIVE_SORT_DEFAULT, liveTabCounts, liveTabMatches, liveActiveBreakdown, type LiveActiveBreakdown, plainLeaderName,
   type LiveLang, type LivePeriod, type LiveSortId, type LiveTab,
 } from '@agentistics/core'
 import { HISTORY_CAP, LIVE_STAGES, type LiveDelivery, type LiveReply, type LiveStage } from './task-live'
@@ -156,7 +156,7 @@ export interface LiveView {
    * names the ones that did). `capped` is set when the per-kind cap left older pieces out of this answer, so a
    * count is never mistaken for the total: `omitted` pieces are missing, the oldest ones.
    */
-  view: { tab: LiveTab; period: LivePeriod; counts: Record<LiveTab, number>; defaulted: string[]; capped: { cap: number; omitted: number } | null; capFacts: LiveCutFacts }
+  view: { tab: LiveTab; period: LivePeriod; counts: Record<LiveTab, number>; /** What `counts.active` is made of (QUADRO.ESTADO-REAL): its parts add up to it. */ activeBreakdown: LiveActiveBreakdown; defaulted: string[]; capped: { cap: number; omitted: number } | null; capFacts: LiveCutFacts }
   leaders: LeaderView[]
 }
 
@@ -343,7 +343,7 @@ export function describeLive(o: {
       stalled: active.filter(d => d.stalled).length,
       nextEta: etas[0] ?? null,
     },
-    deliveries, view: { tab, period, counts, defaulted, capped, capFacts }, leaders,
+    deliveries, view: { tab, period, counts, activeBreakdown: liveActiveBreakdown(ofTask, period, o.nowMs), defaulted, capped, capFacts }, leaders,
   }
 }
 

@@ -127,6 +127,8 @@ function harness(over: Partial<World> = {}, extra: Partial<DeliveryDeps> = {}) {
         if (!t) throw new Error('gh: HTTP 404')
         return JSON.stringify({ ref: `refs/tags/${t.name}`, object: { sha: t.commit.sha, type: 'commit' } })
       }
+      // gh api --paginate repos/<o>/<r>/git/matching-refs/tags/v: every release ref, in GitHub's own shape (QUADRO.ESTADO-REAL).
+      if (a.includes('/git/matching-refs/tags/')) return JSON.stringify(w.tags.map(t => ({ ref: `refs/tags/${t.name}`, object: { sha: t.commit.sha, type: 'commit' } })))
       if (a.includes('/tags')) return JSON.stringify(w.tags)
       if (a.includes('/compare/') && a.includes('...main')) return JSON.stringify({ status: w.onMain })
       if (a.includes('/compare/')) return JSON.stringify({ status: w.notContained?.some(s => a.includes(`/compare/${s}...`)) ? 'diverged' : 'ahead' })
