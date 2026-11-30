@@ -19,8 +19,8 @@ describe('TOOL.1 / TOOL.3 vocabulary', () => {
     // Appended: the four are the tail, in order, after every type that existed before them (the native
     // queue's H24/memory/ART.2 types landed in the same release, ahead of them).
     // ADAPTER.LIMITES appended its two (`action.*`) after them, so the four end where those begin; J.5 D1b then
-    // appended its five (`pack.*`) after those.
-    expect(EVENT_TYPES.slice(-added.length - 7, -7)).toEqual(added as never)
+    // appended its five (`pack.*`) after those, and group D S1 its seven (`artifact.played`…`companion.answer`).
+    expect(EVENT_TYPES.slice(-added.length - 14, -14)).toEqual(added as never)
     expect(EVENT_TYPES.indexOf('turn.ended')).toBeLessThan(EVENT_TYPES.indexOf('structured.attempt' as never))
     expect(new Set(EVENT_TYPES).size).toBe(EVENT_TYPES.length)
   })
