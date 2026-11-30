@@ -125,8 +125,9 @@ describe('logout on a machine that never paired is a no-op', () => {
 
   test('the real CLI wiring reads "paired" off the credential file', async () => {
     expect(AGENTISTICS_DATA_DIR).toBeTruthy()
-    expect(existsSync(cloudSealedPath('credential'))).toBe(false)
-    expect(await cloudCliIo().paired()).toBe(false)
+    // The data dir is shared by the whole run: another file may have sealed a credential there
+    // already. The wiring is right when `paired` follows the file, whichever state it is in.
+    expect(await cloudCliIo().paired()).toBe(existsSync(cloudSealedPath('credential')))
   })
 })
 
