@@ -20,6 +20,20 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.245.0': {
+    features: [
+      {
+        pt: 'Nova sessão: o primeiro passo já vem com o assistente, o modelo, o esforço e o modo da última sessão que você criou. Os demais passos e o título começam vazios.',
+        en: 'New session: the first step now comes pre-filled with the assistant, model, effort and mode of the last session you created. The other steps and the title start empty.',
+      },
+    ],
+    fixes: [
+      {
+        pt: 'A criação de sessão não mostra mais o botão de desinstalar o harness (ele continua nas Configurações).',
+        en: 'Creating a session no longer shows the button to uninstall the harness (it is still in Settings).',
+      },
+    ],
+  },
   '2.244.0': {
     features: [
       {
