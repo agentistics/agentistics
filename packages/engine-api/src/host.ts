@@ -730,6 +730,13 @@ export interface EngineHostServices<E extends EngineEvent = EngineEvent> {
   /** The fleet's confirmed transitions (1.4). Absent = the host offers none (an engine copes). */
   fleet?: EngineFleet
   /**
+   * 1.32 (J.5 D1b, optional) — how a managed session runs, so the ENGINE can enforce the pack-suggestion rule: only an
+   * `interactive` session may show a card; `no-questions` (approval mode), `away` (autonomous mode in force) and
+   * `worker-brief` (a worker opened by a leader) must load the pack instead. null: not a managed session / unknown.
+   * Absent: the engine fails closed (no suggestions).
+   */
+  sessionMode?(sessionId: string): Promise<'interactive' | 'no-questions' | 'away' | 'worker-brief' | null>
+  /**
    * 1.26 (optional) — what the hand-off book needs of the host for a leader takeover (`EngineBookHost`). Absent on
    * an older host: the engine starts no successor and answers a takeover with 501.
    */

@@ -13,9 +13,11 @@ import { forwardRef, useLayoutEffect, useRef, type ButtonHTMLAttributes, type Re
 import { Loader, Mic, Paperclip, Send, X } from 'lucide-react'
 
 /** The box: field column + attachments + text + toolbar. `hidden` keeps the caller's reopen state. */
-export function ComposerShell({ hidden, dimmed, children }: {
+export function ComposerShell({ hidden, dimmed, recording, children }: {
   hidden?: boolean
   dimmed?: boolean
+  /** A voice message is being recorded: the field's border turns red (see `VoiceMessage.tsx`). */
+  recording?: boolean
   children: ReactNode
 }) {
   return (
@@ -26,7 +28,7 @@ export function ComposerShell({ hidden, dimmed, children }: {
       flexDirection: 'column', alignItems: 'stretch', gap: 2,
       // THE FIELD. A rounded, bordered, inset box — the shape a person recognises as somewhere to type.
       background: 'var(--bg-input)',
-      border: '1px solid var(--border)',
+      border: recording ? '1px solid color-mix(in srgb, var(--accent-red) 45%, var(--border))' : '1px solid var(--border)',
       borderRadius: 14,
       padding: '5px 6px 5px 8px',
       opacity: dimmed ? 0.55 : 1,
@@ -38,8 +40,8 @@ export function ComposerShell({ hidden, dimmed, children }: {
 }
 
 /** The controls, on their own line under the text. */
-export function ComposerToolbar({ children }: { children: ReactNode }) {
-  return <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>{children}</div>
+export function ComposerToolbar({ hidden, children }: { hidden?: boolean; children: ReactNode }) {
+  return <div style={{ display: hidden ? 'none' : 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>{children}</div>
 }
 
 export interface ComposerAttachment { path: string; name: string }
@@ -154,8 +156,10 @@ export function ComposerAttachButton({ onClick, disabled, uploading, label }: {
   )
 }
 
-export function ComposerMicButton({ onClick, disabled, listening, label }: {
+export function ComposerMicButton({ onClick, disabled, listening, label, untitled }: {
   onClick: () => void; disabled: boolean; listening: boolean; label: string
+  /** A richer tooltip (`ComposerTip`) wraps the button, so the native title would repeat it. */
+  untitled?: boolean
 }) {
   return (
     <button
@@ -164,7 +168,7 @@ export function ComposerMicButton({ onClick, disabled, listening, label }: {
       disabled={disabled}
       aria-pressed={listening}
       aria-label={label}
-      title={label}
+      title={untitled ? undefined : label}
       style={{
         display: 'flex', alignItems: 'center', justifyContent: 'center',
         width: 34, height: 34, borderRadius: 9, border: 'none', flexShrink: 0,

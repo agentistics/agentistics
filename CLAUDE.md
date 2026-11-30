@@ -33,6 +33,7 @@ packages/
   tui/      (@agentistics/tui)    — Ink (React) terminal dashboard + the `agentop` control center
   vscode/   (agentistics-vscode)  — the VS Code extension: a CLIENT of the local server, no more
   vault/    (@agentistics/vault)  — secrets at rest: sealed format, AEAD, HKDF, protector adapters, migration (pure; NOT in core, the web bundle imports core)
+  contract/ (@agentistics/contract) — the public ↔ Agentistics Cloud machine contract (OpenAPI + fixtures, locked bytes: changed only by a patch from the Cloud side)
   desktop/                        — Tauri v2 Windows installer (spawns agentop as sidecar)
 ```
 
@@ -65,6 +66,19 @@ packages/server/bin/cli.ts  (binary entry point — agentop)
   │                          SessionStart HOOK that injects the live fleet, and a Stop HOOK that
   │                          feeds the event channel. Explicit, idempotent, exactly reversible;
   │                          see docs/claude-integration.md)
+  ├── agentop cloud …      → server/cli-cloud.ts (login/status/logout against Agentistics Cloud;
+  │                          no default URL: `AGENTISTICS_CLOUD_URL` or `preferences.cloud.url`. The CLI
+  │                          is a vault client, so pairing runs in the SERVICE: `cloud-*` ops on
+  │                          vault.sock → server/cloud/ (docs/cloud-pairing.md))
+  │                          PV.9b: `login` signs in through the browser (PAR + DPoP + PKCE + a one-shot 127.0.0.1
+  │                          loopback listener, contract 1.5); `--device`, SSH/headless, a 404 `loopback_disabled`
+  │                          or no browser fall back to the device flow (docs/cloud-pairing.md)
+  │                          PV.4c: `agentop cloud keys setup|recover|status` (the person's backup key + 24
+  │                          recovery words) and the `cloud` backup destination (`agentop backup --to cloud`,
+  │                          `agentop restore cloud`): sealing, upload, unwrap and download all run in the
+  │                          SERVICE (`cloud/backup-*.ts`, `cloud-keys-*`/`cloud-backup-*` ops); the first upload and
+  │                          every change of destination need the vault's step-up `cloud-backup-confirm`
+  │                          (docs/cloud-backup.md)
   ├── agentop events …     → server/cli-events.ts (watch/unwatch/status/tail/run/emit/test — the
   │                          EVENT CHANNEL: a state TRANSITION reaches a person and the assistant
   │                          orchestrating the fleet. See `events/` below and docs/session-events.md.
@@ -3409,6 +3423,8 @@ an update the first load announces "Updated to vX — see what's new" and opens 
 file (`whatsNew/select.ts` picks every version between the one last seen and the running one). Only
 changes a person can notice belong there — `features` and `fixes`, 3–8 short plain-language lines each,
 PT and EN, no refactors/tests/internal items. A version with no entry announces nothing.
+Agentistics Cloud pieces never add a What's New line until the Cloud launches; a Cloud-only release
+ships an `internal: true` entry (no lines), which `releases.test.ts` enforces.
 
 
 ## The built-in browser — see docs/browser.md

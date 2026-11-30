@@ -124,7 +124,6 @@ type GeminiEvent =
 
 export const geminiDriver: ChatDriver = {
   id: 'gemini',
-  label: 'Gemini',
 
   isAvailable() {
     return geminiIsAvailable()

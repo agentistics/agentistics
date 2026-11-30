@@ -157,7 +157,7 @@ describe('AccountSwitchDialog — every harness (v2)', () => {
     expect(lib.switchHarnesses({ ...multi, options: multi.options.filter(o => o.harness !== 'claude') })).toEqual(['codex', 'gemini'])
     expect(lib.isHandoff(multi, 'codex')).toBe(true)
     expect(lib.isHandoff(multi, 'claude')).toBe(false)
-    expect(lib.noticeTitle({ ...multi, options: [multi.options[2]!] }, true)).toBe('Esta conta bateu o limite — continuar na k@x.com (Codex CLI)?')
+    expect(lib.noticeTitle({ ...multi, options: [multi.options[2]!] }, true)).toBe('Esta conta bateu o limite — continuar na k@x.com (Codex)?')
   })
 
   test('every account is a row: the current one marked and not pickable, the others pickable', async () => {
@@ -211,7 +211,7 @@ describe('AccountSwitchDialog — every harness (v2)', () => {
       open: true, sessionId: 'm1', info: only, lang: 'pt', fromLimit: false, onClose: () => {}, onSwitched: () => {},
     }))
     expect(document.body.textContent).toContain('conversa NOVA em Codex')
-    const confirm = Array.from(document.querySelectorAll('button')).find(b => b.textContent === 'Continuar em Codex CLI')!
+    const confirm = Array.from(document.querySelectorAll('button')).find(b => b.textContent === 'Continuar em Codex')!
     await act(async () => { confirm.click(); await new Promise(r => setTimeout(r, 20)) })
     expect(posts).toEqual([{ id: 'm1', accountId: 'acc_k', harness: 'codex', resendPending: false }])
     await act(async () => { root.unmount() })
@@ -259,7 +259,7 @@ describe('AccountSwitchInline (the "Usage limits" card)', () => {
     const codex = host.querySelector('[data-account-row="codex:acc_k"]') as HTMLButtonElement
     await act(async () => { codex.click() })
     const confirm = host.querySelector('[data-account-switch-confirm]') as HTMLButtonElement
-    expect(confirm.textContent).toBe('Continue on Codex CLI')
+    expect(confirm.textContent).toBe('Continue on Codex')
     await act(async () => { confirm.click(); await new Promise(r => setTimeout(r, 20)) })
     expect(posts).toEqual([{ id: 'm1', accountId: 'acc_k', harness: 'codex', resendPending: false }])
     expect(followed).toBe('m2')

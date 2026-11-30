@@ -1,5 +1,8 @@
 import { HandoffBand } from './HandoffWarning'
 import { ComposerTaskButton, useComposerTask } from '../chat/ComposerTask'
+import { AgentiskillChips, AgentiskillsButton, AgentiskillsModal, PackRunPill, PackSuggestionCard } from '../chat/Agentiskills'
+import { answerText, keptChips, placeSuggestions, promptActRequest, usePackCatalog, type PackSuggestion } from '../../lib/agentiskills'
+import { useSessionPacks } from '../../lib/useSessionPacks'
 import { AccountLimitBand, AccountLoginBand } from './AccountSwitch'
 /**
  * SessionChat — one live session, read as a conversation.
@@ -32,6 +35,9 @@ import { ComposerAttachButton, ComposerAttachments, ComposerMicButton, ComposerS
 import { mutedTooltip, useMutedKeys } from '../../lib/notifyMenu'
 import { toggleSessionMuted } from '../../lib/mutedSessions'
 import { markDictated, stripDictatedMark } from '../../lib/dictationMark'
+import { ComposerTip, VoiceLockedToolbar, VoiceMessageButton, VoiceRecordBar } from '../chat/VoiceMessage'
+import { useVoiceRecorder, type VoiceRecording } from '../../lib/useVoiceRecorder'
+import { composeVoiceMessage, serverTranscript, noTranscriptNotice, voiceFileName, type NoTranscript } from '../../lib/voiceMessage'
 import { AlertTriangle, ArrowDown, Bell, BellOff, ChevronDown, ChevronRight, ChevronUp, CornerUpLeft, Cpu, History, Loader, Mic, Paperclip, RotateCcw, Send, SlidersHorizontal, Square, X } from 'lucide-react'
 import { hasSomethingToSend, stopShown as isStopShown } from '../../lib/composerAction'
 import type { ControlSession } from '@agentistics/tui/control/session-fleet'
@@ -88,7 +94,7 @@ import {
 } from '../../lib/quoteCards'
 import { ROW_FLASH } from '../../lib/noteFocus'
 import { isNayCwd, modelLabel, pendingEchoes, sessionIdentityKey } from '@agentistics/core'
-import { personQueuedCount, queuedBubbleActions, sendNowPillOffered, shouldRestoreDraft, strandedCards, visibleQueued } from '../../lib/queuedCards'
+import { personQueuedCount, queuedBubbleActions, sendNowPillOffered, shouldRestoreDraft, strandedCards, visibleQueued, mergeQueued } from '../../lib/queuedCards'
 import { StrandedList } from './StrandedList'
 import { SendNowControl, type SendNowRun } from './SendNowControl'
 import { AgentisticsLoader } from '../AgentisticsLoader'
@@ -180,7 +186,7 @@ interface ChatPayload {
   /** Already-localized: these turns are the END of a longer conversation. See `chat-web.ts`. */
   older?: string
   /** Messages the SERVER is holding for this conversation — see `pending-prompts.ts`. */
-  pending?: { text: string; at: number }[]
+  pending?: { text: string; at: number; packs?: string[] }[]
   /** MENSAGENS.KILL: handed to a session that is not running and never read — offered back (see `strandedCards`). */
   stranded?: { text: string; at: number }[]
   /**
@@ -245,7 +251,7 @@ export interface SessionChatProps {
   /** The shaped row, which carries the parsed dialog and what may be done about it. */
   row?: FleetRow
   lang: 'pt' | 'en'
-  act: (req: { id: string; action: FleetActionId; text?: string; choice?: number; step?: 'next' | 'back'; choices?: number[]; occurrence?: number; confirm?: boolean; handoff?: boolean; force?: boolean })
+  act: (req: { id: string; action: FleetActionId; text?: string; choice?: number; step?: 'next' | 'back'; choices?: number[]; occurrence?: number; confirm?: boolean; handoff?: boolean; force?: boolean; packs?: string[]; packAnswer?: { packId: string; accepted: boolean } })
     => Promise<{ ok: boolean; message: string; id?: string; confirm?: boolean; failure?: 'prompt' | 'ended' | 'unconfirmed'; action?: { kind: 'update-harness'; harness: string; need: string }; memoryBudget?: true }>
   /** Switch to the live terminal when a failed write found a blocking prompt. */
   onOpenTerminal?: () => void
@@ -1452,6 +1458,26 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
   const sessionGrants = useMemo(() => grantRecords.filter(g => g.sessionId === session.id), [grantRecords, session.id])
   const placedAttention = useMemo(() => placeAttention(turns, payload?.attention ?? []), [turns, payload?.attention])
 
+  /*
+   * J.7 P1 — AGENTISKILLS. The chips are the DRAFT's (cleared on send, back on a failed send); they go out as
+   * `packs: [ids]` metadata on the prompt, never as text. The session's suggestion cards and running packs are asked
+   * only on an official build whose catalog has packs; a community build shows the disabled icon and asks nothing.
+   */
+  const packCatalog = usePackCatalog()
+  const [packChips, setPackChips] = useState<string[]>([])
+  const [packsOpen, setPacksOpen] = useState(false)
+  useEffect(() => { setPackChips([]); setPacksOpen(false) }, [session.id])
+  const [sessionPacks, refreshSessionPacks] = useSessionPacks(session.id, row?.conversationId, packCatalog.state === 'ready', turns.length)
+  const suggestionsAt = useMemo(() => placeSuggestions(turns, sessionPacks.suggestions), [turns, sessionPacks.suggestions])
+  const lastAssistantAt = useMemo(() => { for (let i = turns.length - 1; i >= 0; i--) if (turns[i]!.role === 'assistant') return i; return -1 }, [turns])
+  const answerPack = async (s: PackSuggestion, accepted: boolean) => {
+    const title = s.card?.title ?? s.packId
+    const out = await act({ id: session.id, action: 'prompt', text: answerText(title, accepted, lang), packAnswer: { packId: s.packId, accepted } })
+    if (!out.ok) setNotice(out.message)
+    nudgeChat.current()
+    refreshSessionPacks()
+  }
+
   /**
    * Stable, session-namespaced DOM ids for every turn — derived from identity (who, when, a hash of
    * what), never from position, so "go to message" still finds the bubble after the window slides.
@@ -1511,27 +1537,14 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
    * transcript read or for the server to drop its copy.
    */
   const deliveredRef = useRef(new Set<string>())
+  /** The chips (ids) each message sent from this tab went with — the local echo's half of PACKS.BALAO-PENDENTE. */
+  const echoPacks = useRef(new Map<string, string[]>())
   const [deliveredTick, setDeliveredTick] = useState(0)
   useEffect(() => { deliveredRef.current = new Set(); setDeliveredTick(n => n + 1) }, [session.id])
   const queued = useMemo(() => {
-    const out: { text: string; at?: number }[] = []
-    const server = new Map((payload?.pending ?? []).map(p => [p.text, p.at]))
-    const seen = new Set<string>()
-    for (const text of echo) {
-      if (seen.has(text)) continue
-      seen.add(text)
-      const at = server.get(text) ?? echoSeen.current.get(text)
-      out.push(at === undefined ? { text } : { text, at })
-    }
-    for (const p of payload?.pending ?? []) {
-      if (seen.has(p.text)) continue
-      seen.add(p.text)
-      out.push({ text: p.text, at: p.at })
-    }
-    // IN THE ORDER THEY WERE SENT (owner report, 2026-09-30: the second message was drawn first).
-    // A stable sort on the hand-over time; one with no time yet is the newest and goes last.
-    const when = (q: { text: string; at?: number }) => q.at ?? echoSeen.current.get(q.text) ?? Number.MAX_SAFE_INTEGER
-    out.sort((a, b) => when(a) - when(b))
+    // The union of both sides, IN THE ORDER THEY WERE SENT (owner report, 2026-09-30: the second message was drawn
+    // first), carrying the chips each went with (PACKS.BALAO-PENDENTE) — see `mergeQueued`.
+    const out = mergeQueued(echo, payload?.pending, echoSeen.current, echoPacks.current)
     // RECONCILED AGAINST THE TRANSCRIPT, both halves. Only the local echo used to be retired when
     // its text showed up as a user turn; the SERVER's copy was drawn until the server dropped it,
     // so a message the session had already taken in stayed "delivered — not read yet" and kept
@@ -1983,6 +1996,17 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
   // verb is ENABLED when a write can continue it here — the server decides, the row says so.
   const promptOffered = session.actionable || row?.verbs.some(v => v.action === 'prompt' && v.enabled) === true
   const canPrompt = !loading && promptOffered && (!blocked || answeringNow) && payload.live !== false
+  /** The chat's own root — which chat a Ctrl/Cmd+R belongs to when several are on screen. */
+  const chatRootRef = useRef<HTMLDivElement>(null)
+  // VOICE MESSAGE (owner 27/11 + 29/11): hold the waves button beside Send. The recording goes to the
+  // chat's own attachment store and the session reads its transcription — see `voiceMessage.ts`.
+  const voice = useVoiceRecorder({
+    lang: pt ? 'pt' : 'en',
+    onSend: rec => { void sendVoice(rec) },
+    onNotice: setNotice,
+    // CHAT.AUDIO-R2: Ctrl+R / Cmd+R records while this chat is the one in use.
+    shortcut: { root: chatRootRef, enabled: canPrompt && !sending },
+  })
   // F4.D — a STRUCTURED row lists the modes its protocol can set; those are chosen directly. A terminal
   // row has only the harness's cycle key, so its menu is the measured table and a choice is N cycles.
   const directModes = row?.modes && row.modes.length > 0 ? row.modes : null
@@ -2019,16 +2043,18 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
     await switchMode(target)
   }, [modeOptions, row?.mode?.id, switchMode])
   /** EXT.OPEN: the one question before a write continues an external session here. */
-  const [continueAsk, setContinueAsk] = useState<{ message: string; text: string } | null>(null)
+  const [continueAsk, setContinueAsk] = useState<{ message: string; text: string; packs: string[] } | null>(null)
   const [continuing, setContinuing] = useState(false)
   async function continueHere() {
     if (!continueAsk || continuing) return
     setContinuing(true)
-    const out = await act({ id: session.id, action: 'prompt', text: continueAsk.text, confirm: true })
+    // J.7: the chips the message was sent with go with the CONFIRMED write too — as metadata, never text.
+    const out = await act(promptActRequest(session.id, continueAsk.text, { confirm: true as const }, continueAsk.packs))
     setContinuing(false)
     setContinueAsk(null)
     setNotice(out.message)
     if (out.ok) {
+      setPackChips([])
       setDraft('')
       sessionScratch.clearDraft(scratchId)
       setAttached([])
@@ -2116,10 +2142,14 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
   const restoreFrom = useCallback(async (entry: PromptEntry) => {
     const out = await act({
       id: session.id, action: 'rewind', text: entry.text, occurrence: entry.occurrence ?? 0,
+      // J.7: ids only — the server turns them into the load line the harness's menu row shows.
+      ...(entry.packs?.length ? { packs: entry.packs } : {}),
     })
     if (out.ok) {
       const parts = splitMessage(stripDictatedMark(entry.text).text)
       takeIncoming(parts.text)
+      // J.7: the message's chips come back with it (ids the catalog still carries), so a resend loads them again.
+      setPackChips(keptChips(entry.packs ?? [], packCatalog.packs))
       if (parts.attachments.length > 0) {
         editAttached(a => [
           ...a,
@@ -2134,7 +2164,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
       requestAnimationFrame(() => textareaRef.current?.focus())
     }
     return { ok: out.ok, message: out.message }
-  }, [act, session.id, editDraft, editAttached])
+  }, [act, session.id, editDraft, editAttached, packCatalog.packs])
 
   /**
    * SEND NOW — submit everything claude is holding in ITS OWN queue. It is for the WHOLE queue (a
@@ -2365,6 +2395,15 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
               {...(turnAnchors[i] ? { anchorId: turnAnchors[i]! } : {})}
               {...(t.role === 'user' ? (() => { const grant = vaultGrantMessage(t.text, sessionGrants, pt); return grant ? { vaultGrant: grant } : {} })() : {})}
               {...(t.role === 'user' ? { onQuoteClick: onSentQuote } : {})}
+              {
+                // J.7 0.2 §B — the Agentiskill cards THIS assistant turn asked for, INSIDE its message (mockup v3);
+                // the click is a structured user turn.
+                ...(suggestionsAt.get(i)?.length ? {
+                  inside: suggestionsAt.get(i)!.map(s => (
+                    <PackSuggestionCard key={`${s.packId}-${s.at}`} suggestion={s} lang={lang} disabled={!canPrompt} onAnswer={accepted => void answerPack(s, accepted)} />
+                  )),
+                } : {})
+              }
               {...(canPrompt && selecting === null ? { onReply: onReplyToTurn } : {})}
               {
                 // Forwarding and selecting READ this conversation, so they need nothing from the
@@ -2386,8 +2425,78 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
               }
             />
             </NoticeReplyFold>
+            {/* J.7 0.2 §C — the packs this session runs, under the latest assistant turn. */}
+            {i === lastAssistantAt && sessionPacks.active.map(a => (
+              <PackRunPill key={a.packId} active={a} card={packCatalog.packs.find(p => p.id === a.packId)} lang={lang} />
+            ))}
             </Fragment>
   )
+
+  /**
+   * A VOICE MESSAGE goes out on its own, beside whatever is in the field (the draft is left alone):
+   * the recording is uploaded to the chat's own attachment store, exactly like a picked file, and
+   * the session receives its path plus the marked transcription (`composeVoiceMessage`). It travels
+   * the same `prompt` route as a typed message and draws the same echo until the transcript has it.
+   * If the delivery fails the recording is NOT lost: it is left attached in the composer.
+   */
+  async function sendVoice(rec: VoiceRecording): Promise<void> {
+    if (!canPrompt) {
+      setNotice(pt ? 'Esta sessão não está aceitando mensagens agora — a gravação não foi enviada.' : 'This session is not taking messages right now — the recording was not sent.')
+      return
+    }
+    setSending(true)
+    let path: string
+    let name: string
+    try {
+      const body = new FormData()
+      body.append('file', new File([rec.blob], voiceFileName(rec.mime, new Date(), pt), { type: rec.mime }))
+      body.append('session', session.id)
+      const res = await fetch(`/api/fleet/attach?lang=${lang}`, { method: 'POST', body })
+      const json = await res.json() as { ok: boolean; path?: string; name?: string; message?: string }
+      if (!json.ok || !json.path || !json.name) {
+        setSending(false)
+        setNotice(json.message ?? (pt ? 'Não foi possível guardar o áudio.' : 'The audio could not be stored.'))
+        return
+      }
+      path = json.path
+      name = json.name
+    } catch {
+      setSending(false)
+      setNotice(pt ? 'Erro de rede ao enviar o áudio.' : 'Network error uploading the audio.')
+      return
+    }
+    // CHAT.AUDIO-R2: the browser heard nothing (iOS Safari will not recognise speech on a microphone
+    // the page is recording) — ask this computer's own transcriber. `serverTranscript` never throws.
+    let transcript = rec.transcript
+    let missing: NoTranscript = 'unavailable'
+    let detail: string | undefined
+    if (transcript === null) {
+      const out = await serverTranscript(path, rec.durationMs, pt ? 'pt' : 'en')
+      transcript = out.text
+      missing = out.missing
+      detail = out.detail
+    }
+    const full = composeVoiceMessage(path, rec.durationMs, transcript, missing)
+    if (sentHere.current.id !== session.id) sentHere.current = { id: session.id, texts: new Set() }
+    sentHere.current.texts.add(full)
+    if (!source) editEcho(list => [...list, full])
+    setAtTail(true)
+    toTail()
+    const out = await act(promptActRequest(session.id, full, {}, []))
+    setSending(false)
+    if (out.ok) {
+      if (out.id && out.id !== session.id) onReopened?.(out.id)
+      nudgeChat.current()
+      if (transcript === null) setNotice(noTranscriptNotice(missing, pt, detail))
+      return
+    }
+    if (out.failure === 'unconfirmed') { setNotice(out.message); return }
+    editEcho(list => list.filter(t => t !== full))
+    editAttached(a => a.some(x => x.path === path) ? a : [...a, { name, path }])
+    setNotice(pt
+      ? `${out.message} O áudio ficou anexado na caixa de mensagem.`
+      : `${out.message} The audio was left attached in the message box.`)
+  }
 
   async function upload(files: readonly File[]): Promise<void> {
     if (files.length === 0) return
@@ -2558,6 +2667,9 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
      * cannot undo itself is how that happens.
      */
     const restore = { draft, attached, replyTo }
+    // J.7: the chips go with THIS message as metadata (ids the catalog still carries), and come back if it does not go.
+    const sentPacks = answeringNow ? [] : keptChips(packChips, packCatalog.packs)
+    setPackChips([])
     const taskRequest: ReturnType<typeof composerTask.take> = answeringNow ? {} : composerTask.take(full)
     setSending(true)
     setTaskSendError(null)
@@ -2565,6 +2677,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
     // A SOURCE draws its own optimistic turn (the native runtime's `sent`); an echo would be a second copy.
     if (sentHere.current.id !== session.id) sentHere.current = { id: session.id, texts: new Set() }
     sentHere.current.texts.add(full)
+    echoPacks.current.set(full, sentPacks)
     if (!source) editEcho(list => [...list, full])
     setDraft('')
     sessionScratch.clearDraft(scratchId)
@@ -2592,7 +2705,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
     const answeringShape = answeringNow && answering ? answering.shape : null
     const out = answeringNow && answering
       ? await act(composerAnswerRequest(session.id, answering, full))
-      : await act({ id: session.id, action: 'prompt', text: full, ...taskRequest })
+      : await act(promptActRequest(session.id, full, taskRequest, sentPacks))
     setSending(false)
     if (out.ok) {
       composerTask.complete()
@@ -2633,11 +2746,12 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
     editEcho(list => list.filter(t => t !== full))
     // EXT.OPEN: not a failure — a QUESTION. The words stay in the field, and the one confirmation
     // sends exactly them (`continueHere`).
-    if (out.confirm) setContinueAsk({ message: out.message, text: full })
+    if (out.confirm) setContinueAsk({ message: out.message, text: full, packs: sentPacks })
     setDraft(restore.draft)
     if (taskRequest.asTask) composerTask.setOptions(taskRequest.asTask)
     sessionScratch.writeDraft(scratchId, restore.draft)
     setAttached(restore.attached)
+    setPackChips(sentPacks)
     sessionScratch.writeAttachments(scratchId, restore.attached)
     editReply(restore.replyTo)
     // A question is asked in its dialog, once — not again as a line under the field.
@@ -2685,6 +2799,8 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
       // `position: 'relative'` is what makes the composer's own `position: absolute` below resolve
       // against THIS box (the whole conversation panel) rather than the next positioned ancestor up
       // the tree — see the composer's own header for why it is absolute now.
+      ref={chatRootRef}
+      data-chat-root
       style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, position: 'relative' }}
       onDragOver={e => {
         if (!canPrompt) return
@@ -2776,7 +2892,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
           {(sessionEnded ? [] : queued).map((q, i) => (
             <ChatBubble
               key={`echo-${i}`}
-              turn={{ role: 'user', text: q.text }}
+              turn={{ role: 'user', text: q.text, ...(q.packs ? { packs: q.packs } : {}) }}
               sessionId={session.id}
               lang={lang}
               harness={session.harness}
@@ -3407,7 +3523,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
                   field that holds it; dropping both leaves it the same colour as its container. */}
               {/* An engine surface asked to sit inline mounts here, directly above the composer. */}
               <EngineSurfaceInlineSlot sessionId={session.id} slotId={engineSlotId} />
-              <ComposerShell hidden={showReopen} dimmed={!canPrompt}>
+              <ComposerShell hidden={showReopen} dimmed={!canPrompt} recording={voice.active}>
                 <input
                   ref={fileRef}
                   type="file"
@@ -3499,6 +3615,8 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
                     })}
                   </div>
                 )}
+                {/* J.7 — the Agentiskill chips sit ABOVE the attachments row (mockup v3). */}
+                <AgentiskillChips ids={packChips} packs={packCatalog.packs} lang={lang} onRemove={id => setPackChips(c => c.filter(x => x !== id))} />
                 <ComposerAttachments
                   items={attached}
                   pt={pt}
@@ -3529,7 +3647,10 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
                     of the command turn it back into plain text with no flag to remember.
                     The mirror scrolls with the field, is `aria-hidden` (the text is already in the
                     field, and a screen reader must not hear it twice) and takes no pointer events. */}
-                <div style={{ position: 'relative' }}>
+                {/* RECORDING A VOICE MESSAGE: the field becomes the recording bar (timer, live wave,
+                    "slide to cancel"). The text is kept, only hidden — the draft is untouched. */}
+                {voice.active && <VoiceRecordBar voice={voice} pt={pt} isMobile={isMobile} />}
+                <div style={{ position: 'relative', display: voice.active ? 'none' : undefined }}>
                   {needsMirror(cmdToken, mentions) && (
                     <div
                       aria-hidden
@@ -3756,7 +3877,9 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
                   onClick={() => composerTask.setOptions({ priority: 'medium' })}>
                   {pt ? 'Parece um pedido — criar tarefa?' : 'Looks like a request — create a task?'}
                 </button>}
-                <ComposerToolbar>
+                {/* LOCKED: the row becomes the recording's own controls (discard, pause, send). */}
+                {voice.locked && <VoiceLockedToolbar voice={voice} pt={pt} sending={sending} />}
+                <ComposerToolbar hidden={voice.locked}>
                 {/* ANSWERING A QUESTION IS NOT WRITING A PROMPT, so the row is not the same row.
                     An answer travels a different route — `answerSession` presses the option's
                     digit, waits for the field to open, then types ONE line and returns — and an
@@ -3789,18 +3912,39 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
                     work it is still in the menu, on a phone exactly as anywhere else, because there
                     is the only place the reason fits. */}
                 {dictation.state === 'ready' && !engineSurfaceActive && (
-                  <ComposerMicButton
-                    onClick={toggleDictation}
-                    disabled={!canPrompt}
-                    listening={listening}
-                    label={listening ? (pt ? 'Parar de ouvir' : 'Stop listening') : (pt ? 'Ditar' : 'Dictate')}
-                  />
+                  <ComposerTip
+                    title={pt ? 'Ditado' : 'Dictation'}
+                    body={pt ? 'Toque e fale: a fala vira texto no campo.' : 'Tap and speak: your speech becomes text in the field.'}
+                    align="start"
+                  >
+                    <ComposerMicButton
+                      onClick={toggleDictation}
+                      disabled={!canPrompt}
+                      listening={listening}
+                      untitled
+                      label={listening ? (pt ? 'Parar de ouvir' : 'Stop listening') : (pt ? 'Ditar' : 'Dictate')}
+                    />
+                  </ComposerTip>
                 )}
 
                 {!answeringNow && (
                   <EngineSurfaceButtons placement="composer" only="inactive" sessionId={session.id} sessionKind={isNayCwd(session.cwd) ? 'nay' : 'session'} slotId={engineSlotId} lang={pt ? 'pt' : 'en'} />
                 )}
                 {!answeringNow && <ComposerTaskButton options={composerTask.options} onChange={composerTask.setOptions} disabled={!canPrompt || sending} pt={pt} />}
+                {/* J.7 — Agentiskills, right of the clipboard. Not while answering a question: it is about the next TURN. */}
+                {!answeringNow && (
+                  <AgentiskillsButton lang={lang} count={packChips.length} state={packCatalog.state} disabled={!canPrompt} onOpen={() => setPacksOpen(true)} />
+                )}
+                {packsOpen && (
+                  <AgentiskillsModal
+                    lang={lang}
+                    state={packCatalog.state}
+                    packs={packCatalog.packs}
+                    chosen={packChips}
+                    onCancel={() => setPacksOpen(false)}
+                    onConfirm={ids => { setPackChips(keptChips(ids, packCatalog.packs)); setPacksOpen(false); textareaRef.current?.focus() }}
+                  />
+                )}
 
                 {/* THE CONTEXT GAUGE (design item 3, owner 2026-09-27) — right after the
                     microphone, the header's old "66%" tab moved down into the composer it was
@@ -3927,6 +4071,13 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
                     is the control that ends what is running, so while active it leaves the tool row
                     (`only="inactive"` there) and sits immediately before the send slot — the next tab
                     stop before Send. Idle and parked faces stay in the tool row. */}
+                {/* VOICE MESSAGE, right next to Send (placement R, owner 29/11): orange waves, never
+                    the grey dictation mic. Only an ACTIVE surface's button (the rule above) may sit
+                    between them. Not while answering a question — an attachment is a path line, and
+                    a path is not an answer. */}
+                {!answeringNow && (
+                  <VoiceMessageButton voice={voice} disabled={!canPrompt || sending} pt={pt} />
+                )}
                 {!answeringNow && (
                   <EngineSurfaceButtons placement="composer" only="active" sessionId={session.id} sessionKind={isNayCwd(session.cwd) ? 'nay' : 'session'} slotId={engineSlotId} lang={pt ? 'pt' : 'en'} />
                 )}

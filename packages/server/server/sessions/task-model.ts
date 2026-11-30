@@ -13,7 +13,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { PRIORITY_ORDER, type ChatAttachmentRef, type TaskPriorityId, type TaskStatusDef, type TaskTypeDef } from '@agentistics/core'
 import type { HarnessId, StagedSessionDraft } from '@agentistics/core'
-import type { CommentKind, TaskThreadRecord, ThreadDelivery } from '@agentistics/core'
+import type { CommentKind, Criterion, TaskThreadRecord, ThreadDelivery } from '@agentistics/core'
 
 /**
  * Where the work stands.
@@ -298,6 +298,8 @@ export interface TaskEvent {
 
 export interface Task {
   id: string
+  /** B.2 (spec-on-board §2.1): delivery-level acceptance criteria — gated at the task's own `done` (`criteria_open`). Absent = none. */
+  criteria?: Criterion[]
   title: string
   detail?: string
   status: TaskStatus
@@ -480,6 +482,8 @@ export type TaskThread = TaskThreadRecord
 export interface SubtaskProvenance { repos: string[]; branches: string[]; commits: string[]; at: string }
 
 export interface Subtask {
+  /** B.2: the piece's acceptance criteria — `done` refused `criteria_open` / `in_review` refused `criteria_unverified` while one is open. Absent = none (behaves exactly as before). */
+  criteria?: Criterion[]
   /** See `SubtaskProvenance`. Absent on every piece delivered before it existed. */
   provenance?: SubtaskProvenance
   /** B4: set ONLY by the guard sweep on a placeholder it restored after a raw delete. Never work: no queue hands it out; a leader/owner dismisses it by removing it. */

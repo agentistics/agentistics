@@ -12,7 +12,7 @@
  *            `salvo` gate saw its head on origin) · 5 it sent its handback
  *   adjust   1 a session is open · 3 the `salvo` gate saw the fix pushed · 4 it sent its handback
  *   qa       1 the QA session is open · 2 it ran tests · 3 it drove a browser · 4 its verdict is recorded
- *   leader   1 the review is open · 2 the `delecoes` gate ran · 3 the review decision is recorded
+ *   leader   1 the leader wrote on the piece after its handback · 2 the `delecoes` gate ran · 3 the review decision is recorded
  *   merge    1 the PR is being opened · 2 the PR exists · 3 the PR is merged
  *   ci       not here — `cardPercent` derives it from the CI signal
  */
@@ -70,6 +70,12 @@ export interface StepFacts {
   rec?: StepRecord | undefined
   /** A handback comment on this piece, newer than the stage's start. */
   handback: boolean
+  /**
+   * QUADRO.ESTADO-REAL: somebody who is not the worker nor the flow (the leader, a person) wrote on the piece AFTER its
+   * latest handback — an observed act of reading it. A record-less piece (55 of the 58 review cards on 29/11) has no gate to
+   * read, so without this its review never showed a step at all.
+   */
+  leaderNote?: boolean
 }
 
 export interface DerivedStep { step: number; signal: string }
@@ -120,6 +126,7 @@ export function deriveStep(f: StepFacts): DerivedStep | null {
     case 'leader': {
       if (f.rec?.review && since(f.rec.review.at, f.sinceMs)) return { step: 3, signal: 'review' }
       if (gateOk(f.rec, 'delecoes', f.sinceMs)) return { step: 2, signal: 'deletions-gate' }
+      if (f.leaderNote) return { step: 1, signal: 'leader-note' }
       return null
     }
     case 'merge': {
@@ -129,6 +136,57 @@ export function deriveStep(f: StepFacts): DerivedStep | null {
     }
     default: return null
   }
+}
+
+/**
+ * The identities a comment's writer can be recognised by: the verified `sessionId`, the whole free-text `author`, the id after
+ * its prefix (`claude:9ad9d45ca1` → `9ad9d45ca1`, whatever the prefix) and an id in parentheses (`leader (688e4a0205)`).
+ */
+function writerIds(c: { author?: string; sessionId?: string }): string[] {
+  const out: string[] = []
+  if (c.sessionId) out.push(c.sessionId.trim().toLowerCase())
+  const a = (c.author ?? '').trim().toLowerCase()
+  if (!a) return out
+  out.push(a)
+  const after = /^[^\s:()]+:\s*([^\s()]+)/.exec(a)?.[1]
+  if (after && after.length >= 4) out.push(after)
+  for (const m of a.matchAll(/\(([\w-]{6,})\)/g)) out.push(m[1]!)
+  return out
+}
+
+const HEX_ID = /^[0-9a-f][0-9a-f-]{5,}$/
+/**
+ * Same writer: an equal identity, or — for session ids only (hex, ≥ 6) — one a prefix of the other (`session:9ad9d45c` is
+ * `9ad9d45ca1` cut to 8). Never a prefix of a free-text name: `claude` is not `claude:9ad9d45ca1`.
+ */
+function sameId(a: string, b: string): boolean {
+  if (a === b) return true
+  if (!HEX_ID.test(a) || !HEX_ID.test(b)) return false
+  const [s, l] = a.length <= b.length ? [a, b] : [b, a]
+  return l.startsWith(s)
+}
+
+/**
+ * PURE (QUADRO.ESTADO-REAL): did somebody other than the worker or the flow write on the piece after its LATEST handback?
+ * The flow writes as `flow:<name>`. The WORKER is recognised by IDENTITY, never by prefix (r2, QA 29/11: workers also write as
+ * `claude:<id>` / `codex:<id>` and their own "handback enviado" note read as the leader's): anyone who wrote a handback on the
+ * piece, and any session filed on it (`filedIds`: managed or conversation ids — its QA, a fixer), is not the leader. A handback
+ * or block is a delivery statement, not a reading.
+ */
+export function leaderNoteAfterHandback(
+  comments: readonly { kind?: string; author?: string; sessionId?: string; createdAt: string }[],
+  filedIds: readonly string[] = [],
+): boolean {
+  let hb: number | null = null
+  for (const c of comments) if (c.kind === 'handback') { const t = at(c.createdAt); if (t !== null && (hb === null || t > hb)) hb = t }
+  if (hb === null) return false
+  const workers = comments.filter(c => c.kind === 'handback').flatMap(writerIds)
+    .concat(filedIds.map(id => id.trim().toLowerCase()).filter(Boolean))
+  return comments.some(c => {
+    if (c.kind || /^flow:/.test(c.author ?? '') || (at(c.createdAt) ?? -Infinity) <= hb!) return false
+    const ids = writerIds(c)
+    return ids.length > 0 && !ids.some(id => workers.some(w => sameId(id, w)))
+  })
 }
 
 /** PURE: the step to show — the larger of what the worker reported and what the signals observed, and where it came from. */

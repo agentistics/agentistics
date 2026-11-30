@@ -132,6 +132,12 @@ async function runMark(ref: string, to: TaskStatus, json: boolean): Promise<numb
     // default on a fresh board — only `todo`/`in_progress`/`blocked`/`done` are. Naming the reason
     // here beats the old blanket "no task matches", which was wrong for every non-`no_such_task`
     // failure and would have made this command's own new failure mode unreadable.
+    if (out.message === 'criteria_open' || out.message === 'criteria_unverified') {
+      // B.2 S1: the gate's own code and the open keys — `agentop task criteria <ref> list` shows them in full.
+      const keys = out.openCriteria?.map(c => (c.subtaskId ? `${c.key} (${c.subtaskId})` : c.key)) ?? out.missing ?? []
+      console.error(json ? JSON.stringify(out, null, 2) : `${out.message}: "${ref}" still has open acceptance criteria: ${keys.join(', ')}. \`agentop task criteria ${ref} list\` shows them.`)
+      return 1
+    }
     console.error(
       out.message === 'unknown_status'
         ? `"${to}" is not a status this board currently has. Create it first (Manage statuses in the web UI, or POST /api/tasks/statuses).`
@@ -230,6 +236,47 @@ export async function runSubtaskDismiss(argv: string[], deps: { dismiss?: typeof
   return out.ok ? 0 : 1
 }
 
+/**
+ * B.2 S1 — `agentop task criteria <ref> [list|add|edit|met|fail|waive|reopen] [--subtask S] [--key K] [--text T]
+ * [--verify kind[:ref]] [--req R-1,R-2] [--evidence id,id] [--reason R] [--owner] [--json]`. The same door as the MCP tool
+ * and the HTTP route (`taskCriteria`); WHO asks is what this process PROVES (a session by its process tree; `--owner`
+ * after the vault proof), never a flag naming a role.
+ */
+export async function runCriteria(argv: string[]): Promise<number> {
+  const json = argv.includes('--json')
+  const flag = (name: string): string | undefined => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : undefined }
+  const valued = new Set(['--subtask', '--key', '--text', '--verify', '--req', '--evidence', '--reason'])
+  const pos = argv.filter((a, i) => !a.startsWith('--') && !valued.has(argv[i - 1] ?? ''))
+  const ref = pos[0]
+  if (!ref) { console.error('usage: agentop task criteria <ref> [list|add|edit|met|fail|waive|reopen] [--subtask S] [--key K] [--text T] [--verify kind[:ref]] [--evidence id,id] [--reason R] [--json]'); return 2 }
+  const action = pos[1] ?? 'list'
+  const subtaskId = flag('subtask')
+  const list = (v: string | undefined) => (v ? v.split(',').map(s => s.trim()).filter(Boolean) : undefined)
+  const verify = flag('verify')
+  const input = {
+    action, ...(subtaskId ? { subtaskId } : {}), ...(flag('key') ? { key: flag('key') } : {}), ...(flag('text') ? { text: flag('text') } : {}),
+    ...(verify ? { verify: { kind: verify.split(':')[0], ...(verify.includes(':') ? { ref: verify.slice(verify.indexOf(':') + 1) } : {}) } } : {}),
+    ...(list(flag('req')) ? { reqKeys: list(flag('req')) } : {}), ...(list(flag('evidence')) ? { evidenceIds: list(flag('evidence')) } : {}),
+    ...(flag('reason') ? { reason: flag('reason') } : {}),
+  }
+  const { resolveCliPrincipal, realCliAuth } = await import('../delivery/cli-principal')
+  const { actorOf } = await import('../delivery/principal')
+  const who = action === 'list'
+    ? { principal: { kind: 'unattributed' as const } }
+    : await resolveCliPrincipal(process.env, argv.includes('--owner'), { pieceKey: subtaskId ?? ref, move: `criteria:${action}` }, await realCliAuth())
+  const { taskCriteria } = await import('./task-web')
+  const out = await taskCriteria(ref, input, { principal: who.principal as never }, actorOf(who.principal as never))
+  if (json) { (out.ok ? console.log : console.error)(JSON.stringify(out, null, 2)); return out.ok ? 0 : 1 }
+  if (!out.ok) { console.error(`${out.error}: ${out.sentence}`); return 1 }
+  console.log(out.line || `${out.piece}: no acceptance criteria.`)
+  for (const c of out.criteria) console.log(`  ${c.key.padEnd(8)} ${c.state.padEnd(7)} ${(c.verify.kind + (c.verify.ref ? `:${c.verify.ref}` : '')).padEnd(14)} ${c.text}`)
+  if (out.waiversToConfirm.length) {
+    console.log('Renúncias para confirmar:')
+    for (const w of out.waiversToConfirm) console.log(`  ${w.key}${w.subtaskId ? ` (${w.subtaskId})` : ''} · ${w.role} ${w.by}: ${w.reason}`)
+  }
+  return 0
+}
+
 export async function runTask(argv: string[]): Promise<number> {
   try { return await runTaskInner(argv) } catch (e) {
     const info = guardInfoOf(e)
@@ -246,6 +293,7 @@ async function runTaskInner(argv: string[]): Promise<number> {
   if (argv[0] === 'stage') return (await import('../delivery/cli')).runDeliveryCli(['task-stage', ...argv.slice(1)])
   if (argv[0] === 'subtask' && argv[1] === 'dismiss') return await runSubtaskDismiss(argv.slice(2))
   if (argv[0] === 'refile') return await runRefile(argv.includes('--apply'), argv.includes('--json'))
+  if (argv[0] === 'criteria') return await runCriteria(argv.slice(1))
   const cmd: TaskCommand = parseTaskArgs(argv)
   switch (cmd.kind) {
     case 'help': printHelp(); return 0

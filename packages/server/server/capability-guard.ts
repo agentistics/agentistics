@@ -55,6 +55,11 @@ const EXACT: ReadonlyMap<string, keyof Capabilities> = new Map<string, keyof Cap
   // One level of DIRECTORY names under the home or an enabled disk, for New session's folder
   // browser. It reads the host's file system, so it rides the fleet's capability.
   ['/api/fs/folders', 'localShell'],
+  // CHAT.AUDIO-R2: runs a local speech model (`whisper`, GBs of RAM) over a chat attachment. The
+  // `/api/fleet` prefix below would already give it `localShell`; it is named HERE as well so the agent
+  // tool policy's NEVER entry for it (packages/core/src/agentToolPolicy.ts) is checked against an
+  // explicit line, not against whatever the prefix happens to say.
+  ['/api/fleet/transcribe', 'localShell'],
   // The session fleet is registered as a PREFIX below, not name by name — see the note there.
 ])
 
@@ -150,6 +155,9 @@ const PREFIXES: ReadonlyArray<readonly [string, keyof Capabilities]> = [
   // (`~/.claude`, `~/.codex`, …) into an archive on disk — the same shell-and-filesystem power
   // `/api/exec` carries, so it rides the same capability rather than a softer one.
   ['/api/backup', 'localShell'],
+  // The web app's Cloud pairing and keys (PV.9d, cloud-routes.ts): it signs this machine in or out of a
+  // remote account, shows recovery words and decides where backups leave this machine for.
+  ['/api/cloud', 'localShell'],
   // Settings → Vault: which secrets are sealed on this machine (metadata only, never a value) and the
   // "lock now" action. It is about THIS host's key material, so it rides the host-power gate.
   ['/api/vault', 'localShell'],
@@ -228,6 +236,11 @@ export function registeredRoutes(): readonly RegisteredRoute[] {
   for (const [path, capability] of EXACT) out.push(Object.freeze({ path, match: 'exact' as const, capability }))
   for (const [path, capability] of PREFIXES) out.push(Object.freeze({ path, match: 'prefix' as const, capability }))
   return Object.freeze(out)
+}
+
+/** The capability of a route registered BY NAME (the exact table only — no prefix fallback). */
+export function explicitRouteCapability(pathname: string): keyof Capabilities | null {
+  return EXACT.get(pathname) ?? null
 }
 
 export function routeCapability(pathname: string): keyof Capabilities | null {

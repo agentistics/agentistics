@@ -266,9 +266,14 @@ export function expectedPiecesOfDay(day: string, pieces: readonly CalPiece[]): C
   return pieces.filter(p => p.stage !== 'published' && p.publishEta.kind === 'estimate' && brtDay(p.publishEta.atMs) === day).sort(byPriority)
 }
 
-/** Overdue pieces are grouped on today; their original ETA is no longer a future promise. */
+/**
+ * Overdue pieces are grouped on today; their original ETA is no longer a future promise. QUADRO.ESTADO-REAL: only the REALLY
+ * late ones (`late`: open work past its own typed day) — a piece waiting on the owner's validation, or whose day the server
+ * estimated, is counted apart (`overdueKind`) and never adds to the red "atrasadas" chip. A piece from an older server
+ * (no `overdueKind`) keeps the old reading.
+ */
 export function overduePiecesOfDay(day: string, pieces: readonly CalPiece[], nowMs: number): CalPiece[] {
-  return pieces.filter(p => p.stage !== 'published' && p.overdueSinceMs != null && brtDay(nowMs) === day).sort(byPriority)
+  return pieces.filter(p => p.stage !== 'published' && p.overdueSinceMs != null && (p.overdueKind === undefined || p.late) && brtDay(nowMs) === day).sort(byPriority)
 }
 
 /** What happens on one BRT day: versions shipping or shipped, pieces without a version, renewals, due days. */

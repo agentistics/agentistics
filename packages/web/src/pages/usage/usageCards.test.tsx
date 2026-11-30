@@ -69,8 +69,8 @@ describe('usage account cards', () => {
       __setPlanLimitsForTest([], NOW, [{ harness: 'copilot', account: 'acc_e52704c55121', plan: 'Pro', accountLabel }])
       for (const lang of ['pt', 'en'] as const) for (const page of [<NayLimitsTab embedded lang={lang} isMobile />]) {
         const html = render(page, 390, lang)
-        expect(html).not.toContain('Copilot CLI · acc_e52704c55121')
-        if (accountLabel) expect(html).toContain('Copilot CLI · Principal')
+        expect(html).not.toContain('Copilot · acc_e52704c55121')
+        if (accountLabel) expect(html).toContain('Copilot · Principal')
       }
     }
   })
@@ -212,7 +212,7 @@ for (const lang of ['pt', 'en'] as const) for (const width of [390, 1440]) test(
     points: [{ at: NOW, weekPct: 30, fiveHourPct: 10 }] }))
   for (const bothWindows of [false, true]) {
     const html = render(<UsageCharts budgets={budgets} limits={budgets.map(limit)} readings={readings} lang={lang} bothWindows={bothWindows} />, width, lang)
-    for (const name of ['Claude Code · Principal · personal', 'Claude Code · Principal · second', 'Codex CLI · Principal']) expect(html).toContain(name)
+    for (const name of ['Claude Code · Principal · personal', 'Claude Code · Principal · second', 'Codex · Principal']) expect(html).toContain(name)
     expect(html).not.toContain('aria-label="Principal ·')
   }
 })

@@ -13,7 +13,7 @@ const hadWindow = 'window' in g
 beforeAll(() => { if (!hadWindow) g.window = { innerWidth: 1280 } })
 afterAll(() => { if (!hadWindow) delete g.window })
 
-const L = (h: string) => ({ claude: 'Claude Code', codex: 'Codex CLI', gemini: 'Gemini CLI', antigravity: 'Antigravity' } as Record<string, string>)[h] ?? h
+const L = (h: string) => ({ claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI', antigravity: 'Antigravity' } as Record<string, string>)[h] ?? h
 const acc = (id: string, o: Partial<BillingAccount> = {}): BillingAccount => ({
   id, harness: 'claude', key: id, label: `${id}@private.io`, root: null, available: true, ...o,
 })

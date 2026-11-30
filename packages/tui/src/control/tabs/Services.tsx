@@ -599,6 +599,20 @@ export function Services({
       short: s.languageValue,
       action: { label: s.actLanguage, run: () => onLang(lang === 'en' ? 'pt' : 'en') },
     })
+    // PV.9d: the Cloud, only where one is set up. Signing in takes the CODE path here (a terminal may be over SSH);
+    // signed in, the row states it and has no verb: signing out is `agentop cloud logout`, said in the line.
+    if (status?.cloud) {
+      const cloud = status.cloud
+      rows.push({
+        key: 'cloud',
+        label: s.cloudLabel,
+        value: cloud.line,
+        short: cloud.line,
+        ...(!cloud.signedIn && host.cloudSignIn
+          ? { action: { label: s.actCloudSignIn, run: () => void run(() => host.cloudSignIn!(), s.actCloudSignIn) } }
+          : {}),
+      })
+    }
     // Only when there IS a mouse. A row offering to switch off a device that cannot report is the
     // same lie as a footer hint for a key that does nothing — and the `m` key is gone with it.
     if (onMouse) {
@@ -620,7 +634,7 @@ export function Services({
       action: { label: s.actSessionPoll, run: () => onSessionPollMs(nextSessionPollMs(sessionPollMs)) },
     })
     return rows
-  }, [s, status, onLang, lang, mouseOn, onMouse, sessionPollMs, onSessionPollMs])
+  }, [s, status, onLang, lang, mouseOn, onMouse, sessionPollMs, onSessionPollMs, host, run])
 
   const configSelection = Math.min(configIndex, Math.max(0, configRows.length - 1))
 

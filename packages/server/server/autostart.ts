@@ -319,6 +319,13 @@ function launchdPaths(spec: ServiceSpec) {
   }
 }
 
+/** The LaunchAgent of `mode`: its label, plist and log — what the server's start/stop route asks launchctl about. */
+export function launchdAgentOf(mode: AutostartMode): { label: string; plist: string; logFile: string } {
+  const spec = { name: `agentop-${mode}`, description: '', command: '', keepsRunning: true }
+  const paths = launchdPaths(spec)
+  return { label: launchdPlistName(spec).replace(/\.plist$/, ''), plist: paths.plist, logFile: paths.stdout }
+}
+
 /** The LaunchAgent path shared by autostart and upgrade restart/rollback. */
 export function launchdPlistPath(mode: AutostartMode): string {
   return join(homedir(), 'Library', 'LaunchAgents', `com.agentistics.agentop-${mode}.plist`)
@@ -755,7 +762,13 @@ export async function restartAutostart(mode: AutostartMode, deps: RestartDeps = 
     const uid = String(process.getuid?.() ?? '')
     const label = `com.agentistics.agentop-${mode}`
     const target = `gui/${uid}/${label}`
-    const beforePrint = await exec(['launchctl', 'print', target])
+    let beforePrint = await exec(['launchctl', 'print', target])
+    if (beforePrint.code !== 0) {
+      // Not loaded in this login (stopped with `bootout`, or never bootstrapped since the plist was
+      // written): load it, then ask again. A restart of a stopped agent is a start.
+      await exec(['launchctl', 'bootstrap', `gui/${uid}`, plist])
+      beforePrint = await exec(['launchctl', 'print', target])
+    }
     if (beforePrint.code !== 0) {
       return { ok: false, message: `launchd could not inspect ${label}: ${beforePrint.stderr || `exit ${beforePrint.code}`}` }
     }

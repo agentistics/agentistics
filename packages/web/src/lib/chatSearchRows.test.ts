@@ -20,7 +20,7 @@ describe('chatSearchRow — one result as the panel draws it', () => {
     expect(question.who).toBe('Você')
     expect(question.color).toBeUndefined()
     expect(reply.mine).toBe(false)
-    expect(reply.who).toBe('Codex CLI')
+    expect(reply.who).toBe('Codex')
     expect(reply.color).toBe('#10a37f')
   })
 

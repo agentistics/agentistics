@@ -6,7 +6,7 @@
  * same values the web app uses rather than approximated 256-color indices.
  */
 
-import type { SurfaceHarnessId } from '@agentistics/core'
+import { HARNESS_LABELS, type SurfaceHarnessId } from '@agentistics/core'
 
 const DARK = {
   /** Primary accent (Anthropic amber, #f59e0b in the web app). */
@@ -92,17 +92,7 @@ export const HARNESS_COLOR: Record<SurfaceHarnessId, string> = {
   agentistics: '#f97316',
 }
 
-export const HARNESS_LABEL: Record<SurfaceHarnessId, string> = {
-  claude: 'Claude',
-  codex: 'Codex',
-  gemini: 'Gemini',
-  copilot: 'Copilot',
-  antigravity: 'Antigravity',
-  kimi: 'Kimi',
-  opencode: 'opencode',
-  hermes: 'hermes',
-  agentistics: 'Agentistics',
-}
+export const HARNESS_LABEL: Record<SurfaceHarnessId, string> = HARNESS_LABELS
 
 /**
  * A harness's name and colour for ANY id the data carries — the table above, plus the native

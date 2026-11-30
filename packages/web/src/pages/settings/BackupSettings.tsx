@@ -25,6 +25,7 @@ import { HARNESS_LABELS, HARNESS_COLORS } from '../../lib/harness'
 import { useIsMobile } from '../../hooks/useIsMobile'
 import { OVERLAY_TOP } from '../../lib/mobileOverlay'
 import { SectionHeader, Divider, RecordCard, Checkbox } from './primitives'
+import { BackupDestination } from './BackupDestination'
 
 // Redeclared from `server/backup/backup-plan.ts` / `server/backup/schedule.ts` — `packages/web`
 // may never import `packages/server` (Vite would try to bundle it and fail on Bun/Node APIs).
@@ -961,6 +962,9 @@ export default function BackupSettings() {
 
       {status && (
         <>
+          {/* Where scheduled backups go (PV.9d): the same value as Settings → Cloud's switch. */}
+          <BackupDestination lang={pt ? 'pt' : 'en'} />
+
           {/* SECTION 1 — Backup now. The one thing this page DOES, at the top, under a heading of
               its own like every other block: the page was one long unlabelled column and read as
               such. */}

@@ -740,6 +740,44 @@ textarea,
   .ag-mic-pulse { animation: none; opacity: 0.8; }
 }
 
+/* VOICE MESSAGE (CHAT.AUDIO-MENSAGEM, flow A + placement R). The recording dot blinks, the padlock
+   pill nudges up and the cancel hint nudges left — each names the gesture it is waiting for. */
+@keyframes ag-voice-blink { 50% { opacity: 0.25; } }
+@keyframes ag-voice-nudge-up { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
+@keyframes ag-voice-nudge-left { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(-4px); } }
+.ag-voice-recdot { animation: ag-voice-blink 1s steps(1) infinite; }
+.ag-voice-nudge-left { animation: ag-voice-nudge-left 1.2s ease-in-out infinite; }
+.ag-voice-lock {
+  width: 40px; padding: 8px 0 10px; border-radius: 20px; display: flex; flex-direction: column;
+  align-items: center; gap: 6px; background: var(--bg-card); border: 1px solid var(--border);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28); transition: color 0.1s, border-color 0.1s; pointer-events: none;
+}
+@media (max-width: 767px) { .ag-voice-lock { width: 44px; } }
+.ag-voice-lock-up { display: inline-flex; animation: ag-voice-nudge-up 1.2s ease-in-out infinite; }
+/* !important: ComposerIconButton paints `transparent` inline, and hover must still read as the orange control. */
+@media (hover: hover) {
+  .ag-voice-button:not(:disabled):not([aria-pressed="true"]):hover { background: var(--anthropic-orange-dim) !important; color: var(--anthropic-orange-light) !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ag-voice-recdot, .ag-voice-nudge-left, .ag-voice-lock-up { animation: none; }
+}
+/* The tooltip that tells "Ditado" from "Mensagem de voz" — the menu surface, above its button. */
+.ag-composer-tip {
+  display: none; position: absolute; bottom: calc(100% + 10px); z-index: 30; width: max-content; max-width: 232px;
+  padding: 8px 11px; border-radius: 9px; background: var(--bg-card); border: 1px solid var(--border);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28); font-size: 12px; line-height: 1.4; color: var(--text-secondary);
+  pointer-events: none; text-align: left; font-weight: 400; white-space: normal;
+}
+.ag-composer-tip[data-align="start"] { left: 0; }
+.ag-composer-tip[data-align="end"] { right: 0; }
+.ag-composer-tip b { display: block; font-size: 12px; color: var(--text-primary); font-weight: 600; margin-bottom: 1px; }
+@media (hover: hover) {
+  .ag-composer-tipw:hover > .ag-composer-tip { display: block; }
+}
+.ag-composer-tipw:has(> :focus-visible) > .ag-composer-tip,
+.ag-composer-tipw.ag-composer-tip-force > .ag-composer-tip { display: block; }
+.ag-composer-tipw:has(.ag-voice-button[aria-pressed="true"]) > .ag-composer-tip { display: none; }
+
 /* The live marker's dot. It reports something happening NOW, and a static dot beside a static
    line is a label. Opacity only — a scaling dot moves the text beside it. */
 /* The bar along the foot of a transient notice (`ActionNotice`): full width, empty at the end of its 2 s. */

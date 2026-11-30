@@ -19,6 +19,8 @@ import { accountDisplayName } from '../../lib/planLimits'
 import { surface } from './board'
 import { lineStatusWord } from '../../lib/lineStatus'
 import { modelDisplay } from '../../lib/modelDisplay'
+import { PackBadge } from '../chat/Agentiskills'
+import { fleetPacksOf } from '../../lib/fleet'
 import { fmtClock, fmtSpan, STAGE_LABEL, type LeaderRecord, type LeaderWorker, type RuntimeFacts, type WorkerWord } from './liveDeliveryModel'
 import { BLOCK_WORD, leaderCounts, readOpenLeaders, workerWordOf, workerWordText, writeOpenLeaders, type LocateAnswer } from './liveCardModel'
 
@@ -208,7 +210,7 @@ function LeaderCard({ l, open, onToggle, runtime, accountLabels, nowMs, pt, titl
       <button type="button" aria-expanded={open} onClick={onToggle} className="ag-tap" title={`${l.title} — ${l.waitingOnWorkers ? lineStatusWord('workers', pt, l.waitingOnWorkers) : l.afterNotice ? lineStatusWord('notice', pt) : leaderState(l.queued ? 'queued' : l.state, pt)}`}
         style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', minHeight: mobile ? 44 : undefined, background: 'none', border: 0, padding: 0, cursor: 'pointer', fontFamily: 'inherit', color: 'var(--text-primary)', fontSize: 12.5, textAlign: 'left', minWidth: 0 }}>
         <Dot color={dot} size={8} />
-        <b style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0 }}><Crown size={12} aria-hidden style={{ color: 'var(--accent-purple)', flexShrink: 0 }} /><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</span></b>
+        <b style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0 }}><Crown size={12} aria-hidden style={{ color: 'var(--accent-purple)', flexShrink: 0 }} /><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</span>{(p => p ? <PackBadge packs={p} lang={pt ? 'pt' : 'en'} /> : null)(fleetPacksOf(l.id))}</b>
         <span data-live-leader-workers style={{ color: MUTED, fontSize: 11, whiteSpace: 'nowrap' }}>{l.workers.length} {l.workers.length === 1 ? 'worker' : 'workers'}</span>
         <span style={{ display: 'inline-flex', gap: 8, fontSize: 11 }}>
           <Counter color={GREEN} n={wc.working} title={pt ? 'trabalhando' : 'working'} size={6} />
@@ -234,7 +236,11 @@ function LeaderCard({ l, open, onToggle, runtime, accountLabels, nowMs, pt, titl
                     <button key={w.id} type="button" onClick={() => onPick(w)} className="ag-tap" title={note ?? (pt ? 'mostrar no quadro' : 'show on the board')} data-live-worker={w.id} data-word={word}
                       style={{ display: 'grid', gridTemplateColumns: '8px 1fr auto', gap: 8, alignItems: 'center', width: '100%', minHeight: mobile ? 44 : undefined, padding: '4px 6px', border: 0, borderRadius: 6, background: 'none', color: 'var(--text-primary)', fontFamily: 'inherit', fontSize: 11.5, textAlign: 'left', cursor: 'pointer', minWidth: 0 }}>
                       <Dot color={WORD_COLOR[word]} />
-                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{shortTitle(w.subtask ?? w.title, 56)}</span>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{shortTitle(w.subtask ?? w.title, 56)}</span>
+                        {/* J.7 0.2 §C — this worker runs an Agentiskill. */}
+                        {(p => p ? <PackBadge packs={p} lang={pt ? 'pt' : 'en'} /> : null)(fleetPacksOf(w.id))}
+                      </span>
                       <span data-live-worker-info style={{ color: note ? 'var(--anthropic-orange-light)' : MUTED, whiteSpace: 'nowrap', fontSize: 11 }}>{note ?? (workerInfo(w, nowMs, pt) || workerWordText(word, pt))}</span>
                     </button>
                   )

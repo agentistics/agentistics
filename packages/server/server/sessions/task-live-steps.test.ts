@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { deriveStep, mergeStep, sessionActivityOf, type StepFacts, type StepSession } from './task-live-steps'
+import { deriveStep, leaderNoteAfterHandback, mergeStep, sessionActivityOf, type StepFacts, type StepSession } from './task-live-steps'
 import { buildLive, type LiveDeliveryFacts } from './task-live'
 import type { TaskDetail } from './task-report'
 import type { TaskEvent } from './task-model'
@@ -208,6 +208,69 @@ describe('buildLive: the card gets its percent from signals alone', () => {
     expect(d.stepSource).toBeNull()
     expect(cardPercent(d as never, true)).toBeNull()
   })
+  test('QUADRO.ESTADO-REAL: a legacy review the leader wrote on AFTER the handback reads step 1 — an observed act, from the comments', () => {
+    const comments = [
+      { id: 'h', taskId: 't1', subtaskId: 'a', author: 'session:d0dff07a', body: 'pronta', kind: 'handback', createdAt: iso(NOW - 2 * H) },
+      { id: 'f', taskId: 't1', subtaskId: 'a', author: 'flow:fechar-entregue', body: 'fechado', createdAt: iso(NOW - 2 * H + 1000) },
+      { id: 'l', taskId: 't1', subtaskId: 'a', author: 'claude:5a1f439a79', body: 'Handback recebido', createdAt: iso(NOW - H) },
+    ]
+    const d = run([sess('s1', { endedAt: iso(NOW - H) })], { status: 'in_review', comments })
+    expect(d.stage).toBe('leader')
+    expect(d.step).toBe(1)
+    expect(d.stepSignal).toBe('leader-note')
+    expect(cardPercent(d as never, true)).toMatchObject({ pct: 0, step: 1, of: 3, label: 'lendo as mudanças' })
+    expect(stepSourceNote(d, true)).toBe('passo lido de fatos observados: o líder escreveu na peça depois da entrega')
+  })
+  test('only the worker and the flow wrote after the handback: still nothing observed', () => {
+    const comments = [
+      { id: 'h', taskId: 't1', subtaskId: 'a', author: 'session:d0dff07a', body: 'pronta', kind: 'handback', createdAt: iso(NOW - 2 * H) },
+      { id: 'f', taskId: 't1', subtaskId: 'a', author: 'flow:fechar-entregue', body: 'fechado', createdAt: iso(NOW - H) },
+      { id: 'w', taskId: 't1', subtaskId: 'a', author: 'session:d0dff07a', body: 'obs', createdAt: iso(NOW - H) },
+    ]
+    expect(run([sess('s1', { endedAt: iso(NOW - H) })], { status: 'in_review', comments }).step).toBeNull()
+  })
+  test('r2 (QA ressalva A): the WORKER writing again after its own handback under another prefix is not the leader', () => {
+    // Real shape: the handback is recorded as `session:<id8>` (verified), the worker's follow-up as `claude:<id>` / `codex:<id>`.
+    const comments = [
+      { id: 'h', taskId: 't1', subtaskId: 'a', author: 'session:9ad9d45c', sessionId: '9ad9d45ca1', role: 'session', body: 'pronta', kind: 'handback', createdAt: iso(NOW - 2 * H) },
+      { id: 'w1', taskId: 't1', subtaskId: 'a', author: 'claude:9ad9d45ca1', body: 'Handback enviado ao líder', createdAt: iso(NOW - H) },
+      { id: 'w2', taskId: 't1', subtaskId: 'a', author: 'codex:9ad9d45ca1', body: 'Conferi a atualização', createdAt: iso(NOW - H + 1000) },
+    ]
+    expect(run([sess('s1', { endedAt: iso(NOW - H) })], { status: 'in_review', comments }).step).toBeNull()
+  })
+  test('r2: same free-text author as the handback (no verified id) is the worker', () => {
+    const comments = [
+      { id: 'h', taskId: 't1', subtaskId: 'a', author: 'claude:bugfixer-main', body: 'pronta', kind: 'handback', createdAt: iso(NOW - 2 * H) },
+      { id: 'w', taskId: 't1', subtaskId: 'a', author: 'opus:bugfixer-main', body: 'obs', createdAt: iso(NOW - H) },
+    ]
+    expect(run([sess('s1', { endedAt: iso(NOW - H) })], { status: 'in_review', comments }).step).toBeNull()
+  })
+  test('r2: a session FILED on the piece (QA, a fixer) writing after the handback is not the leader', () => {
+    const comments = [
+      { id: 'h', taskId: 't1', subtaskId: 'a', author: 'session:aaaa1111', body: 'pronta', kind: 'handback', createdAt: iso(NOW - 2 * H) },
+      { id: 'q', taskId: 't1', subtaskId: 'a', author: 'codex:qa77bb88cc', body: 'QA ok', createdAt: iso(NOW - H) },
+      { id: 'q2', taskId: 't1', subtaskId: 'a', author: 'session:qa77bb88', sessionId: 'qa77bb88cc', role: 'session', body: 'QA ok 2', createdAt: iso(NOW - H + 1000) },
+    ]
+    expect(run([sess('aaaa1111ee', { endedAt: iso(NOW - H) }), sess('qa77bb88cc', { endedAt: iso(NOW - H) })], { status: 'in_review', comments }).step).toBeNull()
+  })
+  test('r2: a REAL leader note still counts — free-text leader id, and a verified leader session that is not filed on the piece', () => {
+    const base = { id: 'h', taskId: 't1', subtaskId: 'a', author: 'session:9ad9d45c', sessionId: '9ad9d45ca1', role: 'session', body: 'pronta', kind: 'handback', createdAt: iso(NOW - 2 * H) }
+    const freeText = [base, { id: 'l', taskId: 't1', subtaskId: 'a', author: 'lider-motor:2433d279', body: 'Li, aprovo', createdAt: iso(NOW - H) }]
+    const d1 = run([sess('9ad9d45ca1', { endedAt: iso(NOW - H) })], { status: 'in_review', comments: freeText })
+    expect(d1.step).toBe(1)
+    expect(d1.stepSignal).toBe('leader-note')
+    const verified = [base, { id: 'l', taskId: 't1', subtaskId: 'a', author: 'session:dd1712d9', sessionId: 'dd1712d9ef', role: 'session', body: 'Li, aprovo', createdAt: iso(NOW - H) }]
+    const d2 = run([sess('9ad9d45ca1', { endedAt: iso(NOW - H) })], { status: 'in_review', comments: verified })
+    expect(d2.step).toBe(1)
+    expect(d2.stepSignal).toBe('leader-note')
+  })
+  test('a note BEFORE the latest handback is not a reading of it', () => {
+    const comments = [
+      { id: 'l', taskId: 't1', subtaskId: 'a', author: 'claude:lead', body: 'faz assim', createdAt: iso(NOW - 3 * H) },
+      { id: 'h', taskId: 't1', subtaskId: 'a', author: 'session:w', body: 'pronta', kind: 'handback', createdAt: iso(NOW - 2 * H) },
+    ]
+    expect(run([sess('s1', { endedAt: iso(NOW - H) })], { status: 'in_review', comments }).step).toBeNull()
+  })
   test('the pieces filed sessions are offered as links even when they have ended (the card links to what is in the fleet)', () => {
     const d = run([sess('s1', { endedAt: iso(NOW - H) })], { status: 'in_review' })
     expect(d.sessionIds).toEqual([])
@@ -225,5 +288,29 @@ describe('buildLive: the card gets its percent from signals alone', () => {
     expect(stepSourceNote(d, true)).toBe('passo lido de fatos observados: a sessão rodou testes')
     expect(stepSourceNote(d, false)).toBe('step read from observed facts: the session ran tests')
     expect(stepSourceNote({ stepSource: null, stepSignal: null }, true)).toBeNull()
+  })
+})
+
+describe('leaderNoteAfterHandback — r2: the worker is recognised by identity, never by prefix', () => {
+  const hb = { author: 'session:9ad9d45c', sessionId: '9ad9d45ca1', kind: 'handback', createdAt: iso(NOW - 2 * H) }
+  const note = (author: string, extra: object = {}) => ({ author, createdAt: iso(NOW - H), ...extra })
+  test('the handback author under any prefix is the worker', () => {
+    for (const a of ['claude:9ad9d45ca1', 'codex:9ad9d45ca1', 'session:9ad9d45c', 'worker (9ad9d45ca1)']) expect(leaderNoteAfterHandback([hb, note(a)])).toBe(false)
+  })
+  test('a session filed on the piece (by managed or conversation id) is not the leader', () => {
+    expect(leaderNoteAfterHandback([hb, note('claude:5a1f439a79')], ['5a1f439a79'])).toBe(false)
+    expect(leaderNoteAfterHandback([hb, note('x', { sessionId: '5a1f439a79' })], ['5a1f439a79'])).toBe(false)
+    expect(leaderNoteAfterHandback([hb, note('codex:0123abcd')], ['0123abcd-1111-2222-3333-444455556666'])).toBe(false)
+  })
+  test('the flow, a later handback and a note before the handback do not count', () => {
+    expect(leaderNoteAfterHandback([hb, note('flow:passagem-do-quadro')])).toBe(false)
+    expect(leaderNoteAfterHandback([hb, note('lider:dd1712d9ef', { kind: 'block' })])).toBe(false)
+    expect(leaderNoteAfterHandback([note('lider:dd1712d9ef', { createdAt: iso(NOW - 3 * H) }), hb])).toBe(false)
+  })
+  test('a real leader counts — free text, a parenthesised id, a verified session, a bare name that is a prefix of the worker\'s', () => {
+    expect(leaderNoteAfterHandback([hb, note('lider-motor:2433d279')])).toBe(true)
+    expect(leaderNoteAfterHandback([hb, note('leader (688e4a0205)')])).toBe(true)
+    expect(leaderNoteAfterHandback([hb, note('session:dd1712d9', { sessionId: 'dd1712d9ef' })], ['9ad9d45ca1'])).toBe(true)
+    expect(leaderNoteAfterHandback([{ ...hb, author: 'claude:9ad9d45ca1', sessionId: undefined }, note('claude')])).toBe(true)
   })
 })

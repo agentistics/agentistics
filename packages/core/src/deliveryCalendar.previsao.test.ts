@@ -53,9 +53,14 @@ describe('2 · overdue is a due date that passed, not a stage median', () => {
     expect(r.pieces[0]).toMatchObject({ overdueSinceMs: null, late: false })
   })
   test('a passed due date makes it overdue since that day', () => {
-    const r = build({ lives: [live({ key: 't1/a', stage: 'leader' })], subtasks: [sub('a', { dueDate: '2026-11-10' })] })
+    const r = build({ lives: [live({ key: 't1/a', stage: 'running' })], subtasks: [sub('a', { dueDate: '2026-11-10' })] })
     expect(r.pieces[0]!.overdueSinceMs).not.toBeNull()
     expect(r.pieces[0]!.late).toBe(true)
+  })
+  test('QUADRO.ESTADO-REAL: a delivered piece (leader) past its day is overdue but waiting on validation, not late', () => {
+    const r = build({ lives: [live({ key: 't1/a', stage: 'leader' })], subtasks: [sub('a', { dueDate: '2026-11-10' })] })
+    expect(r.pieces[0]!.overdueSinceMs).not.toBeNull()
+    expect(r.pieces[0]).toMatchObject({ late: false, overdueKind: 'awaiting-validation' })
   })
 })
 

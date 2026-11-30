@@ -58,6 +58,8 @@ export interface ContextInput {
   usageRulesSaved?: boolean
   /** ORQ.H1: the owner's open requests on this leader's task (`PEDIDOS ABERTOS DO DONO`), always on top. */
   ownerRequests?: string
+  /** J.5 §3.1: the OPAQUE packs block the engine wrote (`manifest.packsBriefing`); the host prints it as is, never pack text. */
+  packsBriefing?: { pt: string; en: string }
   /** ORQ.H2: the hand-off GENERATED from the board for this successor, delivered as a system item. */
   passagem?: string
   /**
@@ -93,7 +95,7 @@ const TOOL_GROUPS = {
     'agentistics_task_types', 'agentistics_task_type_edit', 'agentistics_task_status_edit', 'agentistics_task_comment',
     'agentistics_task_subtask', 'agentistics_task_link', 'agentistics_task_blocked_by', 'agentistics_task_next',
     'agentistics_task_claim', 'agentistics_task_activity', 'agentistics_task_edit', 'agentistics_task_session', 'agentistics_task_delete',
-    'agentistics_task_phase', 'agentistics_task_stage', 'agentistics_task_evidence', 'agentistics_task_queue', 'agentistics_task_queue_answer',
+    'agentistics_task_phase', 'agentistics_task_stage', 'agentistics_task_evidence', 'agentistics_task_criteria', 'agentistics_task_queue', 'agentistics_task_queue_answer',
   ],
   Sessions: ['agentistics_sessions', 'agentistics_session_groups', 'agentistics_session_group_create', 'agentistics_session_group_edit', 'agentistics_session_notify', 'agentistics_session_message', 'agentistics_session_role', 'agentistics_session_leads', 'agentistics_session_away', 'agentistics_session_hold', 'agentistics_session_switch_account', 'agentistics_checkin_report'],
   Metrics: ['agentistics_live_delivery', 'agentistics_delivery_calendar', 'agentistics_benchmark_observed', 'agentistics_summary', 'agentistics_costs', 'agentistics_projects', 'agentistics_repos', 'agentistics_harnesses', 'agentistics_plan_limits', 'agentistics_tags', 'agentistics_tag_detail', 'agentistics_flow_run', 'agentistics_flow_status', 'agentistics_wait', 'agentistics_nay_call'],
@@ -164,6 +166,7 @@ export function contextText(i: ContextInput): string {
     ...(i.browser ? [BROWSER_RULE_LINE[i.lang ?? 'en']] : []),
     METRICS_DASHBOARDS_LINE,
     briefingText(i.lang ?? 'en', { planLimitsAvailable: planLimits && !worker, away }),
+    ...(i.packsBriefing ? [i.packsBriefing[i.lang === 'pt' ? 'pt' : 'en']] : []),
     roleLine(i.role),
     ...awayBriefingLines(i.away, i.role, now, { planLimitsInBriefing: planLimits, ruleInBriefing: true, lang: i.lang }),
     ...flowLines(i.lang ?? 'en', i.role, !!i.taskId),

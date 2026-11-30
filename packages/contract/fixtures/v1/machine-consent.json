@@ -1,0 +1,131 @@
+{
+  "contract": "1.6.0",
+  "description": "(1.6) A machine reads and switches its OWN consent: backup off deletes nothing, a switch not named keeps its value, and a patch with no switch, an unknown one or a non-boolean is refused.",
+  "steps": [
+    {
+      "operation": "getConsent",
+      "expect": {
+        "status": 200,
+        "subset": {
+          "flows": {
+            "metrics": true,
+            "sessionTitles": true,
+            "sessionSync": true,
+            "remoteAccess": true,
+            "backup": true
+          }
+        }
+      }
+    },
+    {
+      "operation": "setConsent",
+      "body": {
+        "flows": {
+          "backup": false,
+          "remoteAccess": false
+        }
+      },
+      "expect": {
+        "status": 200,
+        "subset": {
+          "flows": {
+            "metrics": true,
+            "backup": false,
+            "remoteAccess": false
+          },
+          "changed": [
+            "remoteAccess",
+            "backup"
+          ],
+          "purged": {
+            "titles": 0,
+            "samples": 0
+          }
+        }
+      }
+    },
+    {
+      "operation": "setConsent",
+      "body": {
+        "flows": {
+          "backup": false
+        }
+      },
+      "expect": {
+        "status": 200,
+        "subset": {
+          "changed": []
+        }
+      }
+    },
+    {
+      "operation": "getConsent",
+      "expect": {
+        "status": 200,
+        "subset": {
+          "flows": {
+            "backup": false,
+            "remoteAccess": false,
+            "sessionSync": true
+          }
+        }
+      }
+    },
+    {
+      "operation": "setConsent",
+      "body": {
+        "flows": {}
+      },
+      "expect": {
+        "status": 400,
+        "subset": {
+          "error": "invalid_flows"
+        }
+      }
+    },
+    {
+      "operation": "setConsent",
+      "body": {
+        "flows": {
+          "everything": true
+        }
+      },
+      "expect": {
+        "status": 400,
+        "subset": {
+          "error": "invalid_flows"
+        }
+      }
+    },
+    {
+      "operation": "setConsent",
+      "body": {
+        "flows": {
+          "backup": "yes"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "subset": {
+          "error": "invalid_flows"
+        }
+      }
+    },
+    {
+      "operation": "setConsent",
+      "body": {
+        "flows": {
+          "backup": true
+        }
+      },
+      "expect": {
+        "status": 200,
+        "subset": {
+          "changed": [
+            "backup"
+          ]
+        }
+      }
+    }
+  ]
+}

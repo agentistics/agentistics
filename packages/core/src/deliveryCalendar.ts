@@ -79,8 +79,36 @@ export interface CalPiece {
   parentDueDate?: string
   /** Published, or an estimate with at least medium confidence. "só confirmadas" keeps exactly these. */
   confirmed: boolean
-  /** Past its due day, or past its publish ETA, and not published. */
+  /**
+   * REALLY late (QUADRO.ESTADO-REAL): open work whose OWN, typed due day has passed. A piece past its day that is only
+   * waiting on the owner's validation, or whose day was estimated by the server, is not late — see `overdueKind`.
+   */
   late: boolean
+  /** Why a piece past its due day is past it; absent while the day has not passed (or the piece is closed). */
+  overdueKind?: CalOverdueKind
+}
+
+/**
+ * QUADRO.ESTADO-REAL (owner 29/11, "324 atrasadas"): the 326 the old reading counted are, with this code on a copy of the
+ * real board, 12 really late + 295 waiting the owner's validation + 19 with a day the server ESTIMATED in bulk (25/11).
+ * Review beats estimate, and the board's `in_review` beats a stale `executando` record. Three facts, counted apart, never one red number:
+ *   - `late`                 open work whose own typed due day has passed;
+ *   - `awaiting-validation`  delivered and in "Revisão do líder" (board `in_review`): nothing left to do but validate it;
+ *   - `estimated`            the due day was estimated by the server (`dueEstimated`), never typed by anybody.
+ */
+export type CalOverdueKind = 'late' | 'awaiting-validation' | 'estimated'
+
+/** PURE: the kind of a passed due day. Review beats estimate: a delivered piece waits on a person whatever its day was. */
+export function overdueKindOf(stage: CalStage, dueEstimated: boolean): CalOverdueKind {
+  if (stage === 'leader') return 'awaiting-validation'
+  return dueEstimated ? 'estimated' : 'late'
+}
+
+/** PURE: the three counters of the calendar's overdue line, from the SAME pieces it draws. */
+export function calendarOverdueCounts(pieces: readonly Pick<CalPiece, 'overdueKind'>[]): Record<CalOverdueKind, number> {
+  const out: Record<CalOverdueKind, number> = { late: 0, 'awaiting-validation': 0, estimated: 0 }
+  for (const p of pieces) if (p.overdueKind) out[p.overdueKind] += 1
+  return out
 }
 
 export interface CalVersion {
@@ -272,6 +300,7 @@ export function buildCalendar(o: {
     // A parked/abandoned piece is never overdue, whatever filter shows it.
     const overdueSinceMs = !parked && dueEta !== null && deadlinePassed(dueDate, o.nowMs, today) ? dueEta.atMs : null
     // A ceiling forecast already in the past is not a forecast: the piece gets no date (flagged for review), never a past day.
+    const overdueKind = !published && overdueSinceMs !== null ? overdueKindOf(stage, dueEstimated) : null
     const ceilingFuture = l.ceilingEtaMs != null && l.ceilingEtaMs >= o.nowMs
     const publishEta: CalEta = stage === 'published' ? { kind: 'none', reason: 'final' }
       : dueEta ?? (review ? (ceilingFuture ? { kind: 'estimate', atMs: l.ceilingEtaMs as number, confidence: 'low' } : { kind: 'none', reason: 'review' }) : eta(l.publishEta, confidence))
@@ -285,7 +314,8 @@ export function buildCalendar(o: {
       stageEta: published ? { kind: 'none', reason: 'final' } : eta(l.stageEta, confidence),
       publishEta, overdueSinceMs, ...(review ? { review: true } : {}), publishedAtMs, dueDate, ...(dueEstimated ? { dueEstimated: true } : {}), ...(parentDueDate ? { parentDueDate } : {}),
       confirmed: published || (publishEta.kind === 'estimate' && publishEta.confidence !== null && RANK[publishEta.confidence] >= RANK.medium),
-      late: !published && !parked && overdueSinceMs !== null,
+      late: !parked && overdueKind === 'late',
+      ...(overdueKind && !parked ? { overdueKind } : {}),
     })
     seen.add(l.key)
   }
@@ -323,7 +353,11 @@ export function buildCalendar(o: {
       })
       continue
     }
-    const stage = phaseStage
+    // QUADRO.ESTADO-REAL: the reverse of the rule above. A record still saying `executando`/`fila`/`qa`/`ajuste` while the
+    // board says `in_review` is a piece that was DELIVERED and is waiting on its review — measured 29/11: 43 such pieces drawn
+    // as "Em desenvolvimento · atrasada" though nobody had worked on them for days. The board's statement wins.
+    const reviewed = sub?.status === 'in_review' && (phaseStage === 'queue' || phaseStage === 'running' || phaseStage === 'qa' || phaseStage === 'adjust')
+    const stage: CalStage | undefined = reviewed ? 'leader' : phaseStage
     if (stage && stage !== 'published') {
       // A piece the delivery flow tracks (it has a phase, maybe a version) that the Live line does not draw — planned
       // work with no session yet. It belongs on a calendar; the Live model produced no estimate, so its date is the
@@ -341,7 +375,8 @@ export function buildCalendar(o: {
         startedAtMs: parseMs(r.firstAt), stageSinceMs: parseMs(r.lastAt), trail: [],
         stageEta: noDate, publishEta: planned ?? noDate,
         publishedAtMs: null, dueDate, ...(plannedEstimated ? { dueEstimated: true } : {}), ...(parentDueDate ? { parentDueDate } : {}), confirmed: planned !== null && !plannedEstimated, overdueSinceMs: gone ? planned.atMs : null,
-        late: !parked && deadlinePassed(dueDate, o.nowMs, today),
+        late: gone && overdueKindOf(stage, plannedEstimated) === 'late',
+        ...(gone ? { overdueKind: overdueKindOf(stage, plannedEstimated) } : {}),
       })
       continue
     }

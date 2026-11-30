@@ -27,6 +27,18 @@ describe('pendingFor', () => {
     expect(pendingFor(CONV, []).map(p => p.text)).toEqual(['roda os testes'])
   })
 
+  it('PACKS.BALAO-PENDENTE: keeps the chips (ids only) across a restart; a malformed list is dropped', () => {
+    recordPrompt(CONV, 'com chip', 1_000, ['site-builder'])
+    recordPrompt(CONV, 'sem chip', 1_001)
+    recordPrompt(CONV, 'lixo', 1_002, ['Bad Id', 'x'.repeat(60)] as string[])
+    reloadPrompts()
+    expect(pendingFor(CONV, [], 2_000)).toEqual([
+      { text: 'com chip', at: 1_000, packs: ['site-builder'] },
+      { text: 'sem chip', at: 1_001 },
+      { text: 'lixo', at: 1_002 },
+    ])
+  })
+
   it('carries WHEN it was sent, which is what a reopened app had lost', () => {
     // "se eu fechar a aplicação e abrir de novo a mensagem vira um fantasma e não dá pra saber se
     // foi perdida ou está em fila". The age lived in the tab; now it comes with the message.

@@ -13,6 +13,8 @@ import { EXPERIMENTAL_SENTENCE, flowsExperimentalOn, nativeExperimentalOn } from
 /** The verbs that belong to the native harness and the providers — experimental. */
 export const NATIVE_VERBS: readonly EngineVerb[] = ['code', 'provider']
 export const FLOW_VERBS: readonly EngineVerb[] = ['flow']
+/** J.5 D3: a maintainer's verb (the pre-commit / public-branch pack check) — listed in the help only where the engine offers it. */
+export const MAINTAINER_VERBS: readonly EngineVerb[] = ['pack']
 
 /** Exit code of a verb this build cannot run. Not 1 (a failure of the verb) — it never ran. */
 export const ENGINE_ABSENT_EXIT = 2
@@ -91,6 +93,7 @@ export function engineHelpLines(commands: readonly EngineCommand[] | null, nativ
     if (!nativeOn && NATIVE_VERBS.includes(verb)) continue
     if (!flowsOn && FLOW_VERBS.includes(verb)) continue
     const cmd = commands?.find(c => c.verb === verb)
+    if (!cmd && MAINTAINER_VERBS.includes(verb)) continue
     const text = cmd ? cmd.summary.en : `${ENGINE_VERB_HELP[verb]} (official build)`
     lines.push(...wrap(text, `  ${verb.padEnd(NAME_COL - 2)}`, ' '.repeat(NAME_COL)))
   }

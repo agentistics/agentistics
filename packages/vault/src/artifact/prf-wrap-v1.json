@@ -1,0 +1,48 @@
+{
+  "name": "agentistics PrfWrap v1 test vectors",
+  "spec": "agentistics-cloud docs/plans/2026-11-28-pv7-recuperacao.md §3.1, §3.2",
+  "producer": "agentistics packages/vault src/artifact/backup-passkey.ts (this repo generated them; no other implementation exists yet)",
+  "algorithm": {
+    "key": "K = HKDF-SHA256(ikm = prfFirst (32 B), salt = credentialId (raw bytes), info = \"agentistics/bk/prf-wrap/v1\", L = 32)",
+    "aad": "AAD = utf8(\"agentistics/bk/prf-wrap/v1\") ‖ u32be(len userId) ‖ utf8(userId) ‖ u32be(len credentialId) ‖ credentialId ‖ bkFingerprint (32 B)",
+    "bkFingerprint": "sha256(SPKI DER of the backup public key) — the FULL 32 bytes; the Cloud's 8x4-hex fingerprint is its first 16",
+    "cipher": "ct = AES-256-GCM(K, nonce 12 B, AAD, BK_priv 32 B) ‖ 16-byte tag (48 B)",
+    "wrap": "PrfWrap = {v:1, credentialId: b64u, nonce: b64u, ct: b64u}",
+    "prfSaltSha256Hex": "e063fb410ab921ccf72705f2050a09ba7f55a6770b3b5e0e07d23b8917b9c795",
+    "inputs": "every key, nonce and id is SHA-256(\"agentistics/test-vectors/prf-wrap-v1/<case>/<label>\") truncated"
+  },
+  "cases": [
+    {
+      "name": "credential-16",
+      "userId": "4f6c1f7e-6b0e-4a43-9d57-0f5d4e0b8a11",
+      "backupPrivateKeyHex": "e88b8ae961c98e87c593b07b6848273837d0562bad74e14efbea8aab3a04fba0",
+      "backupPublicKeyHex": "8164b5de67c469009beda152d7c2ee229bbcf6704a1aeed12bbff07fdd64324e",
+      "bkFingerprintHex": "668233c68734e7f5bdb7ed5f58a3f2776aac61516ee79a69520d02bba8debf61",
+      "prfFirstHex": "606da45242f0baaf7f4b9f9b05c1350fa1b65e9f6655528629d592dfba7bbb81",
+      "credentialIdHex": "02ddde5ebc5f0ba5e7032ff7880e676b",
+      "nonceHex": "a15654f2d3102527da73892a",
+      "wrap": {
+        "v": 1,
+        "credentialId": "At3eXrxfC6XnAy_3iA5naw",
+        "nonce": "oVZU8tMQJSfac4kq",
+        "ct": "78akunpM7NiyE574kyGDVB2teFDyVUWZ22Dw0-socbZplvuNhpjXzzlE41-iO1E1"
+      }
+    },
+    {
+      "name": "credential-64",
+      "userId": "b1b2c3d4-0000-4000-8000-00000000abcd",
+      "backupPrivateKeyHex": "2d0d96db5005cd7aeadd40a0ca88aac1ee7a141ec4b615af881b8471efe4f059",
+      "backupPublicKeyHex": "4ab884ab924bb4da000823be46707715b089b863824c9077c20ca74378d9482b",
+      "bkFingerprintHex": "3dfe9db18a0d8e5ec96e251bee5a6cf2fe8ae48d91d9572ae36ab18d7927f7b6",
+      "prfFirstHex": "80494545e64944e0ef68d87a553089590593640033cf2da2435c363db4541383",
+      "credentialIdHex": "4dcc1c82c191a8f2125212510ac69adafb07ee1a5ebd267759899a9bb2f0d3d1d1fb018683337d494e17302cb5a6d76aa4e5e6c544b966aaaac5f8354d431af2",
+      "nonceHex": "38d19f6f0950b08af039d2d6",
+      "wrap": {
+        "v": 1,
+        "credentialId": "TcwcgsGRqPISUhJRCsaa2vsH7hpevSZ3WYmam7Lw09HR-wGGgzN9SU4XMCy1ptdqpOXmxUS5Zqqqxfg1TUMa8g",
+        "nonce": "ONGfbwlQsIrwOdLW",
+        "ct": "-MX0rj3T75pQxY41dCw8-ICbOYXrdKwXGTAQXQRU_R7fs8bEZBg6qCZFiOvXJZSF"
+      }
+    }
+  ]
+}

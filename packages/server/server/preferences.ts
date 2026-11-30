@@ -86,6 +86,8 @@ export interface Preferences {
   checkinDefaults?: import('./checkin').CheckinConfig
   /** Opt out of automatic managed briefing skill updates at server start. */
   briefingAutoInstall?: boolean
+  /** Agentistics Cloud. No default URL: absent means every `agentop cloud` command says so and stops. */
+  cloud?: { url?: string }
   /** Additional filesystem roots offered by the session/project discovery wizard. */
   scanRoots?: string[]
   /** Anonymous daily usage signal. Absent means on by default. */
@@ -285,6 +287,13 @@ export interface Preferences {
      *  Absent = the default (3 GiB); 0 = no size cap (count only). */
     maxTotalBytes?: number
     maxBundleBytes?: number
+    /** Also send every backup (manual and scheduled) to Agentistics Cloud, sealed on this machine. Absent = off.
+     *  Turned on only by `agentop backup --to cloud`, after the vault's own confirmation (PV.4c). */
+    toCloud?: boolean | 'auto' | 'on' | 'off'
+    /** PV.9c: the one-time GitHub → Cloud migration notice was shown at this time. */
+    githubMigrationNoticeAt?: string
+    /** PV.9c: set when a scheduled run noticed this machine left the Cloud (the notice is raised once; cleared when it is back). */
+    cloudLostNoticeAt?: string
   }
   /**
    * How the cockpit's fleet list was last arranged.

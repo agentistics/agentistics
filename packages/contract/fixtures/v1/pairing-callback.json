@@ -1,0 +1,138 @@
+{
+  "contract": "1.5.0",
+  "kind": "pairing-callback",
+  "description": "(1.5) What the machine's one-shot loopback listener accepts. It waits for ONE `GET /cb` carrying the `state` it pushed; anything else is refused and the listener keeps waiting (`status` is its answer). A code ends the wait with `code`; `error` ends it with that error. It never logs the query.",
+  "state": "u7Vb1x3Qk9ZpT0cX4eL2Hw",
+  "cases": [
+    {
+      "name": "code and the right state",
+      "method": "GET",
+      "path": "/cb",
+      "query": "code=Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6&state=u7Vb1x3Qk9ZpT0cX4eL2Hw",
+      "expect": {
+        "result": "code",
+        "code": "Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6"
+      }
+    },
+    {
+      "name": "declined in the browser",
+      "method": "GET",
+      "path": "/cb",
+      "query": "error=access_denied&state=u7Vb1x3Qk9ZpT0cX4eL2Hw",
+      "expect": {
+        "result": "error",
+        "error": "access_denied"
+      }
+    },
+    {
+      "name": "server error",
+      "method": "GET",
+      "path": "/cb",
+      "query": "error=server_error&state=u7Vb1x3Qk9ZpT0cX4eL2Hw",
+      "expect": {
+        "result": "error",
+        "error": "server_error"
+      }
+    },
+    {
+      "name": "wrong state",
+      "method": "GET",
+      "path": "/cb",
+      "query": "code=Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6&state=someone-elses-state",
+      "expect": {
+        "result": "refused",
+        "status": 400
+      }
+    },
+    {
+      "name": "no state",
+      "method": "GET",
+      "path": "/cb",
+      "query": "code=Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6",
+      "expect": {
+        "result": "refused",
+        "status": 400
+      }
+    },
+    {
+      "name": "code and error together",
+      "method": "GET",
+      "path": "/cb",
+      "query": "code=Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6&error=access_denied&state=u7Vb1x3Qk9ZpT0cX4eL2Hw",
+      "expect": {
+        "result": "refused",
+        "status": 400
+      }
+    },
+    {
+      "name": "neither code nor error",
+      "method": "GET",
+      "path": "/cb",
+      "query": "state=u7Vb1x3Qk9ZpT0cX4eL2Hw",
+      "expect": {
+        "result": "refused",
+        "status": 400
+      }
+    },
+    {
+      "name": "malformed code",
+      "method": "GET",
+      "path": "/cb",
+      "query": "code=short&state=u7Vb1x3Qk9ZpT0cX4eL2Hw",
+      "expect": {
+        "result": "refused",
+        "status": 400
+      }
+    },
+    {
+      "name": "unknown error",
+      "method": "GET",
+      "path": "/cb",
+      "query": "error=login_required&state=u7Vb1x3Qk9ZpT0cX4eL2Hw",
+      "expect": {
+        "result": "refused",
+        "status": 400
+      }
+    },
+    {
+      "name": "state given twice",
+      "method": "GET",
+      "path": "/cb",
+      "query": "code=Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6&state=u7Vb1x3Qk9ZpT0cX4eL2Hw&state=u7Vb1x3Qk9ZpT0cX4eL2Hw",
+      "expect": {
+        "result": "refused",
+        "status": 400
+      }
+    },
+    {
+      "name": "another path",
+      "method": "GET",
+      "path": "/callback",
+      "query": "code=Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6&state=u7Vb1x3Qk9ZpT0cX4eL2Hw",
+      "expect": {
+        "result": "refused",
+        "status": 404
+      }
+    },
+    {
+      "name": "the favicon",
+      "method": "GET",
+      "path": "/favicon.ico",
+      "query": "",
+      "expect": {
+        "result": "refused",
+        "status": 404
+      }
+    },
+    {
+      "name": "a POST",
+      "method": "POST",
+      "path": "/cb",
+      "query": "code=Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6&state=u7Vb1x3Qk9ZpT0cX4eL2Hw",
+      "expect": {
+        "result": "refused",
+        "status": 404
+      }
+    }
+  ]
+}

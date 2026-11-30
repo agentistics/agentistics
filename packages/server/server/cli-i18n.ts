@@ -44,6 +44,7 @@ const ENGINE_VERB_WHAT: Record<CliLang, Record<EngineVerb, string>> = {
     ingest: 'feeds live events from your harnesses into the journal',
     flow: 'runs deterministic experimental flows',
     book: 'reads the local hand-off book',
+    pack: 'checks that no agentistics pack (proprietary text) is committed or published',
   },
   pt: {
     code: 'roda o harness nativo',
@@ -51,11 +52,12 @@ const ENGINE_VERB_WHAT: Record<CliLang, Record<EngineVerb, string>> = {
     ingest: 'alimenta o journal com eventos ao vivo dos seus harnesses',
     flow: 'roda fluxos determinísticos experimentais',
     book: 'lê o Livro local de handoff',
+    pack: 'verifica que nenhum pacote do agentistics (texto proprietário) é commitado ou publicado',
   },
 }
 
 /** The engine verbs every build recognises, in the order the help lists them. */
-export const ENGINE_VERBS: readonly EngineVerb[] = ['code', 'provider', 'ingest', 'flow', 'book']
+export const ENGINE_VERBS: readonly EngineVerb[] = ['code', 'provider', 'ingest', 'flow', 'book', 'pack']
 
 /** English one-liners for `agentop --help`, used when this build's engine does not provide a verb. */
 export const ENGINE_VERB_HELP: Record<EngineVerb, string> = {
@@ -64,6 +66,7 @@ export const ENGINE_VERB_HELP: Record<EngineVerb, string> = {
   ingest: 'Feed live events from your harnesses into the journal',
   flow: 'Run deterministic experimental flows',
   book: 'Read the local hand-off book',
+  pack: 'Check that no agentistics pack is committed or published',
 }
 
 /** A subject that opens a sentence (`the server on :47291` → `The server on :47291`). */
@@ -82,6 +85,7 @@ export interface CliStrings {
   pauseMsg: string
 
   startedBg: string
+  startedDetachedNoManager: string
   logsLabel: string
   webLabel: string
   bootLabel: string
@@ -327,6 +331,8 @@ export interface CliStrings {
   sessRestoreFailed: (skipped: number) => string
   sessNoTask: string
   sessTaskFinished: (task: string) => string
+  /** B.2: the board refused the finish — acceptance criteria still open (keys). */
+  sessTaskCriteriaOpen: (task: string, keys: readonly string[]) => string
   /** The task named nothing — no session wears it and it is not in the finished list. */
   sessTaskUnknown: (task: string) => string
   /** Removed. Says how many sessions were UNFILED, because they were kept, not deleted. */
@@ -592,6 +598,7 @@ const EN: CliStrings = {
   pauseMsg: 'Press Enter to go back',
 
   startedBg: 'started in the background.',
+  startedDetachedNoManager: 'running on its own (no service manager answered here, so it will not come back by itself after a restart)',
   logsLabel: 'logs',
   webLabel: 'web',
   bootLabel: 'boot',
@@ -787,6 +794,7 @@ const EN: CliStrings = {
     `nothing could be restored${skipped ? ` — ${skipped} had no conversation to reopen` : ''}.`,
   sessNoTask: 'that session has no task.',
   sessTaskFinished: (task: string) => `"${task}" marked finished.`,
+  sessTaskCriteriaOpen: (task: string, keys: readonly string[]) => `"${task}" was not finished: acceptance criteria still open (criteria_open): ${keys.join(', ')}.`,
   sessTaskUnknown: (task: string) => `no session is filed under "${task}", and it is not a finished task.`,
   sessTaskDeleted: (task: string, freed: number) => freed === 0
     ? `"${task}" removed.`
@@ -1040,6 +1048,7 @@ const PT: CliStrings = {
   pauseMsg: 'Pressione Enter para voltar',
 
   startedBg: 'iniciado em background.',
+  startedDetachedNoManager: 'rodando por conta própria (nenhum gerenciador de serviços respondeu aqui, então ele não volta sozinho depois de reiniciar)',
   logsLabel: 'logs',
   webLabel: 'web',
   bootLabel: 'boot',
@@ -1221,6 +1230,7 @@ const PT: CliStrings = {
     `nada pôde ser restaurado${skipped ? ` — ${skipped} sem conversa para reabrir` : ''}.`,
   sessNoTask: 'essa sessão não tem tarefa.',
   sessTaskFinished: (task: string) => `"${task}" marcada como finalizada.`,
+  sessTaskCriteriaOpen: (task: string, keys: readonly string[]) => `"${task}" não foi finalizada: critérios de aceite ainda abertos (criteria_open): ${keys.join(', ')}.`,
   sessTaskUnknown: (task: string) => `nenhuma sessão está sob "${task}", e ela não está na lista de finalizadas.`,
   sessTaskDeleted: (task: string, freed: number) => freed === 0
     ? `"${task}" removida.`

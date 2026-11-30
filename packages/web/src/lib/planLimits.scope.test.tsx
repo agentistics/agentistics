@@ -71,8 +71,8 @@ test('seriesName shows the harness only when the account label lacks it', async 
   expect(seriesName('Antigravity', 'Antigravity #1')).toBe('Antigravity #1')
   expect(seriesName('Claude Code', 'Claude Code')).toBe('Claude Code')
   expect(seriesName('Claude Code', 'claude code #2')).toBe('claude code #2')
-  expect(seriesName('Codex CLI', 'Work')).toBe('Codex CLI · Work')
-  expect(seriesName('Codex CLI', '')).toBe('Codex CLI')
+  expect(seriesName('Codex', 'Work')).toBe('Codex · Work')
+  expect(seriesName('Codex', '')).toBe('Codex')
 })
 
 test('PT render: every meter surface names the scoped groups in Portuguese', () => {

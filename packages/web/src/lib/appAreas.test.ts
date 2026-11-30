@@ -65,7 +65,7 @@ describe('every router path is in the registry or explicitly unlisted', () => {
     const src = readFileSync(join(import.meta.dir, '..', 'AppRouter.tsx'), 'utf8')
     const paths = [...src.matchAll(/<Route\s+path="([^"]+)"/g)].map(m => m[1]!)
       .filter(p => !p.includes('*'))
-    const nested = new Set(['preferences', 'accessibility', 'notifications', 'sessions', 'data-sources', 'backup',
+    const nested = new Set(['preferences', 'accessibility', 'notifications', 'sessions', 'data-sources', 'backup', 'cloud',
       'harnesses', 'pricing', 'billing', 'install', 'whatsnew', 'live', 'chat', 'browser', 'vault', 'providers', 'memory', 'teams'])
     for (const p of paths) {
       const abs = '/' + p.replace(/:\w+/g, 'x')

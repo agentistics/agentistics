@@ -5,9 +5,19 @@
  * purpose: only changes a person can notice belong here (no refactors, tests or internal plumbing),
  * 3–8 short plain-language lines per group, in both languages. A version with no entry announces
  * nothing. EVERY RELEASE ADDS ITS ENTRY IN THE SAME COMMIT (CLAUDE.md release checklist).
+ *
+ * Agentistics Cloud pieces ship a little at a time and are not usable until the Cloud launches, so
+ * they add NO line here until then (owner, 2026-11-29). A release whose only changes are such pieces
+ * ships an `internal: true` entry: it announces nothing, yet still counts as the shipped version's
+ * own entry. `releases.test.ts` refuses a line that announces a Cloud feature.
  */
 export interface Line { pt: string; en: string }
-export interface ReleaseNotes { features: Line[]; fixes: Line[] }
+export interface ReleaseNotes {
+  features: Line[]
+  fixes: Line[]
+  /** Nothing a person can use yet (e.g. a Cloud-only release): carries no lines, announces nothing. */
+  internal?: true
+}
 
 export const RELEASES: Record<string, ReleaseNotes> = {
   'PRÓXIMA': {
@@ -32,6 +42,153 @@ export const RELEASES: Record<string, ReleaseNotes> = {
       },
     ],
   },
+  '2.241.1': {
+    features: [],
+    fixes: [
+      {
+        pt: 'Pedidos vindos de outras páginas locais agora são recusados, a menos que venham do próprio agentistics.',
+        en: 'Requests from other local pages are now refused unless they come from agentistics itself.',
+      },
+      {
+        pt: 'A mensagem de voz enviada já aparece na largura certa, sem ficar espremida, e mostrar ou esconder a transcrição não muda mais o tamanho da bolha.',
+        en: 'A sent voice message now shows at the right width instead of squeezed, and showing or hiding the transcription no longer resizes the bubble.',
+      },
+      {
+        pt: 'Dá para apagar uma mensagem de voz antes de enviar: a lixeira da gravação travada (ou Esc) descarta o áudio.',
+        en: 'You can delete a voice message before sending it: the locked recording’s trash button (or Esc) discards the audio.',
+      },
+      {
+        pt: 'Atalho para gravar mensagem de voz: Ctrl+R (⌘R no Mac) no chat que está na tela começa a gravação e, apertado de novo, envia.',
+        en: 'Shortcut to record a voice message: Ctrl+R (⌘R on a Mac) in the chat on screen starts recording and, pressed again, sends it.',
+      },
+      {
+        pt: 'Quando o navegador não transcreve o áudio (como o Safari do iPhone), o computador transcreve com o whisper local, se estiver instalado, dentro de um limite de tamanho e duração. Áudio sem fala agora diz isso, em vez de inventar texto.',
+        en: 'When the browser cannot transcribe the audio (like Safari on the iPhone), the computer transcribes it with the local whisper, if installed, within a size and length limit. A recording with no speech now says so instead of inventing text.',
+      },
+    ],
+  },
+  '2.241.0': {
+    features: [
+      {
+        pt: 'Critérios de aceite no quadro: uma tarefa ou subtarefa pode ter frases testáveis (AC-1, AC-2…), cada uma com como será verificada — teste, evidência, print ou revisão.',
+        en: 'Acceptance criteria on the board: a task or subtask can carry testable sentences (AC-1, AC-2…), each saying how it is checked — a test, evidence, a screenshot or a review.',
+      },
+      {
+        pt: 'Uma peça com critério aberto não vai para concluído, e uma com teste, evidência ou print pendente não vai para revisão — no navegador, na linha de comando, pelos agentes e quando a tarefa se conclui sozinha. A recusa diz quais critérios faltam.',
+        en: 'A piece with an open criterion cannot be marked done, and one still owing a test, evidence or screenshot cannot go to review — in the browser, on the command line, through the agents and when a task would close by itself. The refusal names the criteria still open.',
+      },
+      {
+        pt: 'Marcar um critério como atendido pede a evidência da própria peça, na versão atual do código; um teste que ficou para trás depois de um novo commit volta a contar como aberto.',
+        en: 'Marking a criterion as met asks for the piece\'s own evidence, at the current version of the code; a test left behind by a newer commit counts as open again.',
+      },
+      {
+        pt: 'Renunciar a um critério é decisão sua, com motivo; quando você está ausente o líder da tarefa pode renunciar, e a renúncia fica listada para você confirmar.',
+        en: 'Waiving a criterion is your call, with a reason; while you are away the task\'s leader may waive one, and the waiver is listed for you to confirm.',
+      },
+      {
+        pt: 'Novo comando: agentop task criteria <tarefa> list mostra os critérios e o estado de cada um; cada mudança também aparece como uma linha nos comentários da peça.',
+        en: 'New command: agentop task criteria <task> list shows the criteria and where each one stands; every change also shows up as one line in the piece\'s comments.',
+      },
+    ],
+    fixes: [
+      {
+        pt: 'Encerrar uma tarefa pelo terminal (ao parar a sessão) não diz mais "finalizada" quando o quadro recusou: agora mostra quais critérios ainda estão abertos.',
+        en: 'Finishing a task from the terminal (when stopping its session) no longer says "finished" when the board refused it: it now shows which criteria are still open.',
+      },
+    ],
+  },
+  '2.240.0': {
+    features: [
+      {
+        pt: 'Contas: a agenda dos agentes agora abre numa grade com as 24 horas de cada dia — clique ou arraste para marcar quando eles podem usar a conta — e a aba Digitar mostra os mesmos horários para escrever à mão.',
+        en: 'Accounts: the agents’ schedule now opens on a grid with all 24 hours of every day — click or drag to mark when they may use the account — and the Type tab shows the same hours to write by hand.',
+      },
+      {
+        pt: 'Mensagem de voz no chat da sessão: segure o botão de ondas ao lado do Enviar para gravar (arraste para cima para travar, para o lado para cancelar); a bolha toca o áudio e tem "Mostrar transcrição", e a sessão recebe a transcrição.',
+        en: 'Voice messages in the session chat: hold the waves button next to Send to record (drag up to lock, sideways to cancel); the bubble plays the audio and has "Show transcription", and the session receives the transcription.',
+      },
+    ],
+    fixes: [
+      {
+        pt: 'A pílula de uma Agentiskill em execução agora avança de etapa: o agente é avisado de quais são as etapas e as informa, e quando o líder passa o trabalho para outra sessão, o andamento dela aparece na pílula do líder.',
+        en: 'A running Agentiskill pill now moves from stage to stage: the agent is told what the stages are and reports them, and when a leader hands the work to another session, that session\'s progress shows on the leader\'s pill.',
+      },
+      {
+        pt: 'Enquanto nenhuma etapa foi informada, a pílula mostra só "em execução" e há quanto tempo, em vez de "começando" e traços vazios parados.',
+        en: 'Until a stage is reported, the pill shows only "running" and for how long, instead of "starting" over empty dashes that never moved.',
+      },
+      {
+        pt: 'As Novidades deixam de anunciar recursos que ainda não estão disponíveis.',
+        en: 'What\'s New no longer announces features that are not available yet.',
+      },
+      {
+        pt: 'O Calendário de entregas só chama de "atrasada" o trabalho ainda aberto cujo prazo, digitado por alguém, já passou. Peças entregues esperando sua validação e peças com prazo estimado pelo sistema não entram mais nessa conta.',
+        en: 'The Delivery calendar only calls "late" the work still open whose due date, typed by someone, has passed. Pieces delivered and waiting on your validation, and pieces whose date the system estimated, no longer count there.',
+      },
+      {
+        pt: 'Peças já publicadas não ficam mais presas em "CI · publicando" no Live: a versão que as levou é encontrada sozinha.',
+        en: 'Pieces already published no longer get stuck in "CI · publishing" on Live: the release that shipped them is found on its own.',
+      },
+      {
+        pt: 'Os cartões em "Revisão do líder" mostram a porcentagem da etapa assim que o líder escreve na peça depois da entrega.',
+        en: 'Cards in "Leader review" show the stage percentage as soon as the leader writes on the piece after the handback.',
+      },
+      {
+        pt: 'Instalar o Hermes pelo agentistics agora funciona: ele já vem pronto para conversar e para usar as ferramentas do agentistics.',
+        en: 'Installing Hermes from agentistics now works: it comes ready to chat and to use the agentistics tools.',
+      },
+    ],
+  },
+  '2.239.2': {
+    features: [],
+    fixes: [
+      {
+        pt: 'No macOS, o agentistics volta a iniciar em segundo plano pelo painel de serviços.',
+        en: 'On macOS, agentistics starts in the background again from the services panel.',
+      },
+    ],
+  },
+  '2.239.1': {
+    features: [],
+    fixes: [
+      {
+        pt: 'Uma mensagem enviada enquanto o agente trabalhava não aparece mais repetida no fim da conversa como se estivesse sem resposta depois que o agentistics reinicia: ela fica uma vez só, no horário em que foi enviada, com a resposta logo abaixo.',
+        en: 'A message sent while the agent was working no longer shows up again at the bottom of the chat, looking unanswered, after agentistics restarts: it appears once, at the time it was sent, with its reply right below.',
+      },
+      {
+        pt: 'Uma mensagem enviada com Agentiskills mostra as etiquetas delas também enquanto a sessão ainda não leu, inclusive depois de recarregar a página.',
+        en: 'A message sent with Agentiskills now shows their tags while the session has not read it yet, even after you reload the page.',
+      },
+      {
+        pt: 'Os assistentes agora têm o mesmo nome em todas as telas (Ajustes, Contas, nova sessão...).',
+        en: 'Assistants now have the same name on every screen (Settings, Accounts, new session...).',
+      },
+    ],
+  },
+  '2.239.0': { features: [], fixes: [], internal: true },
+  '2.238.0': {
+    features: [
+      {
+        pt: 'Agentiskills: um novo botão com a logo do agentistics no campo de mensagem abre as habilidades exclusivas que você pode dar ao agente, cada uma com o que ela permite fazer e resultados reais feitos com ela.',
+        en: 'Agentiskills: a new button with the agentistics logo in the message field opens the exclusive skills you can give the agent, each with what it lets the agent do and real results made with it.',
+      },
+      {
+        pt: 'As Agentiskills escolhidas aparecem como etiquetas acima da mensagem e seguem junto com ela; a mensagem enviada mostra quais foram usadas.',
+        en: 'The Agentiskills you pick show as tags above your message and go along with it; the sent message shows which ones were used.',
+      },
+      {
+        pt: 'O agente pode sugerir uma Agentiskill na própria resposta, com os botões Usar, Agora não e Ver detalhes.',
+        en: 'The agent can suggest an Agentiskill right in its reply, with Use, Not now and See details buttons.',
+      },
+      {
+        pt: 'Enquanto uma Agentiskill trabalha, a conversa mostra em que etapa ela está, e a sessão ganha um pequeno selo na lista e no Live.',
+        en: 'While an Agentiskill works, the conversation shows which step it is on, and the session gets a small badge in the list and in Live.',
+      },
+    ],
+    fixes: [],
+  },
+  '2.237.0': { features: [], fixes: [], internal: true },
+  '2.236.0': { features: [], fixes: [], internal: true },
   '2.235.0': {
     features: [
       {
@@ -179,15 +336,7 @@ export const RELEASES: Record<string, ReleaseNotes> = {
       },
     ],
   },
-  '2.231.0': {
-    features: [
-      {
-        pt: 'Base do backup cifrado das conversas: a cifragem em partes e as palavras de recuperação já estão no app, preparando o backup na nuvem que vem a seguir. Nada muda no uso por enquanto.',
-        en: 'Groundwork for encrypted conversation backups: chunked encryption and recovery words are now in the app, getting ready for the cloud backup that comes next. Nothing changes in day-to-day use yet.',
-      },
-    ],
-    fixes: [],
-  },
+  '2.231.0': { features: [], fixes: [], internal: true },
   '2.230.9': {
     features: [],
     fixes: [

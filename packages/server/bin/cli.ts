@@ -244,9 +244,14 @@ Examples:
  * every build, with the engine's own summary where it offers one and `(official build)` where it
  * does not — hiding them would make the documentation lie to a community user.
  */
+// Its own literal: HELP above is pinned as a whole by the delivery guard inventory.
+const CLOUD_HELP = `  cloud         Pair this machine with Agentistics Cloud ('cloud login | status | logout';
+                needs a Cloud URL, and the agentop service running)
+`
+
 async function helpText(): Promise<string> {
   const { engineHelpSection } = await import('../server/engine/cli.ts')
-  return HELP.replace('__ENGINE_VERBS__', await engineHelpSection())
+  return HELP.replace('  events        Be told', `${CLOUD_HELP}  events        Be told`).replace('__ENGINE_VERBS__', await engineHelpSection())
 }
 
 // ---------------------------------------------------------------------------
@@ -461,6 +466,33 @@ if (command === 'experimental') {
 
 if (command === 'env') process.exit(await (await import('../server/cli-env.ts')).runEnv(args, { io: await (await import('../server/flows/host-ops.ts')).envCliIo() }))
 
+if (command === 'cloud') {
+  const { runCloud } = await import('../server/cli-cloud.ts')
+  const { cloudCliIo } = await import('../server/vault/client.ts')
+  const { readPreferences } = await import('../server/preferences.ts')
+  // The process runner (browser sign-in, background backup) is injected here: the cloud modules spawn nothing.
+  const { openBrowser, readLoginEnv } = await import('../server/cloud/login-env.ts')
+  const { runAsync } = await import('../server/macos-processes-io.ts')
+  const { autoBackupAfterLogin } = await import('../server/cloud/auto-backup.ts')
+  const { autoBackupIo, githubRepoName } = await import('../server/cloud/auto-backup-io.ts')
+  const { writePreferences } = await import('../server/preferences.ts')
+  const { readGithubConfig } = await import('../server/backup/github-store.ts')
+  const { confirm } = await import('../server/cli-ui.ts')
+  const loginEnv = readLoginEnv()
+  const io = cloudCliIo()
+  const host = { readPreferences, writePreferences, readGithubConfig, run: runAsync, execPath: process.execPath, script: process.argv[1] }
+  const cloudDeps: Parameters<typeof runCloud>[1] = { ...io, prefs: readPreferences, loginEnv, openBrowser: (url) => openBrowser(url, loginEnv, runAsync) }
+  process.exit(await runCloud(args, {
+    ...cloudDeps, githubRepo: () => githubRepoName(readGithubConfig),
+    afterLogin: async () => {
+      await autoBackupAfterLogin({
+        ...autoBackupIo(host, io.ask), out: l => console.log(l), interactive: process.stdin.isTTY === true, yes: q => confirm(q, true),
+        showWords: async () => await runCloud(['keys', 'words'], cloudDeps),
+      })
+    },
+  }))
+}
+
 if (command === 'journal') process.exit(await (await import('../server/cli-journal.ts')).runJournal(args))
 
 if (command === 'vault') {
@@ -489,7 +521,7 @@ if (command === 'flow') {
 
 // The engine's verbs — recognised by every build, run by the engine when it offers them, and
 // answered in a sentence (exit 2) when it does not (`engine/cli.ts`).
-if (command === 'code' || command === 'provider' || command === 'ingest' || command === 'flow' || command === 'book') {
+if (command === 'code' || command === 'provider' || command === 'ingest' || command === 'flow' || command === 'book' || command === 'pack') {
   // `agentop code` on a terminal opens the control center on its `code` tab (ES.6h) when the engine offers a typed
   // code host; everything else — a pipe, `ls`, `--help`, an engine without one — is the engine's line mode.
   if (command === 'code') {
@@ -817,13 +849,13 @@ if (command === 'server' || command === 'start' || !command) {
   // outside-unit.md). A hand-run `agentop server` / `--bg` here would be a second, unsupervised copy
   // that holds the data dir and leaves the unit failed — so it starts the unit instead and returns.
   if (portIdx === -1) {
-    const { serverStartRoute, startServerUnit } = await import('../server/server-ownership-io.ts')
+    const { serverStartRoute, startServerUnit, serverLogsHint } = await import('../server/server-ownership-io.ts')
     if ((await serverStartRoute()).kind === 'delegate') {
       const r = await startServerUnit()
       if (r.ok) {
         console.log(`\n  agentop-server is installed as a service — ${r.message} instead of a second copy here.`)
         console.log(`  web:  http://localhost:${process.env.WEB_PORT ?? '47292'}`)
-        console.log('  logs: journalctl --user -u agentop-server -f')
+        console.log(`  logs: ${(await serverLogsHint()) ?? 'journalctl --user -u agentop-server -f'}`)
         console.log('  (AGENTISTICS_SERVER_FOREGROUND=1 agentop server runs one in this terminal anyway.)\n')
         process.exit(0)
       }

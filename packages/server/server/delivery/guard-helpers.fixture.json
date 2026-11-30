@@ -2509,5 +2509,8 @@
   ],
   "web/src/pages/usage/usageView.ts": [
     "raw-writer-helper"
+  ],
+  "server/server/sessions/voice-transcribe-web.ts": [
+    "raw-writer-helper"
   ]
 }

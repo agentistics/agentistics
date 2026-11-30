@@ -1235,6 +1235,8 @@ export type TeamMode = 'solo'
 export type ArchiveMode = 'consolidate' | 'full' | 'off'
 
 export interface ControlStatus {
+  /** PV.9d: Agentistics Cloud on this machine, already worded by the host. Absent where no Cloud is set up. */
+  cloud?: { signedIn: boolean; line: string }
   mode: TeamMode
   /** Already-localized sentence describing the mode. */
   modeLabel: string
@@ -1331,6 +1333,9 @@ export type SelfCheck =
   | { action: 'reload' | 'restart' | 'alert'; message: string }
 
 export interface ControlHost {
+  /** PV.9d: sign in to Agentistics Cloud with a code (`agentop cloud login --device`), streamed into the pane. */
+  cloudSignIn?(): Promise<ActionResult>
+
   /**
    * Drives native runtime sessions for the `code` tab (`code-types.ts`): the ENGINE's typed port
    * (`engine.codeHost`, read through `asCodePort()`, engine-api 1.8). Optional: a host without one —
