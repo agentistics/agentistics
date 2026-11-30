@@ -20,6 +20,15 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.241.2': {
+    features: [],
+    fixes: [
+      {
+        pt: 'O indicador de progresso de um pacote (site, vídeo, 3D) agora mostra as etapas que cada pacote realmente segue.',
+        en: 'The progress pill of a pack (site, video, 3D) now shows the steps each pack really follows.',
+      },
+    ],
+  },
   '2.241.1': {
     features: [],
     fixes: [
