@@ -70,7 +70,7 @@ export interface SnapshotManifest {
 
 export type UploadOutcome =
   | { ok: true; snapshotId: string; bytes: number; sealedBytes: number; attempts: number }
-  | { ok: false; reason: string; retryable: boolean }
+  | { ok: false; reason: string; retryable: boolean; status?: number; code?: string }
 
 export interface UploadDeps {
   files: SnapshotFiles
@@ -101,7 +101,7 @@ export async function uploadSnapshot(
       const out = await attemptUpload(deps, o, log, now)
       return { ...out, attempts: attempt }
     } catch (e) {
-      if (e instanceof BackupApiError) return { ok: false, reason: e.sentence, retryable: false }
+      if (e instanceof BackupApiError) return { ok: false, reason: e.sentence, retryable: false, status: e.status, code: e.code }
       if (e instanceof BackupStreamError) return { ok: false, reason: 'The file changed while it was being sealed (its size is not what it was a moment ago). Nothing was uploaded; try again.', retryable: true }
       if (e instanceof Transient) { lastReason = e.message; log(`cloud backup: ${e.message} — trying again with a new key`); await (deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))))(2000 * attempt); continue }
       if ((e as NodeJS.ErrnoException)?.code === 'ENOENT') return { ok: false, reason: `the file to upload is gone: ${o.path}`, retryable: false }

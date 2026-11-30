@@ -41,6 +41,16 @@ export interface BackupState {
   sender: { publicKey: string; privateKey: string }
   /** What the person confirmed for backups to leave this machine (cloud-backup-confirm); null = nothing yet. */
   confirmed: { destination: string; at: string } | null
+  /** Where the BK came from: born on this machine at sign-in, or opened from outside (words, passkey, transfer). Absent = legacy setup. */
+  origin?: 'born-here' | 'external'
+  /** The 24 words of a key born at sign-in, kept SEALED here until the person confirms three of them; then deleted. */
+  pendingWords?: { words: string[]; createdAt: string }
+  /** When the person confirmed they wrote the words down. */
+  wordsSavedAt?: string
+  /** The last time the unsaved-words toast was raised. */
+  wordsToastAt?: string
+  /** Recovery passkey state, written by the passkey enrolment (PV.7b) when it exists; absent = unknown. */
+  recoveryPasskey?: { active: boolean; tested: boolean }
 }
 
 export class BackupKeysError extends Error {
@@ -144,7 +154,7 @@ export async function commitSetup(store: SealedStore, api: BackupApi, handle: st
   try {
     const wrap = makeRecoveryWrap(p.bk.privateKey, p.entropy)
     const sender = newBackupKeypair()
-    const state = stateFrom(p.bk, sender)
+    const state: BackupState = { ...stateFrom(p.bk, sender), origin: 'born-here' }
     await api.setBackupKey({ publicKey: spkiOfRaw(p.bk.publicKey), fingerprint: state.backupKey.fingerprint, recoveryWrap: wrap })
     await writeBackupState(store, state)
     await api.putSenderCert(senderCertOf(state))
@@ -175,7 +185,7 @@ export async function recoverKeys(store: SealedStore, api: BackupApi, words: str
         return refuse('key_mismatch', 'The key the Cloud lists is not the one your words open. Nothing was stored.')
       }
       const sender = newBackupKeypair()
-      const state = stateFrom({ publicKey: backupPublicKeyOf(opened.privateKey), privateKey: opened.privateKey }, sender)
+      const state: BackupState = { ...stateFrom({ publicKey: backupPublicKeyOf(opened.privateKey), privateKey: opened.privateKey }, sender), origin: 'external' }
       await writeBackupState(store, state)
       await api.putSenderCert(senderCertOf(state))
       return { ok: true, fingerprint: state.backupKey.fingerprint, senders: key.senderCerts.length + 1 }
@@ -184,5 +194,84 @@ export async function recoverKeys(store: SealedStore, api: BackupApi, words: str
     }
   } catch (e) {
     return describeKeysError(e) ?? refuse('failed', 'Could not recover the backup key.')
+  }
+}
+
+export type AutoOutcome = 'created' | 'already_local' | 'waiting_for_key'
+
+/**
+ * (PV.9c, L5/L6) Right after a sign-in. No BK in the Cloud: make it HERE, with the 24 words, upload the wrap and this
+ * device's certificate, seal the key and the words, and record the destination (`cloudUrl|workspaceId|fingerprint`, see `destinationOf`) as confirmed: the sign-in is the consent
+ * for the first destination of a key born on this machine. A BK already in the Cloud and not here: nothing is done
+ * ("waiting for your key": the pin of the public key comes from the local unwrap, never from the Cloud). 409
+ * `already_set` (another machine won the race) is the same case.
+ */
+export async function autoSetup(store: SealedStore, api: BackupApi, where: { cloudUrl: string; workspaceId: string }, now = Date.now()): Promise<KeysReply<{ outcome: AutoOutcome; fingerprint: string | null }>> {
+  try {
+    const local = await readBackupState(store)
+    if (local) return { ok: true, outcome: 'already_local', fingerprint: local.backupKey.fingerprint }
+    if (await api.getBackupKey()) return { ok: true, outcome: 'waiting_for_key', fingerprint: null }
+    const bk = newBackupKeypair()
+    const entropy = newRecoveryEntropy()
+    try {
+      const words = entropyToWords(entropy)
+      const sender = newBackupKeypair()
+      const base = stateFrom(bk, sender)
+      const state: BackupState = {
+        ...base, origin: 'born-here', confirmed: { destination: `${where.cloudUrl}|${where.workspaceId}|${base.backupKey.fingerprint}`, at: new Date(now).toISOString() },
+        pendingWords: { words, createdAt: new Date(now).toISOString() },
+      }
+      try {
+        await api.setBackupKey({ publicKey: spkiOfRaw(bk.publicKey), fingerprint: base.backupKey.fingerprint, recoveryWrap: makeRecoveryWrap(bk.privateKey, entropy) })
+      } catch (e) {
+        if (e instanceof BackupApiError && e.code === 'already_set') return { ok: true, outcome: 'waiting_for_key', fingerprint: null }
+        throw e
+      }
+      await writeBackupState(store, state)
+      await api.putSenderCert(senderCertOf(state))
+      return { ok: true, outcome: 'created', fingerprint: base.backupKey.fingerprint }
+    } finally {
+      bk.privateKey.fill(0); entropy.fill(0)
+    }
+  } catch (e) {
+    return describeKeysError(e) ?? refuse('failed', 'Could not set up the backup key.')
+  }
+}
+
+interface PendingWords { positions: number[]; expiresAt: number; tries: number }
+const pendingWords = new Map<string, PendingWords>()
+
+/** Shows the saved words again (the caller has already passed the vault gesture) with three positions to type back. */
+export async function wordsBegin(store: SealedStore, now = Date.now()): Promise<KeysReply<{ handle: string; words: string[]; positions: number[] }>> {
+  try {
+    const s = await readBackupState(store)
+    if (!s?.pendingWords) return refuse('no_pending_words', 'There are no recovery words waiting to be written down: you already confirmed them.')
+    for (const [h, p] of pendingWords) if (p.expiresAt <= now) pendingWords.delete(h)
+    const handle = randomUUID()
+    const positions = confirmPositions(3)
+    pendingWords.set(handle, { positions, expiresAt: now + SETUP_TTL_MS, tries: 0 })
+    return { ok: true, handle, words: [...s.pendingWords.words], positions }
+  } catch (e) {
+    return describeKeysError(e) ?? refuse('failed', 'Could not read the recovery words.')
+  }
+}
+
+/** Three words typed back: the words are deleted from this machine (the key stays) and the notice goes away. */
+export async function wordsConfirm(store: SealedStore, handle: string, typed: readonly string[], now = Date.now()): Promise<KeysReply<object>> {
+  try {
+    const p = pendingWords.get(handle)
+    if (!p || p.expiresAt <= now) { pendingWords.delete(handle); return refuse('no_setup', 'That confirmation is no longer waiting. Ask for the words again.') }
+    const s = await readBackupState(store)
+    if (!s?.pendingWords) { pendingWords.delete(handle); return refuse('no_pending_words', 'There are no recovery words waiting to be written down.') }
+    if (!confirmWords(s.pendingWords.words, p.positions, typed)) {
+      if (++p.tries >= MAX_TRIES) pendingWords.delete(handle)
+      return refuse('wrong_words', 'Those are not the words at those positions. Look at what you wrote down and try again.')
+    }
+    pendingWords.delete(handle)
+    const { pendingWords: _gone, ...rest } = s
+    await writeBackupState(store, { ...rest, wordsSavedAt: new Date(now).toISOString() })
+    return { ok: true }
+  } catch (e) {
+    return describeKeysError(e) ?? refuse('failed', 'Could not confirm the recovery words.')
   }
 }

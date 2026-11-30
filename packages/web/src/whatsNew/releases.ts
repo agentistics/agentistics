@@ -20,6 +20,36 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.240.1': {
+    features: [
+      {
+        pt: 'Critérios de aceite no quadro: uma tarefa ou subtarefa pode ter frases testáveis (AC-1, AC-2…), cada uma com como será verificada — teste, evidência, print ou revisão.',
+        en: 'Acceptance criteria on the board: a task or subtask can carry testable sentences (AC-1, AC-2…), each saying how it is checked — a test, evidence, a screenshot or a review.',
+      },
+      {
+        pt: 'Uma peça com critério aberto não vai para concluído, e uma com teste, evidência ou print pendente não vai para revisão — no navegador, na linha de comando, pelos agentes e quando a tarefa se conclui sozinha. A recusa diz quais critérios faltam.',
+        en: 'A piece with an open criterion cannot be marked done, and one still owing a test, evidence or screenshot cannot go to review — in the browser, on the command line, through the agents and when a task would close by itself. The refusal names the criteria still open.',
+      },
+      {
+        pt: 'Marcar um critério como atendido pede a evidência da própria peça, na versão atual do código; um teste que ficou para trás depois de um novo commit volta a contar como aberto.',
+        en: 'Marking a criterion as met asks for the piece\'s own evidence, at the current version of the code; a test left behind by a newer commit counts as open again.',
+      },
+      {
+        pt: 'Renunciar a um critério é decisão sua, com motivo; quando você está ausente o líder da tarefa pode renunciar, e a renúncia fica listada para você confirmar.',
+        en: 'Waiving a criterion is your call, with a reason; while you are away the task\'s leader may waive one, and the waiver is listed for you to confirm.',
+      },
+      {
+        pt: 'Novo comando: agentop task criteria <tarefa> list mostra os critérios e o estado de cada um; cada mudança também aparece como uma linha nos comentários da peça.',
+        en: 'New command: agentop task criteria <task> list shows the criteria and where each one stands; every change also shows up as one line in the piece\'s comments.',
+      },
+    ],
+    fixes: [
+      {
+        pt: 'Encerrar uma tarefa pelo terminal (ao parar a sessão) não diz mais "finalizada" quando o quadro recusou: agora mostra quais critérios ainda estão abertos.',
+        en: 'Finishing a task from the terminal (when stopping its session) no longer says "finished" when the board refused it: it now shows which criteria are still open.',
+      },
+    ],
+  },
   '2.240.0': {
     features: [
       {

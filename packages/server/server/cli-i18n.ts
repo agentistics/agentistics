@@ -331,6 +331,8 @@ export interface CliStrings {
   sessRestoreFailed: (skipped: number) => string
   sessNoTask: string
   sessTaskFinished: (task: string) => string
+  /** B.2: the board refused the finish — acceptance criteria still open (keys). */
+  sessTaskCriteriaOpen: (task: string, keys: readonly string[]) => string
   /** The task named nothing — no session wears it and it is not in the finished list. */
   sessTaskUnknown: (task: string) => string
   /** Removed. Says how many sessions were UNFILED, because they were kept, not deleted. */
@@ -792,6 +794,7 @@ const EN: CliStrings = {
     `nothing could be restored${skipped ? ` — ${skipped} had no conversation to reopen` : ''}.`,
   sessNoTask: 'that session has no task.',
   sessTaskFinished: (task: string) => `"${task}" marked finished.`,
+  sessTaskCriteriaOpen: (task: string, keys: readonly string[]) => `"${task}" was not finished: acceptance criteria still open (criteria_open): ${keys.join(', ')}.`,
   sessTaskUnknown: (task: string) => `no session is filed under "${task}", and it is not a finished task.`,
   sessTaskDeleted: (task: string, freed: number) => freed === 0
     ? `"${task}" removed.`
@@ -1227,6 +1230,7 @@ const PT: CliStrings = {
     `nada pôde ser restaurado${skipped ? ` — ${skipped} sem conversa para reabrir` : ''}.`,
   sessNoTask: 'essa sessão não tem tarefa.',
   sessTaskFinished: (task: string) => `"${task}" marcada como finalizada.`,
+  sessTaskCriteriaOpen: (task: string, keys: readonly string[]) => `"${task}" não foi finalizada: critérios de aceite ainda abertos (criteria_open): ${keys.join(', ')}.`,
   sessTaskUnknown: (task: string) => `nenhuma sessão está sob "${task}", e ela não está na lista de finalizadas.`,
   sessTaskDeleted: (task: string, freed: number) => freed === 0
     ? `"${task}" removida.`

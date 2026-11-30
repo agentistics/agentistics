@@ -32,7 +32,7 @@ export interface CloudSyncOptions {
   scheduled?: boolean
   /** Called when the destination is not confirmed yet; resolves true once the person confirmed it. Absent (a scheduled run): refuse in words. */
   confirmFirst?: () => Promise<boolean>
-  onOutcome?: (n: { phase: 'cloud-uploaded' | 'cloud-upload-failed'; layers: BackupLayer[]; scheduled: boolean; reason?: string; tag?: string }) => void
+  onOutcome?: (n: { phase: 'cloud-uploaded' | 'cloud-upload-failed' | 'cloud-full'; layers: BackupLayer[]; scheduled: boolean; reason?: string; tag?: string }) => void
 }
 
 export type CloudSyncResult = { ok: true; snapshotId: string } | { ok: false; reason: string }
@@ -68,7 +68,14 @@ export async function syncBackupToCloud(record: { path: string; layers: BackupLa
     r = await ask(req, { onLine: log })
   }
   if (!r) return fail('the agentop service is not running, and it holds the keys that seal a Cloud backup. Start it with `agentop server`.')
-  if (!r.ok) return fail(String(r.sentence))
+  if (!r.ok) {
+    if (r.code === 'quota_full') opts.onOutcome?.({ phase: 'cloud-full', layers: record.layers, scheduled, reason: 'This backup stayed on the disk only.' })
+    return fail(String(r.sentence))
+  }
+  if (r.removedOldest) {
+    log(`cloud backup: the Cloud was full: this computer's oldest backup (${String(r.removedOldest)}) was removed to fit this one.`)
+    opts.onOutcome?.({ phase: 'cloud-full', layers: record.layers, scheduled, reason: '' })
+  }
   const snapshotId = String(r.snapshotId)
   if (r.bundleNote) log(`cloud backup: ${String(r.bundleNote)}`)
   log(`cloud backup: uploaded ${snapshotId} (${r.bytes} bytes, sealed on this machine before it left)`)

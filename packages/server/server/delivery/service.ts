@@ -87,6 +87,11 @@ export interface DeliveryDeps {
   }
   /** S1c: where checkpoints live (tests). Default: `<dataDir>/guards.json`. */
   guardsPath?: string
+  /**
+   * B.2 S1 (spec-on-board §4, D-19): the piece's open acceptance criteria — read at the ENTRY to `pr_merge`, because
+   * `publicado` (→ board `done`) comes after the merge and CI, and refusing there would strand merged code. Absent = no gate.
+   */
+  criteria?: { pending(subtaskId: string): Promise<ReadonlyArray<{ key: string }>> }
   /** Into the engine's flows bus and the SSE channel. Best effort. */
   emit(type: string, payload: Record<string, unknown>): Promise<void>
   /** Starts the staged session (`agentop flow stage run`). Returns the managed id. */
@@ -439,6 +444,20 @@ export function createDeliveryService(deps: DeliveryDeps) {
       if (sub && ['in_review', 'done', 'abandoned'].includes(sub.status)) return fail(422, 'fora_da_fila', `board status is ${sub.status}; this piece is no longer queued`, [], got)
     }
     const edge = EDGES[`${got.phase}>${to}`]
+    // B.2 S1 (AC-24): every criterion of the piece met/waived before it ENTERS pr_merge; refused → the phase stays and a
+    // notice on the piece names the open keys. The `done` gate at publicado still runs (criteria re-opened after the merge).
+    if (edge && to === 'pr_merge' && got.phase !== 'pr_merge' && d.criteria) {
+      // QA S4: an unreadable board FAILS CLOSED — the piece stays out of pr_merge rather than slipping past its criteria.
+      let pending: ReadonlyArray<{ key: string }>
+      try { pending = await d.criteria.pending(subtaskId) } catch {
+        return fail(503, 'criteria_unreadable', 'criteria_unreadable: the acceptance criteria of the piece could not be read, so it does not enter pr_merge; try again', [], got)
+      }
+      const open = pending.map(c => c.key)
+      if (open.length) {
+        await d.board.comment(got.taskId, got.subtaskId, `[fluxo entrega · aviso] criteria_open: a peça não entra em pr_merge com critérios de aceite abertos: ${open.join(', ')}. Marque-os atendidos (agentistics_task_criteria met) ou peça a renúncia.`).catch(() => undefined)
+        return fail(422, 'criteria_open', `criteria_open: the piece cannot enter pr_merge with open acceptance criteria: ${open.join(', ')}`, open, got)
+      }
+    }
     // Gates are run fresh by the transition itself (outside the lock), so a caller never brings proof. `known` is the tick's
     // own verdict from the same instant (the `release` gate it already ran), never anything a caller states.
     // ENTREGA.GARANTIDA S2a: with rule A ON the entry to review also needs the `evidencia` gate (fresh, like the others).

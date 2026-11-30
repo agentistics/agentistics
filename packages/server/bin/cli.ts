@@ -470,11 +470,27 @@ if (command === 'cloud') {
   const { runCloud } = await import('../server/cli-cloud.ts')
   const { cloudCliIo } = await import('../server/vault/client.ts')
   const { readPreferences } = await import('../server/preferences.ts')
-  // The process runner for the browser sign-in is injected here: the cloud modules spawn nothing.
+  // The process runner (browser sign-in, background backup) is injected here: the cloud modules spawn nothing.
   const { openBrowser, readLoginEnv } = await import('../server/cloud/login-env.ts')
   const { runAsync } = await import('../server/macos-processes-io.ts')
+  const { autoBackupAfterLogin } = await import('../server/cloud/auto-backup.ts')
+  const { autoBackupIo, githubRepoName } = await import('../server/cloud/auto-backup-io.ts')
+  const { writePreferences } = await import('../server/preferences.ts')
+  const { readGithubConfig } = await import('../server/backup/github-store.ts')
+  const { confirm } = await import('../server/cli-ui.ts')
   const loginEnv = readLoginEnv()
-  process.exit(await runCloud(args, { ...cloudCliIo(), prefs: readPreferences, loginEnv, openBrowser: (url) => openBrowser(url, loginEnv, runAsync) }))
+  const io = cloudCliIo()
+  const host = { readPreferences, writePreferences, readGithubConfig, run: runAsync, execPath: process.execPath, script: process.argv[1] }
+  const cloudDeps: Parameters<typeof runCloud>[1] = { ...io, prefs: readPreferences, loginEnv, openBrowser: (url) => openBrowser(url, loginEnv, runAsync) }
+  process.exit(await runCloud(args, {
+    ...cloudDeps, githubRepo: () => githubRepoName(readGithubConfig),
+    afterLogin: async () => {
+      await autoBackupAfterLogin({
+        ...autoBackupIo(host, io.ask), out: l => console.log(l), interactive: process.stdin.isTTY === true, yes: q => confirm(q, true),
+        showWords: async () => await runCloud(['keys', 'words'], cloudDeps),
+      })
+    },
+  }))
 }
 
 if (command === 'journal') process.exit(await (await import('../server/cli-journal.ts')).runJournal(args))

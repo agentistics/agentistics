@@ -21,7 +21,7 @@
 import { mkdir, readFile, rename, stat } from 'node:fs/promises'
 import { alertQuarantined, durableWrite, emptiesExistingLedger, hasQuarantine, readLastGood, recoverVanished, refreshLastGood, sweepStaleDurableTmps } from '../durable-file'
 import { dirname, join } from 'node:path'
-import { isStatusStage, isValidStatusColor, normalizeStagedSession, sanitizeCommentAttachments, type TaskStatusDef, type TaskTypeDef } from '@agentistics/core'
+import { isStatusStage, isValidStatusColor, normalizeCriteria, normalizeStagedSession, sanitizeCommentAttachments, type Criterion, type TaskStatusDef, type TaskTypeDef } from '@agentistics/core'
 import { inGuardTransaction, peekRuleA, RuleNoLongerOff, serializeGuardWrite, withGuardEnvelope } from '../delivery/guard-transaction'
 import { withFileLock } from './file-lock'
 import { createGuaranteesStore } from '../delivery/activation'
@@ -63,6 +63,8 @@ export interface TaskPatch {
   type?: string
   rank?: string
   blockedReason?: string
+  /** B.2: delivery-level criteria, written only by the criteria door (`taskCriteria`). */
+  criteria?: import('@agentistics/core').Criterion[]
 }
 
 export interface AttemptPatch {
@@ -99,7 +101,12 @@ export interface TaskStore {
   upsertTask(task: Task, guard: GuardContext): Promise<void>
   upsertAttempt(attempt: Attempt): Promise<void>
   /** False when no record carries that id — never a silent success. */
-  patchTask(id: string, patch: TaskPatch, o: { allowOpenSubtasks?: boolean; guard: GuardContext }): Promise<boolean>
+  /**
+   * `gate` (B.2 S1 r3): judged INSIDE the lock against the CURRENT task and book, before the write; `true` refuses (the
+   * answer is `false`, and the gate's reason travels in its own closure). This is what makes a criteria refusal atomic
+   * with the move it refuses — a judgement on a snapshot read before the lock can be overtaken by a `fail`.
+   */
+  patchTask(id: string, patch: TaskPatch, o: { allowOpenSubtasks?: boolean; guard: GuardContext; gate?: (current: Task, book: TaskBook) => boolean }): Promise<boolean>
   patchAttempt(id: string, patch: AttemptPatch): Promise<boolean>
   addComment(c: TaskComment): Promise<void>
   /**
@@ -119,6 +126,20 @@ export interface TaskStore {
   updateThread(id: string, fn: (t: TaskThread) => TaskThread): Promise<boolean>
   updateComment(id: string, fn: (c: TaskComment) => TaskComment): Promise<boolean>
   upsertSubtask(t: Subtask, guard: GuardContext): Promise<void>
+  /**
+   * B.2 S1 r3: read-modify-write of ONE subtask INSIDE the store's lock. `fn` sees the CURRENT record and book and answers
+   * the next record (built from `current`, so a field another door wrote since the caller's read survives), or `null` to
+   * write nothing (its refusal travels in its own closure). Same accepted-member rule as `upsertSubtask`. `false` when
+   * no subtask carries that id.
+   */
+  updateSubtask(id: string, fn: (current: Subtask, book: TaskBook) => Subtask | null, guard: GuardContext): Promise<boolean>
+  /**
+   * B.2 S1 (QA M1): read-modify-write of ONE piece's `criteria` INSIDE the store's lock. `pieceKey` is a subtask id or a
+   * task id (the task's own criteria). `fn` sees the CURRENT list and the current book, and answers the next list, or
+   * `null` to write nothing. Only `criteria` and `updatedAt` change — never a status, notes or anything a concurrent
+   * door wrote. Answers `false` when no piece carries that key; `fn`'s refusal travels in its own closure.
+   */
+  updateCriteria(pieceKey: string, fn: (current: readonly Criterion[], book: TaskBook) => Criterion[] | null, guard: GuardContext): Promise<boolean>
   /** Atomic insert/adopt by message id; retries and adoption never overwrite progress. */
   registerComposerSubtask(t: Subtask, guard: GuardContext): Promise<Subtask | null>
   /** `dismissPlaceholder`: a leader/owner removing a guard placeholder (B4) — the write records the removal and raises nothing. */
@@ -270,6 +291,8 @@ function sanitizeTask(raw: unknown): Task | null {
     createdAt: typeof t.createdAt === 'string' ? t.createdAt : new Date(0).toISOString(),
     updatedAt: typeof t.updatedAt === 'string' ? t.updatedAt : new Date(0).toISOString(),
     ...(typeof t.detail === 'string' ? { detail: t.detail } : {}),
+    // B.2: carried or the next read() drops it (same whitelist reason as every field here); malformed ones are dropped.
+    ...(normalizeCriteria(t.criteria).length ? { criteria: normalizeCriteria(t.criteria) } : {}),
     ...(typeof t.deliveredAt === 'string' ? { deliveredAt: t.deliveredAt } : {}),
     ...(typeof t.startedAt === 'string' ? { startedAt: t.startedAt } : {}),
     ...(typeof t.repo === 'string' ? { repo: t.repo } : {}),
@@ -484,6 +507,8 @@ function sanitizeSubtask(raw: unknown): Subtask | null {
     ...(str(t.deliveredAt) ? { deliveredAt: str(t.deliveredAt)! } : {}),
     ...(str(t.sessionId) ? { sessionId: str(t.sessionId)! } : {}),
     ...(str(t.notes) ? { notes: str(t.notes)! } : {}),
+    // B.2: the piece's acceptance criteria — same whitelist reason as the fields below.
+    ...(normalizeCriteria(t.criteria).length ? { criteria: normalizeCriteria(t.criteria) } : {}),
     ...(str(t.blockedReason) ? { blockedReason: str(t.blockedReason)! } : {}),
     // A sibling-subtask blocker list — same trap as the hierarchy fields below: `patchSubtask`
     // already sanitizes it against the delivery's own subtasks before it is written
@@ -942,6 +967,25 @@ export function createTaskStore(file: string, opts: { guard?: GuardWiring } = {}
     return next
   }
 
+  /** The one subtask write, shared by `upsertSubtask` and `updateSubtask` — called INSIDE `enqueue` with the book it read. */
+  async function putSubtask(book: TaskBook, t: Subtask, guard: GuardContext): Promise<void> {
+    const next = { ...t }
+    if (next.status !== 'blocked') delete next.blockedReason
+    // r7 (re-QA r5 F2 + F3): an ACCEPTED member is not reopened (done -> anything else) and does not leave its group
+    // (`parentGroupId` cleared or changed) except by the owner with a vault proof; judged here so no door can bypass it.
+    const prior = book.subtasks.find(x => x.id === t.id)
+    let exempt: string | undefined
+    if (prior && ((prior.status === 'done' && next.status !== 'done') || next.parentGroupId !== prior.parentGroupId)) {
+      const accepted = await acceptedMembers(book, x => x.id === prior.id)
+      if (accepted.length) {
+        if (!isVaultOwner(guard)) throw acceptedRefusal('accepted_reopen', `Piece ${prior.id}`, [prior.id])
+        exempt = prior.id // r8 C: the vault-proven owner is not stopped by guard A's classification for this one operation
+      }
+    }
+    classifyExempt = exempt ? new Set([exempt]) : undefined
+    try { await write({ ...book, subtasks: [...book.subtasks.filter(x => x.id !== t.id), next] }) } finally { classifyExempt = undefined }
+  }
+
   return {
     read,
     wasQuarantined: () => hasQuarantine(file),
@@ -988,6 +1032,7 @@ export function createTaskStore(file: string, opts: { guard?: GuardWiring } = {}
         // Nothing to change: writing anyway would touch the file, and pointlessly clear a pending
         // corrupt-quarantine, for a no-op.
         if (!target) return false
+        if (o?.gate?.(target, book)) return false
         if (patch.status === 'in_review' && o?.allowOpenSubtasks !== true && book.subtasks.some(s => s.taskId === id && !s.parentGroupId && !['done', 'abandoned'].includes(s.status))) return false
         // An INHERITED repo never overwrites one that is already there (it may have been set, explicitly, since the caller read the task).
         const { repo: _r, repoSource: _s, repoFromSession: _f, ...rest } = patch
@@ -1048,22 +1093,37 @@ export function createTaskStore(file: string, opts: { guard?: GuardWiring } = {}
     },
     upsertSubtask(t, guard) {
       return enqueue(async () => {
+        await putSubtask(await read(), t, guard)
+      }, guard)
+    },
+    updateSubtask(id, fn, guard) {
+      return enqueue(async () => {
         const book = await read()
-        const next = { ...t }
-        if (next.status !== 'blocked') delete next.blockedReason
-        // r7 (re-QA r5 F2 + F3): an ACCEPTED member is not reopened (done -> anything else) and does not leave its group
-        // (`parentGroupId` cleared or changed) except by the owner with a vault proof; judged here so no door can bypass it.
-        const prior = book.subtasks.find(x => x.id === t.id)
-        let exempt: string | undefined
-        if (prior && ((prior.status === 'done' && next.status !== 'done') || next.parentGroupId !== prior.parentGroupId)) {
-          const accepted = await acceptedMembers(book, x => x.id === prior.id)
-          if (accepted.length) {
-            if (!isVaultOwner(guard)) throw acceptedRefusal('accepted_reopen', `Piece ${prior.id}`, [prior.id])
-            exempt = prior.id // r8 C: the vault-proven owner is not stopped by guard A's classification for this one operation
-          }
+        const current = book.subtasks.find(x => x.id === id)
+        if (!current) return false
+        const next = fn(current, book)
+        if (next === null) return true
+        await putSubtask(book, { ...next, id }, guard)
+        return true
+      }, guard)
+    },
+    updateCriteria(pieceKey, fn, guard) {
+      return enqueue(async () => {
+        const book = await read()
+        const updatedAt = new Date().toISOString()
+        const sub = book.subtasks.find(x => x.id === pieceKey)
+        if (sub) {
+          const next = fn(sub.criteria ?? [], book)
+          if (next === null) return true
+          await write({ ...book, subtasks: book.subtasks.map(x => (x.id === pieceKey ? { ...x, criteria: next, updatedAt } : x)) })
+          return true
         }
-        classifyExempt = exempt ? new Set([exempt]) : undefined
-        try { await write({ ...book, subtasks: [...book.subtasks.filter(x => x.id !== t.id), next] }) } finally { classifyExempt = undefined }
+        const task = book.tasks.find(x => x.id === pieceKey)
+        if (!task) return false
+        const next = fn(task.criteria ?? [], book)
+        if (next === null) return true
+        await write({ ...book, tasks: book.tasks.map(x => (x.id === pieceKey ? { ...x, criteria: next, updatedAt } : x)) })
+        return true
       }, guard)
     },
     removeSubtask(id, opts) {
