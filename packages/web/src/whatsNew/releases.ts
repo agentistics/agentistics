@@ -20,7 +20,7 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
-  '2.240.1': {
+  '2.241.0': {
     features: [
       {
         pt: 'Critérios de aceite no quadro: uma tarefa ou subtarefa pode ter frases testáveis (AC-1, AC-2…), cada uma com como será verificada — teste, evidência, print ou revisão.',
