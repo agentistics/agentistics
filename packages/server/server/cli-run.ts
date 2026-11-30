@@ -1,19 +1,130 @@
 import { hostWhich } from './host-which'
-import { execFileSync, spawn, spawnSync } from 'node:child_process'
-import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawn, spawnSync, type StdioOptions } from 'node:child_process'
+import { copyFileSync, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { freemem, homedir, hostname, tmpdir } from 'node:os'
-import { join, resolve, sep } from 'node:path'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { createServer } from 'node:net'
 import { gitEnv } from './backup/repo-probe'
 import { CURRENT_VERSION } from './version'
 import { applySeed, buildSeed, ensureNoStructured, heavyLockFds, SEED_ALLOW } from './run-seed'
-import { blockedPorts, createCtlDir, netnsHardening, outsideNodeModules, persistenceGuard, hostAddresses, forwardPorts, netnsArgv, netnsNotice, pollHostAddresses, probeNetns, removeCtlDir, startSlirp, stopSlirp } from './run-netns'
+import { blockedPorts, createCtlDir, netnsHardening, outsideNodeModules, persistenceGuard, hostAddresses, forwardPorts, netnsArgv, netnsNotice, pollHostAddresses, probeNetns, removeCtlDir, startSlirp, stopSlirp, homeOf, submountsUnder, PASS_FD_MIN, PASS_FD_MAX, type NetnsDecision, type ArtifactMounts, type RoBind } from './run-netns'
 import { insideHeavyLock, runMinAvailableBytes, runWaitMaxMs, shouldAnnounceWait, shouldWaitForMemory, shouldWrapHeavy } from './resources/mem-guard'
 import { scopeStatsLine, watchScope, type ScopeIo } from './run-scope-stats'
 
-/** The run's memory cap (systemd `MemoryMax`), as passed and in bytes for the closing stats line. */
+/** The run's DEFAULT memory cap (systemd `MemoryMax`); `--memory-max` picks another between 256M and 2G. */
 export const RUN_MEMORY_MAX = '2G'
-const RUN_MEMORY_MAX_BYTES = 2 * 1024 ** 3
+const MEMORY_MAX_FLOOR = 256 * 1024 ** 2
+const MEMORY_MAX_CEIL = 2 * 1024 ** 3
+
+/** PURE. `--memory-max` in bytes (`<n>M` or `<n>G`, 256M…2G); anything else throws (a usage error, exit 2). */
+export function memoryMaxBytes(value: string): number {
+  const m = /^(\d+)([MG])$/.exec(value)
+  const bytes = m ? Number(m[1]) * (m[2] === 'G' ? 1024 ** 3 : 1024 ** 2) : NaN
+  if (!(bytes >= MEMORY_MAX_FLOOR && bytes <= MEMORY_MAX_CEIL)) throw new Error(`invalid --memory-max ${value}; use 256M to 2G, e.g. 512M or 1G`)
+  return bytes
+}
+
+/**
+ * ARTEFACT MODE (maestro spec 2026-11-30-local-artifacts §3.2, slice R1).
+ * R2 (owner containment: real HOME hidden, env allowlist) is not in this build, so `containment` is 0 and every
+ * `--artifact` run is refused `no_isolation`; R2 flips this constant. `offline` is R3.
+ */
+export const RUN_CONTAINMENT: 0 | 1 = 0
+export const RUN_REFUSAL_EXIT = { no_isolation: 75, offline_unsupported: 76, bad_combination: 77, bad_path: 78 } as const
+export type RunRefusalCode = keyof typeof RUN_REFUSAL_EXIT
+export class RunRefusal extends Error {
+  constructor(readonly code: RunRefusalCode, message: string) { super(message) }
+}
+/** The machine-readable last stderr line of a refusal (the engine reads the code from it: a command may itself exit 75). */
+export const refusalLine = (code: RunRefusalCode): string => `agentop-run: refused ${code}`
+const NO_ISOLATION_SENTENCE = 'this system cannot isolate an app; static artefacts work, apps do not'
+
+/** `--capabilities`: what this build can do. `containment` is how R2 (which has no flag) is detected. */
+export function runCapabilities(containment: 0 | 1 = RUN_CONTAINMENT): Record<string, string | number> {
+  return { v: 1, agentop: CURRENT_VERSION, artifact: 1, passFd: 1, roBind: 1, memoryMax: 1, containment, offline: 0 }
+}
+
+export const RO_BIND_MAX = 8
+/** Under a home: where credentials, assistant data and agentistics' own store (vault included) live. */
+const RO_BIND_DENIED_UNDER_HOME: readonly string[] = [
+  '.ssh', '.gnupg', '.aws', '.azure', '.kube', '.docker', '.config', '.claude', '.claude.json', '.codex', '.gemini', '.copilot',
+  '.local/share/keyrings', '.password-store', '.agentistics',
+  // beyond the spec's list: other assistants' credential homes, and the run registry (other runs' seeded stores)
+  '.kimi-code', '.hermes', '.local/share/opencode', '.netrc', '.git-credentials', '.npmrc', '.cache/agentistics-throwaway',
+]
+/** Variables that MOVE one of those directories somewhere else: wherever they point is denied too. */
+const RO_BIND_DENIED_ENV: readonly string[] = [
+  'AGENTISTICS_DIR', 'AGENTISTICS_DATA_DIR', 'XDG_RUNTIME_DIR', 'CLAUDE_CONFIG_DIR', 'CLAUDE_DIR', 'CODEX_HOME', 'CODEX_DIR', 'GEMINI_CLI_HOME', 'GEMINI_DIR',
+  'COPILOT_HOME', 'COPILOT_DIR', 'KIMI_DIR', 'HERMES_HOME', 'ANTIGRAVITY_DIR', 'OPENCODE_DIR', 'OPENCODE_CONFIG_DIR',
+]
+export type RoBindContext = { homes: readonly string[]; env: Record<string, string | undefined>; uid: number }
+const roBindContext = (): RoBindContext => ({ homes: [homeOf(), process.env.HOME || homedir()], env: process.env, uid: process.getuid?.() ?? 0 })
+const realOr = (p: string): string => { try { return realpathSync(p) } catch { return p } }
+const isUnder = (p: string, dir: string): boolean => p === dir || p.startsWith(dir.endsWith('/') ? dir : dir + '/')
+
+/** The real path to bind, or a `bad_path` refusal: a home, `/`, a denied path, anything inside one or above one. */
+export function roBindTarget(path: string, ctx: RoBindContext = roBindContext()): string {
+  const bad = (why: string): never => { throw new RunRefusal('bad_path', `--ro-bind ${path || "''"}: ${why}`) }
+  if (!isAbsolute(path)) bad('needs an absolute path')
+  let real: string
+  try { real = realpathSync(path) } catch { return bad('does not exist') }
+  const stat = statSync(real)
+  if (!stat.isDirectory() && !stat.isFile()) bad('is not a file or a directory')
+  if (real === '/') bad('the whole file system cannot be bound')
+  const homes = [...new Set(ctx.homes.filter(Boolean).flatMap(h => [resolve(h), realOr(h)]))]
+  if (homes.includes(real)) bad('the home directory cannot be bound')
+  const denied = [
+    ...homes.flatMap(h => RO_BIND_DENIED_UNDER_HOME.map(d => join(h, d))),
+    ...RO_BIND_DENIED_ENV.flatMap(n => (ctx.env[n] && isAbsolute(ctx.env[n]!) ? [resolve(ctx.env[n]!)] : [])),
+    // the runtime directory by its usual place too, and all of /run (engine sockets live there)
+    `/run`, `/var/run`, `/run/user/${ctx.uid}`, '/proc',
+  ].flatMap(d => [d, realOr(d)])
+  for (const d of denied) {
+    if (isUnder(real, d)) bad(`it is inside ${d}, which holds secrets or sockets`)
+    if (isUnder(d, real)) bad(`it contains ${d}, which holds secrets or sockets`)
+  }
+  return real
+}
+
+/**
+ * `--artifact <exportDir>`: its realpath must be a DIRECT child of `$XDG_RUNTIME_DIR/agentistics/art-export/`, a directory owned by
+ * this uid with mode 0700 and no `.git` entry. `--workdir`: relative, no `..`, resolving inside it. Returns the real export and the
+ * workdir relative to it.
+ */
+export function artifactTarget(exportDir: string, workdir: string | null, env: Record<string, string | undefined> = process.env, uid: number = process.getuid?.() ?? -1): { exportDir: string; workdir: string } {
+  const bad = (why: string): never => { throw new RunRefusal('bad_path', why) }
+  const runtime = env.XDG_RUNTIME_DIR
+  if (!runtime || !isAbsolute(runtime)) return bad('--artifact needs XDG_RUNTIME_DIR: the export lives under it')
+  let real: string, root: string
+  try { root = realpathSync(join(runtime, 'agentistics', 'art-export')); real = realpathSync(exportDir) } catch { return bad(`--artifact ${exportDir || "''"}: no such export under $XDG_RUNTIME_DIR/agentistics/art-export/`) }
+  if (!isAbsolute(exportDir)) bad('--artifact needs an absolute path')
+  if (resolve(real, '..') !== root) bad(`--artifact ${exportDir}: it is not a direct child of ${root}`)
+  const st = statSync(real)
+  if (!st.isDirectory()) bad(`--artifact ${exportDir}: not a directory`)
+  if (st.uid !== uid) bad(`--artifact ${exportDir}: not owned by this user`)
+  if ((st.mode & 0o777) !== 0o700) bad(`--artifact ${exportDir}: its mode must be 0700`)
+  try { lstatSync(join(real, '.git')); return bad(`--artifact ${exportDir}: it has a .git entry; an artefact run takes an export, never a checkout`) } catch (e) { if (e instanceof RunRefusal) throw e }
+  const wd = workdir ?? '.'
+  if (!wd || isAbsolute(wd) || wd.split('/').includes('..')) bad(`--workdir ${wd || "''"}: it must be a relative path inside the export, without ..`)
+  let target: string
+  try { target = realpathSync(join(real, wd)) } catch { return bad(`--workdir ${wd}: no such directory in the export`) }
+  if (!isUnder(target, real) || !statSync(target).isDirectory()) bad(`--workdir ${wd}: not a directory inside the export`)
+  return { exportDir: real, workdir: relative(real, target) || '.' }
+}
+
+/**
+ * `--pass-fd n`: the descriptor must be open AND come from the caller. Bun opens descriptors of its own in the same low numbers (event
+ * loop, random source, its own executable): handing one of those to the command would be a silent wrong answer.
+ */
+export function assertPassableFd(fd: number): void {
+  const bad = (): never => { throw new RunRefusal('bad_path', `--pass-fd ${fd}: that descriptor is not open in the runner`) }
+  try { fstatSync(fd) } catch { bad() }
+  if (process.platform !== 'linux') return
+  let target = ''
+  try { target = readlinkSync(`/proc/self/fd/${fd}`) } catch { bad() }
+  if (target.startsWith('anon_inode:') || target.startsWith('/proc/') || target === '/dev/urandom' || target === '/dev/random' || target === realOr(process.execPath)) bad()
+}
+
 /** The read-only file access the closing stats line needs (see ScopeIo: run-scope-stats imports no fs itself). */
 const SCOPE_IO: ScopeIo = {
   read: p => { try { return readFileSync(p, 'utf8') } catch { return undefined } },
@@ -49,7 +160,9 @@ export type ThrowawayState = {
   command: string[]
 }
 
-type RunOptions = { name: string; ttl: string; portOffset: number | null; remove: boolean; command: string[]; serve: boolean; seedFrom: string | null; seedReal: boolean; cwd: string | null; keepEnv: string[]; noNetns: boolean }
+type RunOptions = { name: string; ttl: string; portOffset: number | null; remove: boolean; command: string[]; serve: boolean; seedFrom: string | null; seedReal: boolean; cwd: string | null; keepEnv: string[]; noNetns: boolean; artifact: string | null; workdir: string | null; passFds: number[]; roBinds: string[]; memoryMax: string }
+/** Seams for code (never reachable from the command line or the environment): tests exercise artefact mode before R2 exists. */
+export type RunDeps = { containment?: 0 | 1 }
 
 /** A Unix socket path (sun_path) holds 108 bytes including the NUL; Chrome/tmux sockets live under TMPDIR. */
 export const SOCKET_PATH_MAX = 107
@@ -311,6 +424,13 @@ function usage(): string {
        read-only, run when the owner next uses it), and group-granted access that does not go through a socket (supplementary groups cannot be dropped in an unprivileged namespace). Without a systemd scope the 2G memory
        cap is off (said at launch). --serve ports are forwarded to the host's 127.0.0.1. Where namespaces are unavailable it falls
        back to the CLI-only guard and says so; --no-netns asks for that.
+       Flags for artefacts: --ro-bind <path> (repeatable, up to ${RO_BIND_MAX}: a read-only bind; homes, secrets, assistant data, /run are refused; needs
+       the isolated network), --pass-fd <${PASS_FD_MIN}-${PASS_FD_MAX}> (repeatable: a descriptor the command inherits), --memory-max <256M-2G> (default ${RUN_MEMORY_MAX}),
+       --artifact <exportDir> [--workdir <rel>] (the export, a 0700 directory directly under $XDG_RUNTIME_DIR/agentistics/art-export/ with
+       no .git, appears at /art/work; no heavy queue; the isolated network and the home containment are required; this build has no home
+       containment yet, so it refuses), --offline (not supported yet).
+       Refusals end with the stderr line "agentop-run: refused <code>": 75 no_isolation, 76 offline_unsupported, 77 bad_combination, 78 bad_path.
+       agentop run --capabilities   (one JSON line, starts nothing)
        agentop run ls
        agentop run stop <name>`
 }
@@ -330,7 +450,7 @@ function parseTtl(value: string): number {
   return n * ({ s: 1, m: 60, h: 3600, d: 86400 } as Record<string, number>)[m[2]!]!
 }
 
-export function parseArgs(args: string[]): RunOptions | { action: 'ls' } | { action: 'help' } | { action: 'stop'; name: string } {
+export function parseArgs(args: string[]): RunOptions | { action: 'ls' } | { action: 'help' } | { action: 'capabilities' } | { action: 'stop'; name: string } {
   if (args[0] === '--help' || args[0] === '-h') return { action: 'help' }
   if (args[0] === 'ls') return { action: 'ls' }
   if (args[0] === 'stop') {
@@ -348,9 +468,28 @@ export function parseArgs(args: string[]): RunOptions | { action: 'ls' } | { act
   let noNetns = false
   const keepEnv: string[] = []
   let command: string[] = []
+  let artifact: string | null = null
+  let workdir: string | null = null
+  let memoryMax = RUN_MEMORY_MAX
+  let offline = false
+  const passFds: number[] = []
+  const roBinds: string[] = []
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!
     if (arg === '--') { command = args.slice(i + 1); break }
+    if (arg === '--capabilities') return { action: 'capabilities' }
+    if (arg === '--artifact') { artifact = args[++i] ?? ''; continue }
+    if (arg === '--workdir') { workdir = args[++i] ?? ''; continue }
+    if (arg === '--offline') { offline = true; continue }
+    if (arg === '--ro-bind') { roBinds.push(args[++i] ?? ''); continue }
+    if (arg === '--memory-max') { memoryMax = args[++i] ?? ''; memoryMaxBytes(memoryMax); continue }
+    if (arg === '--pass-fd') {
+      const raw = args[++i] ?? ''
+      const fd = Number(raw)
+      if (!/^\d+$/.test(raw) || fd < PASS_FD_MIN || fd > PASS_FD_MAX) throw new Error(`--pass-fd takes a descriptor from ${PASS_FD_MIN} to ${PASS_FD_MAX}`)
+      if (!passFds.includes(fd)) passFds.push(fd)
+      continue
+    }
     if (arg === '--rm') { remove = true; continue }
     if (arg === '--serve') { serve = true; continue }
     if (arg === '--no-netns') { noNetns = true; continue }
@@ -375,9 +514,35 @@ export function parseArgs(args: string[]): RunOptions | { action: 'ls' } | { act
     throw new Error(`unknown run option: ${arg}`)
   }
   if (!remove) throw new Error('agentop run requires --rm (throwaway runs are always explicit)')
+  // Combinations first: `--artifact --cwd x` is a bad_combination (77), not the usage error `--cwd` alone would be.
+  if (artifact !== null) {
+    const clash = [serve && '--serve', cwd !== null && '--cwd', seedFrom !== null && '--seed-from', seedReal && '--seed-real', portOffset !== null && '--port-offset', noNetns && '--no-netns', !command.length && 'no command'].filter(Boolean)
+    if (clash.length) throw new RunRefusal('bad_combination', `--artifact cannot be combined with ${clash.join(', ')}`)
+  } else if (workdir !== null) throw new RunRefusal('bad_combination', '--workdir only applies with --artifact')
+  if (offline) throw new RunRefusal('offline_unsupported', 'this build has no offline mode')
   if ((seedFrom !== null || seedReal || cwd !== null) && !serve) throw new Error('--seed-from, --seed-real and --cwd only apply with --serve')
   if (seedFrom !== null && seedReal) throw new Error('--seed-from and --seed-real are exclusive')
-  return { name, ttl, portOffset, remove, command, serve, seedFrom, seedReal, cwd, keepEnv, noNetns }
+  return { name, ttl, portOffset, remove, command, serve, seedFrom, seedReal, cwd, keepEnv, noNetns, artifact, workdir, passFds, roBinds, memoryMax }
+}
+
+export type RunPlan = { netns: NetnsDecision; artifact: { exportDir: string; workdir: string } | null; roBinds: RoBind[] }
+
+/** Every refusal of R1, decided BEFORE anything is created or started: paths (78) first, then isolation (75). */
+export function planRun(options: Pick<RunOptions, 'artifact' | 'workdir' | 'passFds' | 'roBinds' | 'noNetns'>, deps: RunDeps = {},
+  probe: (noNetns: boolean) => NetnsDecision = probeNetns): RunPlan {
+  for (const fd of options.passFds) assertPassableFd(fd)
+  if (options.roBinds.length > RO_BIND_MAX) throw new RunRefusal('bad_path', `--ro-bind: at most ${RO_BIND_MAX} paths`)
+  const roBinds = [...new Set(options.roBinds.map(p => roBindTarget(p)))].map(path => ({ path, submounts: submountsUnder(path) }))
+  const artifact = options.artifact === null ? null : artifactTarget(options.artifact, options.workdir)
+  const netns = probe(options.noNetns)
+  if (artifact) {
+    // no fallback to the CLI-only guard: without namespaces the app would bind the host loopback; without R2 it reads the real HOME
+    const why = netns.mode !== 'netns' ? netns.reason
+      : !(deps.containment ?? RUN_CONTAINMENT) ? 'this build has no home containment'
+        : !hostWhich('pivot_root') ? 'pivot_root not found' : !process.getuid ? 'no user id' : null
+    if (why) throw new RunRefusal('no_isolation', `${NO_ISOLATION_SENTENCE} (${why})`)
+  } else if (roBinds.length && netns.mode !== 'netns') throw new RunRefusal('no_isolation', `--ro-bind needs the run's own mount namespace (${netns.reason})`)
+  return { netns, artifact, roBinds }
 }
 
 type ThrowawayPorts = { apiPort: number; webPort: number; reservationPaths: string[] }
@@ -719,7 +884,8 @@ export function serveLockRefusal(env: NodeJS.ProcessEnv, ancestors: string[], fd
   return null
 }
 
-async function startRun(options: RunOptions): Promise<number> {
+async function startRun(options: RunOptions, deps: RunDeps = {}): Promise<number> {
+  const plan = planRun(options, deps)
   const serveBuildNoticeResult = options.serve ? serveBuildNotice(options.cwd, options.command) : null
   if (options.serve) {
     const refusal = serveLockRefusal(process.env, ancestorCmdlines(), heavyLockFds('self'))
@@ -759,12 +925,13 @@ async function startRun(options: RunOptions): Promise<number> {
   const state: ThrowawayState = { name: options.name, home, apiPort, webPort, reservationPaths, startedAt: new Date().toISOString(), command: options.command }
   const script = process.argv[1]
   const inside = insideHeavyLock(process.env, ancestorCmdlines())
-  const heavyPrefix = options.serve ? [] : shouldWrapHeavy({
+  // An artefact run never queues behind the heavy lock: the engine's ceiling bounds how many run at once.
+  const heavyPrefix = options.serve || plan.artifact ? [] : shouldWrapHeavy({
     hasCommand: options.command.length > 0, linux: process.platform === 'linux', hasFlock: !!hostWhich('flock'),
     inside,
-  }) ? (script?.endsWith('.ts') || script?.endsWith('.js') ? [process.execPath, script, 'heavy', '--'] : [process.execPath, 'heavy', '--']) : []
+  }) ? [process.execPath, ...(script?.endsWith('.ts') || script?.endsWith('.js') ? [script] : []), 'heavy', ...options.passFds.flatMap(fd => ['--pass-fd', String(fd)]), '--'] : []
   const argv = options.command.length ? [...heavyPrefix, ...options.command] : (script?.endsWith('.ts') || script?.endsWith('.js') ? [process.execPath, script, 'server'] : [process.execPath, 'server'])
-  const netns = probeNetns(options.noNetns)
+  const netns = plan.netns
   const notice = netnsNotice(netns)
   if (notice) console.error(notice)
   const tmp = createRunTmp()
@@ -776,21 +943,31 @@ async function startRun(options: RunOptions): Promise<number> {
   let systemd = false
   let memoryCapOff: string | null = null
   let keptEnv: string[] = []
-  const unit = `agentistics-throwaway-${options.name}.scope`
+  // Mount points of the artefact root, in the run's own home (removed with it); the marker is how a setup failure is told apart from the app's exit code.
+  const artifact: ArtifactMounts | null = plan.artifact ? { ...plan.artifact, stage: join(home, '.agr-art'), root: join(home, '.agr-root'), refusedMarker: join(home, '.agr-refused') } : null
+  const unit =`agentistics-throwaway-${options.name}.scope`
   try {
     const env = buildThrowawayEnv(home, options.name, apiPort, webPort, process.env, { tmp, heavyHeld: inside || heavyPrefix.length > 0, keep: options.keepEnv, serve: options.serve })
     keptEnv = keptEnvOf(env, process.env, options.keepEnv)
     const scope = process.platform === 'linux' && !!process.env.XDG_RUNTIME_DIR ? await systemdScopeWorks() : 'absent'
     systemd = scope === 'ok'
-    const scopeLine = scopeNotice(scope)
+    const scopeLine = scopeNotice(scope, options.memoryMax)
     if (scopeLine) { console.error(scopeLine); memoryCapOff = scopeLine }
-    const runCwds = [process.cwd(), ...(options.cwd ? [serveCwdOk(options.cwd) ?? options.cwd] : [])]
+    // An artefact run has no repository: nothing of the caller's directory is opened for writing.
+    const runCwds = artifact ? [] : [process.cwd(), ...(options.cwd ? [serveCwdOk(options.cwd) ?? options.cwd] : [])]
+    if (artifact) { mkdirSync(artifact.stage, { mode: 0o700 }); mkdirSync(artifact.root, { mode: 0o700 }) }
     const guards = netns.mode === 'netns' ? persistenceGuard(home, runCwds) : []
     const hard = netns.mode === 'netns' ? netnsHardening(realDataDir(), process.getuid!(), undefined, undefined, ctl && !ctl.covered ? [ctl.dir] : [], undefined, guards) : null
     if (hard) hard.hardening.readOnly = [...new Set([...(hard.hardening.readOnly ?? []), ...outsideNodeModules(runCwds, guards)])]
+    if (hard) Object.assign(hard.hardening, { roBinds: plan.roBinds, passFds: options.passFds, ...(artifact ? { artifact } : {}) })
+    // Bun keeps inherited descriptors out of every other child (slirp4netns, git, ip, ...): only this spawn names them.
+    const stdio: StdioOptions = options.passFds.length
+      ? ['inherit', 'inherit', 'inherit', ...Array.from({ length: Math.max(...options.passFds) - 2 }, (_, i) => options.passFds.includes(i + 3) ? i + 3 : 'ignore' as const)]
+      : 'inherit'
+    const childCwd = artifact ? home : options.cwd ? serveCwdOk(options.cwd)! : undefined
     const runArgv = hard ? netnsArgv(argv, process.getuid!(), process.getgid!(), blockedPorts(), hostAddresses(), hard.hide, hard.hardening) : argv
-    const childArgs = systemd ? ['--user', '--scope', '--unit', unit.replace(/\.scope$/, ''), '-p', `MemoryMax=${RUN_MEMORY_MAX}`, '-p', `RuntimeMaxSec=${parseTtl(options.ttl)}`, '--', ...runArgv] : runArgv
-    child = spawn(systemd ? 'systemd-run' : runArgv[0]!, systemd ? childArgs : runArgv.slice(1), { env, stdio: 'inherit', detached: !systemd, ...(options.cwd ? { cwd: serveCwdOk(options.cwd)! } : {}) })
+    const childArgs = systemd ? ['--user', '--scope', '--unit', unit.replace(/\.scope$/, ''), '-p', `MemoryMax=${options.memoryMax}`, '-p', `RuntimeMaxSec=${parseTtl(options.ttl)}`, '--', ...runArgv] : runArgv
+    child = spawn(systemd ? 'systemd-run' : runArgv[0]!, systemd ? childArgs : runArgv.slice(1), { env, stdio, detached: !systemd, ...(childCwd ? { cwd: childCwd } : {}) })
     state.pid = child.pid
     if (systemd) state.unit = unit
     writeFileSync(statePath(options.name), JSON.stringify(state, null, 2), { mode: 0o600 })
@@ -841,7 +1018,7 @@ async function startRun(options: RunOptions): Promise<number> {
   const scopeWatch = systemd && child.pid ? watchScope(unit, SCOPE_IO, 500) : null
   const childExit = new Promise<number>(resolve => {
     child.once('exit', (status, sig) => {
-      const stats = scopeStatsLine(scopeWatch?.stop() ?? null, Date.now() - startedMs, RUN_MEMORY_MAX_BYTES)
+      const stats = scopeStatsLine(scopeWatch?.stop() ?? null, Date.now() - startedMs, memoryMaxBytes(options.memoryMax))
       if (stats) console.error(stats)
       console.log(status !== null ? `exit ${status}` : `exit signal ${sig}`); resolve(status ?? (sig ? 1 : 0))
     })
@@ -860,7 +1037,9 @@ async function startRun(options: RunOptions): Promise<number> {
   const code = await childExit
   clearTimeout(ttlTimer)
   clearInterval(parentWatch)
+  const setupRefused = artifact !== null && code === RUN_REFUSAL_EXIT.no_isolation && existsSync(artifact.refusedMarker)
   await cleanup()
+  if (setupRefused) console.error(refusalLine('no_isolation'))
   return code
 }
 
@@ -878,8 +1057,8 @@ export function watchParent(initial: number, current: () => number, onGone: () =
 }
 
 /** N5: the one line said when the memory cap could not be applied; null when there is nothing to say (scope ok, or no systemd at all). */
-export function scopeNotice(scope: 'ok' | 'absent' | 'failed'): string | null {
-  return scope === 'failed' ? `agentop run: the systemd scope could not be created (probe failed or timed out): the ${RUN_MEMORY_MAX} memory cap is OFF for this run; only the TTL timer bounds it.` : null
+export function scopeNotice(scope: 'ok' | 'absent' | 'failed', memoryMax: string = RUN_MEMORY_MAX): string | null {
+  return scope === 'failed' ? `agentop run: the systemd scope could not be created (probe failed or timed out): the ${memoryMax} memory cap is OFF for this run; only the TTL timer bounds it.` : null
 }
 
 /** A scope can only be created when the user bus answers: inside a pid namespace (a nested run) systemd-run is installed but the bus refuses the peer. */
@@ -896,19 +1075,24 @@ async function commandExists(command: string): Promise<boolean> {
   return await new Promise(resolve => { check.once('exit', code => resolve(code === 0)); check.once('error', () => resolve(false)) })
 }
 
-export async function runRun(args: string[]): Promise<number> {
+export async function runRun(args: string[], deps: RunDeps = {}): Promise<number> {
   try {
     const parsed = parseArgs(args)
     if ('action' in parsed) {
       if (parsed.action === 'help') { console.log(usage()); return 0 }
+      if (parsed.action === 'capabilities') { console.log(JSON.stringify(runCapabilities())); return 0 }
       if (parsed.action === 'ls') return listRuns()
       const stateFile = statePath(parsed.name)
       if (!existsSync(stateFile)) throw new Error(`no throwaway run named ${parsed.name}`)
       await stopState(JSON.parse(readFileSync(stateFile, 'utf8')) as ThrowawayState)
       return 0
     }
-    return await startRun(parsed)
+    return await startRun(parsed, deps)
   } catch (error) {
+    if (error instanceof RunRefusal) {
+      console.error(`agentop run: ${error.message}\n${refusalLine(error.code)}`)
+      return RUN_REFUSAL_EXIT[error.code]
+    }
     console.error(`${error instanceof Error ? error.message : String(error)}\n\n${usage()}`)
     return 2
   }

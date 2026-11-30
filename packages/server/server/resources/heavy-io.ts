@@ -183,8 +183,14 @@ export async function readHeavyState(dir = HEAVY_DIR, lockDir = '/tmp'): Promise
  * `say` prints the queue state to stderr (stdout belongs to the command).
  */
 export async function runHeavy(argv: string[], say: (line: string) => void, dir = HEAVY_DIR, lockDir = '/tmp'): Promise<number> {
-  const job = argv[0] === '--' ? argv.slice(1) : argv
+  // `--pass-fd n` (4-9): descriptors `agentop run --pass-fd` wants the command to inherit; a spawn drops every one it does not name.
+  let rest = argv
+  const passFds: number[] = []
+  while (rest[0] === '--pass-fd' && /^[4-9]$/.test(rest[1] ?? '')) { passFds.push(Number(rest[1])); rest = rest.slice(2) }
+  const job = rest[0] === '--' ? rest.slice(1) : rest
   if (job.length === 0) { say('usage: agentop heavy -- <command> [args…]'); return 2 }
+  const stdio: ('inherit' | 'ignore' | number)[] = ['inherit', 'inherit', 'inherit']
+  for (let fd = 3; fd <= Math.max(0, ...passFds); fd++) stdio[fd] = passFds.includes(fd) ? fd : 'ignore'
   const flock = hostWhich('flock')
   // setsid makes the child its own process group (same pid: it is not a group leader, so it execs, never forks).
   const setsid = hostWhich('setsid')
@@ -235,7 +241,7 @@ export async function runHeavy(argv: string[], say: (line: string) => void, dir 
         if (blocking && state) reportWaiting(state)
         // One spawn site for both paths: the slotted argv wraps the job in setsid + the parent watchdog + flock.
         const cmd = slotted ? [setsid!, 'sh', '-c', PARENT_WATCHDOG, 'agentop-heavy-watch', String(process.pid), waitFile, runFile, flock!, ...heavyFlockArgs({ slot, blocking }, job, lockDir)] : job
-        const child = activeChild = Bun.spawn(cmd, { stdio: ['inherit', 'inherit', 'inherit'] })
+        const child = activeChild = Bun.spawn(cmd, { stdio: stdio as ['inherit', 'inherit', 'inherit'] })
         if (blocking) {
           // Keep the parent at the head until the child really acquires the lock. Readers use
           // flockPid to identify our waiting child and the eventual holder without double counts.

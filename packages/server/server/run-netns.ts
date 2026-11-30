@@ -79,7 +79,60 @@ export type NetnsHardening = {
    * hooks/config: code the owner's next `git commit` would execute).
    */
   homeReadOnly?: readonly HomeGuard[]
+  /** `--ro-bind`: host paths bound read-only at the same path. `submounts` are remounted read-only too (a bind remount is not recursive). */
+  roBinds?: readonly RoBind[]
+  /** `--pass-fd`: descriptors meant for the command only: closed around every setup helper and dropped by the waiting shell. */
+  passFds?: readonly number[]
+  /** `--artifact`: the export appears at /art/work (in a rebuilt root) and the command starts in /art/work/<workdir>. */
+  artifact?: ArtifactMounts
 }
+export type RoBind = { path: string; submounts: readonly string[] }
+/** `stage` and `root` are two empty directories the launcher made (and removes with the run); `refusedMarker` is written when setup fails. */
+export type ArtifactMounts = { exportDir: string; workdir: string; stage: string; root: string; refusedMarker: string }
+/** The descriptor numbers `--pass-fd` accepts (single digits: a POSIX shell can only redirect 0-9). */
+export const PASS_FD_MIN = 4
+export const PASS_FD_MAX = 9
+/** Where an artefact's export is bound inside the run (the contract with the engine). */
+export const ARTIFACT_WORK = '/art/work'
+
+/** IO. Mount points below `dir` (for the per-submount read-only remount). `table` is a seam. */
+export function submountsUnder(dir: string, table: string = readFileOr('/proc/self/mounts')): string[] {
+  const unescape = (s: string): string => s.replace(/\\([0-7]{3})/g, (_, o: string) => String.fromCharCode(parseInt(o, 8)))
+  const prefix = dir.endsWith('/') ? dir : dir + '/'
+  return [...new Set(table.split('\n').map(l => unescape(l.split(' ')[1] ?? '')).filter(t => t.startsWith(prefix)))]
+}
+
+/** PURE. The read-only binds of `--ro-bind`. */
+export function roBindSteps(binds: readonly RoBind[]): string[] {
+  return binds.flatMap(b => [`mount --rbind ${shq(b.path)} ${shq(b.path)}`, ...[b.path, ...b.submounts].map(p => `mount -o remount,bind,ro ${shq(p)}`)])
+}
+
+/**
+ * PURE. /art/work cannot be created in the real `/` (not ours), so the run gets a new root: an empty tmpfs holding every top-level
+ * entry of the old one (bound, or the same symlink) plus /art/work, then `pivot_root` into it and the new `/` is made read-only.
+ * The export is parked at `stage` first because the hide steps (the runtime dir it lives in) run in between.
+ */
+export function artifactRootSteps(a: ArtifactMounts): string[] {
+  const r = shq(a.root), s = shq(a.stage)
+  return [
+    `mount -t tmpfs -o mode=0755 tmpfs ${r}`,
+    `mkdir -p ${r}${ARTIFACT_WORK} ${r}/.oldroot`,
+    `mount --bind ${s} ${r}${ARTIFACT_WORK}`,
+    `umount ${s}`,
+    `for e in /* /.[!.]*; do n=\${e#/}; { [ -e "$e" ] || [ -L "$e" ]; } || continue; case "$n" in art|.oldroot) continue;; esac; `
+      + `if [ -L "$e" ]; then ln -s "$(readlink "$e")" ${r}/"$n" || exit 1; `
+      + `elif [ -d "$e" ]; then mkdir -p ${r}/"$n" && mount --rbind "$e" ${r}/"$n" || exit 1; `
+      + `else : > ${r}/"$n" && { mount --bind "$e" ${r}/"$n" 2>/dev/null || true; }; fi; done`,
+    // the recursive binds copied the new root into itself (it sits under one of them): drop that copy
+    `{ umount -l ${r}${r} 2>/dev/null || true; }`,
+    `pivot_root ${r} ${r}/.oldroot`,
+    'cd /',
+    'umount -l /.oldroot',
+    'rmdir /.oldroot',
+    'mount -o remount,bind,ro /',
+  ]
+}
+
 export type HomeGuard = { home: string; writable: readonly string[]; masked: readonly string[] }
 
 /** PURE. Every writable/masked path must be the home itself or inside it; a path outside needs no mount (and one that is the home or above it would defeat the point). */
@@ -150,6 +203,10 @@ export function netnsInnerScript(uid: number, gid: number, ports: readonly numbe
   for (const g of hardening.homeReadOnly ?? []) steps.push(...homeReadOnlySteps(g))
   // The real store read-only (a non-recursive bind would otherwise cover the tmpfs mounted below it).
   for (const d of hardening.readOnly ?? []) steps.push(`mount --bind ${shq(d)} ${shq(d)}`, `mount -o remount,bind,ro ${shq(d)}`)
+  // Before the hide steps on purpose: a bind of something under a hidden directory is covered again, never re-exposed.
+  steps.push(...roBindSteps(hardening.roBinds ?? []))
+  const art = hardening.artifact
+  if (art) steps.push(`mount --bind ${shq(art.exportDir)} ${shq(art.stage)}`)
   if (hardening.freshRun) {
     steps.push('T=$(mktemp -d /tmp/agr-oldrun.XXXXXX)', 'mount --rbind /run "$T"', 'mount -t tmpfs -o mode=0755 tmpfs /run')
     for (const k of hardening.keepUnderRun ?? []) if (/^\/run\/[\w./-]+$/.test(k) && !k.includes('..')) steps.push(`mkdir -p ${shq(k)}`, `mount --rbind "$T"${shq(k.slice(4))} ${shq(k)}`)
@@ -158,21 +215,38 @@ export function netnsInnerScript(uid: number, gid: number, ports: readonly numbe
   // a hidden dir under /run was just emptied away with the rest of /run: recreate its mount point first
   for (const d of hide) steps.push(...(hardening.freshRun && d.startsWith('/run/') ? [`mkdir -p ${shq(d)}`] : []), `mount -t tmpfs -o mode=0700 tmpfs ${shq(d)}`)
   for (const f of hardening.blind ?? []) steps.push(`mount --bind /dev/null ${shq(f)}`)
+  if (art) steps.push(...artifactRootSteps(art))
   const unset = (hardening.unsetEnv ?? []).filter(n => /^[A-Za-z_][A-Za-z0-9_]*$/.test(n))
+  const fds = (hardening.passFds ?? []).filter(n => Number.isInteger(n) && n >= PASS_FD_MIN && n <= PASS_FD_MAX)
+  // The numbers between the passed ones hold the launcher's /dev/null fillers: closed for the command too.
+  const gaps = fds.length ? Array.from({ length: Math.max(...fds) - PASS_FD_MIN + 1 }, (_, i) => PASS_FD_MIN + i).filter(n => !fds.includes(n)) : []
+  const close = (list: readonly number[]): string => list.map(n => `${n}<&-`).join(' ')
+  // An artefact run that cannot be set up refuses with 75; the marker lets the launcher say the refusal as the LAST stderr line.
+  const fail = (why: string): string => art
+    ? `{ echo "agentop run: ${why}; refusing to start" >&2; : > ${shq(art.refusedMarker)}; exit 75; }`
+    : `{ echo "agentop run: ${why}; refusing to start" >&2; exit 126; }`
+  const setup = [
+    'while ! ip link show tap0 >/dev/null 2>&1 && [ "$i" -lt 200 ]; do i=$((i+1)); sleep 0.05; done',
+    'ip link set lo up',
+    `${steps.join(' && ')} || ${fail('could not install the network firewall')}`,
+    art ? `cd -- ${shq(art.workdir === '.' ? ARTIFACT_WORK : `${ARTIFACT_WORK}/${art.workdir}`)} || ${fail('could not enter the artefact working directory')}`
+      : 'cd -- "$d" || { echo "agentop run: could not re-enter the working directory" >&2; exit 126; }',
+    ...(art ? ['unset OLDPWD'] : []),
+    ...(unset.length ? [`unset ${unset.join(' ')}`] : []),
+  ]
   return [
     'i=0',
     'p=',  // a TERM during the setup (before the command exists) must end the run
     // the working directory pins the mounts it was entered through: re-enter it after the mounts below, or a relative path (../../.claude) walks AROUND them
     'd=$PWD',
     'trap \'if [ -n "$p" ]; then kill -TERM "$p" 2>/dev/null; else exit 143; fi\' TERM INT HUP',
-    'while ! ip link show tap0 >/dev/null 2>&1 && [ "$i" -lt 200 ]; do i=$((i+1)); sleep 0.05; done',
-    'ip link set lo up',
-    `${steps.join(' && ')} || { echo "agentop run: could not install the network firewall; refusing to start" >&2; exit 126; }`,
-    'cd -- "$d" || { echo "agentop run: could not re-enter the working directory" >&2; exit 126; }',
-    ...(unset.length ? [`unset ${unset.join(' ')}`] : []),
+    // passed descriptors are closed around every setup helper and restored for the command
+    ...(fds.length ? ['{', ...setup, `} ${close(fds)}`] : setup),
     'exec 3<&0',
-    `env --default-signal=INT,TERM,QUIT,HUP unshare --user --map-user=${uid} --map-group=${gid} -- "$@" <&3 3<&- &`,
+    `env --default-signal=INT,TERM,QUIT,HUP unshare --user --map-user=${uid} --map-group=${gid} -- "$@" <&3 3<&-${gaps.length ? ` ${close(gaps)}` : ''} &`,
     'p=$!',
+    // the waiting shell must not hold the command's descriptors (a socket or pipe would never be seen closed)
+    ...(fds.length ? [`exec ${close(fds)}`] : []),
     'wait "$p"; rc=$?',
     'while kill -0 "$p" 2>/dev/null; do wait "$p"; rc=$?; done',
     'exit "$rc"',

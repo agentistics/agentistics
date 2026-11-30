@@ -20,6 +20,15 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.242.0': {
+    features: [
+      {
+        pt: 'O `agentop run` ganhou a base do modo artefato (`--capabilities`, `--pass-fd`, `--ro-bind`, `--memory-max`), preparando os artefatos locais isolados.',
+        en: '`agentop run` gained the groundwork of artefact mode (`--capabilities`, `--pass-fd`, `--ro-bind`, `--memory-max`), preparing isolated local artefacts.',
+      },
+    ],
+    fixes: [],
+  },
   '2.241.2': {
     features: [],
     fixes: [

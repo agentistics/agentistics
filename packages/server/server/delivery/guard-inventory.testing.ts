@@ -44,8 +44,13 @@ export interface ReachInventory { base: string; writers: Record<string, string[]
  * `server/sessions/voice-transcribe-web.ts` runs a local speech model over a chat attachment. Its four sites are
  * exactly mkdtemp + copyFile + rm of its OWN private temp dir and the one argv-only `spawn` of ffprobe/whisper;
  * it reaches no book (reach growth: none). The same single module is the one helper and module entry added.
+ *
+ * D·R1 admission (2026-11-30, `agentop run` artefact mode, leader decision, recorded on s-04c3070218): D·R1: --pass-fd
+ * needs the descriptor in the spawn; the --ro-bind denylist names the store only to DENY access to it. Four entries:
+ * the two spawn sites that now carry the passed descriptors (`cli-run.ts`, `resources/heavy-io.ts`, each REPLACING the
+ * digest of the call it was) and `cli-run.ts`'s two denylist names (`.agentistics`, `AGENTISTICS_DIR`). No book is reached.
  */
-export const R3_INVENTORY_DIGEST = '3ec88f934e7ef04138941d0b6fd6008b706491bea54d93a81206c564f59b94e2'
+export const R3_INVENTORY_DIGEST = 'ca9e64f8cff00b78eae35432b56cb25153c1cc5a9678fca71fd0e2dc62732f72'
 export function r3Inventory(): ReachInventory {
   const text = readFileSync(join(import.meta.dir, 'guard-inventory-r3.fixture.json'), 'utf8')
   if (digest(text) !== R3_INVENTORY_DIGEST) throw new Error('Historical guard inventory changed: the S2a r3 ceiling is pinned; a writer or a book reference may disappear, never be added')
