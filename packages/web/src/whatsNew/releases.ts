@@ -20,6 +20,19 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.243.2': {
+    features: [
+      {
+        pt: 'O pacote de personagens 3D agora pode começar de um rascunho em imagem feito por outro assistente (o Codex, quando disponível).',
+        en: 'The 3D character pack can now start from an image draft made by another assistant (Codex, when available).',
+      },
+      {
+        pt: 'O catálogo do pacote de sites agora usa os novos nomes das etapas.',
+        en: "The site pack's catalog now uses its new step names.",
+      },
+    ],
+    fixes: [],
+  },
   '2.243.1': {
     features: [],
     fixes: [
