@@ -12,8 +12,8 @@ const envelope = {
 }
 
 describe('J.5 D1b pack events', () => {
-  test('the five types are in the closed vocabulary, once, at the tail', () => {
-    expect(EVENT_TYPES.slice(-5)).toEqual(['pack.loaded', 'pack.stage', 'pack.done', 'pack.accepted', 'pack.declined'] as never)
+  test('the five types are in the closed vocabulary, once, appended in order (group D S1 appended its seven after them)', () => {
+    expect(EVENT_TYPES.slice(-12, -7)).toEqual(['pack.loaded', 'pack.stage', 'pack.done', 'pack.accepted', 'pack.declined'] as never)
     for (const t of ['pack.loaded', 'pack.stage', 'pack.done', 'pack.accepted', 'pack.declined']) expect(isEventType(t)).toBe(true)
     expect(new Set(EVENT_TYPES).size).toBe(EVENT_TYPES.length)
   })

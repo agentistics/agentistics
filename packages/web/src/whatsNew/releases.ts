@@ -20,6 +20,15 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.243.0': {
+    features: [
+      {
+        pt: 'Base interna para os artefatos locais: novos tipos (site, vídeo, app, companheiro) e seus eventos no registro, ainda sem tela.',
+        en: 'Internal groundwork for local artefacts: new kinds (site, video, app, companion) and their journal events, no screen yet.',
+      },
+    ],
+    fixes: [],
+  },
   '2.242.0': {
     features: [
       {
