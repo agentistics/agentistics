@@ -37,7 +37,7 @@ import { toggleSessionMuted } from '../../lib/mutedSessions'
 import { markDictated, stripDictatedMark } from '../../lib/dictationMark'
 import { ComposerTip, VoiceLockedToolbar, VoiceMessageButton, VoiceRecordBar } from '../chat/VoiceMessage'
 import { useVoiceRecorder, type VoiceRecording } from '../../lib/useVoiceRecorder'
-import { composeVoiceMessage, voiceFileName } from '../../lib/voiceMessage'
+import { composeVoiceMessage, serverTranscript, noTranscriptNotice, voiceFileName, type NoTranscript } from '../../lib/voiceMessage'
 import { AlertTriangle, ArrowDown, Bell, BellOff, ChevronDown, ChevronRight, ChevronUp, CornerUpLeft, Cpu, History, Loader, Mic, Paperclip, RotateCcw, Send, SlidersHorizontal, Square, X } from 'lucide-react'
 import { hasSomethingToSend, stopShown as isStopShown } from '../../lib/composerAction'
 import type { ControlSession } from '@agentistics/tui/control/session-fleet'
@@ -1996,12 +1996,16 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
   // verb is ENABLED when a write can continue it here — the server decides, the row says so.
   const promptOffered = session.actionable || row?.verbs.some(v => v.action === 'prompt' && v.enabled) === true
   const canPrompt = !loading && promptOffered && (!blocked || answeringNow) && payload.live !== false
+  /** The chat's own root — which chat a Ctrl/Cmd+R belongs to when several are on screen. */
+  const chatRootRef = useRef<HTMLDivElement>(null)
   // VOICE MESSAGE (owner 27/11 + 29/11): hold the waves button beside Send. The recording goes to the
   // chat's own attachment store and the session reads its transcription — see `voiceMessage.ts`.
   const voice = useVoiceRecorder({
     lang: pt ? 'pt' : 'en',
     onSend: rec => { void sendVoice(rec) },
     onNotice: setNotice,
+    // CHAT.AUDIO-R2: Ctrl+R / Cmd+R records while this chat is the one in use.
+    shortcut: { root: chatRootRef, enabled: canPrompt && !sending },
   })
   // F4.D — a STRUCTURED row lists the modes its protocol can set; those are chosen directly. A terminal
   // row has only the harness's cycle key, so its menu is the measured table and a choice is N cycles.
@@ -2461,7 +2465,18 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
       setNotice(pt ? 'Erro de rede ao enviar o áudio.' : 'Network error uploading the audio.')
       return
     }
-    const full = composeVoiceMessage(path, rec.durationMs, rec.transcript)
+    // CHAT.AUDIO-R2: the browser heard nothing (iOS Safari will not recognise speech on a microphone
+    // the page is recording) — ask this computer's own transcriber. `serverTranscript` never throws.
+    let transcript = rec.transcript
+    let missing: NoTranscript = 'unavailable'
+    let detail: string | undefined
+    if (transcript === null) {
+      const out = await serverTranscript(path, rec.durationMs, pt ? 'pt' : 'en')
+      transcript = out.text
+      missing = out.missing
+      detail = out.detail
+    }
+    const full = composeVoiceMessage(path, rec.durationMs, transcript, missing)
     if (sentHere.current.id !== session.id) sentHere.current = { id: session.id, texts: new Set() }
     sentHere.current.texts.add(full)
     if (!source) editEcho(list => [...list, full])
@@ -2472,11 +2487,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
     if (out.ok) {
       if (out.id && out.id !== session.id) onReopened?.(out.id)
       nudgeChat.current()
-      if (rec.transcript === null) {
-        setNotice(pt
-          ? 'Mensagem de voz enviada sem transcrição: este navegador não transcreveu o áudio.'
-          : 'Voice message sent without a transcription: this browser did not transcribe the audio.')
-      }
+      if (transcript === null) setNotice(noTranscriptNotice(missing, pt, detail))
       return
     }
     if (out.failure === 'unconfirmed') { setNotice(out.message); return }
@@ -2788,6 +2799,8 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
       // `position: 'relative'` is what makes the composer's own `position: absolute` below resolve
       // against THIS box (the whole conversation panel) rather than the next positioned ancestor up
       // the tree — see the composer's own header for why it is absolute now.
+      ref={chatRootRef}
+      data-chat-root
       style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, position: 'relative' }}
       onDragOver={e => {
         if (!canPrompt) return

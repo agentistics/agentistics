@@ -147,6 +147,7 @@ describe('--help lists every verb from the dispatcher’s table', () => {
   test('the table covers the verbs of this build, each with one line', () => {
     expect(CLOUD_VERBS.map((v) => v.words.join(' '))).toEqual([
       'login', 'status', 'logout', 'keys setup', 'keys recover', 'keys status', 'keys words',
+      'backup passkey add', 'backup passkey list', 'backup passkey remove', 'backup passkey test',
     ])
     for (const v of CLOUD_VERBS) {
       expect(v.summary).not.toContain('\n')

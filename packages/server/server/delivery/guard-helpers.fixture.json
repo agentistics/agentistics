@@ -2509,5 +2509,8 @@
   ],
   "server/server/sessions/native-notes.ts": [
     "raw-writer-helper"
+  ],
+  "server/server/sessions/voice-transcribe-web.ts": [
+    "raw-writer-helper"
   ]
 }

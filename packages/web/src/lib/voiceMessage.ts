@@ -25,6 +25,13 @@ import { formatClock } from './voiceRecorder'
 
 const TRANSCRIBED = 'transcribed, may contain mishearings'
 const UNTRANSCRIBED = 'no transcription available'
+const TOO_SHORT = 'too short to transcribe'
+const NO_SPEECH = 'no speech detected'
+
+/** Why a voice message carries no transcription. `unavailable` = nothing could transcribe it. */
+export type NoTranscript = 'unavailable' | 'short' | 'no-speech'
+
+const MISSING_MARK: Record<NoTranscript, string> = { unavailable: UNTRANSCRIBED, short: TOO_SHORT, 'no-speech': NO_SPEECH }
 const MARK = /^\[voice message · (\d+):(\d{2}) · ([^\]]+)\]$/
 
 /** Audio file extensions a voice message may carry. */
@@ -56,9 +63,9 @@ export function cleanTranscript(raw: string | null | undefined): string | null {
 }
 
 /** The message the session receives. */
-export function composeVoiceMessage(audioPath: string, durationMs: number, transcript: string | null): string {
+export function composeVoiceMessage(audioPath: string, durationMs: number, transcript: string | null, missing: NoTranscript = 'unavailable'): string {
   const text = cleanTranscript(transcript)
-  const mark = `[voice message · ${formatClock(durationMs)} · ${text === null ? UNTRANSCRIBED : TRANSCRIBED}]`
+  const mark = `[voice message · ${formatClock(durationMs)} · ${text === null ? MISSING_MARK[missing] : TRANSCRIBED}]`
   return text === null ? `${audioPath}\n\n${mark}` : `${audioPath}\n\n${mark}\n${text}`
 }
 
@@ -68,6 +75,8 @@ export interface VoiceMessage {
   durationSec: number
   /** What the model received; `null` when there was no transcription. */
   transcript: string | null
+  /** Why there is no transcription (`null` when there is one). */
+  missing?: NoTranscript | null
 }
 
 function isAudioPath(path: string): boolean {
@@ -92,7 +101,10 @@ export function parseVoiceMessage(raw: string): VoiceMessage | null {
   const durationSec = Number(m[1]) * 60 + Number(m[2])
   const transcribed = m[3] === TRANSCRIBED
   const body = cleanTranscript(rest.join(' '))
-  return { audioPath, durationSec, transcript: transcribed ? body : null }
+  const transcript = transcribed ? body : null
+  const missing: NoTranscript | null = transcript !== null ? null
+    : m[3] === TOO_SHORT ? 'short' : m[3] === NO_SPEECH ? 'no-speech' : 'unavailable'
+  return { audioPath, durationSec, transcript, missing }
 }
 
 /**
@@ -122,4 +134,57 @@ export function nextSpeed(speed: number): number {
 /** `1×`, `1,5×` (pt) / `1.5×` (en). */
 export function speedLabel(speed: number, pt: boolean): string {
   return `${pt ? String(speed).replace('.', ',') : String(speed)}×`
+}
+
+/**
+ * What `POST /api/fleet/transcribe` answered, read strictly — PURE. Anything that is not a usable
+ * transcription is a REASON (`short`, `no-speech`, otherwise `unavailable`), never invented text.
+ */
+export function readTranscribeAnswer(json: unknown): { text: string | null; missing: NoTranscript; detail?: string } {
+  const j = (json ?? {}) as { status?: unknown; text?: unknown; message?: unknown }
+  if (j.status === 'ok') {
+    const text = cleanTranscript(typeof j.text === 'string' ? j.text : null)
+    return text === null ? { text: null, missing: 'no-speech' } : { text, missing: 'unavailable' }
+  }
+  if (j.status === 'short') return { text: null, missing: 'short' }
+  if (j.status === 'no-speech') return { text: null, missing: 'no-speech' }
+  // The server's refusal SENTENCE (too large, too long, not an audio file, busy…), shown as the reason.
+  const detail = typeof j.message === 'string' ? j.message.replace(/\s+/g, ' ').trim().slice(0, 240) : ''
+  return detail ? { text: null, missing: 'unavailable', detail } : { text: null, missing: 'unavailable' }
+}
+
+/**
+ * Ask THIS computer to transcribe a stored voice message (the fallback for a browser that could not).
+ * The one IO function in this module; `fetcher` is injectable for tests. Never throws.
+ */
+export async function serverTranscript(
+  path: string, durationMs: number, lang: 'pt' | 'en', fetcher: typeof fetch = fetch,
+): Promise<{ text: string | null; missing: NoTranscript; detail?: string }> {
+  try {
+    const res = await fetcher('/api/fleet/transcribe', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path, durationMs, lang }),
+    })
+    return readTranscribeAnswer(await res.json())
+  } catch {
+    return { text: null, missing: 'unavailable' }
+  }
+}
+
+/** The notice after a voice message went without a transcription. */
+export function noTranscriptNotice(missing: NoTranscript, pt: boolean, detail?: string): string {
+  if (missing === 'unavailable' && detail) {
+    return pt ? `Mensagem de voz enviada sem transcrição: ${detail}` : `Voice message sent without a transcription: ${detail}`
+  }
+  switch (missing) {
+    case 'short': return pt
+      ? 'Mensagem de voz enviada sem transcrição: áudio muito curto.'
+      : 'Voice message sent without a transcription: too short.'
+    case 'no-speech': return pt
+      ? 'Mensagem de voz enviada sem transcrição: nenhuma fala foi detectada.'
+      : 'Voice message sent without a transcription: no speech was detected.'
+    default: return pt
+      ? 'Mensagem de voz enviada sem transcrição: nem o navegador nem este computador conseguiram transcrever o áudio.'
+      : 'Voice message sent without a transcription: neither the browser nor this computer could transcribe the audio.'
+  }
 }

@@ -113,8 +113,8 @@ describe('browser origin', () => {
     expect(originIsOwn('null', HOST, [], false)).toBe(false)
     expect(originIsOwn(null, HOST, [], false)).toBe(false)
   })
-  test('the local dev origin counts only in dev', () => {
-    expect(originIsOwn('http://localhost:5173', HOST, [], true)).toBe(true)
+  test('another local origin never counts, in dev either', () => {
+    expect(originIsOwn('http://localhost:5173', HOST, [], true)).toBe(false)
     expect(originIsOwn('http://localhost:5173', HOST, [], false)).toBe(false)
   })
 })

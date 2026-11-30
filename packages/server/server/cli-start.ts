@@ -1375,6 +1375,45 @@ async function captureOutput<T>(fn: () => Promise<T>): Promise<{ value: T; text:
   return { value, text: chunks.join('') }
 }
 
+// ── PV.9d: Agentistics Cloud in the cockpit ─────────────────────────────────────────────────
+// This process is a vault CLIENT, like `agentop cloud`: it asks the service and holds no key.
+
+const CLOUD_TTL_MS = 60_000
+let cloudCache: { at: number; lang: string; value: import('./cloud/cockpit').CockpitCloud | undefined } | null = null
+
+/** Undefined where no Cloud URL is set (there is no default): the cockpit then draws no row. */
+async function cockpitCloud(lang: 'en' | 'pt', now = Date.now()): Promise<import('./cloud/cockpit').CockpitCloud | undefined> {
+  if (cloudCache && cloudCache.lang === lang && now - cloudCache.at < CLOUD_TTL_MS) return cloudCache.value
+  const { resolveCloudUrl } = await import('./cloud/url')
+  const { cockpitCloudLine } = await import('./cloud/cockpit')
+  const { cloudCliIo } = await import('./vault/client')
+  const url = resolveCloudUrl(process.env, await readPreferences())
+  const value = url.ok
+    ? cockpitCloudLine(await cloudCliIo().ask({ op: 'cloud-status' }).catch(() => null) as Parameters<typeof cockpitCloudLine>[0], lang)
+    : undefined
+  cloudCache = { at: now, lang, value }
+  return value
+}
+
+/** The device flow (`agentop cloud login --device`), every line handed to `out`. Resolves its exit code. */
+async function cockpitCloudSignIn(out: (line: string) => void): Promise<number> {
+  const [{ runCloud }, { cloudCliIo }, { autoBackupAfterLogin }, { autoBackupIo, githubRepoName }, { readGithubConfig }, { runAsync }] = await Promise.all([
+    import('./cli-cloud'), import('./vault/client'), import('./cloud/auto-backup'), import('./cloud/auto-backup-io'),
+    import('./backup/github-store'), import('./macos-processes-io'),
+  ])
+  const io = cloudCliIo()
+  // The capabilities the cloud modules are handed: they open no file and spawn nothing of their own.
+  const host = { readPreferences, writePreferences, readGithubConfig, run: runAsync, execPath: process.execPath, script: process.argv[1] }
+  try {
+    return await runCloud(['login', '--device'], {
+      ...io, prefs: readPreferences, out, err: out, githubRepo: () => githubRepoName(readGithubConfig),
+      afterLogin: async () => { await autoBackupAfterLogin({ ...autoBackupIo(host, io.ask), out, interactive: false }) },
+    })
+  } finally {
+    cloudCache = null
+  }
+}
+
 /**
  * Run `fn` with everything it and its children print flowing into the OUTPUT CHANNEL as lines.
  *
@@ -3238,6 +3277,7 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
         // which depends on swap pressure the screen has no way to know about.
         ...(await memoryStatus()),
         archiveMode: await currentArchiveMode(),
+        ...(await cockpitCloud(lang === 'pt' ? 'pt' : 'en').then(cloud => (cloud ? { cloud } : {})).catch(() => ({}))),
         ...(await sessionViewPref()),
         mouse,
         sessionPollMs,
@@ -3575,6 +3615,12 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
       } catch {
         // Deliberately silent — see above.
       }
+    },
+
+    async cloudSignIn(): Promise<ActionResult> {
+      let last = ''
+      const code = await cockpitCloudSignIn(line => { last = line; publishLines([line]) })
+      return { ok: code === 0, message: last }
     },
 
     async setLang(next: CliLang): Promise<void> {

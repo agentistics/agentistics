@@ -205,6 +205,12 @@ export async function writeBackupSchedule(
   })
 }
 
+/** The person's choice of where scheduled backups go (PV.9c/9d): the CLI's `--to`, the web's switch and radios. */
+export async function writeBackupToCloud(toCloud: ToCloud): Promise<void> {
+  const p = await readPreferences()
+  await writePreferences({ ...p, backup: { ...(p.backup ?? {}), toCloud } })
+}
+
 export type BackupArgs =
   | {
       kind: 'run'
@@ -1012,7 +1018,7 @@ async function cloudReady(log: (l: string) => void, ask: CloudAsk = cloudAsk): P
   if (!st.ok) { console.error(String(st.sentence)); return false }
   if (!st.local) {
     console.error(st.cloud
-      ? 'You have a backup key in the Cloud but not on this machine. Run `agentop cloud keys recover` and type your 24 recovery words.'
+      ? 'You have a backup key in the Cloud but not on this machine. Run `agentop cloud keys recover` and use your 24 recovery words or a recovery passkey.'
       : 'You have no backup key yet. Run `agentop cloud keys setup` first: it creates the key and shows the 24 words that recover your backups.')
     return false
   }
@@ -1189,7 +1195,11 @@ async function resolveRestoreToken(
  * the key only for a sender whose certificate verifies, checks every part against its digest, and renames
  * the file into place only when the whole stream verified — so an interrupted restore leaves no archive.
  */
-export async function runRestoreCloud(argv: string[], log: (l: string) => void, s: CliStrings, deps: { ask?: CloudAsk; words?: () => Promise<string | null>; yes?: (q: string) => Promise<boolean> } = {}): Promise<number> {
+export async function runRestoreCloud(argv: string[], log: (l: string) => void, s: CliStrings, deps: {
+  ask?: CloudAsk; words?: () => Promise<string | null>; yes?: (q: string) => Promise<boolean>
+  /** PV.7b: the "words or passkey" choice, the paste lines and the page language. */
+  prompt?: (q: string) => Promise<string>; lines?: () => AsyncIterator<string>; lang?: 'pt' | 'en'; showQr?: boolean
+} = {}): Promise<number> {
   const ask = deps.ask ?? cloudAsk
   const arg = (name: string): string | undefined => { const i = argv.indexOf(name); return i === -1 ? undefined : argv[i + 1] }
   const snapshotArg = arg('--snapshot')
@@ -1201,6 +1211,29 @@ export async function runRestoreCloud(argv: string[], log: (l: string) => void, 
   if (!st.ok) { console.error(String(st.sentence)); return 1 }
   if (!st.local) {
     if (!st.cloud) { console.error('You have no backup in the Cloud: there is no backup key yet.'); return 1 }
+    // PV.7b: approved recovery passkeys → "words or passkey".
+    let opened = false
+    if (Array.isArray(st.passkeys) && st.passkeys.length) {
+      const { recoverWithChoice, stdinLines } = await import('./cli-passkey')
+      const call = async (req: { op: string } & Record<string, unknown>) => {
+        const r = await ask(req)
+        if (!r) throw Object.assign(new Error('the agentop service is not running.'), { code: 'service_down' })
+        if (!r.ok) throw Object.assign(new Error(String(r.sentence)), { code: r.code })
+        return r as Record<string, unknown>
+      }
+      const lines = deps.lines ?? stdinLines()
+      let pick: Awaited<ReturnType<typeof recoverWithChoice>>
+      try {
+        pick = await recoverWithChoice(st, {
+          call, out: log, err: l => console.error(l), lang: deps.lang ?? 'en',
+          prompt: deps.prompt ?? (async q => (await import('./cli-ui')).input(q)),
+          ...(lines ? { lines } : {}), ...(deps.showQr === false ? { showQr: false } : {}),
+        })
+      } catch (e) { console.error(e instanceof Error ? e.message : String(e)); return 1 }
+      if (pick.via === 'passkey' && !pick.ok) { console.error(pick.sentence); return 1 }
+      opened = pick.via === 'passkey'
+    }
+    if (!opened) {
     log('This machine does not have your backup key yet. It opens with your 24 recovery words (they never leave this machine).')
     const words = await (deps.words ?? (() => maskedInput('Your 24 recovery words, separated by spaces (never echoed)')))()
     if (!words) { console.error('the recovery words are required.'); return 1 }
@@ -1208,6 +1241,7 @@ export async function runRestoreCloud(argv: string[], log: (l: string) => void, 
     if (!r) { console.error('the agentop service is not running.'); return 1 }
     if (!r.ok) { console.error(String(r.sentence)); return 1 }
     log('The backup key was opened and sealed on this machine.')
+    }
   }
 
   const listed = await ask({ op: 'cloud-backup-list', ...(fromMachine ? { machine: fromMachine } : {}) })

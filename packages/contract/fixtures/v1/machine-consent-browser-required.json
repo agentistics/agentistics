@@ -1,0 +1,117 @@
+{
+  "contract": "1.6.0",
+  "description": "(1.6) A machine cannot switch on what only the person may: sessionSync and remoteAccess answer 403 browser_required and the whole request changes nothing; switching off, and on again for metrics, titles and backup, is the machine's own.",
+  "flows": {
+    "metrics": true,
+    "sessionTitles": true,
+    "sessionSync": false,
+    "remoteAccess": false,
+    "backup": true
+  },
+  "steps": [
+    {
+      "operation": "setConsent",
+      "body": {
+        "flows": {
+          "remoteAccess": true
+        }
+      },
+      "expect": {
+        "status": 403,
+        "subset": {
+          "error": "browser_required",
+          "flow": "remoteAccess"
+        }
+      }
+    },
+    {
+      "operation": "setConsent",
+      "body": {
+        "flows": {
+          "sessionSync": true
+        }
+      },
+      "expect": {
+        "status": 403,
+        "subset": {
+          "error": "browser_required",
+          "flow": "sessionSync"
+        }
+      }
+    },
+    {
+      "operation": "setConsent",
+      "body": {
+        "flows": {
+          "backup": false,
+          "remoteAccess": true
+        }
+      },
+      "expect": {
+        "status": 403,
+        "subset": {
+          "error": "browser_required",
+          "flow": "remoteAccess"
+        }
+      }
+    },
+    {
+      "operation": "getConsent",
+      "expect": {
+        "status": 200,
+        "subset": {
+          "flows": {
+            "backup": true,
+            "sessionSync": false,
+            "remoteAccess": false
+          }
+        }
+      }
+    },
+    {
+      "operation": "setConsent",
+      "body": {
+        "flows": {
+          "metrics": false,
+          "sessionTitles": false,
+          "backup": false
+        }
+      },
+      "expect": {
+        "status": 200,
+        "subset": {
+          "changed": [
+            "metrics",
+            "sessionTitles",
+            "backup"
+          ]
+        }
+      }
+    },
+    {
+      "operation": "setConsent",
+      "body": {
+        "flows": {
+          "metrics": true,
+          "sessionTitles": true,
+          "backup": true,
+          "remoteAccess": false
+        }
+      },
+      "expect": {
+        "status": 200,
+        "subset": {
+          "changed": [
+            "metrics",
+            "sessionTitles",
+            "backup"
+          ],
+          "flows": {
+            "sessionSync": false,
+            "remoteAccess": false
+          }
+        }
+      }
+    }
+  ]
+}

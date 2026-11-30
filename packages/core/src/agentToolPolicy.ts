@@ -434,6 +434,11 @@ export interface NeverRoute {
   /** Absent = every method. Otherwise only these methods are forbidden (a READ may be fine). */
   methods?: readonly string[]
   reason: string
+  /**
+   * The capability `capability-guard.ts` requires for this route, when the route is a host door with
+   * no MCP tool at all (CHAT.AUDIO-R2): the lint checks it equals the server's own EXPLICIT entry.
+   */
+  capability?: AgentCapability
 }
 
 const WRITES = ['POST', 'PUT', 'PATCH', 'DELETE'] as const
@@ -455,6 +460,8 @@ export const NEVER_ROUTES: readonly NeverRoute[] = [
   { prefix: '/api/mcp/install', reason: 'installs code' },
   { prefix: '/api/mcp/replace', reason: 'installs code' },
   { prefix: '/api/backup/restore', reason: 'overwrites history' },
+  // CHAT.AUDIO-R2 (owner's voice messages): the browser's fallback transcriber.
+  { prefix: '/api/fleet/transcribe', capability: 'localShell', reason: 'starts a local speech model (GBs of RAM, minutes of CPU) on the host; only the person\'s own chat asks for it' },
 ]
 
 /**

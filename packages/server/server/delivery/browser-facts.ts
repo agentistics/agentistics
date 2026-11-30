@@ -1,7 +1,7 @@
 /**
  * delivery/browser-facts.ts — what the HTTP adapter can honestly say about "is this the owner's own browser"
  * (ENTREGA.GARANTIDA §2.3 step 3): an `Origin` that is THIS server's own origin (the request's own Host) or an
- * allowed one (`AGENTISTICS_ALLOWED_ORIGINS`, the dev origin), plus `Sec-Fetch-Site: same-origin`. That is what a
+ * allowed one (`AGENTISTICS_ALLOWED_ORIGINS`, exact), plus `Sec-Fetch-Site: same-origin`. That is what a
  * browser sends from this machine AND from another machine over the tailnet — the owner's usual way in — so the
  * legacy shape does NOT require loopback (v2.210.1 accepted any request that passed the host/auth gates).
  * A same-uid `curl` can forge both headers: that is why this shape is ONLY `legacy` mode's, is recorded as

@@ -465,7 +465,9 @@ export async function handleVaultOp(ctx: OpContext, deps: { fetch?: typeof fetch
     case 'cloud-login-exchange':
     case 'cloud-login-poll':
     case 'cloud-status':
-    case 'cloud-logout': {
+    case 'cloud-logout':
+    case 'cloud-account':
+    case 'cloud-consent-set': {
       const { handleCloudOp } = await import('../cloud/ops')
       const fetchImpl = deps.fetch
       return { reply: await handleCloudOp(h.op, h, { store: cloudSealedStore(), ...(fetchImpl ? { fetch: (req: Request) => fetchImpl(req) } : {}) }) }
@@ -482,7 +484,12 @@ export async function handleVaultOp(ctx: OpContext, deps: { fetch?: typeof fetch
     case 'cloud-keys-auto':
     case 'cloud-keys-words-begin':
     case 'cloud-keys-words-confirm':
-    case 'cloud-keys-words-toasted': {
+    case 'cloud-keys-words-toasted':
+    case 'cloud-passkey-begin':
+    case 'cloud-passkey-poll':
+    case 'cloud-passkey-paste':
+    case 'cloud-passkey-list':
+    case 'cloud-passkey-remove': {
       const { handleCloudBackupOp } = await import('../cloud/backup-ops')
       const fetchImpl = deps.fetch
       return {
@@ -517,10 +524,11 @@ export async function handleVaultOp(ctx: OpContext, deps: { fetch?: typeof fetch
 export const VAULT_OPS = [
   'fresh-spawn', 'status', 'lock', 'unlock', 'unlock-code', 'recover', 'authenticator-begin', 'authenticator-confirm',
   'recovery-begin', 'recovery-confirm', 'setup-code', 'presence-enroll', 'set-auto-lock', 'activity', 'seal', 'github-config', 'github-fetch',
-  'cloud-login-start', 'cloud-login-par', 'cloud-login-exchange', 'cloud-login-poll', 'cloud-status', 'cloud-logout',
+  'cloud-login-start', 'cloud-login-par', 'cloud-login-exchange', 'cloud-login-poll', 'cloud-status', 'cloud-logout', 'cloud-account', 'cloud-consent-set',
   'cloud-keys-status', 'cloud-keys-setup-begin', 'cloud-keys-setup-commit', 'cloud-keys-recover',
   'cloud-backup-confirm', 'cloud-backup-upload', 'cloud-backup-list', 'cloud-backup-download', 'cloud-backup-notices',
   'cloud-keys-auto', 'cloud-keys-words-begin', 'cloud-keys-words-confirm', 'cloud-keys-words-toasted',
+  'cloud-passkey-begin', 'cloud-passkey-poll', 'cloud-passkey-paste', 'cloud-passkey-list', 'cloud-passkey-remove',
   'vault-init', 'vault-rekey', 'vault-add-passphrase', 'vault-reset',
   'personal-refs', 'personal-ref', 'personal-scrub', 'vault-bundle', 'vault-stage-bundle',
 ] as const

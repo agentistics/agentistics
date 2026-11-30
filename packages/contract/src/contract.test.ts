@@ -49,6 +49,7 @@ describe('@agentistics/contract', () => {
     expect(K.machineKinds).toEqual([...C.MACHINE_KINDS])
     expect(K.flowNames).toEqual([...C.FLOW_NAMES])
     expect(K.defaultFlows).toEqual(C.DEFAULT_FLOWS)
+    expect(K.machineEnableableFlows).toEqual([...C.MACHINE_ENABLEABLE_FLOWS])
     expect(K.backup).toEqual({ ...C.BACKUP })
     const { sampleMetrics, t2Fields, sessionStatuses, contentFields, ...limits } = K.metrics
     expect(limits).toEqual({ ...C.METRICS })

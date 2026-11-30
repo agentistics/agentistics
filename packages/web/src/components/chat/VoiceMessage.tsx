@@ -17,8 +17,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { createPortal } from 'react-dom'
 import { AudioLines, ChevronLeft, ChevronUp, FileText, Lock, Mic, Pause, Play, Trash2 } from 'lucide-react'
 import { ComposerIconButton, ComposerSendButton } from './ComposerShell'
-import { CANCEL_PX, LOCK_PX, formatClock } from '../../lib/voiceRecorder'
-import { nextSpeed, peaksOf, speedLabel, type VoiceMessage } from '../../lib/voiceMessage'
+import { CANCEL_PX, LOCK_PX, formatClock, isApplePlatform, recordShortcutLabel } from '../../lib/voiceRecorder'
+import { nextSpeed, peaksOf, speedLabel, type NoTranscript, type VoiceMessage } from '../../lib/voiceMessage'
 import type { VoiceRecorder } from '../../lib/useVoiceRecorder'
 
 const cssVar = (name: string): string =>
@@ -58,12 +58,15 @@ export function VoiceMessageButton({ voice, disabled, pt }: {
   const dx = holding ? Math.max(-CANCEL_PX, Math.min(0, voice.state.dx)) : 0
   const dy = holding ? Math.max(-LOCK_PX, Math.min(0, voice.state.dy)) : 0
   const label = pt ? 'Mensagem de voz' : 'Voice message'
+  const keys = recordShortcutLabel(typeof navigator !== 'undefined' && isApplePlatform(navigator.platform ?? '', navigator.userAgent ?? ''))
   return (
     <ComposerTip
       title={label}
       body={voice.hint
         ? (pt ? 'Segure para gravar · arraste ↑ para travar' : 'Hold to record · drag ↑ to lock')
-        : (pt ? 'Segure para gravar, solte para enviar o áudio. Arraste ↑ para travar.' : 'Hold to record, release to send the audio. Drag ↑ to lock.')}
+        : (pt
+          ? `Segure para gravar, solte para enviar o áudio. Arraste ↑ para travar. Atalho: ${keys} (grava e envia).`
+          : `Hold to record, release to send the audio. Drag ↑ to lock. Shortcut: ${keys} (records and sends).`)}
       align="end"
       force={voice.hint}
     >
@@ -225,8 +228,8 @@ export function VoiceLockedToolbar({ voice, pt, sending }: { voice: VoiceRecorde
     <div style={{ display: 'flex', flexWrap: 'nowrap', alignItems: 'center', gap: 6 }}>
       <ComposerIconButton
         className="ag-tap-icon"
-        aria-label={pt ? 'Descartar' : 'Discard'}
-        title={pt ? 'Descartar' : 'Discard'}
+        aria-label={pt ? 'Apagar gravação' : 'Delete recording'}
+        title={pt ? 'Apagar gravação (Esc)' : 'Delete recording (Esc)'}
         onClick={() => voice.dispatch({ type: 'discard' })}
         style={{ color: 'var(--accent-red)' }}
       >
@@ -259,6 +262,33 @@ export function VoiceLockedToolbar({ voice, pt, sending }: { voice: VoiceRecorde
 }
 
 // ---- the sent bubble ----------------------------------------------------------------------------
+
+/**
+ * The bubble's width — FIXED, so showing the transcription never resizes it (owner 30/11: the sent
+ * audio looked squeezed on the phone and only reached a good width once the transcription opened).
+ * On a phone it asks for the whole viewport and `maxWidth: 100%` clamps it to the bubble's own
+ * ceiling, which is exactly the width a long transcription used to push it to. The old
+ * `min(100%, 70vw)` was a percentage of a shrink-to-fit parent: during sizing it counted as `auto`,
+ * so the bubble shrank around the player and then the 100% resolved against that shrunken box.
+ */
+export function voiceBubbleWidth(isMobile: boolean): string | number {
+  return isMobile ? 'calc(100vw / var(--ui-zoom, 1))' : 352
+}
+
+/** Why a bubble has no transcription, in words. */
+export function noTranscriptSentence(missing: NoTranscript, pt: boolean): string {
+  switch (missing) {
+    case 'short': return pt
+      ? 'Áudio muito curto para transcrever. A sessão recebeu só o aviso.'
+      : 'Too short to transcribe. The session only received that notice.'
+    case 'no-speech': return pt
+      ? 'Nenhuma fala foi detectada neste áudio. A sessão recebeu só o aviso.'
+      : 'No speech was detected in this audio. The session only received that notice.'
+    default: return pt
+      ? 'Transcrição indisponível — nem o navegador nem este computador conseguiram transcrever o áudio. A sessão recebeu só o aviso.'
+      : 'No transcription — neither the browser nor this computer could transcribe the audio. The session only received that notice.'
+  }
+}
 
 /** Peaks per audio URL, decoded once per page. */
 const peakCache = new Map<string, Promise<number[] | null>>()
@@ -351,7 +381,7 @@ export function VoiceMessageBody({ message, src, pt, isMobile, stamp, defaultOpe
   const btn = isMobile ? 44 : 34
 
   return (
-    <div data-voice-message style={{ display: 'flex', flexDirection: 'column', gap: 6, width: isMobile ? 'min(100%, calc(70vw / var(--ui-zoom, 1)))' : 352, maxWidth: '100%' }}>
+    <div data-voice-message style={{ display: 'flex', flexDirection: 'column', gap: 6, width: voiceBubbleWidth(isMobile), maxWidth: '100%' }}>
       <span style={{
         display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 10.5, fontWeight: 700,
         textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--anthropic-orange)',
@@ -432,9 +462,7 @@ export function VoiceMessageBody({ message, src, pt, isMobile, stamp, defaultOpe
           fontStyle: message.transcript ? undefined : 'italic',
           overflowWrap: 'anywhere',
         }}>
-          {message.transcript ?? (pt
-            ? 'Transcrição indisponível — este navegador não transcreveu o áudio. A sessão recebeu só o aviso.'
-            : 'No transcription — this browser did not transcribe the audio. The session only received that notice.')}
+          {message.transcript ?? noTranscriptSentence(message.missing ?? 'unavailable', pt)}
         </div>
       )}
       <button

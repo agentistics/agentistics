@@ -5,7 +5,8 @@
  * The device code, both tokens and the private keys never leave this process.
  */
 import { randomUUID } from 'node:crypto'
-import { CloudError, MachineClient, PairingRequiredError, type CloudFetch, type LoopbackStart } from './client'
+import { PATHS, FLOW_NAMES } from '@agentistics/contract'
+import { CloudError, MachineClient, PairingRequiredError, readFlows, type CloudFetch, type LoopbackStart } from './client'
 import { isCode, isState } from './loopback'
 import { CloudStoreError, loadCredential, loadOrCreateIdentity, publicIdentity, removeCredential, type SealedStore } from './identity'
 import { normalizeCloudUrl } from './url'
@@ -26,7 +27,7 @@ export interface CloudDeps {
   now?: () => number
 }
 
-export const CLOUD_OPS = ['cloud-login-start', 'cloud-login-par', 'cloud-login-exchange', 'cloud-login-poll', 'cloud-status', 'cloud-logout'] as const
+export const CLOUD_OPS = ['cloud-login-start', 'cloud-login-par', 'cloud-login-exchange', 'cloud-login-poll', 'cloud-status', 'cloud-logout', 'cloud-account', 'cloud-consent-set'] as const
 export type CloudOp = (typeof CLOUD_OPS)[number]
 
 /** Pairings waiting for the person's approval: in memory only, gone with the code or a restart. */
@@ -61,6 +62,14 @@ async function cloudAnswers(url: string, fetchImpl: CloudFetch = (req) => fetch(
   } catch {
     return false
   }
+}
+
+/** One GET as this machine; null for a route this Cloud does not have or an answer that is not an object. */
+async function readJson(c: MachineClient, path: string): Promise<Record<string, unknown> | null> {
+  const res = await c.request(path)
+  if (res.status !== 200) return null
+  const v: unknown = await res.json().catch(() => null)
+  return v && typeof v === 'object' ? v as Record<string, unknown> : null
 }
 
 export async function handleCloudOp(op: CloudOp, header: Record<string, unknown>, deps: CloudDeps): Promise<CloudReply> {
@@ -156,6 +165,23 @@ export async function handleCloudOp(op: CloudOp, header: Record<string, unknown>
     }
 
     // cloud-logout
+    if (op === 'cloud-account') {
+      // (1.6) A Cloud older than 1.6 answers 404: that half is simply absent, never an empty list.
+      const c = client(url)
+      const [account, computers] = await Promise.all([readJson(c, PATHS.account), readJson(c, PATHS.computers)])
+      return { ok: true, connected: true, account, computers }
+    }
+
+    if (op === 'cloud-consent-set') {
+      const flow = header.flow
+      if (!(FLOW_NAMES as readonly unknown[]).includes(flow) || typeof header.on !== 'boolean') return refuse('bad-request', 'bad request')
+      const res = await client(url).request(PATHS.consent, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ flows: { [flow as string]: header.on } }) })
+      const body = await res.json().catch(() => ({})) as { error?: unknown; flows?: unknown; manageUrl?: unknown }
+      if (res.status === 200) return { ok: true, flows: readFlows(body.flows) }
+      if (res.status === 403 && body.error === 'browser_required') return { ...refuse('browser_required', 'Only you, in the browser, can switch this on.'), ...(typeof body.manageUrl === 'string' ? { manageUrl: body.manageUrl } : {}) }
+      return refuse('refused', `The Cloud at ${url} refused the change (HTTP ${res.status}).`)
+    }
+
     if (header.local === true) {
       await removeCredential(store)
       return { ok: true, connected: true, cloudUrl: url, outcome: 'removed-locally' }

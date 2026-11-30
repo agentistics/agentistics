@@ -138,6 +138,8 @@ export interface ControlStrings {
   setupLabel: string
   /** The config pane's mouse row, and the two words it states. `on`/`off`, never a colour. */
   mouseLabel: string
+  cloudLabel: string
+  actCloudSignIn: string
   mouseOn: string
   mouseOff: string
   /** The config pane's refresh-interval row. */
@@ -947,6 +949,8 @@ const EN: ControlStrings = {
   languageValue: 'English',
   setupLabel: 'SETUP',
   mouseLabel: 'mouse',
+  cloudLabel: 'cloud',
+  actCloudSignIn: 'Sign in',
   mouseOn: 'on',
   mouseOff: 'off',
   sessionPollLabel: 'refresh',
@@ -1580,6 +1584,8 @@ const PT: ControlStrings = {
   languageValue: 'Português',
   setupLabel: 'SETUP',
   mouseLabel: 'mouse',
+  cloudLabel: 'cloud',
+  actCloudSignIn: 'Entrar',
   mouseOn: 'ligado',
   mouseOff: 'desligado',
   sessionPollLabel: 'atualização',

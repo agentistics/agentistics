@@ -83,6 +83,28 @@ account has none, the schedule is switched on when it was off, one backup starts
 24 words. See [cloud-backup.md](cloud-backup.md#automatic-after-sign-in-pv9c). `agentop cloud logout` says what the
 next backups do (GitHub if configured, otherwise the disk) and deletes nothing.
 
+## From the app (web, desktop, terminal)
+
+Settings → Cloud, the button at the foot of the side bar and the chip in the top bar all start the same sign-in
+(`/api/cloud/*`, `server/cloud-routes.ts`, over the same service ops as the CLI).
+
+- **On this computer** the page opens the browser (loopback). After 20 s without a callback it offers "Open again" and
+  "Use a code". When no tab can be opened (the desktop shell), the server hands the current sign-in's own
+  `authorization_url` to the system browser (`POST /api/cloud/login/:id/open`): only that URL, only `https` or `http` on
+  this computer, only for a page on this computer. No Tauri opener plugin is involved.
+- **From another device** (the peer is not loopback, or the Host does not name this computer) the code flow is used at once:
+  that device's `127.0.0.1` is not this machine. Showing the 24 words and typing them to open the key are answered only to
+  a page on this computer, behind the vault's confirmation.
+- **Signed in**, Settings → Cloud shows the account's e-mail and sign-in methods, the plan and the account-wide usage, and
+  the owner's computers (contract 1.6: `/v1/machine/account`, `/computers`). "Remove" opens the Cloud's `manageUrl` in the
+  browser: a machine's credential cannot remove another computer. The switches for usage metrics, session titles and
+  backup go to `PUT /v1/machine/consent`; session sync and remote access are not shown.
+- The "Cloud backup" switch and Settings → Backup's destination are the same value, `backup.toCloud`
+  (on = `auto`, off = disk only). Turning it on also switches the backup consent on when the account had it off.
+- **Terminal**: the control center's Cloud item runs `agentop cloud login --device`.
+- Every non-GET `/api/cloud` request needs `Content-Type: application/json` and same-origin provenance, and the whole
+  prefix is host power (`localShell`).
+
 ## How it works
 
 - The wire contract is `packages/contract` (`@agentistics/contract`, 1.5.0): the pushed authorization

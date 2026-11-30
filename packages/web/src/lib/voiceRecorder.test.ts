@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { CANCEL_PX, IDLE, LOCK_PX, MIN_MS, elapsedMs, formatClock, micErrorMessage, recording, reduce, type RecEvent, type RecState } from './voiceRecorder'
+import { CANCEL_PX, IDLE, LOCK_PX, MIN_MS, elapsedMs, formatClock, isApplePlatform, isRecordShortcut, micErrorMessage, recordShortcutLabel, recording, reduce, type RecEvent, type RecState } from './voiceRecorder'
 
 /** Run a sequence of events, collecting every effect. */
 function run(events: RecEvent[], from: RecState = IDLE): { state: RecState; effects: string[] } {
@@ -125,5 +125,30 @@ describe('micErrorMessage — permission denied / no microphone are said in word
     expect(micErrorMessage('insecure', true)).toMatch(/HTTPS/)
     expect(micErrorMessage('no-recorder', false)).toMatch(/cannot record/)
     expect(micErrorMessage('whatever', false)).toMatch(/could not be opened/)
+  })
+})
+
+describe('the record shortcut (owner 30/11)', () => {
+  const k = (over: Partial<{ key: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean }>) =>
+    ({ key: 'r', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...over })
+  it('is Ctrl+R off Apple and Cmd+R on Apple — never the other one', () => {
+    expect(isRecordShortcut(k({ ctrlKey: true }), false)).toBe(true)
+    expect(isRecordShortcut(k({ metaKey: true }), false)).toBe(false)
+    expect(isRecordShortcut(k({ metaKey: true }), true)).toBe(true)
+    expect(isRecordShortcut(k({ ctrlKey: true }), true)).toBe(false)
+    expect(isRecordShortcut(k({ key: 'R', ctrlKey: true }), false)).toBe(true)
+  })
+  it('leaves the hard reload, Alt and plain R to the browser', () => {
+    expect(isRecordShortcut(k({ ctrlKey: true, shiftKey: true }), false)).toBe(false)
+    expect(isRecordShortcut(k({ ctrlKey: true, altKey: true }), false)).toBe(false)
+    expect(isRecordShortcut(k({}), false)).toBe(false)
+    expect(isRecordShortcut(k({ key: 't', ctrlKey: true }), false)).toBe(false)
+  })
+  it('knows an Apple platform and prints the label', () => {
+    expect(isApplePlatform('MacIntel', '')).toBe(true)
+    expect(isApplePlatform('', 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)')).toBe(true)
+    expect(isApplePlatform('Linux x86_64', 'Mozilla/5.0 (X11; Linux x86_64)')).toBe(false)
+    expect(recordShortcutLabel(true)).toBe('⌘R')
+    expect(recordShortcutLabel(false)).toBe('Ctrl+R')
   })
 })

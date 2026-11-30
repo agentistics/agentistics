@@ -72,6 +72,11 @@ export function newBackupKeypair(): BackupKeypair {
   return { publicKey: backupPublicKeyOf(raw), privateKey: raw }
 }
 
+/** X25519(privateKey, peerPublicKey): the raw 32-byte shared secret (the caller zeroes it). Throws on a bad length or a low-order point. */
+export function x25519Agree(privateKey: Uint8Array, peerPublicKey: Uint8Array): Uint8Array {
+  return new Uint8Array(diffieHellman({ privateKey: privateKeyObject(privateKey), publicKey: publicKeyObject(peerPublicKey) }))
+}
+
 const same = (a: Uint8Array, b: Uint8Array) => a.length === b.length && Buffer.from(a).equals(Buffer.from(b))
 
 function headerOf(sender: Uint8Array, ephemeral: Uint8Array, recipient: Uint8Array): Uint8Array {

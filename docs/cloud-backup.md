@@ -55,6 +55,46 @@ command and nothing asks for the vault's gesture for the *first* destination of 
   Cloud cannot add a sender of its own. A device that was revoked stays valid for snapshots older than its
   revocation (with a warning) and never for newer ones.
 
+## Recovery passkey (PV.7b)
+
+One more way to open your backup key on a new machine. **Your 24 words stay the master key**; a passkey
+backs them up. It lives in your password manager (Google Password Manager, iCloud Keychain, …) and goes with
+you to a new phone. Note: anyone who gets into your Google or Apple account **and** your agentistics account
+can open your backups — protect both.
+
+```
+agentop cloud backup passkey add [--label "iPhone"]   # needs a machine that holds the key
+agentop cloud backup passkey list
+agentop cloud backup passkey test [<id>]              # a test unlock, after you approved it
+agentop cloud backup passkey remove <id>              # the last characters the list shows are enough
+```
+
+How it works (design `2026-11-28-pv7-recuperacao.md` §3–§4, contract 1.4):
+
+- The passkey is registered on the **keys page** (`keys.agentistics.com.br`, its own origin — never the Cloud's).
+  The terminal prints the page link (and a QR, best opened on your phone) and a **6-character code**: the page
+  must show the same one. The link's fragment carries a fresh **ephemeral key of this machine** and never reaches
+  any server.
+- The page asks the passkey for its PRF output and **seals it to that ephemeral key** (`RelaySeal`); the Cloud only
+  relays ciphertext. If the page cannot reach the Cloud it shows a text starting with `agk1.`: paste it into the
+  waiting terminal. (A *registration* still needs the relay — the Cloud accepts a passkey only from a ceremony
+  whose answer it relayed; an *unlock* works from pasted text.)
+- The service opens the seal and wraps the backup key under the PRF output (`PrfWrap`: HKDF over the PRF output with
+  the credential id as salt, AES-256-GCM bound to your user id, the credential id and the key's fingerprint). The
+  wrap is **pending** until you approve it in the browser with a step-up (within 24 hours). Then run the test
+  unlock: when it passes, the "write down your words" reminder becomes monthly.
+- On a new machine, `agentop restore cloud` and `agentop cloud keys recover` offer *1) the words or 2) a passkey*
+  when you have approved passkeys. The passkey's wrap is opened **on the machine**; the key it opens must be the one
+  the Cloud lists (its public half is derived and compared) before it is sealed here, exactly as with the words.
+  Every unlock is reported to the Cloud (audited, and your machines are told).
+- A machine that holds the key removes a passkey's wrap without a step-up (it only reduces access). Delete the
+  passkey from your password manager too.
+- All of it runs in the **service** (`cloud-passkey-*` ops on `vault.sock`): the ephemeral key, the PRF output and
+  the backup key never enter the CLI process. A local keys page for development is set with
+  `AGENTISTICS_KEYS_URL` (https, or http on 127.0.0.1/localhost only).
+- Test vectors: `packages/vault/src/artifact/relay-seal-v1.json` (the keys page's own, reproduced byte for byte) and
+  `prf-wrap-v1.json` (generated here, deterministic inputs documented in the file).
+
 ## What is uploaded
 
 Per backup: the archive (the same tar and manifest the other destinations get) as one snapshot, and the

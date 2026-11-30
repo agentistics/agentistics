@@ -8,15 +8,15 @@
  *
  * Configure extra origins with AGENTISTICS_ALLOWED_ORIGINS (comma-separated, scheme+host+port).
  * Matching is exact — never a suffix test, which is how `evil-metrics.example.com` sneaks in.
+ *
+ * Dev mode adds NOTHING here: the dev UI reaches the API through its own proxy, which makes every
+ * dashboard request same-origin, so the rule is identical in dev and in a built binary. `dev` stays
+ * in the signature only because the engine reuse surface (engine-api `ReuseSurface`) names it.
  */
 
-const DEV_ORIGIN = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/
-
-export function originAllowed(origin: string | null, allowlist: string[], dev: boolean): boolean {
+export function originAllowed(origin: string | null, allowlist: string[], _dev: boolean): boolean {
   if (!origin || origin === 'null') return false
-  if (allowlist.includes(origin)) return true
-  if (dev && DEV_ORIGIN.test(origin)) return true
-  return false
+  return allowlist.includes(origin)
 }
 
 export function corsHeadersFor(

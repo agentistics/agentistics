@@ -1,0 +1,152 @@
+import { beforeEach, describe, expect, test } from 'bun:test'
+import { handleCloudRoute, forgetCloudStatus, openableUrl, readCloudAccount, type CloudRoutesDeps } from './cloud-routes'
+import { destinationOf } from './cloud/backup-ops'
+import { loopbackRequest, vaultRequestAllowed } from './vault/http'
+import { writeBackupToCloud } from './cli-backup'
+import { readPreferences } from './preferences'
+import { readBackupPrefs } from './cli-backup'
+import { routeCapability } from './capability-guard'
+
+const calls: { op: string; header: Record<string, unknown> }[] = []
+const opened: string[] = []
+let confirmed = 0
+let remote = false
+let loginUrl = 'https://login.example/authorize?request_uri=x'
+
+const deps = (): CloudRoutesDeps => ({
+  ask: async (req) => {
+    calls.push({ op: req.op, header: req })
+    if (req.op === 'cloud-status') return { ok: true, connected: true, cloudUrl: 'https://c.example', machine: { id: 'm1', name: 'box', os: 'wsl', pairedAt: '2026-11-01T00:00:00Z', flows: { backup: true }, plan: { id: 'pro', backup: { usedBytes: 5, quotaBytes: 10 } } } }
+    if (req.op === 'cloud-keys-status') return { ok: true, local: true, cloud: true, workspaceId: 'w', fingerprint: 'f', confirmedDestination: 'https://c.example|w|f', wordsPending: true, wordsToastAt: null, waitingForKey: false }
+    if (req.op === 'cloud-backup-notices') return { ok: true, notices: [
+      { step: 'machine_paired', machineId: 'm2', machineName: 'mac', os: 'macos', createdAt: '2026-11-02T00:00:00Z' },
+      { step: 'machine_paired', machineId: 'm1', machineName: 'box', os: 'wsl', createdAt: '2026-11-01T00:00:00Z' },
+      { step: 'recovery', machineId: 'm1' },
+    ] }
+    if (req.op === 'cloud-account') return {
+      ok: true,
+      account: { email: 'owner@example.com', emailMasked: 'o***@example.com', plan: 'pro', usage: { bytes: 7, quotaBytes: 20 }, signInMethods: ['github'] },
+      computers: { manageUrl: 'https://c.example/conta#maquinas', computers: [{ id: 'm1', name: 'box', os: 'wsl', lastSeenAt: 'x', lastBackupAt: null, thisMachine: true }, { id: 'm2', name: 'mac', os: 'macos', lastSeenAt: 'x', lastBackupAt: '2026-11-02T00:00:00Z', thisMachine: false }] },
+    }
+    return { ok: true }
+  },
+  confirm: async () => { confirmed++; return { ok: true } },
+  gated: async (op, header, confirm) => { calls.push({ op, header }); await confirm(); return { ok: true, handle: 'h', words: ['a'], positions: [1] } },
+  login: {
+    start: async (o: { remote: boolean }) => { remote = o.remote; return { id: '00000000-0000-0000-0000-000000000000', phase: 'browser', startedAt: 0, expiresAt: 1 } },
+    get: () => ({ id: '00000000-0000-0000-0000-000000000000', phase: 'browser', startedAt: 0, expiresAt: 1, authorizationUrl: loginUrl }),
+    useCode: async () => null,
+    cancel: () => true,
+  } as never,
+  openUrl: async (u) => { opened.push(u); return true },
+  lang: () => 'en',
+  allowed: (req, host, origins) => vaultRequestAllowed(req, host, origins),
+  loopback: (req, peer, o) => loopbackRequest(req, peer, o),
+  preferences: readPreferences,
+  backup: async () => ({ toCloud: readBackupPrefs(await readPreferences()).toCloud, schedule: 'off', atHour: null, lastAt: null, cloudActive: false, reason: null, githubRepo: null }),
+  setToCloud: writeBackupToCloud,
+  destinationOf,
+})
+
+const HOST = '127.0.0.1:48000'
+function call(path: string, opts: { method?: string; body?: unknown; host?: string; peer?: string; headers?: Record<string, string> } = {}) {
+  const host = opts.host ?? HOST
+  const method = opts.method ?? (opts.body === undefined ? 'GET' : 'POST')
+  const req = new Request(`http://${host}${path}`, {
+    method,
+    headers: {
+      host, ...(method === 'POST' ? { 'content-type': 'application/json', origin: `http://${host}`, 'sec-fetch-site': 'same-origin' } : {}), ...opts.headers,
+    },
+    ...(method === 'POST' ? { body: JSON.stringify(opts.body ?? {}) } : {}),
+  })
+  return handleCloudRoute(req, new URL(req.url), { cors: {}, peer: opts.peer ?? '127.0.0.1', origins: { allowlist: [], dev: false } }, deps())
+}
+
+beforeEach(() => { calls.length = 0; opened.length = 0; confirmed = 0; forgetCloudStatus(); process.env.AGENTISTICS_CLOUD_URL = 'https://c.example' })
+
+describe('/api/cloud', () => {
+  test('is registered as host power', () => {
+    expect(routeCapability('/api/cloud/status')).toBe('localShell')
+    expect(routeCapability('/api/cloud/login')).toBe('localShell')
+  })
+
+  test('a cross-site POST is refused before anything happens', async () => {
+    const r = await call('/api/cloud/logout', { body: {}, headers: { 'content-type': 'text/plain' } })
+    expect(r!.status).toBe(403)
+    const s = await call('/api/cloud/logout', { body: {}, headers: { origin: 'https://evil.example', 'sec-fetch-site': 'cross-site' } })
+    expect(s!.status).toBe(403)
+    expect(calls).toEqual([])
+  })
+
+  test('sign-in from another device is remote (device flow); from this computer it is not', async () => {
+    await call('/api/cloud/login', { body: {} })
+    expect(remote).toBe(false)
+    await call('/api/cloud/login', { body: {}, peer: '192.168.0.20', host: '192.168.0.5:48000' })
+    expect(remote).toBe(true)
+    await call('/api/cloud/login', { body: {}, host: 'agentop.tailnet.example' })
+    expect(remote).toBe(true)
+  })
+
+  test('the destination is ONE value: backup.toCloud', async () => {
+    const r = await call('/api/cloud/destination', { body: { mode: 'off' } })
+    expect(r!.status).toBe(200)
+    expect(readBackupPrefs(await readPreferences()).toCloud).toBe('off')
+    const status = await (await call('/api/cloud/status'))!.json() as { backup: { toCloud: string } }
+    expect(status.backup.toCloud).toBe('off')
+    await call('/api/cloud/destination', { body: { mode: 'auto' } })
+    expect(readBackupPrefs(await readPreferences()).toCloud).toBe('auto')
+    expect((await call('/api/cloud/destination', { body: { mode: 'everywhere' } }))!.status).toBe(400)
+  })
+
+  test('consent: only the three switches a machine may switch on are offered', async () => {
+    expect((await call('/api/cloud/consent', { body: { flow: 'metrics', on: false } }))!.status).toBe(200)
+    expect(calls.at(-1)!.header).toMatchObject({ op: 'cloud-consent-set', flow: 'metrics', on: false })
+    for (const flow of ['remoteAccess', 'sessionSync', 'x']) expect((await call('/api/cloud/consent', { body: { flow, on: true } }))!.status).toBe(400)
+  })
+
+  test('the manage page is opened from what the Cloud said, never from the request', async () => {
+    await call('/api/cloud/status')
+    await call('/api/cloud/manage/open', { body: { url: 'https://evil.example' } })
+    expect(opened).toEqual(['https://c.example/conta'])
+  })
+
+  test('words and key recovery ask the vault, and only from this computer', async () => {
+    const away = { peer: '192.168.0.20', host: '192.168.0.5:48000', body: {} }
+    expect((await call('/api/cloud/words', away))!.status).toBe(403)
+    expect((await call('/api/cloud/keys/recover', { ...away, body: { words: 'a b' } }))!.status).toBe(403)
+    expect(calls).toEqual([])
+    expect((await call('/api/cloud/words', { body: {} }))!.status).toBe(200)
+    expect(calls.map((c) => c.op)).toEqual(['cloud-keys-words-begin'])
+    expect(confirmed).toBe(1)
+    await call('/api/cloud/keys/recover', { body: { words: '  one two  ' } })
+    expect(calls.at(-1)).toMatchObject({ op: 'cloud-keys-recover', header: { words: 'one two' } })
+  })
+
+  test('the opener takes only the current sign-in URL, https or this computer, from this computer', async () => {
+    const path = '/api/cloud/login/00000000-0000-0000-0000-000000000000/open'
+    await call(path, { body: { url: 'https://evil.example' } })
+    expect(opened).toEqual([loginUrl])
+    expect((await call(path, { body: {}, peer: '192.168.0.20', host: '192.168.0.5:48000' }))!.status).toBe(403)
+    loginUrl = 'http://evil.example/authorize'
+    expect((await call(path, { body: {} }))!.status).toBe(404)
+    loginUrl = 'https://login.example/authorize?request_uri=x'
+    expect(openableUrl('http://127.0.0.1:9000/authorize')).toBe(true)
+    expect(openableUrl('file:///etc/passwd')).toBe(false)
+  })
+
+  test('account, usage and computers come from the 1.6 routes; "new" ones from the notices, never this one', async () => {
+    const a = await readCloudAccount(deps().ask, destinationOf)
+    expect(a.account).toEqual({ email: 'owner@example.com', signInMethods: ['github'] })
+    expect(a.computers.map((c) => [c.id, c.thisMachine])).toEqual([['m1', true], ['m2', false]])
+    expect(a.manageUrl).toBe('https://c.example/conta#maquinas')
+    expect(a.paired.map((c) => c.id)).toEqual(['m2'])
+    expect(a.plan).toEqual({ id: 'pro', usedBytes: 7, quotaBytes: 20 })
+    expect(a.key).toMatchObject({ wordsPending: true, unconfirmed: false })
+    expect(calls.find((c) => c.op === 'cloud-backup-notices')!.header.include).toBe('machine_paired')
+  })
+
+  test('a service that cannot be asked is a problem, never "signed out"', async () => {
+    const a = await readCloudAccount(async () => null, destinationOf)
+    expect(a).toMatchObject({ connected: false, problem: 'service' })
+  })
+})
