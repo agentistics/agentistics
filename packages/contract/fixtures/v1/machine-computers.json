@@ -1,0 +1,43 @@
+{
+  "contract": "1.6.0",
+  "kind": "machine-computers",
+  "description": "(1.6) GET /v1/machine/computers for a person with two paired computers: both, `thisMachine` only on the caller, a manageUrl to the browser page. A removed computer leaves the list.",
+  "computers": [
+    {
+      "name": "Contract desktop",
+      "os": "linux"
+    },
+    {
+      "name": "Contract laptop",
+      "os": "macos"
+    }
+  ],
+  "caller": "Contract laptop",
+  "expect": {
+    "status": 200,
+    "manageUrlSuffix": "/conta#maquinas",
+    "computers": [
+      {
+        "name": "Contract desktop",
+        "os": "linux",
+        "lastBackupAt": null,
+        "thisMachine": false
+      },
+      {
+        "name": "Contract laptop",
+        "os": "macos",
+        "lastBackupAt": null,
+        "thisMachine": true
+      }
+    ]
+  },
+  "afterRemoving": {
+    "name": "Contract desktop",
+    "computers": [
+      {
+        "name": "Contract laptop",
+        "thisMachine": true
+      }
+    ]
+  }
+}

@@ -59,6 +59,26 @@ export class FakeBackupCloud {
   deleted: string[] = []
   recoverable: { id: string; recoverableUntil: string }[] = []
 
+  // ── recovery passkeys (contract 1.4) ──
+  prfUserHandle: string | null = null
+  ownerUserId = randomUUID()
+  prfWraps = new Map<string, { credentialId: string; label: string; wrap: unknown; createdAt: string; state: 'pending' | 'active' }>()
+  prfSessions = new Map<string, { purpose: 'register' | 'unlock'; ephemeralPublicKey: string; expiresAt: number; seal: unknown | null; state: 'waiting' | 'delivered' | 'consumed'; used: boolean; done: boolean; test?: boolean }>()
+  prfDone: { sessionId: string; ok: boolean; credentialId?: string }[] = []
+  prfDeleted: string[] = []
+
+  /** What the keys page does: POST its seal to the relay. 204 / 404 / 409 / 410 as the contract says. */
+  relay(sessionId: string, seal: unknown): number {
+    conforms('RelaySeal', seal)
+    const s = this.prfSessions.get(sessionId)
+    if (!s) return 404
+    if (s.expiresAt <= this.now) return 410
+    if (s.seal) return 409
+    s.seal = seal
+    return 204
+  }
+  approve(credentialId: string): void { const w = this.prfWraps.get(credentialId); if (w) w.state = 'active' }
+
   readonly clock = () => this.now
   private iso = () => new Date(this.now).toISOString()
 
@@ -91,12 +111,13 @@ export class FakeBackupCloud {
     expect(req.headers.get('dpop')).toBeTruthy()
 
     if (path === PATHS.machine && method === 'GET') {
-      return this.json(200, { id: this.machineId, name: 'test machine', kind: 'device', os: 'linux', plan: { id: 'free', backup: { quotaBytes: 2147483648, usedBytes: 0 } }, ownerUserId: randomUUID(), signingFingerprint: 'aaaa', envelopeFingerprint: 'bbbb', flows: { metrics: true, sessionTitles: true, sessionSync: true, remoteAccess: true, backup: this.flowBackup }, pairedAt: this.iso(), lastRefreshAt: this.iso(), revokedAt: null, workspaceId: this.workspaceId })
+      return this.json(200, { id: this.machineId, name: 'test machine', kind: 'device', os: 'linux', plan: { id: 'free', backup: { quotaBytes: 2147483648, usedBytes: 0 } }, ownerUserId: this.ownerUserId, signingFingerprint: 'aaaa', envelopeFingerprint: 'bbbb', flows: { metrics: true, sessionTitles: true, sessionSync: true, remoteAccess: true, backup: this.flowBackup }, pairedAt: this.iso(), lastRefreshAt: this.iso(), revokedAt: null, workspaceId: this.workspaceId })
     }
 
     if (path === PATHS.backupKey && method === 'GET') {
       if (!this.key) return this.json(404, { error: 'not_set' })
-      const body = { ...this.key, senderCerts: [...this.certs.values()], prfUserHandle: null, prfWraps: [], retiredKeys: [] }
+      const prfWraps = [...this.prfWraps.values()].filter(w => w.state === 'active').map(({ state: _s, ...w }) => w)
+      const body = { ...this.key, senderCerts: [...this.certs.values()], prfUserHandle: this.prfUserHandle, prfWraps, retiredKeys: [] }
       conforms('BackupKey', body)
       return this.json(200, body)
     }
@@ -106,6 +127,66 @@ export class FakeBackupCloud {
       if (this.key) return this.json(409, { error: 'already_set', fingerprint: this.key.fingerprint, wrapVersion: this.key.wrapVersion })
       this.key = { publicKey: body.publicKey, fingerprint: body.fingerprint, recoveryWrap: body.recoveryWrap, wrapVersion: 1 }
       return this.json(201, { fingerprint: body.fingerprint, wrapVersion: 1 })
+    }
+    if (path === PATHS.prfSessions && method === 'POST') {
+      const body = await req.json()
+      conforms('PrfSessionRequest', body)
+      if (!this.key) return this.json(404, { error: 'backup_key_not_set' })
+      const active = [...this.prfWraps.values()]
+      if (body.purpose === 'register' && active.length >= 5) return this.json(409, { error: 'too_many_prf_wraps' })
+      if (body.purpose === 'unlock' && !active.some(w => w.state === 'active')) return this.json(409, { error: 'no_prf_wraps' })
+      const sessionId = Buffer.from(randomUUID().replace(/-/g, ''), 'hex').toString('base64url')
+      this.prfSessions.set(sessionId, { purpose: body.purpose, ephemeralPublicKey: body.ephemeralPublicKey, expiresAt: this.now + 600_000, seal: null, state: 'waiting', used: false, done: false, ...(body.test === undefined ? {} : { test: body.test }) })
+      if (body.purpose === 'register') this.prfUserHandle ??= Buffer.from(randomUUID().replace(/-/g, ''), 'hex').toString('base64url')
+      const out = { sessionId, expiresIn: 600, ...(body.purpose === 'register' ? { prfUserHandle: this.prfUserHandle } : {}) }
+      conforms('PrfSessionOpened', out)
+      return this.json(201, out)
+    }
+    const prfS = /^\/v1\/machine\/keys\/backup\/prf-sessions\/([^/]+)(\/done)?$/.exec(path)
+    if (prfS) {
+      const s = this.prfSessions.get(prfS[1]!)
+      if (!s) return this.json(404, { error: 'prf_session_not_found' })
+      if (prfS[2] && method === 'POST') {
+        const body = await req.json()
+        conforms('PrfSessionDone', body)
+        if (s.purpose !== 'unlock') return this.json(404, { error: 'prf_session_not_found' })
+        if (s.done) return this.json(409, { error: 'prf_session_finished' })
+        s.done = true
+        this.prfDone.push({ sessionId: prfS[1]!, ...body })
+        return new Response(null, { status: 204 })
+      }
+      if (method === 'GET') {
+        const w = Number(url.searchParams.get('wait') ?? 0)
+        expect(w).toBeGreaterThanOrEqual(0); expect(w).toBeLessThanOrEqual(25)
+        let out: Record<string, unknown>
+        if (s.expiresAt <= this.now) out = { state: 'expired' }
+        else if (s.seal && s.state === 'waiting') { s.state = 'consumed'; out = { state: 'delivered', seal: s.seal } }
+        else out = { state: s.state }
+        conforms('PrfSessionStatus', out)
+        return this.json(200, out)
+      }
+    }
+    const prfW = /^\/v1\/machine\/keys\/backup\/prf-wraps\/([^/]+)$/.exec(path)
+    if (prfW && method === 'PUT') {
+      const body = await req.json()
+      conforms('PrfWrapRequest', body)
+      conforms('PrfWrap', body.wrap)
+      if (body.wrap.credentialId !== prfW[1]) return this.json(400, { error: 'invalid_body', field: 'wrap' })
+      const s = this.prfSessions.get(body.sessionId)
+      if (!s || s.purpose !== 'register') return this.json(404, { error: 'prf_session_not_found' })
+      if (s.used) return this.json(409, { error: 'prf_session_used' })
+      if (s.state !== 'consumed') return this.json(409, { error: 'prf_session_not_read' })
+      if (this.prfWraps.has(prfW[1]!)) return this.json(409, { error: 'prf_wrap_exists' })
+      s.used = true
+      this.prfWraps.set(prfW[1]!, { credentialId: prfW[1]!, label: body.label, wrap: body.wrap, createdAt: this.iso(), state: 'pending' })
+      const out = { state: 'pending', approveUrl: `${this.url}/keys/passkeys/approve/${prfW[1]}`, pendingUntil: new Date(this.now + 86_400_000).toISOString() }
+      conforms('PrfWrapPending', out)
+      return this.json(202, out)
+    }
+    if (prfW && method === 'DELETE') {
+      if (!this.prfWraps.delete(prfW[1]!)) return this.json(404, { error: 'prf_wrap_not_found' })
+      this.prfDeleted.push(prfW[1]!)
+      return new Response(null, { status: 204 })
     }
     if (path === PATHS.senderCerts && method === 'PUT') {
       const body = await req.json()

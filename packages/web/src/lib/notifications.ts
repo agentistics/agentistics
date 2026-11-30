@@ -358,7 +358,20 @@ export const NOTIFICATION_TEXT: Record<string, { pt: Localized; en: Localized }>
     pt: { title: 'Critérios de aceite em aberto', message: 'A tarefa não foi concluída: ainda faltam critérios de aceite. {detail}' },
     en: { title: 'Acceptance criteria still open', message: 'The task was not finished: some acceptance criteria are still open. {detail}' },
   },
+  // PV.7b/9d — a sign-in that is no longer waiting, and the background service being off.
+  no_pairing: {
+    pt: { title: 'Entrada não está mais esperando', message: 'Essa entrada não está mais esperando (o serviço pode ter reiniciado). Comece de novo.' },
+    en: { title: 'Sign-in is no longer waiting', message: 'That sign-in is no longer waiting (the service may have restarted). Start it again.' },
+  },
+  service_down: {
+    pt: { title: 'Serviço do agentistics parado', message: 'O serviço do agentistics não está rodando neste computador. Inicie-o e tente de novo.' },
+    en: { title: 'agentistics service is not running', message: 'The agentistics service is not running on this computer. Start it and try again.' },
+  },
   // PV.9c — backups on by themselves once the person is signed in (spec §7.4–7.8).
+  'backup.cloud_signed_in': {
+    pt: { title: 'Conectado à Cloud', message: 'Este computador está conectado. Veja em Configurações → Cloud.' },
+    en: { title: 'Signed in to Cloud', message: 'This computer is signed in. See Settings → Cloud.' },
+  },
   'backup.cloud_words_unsaved': {
     pt: { title: 'Anote suas 24 palavras', message: 'Seus backups já estão indo para a Cloud. Falta uma coisa: anote suas 24 palavras de recuperação (`agentop cloud keys words`). Sem elas, se você perder este computador, ninguém abre esses backups — nem nós.' },
     en: { title: 'Write down your 24 words', message: 'Your backups are already going to Cloud. One thing left: write down your 24 recovery words (`agentop cloud keys words`). Without them, if you lose this computer, nobody can open these backups — not even us.' },

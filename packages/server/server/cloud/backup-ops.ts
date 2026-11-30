@@ -24,6 +24,7 @@ import {
 import { downloadSnapshot, pinsFrom, snapshotKindOf, unwrapSnapshot, uploadSnapshot, type SnapshotFiles, type SnapshotManifest } from './backup-snapshot'
 import { oldestToRemove, wordsNotice, type OwnSnapshot } from './backup-mode'
 import { loadCredential, type SealedStore } from './identity'
+import { passkeyBegin, passkeyList, passkeyPaste, passkeyPoll, passkeyRemove, type PasskeyDeps } from './backup-keys'
 import type { CloudReply } from './ops'
 
 export const CLOUD_BACKUP_OPS = [
@@ -31,6 +32,8 @@ export const CLOUD_BACKUP_OPS = [
   'cloud-backup-confirm', 'cloud-backup-upload', 'cloud-backup-list', 'cloud-backup-download', 'cloud-backup-notices',
   // PV.9c: the key born at sign-in, its words, and the bookkeeping of the unsaved-words toast.
   'cloud-keys-auto', 'cloud-keys-words-begin', 'cloud-keys-words-confirm', 'cloud-keys-words-toasted',
+  // PV.7b: the recovery passkey (register / unlock / test, list, remove).
+  'cloud-passkey-begin', 'cloud-passkey-poll', 'cloud-passkey-paste', 'cloud-passkey-list', 'cloud-passkey-remove',
 ] as const
 export type CloudBackupOp = (typeof CLOUD_BACKUP_OPS)[number]
 export const isCloudBackupOp = (op: unknown): op is CloudBackupOp => (CLOUD_BACKUP_OPS as readonly unknown[]).includes(op)
@@ -85,6 +88,24 @@ export async function handleCloudBackupOp(op: CloudBackupOp, header: Record<stri
         const st = await readBackupState(store)
         if (st?.pendingWords) await writeBackupState(store, { ...st, wordsToastAt: new Date((deps.now ?? Date.now)()).toISOString() })
         return { ok: true }
+      }
+      case 'cloud-passkey-begin':
+      case 'cloud-passkey-poll':
+      case 'cloud-passkey-paste':
+      case 'cloud-passkey-list':
+      case 'cloud-passkey-remove': {
+        const now = deps.now ?? Date.now
+        const pd: PasskeyDeps = {
+          store, api, client, now, where: { cloudUrl: credential.cloudUrl, workspaceId: credential.workspaceId },
+          ...(deps.confirm ? { confirm: deps.confirm } : {}),
+          // An external key opened by a passkey: the same standing choice as one opened by the words.
+          onAdopted: async (st) => { if (deps.confirm) await writeBackupState(store, { ...st, confirmed: { destination: destinationOf(credential.cloudUrl, credential.workspaceId, st.backupKey.fingerprint), at: new Date(now()).toISOString() } }) },
+        }
+        if (op === 'cloud-passkey-begin') return await passkeyBegin(header, pd)
+        if (op === 'cloud-passkey-poll') return await passkeyPoll(header, pd)
+        if (op === 'cloud-passkey-paste') return await passkeyPaste(header, pd)
+        if (op === 'cloud-passkey-list') return await passkeyList(pd)
+        return await passkeyRemove(header, pd)
       }
       case 'cloud-keys-setup-begin': return await beginSetup(store, api, deps.now?.())
       case 'cloud-keys-setup-commit': {
@@ -287,12 +308,12 @@ async function notices(h: Record<string, unknown>, api: BackupApi): Promise<Clou
   const all = []
   let cursor: string | undefined
   for (let page = 0; page < 5; page++) {
-    const r = await api.notices(100, cursor)
+    const r = await api.notices(100, cursor, h.include === 'machine_paired' ? 'machine_paired' : undefined)
     all.push(...r.notices)
     if (!r.nextCursor) break
     cursor = r.nextCursor
   }
-  if (h.markRead === true) for (const n of all) await api.readNotice(n.id).catch(() => {})
+  if (h.markRead === true && h.include === undefined) for (const n of all) await api.readNotice(n.id).catch(() => {})
   return { ok: true, notices: all }
 }
 

@@ -69,6 +69,19 @@ describe('second computer (the account already has a key this machine lacks)', (
     expect(h.notes).toContain('backup.cloud_waiting_for_key')
     expect(h.notes).not.toContain('backup.cloud_words_unsaved')
   })
+  test('with an approved recovery passkey it is named first; the words stay an alternative', async () => {
+    const h = harness({ ok: true, outcome: 'waiting_for_key', fingerprint: null, passkeys: 1 })
+    await autoBackupAfterLogin(h.deps)
+    expect(h.out.join('\n')).toContain('Run `agentop cloud keys recover` and use your recovery passkey (or your 24 words).')
+  })
+  test('with none known, both ways are offered, never only typing the words', async () => {
+    for (const reply of [{ ok: true, outcome: 'waiting_for_key', passkeys: 0 }, { ok: true, outcome: 'waiting_for_key' }] as CloudReply[]) {
+      const h = harness(reply)
+      await autoBackupAfterLogin(h.deps)
+      expect(h.out.join('\n')).toContain('Run `agentop cloud keys recover` and use your 24 words or a recovery passkey.')
+      expect(h.out.join('\n')).not.toContain('type your 24 words')
+    }
+  })
 })
 
 describe('signing in again with the key already here', () => {

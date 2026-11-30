@@ -97,7 +97,9 @@ describe('second computer', () => {
   test('the account already has a key: waiting for it, and nothing leaves this machine', async () => {
     ok(await op('cloud-keys-auto'))
     await store.remove(BACKUP_FILE) // "machine B": paired, no local key
-    expect(ok<{ outcome: string }>(await op('cloud-keys-auto')).outcome).toBe('waiting_for_key')
+    expect(ok(await op('cloud-keys-auto'))).toMatchObject({ outcome: 'waiting_for_key', passkeys: 0 })
+    cloud.prfWraps.set('c'.repeat(43), { credentialId: 'c'.repeat(43), label: 'iPhone', wrap: { v: 1, credentialId: 'c'.repeat(43), nonce: 'n'.repeat(16), ct: 't'.repeat(64) }, createdAt: new Date(0).toISOString(), state: 'active' })
+    expect(ok(await op('cloud-keys-auto'))).toMatchObject({ outcome: 'waiting_for_key', passkeys: 1 })
     expect(await readBackupState(store)).toBeNull()
     const s = ok<{ waitingForKey: boolean }>(await op('cloud-keys-status'))
     expect(s.waitingForKey).toBe(true)

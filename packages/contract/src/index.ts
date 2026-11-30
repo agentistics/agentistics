@@ -11,7 +11,7 @@
  * status class. Response types below list what v1.5.0 sends; a MINOR may add fields.
  */
 
-export const CONTRACT_VERSION = '1.5.0'
+export const CONTRACT_VERSION = '1.7.0'
 
 // ── pairing and tokens ──────────────────────────────────────────────────────────────────────
 
@@ -64,6 +64,9 @@ export const PATHS = {
   pushedAuthorization: '/oauth/par',
   token: '/oauth/token',
   machine: '/v1/machine',
+  account: '/v1/machine/account',
+  computers: '/v1/machine/computers',
+  consent: '/v1/machine/consent',
   disconnect: '/v1/machine/disconnect',
   metrics: '/v1/machine/metrics',
   sharing: '/v1/machine/metrics/sharing',
@@ -101,6 +104,43 @@ export type MachineKind = (typeof MACHINE_KINDS)[number]
 export const FLOW_NAMES = ['metrics', 'sessionTitles', 'sessionSync', 'remoteAccess', 'backup'] as const
 export type PairingFlows = Record<(typeof FLOW_NAMES)[number], boolean>
 export const DEFAULT_FLOWS: PairingFlows = { metrics: true, sessionTitles: true, sessionSync: true, remoteAccess: true, backup: true }
+/** (1.6) What a machine may switch ON for itself (`PUT /v1/machine/consent`); switching any flow off is always allowed. */
+export const MACHINE_ENABLEABLE_FLOWS = ['metrics', 'sessionTitles', 'backup'] as const
+
+/** (1.6) GET /v1/machine/account: the account of this machine's owner. */
+export interface MachineAccount {
+  email: string | null
+  emailMasked: string | null
+  /** Open set. */
+  plan: string
+  usage: { bytes: number; quotaBytes: number } | null
+  /** Open set (`github`, `google`, `email`, …). */
+  signInMethods: string[]
+}
+
+/** (1.6) GET /v1/machine/computers. Read-only: a computer is removed in the browser at `manageUrl`. */
+export interface MachineComputer {
+  id: string
+  name: string
+  os: MachineOs | null
+  lastSeenAt: string
+  lastBackupAt: string | null
+  thisMachine: boolean
+}
+export interface MachineComputers {
+  computers: MachineComputer[]
+  manageUrl: string
+}
+
+/** (1.6) GET /v1/machine/consent and the answer to PUT. */
+export interface MachineConsent {
+  machineId: string
+  flows: PairingFlows
+}
+export interface MachineConsentChange extends MachineConsent {
+  changed: (typeof FLOW_NAMES)[number][]
+  purged: { titles: number; samples: number }
+}
 
 export interface DeviceAuthorizationForm {
   client_id: typeof MACHINE_CLIENT_ID

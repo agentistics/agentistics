@@ -7,8 +7,9 @@
 # — PRF wraps of the backup key, their ceremonies and the keys page's one-shot relay — and the backup
 # key's rotation; 1.5 adds login = pairing — a pushed authorization request with PKCE whose code is
 # redirected to the machine's loopback listener, the `authorization_code` grant, `os`, the plan in the
-# machine's record and the "new computer connected" notice). Browser routes (sign-in, `/authorize`, the
-# pairing approval screen, consent switches, API tokens, approving a recovery passkey) are the Cloud's
+# machine's record and the "new computer connected" notice; 1.6 lets a machine read its owner's account
+# and computers and read and switch its OWN consent switches; 1.7 marks a test of a recovery passkey). Browser routes (sign-in, `/authorize`, the
+# pairing approval screen, the consent switches of another computer, removing a computer, API tokens, approving a recovery passkey) are the Cloud's
 # own product surface and are NOT part of this contract; the loopback redirect's SHAPE is (fixture
 # `pairing-callback.json`), because the machine's listener checks it. The relay (`/v1/prf-relay/*`) is: the static keys page calls it, with no credentials.
 #
@@ -26,7 +27,7 @@
 openapi: 3.1.0
 info:
   title: Agentistics machine contract
-  version: 1.5.0
+  version: 1.7.0
   description: |
     Machine ↔ Agentistics Cloud. All paths are relative to the Cloud's public URL (the `cloudUrl`
     the machine was paired against). A DPoP proof's `htu` is that public URL plus the path, without
@@ -38,7 +39,7 @@ info:
   license:
     name: Same licence as the public agentistics repository
 x-agentistics-constants:
-  contractVersion: 1.5.0
+  contractVersion: 1.7.0
   clientId: agentop
   deviceCodeGrant: urn:ietf:params:oauth:grant-type:device_code
   # 1.5: login = pairing (docs/plans/2026-11-28-pv9-entrar-pelo-app.md §2–§3). The client opens
@@ -82,6 +83,8 @@ x-agentistics-constants:
   maxFormBytes: 4096
   machineKinds: [device, server, onprem]
   flowNames: [metrics, sessionTitles, sessionSync, remoteAccess, backup]
+  # 1.6: what a machine may switch ON for itself (PUT /v1/machine/consent); off is always allowed.
+  machineEnableableFlows: [metrics, sessionTitles, backup]
   defaultFlows: { metrics: true, sessionTitles: true, sessionSync: true, remoteAccess: true, backup: true }
   backup:
     maxChunks: 6000
@@ -221,7 +224,7 @@ components:
                 quotaBytes: { type: integer, minimum: 0 }
                 usedBytes: { type: integer, minimum: 0, description: 'May exceed the quota (an upgrade gave back more than fits).' }
     Flows:
-      description: The C15 switches chosen at pairing (and changed later by the owner in the browser).
+      description: The C15 switches chosen at pairing (and changed later by the owner, in the browser or, 1.6, from the machine itself).
       type: object
       required: [metrics, sessionTitles, sessionSync, remoteAccess, backup]
       additionalProperties: false
@@ -266,7 +269,8 @@ components:
         field: { type: string, description: 'invalid_body / invalid_query / invalid_session / content_not_accepted: the offending key' }
         index: { type: integer, minimum: 0, description: 'invalid_session / content_not_accepted: the session index' }
         maxBatch: { type: integer, minimum: 1, description: batch_too_large }
-        flow: { type: string, description: flow_disabled }
+        flow: { type: string, description: 'flow_disabled, browser_required (1.6): the switch' }
+        manageUrl: { type: string, pattern: '^https?://[^ ]+$', description: 'browser_required (1.6): the browser page; open it as given' }
         reason: { type: string, description: 'flow_disabled, quota_exceeded, upgrade_required: a sentence to show the person' }
         requestId: { type: string, description: internal }
         missing: { type: array, items: { type: string }, description: 'missing_parts: parts not uploaded (the first 100)' }
@@ -421,6 +425,107 @@ components:
         lastRefreshAt: { $ref: '#/components/schemas/IsoOut' }
         revokedAt: { type: 'null', description: 'Always null here: a revoked machine cannot authenticate.' }
         workspaceId: { $ref: '#/components/schemas/Uuid' }
+
+    # ── account, computers, consent (1.6) ─────────────────────────────────────────────────
+    MachineAccount:
+      description: The account of this machine's OWNER; never anyone else's.
+      type: object
+      required: [email, emailMasked, plan, usage, signInMethods]
+      additionalProperties: false
+      properties:
+        email:
+          description: Null when no sign-in provider reported a verified address.
+          oneOf:
+            - { type: 'null' }
+            - { type: string, minLength: 3, maxLength: 320 }
+        emailMasked:
+          description: '`a***@example.com`; null with `email`.'
+          oneOf:
+            - { type: 'null' }
+            - { type: string, minLength: 3, maxLength: 320 }
+        plan: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$', description: 'OPEN set (`free`, `pro`, …).' }
+        usage:
+          description: The workspace's backup storage (as in `plan.backup` of `GET /v1/machine`); null where the Cloud serves no backup.
+          oneOf:
+            - { type: 'null' }
+            - type: object
+              required: [bytes, quotaBytes]
+              additionalProperties: false
+              properties:
+                bytes: { type: integer, minimum: 0, description: 'May exceed the quota.' }
+                quotaBytes: { type: integer, minimum: 0 }
+        signInMethods:
+          description: 'OPEN set (`github`, `google`, `email`, …).'
+          type: array
+          items: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$' }
+    MachineComputer:
+      type: object
+      required: [id, name, os, lastSeenAt, lastBackupAt, thisMachine]
+      additionalProperties: false
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        name: { type: string, minLength: 1, maxLength: 80 }
+        os:
+          oneOf:
+            - { type: 'null' }
+            - { $ref: '#/components/schemas/MachineOs' }
+        lastSeenAt: { $ref: '#/components/schemas/IsoOut', description: When it last refreshed its token. }
+        lastBackupAt:
+          description: Its latest committed backup still held; null when there is none.
+          oneOf:
+            - { type: 'null' }
+            - { $ref: '#/components/schemas/IsoOut' }
+        thisMachine: { type: boolean }
+    MachineComputers:
+      type: object
+      required: [computers, manageUrl]
+      additionalProperties: false
+      properties:
+        computers: { type: array, items: { $ref: '#/components/schemas/MachineComputer' } }
+        manageUrl:
+          type: string
+          pattern: '^https?://[^ ]+$'
+          description: The browser page where the owner removes a computer (sign-in and step-up there). Open it as given.
+    MachineConsent:
+      type: object
+      required: [machineId, flows]
+      additionalProperties: false
+      properties:
+        machineId: { $ref: '#/components/schemas/Uuid' }
+        flows: { $ref: '#/components/schemas/Flows' }
+    ConsentPatch:
+      description: At least one switch; those not named keep their value. Other top-level keys are ignored.
+      type: object
+      required: [flows]
+      properties:
+        flows:
+          type: object
+          additionalProperties: false
+          properties:
+            metrics: { type: boolean }
+            sessionTitles: { type: boolean }
+            sessionSync: { type: boolean }
+            remoteAccess: { type: boolean }
+            backup: { type: boolean }
+    MachineConsentChange:
+      type: object
+      required: [machineId, flows, changed, purged]
+      additionalProperties: false
+      properties:
+        machineId: { $ref: '#/components/schemas/Uuid' }
+        flows: { $ref: '#/components/schemas/Flows' }
+        changed:
+          description: The switches whose value this request moved.
+          type: array
+          items: { type: string, enum: [metrics, sessionTitles, sessionSync, remoteAccess, backup] }
+        purged:
+          description: What was deleted at once because a switch is off. Backups are never among it.
+          type: object
+          required: [titles, samples]
+          additionalProperties: false
+          properties:
+            titles: { type: integer, minimum: 0 }
+            samples: { type: integer, minimum: 0 }
 
     # ── metrics ingest ────────────────────────────────────────────────────────────────────
     Count: { type: integer, minimum: 0 }
@@ -836,6 +941,7 @@ components:
       properties:
         purpose: { type: string, enum: [register, unlock] }
         ephemeralPublicKey: { description: 'The machine''s ephemeral X25519 public key, raw 32 bytes, base64url.', type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        test: { description: '(1.7, `unlock` only) The machine is testing a passkey against the key it already holds. The person is warned all the same, in other words. A Cloud before 1.7 ignores it.', type: boolean }
     PrfSessionOpened:
       type: object
       required: [sessionId, expiresIn]
@@ -1034,7 +1140,7 @@ components:
         dueAt: { $ref: '#/components/schemas/IsoOut' }
         createdAt: { $ref: '#/components/schemas/IsoOut' }
     PrfUnlockNotice:
-      description: '(1.4, only with `include=prf_unlock`) A machine of the person started opening the backup key with a recovery passkey. Not you? Remove that machine and the passkey.'
+      description: '(1.4, only with `include=prf_unlock`) A machine of the person was handed the keys page''s answer, which opens the backup key with a recovery passkey (since 1.7 sent when it reads that answer, not when the ceremony is opened). Not you? Remove that machine and the passkey.'
       type: object
       required: [id, snapshotId, machineId, step, daysBefore, dueAt, createdAt]
       additionalProperties: false
@@ -1044,8 +1150,9 @@ components:
         machineId: { description: The machine that is opening the key., $ref: '#/components/schemas/Uuid' }
         step: { const: prf_unlock }
         daysBefore: { type: 'null' }
-        dueAt: { description: When it started (equal to `createdAt`)., $ref: '#/components/schemas/IsoOut' }
+        dueAt: { description: When the answer reached the machine (equal to `createdAt`)., $ref: '#/components/schemas/IsoOut' }
         createdAt: { $ref: '#/components/schemas/IsoOut' }
+        test: { description: '(1.7) Present only when the machine said it was testing the passkey: say "tested", not "opened".', const: true }
     MachinePairedNotice:
       description: '(1.5, only with `include=machine_paired`) A computer was connected to the person''s account (L12): show "New computer connected: {machineName} ({os})". The machine that was paired sees its own (`machineId`).'
       type: object
@@ -1232,6 +1339,89 @@ paths:
           content: { application/json: { schema: { $ref: '#/components/schemas/MachineSelf' } } }
         '401': { $ref: '#/components/responses/MachineUnauthorized' }
 
+  /v1/machine/account:
+    get:
+      operationId: getAccount
+      summary: '(1.6) The account of this machine''s owner: e-mail, plan, storage and ways of signing in.'
+      description: Limited per person, shared by their machines and with /v1/machine/computers and GET /v1/machine/consent.
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }]
+      responses:
+        '200':
+          description: The account.
+          content: { application/json: { schema: { $ref: '#/components/schemas/MachineAccount' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/machine/computers:
+    get:
+      operationId: listComputers
+      summary: '(1.6) The owner''s computers in this workspace. Read-only.'
+      description: |
+        Only the machine owner's own computers, in this machine's workspace, revoked ones excluded.
+        There is deliberately NO way for a machine to remove another one (a stolen credential must not
+        evict the owner's computers): link to `manageUrl`. A machine removes only itself
+        (/v1/machine/disconnect).
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }]
+      responses:
+        '200':
+          description: The computers, this one included.
+          content: { application/json: { schema: { $ref: '#/components/schemas/MachineComputers' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/machine/consent:
+    get:
+      operationId: getConsent
+      summary: '(1.6) This machine''s own C15 switches.'
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }]
+      responses:
+        '200':
+          description: The switches.
+          content: { application/json: { schema: { $ref: '#/components/schemas/MachineConsent' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    put:
+      operationId: setConsent
+      summary: '(1.6) Switch this machine''s own C15 flows.'
+      description: |
+        The same switches, with the same effects, as the browser's: `sessionTitles` off empties the
+        stored labels at once, `metrics` off deletes the stored hardware samples, `backup` off stops new
+        backups and deletes NOTHING (retention is unchanged). It applies to the very next request.
+        Audited as `machine.consent_changed`, marked as done by the machine.
+
+        A machine may switch ANY flow off, but on only those in
+        `x-agentistics-constants.machineEnableableFlows`. Switching another one on (`sessionSync`,
+        `remoteAccess`, or a flow added later) takes the browser: 403 `browser_required`, and the whole
+        request changes nothing. Naming one that is already on is not switching it on.
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConsentPatch' }
+      responses:
+        '200':
+          description: The switches now, and what moved.
+          content: { application/json: { schema: { $ref: '#/components/schemas/MachineConsentChange' } } }
+        '400':
+          description: invalid_json, or invalid_flows (no switch, an unknown one, a value that is not a boolean).
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '403':
+          description: '`browser_required` with the `flow` and the `manageUrl`: only the person, in the browser, switches it on. Nothing was changed.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '413':
+          description: body_too_large (over 16 KiB).
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '415':
+          description: json_required.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
   /v1/machine/disconnect:
     post:
       operationId: disconnect
@@ -1379,8 +1569,10 @@ paths:
       summary: '(1.4) Open a recovery-passkey ceremony: `register` a passkey, or `unlock` the key with one.'
       description: |
         Then show the keys page URL (§3.4 of the design: `#v=1&op=…&s=<sessionId>&e=<ephemeral key>…`,
-        a fragment the Cloud never receives) and poll for the page's answer. `unlock` warns the person
-        at once (the feed of each workspace, `PrfUnlockNotice`) and is audited. Ten an hour per person.
+        a fragment the Cloud never receives) and poll for the page's answer. `unlock` is audited at once
+        and warns the person (the feed of each workspace, `PrfUnlockNotice`) when the machine reads that
+        answer, or reports the end with `ok` or `credentialId` (an answer pasted by hand); a session
+        abandoned before that warns nobody. Ten an hour per person.
       security: [{ dpop: [] }]
       parameters: [{ $ref: '#/components/parameters/DPoPProof' }]
       requestBody:

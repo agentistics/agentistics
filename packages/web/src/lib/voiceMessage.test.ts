@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { audioExtension, cleanTranscript, composeVoiceMessage, nextSpeed, parseVoiceMessage, peaksOf, speedLabel, voiceFileName } from './voiceMessage'
+import { audioExtension, cleanTranscript, composeVoiceMessage, nextSpeed, noTranscriptNotice, parseVoiceMessage, peaksOf, readTranscribeAnswer, serverTranscript, speedLabel, voiceFileName } from './voiceMessage'
 import { splitMessage } from './messageAttachments'
 
 const AUDIO = '/home/me/.agentistics/attachments/voz-20261129-143207-ab12cd34.weba'
@@ -18,8 +18,17 @@ describe('the voice message on the wire', () => {
   })
 
   it('reads back what it wrote', () => {
-    expect(parseVoiceMessage(composeVoiceMessage(AUDIO, 65_000, 'olá mundo'))).toEqual({ audioPath: AUDIO, durationSec: 65, transcript: 'olá mundo' })
-    expect(parseVoiceMessage(composeVoiceMessage(AUDIO, 2_000, null))).toEqual({ audioPath: AUDIO, durationSec: 2, transcript: null })
+    expect(parseVoiceMessage(composeVoiceMessage(AUDIO, 65_000, 'olá mundo'))).toEqual({ audioPath: AUDIO, durationSec: 65, transcript: 'olá mundo', missing: null })
+    expect(parseVoiceMessage(composeVoiceMessage(AUDIO, 2_000, null))).toEqual({ audioPath: AUDIO, durationSec: 2, transcript: null, missing: 'unavailable' })
+  })
+
+  it('says WHY there is no transcription — too short, or no speech — and reads it back', () => {
+    expect(composeVoiceMessage(AUDIO, 1_300, null, 'short')).toBe(`${AUDIO}\n\n[voice message · 0:01 · too short to transcribe]`)
+    expect(composeVoiceMessage(AUDIO, 4_000, null, 'no-speech')).toBe(`${AUDIO}\n\n[voice message · 0:04 · no speech detected]`)
+    expect(parseVoiceMessage(composeVoiceMessage(AUDIO, 1_300, null, 'short'))?.missing).toBe('short')
+    expect(parseVoiceMessage(composeVoiceMessage(AUDIO, 4_000, null, 'no-speech'))?.missing).toBe('no-speech')
+    // A transcription wins over any reason passed beside it.
+    expect(parseVoiceMessage(composeVoiceMessage(AUDIO, 4_000, 'oi', 'short'))?.missing).toBeNull()
   })
 
   it('is strict: no audio, a foreign path, a non-audio file or a missing mark is an ordinary message', () => {
@@ -59,5 +68,38 @@ describe('bubble helpers', () => {
     expect([1, 1.5, 2].map(nextSpeed)).toEqual([1.5, 2, 1])
     expect(speedLabel(1.5, true)).toBe('1,5×')
     expect(speedLabel(1.5, false)).toBe('1.5×')
+  })
+})
+
+describe('the server transcription answer', () => {
+  it('a usable transcription is text; anything else is a reason, never invented text', () => {
+    expect(readTranscribeAnswer({ status: 'ok', text: '  oi  mundo ' })).toEqual({ text: 'oi mundo', missing: 'unavailable' })
+    expect(readTranscribeAnswer({ status: 'ok', text: '   ' })).toEqual({ text: null, missing: 'no-speech' })
+    expect(readTranscribeAnswer({ status: 'short' })).toEqual({ text: null, missing: 'short' })
+    expect(readTranscribeAnswer({ status: 'no-speech' })).toEqual({ text: null, missing: 'no-speech' })
+    expect(readTranscribeAnswer({ status: 'unavailable', reason: 'no-whisper' })).toEqual({ text: null, missing: 'unavailable' })
+    expect(readTranscribeAnswer(null)).toEqual({ text: null, missing: 'unavailable' })
+  })
+  it('asks the server and never throws', async () => {
+    const calls: string[] = []
+    const ok = (async (url: string, init?: RequestInit) => { calls.push(String(url) + ' ' + String(init?.body)); return new Response(JSON.stringify({ status: 'ok', text: 'oi' })) }) as unknown as typeof fetch
+    expect(await serverTranscript('/a.m4a', 2000, 'pt', ok)).toEqual({ text: 'oi', missing: 'unavailable' })
+    expect(calls[0]).toBe('/api/fleet/transcribe {"path":"/a.m4a","durationMs":2000,"lang":"pt"}')
+    const boom = (async () => { throw new Error('net') }) as unknown as typeof fetch
+    expect(await serverTranscript('/a.m4a', 2000, 'pt', boom)).toEqual({ text: null, missing: 'unavailable' })
+  })
+  it('the notice names the reason', () => {
+    expect(noTranscriptNotice('short', true)).toMatch(/muito curto/)
+    expect(noTranscriptNotice('no-speech', true)).toMatch(/nenhuma fala/)
+    expect(noTranscriptNotice('unavailable', false)).toMatch(/neither the browser nor this computer/)
+  })
+  it('a server refusal carries its own sentence into the notice (QA r2b)', async () => {
+    const answer = { status: 'unavailable', reason: 'too-large', message: 'Áudio grande demais para transcrever aqui (máximo 10 MB).' }
+    expect(readTranscribeAnswer(answer)).toEqual({ text: null, missing: 'unavailable', detail: answer.message })
+    const busy = (async () => new Response(JSON.stringify({ status: 'unavailable', reason: 'busy', message: 'ocupado' }), { status: 429 })) as unknown as typeof fetch
+    expect(await serverTranscript('/a.m4a', 2000, 'pt', busy)).toEqual({ text: null, missing: 'unavailable', detail: 'ocupado' })
+    expect(noTranscriptNotice('unavailable', true, answer.message)).toBe(`Mensagem de voz enviada sem transcrição: ${answer.message}`)
+    expect(noTranscriptNotice('short', true, 'ignored')).toMatch(/muito curto/)
+    expect(readTranscribeAnswer({ status: 'unavailable', message: 42 })).toEqual({ text: null, missing: 'unavailable' })
   })
 })

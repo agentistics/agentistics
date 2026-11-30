@@ -20,6 +20,31 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.241.1': {
+    features: [],
+    fixes: [
+      {
+        pt: 'Pedidos vindos de outras páginas locais agora são recusados, a menos que venham do próprio agentistics.',
+        en: 'Requests from other local pages are now refused unless they come from agentistics itself.',
+      },
+      {
+        pt: 'A mensagem de voz enviada já aparece na largura certa, sem ficar espremida, e mostrar ou esconder a transcrição não muda mais o tamanho da bolha.',
+        en: 'A sent voice message now shows at the right width instead of squeezed, and showing or hiding the transcription no longer resizes the bubble.',
+      },
+      {
+        pt: 'Dá para apagar uma mensagem de voz antes de enviar: a lixeira da gravação travada (ou Esc) descarta o áudio.',
+        en: 'You can delete a voice message before sending it: the locked recording’s trash button (or Esc) discards the audio.',
+      },
+      {
+        pt: 'Atalho para gravar mensagem de voz: Ctrl+R (⌘R no Mac) no chat que está na tela começa a gravação e, apertado de novo, envia.',
+        en: 'Shortcut to record a voice message: Ctrl+R (⌘R on a Mac) in the chat on screen starts recording and, pressed again, sends it.',
+      },
+      {
+        pt: 'Quando o navegador não transcreve o áudio (como o Safari do iPhone), o computador transcreve com o whisper local, se estiver instalado, dentro de um limite de tamanho e duração. Áudio sem fala agora diz isso, em vez de inventar texto.',
+        en: 'When the browser cannot transcribe the audio (like Safari on the iPhone), the computer transcribes it with the local whisper, if installed, within a size and length limit. A recording with no speech now says so instead of inventing text.',
+      },
+    ],
+  },
   '2.241.0': {
     features: [
       {

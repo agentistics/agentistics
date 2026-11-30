@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { composePrebootScript, PREBOOT_DEV_PATH, PREBOOT_SOURCES } from './prebootScript'
+import { devHostGate } from './devHostGate'
 
 const apiPort = process.env.PORT ?? '47291'
 
@@ -143,6 +144,7 @@ export default defineConfig({
   // (`src/lib/bundleVersion.ts`).
   define: { __BRAND_TAGS__: JSON.stringify(BRAND_TAGS), __APP_VERSION__: JSON.stringify(APP_VERSION) },
   plugins: [
+    devHostGate(),
     react(),
     prebootScriptPlugin(),
     {
@@ -277,29 +279,28 @@ export default defineConfig({
     },
   },
   server: {
+    // Vite's own host list is replaced by `devHostGate` (plugins above), which applies the
+    // server's rule: the names this machine answers to, configured origins and the tailnet's.
     allowedHosts: true,
+    // No CORS headers from the dev server: the API decides cross-origin access, as in a build.
+    cors: false,
     host: true,
     // Dev UI port. Defaults to 47292; API stays proxied below.
     port: Number(process.env.WEB_PORT ?? 47292),
     proxy: {
       '/api': {
         target: `http://localhost:${apiPort}`,
-        changeOrigin: true,
+        // The Host and Origin reach the API unchanged, so it judges the same request a build
+        // receives on its web port (its own port list includes this dev server's).
+        changeOrigin: false,
         // WEBSOCKETS TOO, and without this line the write channels are dead in dev while
         // everything else works. Both of them ride an upgrade (`/api/fleet/input`,
         // `/api/shell/input`); a proxy entry without `ws` forwards ordinary requests and silently
         // DROPS the handshake, so the socket times out with no status to look up — the live screen
         // keeps drawing over SSE (a plain GET) and typing into it just does nothing.
         ws: true,
-        // AND THE ORIGIN of that handshake. `changeOrigin` rewrites the Host but not the Origin, and
-        // the server refuses a write-channel upgrade whose Origin is not its own (CSWSH, 403) — so
-        // in dev the screen drew and no key ever landed. The dev proxy speaks for the page it
-        // serves; the server's own check is untouched.
-        configure: proxy => {
-          proxy.on('proxyReqWs', proxyReq => {
-            proxyReq.setHeader('origin', `http://localhost:${apiPort}`)
-          })
-        },
+        // No header is rewritten: with the Host forwarded unchanged, a page this dev server served
+        // carries an Origin that matches that Host, and the server's own check accepts it as is.
       },
     },
   },

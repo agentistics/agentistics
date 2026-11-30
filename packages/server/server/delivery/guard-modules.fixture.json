@@ -1187,6 +1187,11 @@
     ],
     "server/server/sessions/cli-leads.ts": [
       "module:fs"
+    ],
+    "server/server/sessions/voice-transcribe-web.ts": [
+      "module:child_process",
+      "module:fs",
+      "module:fs/promises"
     ]
   }
 }

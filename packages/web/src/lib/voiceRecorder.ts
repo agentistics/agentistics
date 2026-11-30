@@ -165,3 +165,25 @@ export function micErrorMessage(name: string, pt: boolean): string {
       return pt ? 'Não foi possível abrir o microfone.' : 'The microphone could not be opened.'
   }
 }
+
+/**
+ * CHAT.AUDIO-R2 (owner 30/11): Cmd+R on a Mac, Ctrl+R elsewhere, starts and stops a voice message
+ * while a chat is open. PURE: is this keydown that shortcut? Shift (hard reload) and Alt are left to
+ * the browser, and so is the OTHER modifier (Ctrl+R on a Mac is not ours). A held key REPEATS and
+ * still matches: the caller must swallow every repeat (or the page reloads) and act on the first only.
+ */
+export function isRecordShortcut(e: { key: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean }, mac: boolean): boolean {
+  if (e.key !== 'r' && e.key !== 'R') return false
+  if (e.shiftKey || e.altKey) return false
+  return mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey
+}
+
+/** Is this an Apple platform (where the shortcut is Cmd)? `platform`/`userAgent` passed in to stay testable. */
+export function isApplePlatform(platform: string, userAgent: string): boolean {
+  return /Mac|iPhone|iPad|iPod/i.test(platform) || /Mac OS X|iPhone|iPad/i.test(userAgent)
+}
+
+/** The shortcut as the tooltip prints it. */
+export function recordShortcutLabel(mac: boolean): string {
+  return mac ? '⌘R' : 'Ctrl+R'
+}

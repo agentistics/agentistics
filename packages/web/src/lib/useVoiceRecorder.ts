@@ -14,7 +14,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { dictationLocale, dictationSupport, splitDictation } from './dictation'
-import { HOLD_MS, IDLE, elapsedMs, micErrorMessage, recording, reduce, type RecEvent, type RecState } from './voiceRecorder'
+import { HOLD_MS, IDLE, elapsedMs, isApplePlatform, isRecordShortcut, micErrorMessage, recording, reduce, type RecEvent, type RecState } from './voiceRecorder'
 
 type Recognition = {
   lang: string; continuous: boolean; interimResults: boolean
@@ -52,10 +52,16 @@ export interface VoiceRecorder {
 const SAMPLE_MS = 50
 const TRANSCRIPT_GRACE_MS = 1500
 
-export function useVoiceRecorder({ lang, onSend, onNotice }: {
+export function useVoiceRecorder({ lang, onSend, onNotice, shortcut }: {
   lang: 'pt' | 'en'
   onSend: (rec: VoiceRecording) => void
   onNotice: (sentence: string) => void
+  /**
+   * CHAT.AUDIO-R2: Ctrl+R (Cmd+R on Apple) starts a hands-free recording and stops (sends) it.
+   * `root` is the chat it belongs to; `enabled` false still swallows the key inside the chat (a
+   * reload there would throw the draft away) but says why nothing started.
+   */
+  shortcut?: { root: React.RefObject<HTMLElement | null>; enabled: boolean }
 }): VoiceRecorder {
   const pt = lang === 'pt'
   const [state, setState] = useState<RecState>(IDLE)
@@ -298,6 +304,34 @@ export function useVoiceRecorder({ lang, onSend, onNotice }: {
     }
   }, [state, dispatch])
 
+  // Ctrl+R / Cmd+R. Several chats can be on screen (split view, the Nay dock): the one holding the
+  // focus owns the key; with the focus in no chat, the FIRST chat in the page does. Outside every
+  // chat the browser keeps its reload (`ownsShortcut`).
+  const shortcutRef = useRef(shortcut); shortcutRef.current = shortcut
+  const hasShortcut = shortcut !== undefined
+  useEffect(() => {
+    if (!hasShortcut || typeof window === 'undefined') return
+    const mac = isApplePlatform(navigator.platform ?? '', navigator.userAgent ?? '')
+    const onKey = (e: KeyboardEvent) => {
+      const sc = shortcutRef.current
+      const root = sc?.root.current
+      if (!sc || !root || !isRecordShortcut(e, mac)) return
+      if (!ownsShortcut(root, document.activeElement)) return
+      e.preventDefault()
+      e.stopPropagation()
+      if (e.repeat) return
+      const phase = stateRef.current.phase
+      if (phase === 'holding' || phase === 'arming') return
+      if (phase === 'idle' && !sc.enabled) {
+        onNoticeRef.current(pt ? 'Esta sessão não está aceitando mensagens agora.' : 'This session is not taking messages right now.')
+        return
+      }
+      dispatch({ type: 'key', at: performance.now() })
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [hasShortcut, dispatch, pt])
+
   // Leaving the session throws an unsent recording away — it is never sent behind the person's back.
   useEffect(() => () => {
     const r = io.current
@@ -318,4 +352,37 @@ export function useVoiceRecorder({ lang, onSend, onNotice }: {
     onPointerDown,
     onKeyDown,
   }
+}
+
+/**
+ * Does the chat at `root` own a Ctrl/Cmd+R pressed while `active` has the focus? Only a chat that is
+ * ON SCREEN can (QA r2: a chat kept mounted under `display:none` — a hidden dock, a split pane, a
+ * background tab of the workspace — swallowed the reload). The focused visible chat does; with the
+ * focus in no visible chat (`body`, the sidebar), the first VISIBLE chat in the document does; with
+ * none, nobody does and the browser keeps its reload.
+ */
+export function ownsShortcut(root: HTMLElement, active: Element | null): boolean {
+  if (!chatOnScreen(root)) return false
+  const focusedChat = active?.closest?.('[data-chat-root]') ?? null
+  if (focusedChat && chatOnScreen(focusedChat)) return focusedChat === root
+  const first = Array.from(root.ownerDocument.querySelectorAll('[data-chat-root]')).find(chatOnScreen)
+  return first === root
+}
+
+/**
+ * Is this chat actually shown? Connected, the page itself visible, and neither it nor an ancestor
+ * `hidden`, `inert`, `display:none` or `visibility:hidden`/`collapse`. Read from computed style
+ * (not layout), so it holds in a DOM without layout too.
+ */
+export function chatOnScreen(el: Element): boolean {
+  const doc = el.ownerDocument
+  if (!el.isConnected || doc.visibilityState === 'hidden') return false
+  const view = doc.defaultView
+  for (let n: Element | null = el; n; n = n.parentElement) {
+    if (n.hasAttribute('hidden') || n.hasAttribute('inert')) return false
+    const cs = view?.getComputedStyle(n)
+    if (cs?.display === 'none') return false
+    if (n === el && (cs?.visibility === 'hidden' || cs?.visibility === 'collapse')) return false
+  }
+  return true
 }

@@ -86,7 +86,7 @@ import { editorAllowed } from './sessions/editor-gate'
 import { limiter, RULES, rateRuleFor, tooManyRequests } from './rate-limit'
 import { resolveClientIp } from './client-ip'
 import { corsHeadersFor } from './cors'
-import { csrfVerdict } from './csrf'
+import { bodyTypeVerdict, csrfVerdict, ownOriginsOf, requestHasBody } from './csrf'
 import { applyBaselineHeaders, OPAQUE_MEDIA_CSP } from './response-policy'
 import { TRUST_PROXY, ALLOWED_ORIGINS, TLS } from './config'
 import { writeAudit } from './audit'
@@ -561,22 +561,44 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     }
 
     // ---------------------------------------------------------------------------
-    // CSRF defence in depth (see csrf.ts): rejects any unsafe method that carries a cookie without
-    // proving same-origin provenance.
+    // Request provenance (see csrf.ts): an unsafe method carrying browser headers must prove it
+    // comes from this server's own origin, cookie or not; a body must be JSON (multipart only on
+    // the upload routes). Identical in dev and in a built binary.
     // ---------------------------------------------------------------------------
     if (url.pathname.startsWith('/api/')) {
+      const origin = req.headers.get('origin')
+      const secFetchSite = req.headers.get('sec-fetch-site')
       const verdict = csrfVerdict({
         method: req.method,
-        origin: req.headers.get('origin'),
-        secFetchSite: req.headers.get('sec-fetch-site'),
-        host: url.host,
+        origin,
+        secFetchSite,
+        ownOrigins: ownOriginsOf({
+          protocol: url.protocol,
+          host: url.host,
+          tls: TLS,
+          trustProxy: TRUST_PROXY,
+          forwardedProto: req.headers.get('x-forwarded-proto'),
+        }),
         hasCookie: req.headers.has('cookie'),
         allowlist: ALLOWED_ORIGINS,
-        dev: !SERVE_STATIC,
       })
       if (!verdict.ok) {
         return new Response(JSON.stringify({ error: 'csrf_blocked' }), {
           status: 403,
+          headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+        })
+      }
+      const body = bodyTypeVerdict({
+        method: req.method,
+        pathname: url.pathname,
+        contentType: req.headers.get('content-type'),
+        hasBody: requestHasBody(req.headers),
+        hasBrowserHeaders: origin !== null || secFetchSite !== null,
+        hasAuthorization: req.headers.has('authorization'),
+      })
+      if (!body.ok) {
+        return new Response(JSON.stringify({ error: 'unsupported_media_type' }), {
+          status: 415,
           headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
         })
       }
@@ -1341,6 +1363,19 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
         const safe = safeError(err, { verbose: PROFILE === 'local' })
         console.error(safe.logLine)
         return new Response(JSON.stringify(safe.body), { status: safe.status ?? 500, headers: json })
+      }
+    }
+
+    // Agentistics Cloud pages (PV.9d). The capability guard (localShell) has already run by here.
+    if (url.pathname.startsWith('/api/cloud/')) {
+      try {
+        const [{ handleCloudRoute }, { cloudRouteDeps }] = await Promise.all([import('./cloud-routes'), import('./backup-routes')])
+        const res = await handleCloudRoute(req, url, { cors: CORS_HEADERS, peer: server.requestIP(req)?.address ?? null, origins: { allowlist: ALLOWED_ORIGINS, dev: !SERVE_STATIC } }, await cloudRouteDeps())
+        if (res) return res
+      } catch (err) {
+        const safe = safeError(err, { verbose: PROFILE === 'local' })
+        console.error(safe.logLine)
+        return new Response(JSON.stringify(safe.body), { status: safe.status ?? 500, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } })
       }
     }
 
@@ -3490,6 +3525,43 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
       } catch (err) {
         const safe = safeError(err, { verbose: PROFILE === 'local' })
         return new Response(JSON.stringify({ ok: false, ...safe.body }), {
+          status: safe.status ?? 500,
+          headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+        })
+      }
+    }
+
+    // CHAT.AUDIO-R2: transcribe a stored voice message on the SERVER, for a browser that could not
+    // (iOS Safari). Local `whisper` only, bounded in input, time, memory and concurrency (see
+    // voice-transcribe-web.ts); absent = `unavailable`, said in words. It has NO gate of its own: it is
+    // reached only after the global CSRF/provenance check, the capability guard (`/api/fleet/transcribe`
+    // is registered by name, localShell), the auth gate and the Host allowlist, like every fleet write.
+    // On top of that it takes a JSON body ONLY: a `text/plain` / form POST — the shapes a foreign page
+    // can send without a CORS preflight — is refused before anything is read.
+    if (url.pathname === '/api/fleet/transcribe' && req.method === 'POST') {
+      try {
+        const { parseTranscribeRequest, refusalSentence, BUSY_RETRY_AFTER_S } = await import('./sessions/voice-transcribe')
+        const json = (body: unknown, status = 200, extra: Record<string, string> = {}) => new Response(JSON.stringify(body), {
+          status,
+          headers: { ...CORS_HEADERS, ...extra, 'Content-Type': 'application/json' },
+        })
+        const type = (req.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase()
+        if (type !== 'application/json') {
+          return json({ status: 'unavailable', reason: 'bad-request', message: 'This route takes a JSON body only.' }, 415)
+        }
+        const body = await readJsonLimited<unknown>(req, 8 * 1024)
+        const parsed = body.ok ? parseTranscribeRequest(body.value) : null
+        if (!parsed) return json({ status: 'unavailable', reason: 'bad-request' }, 400)
+        const { transcribeAttachment } = await import('./sessions/voice-transcribe-web')
+        const result = await transcribeAttachment(parsed)
+        if (result.status !== 'unavailable') return json(result)
+        const answer = { ...result, message: refusalSentence(result.reason, parsed.lang) }
+        return result.reason === 'busy'
+          ? json(answer, 429, { 'Retry-After': String(BUSY_RETRY_AFTER_S) })
+          : json(answer)
+      } catch (err) {
+        const safe = safeError(err, { verbose: PROFILE === 'local' })
+        return new Response(JSON.stringify({ status: 'unavailable', reason: 'failed', ...safe.body }), {
           status: safe.status ?? 500,
           headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
         })

@@ -53,7 +53,8 @@ export async function autoBackupAfterLogin(d: AutoBackupDeps): Promise<AutoBacku
 
   if (outcome === 'waiting_for_key') {
     d.out('Unlock your backup key on this computer. Your backups are encrypted with a key only you have.')
-    d.out('Until you unlock it, backups from here stay on this disk only. Run `agentop cloud keys recover` and type your 24 words.')
+    const ways = Number(auto.passkeys ?? 0) > 0 ? 'your recovery passkey (or your 24 words)' : 'your 24 words or a recovery passkey'
+    d.out(`Until you unlock it, backups from here stay on this disk only. Run \`agentop cloud keys recover\` and use ${ways}.`)
     d.notify?.('backup.cloud_waiting_for_key', {})
     return 'waiting-for-key'
   }

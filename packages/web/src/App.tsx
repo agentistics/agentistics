@@ -65,6 +65,10 @@ import { MagnifierLayer } from './components/a11y/MagnifierLayer'
 import { HideLensesButton } from './components/a11y/HideLensesButton'
 import { MagnifierButton } from './components/a11y/MagnifierButton'
 import { NotificationBell } from './components/NotificationBell'
+import { CloudAsideBlock, CloudChip } from './components/cloud/CloudChrome'
+import { Cloud as CloudIcon } from 'lucide-react'
+import { CloudBanners } from './components/cloud/CloudBanners'
+import { CloudHost } from './components/cloud/CloudDialogs'
 import { AgentisticsLoader } from './components/AgentisticsLoader'
 import { TopBarGroup } from './components/nav/TopBarGroup'
 import { AwayChip, AwayDialogHost, awayMenuItems } from './components/sessions/AwayChip'
@@ -646,6 +650,7 @@ function SideNav({
         </CollapsedTip>
         {collapsed && <PlanUsageFootButton lang={pt ? 'pt' : 'en'} collapsed footBtn={footBtn} />}
       </div>
+      <CloudAsideBlock lang={pt ? 'pt' : 'en'} collapsed={collapsed} />
     </div>
   )
   return (
@@ -3091,6 +3096,7 @@ export default function AppLayout() {
         <EngineSurfaceIndicators lang={lang === 'pt' ? 'pt' : 'en'} />
         <EngineSurfaceButtons placement="app-bar" sessionId={null} lang={lang === 'pt' ? 'pt' : 'en'} />
         <TopBarGroup lang={lang === 'pt' ? 'pt' : 'en'} enabled={hostSession?.capabilities?.localShell !== false} onOpenHardware={() => setHardwareOpen(true)} />
+        <CloudChip lang={lang === 'pt' ? 'pt' : 'en'} />
         <NotificationBell lang={lang} buttonStyle={{
           display: 'flex', alignItems: 'center', justifyContent: 'center',
           width: 32, height: 32, borderRadius: 8,
@@ -3452,6 +3458,7 @@ export default function AppLayout() {
         <EngineSurfaceIndicators lang={lang === 'pt' ? 'pt' : 'en'} />
         <EngineSurfaceButtons placement="app-bar" sessionId={null} lang={lang === 'pt' ? 'pt' : 'en'} />
         <TopBarGroup lang={lang === 'pt' ? 'pt' : 'en'} enabled={hostSession?.capabilities?.localShell !== false} onOpenHardware={() => setHardwareOpen(true)} />
+        <CloudChip lang={lang === 'pt' ? 'pt' : 'en'} />
         <NotificationBell lang={lang} buttonStyle={{
           display: 'flex', alignItems: 'center', justifyContent: 'center',
           width: 32, height: 32, borderRadius: 8,
@@ -3932,6 +3939,7 @@ export default function AppLayout() {
         <EngineSurfaceIndicators lang={lang === 'pt' ? 'pt' : 'en'} />
         <EngineSurfaceButtons placement="app-bar" sessionId={null} lang={lang === 'pt' ? 'pt' : 'en'} />
               <TopBarGroup lang={lang === 'pt' ? 'pt' : 'en'} enabled={hostSession?.capabilities?.localShell !== false} onOpenHardware={() => setHardwareOpen(true)} />
+              <CloudChip lang={lang === 'pt' ? 'pt' : 'en'} />
               <NotificationBell lang={lang} buttonStyle={{
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
                 width: 32, height: 32, borderRadius: 8,
@@ -4146,6 +4154,7 @@ export default function AppLayout() {
             {!inSessionsWorkspace && !isMobile && fleetOpen && dashboardTopBar && (
               <div style={{ display: 'flex', justifyContent: 'flex-end', minWidth: 0 }}>{fleetStrip}</div>
             )}
+            {!inSessionsWorkspace && <CloudBanners lang={lang === 'pt' ? 'pt' : 'en'} />}
             {!inSessionsWorkspace && backfillNote}
           </>}>
           <Outlet context={appCtx} />
@@ -4313,6 +4322,8 @@ export default function AppLayout() {
             }] : []),
             { key: 'plan-usage', label: lang === 'pt' ? 'Uso dos planos' : 'Plan usage', icon: Gauge, onClick: requestPlanUsagePopup },
             { key: 'browser', label: lang === 'pt' ? 'Navegador' : 'Browser', icon: GlobeSearchIcon, onClick: () => setBrowserDrawerOpen(true) },
+            // PV.9d: the phone's drawer entry for the Cloud (the desktop has the aside's footer block).
+            ...(hostSession?.capabilities?.localShell !== false ? [{ key: 'cloud', label: 'Cloud', icon: CloudIcon, onClick: () => navigate('/settings/cloud') }] : []),
             { key: 'hardware', label: 'Hardware', icon: Cpu, onClick: () => setHardwareOpen(true) },
             { key: 'theme', label: lang === 'pt' ? 'Tema' : 'Theme', icon: theme === 'dark' ? Sun : Moon, value: theme === 'dark' ? (lang === 'pt' ? 'Escuro' : 'Dark') : (lang === 'pt' ? 'Claro' : 'Light'),
               onClick: () => setTheme(theme === 'dark' ? 'light' : 'dark'), keepOpen: true },
@@ -4346,6 +4357,7 @@ export default function AppLayout() {
       {retryImportModal}
       {/* Global notification toasts (auto-dismiss with an exit animation; history in the bell) */}
       <NotificationToasts lang={lang} />
+      <CloudHost lang={lang === 'pt' ? 'pt' : 'en'} />
       <StatusWriteFeedback lang={lang} />
       {/* The Live's external window belongs to the app, not to the popover that opened it. */}
       <LivePipHost lang={lang === 'pt' ? 'pt' : 'en'} />

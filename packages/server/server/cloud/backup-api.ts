@@ -10,6 +10,7 @@ import {
   PATHS, type BackupCommit, type BackupCommitted, type BackupDetail, type BackupKey, type BackupKeyRequest, type BackupKeySet,
   type BackupList, type BackupNotices, type BackupStart, type BackupUpload, type SenderCert,
 } from '@agentistics/contract'
+import type { PrfWrap, RelaySeal } from '../../../vault/src/artifact/backup-passkey'
 import { CloudError, PairingRequiredError, type MachineClient } from './client'
 
 export class BackupApiError extends Error {
@@ -36,7 +37,7 @@ export function sentenceFor(status: number, body: Record<string, unknown>): stri
     case 'flow_disabled':
       return reason || 'Backup to the Cloud is switched off for this machine. Turn it on in the Cloud, then try again.'
     case 'already_set':
-      return 'The Cloud already holds a backup key for you. Run `agentop cloud keys recover` and type your 24 recovery words.'
+      return 'The Cloud already holds a backup key for you. Run `agentop cloud keys recover` and use your 24 recovery words or a recovery passkey.'
     case 'not_set':
       return 'You have no backup key in the Cloud yet. Run `agentop cloud keys setup` first.'
     case 'backup_key_not_set':
@@ -47,6 +48,22 @@ export function sentenceFor(status: number, body: Record<string, unknown>): stri
       return 'The Cloud already holds a backup with that id. Try again.'
     case 'sender_cert_revoked':
       return 'This device\'s sender key was revoked in the Cloud. Remove this machine\'s cloud credential and pair again with `agentop cloud login`.'
+    case 'too_many_prf_wraps':
+      return 'You already have 5 recovery passkeys (approved or waiting). Remove one with `agentop cloud backup passkey remove <id>`, then try again.'
+    case 'no_prf_wraps':
+      return 'You have no approved recovery passkey. Use your 24 recovery words instead.'
+    case 'prf_session_not_found':
+      return 'That passkey ceremony is no longer open (it expired after ten minutes). Start again.'
+    case 'prf_session_used':
+      return 'That passkey ceremony was already used for a passkey. Start again.'
+    case 'prf_session_not_read':
+      return 'The Cloud never received the keys page\'s answer for that ceremony, so it cannot add the passkey from pasted text. Start again and let the page reach the Cloud (open it on a phone with a connection).'
+    case 'prf_wrap_exists':
+      return 'That passkey is already registered for your backup key.'
+    case 'prf_wrap_not_found':
+      return 'You have no recovery passkey with that id. `agentop cloud backup passkey list` shows them.'
+    case 'prf_session_finished':
+      return 'That passkey unlock was already reported.'
     case 'too_many_senders':
       return 'The Cloud holds too many device keys for your backup key. Remove one you no longer use, then try again.'
   }
@@ -114,6 +131,30 @@ export class BackupApi {
     return (await this.call<BackupKeySet>(PATHS.backupKey, json('PUT', body), [201])).data
   }
 
+  /** (1.4) Open a recovery-passkey ceremony. (1.7) `test`: an unlock that only proves the passkey works. */
+  async openPrfSession(purpose: 'register' | 'unlock', ephemeralPublicKey: string, test = false): Promise<{ sessionId: string; expiresIn: number; prfUserHandle?: string }> {
+    return (await this.call<{ sessionId: string; expiresIn: number; prfUserHandle?: string }>(PATHS.prfSessions, json('POST', { purpose, ephemeralPublicKey, ...(test ? { test: true } : {}) }), [201])).data
+  }
+
+  /** (1.4) Long-poll the ceremony (≤ 25 s): the seal comes once, with `delivered`. */
+  async pollPrfSession(sessionId: string, waitS: number): Promise<{ state: 'waiting' | 'delivered' | 'consumed' | 'expired'; seal?: RelaySeal }> {
+    const w = Math.max(0, Math.min(25, Math.floor(waitS)))
+    return (await this.call<{ state: 'waiting' | 'delivered' | 'consumed' | 'expired'; seal?: RelaySeal }>(`${PATHS.prfSession.replace('{sessionId}', encodeURIComponent(sessionId))}?wait=${w}`, undefined, [200])).data
+  }
+
+  async finishPrfSession(sessionId: string, body: { ok: boolean; credentialId?: string }): Promise<void> {
+    await this.call(PATHS.prfSessionDone.replace('{sessionId}', encodeURIComponent(sessionId)), json('POST', body), [204])
+  }
+
+  async putPrfWrap(credentialId: string, body: { sessionId: string; label: string; wrap: PrfWrap }): Promise<{ state: 'pending'; approveUrl: string; pendingUntil: string }> {
+    return (await this.call<{ state: 'pending'; approveUrl: string; pendingUntil: string }>(PATHS.prfWrap.replace('{credentialId}', encodeURIComponent(credentialId)), json('PUT', body), [202])).data
+  }
+
+  /** Removing only reduces access: no step-up. */
+  async deletePrfWrap(credentialId: string): Promise<void> {
+    await this.call(PATHS.prfWrap.replace('{credentialId}', encodeURIComponent(credentialId)), { method: 'DELETE' }, [204])
+  }
+
   async putSenderCert(senderCert: SenderCert): Promise<void> {
     await this.call(PATHS.senderCerts, json('PUT', { senderCert }), [204])
   }
@@ -139,8 +180,9 @@ export class BackupApi {
     await this.call(`${PATHS.backups}/${encodeURIComponent(snapshotId)}`, { method: 'DELETE' }, [204])
   }
 
-  async notices(limit = 100, cursor?: string): Promise<BackupNotices> {
-    const q = new URLSearchParams({ limit: String(limit), ...(cursor ? { cursor } : {}) })
+  /** `include: 'machine_paired'` (1.5) also returns the "new computer connected" notices. */
+  async notices(limit = 100, cursor?: string, include?: 'machine_paired'): Promise<BackupNotices> {
+    const q = new URLSearchParams({ limit: String(limit), ...(cursor ? { cursor } : {}), ...(include ? { include } : {}) })
     return (await this.call<BackupNotices>(`${PATHS.backupNotices}?${q}`, undefined, [200])).data
   }
 

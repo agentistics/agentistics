@@ -13,6 +13,7 @@ import { CALLBACK_HINT_MS, detectOs, planLogin, type LoginEnv } from './cloud/lo
 import type { LoopbackListener } from './cloud/loopback'
 import { resolveCloudUrl } from './cloud/url'
 import type { CloudReply } from './cloud/ops'
+import { parsePasskeyArgs, recoverWithChoice, runPasskey, stdinLines, type PasskeyCommand } from './cli-passkey'
 
 export type CloudCommand =
   | { kind: 'help' }
@@ -20,6 +21,7 @@ export type CloudCommand =
   | { kind: 'status' }
   | { kind: 'logout'; local: boolean }
   | { kind: 'keys'; verb: 'setup' | 'recover' | 'status' | 'words' }
+  | { kind: 'passkey'; cmd: PasskeyCommand }
   | { kind: 'error'; message: string }
 
 export interface CloudVerb {
@@ -37,6 +39,10 @@ export interface CloudVerb {
 const bare = (cmd: CloudCommand) => (rest: readonly string[]) => (rest.length === 0 ? cmd : null)
 const keys = (verb: 'setup' | 'recover' | 'status' | 'words', summary: string): CloudVerb =>
   ({ words: ['keys', verb], usage: `keys ${verb}`, summary, example: [], parse: bare({ kind: 'keys', verb }) })
+const passkey = (verb: PasskeyCommand['verb'], args: string, summary: string, example: readonly string[] = []): CloudVerb => ({
+  words: ['backup', 'passkey', verb], usage: `backup passkey ${verb}${args}`, summary, example,
+  parse: (rest) => { const cmd = parsePasskeyArgs([verb, ...rest]); return cmd ? { kind: 'passkey', cmd } : null },
+})
 
 function parseLogin(rest: readonly string[]): CloudCommand | null {
   let name: string | undefined
@@ -55,9 +61,13 @@ export const CLOUD_VERBS: readonly CloudVerb[] = [
   { words: ['status'], usage: 'status', summary: 'Show whether this machine is connected, and as what.', example: [], parse: bare({ kind: 'status' }) },
   { words: ['logout'], usage: 'logout [--local]', summary: 'Disconnect this machine (--local: forget the credential without telling the Cloud).', example: ['--local'], parse: (rest) => (rest.length === 0 || (rest.length === 1 && rest[0] === '--local') ? { kind: 'logout', local: rest.length === 1 } : null) },
   keys('setup', 'Make the backup key and show its 24 recovery words.'),
-  keys('recover', 'Open the backup key on this machine with the 24 recovery words.'),
+  keys('recover', 'Open the backup key on this machine with the 24 words or a recovery passkey.'),
   keys('status', 'Show where the backup key is and what is still pending.'),
   keys('words', 'Write the 24 recovery words down and confirm them.'),
+  passkey('add', ' [--label <name>]', 'Add a recovery passkey for your backups.', ['--label', 'phone']),
+  passkey('list', '', 'List the approved recovery passkeys.'),
+  passkey('remove', ' <id>', 'Remove a recovery passkey.', ['id']),
+  passkey('test', ' [<id>]', 'Prove that a recovery passkey opens your backup key.', ['id']),
 ]
 
 const HELP_WIDTH = Math.max(...CLOUD_VERBS.map((v) => v.usage.length))
@@ -107,6 +117,12 @@ export interface CloudCliDeps {
   githubRepo?: () => Promise<string | null>
   /** Typed text with the echo off (the 24 recovery words). Defaults to the terminal's masked prompt. */
   secret?: (question: string) => Promise<string>
+  /** Lines typed while a passkey ceremony waits (the `agk1.` paste). Defaults to stdin on a terminal. */
+  lines?: () => AsyncIterator<string>
+  /** Language of the keys page. */
+  lang?: 'pt' | 'en'
+  /** Draw the terminal QR (default true). */
+  showQr?: boolean
 }
 
 /** A login the local vault refused: its own sentence and fix, plus the Cloud's own when that failed too. */
@@ -120,7 +136,7 @@ function vaultRefusal(r: Extract<CloudReply, { ok: false }>): string {
 
 class Refused extends Error {
   /** The Cloud does not offer this way in: the caller may use the other one. */
-  constructor(message: string, readonly fallback = false) {
+  constructor(message: string, readonly fallback = false, readonly code = '') {
     super(message)
   }
 }
@@ -132,6 +148,9 @@ export async function runCloud(args: readonly string[], deps: CloudCliDeps): Pro
   if (cmd.kind === 'help') { out(USAGE); return 0 }
   if (cmd.kind === 'error') { err(cmd.message); return 2 }
   if (cmd.kind === 'keys') return runKeys(cmd.verb, deps, out, err)
+  if (cmd.kind === 'passkey') {
+    try { return await runPasskey(cmd.cmd, await passkeyDeps(deps, out, err)) } catch (e) { if (!(e instanceof Refused)) throw e; err(e.message); return 1 }
+  }
   if (cmd.kind === 'logout' && await deps.paired?.() === false) { out(NOT_SIGNED_IN); return 0 }
   const configured = resolveCloudUrl(deps.env ?? process.env, await deps.prefs())
   // `logout` needs no configured URL: the credential names the Cloud that issued it.
@@ -299,6 +318,22 @@ export async function runCloud(args: readonly string[], deps: CloudCliDeps): Pro
  * `agentop cloud keys …`. The service makes and holds the keys; this process only shows the 24 words once,
  * asks for three of them back, and relays the typed words of a recovery. Nothing here is stored or logged.
  */
+/** The service call that throws `Refused` (with the code) on a refusal, as every other verb here does. */
+function serviceCall(deps: CloudCliDeps) {
+  return async (req: { op: string } & Record<string, unknown>) => {
+    const r = await deps.ask(req) as CloudReply | null
+    if (!r) throw new Refused(deps.serviceDown)
+    if (!r.ok) throw new Refused(r.code === 'bad-request' ? 'The running agentop service did not accept this command. Restart it (`agentop restart server`) and try again.' : clean(r.sentence) || clean(r.code), false, r.code)
+    return r as Record<string, unknown>
+  }
+}
+
+export async function passkeyDeps(deps: CloudCliDeps, out: (l: string) => void, err: (l: string) => void) {
+  const prompt = deps.prompt ?? (async (q: string) => (await import('./cli-ui')).input(q))
+  const lines = deps.lines ?? stdinLines()
+  return { call: serviceCall(deps), out, err, prompt, lang: deps.lang ?? 'en' as const, ...(lines ? { lines } : {}), ...(deps.showQr === false ? { showQr: false } : {}) }
+}
+
 async function runKeys(verb: 'setup' | 'recover' | 'status' | 'words', deps: CloudCliDeps, out: (l: string) => void, err: (l: string) => void): Promise<number> {
   const call = async (req: { op: string } & Record<string, unknown>) => {
     const r = await deps.ask(req) as CloudReply | null
@@ -343,6 +378,11 @@ async function runKeys(verb: 'setup' | 'recover' | 'status' | 'words', deps: Clo
       return 1
     }
     if (verb === 'recover') {
+      const st = await call({ op: 'cloud-keys-status' })
+      if (!st.local && st.cloud) {
+        const pick = await recoverWithChoice(st, await passkeyDeps(deps, out, err))
+        if (pick.via === 'passkey') { if (!pick.ok) err(pick.sentence); return pick.ok ? 0 : 1 }
+      }
       out('Type your 24 recovery words, separated by spaces. They open your backup key on this machine and are never stored.')
       const words = await secret('Recovery words (never echoed)')
       if (!words.trim()) { err('The words are required.'); return 1 }
