@@ -28,14 +28,22 @@ newer engine; bump `api` only when the host's `@agentistics/engine-api` makes a 
    `persist-credentials: false`;
 4. `bun install` in `.engine/` with `AGENTISTICS_PUBLIC_DIR=..`, which links the engine against this
    checkout's `@agentistics/core` / `@agentistics/engine-api`;
-5. `build:assets` with `AGENTISTICS_ENGINE_DIR=.engine` regenerates the slot; the step fails unless the
-   slot is `dir`. Both Linux binaries carry the engine;
-6. **smoke**: `packages/server/scripts/assert-official-engine.ts` runs `agentop --version` and fails
+5. **the capability packs** (J.5 D1): reads `.engine/maestro.pin`, **fails if `MAESTRO_DEPLOY_KEY` is not
+   set**, and checks the private `agentistics/agentistics-maestro` out at that ref into `.maestro/`
+   (gitignored, read-only deploy key, `persist-credentials: false`). In "Embed frontend assets", with
+   `AGENTISTICS_MAESTRO_DIR=.maestro`, the engine's own `bun .engine/engine/scripts/packs/embed.ts --official`
+   embeds the packs of the pin BEFORE the slot is written; afterwards `(cd .engine && bun
+   engine/scripts/packs/embed.ts --verify)` fails the release unless the embedded packs match the pin;
+6. `build:assets` with `AGENTISTICS_ENGINE_DIR=.engine` regenerates the slot; the step fails unless the
+   slot is `dir`, and `engine-slot.ts` refuses an official slot (`OFFICIAL=true` or
+   `AGENTISTICS_MAESTRO_DIR` set) whose packs are still the engine's stub. Both Linux binaries carry the
+   engine;
+7. **smoke**: `packages/server/scripts/assert-official-engine.ts` runs `agentop --version` and fails
    the release unless it prints `engine <v> (api <x.y.z>)` with `<v>` equal to the checked-out
    engine's own version (this is what rejects the transitional in-tree engine, which reports the
    host's version) and `<x.y.z>` inside `engine.pin`'s range. The musl binary is checked for an engine
    line as well;
-7. **no readable engine source**: every binary is compiled `--minify` (whitespace, syntax and
+8. **no readable engine source**: every binary is compiled `--minify` (whitespace, syntax and
    identifiers) and never `--sourcemap`, because every official binary is public. The same script greps
    the built bytes for three markers an unminified engine bundle carries — Bun's per-module header
    comment (`// …engine/src/cli-provider.ts`; Bun drops ordinary comments even without minify), the
@@ -82,4 +90,10 @@ A deploy key grants nothing beyond reading that one repository and survives this
 owner. Until it exists, every release on `main` fails at "Read engine.pin" — merge the workflow change
 only after the secret is in place.
 
-Building the official binary by hand: see `docs/build-official.md` in the engine repository.
+Building the official binary by hand: see `docs/build-official.md` in the engine repository. A local
+official build needs BOTH checkouts: `AGENTISTICS_ENGINE_DIR=<engine>` and `AGENTISTICS_MAESTRO_DIR=<maestro at
+maestro.pin>`, with `embed.ts --official` run first. Without the maestro the slot is a DEV slot: the build says
+once on stderr that the packs are not embedded, and the binary carries none (`--verify` refuses it).
+
+The second secret, `MAESTRO_DEPLOY_KEY`, is set up exactly like `ENGINE_DEPLOY_KEY` above, registered as a
+read-only deploy key on `agentistics/agentistics-maestro` only.

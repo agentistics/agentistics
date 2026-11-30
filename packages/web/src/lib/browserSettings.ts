@@ -3,6 +3,8 @@
  * holds the numbers (the thresholds come from the server's `browser-spec.ts`, never restated here); this
  * module only turns them into the sentences the rows print.
  */
+import { HARNESS_LABELS } from '@agentistics/core'
+
 export interface BrowserLiveView {
   key: string
   owner: { kind: 'session'; managedId: string } | { kind: 'personal' }
@@ -93,12 +95,12 @@ export function profilesRow(s: BrowserStatusView, pt: boolean): { sub: string; c
 export function harnessLines(pt: boolean): { id: string; name: string; text: string }[] {
   return [
     {
-      id: 'antigravity', name: 'Antigravity',
+      id: 'antigravity', name: HARNESS_LABELS.antigravity,
       text: pt ? 'O Antigravity tem navegador próprio. Se o modelo usar o dele, ele não aparece aqui.'
         : 'Antigravity has its own browser. If the model uses it, it does not show up here.',
     },
     {
-      id: 'hermes', name: 'Hermes',
+      id: 'hermes', name: HARNESS_LABELS.hermes,
       text: pt ? 'Hermes ainda não recebe as ferramentas de navegador do agentistics.'
         : 'Hermes does not receive the agentistics browser tools yet.',
     },

@@ -244,9 +244,12 @@ describe('wsInputOriginOk — CSWSH protection', () => {
     expect(wsInputOriginOk({ ...base, origin: 'http://desk.example', allowlist: ['http://desk.example'] })).toBe(true)
   })
 
-  test('accepts a localhost dev origin only in dev', () => {
-    expect(wsInputOriginOk({ ...base, origin: 'http://localhost:5173', dev: true })).toBe(true)
-    expect(wsInputOriginOk({ ...base, origin: 'http://localhost:5173', dev: false })).toBe(false)
+  test('refuses another local origin in dev exactly as in a build', () => {
+    for (const dev of [true, false]) {
+      expect(wsInputOriginOk({ ...base, origin: 'http://localhost:5173', dev })).toBe(false)
+      expect(wsInputOriginOk({ ...base, origin: 'http://127.0.0.1:47292', dev })).toBe(false)
+      expect(wsInputOriginOk({ ...base, origin: 'http://localhost:47291', dev })).toBe(false)
+    }
   })
 
   test('rejects a foreign origin — the CSWSH case', () => {

@@ -3,11 +3,12 @@ import { randomBytes } from 'node:crypto'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { accountHome } from './account-home'
-import { resolveDataDir } from './data-dir'
+import { rememberDataDir, resolveDataDir } from './data-dir'
 import { loadEnvConfig } from './env-config'
 import { opencodePaths } from './opencode-paths'
 import { featureOn, type HarnessId } from '@agentistics/core'
 import { journalLiveEnabled } from './journal/live-flag'
+import { parseAllowedOrigins } from './host-allow-rules'
 
 loadEnvConfig()
 
@@ -65,6 +66,7 @@ const _dataDir = resolveDataDir({
 })
 if (_dataDir.isolated) process.env.AGENTISTICS_DIR = _dataDir.dir
 export const AGENTISTICS_DATA_DIR = _dataDir.dir
+rememberDataDir(_dataDir.dir)
 // EVERY path below is derived from AGENTISTICS_DATA_DIR, never from HOME_DIR directly. They used
 // to be built from the home directory, so `AGENTISTICS_DIR` relocated preferences and the
 // connection state while the consolidate store, the archive and the workflow runs silently stayed
@@ -183,10 +185,7 @@ export const TRUST_PROXY = process.env.AGENTISTICS_TRUST_PROXY === '1'
 // Comma-separated browser origins allowed to call this instance cross-origin. Normally EMPTY:
 // the dashboard is served by this same process, so it is same-origin. Only set it for a split
 // deployment (SPA hosted elsewhere).
-export const ALLOWED_ORIGINS = (process.env.AGENTISTICS_ALLOWED_ORIGINS ?? '')
-  .split(',')
-  .map(s => s.trim())
-  .filter(Boolean)
+export const ALLOWED_ORIGINS = parseAllowedOrigins(process.env.AGENTISTICS_ALLOWED_ORIGINS)
 
 /** The app is reached over HTTPS (a tunnel or reverse proxy terminates TLS): HSTS is sent and
  *  cookies are Secure. AGENTISTICS_TLS=1. */

@@ -1,0 +1,2043 @@
+# Agentistics machine contract — HTTP, v1 (E9/E15).
+#
+# The ONLY surface a public build (agentop, the desktop app) speaks to Agentistics Cloud over HTTP:
+# pairing (RFC 8628 device grant), key-bound tokens (RFC 9449 DPoP), the machine's own record,
+# metrics ingest and the encrypted backup (1.1; 1.2 adds its retention: the recovery window and the
+# warnings feed; 1.3 lets a machine read its owner's backup key to restore; 1.4 adds recovery passkeys
+# — PRF wraps of the backup key, their ceremonies and the keys page's one-shot relay — and the backup
+# key's rotation; 1.5 adds login = pairing — a pushed authorization request with PKCE whose code is
+# redirected to the machine's loopback listener, the `authorization_code` grant, `os`, the plan in the
+# machine's record and the "new computer connected" notice; 1.6 lets a machine read its owner's account
+# and computers and read and switch its OWN consent switches; 1.7 marks a test of a recovery passkey). Browser routes (sign-in, `/authorize`, the
+# pairing approval screen, the consent switches of another computer, removing a computer, API tokens, approving a recovery passkey) are the Cloud's
+# own product surface and are NOT part of this contract; the loopback redirect's SHAPE is (fixture
+# `pairing-callback.json`), because the machine's listener checks it. The relay (`/v1/prf-relay/*`) is: the static keys page calls it, with no credentials.
+#
+# This file describes what services/cloud serves TODAY, byte for byte. It is pinned by
+# services/cloud/test/contract/wire-v1.test.ts: every machine route and both OAuth routes must be
+# here and nothing else; every response the real app sends in the golden flows must validate
+# against the schemas below (response objects are closed: a new field is a spec change first); the
+# constants in `x-agentistics-constants` must equal the ones in src/.
+#
+# Versioning rules: docs/specs/contract/01-versioning.md. Schema keywords used are a deliberate
+# subset of JSON Schema 2020-12 (type, enum, const, pattern, min/maxLength, minimum, maximum,
+# maxItems, maxProperties, propertyNames, properties, required, additionalProperties, items,
+# oneOf, $ref, plus `x-null-means-absent`: a key whose value is null is treated as not sent) so the public package can validate fixtures with a 100-line checker and no deps.
+
+openapi: 3.1.0
+info:
+  title: Agentistics machine contract
+  version: 1.7.0
+  description: |
+    Machine ↔ Agentistics Cloud. All paths are relative to the Cloud's public URL (the `cloudUrl`
+    the machine was paired against). A DPoP proof's `htu` is that public URL plus the path, without
+    query or fragment.
+
+    Tolerant reader: a client MUST ignore response fields it does not know and MUST treat an
+    unknown `error` code by its HTTP status class. The Cloud drops unknown fields in a metrics push
+    (and counts them in `droppedFields`) instead of refusing them, except names that mean content.
+  license:
+    name: Same licence as the public agentistics repository
+x-agentistics-constants:
+  contractVersion: 1.7.0
+  clientId: agentop
+  deviceCodeGrant: urn:ietf:params:oauth:grant-type:device_code
+  # 1.5: login = pairing (docs/plans/2026-11-28-pv9-entrar-pelo-app.md §2–§3). The client opens
+  # `authorization_url` as given and never builds or checks its host. A 404 from /oauth/par means the
+  # Cloud does not offer it (older, or switched off): use the device grant.
+  pushedAuthorization:
+    requestUriPrefix: 'urn:ietf:params:oauth:request_uri:'
+    expiresInS: 600
+    codeExpiresInS: 60
+    codeGrant: authorization_code
+    codeChallengeMethod: S256
+    codeChallengePattern: ^[A-Za-z0-9_-]{43}$
+    codeVerifierPattern: ^[A-Za-z0-9._~-]{43,128}$
+    codePattern: ^[A-Za-z0-9_-]{43,128}$
+    redirectUriPattern: ^http://127\.0\.0\.1:([0-9]{4,5})/cb$
+    redirectPortRange: { min: 1024, max: 65535 }
+    statePattern: ^[A-Za-z0-9._~-]{1,128}$
+    maxStateLength: 128
+    callbackPath: /cb
+    callbackErrors: [access_denied, server_error]
+  osValues: [linux, macos, windows, wsl, other]
+  pairingModes: [device, loopback]
+  # 1.5: what a plan keeps (the copy promises "up to N days or the quota, whichever comes first").
+  plans:
+    free: { backupQuotaBytes: 2147483648, backupActiveDays: 15, backupRecoverableDays: 15 }
+    pro: { backupQuotaBytes: 21474836480, backupDaily: 30, backupMonthly: 12 }
+  dpop:
+    header: DPoP
+    typ: dpop+jwt
+    alg: EdDSA
+    crv: Ed25519
+    proofSkewS: 60
+    maxProofBytes: 2048
+    jtiPattern: ^[A-Za-z0-9_-]{16,64}$
+  deviceCodeExpiresInS: 600
+  pollIntervalS: 5
+  slowDownIncrementS: 5
+  accessTokenExpiresInS: 900
+  refreshIdleDays: 90
+  userCodeAlphabet: BCDFGHJKLMNPQRSTVWXZ
+  maxFormBytes: 4096
+  machineKinds: [device, server, onprem]
+  flowNames: [metrics, sessionTitles, sessionSync, remoteAccess, backup]
+  # 1.6: what a machine may switch ON for itself (PUT /v1/machine/consent); off is always allowed.
+  machineEnableableFlows: [metrics, sessionTitles, backup]
+  defaultFlows: { metrics: true, sessionTitles: true, sessionSync: true, remoteAccess: true, backup: true }
+  backup:
+    maxChunks: 6000
+    chunkBytes: 4194304
+    tagBytes: 16
+    maxPartBytes: 4194320
+    maxWrapBytes: 4096
+    maxSenders: 100
+    maxBodyBytes: 8192
+    maxCommitBodyBytes: 1048576
+    urlExpiresInS: 900
+    pendingUploadExpiresInH: 6
+    purgeWithinDays: 30
+    manifestPart: manifest
+    snapshotIdPattern: ^[A-Za-z0-9_-]{16,64}$
+    recoveryWindowDays: 15
+    noticesPageSize: 50
+    noticesMaxPageSize: 100
+    # 1.4: recovery passkeys (docs/plans/2026-11-28-pv7-recuperacao.md §3–§5) and the key rotation.
+    prf:
+      maxWraps: 5
+      pendingExpiresInH: 24
+      sessionExpiresInS: 600
+      pollMaxWaitS: 25
+      maxRelaySealBytes: 512
+      maxRelayBodyBytes: 1024
+      maxLabel: 64
+      credentialIdBytes: { min: 16, max: 64 }
+      userHandleBytes: 16
+      sessionIdPattern: ^[A-Za-z0-9_-]{22}$
+      relayInfo: agentistics/bk/prf-relay/v1
+      wrapInfo: agentistics/bk/prf-wrap/v1
+    rotationWindowMin: 15
+    maxRetiredKeys: 10
+  metrics:
+    bodyVersion: 1
+    maxBodyBytes: 2097152
+    maxDecodedBytes: 8388608
+    maxRulesBytes: 262144
+    maxBatch: 50
+    minPushIntervalS: 60
+    clockSkewFlagMs: 300000
+    maxSamples: 120
+    maxText: 1024
+    maxLabel: 500
+    maxSources: 1000
+    sampleMetrics: [cpu, ram, gpu, vram, disk, net_rx, net_tx]
+    t2Fields: [title, first_prompt, user_label, user_note]
+    sessionStatuses: [applied, unchanged, stale, not_shared]
+    # A key with one of these names on the body, a session or `operational` refuses the whole
+    # request with 422 content_not_accepted (T3 never enters the Cloud through ingest).
+    contentFields:
+      [content, contents, message, messages, transcript, prompt, prompts, response, responses, completion, code, output, outputs,
+       tool_input, tool_inputs, tool_result, tool_results, diff, patch, attachments, events, journal, agentMetrics]
+
+servers:
+  - url: https://cloud.agentistics.dev
+    description: Placeholder; the machine uses the URL it was paired against.
+
+components:
+  securitySchemes:
+    dpop:
+      type: http
+      scheme: DPoP
+      description: |
+        `Authorization: DPoP <access_token>` AND a `DPoP` header holding a fresh proof for THIS
+        request, signed by the machine's Ed25519 key, whose `ath` is base64url(sha256(access_token)).
+        A bearer token alone is refused. 401 answers carry
+        `WWW-Authenticate: DPoP error="<code>", algs="EdDSA"`.
+
+  parameters:
+    DPoPProof:
+      name: DPoP
+      in: header
+      required: true
+      description: |
+        Compact JWS, ≤ 2048 bytes. Header `{"typ":"dpop+jwt","alg":"EdDSA","jwk":{"kty":"OKP","crv":"Ed25519","x":…}}`
+        (no `d`). Payload `{"jti","htm","htu","iat"[,"ath"]}`: `jti` matches the pattern below and is
+        never reused (the Cloud remembers it for 2 × skew), `htm` the upper-case method, `htu` the
+        public URL + path, `iat` integer seconds within ±60 s of the Cloud clock, `ath` only on API
+        requests. The machine is identified by the RFC 7638 thumbprint of `jwk` (`jkt`).
+      schema: { type: string, maxLength: 2048, pattern: '^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$' }
+
+  headers:
+    WWWAuthenticate:
+      schema: { type: string, pattern: '^DPoP error="(invalid_token|invalid_dpop_proof)", algs="EdDSA"$' }
+    RetryAfter:
+      schema: { type: string, pattern: '^[0-9]+$' }
+    AllowOrigin:
+      description: (1.4) The keys page's origin, exactly (the Cloud's configuration); never `*`.
+      schema: { type: string, pattern: '^https?://[^/]+$' }
+    RequestId:
+      description: Echoes a well-formed incoming `x-request-id`, or a fresh one.
+      schema: { type: string }
+
+  schemas:
+    # ── shared ────────────────────────────────────────────────────────────────────────────
+    Iso:
+      type: string
+      pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$'
+    IsoOut:
+      description: What the Cloud emits (Date#toISOString).
+      type: string
+      pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$'
+    Opaque:
+      description: An opaque token (32 random bytes, base64url). Only its sha256 is stored.
+      type: string
+      pattern: '^[A-Za-z0-9_-]{16,128}$'
+    Uuid:
+      type: string
+      pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    Fingerprint:
+      description: First 16 bytes of sha256(SPKI DER), 8 groups of 4 hex characters (the envelope-crypto.ts rule).
+      type: string
+      pattern: '^[0-9a-f]{4}( [0-9a-f]{4}){7}$'
+    MachineKind:
+      type: string
+      enum: [device, server, onprem]
+    MachineOs:
+      description: '(1.5) Open in a request (any other 1–32 character token is stored as `other`); closed in a response.'
+      type: string
+      enum: [linux, macos, windows, wsl, other]
+    MachinePlan:
+      description: '(1.5) The workspace''s plan. `id` is an OPEN set (`free`, `pro`, …): show an unknown one by name. `backup` is null where the Cloud serves no backup.'
+      type: object
+      required: [id, backup]
+      additionalProperties: false
+      properties:
+        id: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$' }
+        backup:
+          oneOf:
+            - { type: 'null' }
+            - type: object
+              required: [quotaBytes, usedBytes]
+              additionalProperties: false
+              properties:
+                quotaBytes: { type: integer, minimum: 0 }
+                usedBytes: { type: integer, minimum: 0, description: 'May exceed the quota (an upgrade gave back more than fits).' }
+    Flows:
+      description: The C15 switches chosen at pairing (and changed later by the owner, in the browser or, 1.6, from the machine itself).
+      type: object
+      required: [metrics, sessionTitles, sessionSync, remoteAccess, backup]
+      additionalProperties: false
+      properties:
+        metrics: { type: boolean }
+        sessionTitles: { type: boolean }
+        sessionSync: { type: boolean }
+        remoteAccess: { type: boolean }
+        backup: { type: boolean, description: 'Encrypted backup to the Cloud (1.1). Off on machines paired before it existed.' }
+
+    # ── errors ────────────────────────────────────────────────────────────────────────────
+    OAuthError:
+      description: RFC 6749 §5.2 shape, used by /oauth/* only.
+      type: object
+      required: [error]
+      additionalProperties: false
+      properties:
+        error:
+          type: string
+          enum: [invalid_request, invalid_client, invalid_grant, invalid_dpop_proof, unsupported_grant_type,
+                 authorization_pending, slow_down, expired_token, access_denied, invalid_redirect_uri, loopback_disabled]
+    RateLimited:
+      type: object
+      required: [error, retryAfterSec]
+      additionalProperties: false
+      properties:
+        error: { const: rate_limited }
+        retryAfterSec: { type: integer, minimum: 1 }
+    MachineAuthError:
+      type: object
+      required: [error]
+      additionalProperties: false
+      properties:
+        error: { type: string, enum: [invalid_token, invalid_dpop_proof] }
+    Error:
+      description: Every other non-2xx answer. `error` is an open set; the extra fields appear only with the codes named.
+      type: object
+      required: [error]
+      additionalProperties: false
+      properties:
+        error: { type: string, pattern: '^[a-z_]+$' }
+        field: { type: string, description: 'invalid_body / invalid_query / invalid_session / content_not_accepted: the offending key' }
+        index: { type: integer, minimum: 0, description: 'invalid_session / content_not_accepted: the session index' }
+        maxBatch: { type: integer, minimum: 1, description: batch_too_large }
+        flow: { type: string, description: 'flow_disabled, browser_required (1.6): the switch' }
+        manageUrl: { type: string, pattern: '^https?://[^ ]+$', description: 'browser_required (1.6): the browser page; open it as given' }
+        reason: { type: string, description: 'flow_disabled, quota_exceeded, upgrade_required: a sentence to show the person' }
+        requestId: { type: string, description: internal }
+        missing: { type: array, items: { type: string }, description: 'missing_parts: parts not uploaded (the first 100)' }
+        quotaBytes: { type: integer, minimum: 0, description: quota_exceeded }
+        usedBytes: { type: integer, minimum: 0, description: quota_exceeded }
+        fingerprint: { $ref: '#/components/schemas/Fingerprint', description: 'already_set, key_moved, backup_key_changed (1.4): the key the person has now' }
+        wrapVersion: { type: integer, minimum: 1, description: 'already_set / wrap_moved / key_moved: the current version' }
+
+    # ── pairing ───────────────────────────────────────────────────────────────────────────
+    DeviceAuthorizationForm:
+      type: object
+      required: [client_id, envelope_key, name]
+      additionalProperties: true
+      properties:
+        client_id: { const: agentop }
+        envelope_key:
+          description: The machine's X25519 envelope public key, standard base64 SPKI DER (the envelope-crypto.ts format). Canonical base64 only.
+          type: string
+          maxLength: 256
+          pattern: '^[A-Za-z0-9+/]+={0,2}$'
+        name:
+          description: Trimmed; 1–80 characters, no control characters.
+          type: string
+          minLength: 1
+          maxLength: 80
+        kind:
+          description: Defaults to `device`. `agentistics-runner` is never enrolled through this grant.
+          $ref: '#/components/schemas/MachineKind'
+        os:
+          description: (1.5) Optional. The operating system (open set, see MachineOs); shown on the approval and in the "new computer" notice.
+          type: string
+          pattern: '^[A-Za-z0-9._-]{1,32}$'
+    PushedAuthorizationForm:
+      description: |
+        (1.5) RFC 9126 + PKCE (S256), DPoP-bound: the request is born bound to the proof's key. The
+        redirect is the machine's own one-shot listener on the IPv4 loopback literal (RFC 8252 §7.3),
+        port 1024–65535, path `/cb`, no query or fragment — never `localhost`, `[::1]` or `https`.
+      type: object
+      required: [client_id, envelope_key, name, redirect_uri, code_challenge, code_challenge_method, state]
+      additionalProperties: true
+      properties:
+        client_id: { const: agentop }
+        envelope_key:
+          type: string
+          maxLength: 256
+          pattern: '^[A-Za-z0-9+/]+={0,2}$'
+        name: { type: string, minLength: 1, maxLength: 80 }
+        kind: { $ref: '#/components/schemas/MachineKind' }
+        os: { type: string, pattern: '^[A-Za-z0-9._-]{1,32}$' }
+        redirect_uri: { type: string, pattern: '^http://127\.0\.0\.1:[0-9]{4,5}/cb$' }
+        code_challenge: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        code_challenge_method: { const: S256 }
+        state: { type: string, pattern: '^[A-Za-z0-9._~-]{1,128}$' }
+    PushedAuthorization:
+      type: object
+      required: [request_uri, expires_in, authorization_url]
+      additionalProperties: false
+      properties:
+        request_uri: { type: string, pattern: '^urn:ietf:params:oauth:request_uri:[A-Za-z0-9_-]{16,128}$' }
+        expires_in: { const: 600 }
+        authorization_url:
+          description: Open it in the system browser AS IS. Its origin is the Cloud's login origin (configuration), not necessarily the Cloud's own.
+          type: string
+          pattern: '^https?://[^/]+/authorize\?client_id=agentop&request_uri=urn%3Aietf%3Aparams%3Aoauth%3Arequest_uri%3A[A-Za-z0-9_-]{16,128}$'
+    AuthorizationCodeTokenForm:
+      description: (1.5) The code the loopback listener received, with the PKCE verifier and the same `redirect_uri` the PAR named.
+      type: object
+      required: [client_id, grant_type, code, code_verifier, redirect_uri]
+      additionalProperties: true
+      properties:
+        client_id: { const: agentop }
+        grant_type: { const: authorization_code }
+        code: { type: string, maxLength: 128 }
+        code_verifier: { type: string, pattern: '^[A-Za-z0-9._~-]{43,128}$' }
+        redirect_uri: { type: string, maxLength: 64 }
+    DeviceAuthorization:
+      type: object
+      required: [device_code, user_code, verification_uri, verification_uri_complete, expires_in, interval]
+      additionalProperties: false
+      properties:
+        device_code: { $ref: '#/components/schemas/Opaque' }
+        user_code:
+          description: Shown to the person. Typed back in any case, with or without the dash.
+          type: string
+          pattern: '^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}$'
+        verification_uri: { type: string, pattern: '^https?://.+/pair$' }
+        verification_uri_complete: { type: string, pattern: '^https?://.+/pair\?code=[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}$' }
+        expires_in: { const: 600 }
+        interval: { const: 5 }
+    DeviceCodeTokenForm:
+      type: object
+      required: [client_id, grant_type, device_code]
+      additionalProperties: true
+      properties:
+        client_id: { const: agentop }
+        grant_type: { const: 'urn:ietf:params:oauth:grant-type:device_code' }
+        device_code: { type: string, maxLength: 128 }
+    RefreshTokenForm:
+      type: object
+      required: [client_id, grant_type, refresh_token]
+      additionalProperties: true
+      properties:
+        client_id: { const: agentop }
+        grant_type: { const: refresh_token }
+        refresh_token: { type: string, maxLength: 128 }
+    PairedToken:
+      description: |
+        Answer to the device-code grant and (1.5) the authorization-code grant. The refresh token is bound to the machine key (`jkt`) and is
+        NOT rotated: every use carries a fresh proof. It dies on revocation, on 90 days without a
+        refresh, or when the member who approved the pairing leaves the workspace.
+      type: object
+      required: [access_token, token_type, expires_in, refresh_token, machine_id, workspace_id, flows]
+      additionalProperties: false
+      properties:
+        access_token: { $ref: '#/components/schemas/Opaque' }
+        token_type: { const: DPoP }
+        expires_in: { const: 900 }
+        refresh_token: { $ref: '#/components/schemas/Opaque' }
+        machine_id: { $ref: '#/components/schemas/Uuid' }
+        workspace_id: { $ref: '#/components/schemas/Uuid' }
+        flows: { $ref: '#/components/schemas/Flows' }
+    RefreshedToken:
+      type: object
+      required: [access_token, token_type, expires_in, machine_id, workspace_id, flows]
+      additionalProperties: false
+      properties:
+        access_token: { $ref: '#/components/schemas/Opaque' }
+        token_type: { const: DPoP }
+        expires_in: { const: 900 }
+        machine_id: { $ref: '#/components/schemas/Uuid' }
+        workspace_id: { $ref: '#/components/schemas/Uuid' }
+        flows: { $ref: '#/components/schemas/Flows' }
+    MachineSelf:
+      type: object
+      required: [id, name, kind, os, ownerUserId, signingFingerprint, envelopeFingerprint, flows, pairedAt, lastRefreshAt, revokedAt, workspaceId, plan]
+      additionalProperties: false
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        name: { type: string, minLength: 1, maxLength: 80 }
+        kind: { $ref: '#/components/schemas/MachineKind' }
+        os:
+          description: (1.5) Null when the machine did not say (or was paired before 1.5).
+          oneOf:
+            - { type: 'null' }
+            - { $ref: '#/components/schemas/MachineOs' }
+        plan: { $ref: '#/components/schemas/MachinePlan' }
+        ownerUserId: { $ref: '#/components/schemas/Uuid' }
+        signingFingerprint: { $ref: '#/components/schemas/Fingerprint' }
+        envelopeFingerprint: { $ref: '#/components/schemas/Fingerprint' }
+        flows: { $ref: '#/components/schemas/Flows' }
+        pairedAt: { $ref: '#/components/schemas/IsoOut' }
+        lastRefreshAt: { $ref: '#/components/schemas/IsoOut' }
+        revokedAt: { type: 'null', description: 'Always null here: a revoked machine cannot authenticate.' }
+        workspaceId: { $ref: '#/components/schemas/Uuid' }
+
+    # ── account, computers, consent (1.6) ─────────────────────────────────────────────────
+    MachineAccount:
+      description: The account of this machine's OWNER; never anyone else's.
+      type: object
+      required: [email, emailMasked, plan, usage, signInMethods]
+      additionalProperties: false
+      properties:
+        email:
+          description: Null when no sign-in provider reported a verified address.
+          oneOf:
+            - { type: 'null' }
+            - { type: string, minLength: 3, maxLength: 320 }
+        emailMasked:
+          description: '`a***@example.com`; null with `email`.'
+          oneOf:
+            - { type: 'null' }
+            - { type: string, minLength: 3, maxLength: 320 }
+        plan: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$', description: 'OPEN set (`free`, `pro`, …).' }
+        usage:
+          description: The workspace's backup storage (as in `plan.backup` of `GET /v1/machine`); null where the Cloud serves no backup.
+          oneOf:
+            - { type: 'null' }
+            - type: object
+              required: [bytes, quotaBytes]
+              additionalProperties: false
+              properties:
+                bytes: { type: integer, minimum: 0, description: 'May exceed the quota.' }
+                quotaBytes: { type: integer, minimum: 0 }
+        signInMethods:
+          description: 'OPEN set (`github`, `google`, `email`, …).'
+          type: array
+          items: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$' }
+    MachineComputer:
+      type: object
+      required: [id, name, os, lastSeenAt, lastBackupAt, thisMachine]
+      additionalProperties: false
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        name: { type: string, minLength: 1, maxLength: 80 }
+        os:
+          oneOf:
+            - { type: 'null' }
+            - { $ref: '#/components/schemas/MachineOs' }
+        lastSeenAt: { $ref: '#/components/schemas/IsoOut', description: When it last refreshed its token. }
+        lastBackupAt:
+          description: Its latest committed backup still held; null when there is none.
+          oneOf:
+            - { type: 'null' }
+            - { $ref: '#/components/schemas/IsoOut' }
+        thisMachine: { type: boolean }
+    MachineComputers:
+      type: object
+      required: [computers, manageUrl]
+      additionalProperties: false
+      properties:
+        computers: { type: array, items: { $ref: '#/components/schemas/MachineComputer' } }
+        manageUrl:
+          type: string
+          pattern: '^https?://[^ ]+$'
+          description: The browser page where the owner removes a computer (sign-in and step-up there). Open it as given.
+    MachineConsent:
+      type: object
+      required: [machineId, flows]
+      additionalProperties: false
+      properties:
+        machineId: { $ref: '#/components/schemas/Uuid' }
+        flows: { $ref: '#/components/schemas/Flows' }
+    ConsentPatch:
+      description: At least one switch; those not named keep their value. Other top-level keys are ignored.
+      type: object
+      required: [flows]
+      properties:
+        flows:
+          type: object
+          additionalProperties: false
+          properties:
+            metrics: { type: boolean }
+            sessionTitles: { type: boolean }
+            sessionSync: { type: boolean }
+            remoteAccess: { type: boolean }
+            backup: { type: boolean }
+    MachineConsentChange:
+      type: object
+      required: [machineId, flows, changed, purged]
+      additionalProperties: false
+      properties:
+        machineId: { $ref: '#/components/schemas/Uuid' }
+        flows: { $ref: '#/components/schemas/Flows' }
+        changed:
+          description: The switches whose value this request moved.
+          type: array
+          items: { type: string, enum: [metrics, sessionTitles, sessionSync, remoteAccess, backup] }
+        purged:
+          description: What was deleted at once because a switch is off. Backups are never among it.
+          type: object
+          required: [titles, samples]
+          additionalProperties: false
+          properties:
+            titles: { type: integer, minimum: 0 }
+            samples: { type: integer, minimum: 0 }
+
+    # ── metrics ingest ────────────────────────────────────────────────────────────────────
+    Count: { type: integer, minimum: 0 }
+    Amount: { type: number, minimum: 0 }
+    Text: { type: string, maxLength: 1024 }
+    Token: { type: string, pattern: '^[A-Za-z0-9._:@/+-]{1,128}$' }
+    Key: { type: string, minLength: 1, maxLength: 128, pattern: '^[^\u0000-\u001f\u007f]+$' }
+    Counts:
+      type: object
+      maxProperties: 500
+      propertyNames: { $ref: '#/components/schemas/Key' }
+      additionalProperties: { $ref: '#/components/schemas/Amount' }
+    Strings:
+      type: array
+      maxItems: 500
+      items: { $ref: '#/components/schemas/Key' }
+    Amounts:
+      type: array
+      maxItems: 10000
+      items: { $ref: '#/components/schemas/Amount' }
+    IsoList:
+      type: array
+      maxItems: 10000
+      items: { $ref: '#/components/schemas/Iso' }
+    Tree:
+      description: '`daily` (day → counters, one nested level for hours) and `model_usage` (model → counters).'
+      type: object
+      maxProperties: 500
+      propertyNames: { $ref: '#/components/schemas/Key' }
+      additionalProperties:
+        type: object
+        propertyNames: { $ref: '#/components/schemas/Key' }
+        additionalProperties:
+          oneOf:
+            - { $ref: '#/components/schemas/Amount' }
+            - type: object
+              propertyNames: { $ref: '#/components/schemas/Key' }
+              additionalProperties: { $ref: '#/components/schemas/Amount' }
+    Label:
+      description: T2. Any length is accepted; the Cloud keeps the first 500 characters, and none at all while `sessionTitles` is off. Redacted.
+      type: string
+    SessionMetrics:
+      description: |
+        One session, a projection of agentistics `SessionMeta`: identity, T1 usage metadata and T2
+        labels; never content. `null` on any optional field means "absent". Unknown keys are dropped
+        and counted; a key in `contentFields` refuses the request (422). Every string, keys
+        included, is run through `redactSecrets` before storage.
+      type: object
+      x-null-means-absent: true
+      required: [session_id, harness, seq, project_path, start_time]
+      additionalProperties: true
+      properties:
+        session_id: { type: string, pattern: '^[A-Za-z0-9._:-]{1,128}$' }
+        harness: { type: string, pattern: '^[A-Za-z0-9._:-]{1,128}$' }
+        seq:
+          description: The journal position the metrics were computed at. Per session, the highest `seq` wins; equal `seq` with equal content is `unchanged`.
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        # T1
+        project_path: { $ref: '#/components/schemas/Text' }
+        git_remote: { $ref: '#/components/schemas/Text' }
+        model: { $ref: '#/components/schemas/Token' }
+        start_time: { $ref: '#/components/schemas/Iso' }
+        end_time: { $ref: '#/components/schemas/Iso' }
+        duration_minutes: { $ref: '#/components/schemas/Amount' }
+        active_minutes: { $ref: '#/components/schemas/Amount' }
+        user_message_count: { $ref: '#/components/schemas/Count' }
+        assistant_message_count: { $ref: '#/components/schemas/Count' }
+        user_chars: { $ref: '#/components/schemas/Count' }
+        user_char_messages: { $ref: '#/components/schemas/Count' }
+        assistant_chars: { $ref: '#/components/schemas/Count' }
+        assistant_char_messages: { $ref: '#/components/schemas/Count' }
+        input_tokens: { $ref: '#/components/schemas/Count' }
+        output_tokens: { $ref: '#/components/schemas/Count' }
+        cache_read_input_tokens: { $ref: '#/components/schemas/Count' }
+        cache_creation_input_tokens: { $ref: '#/components/schemas/Count' }
+        cache_creation_1h_input_tokens: { $ref: '#/components/schemas/Count' }
+        cache_creation_5m_input_tokens: { $ref: '#/components/schemas/Count' }
+        context_tokens: { $ref: '#/components/schemas/Count' }
+        context_window: { $ref: '#/components/schemas/Count' }
+        compact_count: { $ref: '#/components/schemas/Count' }
+        compact_ms: { $ref: '#/components/schemas/Count' }
+        compact_dropped_tokens: { $ref: '#/components/schemas/Count' }
+        cost_usd: { $ref: '#/components/schemas/Amount' }
+        tool_counts: { $ref: '#/components/schemas/Counts' }
+        tool_output_tokens: { $ref: '#/components/schemas/Counts' }
+        tool_errors: { $ref: '#/components/schemas/Count' }
+        tool_error_categories: { $ref: '#/components/schemas/Counts' }
+        skill_uses: { $ref: '#/components/schemas/Counts' }
+        mcp_tool_call_count: { $ref: '#/components/schemas/Count' }
+        mcp_tool_names: { $ref: '#/components/schemas/Strings' }
+        languages: { $ref: '#/components/schemas/Strings' }
+        git_commits: { $ref: '#/components/schemas/Count' }
+        git_pushes: { $ref: '#/components/schemas/Count' }
+        lines_added: { $ref: '#/components/schemas/Count' }
+        lines_removed: { $ref: '#/components/schemas/Count' }
+        files_modified: { $ref: '#/components/schemas/Count' }
+        user_interruptions: { $ref: '#/components/schemas/Count' }
+        user_response_times: { $ref: '#/components/schemas/Amounts' }
+        message_hours: { $ref: '#/components/schemas/Amounts' }
+        user_message_timestamps: { $ref: '#/components/schemas/IsoList' }
+        uses_task_agent: { type: boolean }
+        uses_mcp: { type: boolean }
+        uses_web_search: { type: boolean }
+        uses_web_fetch: { type: boolean }
+        daily: { $ref: '#/components/schemas/Tree' }
+        model_usage: { $ref: '#/components/schemas/Tree' }
+        # T2
+        title: { $ref: '#/components/schemas/Label' }
+        first_prompt: { $ref: '#/components/schemas/Label' }
+        user_label: { $ref: '#/components/schemas/Label' }
+        user_note: { $ref: '#/components/schemas/Label' }
+    MinMaxAvg:
+      type: object
+      required: [min, avg, max]
+      additionalProperties: true
+      properties:
+        min: { $ref: '#/components/schemas/Amount' }
+        avg: { $ref: '#/components/schemas/Amount' }
+        max: { $ref: '#/components/schemas/Amount' }
+    HardwareSample:
+      description: One minute of hardware use. Metric names outside the list are dropped and counted.
+      type: object
+      required: [minute]
+      additionalProperties: true
+      properties:
+        minute: { $ref: '#/components/schemas/Iso' }
+        cpu: { $ref: '#/components/schemas/MinMaxAvg' }
+        ram: { $ref: '#/components/schemas/MinMaxAvg' }
+        gpu: { $ref: '#/components/schemas/MinMaxAvg' }
+        vram: { $ref: '#/components/schemas/MinMaxAvg' }
+        disk: { $ref: '#/components/schemas/MinMaxAvg' }
+        net_rx: { $ref: '#/components/schemas/MinMaxAvg' }
+        net_tx: { $ref: '#/components/schemas/MinMaxAvg' }
+    Operational:
+      description: T0. Kept only while `metrics` is on; with it off the machine's card is online/offline only. `null` on a field means absent.
+      type: object
+      x-null-means-absent: true
+      additionalProperties: true
+      properties:
+        agent_version: { $ref: '#/components/schemas/Token' }
+        platform: { $ref: '#/components/schemas/Token' }
+        arch: { $ref: '#/components/schemas/Token' }
+        counts: { $ref: '#/components/schemas/Counts' }
+        samples:
+          type: array
+          maxItems: 120
+          items: { $ref: '#/components/schemas/HardwareSample' }
+    IngestRequest:
+      type: object
+      required: [v, sent_at]
+      additionalProperties: true
+      properties:
+        v: { const: 1 }
+        sent_at:
+          description: The machine's clock when it sent the push; skew beyond 5 minutes is flagged, never refused.
+          $ref: '#/components/schemas/Iso'
+        operational:
+          oneOf:
+            - { type: 'null' }
+            - { $ref: '#/components/schemas/Operational' }
+        sessions:
+          description: Up to 50 per request (else 413 batch_too_large with `maxBatch`). Absent = a T0-only heartbeat.
+          type: array
+          maxItems: 50
+          items: { $ref: '#/components/schemas/SessionMetrics' }
+    SessionStatus:
+      description: |
+        CLOSED enum: every value is durable progress, so the machine advances its cursor past the
+        session. Adding a value is a MAJOR change (an old client would advance past it).
+      type: string
+      enum: [applied, unchanged, stale, not_shared]
+    IngestResult:
+      type: object
+      required: [results, t0, titles, redacted, droppedFields, clockSkewMs, clockSkewFlagged, cadence]
+      additionalProperties: false
+      properties:
+        results:
+          type: array
+          items:
+            type: object
+            required: [session_id, harness, seq, status]
+            additionalProperties: false
+            properties:
+              session_id: { type: string }
+              harness: { type: string }
+              seq: { type: integer, minimum: 0 }
+              status: { $ref: '#/components/schemas/SessionStatus' }
+        t0: { type: string, enum: [full, online_only] }
+        titles: { type: string, enum: [kept, stripped] }
+        redacted: { type: integer, minimum: 0, description: Strings changed by redactSecrets in this push. }
+        droppedFields: { type: integer, minimum: 0 }
+        clockSkewMs: { type: integer, description: sent_at minus the Cloud's receive time. }
+        clockSkewFlagged: { type: boolean }
+        cadence:
+          description: The Cloud owns the cadence; the machine debounces to minIntervalS and batches under maxBatch.
+          type: object
+          required: [minIntervalS, maxBatch]
+          additionalProperties: false
+          properties:
+            minIntervalS: { type: integer, minimum: 1 }
+            maxBatch: { type: integer, minimum: 1 }
+    ShareSource:
+      type: object
+      required: [type, value]
+      additionalProperties: true
+      properties:
+        type: { type: string, enum: [repo, project, none] }
+        value: { type: string, maxLength: 1024, description: 'A git remote in any form (canonicalized), a project path, or "" for none.' }
+    SharingRules:
+      description: The machine's per-repository sharing rules (the machine decides; the Cloud enforces). An empty allowlist shares nothing.
+      type: object
+      required: [mode, sources]
+      additionalProperties: true
+      properties:
+        mode: { type: string, enum: [denylist, allowlist] }
+        sources:
+          type: array
+          maxItems: 1000
+          items: { $ref: '#/components/schemas/ShareSource' }
+    SharingRulesOut:
+      type: object
+      required: [mode, sources]
+      additionalProperties: false
+      properties:
+        mode: { type: string, enum: [denylist, allowlist] }
+        sources:
+          type: array
+          items:
+            type: object
+            required: [type, value]
+            additionalProperties: false
+            properties:
+              type: { type: string, enum: [repo, project, none] }
+              value: { type: string }
+    SharingUpdated:
+      type: object
+      required: [mode, sources, removed]
+      additionalProperties: false
+      properties:
+        mode: { type: string, enum: [denylist, allowlist] }
+        sources: { $ref: '#/components/schemas/SharingRulesOut/properties/sources' }
+        removed: { type: integer, minimum: 0, description: Stored sessions the new rules excluded and the Cloud deleted. }
+
+    # ── encrypted backup (1.1) ────────────────────────────────────────────────────────────
+    # Everything is sealed on the device. The Cloud stores and returns these values; it opens none.
+    Base64:
+      description: Standard base64 with padding.
+      type: string
+      minLength: 1
+      maxLength: 4096
+      pattern: '^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$'
+    # The three values the client builds (public packages/vault/src/artifact). The Cloud checks shape
+    # and size (each at most maxWrapBytes as JSON) and stores them; it opens and verifies nothing.
+    DekWrap:
+      description: A snapshot's data key wrapped to the backup key.
+      type: object
+      required: [v, senderPublicKey, ephemeralPublicKey, nonce, ct]
+      additionalProperties: false
+      properties:
+        v: { const: 1 }
+        senderPublicKey: { $ref: '#/components/schemas/Base64' }
+        ephemeralPublicKey: { $ref: '#/components/schemas/Base64' }
+        nonce: { $ref: '#/components/schemas/Base64' }
+        ct: { $ref: '#/components/schemas/Base64' }
+    RecoveryWrap:
+      description: The backup private key wrapped under the recovery words.
+      type: object
+      required: [v, nonce, ct]
+      additionalProperties: false
+      properties:
+        v: { const: 1 }
+        nonce: { $ref: '#/components/schemas/Base64' }
+        ct: { $ref: '#/components/schemas/Base64' }
+    SenderCert:
+      description: A device's statement about its sender key. Verified by clients with the backup key, never by the Cloud.
+      type: object
+      required: [v, senderPublicKey, cert]
+      additionalProperties: false
+      properties:
+        v: { const: 1 }
+        senderPublicKey: { $ref: '#/components/schemas/Base64' }
+        cert: { $ref: '#/components/schemas/Base64' }
+    SenderCertRequest:
+      type: object
+      required: [senderCert]
+      additionalProperties: true
+      properties:
+        senderCert: { $ref: '#/components/schemas/SenderCert' }
+    SnapshotId:
+      description: Chosen by the client (random), unique per person.
+      type: string
+      pattern: '^[A-Za-z0-9_-]{16,64}$'
+    Digest:
+      description: Lower-case hex sha256 of one uploaded (sealed) chunk.
+      type: string
+      pattern: '^[0-9a-f]{64}$'
+    BackupKeyRequest:
+      type: object
+      required: [publicKey, fingerprint, recoveryWrap]
+      additionalProperties: true
+      properties:
+        publicKey: { description: 'The backup key (X25519), standard base64 SPKI DER.', type: string, maxLength: 256, pattern: '^[A-Za-z0-9+/]+={0,2}$' }
+        fingerprint: { description: Of publicKey; checked by the Cloud., $ref: '#/components/schemas/Fingerprint' }
+        recoveryWrap: { $ref: '#/components/schemas/RecoveryWrap' }
+        rotateFrom:
+          description: |
+            (1.4) Replace the key with this fingerprint (a rotation, after the person lost every way to
+            open it). Accepted only inside the window the person opened in the browser with a step-up,
+            and only while that key is still the current one (compare-and-set: of two machines, one wins).
+            The old key is kept in `retiredKeys` (its words still open its snapshots); its PRF wraps are
+            destroyed; no snapshot is deleted.
+          $ref: '#/components/schemas/Fingerprint'
+    BackupKey:
+      description: (1.3) What a machine needs to restore. Nothing in it opens without the recovery words.
+      type: object
+      required: [publicKey, fingerprint, recoveryWrap, wrapVersion, senderCerts, prfUserHandle, prfWraps, retiredKeys]
+      additionalProperties: false
+      properties:
+        publicKey: { description: 'The backup key (X25519), standard base64 SPKI DER.', type: string, maxLength: 256, pattern: '^[A-Za-z0-9+/]+={0,2}$' }
+        fingerprint: { $ref: '#/components/schemas/Fingerprint' }
+        recoveryWrap: { $ref: '#/components/schemas/RecoveryWrap' }
+        wrapVersion: { type: integer, minimum: 1 }
+        senderCerts:
+          type: array
+          maxItems: 100
+          items: { $ref: '#/components/schemas/HeldSenderCert' }
+        prfUserHandle:
+          description: '(1.4) The WebAuthn user handle recovery passkeys are registered under (16 bytes); null until the first registration.'
+          oneOf:
+            - { type: 'null' }
+            - { $ref: '#/components/schemas/B64u' }
+        prfWraps:
+          description: '(1.4) The approved recovery passkeys: each wrap opens only with that passkey''s PRF output, on the device.'
+          type: array
+          maxItems: 5
+          items: { $ref: '#/components/schemas/HeldPrfWrap' }
+        retiredKeys:
+          description: '(1.4) Keys a rotation replaced, oldest first: snapshots sealed to one open with that key''s own recovery words.'
+          type: array
+          maxItems: 10
+          items: { $ref: '#/components/schemas/RetiredBackupKey' }
+    RetiredBackupKey:
+      type: object
+      required: [publicKey, fingerprint, recoveryWrap, senderCerts, retiredAt]
+      additionalProperties: false
+      properties:
+        publicKey: { type: string, maxLength: 256, pattern: '^[A-Za-z0-9+/]+={0,2}$' }
+        fingerprint: { $ref: '#/components/schemas/Fingerprint' }
+        recoveryWrap: { $ref: '#/components/schemas/RecoveryWrap' }
+        senderCerts: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/HeldSenderCert' } }
+        retiredAt: { $ref: '#/components/schemas/IsoOut' }
+
+    # ── recovery passkeys (1.4) ───────────────────────────────────────────────────────────
+    # docs/plans/2026-11-28-pv7-recuperacao.md §3. The passkey lives on the keys page's own origin; the
+    # Cloud never sees its PRF output, only these sealed values. Base64url without padding.
+    B64u:
+      type: string
+      minLength: 1
+      maxLength: 512
+      pattern: '^[A-Za-z0-9_-]+$'
+    CredentialId:
+      description: A WebAuthn credential id (16–64 bytes), base64url. Also a path segment.
+      type: string
+      minLength: 22
+      maxLength: 86
+      pattern: '^[A-Za-z0-9_-]+$'
+    PrfWrap:
+      description: |
+        BK_priv under K = HKDF-SHA256(prfFirst, salt = credentialId, info = "agentistics/bk/prf-wrap/v1"),
+        AES-256-GCM, AAD = info ‖ u32be(len userId) ‖ userId ‖ u32be(len credId) ‖ credId ‖ the key's
+        32-byte fingerprint. `nonce` is 12 bytes, `ct` 48 (32 + tag). The Cloud checks only the shape.
+      type: object
+      required: [v, credentialId, nonce, ct]
+      additionalProperties: false
+      properties:
+        v: { const: 1 }
+        credentialId: { $ref: '#/components/schemas/CredentialId' }
+        nonce: { type: string, pattern: '^[A-Za-z0-9_-]{16}$' }
+        ct: { type: string, pattern: '^[A-Za-z0-9_-]{64}$' }
+    HeldPrfWrap:
+      type: object
+      required: [credentialId, label, wrap, createdAt]
+      additionalProperties: false
+      properties:
+        credentialId: { $ref: '#/components/schemas/CredentialId' }
+        label: { type: string, minLength: 1, maxLength: 64 }
+        wrap: { $ref: '#/components/schemas/PrfWrap' }
+        createdAt: { $ref: '#/components/schemas/IsoOut' }
+    RelaySeal:
+      description: |
+        What the keys page hands the machine: `{v:1, credentialId, prfFirst}` (or `{v:1, unsupported}`)
+        sealed to the machine's ephemeral key — Z = X25519(page_eph, e_pub), K = HKDF-SHA256(Z, salt =
+        page_eph_pub ‖ e_pub, info = "agentistics/bk/prf-relay/v1"), AES-256-GCM with AAD = info ‖
+        sessionId. At most 512 bytes as JSON.
+      type: object
+      required: [v, ephemeralPublicKey, nonce, ct]
+      additionalProperties: false
+      properties:
+        v: { const: 1 }
+        ephemeralPublicKey: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        nonce: { type: string, pattern: '^[A-Za-z0-9_-]{16}$' }
+        ct: { type: string, minLength: 23, maxLength: 512, pattern: '^[A-Za-z0-9_-]+$' }
+    PrfSessionId:
+      description: 16 random bytes, base64url. The relay's only credential; it never leaves the machine except in the keys page's URL fragment.
+      type: string
+      pattern: '^[A-Za-z0-9_-]{22}$'
+    PrfSessionRequest:
+      type: object
+      required: [purpose, ephemeralPublicKey]
+      additionalProperties: true
+      properties:
+        purpose: { type: string, enum: [register, unlock] }
+        ephemeralPublicKey: { description: 'The machine''s ephemeral X25519 public key, raw 32 bytes, base64url.', type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        test: { description: '(1.7, `unlock` only) The machine is testing a passkey against the key it already holds. The person is warned all the same, in other words. A Cloud before 1.7 ignores it.', type: boolean }
+    PrfSessionOpened:
+      type: object
+      required: [sessionId, expiresIn]
+      additionalProperties: false
+      properties:
+        sessionId: { $ref: '#/components/schemas/PrfSessionId' }
+        expiresIn: { const: 600 }
+        prfUserHandle: { description: '`register` only: the user handle to put in the keys page URL (`u=`).', $ref: '#/components/schemas/B64u' }
+    PrfSessionStatus:
+      description: |
+        `waiting`: nothing relayed yet. `delivered`: here is the seal — this answer is the only one that
+        carries it (read once). `consumed`: it was read. `expired`: ten minutes passed; start again.
+      type: object
+      required: [state]
+      additionalProperties: false
+      properties:
+        state: { type: string, enum: [waiting, delivered, consumed, expired] }
+        seal: { $ref: '#/components/schemas/RelaySeal' }
+    PrfSessionDone:
+      type: object
+      required: [ok]
+      additionalProperties: true
+      properties:
+        ok: { type: boolean, description: Whether the wrap opened and the key matched its fingerprint. }
+        credentialId: { description: The passkey used (recorded as its last unlock)., $ref: '#/components/schemas/CredentialId' }
+    PrfWrapRequest:
+      type: object
+      required: [sessionId, label, wrap]
+      additionalProperties: true
+      properties:
+        sessionId: { description: The register session this wrap comes from (one wrap per session)., $ref: '#/components/schemas/PrfSessionId' }
+        label: { description: 'The person''s name for it; trimmed, 1–64 characters, no control characters.', type: string, minLength: 1, maxLength: 80 }
+        wrap: { $ref: '#/components/schemas/PrfWrap' }
+    PrfWrapPending:
+      type: object
+      required: [state, approveUrl, pendingUntil]
+      additionalProperties: false
+      properties:
+        state: { const: pending }
+        approveUrl: { description: 'Where the person approves it (browser session and step-up). Show it.', type: string, pattern: '^https?://' }
+        pendingUntil: { $ref: '#/components/schemas/IsoOut' }
+    RelayRequest:
+      type: object
+      required: [seal]
+      additionalProperties: true
+      properties:
+        seal: { $ref: '#/components/schemas/RelaySeal' }
+    RelayStatus:
+      description: Whether the page's answer was taken. Never the ciphertext.
+      type: object
+      required: [state]
+      additionalProperties: false
+      properties:
+        state: { type: string, enum: [waiting, delivered, consumed, expired] }
+    HeldSenderCert:
+      description: 'A published sender certificate. `revokedAt` set: its machine was revoked then.'
+      type: object
+      required: [v, senderPublicKey, cert, revokedAt]
+      additionalProperties: false
+      properties:
+        v: { const: 1 }
+        senderPublicKey: { $ref: '#/components/schemas/Base64' }
+        cert: { $ref: '#/components/schemas/Base64' }
+        revokedAt:
+          oneOf:
+            - { type: 'null' }
+            - { $ref: '#/components/schemas/IsoOut' }
+    BackupKeySet:
+      type: object
+      required: [fingerprint, wrapVersion]
+      additionalProperties: false
+      properties:
+        fingerprint: { $ref: '#/components/schemas/Fingerprint' }
+        wrapVersion: { const: 1 }
+    RecoveryWrapRequest:
+      type: object
+      required: [recoveryWrap, expectedVersion]
+      additionalProperties: true
+      properties:
+        recoveryWrap: { $ref: '#/components/schemas/RecoveryWrap' }
+        expectedVersion: { type: integer, minimum: 1, description: The version this change replaces (compare-and-set). }
+    RecoveryWrapSet:
+      type: object
+      required: [wrapVersion]
+      additionalProperties: false
+      properties:
+        wrapVersion: { type: integer, minimum: 2 }
+    BackupStart:
+      type: object
+      required: [snapshotId, chunks, totalBytes, manifestBytes]
+      additionalProperties: true
+      properties:
+        snapshotId: { $ref: '#/components/schemas/SnapshotId' }
+        chunks: { type: integer, minimum: 1, maximum: 6000 }
+        totalBytes:
+          description: |
+            PLAINTEXT size of the object: (chunks − 1) × chunkBytes < totalBytes ≤ chunks × chunkBytes,
+            or 0 with chunks 1 (the empty object). Chunk i is uploaded sealed: its plaintext length
+            (chunkBytes, or the rest for the last) plus tagBytes, exactly.
+          type: integer
+          minimum: 0
+        manifestBytes: { description: 'Size of the sealed manifest as uploaded.', type: integer, minimum: 1, maximum: 4194320 }
+        keyFingerprint: { description: '(1.4) The backup key this snapshot is sealed to; a different current key answers 409 `backup_key_changed`.', $ref: '#/components/schemas/Fingerprint' }
+    SignedPart:
+      type: object
+      required: [part, url, headers, expiresIn]
+      additionalProperties: false
+      properties:
+        part: { description: 'Chunk index ("0", "1", …) or "manifest".', type: string, pattern: '^([0-9]+|manifest)$' }
+        url: { type: string, pattern: '^https?://' }
+        headers: { description: 'Send these with the request, exactly.', type: object, additionalProperties: { type: string } }
+        expiresIn: { const: 900 }
+    BackupUpload:
+      type: object
+      required: [snapshotId, upload]
+      additionalProperties: false
+      properties:
+        snapshotId: { $ref: '#/components/schemas/SnapshotId' }
+        upload: { type: array, items: { $ref: '#/components/schemas/SignedPart' } }
+    BackupCommit:
+      type: object
+      required: [dekWrap, chunkDigests]
+      additionalProperties: true
+      properties:
+        dekWrap: { $ref: '#/components/schemas/DekWrap' }
+        chunkDigests: { type: array, maxItems: 6000, items: { $ref: '#/components/schemas/Digest' } }
+    BackupCommitted:
+      type: object
+      required: [id, state, committedAt]
+      additionalProperties: false
+      properties:
+        id: { $ref: '#/components/schemas/SnapshotId' }
+        state: { const: committed }
+        committedAt: { $ref: '#/components/schemas/IsoOut' }
+    BackupSummary:
+      type: object
+      required: [id, machineId, state, chunks, totalBytes, manifestBytes, createdAt, committedAt, keyFingerprint, legacyKey]
+      additionalProperties: false
+      properties:
+        id: { $ref: '#/components/schemas/SnapshotId' }
+        machineId: { $ref: '#/components/schemas/Uuid' }
+        state: { const: committed }
+        chunks: { type: integer, minimum: 1 }
+        totalBytes: { type: integer, minimum: 0 }
+        manifestBytes: { type: integer, minimum: 1 }
+        createdAt: { $ref: '#/components/schemas/IsoOut' }
+        committedAt: { $ref: '#/components/schemas/IsoOut' }
+        keyFingerprint:
+          description: '(1.4) The backup key when the upload started; null for snapshots from before 1.4.'
+          oneOf:
+            - { type: 'null' }
+            - { $ref: '#/components/schemas/Fingerprint' }
+        legacyKey: { description: '(1.4) Sealed to a key a rotation retired: open it with that key (`retiredKeys`).', type: boolean }
+    BackupRecoverable:
+      description: |
+        (1.2) A snapshot that left the Free plan's active window. It cannot be read until the workspace is
+        on Pro, and is destroyed at `recoverableUntil`. DELETE still works on it.
+      type: object
+      required: [id, machineId, state, chunks, totalBytes, manifestBytes, createdAt, committedAt, recoverableUntil, keyFingerprint, legacyKey]
+      additionalProperties: false
+      properties:
+        id: { $ref: '#/components/schemas/SnapshotId' }
+        machineId: { $ref: '#/components/schemas/Uuid' }
+        state: { const: recoverable }
+        chunks: { type: integer, minimum: 1 }
+        totalBytes: { type: integer, minimum: 0 }
+        manifestBytes: { type: integer, minimum: 1 }
+        createdAt: { $ref: '#/components/schemas/IsoOut' }
+        committedAt: { $ref: '#/components/schemas/IsoOut' }
+        recoverableUntil: { $ref: '#/components/schemas/IsoOut' }
+        keyFingerprint:
+          description: '(1.4) The backup key when the upload started; null for snapshots from before 1.4.'
+          oneOf:
+            - { type: 'null' }
+            - { $ref: '#/components/schemas/Fingerprint' }
+        legacyKey: { description: '(1.4) Sealed to a key a rotation retired: open it with that key (`retiredKeys`).', type: boolean }
+    BackupList:
+      type: object
+      required: [backups, recoverable, overQuota]
+      additionalProperties: false
+      properties:
+        backups: { description: 'Committed snapshots that can be read, newest first (at most 1000, `recoverable` included).', type: array, items: { $ref: '#/components/schemas/BackupSummary' } }
+        recoverable: { description: '(1.2) Free only: what is in the recovery window, newest first. A list of its own, so a 1.1 client sees nothing it cannot read.', type: array, items: { $ref: '#/components/schemas/BackupRecoverable' } }
+        overQuota: { description: '(1.2) The workspace holds more than its plan keeps (an upgrade gave back more than fits). Nothing is deleted; new uploads get 413.', type: boolean }
+    BackupNotice:
+      description: '(1.2) A warning before a backup leaves the active window (`recovery`) or is destroyed (`deletion`).'
+      type: object
+      required: [id, snapshotId, machineId, step, daysBefore, dueAt, createdAt]
+      additionalProperties: false
+      properties:
+        id: { type: string, pattern: '^[0-9a-f]{64}$' }
+        snapshotId: { $ref: '#/components/schemas/SnapshotId' }
+        machineId: { $ref: '#/components/schemas/Uuid' }
+        step: { type: string, enum: [recovery, deletion] }
+        daysBefore: { type: integer, minimum: 1 }
+        dueAt: { $ref: '#/components/schemas/IsoOut' }
+        createdAt: { $ref: '#/components/schemas/IsoOut' }
+    PrfUnlockNotice:
+      description: '(1.4, only with `include=prf_unlock`) A machine of the person was handed the keys page''s answer, which opens the backup key with a recovery passkey (since 1.7 sent when it reads that answer, not when the ceremony is opened). Not you? Remove that machine and the passkey.'
+      type: object
+      required: [id, snapshotId, machineId, step, daysBefore, dueAt, createdAt]
+      additionalProperties: false
+      properties:
+        id: { type: string, pattern: '^[0-9a-f]{64}$' }
+        snapshotId: { type: 'null' }
+        machineId: { description: The machine that is opening the key., $ref: '#/components/schemas/Uuid' }
+        step: { const: prf_unlock }
+        daysBefore: { type: 'null' }
+        dueAt: { description: When the answer reached the machine (equal to `createdAt`)., $ref: '#/components/schemas/IsoOut' }
+        createdAt: { $ref: '#/components/schemas/IsoOut' }
+        test: { description: '(1.7) Present only when the machine said it was testing the passkey: say "tested", not "opened".', const: true }
+    MachinePairedNotice:
+      description: '(1.5, only with `include=machine_paired`) A computer was connected to the person''s account (L12): show "New computer connected: {machineName} ({os})". The machine that was paired sees its own (`machineId`).'
+      type: object
+      required: [id, snapshotId, machineId, step, daysBefore, dueAt, createdAt, machineName, os, mode]
+      additionalProperties: false
+      properties:
+        id: { type: string, pattern: '^[0-9a-f]{64}$' }
+        snapshotId: { type: 'null' }
+        machineId: { description: The new machine., $ref: '#/components/schemas/Uuid' }
+        step: { const: machine_paired }
+        daysBefore: { type: 'null' }
+        dueAt: { description: When it was paired (equal to `createdAt`)., $ref: '#/components/schemas/IsoOut' }
+        createdAt: { $ref: '#/components/schemas/IsoOut' }
+        machineName: { type: string, minLength: 1, maxLength: 80 }
+        os:
+          oneOf:
+            - { type: 'null' }
+            - { $ref: '#/components/schemas/MachineOs' }
+        mode: { type: string, enum: [device, loopback] }
+    BackupNotices:
+      type: object
+      required: [notices, nextCursor]
+      additionalProperties: false
+      properties:
+        notices:
+          type: array
+          maxItems: 100
+          items:
+            oneOf:
+              - { $ref: '#/components/schemas/BackupNotice' }
+              - { $ref: '#/components/schemas/PrfUnlockNotice' }
+              - { $ref: '#/components/schemas/MachinePairedNotice' }
+        nextCursor:
+          description: Send it back as `cursor` for the next page; null on the last one.
+          oneOf:
+            - { type: 'null' }
+            - { type: string }
+    BackupDetail:
+      type: object
+      required: [id, machineId, state, chunks, totalBytes, manifestBytes, createdAt, committedAt, keyFingerprint, legacyKey, dekWrap, chunkDigests, download]
+      additionalProperties: false
+      properties:
+        id: { $ref: '#/components/schemas/SnapshotId' }
+        machineId: { $ref: '#/components/schemas/Uuid' }
+        state: { const: committed }
+        chunks: { type: integer, minimum: 1 }
+        totalBytes: { type: integer, minimum: 0 }
+        manifestBytes: { type: integer, minimum: 1 }
+        createdAt: { $ref: '#/components/schemas/IsoOut' }
+        committedAt: { $ref: '#/components/schemas/IsoOut' }
+        keyFingerprint:
+          description: '(1.4) The backup key when the upload started; null for snapshots from before 1.4.'
+          oneOf:
+            - { type: 'null' }
+            - { $ref: '#/components/schemas/Fingerprint' }
+        legacyKey: { description: '(1.4) Sealed to a key a rotation retired: open it with that key (`retiredKeys`).', type: boolean }
+        dekWrap: { $ref: '#/components/schemas/DekWrap' }
+        chunkDigests: { type: array, items: { $ref: '#/components/schemas/Digest' } }
+        download: { type: array, items: { $ref: '#/components/schemas/SignedPart' } }
+
+  responses:
+    OAuthError:
+      description: RFC 6749 error.
+      content: { application/json: { schema: { $ref: '#/components/schemas/OAuthError' } } }
+    RateLimited:
+      description: Per-address ceiling or block. Back off for Retry-After seconds (the reference client treats it like slow_down).
+      headers: { Retry-After: { $ref: '#/components/headers/RetryAfter' } }
+      content: { application/json: { schema: { $ref: '#/components/schemas/RateLimited' } } }
+    MachineUnauthorized:
+      description: |
+        `invalid_token`: unknown or expired access token, machine revoked, or its owner left — refresh,
+        and pair again if the refresh answers invalid_grant. `invalid_dpop_proof`: the proof is
+        missing, malformed, stale, replayed, for another request, or signed by another key.
+      headers: { WWW-Authenticate: { $ref: '#/components/headers/WWWAuthenticate' } }
+      content: { application/json: { schema: { $ref: '#/components/schemas/MachineAuthError' } } }
+    Error:
+      description: See `Error.error` for the code.
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+
+paths:
+  /oauth/device_authorization:
+    post:
+      operationId: startPairing
+      summary: Register the machine's public keys and get a code for the person to approve (RFC 8628 §3.1).
+      description: |
+        The Ed25519 signing key is the `jwk` of the DPoP proof; the device code is bound to its
+        thumbprint, so only the key that asked can redeem it. The X25519 envelope key travels in the
+        form. Limited per address (20 / 15 min).
+      security: []
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }]
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: { $ref: '#/components/schemas/DeviceAuthorizationForm' }
+      responses:
+        '200':
+          description: Show `user_code` and `verification_uri_complete`; poll /oauth/token every `interval` seconds.
+          content: { application/json: { schema: { $ref: '#/components/schemas/DeviceAuthorization' } } }
+        '400': { $ref: '#/components/responses/OAuthError' }
+        '401': { $ref: '#/components/responses/OAuthError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /oauth/par:
+    post:
+      operationId: pushAuthorization
+      summary: '(1.5) Push a loopback pairing request (RFC 9126 + PKCE) and get the URL to open in the browser.'
+      description: |
+        Login = pairing. The machine opens a one-shot listener on `http://127.0.0.1:<port>/cb`, pushes
+        this request with a proof by its key, opens `authorization_url` in the system browser and waits
+        for `GET /cb?code=…&state=…` (or `?error=access_denied|server_error&state=…`); it then redeems the
+        code at /oauth/token (`authorization_code`) with the verifier, the same `redirect_uri` and a proof
+        by the same key, within 60 s. The person only signs in: the Cloud approves without a screen
+        when the sign-in happened inside this request, the person has one workspace and no step-up is
+        needed. An expired or used `request_uri` never redirects: the request expires in 600 s.
+        **404 `loopback_disabled`**: this Cloud does not offer it (switched off): use the device grant.
+        Limited per address together with /oauth/device_authorization (20 / 15 min).
+      security: []
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }]
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: { $ref: '#/components/schemas/PushedAuthorizationForm' }
+      responses:
+        '201':
+          description: Open `authorization_url`.
+          content: { application/json: { schema: { $ref: '#/components/schemas/PushedAuthorization' } } }
+        '400':
+          description: '`invalid_request` (a key, name, kind, os, state or challenge that is not valid; a method other than S256); `invalid_redirect_uri` (anything but the loopback form); `invalid_dpop_proof`.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/OAuthError' } } }
+        '401': { $ref: '#/components/responses/OAuthError' }
+        '404':
+          description: '`loopback_disabled`: fall back to the device grant.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/OAuthError' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /oauth/token:
+    post:
+      operationId: token
+      summary: Redeem the device code (pairing) or refresh the access token; every call carries a proof by the machine key.
+      description: |
+        Device-code grant answers while waiting: `authorization_pending`; polling faster than
+        `interval` → `slow_down` (add 5 s); `access_denied` (the person refused, or left the
+        workspace before the poll); `expired_token` (10 minutes passed); `invalid_grant` (not this
+        key's code, or already redeemed). Refresh answers `invalid_grant` when the machine must pair
+        again. (1.5) Authorization-code grant: `invalid_grant` for everything that is not yours or no
+        longer valid — an unknown, used or expired (60 s) code, another key, a wrong verifier, another
+        `redirect_uri`; `access_denied` when the person who approved left the workspace before the
+        exchange. Wrong grants and bad proofs count toward a per-address block (30 / 15 min).
+      security: []
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }]
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              oneOf:
+                - { $ref: '#/components/schemas/DeviceCodeTokenForm' }
+                - { $ref: '#/components/schemas/RefreshTokenForm' }
+                - { $ref: '#/components/schemas/AuthorizationCodeTokenForm' }
+      responses:
+        '200':
+          description: A DPoP-bound access token (15 minutes). The device-code grant also returns the refresh token, once.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - { $ref: '#/components/schemas/PairedToken' }
+                  - { $ref: '#/components/schemas/RefreshedToken' }
+        '400': { $ref: '#/components/responses/OAuthError' }
+        '401': { $ref: '#/components/responses/OAuthError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/machine:
+    get:
+      operationId: getMachine
+      summary: This machine's own record, as the Cloud holds it (flows included; 1.5 adds `os` and the workspace's `plan`).
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }]
+      responses:
+        '200':
+          description: The machine.
+          content: { application/json: { schema: { $ref: '#/components/schemas/MachineSelf' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+
+  /v1/machine/account:
+    get:
+      operationId: getAccount
+      summary: '(1.6) The account of this machine''s owner: e-mail, plan, storage and ways of signing in.'
+      description: Limited per person, shared by their machines and with /v1/machine/computers and GET /v1/machine/consent.
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }]
+      responses:
+        '200':
+          description: The account.
+          content: { application/json: { schema: { $ref: '#/components/schemas/MachineAccount' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/machine/computers:
+    get:
+      operationId: listComputers
+      summary: '(1.6) The owner''s computers in this workspace. Read-only.'
+      description: |
+        Only the machine owner's own computers, in this machine's workspace, revoked ones excluded.
+        There is deliberately NO way for a machine to remove another one (a stolen credential must not
+        evict the owner's computers): link to `manageUrl`. A machine removes only itself
+        (/v1/machine/disconnect).
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }]
+      responses:
+        '200':
+          description: The computers, this one included.
+          content: { application/json: { schema: { $ref: '#/components/schemas/MachineComputers' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/machine/consent:
+    get:
+      operationId: getConsent
+      summary: '(1.6) This machine''s own C15 switches.'
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }]
+      responses:
+        '200':
+          description: The switches.
+          content: { application/json: { schema: { $ref: '#/components/schemas/MachineConsent' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    put:
+      operationId: setConsent
+      summary: '(1.6) Switch this machine''s own C15 flows.'
+      description: |
+        The same switches, with the same effects, as the browser's: `sessionTitles` off empties the
+        stored labels at once, `metrics` off deletes the stored hardware samples, `backup` off stops new
+        backups and deletes NOTHING (retention is unchanged). It applies to the very next request.
+        Audited as `machine.consent_changed`, marked as done by the machine.
+
+        A machine may switch ANY flow off, but on only those in
+        `x-agentistics-constants.machineEnableableFlows`. Switching another one on (`sessionSync`,
+        `remoteAccess`, or a flow added later) takes the browser: 403 `browser_required`, and the whole
+        request changes nothing. Naming one that is already on is not switching it on.
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConsentPatch' }
+      responses:
+        '200':
+          description: The switches now, and what moved.
+          content: { application/json: { schema: { $ref: '#/components/schemas/MachineConsentChange' } } }
+        '400':
+          description: invalid_json, or invalid_flows (no switch, an unknown one, a value that is not a boolean).
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '403':
+          description: '`browser_required` with the `flow` and the `manageUrl`: only the person, in the browser, switches it on. Nothing was changed.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '413':
+          description: body_too_large (over 16 KiB).
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '415':
+          description: json_required.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/machine/disconnect:
+    post:
+      operationId: disconnect
+      summary: The machine revokes itself (`agentop disconnect`). Its tokens die at once; local data stays.
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }]
+      responses:
+        '204': { description: Revoked. Delete the local credential; keep the identity keys (re-pairing may reuse them). }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+
+  /v1/machine/metrics:
+    post:
+      operationId: pushMetrics
+      summary: Push computed metrics (T0 operational, T1 usage, T2 labels). Never content.
+      description: |
+        Idempotent per (machine, harness, session_id): the newest `seq` wins, so a re-push never
+        double counts and an out-of-order one never goes backwards. Advance the local cursor only
+        for sessions in `results`. Body may be `content-encoding: gzip`; ≤ 2 MiB on the wire and
+        ≤ 8 MiB decoded. With no sessions it is a heartbeat.
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IngestRequest' }
+      responses:
+        '200':
+          description: What the Cloud did with each session, and what it kept.
+          content: { application/json: { schema: { $ref: '#/components/schemas/IngestResult' } } }
+        '400':
+          description: invalid_json, invalid_encoding, invalid_body (with `field`), invalid_session (with `field`, `index`). A client bug; do not retry the same body.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '403':
+          description: '`flow_disabled` with `flow: metrics` and a `reason` sentence: sessions were sent while the person switched metrics off. Send T0 heartbeats only.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '413':
+          description: '`body_too_large`, or `batch_too_large` with `maxBatch` (adopt it and retry the same sessions).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '415':
+          description: unsupported_media_type (not application/json) or unsupported_encoding (not gzip/identity).
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '422':
+          description: '`content_not_accepted` with the `field` (and `index`) that names content. A client bug the Cloud refuses to absorb.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+
+  /v1/machine/metrics/sharing:
+    get:
+      operationId: getSharing
+      summary: The sharing rules the Cloud enforces for this machine (deny nothing, by default).
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }]
+      responses:
+        '200':
+          description: The rules.
+          content: { application/json: { schema: { $ref: '#/components/schemas/SharingRulesOut' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+    put:
+      operationId: setSharing
+      summary: Replace the rules. Stored sessions they now exclude are deleted at once.
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SharingRules' }
+      responses:
+        '200':
+          description: The rules as stored, and how many sessions were removed.
+          content: { application/json: { schema: { $ref: '#/components/schemas/SharingUpdated' } } }
+        '400':
+          description: invalid_rules, invalid_json, invalid_encoding.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '413':
+          description: body_too_large (256 KiB).
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '415':
+          description: unsupported_media_type, unsupported_encoding.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+
+  /v1/machine/keys/backup:
+    get:
+      operationId: getBackupKey
+      summary: '(1.3) Read the owner''s backup key, to restore on this machine.'
+      description: |
+        Only the key of the person who paired the machine. The recovery wrap opens only with the
+        recovery words and the certificates verify only with the key, both on the device. Accept a
+        sender with `revokedAt` only for snapshots made before that instant, and warn. Audited. Rate
+        limited per person, together with the browser's read.
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }]
+      responses:
+        '200':
+          description: 'The key.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/BackupKey' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '403':
+          description: '`flow_disabled` with `flow: backup` and a `reason` sentence: the switch is off for this machine.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '404':
+          description: 'not_set: the person has no backup key yet.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    put:
+      operationId: setBackupKey
+      summary: 'Register the person''s backup key, once. Public half, fingerprint and the opaque recovery wrap.'
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BackupKeyRequest' }
+      responses:
+        '201':
+          description: 'Stored.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/BackupKeySet' } } }
+        '400':
+          description: 'invalid_json, invalid_encoding, invalid_body (with `field`).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '403':
+          description: '`flow_disabled` with `flow: backup` and a `reason` sentence: the switch is off for this machine.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '404':
+          description: '(1.4) backup_key_not_set: `rotateFrom` names a key, and the person has none.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '409':
+          description: '`already_set` with the `fingerprint` and `wrapVersion` the person already has. With `rotateFrom` (1.4): `key_moved` (that is not the current key, or another machine rotated first; with the current `fingerprint`), `rotation_not_allowed` (no open window: the person must allow it in the browser), `too_many_rotations`.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '413':
+          description: 'body_too_large.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '415':
+          description: 'unsupported_media_type, unsupported_encoding.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/machine/keys/backup/prf-sessions:
+    post:
+      operationId: openPrfSession
+      summary: '(1.4) Open a recovery-passkey ceremony: `register` a passkey, or `unlock` the key with one.'
+      description: |
+        Then show the keys page URL (§3.4 of the design: `#v=1&op=…&s=<sessionId>&e=<ephemeral key>…`,
+        a fragment the Cloud never receives) and poll for the page's answer. `unlock` is audited at once
+        and warns the person (the feed of each workspace, `PrfUnlockNotice`) when the machine reads that
+        answer, or reports the end with `ok` or `credentialId` (an answer pasted by hand); a session
+        abandoned before that warns nobody. Ten an hour per person.
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PrfSessionRequest' }
+      responses:
+        '201':
+          description: 'Open for ten minutes.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/PrfSessionOpened' } } }
+        '400':
+          description: 'invalid_json, invalid_encoding, invalid_body (with `field`: `purpose`, `ephemeralPublicKey`).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '403':
+          description: '`flow_disabled` with `flow: backup` and a `reason` sentence: the switch is off for this machine.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '404':
+          description: 'backup_key_not_set.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '409':
+          description: '`too_many_prf_wraps` (register: 5 active or pending); `no_prf_wraps` (unlock: none active).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '413':
+          description: 'body_too_large.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '415':
+          description: 'unsupported_media_type, unsupported_encoding.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/machine/keys/backup/prf-sessions/{sessionId}:
+    get:
+      operationId: pollPrfSession
+      summary: '(1.4) The ceremony''s state; the seal, once, when the keys page has answered.'
+      description: 'Held open up to `wait` seconds (≤ 25) while nothing has arrived. Only the machine that opened it.'
+      security: [{ dpop: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/DPoPProof' }
+        - { name: sessionId, in: path, required: true, schema: { type: string } }
+        - { name: wait, in: query, required: false, schema: { type: integer, minimum: 0, maximum: 25 } }
+      responses:
+        '200':
+          description: 'The state.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/PrfSessionStatus' } } }
+        '400':
+          description: 'invalid_query with `field: wait`.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '403':
+          description: '`flow_disabled` with `flow: backup` and a `reason` sentence: the switch is off for this machine.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '404':
+          description: 'prf_session_not_found (unknown, expired and swept, or another machine''s).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/machine/keys/backup/prf-sessions/{sessionId}/done:
+    post:
+      operationId: finishPrfSession
+      summary: '(1.4) Report how an unlock ended (audited; `ok` with the passkey records its last use).'
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }, { name: sessionId, in: path, required: true, schema: { type: string } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PrfSessionDone' }
+      responses:
+        '204': { description: Recorded. }
+        '400':
+          description: 'invalid_json, invalid_encoding, invalid_body (with `field`: `ok`, `credentialId`).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '403':
+          description: '`flow_disabled` with `flow: backup` and a `reason` sentence: the switch is off for this machine.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '404':
+          description: 'prf_session_not_found (or not an unlock session).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '409':
+          description: 'prf_session_finished: reported already.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '413':
+          description: 'body_too_large.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '415':
+          description: 'unsupported_media_type, unsupported_encoding.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/machine/keys/backup/prf-wraps/{credentialId}:
+    put:
+      operationId: putPrfWrap
+      summary: '(1.4) Store a recovery passkey''s wrap of the backup key, pending until the person approves it.'
+      description: |
+        From a `register` session this machine opened and read. The person approves it at `approveUrl`
+        (browser session and step-up) within 24 hours; until then it is not listed in `prfWraps`.
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }, { name: credentialId, in: path, required: true, schema: { $ref: '#/components/schemas/CredentialId' } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PrfWrapRequest' }
+      responses:
+        '202':
+          description: 'Pending approval.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/PrfWrapPending' } } }
+        '400':
+          description: 'invalid_json, invalid_encoding, invalid_body (with `field`: `credentialId`, `sessionId`, `label`, `wrap` — its `credentialId` must be the path''s).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '403':
+          description: '`flow_disabled` with `flow: backup` and a `reason` sentence: the switch is off for this machine.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '404':
+          description: 'backup_key_not_set; prf_session_not_found (unknown, expired, another machine''s, or not `register`).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '409':
+          description: '`prf_wrap_exists`, `too_many_prf_wraps`, `prf_session_used` (one wrap per session), `prf_session_not_read` (the seal was never read).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '413':
+          description: 'body_too_large.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '415':
+          description: 'unsupported_media_type, unsupported_encoding.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    delete:
+      operationId: deletePrfWrap
+      summary: '(1.4) Remove a recovery passkey''s wrap (crypto-shred). No step-up: it only reduces access.'
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }, { name: credentialId, in: path, required: true, schema: { type: string } }]
+      responses:
+        '204': { description: Removed. }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '403':
+          description: '`flow_disabled` with `flow: backup` and a `reason` sentence: the switch is off for this machine.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '404':
+          description: 'prf_wrap_not_found.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/machine/keys/backup/recovery-wrap:
+    put:
+      operationId: setRecoveryWrap
+      summary: 'Replace the recovery wrap (new recovery words), compare-and-set on its version.'
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RecoveryWrapRequest' }
+      responses:
+        '200':
+          description: 'Replaced.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/RecoveryWrapSet' } } }
+        '400':
+          description: 'invalid_json, invalid_encoding, invalid_body (with `field`).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '403':
+          description: '`flow_disabled` with `flow: backup` and a `reason` sentence: the switch is off for this machine.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '404':
+          description: 'backup_key_not_set.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '409':
+          description: '`wrap_moved` with the current `wrapVersion`: read again before replacing.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '413':
+          description: 'body_too_large.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '415':
+          description: 'unsupported_media_type, unsupported_encoding.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/machine/keys/backup/sender-certs:
+    put:
+      operationId: putSenderCert
+      summary: 'Publish (or renew) the certificate of this device''s sender key.'
+      description: |
+        Upsert by `senderCert.senderPublicKey` (a 32-byte key); only the machine that put an entry
+        replaces it. No expiry: revoking the machine marks its entry `revokedAt` and keeps it, and a
+        marked entry cannot be replaced. The person reads the list with the backup key, and may remove
+        an entry (browser session and step-up).
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SenderCertRequest' }
+      responses:
+        '204': { description: Stored. }
+        '400':
+          description: 'invalid_json, invalid_encoding, invalid_body (with `field`).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '403':
+          description: '`flow_disabled` with `flow: backup`.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '404':
+          description: 'backup_key_not_set.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '409':
+          description: 'sender_cert_owned (another machine put that key), sender_cert_revoked, too_many_senders, sender_cert_moved (retry).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '413':
+          description: 'body_too_large.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '415':
+          description: 'unsupported_media_type, unsupported_encoding.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/prf-relay/{sessionId}:
+    post:
+      operationId: relayPrfSeal
+      summary: '(1.4) The keys page hands the machine its sealed answer. No credentials: the session id is the capability.'
+      description: |
+        Called by the static keys page (another origin) only. CORS: `Access-Control-Allow-Origin` is
+        exactly the keys origin, never with credentials; a request whose `Origin` is anything else gets
+        403. The first write wins. Limited per address. The Cloud stores ciphertext only, for ten
+        minutes at most, and hands it to the machine once.
+      security: []
+      parameters: [{ name: sessionId, in: path, required: true, schema: { type: string } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RelayRequest' }
+      responses:
+        '204':
+          description: 'Delivered. Tell the person to go back to the terminal.'
+          headers: { Access-Control-Allow-Origin: { $ref: '#/components/headers/AllowOrigin' } }
+        '400':
+          description: 'invalid_json, invalid_body (`field: seal`: not a RelaySeal, or over 512 bytes).'
+          headers: { Access-Control-Allow-Origin: { $ref: '#/components/headers/AllowOrigin' } }
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '403':
+          description: 'origin_not_allowed.'
+          headers: { Access-Control-Allow-Origin: { $ref: '#/components/headers/AllowOrigin' } }
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '404':
+          description: 'relay_not_found.'
+          headers: { Access-Control-Allow-Origin: { $ref: '#/components/headers/AllowOrigin' } }
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '409':
+          description: 'relay_used: an answer is already there (the machine starts again).'
+          headers: { Access-Control-Allow-Origin: { $ref: '#/components/headers/AllowOrigin' } }
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '410':
+          description: 'relay_expired.'
+          headers: { Access-Control-Allow-Origin: { $ref: '#/components/headers/AllowOrigin' } }
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '413':
+          description: 'body_too_large (over 1 KiB).'
+          headers: { Access-Control-Allow-Origin: { $ref: '#/components/headers/AllowOrigin' } }
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '415':
+          description: 'unsupported_media_type.'
+          headers: { Access-Control-Allow-Origin: { $ref: '#/components/headers/AllowOrigin' } }
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429':
+          description: Per-address ceiling.
+          headers: { Retry-After: { $ref: '#/components/headers/RetryAfter' }, Access-Control-Allow-Origin: { $ref: '#/components/headers/AllowOrigin' } }
+          content: { application/json: { schema: { $ref: '#/components/schemas/RateLimited' } } }
+    get:
+      operationId: prfRelayStatus
+      summary: '(1.4) Whether the page''s answer was taken. Never the ciphertext.'
+      security: []
+      parameters: [{ name: sessionId, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200':
+          description: 'The state.'
+          headers: { Access-Control-Allow-Origin: { $ref: '#/components/headers/AllowOrigin' } }
+          content: { application/json: { schema: { $ref: '#/components/schemas/RelayStatus' } } }
+        '404':
+          description: 'relay_not_found.'
+          headers: { Access-Control-Allow-Origin: { $ref: '#/components/headers/AllowOrigin' } }
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    options:
+      operationId: prfRelayPreflight
+      summary: '(1.4) CORS preflight: the keys origin, GET and POST, `content-type`.'
+      security: []
+      parameters: [{ name: sessionId, in: path, required: true, schema: { type: string } }]
+      responses:
+        '204':
+          description: 'Allowed for the keys origin.'
+          headers: { Access-Control-Allow-Origin: { $ref: '#/components/headers/AllowOrigin' } }
+
+  /v1/machine/backups:
+    post:
+      operationId: startBackup
+      summary: 'Reserve quota for a snapshot and get one create-only upload URL per part.'
+      description: |
+        PUT each part to its `url` with its `headers`. An existing object is never overwritten (412).
+        Asking again with the same values while it is uncommitted answers 200 with fresh URLs for what
+        is still missing. An upload not committed within 6 hours is dropped; until then it counts toward the quota.
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BackupStart' }
+      responses:
+        '200':
+          description: 'Same uncommitted upload: URLs for the missing parts.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/BackupUpload' } } }
+        '201':
+          description: 'Reserved.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/BackupUpload' } } }
+        '400':
+          description: 'invalid_json, invalid_encoding, invalid_body (with `field`).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '403':
+          description: '`flow_disabled` with `flow: backup` and a `reason` sentence: the switch is off for this machine.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '409':
+          description: 'snapshot_exists: that id is committed, deleted, or declared differently. (1.4) `backup_key_changed` with the current `fingerprint` (absent when there is no key): `keyFingerprint` is not the person''s key any more.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '413':
+          description: '`quota_exceeded` with a `reason` sentence, `quotaBytes`, `usedBytes`; or body_too_large.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '415':
+          description: 'unsupported_media_type, unsupported_encoding.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    get:
+      operationId: listBackups
+      summary: 'The person''s committed snapshots, from any of their machines, and (1.2) those in the recovery window.'
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }, { name: machine, in: query, required: false, schema: { type: string } }]
+      responses:
+        '200':
+          description: 'Newest first.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/BackupList' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '403':
+          description: '`flow_disabled` with `flow: backup` and a `reason` sentence: the switch is off for this machine.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/machine/backups/notices:
+    get:
+      operationId: listBackupNotices
+      summary: '(1.2) The person''s unread retention warnings in this workspace, newest first, paged.'
+      security: [{ dpop: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/DPoPProof' }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100 } }
+        - { name: cursor, in: query, required: false, schema: { type: string } }
+        - { name: include, in: query, required: false, description: '(1.4) `prf_unlock`: also list passkey unlock warnings (`PrfUnlockNotice`). (1.5) `machine_paired`: also list "new computer connected" notices (`MachinePairedNotice`). Both: `prf_unlock,machine_paired`.', schema: { type: string, pattern: '^(prf_unlock|machine_paired)(,(prf_unlock|machine_paired))?$' } }
+      responses:
+        '200':
+          description: 'A page.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/BackupNotices' } } }
+        '400':
+          description: 'invalid_query with `field` (`limit`, `cursor`, `include`).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '403':
+          description: '`flow_disabled` with `flow: backup` and a `reason` sentence: the switch is off for this machine.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/machine/backups/notices/{noticeId}/read:
+    post:
+      operationId: readBackupNotice
+      summary: '(1.2) Mark one warning read. Marking it again changes nothing.'
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }, { name: noticeId, in: path, required: true, schema: { type: string } }]
+      responses:
+        '204': { description: Read. }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '403':
+          description: '`flow_disabled` with `flow: backup` and a `reason` sentence: the switch is off for this machine.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '404':
+          description: 'notice_not_found.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/machine/backups/{snapshotId}/commit:
+    put:
+      operationId: commitBackup
+      summary: 'The commit point: the snapshot is listed only if every part exists with the declared size.'
+      description: |
+        Retrying with the same values answers the same 200.
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }, { name: snapshotId, in: path, required: true, schema: { $ref: '#/components/schemas/SnapshotId' } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BackupCommit' }
+      responses:
+        '200':
+          description: 'Committed.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/BackupCommitted' } } }
+        '400':
+          description: 'invalid_json, invalid_encoding, invalid_body (with `field`).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '403':
+          description: '`flow_disabled` with `flow: backup` and a `reason` sentence: the switch is off for this machine.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '404':
+          description: 'backup_not_found.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '409':
+          description: 'already_committed with different values.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '412':
+          description: '`missing_parts` with `missing`; or size_mismatch (the objects do not add up to what was declared).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '413':
+          description: 'body_too_large.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '415':
+          description: 'unsupported_media_type, unsupported_encoding.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/machine/backups/{snapshotId}:
+    get:
+      operationId: getBackup
+      summary: 'One committed snapshot: its wrapped key, digests and download URLs.'
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }, { name: snapshotId, in: path, required: true, schema: { $ref: '#/components/schemas/SnapshotId' } }]
+      responses:
+        '200':
+          description: 'The snapshot.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/BackupDetail' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '402':
+          description: '(1.2) `upgrade_required` with a `reason` sentence: the snapshot is in the Free recovery window.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '403':
+          description: '`flow_disabled` with `flow: backup` and a `reason` sentence: the switch is off for this machine.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '404':
+          description: 'backup_not_found.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    delete:
+      operationId: deleteBackup
+      summary: 'Crypto-shred: the wrapped key is destroyed at once, the objects within 30 days.'
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }, { name: snapshotId, in: path, required: true, schema: { $ref: '#/components/schemas/SnapshotId' } }]
+      responses:
+        '204': { description: Deleted. }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '403':
+          description: '`flow_disabled` with `flow: backup` and a `reason` sentence: the switch is off for this machine.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '404':
+          description: 'backup_not_found.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }

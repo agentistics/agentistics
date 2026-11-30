@@ -33,7 +33,7 @@ describe('what each target is CALLED', () => {
   // needs no explanation. Reported as "invés de assistant coloca algo que dê a entender mais fácil".
   test('the CLI pane is named after the harness running in it', () => {
     expect(targetLabel('cli', 'claude', 'pt')).toBe('Claude Code')
-    expect(targetLabel('cli', 'codex', 'en')).toBe('Codex CLI')
+    expect(targetLabel('cli', 'codex', 'en')).toBe('Codex')
   })
 
   test('a harness nobody can name falls back to words, never to a blank segment', () => {

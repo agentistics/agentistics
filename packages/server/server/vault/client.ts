@@ -5,7 +5,8 @@
  * `service-down`, in words — never a quiet fallback to opening the vault here.
  */
 import { VaultRefusalError } from '@agentistics/vault'
-import { refusal } from './service'
+import { cloudSealedPath } from '../data-dir'
+import { refusal, secretFs } from './service'
 import { askVault, type AskOptions } from './socket'
 
 function fail(r: Awaited<ReturnType<typeof askVault>>): VaultRefusalError {
@@ -27,6 +28,16 @@ export async function remotePrefsTokens(prefsFile: string, next: Record<string, 
   if (!r) return null
   if (!r.reply.ok) throw fail(r)
   return (r.reply as unknown as { stripped: Record<string, unknown> }).stripped
+}
+
+/** What `agentop cloud` needs from the vault side (cli-cloud.ts reaches no socket itself). */
+export function cloudCliIo() {
+  return {
+    ask: async (req: { op: string } & Record<string, unknown>) => (await askVault(req, { timeoutMs: 90_000 }))?.reply ?? null,
+    serviceDown: refusal('service-down').message,
+    // Presence only, never opened. A file that cannot be looked at counts as paired: `logout` then asks the service.
+    paired: async () => secretFs().readFile(cloudSealedPath('credential')).then(sealed => sealed !== null, () => true),
+  }
 }
 
 export type RemoteGithubConfig =

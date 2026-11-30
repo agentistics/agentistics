@@ -326,6 +326,32 @@ export function judgeMerged(o: { view: { number?: number; state?: string; headRe
   return { ok: true, evidence: { pr: v.number, mergeSha: oid, head: v.headRefOid, onMain: true }, patch: { pr: v.number, mergeSha: oid } }
 }
 
+/** A release tag is `v<major>.<minor>.<patch>` and nothing else (`vscode-v1.1.0`, `latest`, `mit-final` are not releases). */
+export const RELEASE_TAG_RE = /^v\d+\.\d+\.\d+$/
+
+const versionParts = (name: string): number[] => name.replace(/^v/, '').split('.').map(n => Number.parseInt(n, 10) || 0)
+const byVersion = (a: string, b: string): number => {
+  const pa = versionParts(a), pb = versionParts(b)
+  for (let i = 0; i < 3; i++) { const d = (pa[i] ?? 0) - (pb[i] ?? 0); if (d) return d }
+  return 0
+}
+
+/**
+ * PURE. QUADRO.ESTADO-REAL: the release tags of a list, NEWEST VERSION FIRST — the order `pickReleaseTag` walks.
+ * gh's `repos/…/tags` page is sorted by NAME, so `vscode-v1.1.0`, then `v2.99.0`…`v2.72.0` came first and every merge
+ * after 2.99 compared `behind` on the first tag: the walk stopped there and a piece already published (2.238.0, PR #1579)
+ * sat in "CI · publicando" with "the release tag does not exist yet". Names that are not release tags are dropped.
+ */
+export function releaseTagsNewestFirst<T extends { name: string }>(tags: readonly T[]): T[] {
+  return tags.filter(t => RELEASE_TAG_RE.test(t.name)).sort((a, b) => byVersion(b.name, a.name))
+}
+
+/** PURE. From `git tag --contains <sha>` output: the EARLIEST release tag that contains the commit (the first release that shipped it). */
+export function earliestReleaseTag(gitTagOutput: string): string | null {
+  const names = gitTagOutput.split('\n').map(s => s.trim()).filter(s => RELEASE_TAG_RE.test(s))
+  return names.length ? names.sort(byVersion)[0]! : null
+}
+
 /**
  * PURE. The tag of THIS batch among the repository's tags (newest first). With a wanted tag it must be that one and
  * contain the merge. Without one, it is the OLDEST tag that contains the merge (the first release that shipped it):
@@ -538,17 +564,37 @@ export async function runGate(name: GateName, r: DeliveryRecord, f: GateFacts): 
           }
           if (tagSha) tag = wanted
         } else if (r.mergeSha) {
-          const tags = json<Array<{ name?: string; commit?: { sha?: string } }>>(await f.gh(cwd, ['api', `repos/${repoPath}/tags?per_page=30`]).catch(() => '[]'), [])
-          const list = (Array.isArray(tags) ? tags : []).flatMap(t => (t.name && t.commit?.sha ? [{ name: t.name, sha: t.commit.sha }] : []))
+          // LOCAL FIRST (QUADRO.ESTADO-REAL): a checkout holding the merge answers which release tags contain it, exactly
+          // and for free. The remote list is the fallback, put in VERSION order (gh sorts it by name).
+          // The author's checkout can be gone (a cleaned worktree): the process's own checkout is the second place to ask.
+          const where = [cwd, await f.repoCwd?.().catch(() => null)].filter((c, i, a): c is string => !!c && a.indexOf(c) === i)
+          for (const at of where) {
+            const local = earliestReleaseTag(await f.git(at, ['tag', '--contains', r.mergeSha, '--list', 'v*']).catch(() => ''))
+            const localSha = local ? (await f.git(at, ['rev-list', '-n', '1', local]).catch(() => '')).trim() : ''
+            if (local && /^[0-9a-f]{40}$/.test(localSha)) { tag = local; tagSha = localSha; break }
+          }
+        }
+        if (!tag && !wanted && r.mergeSha) {
+          // EVERY release ref (all pages — never one name-sorted page), walked newest VERSION first and compared BY NAME — a
+          // name resolves an annotated tag too. The walk stops at the first release that does not contain the merge.
+          // `--paginate` prints one JSON array per page back to back; they are joined into one.
+          const refsRaw = (await f.gh(cwd, ['api', '--paginate', `repos/${repoPath}/git/matching-refs/tags/v`]).catch(() => '[]')).replace(/\]\s*\[/g, ',')
+          const refs = json<Array<{ ref?: string; object?: { sha?: string } }>>(refsRaw, [])
+          const list = releaseTagsNewestFirst((Array.isArray(refs) ? refs : []).flatMap(t => (t.ref?.startsWith('refs/tags/') && t.object?.sha ? [{ name: t.ref.slice('refs/tags/'.length) }] : [])))
           const relations = new Map<string, string | undefined>()
           for (const t of list) {
-            if (t.sha === r.mergeSha) { relations.set(t.sha, 'identical'); continue }
-            const cmp = json<{ status?: string }>(await f.gh(cwd, ['api', `repos/${repoPath}/compare/${r.mergeSha}...${t.sha}`, '--jq', '{status: .status}']).catch(() => '{}'), {})
-            relations.set(t.sha, cmp.status)
+            const cmp = json<{ status?: string }>(await f.gh(cwd, ['api', `repos/${repoPath}/compare/${r.mergeSha}...${t.name}`, '--jq', '{status: .status}']).catch(() => '{}'), {})
+            relations.set(t.name, cmp.status)
             if (cmp.status !== 'ahead' && cmp.status !== 'identical') break
           }
-          tag = pickReleaseTag(list, null, r.mergeSha, sha => relations.get(sha))
-          tagSha = list.find(t => t.name === tag)?.sha ?? null
+          const picked = pickReleaseTag(list.map(t => ({ name: t.name, sha: t.name })), null, r.mergeSha, name => relations.get(name))
+          if (picked) {
+            // The tag's COMMIT (an annotated tag points at a tag object first).
+            const ref = json<{ object?: { sha?: string; type?: string } }>(await f.gh(cwd, ['api', `repos/${repoPath}/git/ref/tags/${picked}`]).catch(() => '{}'), {})
+            let sha = ref.object?.sha ?? null
+            if (sha && ref.object?.type === 'tag') sha = json<{ object?: { sha?: string } }>(await f.gh(cwd, ['api', `repos/${repoPath}/git/tags/${sha}`]).catch(() => '{}'), {}).object?.sha ?? null
+            if (sha) { tag = picked; tagSha = sha }
+          }
         }
         // The run that produced the tag: walking the runs newest-first, the first whose commit the tag contains.
         let contained: ReleaseRun[] | undefined

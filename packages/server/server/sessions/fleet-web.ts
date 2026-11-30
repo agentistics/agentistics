@@ -618,6 +618,31 @@ function handoffLifecycleOf(registry: readonly ManagedSession[], raw: { sessions
 let handoffRawForTest: { sessions: readonly { id: string; status?: string; activity?: string }[]; unavailable?: unknown } | null = null
 /** Test seam: the fleet snapshot the second-request guard reads (the real hub has no process behind a test's rows). */
 export function __setHandoffRawForTest(raw: typeof handoffRawForTest): void { handoffRawForTest = raw }
+/** J.7: the engine's one load line for the chips a message carries (null: none, a community build, or a 1.31 engine). */
+async function enginePackLine(req: FleetActionRequest, lang: CliLang, sessionId: string = req.id): Promise<string | null> {
+  const id = (p: unknown): p is string => typeof p === 'string' && /^[a-z0-9][a-z0-9-]{1,39}$/.test(p)
+  const packs = Array.isArray(req.packs) && req.packs.length <= 8 && req.packs.every(id) ? req.packs : []
+  const answer = req.packAnswer && id(req.packAnswer.packId) && typeof req.packAnswer.accepted === 'boolean' ? req.packAnswer : undefined
+  if (packs.length === 0 && !answer) return null
+  try {
+    const load = await import('../engine/load')
+    await load.loadEngine({ log: () => {} })
+    const p = load.engine()?.packs
+    if (!p) return null
+    const l = lang === 'pt' ? 'pt' : 'en'
+    // D1b: the engine records attached / declined for THIS session (no re-suggestion; `by: user` on the load)
+    const lines = [
+      answer ? p.userTurn(sessionId, { type: answer.accepted ? 'pack.accepted' : 'pack.declined', packId: answer.packId }, l) : null,
+      packs.length ? p.userTurn(sessionId, { type: 'message', packs }, l) : null,
+    ].filter((x): x is string => !!x)
+    // J.7 P1: the card shows the answer, and the sent bubble shows chips instead of the load line (`packs-web.ts`).
+    const pw = await import('./packs-web')
+    if (answer) pw.noteAnswer(sessionId, answer.packId, answer.accepted)
+    const line = lines.length ? lines.join('\n') : null
+    if (line) pw.notePackLines(line, { packs, ...(answer ? { packAnswer: answer } : {}) })
+    return line
+  } catch { return null }
+}
 /** True when `id` is a leader whose hand-off already has a live successor: a second `handoff:true` prompt would start another. */
 async function handoffAlreadyRunning(id: string): Promise<boolean> {
   const [registry, raw] = await Promise.all([readRegistry().catch(() => [] as ManagedSession[]), handoffRawForTest ?? fleetSessionHub().then(h => h.read()).catch(() => null)])
@@ -825,7 +850,11 @@ async function runFleetActionOnce(
       // A second hand-off request while the first has a live successor would start another successor. While it is only
       // `preparing` the request can still be repeated — that is how an ignoring leader is asked again.
       if (req.handoff === true && await handoffAlreadyRunning(req.id)) return { ok: false, message: s.sessionsHandoffRunning }
-      const deliveredText = taskNote ? `${text}\n\n[agentistics · ${taskNote}]` : text
+      // J.7: chips attached → the engine's ONE load line in front (ids only; the engine knows which exist). The
+      // person's own text is what `recordComposerMessage` records, so the bubble shows the chips, not this line.
+      const packLine = await enginePackLine(req, lang)
+      const noted = taskNote ? `${text}\n\n[agentistics · ${taskNote}]` : text
+      const deliveredText = packLine ? `${packLine}\n${noted}` : noted
       // Taken BEFORE the message is typed, so the record can never be stamped later than the turn
       // the harness writes for it — the resolver refuses a record from after the turn it is asked
       // about, and a submit that waits on the pane takes hundreds of milliseconds.
@@ -845,18 +874,20 @@ async function runFleetActionOnce(
         // one here would erase `notice` and the receiver would read "needs you" again.
         try { (await import('./last-message')).noteMessageTo(req.id, sentAtMs, origin) } catch { /* a view, never the record */ }
         await recordComposerMessage(req.id, text)
-        if (taskNote) await recordComposerMessage(req.id, deliveredText)
+        if (taskNote || packLine) await recordComposerMessage(req.id, deliveredText)
         void (async () => {
           try {
             const row = (await host.sessions?.())?.sessions.find(r => r.id === req.id || r.conversationId === req.id)
             const conv = row ? conversationOfRow(row) : ''
             // No link yet (codex, gemini, kimi, antigravity before their first message is claimed):
             // hold the echo (and any attachment record) under the ROW id; `readSessionChat` migrates the echo and reads the record under both keys once the link lands.
+            // PACKS.BALAO-PENDENTE: the chips ride the pending entry (ids only) so an unread bubble shows them too.
+            const packs = packLine ? (await import('./packs-web')).packIdsOfLine(packLine) : []
             if (conv) {
               await recordComposerMessage(conv, text)
-              if (taskNote) await recordComposerMessage(conv, deliveredText)
-              recordPrompt(conv, text)
-            } else if (row) recordPrompt(row.id, text)
+              if (taskNote || packLine) await recordComposerMessage(conv, deliveredText)
+              recordPrompt(conv, text, Date.now(), packs)
+            } else if (row) recordPrompt(row.id, text, Date.now(), packs)
             const carried = attachmentMessageOf(conv || row?.id || '', sentAtMs, text)
             if (carried) await recordAttachmentMessage(carried)
           } catch { /* the message went; the queue is a view of it, not the record */ }
@@ -949,7 +980,15 @@ async function runFleetActionOnce(
       const raw = req.text ?? ''
       if (!raw.trim()) return { ok: false, message: s.sessionsNoHost }
       const occ = Number.isInteger(req.occurrence) && (req.occurrence ?? 0) >= 0 ? req.occurrence! : 0
-      return await host.rewindSession(req.id, raw, occ)
+      // J.7: a message sent with chips opens with the engine's load line in the harness, so THAT line is the anchor
+      // (the client counts `occurrence` among messages with the same chips — `promptHistory.ts`).
+      const packIds = Array.isArray(req.packs) && req.packs.length <= 8 && req.packs.every(p => typeof p === 'string') ? req.packs : []
+      let anchor = raw
+      if (packIds.length > 0) {
+        const [pw, load] = await Promise.all([import('./packs-web'), import('../engine/load')])
+        anchor = pw.packRewindAnchor(packIds, lang === 'pt' ? 'pt' : 'en', pw.packTurnBook().entries(), load.engine()?.packs) ?? raw
+      }
+      return await host.rewindSession(req.id, anchor, occ)
     }
     case 'sendNow': {
       if (!host.sendQueuedNow) return { ok: false, message: s.sessionsNoHost }
@@ -1428,7 +1467,7 @@ export async function readNewOptions(lang: CliLang, query: string, disk?: string
     // An EMPTY list with a reason is a fault the wizard must say out loud — see `harnessNotice`.
     const notice = harnesses.length === 0 ? host.harnessNotice?.() : undefined
     // Harnesses with an official one-click installer stay listed (greyed, with Install) when missing.
-    const labels: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', copilot: 'Copilot' }
+    const labels: Record<string, string> = { claude: HARNESS_LABELS.claude, codex: HARNESS_LABELS.codex, gemini: HARNESS_LABELS.gemini, copilot: HARNESS_LABELS.copilot }
     type NewHarness = { id: string; label: string; modelSuggestions: string[]; supportsModel: boolean; efforts: string[]; installed?: boolean; defaultModel?: string; defaultModelStale?: true; defaultEffort?: string; modes?: CanonicalMode[] }
     const missing: NewHarness[] = Object.keys(labels).filter(id => !harnesses.some(h => h.id === id)).map(id => ({
       id, label: labels[id]!, modelSuggestions: [], supportsModel: false, efforts: [], installed: false,
@@ -1920,20 +1959,30 @@ async function continueExternal(lang: CliLang, req: FleetActionRequest, text: st
   })
   if (plan.kind === 'refuse') return { ok: false, message: cli.sessContinueRefused(plan.reason, row.harness) }
   if (plan.kind === 'confirm') return { ok: false, confirm: true, message: cli.sessContinueConfirm(row.harness, row.pid) }
+  // J.7: the chips ride the CONFIRMED resume exactly like a normal prompt — the engine's one load line in front, the
+  // engine records `attached` under the conversation id (the resumed row's link), and the bubble shows chips. Never on
+  // the `confirm` round trip: nothing is delivered there, and the engine must not record a load that did not happen.
+  const packLine = await enginePackLine(req, lang, plan.conversationId)
+  const deliveredText = packLine ? `${packLine}\n${text}` : text
   const out = await host.resumeSession({
     sessionId: plan.conversationId,
     harness: row.harness,
     cwd: row.cwd,
     label: row.title,
     attach: false,
-    prompt: text,
+    prompt: deliveredText,
     ...(req.callerVerified === true ? { callerVerified: true } : {}),
   })
   if (out.ok) {
-    recordPrompt(plan.conversationId, text)
+    recordPrompt(plan.conversationId, text, Date.now(), packLine ? (await import('./packs-web')).packIdsOfLine(packLine) : [])
     await recordComposerMessage(req.id, text)
     await recordComposerMessage(plan.conversationId, text)
     if (out.id) await recordComposerMessage(out.id, text)
+    if (packLine) {
+      await recordComposerMessage(req.id, deliveredText)
+      await recordComposerMessage(plan.conversationId, deliveredText)
+      if (out.id) await recordComposerMessage(out.id, deliveredText)
+    }
   }
   return { ok: out.ok, message: out.ok ? cli.sessContinuedHere : out.message, ...(out.id ? { id: out.id } : {}), ...(out.accountRefusal ? { code: out.accountRefusal } : {}) }
 }

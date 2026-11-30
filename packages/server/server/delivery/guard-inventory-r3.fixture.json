@@ -1259,6 +1259,12 @@
     ],
     "web/src/lib/streamMux.ts": [
       "d9c70cf524de3527bf81bc01a55903cb2d9b1e19a125ef5f52a8404a922a0f16"
+    ],
+    "server/server/sessions/voice-transcribe-web.ts": [
+      "c914ca80dbf5c73b8d2f793917bb4f3d4bbb71dc78e693e320bd07a115eea600",
+      "04cc9fefc01f0be29c7066e80671773efa0c4fe3b5a6045e350ad4deaf07e752",
+      "45e6ae23d415e24a85d57f77f4a826e09b6ca1c0a797165bf03487928bb7b19c",
+      "d37e0b56300409a8b2f2510f03c9cfecef6f9ba247cd83316e18f8b4b08f07a6"
     ]
   }
 }

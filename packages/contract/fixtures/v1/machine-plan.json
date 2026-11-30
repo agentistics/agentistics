@@ -1,0 +1,52 @@
+{
+  "contract": "1.5.0",
+  "kind": "machine-plan",
+  "description": "(1.5) GET /v1/machine carries the machine's `os` and its workspace's `plan` (id is an open set; the encrypted backup's quota and what is used). Each case pairs a machine with that `os` into a workspace on that plan.",
+  "cases": [
+    {
+      "plan": "free",
+      "os": "linux",
+      "expect": {
+        "status": 200,
+        "subset": {
+          "os": "linux",
+          "plan": {
+            "id": "free",
+            "backup": {
+              "quotaBytes": 2147483648
+            }
+          }
+        }
+      }
+    },
+    {
+      "plan": "pro",
+      "os": "macos",
+      "expect": {
+        "status": 200,
+        "subset": {
+          "os": "macos",
+          "plan": {
+            "id": "pro",
+            "backup": {
+              "quotaBytes": 21474836480
+            }
+          }
+        }
+      }
+    },
+    {
+      "plan": "free",
+      "os": null,
+      "expect": {
+        "status": 200,
+        "subset": {
+          "os": null,
+          "plan": {
+            "id": "free"
+          }
+        }
+      }
+    }
+  ]
+}

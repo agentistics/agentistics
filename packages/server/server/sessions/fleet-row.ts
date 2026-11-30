@@ -22,6 +22,7 @@ import type { HarnessId } from '@agentistics/core'
 import { isExternalRowId } from './external-continue'
 import { SPAWN_SPECS } from './spawn-spec'
 import { FORK_ACTION_HARNESSES } from './fork-capability'
+import { packBadgeOf, type FleetPackBadge } from './pack-badge'
 
 /**
  * Verbs the WEB cannot perform, whatever the row says.
@@ -179,6 +180,10 @@ export interface FleetActionRequest {
   ids?: string[]
   /** This prompt requests a leader handoff; record only confirmed delivery. */
   handoff?: boolean
+  /** J.7: pack ids the person attached as chips (metadata, never text). The engine's `packs.turnLine` adds one line. */
+  packs?: string[]
+  /** J.7 0.2 §B: a pack suggestion card's click — [Usar] (accepted) or [Agora não] — sent as this prompt. */
+  packAnswer?: { packId: string; accepted: boolean }
   /**
    * EXT.OPEN: the person said YES to ending an external process so its conversation continues here.
    * Without it a `prompt` to an external row answers `confirm` and changes nothing.
@@ -225,6 +230,8 @@ export interface FleetRow {
   waitingOnWorkers?: number
   /** The finished turn only reacted to a notice — see `ControlSession.afterNotice`. */
   afterNotice?: true
+  /** J.7 0.2 §C: the Agentiskills this session runs (public id/title only; absent: none, or no engine). */
+  packs?: FleetPackBadge[]
   /** Why the row is not idle — the one activity reading (`@agentistics/core` sessionActivity). */
   activeSignal?: import("@agentistics/core").ActivitySignal
   /** True for a row agentop hosts. An `external`/`closed` row carries no activity and no verbs. */
@@ -369,6 +376,7 @@ export function fleetRow(row: ControlSession, s: ControlStrings): FleetRow {
     stateLabel: row.stateLabel,
     ...(row.waitingOnWorkers ? { waitingOnWorkers: row.waitingOnWorkers } : {}),
     ...(row.afterNotice ? { afterNotice: true as const } : {}),
+    ...((p => p ? { packs: p } : {})(packBadgeOf(row.id, row.conversationId))),
     ...(row.activeSignal ? { activeSignal: row.activeSignal } : {}),
     actionable: row.actionable,
     ...(row.fell ? { fell: true } : {}),

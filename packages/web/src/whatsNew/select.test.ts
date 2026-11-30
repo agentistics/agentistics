@@ -49,12 +49,20 @@ describe('planWhatsNew', () => {
 })
 
 describe('release notes keep up with the shipped version', () => {
-  test('the shipped version has its own non-empty entry', async () => {
+  test('the shipped version has its own entry, non-empty or marked internal', async () => {
     const pkg = (await import('../../package.json')).default as { version: string }
     const notes = (await import('./releases')).RELEASES[pkg.version]
     // A release that ships without an entry announces nothing after the update (the 2.137–2.140 gap).
-    // Add the next version's entry in the release PR, before the bump lands.
-    expect((notes?.features.length ?? 0) + (notes?.fixes.length ?? 0)).toBeGreaterThan(0)
+    // Add the next version's entry in the release PR, before the bump lands. A release whose only
+    // changes are not available to anybody yet (Cloud pieces) ships an `internal: true` entry instead.
+    expect(notes).toBeDefined()
+    const lines = (notes?.features.length ?? 0) + (notes?.fixes.length ?? 0)
+    expect(lines > 0 || notes?.internal === true).toBe(true)
+  })
+  test('an internal entry announces nothing', () => {
+    const table = { '1.0.0': { features: [{ pt: 'a', en: 'a' }], fixes: [] }, '1.1.0': { features: [], fixes: [], internal: true as const } }
+    expect(releasesBetween('1.0.0', '1.1.0', table)).toEqual([])
+    expect(planWhatsNew({ current: '1.1.0', seen: '1.0.0', table })).toBeNull()
   })
   test('an update across entry-less patch versions still announces the entries in range', () => {
     const plan = planWhatsNew({ current: '2.140.3', seen: '2.136.1' })

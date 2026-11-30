@@ -24,7 +24,7 @@ import { migratePriority, subtaskDone, type Subtask, type Task, type TaskEvent }
 import type { PieceTimes } from './task-times'
 import type { TaskDetail } from './task-report'
 import { ANTIGA_AFTER_MS, isAntiga } from '../delivery/antigas'
-import { deriveStep, mergeStep, type SessionActivity, type StepRecord } from './task-live-steps'
+import { deriveStep, leaderNoteAfterHandback, mergeStep, type SessionActivity, type StepRecord } from './task-live-steps'
 
 // The stage vocabulary lives in core beside `TaskStatusDef.stage` (S0c) and is re-exported so every importer is unchanged.
 export { LIVE_STAGES }
@@ -775,8 +775,10 @@ interface Piece {
   /** Unfinished dependencies (sibling subtasks / blocking tasks) the book names. */
   dependsOn: number
   /** The task's comments (each with its own `subtaskId`) — the real data keeps a legacy piece's delivered commit in its handback comment. */
-  comments: readonly { subtaskId?: string; body: string; createdAt: string; kind?: string }[]
+  comments: readonly { subtaskId?: string; body: string; createdAt: string; kind?: string; author?: string; sessionId?: string }[]
   hasOpenChildren?: boolean
+  /** Every session filed on THIS piece (ended and historical included), by managed and conversation id — none of them is its leader. */
+  filedIds?: readonly string[]
 }
 
 /** Resolve the target carried by newer activity records and by the older human-readable detail. */
@@ -810,12 +812,14 @@ function piecesOf(d: TaskDetail, roleOf?: StoredRoleOf, includeMembers = false):
         ...(typeof s.lastSeenMs === 'number' && Number.isFinite(s.lastSeenMs) ? { seenMs: s.lastSeenMs } : {}),
         ...(s.activity ? { activity: s.activity } : {}),
       }))
+  const filedIdsOf = (subtaskId: string | null): string[] =>
+    d.sessions.filter(s => (s.subtaskId ?? null) === subtaskId).flatMap(s => s.conversationId ? [s.id, s.conversationId] : [s.id])
   const timesOf = (id: string | null) => d.subtaskRollups.find(r => r.id === id)?.times
   const subs = includeMembers ? d.subtasks : d.subtasks.filter(s => !s.parentGroupId)
   const out: Piece[] = subs.map(s => ({
     task: d.task, sub: s, status: s.status, updatedAt: s.updatedAt,
     ...(s.deliveredAt ? { deliveredAt: s.deliveredAt } : {}),
-    times: timesOf(s.id), sessions: sessionsOf(s.id),
+    times: timesOf(s.id), sessions: sessionsOf(s.id), filedIds: filedIdsOf(s.id),
     blockedReason: null,
     dependsOn: (s.blockedBy ?? []).filter(id => d.subtasks.some(x => x.id === id && !subtaskDone(x.status))).length,
     comments: d.comments,
@@ -830,7 +834,7 @@ function piecesOf(d: TaskDetail, roleOf?: StoredRoleOf, includeMembers = false):
     out.push({
       task: d.task, sub: null, status: d.task.status === 'in_review' && openChildren ? 'in_progress' : d.task.status, updatedAt: d.task.updatedAt,
       ...(d.task.deliveredAt ? { deliveredAt: d.task.deliveredAt } : {}),
-      times: timesOf(null) ?? d.times, sessions: direct,
+      times: timesOf(null) ?? d.times, sessions: direct, filedIds: filedIdsOf(null),
       blockedReason: d.task.blockedReason ?? null,
       dependsOn: (d.task.blockedBy ?? []).length,
       comments: d.comments,
@@ -1233,8 +1237,9 @@ export function buildLive(o: {
     const stepInfo = stage === 'published' || stage === 'completed' || stage === 'queue' || stage === 'blocked' ? null : (() => {
       const reported = stepOf(eventsBySubject.get(subject) ?? [], round.startedAtMs)
       const handback = p.comments.some(c => c.kind === 'handback' && (c.subtaskId ?? null) === (p.sub?.id ?? null) && (round.startedAtMs === null || (ms(c.createdAt) ?? 0) >= round.startedAtMs))
+      const leaderNote = stage === 'leader' && leaderNoteAfterHandback(p.comments.filter(c => (c.subtaskId ?? null) === (p.sub?.id ?? null)), p.filedIds ?? p.sessions.map(s => s.id))
       const derived = deriveStep({
-        stage, sinceMs: round.startedAtMs, handback,
+        stage, sinceMs: round.startedAtMs, handback, ...(leaderNote ? { leaderNote } : {}),
         sessions: (sessionStage ? (currentSession ? [currentSession] : []) : p.sessions).map(s => ({ id: s.id, live: s.live, isQa: isQaName(s), ...(s.activity ? { activity: s.activity } : {}) })),
         ...(rec ? { rec: rec as StepRecord } : {}),
       })

@@ -86,7 +86,7 @@ import { editorAllowed } from './sessions/editor-gate'
 import { limiter, RULES, rateRuleFor, tooManyRequests } from './rate-limit'
 import { resolveClientIp } from './client-ip'
 import { corsHeadersFor } from './cors'
-import { csrfVerdict } from './csrf'
+import { bodyTypeVerdict, csrfVerdict, ownOriginsOf, requestHasBody } from './csrf'
 import { applyBaselineHeaders, OPAQUE_MEDIA_CSP } from './response-policy'
 import { TRUST_PROXY, ALLOWED_ORIGINS, TLS } from './config'
 import { writeAudit } from './audit'
@@ -564,22 +564,44 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     }
 
     // ---------------------------------------------------------------------------
-    // CSRF defence in depth (see csrf.ts): rejects any unsafe method that carries a cookie without
-    // proving same-origin provenance.
+    // Request provenance (see csrf.ts): an unsafe method carrying browser headers must prove it
+    // comes from this server's own origin, cookie or not; a body must be JSON (multipart only on
+    // the upload routes). Identical in dev and in a built binary.
     // ---------------------------------------------------------------------------
     if (url.pathname.startsWith('/api/')) {
+      const origin = req.headers.get('origin')
+      const secFetchSite = req.headers.get('sec-fetch-site')
       const verdict = csrfVerdict({
         method: req.method,
-        origin: req.headers.get('origin'),
-        secFetchSite: req.headers.get('sec-fetch-site'),
-        host: url.host,
+        origin,
+        secFetchSite,
+        ownOrigins: ownOriginsOf({
+          protocol: url.protocol,
+          host: url.host,
+          tls: TLS,
+          trustProxy: TRUST_PROXY,
+          forwardedProto: req.headers.get('x-forwarded-proto'),
+        }),
         hasCookie: req.headers.has('cookie'),
         allowlist: ALLOWED_ORIGINS,
-        dev: !SERVE_STATIC,
       })
       if (!verdict.ok) {
         return new Response(JSON.stringify({ error: 'csrf_blocked' }), {
           status: 403,
+          headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+        })
+      }
+      const body = bodyTypeVerdict({
+        method: req.method,
+        pathname: url.pathname,
+        contentType: req.headers.get('content-type'),
+        hasBody: requestHasBody(req.headers),
+        hasBrowserHeaders: origin !== null || secFetchSite !== null,
+        hasAuthorization: req.headers.has('authorization'),
+      })
+      if (!body.ok) {
+        return new Response(JSON.stringify({ error: 'unsupported_media_type' }), {
+          status: 415,
           headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
         })
       }
@@ -1353,6 +1375,19 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
         const safe = safeError(err, { verbose: PROFILE === 'local' })
         console.error(safe.logLine)
         return new Response(JSON.stringify(safe.body), { status: safe.status ?? 500, headers: json })
+      }
+    }
+
+    // Agentistics Cloud pages (PV.9d). The capability guard (localShell) has already run by here.
+    if (url.pathname.startsWith('/api/cloud/')) {
+      try {
+        const [{ handleCloudRoute }, { cloudRouteDeps }] = await Promise.all([import('./cloud-routes'), import('./backup-routes')])
+        const res = await handleCloudRoute(req, url, { cors: CORS_HEADERS, peer: server.requestIP(req)?.address ?? null, origins: { allowlist: ALLOWED_ORIGINS, dev: !SERVE_STATIC } }, await cloudRouteDeps())
+        if (res) return res
+      } catch (err) {
+        const safe = safeError(err, { verbose: PROFILE === 'local' })
+        console.error(safe.logLine)
+        return new Response(JSON.stringify(safe.body), { status: safe.status ?? 500, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } })
       }
     }
 
@@ -2368,6 +2403,25 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
       const { readNativeNotes } = await import('./sessions/native-notes')
       return json({ notes: await readNativeNotes(AGENTISTICS_DATA_DIR) })
     }
+    // J.7 P1 — Agentiskills: the picker's PUBLIC catalog, and one session's suggestion cards + running packs
+    // (`packs-web.ts` projects every card to its public keys; a community build answers `community`).
+    if (url.pathname === '/api/fleet/packs/catalog' && req.method === 'GET') {
+      const load = await import('./engine/load')
+      await load.loadEngine({ log: () => {} }).catch(() => {})
+      const { packCatalogPayload } = await import('./sessions/packs-web')
+      const st = load.engineStatus()
+      const packs = load.engine()?.packs
+      return json(packCatalogPayload({ present: st.present, ...(!st.present ? { reason: st.reason } : {}), ...(packs ? { packs } : {}) }))
+    }
+    if (url.pathname === '/api/fleet/packs' && req.method === 'GET') {
+      const id = url.searchParams.get('id') ?? ''
+      const conv = url.searchParams.get('conversation') ?? ''
+      const load = await import('./engine/load')
+      await load.loadEngine({ log: () => {} }).catch(() => {})
+      const { packSessionPayload, packAnswers } = await import('./sessions/packs-web')
+      const packs = load.engine()?.packs
+      return json(packSessionPayload({ ...(packs ? { packs } : {}), ids: [id, conv].filter(Boolean), answers: packAnswers() }))
+    }
     // Every native session's filing at once (UI.UNIFY) — the fleet list's native rows read it.
     if (url.pathname === '/api/tasks/native-filings' && req.method === 'GET') {
       const { nativeFilingsAll } = await import('./sessions/task-web')
@@ -2496,6 +2550,39 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
           consumeGrant: (token, scope) => gateMod.consumeDeliveryGrant(token, { session: 'http:local', loopback: browser.loopbackPeer }, scope),
         })
         return json(out.body, out.status)
+      } catch (err) {
+        const safe = safeError(err, { verbose: false })
+        console.error(safe.logLine)
+        return json(safe.body, safe.status ?? 500)
+      }
+    }
+    // B.2 S1 (spec-on-board §8.1) — acceptance criteria of a task or one of its subtasks: `GET|POST /api/tasks/<ref>/criteria`
+    // (`agentistics_task_criteria`, `agentop task criteria`). Matched BEFORE the generic `<ref>` routes, like `/evidence`.
+    // WHO asks is the same S0d principal the evidence route resolves (proven session → owner grant → legacy browser); the
+    // door derives every role from it (a waiver role is never taken from the body).
+    const criteriaRoute = /^\/api\/tasks\/([^/]+)\/criteria$/.exec(url.pathname)
+    if (criteriaRoute && (req.method === 'POST' || req.method === 'GET')) {
+      try {
+        const criteriaRef = safeDecodePath(criteriaRoute[1]!)
+        if (criteriaRef === null) return json({ error: 'bad_path', message: 'The address contains an invalid %-escape; send the id URL-encoded.' }, 400)
+        const { taskCriteria } = await import('./sessions/task-web')
+        if (req.method === 'GET') {
+          const out = await taskCriteria(criteriaRef, { action: 'list', subtaskId: url.searchParams.get('subtaskId') ?? undefined }, { principal: { kind: 'unattributed' } })
+          return json(out, out.status)
+        }
+        const [{ resolveRequestPrincipal }, { verifySessionIdentity }, { readOwnerProofMode }, { browserFactsOf }, gateMod, { actorOf, ownerMove }] = await Promise.all([
+          import('./delivery/web'), import('./sessions/session-identity'), import('./delivery/owner-mode'), import('./delivery/browser-facts'), import('./vault/gate'), import('./delivery/principal'),
+        ])
+        const body = await req.json().catch(() => ({})) as Record<string, unknown>
+        const browser = browserFactsOf(req, server.requestIP(req)?.address ?? null, { host: url.host, allowlist: ALLOWED_ORIGINS, dev: !SERVE_STATIC })
+        const pieceKey = typeof body.subtaskId === 'string' && body.subtaskId ? body.subtaskId : criteriaRef
+        const who = await resolveRequestPrincipal(body, { pieceKey, move: ownerMove('criteria', body.action) }, {
+          verify: (id, token) => verifySessionIdentity(id, token), mode: readOwnerProofMode, browser,
+          consumeGrant: (token, scope) => gateMod.consumeDeliveryGrant(token, { session: 'http:local', loopback: browser.loopbackPeer }, scope),
+        })
+        if (!who.ok) return json(who.reply.body, who.reply.status)
+        const out = await taskCriteria(criteriaRef, body, { principal: who.principal }, typeof body.actor === 'string' ? body.actor : actorOf(who.principal))
+        return json(out, out.status)
       } catch (err) {
         const safe = safeError(err, { verbose: false })
         console.error(safe.logLine)
@@ -2893,7 +2980,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
           // 404: the id named nothing.
           if (typeof body.done === 'boolean' && Object.keys(body).filter(k => k !== 'session').length === 2) {
             const result = await mod.setSubtaskDone(body.id, body.done, guardCtx, !!sessionClaim && typeof sessionClaim === 'object' && typeof sessionClaim.id === 'string')
-            return json(result, result.ok ? 200 : 'guard' in result ? result.guard.status : (result.message === 'done_needs_session' ? 422 : 404))
+            return json(result, result.ok ? 200 : 'guard' in result ? result.guard.status : (result.message === 'done_needs_session' || result.message === 'criteria_open' || result.message === 'criteria_unverified' ? 422 : 404))
           }
           // A staged session draft (t-918cc82233): `null` clears, an object is validated HERE before
           // the write — a malformed one (no prompt, a relative cwd) is refused outright (400) rather
@@ -2948,6 +3035,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
                   || result.message === 'subtask_has_sessions'
                   || result.message === 'group_field_conflict'
                   || result.message === 'subtask_in_group'
+                  || result.message === 'criteria_open' || result.message === 'criteria_unverified'
                 ? 422
                 : 404),
           )
@@ -3065,7 +3153,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
       return json(out, out.ok ? 200
         : out.guard ? out.guard.status
         : out.message === 'unknown_status' ? 400
-        : (out.message === 'blocked_needs_reason' || out.message === 'done_needs_session' || out.message === 'open_subtasks') ? 422 : 404)
+        : (out.message === 'blocked_needs_reason' || out.message === 'done_needs_session' || out.message === 'open_subtasks' || out.message === 'criteria_open' || out.message === 'criteria_unverified') ? 422 : 404)
     }
 
     /**
@@ -3450,6 +3538,43 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
       } catch (err) {
         const safe = safeError(err, { verbose: PROFILE === 'local' })
         return new Response(JSON.stringify({ ok: false, ...safe.body }), {
+          status: safe.status ?? 500,
+          headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+        })
+      }
+    }
+
+    // CHAT.AUDIO-R2: transcribe a stored voice message on the SERVER, for a browser that could not
+    // (iOS Safari). Local `whisper` only, bounded in input, time, memory and concurrency (see
+    // voice-transcribe-web.ts); absent = `unavailable`, said in words. It has NO gate of its own: it is
+    // reached only after the global CSRF/provenance check, the capability guard (`/api/fleet/transcribe`
+    // is registered by name, localShell), the auth gate and the Host allowlist, like every fleet write.
+    // On top of that it takes a JSON body ONLY: a `text/plain` / form POST — the shapes a foreign page
+    // can send without a CORS preflight — is refused before anything is read.
+    if (url.pathname === '/api/fleet/transcribe' && req.method === 'POST') {
+      try {
+        const { parseTranscribeRequest, refusalSentence, BUSY_RETRY_AFTER_S } = await import('./sessions/voice-transcribe')
+        const json = (body: unknown, status = 200, extra: Record<string, string> = {}) => new Response(JSON.stringify(body), {
+          status,
+          headers: { ...CORS_HEADERS, ...extra, 'Content-Type': 'application/json' },
+        })
+        const type = (req.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase()
+        if (type !== 'application/json') {
+          return json({ status: 'unavailable', reason: 'bad-request', message: 'This route takes a JSON body only.' }, 415)
+        }
+        const body = await readJsonLimited<unknown>(req, 8 * 1024)
+        const parsed = body.ok ? parseTranscribeRequest(body.value) : null
+        if (!parsed) return json({ status: 'unavailable', reason: 'bad-request' }, 400)
+        const { transcribeAttachment } = await import('./sessions/voice-transcribe-web')
+        const result = await transcribeAttachment(parsed)
+        if (result.status !== 'unavailable') return json(result)
+        const answer = { ...result, message: refusalSentence(result.reason, parsed.lang) }
+        return result.reason === 'busy'
+          ? json(answer, 429, { 'Retry-After': String(BUSY_RETRY_AFTER_S) })
+          : json(answer)
+      } catch (err) {
+        const safe = safeError(err, { verbose: PROFILE === 'local' })
+        return new Response(JSON.stringify({ status: 'unavailable', reason: 'failed', ...safe.body }), {
           status: safe.status ?? 500,
           headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
         })
@@ -4435,7 +4560,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
         // - Installed-but-not-authed harnesses still route to their driver
         const requestedDriver = harness ? getChatDriver(harness as import('@agentistics/core').HarnessId) : undefined
         if (harness && requestedDriver && !requestedDriver.isAvailable()) {
-          const label = requestedDriver.label
+          const label = (await import('@agentistics/core')).HARNESS_LABELS[requestedDriver.id]
           const errBody = new TextEncoder().encode(`data: ${JSON.stringify({ error: `${label} is not installed. Install it to use it as a Nay backend.` })}
 
 `)

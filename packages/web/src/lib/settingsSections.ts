@@ -1,7 +1,7 @@
 /** Which settings sections a viewer can see. UX-only gate — the server enforces real authz. */
 export type SettingsSectionId =
   | 'preferences' | 'accessibility' | 'sessions' | 'data-sources' | 'harnesses' | 'pricing' | 'install' | 'whatsnew'
-  | 'chat' | 'browser' | 'providers' | 'memory' | 'notifications' | 'backup'
+  | 'chat' | 'browser' | 'providers' | 'memory' | 'notifications' | 'backup' | 'cloud'
 
 export type SettingsGroup = 'personal'
 
@@ -30,6 +30,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { id: 'sessions', labelEn: 'Sessions', labelPt: 'Sessões', group: 'personal' },
   { id: 'data-sources', labelEn: 'Data & sources', labelPt: 'Dados & fontes', group: 'personal' },
   { id: 'backup', labelEn: 'Backup', labelPt: 'Backup', group: 'personal' },
+  { id: 'cloud', labelEn: 'Cloud', labelPt: 'Cloud', group: 'personal' },
   { id: 'harnesses', labelEn: 'AI assistants', labelPt: 'Assistentes de IA', group: 'personal' },
   { id: 'pricing', labelEn: 'Pricing', labelPt: 'Preços', group: 'personal' },
   { id: 'install', labelEn: 'Install', labelPt: 'Instalação', group: 'personal' },
@@ -46,6 +47,8 @@ export function visibleSettingsSections(v: SettingsViewer): SettingsSection[] {
   return SETTINGS_SECTIONS.filter(s => {
     switch (s.id) {
       case 'chat': return v.localChat !== false
+      // The Cloud pairing is this machine's own (`/api/cloud`, `localShell`).
+      case 'cloud':
       case 'browser': return v.localShell !== false
       case 'memory':
       case 'providers': return v.nativeRuntime === true

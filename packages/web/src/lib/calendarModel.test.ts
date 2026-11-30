@@ -217,14 +217,31 @@ describe('a piece with no version and no estimate is placed by its start (LIVE.E
 
 describe('overduePiecesOfDay: a parked piece never counts, even on the Tudo filter', () => {
   const NOW2 = Date.parse('2026-11-17T15:00:00.000Z')
-  const mk = (status: string) => buildCalendar({
+  const mk = (status: string, stage = 'running') => buildCalendar({
     nowMs: NOW2, resets: [], records: [], tasks: [{ id: 't1', title: 'T', status: 'in_progress' }],
     subtasks: [{ id: 'a', taskId: 't1', title: 'a', status, dueDate: '2026-11-01' }],
     lives: [{
-      key: 't1/a', taskId: 't1', taskTitle: 'T', subtaskId: 'a', title: 'a', stage: 'running', startedAtMs: NOW2 - 3_600_000, stageSinceMs: NOW2 - 3_600_000,
+      key: 't1/a', taskId: 't1', taskTitle: 'T', subtaskId: 'a', title: 'a', stage, startedAtMs: NOW2 - 3_600_000, stageSinceMs: NOW2 - 3_600_000,
       harnesses: ['claude'], models: ['opus'], eta: { kind: 'none' }, stageEta: { kind: 'none' }, publishEta: { kind: 'none', reason: 'x' }, deliveredAtMs: null,
     }],
   } as never)
+  test('r2 (QA ressalva B): the red "atrasadas" chip of the day takes ONLY `late` pieces — never awaiting-validation nor estimated', () => {
+    const today = brtDay(NOW2)
+    const over = { stage: 'running' as const, overdueSinceMs: NOW2 - 86_400_000 }
+    const ps = [
+      piece({ key: 'late', ...over, late: true, overdueKind: 'late' }),
+      piece({ key: 'awaiting', ...over, stage: 'leader', late: false, overdueKind: 'awaiting-validation' }),
+      piece({ key: 'estimated', ...over, late: false, overdueKind: 'estimated' }),
+      piece({ key: 'legacy', ...over, late: false }), // an older server sends no overdueKind: the old reading stands
+    ]
+    expect(overduePiecesOfDay(today, ps, NOW2).map(p => p.key).sort()).toEqual(['late', 'legacy'])
+  })
+  test('r2: end to end — a delivered piece past its typed day (leader review) is not on the red chip; the same piece open is', () => {
+    const in_review = filterCalendar(mk('in_review', 'leader'), { tasks: 'all' }).pieces
+    expect(in_review.find(p => p.key === 't1/a')?.overdueKind).toBe('awaiting-validation')
+    expect(overduePiecesOfDay('2026-11-17', in_review, NOW2)).toHaveLength(0)
+    expect(overduePiecesOfDay('2026-11-17', filterCalendar(mk('in_progress'), { tasks: 'all' }).pieces, NOW2).map(p => p.overdueKind)).toEqual(['late'])
+  })
   test('an open piece past its due date is in the overdue block; the same piece parked is not', () => {
     expect(overduePiecesOfDay('2026-11-17', filterCalendar(mk('in_progress'), { tasks: 'all' }).pieces, NOW2)).toHaveLength(1)
     for (const s of ['ideias_adiado', 'abandoned']) expect(overduePiecesOfDay('2026-11-17', filterCalendar(mk(s), { tasks: 'all' }).pieces, NOW2)).toHaveLength(0)

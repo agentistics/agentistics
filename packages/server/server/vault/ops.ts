@@ -11,24 +11,30 @@
  *   github-config               the GitHub-backup config with the token REMOVED (`hasToken` instead)
  *   github-fetch                one GitHub REST call to the CONFIGURED repository, the token added
  *                               here; the reply is GitHub's answer (never the token)
+ *   cloud-login-start / cloud-login-par / cloud-login-exchange / cloud-login-poll / cloud-status / cloud-logout
+ *                               Agentistics Cloud pairing, run where the sealed keys are
+ *                               (cloud/ops.ts); no reply carries a code, token or private key
  *   vault-init / vault-rekey / vault-add-passphrase / vault-reset
  *                               the vault's own administration, run where the key is
  *
  * Every op validates its own inputs; an unknown op is `bad-request`. `ops.test.ts` runs each op with
  * a marker secret in the vault and asserts the marker appears in no reply and no reply body.
  */
+import { join } from 'node:path'
 import { HARNESS_ORDER, type HarnessId } from '@agentistics/core'
+import type { SealedStore } from '../cloud/identity'
 import { noteFreshSpawn } from '../sessions/harness-spawnable'
 import { grantOf, grantedRef, scrubFor, scrubWithinLimit, useRef } from './grants'
 import { buildVaultBundle, stageBundleRestore } from './bundle-io'
 import {
-  addPassphraseWrapper, destroyVault, initSentence, rekeyVault, scopeOfPurpose, setupCodeCommand, setupCodeTtyRefusal, type ProtectorId,
+  VaultRefusalError, addPassphraseWrapper, destroyVault, initSentence, rekeyVault, scopeOfPurpose, scrubFile, setupCodeCommand, setupCodeTtyRefusal, type ProtectorId,
 } from '@agentistics/vault'
 import { AGENTISTICS_DATA_DIR, DEFAULT_AGENTISTICS_DATA_DIR } from '../config'
+import { cloudDownloadDir, resolvedDataDir } from '../data-dir'
 import {
   adoptCreated, chooseAutoProtector, createVault, ensureVaultOpen, lockVault, protectorById, protectorLabel,
   refused, runMigrations, sealBytes, sentence, unlockWithGesture, vaultAudit, vaultDir, vaultExists, vaultLang,
-  vaultRole, vaultStatus, withSecret, noteVaultActivity, dropUnlockWindow,
+  vaultRole, vaultStatus, withSecret, noteVaultActivity, dropUnlockWindow, openFromFile, sealToFile, secretFs,
 } from './service'
 import {
   addPassphraseAllowed, beginAuthenticator, mintSetupCode, beginRecoveryKey, completeUnlock, confirmAuthenticator, confirmRecoveryKey,
@@ -39,7 +45,7 @@ import { setVaultOpHandler, type OpContext, type OpResult } from './socket'
 import { passwordInput, withVaultPassword } from './password-context'
 import { isUnlockMethod } from '@agentistics/vault'
 import { MAX_BODY } from './wire'
-import { realProtectorIo } from './io'
+import { realProtectorIo, realStreamFiles } from './io'
 
 type Reply = OpResult['reply']
 // Reports may be delayed by startup polling; accept at most five minutes of clock skew or delay.
@@ -99,7 +105,9 @@ async function opSeal(ctx: OpContext): Promise<OpResult> {
   // RESERVED `vault/*` purpose (review S1): the service is the only writer of its own records — a
   // same-user process that could seal `vault/totp-seed` would choose the seed, and so every future
   // authenticator code.
-  if (scopeOfPurpose(purpose) !== 'human' || purpose.startsWith('vault/')) return { reply: refused('purpose', sentence('purpose')) }
+  // The Cloud's two records are the service's own too: a caller that could seal them would choose
+  // this machine's keys, or where its credential is sent.
+  if (scopeOfPurpose(purpose) !== 'human' || purpose.startsWith('vault/') || purpose.startsWith('cloud-')) return { reply: refused('purpose', sentence('purpose')) }
   try {
     const sealed = await sealBytes(purpose, name, ctx.body)
     return { reply: { ok: true }, body: sealed }
@@ -164,6 +172,23 @@ async function opGithubFetch(ctx: OpContext, fetchImpl: typeof fetch = fetch): P
   })
   if (r.ok) return r.value
   return { reply: r.absent ? refused('absent', 'no GitHub backup is configured') : refused(r.code ?? 'locked', r.sentence ?? sentence('locked')) }
+}
+
+// ── Agentistics Cloud ───────────────────────────────────────────────────────────────────────
+
+/** The sealed files behind cloud/identity.ts (which holds no file access of its own). */
+export function cloudSealedStore(dir = resolvedDataDir()): SealedStore {
+  return {
+    dir,
+    async read(file, purpose) {
+      const r = await openFromFile(join(dir, file), purpose, purpose)
+      if (r.ok) return r.plaintext
+      if (r.absent) return null
+      throw new VaultRefusalError(r.code, r.sentence)
+    },
+    write: (file, purpose, plaintext) => sealToFile(join(dir, file), purpose, purpose, plaintext),
+    remove: file => scrubFile(secretFs(), join(dir, file)),
+  }
 }
 
 // ── the vault's own administration ──────────────────────────────────────────────────────────
@@ -435,6 +460,49 @@ export async function handleVaultOp(ctx: OpContext, deps: { fetch?: typeof fetch
     case 'seal': return opSeal(ctx)
     case 'github-config': return opGithubConfig()
     case 'github-fetch': return opGithubFetch(ctx, deps.fetch)
+    case 'cloud-login-start':
+    case 'cloud-login-par':
+    case 'cloud-login-exchange':
+    case 'cloud-login-poll':
+    case 'cloud-status':
+    case 'cloud-logout':
+    case 'cloud-account':
+    case 'cloud-consent-set': {
+      const { handleCloudOp } = await import('../cloud/ops')
+      const fetchImpl = deps.fetch
+      return { reply: await handleCloudOp(h.op, h, { store: cloudSealedStore(), ...(fetchImpl ? { fetch: (req: Request) => fetchImpl(req) } : {}) }) }
+    }
+    case 'cloud-keys-status':
+    case 'cloud-keys-setup-begin':
+    case 'cloud-keys-setup-commit':
+    case 'cloud-keys-recover':
+    case 'cloud-backup-confirm':
+    case 'cloud-backup-upload':
+    case 'cloud-backup-list':
+    case 'cloud-backup-download':
+    case 'cloud-backup-notices':
+    case 'cloud-keys-auto':
+    case 'cloud-keys-words-begin':
+    case 'cloud-keys-words-confirm':
+    case 'cloud-keys-words-toasted':
+    case 'cloud-passkey-begin':
+    case 'cloud-passkey-poll':
+    case 'cloud-passkey-paste':
+    case 'cloud-passkey-list':
+    case 'cloud-passkey-remove': {
+      const { handleCloudBackupOp } = await import('../cloud/backup-ops')
+      const fetchImpl = deps.fetch
+      return {
+        reply: await handleCloudBackupOp(h.op, h, {
+          store: cloudSealedStore(),
+          files: realStreamFiles,
+          destRoot: cloudDownloadDir(),
+          ...(fetchImpl ? { fetch: (req: Request) => fetchImpl(req) } : {}),
+          log: line => ctx.emit('out', `${line}\n`),
+          confirm: hh => _gate('cloud-backup-confirm', hh),
+        }),
+      }
+    }
     case 'vault-init': return opInit(h)
     case 'vault-rekey': return opRekey(h)
     case 'vault-add-passphrase': return opAddPassphrase(h)
@@ -456,6 +524,11 @@ export async function handleVaultOp(ctx: OpContext, deps: { fetch?: typeof fetch
 export const VAULT_OPS = [
   'fresh-spawn', 'status', 'lock', 'unlock', 'unlock-code', 'recover', 'authenticator-begin', 'authenticator-confirm',
   'recovery-begin', 'recovery-confirm', 'setup-code', 'presence-enroll', 'set-auto-lock', 'activity', 'seal', 'github-config', 'github-fetch',
+  'cloud-login-start', 'cloud-login-par', 'cloud-login-exchange', 'cloud-login-poll', 'cloud-status', 'cloud-logout', 'cloud-account', 'cloud-consent-set',
+  'cloud-keys-status', 'cloud-keys-setup-begin', 'cloud-keys-setup-commit', 'cloud-keys-recover',
+  'cloud-backup-confirm', 'cloud-backup-upload', 'cloud-backup-list', 'cloud-backup-download', 'cloud-backup-notices',
+  'cloud-keys-auto', 'cloud-keys-words-begin', 'cloud-keys-words-confirm', 'cloud-keys-words-toasted',
+  'cloud-passkey-begin', 'cloud-passkey-poll', 'cloud-passkey-paste', 'cloud-passkey-list', 'cloud-passkey-remove',
   'vault-init', 'vault-rekey', 'vault-add-passphrase', 'vault-reset',
   'personal-refs', 'personal-ref', 'personal-scrub', 'vault-bundle', 'vault-stage-bundle',
 ] as const
@@ -468,7 +541,7 @@ export function installVaultOps(): void {
   setVaultOpHandler(ctx => withVaultPassword(passwordInput(ctx.header.password), () => handleVaultOp(ctx)))
   // The CLI proves the code with each gated op (no grants on the socket: a CLI call is one action).
   setSocketGate(async (action, h) => {
-    const map: Record<string, VaultAction> = { 'lock-local': 'lock-local', rekey: 'rekey', 'add-passphrase': 'add-passphrase', reset: 'reset' }
+    const map: Record<string, VaultAction> = { 'lock-local': 'lock-local', rekey: 'rekey', 'add-passphrase': 'add-passphrase', reset: 'reset', 'cloud-backup-confirm': 'cloud-backup-confirm' }
     const a = map[action]
     if (!a) return { ok: false, code: 'bad-request', sentence: 'unknown vault action' }
     const g = await requireVaultStepUp(a, { code: codeOf(h), session: SOCKET })

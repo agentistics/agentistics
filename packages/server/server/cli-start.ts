@@ -878,12 +878,16 @@ async function stopLocal(s: CliStrings): Promise<void> {
   // The service owns this server: STOP THE UNIT. Signalling its process instead is a crash to
   // systemd, which restarts it — racing whatever this caller starts next (2026-10-04 12:22: the
   // cockpit's restart killed the unit's server and its own `nohup` copy won the data dir).
-  const { serviceOwnsServerHere, reclaimStrayServer, SERVER_UNIT } = await import('./server-ownership-io')
+  const { serviceOwnsServerHere, reclaimStrayServer, stopServerUnit } = await import('./server-ownership-io')
   if (await serviceOwnsServerHere()) {
-    await sh(['systemctl', '--user', 'stop', SERVER_UNIT])
+    // systemd on Linux, launchd (bootout) on macOS — never systemctl where it does not exist.
+    await stopServerUnit()
     await reclaimStrayServer()
     for (let i = 0; i < 20; i++) { if (!(await isServerRunning())) return; await sleep(150) }
-    return
+    // Still answering on macOS: a server that runs OUTSIDE the LaunchAgent (started detached
+    // because launchd could not be asked) — fall through and stop it by its own pid. Linux keeps
+    // its old answer: the unit was stopped, and a kill there races systemd.
+    if (process.platform !== 'darwin') return
   }
   const targets = planLocalStop({
     listeners: await listeningServerPids(),
@@ -1369,6 +1373,45 @@ async function captureOutput<T>(fn: () => Promise<T>): Promise<{ value: T; text:
   const chunks: string[] = []
   const value = await divertOutput(chunk => { chunks.push(chunk) }, fn)
   return { value, text: chunks.join('') }
+}
+
+// ── PV.9d: Agentistics Cloud in the cockpit ─────────────────────────────────────────────────
+// This process is a vault CLIENT, like `agentop cloud`: it asks the service and holds no key.
+
+const CLOUD_TTL_MS = 60_000
+let cloudCache: { at: number; lang: string; value: import('./cloud/cockpit').CockpitCloud | undefined } | null = null
+
+/** Undefined where no Cloud URL is set (there is no default): the cockpit then draws no row. */
+async function cockpitCloud(lang: 'en' | 'pt', now = Date.now()): Promise<import('./cloud/cockpit').CockpitCloud | undefined> {
+  if (cloudCache && cloudCache.lang === lang && now - cloudCache.at < CLOUD_TTL_MS) return cloudCache.value
+  const { resolveCloudUrl } = await import('./cloud/url')
+  const { cockpitCloudLine } = await import('./cloud/cockpit')
+  const { cloudCliIo } = await import('./vault/client')
+  const url = resolveCloudUrl(process.env, await readPreferences())
+  const value = url.ok
+    ? cockpitCloudLine(await cloudCliIo().ask({ op: 'cloud-status' }).catch(() => null) as Parameters<typeof cockpitCloudLine>[0], lang)
+    : undefined
+  cloudCache = { at: now, lang, value }
+  return value
+}
+
+/** The device flow (`agentop cloud login --device`), every line handed to `out`. Resolves its exit code. */
+async function cockpitCloudSignIn(out: (line: string) => void): Promise<number> {
+  const [{ runCloud }, { cloudCliIo }, { autoBackupAfterLogin }, { autoBackupIo, githubRepoName }, { readGithubConfig }, { runAsync }] = await Promise.all([
+    import('./cli-cloud'), import('./vault/client'), import('./cloud/auto-backup'), import('./cloud/auto-backup-io'),
+    import('./backup/github-store'), import('./macos-processes-io'),
+  ])
+  const io = cloudCliIo()
+  // The capabilities the cloud modules are handed: they open no file and spawn nothing of their own.
+  const host = { readPreferences, writePreferences, readGithubConfig, run: runAsync, execPath: process.execPath, script: process.argv[1] }
+  try {
+    return await runCloud(['login', '--device'], {
+      ...io, prefs: readPreferences, out, err: out, githubRepo: () => githubRepoName(readGithubConfig),
+      afterLogin: async () => { await autoBackupAfterLogin({ ...autoBackupIo(host, io.ask), out, interactive: false }) },
+    })
+  } finally {
+    cloudCache = null
+  }
 }
 
 /**
@@ -3234,6 +3277,7 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
         // which depends on swap pressure the screen has no way to know about.
         ...(await memoryStatus()),
         archiveMode: await currentArchiveMode(),
+        ...(await cockpitCloud(lang === 'pt' ? 'pt' : 'en').then(cloud => (cloud ? { cloud } : {})).catch(() => ({}))),
         ...(await sessionViewPref()),
         mouse,
         sessionPollMs,
@@ -3280,9 +3324,16 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
         const { serviceOwnsServerHere, startServerUnit } = await import('./server-ownership-io')
         if (await serviceOwnsServerHere()) {
           const r = await startServerUnit()
-          if (!r.ok) return { ok: false, message: r.message }
+          if (r.ok) {
+            const hint = (await archivePending()) ? ` · ${s.archiveUnsetHint}` : ''
+            return { ok: true, message: `${s.startedBg} http://localhost:${WEB_PORT}${hint}` }
+          }
+          // The service manager could not be asked at all (none installed here, no user bus): run
+          // the server detached instead of showing the person a raw "executable not found".
+          if (!r.unreachable) return { ok: false, message: r.message }
+          startBackground()
           const hint = (await archivePending()) ? ` · ${s.archiveUnsetHint}` : ''
-          return { ok: true, message: `${s.startedBg} http://localhost:${WEB_PORT}${hint}` }
+          return { ok: true, message: `${s.startedBg} http://localhost:${WEB_PORT} · ${s.startedDetachedNoManager}${hint}` }
         }
       }
       startBackground()
@@ -3564,6 +3615,12 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
       } catch {
         // Deliberately silent — see above.
       }
+    },
+
+    async cloudSignIn(): Promise<ActionResult> {
+      let last = ''
+      const code = await cockpitCloudSignIn(line => { last = line; publishLines([line]) })
+      return { ok: code === 0, message: last }
     },
 
     async setLang(next: CliLang): Promise<void> {
@@ -4320,19 +4377,21 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
     async finishTask(task: string, done: boolean): Promise<ActionResult> {
       const s = S()
       if (!task) return { ok: false, message: s.sessNoTask }
-      const current = (await readPreferences()).finishedTasks ?? []
-      const next = done
-        ? (current.includes(task) ? current : [...current, task])
-        : current.filter(t => t !== task)
-      await writePreferences({ finishedTasks: next })
-      if (done) {
-        const { markTask } = await import('./sessions/task-web')
-        // S2a: a finish that would raise the piece past the guard is REFUSED by the store (the result says why); the
-        // cockpit's own `finishedTasks` hide switch above is a view preference, not an authorization.
-        const { unattributedContext } = await import('./delivery/guard')
-        await markTask(task, 'done', 'cockpit', { guard: unattributedContext() }).catch(() => false)
-      }
-      return { ok: true, message: done ? s.sessTaskFinished(task) : s.sessTaskReopened(task) }
+      // B.2 S1 door e (AC-20): the board answers first; an open criterion is said with its keys and the task is NOT hidden
+      // as finished. The one implementation lives in `finish-task-outcome.ts` so its behaviour is tested, not grepped.
+      const { finishTaskOnBoard } = await import('./sessions/finish-task-outcome')
+      return finishTaskOnBoard(task, done, {
+        markDone: async t => {
+          const { markTask } = await import('./sessions/task-web')
+          // S2a: a finish that would raise the piece past the guard is REFUSED by the store (the result says why); the
+          // cockpit's own `finishedTasks` hide switch is a view preference, not an authorization.
+          const { unattributedContext } = await import('./delivery/guard')
+          return markTask(t, 'done', 'cockpit', { guard: unattributedContext() })
+        },
+        finished: async () => (await readPreferences()).finishedTasks ?? [],
+        setFinished: async next => { await writePreferences({ finishedTasks: next }) },
+        say: { criteriaOpen: s.sessTaskCriteriaOpen, finished: s.sessTaskFinished, reopened: s.sessTaskReopened },
+      })
     },
 
     /**

@@ -49,7 +49,7 @@ export function agentUsePatch(saved: AgentUseDraft, draft: AgentUseDraft): { age
   return Object.keys(patch).length ? patch : null
 }
 
-const DAY_LONG: Record<AgentDay, { pt: string; en: string }> = {
+export const DAY_LONG: Record<AgentDay, { pt: string; en: string }> = {
   mon: { pt: 'Segunda', en: 'Monday' }, tue: { pt: 'Terça', en: 'Tuesday' }, wed: { pt: 'Quarta', en: 'Wednesday' },
   thu: { pt: 'Quinta', en: 'Thursday' }, fri: { pt: 'Sexta', en: 'Friday' }, sat: { pt: 'Sábado', en: 'Saturday' }, sun: { pt: 'Domingo', en: 'Sunday' },
 }

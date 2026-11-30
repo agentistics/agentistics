@@ -1,0 +1,28 @@
+{
+  "contract": "1.6.0",
+  "kind": "machine-refused",
+  "description": "(1.6) What the account, computers and consent calls refuse: a token without its DPoP proof, a revoked machine, and another workspace's data (a machine's credential names one workspace and one machine: another person's computer, in their own workspace, sees only its own).",
+  "operations": [
+    "getAccount",
+    "listComputers",
+    "getConsent",
+    "setConsent"
+  ],
+  "missingProof": {
+    "status": 401,
+    "error": "invalid_dpop_proof"
+  },
+  "revoked": {
+    "status": 401,
+    "error": "invalid_token"
+  },
+  "otherWorkspace": {
+    "computers": [
+      {
+        "name": "Other workspace laptop",
+        "thisMachine": true
+      }
+    ],
+    "email": "other@example.com"
+  }
+}

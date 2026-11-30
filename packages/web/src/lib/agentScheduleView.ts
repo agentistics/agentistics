@@ -125,4 +125,9 @@ export function scheduleProblem(s: AgentSchedule, lang: Lang): string | null {
   return null
 }
 
-export const sameSchedule = (a: AgentSchedule | undefined, b: AgentSchedule | undefined): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+/** Canonical form: days in display order, fields in one order — painting a day off and on again is not a change. */
+const canonical = (s: AgentSchedule | undefined) => s ? {
+  enabled: s.enabled, maxWeeklyPct: s.maxWeeklyPct,
+  days: AGENT_DAYS.filter(d => s.days[d]).map(d => { const x = s.days[d]!; return [d, x.windows.map(w => [w.from, w.to]), x.maxDailyPct, x.allDay === true] }),
+} : null
+export const sameSchedule = (a: AgentSchedule | undefined, b: AgentSchedule | undefined): boolean => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b))

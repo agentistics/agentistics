@@ -127,6 +127,8 @@ function harness(over: Partial<World> = {}, extra: Partial<DeliveryDeps> = {}) {
         if (!t) throw new Error('gh: HTTP 404')
         return JSON.stringify({ ref: `refs/tags/${t.name}`, object: { sha: t.commit.sha, type: 'commit' } })
       }
+      // gh api --paginate repos/<o>/<r>/git/matching-refs/tags/v: every release ref, in GitHub's own shape (QUADRO.ESTADO-REAL).
+      if (a.includes('/git/matching-refs/tags/')) return JSON.stringify(w.tags.map(t => ({ ref: `refs/tags/${t.name}`, object: { sha: t.commit.sha, type: 'commit' } })))
       if (a.includes('/tags')) return JSON.stringify(w.tags)
       if (a.includes('/compare/') && a.includes('...main')) return JSON.stringify({ status: w.onMain })
       if (a.includes('/compare/')) return JSON.stringify({ status: w.notContained?.some(s => a.includes(`/compare/${s}...`)) ? 'diverged' : 'ahead' })
@@ -3010,5 +3012,60 @@ describe('S2a r7 notes — a refused piece never aborts the rest of a reconcile 
     const other = await viaService(new Error('boom /secret/path'))
     expect(other.status).toBe(500)
     expect(JSON.stringify(other.body)).not.toContain('/secret/path')
+  })
+})
+
+describe('B.2 S1 — AC-24: the piece criteria are gated at the ENTRY to pr_merge (D-19)', () => {
+  test('an open criterion refuses revisao_lider → pr_merge: the phase stays, a notice comment names the keys; met/waived advances', async () => {
+    let open: Array<{ key: string }> = [{ key: 'AC-2' }, { key: 'AC-5' }]
+    const h = harness({}, { criteria: { pending: async () => open } })
+    await walkToQa(h.svc)
+    expect((await h.svc.transition('s1', 'revisao_lider', { verdict: 'APROVADO', findings: 'ok' }, 'qa')).ok).toBe(true)
+    const refused = await h.svc.transition('s1', 'pr_merge', { reviewedSha: 'abc123' }, 'leader')
+    expect(refused.ok).toBe(false)
+    expect(!refused.ok && refused.code).toBe('criteria_open')
+    expect(!refused.ok && refused.missing).toEqual(['AC-2', 'AC-5'])
+    expect((await h.svc.get('s1'))!.phase).toBe('revisao_lider')
+    expect(h.calls.comments.some(c => c.includes('criteria_open') && c.includes('AC-2') && c.includes('AC-5'))).toBe(true)
+    open = []
+    expect((await h.svc.transition('s1', 'pr_merge', { reviewedSha: 'abc123' }, 'leader')).ok).toBe(true)
+    expect((await h.svc.get('s1'))!.phase).toBe('pr_merge')
+  })
+  test('AC-22: done is agentic — criteria met, QA by another model, leader review, publicado → board done with no owner act; a failing QA goes to ajuste', async () => {
+    const h = harness({}, { criteria: { pending: async () => [] } })
+    await walkToQa(h.svc)
+    expect((await h.svc.transition('s1', 'revisao_lider', { verdict: 'APROVADO', findings: 'ok' }, 'qa')).ok).toBe(true)
+    expect((await h.svc.get('s1'))!.gates['qa-modelo']!.evidence).toMatchObject({ authorModel: 'claude-opus-5-5', qaModel: 'claude-sonnet-5-5' })
+    expect((await h.svc.transition('s1', 'pr_merge', { reviewedSha: 'abc123' }, 'leader')).ok).toBe(true)
+    expect((await h.svc.merge('s1', 'leader')).ok).toBe(true)
+    h.advance(61_000)
+    h.w.releaseRuns = [{ databaseId: 1, status: 'completed', conclusion: 'success', headSha: 'merge1' }]
+    h.w.tags = [{ name: 'v2.200.8', commit: { sha: 'tagsha' } }]
+    await h.svc.tick()
+    expect((await h.svc.get('s1'))!.phase).toBe('publicado')
+    expect(h.calls.status.at(-1)!.phase).toBe('publicado') // the host projects publicado onto the board's `done`
+    expect(h.calls.owner.filter(o => o.kind === 'decisao')).toEqual([])
+  })
+  test('AC-22: a failing QA returns the piece to ajuste, never to done', async () => {
+    const back = harness({}, { criteria: { pending: async () => [] } })
+    await walkToQa(back.svc)
+    expect((await back.svc.transition('s1', 'ajuste', { verdict: 'REPROVADO', findings: 'AC-2 print missing' }, 'qa')).ok).toBe(true)
+    expect((await back.svc.get('s1'))!.phase).toBe('ajuste')
+  })
+  test('QA S4: a criteria read that FAILS keeps the piece out of pr_merge (fail closed), and a later good read lets it in', async () => {
+    let broken = true
+    const h = harness({}, { criteria: { pending: async () => { if (broken) throw new Error('book unreadable'); return [] } } })
+    await walkToQa(h.svc)
+    expect((await h.svc.transition('s1', 'revisao_lider', { verdict: 'APROVADO', findings: 'ok' }, 'qa')).ok).toBe(true)
+    const refused = await h.svc.transition('s1', 'pr_merge', { reviewedSha: 'abc123' }, 'leader')
+    expect(!refused.ok && [refused.status, refused.code]).toEqual([503, 'criteria_unreadable'])
+    expect((await h.svc.get('s1'))!.phase).toBe('revisao_lider')
+    broken = false
+    expect((await h.svc.transition('s1', 'pr_merge', { reviewedSha: 'abc123' }, 'leader')).ok).toBe(true)
+  })
+  test('without the criteria dependency (or with none open) the flow is exactly as before', async () => {
+    const h = harness()
+    await toPrMerge(h)
+    expect((await h.svc.get('s1'))!.phase).toBe('pr_merge')
   })
 })

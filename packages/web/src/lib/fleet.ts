@@ -126,6 +126,8 @@ export interface FleetRow {
   conversationBlind?: string
   attachCommand: string
   verbs: FleetVerb[]
+  /** J.7 0.2 §C: the Agentiskills this session runs (public id/title only). Absent: none, or no engine. */
+  packs?: { packId: string; title: string; done: boolean }[]
 }
 
 export interface FleetPayload {
@@ -268,6 +270,10 @@ export interface FleetState {
     force?: boolean
     /** EXT.OPEN: yes to ending an external process so its conversation continues here. */
     confirm?: boolean
+    /** J.7: the Agentiskills (pack ids) the person attached as chips — message METADATA, never prompt text. */
+    packs?: string[]
+    /** J.7 0.2 §B: a suggestion card's [Usar] (accepted) / [Agora não] click, sent as this prompt. */
+    packAnswer?: { packId: string; accepted: boolean }
   }) => Promise<{ ok: boolean; message: string; id?: string; confirm?: boolean; failure?: 'prompt' | 'ended' | 'unconfirmed'; action?: { kind: 'update-harness'; harness: string; need: string }; memoryBudget?: true; held?: true; queuedId?: string }>
 }
 
@@ -774,4 +780,13 @@ export function fleetIndex(rows: readonly FleetRow[]): Map<string, FleetRow> {
 
 export function useFleetIndex(rows: readonly FleetRow[]): Map<string, FleetRow> {
   return useMemo(() => fleetIndex(rows), [rows])
+}
+
+/**
+ * J.7 0.2 §C: the Agentiskills a row runs, read off the shared fleet snapshot (the sidebar and Live badge). A plain read
+ * during render: every surface that draws a row already re-renders on the fleet emit. Absent: none / no engine.
+ */
+export function fleetPacksOf(id: string): FleetRow['packs'] {
+  const row = snapshot.sessions.find(r => r.id === id || r.conversationId === id)
+  return row?.packs && row.packs.length > 0 ? row.packs : undefined
 }

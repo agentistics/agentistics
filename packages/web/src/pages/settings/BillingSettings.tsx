@@ -556,7 +556,7 @@ export function BillingAccountsPanel({ catalog }: { catalog?: readonly { id: str
                 <span style={{ ...L, marginTop: 18 }}>{pt ? 'Quando os agentes podem usar' : 'When agents may use it'}</span>
                 <div data-account-schedule style={{ minWidth: 0 }}>
                   <AgentScheduleEditor draft={agentDraft.schedule} onChange={schedule => setAgentDraft({ ...agentDraft, schedule })} who={row.title}
-                    view={row.account.agentUse} lang={ctx.lang} isMobile={isMobile} muted={!agentDraft.enabled || agentDraft.override} />
+                    view={row.account.agentUse} lang={ctx.lang} isMobile={isMobile} muted={!agentDraft.enabled || agentDraft.override} overridden={agentDraft.enabled && agentDraft.override} />
                 </div>
               </div>
             )}

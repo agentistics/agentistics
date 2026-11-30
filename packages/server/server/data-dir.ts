@@ -17,7 +17,7 @@
  *  - under test with `AGENTISTICS_DIR` pointing AT the real default, it REFUSES (throws). An
  *    explicit choice that lands on the owner's store is the leak spelled out, not an override.
  */
-import { join, resolve } from 'path'
+import { basename, join, resolve } from 'path'
 
 export interface DataDirInputs {
   env: Record<string, string | undefined>
@@ -59,4 +59,50 @@ export function resolveDataDir({ env, home, ownerHome, makeTemp }: DataDirInputs
     return { dir: explicit, isolated: false }
   }
   return { dir: makeTemp(), isolated: true }
+}
+
+// ── the sealed files of Agentistics Cloud ───────────────────────────────────────────────────
+// Their names, paths and backup prefixes are built HERE and nowhere else.
+
+export type CloudSealedKind = 'identity' | 'credential' | 'backup'
+export const CLOUD_SEALED_KINDS: readonly CloudSealedKind[] = ['identity', 'credential', 'backup']
+
+/** The vault purpose of one record; its file name and backup prefix derive from it. */
+export function cloudPurpose<K extends CloudSealedKind>(kind: K): `cloud-${K}` {
+  return `cloud-${kind}`
+}
+
+export function cloudSealedName(kind: CloudSealedKind): string {
+  return `${cloudPurpose(kind)}.sealed`
+}
+
+/** PURE. Home-relative prefix for the backup plan and the restore hints. The trailing dot covers
+ *  the sealed file and its crash leftovers, nothing else. */
+export function cloudBackupPrefix(kind: CloudSealedKind): string {
+  return `${basename(defaultDataDir(''))}/${cloudPurpose(kind)}.`
+}
+
+let processDir: string | undefined
+
+/** `config.ts` hands over the data dir it resolved, once. */
+export function rememberDataDir(dir: string): void {
+  processDir = dir
+}
+
+/** The data dir this process resolved. Needs `config.ts` loaded; never guesses a location. */
+export function resolvedDataDir(): string {
+  if (processDir === undefined) throw new Error('the data dir is not resolved yet: import config first')
+  return processDir
+}
+
+/** Home-relative prefix of the consolidated sessions, as a backup manifest names them. */
+export const SESSIONS_BACKUP_PREFIX = `${basename(defaultDataDir(''))}/sessions/`
+
+/** Where a Cloud restore puts what it downloads: beside the local backups. */
+export function cloudDownloadDir(dir = resolvedDataDir()): string {
+  return join(dir, 'backups')
+}
+
+export function cloudSealedPath(kind: CloudSealedKind, dir = resolvedDataDir()): string {
+  return join(dir, cloudSealedName(kind))
 }

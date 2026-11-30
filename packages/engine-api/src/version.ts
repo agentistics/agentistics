@@ -262,7 +262,15 @@
  * with `fleet.stop` — so it appears among the ended sessions and reopens with its whole conversation. Additive only: a
  * host that predates it offers no such member, and an engine built against 1.30 never asks.
  */
-export const ENGINE_API_VERSION = '1.31.0'
+/**
+ * 1.32.0 — J.5 D1/D3 (capability packs): `EngineManifest.packs` (id + when, the opaque briefing block),
+ * `Engine.packs` (`catalog()`, `turnLine(ids, lang)`, `check(text)`) and the `pack` verb (`agentop pack check|catalog`).
+ * The packs' TEXT never crosses this contract: it is served by the engine's own MCP tool to a verified session.
+ * Additive only: a 1.31 engine declares none; a 1.32 engine on a 1.31 host still serves its MCP tools there.
+ * Same minor (D1b, not shipped yet): `EnginePacks.userTurn / activeAll / suggestions`, `EnginePackCatalogEntry.stages`,
+ * `EnginePackActive`, and the host's optional `sessionMode(id)` (the engine refuses pack suggestions without it).
+ */
+export const ENGINE_API_VERSION = '1.32.0'
 
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 

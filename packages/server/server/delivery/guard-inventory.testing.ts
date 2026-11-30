@@ -39,8 +39,13 @@ export interface ReachInventory { base: string; writers: Record<string, string[]
  * fsync dir) became the ONE primitive for non-regenerable state; 13 modules dropped their own writeFile+rename for it,
  * so the repo-wide raw-writer count shrinks. Its own sites (and `sessions/native-notes.ts` as a new importer) are the
  * only entries added; the ceiling stays shrink-only from here.
+ *
+ * VOICE TRANSCRIPTION admission (2026-11-29, CHAT.AUDIO-R2 r2b, QA r2 blocker 4, recorded on s-e783e1d509):
+ * `server/sessions/voice-transcribe-web.ts` runs a local speech model over a chat attachment. Its four sites are
+ * exactly mkdtemp + copyFile + rm of its OWN private temp dir and the one argv-only `spawn` of ffprobe/whisper;
+ * it reaches no book (reach growth: none). The same single module is the one helper and module entry added.
  */
-export const R3_INVENTORY_DIGEST = 'dee4359bc03ab38aecad71c671136b768f9cd4a68c876137939e91c3fb9cd513'
+export const R3_INVENTORY_DIGEST = '646da09e737ab734c42c32d8e8a0087baada30475e8d13c28efed175bbcb566d'
 export function r3Inventory(): ReachInventory {
   const text = readFileSync(join(import.meta.dir, 'guard-inventory-r3.fixture.json'), 'utf8')
   if (digest(text) !== R3_INVENTORY_DIGEST) throw new Error('Historical guard inventory changed: the S2a r3 ceiling is pinned; a writer or a book reference may disappear, never be added')
@@ -67,10 +72,10 @@ export function liveInventory(pkgs: string): { writers: Record<string, string[]>
   return { writers, reach, modules }
 }
 
-/** Independently pinned r3 source ceiling. Capability-bearing modules may disappear, never grow. */
+/** Independently pinned r3 source ceiling. Capability-bearing modules may disappear, never grow (one admission: VOICE TRANSCRIPTION, above). */
 export function moduleCeiling(): Record<string, string[]> {
   const text = readFileSync(join(import.meta.dir, 'guard-modules.fixture.json'), 'utf8')
-  if (digest(text) !== 'c4e921341b5f3e5f2b4f18db5abba3de3bf45c8a0d80286baed4843e933666b9') throw new Error('Historical module capability inventory changed: shrink only')
+  if (digest(text) !== '90da2c2b743aac35fd7fa1b201236eb2bfa3127481cc8cdecf70a493a76e9b05') throw new Error('Historical module capability inventory changed: shrink only')
   return JSON.parse(text).modules
 }
 
@@ -98,9 +103,9 @@ export function helperInventory(sources: Readonly<Record<string, string>>, base 
   return Object.fromEntries([...edges].filter(([, imports]) => imports.some(p => capable.has(p))).map(([rel]) => [rel, ['raw-writer-helper']]))
 }
 
-/** r5 pins existing helper reuse independently; new importers must never be added to this ceiling. */
+/** r5 pins existing helper reuse independently; new importers must never be added to this ceiling (one admission: VOICE TRANSCRIPTION, above). */
 export function helperCeiling(): Record<string, string[]> {
   const text = readFileSync(join(import.meta.dir, 'guard-helpers.fixture.json'), 'utf8')
-  if (digest(text) !== '05c419527eb7dba385080c9c532ef50eb79715041e72e97ede723735b3bdbbd5') throw new Error('Historical raw-writer helper inventory changed: shrink only')
+  if (digest(text) !== '1bf3fd60e398b2d2c470018b2367457cb4108b5f5204772c291c483ca07621a4') throw new Error('Historical raw-writer helper inventory changed: shrink only')
   return JSON.parse(text)
 }

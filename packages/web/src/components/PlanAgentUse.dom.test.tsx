@@ -37,7 +37,7 @@ beforeAll(async () => {
       return new Promise<Response>((resolve, reject) => { finishPatch = resolve; failPatch = reject })
     }
     if (path === '/api/plan-limits') return Response.json({ limits: [reading('acc_work'), reading('default')],
-      registered: [{ harness: 'codex', account: 'acc_pending', plan: 'Plus', accountLabel: 'Codex CLI #2' }],
+      registered: [{ harness: 'codex', account: 'acc_pending', plan: 'Plus', accountLabel: 'Codex #2' }],
       budgets: available ? [{ harness: 'claude', account: 'acc_work', accountLabel: 'Work' }] : [],
       hiddenFromAgents: available ? [] : [{ harness: 'claude', account: 'acc_work', accountLabel: 'Work' }],
     })
@@ -81,7 +81,7 @@ describe('Plan usage account availability', () => {
     expect(document.querySelectorAll('[data-plan-usage-card]')).toHaveLength(3)
     expect(document.body.textContent).toContain("Agents won't use this account")
     expect(document.body.textContent).toContain('Claude Code · Work')
-    expect(document.body.textContent).toContain('Codex CLI #2')
+    expect(document.body.textContent).toContain('Codex #2')
     expect(patches).toEqual([])
   })
   test('saves through the existing account API, updates optimistically and keeps the card', async () => {

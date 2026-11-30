@@ -1,3 +1,4 @@
+import { HARNESS_CATALOG } from './harnessCatalog'
 import { format, parseISO } from 'date-fns'
 import { isLocalModelId, isUnpricedRouteId, LOCAL_MODEL_PRICE } from './local-models'
 export interface DailyActivity {
@@ -65,15 +66,9 @@ export const NATIVE_HARNESS_ID = 'agentistics' as const
 /** Every harness a SURFACE may show: the adapters plus the native one. `HarnessId` stays the ADAPTER set. */
 export type SurfaceHarnessId = HarnessId | typeof NATIVE_HARNESS_ID
 
+/** Display names: read from the harness catalog (`harnessCatalog.ts`), the one place an assistant is named. */
 export const HARNESS_LABELS: Record<SurfaceHarnessId, string> = {
-  claude: 'Claude Code',
-  codex: 'Codex CLI',
-  gemini: 'Gemini CLI',
-  copilot: 'Copilot CLI',
-  antigravity: 'Antigravity',
-  kimi: 'Kimi Code',
-  opencode: 'OpenCode',
-  hermes: 'Hermes',
+  ...(Object.fromEntries((Object.keys(HARNESS_CATALOG) as HarnessId[]).map(id => [id, HARNESS_CATALOG[id].label])) as Record<HarnessId, string>),
   agentistics: 'Agentistics',
 }
 

@@ -24,6 +24,7 @@
  * a refactor fails the build rather than shipping a leak.
  */
 import { HARNESS_ORDER, type HarnessId } from '@agentistics/core'
+import { cloudBackupPrefix } from '../data-dir'
 
 export type BackupLayer = 'metrics' | 'repos' | 'archive' | 'raw'
 
@@ -95,7 +96,7 @@ export const HARNESS_SECRETS: Record<HarnessId, ExcludeRule[]> = {
     {
       pattern: '.codex/auth.json', match: 'prefix', reason: 'secret',
       restoreWith: 'codex login',
-      why: 'Codex CLI credentials, including the id token whose payload carries the tier.',
+      why: 'Codex credentials, including the id token whose payload carries the tier.',
     },
   ],
   gemini: [
@@ -107,7 +108,7 @@ export const HARNESS_SECRETS: Record<HarnessId, ExcludeRule[]> = {
     {
       pattern: '.gemini/gemini-credentials.json', match: 'prefix', reason: 'secret',
       restoreWith: 'gemini  (sign in on first run)',
-      why: 'A second Gemini credential file the oauth_creds rule does not reach — verified present on a real machine.',
+      why: 'A second Gemini CLI credential file the oauth_creds rule does not reach — verified present on a real machine.',
     },
     {
       pattern: '.gemini/google_accounts.json', match: 'prefix', reason: 'secret',
@@ -119,7 +120,7 @@ export const HARNESS_SECRETS: Record<HarnessId, ExcludeRule[]> = {
     {
       pattern: '.copilot/token', match: 'contains', reason: 'secret',
       restoreWith: 'copilot  (sign in on first run)',
-      why: 'Copilot CLI token files.',
+      why: 'Copilot token files.',
     },
     {
       pattern: '.copilot/mcp-oauth-config', match: 'prefix', reason: 'secret',
@@ -190,6 +191,23 @@ const CROSS_HARNESS_SECRETS: ExcludeRule[] = [
     why: 'The GitHub PAT used to upload versioned backups (github-store.ts, sealed by the vault). A backup-'
       + 'configuration file holding a key and living where the backups live is exactly what this '
       + 'table exists to keep out of an archive.',
+  },
+  {
+    pattern: cloudBackupPrefix('identity'), match: 'prefix', reason: 'secret',
+    restoreWith: 'agentop cloud login',
+    why: 'The machine keys paired with Agentistics Cloud (cloud/identity.ts, sealed by the vault). A copy '
+      + 'would let a second machine answer as this one; a new machine generates its own and pairs again.',
+  },
+  {
+    pattern: cloudBackupPrefix('credential'), match: 'prefix', reason: 'secret',
+    restoreWith: 'agentop cloud login',
+    why: 'The Cloud refresh token (cloud/identity.ts, sealed by the vault), bound to this machine\'s key.',
+  },
+  {
+    pattern: cloudBackupPrefix('backup'), match: 'prefix', reason: 'secret',
+    restoreWith: 'agentop cloud keys recover',
+    why: 'The backup private key and this device\'s sender key (cloud/backup-keys.ts, sealed by the vault). '
+      + 'A new machine opens the key again with the 24 recovery words and makes a sender key of its own.',
   },
   {
     // The TRAILING SLASH matters: `.agentistics/accounts.json` (the registry, in ALWAYS) must not match.

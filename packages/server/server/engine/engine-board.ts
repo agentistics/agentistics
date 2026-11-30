@@ -80,7 +80,8 @@ export function createEngineBoard(d: BoardDeps): EngineBoard {
       const r = await d.markTask(ref, s.status, s.actor, { ...(s.reason ? { reason: s.reason } : {}), ...(s.blockedBy ? { blockedBy: s.blockedBy } : {}), ...(s.allowOpenSubtasks === true ? { allowOpenSubtasks: true } : {}) })
       if (r.ok) return ok(r)
       const m = r.message ?? 'refused'
-      return no(m === 'unknown_status' ? 400 : m === 'blocked_needs_reason' || m === 'done_needs_session' || m === 'open_subtasks' || (r as { guard?: unknown }).guard ? 422 : 404, m, r)
+      // B.2 S1: `criteria_open` / `criteria_unverified` are refusals of the move (422, with their keys in the body), never a 404.
+      return no(m === 'unknown_status' ? 400 : m === 'blocked_needs_reason' || m === 'done_needs_session' || m === 'open_subtasks' || m === 'criteria_open' || m === 'criteria_unverified' || (r as { guard?: unknown }).guard ? 422 : 404, m, r)
     }),
     claim: (ref, c) => guarded(async () => {
       const r = c.release

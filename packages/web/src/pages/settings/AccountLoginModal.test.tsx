@@ -87,7 +87,7 @@ for (const width of [390, 1440]) for (const lang of ['pt', 'en'] as const) {
       const bound: RootRowView = { harness: 'codex', status: 'bound', root: '/root', label: 'person@example.test', plan: 'Pro' }
       const html = render({ bound })
       expect(html).toContain(t.done)
-      expect(html).toContain('Codex CLI · person@example.test')
+      expect(html).toContain('Codex · person@example.test')
       expect(html).toContain('Pro')
       expect(html).toContain(t.finish)
       expect(html).not.toContain(t.copyLink)

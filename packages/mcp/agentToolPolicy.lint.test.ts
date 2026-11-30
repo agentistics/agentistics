@@ -7,10 +7,11 @@ import {
   AGENT_TOOL_POLICY,
   D_DIRECT_UNTIL_P2,
   NEVER_PREFERENCE_KEYS,
+  NEVER_ROUTES,
   neverRouteFor,
   type AgentToolName,
 } from '@agentistics/core'
-import { routeCapability } from '../server/server/capability-guard'
+import { explicitRouteCapability, routeCapability } from '../server/server/capability-guard'
 
 /**
  * The policy table is only worth something if it cannot drift from the MCP it describes. Nothing
@@ -160,6 +161,18 @@ describe('agent tool policy table', () => {
 
   it('the MCP never names a security preference key', () => {
     for (const k of NEVER_PREFERENCE_KEYS) expect(new RegExp(`\\b${k}\\b`).test(MCP_SOURCE), k).toBe(false)
+  })
+
+  it('a host door with no MCP tool is a NEVER route whose capability equals its EXPLICIT guard line', () => {
+    // CHAT.AUDIO-R2 r2b: the speech-model door. Both halves are required, by name.
+    const door = neverRouteFor('POST', '/api/fleet/transcribe')
+    expect(door?.capability).toBe('localShell')
+    expect(explicitRouteCapability('/api/fleet/transcribe')).toBe('localShell')
+    for (const r of NEVER_ROUTES) {
+      if (!r.capability) continue
+      expect(explicitRouteCapability(r.prefix), r.prefix).toBe(r.capability)
+      expect(routeCapability(r.prefix), r.prefix).toBe(r.capability)
+    }
   })
 
   it("capability and host agree with the server's capability-guard", () => {

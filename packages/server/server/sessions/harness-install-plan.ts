@@ -164,31 +164,85 @@ export function detectLibc(platform: string, probe: () => readonly string[] | nu
 }
 
 /**
- * PURE. Hermes installed by agentistics itself, every byte under `~/.agentistics/harnesses/hermes`:
- * the pinned uv (checksum checked BEFORE it is unpacked), a uv-managed CPython, a venv, and `bin/hermes`.
- * No git, no system Python, no sudo — and never a shell rc edit (Hermes' own install.sh appends to ~/.bashrc;
- * the managed `bin/` is put on PATH by `USER_FALLBACK_BIN_DIRS` instead).
+ * The SOURCE of the pinned commit. Hermes' `setup.py` refuses to build a wheel or an sdist ("Building wheels or
+ * sdists for hermes-agent is not supported … use an editable install"), so installing the archive as a package
+ * always failed (measured 2026-11-29). The archive is unpacked under the managed directory and installed EDITABLE.
+ *
+ * `tarSha256` is the sha256 of the UNCOMPRESSED tar, measured 2026-11-29: GitHub regenerates the gzip layer
+ * (two downloads of this very archive minutes apart gave two different `.tar.gz` checksums) but the tar it
+ * wraps is the commit's tree, and its pax header names the commit (`git get-tar-commit-id` → the pin).
  */
-export function planHermesManagedInstall(facts: HarnessInstallFacts): HarnessInstallPlan {
+export const HERMES_SOURCE_PIN = {
+  url: `https://github.com/NousResearch/hermes-agent/archive/${HERMES_PINNED_COMMIT}.tar.gz`,
+  tarSha256: 'd69b50733fb6aeceeb7031994fbcc84ce00b02a91f3dad2ffecabaa63abb5e99',
+}
+
+/**
+ * The Python the pinned commit needs: its core dependencies are marked `python_version >= '3.14'`, so a 3.12 venv
+ * installed but `hermes` died on start (`ModuleNotFoundError: ruamel`, measured 2026-11-29).
+ */
+export const HERMES_PYTHON = '3.14'
+
+/** The extras: `acp` (the chat protocol) and `mcp` (without it the agentistics tools never reach Hermes). */
+export const HERMES_EXTRAS = ['acp', 'mcp'] as const
+
+/** What the script says when no Python 3.14 can be set up. Ends the run before anything is linked. */
+export const HERMES_NO_PYTHON_MESSAGE =
+  `Hermes needs Python ${HERMES_PYTHON}, and it could not be downloaded or set up on this computer. Nothing was installed; check the internet connection and try again.`
+
+/** What the script says when the downloaded source is not the pinned commit. */
+export const HERMES_SOURCE_MISMATCH_MESSAGE =
+  'The Hermes source that was downloaded is not the expected version (checksum mismatch). Nothing was installed.'
+
+export interface HermesInstallPins {
+  uv: Partial<Record<string, { url: string; sha256: string }>>
+  source: { url: string; tarSha256: string }
+}
+
+const HERMES_PINS: HermesInstallPins = { uv: HERMES_UV_PINS, source: HERMES_SOURCE_PIN }
+
+/**
+ * PURE. Hermes installed by agentistics itself, every byte under `~/.agentistics/harnesses/hermes`:
+ * the pinned uv (checksum checked BEFORE it is unpacked), the pinned commit's source in `src/` (checksum checked
+ * before it is unpacked), a uv-managed CPython 3.14, a venv holding an EDITABLE install of `src[acp,mcp]`, and
+ * `bin/hermes`. No git, no system Python, no sudo — and never a shell rc edit (Hermes' own install.sh appends to
+ * ~/.bashrc; the managed `bin/` is put on PATH by `USER_FALLBACK_BIN_DIRS` instead).
+ *
+ * A failed run leaves NO `bin/hermes`: the link is removed first and made last, and the exit trap removes the
+ * half-built `venv/` and `src/` — never a broken environment that reads as installed.
+ * `pins` exists for tests only (a fake uv and a fake source served from `file://`).
+ */
+export function planHermesManagedInstall(facts: HarnessInstallFacts, pins: HermesInstallPins = HERMES_PINS): HarnessInstallPlan {
   const dir = facts.home ? hermesManagedDir(facts.home) : ''
   const base: HarnessInstallPlan = { harness: 'hermes', reason: 'unsupported-platform', verify: [`${dir}/bin/hermes`, '--version'] }
   const platform = installPlatform(facts.platform)
-  const pin = platform === 'unsupported' ? undefined : HERMES_UV_PINS[`${platform}-${facts.arch}`]
+  const pin = platform === 'unsupported' ? undefined : pins.uv[`${platform}-${facts.arch}`]
   if (!facts.home || !pin) return base
   if (platform === 'linux' && facts.libc === 'musl') return base
-  const uvEnv = hermesUvEnv(dir)
-  const sha = `(command -v sha256sum >/dev/null 2>&1 && sha256sum -c - || shasum -a 256 -c -)`
+  const uv = `${hermesUvEnv(dir)} "${dir}/uv/uv"`
   const script = [
     'set -eu',
+    'if command -v sha256sum >/dev/null 2>&1; then HASH="sha256sum"; else HASH="shasum -a 256"; fi',
+    `rm -f "${dir}/bin/hermes"`,
+    `trap 'rm -rf "${dir}/venv" "${dir}/src" "${dir}/src.tar.gz" "${dir}/uv.tar.gz"' EXIT`,
     `mkdir -p "${dir}/uv" "${dir}/bin"`,
     `curl -fsSL "${pin.url}" -o "${dir}/uv.tar.gz"`,
-    `echo "${pin.sha256}  ${dir}/uv.tar.gz" | ${sha}`,
+    `echo "${pin.sha256}  ${dir}/uv.tar.gz" | $HASH -c -`,
     `tar -xzf "${dir}/uv.tar.gz" -C "${dir}/uv" --strip-components 1`,
     `rm -f "${dir}/uv.tar.gz"`,
-    `${uvEnv} "${dir}/uv/uv" venv --clear --python 3.12 "${dir}/venv"`,
-    `${uvEnv} "${dir}/uv/uv" pip install --python "${dir}/venv/bin/python" "hermes-agent[acp] @ https://github.com/NousResearch/hermes-agent/archive/${HERMES_PINNED_COMMIT}.tar.gz"`,
+    `curl -fsSL "${pins.source.url}" -o "${dir}/src.tar.gz"`,
+    `GOT=$(gzip -dc "${dir}/src.tar.gz" | $HASH | cut -d' ' -f1)`,
+    `if [ "$GOT" != "${pins.source.tarSha256}" ]; then echo "${HERMES_SOURCE_MISMATCH_MESSAGE}" >&2; exit 1; fi`,
+    `rm -rf "${dir}/src"`,
+    `mkdir -p "${dir}/src"`,
+    `tar -xzf "${dir}/src.tar.gz" -C "${dir}/src" --strip-components 1`,
+    `rm -f "${dir}/src.tar.gz"`,
+    `${uv} venv --clear --python ${HERMES_PYTHON} "${dir}/venv" || { echo "${HERMES_NO_PYTHON_MESSAGE}" >&2; exit 1; }`,
+    `${uv} pip install --python "${dir}/venv/bin/python" -e "${dir}/src[${HERMES_EXTRAS.join(',')}]"`,
+    `"${dir}/venv/bin/python" -c "import acp, mcp"`,
     `ln -sf "${dir}/venv/bin/hermes" "${dir}/bin/hermes"`,
-  ].join(' && ')
+    'trap - EXIT',
+  ].join('\n')
   return { ...base, reason: 'ok', command: [INSTALL_SHELL, '-c', script] }
 }
 

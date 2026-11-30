@@ -580,3 +580,103 @@ export async function disconnectGithub(
     return { ok: false, reason: e instanceof Error ? e.message : String(e) }
   }
 }
+
+// ── PV.9d: the wiring behind `/api/cloud/*` (cloud-routes.ts decides; this hands it the capabilities) ──
+
+type CloudRoutesDeps = import('./cloud-routes').CloudRoutesDeps
+type CloudAsk = import('./cloud-routes').CloudAsk
+let cloudDeps: Promise<CloudRoutesDeps> | null = null
+
+async function buildCloudDeps(): Promise<CloudRoutesDeps> {
+  const [client, env, loopbackMod, ops, backupOps, auto, autoIo, webLoginMod, socket, service, http, gate, routes, sse, cliBackup, os, prefsMod, githubStore, procs, vaultIo, dataDir] = await Promise.all([
+    import('./cloud/client'), import('./cloud/login-env'), import('./cloud/loopback'), import('./cloud/ops'), import('./cloud/backup-ops'),
+    import('./cloud/auto-backup'), import('./cloud/auto-backup-io'), import('./cloud/web-login'),
+    import('./vault/socket'), import('./vault/service'), import('./vault/http'), import('./vault/gate'), import('./cloud-routes'),
+    import('./sse'), import('./cli-backup'), import('node:os'), import('./preferences'), import('./backup/github-store'),
+    import('./macos-processes-io'), import('./vault/io'), import('./data-dir'),
+  ])
+  // The capabilities the cloud modules are handed (they open no file and spawn nothing of their own).
+  const autoHost = {
+    readPreferences: prefsMod.readPreferences, writePreferences: prefsMod.writePreferences, readGithubConfig: githubStore.readGithubConfig,
+    run: procs.runAsync, execPath: process.execPath, script: process.argv[1],
+  }
+  const sealedStore = async () => (await import('./vault/ops')).cloudSealedStore()
+
+  /** The service: in this process when it holds the vault, over `vault.sock` otherwise. */
+  const ask: CloudAsk = async (req) => {
+    if (backupOps.isCloudBackupOp(req.op)) return cliBackup.cloudAsk(req)
+    if ((ops.CLOUD_OPS as readonly string[]).includes(req.op) && service.vaultRole() === 'holder') {
+      return ops.handleCloudOp(req.op as import('./cloud/ops').CloudOp, req, { store: await sealedStore() })
+    }
+    const r = await socket.askVault(req, { timeoutMs: 90_000 })
+    return (r?.reply as import('./cloud/ops').CloudReply | undefined) ?? null
+  }
+
+  const login = webLoginMod.createWebLogin<import('./cloud/login-env').LoginEnv>({
+    ask,
+    hostname: os.hostname,
+    loginEnv: env.readLoginEnv,
+    newState: loopbackMod.newState,
+    listen: loopbackMod.startLoopbackListener,
+    poll: client.pollUntilFinal,
+    detectOs: env.detectOs,
+    planLogin: env.planLogin,
+    hintMs: env.CALLBACK_HINT_MS,
+    afterPaired: async () => {
+      routes.forgetCloudStatus()
+      sse.broadcastNotification({ type: 'success', code: 'backup.cloud_signed_in', meta: {} })
+      await auto.autoBackupAfterLogin({
+        ...autoIo.autoBackupIo(autoHost, ask, {
+          startBackup: () => { void runBackupNow().catch(() => {}) },
+          notify: (code: string, meta: Record<string, unknown>) => sse.broadcastNotification({ type: 'warning', code, meta }),
+        }),
+        out: () => {},
+        interactive: false,
+      })
+      routes.forgetCloudStatus()
+    },
+  })
+
+  return {
+    ask,
+    login,
+    openUrl: async (url) => env.openBrowser(url, env.readLoginEnv(), procs.runAsync),
+    lang: () => (service.vaultLang() === 'pt' ? 'pt' : 'en'),
+    allowed: (req, host, origins) => http.vaultRequestAllowed(req, host, origins),
+    loopback: (req, peer, opts) => http.loopbackRequest(req, peer, opts),
+    confirm: async (req, e) => {
+      const g = await gate.requireVaultStepUp('cloud-backup-confirm', {
+        session: http.vaultHttpSession('local'),
+        loopback: http.loopbackRequest(req, e.peer, { requireOrigin: true }),
+        grant: req.headers.get('x-vault-grant'),
+      })
+      return g.ok ? { ok: true } : g
+    },
+    gated: async (op, header, confirm) => {
+      if (service.vaultRole() !== 'holder' || !backupOps.isCloudBackupOp(op)) return null
+      return backupOps.handleCloudBackupOp(op, header, { store: await sealedStore(), files: vaultIo.realStreamFiles, destRoot: dataDir.cloudDownloadDir(), confirm })
+    },
+    preferences: readPreferences,
+    backup: async (connected, a) => {
+      const prefs = readBackupPrefs(await readPreferences())
+      const dest = connected ? await cliBackup.resolveDestinations(prefs, a).catch(() => null) : null
+      return {
+        toCloud: prefs.toCloud,
+        schedule: prefs.schedule,
+        atHour: prefs.atHour ?? null,
+        lastAt: lastBackupRun(await loadBackupHistory().catch(() => []))?.at ?? null,
+        cloudActive: dest?.cloud === true,
+        reason: dest && !dest.cloud ? dest.reason ?? null : connected ? null : 'logged-out',
+        githubRepo: await autoIo.githubRepoName(githubStore.readGithubConfig),
+      }
+    },
+    setToCloud: cliBackup.writeBackupToCloud,
+    destinationOf: backupOps.destinationOf,
+  }
+}
+
+/** One set per process: the sign-in a page is polling lives in it. */
+export function cloudRouteDeps(): Promise<CloudRoutesDeps> {
+  cloudDeps ??= buildCloudDeps()
+  return cloudDeps
+}

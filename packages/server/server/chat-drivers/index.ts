@@ -70,7 +70,7 @@ export async function chatHarnessStatus(all = false): Promise<HarnessChatStatus[
     const version = installed ? await readHarnessVersion(driver.id) : undefined
     return {
       id,
-      label: driver.label,
+      label: HARNESS_LABELS[id],
       installed,
       canInstall: Object.hasOwn(HARNESS_INSTALLERS, id),
       authReady,

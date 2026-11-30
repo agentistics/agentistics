@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { HARNESS_CATALOG, HARNESS_ORDER, harnessInstallKind } from '@agentistics/core'
 import {
-  HARNESS_INSTALLERS, HERMES_PINNED_COMMIT, HERMES_UV_PINS, hermesUvEnv, KIMI_INSTALL_ENV, planHarnessInstall, planHermesManagedInstall, detectLibc, hermesManagedDir } from './harness-install-plan'
+  HARNESS_INSTALLERS, HERMES_PINNED_COMMIT, HERMES_SOURCE_PIN, HERMES_UV_PINS, hermesUvEnv, KIMI_INSTALL_ENV, planHarnessInstall, planHermesManagedInstall, detectLibc, hermesManagedDir } from './harness-install-plan'
 import { HARNESS_KEPT_DATA, planHarnessUninstall, UNINSTALL_PACKAGES } from './harness-uninstall-plan'
 import { USER_FALLBACK_BIN_DIRS, userSearchPath } from './user-path'
 
@@ -84,7 +84,7 @@ describe('hermes managed install (agentistics installs it itself)', () => {
     expect(env).toContain(`UV_TOOL_DIR="${MANAGED}/tools"`)
     expect(env).toContain(`UV_TOOL_BIN_DIR="${MANAGED}/tools/bin"`)
     // every uv invocation in the plan carries that environment
-    const uvSteps = script.split(' && ').filter(step => step.includes('/uv/uv"'))
+    const uvSteps = script.split('\n').filter(step => step.includes('/uv/uv"'))
     expect(uvSteps.length).toBe(2)
     for (const step of uvSteps) expect(step.startsWith(env)).toBe(true)
   })
@@ -120,8 +120,10 @@ describe('hermes managed install (agentistics installs it itself)', () => {
     expect(script).toContain(pin.sha256)
     expect(script.indexOf(pin.sha256)).toBeLessThan(script.indexOf('tar -xzf'))
     expect(HERMES_PINNED_COMMIT).toMatch(/^[0-9a-f]{40}$/)
-    expect(script).toContain(`https://github.com/NousResearch/hermes-agent/archive/${HERMES_PINNED_COMMIT}.tar.gz`)
-    expect(script).toContain('hermes-agent[acp]')
+    // the source of exactly that commit, checked before it is unpacked; never installed as a wheel/sdist
+    expect(HERMES_SOURCE_PIN.url).toBe(`https://github.com/NousResearch/hermes-agent/archive/${HERMES_PINNED_COMMIT}.tar.gz`)
+    expect(HERMES_SOURCE_PIN.tarSha256).toMatch(/^[0-9a-f]{64}$/)
+    expect(script).not.toContain('hermes-agent[acp] @')
   })
 
   test('picks the uv build per OS and arch, refuses what it has no pin for', () => {
@@ -146,6 +148,8 @@ describe('uninstall plans', () => {
     const plan = planHarnessUninstall('hermes', facts(`${MANAGED}/bin/hermes`, `${MANAGED}/venv/bin/hermes`))
     expect(plan).toMatchObject({ reason: 'ok', method: 'managed', command: ['/bin/rm', '-rf', '--', MANAGED], removes: [MANAGED] })
     for (const arg of plan.command!.slice(3)) expect(arg.startsWith(MANAGED)).toBe(true)
+    // the editable install's source lives in `src/` under that directory, so it goes with it
+    expect(planHarnessInstall('hermes', base).command![2]).toContain(`-e "${MANAGED}/src[`)
   })
 
   test('a hermes outside the managed directory is never deleted (manual sentence)', () => {

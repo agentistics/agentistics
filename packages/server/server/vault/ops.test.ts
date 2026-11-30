@@ -44,6 +44,34 @@ describe('every vault.sock op, with marker secrets in the vault', () => {
     unlock: { req: { op: 'unlock' } },
     seal: { req: { op: 'seal', purpose: 'github-backup', name: 'n' }, body: enc(M + '-sealme') },
     'github-config': { req: { op: 'github-config' } },
+    // No URL and no pairing: each answers without a network call.
+    'cloud-login-start': { req: { op: 'cloud-login-start' } },
+    'cloud-login-par': { req: { op: 'cloud-login-par' } },
+    'cloud-login-exchange': { req: { op: 'cloud-login-exchange', handle: 'none', code: 'x' } },
+    'cloud-login-poll': { req: { op: 'cloud-login-poll', handle: 'none' } },
+    'cloud-account': { req: { op: 'cloud-account' } },
+    'cloud-consent-set': { req: { op: 'cloud-consent-set', flow: 'metrics', on: false } },
+    'cloud-status': { req: { op: 'cloud-status' } },
+    'cloud-logout': { req: { op: 'cloud-logout' } },
+    // Not paired in this test: every Cloud backup op answers `not_paired` without a network call, and says no secret.
+    'cloud-keys-status': { req: { op: 'cloud-keys-status' } },
+    'cloud-keys-setup-begin': { req: { op: 'cloud-keys-setup-begin' } },
+    'cloud-keys-setup-commit': { req: { op: 'cloud-keys-setup-commit', handle: 'none', typed: ['a', 'b', 'c'] } },
+    'cloud-keys-recover': { req: { op: 'cloud-keys-recover', words: 'abandon '.repeat(23) + 'art' } },
+    'cloud-backup-confirm': { req: { op: 'cloud-backup-confirm' } },
+    'cloud-backup-upload': { req: { op: 'cloud-backup-upload', path: '/nowhere' } },
+    'cloud-backup-list': { req: { op: 'cloud-backup-list' } },
+    'cloud-backup-download': { req: { op: 'cloud-backup-download', snapshotId: 'ab-none', destDir: '/nowhere' } },
+    'cloud-backup-notices': { req: { op: 'cloud-backup-notices' } },
+    'cloud-keys-auto': { req: { op: 'cloud-keys-auto' } },
+    'cloud-keys-words-begin': { req: { op: 'cloud-keys-words-begin' } },
+    'cloud-keys-words-confirm': { req: { op: 'cloud-keys-words-confirm', handle: 'none', typed: ['a', 'b', 'c'] } },
+    'cloud-keys-words-toasted': { req: { op: 'cloud-keys-words-toasted' } },
+    'cloud-passkey-begin': { req: { op: 'cloud-passkey-begin', purpose: 'unlock' } },
+    'cloud-passkey-poll': { req: { op: 'cloud-passkey-poll', handle: 'none' } },
+    'cloud-passkey-paste': { req: { op: 'cloud-passkey-paste', handle: 'none', text: 'agk1.e30' } },
+    'cloud-passkey-list': { req: { op: 'cloud-passkey-list' } },
+    'cloud-passkey-remove': { req: { op: 'cloud-passkey-remove', credentialId: 'AAAAAAAAAAAAAAAAAAAAAA' } },
     'github-fetch': { req: { op: 'github-fetch', method: 'GET', url: 'https://api.github.com/repos/someone/else' } },
     'vault-init': { req: { op: 'vault-init' } },
     'vault-rekey': { req: { op: 'vault-rekey', protector: 'nope' } },
@@ -88,6 +116,13 @@ describe('every vault.sock op, with marker secrets in the vault', () => {
     expect(r!.reply.ok).toBe(true)
     const back = openRecord({ dek: o!.dek, kid: o!.kid, purpose: 'github-backup', name: 'n', bytes: r!.body! })
     expect(back.ok && new TextDecoder().decode(back.plaintext)).toBe(M)
+  })
+
+  test('seal refuses the Cloud records: only the service writes them', async () => {
+    for (const purpose of ['cloud-identity', 'cloud-credential']) {
+      const r = await askVault({ op: 'seal', purpose, name: purpose }, { path: sock, body: enc('x') })
+      expect(r!.reply).toMatchObject({ ok: false, code: 'purpose' })
+    }
   })
 
   test('seal refuses a runner-scope purpose', async () => {

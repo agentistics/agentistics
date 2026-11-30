@@ -215,6 +215,7 @@ export function scopeName(scope: { id: string; label: string }, lang: Lang): str
 
 /** The short form of a group's name for one-line meters: "Gemini", "Claude e GPT". */
 export function scopeShortName(scope: { id: string; label: string }, lang: Lang): string {
+  // @harness-label-intentional the Google model family of a quota scope, not the Gemini CLI assistant
   if (scope.id === 'google') return 'Gemini'
   if (scope.id === 'anthropic+openai') return lang === 'pt' ? 'Claude e GPT' : 'Claude and GPT'
   return scope.label.replace(/ models$/i, '')

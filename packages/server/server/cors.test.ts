@@ -25,10 +25,12 @@ describe('originAllowed', () => {
     expect(originAllowed('null', ['https://metrics.example.com'], false)).toBe(false)
   })
 
-  it('allows localhost origins in dev only', () => {
-    expect(originAllowed('http://localhost:47292', [], true)).toBe(true)
-    expect(originAllowed('http://127.0.0.1:47292', [], true)).toBe(true)
-    expect(originAllowed('http://localhost:47292', [], false)).toBe(false)
+  it('adds no local origin in dev (the rule is the same as in a build)', () => {
+    for (const dev of [true, false]) {
+      expect(originAllowed('http://localhost:47292', [], dev)).toBe(false)
+      expect(originAllowed('http://127.0.0.1:47292', [], dev)).toBe(false)
+      expect(originAllowed('http://localhost:5173', [], dev)).toBe(false)
+    }
   })
 
   it('does not treat a localhost-lookalike host as dev', () => {
@@ -50,6 +52,12 @@ describe('corsHeadersFor', () => {
 
   it('emits no ACAO at all for a disallowed origin', () => {
     const h = corsHeadersFor('https://evil.tld', ['https://metrics.example.com'], false)
+    expect(h['Access-Control-Allow-Origin']).toBeUndefined()
+    expect(h['Access-Control-Allow-Credentials']).toBeUndefined()
+  })
+
+  it('never echoes a local origin in dev', () => {
+    const h = corsHeadersFor('http://localhost:5173', [], true)
     expect(h['Access-Control-Allow-Origin']).toBeUndefined()
     expect(h['Access-Control-Allow-Credentials']).toBeUndefined()
   })

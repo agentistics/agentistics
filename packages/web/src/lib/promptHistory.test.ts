@@ -114,6 +114,40 @@ test('the tail is not followed during the hold after a jump', () => {
   expect(tailFollows(false, 0, 5000)).toBe(false)
 })
 
+test('J.7: a message sent with chips carries them, and its occurrence counts among the same chips', () => {
+  const turns: { role: 'user' | 'assistant'; text: string; packs?: string[] }[] = [
+    { ...user('make a site'), packs: ['site-builder'] }, bot('r'),
+    user('make a site'), bot('r'),
+    { ...user('other words'), packs: ['site-builder'] }, bot('r'),
+    { ...user('a video'), packs: ['video-local'] }, bot('r'),
+  ]
+  const list = buildPromptList('s1', turns)
+  expect(list.map(e => [e.text, e.occurrence, e.packs ?? null])).toEqual([
+    ['a video', 0, ['video-local']],
+    // its rewind row is the load line for site-builder: the newest of those is 0, whatever the words
+    ['other words', 0, ['site-builder']],
+    // a plain message is counted among plain messages only
+    ['make a site', 0, null],
+    ['make a site', 1, ['site-builder']],
+  ])
+  // the list hands out a copy, never the turn's own array
+  expect(list[1]!.packs).not.toBe(turns[4]!.packs)
+})
+
+test('J.7: two messages with the same chips and different words get occurrences 0 and 1', () => {
+  // the rewind anchor of both is the same load line, so counting by text would give both 0
+  // and editing the older one would cut at the newer one
+  const turns: { role: 'user' | 'assistant'; text: string; packs?: string[] }[] = [
+    { ...user('first words'), packs: ['site-builder'] }, bot('r'),
+    { ...user('second words'), packs: ['site-builder'] }, bot('r'),
+  ]
+  const list = buildPromptList('s1', turns)
+  expect(list.map(e => [e.text, e.occurrence])).toEqual([
+    ['second words', 0],
+    ['first words', 1],
+  ])
+})
+
 test('hashText is stable and discriminating', () => {
   expect(hashText('abc')).toBe(hashText('abc'))
   expect(hashText('abc')).not.toBe(hashText('abd'))

@@ -75,7 +75,29 @@ export function liveTabCounts(cards: readonly LiveTabbable[], period: LivePeriod
   return out
 }
 
-export type LiveSortId = 'priority' | 'time-in-stage' | 'recent'
+/**
+ * QUADRO.ESTADO-REAL (owner 29/11: "Em andamento 103 … a quantidade de itens não faz sentido"). The "Em andamento" tab counts
+ * every stage but the queue and Publicado, so 66 of its 98 cards that day were DELIVERED pieces waiting on a review/validation
+ * and 18 were merging/publishing — only 14 had work going on. The breakdown says what the one number is made of, by the
+ * SAME tab rule, so its parts always add up to `counts.active`:
+ *   - `working`     somebody still has work to do on it: running, qa, adjust, blocked;
+ *   - `awaiting`    delivered, waiting on its leader or the owner: leader review ("Revisão do líder" / "Sem líder");
+ *   - `publishing`  approved, in PR · merge or CI.
+ */
+export interface LiveActiveBreakdown { working: number; awaiting: number; publishing: number }
+
+export function liveActiveBreakdown(cards: readonly LiveTabbable[], period: LivePeriod, nowMs: number): LiveActiveBreakdown {
+  const out: LiveActiveBreakdown = { working: 0, awaiting: 0, publishing: 0 }
+  for (const c of cards) {
+    if (!liveTabMatches('active', c, period, nowMs)) continue
+    if (c.stage === 'leader') out.awaiting += 1
+    else if (c.stage === 'merge' || c.stage === 'ci') out.publishing += 1
+    else out.working += 1
+  }
+  return out
+}
+
+export type LiveSortId ='priority' | 'time-in-stage' | 'recent'
 export const LIVE_SORTS: readonly LiveSortId[] = ['priority', 'time-in-stage', 'recent']
 export const LIVE_SORT_DEFAULT: LiveSortId = 'priority'
 

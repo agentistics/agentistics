@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { personQueuedCount, queuedBubbleActions, sendNowPillOffered, strandedCards, visibleQueued } from './queuedCards'
+import { mergeQueued, personQueuedCount, queuedBubbleActions, sendNowPillOffered, strandedCards, visibleQueued } from './queuedCards'
 
 describe('sendNowPillOffered — one "Send now" per waiting message', () => {
   test('a single waiting message is served by the button inside it, so the pill stays away', () => {
@@ -143,5 +143,25 @@ describe('strandedCards — what a killed session never read (MENSAGENS.KILL)', 
   test('a message already put back in the composer is not offered a second time', () => {
     const out = strandedCards({ ended: true, stranded: srv, queued: [], draft: 'run the migration\n\n' })
     expect(out.map(c => c.text)).toEqual(['and then deploy'])
+  })
+})
+
+describe('mergeQueued — PACKS.BALAO-PENDENTE: a pending bubble keeps its chips', () => {
+  test('the local echo carries the chips it was sent with, before any poll', () => {
+    expect(mergeQueued(['faz o site'], undefined, new Map(), new Map([['faz o site', ['site-builder']]])))
+      .toEqual([{ text: 'faz o site', packs: ['site-builder'] }])
+  })
+  test('after a reload only the server knows the chips — they come from its pending entry', () => {
+    expect(mergeQueued([], [{ text: 'faz o site', at: 5, packs: ['site-builder'] }], new Map(), new Map()))
+      .toEqual([{ text: 'faz o site', at: 5, packs: ['site-builder'] }])
+  })
+  test('echo and server copy are ONE card (no duplicate), server age and chips win', () => {
+    const out = mergeQueued(['a'], [{ text: 'a', at: 7, packs: ['site-builder'] }], new Map([['a', 99]]), new Map([['a', ['other-pack']]]))
+    expect(out).toEqual([{ text: 'a', at: 7, packs: ['site-builder'] }])
+  })
+  test('no chips → no packs key; ordered by hand-over time, untimed last', () => {
+    const out = mergeQueued(['new'], [{ text: 'old', at: 1 }], new Map(), new Map())
+    expect(out).toEqual([{ text: 'old', at: 1 }, { text: 'new' }])
+    expect('packs' in out[0]!).toBe(false)
   })
 })

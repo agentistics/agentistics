@@ -344,6 +344,62 @@ export const NOTIFICATION_TEXT: Record<string, { pt: Localized; en: Localized }>
     pt: { title: 'Backup salvo, envio falhou', message: 'O arquivo está no disco desta máquina e restaura normalmente — só a cópia no GitHub não foi feita. Motivo: {reason}' },
     en: { title: 'Backup saved, upload failed', message: 'The archive is on this machine and restores normally — only the GitHub copy was not made. Reason: {reason}' },
   },
+  'backup.cloud_uploaded': {
+    pt: { title: 'Backup enviado para a Cloud', message: 'Cifrado nesta máquina antes de sair. Identificador: {tag}' },
+    en: { title: 'Backup sent to the Cloud', message: 'Sealed on this machine before it left. Snapshot: {tag}' },
+  },
+  // A WARNING like the GitHub one: the archive is on this machine and restores; only the Cloud copy was not made.
+  'backup.cloud_upload_failed': {
+    pt: { title: 'Backup salvo, envio para a Cloud falhou', message: 'O arquivo está no disco desta máquina e restaura normalmente — só a cópia na Cloud não foi feita. Motivo: {reason}' },
+    en: { title: 'Backup saved, Cloud upload failed', message: 'The archive is on this machine and restores normally — only the Cloud copy was not made. Reason: {reason}' },
+  },
+  'backup.cloud_notice_recovery': {
+    pt: { title: 'Um backup na Cloud vai sair da janela ativa', message: 'O backup {tag} passa a só poder ser recuperado com upgrade em até {days} dia(s).' },
+    en: { title: 'A Cloud backup is leaving the active window', message: 'Backup {tag} can only be recovered with an upgrade in {days} day(s) or less.' },
+  },
+  'backup.cloud_notice_deletion': {
+    pt: { title: 'Um backup na Cloud vai ser apagado', message: 'O backup {tag} será destruído em até {days} dia(s). Restaure antes se ainda precisar dele.' },
+    en: { title: 'A Cloud backup will be destroyed', message: 'Backup {tag} will be destroyed in {days} day(s) or less. Restore it before then if you still need it.' },
+  },
+  // B·S1 — the board refused to finish a task because acceptance criteria are still open.
+  criteria_open: {
+    pt: { title: 'Critérios de aceite em aberto', message: 'A tarefa não foi concluída: ainda faltam critérios de aceite. {detail}' },
+    en: { title: 'Acceptance criteria still open', message: 'The task was not finished: some acceptance criteria are still open. {detail}' },
+  },
+  // PV.7b/9d — a sign-in that is no longer waiting, and the background service being off.
+  no_pairing: {
+    pt: { title: 'Entrada não está mais esperando', message: 'Essa entrada não está mais esperando (o serviço pode ter reiniciado). Comece de novo.' },
+    en: { title: 'Sign-in is no longer waiting', message: 'That sign-in is no longer waiting (the service may have restarted). Start it again.' },
+  },
+  service_down: {
+    pt: { title: 'Serviço do agentistics parado', message: 'O serviço do agentistics não está rodando neste computador. Inicie-o e tente de novo.' },
+    en: { title: 'agentistics service is not running', message: 'The agentistics service is not running on this computer. Start it and try again.' },
+  },
+  // PV.9c — backups on by themselves once the person is signed in (spec §7.4–7.8).
+  'backup.cloud_signed_in': {
+    pt: { title: 'Conectado à Cloud', message: 'Este computador está conectado. Veja em Configurações → Cloud.' },
+    en: { title: 'Signed in to Cloud', message: 'This computer is signed in. See Settings → Cloud.' },
+  },
+  'backup.cloud_words_unsaved': {
+    pt: { title: 'Anote suas 24 palavras', message: 'Seus backups já estão indo para a Cloud. Falta uma coisa: anote suas 24 palavras de recuperação (`agentop cloud keys words`). Sem elas, se você perder este computador, ninguém abre esses backups — nem nós.' },
+    en: { title: 'Write down your 24 words', message: 'Your backups are already going to Cloud. One thing left: write down your 24 recovery words (`agentop cloud keys words`). Without them, if you lose this computer, nobody can open these backups — not even us.' },
+  },
+  'backup.cloud_waiting_for_key': {
+    pt: { title: 'Falta abrir sua chave de backup', message: 'Seus backups ficam cifrados com uma chave que só você tem. Até abrir (`agentop cloud keys recover`), os backups daqui ficam só no disco.' },
+    en: { title: 'Unlock your backup key on this computer', message: 'Your backups are encrypted with a key only you have. Until you unlock it (`agentop cloud keys recover`), backups from here stay on this disk only.' },
+  },
+  'backup.github_migration': {
+    pt: { title: 'Seus backups agora vão para a Cloud', message: 'O GitHub parou de receber backups novos; os que já estão em {repo} continuam lá e você pode restaurá-los quando quiser. Se sair da Cloud, o GitHub volta a ser usado.' },
+    en: { title: 'Your backups now go to Cloud', message: 'GitHub no longer receives new backups; the ones already in {repo} stay there and you can restore them anytime. If you sign out of Cloud, GitHub is used again.' },
+  },
+  'backup.cloud_left': {
+    pt: { title: 'Este computador saiu da Cloud', message: 'Os próximos backups voltam para o GitHub (se configurado) e para o disco. Entre de novo com `agentop cloud login`.' },
+    en: { title: 'This computer is no longer connected to Cloud', message: 'The next backups go to GitHub (if configured) and to this disk. Sign in again with `agentop cloud login`.' },
+  },
+  'backup.cloud_full': {
+    pt: { title: 'Sua Cloud está cheia', message: 'Apagamos o backup mais antigo deste computador para caber o novo; o plano guarda até 15 dias ou 2 GB, o que vier primeiro. {reason}' },
+    en: { title: 'Your Cloud is full', message: 'We removed this computer\'s oldest backup to fit the new one; the plan keeps up to 15 days or 2 GB, whichever comes first. {reason}' },
+  },
   // RES.1 — the process governor (resources/governor.ts). A stop is said once; an alert once per
   // (process, reason) for as long as it holds. {label} is `agentop mcp`, a helper's name, …
   'hardware.orphan_stopped': {

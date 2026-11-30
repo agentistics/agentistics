@@ -64,9 +64,9 @@ test('a registered plan with no reading is a row with no limits (no ring, no zer
 })
 test('an account label that is only the assistant name is not appended to it', () => {
   const rd = (account: string) => ({ harness: 'codex', account, plan: 'Plus', source: 'codex-rollout', updatedAt: 1, windows: [{ kind: '5h', usedPct: 10, resetsAt: 9e12 }] }) as never
-  const rows = subscriptionRows([rd('default')], [{ harness: 'codex', account: 'acc_1', plan: 'Plus' }], { 'codex:default': 'Codex CLI', 'codex:acc_1': 'Codex CLI #1' })
-  expect(rows.map(r => r.accountLabel)).toEqual([undefined, 'Codex CLI #1'])
-  expect(rows.map(r => subscriptionName(r.harness, r.accountLabel))).toEqual(['Codex CLI', 'Codex CLI #1'])
+  const rows = subscriptionRows([rd('default')], [{ harness: 'codex', account: 'acc_1', plan: 'Plus' }], { 'codex:default': 'Codex', 'codex:acc_1': 'Codex #1' })
+  expect(rows.map(r => r.accountLabel)).toEqual([undefined, 'Codex #1'])
+  expect(rows.map(r => subscriptionName(r.harness, r.accountLabel))).toEqual(['Codex', 'Codex #1'])
   expect(subscriptionName('claude', 'Work')).toBe('Claude Code · Work')
 })
 test('two accounts of one harness are two rows, each named; a single account keeps its label', () => {

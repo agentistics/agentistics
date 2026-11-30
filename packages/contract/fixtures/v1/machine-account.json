@@ -1,0 +1,23 @@
+{
+  "contract": "1.6.0",
+  "description": "(1.6) A machine reads its owner's account: their own e-mail (and its masked form), the plan, the backup storage and how they sign in.",
+  "steps": [
+    {
+      "operation": "getAccount",
+      "expect": {
+        "status": 200,
+        "subset": {
+          "email": "owner@example.com",
+          "emailMasked": "o***@example.com",
+          "plan": "free",
+          "usage": {
+            "quotaBytes": 2147483648
+          },
+          "signInMethods": [
+            "github"
+          ]
+        }
+      }
+    }
+  ]
+}

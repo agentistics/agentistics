@@ -73,7 +73,7 @@ export function loopbackRequest(req: { headers: Headers }, peer: string | null |
  *  - `Content-Type: application/json` — a cross-origin page cannot send it without a CORS preflight,
  *    which this server answers with no Allow-Origin for a foreign origin;
  *  - same-origin provenance: `Sec-Fetch-Site: same-origin` (every current browser sends it), or, from a
- *    browser too old to, an `Origin` that IS this host (or an allowlisted / dev origin, as in cors.ts).
+ *    browser too old to, an `Origin` that IS this host (or an exactly allowlisted one, as in cors.ts).
  * A request with neither header is not a page of ours (the CLI speaks over vault.sock) and is refused.
  */
 export function vaultRequestAllowed(

@@ -13,6 +13,8 @@ import {
   addWindow, agentUseReasonText, copyToSelected, DAY_SHORT, dailyUsageText, scheduleSummaryText, dayReadingHint, removeWindow, scheduleProblem,
   setAllDay, setDailyCap, setWeeklyCap, setWindow, toggleDay, weekReadingHint, type AgentUseView,
 } from '../lib/agentScheduleView'
+import { scheduleSentence } from '../lib/agentScheduleGrid'
+import { AgentScheduleTabs, type ScheduleTab } from './AgentScheduleTabs'
 
 type Lang = 'pt' | 'en'
 const TODAY_ID = (): AgentDay => (['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const)[new Date().getDay()]!
@@ -31,7 +33,11 @@ export function AgentUseBadge({ view, lang }: { view: AgentUseView; lang: Lang }
 /** Soft, tinted field — never `--bg-base` (the black inputs the owner rejected). */
 export const SCHEDULE_FIELD: React.CSSProperties = { background: 'var(--ag-tint-3)', border: '1px solid var(--ag-line, var(--border))', color: 'var(--text-primary)', borderRadius: 8, padding: '4px 8px', colorScheme: 'dark light', minWidth: 0, flex: '1 1 0', maxWidth: 140 }
 
-export function AgentScheduleEditor({ draft, onChange, who, view, lang, isMobile = false, muted = false }: {
+/**
+ * The drawer's schedule editor (CONTAS.AGENDA-GRADE): the Grade | Digitar tabs over the ONE draft,
+ * the "Resumo" sentence both tabs share, the weekly ceiling and the reason the draft cannot be saved.
+ */
+export function AgentScheduleEditor({ draft, onChange, who, view, lang, isMobile = false, muted = false, overridden = false, initialTab }: {
   /** The account's name as the screen shows it, for labels. */
   who: string
   draft: AgentSchedule
@@ -41,27 +47,34 @@ export function AgentScheduleEditor({ draft, onChange, who, view, lang, isMobile
   isMobile?: boolean
   /** Agenda off, or override on: the schedule is kept but does not decide — drawn dimmed. */
   muted?: boolean
+  /** "Sobrescrever a agenda" is on: say the schedule is being ignored (and kept). */
+  overridden?: boolean
+  initialTab?: ScheduleTab
 }) {
   const pt = lang === 'pt'
-  const [focusDay, setFocusDay] = useState<AgentDay | null>(null)
   const problem = scheduleProblem(draft, lang)
   const tap = isMobile ? 44 : undefined
-  const setDraft: React.Dispatch<React.SetStateAction<AgentSchedule>> = next => onChange(typeof next === 'function' ? next(draft) : next)
   const field: React.CSSProperties = { ...SCHEDULE_FIELD, minHeight: tap }
-  const summary = scheduleSummaryText(draft, lang)
 
-  return <div data-agent-schedule data-agent-schedule-who={who} style={{ display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0, opacity: muted ? 0.45 : 1 }}>
-    {summary && <span data-agent-schedule-line style={{ fontSize: 11.5, color: 'var(--text-tertiary)', overflowWrap: 'anywhere' }}>{summary}</span>}
-    <label data-agent-weekly-cap style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 12, color: 'var(--text-secondary)' }}>
-      {pt ? 'Parar os agentes quando a semana chegar a' : 'Stop agents when the week reaches'}
-      <input type="number" inputMode="decimal" min={1} max={100} step={1} placeholder="—" aria-label={pt ? 'Teto da semana (% de uso semanal)' : 'Weekly ceiling (% of weekly usage)'}
-        value={draft.maxWeeklyPct ?? ''} onChange={e => { const v = e.target.value.trim(); setDraft(s => setWeeklyCap(s, v === '' ? undefined : Number(v))) }}
-        style={{ ...field, width: 64, flex: '0 0 auto' }} />
-      %
-      {weekReadingHint(view, lang) && <span data-agent-week-hint style={{ color: 'var(--text-tertiary)', fontSize: 11.5 }}>{weekReadingHint(view, lang)}</span>}
-    </label>
-    <AgentScheduleDays draft={draft} setDraft={setDraft} focusDay={focusDay} setFocusDay={setFocusDay} view={view} lang={lang} isMobile={isMobile} />
-    {problem && <span role="alert" data-agent-schedule-problem style={{ fontSize: 12, color: 'var(--accent-red)' }}>{problem}</span>}
+  return <div data-agent-schedule data-agent-schedule-who={who} style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
+    {overridden && <div data-agent-schedule-ignored style={{ padding: '10px 12px', borderRadius: 'var(--radius-lg, 10px)', background: 'var(--ag-tint-2)', fontSize: 12.5, color: 'var(--anthropic-orange-light)' }}>
+      {pt ? 'A agenda está sendo ignorada enquanto “Sobrescrever” estiver ligado. Ela fica guardada.' : 'The schedule is ignored while “Override” is on. It is kept.'}
+    </div>}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0, opacity: muted ? 0.45 : 1 }}>
+      <AgentScheduleTabs draft={draft} onChange={onChange} lang={lang} isMobile={isMobile} initialTab={initialTab} />
+      <div data-agent-schedule-line style={{ padding: '10px 12px', borderRadius: 'var(--radius-lg, 10px)', background: 'var(--ag-tint-2)', fontSize: 12.5, color: 'var(--text-secondary)', overflowWrap: 'anywhere' }}>
+        {pt ? 'Resumo: ' : 'Summary: '}<b style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{scheduleSentence(draft, lang)}</b>
+      </div>
+      <label data-agent-weekly-cap style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 12, color: 'var(--text-secondary)' }}>
+        {pt ? 'Parar os agentes quando a semana chegar a' : 'Stop agents when the week reaches'}
+        <input type="number" inputMode="decimal" min={1} max={100} step={1} placeholder="—" aria-label={pt ? 'Teto da semana (% de uso semanal)' : 'Weekly ceiling (% of weekly usage)'}
+          value={draft.maxWeeklyPct ?? ''} onChange={e => { const v = e.target.value.trim(); onChange(setWeeklyCap(draft, v === '' ? undefined : Number(v))) }}
+          style={{ ...field, width: 64, flex: '0 0 auto', fontSize: isMobile ? 16 : undefined }} />
+        %
+        {weekReadingHint(view, lang) && <span data-agent-week-hint style={{ color: 'var(--text-tertiary)', fontSize: 11.5 }}>{weekReadingHint(view, lang)}</span>}
+      </label>
+      {problem && <span role="alert" data-agent-schedule-problem style={{ fontSize: 12, color: 'var(--accent-red)' }}>{problem}</span>}
+    </div>
   </div>
 }
 

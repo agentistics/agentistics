@@ -180,6 +180,7 @@ const SIGNAL_WORD: Record<string, { pt: string; en: string }> = {
   browser: { pt: 'a QA abriu o navegador', en: 'QA drove a browser' },
   verdict: { pt: 'o veredito da QA foi registrado', en: 'the QA verdict is recorded' },
   'deletions-gate': { pt: 'o portão de apagados rodou', en: 'the deletions gate ran' },
+  'leader-note': { pt: 'o líder escreveu na peça depois da entrega', en: 'the leader wrote on the piece after the handback' },
   review: { pt: 'a decisão do líder foi registrada', en: 'the leader\'s decision is recorded' },
   pr: { pt: 'o PR existe', en: 'the PR exists' },
   merged: { pt: 'o PR foi mergeado', en: 'the PR is merged' },

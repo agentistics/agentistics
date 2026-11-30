@@ -76,6 +76,8 @@ export const AGENT_TOOL_NAMES = [
   'agentistics_task_stage',
   // ENTREGA.GARANTIDA S1c
   'agentistics_task_evidence',
+  // B.2 S1 — acceptance criteria
+  'agentistics_task_criteria',
   // FILA.PRIORIDADE (2)
   'agentistics_task_queue',
   'agentistics_task_queue_answer',
@@ -248,6 +250,10 @@ export const AGENT_TOOL_POLICY: Record<AgentToolName, AgentToolPolicy> = {
     ...TASKS, risk: 'W', routes: ['GET /api/tasks/:task/evidence', 'POST /api/tasks/:task/evidence', 'DELETE /api/tasks/:task/evidence'],
     reason: 'attaches, lists or removes the evidence a piece needs before review; the server validates the bytes, computes the hash and binds it to the verified HEAD (the caller supplies neither); only the piece\'s own session, the task leader or the owner may attach, and evidence a checkpoint relies on cannot be removed',
   },
+  agentistics_task_criteria: {
+    ...TASKS, risk: 'W', routes: ['GET /api/tasks/:ref/criteria', 'POST /api/tasks/:ref/criteria'],
+    reason: 'lists or changes a piece\'s acceptance criteria; the server derives who may add, mark met, waive or reopen from the proven caller (a waiver is the owner\'s, or the task leader\'s while the owner is away), checks the evidence belongs to the piece at its HEAD, and logs every change',
+  },
   agentistics_task_queue: {
     ...TASKS, risk: 'R', routes: ['GET /api/deliveries/queue/:task'],
     reason: 'reads the delivery queue in leaving order with every fact the Fila tab shows (priority, pre-dispatch, slot verdict, hold, open question, notes); read only',
@@ -305,7 +311,7 @@ export const AGENT_TOOL_POLICY: Record<AgentToolName, AgentToolPolicy> = {
   agentistics_harnesses: { ...DATA, capability: 'localTranscripts', host: true, risk: 'R', routes: ['GET /api/data', 'GET /api/runtime/metrics', 'GET /api/plan-limits'], reason: 'reads computed metrics per harness and whether each can be spawned' },
   agentistics_plan_limits: { ...DATA, capability: 'localTranscripts', host: true, risk: 'R', routes: ['GET /api/plan-limits'], reason: 'reads subscription windows and routing guidance; does not start work' },
   agentistics_projects: { ...DATA, capability: 'localTranscripts', host: true, risk: 'R', routes: ['GET /api/data', 'GET /api/runtime/metrics'], reason: 'reads computed metrics per project' },
-  agentistics_sessions: { ...DATA, capability: 'localShell', host: true, risk: 'R', routes: ['GET /api/data', 'GET /api/fleet', 'GET /api/flows/delivered-open'], reason: 'reads session metadata (first_prompt is untrusted text, §4.8)' },
+  agentistics_sessions: { ...DATA, capability: 'localShell', host: true, risk: 'R', routes: ['GET /api/data', 'GET /api/fleet', 'GET /api/flows/delivered-open', 'GET /api/engine/x/packs/active'], reason: 'reads session metadata (and J.5 D1b packsActive: public pack ids/titles) (first_prompt is untrusted text, §4.8)' },
   agentistics_costs: { ...DATA, capability: 'localTranscripts', host: true, risk: 'R', routes: ['GET /api/data', 'GET /api/runtime/metrics'], reason: 'reads computed costs' },
   agentistics_benchmark_observed: { ...DATA, capability: 'localShell', host: true, risk: 'R', routes: ['GET /api/benchmark/observed'], reason: 'reads the observed delivery history (cost, time, QA, throughput) with n, intervals and gaps; no verdict, no writes' },
   agentistics_repos: { ...DATA, capability: 'localTranscripts', host: true, risk: 'R', routes: ['GET /api/data', 'GET /api/runtime/metrics'], reason: 'reads computed metrics per repository' },
@@ -440,6 +446,11 @@ export interface NeverRoute {
   /** Absent = every method. Otherwise only these methods are forbidden (a READ may be fine). */
   methods?: readonly string[]
   reason: string
+  /**
+   * The capability `capability-guard.ts` requires for this route, when the route is a host door with
+   * no MCP tool at all (CHAT.AUDIO-R2): the lint checks it equals the server's own EXPLICIT entry.
+   */
+  capability?: AgentCapability
 }
 
 const WRITES = ['POST', 'PUT', 'PATCH', 'DELETE'] as const
@@ -461,6 +472,8 @@ export const NEVER_ROUTES: readonly NeverRoute[] = [
   { prefix: '/api/mcp/install', reason: 'installs code' },
   { prefix: '/api/mcp/replace', reason: 'installs code' },
   { prefix: '/api/backup/restore', reason: 'overwrites history' },
+  // CHAT.AUDIO-R2 (owner's voice messages): the browser's fallback transcriber.
+  { prefix: '/api/fleet/transcribe', capability: 'localShell', reason: 'starts a local speech model (GBs of RAM, minutes of CPU) on the host; only the person\'s own chat asks for it' },
 ]
 
 /**
