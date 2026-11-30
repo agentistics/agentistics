@@ -4,7 +4,7 @@
  * authenticate with a Bearer token and must not be blocked by a defence aimed at browsers.
  */
 import { describe, expect, it } from 'bun:test'
-import { bodyTypeVerdict, csrfVerdict, isUploadRoute, ownOriginsOf, requestHasBody } from './csrf'
+import { bodyRefusal, bodyTypeVerdict, csrfVerdict, isUploadRoute, ownOriginsOf, provenFirstParty, requestHasBody } from './csrf'
 
 const own = (host: string, protocol = 'http:') => ownOriginsOf({ protocol, host, tls: false, trustProxy: false, forwardedProto: null })
 
@@ -200,37 +200,173 @@ describe('csrfVerdict — browser provenance is checked with or without a cookie
   })
 })
 
-describe('bodyTypeVerdict — every body is JSON, multipart only on the upload routes', () => {
-  const b = { method: 'POST', pathname: '/api/tasks', hasBody: true, hasBrowserHeaders: false, hasAuthorization: false }
-  const simple = ['text/plain', 'text/plain;charset=UTF-8', 'application/x-www-form-urlencoded', 'multipart/form-data; boundary=x', null, '']
+describe('bodyTypeVerdict — JSON, or a proven multipart upload / bodiless write (S8)', () => {
+  const b = { method: 'POST', pathname: '/api/tasks', hasBody: true, hasBrowserHeaders: false, hasAuthorization: false, proven: false }
+  const simple = ['text/plain', 'text/plain;charset=UTF-8', 'application/x-www-form-urlencoded', null, '']
 
-  it('refuses the bodies a page can send without a preflight, with or without browser headers', () => {
-    for (const hasBrowserHeaders of [false, true]) {
-      for (const contentType of simple) {
-        const r = bodyTypeVerdict({ ...b, hasBrowserHeaders, contentType })
-        expect(r.ok).toBe(false)
-        expect(r.ok === false && r.reason).toBe('content_type')
+  it('refuses the bodies a page can send without a preflight, proven or not', () => {
+    for (const proven of [false, true]) {
+      for (const hasBrowserHeaders of [false, true]) {
+        for (const contentType of simple) {
+          const r = bodyTypeVerdict({ ...b, proven, hasBrowserHeaders, contentType })
+          expect(r.ok).toBe(false)
+          expect(r.ok === false && r.reason).toBe('content_type')
+        }
       }
     }
   })
-  it('accepts JSON (any parameters, any case)', () => {
+  it('refuses multipart off the upload routes, proven or not', () => {
+    for (const proven of [false, true]) {
+      const r = bodyTypeVerdict({ ...b, proven, pathname: '/api/exec', contentType: 'multipart/form-data; boundary=x' })
+      expect(r.ok === false && r.reason).toBe('content_type')
+    }
+  })
+  it('accepts JSON (any parameters, any case), proven or not', () => {
     expect(bodyTypeVerdict({ ...b, contentType: 'application/json' }).ok).toBe(true)
     expect(bodyTypeVerdict({ ...b, hasBrowserHeaders: true, contentType: 'Application/JSON; charset=utf-8' }).ok).toBe(true)
   })
-  it('accepts multipart on the upload routes only, and only from a browser-proven request', () => {
+  it('accepts multipart on the upload routes only from a proven request', () => {
     const mp = 'multipart/form-data; boundary=x'
-    expect(bodyTypeVerdict({ ...b, pathname: '/api/fleet/attach', hasBrowserHeaders: true, contentType: mp }).ok).toBe(true)
-    expect(bodyTypeVerdict({ ...b, pathname: '/api/tasks/t-1/files', hasBrowserHeaders: true, contentType: mp }).ok).toBe(true)
-    expect(bodyTypeVerdict({ ...b, pathname: '/api/fleet/attach', hasBrowserHeaders: false, contentType: mp }).ok).toBe(false)
-    expect(bodyTypeVerdict({ ...b, pathname: '/api/fleet/attach', hasBrowserHeaders: true, contentType: 'text/plain' }).ok).toBe(false)
-    expect(bodyTypeVerdict({ ...b, pathname: '/api/exec', hasBrowserHeaders: true, contentType: mp }).ok).toBe(false)
+    expect(bodyTypeVerdict({ ...b, pathname: '/api/fleet/attach', proven: true, contentType: mp }).ok).toBe(true)
+    expect(bodyTypeVerdict({ ...b, pathname: '/api/tasks/t-1/files', proven: true, contentType: mp }).ok).toBe(true)
+    const unproven = bodyTypeVerdict({ ...b, pathname: '/api/fleet/attach', hasBrowserHeaders: true, contentType: mp })
+    expect(unproven.ok === false && unproven.reason).toBe('multipart_unproven')
+    expect(bodyTypeVerdict({ ...b, pathname: '/api/tasks/t-1/files', contentType: mp }).ok).toBe(false)
   })
-  it('leaves safe methods, bodiless requests and Bearer clients without browser headers alone', () => {
+  it('accepts a bodiless write only from a proven request', () => {
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+      const r = bodyTypeVerdict({ ...b, method, hasBody: false, contentType: null })
+      expect(r.ok === false && r.reason).toBe('bodyless_unproven')
+      expect(bodyTypeVerdict({ ...b, method, hasBody: false, contentType: null, proven: true }).ok).toBe(true)
+    }
+  })
+  it('leaves safe methods and Bearer clients without browser headers alone', () => {
     expect(bodyTypeVerdict({ ...b, method: 'GET', contentType: 'text/plain' }).ok).toBe(true)
-    expect(bodyTypeVerdict({ ...b, hasBody: false, contentType: null }).ok).toBe(true)
-    expect(bodyTypeVerdict({ ...b, hasBrowserHeaders: true, hasBody: false, contentType: null }).ok).toBe(true)
+    expect(bodyTypeVerdict({ ...b, method: 'HEAD', hasBody: false, contentType: null }).ok).toBe(true)
     expect(bodyTypeVerdict({ ...b, hasAuthorization: true, contentType: 'text/plain' }).ok).toBe(true)
+    expect(bodyTypeVerdict({ ...b, hasAuthorization: true, hasBody: false, contentType: null }).ok).toBe(true)
     expect(bodyTypeVerdict({ ...b, hasAuthorization: true, hasBrowserHeaders: true, contentType: 'text/plain' }).ok).toBe(false)
+  })
+})
+
+describe('provenFirstParty', () => {
+  const p = { origin: null as string | null, secFetchSite: null as string | null, ownOrigins: own('127.0.0.1:47291'), allowlist: [] as string[], customHeader: null as string | null }
+  it('is same-origin, the own Origin, an allowlisted Origin, or X-Agentistics-Request: 1', () => {
+    expect(provenFirstParty(p)).toBe(false)
+    expect(provenFirstParty({ ...p, secFetchSite: 'same-origin' })).toBe(true)
+    expect(provenFirstParty({ ...p, origin: 'http://127.0.0.1:47291' })).toBe(true)
+    expect(provenFirstParty({ ...p, origin: 'https://ops.example', allowlist: ['https://ops.example'] })).toBe(true)
+    expect(provenFirstParty({ ...p, customHeader: '1' })).toBe(true)
+    expect(provenFirstParty({ ...p, customHeader: ' 1 ' })).toBe(true)
+  })
+  it('is not a foreign Origin, a same-site/cross-site/none fetch, nor any other header value', () => {
+    expect(provenFirstParty({ ...p, origin: 'http://evil.localhost:47291' })).toBe(false)
+    expect(provenFirstParty({ ...p, origin: 'null' })).toBe(false)
+    for (const s of ['same-site', 'cross-site', 'none']) expect(provenFirstParty({ ...p, secFetchSite: s })).toBe(false)
+    for (const v of ['0', 'true', 'yes', '']) expect(provenFirstParty({ ...p, customHeader: v })).toBe(false)
+  })
+})
+
+describe('bodyRefusal — the 415 says why, in English and Portuguese', () => {
+  it('carries the code, the reason and two sentences naming the header', () => {
+    for (const reason of ['content_type', 'multipart_unproven', 'bodyless_unproven'] as const) {
+      const r = bodyRefusal(reason)
+      expect(r.error).toBe('unsupported_media_type')
+      expect(r.reason).toBe(reason)
+      expect(r.sentence).toContain('X-Agentistics-Request: 1')
+      expect(r.sentencePt).toContain('X-Agentistics-Request: 1')
+      expect(r.sentencePt).toContain('pedido')
+    }
+  })
+})
+
+/**
+ * THE MATRIX — method × Sec-Fetch-Site × Origin × cookie × Content-Type × custom header, through
+ * the same two steps index.ts runs (`csrfVerdict`, then `bodyTypeVerdict`). The oracle below is the
+ * spec (2026-11-30 §6.1) written out independently of the module.
+ */
+describe('the S8 gate — the full matrix', () => {
+  const ownOrigins = own('localhost:47292')
+  const OWN = 'http://localhost:47292'
+  const ALLOWED = 'https://ops.example.com'
+  const allowlist = [ALLOWED]
+  const methods = ['POST', 'PUT', 'PATCH', 'DELETE']
+  const sites = [null, 'same-origin', 'same-site', 'cross-site', 'none']
+  const origins = [null, OWN, 'http://evil.example', 'http://app.localhost:47292', ALLOWED]
+  const types = ['application/json', 'text/plain', 'application/x-www-form-urlencoded', 'multipart/form-data; boundary=x', 'none']
+  const paths = ['/api/exec', '/api/fleet/attach']
+
+  type Case = { method: string; site: string | null; origin: string | null; cookie: boolean; type: string; custom: boolean; path: string }
+  const gate = (c: Case): 'ok' | 403 | 415 => {
+    const csrf = csrfVerdict({ method: c.method, origin: c.origin, secFetchSite: c.site, ownOrigins, hasCookie: c.cookie, allowlist })
+    if (!csrf.ok) return 403
+    const body = bodyTypeVerdict({
+      method: c.method,
+      pathname: c.path,
+      contentType: c.type === 'none' ? null : c.type,
+      hasBody: c.type !== 'none',
+      hasBrowserHeaders: c.origin !== null || c.site !== null,
+      hasAuthorization: false,
+      proven: provenFirstParty({ origin: c.origin, secFetchSite: c.site, ownOrigins, allowlist, customHeader: c.custom ? '1' : null }),
+    })
+    return body.ok ? 'ok' : 415
+  }
+  const oracle = (c: Case): 'ok' | 403 | 415 => {
+    const trusted = c.origin === OWN || c.origin === ALLOWED
+    // Provenance, cookie or not.
+    let provenance: boolean
+    if (c.site === 'same-origin') provenance = true
+    else if (c.site === 'cross-site') provenance = c.origin === ALLOWED
+    else if (c.site === 'same-site') provenance = trusted
+    else if (c.site === 'none') provenance = c.origin === null || trusted
+    else provenance = c.origin === null ? !c.cookie : trusted
+    if (!provenance) return 403
+    // Body rule.
+    const firstParty = c.custom || c.site === 'same-origin' || trusted
+    if (c.type === 'application/json') return 'ok'
+    if (c.type === 'none') return firstParty ? 'ok' : 415
+    if (c.type.startsWith('multipart/') && c.path === '/api/fleet/attach' && c.method === 'POST') return firstParty ? 'ok' : 415
+    return 415
+  }
+
+  it('agrees with the spec on every combination', () => {
+    let n = 0
+    const wrong: string[] = []
+    for (const method of methods) for (const site of sites) for (const origin of origins)
+      for (const cookie of [false, true]) for (const type of types) for (const custom of [false, true]) for (const path of paths) {
+        const c = { method, site, origin, cookie, type, custom, path }
+        n++
+        if (gate(c) !== oracle(c)) wrong.push(`${JSON.stringify(c)} gate=${gate(c)} spec=${oracle(c)}`)
+      }
+    expect(wrong).toEqual([])
+    expect(n).toBe(4 * 5 * 5 * 2 * 5 * 2 * 2)
+  })
+
+  it('refuses the headline attacks', () => {
+    // A cookie-less `fetch(…/api/exec, {method:'POST', mode:'no-cors', credentials:'omit'})` from another site.
+    expect(gate({ method: 'POST', site: 'cross-site', origin: 'http://evil.example', cookie: false, type: 'text/plain', custom: false, path: '/api/exec' })).toBe(403)
+    // The same from a `*.localhost` page: Chromium calls that cross-site to `localhost`.
+    expect(gate({ method: 'POST', site: 'cross-site', origin: 'http://app.localhost:47292', cookie: false, type: 'text/plain', custom: false, path: '/api/exec' })).toBe(403)
+    expect(gate({ method: 'POST', site: 'same-site', origin: 'http://app.localhost:47292', cookie: false, type: 'application/json', custom: false, path: '/api/exec' })).toBe(403)
+    // A browser that sends no Sec-Fetch-Site but a foreign Origin.
+    expect(gate({ method: 'DELETE', site: null, origin: 'http://evil.example', cookie: false, type: 'none', custom: false, path: '/api/exec' })).toBe(403)
+    // A non-browser client sending a simple body, or a bodiless write without the header.
+    expect(gate({ method: 'POST', site: null, origin: null, cookie: false, type: 'text/plain', custom: true, path: '/api/exec' })).toBe(415)
+    expect(gate({ method: 'DELETE', site: null, origin: null, cookie: false, type: 'none', custom: false, path: '/api/exec' })).toBe(415)
+    expect(gate({ method: 'POST', site: null, origin: null, cookie: false, type: 'multipart/form-data; boundary=x', custom: false, path: '/api/fleet/attach' })).toBe(415)
+  })
+
+  it('passes what the product itself sends', () => {
+    // The SPA: same-origin, JSON / bodiless / an upload.
+    for (const type of ['application/json', 'none', 'multipart/form-data; boundary=x']) {
+      expect(gate({ method: 'POST', site: 'same-origin', origin: OWN, cookie: true, type, custom: false, path: '/api/fleet/attach' })).toBe('ok')
+    }
+    // A browser without Sec-Fetch-Site (older Safari) still sends its own Origin.
+    expect(gate({ method: 'DELETE', site: null, origin: OWN, cookie: false, type: 'none', custom: false, path: '/api/exec' })).toBe('ok')
+    // The CLI / MCP / VS Code host: no browser headers, the custom header.
+    expect(gate({ method: 'POST', site: null, origin: null, cookie: false, type: 'application/json', custom: true, path: '/api/exec' })).toBe('ok')
+    expect(gate({ method: 'DELETE', site: null, origin: null, cookie: false, type: 'none', custom: true, path: '/api/exec' })).toBe('ok')
+    expect(gate({ method: 'POST', site: null, origin: null, cookie: false, type: 'multipart/form-data; boundary=x', custom: true, path: '/api/fleet/attach' })).toBe('ok')
   })
 })
 

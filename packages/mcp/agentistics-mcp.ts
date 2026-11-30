@@ -30,7 +30,7 @@ import { ancestorSession, sessionProof, withTaskWriteProof } from "./session-pro
 import { evidenceRequestOf } from "./evidence-args.js";
 import { bookTakeoverPayload } from "./book-takeover-payload.js";
 import { apiErrorDetailOf } from "./api-error-detail.js";
-import { HARNESS_CAPABILITIES, HARNESS_LABELS, STATE_FILTER_KINDS, surfaceHarnesses,contextReading, nativeVisibleFrom, parseStateFilter, projectionSurfaceOn, type LineStatusKind, type RouteKind } from "@agentistics/core";
+import { withAgentisticsRequest, HARNESS_CAPABILITIES, HARNESS_LABELS, STATE_FILTER_KINDS, surfaceHarnesses,contextReading, nativeVisibleFrom, parseStateFilter, projectionSurfaceOn, type LineStatusKind, type RouteKind } from "@agentistics/core";
 import { fetchLiveStates, sessionsInState } from "./session-state";
 import { planLimitsTool } from "./plan-limits-tool.js";
 import { benchmarkObservedTool, benchmarkQueryFromArgs } from "./benchmark-tool.js";
@@ -43,6 +43,8 @@ import { legacyCosts, legacyHarnesses, legacyProjects, legacyRepos, legacySummar
 import { PROJECTED_TOOLS, ProjectionUnavailable, type MetricsQueryFn, type ProjectedTool } from "./projected-analytics.js";
 
 const API = process.env.AGENTISTICS_API ?? "http://localhost:47291";
+/** Every call to the agentistics API: a state-changing one carries `X-Agentistics-Request: 1` (S8 body rule). */
+const apiFetch = (url: string, init?: RequestInit): Promise<Response> => fetch(url, withAgentisticsRequest(init));
 
 // Multi-harness helpers
 // agentistics tracks sessions from every registered harness (names: HARNESS_LABELS).
@@ -67,7 +69,7 @@ function contextFields(s: any): Record<string, unknown> {
 /** The server's gate (`GET /api/engine` → `nativeVisibleFrom`). An unreachable server reads as hidden. */
 async function nativeVisibleNow(): Promise<boolean> {
   try {
-    const res = await fetch(`${API}/api/engine`, { signal: AbortSignal.timeout(2000) });
+    const res = await apiFetch(`${API}/api/engine`, { signal: AbortSignal.timeout(2000) });
     return res.ok ? nativeVisibleFrom(await res.json()) : false;
   } catch {
     return false;
@@ -77,7 +79,7 @@ async function nativeVisibleNow(): Promise<boolean> {
 /** Flow tools are offered only when both the official engine and its opt-in flag are visible. */
 async function flowsVisibleNow(): Promise<boolean> {
   try {
-    const res = await fetch(`${API}/api/engine`, { signal: AbortSignal.timeout(2000) });
+    const res = await apiFetch(`${API}/api/engine`, { signal: AbortSignal.timeout(2000) });
     if (!res.ok) return false;
     const body = await res.json() as { flowsExperimental?: unknown; flows?: unknown };
     return body.flowsExperimental === true && body.flows === true;
@@ -125,13 +127,13 @@ const CATALOG = [
 ];
 
 async function apiGetText(path: string) {
-  const res = await fetch(`${API}${path}`);
+  const res = await apiFetch(`${API}${path}`);
   if (!res.ok) throw new Error(`agentistics API ${path} → HTTP ${res.status}${await apiErrorDetail(res)}`);
   return res.text();
 }
 
 async function apiGet(path: string) {
-  const res = await fetch(`${API}${path}`);
+  const res = await apiFetch(`${API}${path}`);
   if (!res.ok) throw new Error(`agentistics API ${path} → HTTP ${res.status}${await apiErrorDetail(res)}`);
   return res.json();
 }
@@ -187,7 +189,7 @@ async function getPrefs() {
 
 async function apiSend(method: string, path: string, body?: unknown) {
   const payload = withTaskWriteProof(method, path, body, sessionProof(process.env));
-  const res = await fetch(`${API}${path}`, {
+  const res = await apiFetch(`${API}${path}`, {
     method,
     ...(payload === undefined ? {} : {
       headers: { "Content-Type": "application/json" },
@@ -204,7 +206,7 @@ async function apiSend(method: string, path: string, body?: unknown) {
 }
 
 async function putPrefs(patch: Record<string, unknown>) {
-  const res = await fetch(`${API}/api/preferences`, {
+  const res = await apiFetch(`${API}/api/preferences`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(patch),
@@ -1514,7 +1516,7 @@ async function callTool(
       }
       case "agentistics_book_takeover": {
         const a = args as any;
-        const response = await fetch(`${API}/api/book/takeover`, {
+        const response = await apiFetch(`${API}/api/book/takeover`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(bookTakeoverPayload(a, sessionProof(process.env))),
@@ -2005,14 +2007,14 @@ async function callTool(
         const harness = (args as any)?.harness as string | undefined;
         return text(await analytics("agentistics_summary", harness, {
           legacy: () => apiGet("/api/data"),
-          metrics: (q) => fetch(`${API}/api/runtime/metrics?${q}`),
+          metrics: (q) => apiFetch(`${API}/api/runtime/metrics?${q}`),
         }));
       }
 
       case "agentistics_harnesses": {
         const [rows, availability] = await Promise.all([analytics("agentistics_harnesses", undefined, {
           legacy: () => apiGet("/api/data"),
-          metrics: (q) => fetch(`${API}/api/runtime/metrics?${q}`),
+          metrics: (q) => apiFetch(`${API}/api/runtime/metrics?${q}`),
         }), apiGet("/api/plan-limits")]);
         return text(rows instanceof StaleAnswer ? new StaleAnswer(harnessesTool(rows.value, availability), rows.note) : harnessesTool(rows, availability));
       }
@@ -2030,7 +2032,7 @@ async function callTool(
         const harness = (args as any)?.harness as string | undefined;
         return text(await analytics("agentistics_projects", harness, {
           legacy: () => apiGet("/api/data"),
-          metrics: (q) => fetch(`${API}/api/runtime/metrics?${q}`),
+          metrics: (q) => apiFetch(`${API}/api/runtime/metrics?${q}`),
         }));
       }
 
@@ -2090,7 +2092,7 @@ async function callTool(
         const harness = (args as any)?.harness as string | undefined;
         return text(await analytics("agentistics_costs", harness, {
           legacy: () => apiGet("/api/data"),
-          metrics: (q) => fetch(`${API}/api/runtime/metrics?${q}`),
+          metrics: (q) => apiFetch(`${API}/api/runtime/metrics?${q}`),
         }));
       }
 
@@ -2339,7 +2341,7 @@ async function callTool(
       case "agentistics_vault_status": {
         // Raw fetch, not apiGet: an open vault whose list owes a proof answers 401 WITH its view, and
         // that view is exactly what this tool reduces. Anything else non-2xx is an error.
-        const res = await fetch(`${API}/api/vault`);
+        const res = await apiFetch(`${API}/api/vault`);
         const body = await res.json().catch(() => ({})) as any;
         if (!res.ok && !(body && typeof body === "object" && body.view)) throw new Error(`GET /api/vault → HTTP ${res.status}`);
         // S0d: the delivery owner-proof mode and the guard files' seal ride along (absent when the server cannot say).
@@ -2434,7 +2436,7 @@ async function callTool(
         const harness = (args as any)?.harness as string | undefined;
         return text(await analytics("agentistics_repos", harness, {
           legacy: () => apiGet("/api/data"),
-          metrics: (q) => fetch(`${API}/api/runtime/metrics?${q}`),
+          metrics: (q) => apiFetch(`${API}/api/runtime/metrics?${q}`),
         }));
       }
 

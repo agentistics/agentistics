@@ -89,7 +89,7 @@ export async function runAway(args: readonly string[]): Promise<number> {
   try {
     const res = await fetch(url, cmd.kind === 'status'
       ? { signal: AbortSignal.timeout(2_000) }
-      : { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cmd.body), signal: AbortSignal.timeout(2_000) })
+      : { method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Agentistics-Request': '1' }, body: JSON.stringify(cmd.body), signal: AbortSignal.timeout(2_000) })
     const body = await res.json() as { ok?: boolean; state?: AwayState; active?: boolean; error?: string }
     if (cmd.kind === 'set' && body.ok !== true) { console.error(`refused: ${body.error ?? res.status}`); return 1 }
     console.log(describeAway(body.state as AwayState, body.active === true))
@@ -126,7 +126,7 @@ async function runSessionAway(body: { target: string; on: boolean }, port: numbe
   if (!hit.ok) { console.error(`refused: ${hit.reason === 'ambiguous' ? `ambiguous (${hit.matches.join(', ')})` : 'no such session'}`); return 1 }
   const target = hit.session.id
   try {
-    const res = await fetch(`http://127.0.0.1:${port}/api/away/session`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, target }), signal: AbortSignal.timeout(10_000) })
+    const res = await fetch(`http://127.0.0.1:${port}/api/away/session`, { method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Agentistics-Request': '1' }, body: JSON.stringify({ ...body, target }), signal: AbortSignal.timeout(10_000) })
     return say(await res.json())
   } catch {
     const { setSessionAway, defaultSessionAwayDeps } = await import('./away')

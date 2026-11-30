@@ -129,7 +129,8 @@ export class AgentopClient {
     try {
       const res = await fetch(this.url(path), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        // S8 body rule: every state-changing call of a non-browser client carries this header.
+        headers: { 'Content-Type': 'application/json', 'X-Agentistics-Request': '1' },
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(TIMEOUT_MS),
       })

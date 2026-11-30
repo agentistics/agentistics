@@ -61,7 +61,7 @@ function readPath(src: string, from: number): string {
 /** Every API call a piece of MCP source makes, with its method. */
 export function apiCallsIn(src: string): ApiCall[] {
   const calls: ApiCall[] = []
-  const re = /\b(apiGet|apiSend|fetch|getPrefs|putPrefs)\(/g
+  const re = /\b(apiGet|apiSend|apiFetch|fetch|getPrefs|putPrefs)\(/g
   const marks = [...src.matchAll(re)]
   marks.forEach((m, i) => {
     const fn = m[1]!
@@ -77,7 +77,7 @@ export function apiCallsIn(src: string): ApiCall[] {
     const path = readPath(src, at + apiAt)
     let method = 'GET'
     if (fn === 'apiSend') method = /^\s*["'`](\w+)["'`]/.exec(head)?.[1] ?? '?'
-    else if (fn === 'fetch') method = /method:\s*["'`](\w+)["'`]/.exec(head)?.[1] ?? 'GET'
+    else if (fn === 'fetch' || fn === 'apiFetch') method = /method:\s*["'`](\w+)["'`]/.exec(head)?.[1] ?? 'GET'
     calls.push({ method: method.toUpperCase(), path })
   })
   return calls
@@ -202,11 +202,12 @@ describe('the lint catches what it is for', () => {
       'await apiSend("DELETE", `/api/tasks/${ref}`)',
       'await fetch(`${API}/api/health`)',
       'await fetch(`${API}/api/exec`, { method: "POST" })',
+      'await apiFetch(`${API}/api/book/takeover`, { method: "POST" })',
       'await getPrefs(); await putPrefs({})',
     ].join('\n')
     expect(apiCallsIn(src).map(key)).toEqual([
       'GET /api/tasks/*', 'GET /api/tasks/next', 'DELETE /api/tasks/*', 'GET /api/health',
-      'POST /api/exec', 'GET /api/preferences', 'PUT /api/preferences',
+      'POST /api/exec', 'POST /api/book/takeover', 'GET /api/preferences', 'PUT /api/preferences',
     ])
   })
 })

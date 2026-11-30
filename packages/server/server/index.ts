@@ -86,7 +86,7 @@ import { editorAllowed } from './sessions/editor-gate'
 import { limiter, RULES, rateRuleFor, tooManyRequests } from './rate-limit'
 import { resolveClientIp } from './client-ip'
 import { corsHeadersFor } from './cors'
-import { bodyTypeVerdict, csrfVerdict, ownOriginsOf, requestHasBody } from './csrf'
+import { AGENTISTICS_REQUEST_HEADER, bodyRefusal, bodyTypeVerdict, csrfVerdict, ownOriginsOf, provenFirstParty, requestHasBody } from './csrf'
 import { applyBaselineHeaders, OPAQUE_MEDIA_CSP } from './response-policy'
 import { TRUST_PROXY, ALLOWED_ORIGINS, TLS } from './config'
 import { writeAudit } from './audit'
@@ -568,17 +568,18 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     if (url.pathname.startsWith('/api/')) {
       const origin = req.headers.get('origin')
       const secFetchSite = req.headers.get('sec-fetch-site')
+      const ownOrigins = ownOriginsOf({
+        protocol: url.protocol,
+        host: url.host,
+        tls: TLS,
+        trustProxy: TRUST_PROXY,
+        forwardedProto: req.headers.get('x-forwarded-proto'),
+      })
       const verdict = csrfVerdict({
         method: req.method,
         origin,
         secFetchSite,
-        ownOrigins: ownOriginsOf({
-          protocol: url.protocol,
-          host: url.host,
-          tls: TLS,
-          trustProxy: TRUST_PROXY,
-          forwardedProto: req.headers.get('x-forwarded-proto'),
-        }),
+        ownOrigins,
         hasCookie: req.headers.has('cookie'),
         allowlist: ALLOWED_ORIGINS,
       })
@@ -595,9 +596,16 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
         hasBody: requestHasBody(req.headers),
         hasBrowserHeaders: origin !== null || secFetchSite !== null,
         hasAuthorization: req.headers.has('authorization'),
+        proven: provenFirstParty({
+          origin,
+          secFetchSite,
+          ownOrigins,
+          allowlist: ALLOWED_ORIGINS,
+          customHeader: req.headers.get(AGENTISTICS_REQUEST_HEADER),
+        }),
       })
       if (!body.ok) {
-        return new Response(JSON.stringify({ error: 'unsupported_media_type' }), {
+        return new Response(JSON.stringify(bodyRefusal(body.reason)), {
           status: 415,
           headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
         })

@@ -131,7 +131,7 @@ async function serverOrLocal(io: NonNullable<EnvCliDeps['io']>, method: 'GET' | 
   try {
     const res = await fetch(`http://127.0.0.1:${io.port}${path}`, {
       method, signal: AbortSignal.timeout(10_000),
-      ...(method === 'POST' ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) } : {}),
+      ...(method === 'POST' ? { headers: { 'Content-Type': 'application/json', 'X-Agentistics-Request': '1' }, body: JSON.stringify(body ?? {}) } : {}),
     })
     // A server that does not know the route answers its SPA/404: only a JSON answer counts as the server's.
     if ((res.headers.get('content-type') ?? '').includes('json')) return { status: res.status, body: await res.json(), viaServer: true }
