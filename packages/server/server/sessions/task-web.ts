@@ -47,6 +47,7 @@ import { commentTargetPhrase, planCommentTarget, type CommentTargetRefusal } fro
 import { noteThreadComment, openThread } from './task-threads'
 import type { CommentKind, ThreadKind } from '@agentistics/core'
 import { chatAttachmentRef, compareBy, repoShortName, sanitizeCommentAttachments, sessionLabel, type ChatAttachmentRef } from '@agentistics/core'
+import { criteriaScope, needsHead, openCriteria, unverifiedKeys, type CriteriaPiece, type CriteriaSubtask, type OpenCriterion, type ScopedCriterion } from '@agentistics/core'
 import { deleteTaskFile, deleteTaskFiles, readTaskFile, writeTaskFile } from './task-files'
 import { withEvidenceDeletion } from '../delivery/evidence-delete'
 import type { TaskDetail, TaskListRow } from './task-report'
@@ -1029,6 +1030,355 @@ async function guardedDoor<R>(run: () => Promise<R>): Promise<R | GuardReply> {
   }
 }
 
+/**
+ * B.2 S1 (spec-on-board §4) — the facts the criteria gate and door read that live OUTSIDE the board: a piece's current
+ * HEAD (O-4: a met `test` at an older head is open again), the evidence a piece carries (`met` checks its ids, kind and
+ * head), whether the owner is away (a leader may waive only then), and a registry row's role. Defaults read the delivery
+ * service, preferences and `effectiveRole`; a test replaces any of them (`setCriteriaFactsForTest`).
+ */
+export interface CriteriaEvidenceItem { id: string; kind: string; headSha: string | null; by: unknown; fileId?: string; repoRef?: { repo: string; sha: string; path: string } }
+export interface CriteriaEvidence { items: CriteriaEvidenceItem[]; headSha: string | null }
+export interface CriteriaFacts {
+  headOf(pieceKey: string): Promise<string | null>
+  evidenceOf(pieceKey: string): Promise<CriteriaEvidence | null>
+  /** M2: a report item's text (its verdict line decides); null when it cannot be read (a repoRef, a missing file). */
+  reportText(taskId: string, item: CriteriaEvidenceItem): Promise<string | null>
+  ownerAway(): Promise<boolean>
+  roleOfRow(row: unknown): Promise<string>
+}
+const defaultCriteriaFacts: CriteriaFacts = {
+  evidenceOf: async piece => {
+    const r = await (await import('../delivery/host')).deliveryService().evidenceList(piece).catch(() => null)
+    if (!r || !r.ok) return null
+    return { items: r.evidence.map(i => ({ id: i.id, kind: i.kind, headSha: i.headSha, by: i.by, ...(i.fileId ? { fileId: i.fileId } : {}), ...(i.repoRef ? { repoRef: i.repoRef } : {}) })), headSha: r.binding.headSha }
+  },
+  reportText: async (taskId, item) => {
+    if (!item.fileId) return null
+    const bytes = await readTaskFile(taskId, item.fileId).catch(() => null)
+    return bytes ? new TextDecoder('utf-8', { fatal: false }).decode(bytes) : null
+  },
+  headOf: async piece => (await criteriaFacts().evidenceOf(piece))?.headSha ?? null,
+  ownerAway: async () => {
+    const { awayActive, parseAwayState } = await import('@agentistics/core')
+    const prefs = await readPreferences().catch(() => null)
+    return awayActive(parseAwayState((prefs as { away?: unknown } | null)?.away), Date.now())
+  },
+  roleOfRow: async row => String(await (await import('./session-roles')).effectiveRole(row as never)),
+}
+let criteriaOverride: Partial<CriteriaFacts> = {}
+const criteriaFacts = (): CriteriaFacts => ({ ...defaultCriteriaFacts, ...criteriaOverride })
+/** Test seam (out-of-process tests only): replace some of the criteria facts; `null` restores the defaults. */
+export function setCriteriaFactsForTest(f: Partial<CriteriaFacts> | null): void { criteriaOverride = f ?? {} }
+
+/**
+ * The HEADs a criteria judgement of `scope` needs: one per piece carrying a met `test` criterion (`needsHead`), so a board
+ * with no criteria — or with none that can go stale — costs no git read and behaves exactly as before.
+ */
+function headKeysOf(scope: readonly ScopedCriterion[], taskId: string): string[] {
+  if (!needsHead(scope)) return []
+  return [...new Set(scope.filter(s => s.criterion.verify.kind === 'test' && s.criterion.state === 'met').map(s => s.subtaskId ?? taskId))]
+}
+/**
+ * Reads the HEADs not already in `into` (git/delivery: OUTSIDE the store's lock). A piece with no recorded head answers
+ * `null` (unknown: nothing to be stale against). A read that THROWS is not "unknown" — it is a HEAD nobody could read, so
+ * it is stored as `UNREAD_HEAD` and a met `test` on that piece is judged stale: the move fails CLOSED with
+ * `criteria_open` / `criteria_unverified` and the keys, exactly like an unread HEAD on the last attempt (S1 r4).
+ */
+async function readHeads(keys: readonly string[], into: Map<string, string | null>): Promise<void> {
+  const facts = criteriaFacts()
+  for (const key of keys) if (!into.has(key)) into.set(key, await facts.headOf(key).catch(() => UNREAD_HEAD))
+}
+/** Never a real sha: a HEAD that could not be read (unread on the last attempt, or a read that threw) judges a met `test` as stale (fails closed). */
+const UNREAD_HEAD = '(head not read)'
+
+/** What a criteria refusal adds to a door's answer. */
+export type CriteriaRefusal =
+  | { ok: false; message: 'criteria_open'; openCriteria: OpenCriterion[] }
+  | { ok: false; message: 'criteria_unverified'; missing: string[]; openCriteria: OpenCriterion[] }
+
+/**
+ * §4, PURE and synchronous so it can run INSIDE the store's lock against the CURRENT record (S1 r3): `done` → every
+ * criterion in scope met/waived (`criteria_open`); `in_review` → no open test/evidence/print (`criteria_unverified`). No
+ * option skips it. `heads` was read outside the lock; a HEAD the current scope needs and `heads` lacks is answered as
+ * `needHeads` (the door reads them and judges again), or — `last` — as unread, which fails closed.
+ */
+function judgeCriteria(to: string, piece: CriteriaPiece, subtasks: readonly CriteriaSubtask[], taskId: string, heads: ReadonlyMap<string, string | null>, last: boolean): CriteriaRefusal | { needHeads: string[] } | null {
+  if (to !== 'done' && to !== 'in_review') return null
+  const scope = criteriaScope(piece, { subtasks })
+  if (scope.length === 0) return null
+  const keys = headKeysOf(scope, taskId)
+  const missing = keys.filter(k => !heads.has(k))
+  if (missing.length && !last) return { needHeads: missing }
+  const open = openCriteria(scope, sid => { const k = sid ?? taskId; return heads.has(k) ? heads.get(k) ?? null : UNREAD_HEAD })
+  if (to === 'done') return open.length ? { ok: false, message: 'criteria_open', openCriteria: open } : null
+  const unverified = unverifiedKeys(open)
+  return unverified.length ? { ok: false, message: 'criteria_unverified', missing: unverified, openCriteria: open.filter(o => o.kind !== 'manual') } : null
+}
+
+/**
+ * The atomic shape every criteria-gated move takes (S1 r3, re-QA r2 MUST): `attempt` runs ONE store mutation whose gate
+ * calls `judge` INSIDE the lock. HEADs are read before it (from the caller's snapshot `hint`) and, when the current record
+ * needs one the snapshot did not, read and the move tried again — at most `CRITERIA_ATTEMPTS` times, the last failing closed.
+ */
+const CRITERIA_ATTEMPTS = 3
+async function gatedMove<T>(hint: readonly string[], attempt: (judge: (to: string, piece: CriteriaPiece, subtasks: readonly CriteriaSubtask[], taskId: string) => CriteriaRefusal | null) => Promise<T>): Promise<{ refused: CriteriaRefusal } | { value: T }> {
+  const heads = new Map<string, string | null>()
+  await readHeads(hint, heads)
+  for (let i = 0; ; i++) {
+    const last = i >= CRITERIA_ATTEMPTS - 1
+    const seen: { need: string[]; refused: CriteriaRefusal | null } = { need: [], refused: null }
+    const value = await attempt((to, piece, subtasks, taskId) => {
+      seen.need = []; seen.refused = null
+      const j = judgeCriteria(to, piece, subtasks, taskId, heads, last)
+      // Not a refusal: the write is withheld until the HEADs the CURRENT record needs have been read.
+      if (j && 'needHeads' in j) { seen.need = j.needHeads; return { ok: false, message: 'criteria_open', openCriteria: [] } }
+      seen.refused = j
+      return j
+    })
+    if (seen.need.length && !last) { await readHeads(seen.need, heads); continue }
+    return seen.refused ? { refused: seen.refused } : { value }
+  }
+}
+
+/** The open criteria of `piece` judged now (async, outside any lock): the `pr_merge` gate and the snapshot HEAD hint. */
+async function openCriteriaOf(piece: CriteriaPiece, subtasks: readonly CriteriaSubtask[], taskId: string): Promise<OpenCriterion[]> {
+  const scope = criteriaScope(piece, { subtasks })
+  if (scope.length === 0) return []
+  const heads = new Map<string, string | null>()
+  await readHeads(headKeysOf(scope, taskId), heads)
+  return openCriteria(scope, sid => heads.get(sid ?? taskId) ?? null)
+}
+
+/** The open criteria of one piece (subtask id, or the task id for the task-level piece) — the delivery flow's `pr_merge` gate reads it. */
+export async function pieceOpenCriteria(pieceKey: string): Promise<OpenCriterion[]> {
+  const w = await loadTaskWorld()
+  const sub = w.book.subtasks.find(s => s.id === pieceKey)
+  if (sub) return openCriteriaOf({ kind: 'subtask', id: sub.id }, w.book.subtasks.filter(s => s.taskId === sub.taskId), sub.taskId)
+  const task = w.book.tasks.find(t => t.id === pieceKey)
+  if (!task) return []
+  return openCriteriaOf({ kind: 'task', criteria: task.criteria }, w.book.subtasks.filter(s => s.taskId === task.id), task.id)
+}
+
+/**
+ * `agentistics_task_criteria` / `POST /api/tasks/<ref>/criteria` / `agentop task criteria` — the ONE door (§8.1).
+ * `subtaskId` absent = the task's own (delivery-level) criteria. Every change is an activity event (`criterion.*`) and a
+ * comment on the piece carrying the §8.2 chips line (D-24). WHO may do what is derived from the guard's principal, never
+ * from the request:
+ *  - list: anyone;
+ *  - add / edit / reopen: the owner, the task's leader, or the engine (flow) — a worker cannot rewrite its own bar;
+ *  - met / fail: also the piece's OWN session; `met` needs evidence ids of THIS piece, of a kind the verify kind accepts,
+ *    at the piece's current HEAD (recorded as `met.headSha`); a `manual` met needs a `report` unless the owner sets it;
+ *  - waive: the owner, or the task's leader while the owner is away (`away: true`); a reason is required; a request
+ *    naming a role is refused unless it equals the derived one, and `system` never passes here (D-25);
+ *  - O-5: `PR-rerun` is met only by the engine (flow principal) with a `rerunId`.
+ */
+export interface CriteriaInput {
+  action?: unknown; subtaskId?: unknown; key?: unknown; text?: unknown; verify?: unknown; reqKeys?: unknown
+  evidenceIds?: unknown; reason?: unknown; role?: unknown; rerunId?: unknown
+}
+export type CriteriaReply =
+  | { ok: true; status: 200; piece: string; criteria: import('@agentistics/core').Criterion[]; line: string; waiversToConfirm: ReturnType<typeof import('@agentistics/core').waiversToConfirm> }
+  | { ok: false; status: number; error: string; sentence: string; missing?: string[] }
+
+const CRITERIA_ACTIONS = ['list', 'add', 'edit', 'met', 'fail', 'waive', 'reopen'] as const
+
+export async function taskCriteria(ref: string, input: CriteriaInput, guard: GuardContext, actorHint?: string): Promise<CriteriaReply> {
+  const core = await import('@agentistics/core')
+  const no = (status: number, error: string, sentence: string, missing?: string[]): CriteriaReply => ({ ok: false, status, error, sentence, ...(missing ? { missing } : {}) })
+  const s = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
+  const action = s(input.action) ?? 'list'
+  if (!(CRITERIA_ACTIONS as readonly string[]).includes(action)) return no(400, 'bad_action', `action must be one of ${CRITERIA_ACTIONS.join(', ')}`)
+  const w = await loadTaskWorld()
+  const task = findTask(ref, w.book.tasks)
+  if (!task) return no(404, 'no_such_task', `no task matches ${ref}`)
+  const subtaskId = s(input.subtaskId)
+  const sub = subtaskId ? w.book.subtasks.find(x => x.id === subtaskId) : undefined
+  if (subtaskId && !sub) return no(404, 'no_such_subtask', `subtask ${subtaskId} does not exist`)
+  if (sub && sub.taskId !== task.id) return no(422, 'wrong_delivery', `subtask ${sub.id} belongs to task ${sub.taskId}, not ${task.id}`)
+  const pieceKey = sub?.id ?? task.id
+  const current = (sub ? sub.criteria : task.criteria) ?? []
+  const everyTaskCriterion = criteriaScope({ kind: 'task', criteria: task.criteria }, { subtasks: w.book.subtasks.filter(x => x.taskId === task.id) })
+  const answer = (list: import('@agentistics/core').Criterion[]): CriteriaReply => ({
+    ok: true, status: 200, piece: pieceKey, criteria: list, line: core.criteriaChipsLine(list),
+    waiversToConfirm: core.waiversToConfirm(sub ? list.map(criterion => ({ criterion, subtaskId: sub.id })) : everyTaskCriterion),
+  })
+  if (action === 'list') return answer(current)
+
+  // WHO — derived from the principal (D-25).
+  const facts = criteriaFacts()
+  const p = guard.principal as { kind: string; id?: string; engine?: string }
+  let caller: import('@agentistics/core').CriteriaCaller = 'unattributed'
+  let actor = actorHint?.trim() || 'unattributed'
+  if (p.kind === 'owner') { caller = 'owner'; actor = 'owner' }
+  else if (p.kind === 'flow') { caller = 'flow'; actor = `flow:${p.engine ?? 'engine'}` }
+  else if (p.kind === 'session' && p.id) {
+    actor = p.id
+    const row = w.registryRows.find(r => r.id === p.id) as { id: string; taskId?: string; subtaskId?: string } | undefined
+    if (row?.taskId === task.id && (await facts.roleOfRow(row).catch(() => '')) === 'leader') caller = 'leader'
+    else if (row?.taskId === task.id && (sub ? row.subtaskId === sub.id : !row.subtaskId)) caller = 'piece'
+    else caller = 'worker'
+  }
+  const curator = caller === 'owner' || caller === 'leader' || caller === 'flow'
+  const now = new Date().toISOString()
+  const key = s(input.key)
+  const reason = s(input.reason)
+  const rerunId = s(input.rerunId)
+  const ids = Array.isArray(input.evidenceIds) ? [...new Set(input.evidenceIds.filter((x): x is string => typeof x === 'string' && !!x.trim()).map(x => x.trim()))] : []
+  type Crit = import('@agentistics/core').Criterion
+  type Decision = { next: Crit[]; eventKind: string; eventDetail: string; reopenedFrom: string; extraNote: string }
+
+  const ownerAway = action === 'waive' && caller === 'leader' ? await facts.ownerAway().catch(() => false) : false
+  const wantsEvidence = (action === 'met' || action === 'fail') && (ids.length > 0 || action === 'met')
+  const ev = wantsEvidence ? await facts.evidenceOf(pieceKey).catch(() => null) : null
+  const items = ev?.items ?? []
+  const chosen = items.filter(i => ids.includes(i.id))
+  const pieceRows = w.registryRows.filter(r => r.taskId === task.id && (sub ? r.subtaskId === sub.id : !r.subtaskId)) as Array<{ id: string; model?: string }>
+  const authors: Array<{ id: string; model?: string | null }> = []
+  for (const r of pieceRows) if ((await facts.roleOfRow(r).catch(() => '')) !== 'leader') authors.push({ id: r.id, model: r.model ?? null })
+  const reports = action === 'met' ? await Promise.all(chosen.filter(i => i.kind === 'report').map(async i => {
+    const by = typeof i.by === 'string' ? i.by : ''
+    const row = w.registryRows.find(r => r.id === by) as { model?: string } | undefined
+    const text = await facts.reportText(task.id, i).catch(() => null)
+    return { id: i.id, by, model: row?.model ?? null, verdict: text === null ? null : core.reportVerdictPasses(text) }
+  })) : []
+
+  let refusal: CriteriaReply | null = null
+  const decide = (current: readonly Crit[], book: import('./task-model').TaskBook): Decision | CriteriaReply => {
+    let next = current.map(c => ({ ...c }))
+    let eventKind = ''
+    let eventDetail = ''
+    let reopenedFrom = ''
+    let extraNote = ''
+    if (action === 'add') {
+      if (!curator) return no(403, 'criteria_not_allowed', 'only the owner, the task leader or the engine adds a criterion')
+      const text = s(input.text)
+      const v = input.verify && typeof input.verify === 'object' ? input.verify as { kind?: unknown; ref?: unknown } : { kind: input.verify }
+      const kind = typeof v.kind === 'string' ? v.kind.split(':')[0]! : ''
+      const vref = s(v.ref) ?? (typeof v.kind === 'string' && v.kind.includes(':') ? v.kind.slice(v.kind.indexOf(':') + 1).trim() || undefined : undefined)
+      if (!key) return no(400, 'key_required', 'a criterion needs a key (AC-n)')
+      if (!text) return no(400, 'text_required', 'a criterion needs a testable sentence')
+      if (!(core.CRITERION_VERIFY_KINDS as readonly string[]).includes(kind)) return no(400, 'verify_required', 'verify must be test, evidence, print or manual')
+      const freshTask = book.tasks.find(t => t.id === task.id)
+      const taken = criteriaScope({ kind: 'task', criteria: freshTask?.criteria }, { subtasks: book.subtasks.filter(x => x.taskId === task.id) })
+      if (taken.some(x => x.criterion.key === key) || next.some(x => x.key === key)) return no(409, 'key_taken', `${key} already exists on this task`)
+      const reqKeys = Array.isArray(input.reqKeys) ? input.reqKeys.filter((x): x is string => typeof x === 'string' && !!x.trim()).map(x => x.trim()) : []
+      next.push({ id: `ac-${globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 10)}`, key, text, verify: { kind: kind as import('@agentistics/core').CriterionVerifyKind, ...(vref ? { ref: vref } : {}) }, reqKeys, state: 'open', textHash: core.criterionTextHash(text) })
+      eventKind = 'criterion.added'; eventDetail = `${key}: ${text}`
+      return { next, eventKind, eventDetail, reopenedFrom, extraNote }
+    }
+    if (!key) return no(400, 'key_required', 'name the criterion by its key (AC-n)')
+    const at = next.findIndex(c => c.key === key)
+    if (at < 0) return no(404, 'no_such_criterion', `no criterion ${key} on ${pieceKey}`)
+    const c = next[at]!
+    if (action === 'edit') {
+      if (!curator) return no(403, 'criteria_not_allowed', 'only the owner, the task leader or the engine edits a criterion')
+      const text = s(input.text) ?? c.text
+      const v = input.verify && typeof input.verify === 'object' ? input.verify as { kind?: unknown; ref?: unknown } : undefined
+      const kind = v && typeof v.kind === 'string' && (core.CRITERION_VERIFY_KINDS as readonly string[]).includes(v.kind) ? v.kind as import('@agentistics/core').CriterionVerifyKind : c.verify.kind
+      const ref = v ? s(v.ref) : c.verify.ref
+      const hash = core.criterionTextHash(text)
+      const changed = hash !== c.textHash || kind !== c.verify.kind || (ref ?? '') !== (c.verify.ref ?? '')
+      const was = c.state
+      next[at] = { ...c, text, verify: { kind, ...(ref ? { ref } : {}) }, textHash: hash,
+        ...(changed && was !== 'open' ? { state: 'open' as const, met: undefined, failed: undefined, waiver: undefined } : {}) }
+      eventKind = 'criterion.edited'; eventDetail = key
+      if (changed && was !== 'open') reopenedFrom = was
+    } else if (action === 'reopen') {
+      if (!curator) return no(403, 'criteria_not_allowed', 'only the owner, the task leader or the engine reopens a criterion')
+      next[at] = { ...c, state: 'open', met: undefined, failed: undefined, waiver: undefined }
+      eventKind = 'criterion.reopened'; eventDetail = `${key} (era ${c.state})${reason ? `: ${reason}` : ''}`
+    } else if (action === 'waive') {
+      const role = core.waiverRoleFor(caller, ownerAway)
+      const asked = s(input.role)
+      if (!role || (asked !== undefined && asked !== role)) return no(403, 'waiver_not_allowed', 'a waiver is the owner\'s act, or the task leader\'s while the owner is away; the role is decided by the server')
+      if (!reason) return no(400, 'reason_required', 'a waiver needs a reason')
+      extraNote = `Renúncia ${key} (${role === 'owner' ? 'dono' : 'líder, dono ausente'}): ${reason}`
+      next[at] = { ...c, state: 'waived', met: undefined, failed: undefined, waiver: { by: actor, role, away: role === 'leader', reason, at: now } }
+      eventKind = 'criterion.waived'; eventDetail = `${key} (${role}): ${reason}`
+    } else {
+      if (!(curator || caller === 'piece')) return no(403, 'criteria_not_allowed', 'only the piece\'s own session, the task leader, the owner or the engine sets a criterion met or failed')
+      if (action === 'met' && core.isEngineOnlyMetKey(c.key)) {
+        if (caller !== 'flow') return no(403, 'rerun_engine_only', `${c.key} is set met only by the engine's independent review run, never by hand`)
+        if (!rerunId) return no(400, 'rerun_id_required', `${c.key} met needs the review run id (rerunId)`)
+      }
+      if (action === 'met' && c.verify.kind === 'manual' && caller === 'piece') {
+        return no(403, 'manual_self_review', `${c.key} is a manual criterion: it is approved by the owner, or by the leader with a report from a reviewer session on another model — never by the piece's own session`)
+      }
+      const needsEvidence = action === 'met' && !(c.verify.kind === 'manual' && caller === 'owner')
+      let head: string | null = null
+      if (ids.length || needsEvidence) {
+        if (needsEvidence && ids.length === 0) return no(422, 'evidence_required', `met for a ${c.verify.kind} criterion needs evidence ids of this piece (${core.evidenceKindsFor(c.verify.kind).join(' / ')})`)
+        const foreign = ids.filter(id => !items.some(i => i.id === id))
+        if (foreign.length) return no(422, 'evidence_not_on_piece', `evidence ${foreign.join(', ')} is not on ${pieceKey}`, foreign)
+        if (action === 'met') {
+          const kinds = core.evidenceKindsFor(c.verify.kind)
+          const wrong = chosen.filter(i => !kinds.includes(i.kind))
+          if (wrong.length) return no(422, 'evidence_kind_mismatch', `a ${c.verify.kind} criterion is met by ${kinds.join(' / ')} evidence`, wrong.map(i => i.id))
+          head = ev?.headSha ?? chosen[0]?.headSha ?? null
+          const stale = head ? chosen.filter(i => i.headSha !== head) : []
+          if (stale.length) return no(422, 'evidence_stale', `evidence ${stale.map(i => i.id).join(', ')} is not at the piece's current HEAD ${head!.slice(0, 9)}`, stale.map(i => i.id))
+          if (c.verify.kind === 'print' && chosen.length < core.printsNeeded(c.verify.ref)) return no(422, 'evidence_required', `${c.key} needs ${core.printsNeeded(c.verify.ref)} screenshots (${c.verify.ref})`)
+          if (c.verify.kind === 'manual' && caller !== 'owner' && caller !== 'flow') {
+            for (const r of reports) {
+              const why = core.manualReviewerRefusal({ by: r.by, model: r.model }, authors)
+              if (why === 'manual_self_review') return no(403, why, `report ${r.id} was written by the piece's own session; a manual criterion needs a reviewer's report`, [r.id])
+              if (why === 'manual_reviewer_unknown') return no(403, why, `report ${r.id}: its author is not a registered session with a known model, so "reviewed by another model" cannot be shown`, [r.id])
+              if (why === 'manual_same_model') return no(403, why, `report ${r.id} was written on the same model as the piece; a manual criterion needs a reviewer on another model`, [r.id])
+              if (r.verdict !== true) return no(422, 'manual_verdict_not_approved', `report ${r.id} ${r.verdict === false ? 'does not approve (its verdict line refuses)' : 'has no readable approving verdict line'}`, [r.id])
+            }
+          }
+        }
+      }
+      if (action === 'met') {
+        next[at] = { ...c, state: 'met', failed: undefined, waiver: undefined, met: { by: actor, at: now, evidenceIds: ids, headSha: head, ...(rerunId && caller === 'flow' ? { rerunId } : {}) } }
+        eventKind = 'criterion.met'; eventDetail = `${key}${ids.length ? ` · ${ids.join(', ')}` : ''}`
+      } else {
+        if (!reason) return no(400, 'reason_required', 'a failed verification needs a reason')
+        next[at] = { ...c, state: 'failed', met: undefined, waiver: undefined, failed: { by: actor, at: now, reason, evidenceIds: ids } }
+        eventKind = 'criterion.failed'; eventDetail = `${key}: ${reason}`
+      }
+    }
+    next = next.map(x => Object.fromEntries(Object.entries(x).filter(([, v]) => v !== undefined)) as typeof x)
+    return { next, eventKind, eventDetail, reopenedFrom, extraNote }
+  }
+
+  let decision: Decision | null = null
+  let freshScope: ReturnType<typeof criteriaScope> = everyTaskCriterion
+  const found = await w.store.updateCriteria(pieceKey, (current, book) => {
+    const d = decide(current, book)
+    if ('ok' in d) { refusal = d; return null }
+    decision = d
+    const freshTask = book.tasks.find(t => t.id === task.id)
+    const subs = book.subtasks.filter(x => x.taskId === task.id).map(x => (x.id === pieceKey ? { ...x, criteria: d.next } : x))
+    freshScope = criteriaScope({ kind: 'task', criteria: sub ? freshTask?.criteria : d.next }, { subtasks: subs })
+    return d.next
+  }, guard)
+  if (!found) return no(404, sub ? 'no_such_subtask' : 'no_such_task', `${pieceKey} no longer exists`)
+  if (refusal) return refusal
+  const done = decision as Decision | null
+  if (!done) return no(409, 'criteria_conflict', 'the criteria changed under this request; read them again')
+  let next = done.next
+
+  const line = core.criteriaChipsLine(next)
+  const posted = await addComment(task.id, { author: actor, body: done.extraNote ? `${done.extraNote}\n${line}` : line, ...(sub ? { subtaskId: sub.id } : {}) }).catch(() => null)
+  if (done.eventKind === 'criterion.waived' && posted && posted.ok) {
+    await w.store.updateCriteria(pieceKey, current => {
+      if (!current.some(x => x.key === key && x.waiver?.at === now)) return null
+      next = current.map(x => (x.key === key && x.waiver?.at === now ? { ...x, waiver: { ...x.waiver, commentId: posted.id } } : x))
+      return next
+    }, guard)
+  }
+  const on = sub ? { subtaskId: sub.id } : {}
+  await w.store.logEvents([
+    { ...event(task.id, actor, done.eventKind, { detail: done.eventDetail }), ...on },
+    ...(done.reopenedFrom ? [{ ...event(task.id, actor, 'criterion.reopened', { from: done.reopenedFrom, to: 'open', detail: `${key} (texto mudou, era ${done.reopenedFrom})` }), ...on }] : []),
+  ])
+  return {
+    ok: true, status: 200, piece: pieceKey, criteria: next, line: core.criteriaChipsLine(next),
+    waiversToConfirm: core.waiversToConfirm(sub ? next.map(criterion => ({ criterion, subtaskId: sub.id })) : freshScope),
+  }
+}
+
 /** Every door's write goes through here so a refusal by the store is an ANSWER, never a thrown 500. */
 export async function patchSubtask(subtaskId: string, patch: Parameters<typeof patchSubtaskInner>[2], guard: GuardContext) {
   return guardedDoor(() => patchSubtaskInner(subtaskId, guard, patch))
@@ -1072,7 +1422,7 @@ async function patchSubtaskInner(subtaskId: string, guard: GuardContext, patch: 
     message:
       | 'no_such_subtask' | 'done_needs_session' | 'invalid_group' | 'subtask_has_sessions'
       | 'group_field_conflict' | 'subtask_in_group' | 'unknown_status'
-  }
+  } | CriteriaRefusal
 > {
   const w = await loadTaskWorld()
   const found = w.book.subtasks.find(t => t.id === subtaskId)
@@ -1166,54 +1516,94 @@ async function patchSubtaskInner(subtaskId: string, guard: GuardContext, patch: 
   }
 
   const now = new Date().toISOString()
-  // `marksStart`/`subtaskDone` are judged on the ACTUAL transition (`found.status` -> `status`),
-  // never on the patch merely repeating the status it already had — see this function's own
-  // docblock. Both stamps are written ONLY when not already set, which is what makes them "first
-  // time only, frozen forever" rather than something a later patch could quietly bump.
-  const startsNow = !found.startedAt && marksStart(found.status, status)
-  const finishesNow = !found.deliveredAt && subtaskDone(status) && !subtaskDone(found.status)
-
-  // A typed day wins and clears the flag; a session's edit that leaves the piece with NO day gets an estimated one.
-  const standingDue = patch.dueDate !== undefined ? patch.dueDate.trim() : found.dueDate
-  const subtaskDue = { estimated: needsEstimate({ bySession: patch.bySession === true, dueDate: standingDue || undefined, closed: isClosedStatus(status) }) ? estimatedDue() : undefined }
-  await w.store.upsertSubtask({
-    ...found,
-    ...(patch.title?.trim() ? { title: patch.title.trim() } : {}),
-    status,
-    ...(status !== 'blocked' ? { blockedReason: undefined } : {}),
-    done: subtaskDone(status),
-    // An empty string CLEARS the column — that is how a date is removed, and it is why these are
-    // not filtered out the way an empty title is. `startedAt`/`deliveredAt` are NEVER taken from
-    // the caller (there is no field for either above) — only ever stamped here, by the system.
-    ...(subtaskDue.estimated ? { dueDate: subtaskDue.estimated, dueEstimated: true }
-      : patch.dueDate !== undefined ? { dueDate: patch.dueDate, dueEstimated: undefined } : {}),
-    ...(patch.startDate !== undefined ? { startDate: patch.startDate } : {}),
-    ...(startsNow ? { startedAt: now } : {}),
-    ...(finishesNow ? { deliveredAt: now } : {}),
-    ...(patch.sessionId !== undefined ? { sessionId: patch.sessionId } : {}),
-    ...(patch.notes !== undefined ? { notes: patch.notes } : {}),
-    ...(patch.blockedBy !== undefined ? {
-      blockedBy: sanitizeSubtaskBlockedBy({
-        subtaskId: found.id, taskId: found.taskId, ids: patch.blockedBy, siblings: w.book.subtasks,
-      }),
-    } : {}),
-    // `undefined` is what the store writes as "absent": `JSON.stringify` drops the key, so the
-    // subtask reads back as its own group of one — the pre-group behaviour, exactly.
-    ...(patch.groupId !== undefined
-      ? { groupId: patch.groupId?.trim() ? patch.groupId.trim() : undefined }
-      : {}),
-    // Already validated above (or cleared, or left alone) — this only ever writes the trimmed,
-    // checked value (the same `nextParentGroupId` the gate above judged), `undefined` to leave the
-    // column alone.
-    ...(patch.parentGroupId !== undefined ? { parentGroupId: nextParentGroupId } : {}),
-    // `null` clears (the store drops the key, same convention as every other identity field here);
-    // an object SETS it, already validated above. `undefined` leaves the column alone.
-    ...(patch.provenance ? { provenance: patch.provenance } : {}),
-    ...(patch.stagedSession !== undefined
-      ? { stagedSession: patch.stagedSession ?? undefined }
-      : {}),
-    updatedAt: now,
-  }, guard)
+  // B.2 S1 r3 (re-QA r2 MUST): the criteria gate and the write are ONE step under the store's lock, judged against the
+  // CURRENT record and book — a `fail` committed after this door read the board can no longer be overwritten or
+  // ignored. The record is built from `current` (never from the `found` snapshot), so only the fields of THIS move
+  // change. The gate is OUTSIDE the member skip above, so a member (door d) and a group with an open member criterion
+  // (door a) are gated too, on the post-patch membership (`nextParentGroupId`), like `done`.
+  const hintView = w.book.subtasks.filter(s => s.taskId === found.taskId).map(s => (s.id === found.id ? { ...s, status, parentGroupId: nextParentGroupId } : s))
+  // S1 r4: JOINING a group that is already `done` puts this subtask's criteria into that group's scope (AC-19), so the
+  // join is judged as the group's own `done` again — a member with an open/failed/stale criterion is refused
+  // `criteria_open` with the keys instead of silently reopening the scope of a closed group. A join with nothing open passes.
+  const joinsDoneGroup = (subtasks: readonly Subtask[], prior: string | undefined): Subtask | undefined => {
+    if (!nextParentGroupId || nextParentGroupId === prior) return undefined
+    const group = subtasks.find(s => s.id === nextParentGroupId)
+    return group && group.status === 'done' ? group : undefined
+  }
+  const hintGroup = joinsDoneGroup(w.book.subtasks, found.parentGroupId)
+  const hint = [
+    ...(status !== found.status && (status === 'done' || status === 'in_review')
+      ? headKeysOf(criteriaScope({ kind: 'subtask', id: found.id }, { subtasks: hintView }), found.taskId) : []),
+    ...(hintGroup ? headKeysOf(criteriaScope({ kind: 'subtask', id: hintGroup.id }, { subtasks: hintView }), found.taskId) : []),
+  ]
+  let applied: { prior: Subtask; status: TaskStatus; startsNow: boolean; estimated?: string } | null = null
+  const move = await gatedMove(hint, judge => w.store.updateSubtask(found.id, (current, book) => {
+    applied = null
+    const status = patch.status ?? current.status
+    const nextParent = patch.parentGroupId !== undefined ? nextParentGroupId : current.parentGroupId
+    const view = book.subtasks.filter(s => s.taskId === current.taskId).map(s => (s.id === current.id ? { ...s, status, parentGroupId: nextParent } : s))
+    if (status !== current.status && (status === 'done' || status === 'in_review')) {
+      if (judge(status, { kind: 'subtask', id: current.id }, view, current.taskId)) return null
+    }
+    const doneGroup = patch.parentGroupId !== undefined ? joinsDoneGroup(book.subtasks, current.parentGroupId) : undefined
+    if (doneGroup && judge('done', { kind: 'subtask', id: doneGroup.id }, view, current.taskId)) return null
+    // `marksStart`/`subtaskDone` are judged on the ACTUAL transition (`current.status` -> `status`),
+    // never on the patch merely repeating the status it already had — see this function's own
+    // docblock. Both stamps are written ONLY when not already set, which is what makes them "first
+    // time only, frozen forever" rather than something a later patch could quietly bump.
+    const startsNow = !current.startedAt && marksStart(current.status, status)
+    const finishesNow = !current.deliveredAt && subtaskDone(status) && !subtaskDone(current.status)
+    // A typed day wins and clears the flag; a session's edit that leaves the piece with NO day gets an estimated one.
+    const standingDue = patch.dueDate !== undefined ? patch.dueDate.trim() : current.dueDate
+    const estimated = needsEstimate({ bySession: patch.bySession === true, dueDate: standingDue || undefined, closed: isClosedStatus(status) }) ? estimatedDue() : undefined
+    applied = { prior: current, status, startsNow, ...(estimated ? { estimated } : {}) }
+    return {
+      ...current,
+      ...(patch.title?.trim() ? { title: patch.title.trim() } : {}),
+      status,
+      ...(status !== 'blocked' ? { blockedReason: undefined } : {}),
+      done: subtaskDone(status),
+      // An empty string CLEARS the column — that is how a date is removed, and it is why these are
+      // not filtered out the way an empty title is. `startedAt`/`deliveredAt` are NEVER taken from
+      // the caller (there is no field for either above) — only ever stamped here, by the system.
+      ...(estimated ? { dueDate: estimated, dueEstimated: true }
+        : patch.dueDate !== undefined ? { dueDate: patch.dueDate, dueEstimated: undefined } : {}),
+      ...(patch.startDate !== undefined ? { startDate: patch.startDate } : {}),
+      ...(startsNow ? { startedAt: now } : {}),
+      ...(finishesNow ? { deliveredAt: now } : {}),
+      ...(patch.sessionId !== undefined ? { sessionId: patch.sessionId } : {}),
+      ...(patch.notes !== undefined ? { notes: patch.notes } : {}),
+      ...(patch.blockedBy !== undefined ? {
+        blockedBy: sanitizeSubtaskBlockedBy({
+          subtaskId: current.id, taskId: current.taskId, ids: patch.blockedBy, siblings: book.subtasks,
+        }),
+      } : {}),
+      // `undefined` is what the store writes as "absent": `JSON.stringify` drops the key, so the
+      // subtask reads back as its own group of one — the pre-group behaviour, exactly.
+      ...(patch.groupId !== undefined
+        ? { groupId: patch.groupId?.trim() ? patch.groupId.trim() : undefined }
+        : {}),
+      // Already validated above (or cleared, or left alone) — this only ever writes the trimmed,
+      // checked value (the same `nextParentGroupId` the gate judged), `undefined` to leave the column alone.
+      ...(patch.parentGroupId !== undefined ? { parentGroupId: nextParentGroupId } : {}),
+      // `null` clears (the store drops the key, same convention as every other identity field here);
+      // an object SETS it, already validated above. `undefined` leaves the column alone.
+      ...(patch.provenance ? { provenance: patch.provenance } : {}),
+      ...(patch.stagedSession !== undefined
+        ? { stagedSession: patch.stagedSession ?? undefined }
+        : {}),
+      updatedAt: now,
+    }
+  }, guard))
+  if ('refused' in move) return move.refused
+  if (!move.value) return { ok: false, message: 'no_such_subtask' }
+  const done = applied as { prior: Subtask; status: TaskStatus; startsNow: boolean; estimated?: string } | null
+  if (!done) return { ok: true }
+  const startsNow = done.startsNow
+  const subtaskDue = { estimated: done.estimated }
+  // The rest of this door (parent bubbling) judges the transition that was actually WRITTEN, not the snapshot's.
+  const writtenStatus = done.status
+  const writtenFrom = done.prior.status
 
   const parent = w.book.tasks.find(t => t.id === found.taskId)
   if (parent) {
@@ -1235,8 +1625,8 @@ async function patchSubtaskInner(subtaskId: string, guard: GuardContext, patch: 
     // the one it already had — never re-triggers a write nobody asked for. `markTask` re-reads the
     // task world itself, so this always judges the task's CURRENT status, never a value cached
     // before this subtask's own write landed.
-    if (patch.status !== undefined && status !== found.status) {
-      const advanced = statusAfterSubtaskProgress(parent.status, status)
+    if (patch.status !== undefined && writtenStatus !== writtenFrom) {
+      const advanced = statusAfterSubtaskProgress(parent.status, writtenStatus)
       if (advanced) await markTaskInner(parent.id, advanced, found.title || found.id, { guard })
     }
 
@@ -1245,14 +1635,22 @@ async function patchSubtaskInner(subtaskId: string, guard: GuardContext, patch: 
     // task auto-delivers through the very same `markTask` a manual move to `done` goes through,
     // never a second, looser path. Re-checked on any write that could change WHICH subtasks are
     // top-level (a status change, or joining/leaving a group), against the EFFECTIVE post-patch
-    // view — the same `nextParentGroupId` the membership gate above already judged, not `found`'s
-    // stale one.
+    // view — S1 r3: the board as it stands AFTER this write (re-read), never the snapshot this door
+    // started from, so a sibling moved meanwhile is judged as it is now. `markTaskInner` then gates the
+    // parent's move atomically against the current criteria (door b).
     if (patch.status !== undefined || patch.parentGroupId !== undefined) {
-      const topLevel = w.book.subtasks
-        .map(s => (s.id === found.id ? { ...s, status, parentGroupId: nextParentGroupId } : s))
-        .filter(s => s.taskId === found.taskId && !isGroupMember(s))
-      const allDone = statusAfterAllSubtasksDone(parent.status, topLevel)
-      if (allDone) await markTaskInner(parent.id, allDone, found.title || found.id, { guard })
+      const now2 = await w.store.read()
+      const parentNow = now2.tasks.find(t => t.id === parent.id) ?? parent
+      const topLevel = now2.subtasks.filter(s => s.taskId === found.taskId && !isGroupMember(s))
+      const allDone = statusAfterAllSubtasksDone(parentNow.status, topLevel)
+      if (allDone) {
+        const delivered = await markTaskInner(parent.id, allDone, found.title || found.id, { guard })
+        // B.2 door b (D-17): an open criterion HOLDS the parent where it is; the subtask's own move above still stands.
+        if (!delivered.ok && delivered.message === 'criteria_open') {
+          const keys = (delivered.openCriteria ?? []).map(c => c.key)
+          await w.store.logEvents([event(parent.id, found.title || found.id, 'auto_deliver_held', { from: parentNow.status, to: 'done', detail: `critérios abertos: ${keys.join(', ')}` })])
+        }
+      }
     }
   }
 
@@ -1342,7 +1740,7 @@ export async function setSubtaskDone(subtaskId: string, done: boolean, guard: Gu
     message:
       | 'no_such_subtask' | 'done_needs_session' | 'invalid_group' | 'subtask_has_sessions'
       | 'group_field_conflict' | 'subtask_in_group' | 'unknown_status'
-  } | GuardReply
+  } | CriteriaRefusal | GuardReply
 > {
   // Only ever passes `status`, so `group_field_conflict`/`subtask_in_group` cannot actually fire
   // through this path — the union member exists to match `patchSubtask`'s own return type exactly.
@@ -1902,7 +2300,7 @@ export type MarkOptions = {
   /** The move came from a verified SESSION: a task left with no due day gets an ESTIMATED one. */
   bySession?: boolean
 }
-export type MarkResult = { ok: boolean; dueEstimated?: true; dueDate?: string; notice?: string; evidence?: DeliveryEvidence; message?: string; openSubtaskIds?: string[]; guard?: GuardInfo }
+export type MarkResult = { ok: boolean; dueEstimated?: true; dueDate?: string; notice?: string; evidence?: DeliveryEvidence; message?: string; openSubtaskIds?: string[]; guard?: GuardInfo; /** B.2: `criteria_open` / `criteria_unverified`. */ openCriteria?: OpenCriterion[]; missing?: string[] }
 
 export async function markTask(ref: string, to: TaskStatus, actor: string | undefined, o: MarkOptions): Promise<MarkResult> {
   return guardedDoor(() => markTaskInner(ref, to, actor, o))
@@ -1969,6 +2367,13 @@ async function markTaskInner(
   const mine = to === 'done' && task.status !== 'done' ? rowsOfTask(task, w.rollupRows) : undefined
   if (mine && mine.length === 0) return { ok: false, message: 'done_needs_session' }
 
+  // B.2 (§4, doors b/c/e): HERE, inside the inner function, so the parent auto-deliver (which calls this directly) is gated
+  // like a manual move. `allowOpenSubtasks` relaxes `open_subtasks` only — never this (AC-6, D-25). S1 r3: judged INSIDE
+  // the store's lock on the move's own write (`patchTask`'s `gate`), against the CURRENT task and every current subtask,
+  // group and member — a `fail` committed after this door read the board refuses the move instead of being overtaken.
+  const hint = to !== task.status && (to === 'done' || to === 'in_review')
+    ? headKeysOf(criteriaScope({ kind: 'task', criteria: task.criteria }, { subtasks: w.book.subtasks.filter(s => s.taskId === task.id) }), task.id) : []
+
   // `done` is the ONE status that stamps a delivery. Every other move is a change of where the work
   // stands, and stamping one of those would close rounds-to-delivery on work that is not delivered.
   // `!task.deliveredAt` is what makes it "first time only, frozen forever" — see `Task.startedAt`'s
@@ -1982,7 +2387,7 @@ async function markTaskInner(
   const startsNow = !task.startedAt && marksStart(task.status, to)
   const markEstimate = needsEstimate({ bySession: o.bySession === true, dueDate: task.dueDate || undefined, closed: isClosedStatus(to) || isClosedStatus(task.status) })
   const markDue = markEstimate ? estimatedDue() : undefined
-  const moved = await w.store.patchTask(task.id, {
+  const gated = await gatedMove(hint, judge => w.store.patchTask(task.id, {
     status: to,
     updatedAt: now,
     ...(done && !task.deliveredAt ? { deliveredAt: now } : {}),
@@ -1990,7 +2395,12 @@ async function markTaskInner(
     // The reason belongs to THIS block. Leaving `blocked` clears it: a sentence that outlived its
     // block reads as current, which is worse than none.
     ...(to === 'blocked' ? { blockedReason: reason } : { blockedReason: '' }),
-  }, { allowOpenSubtasks: o.allowOpenSubtasks, guard: o.guard })
+  }, {
+    allowOpenSubtasks: o.allowOpenSubtasks, guard: o.guard,
+    gate: (current, book) => to !== current.status && !!judge(to, { kind: 'task', criteria: current.criteria }, book.subtasks.filter(s => s.taskId === current.id), current.id),
+  }))
+  if ('refused' in gated) return gated.refused
+  const moved = gated.value
   if (!moved) return { ok: false, message: to === 'in_review' ? 'open_subtasks' : 'no_such_task' }
   if (markDue) await w.store.patchTask(task.id, { dueDate: markDue, dueEstimated: true, updatedAt: now }, { guard: o.guard })
   // Attempts only ever settle when the TASK settles. An in-progress task leaves them running.

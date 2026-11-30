@@ -45,6 +45,7 @@ import {
 import { BACKUP_DOC_WORKFLOW_PATH, installGithubBackupWorkflow } from './backup/github-workflow'
 import type { ReleaseSummary } from './backup/backup-github'
 import type { GithubBackupConfig } from './backup/github-store'
+import { readToCloud, backupDestinations, type Destinations, type ToCloud } from './cloud/backup-mode'
 import { surfaceCloudNotices, syncBackupToCloud, type CloudAsk, type CloudSyncFiles } from './cloud/backup-destination'
 
 const DEFAULT_LAYERS: BackupLayer[] = ['metrics', 'repos']
@@ -71,8 +72,8 @@ export interface BackupPrefs {
   /** Total bytes of local archives kept (0 = no size cap). */
   maxTotalBytes: number
   maxBundleBytes: number
-  /** Also send every backup to Agentistics Cloud (standing choice; see `--to cloud`). */
-  toCloud: boolean
+  /** Where the Cloud copy goes: `auto` (the default: Cloud while signed in, key here and the flow on), `on` or `off`. */
+  toCloud: ToCloud
 }
 
 /** Read the preference block, clamped. Absent reads as OFF — a machine must not start writing
@@ -101,7 +102,7 @@ export function readBackupPrefs(p: Preferences): BackupPrefs {
     maxTotalBytes: typeof b.maxTotalBytes === 'number' && Number.isFinite(b.maxTotalBytes) && b.maxTotalBytes >= 0 ? b.maxTotalBytes : DEFAULT_MAX_TOTAL_BYTES,
     maxBundleBytes: typeof b.maxBundleBytes === 'number' && b.maxBundleBytes > 0
       ? b.maxBundleBytes : DEFAULT_MAX_BUNDLE,
-    toCloud: b.toCloud === true,
+    toCloud: readToCloud(b.toCloud),
   }
 }
 
@@ -215,7 +216,7 @@ export type BackupArgs =
       maxBundleBytes?: number
       planOnly: boolean
       /** `--to cloud` / `--to disk`: send this backup (and the next ones) to the Cloud, or stop doing so. */
-      to?: 'cloud' | 'disk'
+      to?: 'cloud' | 'disk' | 'auto'
       /** `--confirm`: ask for the vault's confirmation again, whatever was confirmed before. */
       confirmCloud?: boolean
     }
@@ -380,11 +381,11 @@ export function parseBackupArgs(argv: string[]): BackupArgs {
   const di = args.indexOf('--dest')
   const destDir = di !== -1 ? args[di + 1] : undefined
 
-  let to: 'cloud' | 'disk' | undefined
+  let to: 'cloud' | 'disk' | 'auto' | undefined
   const ti = args.indexOf('--to')
   if (ti !== -1) {
     const v = args[ti + 1]
-    if (v !== 'cloud' && v !== 'disk') return { kind: 'error', message: '--to takes `cloud` (also send the backup to Agentistics Cloud) or `disk` (stop sending it)' }
+    if (v !== 'cloud' && v !== 'disk' && v !== 'auto') return { kind: 'error', message: '--to takes `cloud` (send to Agentistics Cloud), `disk` (stop sending) or `auto` (Cloud whenever you are signed in and it is on, the default)' }
     to = v
   }
 
@@ -658,11 +659,20 @@ export async function performBackup(
       skipped: result.record.skipped,
     })
 
-    await syncBackupToGithub(result.record, { log, onOutcome: notify, scheduled })
+    // WHERE it goes (PV.9c, spec §5): Cloud while signed in with the key here, the flow on and not turned off; GitHub only
+    // when Cloud is not the active destination. An explicit `--to cloud` / `--to disk` for this run wins over the rule.
+    const dest = run.toCloud === undefined ? await resolveDestinations(prefs, cloudAsk) : null
+    const toCloudNow = run.toCloud ?? dest?.cloud === true
+    if (scheduled && toCloudNow) log('github: skipped — the Cloud is the active destination (nothing on GitHub is deleted)')
+    else {
+      if (scheduled && dest && !dest.cloud && dest.reason === 'logged-out' && prefs.toCloud !== 'off') await noteCloudLost(log, notify, run.layers)
+      await syncBackupToGithub(result.record, { log, onOutcome: notify, scheduled })
+    }
+    if (dest?.cloud) await clearCloudLost()
 
-    // The Cloud copy: sealed here before it leaves, and only under the person's own confirmation. A scheduled
-    // run carries no `confirmFirst` — it works under the standing choice and says so when the destination moved.
-    if (run.toCloud ?? prefs.toCloud) {
+    // The Cloud copy: sealed here before it leaves. The first destination of a key born here needed no gesture (the
+    // sign-in was the consent); a scheduled run carries no `confirmFirst` and says so when the destination moved.
+    if (toCloudNow) {
       const sent = await syncBackupToCloud(result.record, {
         ask: cloudAsk, files: cloudSyncFiles, log, scheduled, onOutcome: notify, ...(run.confirmFirst ? { confirmFirst: run.confirmFirst } : {}),
       })
@@ -685,6 +695,44 @@ export async function performBackup(
   } finally {
     await rm(stageRoot, { recursive: true, force: true }).catch(() => {})
   }
+}
+
+const DISK_REASON: Record<string, string> = {
+  off: 'off (`agentop backup --to auto` turns it on)',
+  'logged-out': 'not signed in to Agentistics Cloud (`agentop cloud login`); backups go to disk (and GitHub, if configured)',
+  'flow-off': 'the backup flow is switched off for this machine in the Cloud; backups go to disk (and GitHub, if configured)',
+  'waiting-for-key': 'waiting for your key — backups stay on this disk until you unlock it (`agentop cloud keys recover`)',
+  'no-key': 'no backup key yet — it is made when you sign in (`agentop cloud login`)',
+}
+
+/** The one place a run asks WHERE it goes: the service's facts through the pure rule. */
+export async function resolveDestinations(prefs: Pick<BackupPrefs, 'toCloud'>, ask: CloudAsk): Promise<Destinations> {
+  const githubConfigured = (await readGithubConfig().catch(() => null)) !== null
+  if (prefs.toCloud === 'off') return backupDestinations('off', { connected: false, flowBackup: false, localKey: false, cloudKey: false }, githubConfigured)
+  const st = await ask({ op: 'cloud-keys-status' }).catch(() => null)
+  // Cloud unreachable (a network blip, not a logout): optimistic, so the destination does not alternate by itself; the
+  // upload says what went wrong and the disk copy is there.
+  if (st && !st.ok && st.code === 'unreachable') return backupDestinations(prefs.toCloud, { connected: true, flowBackup: true, localKey: true, cloudKey: true }, githubConfigured)
+  const facts = st && st.ok
+    ? { connected: st.connected !== false, flowBackup: st.flowBackup !== false, localKey: st.local === true, cloudKey: st.cloud === true }
+    : { connected: false, flowBackup: false, localKey: false, cloudKey: false }
+  return backupDestinations(prefs.toCloud, facts, githubConfigured)
+}
+
+/** Backups used to go to Cloud and this machine left it (logout, removed, `invalid_grant`): said once, then GitHub carries on. */
+async function noteCloudLost(log: (l: string) => void, notify: (n: Parameters<typeof backupNotification>[0]) => void, layers: BackupLayer[]): Promise<void> {
+  const p = await readPreferences()
+  if (p.backup?.cloudLostNoticeAt) return
+  log('cloud: this computer is no longer connected to Agentistics Cloud. Backups go to GitHub again (if configured) and to this disk. Run `agentop cloud login` to sign in again.')
+  notify({ phase: 'cloud-left', layers, scheduled: true })
+  await writePreferences({ ...p, backup: { ...(p.backup ?? {}), cloudLostNoticeAt: new Date().toISOString() } })
+}
+
+async function clearCloudLost(): Promise<void> {
+  const p = await readPreferences()
+  if (!p.backup?.cloudLostNoticeAt) return
+  const { cloudLostNoticeAt: _gone, ...rest } = p.backup
+  await writePreferences({ ...p, backup: rest })
 }
 
 export async function runBackupCli(argv: string[]): Promise<number> {
@@ -850,9 +898,17 @@ export async function runBackupCli(argv: string[]): Promise<number> {
     log(st.kind === 'inactive-no-server'
       ? s.backupScheduleNoServer
       : st.kind === 'off' ? s.backupScheduleOff : `schedule: next at ${new Date(st.nextAtMs).toISOString()}`)
-    log(prefs.toCloud ? 'cloud: every backup is also sent to Agentistics Cloud (sealed on this machine)' : 'cloud: off (`agentop backup --to cloud` turns it on)')
+    const dest = await resolveDestinations(prefs, cloudAsk)
+    log(dest.cloud
+      ? 'cloud: every backup is also sent to Agentistics Cloud (sealed on this machine); GitHub is not used while Cloud is active'
+      : `cloud: ${DISK_REASON[dest.reason ?? 'off']}`)
+    // The unsaved-words notice stays on (here, in the web app, on the TUI) until three of the words were typed back.
+    const keys = await cloudAsk({ op: 'cloud-keys-status' }).catch(() => null)
+    if (keys && keys.ok && keys.wordsPending) log(keys.wordsNotice === 'monthly'
+      ? 'cloud: reminder — your 24 recovery words are still not written down (run `agentop cloud keys words`).'
+      : 'cloud: WRITE DOWN your 24 recovery words — without them nobody can open your backups if you lose this computer. Run `agentop cloud keys words`.')
     // Retention warnings the Cloud keeps for you appear where every other backup warning does, and are marked read once shown.
-    if (prefs.toCloud) await surfaceCloudNotices({ ask: cloudAsk, log }).catch(() => 0)
+    if (dest.cloud) await surfaceCloudNotices({ ask: cloudAsk, log }).catch(() => 0)
     return 0
   }
 
@@ -895,14 +951,19 @@ export async function runBackupCli(argv: string[]): Promise<number> {
   let toCloud: boolean | undefined
   if (parsed.to === 'disk') {
     const p = await readPreferences()
-    await writePreferences({ ...p, backup: { ...(p.backup ?? {}), toCloud: false } })
+    await writePreferences({ ...p, backup: { ...(p.backup ?? {}), toCloud: 'off' } })
     log('cloud: backups are no longer sent to Agentistics Cloud (what is already there stays until you delete it).')
+    toCloud = false
+  } else if (parsed.to === 'auto') {
+    const p = await readPreferences()
+    await writePreferences({ ...p, backup: { ...(p.backup ?? {}), toCloud: 'auto' } })
+    log('cloud: backups go to Agentistics Cloud whenever you are signed in, it holds your key and the backup flow is on.')
   } else if (parsed.to === 'cloud') {
     const ready = await cloudReady(log)
     if (!ready) return 1
     toCloud = true
   }
-  const confirmFirst = toCloud || prefs.toCloud ? () => confirmCloudDestination(log) : undefined
+  const confirmFirst = toCloud || (toCloud === undefined && prefs.toCloud !== 'off') ? () => confirmCloudDestination(log) : undefined
 
   if (parsed.confirmCloud) {
     if (!toCloud) { console.error('--confirm goes with --to cloud'); return 1 }
@@ -914,7 +975,7 @@ export async function runBackupCli(argv: string[]): Promise<number> {
   if (toCloud) {
     // The standing choice for scheduled runs is written only once a run went through.
     const p = await readPreferences()
-    await writePreferences({ ...p, backup: { ...(p.backup ?? {}), toCloud: true } })
+    await writePreferences({ ...p, backup: { ...(p.backup ?? {}), toCloud: 'on' } })
   }
   return 0
 }
@@ -1166,6 +1227,9 @@ export async function runRestoreCloud(argv: string[], log: (l: string) => void, 
       for (const r of recoverable) log(`  ${r.id}  ${r.createdAt}  recoverable until ${r.recoverableUntil}`)
     }
     if (listed.overQuota) log('\nNote: the workspace holds more than its plan keeps. Nothing was deleted; new uploads are refused until you delete some backups or upgrade.')
+    // The other origin (§5): older backups on GitHub stay restorable, and are listed beside the Cloud ones.
+    const gh = await readGithubConfig().catch(() => null)
+    if (gh) log(`\nGitHub · ${gh.owner}/${gh.repo} (older backups, kept as they were): agentop restore github --list https://github.com/${gh.owner}/${gh.repo}`)
     return 0
   }
 

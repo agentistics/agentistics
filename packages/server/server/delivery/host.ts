@@ -435,11 +435,14 @@ function lazySweep(): NonNullable<DeliveryDeps['sweep']> {
   }
 }
 
-export function deliveryService(overrides: Partial<DeliveryDeps> = {}): DeliveryService {
-  if (cached && Object.keys(overrides).length === 0) return cached
+/**
+ * The process's delivery dependencies, before `overrides`. Exported so a test can read what production wires (B.2 S1,
+ * QA S2: the `criteria` binding of the pr_merge gate is asserted on THIS object, so dropping it fails a test).
+ */
+export function deliveryDeps(overrides: Partial<DeliveryDeps> = {}): DeliveryDeps {
   const store = overrides.store ?? createDeliveryStore()
   const facts = overrides.facts ?? defaultGateFacts()
-  const svc = createDeliveryService({
+  return {
     store, facts, board: defaultDeliveryBoard(), notify: defaultDeliveryNotify(),
     // S1b: the classification host — the registered sessions' checkouts + a GIT_*-free git. Without it every real door
     // (CLI, HTTP, MCP) answered 501 `classify_unavailable`.
@@ -450,6 +453,8 @@ export function deliveryService(overrides: Partial<DeliveryDeps> = {}): Delivery
       create: async o => (await import('../sessions/task-web')).attachFile(o.taskId, { name: o.name, bytes: o.bytes, kind: o.kind, author: o.author }),
       remove: async fileId => (await import('../sessions/task-web')).removeFile(fileId),
     },
+    // B.2 S1 (AC-24): the piece's open acceptance criteria, read at the entry to pr_merge.
+    criteria: { pending: async subtaskId => (await import('../sessions/task-web')).pieceOpenCriteria(subtaskId) },
     autonomous: deliveryAutonomous, emit: emitEvent, spawn: spawnStaged, merge: mergePr, requests: readOwnerRequests, accountName: accountNameOf, now: () => Date.now(),
     reviewPieces: boardReviewPieces, closeLegacy: closeLegacyPiece, hasSession: pieceHasSession, hasSessions: piecesWithSession,
     oldPieces: async () => (await import('../sessions/task-web')).liveAntigaPieces(),
@@ -461,7 +466,12 @@ export function deliveryService(overrides: Partial<DeliveryDeps> = {}): Delivery
     custody: { tasks: async () => (await import('../sessions/task-source')).openTaskStore(), projectsOf: custodyProjectsOf, orphanAfterHours: async () => ((await (await import('../preferences')).readPreferences()) as { delivery?: { orphanAfterHours?: unknown } }).delivery?.orphanAfterHours },
     log: line => console.log(line),
     ...overrides,
-  })
+  }
+}
+
+export function deliveryService(overrides: Partial<DeliveryDeps> = {}): DeliveryService {
+  if (cached && Object.keys(overrides).length === 0) return cached
+  const svc = createDeliveryService(deliveryDeps(overrides))
   // Cache persistence follows the existing background cadence. A Live GET never writes
   // forecasts to the book, and persisting the anchor requires no extra per-piece probes.
   if (Object.keys(overrides).length === 0) {

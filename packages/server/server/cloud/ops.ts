@@ -12,7 +12,13 @@ import { normalizeCloudUrl } from './url'
 
 export type CloudReply =
   | ({ ok: true } & Record<string, unknown>)
-  | { ok: false; code: string; sentence: string }
+  | {
+      ok: false; code: string; sentence: string
+      /** Sign-in only: the local vault refused (`sentence` is the vault's own). */
+      vault?: true
+      /** Set beside `vault` when the Cloud at this URL did not answer either. */
+      cloudUnreachable?: string
+    }
 
 export interface CloudDeps {
   store: SealedStore
@@ -42,7 +48,19 @@ function failure(err: unknown, url: string): CloudReply {
   if (err instanceof PairingRequiredError) return refuse('pairing_required', PAIR_AGAIN)
   if (err instanceof CloudError) return refuse(err.code, `The Cloud at ${url} refused the request: ${err.message}.`)
   // Never the transport's own text: it can quote the request.
-  return refuse('unreachable', `The Cloud at ${url} could not be reached.`)
+  return refuse('unreachable', `Cloud unreachable: the Cloud at ${url} could not be reached.`)
+}
+
+const PROBE_TIMEOUT_MS = 5_000
+
+/** Does anything answer at this URL? No key, no credential; any HTTP answer, a redirect included, counts. */
+async function cloudAnswers(url: string, fetchImpl: CloudFetch = (req) => fetch(req)): Promise<boolean> {
+  try {
+    await fetchImpl(new Request(url, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) }))
+    return true
+  } catch {
+    return false
+  }
 }
 
 export async function handleCloudOp(op: CloudOp, header: Record<string, unknown>, deps: CloudDeps): Promise<CloudReply> {
@@ -144,6 +162,11 @@ export async function handleCloudOp(op: CloudOp, header: Record<string, unknown>
     }
     return { ok: true, connected: true, cloudUrl: url, outcome: await client(url).disconnect() }
   } catch (err) {
-    return failure(err, url)
+    const reply = failure(err, url)
+    // A vault that refuses stops a sign-in before any request, so the Cloud is checked on its own.
+    if (!reply.ok && err instanceof Error && err.name === 'VaultRefusalError' && (op === 'cloud-login-start' || op === 'cloud-login-par')) {
+      return { ...reply, vault: true, ...(await cloudAnswers(url, deps.fetch) ? {} : { cloudUnreachable: url }) }
+    }
+    return reply
   }
 }

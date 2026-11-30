@@ -312,13 +312,17 @@ describe('agentop cloud (CLI over the service ops)', () => {
     return { run, lines, replies, text: () => lines.splice(0).join('\n') }
   }
 
-  test('with no URL every command says so in one sentence and exits non-zero, asking nothing', async () => {
+  test('with no URL login and status say so in one sentence and exit non-zero, asking nothing; logout is a no-op', async () => {
     const h = harness(new FakeCloud(), await tmp(), null)
-    for (const args of [['login'], ['status'], ['logout'], ['logout', '--local']]) {
+    for (const args of [['login'], ['status']]) {
       expect(await h.run(...args)).toBe(1)
       expect(h.lines.splice(0)).toEqual([NO_CLOUD_URL])
     }
     expect(h.replies).toEqual([])
+    for (const args of [['logout'], ['logout', '--local']]) {
+      expect(await h.run(...args)).toBe(0)
+      expect(h.lines.splice(0)).toEqual(['Not signed in to Agentistics Cloud.'])
+    }
   })
 
   test('login, status, a second login refused, logout — and no reply carries a secret', async () => {

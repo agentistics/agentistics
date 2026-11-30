@@ -76,6 +76,8 @@ export const AGENT_TOOL_NAMES = [
   'agentistics_task_stage',
   // ENTREGA.GARANTIDA S1c
   'agentistics_task_evidence',
+  // B.2 S1 — acceptance criteria
+  'agentistics_task_criteria',
   // FILA.PRIORIDADE (2)
   'agentistics_task_queue',
   'agentistics_task_queue_answer',
@@ -235,6 +237,10 @@ export const AGENT_TOOL_POLICY: Record<AgentToolName, AgentToolPolicy> = {
   agentistics_task_evidence: {
     ...TASKS, risk: 'W', routes: ['GET /api/tasks/:task/evidence', 'POST /api/tasks/:task/evidence', 'DELETE /api/tasks/:task/evidence'],
     reason: 'attaches, lists or removes the evidence a piece needs before review; the server validates the bytes, computes the hash and binds it to the verified HEAD (the caller supplies neither); only the piece\'s own session, the task leader or the owner may attach, and evidence a checkpoint relies on cannot be removed',
+  },
+  agentistics_task_criteria: {
+    ...TASKS, risk: 'W', routes: ['GET /api/tasks/:ref/criteria', 'POST /api/tasks/:ref/criteria'],
+    reason: 'lists or changes a piece\'s acceptance criteria; the server derives who may add, mark met, waive or reopen from the proven caller (a waiver is the owner\'s, or the task leader\'s while the owner is away), checks the evidence belongs to the piece at its HEAD, and logs every change',
   },
   agentistics_task_queue: {
     ...TASKS, risk: 'R', routes: ['GET /api/deliveries/queue/:task'],

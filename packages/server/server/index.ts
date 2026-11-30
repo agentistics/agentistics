@@ -2509,6 +2509,39 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
         return json(safe.body, safe.status ?? 500)
       }
     }
+    // B.2 S1 (spec-on-board §8.1) — acceptance criteria of a task or one of its subtasks: `GET|POST /api/tasks/<ref>/criteria`
+    // (`agentistics_task_criteria`, `agentop task criteria`). Matched BEFORE the generic `<ref>` routes, like `/evidence`.
+    // WHO asks is the same S0d principal the evidence route resolves (proven session → owner grant → legacy browser); the
+    // door derives every role from it (a waiver role is never taken from the body).
+    const criteriaRoute = /^\/api\/tasks\/([^/]+)\/criteria$/.exec(url.pathname)
+    if (criteriaRoute && (req.method === 'POST' || req.method === 'GET')) {
+      try {
+        const criteriaRef = safeDecodePath(criteriaRoute[1]!)
+        if (criteriaRef === null) return json({ error: 'bad_path', message: 'The address contains an invalid %-escape; send the id URL-encoded.' }, 400)
+        const { taskCriteria } = await import('./sessions/task-web')
+        if (req.method === 'GET') {
+          const out = await taskCriteria(criteriaRef, { action: 'list', subtaskId: url.searchParams.get('subtaskId') ?? undefined }, { principal: { kind: 'unattributed' } })
+          return json(out, out.status)
+        }
+        const [{ resolveRequestPrincipal }, { verifySessionIdentity }, { readOwnerProofMode }, { browserFactsOf }, gateMod, { actorOf, ownerMove }] = await Promise.all([
+          import('./delivery/web'), import('./sessions/session-identity'), import('./delivery/owner-mode'), import('./delivery/browser-facts'), import('./vault/gate'), import('./delivery/principal'),
+        ])
+        const body = await req.json().catch(() => ({})) as Record<string, unknown>
+        const browser = browserFactsOf(req, server.requestIP(req)?.address ?? null, { host: url.host, allowlist: ALLOWED_ORIGINS, dev: !SERVE_STATIC })
+        const pieceKey = typeof body.subtaskId === 'string' && body.subtaskId ? body.subtaskId : criteriaRef
+        const who = await resolveRequestPrincipal(body, { pieceKey, move: ownerMove('criteria', body.action) }, {
+          verify: (id, token) => verifySessionIdentity(id, token), mode: readOwnerProofMode, browser,
+          consumeGrant: (token, scope) => gateMod.consumeDeliveryGrant(token, { session: 'http:local', loopback: browser.loopbackPeer }, scope),
+        })
+        if (!who.ok) return json(who.reply.body, who.reply.status)
+        const out = await taskCriteria(criteriaRef, body, { principal: who.principal }, typeof body.actor === 'string' ? body.actor : actorOf(who.principal))
+        return json(out, out.status)
+      } catch (err) {
+        const safe = safeError(err, { verbose: false })
+        console.error(safe.logLine)
+        return json(safe.body, safe.status ?? 500)
+      }
+    }
     if (url.pathname.startsWith('/api/tasks/') && req.method === 'GET') {
       const ref = safeDecodePath(url.pathname.slice('/api/tasks/'.length))
       if (ref === null) return json({ error: 'bad_path', message: 'The address contains an invalid %-escape; send the id URL-encoded.' }, 400)
@@ -2900,7 +2933,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
           // 404: the id named nothing.
           if (typeof body.done === 'boolean' && Object.keys(body).filter(k => k !== 'session').length === 2) {
             const result = await mod.setSubtaskDone(body.id, body.done, guardCtx, !!sessionClaim && typeof sessionClaim === 'object' && typeof sessionClaim.id === 'string')
-            return json(result, result.ok ? 200 : 'guard' in result ? result.guard.status : (result.message === 'done_needs_session' ? 422 : 404))
+            return json(result, result.ok ? 200 : 'guard' in result ? result.guard.status : (result.message === 'done_needs_session' || result.message === 'criteria_open' || result.message === 'criteria_unverified' ? 422 : 404))
           }
           // A staged session draft (t-918cc82233): `null` clears, an object is validated HERE before
           // the write — a malformed one (no prompt, a relative cwd) is refused outright (400) rather
@@ -2955,6 +2988,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
                   || result.message === 'subtask_has_sessions'
                   || result.message === 'group_field_conflict'
                   || result.message === 'subtask_in_group'
+                  || result.message === 'criteria_open' || result.message === 'criteria_unverified'
                 ? 422
                 : 404),
           )
@@ -3072,7 +3106,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
       return json(out, out.ok ? 200
         : out.guard ? out.guard.status
         : out.message === 'unknown_status' ? 400
-        : (out.message === 'blocked_needs_reason' || out.message === 'done_needs_session' || out.message === 'open_subtasks') ? 422 : 404)
+        : (out.message === 'blocked_needs_reason' || out.message === 'done_needs_session' || out.message === 'open_subtasks' || out.message === 'criteria_open' || out.message === 'criteria_unverified') ? 422 : 404)
     }
 
     /**

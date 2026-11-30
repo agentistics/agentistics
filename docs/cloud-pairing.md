@@ -14,7 +14,7 @@ There is **no default URL** (the service is not deployed yet). Set `AGENTISTICS_
 ```
 
 The URL must be `https://` (`http://` only for this computer), without credentials, query or
-fragment. With none set, every `agentop cloud` command says so and exits 1.
+fragment. With none set, every `agentop cloud` command that needs it says so and exits 1 (`logout` and `--help` do not).
 
 ## Commands
 
@@ -25,6 +25,14 @@ fragment. With none set, every `agentop cloud` command says so and exits 1.
 | `agentop cloud status` | The machine as the Cloud holds it (os, plan, allowed flows, key fingerprints); exit 1 when not connected |
 | `agentop cloud logout` | Revokes the machine at the Cloud and removes the local credential. Local data stays |
 | `agentop cloud logout --local` | Removes the local credential without telling the Cloud |
+| `agentop cloud --help` | One line per verb, from the same table the command dispatcher reads (exit 0) |
+
+`logout` on a machine that never signed in prints `Not signed in to Agentistics Cloud.` and exits 0, with or
+without a URL or a running service. A paired machine can log out with no URL configured: the credential names the Cloud.
+
+When `login` is refused by this computer's vault (for example Windows DPAPI not answering on WSL) it says so, points
+to `agentop vault status`, and checks the Cloud on its own (one unsigned `HEAD`), adding `Cloud unreachable` when
+that fails too.
 
 The agentop service must be running (`agentop server`).
 
@@ -67,6 +75,13 @@ reach the listener (mirrored networking off, a firewall), the 20-second path off
 Launchers are argv lists (never a shell string) and only a plain `http(s)` URL of URL characters is handed to
 one. The machine's `os` (`linux | macos | windows | wsl | other`) is sent in the pushed request and in the
 device grant; the Cloud shows it on the approval and in the "new computer connected" notice.
+
+## After the sign-in: backups
+
+A successful sign-in (loopback or device) also sets up backups to the Cloud: the backup key is made here when the
+account has none, the schedule is switched on when it was off, one backup starts, and a persistent notice asks for the
+24 words. See [cloud-backup.md](cloud-backup.md#automatic-after-sign-in-pv9c). `agentop cloud logout` says what the
+next backups do (GitHub if configured, otherwise the disk) and deletes nothing.
 
 ## How it works
 

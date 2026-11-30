@@ -278,6 +278,14 @@ export async function defaultMessageDeps(): Promise<MessageDeps> {
       // The handback is the SESSION's act: a proven session context, never the owner's (guard A binds it like everyone).
       const out = await tw.patchSubtask(subtaskId, { status: next }, senderId ? { principal: { kind: 'session', id: senderId, via: 'token' } } : { principal: { kind: 'unattributed' } })
       if (!out.ok && 'guard' in out) return { held: out.guard.message, code: out.guard.code, missing: out.guard.missing }
+      // B.2 S1 (§4, AC-23): ANY refusal of the move holds the handback — the sender must not believe the piece moved.
+      if (!out.ok) {
+        const missing = 'missing' in out ? out.missing : 'openCriteria' in out ? out.openCriteria.map(c => c.key) : []
+        const sentence = out.message === 'criteria_unverified'
+          ? `criteria_unverified: attach the evidence and mark ${missing.join(', ')} met before the handback (agentistics_task_criteria)`
+          : out.message === 'criteria_open' ? `criteria_open: ${missing.join(', ')} still open` : out.message
+        return { held: sentence, code: out.message, missing }
+      }
     },
     handbackEvent: async event => {
       const { flowsExperimentalOn } = await import('../native-gate')

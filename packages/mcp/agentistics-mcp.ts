@@ -29,6 +29,7 @@ import { taskCommentRequest } from "./task-comment-args.js";
 import { ancestorSession, sessionProof, withTaskWriteProof } from "./session-proof.js";
 import { evidenceRequestOf } from "./evidence-args.js";
 import { bookTakeoverPayload } from "./book-takeover-payload.js";
+import { apiErrorDetailOf } from "./api-error-detail.js";
 import { HARNESS_CAPABILITIES, HARNESS_LABELS, STATE_FILTER_KINDS, surfaceHarnesses,contextReading, nativeVisibleFrom, parseStateFilter, projectionSurfaceOn, type LineStatusKind, type RouteKind } from "@agentistics/core";
 import { fetchLiveStates, sessionsInState } from "./session-state";
 import { planLimitsTool } from "./plan-limits-tool.js";
@@ -138,13 +139,7 @@ async function apiGet(path: string) {
 /** Reads can seed legacy board metadata too: every API error keeps its actionable code and sentence. */
 async function apiErrorDetail(res: Response): Promise<string> {
   const raw = await res.text().catch(() => "");
-  let detail = raw.slice(0, 400);
-  try {
-    const body = JSON.parse(raw);
-    const g = body?.guard;
-    if (g && typeof g.message === "string") detail = `${g.code ?? "refused"}: ${g.message}`;
-    else if (typeof body?.sentence === 'string') detail = `${body.code ?? body.error ?? 'refused'}: ${body.sentence}`;
-  } catch { /* not JSON: keep the raw text */ }
+  const detail = apiErrorDetailOf(raw);
   return detail ? ` ${detail}` : '';
 }
 
@@ -736,6 +731,28 @@ const TOOLS: Tool[] = [
         repoRef: { type: "object", description: "report only: { repo: path|remote, sha: 40-hex, path } — the file must exist at that commit, which must be on a remote branch.", properties: { repo: { type: "string" }, sha: { type: "string" }, path: { type: "string" } } },
         probe: { type: "object", description: "probe only: { kind: http|bundle|cli|structural, … } — the closed shapes of the spec; no extra fields." },
         evidenceId: { type: "string", description: "remove: the evidence item id (ev-…)." },
+      },
+      required: ["ref"],
+    },
+  },
+  {
+    name: "agentistics_task_criteria",
+    description:
+      "ACCEPTANCE CRITERIA of a task or one of its subtasks (B.2). A piece with an open criterion is REFUSED `done` (422 `criteria_open`, with `openCriteria` keys) and a piece with an open test/evidence/print criterion is REFUSED review (422 `criteria_unverified`, with `missing`) — on every door, including the parent auto-deliver. " +
+      "`ref` = the TASK id; `subtaskId` = the piece (omit for the task's own, delivery-level criteria). `action`: `list` (default) | `add` (`key` AC-n, `text` a testable sentence, `verify` {kind: test|evidence|print|manual, ref?}, `reqKeys`) | `edit` (a text change re-opens it) | `met` (`evidenceIds` of THIS piece at its current HEAD: test → test-log, evidence → api-capture/report/probe, print → screenshot, manual → report; attach them first with agentistics_task_evidence) | `fail` (`reason`) | `waive` (`reason`) | `reopen`. " +
+      "Who: add/edit/reopen — the owner or the task leader; met/fail — also the piece's own session; waive — the owner, or the task leader while the owner is away (listed under \"Renúncias para confirmar\"); the role is decided by the server, never by you (`waiver_not_allowed`). Never edit a criterion's text to make it pass. `PR-rerun` is met only by the engine's review run (`rerun_engine_only`). Every change is logged and posted on the piece as one line (\"Critérios 3/5: AC-1 ✓ · AC-2 aberto (print) …\").",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ref: { type: "string", description: "The task id." },
+        subtaskId: { type: "string", description: "The piece (a subtask of the task). Omit for the task's own criteria." },
+        action: { type: "string", enum: ["list", "add", "edit", "met", "fail", "waive", "reopen"] },
+        key: { type: "string", description: "The criterion key, e.g. AC-3 (unique per task)." },
+        text: { type: "string", description: "add/edit: a testable sentence." },
+        verify: { type: "object", description: "add/edit: { kind: test|evidence|print|manual, ref?: test name / evidence kind / viewport list }", properties: { kind: { type: "string", enum: ["test", "evidence", "print", "manual"] }, ref: { type: "string" } } },
+        reqKeys: { type: "array", items: { type: "string" }, description: "add: the requirement keys it covers (R-n)." },
+        evidenceIds: { type: "array", items: { type: "string" }, description: "met/fail: evidence item ids (ev-…) of this piece." },
+        reason: { type: "string", description: "fail/waive (required), reopen (optional)." },
       },
       required: ["ref"],
     },
@@ -1769,6 +1786,23 @@ async function callTool(
         const body = req.action === "list" ? await apiGet(`/api/tasks/${encodeURIComponent(req.ref)}/evidence${req.query}`)
           : req.action === "remove" ? await apiSend("DELETE", `/api/tasks/${encodeURIComponent(req.ref)}/evidence`, req.body)
           : await apiSend("POST", `/api/tasks/${encodeURIComponent(req.ref)}/evidence`, req.body);
+        return { content: [{ type: "text", text: JSON.stringify(body, null, 2) }] };
+      }
+      case "agentistics_task_criteria": {
+        const a = (args ?? {}) as any;
+        if (typeof a.ref !== "string" || !a.ref.trim()) throw new Error("ref (the task id) is required");
+        const action = typeof a.action === "string" && a.action ? a.action : "list";
+        // Two literal calls (read / write) so the route table and the lint see exactly what this tool reaches.
+        if (action === "list") {
+          const q = typeof a.subtaskId === "string" && a.subtaskId ? `?subtaskId=${encodeURIComponent(a.subtaskId)}` : "";
+          const body = await apiGet(`/api/tasks/${encodeURIComponent(a.ref)}/criteria${q}`);
+          return { content: [{ type: "text", text: JSON.stringify(body, null, 2) }] };
+        }
+        const payload: Record<string, unknown> = { action, session: sessionProof(process.env) };
+        for (const k of ["subtaskId", "key", "text", "reason"]) if (typeof a[k] === "string" && a[k].trim()) payload[k] = a[k];
+        if (a.verify && typeof a.verify === "object") payload.verify = a.verify;
+        for (const k of ["reqKeys", "evidenceIds"]) if (Array.isArray(a[k])) payload[k] = a[k].filter((x: unknown) => typeof x === "string");
+        const body = await apiSend("POST", `/api/tasks/${encodeURIComponent(a.ref)}/criteria`, payload);
         return { content: [{ type: "text", text: JSON.stringify(body, null, 2) }] };
       }
       case "agentistics_task_stage": {

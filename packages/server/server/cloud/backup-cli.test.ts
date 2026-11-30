@@ -48,6 +48,8 @@ describe('agentop cloud keys setup', () => {
     const text = r.out.join('\n')
     expect(text).toContain('not even us')
     expect(text).toContain('word24')
+    // Every word whole: a point-free `.map(clean)` once passed the index as the length limit (PV.9h B3).
+    for (const w of words) expect(text).toMatch(new RegExp(`\\b${w}\\b`))
     expect(r.calls.map(c => c.op)).toEqual(['cloud-keys-setup-begin', 'cloud-keys-setup-commit'])
   })
   test('wrong words: asks again (up to three tries) and fails with the sentence', async () => {

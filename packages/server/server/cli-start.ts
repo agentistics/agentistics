@@ -4331,19 +4331,21 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
     async finishTask(task: string, done: boolean): Promise<ActionResult> {
       const s = S()
       if (!task) return { ok: false, message: s.sessNoTask }
-      const current = (await readPreferences()).finishedTasks ?? []
-      const next = done
-        ? (current.includes(task) ? current : [...current, task])
-        : current.filter(t => t !== task)
-      await writePreferences({ finishedTasks: next })
-      if (done) {
-        const { markTask } = await import('./sessions/task-web')
-        // S2a: a finish that would raise the piece past the guard is REFUSED by the store (the result says why); the
-        // cockpit's own `finishedTasks` hide switch above is a view preference, not an authorization.
-        const { unattributedContext } = await import('./delivery/guard')
-        await markTask(task, 'done', 'cockpit', { guard: unattributedContext() }).catch(() => false)
-      }
-      return { ok: true, message: done ? s.sessTaskFinished(task) : s.sessTaskReopened(task) }
+      // B.2 S1 door e (AC-20): the board answers first; an open criterion is said with its keys and the task is NOT hidden
+      // as finished. The one implementation lives in `finish-task-outcome.ts` so its behaviour is tested, not grepped.
+      const { finishTaskOnBoard } = await import('./sessions/finish-task-outcome')
+      return finishTaskOnBoard(task, done, {
+        markDone: async t => {
+          const { markTask } = await import('./sessions/task-web')
+          // S2a: a finish that would raise the piece past the guard is REFUSED by the store (the result says why); the
+          // cockpit's own `finishedTasks` hide switch is a view preference, not an authorization.
+          const { unattributedContext } = await import('./delivery/guard')
+          return markTask(t, 'done', 'cockpit', { guard: unattributedContext() })
+        },
+        finished: async () => (await readPreferences()).finishedTasks ?? [],
+        setFinished: async next => { await writePreferences({ finishedTasks: next }) },
+        say: { criteriaOpen: s.sessTaskCriteriaOpen, finished: s.sessTaskFinished, reopened: s.sessTaskReopened },
+      })
     },
 
     /**

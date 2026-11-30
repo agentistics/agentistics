@@ -51,6 +51,12 @@ export class FakeBackupCloud {
   /** Another machine's snapshot ids, to be listed as such. */
   readonly otherMachine = randomUUID()
   overQuota = false
+  /** The Cloud no longer accepts this machine's credential (logout elsewhere, machine removed). */
+  revoked = false
+  /** `flows.backup` in GET /v1/machine. */
+  flowBackup = true
+  /** Snapshot ids a DELETE removed, in order. */
+  deleted: string[] = []
   recoverable: { id: string; recoverableUntil: string }[] = []
 
   readonly clock = () => this.now
@@ -78,13 +84,14 @@ export class FakeBackupCloud {
     const path = url.pathname
 
     if (path === PATHS.token) {
+      if (this.revoked) return this.json(400, { error: 'invalid_grant' })
       return this.json(200, { access_token: 'access-token-for-tests', token_type: 'DPoP', expires_in: 900, machine_id: this.machineId, workspace_id: this.workspaceId, flows: { metrics: true, sessionTitles: true, sessionSync: true, remoteAccess: true, backup: true } })
     }
     expect(req.headers.get('authorization')).toBe('DPoP access-token-for-tests')
     expect(req.headers.get('dpop')).toBeTruthy()
 
     if (path === PATHS.machine && method === 'GET') {
-      return this.json(200, { id: this.machineId, name: 'test machine', kind: 'device', os: 'linux', plan: { id: 'free', backup: { quotaBytes: 2147483648, usedBytes: 0 } }, ownerUserId: randomUUID(), signingFingerprint: 'aaaa', envelopeFingerprint: 'bbbb', flows: { metrics: true, sessionTitles: true, sessionSync: true, remoteAccess: true, backup: true }, pairedAt: this.iso(), lastRefreshAt: this.iso(), revokedAt: null, workspaceId: this.workspaceId })
+      return this.json(200, { id: this.machineId, name: 'test machine', kind: 'device', os: 'linux', plan: { id: 'free', backup: { quotaBytes: 2147483648, usedBytes: 0 } }, ownerUserId: randomUUID(), signingFingerprint: 'aaaa', envelopeFingerprint: 'bbbb', flows: { metrics: true, sessionTitles: true, sessionSync: true, remoteAccess: true, backup: this.flowBackup }, pairedAt: this.iso(), lastRefreshAt: this.iso(), revokedAt: null, workspaceId: this.workspaceId })
     }
 
     if (path === PATHS.backupKey && method === 'GET') {
@@ -165,6 +172,12 @@ export class FakeBackupCloud {
       return this.json(200, out)
     }
     const one = /^\/v1\/machine\/backups\/([^/]+)$/.exec(path)
+    if (one && method === 'DELETE') {
+      if (!this.snapshots.get(one[1]!)) return this.json(404, { error: 'backup_not_found' })
+      this.snapshots.delete(one[1]!)
+      this.deleted.push(one[1]!)
+      return new Response(null, { status: 204 })
+    }
     if (one && method === 'GET') {
       const s = this.snapshots.get(one[1]!)
       if (!s || s.state !== 'committed') return this.json(404, { error: 'backup_not_found' })
