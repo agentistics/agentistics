@@ -2,8 +2,9 @@
  *  already doing. Four were once found running side by side, two of them started in the same
  *  second — so "two processes racing" is the case that actually matters here, not the tidy one. */
 import { test, expect } from 'bun:test'
+import { readdirSync, readlinkSync } from 'fs'
 import { mkdtemp, writeFile, readFile, utimes } from 'fs/promises'
-import { tmpdir } from 'os'
+import { platform, tmpdir } from 'os'
 import { basename, join } from 'path'
 import { claimInstanceLock } from './single-instance'
 
@@ -46,6 +47,26 @@ test('releasing lets the next one in', async () => {
 
   const second = await claimInstanceLock(file, 2222)
   expect(second.ok).toBe(true)
+})
+
+test('the lock file stays open by its owner until release', async () => {
+  const file = await lockPath()
+  const claim = await claimInstanceLock(file, process.pid)
+  expect(claim.ok).toBe(true)
+  if (!claim.ok) return
+  if (platform() === 'linux') {
+    const held = readdirSync(`/proc/${process.pid}/fd`).some(fd => {
+      try { return readlinkSync(`/proc/${process.pid}/fd/${fd}`) === file } catch { return false }
+    })
+    expect(held).toBe(true)
+  }
+  await claim.release()
+  if (platform() === 'linux') {
+    const held = readdirSync(`/proc/${process.pid}/fd`).some(fd => {
+      try { return readlinkSync(`/proc/${process.pid}/fd/${fd}`) === file } catch { return false }
+    })
+    expect(held).toBe(false)
+  }
 })
 
 test('a lock left by a dead process is reclaimed, not obeyed forever', async () => {

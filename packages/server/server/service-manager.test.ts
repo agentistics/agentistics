@@ -13,6 +13,7 @@ import {
   launchdLabel,
   launchdPlist,
   launchdPlistName,
+  parseLaunchdJob,
   parseLaunchdPid,
   pm2DeleteArgs,
   pm2StartArgs,
@@ -105,10 +106,96 @@ test('the same distinction drives launchd KeepAlive and pm2 autorestart', () => 
   expect(pm2StartArgs(FOREGROUND)).not.toContain('--no-autorestart')
 })
 
+test('launchctl print is read as three facts, and anything unexpected is UNKNOWN', () => {
+  const block = (...body: string[]) => ['gui/501/com.agentistics.agentop-server = {', ...body, '}', ''].join('\n')
+  expect(parseLaunchdJob({ code: 0, stdout: block('\tstate = running', '\tpid = 1234') })).toEqual({ kind: 'pid', pid: 1234 })
+  expect(parseLaunchdJob({ code: 0, stdout: block('\tstate = not running') })).toEqual({ kind: 'not-running' })
+  expect(parseLaunchdJob({ code: 113, stdout: '', stderr: 'Bad request.\nCould not find service "com.agentistics.agentop-server" in domain for user gui: 501\n' })).toEqual({ kind: 'not-running' })
+  for (const r of [
+    { code: 1, stdout: '', stderr: 'launchctl: boom' },
+    { code: 113, stdout: '', stderr: 'something else' },
+    { code: 5, stdout: '', stderr: 'Could not find service' },
+    { code: 0, stdout: 'garbage' },
+    { code: 0, stdout: block('\tstate = running') },
+    { code: 0, stdout: block('\tpid = 1', '\tpid = 2') },
+    { code: 0, stdout: block('\tpid = 0') },
+    { code: 0, stdout: block() },
+    { code: 0, stdout: block('\tstate = not running', '\tstate = running') },
+    { code: 0, stdout: 'state = not running\n' },
+  ]) expect(parseLaunchdJob(r)).toEqual({ kind: 'unknown' })
+})
+
+test('launchd state is an ALLOWLIST: only the exact documented words decide, everything else is unknown (QA r4)', () => {
+  const block = (...body: string[]) => ['gui/501/com.agentistics.agentop-server = {', ...body, '}', ''].join('\n')
+  // A realistic `launchctl print` block: blank lines and nested blocks do not change the answer.
+  const real = (...top: string[]) => block(
+    '\tactive count = 1',
+    '\tpath = /Users/u/Library/LaunchAgents/com.agentistics.agentop-server.plist',
+    '\ttype = LaunchAgent',
+    ...top,
+    '',
+    '\tprogram = /bin/sh',
+    '\targuments = {',
+    '\t\t/bin/sh',
+    '\t}',
+    '\tlast exit code = 75',
+  )
+  expect(parseLaunchdJob({ code: 0, stdout: real('\tstate = running', '\tpid = 4321') })).toEqual({ kind: 'pid', pid: 4321 })
+  expect(parseLaunchdJob({ code: 0, stdout: real('\tstate = not running') })).toEqual({ kind: 'not-running' })
+  // A nested sub-block's own `state` describes that sub-block, not the job.
+  expect(parseLaunchdJob({ code: 0, stdout: real('\tstate = not running', '\tendpoints = {', '\t\tstate = active', '\t}') })).toEqual({ kind: 'not-running' })
+  // The label check: a block for some OTHER job is not evidence about ours.
+  const target = 'gui/501/com.agentistics.agentop-server'
+  expect(parseLaunchdJob({ code: 0, stdout: block('\tstate = not running') }, target)).toEqual({ kind: 'not-running' })
+  expect(parseLaunchdJob({ code: 0, stdout: block('\tstate = not running').replace('agentop-server', 'agentop-watch') }, target)).toEqual({ kind: 'unknown' })
+  expect(parseLaunchdJob({ code: 0, stdout: block('\tstate = running', '\tpid = 7').replace('gui/501', 'gui/502') }, target)).toEqual({ kind: 'unknown' })
+  for (const body of [
+    ['\tstate = format-changed-running'], // QA r4's literal counter-proof
+    ['\tstate = '], // empty state
+    ['\tstate ='],
+    ['\tstate = not running (extra)'], // trailing garbage
+    ['\tstate = not running   '],
+    ['\tstate = not runningX'],
+    ['\tstate = Not Running'], // mixed case
+    ['\tstate = NOT RUNNING'],
+    ['\tstate = Running', '\tpid = 9'],
+    ['\tstate=not running'], // separator changed
+    ['\tstate  =  not running'],
+    ['  state = not running'], // spaces instead of the top-level tab
+    ['\tstate = waiting'], // undocumented: may be about to spawn
+    ['\tstate = spawn scheduled'], // a process is about to exist
+    ['\tstate = exited'],
+    ['\tstate = not running', '\tpid = 812'], // pid with a non-running state
+    ['\tstate = waiting', '\tpid = 812'],
+    ['\tpid = 812'], // pid with no state at all
+    ['\tstate = running', '\tpid = 812 '], // garbled pid field
+    ['\tstate = running', '\tpid = 0x32c'],
+    ['\tstate = running', '\tpid = -5'],
+    ['\tstate = running', '\tpid=812'],
+    ['\tstate = running', '\t\tpid = 812'], // a nested pid is not the job's pid
+    ['\tstate = running', '\tpid = 812', '\t\tpid = 813'],
+    ['\tstate = not running', '\t\tpid = 813'], // a pid anywhere contradicts "no process"
+    ['\tstate = not running', '\tstate = not running'], // duplicated field
+  ]) expect([body, parseLaunchdJob({ code: 0, stdout: block(...body) })]).toEqual([body, { kind: 'unknown' }])
+  // Structure around the block.
+  for (const stdout of [
+    `garbage before\n${block('\tstate = not running')}`,
+    `${block('\tstate = not running')}garbage after\n`,
+    block('\tstate = not running').replace(' = {', ' = { extra'),
+    block('\tstate = not running').replace(' = {', '= {'),
+    ' = {\n\tstate = not running\n}\n', // no target in the header
+    `${block('\tstate = not running')}${block('\tstate = not running')}`, // two blocks
+  ]) expect([stdout, parseLaunchdJob({ code: 0, stdout })]).toEqual([stdout, { kind: 'unknown' }])
+  // exit 113 is evidence only together with launchctl's own sentence AND no block on stdout.
+  expect(parseLaunchdJob({ code: 113, stdout: block('\tstate = running', '\tpid = 5'), stderr: 'Could not find service "x"' })).toEqual({ kind: 'unknown' })
+})
+
 test('launchctl print pid parsing is conservative', () => {
-  expect(parseLaunchdPid('pid = 1234\n')).toBe(1234)
-  expect(parseLaunchdPid('state = running\n')).toBeNull()
-  expect(parseLaunchdPid('pid = 0\n')).toBeNull()
+  expect(parseLaunchdPid('gui/501/com.agentistics.agentop-server = {\n\tstate = running\n\tpid = 1234\n}\n')).toBe(1234)
+  expect(parseLaunchdPid('gui/501/com.agentistics.agentop-server = {\n\tstate = running\n}\n')).toBeNull()
+  expect(parseLaunchdPid('state = running\n\tpid = 1234\n')).toBeNull()
+  expect(parseLaunchdPid('gui/501/com.agentistics.agentop-server = {\n\tpid = 1234\n\tpid = 5678\n}\n')).toBeNull()
+  expect(parseLaunchdPid('gui/501/com.agentistics.agentop-server = {\n\tpid = 0\n}\n')).toBeNull()
 })
 
 test('a launchd agent is labelled and named consistently', () => {

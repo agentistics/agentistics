@@ -3875,7 +3875,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
                     remaining width: asked for a row where the controls "nao fiquem entulhados". A
                     row of touching 34px squares reads as one object with lines in it. */}
                 {!answeringNow && taskSuggestion && <button type="button" className="ag-composer-task-control"
-                  onClick={() => composerTask.setOptions({ priority: 'medium' })}>
+                  onClick={() => composerTask.setOptions({})}>
                   {pt ? 'Parece um pedido — criar tarefa?' : 'Looks like a request — create a task?'}
                 </button>}
                 {/* LOCKED: the row becomes the recording's own controls (discard, pause, send). */}

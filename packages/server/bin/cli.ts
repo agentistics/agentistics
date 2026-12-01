@@ -881,18 +881,24 @@ if (command === 'server' || command === 'start' || !command) {
   {
     const { probeInstanceLock, waitForInstanceFree, SERVICE_LOCK_WAIT } = await import('../server/single-instance.ts')
     const { serverLockFile, AGENTISTICS_DATA_DIR } = await import('../server/config.ts')
+    const { startedByServiceManager } = await import('../server/server-ownership.ts')
+    // systemd (INVOCATION_ID) OR our LaunchAgent (AGENTISTICS_LAUNCHD=1). Gating on INVOCATION_ID
+    // alone made the macOS job exit 75 at once and loop under KeepAlive while a stray served the old
+    // version (2026-11-30).
+    const byManager = startedByServiceManager(process.env)
     // Started by the service manager while a server OUTSIDE it holds the data dir: take it back when
     // it is provably this data dir's own `agentop server` (it holds our lock, its argv says so, it is
     // in no agentop unit). Waiting it out is what left the unit failed for two hours on 2026-10-04.
-    if (process.env.INVOCATION_ID) {
+    if (byManager) {
       const { reclaimStrayServer } = await import('../server/server-ownership-io.ts')
       const r = await reclaimStrayServer()
       if (r.kind === 'reclaimed') console.log(`[startup] stopped agentop server pid ${r.pid}, which ran outside the service and held ${AGENTISTICS_DATA_DIR}`)
       else if (r.kind === 'failed') console.log(`[startup] agentop server pid ${r.pid} runs outside the service and did not stop (${r.reason}) — waiting for it`)
+      else if (r.kind === 'unproven') console.log(`[startup] Cannot safely identify process ${r.pid}; nothing was stopped. Close the server from the terminal that started it, then run agentop doctor --fix.`)
     }
     // Started by the service manager (systemd sets INVOCATION_ID): the SAME bounded wait as index.ts's
     // claim, or this early check would exit 75 before that wait is ever reached. By hand: at once.
-    const holder = process.env.INVOCATION_ID
+    const holder = byManager
       ? await waitForInstanceFree(serverLockFile(), {
           ...SERVICE_LOCK_WAIT,
           onWait: pid => console.log(`[startup] another agentop server (pid ${pid}) holds ${AGENTISTICS_DATA_DIR} — waiting for it to stop (up to 10 min), then starting`),
@@ -966,7 +972,7 @@ if (command === 'server' || command === 'start' || !command) {
   // Leave explicitly: a stdin listener or a leftover handle must not keep the command alive.
   process.exit(0)
 } else if (command === 'doctor') {
-  const { runDoctor } = await import('../server/cli-doctor.ts')
+  const { runDoctorCommand: runDoctor } = await import('../server/cli-doctor.ts')
   await runDoctor(args)
 } else {
   console.error(`Unknown command: ${command}\n`)

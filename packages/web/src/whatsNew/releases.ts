@@ -20,6 +20,19 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.247.0': {
+    features: [{
+      pt: 'Chat: o ícone da prancheta agora só liga e desliga. Ligado, a próxima mensagem vira tarefa no Agentask e ele desliga sozinho. Prazo e prioridade vêm do que você escreveu; se não disser, o líder define.',
+      en: 'Chat: the clipboard icon now just switches on and off. When on, your next message becomes an Agentask task and it turns itself off. Due date and priority come from what you wrote; if you leave them out, the leader decides.',
+    }, {
+      pt: 'Novo `agentop doctor`: explica por que o agentistics não inicia ou não atualiza. Use `--fix` para reparar o que é seguro, sem apagar seus dados.',
+      en: 'New `agentop doctor`: explains why agentistics cannot start or update. Use `--fix` to safely repair the installation without deleting your data.',
+    }],
+    fixes: [{
+      pt: 'No macOS, corrigimos o início e a atualização quando outro servidor ocupa a pasta de dados. O agentistics só fecha um servidor que consegue identificar com segurança; nos demais casos, explica como resolver.',
+      en: 'On macOS, fixed startup and updates when another server occupies the data folder. Agentistics only closes a server it can safely identify; otherwise it explains how to resolve the problem.',
+    }],
+  },
   '2.246.1': {
     features: [],
     fixes: [{

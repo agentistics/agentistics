@@ -198,7 +198,9 @@ const serverProcStatsMap = new Map<number, ProcStatSample>()
   // Started by the service manager (systemd sets INVOCATION_ID): WAIT, bounded, for a server started
   // elsewhere to let go of the data dir instead of leaving the machine with no server once it does
   // (2026-10-03: ten minutes after a reboot). A start by hand still exits at once, with the sentence.
-  const lock = process.env.INVOCATION_ID
+  // macOS: our LaunchAgent sets AGENTISTICS_LAUNCHD=1 — the same wait (`startedByServiceManager`).
+  const { startedByServiceManager } = await import('./server-ownership')
+  const lock = startedByServiceManager(process.env)
     ? await waitForInstanceLock(serverLockFile(), {
         ...SERVICE_LOCK_WAIT,
         onWait: holder => console.log(`[startup] another agentop server${holder ? ` (pid ${holder})` : ''} holds ${LOCK_DIR} — waiting for it to stop (up to 10 min), then starting`),
@@ -2998,6 +3000,8 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
             ...(typeof body.title === 'string' ? { title: body.title } : {}),
             ...(typeof body.status === 'string' ? { status: body.status as never } : {}),
             ...(typeof body.dueDate === 'string' ? { dueDate: body.dueDate } : {}),
+            // CHAT.TAREFA-ALTERNAR: settling a composer request's priority. An unknown word is ignored, never coerced.
+            ...(['urgent', 'high', 'medium', 'low'].includes(body.priority as string) ? { priority: body.priority as 'urgent' | 'high' | 'medium' | 'low' } : {}),
             ...(sessionClaim && typeof sessionClaim === 'object' && typeof sessionClaim.id === 'string' ? { bySession: true } : {}),
             ...(typeof body.startDate === 'string' ? { startDate: body.startDate } : {}),
             ...(typeof body.sessionId === 'string' ? { sessionId: body.sessionId } : {}),

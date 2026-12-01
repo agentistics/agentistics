@@ -48,6 +48,8 @@ describe('raw writers and book references have a pinned, shrinking historical ce
       "const save = fs.writeFile; await save(computed(), advancedBook)",
     ]) expect(offendingWriters(src)).toHaveLength(1)
     expect(offendingWriters('// writeFile(TASKS_FILE, x)\nconst s = "rename(a, tasks.json)"')).toHaveLength(0)
+    expect(offendingWriters("import { spawnSync } from 'node:child_process'; spawnSync('/usr/sbin/lsof', ['-nP', '-p', pid])")).toHaveLength(0)
+    expect(offendingWriters("import { spawnSync } from 'node:child_process'; spawnSync('/tmp/lsof', ['-nP', '-p', pid])")).toHaveLength(1)
   })
 })
 
