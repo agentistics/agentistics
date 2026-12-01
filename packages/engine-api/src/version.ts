@@ -262,7 +262,16 @@
  * with `fleet.stop` — so it appears among the ended sessions and reopens with its whole conversation. Additive only: a
  * host that predates it offers no such member, and an engine built against 1.30 never asks.
  */
-export const ENGINE_API_VERSION = '1.31.0'
+/**
+ * 1.32.0 — HARNESS.CONFIG-PELA-INTERFACE: `Engine.harnessProviders` (optional, `EngineHarnessProviders`,
+ * `harness-providers.ts`): the whole provider catalogue of OpenCode (from its own `serve`) and Hermes (its registry),
+ * connections shared between harnesses (one key, an id map) with the last test of each, keys sealed to the machine and
+ * handed only to a child's env (`spawnEnv`, which the host also applies to the OpenCode/Hermes children it starts),
+ * custom providers and their models, OAuth by link + pasted code, and `protect` (a plain-text key moved into the sealed
+ * store). An MCP caller passes only `vault://` references (`hpRawSecretRefusal`). Additive only: a host that predates it
+ * keeps its community `auth.json` flow, and an engine built against 1.31 never offers it.
+ */
+export const ENGINE_API_VERSION = '1.32.0'
 
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 
