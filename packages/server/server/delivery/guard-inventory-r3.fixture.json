@@ -388,6 +388,10 @@
       "04cc9fefc01f0be29c7066e80671773efa0c4fe3b5a6045e350ad4deaf07e752",
       "45e6ae23d415e24a85d57f77f4a826e09b6ca1c0a797165bf03487928bb7b19c",
       "d37e0b56300409a8b2f2510f03c9cfecef6f9ba247cd83316e18f8b4b08f07a6"
+    ],
+    "web/src/lib/voiceStore.ts": [
+      "25682ffd2f6ce94046598ef18bc761fd8ae5395deba4ce748e3ae24dfdaa5929",
+      "3b11bbd78a9a0cee1c309b012e3df111050653d03f88f027cf19abf069df4f61"
     ]
   },
   "reach": {

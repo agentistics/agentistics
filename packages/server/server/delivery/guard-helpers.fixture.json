@@ -2512,5 +2512,29 @@
   ],
   "server/server/sessions/voice-transcribe-web.ts": [
     "raw-writer-helper"
+  ],
+  "web/preview/composer-task-popup.tsx": [
+    "raw-writer-helper"
+  ],
+  "web/src/components/VoiceRecoveryHost.tsx": [
+    "raw-writer-helper"
+  ],
+  "web/src/components/chat/ComposerTask.tsx": [
+    "raw-writer-helper"
+  ],
+  "web/src/components/chat/VoiceDrafts.tsx": [
+    "raw-writer-helper"
+  ],
+  "web/src/components/chat/VoiceMessage.tsx": [
+    "raw-writer-helper"
+  ],
+  "web/src/lib/useVoiceRecorder.ts": [
+    "raw-writer-helper"
+  ],
+  "web/src/lib/voiceController.ts": [
+    "raw-writer-helper"
+  ],
+  "web/src/lib/voiceRecovery.ts": [
+    "raw-writer-helper"
   ]
 }

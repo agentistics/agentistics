@@ -57,6 +57,7 @@ import { ModelBreakdown } from './components/ModelBreakdown'
 import { ProjectsList } from './components/ProjectsList'
 import { FiltersBar } from './components/FiltersBar'
 import { NotificationToasts } from './components/NotificationToasts'
+import { VoiceRecoveryHost } from './components/VoiceRecoveryHost'
 import { VaultUnlockHost } from './components/vault/VaultUnlockHost'
 import { KeyboardProbe, keyboardProbeOn } from './components/KeyboardProbe'
 import { shouldNudgeViewport, shouldResetDocumentScroll } from './lib/viewportReset'
@@ -4357,6 +4358,7 @@ export default function AppLayout() {
       {retryImportModal}
       {/* Global notification toasts (auto-dismiss with an exit animation; history in the bell) */}
       <NotificationToasts lang={lang} />
+      <VoiceRecoveryHost lang={lang === 'pt' ? 'pt' : 'en'} />
       <CloudHost lang={lang === 'pt' ? 'pt' : 'en'} />
       <StatusWriteFeedback lang={lang} />
       {/* The Live's external window belongs to the app, not to the popover that opened it. */}

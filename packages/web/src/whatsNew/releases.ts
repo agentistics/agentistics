@@ -20,6 +20,13 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.248.1': {
+    features: [],
+    fixes: [{
+      pt: 'Áudio em gravação não se perde mais ao trocar de tela, recarregar ou se a sessão for encerrada.',
+      en: 'A voice message being recorded is no longer lost when you switch screens, reload, or the session is ended.',
+    }],
+  },
   '2.248.0': {
     features: [{
       pt: 'A janela de habilidades da conversa ficou mais compacta, com três por linha, e ganhou busca e filtro por tipo. As prévias 3D giram quando estão visíveis e param se você prefere menos movimento.',

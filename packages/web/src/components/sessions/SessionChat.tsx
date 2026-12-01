@@ -38,6 +38,7 @@ import { toggleSessionMuted } from '../../lib/mutedSessions'
 import { markDictated, stripDictatedMark } from '../../lib/dictationMark'
 import { ComposerTip, VoiceLockedToolbar, VoiceMessageButton, VoiceRecordBar } from '../chat/VoiceMessage'
 import { useVoiceRecorder, type VoiceRecording } from '../../lib/useVoiceRecorder'
+import { VoiceDrafts, VoiceInReach } from '../chat/VoiceDrafts'
 import { composeVoiceMessage, serverTranscript, noTranscriptNotice, voiceFileName, type NoTranscript } from '../../lib/voiceMessage'
 import { AlertTriangle, ArrowDown, Bell, BellOff, ChevronDown, ChevronRight, ChevronUp, CornerUpLeft, Cpu, History, Loader, Mic, Paperclip, RotateCcw, Send, SlidersHorizontal, Square, X } from 'lucide-react'
 import { hasSomethingToSend, stopShown as isStopShown } from '../../lib/composerAction'
@@ -2003,7 +2004,10 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
   // chat's own attachment store and the session reads its transcription — see `voiceMessage.ts`.
   const voice = useVoiceRecorder({
     lang: pt ? 'pt' : 'en',
-    onSend: rec => { void sendVoice(rec) },
+    // The recording belongs to the CONVERSATION and outlives this view (`voiceController.ts`).
+    origin: scratchId,
+    sessionId: session.id,
+    onSend: rec => sendVoice(rec),
     onNotice: setNotice,
     // CHAT.AUDIO-R2: Ctrl+R / Cmd+R records while this chat is the one in use.
     shortcut: { root: chatRootRef, enabled: canPrompt && !sending },
@@ -2268,7 +2272,13 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
    * ONE expression decides it, read by BOTH the reopen block and the composer's `display`, so the
    * two can never be shown at once or hidden at once.
    */
-  const showReopen = !canPrompt && !blocked && !!reopen && !typing
+  // A recording in progress keeps the composer: the session ending must not hide it.
+  const showReopen = !canPrompt && !blocked && !!reopen && !typing && !voice.active
+  // …and is said, once, when the session stops taking messages under a recording.
+  const lostWhileRecording = voice.active && !canPrompt && !loading
+  useEffect(() => {
+    if (lostWhileRecording) setNotice(pt ? 'Esta sessão parou de aceitar mensagens. A gravação continua e o áudio fica guardado.' : 'This session stopped taking messages. The recording goes on and the audio is kept.')
+  }, [lostWhileRecording, pt])
 
   const stopVerb = row?.verbs.find(v => v.action === 'interrupt')
   /**
@@ -2438,16 +2448,15 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
    * the recording is uploaded to the chat's own attachment store, exactly like a picked file, and
    * the session receives its path plus the marked transcription (`composeVoiceMessage`). It travels
    * the same `prompt` route as a typed message and draws the same echo until the transcript has it.
-   * If the delivery fails the recording is NOT lost: it is left attached in the composer.
+   * `true` only once delivered: until then the recording stays kept as a draft clip of this session.
    */
-  async function sendVoice(rec: VoiceRecording): Promise<void> {
+  async function sendVoice(rec: VoiceRecording): Promise<boolean> {
     if (!canPrompt) {
-      setNotice(pt ? 'Esta sessão não está aceitando mensagens agora — a gravação não foi enviada.' : 'This session is not taking messages right now — the recording was not sent.')
-      return
+      setNotice(pt ? 'Esta sessão não está aceitando mensagens agora — a gravação não foi enviada e ficou guardada.' : 'This session is not taking messages right now — the recording was not sent and was kept.')
+      return false
     }
     setSending(true)
     let path: string
-    let name: string
     try {
       const body = new FormData()
       body.append('file', new File([rec.blob], voiceFileName(rec.mime, new Date(), pt), { type: rec.mime }))
@@ -2457,14 +2466,13 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
       if (!json.ok || !json.path || !json.name) {
         setSending(false)
         setNotice(json.message ?? (pt ? 'Não foi possível guardar o áudio.' : 'The audio could not be stored.'))
-        return
+        return false
       }
       path = json.path
-      name = json.name
     } catch {
       setSending(false)
       setNotice(pt ? 'Erro de rede ao enviar o áudio.' : 'Network error uploading the audio.')
-      return
+      return false
     }
     // CHAT.AUDIO-R2: the browser heard nothing (iOS Safari will not recognise speech on a microphone
     // the page is recording) — ask this computer's own transcriber. `serverTranscript` never throws.
@@ -2489,14 +2497,14 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
       if (out.id && out.id !== session.id) onReopened?.(out.id)
       nudgeChat.current()
       if (transcript === null) setNotice(noTranscriptNotice(missing, pt, detail))
-      return
+      return true
     }
-    if (out.failure === 'unconfirmed') { setNotice(out.message); return }
+    if (out.failure === 'unconfirmed') { setNotice(out.message); return false }
     editEcho(list => list.filter(t => t !== full))
-    editAttached(a => a.some(x => x.path === path) ? a : [...a, { name, path }])
     setNotice(pt
-      ? `${out.message} O áudio ficou anexado na caixa de mensagem.`
-      : `${out.message} The audio was left attached in the message box.`)
+      ? `${out.message} O áudio ficou guardado como não enviado.`
+      : `${out.message} The audio was kept as unsent.`)
+    return false
   }
 
   async function upload(files: readonly File[]): Promise<void> {
@@ -2785,6 +2793,8 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
         {(payload.attention ?? []).map((m, i) => <AttentionMarkLine key={`am-${i}`} mark={m} pt={pt} />)}
         <div style={{ margin: '12px 0 0', display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'stretch', width: '100%' }}>
           <StrandedList cards={strandedList} sessionId={session.id} harness={session.harness} lang={lang} now={now} onPutBack={putBackStranded} composer={false} />
+          {/* No composer here, but a recording in progress and a kept one stay in reach. */}
+          <VoiceInReach voice={voice} pt={pt} isMobile={isMobile} sending={sending} />
         </div>
         <p style={{ margin: '10px 0 0', fontSize: 12, lineHeight: 1.6, color: 'var(--text-tertiary)', opacity: 0.8 }}>
           {pt
@@ -3397,6 +3407,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
                   way BACK INTO it. The verb is the row's own `resume`, which the server enables only
                   when it has a conversation to reopen — where it does not, the sentence says why
                   rather than a button that fails. */}
+              <VoiceDrafts voice={voice} pt={pt} isMobile={isMobile} canSend={canPrompt && !sending} />
               {showReopen && reopen && (
                 <div style={{
                   display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
@@ -4587,7 +4598,7 @@ function Centered({ children }: { children: React.ReactNode }) {
   return (
     <div style={{
       display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-      height: '100%', minHeight: 260, padding: 32, textAlign: 'center', maxWidth: 460, margin: '0 auto',
+      height: '100%', minHeight: 260, padding: 32, textAlign: 'center', width: '100%', minWidth: 0, maxWidth: 460, margin: '0 auto',
     }}>
       {children}
     </div>
