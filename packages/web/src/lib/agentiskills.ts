@@ -11,9 +11,12 @@ import { useSyncExternalStore } from 'react'
 
 export type SkillLang = 'pt' | 'en'
 
+/** The visible product name — the ONE place to rename it. */
+export const AGENTISKILLS_PRODUCT_NAME: Record<SkillLang, string> = { pt: 'Habilidades', en: 'Skills' }
+
 const PT = {
-  'agentiskills.name': 'Agentiskills',
-  'agentiskills.tooltip': 'Agentiskills — o que o agente sabe fazer',
+  'agentiskills.name': AGENTISKILLS_PRODUCT_NAME.pt,
+  'agentiskills.tooltip': '{product} — o que o agente sabe fazer',
   'agentiskills.community': 'Disponível no agentistics oficial',
   'agentiskills.eyebrow': 'Exclusivo agentistics',
   'agentiskills.lede': 'Dê ao agente o padrão de quem já entregou. Cada uma vem com resultados reais feitos com ela.',
@@ -28,20 +31,37 @@ const PT = {
   'agentiskills.add': 'Adicionar',
   'agentiskills.addN': 'Adicionar ({n})',
   'agentiskills.remove': 'Remover {title}',
-  'agentiskills.loading': 'Carregando as Agentiskills…',
-  'agentiskills.empty': 'Nenhuma Agentiskill disponível nesta instalação ainda. Você pode escrever normalmente.',
-  'agentiskills.offline': 'Não consegui carregar as Agentiskills agora. Você pode escrever normalmente e tentar de novo depois.',
-  'agentiskills.communityBody': 'As Agentiskills vêm no agentistics oficial. Nesta versão você usa o agente normalmente.',
+  'agentiskills.loading': 'Carregando as habilidades…',
+  'agentiskills.empty': 'Nenhuma habilidade disponível nesta instalação ainda. Você pode escrever normalmente.',
+  'agentiskills.offline': 'Não consegui carregar as habilidades agora. Você pode escrever normalmente e tentar de novo depois.',
+  'agentiskills.communityBody': 'As habilidades vêm no agentistics oficial. Nesta versão você usa o agente normalmente.',
+  'agentiskills.choose': 'Escolha as habilidades para esta conversa',
+  'agentiskills.available.one': '{n} disponível',
+  'agentiskills.available.many': '{n} disponíveis',
+  'agentiskills.search': 'Buscar habilidades',
+  'agentiskills.searchPlaceholder': 'Buscar por nome, descrição ou categoria…',
+  'agentiskills.searchPlaceholderShort': 'Buscar habilidades…',
+  'agentiskills.category.filter': 'Filtrar por categoria',
+  'agentiskills.category.all': 'Todas',
+  'agentiskills.category.interface': 'Interface',
+  'agentiskills.category.video': 'Vídeo',
+  'agentiskills.category.3d': 'Modelagem 3D',
+  'agentiskills.filteredEmpty': 'Nenhuma habilidade corresponde à busca ou ao filtro.',
+  'agentiskills.clearFilters': 'Limpar busca e filtros',
+  'agentiskills.result.one': '{n} habilidade',
+  'agentiskills.result.many': '{n} habilidades',
   'agentiskills.kind.site': 'Site',
   'agentiskills.kind.video': 'Vídeo',
   'agentiskills.kind.image': '3D',
-  'agentiskills.suggested': 'Agentiskill sugerida',
+  'agentiskills.art.kicker': 'Direção visual · 3D',
+  'agentiskills.art.line': 'Ideias que\nganham forma',
+  'agentiskills.suggested': 'Habilidade sugerida',
   'agentiskills.use': 'Usar',
   'agentiskills.notNow': 'Agora não',
   'agentiskills.details': 'Ver detalhes',
   'agentiskills.using': 'Usando ✓',
   'agentiskills.skipped': 'Ok, sigo sem',
-  'agentiskills.useText': 'Usar a Agentiskill «{title}».',
+  'agentiskills.useText': 'Usar a habilidade «{title}».',
   'agentiskills.declineText': 'Agora não — siga sem «{title}».',
   'agentiskills.running': 'em execução',
   'agentiskills.done': 'concluída',
@@ -52,14 +72,14 @@ const PT = {
   'agentiskills.by.agent': 'escolhida pelo agente',
   'agentiskills.by.leader': 'escolhida pelo líder',
   'agentiskills.badge': 'Rodando: {titles}',
-  'agentiskills.attached': 'Agentiskills anexadas',
+  'agentiskills.attached': 'Habilidades anexadas',
 } as const
 
 export type SkillKey = keyof typeof PT
 
 const EN: Record<SkillKey, string> = {
-  'agentiskills.name': 'Agentiskills',
-  'agentiskills.tooltip': 'Agentiskills — what the agent knows how to do',
+  'agentiskills.name': AGENTISKILLS_PRODUCT_NAME.en,
+  'agentiskills.tooltip': '{product} — what the agent knows how to do',
   'agentiskills.community': 'Available in the official agentistics',
   'agentiskills.eyebrow': 'Only in agentistics',
   'agentiskills.lede': 'Give the agent the standard of someone who has already delivered. Each one comes with real results made with it.',
@@ -74,20 +94,37 @@ const EN: Record<SkillKey, string> = {
   'agentiskills.add': 'Add',
   'agentiskills.addN': 'Add ({n})',
   'agentiskills.remove': 'Remove {title}',
-  'agentiskills.loading': 'Loading the Agentiskills…',
-  'agentiskills.empty': 'No Agentiskill is available on this install yet. You can write as usual.',
-  'agentiskills.offline': 'The Agentiskills could not be loaded right now. You can write as usual and try again later.',
-  'agentiskills.communityBody': 'Agentiskills come with the official agentistics. In this version you use the agent as usual.',
+  'agentiskills.loading': 'Loading skills…',
+  'agentiskills.empty': 'No skills are available on this install yet. You can write as usual.',
+  'agentiskills.offline': 'Could not load the skills right now. You can write as usual and try again later.',
+  'agentiskills.communityBody': 'Skills come with the official agentistics. In this version you use the agent as usual.',
+  'agentiskills.choose': 'Choose skills for this conversation',
+  'agentiskills.available.one': '{n} available',
+  'agentiskills.available.many': '{n} available',
+  'agentiskills.search': 'Search skills',
+  'agentiskills.searchPlaceholder': 'Search by name, description or category…',
+  'agentiskills.searchPlaceholderShort': 'Search skills…',
+  'agentiskills.category.filter': 'Filter by category',
+  'agentiskills.category.all': 'All',
+  'agentiskills.category.interface': 'Interface',
+  'agentiskills.category.video': 'Video',
+  'agentiskills.category.3d': '3D modeling',
+  'agentiskills.filteredEmpty': 'No skills match this search or filter.',
+  'agentiskills.clearFilters': 'Clear search and filters',
+  'agentiskills.result.one': '{n} skill',
+  'agentiskills.result.many': '{n} skills',
   'agentiskills.kind.site': 'Site',
   'agentiskills.kind.video': 'Video',
   'agentiskills.kind.image': '3D',
-  'agentiskills.suggested': 'Suggested Agentiskill',
+  'agentiskills.art.kicker': 'Visual direction · 3D',
+  'agentiskills.art.line': 'Ideas that\ntake shape',
+  'agentiskills.suggested': 'Suggested skill',
   'agentiskills.use': 'Use',
   'agentiskills.notNow': 'Not now',
   'agentiskills.details': 'See details',
   'agentiskills.using': 'Using ✓',
   'agentiskills.skipped': 'Ok, going without',
-  'agentiskills.useText': 'Use the Agentiskill «{title}».',
+  'agentiskills.useText': 'Use the skill «{title}».',
   'agentiskills.declineText': 'Not now — go on without «{title}».',
   'agentiskills.running': 'running',
   'agentiskills.done': 'done',
@@ -98,21 +135,74 @@ const EN: Record<SkillKey, string> = {
   'agentiskills.by.agent': 'picked by the agent',
   'agentiskills.by.leader': 'picked by the leader',
   'agentiskills.badge': 'Running: {titles}',
-  'agentiskills.attached': 'Attached Agentiskills',
+  'agentiskills.attached': 'Attached skills',
 }
 
 export const AGENTISKILLS_TEXT: Record<SkillLang, Record<SkillKey, string>> = { pt: PT, en: EN }
 
 export function skillText(lang: SkillLang, key: SkillKey, vars: Record<string, string | number> = {}): string {
-  return AGENTISKILLS_TEXT[lang][key].replace(/\{(\w+)\}/g, (_, k: string) => String(vars[k] ?? ''))
+  return AGENTISKILLS_TEXT[lang][key].replace(/\{(\w+)\}/g, (_, k: string) => String(k === 'product' ? AGENTISKILLS_PRODUCT_NAME[lang] : vars[k] ?? ''))
+}
+
+/**
+ * The one count on the picker's label line: what is available, or — once the person narrows the list —
+ * how many skills matched. Singular for exactly one.
+ */
+export function catalogCountText(n: number, narrowed: boolean, lang: SkillLang): string {
+  const form = n === 1 ? 'one' : 'many'
+  return skillText(lang, narrowed ? `agentiskills.result.${form}` : `agentiskills.available.${form}`, { n })
 }
 
 // ---- the catalog (public metadata) -----------------------------------------------------------------------------
 
 export interface PackProof { label: string; kind: 'image' | 'video' | 'site'; url: string; thumb: string }
-export interface PackCard { id: string; title: string; oneLiner: string; canDo: string[]; proofs: PackProof[]; stages: string[]; status: string }
+export interface PackCard { id: string; title: string; oneLiner: string; category?: string; canDo: string[]; proofs: PackProof[]; stages: string[]; status: string }
 export type PackCatalogState = 'loading' | 'ready' | 'empty' | 'community' | 'unavailable' | 'offline'
 export interface PackCatalog { state: PackCatalogState; packs: PackCard[] }
+
+export const ALL_PACK_CATEGORIES = ''
+const LEGACY_CATEGORY_KEYS: Record<PackProof['kind'], 'agentiskills.category.interface' | 'agentiskills.category.video' | 'agentiskills.category.3d'> = {
+  site: 'agentiskills.category.interface',
+  video: 'agentiskills.category.video',
+  image: 'agentiskills.category.3d',
+}
+
+export function packCategoryOf(pack: Pick<PackCard, 'category' | 'proofs'>): string {
+  // TODO: remove the proof-kind fallback once every engine pack publishes its own category.
+  return pack.category?.trim() || pack.proofs[0]?.kind || 'other'
+}
+
+export function packCategoryLabel(category: string, lang: SkillLang): string {
+  const normalized = normalizePackSearch(category)
+  const legacyKind = normalized === 'interface' ? 'site' : normalized === '3d' || normalized === 'modelagem 3d' || normalized === '3d modeling' ? 'image' : normalized
+  const key = LEGACY_CATEGORY_KEYS[legacyKind as PackProof['kind']]
+  return key ? skillText(lang, key) : category
+}
+
+export function packCategories(packs: readonly PackCard[]): string[] {
+  const found = new Map<string, string>()
+  for (const pack of packs) {
+    const category = packCategoryOf(pack)
+    const key = normalizePackSearch(category)
+    if (key && !found.has(key)) found.set(key, category)
+  }
+  return [...found.values()]
+}
+
+export function normalizePackSearch(value: string): string {
+  return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase().trim()
+}
+
+export function filterPackCards(packs: readonly PackCard[], search: string, category: string, lang: SkillLang): PackCard[] {
+  const query = normalizePackSearch(search)
+  const selectedCategory = normalizePackSearch(category)
+  return packs.filter(pack => {
+    const packCategory = packCategoryOf(pack)
+    if (selectedCategory && selectedCategory !== ALL_PACK_CATEGORIES && normalizePackSearch(packCategory) !== selectedCategory) return false
+    const searchable = normalizePackSearch([pack.title, pack.oneLiner, packCategory, packCategoryLabel(packCategory, lang)].join(' '))
+    return !query || searchable.includes(query)
+  })
+}
 
 /** The server's answer → a catalog; anything unexpected is `offline` (a sentence, never a block). */
 export function parseCatalog(raw: unknown): PackCatalog {

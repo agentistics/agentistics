@@ -20,6 +20,13 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.248.0': {
+    features: [{
+      pt: 'A janela de habilidades da conversa ficou mais compacta, com três por linha, e ganhou busca e filtro por tipo. As prévias 3D giram quando estão visíveis e param se você prefere menos movimento.',
+      en: 'The skills window in the chat is more compact, three per row, and now has search and a type filter. 3D previews rotate while visible and stop if you prefer reduced motion.',
+    }],
+    fixes: [],
+  },
   '2.247.0': {
     features: [{
       pt: 'Chat: o ícone da prancheta agora só liga e desliga. Ligado, a próxima mensagem vira tarefa no Agentask e ele desliga sozinho. Prazo e prioridade vêm do que você escreveu; se não disser, o líder define.',
