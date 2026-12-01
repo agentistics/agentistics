@@ -49,8 +49,14 @@ export interface ReachInventory { base: string; writers: Record<string, string[]
  * needs the descriptor in the spawn; the --ro-bind denylist names the store only to DENY access to it. Four entries:
  * the two spawn sites that now carry the passed descriptors (`cli-run.ts`, `resources/heavy-io.ts`, each REPLACING the
  * digest of the call it was) and `cli-run.ts`'s two denylist names (`.agentistics`, `AGENTISTICS_DIR`). No book is reached.
+ *
+ * VOICE DRAFTS admission (2026-12-01, CHAT.AUDIO-GRAVACAO-PERSISTE, leader decision recorded on s-ffe20cef24): the browser
+ * keeps a voice recording in IndexedDB until a confirmed send or an explicit discard, so it survives navigation, reload and
+ * the session ending. `web/src/lib/voiceStore.ts` adds two sites, both `IDBFactory.open` (the browser database, never a
+ * file: the detector reads `.open(` as fs). It reaches no book (reach growth: none). Its importers (the recorder, the
+ * composer and the recovery host) are the helper entries added.
  */
-export const R3_INVENTORY_DIGEST = 'ca9e64f8cff00b78eae35432b56cb25153c1cc5a9678fca71fd0e2dc62732f72'
+export const R3_INVENTORY_DIGEST = 'c8a0a447733f97372a5ec8bb7522a45a8cc14837f577f096e0dcce58ea460d83'
 export function r3Inventory(): ReachInventory {
   const text = readFileSync(join(import.meta.dir, 'guard-inventory-r3.fixture.json'), 'utf8')
   if (digest(text) !== R3_INVENTORY_DIGEST) throw new Error('Historical guard inventory changed: the S2a r3 ceiling is pinned; a writer or a book reference may disappear, never be added')
@@ -111,6 +117,6 @@ export function helperInventory(sources: Readonly<Record<string, string>>, base 
 /** r5 pins existing helper reuse independently; new importers must never be added to this ceiling (one admission: VOICE TRANSCRIPTION, above). */
 export function helperCeiling(): Record<string, string[]> {
   const text = readFileSync(join(import.meta.dir, 'guard-helpers.fixture.json'), 'utf8')
-  if (digest(text) !== '9bca7187be27166aa1f47ddb6337e3ccfc5f7fa0fa664c38c17a3ef7bf39c568') throw new Error('Historical raw-writer helper inventory changed: shrink only')
+  if (digest(text) !== '71cfd3d0dc7adea7d7f0706ff566d59fe571bb10861ef317e6ae21ad2bbaf729') throw new Error('Historical raw-writer helper inventory changed: shrink only')
   return JSON.parse(text)
 }
