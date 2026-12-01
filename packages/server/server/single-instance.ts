@@ -1,4 +1,4 @@
-import { open, readFile, unlink, stat } from 'fs/promises'
+import { open, readFile, unlink, stat, type FileHandle } from 'fs/promises'
 import { readFileSync, readdirSync, readlinkSync, unlinkSync, statSync, realpathSync } from 'fs'
 import { spawnSync } from 'child_process'
 import { dirname } from 'path'
@@ -423,6 +423,13 @@ export async function waitForInstanceLock(
   }
 }
 
+/**
+ * Handles of the locks this process holds. A held lock stays open on purpose until release (or exit), and a FileHandle
+ * that becomes unreachable while open is closed by the garbage collector — newer Bun turns that into an error. Keeping a
+ * strong reference here makes "open until release" true instead of "open until the next GC".
+ */
+const HELD_LOCK_HANDLES = new Set<FileHandle>()
+
 export async function claimInstanceLock(
   file: string,
   pid: number = process.pid,
@@ -445,9 +452,11 @@ export async function claimInstanceLock(
         return { ok: false }
       }
       // Reclaim can prove ownership only while this process keeps this exact file open.
+      HELD_LOCK_HANDLES.add(handle)
       let closed = false
       const closeHandle = async () => {
         if (closed) return
+        HELD_LOCK_HANDLES.delete(handle)
         await handle.close().catch(() => {})
         closed = true
       }
