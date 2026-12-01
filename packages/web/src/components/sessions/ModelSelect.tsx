@@ -30,6 +30,7 @@ import { modelDisplay } from '../../lib/wizardSteps'
 import { inputStyle } from './formBits'
 import { typedModelId } from '../../lib/chatModel'
 import { groupModels, trainsOnData } from '../../lib/modelGroups'
+import { Button } from '../../pages/settings/primitives'
 
 export interface ModelSelectProps {
   lang: 'pt' | 'en'
@@ -45,12 +46,30 @@ export interface ModelSelectProps {
   freeText?: boolean
   /** The trigger's accessible name, when the list is not models (the native wizard's provider). */
   ariaLabel?: string
+  /** Optional default controls: callers without these keep the ordinary model picker. */
+  defaultModel?: string
+  onDefaultChange?: (id: string) => void
+  assistantLabel?: string
 }
 
-export function ModelSelect({ lang, open, onOpenChange, value, onChange, options, unsetLabel, freeText, ariaLabel }: ModelSelectProps) {
+export function ModelSelect({ lang, open, onOpenChange, value, onChange, options, unsetLabel, freeText, ariaLabel, defaultModel, onDefaultChange, assistantLabel }: ModelSelectProps) {
   const pt = lang === 'pt'
   const isMobile = useIsMobile()
   const wrapRef = useRef<HTMLDivElement>(null)
+  const [menuAbove, setMenuAbove] = useState(false)
+  useEffect(() => {
+    if (!open || !isMobile || !onDefaultChange || !wrapRef.current) { setMenuAbove(false); return }
+    const row = wrapRef.current.firstElementChild!.getBoundingClientRect()
+    let bottom = window.innerHeight
+    for (let parent = wrapRef.current.parentElement; parent; parent = parent.parentElement) {
+      if (/(auto|scroll|hidden)/.test(getComputedStyle(parent).overflowY)) {
+        bottom = Math.min(bottom, parent.getBoundingClientRect().bottom)
+      }
+    }
+    // On a narrow screen the assistant chips can put the picker next to the footer. Open upward
+    // there so the scrollable list and its 44px actions stay inside the wizard's clipping bounds.
+    setMenuAbove(bottom - row.bottom < 260 && row.top > 300)
+  }, [open, isMobile, onDefaultChange])
 
   useEffect(() => {
     if (!open) return
@@ -66,18 +85,25 @@ export function ModelSelect({ lang, open, onOpenChange, value, onChange, options
 
   const groups = groupModels(options)
   const trainsLabel = pt ? 'treina com seus dados' : 'trains on your data'
+  const starred = !!value && value === defaultModel
+  const defaultLabel = (id: string, label: string) => !id
+    ? (pt ? `Escolha um modelo para definir como padrão de ${assistantLabel}` : `Choose a model to set as default for ${assistantLabel}`)
+    : id === defaultModel
+    ? (pt ? `Remover ${label} como modelo padrão de ${assistantLabel}` : `Remove ${label} as the default model for ${assistantLabel}`)
+    : (pt ? `Usar ${label} como modelo padrão de ${assistantLabel}` : `Use ${label} as the default model for ${assistantLabel}`)
 
   const row = (key: string, selected: boolean, label: string, tag: string | null, pick: () => void, warn?: string) => (
+    <div key={key} style={{ display: 'flex', alignItems: 'center', minWidth: 0, borderRadius: 6, background: selected ? 'var(--anthropic-orange-dim)' : 'transparent' }}>
     <button
-      key={key}
+      type="button"
       role="option"
       aria-selected={selected}
       onClick={() => { pick(); onOpenChange(false) }}
       style={{
-        display: 'flex', alignItems: 'center', gap: 8, width: '100%',
+        display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 0, width: '100%',
         padding: isMobile ? '0 10px' : '7px 10px', minHeight: rowHeight, boxSizing: 'border-box',
         borderRadius: 6, border: 'none', cursor: 'pointer',
-        background: selected ? 'var(--anthropic-orange-dim)' : 'transparent',
+        background: 'transparent',
         color: selected ? 'var(--anthropic-orange)' : 'var(--text-secondary)',
         fontSize: 12.5, fontFamily: 'inherit', textAlign: 'left',
       }}
@@ -91,7 +117,7 @@ export function ModelSelect({ lang, open, onOpenChange, value, onChange, options
         {label}
       </span>
       {/* The id, and only when it is not already the label — `modelDisplay`'s rule. */}
-      {tag && <ModelId id={tag} />}
+      {tag && !(isMobile && onDefaultChange) && <ModelId id={tag} />}
       {/* Owner rule: a model that trains on the user's data is never presented as safe. */}
       {warn && (
         <span
@@ -107,14 +133,28 @@ export function ModelSelect({ lang, open, onOpenChange, value, onChange, options
         </span>
       )}
     </button>
+    {key && onDefaultChange && (
+      <Button
+        aria-label={defaultLabel(key, label)}
+        aria-pressed={key === defaultModel}
+        onClick={() => { onDefaultChange(key === defaultModel ? '' : key); onChange(key) }}
+        style={{ width: 'auto', flexShrink: 0, border: 'none', fontSize: 11, padding: '6px', color: key === defaultModel ? 'var(--anthropic-orange-light)' : 'var(--text-tertiary)' }}
+      >
+        {key === defaultModel ? (pt ? '★ padrão' : '★ default') : (pt ? '☆ usar como padrão' : '☆ use as default')}
+      </Button>
+    )}
+    </div>
   )
 
   return (
-    <div ref={wrapRef} style={{ position: 'relative' }}>
+    <div ref={wrapRef}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, position: 'relative' }}>
+      <div style={{ position: isMobile && onDefaultChange ? 'static' : 'relative', flex: 1, minWidth: 0 }}>
       <button
         type="button"
         aria-haspopup="listbox"
         aria-expanded={open}
+        aria-label={ariaLabel ?? (pt ? 'Modelo' : 'Model')}
         onClick={() => onOpenChange(!open)}
         style={{
           ...inputStyle,
@@ -129,8 +169,9 @@ export function ModelSelect({ lang, open, onOpenChange, value, onChange, options
           color: chosen ? 'var(--text-primary)' : 'var(--text-tertiary)',
         }}>
           {chosen ? chosen.label : unsetLabel}
+          {starred && <span style={{ marginLeft: 8, fontSize: 10, color: 'var(--anthropic-orange-light)' }}>{pt ? 'padrão' : 'default'}</span>}
         </span>
-        {chosen?.id && <ModelId id={chosen.id} />}
+        {chosen?.id && !(isMobile && onDefaultChange) && <ModelId id={chosen.id} />}
         <ChevronDown size={14} style={{ flexShrink: 0, color: 'var(--text-tertiary)' }} />
       </button>
 
@@ -139,7 +180,7 @@ export function ModelSelect({ lang, open, onOpenChange, value, onChange, options
           role="listbox"
           aria-label={ariaLabel ?? (pt ? 'Modelo' : 'Model')}
           style={{
-            position: 'absolute', top: 'calc(100% + 4px)', left: 0, right: 0, zIndex: 10,
+            position: 'absolute', ...(menuAbove ? { bottom: 'calc(100% + 4px)' } : { top: 'calc(100% + 4px)' }), left: 0, right: 0, zIndex: 10,
             background: 'var(--bg-elevated)', border: '1px solid var(--border)',
             borderRadius: 8, boxShadow: '0 4px 16px rgba(0,0,0,0.25)',
             maxHeight: 260, overflowY: 'auto', overflowX: 'hidden',
@@ -168,6 +209,21 @@ export function ModelSelect({ lang, open, onOpenChange, value, onChange, options
           )}
         </div>
       )}
+      </div>
+      {onDefaultChange && (
+        <Button
+          disabled={!value || !options.some(o => o.id === value)}
+          aria-label={defaultLabel(value, chosen?.label ?? value)}
+          aria-pressed={starred}
+          onClick={() => onDefaultChange(starred ? '' : value)}
+          style={{ width: 'auto', flexShrink: 0, whiteSpace: 'nowrap', ...(starred ? { color: 'var(--anthropic-orange-light)', border: '1px solid var(--anthropic-orange)', background: 'var(--anthropic-orange-dim)' } : {}) }}
+        >{starred ? '★' : '☆'} {pt ? 'Padrão' : 'Default'}</Button>
+      )}
+      </div>
+      {onDefaultChange && <div style={{ marginTop: 6, fontSize: 11, color: 'var(--text-tertiary)' }}>
+        {pt ? `★ marca o modelo que toda nova sessão de ${assistantLabel} já abre escolhido. Clique de novo para voltar ao padrão do assistente.`
+          : `★ marks the model selected when you open a new ${assistantLabel} session. Click again to return to the assistant’s default.`}
+      </div>}
     </div>
   )
 }
@@ -212,7 +268,7 @@ export function TypedModel({ lang, onPick }: { lang: 'pt' | 'en'; onPick: (id: s
 export function ModelId({ id }: { id: string }) {
   return (
     <span style={{
-      flexShrink: 0, fontSize: 10.5, color: 'var(--text-tertiary)',
+      flexShrink: 1, minWidth: 0, maxWidth: '45%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 10.5, color: 'var(--text-tertiary)',
       fontFamily: 'var(--font-mono, ui-monospace, monospace)',
     }}>{id}</span>
   )

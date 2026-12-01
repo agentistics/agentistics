@@ -75,6 +75,8 @@ export const USER_UI_PREF_REGISTRY = {
   sessionsAside: { machine: 'ui', maxBytes: MEDIUM },
   /** Step 1 of the last session the person created (assistant, provider, model, effort, mode). */
   newSessionLast: { machine: 'ui', maxBytes: SMALL },
+  /** Explicit default model per assistant; used only by the new-session picker. */
+  newSessionDefaultModels: { machine: 'ui', maxBytes: SMALL },
   floatingPanels: { machine: 'ui', maxBytes: LARGE },
   panelSlots: { machine: 'ui', maxBytes: MEDIUM },
   shellBand: { machine: 'ui', maxBytes: SMALL },

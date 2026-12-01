@@ -48,6 +48,7 @@ import { useIsMobile } from '../../hooks/useIsMobile'
 import { clearWizard, orphanWizard, readWizardSnapshot, saveWizardSnapshot } from '../../lib/newSessionWizardStore'
 import { HarnessMark } from './HarnessMark'
 import { readLastChoice, rememberLastChoice, usableLastChoice } from '../../lib/lastSessionChoice'
+import { offeredDefaultModel, setDefaultModel, useDefaultModels } from '../../lib/defaultModels'
 import { TaskPicker } from '../tasks/TaskPicker'
 import { boardCopy } from '../tasks/copy'
 import { useFleet } from '../../lib/fleet'
@@ -136,6 +137,9 @@ export function NewSessionModal({
   lang, onClose: closeProp, onStarted: startedProp, initialTask, initialTaskId, initialSubtaskId, initialPreset,
 }: NewSessionModalProps) {
   const pt = lang === 'pt'
+  const defaultModels = useDefaultModels()
+  const defaultApplied = useRef('')
+  const modelPicked = useRef(false)
   const planSnap = usePlanLimits()
   // The wizard survives a layout swap (desktop list <-> mobile list) — see `newSessionWizardStore`.
   // Only the plain "+ new" wizard persists; one opened from a preset or a task carries its own seed.
@@ -355,11 +359,17 @@ export function NewSessionModal({
   useEffect(() => {
     // The native harness takes a typed id (its provider's list is only what the endpoint publishes),
     // so a typed model survives its list arriving.
-    setModel(m => (wizardHarness && (wizardHarness.models.some(x => x.id === m) || (wizardHarness.id === NATIVE_HARNESS_ID && wizardHarness.modelFreeText))) ? m : '')
+    const offeredStar = wizardHarness ? offeredDefaultModel(defaultModels, wizardHarness.id, wizardHarness.models) : ''
+    const key = wizardHarness ? `${wizardHarness.id}:${isNative ? nativeProvider : ''}:${offeredStar}` : ''
+    const applyDefault = key !== defaultApplied.current && !!wizardHarness?.models.length
+    if (applyDefault) defaultApplied.current = key
+    const starred = wizardHarness && applyDefault && !modelPicked.current && !restored && !initialPreset?.model
+      ? offeredStar : ''
+    setModel(m => starred || ((wizardHarness && (wizardHarness.models.some(x => x.id === m) || (wizardHarness.id === NATIVE_HARNESS_ID && wizardHarness.modelFreeText))) ? m : ''))
     setEffort(e => (wizardHarness && wizardHarness.efforts.includes(e)) ? e : '')
     // A mode the NEW assistant cannot start in falls back to its default — never sent to be refused.
     setMode(m => (wizardHarness?.modes?.includes(m) ? m : 'default'))
-  }, [wizardHarness])
+  }, [wizardHarness, nativeProvider, defaultModels])
   /** AUTONOMOUS MODE: the mode this session will start in because autonomous mode is on and none was picked. */
   const modeFromAutonomous = !modePicked && mode === 'default' && (awayOn || awayGlobal.active)
   const effectiveMode: CanonicalMode = modeFromAutonomous && wizardHarness?.modes?.includes('no-questions') ? 'no-questions' : mode
@@ -920,7 +930,7 @@ export function NewSessionModal({
               lang={lang}
               harnesses={pickerHarnesses}
               value={harness?.id ?? ''}
-              onChange={id => { setHarness(harnesses?.find(h => h.id === id) ?? null); setDirty(true) }}
+              onChange={id => { modelPicked.current = false; setHarness(harnesses?.find(h => h.id === id) ?? null); setDirty(true) }}
               {...(unavailable ? { notice: unavailable } : {})}
               {...(retryable ? { onRetry: retry } : {})}
               onInstall={id => setInstalling(id)}
@@ -947,7 +957,7 @@ export function NewSessionModal({
                 open={providerOpen}
                 onOpenChange={setProviderOpen}
                 value={nativeProvider}
-                onChange={id => { setNativeProvider(id); setModel(''); setDirty(true) }}
+                onChange={id => { modelPicked.current = false; setNativeProvider(id); setModel(''); setDirty(true) }}
                 ariaLabel={pt ? 'Provedor' : 'Provider'}
                 options={nativeOptions.providers ?? []}
                 unsetLabel={nativeOptions.providers === null ? (pt ? 'Carregando…' : 'Loading…') : (pt ? 'Nenhum' : 'None')}
@@ -983,10 +993,13 @@ export function NewSessionModal({
                 open={modelOpen}
                 onOpenChange={setModelOpen}
                 value={model}
-                onChange={v => { setModel(v); setDirty(true) }}
+                onChange={v => { modelPicked.current = true; setModel(v); setDirty(true) }}
                 options={wizardHarness!.models}
                 unsetLabel={modelUnset}
                 freeText={wizardHarness!.modelFreeText === true}
+                defaultModel={defaultModels[wizardHarness!.id] ?? ''}
+                onDefaultChange={id => setDefaultModel(wizardHarness!.id, id)}
+                assistantLabel={harness!.label}
               />
             </Field>
           )}
