@@ -15,6 +15,15 @@ overview's heatmap; they do not filter the session list. Session lists retain th
 quick filters and arrangement controls. Their default active-session scope is independent of the
 metric header's Active only switch. Changing metric filters preserves the current session selection.
 
+The pack pill reads the same live-state selector as the session list's status icon, without another
+poll. Its border, logo and stage track animate only during writing, commands, background tasks,
+the heavy-work queue or waiting on workers. A turn waiting for a person or an approval shows
+“esperando você” / “waiting for you” with a static stage track; quiet idle sessions also stay calm.
+Notice, ended and fallen states use their session words. A completed pack (`done: true`) renders
+no live pill: the delivery already recorded in the transcript stays at its original position, without
+another note or a full progress bar following subsequent turns. Reloads derive this from pack data;
+a new run (`done: false`), of the same or another pack, brings the live pill back.
+
 - Components: `packages/web/src/pages/SessionsPage.tsx`, `packages/web/src/components/sessions/`
 - Terminal side: [terminal-channel.md](terminal-channel.md),
   [terminal-interactive.md](terminal-interactive.md),

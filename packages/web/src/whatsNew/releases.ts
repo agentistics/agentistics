@@ -20,6 +20,13 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.245.1': {
+    features: [],
+    fixes: [{
+      pt: 'A pílula do pacote para de animar e mostra “esperando você” quando aguarda sua resposta, mantendo a etapa alcançada. Ao concluir, sai do rodapé do chat; a entrega continua no histórico e uma nova execução traz a pílula de volta.',
+      en: 'The pack pill stops animating and says “waiting for you” when it needs your answer, keeping the current stage. On completion it leaves the bottom of the chat; delivery stays in the history and a new run brings the pill back.',
+    }],
+  },
   '2.245.0': {
     features: [
       {

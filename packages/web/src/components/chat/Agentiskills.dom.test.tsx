@@ -174,28 +174,119 @@ test('a suggestion already declined reads as such, with no buttons', async () =>
   expect(host.querySelectorAll('button').length).toBe(0)
 })
 
-test('running pill: title · em execução · stage (n/m), then a calm check', async () => {
+test('running pill: title · em execução · stage (n/m), then leaves the chat on completion', async () => {
   const a = { packId: 'site-builder', title: 'Sites 3D e animados', by: 'user' as const, stage: 'Build', index: 2, of: 3, done: false }
-  await mount(<M.PackRunPill active={a} card={PACKS[0]} lang="pt" />)
+  await mount(<M.PackRunPill active={a} card={PACKS[0]} lang="pt" liveState="writing" />)
   expect(host.textContent).toContain('Sites 3D e animados · em execução · Build (2/3)')
   expect(host.textContent).toContain('escolhida por você')
   expect(host.querySelector('.ags-ring')).not.toBeNull()
-  await act(async () => { root!.render(<M.PackRunPill active={{ ...a, stage: 'Preview', index: 3, done: true }} card={PACKS[0]} lang="pt" />) })
-  expect(host.textContent).toContain('concluída · Preview ✓')
+  await act(async () => { root!.render(<M.PackRunPill active={{ ...a, stage: 'Preview', index: 3, done: true }} card={PACKS[0]} lang="pt" liveState="writing" />) })
+  expect(host.textContent).toBe('')
+  expect(host.querySelector('[data-pack-running]')).toBeNull()
   expect(host.querySelector('.ags-ring')).toBeNull()
 })
 
 test('running pill with no stage reported (owner 29/11): "em execução · há N min", no dashes, no "começando"', async () => {
   const since = new Date(Date.now() - 7 * 60_000 - 5_000).toISOString()
-  await mount(<M.PackRunPill active={{ packId: 'site-builder', title: 'Sites 3D e animados', by: 'leader', of: 3, done: false, since }} card={PACKS[0]} lang="pt" />)
+  await mount(<M.PackRunPill active={{ packId: 'site-builder', title: 'Sites 3D e animados', by: 'leader', of: 3, done: false, since }} card={PACKS[0]} lang="pt" liveState="cmd" />)
   expect(host.textContent).toContain('Sites 3D e animados · em execução · há 7 min')
   expect(host.textContent).not.toContain('começando')
   expect(host.querySelector('.ags-dots')).toBeNull()
-  await act(async () => { root!.render(<M.PackRunPill active={{ packId: 'site-builder', title: 'Sites 3D e animados', by: 'leader', of: 3, done: false }} card={PACKS[0]} lang="pt" />) })
+  await act(async () => { root!.render(<M.PackRunPill active={{ packId: 'site-builder', title: 'Sites 3D e animados', by: 'leader', of: 3, done: false }} card={PACKS[0]} lang="pt" liveState="cmd" />) })
   expect(host.querySelector('.txt')!.textContent).toBe('Sites 3D e animados · em execução')
 })
 
 test('badge names the running pack', async () => {
   await mount(<M.PackBadge packs={[{ packId: 'site-builder', title: 'Sites 3D e animados', done: false }]} lang="pt" />)
   expect(host.querySelector('[data-pack-badge]')!.getAttribute('aria-label')).toBe('Rodando: Sites 3D e animados')
+})
+
+const active3d = { packId: 'character-3d', title: 'Personagens e objetos 3D', by: 'user' as const, stage: 'Referência', index: 1, of: 7, done: false }
+
+test('pack follows running → waiting for the person → running without losing its stage', async () => {
+  await mount(<M.PackRunPill active={active3d} lang="pt" liveState="writing" />)
+  const button = () => host.querySelector('.ags-run')!
+  expect(button().textContent).toContain('em execução · Referência (1/7)')
+  expect(button().querySelector('.ags-ring')).not.toBeNull()
+  await act(async () => { root!.render(<M.PackRunPill active={active3d} lang="pt" liveState="you" />) })
+  expect(button().textContent).toContain('esperando você · Referência (1/7)')
+  expect(button().classList.contains('waiting')).toBe(true)
+  expect(button().querySelector('.ags-ring')).toBeNull()
+  expect(button().querySelectorAll('.ags-dots i').length).toBe(7)
+  expect(button().querySelectorAll('.ags-dots .cur').length).toBe(1)
+  await act(async () => { root!.render(<M.PackRunPill active={active3d} lang="pt" liveState="cmd" />) })
+  expect(button().textContent).toContain('em execução · Referência (1/7)')
+  expect(button().classList.contains('waiting')).toBe(false)
+  expect(button().querySelector('.ags-ring')).not.toBeNull()
+})
+
+for (const liveState of ['you', 'approval', 'idle', 'notice', 'ended', 'fell'] as const) {
+  test(`pack is static in ${liveState}, with the session's words in pt and en`, async () => {
+    const words = { you: ['esperando você', 'waiting for you'], approval: ['esperando você', 'waiting for you'], idle: ['esperando você', 'waiting for you'], notice: ['leu um aviso', 'read a notice'], ended: ['encerrada', 'ended'], fell: ['caiu', 'fell'] }
+    await mount(<M.PackRunPill active={active3d} lang="pt" liveState={liveState} />)
+    expect(host.textContent).toContain(`${words[liveState][0]} · Referência (1/7)`)
+    expect(host.querySelector('.ags-ring')).toBeNull()
+    expect(host.querySelector('.ags-run.waiting')).not.toBeNull()
+    await act(async () => { root!.render(<M.PackRunPill active={active3d} lang="en" liveState={liveState} />) })
+    expect(host.textContent).toContain(words[liveState][1]!)
+    await act(async () => { root!.render(<M.PackRunPill active={{ ...active3d, done: true }} lang="pt" liveState={liveState} />) })
+    expect(host.textContent).toBe('')
+    expect(host.querySelector('[data-pack-running]')).toBeNull()
+  })
+}
+
+for (const liveState of ['writing', 'cmd', 'task', 'queue', 'workers'] as const) {
+  test(`pack animates while session is ${liveState}`, async () => {
+    await mount(<M.PackRunPill active={active3d} lang="pt" liveState={liveState} />)
+    expect(host.textContent).toContain('em execução · Referência (1/7)')
+    expect(host.querySelector('.ags-ring')).not.toBeNull()
+    expect(host.querySelector('.ags-run.waiting')).toBeNull()
+  })
+}
+
+test('waiting without a reported stage does not show elapsed running time', async () => {
+  await mount(<M.PackRunPill active={{ ...active3d, stage: undefined, index: undefined, since: '2026-11-30T10:00:00Z' }} lang="pt" liveState="you" />)
+  expect(host.querySelector('.txt')!.textContent).toBe('Personagens e objetos 3D · esperando você')
+  expect(host.querySelector('.ags-dots')).toBeNull()
+})
+
+test('running → done → new run: delivery stays in the timeline, no completed pill follows later work, including reload', async () => {
+  const { ChatBubble } = await import('../sessions/ChatBubble')
+  const { parseSessionPacks } = await import('../../lib/agentiskills')
+  // The existing transcript already records delivery. Do not add a second completion row or
+  // relocate it whenever a new assistant turn arrives (the original pinned-pill regression).
+  const delivery = { role: 'assistant' as const, text: 'Personagens e objetos 3D: entrega concluída.', at: '2026-11-30T21:00:00Z' }
+  const later = { role: 'assistant' as const, text: 'Agora vou verificar o outro trabalho.', at: '2026-11-30T21:05:00Z' }
+  const render = (active: typeof active3d[], completed: boolean) => {
+    const data = parseSessionPacks(JSON.parse(JSON.stringify({ active })))
+    return <>
+      <section data-timeline>
+        {completed && <div data-delivery><ChatBubble turn={delivery} lang="pt" harness="codex" /></div>}
+        <div data-later><ChatBubble turn={later} lang="pt" harness="codex" /></div>
+      </section>
+      <footer>{data.active.map(a => <M.PackRunPill key={a.packId} active={a} lang="pt" liveState="writing" />)}</footer>
+    </>
+  }
+  await mount(render([active3d], false))
+  expect(host.querySelector('footer [data-pack-running]')).not.toBeNull()
+  const done = { ...active3d, stage: 'Entrega', index: 7, done: true }
+  await act(async () => { root!.render(render([done], true)) })
+  const assertFinished = () => {
+    expect(host.querySelector('footer')!.textContent).toBe('')
+    expect(host.querySelector('[data-pack-running]')).toBeNull()
+    expect(host.querySelectorAll('[data-delivery]').length).toBe(1)
+    expect(host.querySelector('[data-timeline]')!.textContent).toContain('entrega concluída')
+    expect(host.querySelector('[data-delivery]')!.nextElementSibling).toBe(host.querySelector('[data-later]'))
+  }
+  assertFinished()
+  await act(async () => { root!.unmount(); root = createRoot(host); root.render(render([done], true)) })
+  assertFinished()
+  // Restarting this pack and starting a different pack both restore the live pill from data.
+  for (const packId of ['character-3d', 'video-local']) {
+    await act(async () => { root!.render(render([done, { ...active3d, packId, done: false }].filter((a, i) => i !== 0 || packId !== done.packId), true)) })
+    expect(host.querySelectorAll('footer [data-pack-running]').length).toBe(1)
+    expect(host.querySelector('footer [data-pack-running]')!.getAttribute('data-pack-running')).toBe(packId)
+    expect(host.querySelector('footer .ags-ring')).not.toBeNull()
+    expect(host.querySelectorAll('[data-delivery]').length).toBe(1)
+  }
 })
