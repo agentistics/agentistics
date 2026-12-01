@@ -1,0 +1,279 @@
+{
+  "name": "agentistics envelope v2 test vectors",
+  "spec": "agentistics-cloud docs/specs/contract/02-tunnel.md §1 (T1: X25519 only)",
+  "producer": "packages/contract/src/envelope/generate-envelope-vectors.ts",
+  "notation": {
+    "keys": "base64 DER — public SPKI (44 B), private PKCS#8 (48 B)",
+    "inputs": "every key, ephemeral key and IV is SHA-256(\"agentistics/test-vectors/envelope-v2/<label>\"); IV = first 12 bytes",
+    "open": "defaults: recipient = keys.recipient, pinnedSenderPublicKey = keys.sender.publicKey, expectedSenderMachineId = machine-a, expectedRecipientMachineId = viewer-b, expectedInstanceId = the case input.instanceId, now = 2026-12-01T12:00:00.000Z",
+    "mutate": "field replaced on the expected envelope before opening; \"flip\" flips the first byte of that base64 field; null deletes it"
+  },
+  "algorithm": {
+    "dh1": "X25519(ephemeral.priv, recipient.pub)",
+    "dh2": "X25519(sender.priv, recipient.pub)",
+    "aad": "utf8(JSON.stringify([\"agentistics-envelope-v1\", v, senderMachineId, recipientMachineId, senderPublicKey, ephemeralPublicKey, instanceId, createdAt]))",
+    "key": "HKDF-SHA256(ikm = dh1 ‖ dh2, salt = ephemeralSpki ‖ recipientSpki, info = aad, L = 32)",
+    "cipher": "AES-256-GCM(key, iv 12 B, aad) → ciphertext, tag 16 B (base64 each)",
+    "instanceId": "on the Cloud tunnel: \"agentistics-cloud:\" + workspaceId"
+  },
+  "now": "2026-12-01T12:00:00.000Z",
+  "keys": {
+    "sender": {
+      "privateKey": "MC4CAQAwBQYDK2VuBCIEIICnTz52fZ5Ss6tZebN6Wib+ldZtpaCwl3hYBwhWWtHH",
+      "publicKey": "MCowBQYDK2VuAyEALr5fBBOHeHRdMrl/w8qDlxTil+xb6UuW25xkEaUICEQ="
+    },
+    "recipient": {
+      "privateKey": "MC4CAQAwBQYDK2VuBCIEIC9uCJ8Xb0dR8eLPzXdYRo72+erqXPEc3DtNrkCjyEPk",
+      "publicKey": "MCowBQYDK2VuAyEA/vASUQte5jpDVCeDEKddu9ENfJuYlSWoKsZ9BZtfqyI="
+    },
+    "third": {
+      "privateKey": "MC4CAQAwBQYDK2VuBCIEIF+tUTkLsz17fvh3p1yzr6tdVruZDtbSY8mRmC41ai+Y",
+      "publicKey": "MCowBQYDK2VuAyEAKtz5W6iPi4OqiruoWzx5eVOq0+YPYH51SLIlNzUvvXU="
+    }
+  },
+  "cases": [
+    {
+      "name": "basic",
+      "input": {
+        "plaintext": "hello",
+        "senderMachineId": "machine-a",
+        "recipientMachineId": "viewer-b",
+        "instanceId": "inst-1",
+        "createdAt": "2026-12-01T12:00:00.000Z",
+        "ephemeralPrivateKey": "MC4CAQAwBQYDK2VuBCIEIIl4V+QQ400bnWTE4NswzhBbZas9FunasbgL5KF82fgx",
+        "iv": "FpYXRU1fnUDDscf9"
+      },
+      "expected": {
+        "v": 2,
+        "senderMachineId": "machine-a",
+        "recipientMachineId": "viewer-b",
+        "senderPublicKey": "MCowBQYDK2VuAyEALr5fBBOHeHRdMrl/w8qDlxTil+xb6UuW25xkEaUICEQ=",
+        "ephemeralPublicKey": "MCowBQYDK2VuAyEAl4CxzQyRVorMhLiBIE9spkw4NxF/vdw/j+GBXMrA2HY=",
+        "instanceId": "inst-1",
+        "createdAt": "2026-12-01T12:00:00.000Z",
+        "iv": "FpYXRU1fnUDDscf9",
+        "ciphertext": "YU/mVeI=",
+        "tag": "hllAM8KY0F3Hfh7WNvfayg=="
+      }
+    },
+    {
+      "name": "cloud-instance",
+      "input": {
+        "plaintext": "{\"t\":\"hs\",\"ch\":7}",
+        "senderMachineId": "machine-a",
+        "recipientMachineId": "viewer-b",
+        "instanceId": "agentistics-cloud:ws_0123456789",
+        "createdAt": "2026-12-01T12:00:00.000Z",
+        "ephemeralPrivateKey": "MC4CAQAwBQYDK2VuBCIEIHrhPrxiVFPmQQi4wvsYuPS0pMmA7SCWXhiiPrBVLwq8",
+        "iv": "qKt9qWGMsoFQ1msV"
+      },
+      "expected": {
+        "v": 2,
+        "senderMachineId": "machine-a",
+        "recipientMachineId": "viewer-b",
+        "senderPublicKey": "MCowBQYDK2VuAyEALr5fBBOHeHRdMrl/w8qDlxTil+xb6UuW25xkEaUICEQ=",
+        "ephemeralPublicKey": "MCowBQYDK2VuAyEA4Pe7o+CkF3ygWWzqF2W9qgTx2oWIF2LMBIlcFdiAByg=",
+        "instanceId": "agentistics-cloud:ws_0123456789",
+        "createdAt": "2026-12-01T12:00:00.000Z",
+        "iv": "qKt9qWGMsoFQ1msV",
+        "ciphertext": "stnXNTioujPlUDMbonOgIbI=",
+        "tag": "KOKbLbVE9Tyudy2deuKG7w=="
+      }
+    },
+    {
+      "name": "unicode",
+      "input": {
+        "plaintext": "Atualização — ✓ 日本語 🔐",
+        "senderMachineId": "machine-a",
+        "recipientMachineId": "viewer-b",
+        "instanceId": "inst-1",
+        "createdAt": "2026-12-01T12:00:00.000Z",
+        "ephemeralPrivateKey": "MC4CAQAwBQYDK2VuBCIEIFCHEIMTfyLUzviFhq+L6/MCOMwp3ChLu8XB384+XQXf",
+        "iv": "fSR8spa3WvDRYecM"
+      },
+      "expected": {
+        "v": 2,
+        "senderMachineId": "machine-a",
+        "recipientMachineId": "viewer-b",
+        "senderPublicKey": "MCowBQYDK2VuAyEALr5fBBOHeHRdMrl/w8qDlxTil+xb6UuW25xkEaUICEQ=",
+        "ephemeralPublicKey": "MCowBQYDK2VuAyEARYsGNA5oI//y+kEM8HGKDbjLb5H52nrtIQ+4dyxzIAY=",
+        "instanceId": "inst-1",
+        "createdAt": "2026-12-01T12:00:00.000Z",
+        "iv": "fSR8spa3WvDRYecM",
+        "ciphertext": "DzBnsNZDBib/XRP7Kkh4A9AIz9ipizx36FJEyJjqsav1Hot5",
+        "tag": "bvY32hWHwnPJ43fnxa/2jg=="
+      }
+    },
+    {
+      "name": "empty-plaintext",
+      "input": {
+        "plaintext": "",
+        "senderMachineId": "machine-a",
+        "recipientMachineId": "viewer-b",
+        "instanceId": "inst-1",
+        "createdAt": "2026-12-01T12:00:00.000Z",
+        "ephemeralPrivateKey": "MC4CAQAwBQYDK2VuBCIEIBJlqx3/uJVLzmeZsWnlP672N82YyGw4MoON+EzVXgCo",
+        "iv": "8Y6rZLS2fD58RlEU"
+      },
+      "expected": {
+        "v": 2,
+        "senderMachineId": "machine-a",
+        "recipientMachineId": "viewer-b",
+        "senderPublicKey": "MCowBQYDK2VuAyEALr5fBBOHeHRdMrl/w8qDlxTil+xb6UuW25xkEaUICEQ=",
+        "ephemeralPublicKey": "MCowBQYDK2VuAyEAmqMe4aB0lkF6iIdcnwCOdGqgt3I/8OeeZallqD/J52I=",
+        "instanceId": "inst-1",
+        "createdAt": "2026-12-01T12:00:00.000Z",
+        "iv": "8Y6rZLS2fD58RlEU",
+        "ciphertext": "",
+        "tag": "nVzqCkeBN6smYiNJSxF0Tg=="
+      }
+    }
+  ],
+  "legacy": {
+    "plaintext": "sealed by the original node-only envelope-crypto.ts",
+    "sealedBy": "packages/server/server/envelope-crypto.ts @ 418fae359^ (removed with the team central)",
+    "envelope": {
+      "v": 2,
+      "senderMachineId": "machine-a",
+      "recipientMachineId": "viewer-b",
+      "senderPublicKey": "MCowBQYDK2VuAyEALr5fBBOHeHRdMrl/w8qDlxTil+xb6UuW25xkEaUICEQ=",
+      "ephemeralPublicKey": "MCowBQYDK2VuAyEAnHjXhRArKXsslWSrNDajyafvjnPYofYutxHufbCR+kk=",
+      "instanceId": "agentistics-cloud:ws_0123456789",
+      "createdAt": "2026-12-01T12:00:00.000Z",
+      "iv": "DxVvLRVWsIIvPIiV",
+      "ciphertext": "Z4bz3N6hLq36tTfdFP7tQzqEvilOSZJjA128BeIxw4amgVvFlUugqmRpetgNzI9bY1X1",
+      "tag": "WBeguiGGwbchRJtOM1BphA=="
+    }
+  },
+  "negatives": [
+    {
+      "name": "pin-wrong",
+      "base": "basic",
+      "open": {
+        "pinnedSenderPublicKey": "MCowBQYDK2VuAyEAKtz5W6iPi4OqiruoWzx5eVOq0+YPYH51SLIlNzUvvXU="
+      },
+      "reason": "sender_key_changed"
+    },
+    {
+      "name": "instance-different",
+      "base": "cloud-instance",
+      "open": {
+        "expectedInstanceId": "agentistics-cloud:ws_other"
+      },
+      "reason": "instance_mismatch"
+    },
+    {
+      "name": "instance-rewritten",
+      "base": "cloud-instance",
+      "mutate": {
+        "instanceId": "agentistics-cloud:ws_other"
+      },
+      "open": {
+        "expectedInstanceId": "agentistics-cloud:ws_other"
+      },
+      "reason": "undecryptable"
+    },
+    {
+      "name": "aad-sender-rewritten",
+      "base": "basic",
+      "mutate": {
+        "senderMachineId": "machine-x"
+      },
+      "open": {
+        "expectedSenderMachineId": "machine-x"
+      },
+      "reason": "undecryptable"
+    },
+    {
+      "name": "aad-createdAt-rewritten",
+      "base": "basic",
+      "mutate": {
+        "createdAt": "2026-12-01T11:00:00.000Z"
+      },
+      "reason": "undecryptable"
+    },
+    {
+      "name": "aad-recipient-rewritten",
+      "base": "basic",
+      "mutate": {
+        "recipientMachineId": "viewer-x"
+      },
+      "open": {
+        "expectedRecipientMachineId": "viewer-x"
+      },
+      "reason": "undecryptable"
+    },
+    {
+      "name": "tag-flipped",
+      "base": "basic",
+      "mutate": {
+        "tag": "flip"
+      },
+      "reason": "undecryptable"
+    },
+    {
+      "name": "ciphertext-flipped",
+      "base": "unicode",
+      "mutate": {
+        "ciphertext": "flip"
+      },
+      "reason": "undecryptable"
+    },
+    {
+      "name": "wrong-recipient-key",
+      "base": "basic",
+      "open": {
+        "recipient": "third"
+      },
+      "reason": "undecryptable"
+    },
+    {
+      "name": "sender-claimed-differently",
+      "base": "basic",
+      "open": {
+        "expectedSenderMachineId": "machine-x"
+      },
+      "reason": "sender_mismatch"
+    },
+    {
+      "name": "recipient-claimed-differently",
+      "base": "basic",
+      "open": {
+        "expectedRecipientMachineId": "viewer-x"
+      },
+      "reason": "recipient_mismatch"
+    },
+    {
+      "name": "stale",
+      "base": "basic",
+      "open": {
+        "now": "2026-12-09T12:00:00.001Z"
+      },
+      "reason": "stale"
+    },
+    {
+      "name": "from-the-future",
+      "base": "basic",
+      "open": {
+        "now": "2026-12-01T10:59:59.999Z"
+      },
+      "reason": "stale"
+    },
+    {
+      "name": "version-1",
+      "base": "basic",
+      "mutate": {
+        "v": 1
+      },
+      "reason": "version_mismatch"
+    },
+    {
+      "name": "malformed-missing-iv",
+      "base": "basic",
+      "mutate": {
+        "iv": null
+      },
+      "reason": "malformed"
+    }
+  ]
+}
