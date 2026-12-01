@@ -19,7 +19,13 @@ export interface InjectedHeader {
   body: string
 }
 
-const HEADER = /^\s*\[from (agentistics|session ([^\s\]·]+)|flow ([a-z0-9-]+)) · ([^\]\r\n]+?)\]\s*(?:\r?\n|$)/
+/** A turn agentistics types by itself: the header makes every reader treat it as the system's, never the person's. */
+export function systemTurn(kind: string, body: string): string {
+  return `[from agentistics · ${kind}]\n${body}`
+}
+
+// A flow name may carry accents (`custódia`): an ASCII-only class left that notice reading as the person's.
+const HEADER = /^\s*\[from (agentistics|session ([^\s\]·]+)|flow ([\p{L}\p{N}-]+)) · ([^\]\r\n]+?)\]\s*(?:\r?\n|$)/u
 const PASTED = /^\s*<pasted_content id="([^"]+)">[ \t]*\r?\n([\s\S]*?)(?:\r?\n)?<\/pasted_content id="\1">\s*$/
 
 /** The text inside ONE wrapper spanning the whole message, else the text unchanged. */

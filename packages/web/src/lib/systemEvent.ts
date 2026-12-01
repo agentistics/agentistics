@@ -46,6 +46,9 @@ function unwrapAgentMessage(text: string): string | null {
 // Before the producer added a header, these prompts were stored as ordinary user turns.
 const LEGACY_CHECKIN = /^\s*(?:Faça o check-in da liderança agora\.|Run the leadership check-in now\.)/
 
+/** The no-questions notice as it was typed before it wore a header; it is still in old transcripts. */
+const LEGACY_NOQ = /^\s*\[agentistics · no-questions\] (Autonomous session \S+ needs you:[\s\S]*)$/
+
 /** The harness's own "Session renamed to: X" acknowledgement. The typed `/rename` already draws ONE
  *  "Session renamed" line, so this echo must never become a second one (a bubble named after the harness). */
 export function isRenameEcho(text: string): boolean {
@@ -71,6 +74,8 @@ export function parseSystemEvent(raw: string): SystemEvent | null {
     if ((['leader', 'worker', null] as const).some(role =>
       normalized.trim() === `[agentistics] your role is now ${role ? role.toUpperCase() : 'AUTO'} — ${roleLine(role)}`,
     )) return { kind: 'role', body: normalized.trim() }
+    const noq = LEGACY_NOQ.exec(normalized)
+    if (noq) return { kind: 'notice', label: 'no-questions', body: noq[1]!.trim() }
     return LEGACY_CHECKIN.test(normalized) ? { kind: 'checkin', body: normalized } : null
   }
   const { kind: what, body } = h
@@ -146,6 +151,7 @@ export function systemEventLine(e: SystemEvent, pt: boolean, who?: string): stri
     case 'notice':
       if (e.label === 'handoff') return pt ? 'Passagem de bastão · sistema' : 'Handoff context · system'
       if (e.label === 'context') return pt ? 'Contexto do agentistics · sistema' : 'agentistics context · system'
+      if (e.label === 'no-questions') return pt ? 'Modo autônomo · aviso do sistema' : 'Autonomous mode · system notice'
       return pt ? `Aviso do agentistics (${e.label ?? 'aviso'})` : `agentistics notice (${e.label ?? 'notice'})`
     case 'flow': return pt ? `Fluxo ${e.flow ?? ''} · ${e.label ?? 'aviso'}` : `Flow ${e.flow ?? ''} · ${e.label ?? 'notice'}`
     case 'session-note':

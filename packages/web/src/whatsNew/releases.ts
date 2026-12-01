@@ -25,7 +25,10 @@ export const RELEASES: Record<string, ReleaseNotes> = {
       pt: 'A janela de habilidades da conversa ficou mais compacta, com três por linha, e ganhou busca e filtro por tipo. As prévias 3D giram quando estão visíveis e param se você prefere menos movimento.',
       en: 'The skills window in the chat is more compact, three per row, and now has search and a type filter. 3D previews rotate while visible and stop if you prefer reduced motion.',
     }],
-    fixes: [],
+    fixes: [{
+      pt: 'Avisos automáticos não aparecem mais como se fossem mensagens suas no chat.',
+      en: 'Automatic notices no longer show up as if you had sent them in the chat.',
+    }],
   },
   '2.247.0': {
     features: [{
