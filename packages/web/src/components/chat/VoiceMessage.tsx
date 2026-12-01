@@ -17,7 +17,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { createPortal } from 'react-dom'
 import { AudioLines, ChevronLeft, ChevronUp, FileText, Lock, Mic, Pause, Play, Trash2 } from 'lucide-react'
 import { ComposerIconButton, ComposerSendButton } from './ComposerShell'
-import { CANCEL_PX, LOCK_PX, formatClock, isApplePlatform, recordShortcutLabel } from '../../lib/voiceRecorder'
+import { CANCEL_PX, LOCK_PX, elapsedMs, formatClock, isApplePlatform, recordShortcutLabel } from '../../lib/voiceRecorder'
+import { ConfirmModal } from '../../pages/settings/primitives'
 import { nextSpeed, peaksOf, speedLabel, type NoTranscript, type VoiceMessage } from '../../lib/voiceMessage'
 import type { VoiceRecorder } from '../../lib/useVoiceRecorder'
 
@@ -219,6 +220,7 @@ export function VoiceRecordBar({ voice, pt, isMobile }: { voice: VoiceRecorder; 
 /** The toolbar while LOCKED: discard, pause/resume, "Travado", send. */
 export function VoiceLockedToolbar({ voice, pt, sending }: { voice: VoiceRecorder; pt: boolean; sending: boolean }) {
   const sendRef = useRef<HTMLDivElement>(null)
+  const [asking, setAsking] = useState(false)
   // A keyboard start lands here: the next key the person presses should be able to send.
   useEffect(() => {
     const btn = sendRef.current?.querySelector('button')
@@ -229,8 +231,11 @@ export function VoiceLockedToolbar({ voice, pt, sending }: { voice: VoiceRecorde
       <ComposerIconButton
         className="ag-tap-icon"
         aria-label={pt ? 'Apagar gravação' : 'Delete recording'}
-        title={pt ? 'Apagar gravação (Esc)' : 'Delete recording (Esc)'}
-        onClick={() => voice.dispatch({ type: 'discard' })}
+        title={pt ? 'Apagar gravação' : 'Delete recording'}
+        onClick={() => {
+          if (elapsedMs(voice.state, performance.now()) > 3000) setAsking(true)
+          else voice.dispatch({ type: 'discard' })
+        }}
         style={{ color: 'var(--accent-red)' }}
       >
         <Trash2 size={15} />
@@ -257,6 +262,16 @@ export function VoiceLockedToolbar({ voice, pt, sending }: { voice: VoiceRecorde
           label={pt ? 'Enviar mensagem de voz' : 'Send voice message'}
         />
       </div>
+      <ConfirmModal
+        open={asking && voice.active}
+        title={pt ? 'Apagar áudio' : 'Delete audio'}
+        message={pt ? 'Apagar a gravação? Não dá para desfazer.' : 'Delete the recording? This cannot be undone.'}
+        confirmLabel={pt ? 'Apagar' : 'Delete'}
+        cancelLabel={pt ? 'Cancelar' : 'Cancel'}
+        onConfirm={() => { setAsking(false); voice.dispatch({ type: 'discard' }) }}
+        onCancel={() => setAsking(false)}
+        layer={400}
+      />
     </div>
   )
 }
@@ -341,6 +356,8 @@ export function VoiceMessageBody({ message, src, pt, isMobile, stamp, defaultOpe
 
   useEffect(() => {
     let alive = true
+    // A kept, never uploaded recording plays from a `blob:` URL, which the CSP does not let `fetch` read.
+    if (src.startsWith('blob:')) return
     void loadPeaks(src, bars).then(p => { if (alive) setPeaks(p) })
     return () => { alive = false }
   }, [src, bars])

@@ -254,6 +254,21 @@ messages whose in-memory fingerprints were already lost cannot be identified ret
 
 - **Dictation shows what it is hearing.** `interimResults` is on, the interim text is previewed, and
   the mic pulses while it is live — a control that records silently is one you cannot tell is broken.
+- **Voice recordings belong to the page, not the mounted composer.** `voiceController.ts` owns
+  the microphone and writes one-second chunks to IndexedDB (`agentistics-voice`). Navigation keeps
+  recording; returning to the origin restores its controls. A reload recovers interrupted recordings
+  as unsent drafts. Ended sessions retain access to the clip, and recovery offers a known successor
+  or a download when the origin disappears. Audio leaves the browser only after Send; local data is
+  removed only on confirmed delivery or explicit discard. If browser storage fails, the warning
+  explains that only the in-memory copy remains and must be sent before reload.
+  Every recording owns its stream, recognizer, chunk sequence, writes and Web Lock through the
+  final native `dataavailable`/`stop` events. Starting another clip during that flush cannot overwrite
+  the previous clip or stop the new microphone. Leaving during the initial 250 ms arming gesture
+  cancels that pending gesture and releases its microphone; after arming, leaving locks the hold.
+  Web Locks protect live recordings from recovery by another tab; browsers without them use a
+  15-second heartbeat timeout. The 15-minute cap stops into a draft. Escape also stops and keeps
+  a draft without sending. The recording's trash button requires the existing confirmation dialog
+  after three seconds; sliding left remains an explicit cancel gesture.
 - **The SERVER may not deny the microphone to its own page.** The baseline security header said
   `Permissions-Policy: microphone=()`, which denies the document itself and not merely a third
   party, so dictation was dead on `localhost` too — where the secure context it needs is satisfied.
