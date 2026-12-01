@@ -20,6 +20,20 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  'PRÓXIMA': {
+    features: [
+      {
+        pt: 'Novo `agentop doctor`: explica por que o agentistics não inicia ou não atualiza. Use `--fix` para reparar o que é seguro, sem apagar seus dados.',
+        en: 'New `agentop doctor`: explains why agentistics cannot start or update. Use `--fix` to safely repair the installation without deleting your data.',
+      },
+    ],
+    fixes: [
+      {
+        pt: 'No macOS, corrigimos o início e a atualização quando outro servidor ocupa a pasta de dados. O agentistics só fecha um servidor que consegue identificar com segurança; nos demais casos, explica como resolver.',
+        en: 'On macOS, fixed startup and updates when another server occupies the data folder. Agentistics only closes a server it can safely identify; otherwise it explains how to resolve the problem.',
+      },
+    ],
+  },
   '2.243.1': {
     features: [],
     fixes: [

@@ -17,6 +17,7 @@ import {
   describeUnconfirmedRestart,
   decideVersionVerification,
   staleUpgradeState,
+  restartRunningServices,
 } from './upgrade'
 import { darwinRestartPlan } from './server-restart-plan'
 
@@ -115,6 +116,40 @@ test('executable magic is checked per platform', () => {
 test('the macOS restart plan only kickstarts the installed LaunchAgent', () => {
   expect(darwinRestartPlan({ plistPresent: true })).toEqual({ kind: 'launchd' })
   expect(darwinRestartPlan({ plistPresent: false })).toEqual({ kind: 'none' })
+})
+
+test('macOS without a LaunchAgent restarts the agentop server that holds the data dir (2026-11-30)', () => {
+  // Before: `none`, so a Mac running the server without autostart stayed on the old version.
+  expect(darwinRestartPlan({ plistPresent: false, holder: 4242, holderIdentity: 'proven-identity' })).toEqual({ kind: 'detached', pids: [4242] })
+  // A holder that is not provably agentop is left alone; with the agent installed, launchd owns it.
+  expect(darwinRestartPlan({ plistPresent: false, holder: 4242, holderIsAgentop: false })).toEqual({ kind: 'none' })
+  expect(darwinRestartPlan({ plistPresent: true, holder: 4242, holderIsAgentop: true })).toEqual({ kind: 'launchd' })
+})
+
+test('Darwin upgrade without a plist never signals when launchd\'s answer is unknown or names the holder (QA r3)', async () => {
+  for (const job of [{ kind: 'unknown' }, { kind: 'pid', pid: 800 }] as const) {
+    const handed: number[] = []
+    const result = await restartRunningServices('/new/agentop', undefined, undefined, {
+      platform: 'darwin', plistPresent: false, dockerRunning: async () => false,
+      holder: async () => 800, identity: async () => 'valid-open-lock-identity',
+      managedJob: async () => job, parentOf: async () => 1,
+      handover: async pids => { handed.push(...pids); return { ok: true } },
+    })
+    expect(handed).toEqual([])
+    expect(result.ok).toBe(false)
+  }
+})
+
+test('Darwin upgrade refuses to kickstart until the stray lock holder is safely reclaimed', async () => {
+  const calls: string[] = []
+  const result = await restartRunningServices('/new/agentop', undefined, undefined, {
+    platform: 'darwin', plistPresent: true, dockerRunning: async () => false,
+    reclaim: async () => { calls.push('reclaim'); return { kind: 'unproven', pid: 800 } },
+    run: async argv => { calls.push(argv[1] ?? ''); return { code: 0, out: '' } },
+  })
+  expect(result.ok).toBe(false)
+  expect(result.failures.join(' ')).toContain('Cannot safely restart process 800')
+  expect(calls).toEqual(['reclaim'])
 })
 
 test('a successful server version clears only the matching upgrade failure', () => {

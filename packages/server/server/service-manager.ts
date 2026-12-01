@@ -403,9 +403,69 @@ export function launchdPlistName(spec: ServiceSpec): string {
   return `${launchdLabel(spec)}.plist`
 }
 
+/**
+ * What `launchctl print gui/<uid>/<label>` says about OUR job, as one of three facts — never a
+ * `null` that a caller can read either way. `parseLaunchdPid`'s `null` meant BOTH "not loaded" and
+ * "could not tell", and the stray reclaim read it as the first: with an unexpected `print` format a
+ * signal reached a pid launchd itself was managing (QA r3, 2026-12-01). So:
+ *  - `pid`: loaded and running under that pid;
+ *  - `not-running`: provably no launchd-managed server — the label is not loaded (exit 113 with
+ *    launchctl's own "Could not find service" sentence), or loaded with a single top-level
+ *    `state = <not running>` and no `pid =` line;
+ *  - `unknown`: anything else (another exit code, a malformed block, two pids, `running` without a
+ *    pid). A caller MUST treat `unknown` as "launchd may own the holder" and signal nothing.
+ */
+export type LaunchdJob = { kind: 'pid'; pid: number } | { kind: 'not-running' } | { kind: 'unknown' }
+
+/**
+ * The `state = …` words `parseLaunchdJob` acts on — an ALLOWLIST, never "anything but running"
+ * (QA r4, 2026-12-01: `state = format-changed-running` read as not-running and authorised a stop).
+ *  - `running`: launchd's word for a job with a live process; trusted ONLY together with exactly one
+ *    top-level `pid = <positive integer>` line.
+ *  - `not running`: launchd's word for a loaded job with no process (what `launchctl print` shows
+ *    for a LaunchAgent that exited or has not been started); trusted ONLY with no `pid` line anywhere.
+ * Deliberately ABSENT: `spawn scheduled` (a process is about to exist), `waiting` and `exited`
+ * (not documented to mean "no pid" for every job type), and every case/spacing variant. Any of them
+ * reads as `unknown`, which signals nothing.
+ */
+const LAUNCHD_RUNNING = 'running'
+const LAUNCHD_NOT_RUNNING = 'not running'
+
+export function parseLaunchdJob(r: { code: number; stdout: string; stderr?: string }, target?: string): LaunchdJob {
+  const unknown: LaunchdJob = { kind: 'unknown' }
+  // Not loaded: launchctl's own exit code AND its own sentence, with no job block on stdout. Either
+  // alone (or a block beside it) is not evidence.
+  if (r.code === 113) {
+    return /could not find service/i.test(r.stderr ?? '') && !r.stdout.includes('{') ? { kind: 'not-running' } : unknown
+  }
+  if (r.code !== 0) return unknown
+  const lines = r.stdout.replace(/\r?\n$/, '').split(/\r?\n/)
+  // Exactly one block: `<target> = {` … `}`, nothing before or after it, no second top-level open.
+  const header = /^(\S+) = \{$/.exec(lines[0] ?? '')
+  if (!header || lines.length < 2 || lines.at(-1) !== '}') return unknown
+  if (target !== undefined && header[1] !== target) return unknown
+  if (lines.slice(1).some(line => /^\S/.test(line) && line !== '}') || lines.filter(line => line === '}').length !== 1) return unknown
+  // Every line that so much as mentions a `state` or `pid` field must be the exact top-level shape.
+  // A NESTED block's own `state` (two tabs or more) describes that sub-block, not the job, and is
+  // ignored; a `pid` line at ANY depth contradicts "no process" and is never ignored.
+  const stateLines = lines.filter(line => /^\s*state\s*=/.test(line) && !line.startsWith('\t\t'))
+  const pidLines = lines.filter(line => /^\s*pid\s*=/.test(line))
+  if (stateLines.length !== 1) return unknown
+  const state = /^\tstate = (.+)$/.exec(stateLines[0]!)?.[1]
+  if (state === LAUNCHD_NOT_RUNNING) return pidLines.length === 0 ? { kind: 'not-running' } : unknown
+  if (state !== LAUNCHD_RUNNING || pidLines.length !== 1) return unknown
+  const digits = /^\tpid = ([1-9]\d{0,9})$/.exec(pidLines[0]!)?.[1]
+  const pid = digits === undefined ? NaN : Number(digits)
+  return Number.isSafeInteger(pid) && pid > 0 ? { kind: 'pid', pid } : unknown
+}
+
 /** Extract the process id from `launchctl print` output, or null when it is not loaded. */
 export function parseLaunchdPid(output: string): number | null {
-  const pid = Number(/^\s*pid\s*=\s*(\d+)\s*$/m.exec(output)?.[1] ?? '')
+  const lines = output.trim().split(/\r?\n/)
+  if (lines.length < 2 || !/^.+ = \{\s*$/.test(lines[0]!) || lines.at(-1)?.trim() !== '}') return null
+  const matches = lines.filter(line => /^\s*pid\s*=/.test(line))
+  if (matches.length !== 1) return null
+  const pid = Number(/^\s*pid\s*=\s*(\d+)\s*$/.exec(matches[0]!)?.[1] ?? '')
   return Number.isInteger(pid) && pid > 0 ? pid : null
 }
 
