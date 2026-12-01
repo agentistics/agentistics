@@ -2994,6 +2994,8 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
             ...(typeof body.title === 'string' ? { title: body.title } : {}),
             ...(typeof body.status === 'string' ? { status: body.status as never } : {}),
             ...(typeof body.dueDate === 'string' ? { dueDate: body.dueDate } : {}),
+            // CHAT.TAREFA-ALTERNAR: settling a composer request's priority. An unknown word is ignored, never coerced.
+            ...(['urgent', 'high', 'medium', 'low'].includes(body.priority as string) ? { priority: body.priority as 'urgent' | 'high' | 'medium' | 'low' } : {}),
             ...(sessionClaim && typeof sessionClaim === 'object' && typeof sessionClaim.id === 'string' ? { bySession: true } : {}),
             ...(typeof body.startDate === 'string' ? { startDate: body.startDate } : {}),
             ...(typeof body.sessionId === 'string' ? { sessionId: body.sessionId } : {}),

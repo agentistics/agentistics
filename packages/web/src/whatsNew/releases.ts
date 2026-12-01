@@ -20,6 +20,13 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.247.0': {
+    features: [{
+      pt: 'Chat: o ícone da prancheta agora só liga e desliga. Ligado, a próxima mensagem vira tarefa no Agentask e ele desliga sozinho. Prazo e prioridade vêm do que você escreveu; se não disser, o líder define.',
+      en: 'Chat: the clipboard icon now just switches on and off. When on, your next message becomes an Agentask task and it turns itself off. Due date and priority come from what you wrote; if you leave them out, the leader decides.',
+    }],
+    fixes: [],
+  },
   '2.246.0': {
     features: [{
       pt: 'Nova sessão: marque ★ ao lado do modelo para usá-lo como padrão desse assistente. Clique de novo para remover a escolha.',

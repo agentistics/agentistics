@@ -830,11 +830,13 @@ async function runFleetActionOnce(
     case 'prompt': {
       if (!host.promptSession) return { ok: false, message: s.sessionsNoHost }
       let taskNote: string | undefined
+      let ownerNote: string | undefined
       if (req.asTask !== undefined) {
         const { registerComposerTask } = await import('../flows/composer-task')
         const registered = await registerComposerTask(req, lang)
         if (!registered.ok) return registered
         taskNote = registered.note
+        ownerNote = registered.ownerNote
       }
       // EXT.OPEN: an EXTERNAL row has no pane to type into. The first write CONTINUES its conversation
       // here (`external-continue.ts`): asked once, then the existing takeover ends the process and the
@@ -910,11 +912,11 @@ async function runFleetActionOnce(
             if (holder?.kind === 'managed') redirectedId = holder.id
           }
         } catch { /* delivery still owns the outcome and reports a late failure above */ }
-        return { ok: true, message: taskNote ?? (lang === 'pt' ? 'Mensagem enviada.' : 'Message sent.'), ...(redirectedId ? { id: redirectedId } : {}) }
+        return { ok: true, message: ownerNote ?? (lang === 'pt' ? 'Mensagem enviada.' : 'Message sent.'), ...(redirectedId ? { id: redirectedId } : {}) }
       }
       const out = raced.value
       if (out.ok) await record()
-      return out.ok && taskNote ? { ...out, message: taskNote } : out
+      return out.ok && ownerNote ? { ...out, message: ownerNote } : out
     }
     case 'cycleMode':
       if (!host.cycleSessionMode) return { ok: false, message: s.sessionsNoHost }
