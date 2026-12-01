@@ -198,7 +198,9 @@ const serverProcStatsMap = new Map<number, ProcStatSample>()
   // Started by the service manager (systemd sets INVOCATION_ID): WAIT, bounded, for a server started
   // elsewhere to let go of the data dir instead of leaving the machine with no server once it does
   // (2026-10-03: ten minutes after a reboot). A start by hand still exits at once, with the sentence.
-  const lock = process.env.INVOCATION_ID
+  // macOS: our LaunchAgent sets AGENTISTICS_LAUNCHD=1 — the same wait (`startedByServiceManager`).
+  const { startedByServiceManager } = await import('./server-ownership')
+  const lock = startedByServiceManager(process.env)
     ? await waitForInstanceLock(serverLockFile(), {
         ...SERVICE_LOCK_WAIT,
         onWait: holder => console.log(`[startup] another agentop server${holder ? ` (pid ${holder})` : ''} holds ${LOCK_DIR} — waiting for it to stop (up to 10 min), then starting`),

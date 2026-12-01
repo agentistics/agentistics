@@ -596,12 +596,34 @@ version check:
 
 ## `doctor`
 
-Runs the exposure preflight: a handful of checks that decide whether this instance is safe to expose.
-Exits non-zero on any failure, so going live can be gated on one command.
+First checks the **installation** (`install-doctor.ts`): the binary on disk against the server
+answering `/api/version`, the service (launchd LaunchAgent on macOS, systemd user unit on Linux) and
+the binary it runs, whether the LaunchAgent carries `AGENTISTICS_LAUNCHD=1`, who owns ports
+47291/47292, who holds the data-dir lock (a server running OUTSIDE the service blocks it and every
+update), leftover lock/pid files, whether the store is readable/writable, the macOS quarantine flag,
+duplicate `agentop`s on the PATH, and the last lines of the service's error log. `--fix` repairs the
+safe findings — rewrite and reload the service file for the current binary, take back a provable
+stray server, remove a lock/pid file no process holds, clear the quarantine flag, (re)start the
+service — and **never deletes the store**. `--json` prints the same report as JSON. Exit 0 healthy,
+1 problems found (or left after `--fix`), 2 a repair failed.
+
+On macOS, stopping a server requires an exact executable and `server` command, the same account,
+and a lock recording that process's start time and this data folder. Identity is checked again
+immediately before each stop signal. Older Mac locks contain only a process number, which cannot
+prove who wrote them after a process number is reused. In that case nothing is stopped: close the
+server from the terminal that started it, then run `agentop doctor --fix` again. The doctor never
+deletes your data to resolve an uncertain lock. Paths containing spaces are checked as complete
+paths, never split into guessed arguments. `agentop doctor --help --lang pt` explains the command
+in Portuguese.
+
+Then it runs the exposure preflight: a handful of checks that decide whether this instance is safe to
+expose. Exits non-zero on any failure, so going live can be gated on one command.
 
 ```bash
-agentop doctor              # check against the current profile
-agentop doctor --exposed    # check against the strict public bar
+agentop doctor              # installation + check against the current profile
+agentop doctor --fix        # repair the safe installation findings
+agentop doctor --json       # the installation report as JSON
+agentop doctor --exposed    # only the preflight, against the strict public bar
 ```
 
 `--exposed` evaluates as if `AGENTISTICS_EXPOSURE=public` were already set, which is how you

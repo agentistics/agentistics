@@ -42,9 +42,27 @@ export type ServerRestartPlan =
   /** Nothing is running that this upgrade should restart. */
   | { kind: 'none' }
 
-/** Pure: whether the installed macOS LaunchAgent owns a server we should kickstart. */
-export function darwinRestartPlan(o: { plistPresent: boolean }): { kind: 'launchd' } | { kind: 'none' } {
-  return o.plistPresent ? { kind: 'launchd' } : { kind: 'none' }
+/**
+ * Pure: how an upgrade on macOS brings the server onto the new binary.
+ *
+ * - The LaunchAgent is installed → `launchd` (the caller first takes back a provable stray holding
+ *   the data dir, then kickstarts the agent).
+ * - No LaunchAgent, and the holder has a strict signal identity for this account and data dir → `detached`: stop it and start
+ *   one replacement on the new binary. Before 2026-11-30 this answered `none`, so a Mac running the
+ *   server without autostart kept serving the OLD version after every "successful" upgrade.
+ * - Otherwise `none` (nothing runs, or the holder is not provably ours — it is left alone).
+ */
+export function darwinRestartPlan(o: {
+  plistPresent: boolean
+  holder?: number | null
+  /** Legacy wait-only fact: retained for callers, deliberately ignored for signal authorization. */
+  holderIsAgentop?: boolean
+  /** A strict signal identity, never the permissive wait predicate. */
+  holderIdentity?: string | null
+}): { kind: 'launchd' } | { kind: 'detached'; pids: number[] } | { kind: 'none' } {
+  if (o.plistPresent) return { kind: 'launchd' }
+  if (o.holder != null && o.holderIdentity) return { kind: 'detached', pids: [o.holder] }
+  return { kind: 'none' }
 }
 
 const BASENAME = /[^/\\]+$/

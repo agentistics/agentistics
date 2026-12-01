@@ -10,6 +10,7 @@ function world(exitAfterPolls: Record<number, number | 'never' | 'on-kill'>) {
   return {
     killed, get spawned() { return spawned },
     deps: {
+      identity: async (pid: number) => `${pid}:original`,
       kill: (pid: number, sig: NodeJS.Signals) => { killed.push([pid, sig]); if (sig === 'SIGKILL' && exitAfterPolls[pid] === 'on-kill') dead.add(pid) },
       isAlive: (pid: number) => {
         if (dead.has(pid)) return false
