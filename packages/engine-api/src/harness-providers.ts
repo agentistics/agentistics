@@ -53,7 +53,10 @@ export interface HpField {
  * - `env`: several variables and no plugin method (Bedrock, Vertex…): one field per variable.
  */
 export interface HpMethod {
-  /** Stable per provider: `api`, `env`, `oauth:<n>` (n = the harness's own method index). */
+  /**
+   * Stable per provider: `api` (one key), `env` (one field per variable), `api:<n>` / `oauth:<n>` (n = the harness's own
+   * plugin method index), `hermes:<auth_type>` (a Hermes sign-in shown as `unsupported`).
+   */
   id: string
   type: 'api' | 'oauth' | 'env'
   label: string
@@ -257,8 +260,12 @@ export interface EngineHarnessProviders {
   oauthFinish(req: { flowId: string; code?: string; origin: HpOrigin }): Promise<HpResult<HpConnection>>
   /**
    * The env a harness child needs for its connections, merged over `base` — the host calls it for every OpenCode /
-   * Hermes child IT starts (terminal sessions); the engine applies it to its own children. Values are secrets: the
-   * host hands them to the child and never logs or stores them.
+   * Hermes child IT starts (terminal sessions, and structured children it relays through `StructuredSpawn.transport`,
+   * which the engine leaves alone because a relayed pipe is replayed); the engine applies it to the children it spawns
+   * itself. Values are secrets: the host hands them to the child's ENVIRONMENT (never an argv, a log or a record).
+   * OpenCode: `AGX_OC_<ID>_KEY` + `OPENCODE_CONFIG_CONTENT` (measured: it wins over the global, the project and
+   * `auth.json`). Hermes: the provider's own variable (measured: Hermes' `.env` wins over it, so the engine keeps that
+   * file clear of a connected key).
    */
   spawnEnv(harness: HpHarness, base: Readonly<Record<string, string>>): Promise<Record<string, string>>
 }
