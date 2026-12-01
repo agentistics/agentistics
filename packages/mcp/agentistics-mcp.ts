@@ -438,6 +438,7 @@ const TOOLS: Tool[] = [
     name: "agentistics_task_subtask",
     description:
       "Joining a staged subtask to a group folds its queued delivery and brief into the group, keeping one queue card and an audit reason. " +
+      "OWNER REQUESTS FROM THE COMPOSER: a subtask carrying `triage` (a list of `priority` / `dueDate`) was registered from the owner's message with those columns filled by DEFAULT (priority medium, an estimated due day flagged `dueEstimated`) because the message did not state them. The task's LEADER decides them: pass `id` with `priority` (urgent | high | medium | low) and/or `dueDate` (yyyy-mm-dd), read from the request text and the board's load; each column set is removed from `triage`. " +
       "Add a subtask, or change one. Pass `title` to add (with `dueDate` yyyy-mm-dd; omit it and the server ESTIMATES one, flags it `dueEstimated` and says so in the reply — pass `dueDate` to fix it); pass `id` with `done`, `status`, `dueDate`, `startDate`, `blockedBy` or `parentGroupId` to edit one. `startedAt`/`deliveredAt` are system-stamped facts (when real work began / when this piece reached `done`) and are never set through this tool — they are read back on the subtask record. A subtask carries the same columns its parent does; its own cost, tokens, rounds and harness are rolled up from the sessions filed under it — the PARENT task's rollup is the sum of all its subtasks' sessions. A subtask CAN be blocked by another subtask of the SAME parent (pass `blockedBy` as the full list of sibling subtask ids that must be `done` first; a sibling outside this task, or the subtask itself, is dropped rather than accepted) — this is separate from agentistics_task_blocked_by, which blocks a whole TASK on other tasks. **`done` REQUIRES the subtask to have at least one session filed under it — or a VERIFIED report on it (agentistics_task_comment with its subtaskId) from a session of the same task, e.g. the leader that closed it; the report must carry `kind: \"handback\"` (a plain comment without a kind does not count)** — and is refused (422, `done_needs_session`) without one — EXCEPT for a group MEMBER (`parentGroupId` set), which can never hold a session of its own (see below) and therefore reaches `done` through this same edit with no session required; a GROUP itself (`isGroup: true`) and an ordinary loose subtask both still need one. **The moment every one of a task's top-level subtasks (loose subtasks and groups — a group's own members never count separately) reaches `done`, the parent task auto-delivers too.** To put a session ON a subtask use agentistics_task_session with `subtaskId` — a subtask holds ANY NUMBER of sessions, so the link lives on the session, not in a field here. **SUBTASK GROUPS are a real hierarchy level, not a label**: pass `isGroup: true` with `title` to create a GROUP — a peer row that CAN hold a session, exactly like a loose subtask. Pass `id` (a subtask) with `parentGroupId` (a group's own subtask id, from the SAME parent task) to make it a MEMBER of that group — join with the group's id, leave with `parentGroupId: ''`. A refused reference (the id names no subtask, names one that is not `isGroup: true`, names a different task, or the subtask being patched is itself a group) is refused as `invalid_group` (422). **Joining a group is ALSO refused (422, `subtask_has_sessions`) when the subtask already has a session filed on it** — a member gets no rollup bucket of its own, so that session's cost would silently drop out of every visible breakdown while the task's own total kept counting it; detach the session first. **A MEMBER can never hold a session of its own** — filing on one is refused by agentistics_task_session with `subtask_in_group` (422); only the group itself accounts for a session, and a member's own status/dates/comments still exist and feed the group's progress percentage.",
     inputSchema: {
       type: "object",
@@ -456,6 +457,11 @@ const TOOLS: Tool[] = [
             "A status id this board currently has — call agentistics_task_statuses for the live list (the vocabulary is editable, so it is NOT fixed here). The four every board starts with are todo | in_progress | blocked | done.",
         },
         dueDate: { type: "string" },
+        priority: {
+          type: "string",
+          enum: ["urgent", "high", "medium", "low"],
+          description: "With `id`: the subtask's priority. Setting it settles `priority` in a composer request's `triage`.",
+        },
         startDate: { type: "string" },
         blockedBy: {
           type: "array",
@@ -1603,7 +1609,7 @@ async function callTool(
         // `parentGroupId` is here too (§F.1: joining/leaving a group) — it is typed as a plain
         // string in the tool schema, with `""` meaning "leave", so it matches the same
         // `typeof === "string"` filter as every other column and needs no special casing.
-        const cols = ["status", "dueDate", "startDate", "title", "parentGroupId"] as const;
+        const cols = ["status", "dueDate", "startDate", "title", "parentGroupId", "priority"] as const;
         const named = cols.filter(c => typeof a?.[c] === "string");
         // `blockedBy` is an ARRAY, so it never matches the string-valued `cols` filter above and
         // was silently dropped — a subtask genuinely can be blocked by a sibling (`Subtask.blockedBy`,

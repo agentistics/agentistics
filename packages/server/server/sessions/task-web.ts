@@ -36,8 +36,8 @@ import { readPreferences, writePreferences } from '../preferences'
 import {
   isGroupMember, legacyTaskId, marksStart, migratePriority, newCommentId, newEventId, newFileId,
   newLinkId, newSubtaskId, newTaskId, statusAfterAllSubtasksDone, statusAfterAttach, statusAfterHandback,
-  repoInheritancePatch, statusAfterSubtaskProgress, subtaskDone,
-  type Subtask, type Task, type TaskEvent, type TaskStatus,
+  repoInheritancePatch, settleTriage, statusAfterSubtaskProgress, subtaskDone,
+  type Subtask, type Task, type TaskEvent, type TaskPriority, type TaskStatus,
 } from './task-model'
 import { boardProgress, DEFAULT_LEASE_MS, planNext } from './task-next'
 import { LEADER_ONLY_MESSAGE, checkParentGroup, directFilingAllowed, planAttach, sanitizeSubtaskBlockedBy } from './task-attach'
@@ -87,6 +87,8 @@ let liveBuildInFlight: { key: string; promise: Promise<LiveBuildCache> } | null 
 let forecastHistoryCache: { key: string; history: ForecastHistory } | null = null
 /** The cohorts the last Live build prepared (none before the first build): the estimate for a piece filed without a due day reads them. */
 const estimatedDue = (): string => estimateDueDay(Date.now(), ms => estimateUnstartedAtMs(ms, forecastHistoryCache?.history.cohorts))
+/** The same estimate, for a composer request whose message named no due day (`flows/composer-task.ts`). */
+export const estimatedDueDay = (): string => estimatedDue()
 const LIVE_REPLY_MAX_AGE_MS = 5_000
 
 /** Background ownership of persistence: GET only fills the in-memory projection. */
@@ -1388,6 +1390,8 @@ async function patchSubtaskInner(subtaskId: string, guard: GuardContext, patch: 
   title?: string
   status?: TaskStatus
   dueDate?: string
+  /** CHAT.TAREFA-ALTERNAR: how a leader settles a composer request's priority (clears it from `triage`). */
+  priority?: TaskPriority
   startDate?: string
   sessionId?: string
   notes?: string
@@ -1557,8 +1561,11 @@ async function patchSubtaskInner(subtaskId: string, guard: GuardContext, patch: 
     const standingDue = patch.dueDate !== undefined ? patch.dueDate.trim() : current.dueDate
     const estimated = needsEstimate({ bySession: patch.bySession === true, dueDate: standingDue || undefined, closed: isClosedStatus(status) }) ? estimatedDue() : undefined
     applied = { prior: current, status, startsNow, ...(estimated ? { estimated } : {}) }
+    const triage = settleTriage(current.triage, { priority: patch.priority !== undefined, dueDate: patch.dueDate !== undefined && !!patch.dueDate.trim() })
     return {
       ...current,
+      ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
+      ...(current.triage ? { triage } : {}),
       ...(patch.title?.trim() ? { title: patch.title.trim() } : {}),
       status,
       ...(status !== 'blocked' ? { blockedReason: undefined } : {}),

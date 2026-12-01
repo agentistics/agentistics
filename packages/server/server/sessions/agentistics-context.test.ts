@@ -411,6 +411,13 @@ describe('start flow (any project, any harness)', () => {
     expect(t).toContain('exclude this session')
     expect(t).toContain('role worker')
   })
+  test('owner-request triage: leaders (and undecided sessions) are told to settle it; workers are not', () => {
+    for (const role of ['leader', undefined] as const) {
+      expect(flowLines('en', role).join('\n')).toContain('agentistics_task_subtask (id, priority, dueDate)')
+      expect(flowLines('pt', role).join('\n')).toContain('prioridade/prazo provisórios')
+    }
+    expect(flowLines('en', 'worker').join('\n')).not.toContain('triage')
+  })
   test('worker: no Role step, no leader check', () => {
     const t = flowLines('en', 'worker').join('\n')
     expect(t).not.toContain('Role:')
