@@ -3,6 +3,7 @@ import { ComposerTaskButton, useComposerTask } from '../chat/ComposerTask'
 import { AgentiskillChips, AgentiskillsButton, AgentiskillsModal, PackRunPill, PackSuggestionCard } from '../chat/Agentiskills'
 import { answerText, keptChips, placeSuggestions, promptActRequest, usePackCatalog, type PackSuggestion } from '../../lib/agentiskills'
 import { useSessionPacks } from '../../lib/useSessionPacks'
+import { rowLineStatusKind } from '../../lib/lineStatus'
 import { AccountLimitBand, AccountLoginBand } from './AccountSwitch'
 /**
  * SessionChat — one live session, read as a conversation.
@@ -2425,9 +2426,9 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
               }
             />
             </NoticeReplyFold>
-            {/* J.7 0.2 §C — the packs this session runs, under the latest assistant turn. */}
+            {/* Only live packs appear here; completed delivery remains in its original transcript turn. */}
             {i === lastAssistantAt && sessionPacks.active.map(a => (
-              <PackRunPill key={a.packId} active={a} card={packCatalog.packs.find(p => p.id === a.packId)} lang={lang} />
+              <PackRunPill key={a.packId} active={a} card={packCatalog.packs.find(p => p.id === a.packId)} lang={lang} liveState={rowLineStatusKind(session)} />
             ))}
             </Fragment>
   )

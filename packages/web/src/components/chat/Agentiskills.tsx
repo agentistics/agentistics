@@ -6,7 +6,7 @@
  *   - `AgentiskillChips`    the chips row above the attachments row (logo + title + x; click → the card in a popover);
  *                           `readOnly` draws the same chips on a SENT bubble
  *   - `PackSuggestionCard`  0.2 §B — the card an assistant turn asked for: [Ver detalhes] [Agora não] [Usar]
- *   - `PackRunPill`         0.2 §C — "<title> · em execução · <stage> (n/m)" with the travelling light; a calm check when done
+ *   - `PackRunPill`         0.2 §C — "<title> · em execução · <stage> (n/m)" while active; delivery stays in the transcript
  *   - `PackBadge`           the small logo on a session row (sidebar, Live)
  * Everything shown is PUBLIC catalog metadata (`lib/agentiskills.ts`). Keyboard: tab through cards, space/enter
  * toggles, Esc closes the modal and any popover. Reduced motion is honoured in `agentiskills.css`.
@@ -19,6 +19,7 @@ import {
   type PackActive, type PackCard, type PackCatalogState, type PackSuggestion, type SkillLang,
 } from '../../lib/agentiskills'
 import './agentiskills.css'
+import { lineStatusWord, type LineStatusKind } from '../../lib/lineStatus'
 
 const MARK = () => brandAsset('/minimalistLogo.png')
 
@@ -303,25 +304,32 @@ export function PackSuggestionCard({ suggestion, lang, disabled, onAnswer }: {
   )
 }
 
-export function PackRunPill({ active, card, lang }: { active: PackActive; card?: PackCard; lang: SkillLang }) {
+export function PackRunPill({ active, card, lang, liveState }: { active: PackActive; card?: PackCard; lang: SkillLang; liveState: LineStatusKind }) {
   const [open, setOpen] = useState<DOMRect | null>(null)
+  // A pack's last reported stage survives the turn; only the session can say it is still working.
+  const running = !active.done && ['writing', 'cmd', 'task', 'queue', 'workers'].includes(liveState)
   // the elapsed time is the only thing that moves while no stage is reported: re-render it every 30 s
   const [now, setNow] = useState(() => Date.now())
-  const ticking = !active.done && !active.stage && !!active.since
+  const ticking = running && !active.stage && !!active.since
   useEffect(() => {
     if (!ticking) return
     const t = setInterval(() => setNow(Date.now()), 30_000)
     return () => clearInterval(t)
   }, [ticking])
+  // Completion is durable pack data, not a dismiss timer or local UI state. Keep the delivery in
+  // its original transcript turn rather than following later work with a completed progress bar.
+  if (active.done) return null
   const p = pillParts(active, lang, now)
+  const status = active.done || running ? p.status
+    : lineStatusWord(liveState === 'idle' || liveState === 'approval' ? 'you' : liveState, lang === 'pt')
   return (
     <div className="ags-root ags-run-wrap" data-pack-running={active.packId}>
-      <button type="button" className={`ags-run${active.done ? ' fin' : ''}`} aria-live="polite"
+      <button type="button" className={`ags-run${active.done ? ' fin' : running ? '' : ' waiting'}`} aria-live="polite"
         onClick={e => { if (card) setOpen(e.currentTarget.getBoundingClientRect()) }}>
-        {!active.done && <span className="ags-ring" />}
+        {running && <span className="ags-ring" />}
         <span className="in">
           <span className="ags-m"><img src={MARK()} alt="" /></span>
-          <span className="txt"><b>{p.title}</b> · {p.status}{p.stage && <> · <span className="st">{p.stage}</span></>}</span>
+          <span className="txt"><b>{p.title}</b> · {status}{p.stage && (active.stage || running || active.done) && <> · <span className="st">{p.stage}</span></>}</span>
           {p.dots.length > 0 && <span className="ags-dots" aria-hidden>{p.dots.map((d, i) => <i key={i} className={d} />)}</span>}
         </span>
       </button>

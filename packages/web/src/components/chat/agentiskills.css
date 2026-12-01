@@ -187,6 +187,7 @@ a.ags-proof:hover { border-color: #f28a2466; }
 @keyframes ags-cur { 50% { opacity: .45; } }
 .ags-run.fin .ags-ring { display: none; }
 .ags-run.fin .ags-m img { animation: none; }
+.ags-run.waiting .ags-m img, .ags-run.waiting .ags-dots i.cur { animation: none; }
 .ags-who { font-size: 11px; color: var(--ags-dim); margin-left: 2px; }
 
 /* ---- the small badge (sidebar, Live) ---- */
