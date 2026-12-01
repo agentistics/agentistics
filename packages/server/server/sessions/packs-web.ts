@@ -26,6 +26,7 @@ export interface PackCard {
   id: string
   title: string
   oneLiner: string
+  category: string
   canDo: string[]
   proofs: PackProofView[]
   stages: string[]
@@ -67,6 +68,7 @@ export function projectPackCard(e: unknown): PackCard | null {
     id,
     title,
     oneLiner: str(r.oneLiner, 300) ?? '',
+    category: str(r.category, 80)?.trim() ?? '',
     canDo: strs(r.canDo, 8, 200),
     proofs,
     stages: strs(r.stages, 12, 60),
