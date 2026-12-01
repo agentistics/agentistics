@@ -9,7 +9,9 @@
   "exports": {
     ".": "./src/index.ts",
     "./json-schema": "./src/json-schema.ts",
-    "./openapi/machine-v1.yaml": "./openapi/machine-v1.yaml"
+    "./openapi/machine-v1.yaml": "./openapi/machine-v1.yaml",
+    "./envelope": "./src/envelope/index.ts",
+    "./envelope/node": "./src/envelope/backend-node.ts"
   },
   "files": ["src/", "openapi/", "fixtures/", "CONTRACT.lock", "README.md", "LICENSE"]
 }
