@@ -17,7 +17,7 @@ import { currentVaultPassword, withVaultPassword } from '../vault/password-conte
 import { __resetOwnerModeForTests } from '../delivery/owner-mode'
 import { browserRoute, type RouteDeps, type RouteHost } from './browser-web'
 import type { ActionHost } from './browser-actions'
-import type { CallerVerdict } from './browser-caller'
+import { callerVerifiedPerson, type CallerVerdict } from './browser-caller'
 import { __resetPersonalGrantsForTests, personalGrants } from './personal-grant'
 
 const STORE = new Map<string, Uint8Array>()
@@ -138,6 +138,12 @@ describe('S10 r3 — the personal browser answers to the owner proof, not to the
     await vault('password')
     expect(await withVaultPassword(PW, () => mintPersonalBrowserGrant({ session: 'http:local', loopback: false }))).toMatchObject({ ok: false, code: 'owner-proof-local-only' })
   })
+  test('a silent ask (the panel opening by itself) never reaches the vault: refused in words, no grant', async () => {
+    await vault('password')
+    const r = await withVaultPassword(PW, () => mintPersonalBrowserGrant(S, { silent: true }))
+    expect(r).toMatchObject({ ok: false, code: 'personal-proof-required' })
+    expect(personalGrants().size()).toBe(0)
+  })
   test('a machine whose vault cannot ask a person: no grant, and the sentence names the Vault', async () => {
     for (const k of ['silent', 'none'] as const) {
       await vault(k)
@@ -146,5 +152,37 @@ describe('S10 r3 — the personal browser answers to the owner proof, not to the
       expect((r as { sentence: string }).sentence).toMatch(/Vault/)
       expect(personalGrants().size()).toBe(0)
     }
+  })
+})
+
+describe('BARRA-SEM-SENHA (owner 01/12) — the person the socket VERIFIES opens their browser with no password', () => {
+  for (const k of ['password', 'silent', 'none'] as const) {
+    test(`vault ${k === 'password' ? 'configured, password never typed' : k === 'silent' ? 'with no person proof' : 'absent'}: a verified person gets a working grant, silently`, async () => {
+      await vault(k)
+      for (const silent of [true, false]) {
+        const g = await mintPersonalBrowserGrant(S, { verifiedPerson: true, silent })
+        if (!g.ok) throw new Error(JSON.stringify(g))
+        expect(await door(PERSON).call('navigate', g.grant)).toMatchObject({ status: 200 })
+      }
+    })
+  }
+  test('a known session holding such a grant is still refused at the door', async () => {
+    await vault('none')
+    const g = await mintPersonalBrowserGrant(S, { verifiedPerson: true })
+    if (!g.ok) throw new Error(JSON.stringify(g))
+    expect(await door({ kind: 'session', pid: 4, managedId: 'aaa' }).call('navigate', g.grant)).toMatchObject({ status: 403, body: { error: 'session_cannot_drive_personal' } })
+  })
+  test('off this computer a "verified person" still gets nothing', async () => {
+    await vault('none')
+    expect(await mintPersonalBrowserGrant({ session: 'http:local', loopback: false }, { verifiedPerson: true })).toMatchObject({ ok: false, code: 'owner-proof-local-only' })
+    expect(personalGrants().size()).toBe(0)
+  })
+  test('callerVerifiedPerson: only a LOCAL person the socket identified — never a session, a remote peer or an unknown caller', () => {
+    expect(callerVerifiedPerson({ kind: 'person', via: 'process', pid: 9 })).toBe(true)
+    expect(callerVerifiedPerson({ kind: 'person', via: 'wsl-relay' })).toBe(true)
+    expect(callerVerifiedPerson({ kind: 'person', via: 'remote' })).toBe(false)
+    expect(callerVerifiedPerson({ kind: 'session', pid: 4, managedId: 'a' })).toBe(false)
+    expect(callerVerifiedPerson({ kind: 'unknown', reason: 'no-proc' })).toBe(false)
+    expect(callerVerifiedPerson(undefined)).toBe(false)
   })
 })

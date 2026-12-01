@@ -20,6 +20,13 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.246.1': {
+    features: [],
+    fixes: [{
+      pt: 'O navegador da barra lateral abre pronto para usar, sem pedir senha nem o Cofre.',
+      en: 'The browser in the side bar opens ready to use, without asking for a password or the Vault.',
+    }],
+  },
   '2.246.0': {
     features: [{
       pt: 'Nova sessão: marque ★ ao lado do modelo para usá-lo como padrão desse assistente. Clique de novo para remover a escolha.',

@@ -22,7 +22,7 @@ import { useBrowserScreen, type OpenStream, type ViewerSize } from '../../hooks/
 import { usePersonalActions, usePersonalBrowserLive, type PersonalTabFact } from '../../hooks/usePersonalBrowser'
 import { usePersonalInput } from '../../hooks/usePersonalInput'
 import { openEventStream } from '../../lib/streamMux'
-import { requestPersonalGrant, unlockSentence, usePersonalGrant, type AskGrant } from '../../lib/personalGrant'
+import { requestPersonalGrant, requestPersonalGrantSilently, unlockSentence, usePersonalGrant, type AskGrant } from '../../lib/personalGrant'
 import { useIsMobile } from '../../hooks/useIsMobile'
 import { browserWatching } from '../../lib/browserStream'
 import { closePersonalBrowser, minimizePersonalBrowser, normalizeAddress, restoredSentence, type PostFn } from '../../lib/browserPersonal'
@@ -162,6 +162,18 @@ function BrowserPanelLive({ lang, onClose, onMinimize, autoOpen, hideCloseButton
   const [refusal, setRefusal] = useState<string | null>(null)
   const [unlockRefusal, setUnlockRefusal] = useState<{ sentence: string; openVault: boolean } | null>(null)
   const [proving, setProving] = useState(false)
+  // BARRA-SEM-SENHA: no grant yet -> ask SILENTLY (no password, no dialog) before drawing any lock. Once per locked
+  // episode, so a grant cleared later (a server restart) is fetched again the same quiet way.
+  const [quietAsk, setQuietAsk] = useState<'asking' | 'refused' | null>(unlocked ? null : 'asking')
+  const askRef = useRef(askGrant)
+  askRef.current = askGrant
+  useEffect(() => {
+    if (unlocked) { setQuietAsk(null); return }
+    let alive = true
+    setQuietAsk('asking')
+    void requestPersonalGrantSilently(askRef.current).then(ok => { if (alive && !ok) setQuietAsk('refused') })
+    return () => { alive = false }
+  }, [unlocked])
   const [listOpen, setListOpen] = useState(false)
   // Never an empty browser: opening it asks the server for the person's browser — the live one as it was, the tabs
   // of one stopped while minimized (said in words), or the default page. Once per unlock.
@@ -256,7 +268,11 @@ function BrowserPanelLive({ lang, onClose, onMinimize, autoOpen, hideCloseButton
   return (
     <div data-browser-panel style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, minWidth: 0, background: 'var(--bg-card)' }}>
       {!headless && <PanelHeader pt={pt} onClose={onClose} onMinimize={onMinimize} post={post} hideCloseButton={hideCloseButton} controls={controls} onFloat={onFloat} />}
-      {!unlocked ? (
+      {!unlocked && quietAsk !== 'refused' ? (
+        <div data-browser-opening style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24, fontSize: 12, color: 'var(--text-tertiary)' }}>
+          {pt ? 'Abrindo o navegador…' : 'Opening the browser…'}
+        </div>
+      ) : !unlocked ? (
         <div data-browser-locked style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 10, padding: 24, textAlign: 'center', color: 'var(--text-secondary)' }}>
           <span style={{ color: 'var(--text-tertiary)' }}><Lock size={28} aria-hidden /></span>
           <div style={{ fontSize: 13, fontWeight: 650, color: 'var(--text-primary)' }}>{pt ? 'Navegador pessoal travado' : 'Personal browser locked'}</div>
