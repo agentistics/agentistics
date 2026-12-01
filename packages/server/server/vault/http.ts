@@ -33,6 +33,8 @@ export interface VaultHttpEnv {
   origins?: { allowlist: string[]; dev: boolean }
   /** v2.98.1: the TCP peer's address (`server.requestIP`). Absent = unknown = never loopback. */
   peer?: string | null
+  /** BARRA-SEM-SENHA: the socket PROVED this request comes from the person on this computer (`callerVerifiedPerson`). */
+  verifiedPerson?: boolean
 }
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
@@ -294,7 +296,7 @@ async function handleVaultHttpInner(req: Request, url: URL, env: VaultHttpEnv): 
       personalGrants().revoke(b.grant)
       return reply({ ok: true })
     }
-    const r = await gate.mintPersonalBrowserGrant({ session, loopback })
+    const r = await gate.mintPersonalBrowserGrant({ session, loopback }, { verifiedPerson: env.verifiedPerson === true, silent: b.silent === true })
     return reply(r.ok ? { ok: true, personalGrant: r.grant, expiresAt: r.expiresAt } : r)
   }
   if (path === '/api/vault/delivery-owner-mode' && req.method === 'POST') {

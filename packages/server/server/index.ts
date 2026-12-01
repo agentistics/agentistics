@@ -1348,6 +1348,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
       const json = { ...CORS_HEADERS, 'Content-Type': 'application/json' }
       try {
         const { handleVaultHttp } = await import('./vault/http')
+        let verifiedPerson = false
         // NAVEGADOR S4b: a KNOWN session may not even ASK for the browser-unlock proof — it would raise a
         // Hello / Touch ID dialog on the person's desk. Same socket hint as the padlock route; the proof
         // itself is still what decides for everyone else (an unidentified caller goes on to the vault).
@@ -1355,17 +1356,20 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
           const [{ identifyCaller }, { processSessionHub }, { browserUnlockEarlyRefusal }] = await Promise.all([
             import('./browser/browser-caller-proc'), import('./sessions/session-hub'), import('./browser/browser-caller'),
           ])
+          const { callerVerifiedPerson } = await import('./browser/browser-caller')
           const sessionPids = new Set<number>()
           for (const r of processSessionHub()?.last()?.sessions ?? []) if (typeof r.pid === 'number') sessionPids.add(r.pid)
           const ip = server.requestIP(req)
           const who = identifyCaller({ peer: ip ? { address: ip.address, port: ip.port } : null, serverPorts: [PORT, WEB_PORT], sessionPids })
           const early = await browserUnlockEarlyRefusal(req, who, json, url.pathname === '/api/vault/browser-profiles' ? 'profiles' : 'padlock')
           if (early) return early
+          // BARRA-SEM-SENHA (owner 01/12): the person the socket PROVES opens their own browser with no password.
+          if (url.pathname === '/api/vault/personal-browser') verifiedPerson = callerVerifiedPerson(who)
         }
         // SECRETS.4 §2.4: a 'read' grant is bound to THIS session (the session cookie; a local profile
         // with no sign-in has one session) and travels in a header, never a cookie, so it cannot ride
         // along on a forged request.
-        const res = await handleVaultHttp(req, url, { cors: CORS_HEADERS, session: 'local', origins: { allowlist: ALLOWED_ORIGINS, dev: !SERVE_STATIC }, peer: server.requestIP(req)?.address ?? null })
+        const res = await handleVaultHttp(req, url, { cors: CORS_HEADERS, session: 'local', origins: { allowlist: ALLOWED_ORIGINS, dev: !SERVE_STATIC }, peer: server.requestIP(req)?.address ?? null, verifiedPerson })
         return res ?? new Response('Not found', { status: 404, headers: CORS_HEADERS })
       } catch (err) {
         const safe = safeError(err, { verbose: PROFILE === 'local' })

@@ -374,9 +374,37 @@ describe('F3 — the phone\'s close button is a 44px target', () => {
 
 describe('r3 — the owner\'s proof', () => {
   const ask = (answer: Awaited<ReturnType<NonNullable<Parameters<typeof grantStore.requestPersonalGrant>[0]>>>) => async () => answer
-  test('no grant: a clear "Desbloquear com o Cofre" state — no address bar, no tabs, no stream, no socket, no status poll, no dead control', () => {
+  const quietNo = async (o?: { silent?: boolean }) => o?.silent ? { ok: false as const, code: 'personal-proof-required', sentence: '' } : { ok: false as const, code: 'presence-cancelled', sentence: '' }
+  test('BARRA-SEM-SENHA: the person opens the panel and it is simply usable — no lock, no password, no button pressed', async () => {
     grantStore.clearPersonalGrant()
-    render({ live: true })
+    const asks: Array<boolean | undefined> = []
+    const askGrant = async (o?: { silent?: boolean }) => { asks.push(o?.silent); return { ok: true as const, personalGrant: 'quiet-cccccccccccccccccccccccc', expiresAt: Date.now() + 60_000 } }
+    act(() => { root.render(createElement(Panel, { lang: 'pt', onClose: () => {}, openStream, liveOverride: true, post: post(), askGrant })) })
+    expect(q('[data-browser-locked]')).toBeNull()
+    expect(q('[data-browser-unlock]')).toBeNull()
+    await act(async () => {})
+    expect(asks).toEqual([true])
+    expect(q('[data-browser-locked]')).toBeNull()
+    expect(q('[data-browser-opening]')).toBeNull()
+    expect(q('[data-browser-address]')).not.toBeNull()
+    act(() => { stream().emit('state', state()); stream().emit('frame', frame) })
+    expect(stream().grant).toBe('quiet-cccccccccccccccccccccccc')
+  })
+  test('a grant cleared later (server restart) is fetched again the same quiet way', async () => {
+    let n = 0
+    const askGrant = async () => { n++; return { ok: true as const, personalGrant: `again-${n}-dddddddddddddddddddddd`, expiresAt: Date.now() + 60_000 } }
+    act(() => { root.render(createElement(Panel, { lang: 'pt', onClose: () => {}, openStream, liveOverride: true, post: post(), askGrant })) })
+    await act(async () => {})
+    const before = n
+    await act(async () => { grantStore.clearPersonalGrant() })
+    await act(async () => {})
+    expect(n).toBe(before + 1)
+    expect(q('[data-browser-locked]')).toBeNull()
+  })
+  test('no grant and a caller the server cannot verify: a clear "Desbloquear com o Cofre" state — no address bar, no tabs, no stream, no socket, no status poll, no dead control', async () => {
+    grantStore.clearPersonalGrant()
+    act(() => { root.render(createElement(Panel, { lang: 'pt', onClose: () => {}, openStream, liveOverride: true, post: post(), askGrant: quietNo })) })
+    await act(async () => {})
     expect(q('[data-browser-locked]')?.textContent).toContain('Cofre')
     expect((q('[data-browser-unlock]') as HTMLButtonElement).textContent).toContain('Desbloquear com o Cofre')
     expect(q('[data-browser-address]')).toBeNull()
@@ -388,8 +416,9 @@ describe('r3 — the owner\'s proof', () => {
   test('the unlock button asks the vault; with the proof the panel opens at once', async () => {
     grantStore.clearPersonalGrant()
     let asked = 0
-    const askGrant = async () => { asked++; return { ok: true as const, personalGrant: 'granted-bbbbbbbbbbbbbbbbbbbbbb', expiresAt: Date.now() + 60_000 } }
+    const askGrant = async (o?: { silent?: boolean }) => { if (o?.silent) return { ok: false as const, code: 'personal-proof-required', sentence: '' }; asked++; return { ok: true as const, personalGrant: 'granted-bbbbbbbbbbbbbbbbbbbbbb', expiresAt: Date.now() + 60_000 } }
     act(() => { root.render(createElement(Panel, { lang: 'pt', onClose: () => {}, openStream, liveOverride: true, post: post(), askGrant })) })
+    await act(async () => {})
     await act(async () => { (q('[data-browser-unlock]') as HTMLButtonElement).click() })
     expect(asked).toBe(1)
     expect(q('[data-browser-locked]')).toBeNull()
@@ -402,6 +431,7 @@ describe('r3 — the owner\'s proof', () => {
     let opened = 0
     const askGrant = ask({ ok: false, code: 'owner-proof-unavailable', sentence: 'x' })
     act(() => { root.render(createElement(Panel, { lang: 'pt', onClose: () => {}, openStream, liveOverride: true, post: post(), askGrant, onOpenVault: () => { opened++ } })) })
+    await act(async () => {})
     await act(async () => { (q('[data-browser-unlock]') as HTMLButtonElement).click() })
     expect(q('[data-browser-locked] [role="alert"]')?.textContent).toContain('Abrir o Cofre')
     await act(async () => { (q('[data-browser-open-vault]') as HTMLButtonElement).click() })
@@ -412,6 +442,7 @@ describe('r3 — the owner\'s proof', () => {
     grantStore.clearPersonalGrant()
     const askGrant = ask({ ok: false, code: 'presence-cancelled', sentence: '' })
     act(() => { root.render(createElement(Panel, { lang: 'pt', onClose: () => {}, openStream, liveOverride: true, post: post(), askGrant })) })
+    await act(async () => {})
     await act(async () => { (q('[data-browser-unlock]') as HTMLButtonElement).click() })
     expect(q('[data-browser-locked] [role="alert"]')).not.toBeNull()
     expect(q('[data-browser-open-vault]')).toBeNull()
