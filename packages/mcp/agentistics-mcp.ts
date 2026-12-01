@@ -1103,7 +1103,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "agentistics_get_preferences",
-    description: "Read the Nay persona preferences (chatResponder, chatWorkingDir, chatLabel and chatMcpEnabled).",
+    description: "Read Nay persona preferences and newSessionDefaultModels (the person's default model per assistant for new sessions).",
     inputSchema: { type: "object", properties: {}, required: [] },
   },
   {
@@ -2131,11 +2131,17 @@ async function callTool(
 
       case "agentistics_get_preferences": {
         const prefs = await getPrefs();
+        const uiPrefs = await apiGet('/api/user-prefs');
         return text({
           chatResponder: prefs.chatResponder ?? 'analytics',
           chatWorkingDir: prefs.chatWorkingDir ?? null,
           chatLabel: prefs.chatLabel ?? 'Nay',
           chatMcpEnabled: prefs.chatMcpEnabled === true,
+          // Same shape the web reads: { [harness]: modelId } with string values only.
+          newSessionDefaultModels: Object.fromEntries(
+            Object.entries((uiPrefs?.newSessionDefaultModels && typeof uiPrefs.newSessionDefaultModels === 'object' && !Array.isArray(uiPrefs.newSessionDefaultModels)) ? uiPrefs.newSessionDefaultModels : {})
+              .filter(([k, v]) => typeof k === 'string' && typeof v === 'string' && v.length > 0 && v.length <= 200),
+          ),
         });
       }
 

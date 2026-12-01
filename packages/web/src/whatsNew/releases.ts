@@ -20,6 +20,13 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.246.0': {
+    features: [{
+      pt: 'Nova sessão: marque ★ ao lado do modelo para usá-lo como padrão desse assistente. Clique de novo para remover a escolha.',
+      en: 'New session: mark ★ beside a model to use it by default for that assistant. Click again to clear the choice.',
+    }],
+    fixes: [],
+  },
   '2.245.1': {
     features: [],
     fixes: [{
