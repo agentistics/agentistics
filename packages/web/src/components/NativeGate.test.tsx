@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { NATIVE_HARNESS_ENABLED } from '@agentistics/core'
 import { NativeGate } from './NativeGate'
 
 describe('NativeGate — a native route is unavailable', () => {
@@ -10,6 +11,10 @@ describe('NativeGate — a native route is unavailable', () => {
     expect(off).not.toContain('agentop')
     expect(renderToStaticMarkup(<NativeGate lang="en" shown={false}><p>PAGE</p></NativeGate>)).toContain('not available in this version')
     expect(renderToStaticMarkup(<NativeGate lang="en" shown={null} fallback={<i>wait</i>}><p>PAGE</p></NativeGate>)).toBe('<i>wait</i>')
-    expect(renderToStaticMarkup(<NativeGate lang="en" shown><p>PAGE</p></NativeGate>)).toBe('<p>PAGE</p>')
+    const runtimeAvailable = renderToStaticMarkup(<NativeGate lang="en" shown><p>PAGE</p></NativeGate>)
+    // the runtime says available, but the central switch is off: still the notice, never the page
+    expect(NATIVE_HARNESS_ENABLED).toBe(false)
+    expect(runtimeAvailable).not.toContain('PAGE')
+    expect(runtimeAvailable).toContain('not available in this version')
   })
 })

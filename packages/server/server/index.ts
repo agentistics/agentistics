@@ -431,9 +431,14 @@ async function handleRequest(req: Request, server: Server<WSData>): Promise<Resp
     return unroutable
   }
   const startedMs = performance.now()
-  const res = await handleRequestInner(req, server)
-  if (!res) return res // WebSocket upgrade handed off
+  const inner = await handleRequestInner(req, server)
+  if (!inner) return inner // WebSocket upgrade handed off
   const pathname = new URL(req.url).pathname
+  // HARNESS.AGENTISTICS-OCULTO: a hidden native session never leaves a board route (read OR write answer, RE-QA r14),
+  // whichever route answered. Only the answer is projected; the stored record is untouched.
+  const res = /^\/api\/(tasks|deliveries)(\/|$)/.test(pathname)
+    ? await (await import('./sessions/task-web')).scrubHiddenNativeResponse(inner, req.method, pathname)
+    : inner
   // APP.LENTO: the REAL latency of every answered request feeds `vigia-desempenho` (flows/perf-watch.ts).
   recordRequestLatency(pathname, performance.now() - startedMs)
   const isApi = pathname.startsWith('/api/')
@@ -1276,7 +1281,10 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
         // The vault's session for the page is the constant `http:local` (vault/http.ts) — the same one the proof was minted under.
         consumeGrant: (token, scope) => gateMod.consumeDeliveryGrant(token, { session: 'http:local', loopback: browser.loopbackPeer }, scope),
       }, req.signal)
-      return json(out.body, out.status)
+      // A delivery record names its author/QA/leader sessions: none of them may be a hidden native one, in a read or a
+      // write answer (RE-QA r9, r14).
+      const { scrubForHiddenNative } = await import('./sessions/task-web')
+      return json(await scrubForHiddenNative(out.body), out.status)
     }
 
     // Experimental deterministic flows. The engine owns execution and durable run records;
@@ -2391,11 +2399,13 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     // Where a NATIVE session is filed (UI follow-up 2): the native session page's filing control reads
     // it — a native session has no fleet row to carry its task name.
     if (url.pathname === '/api/tasks/native-filing' && req.method === 'GET') {
+      { const { nativeGateRefusal, nativeExperimentalOn } = await import('./native-gate'); const g = nativeGateRefusal(url.pathname, nativeExperimentalOn()); if (g) return json(g.body, g.status) }
       const { nativeFilingOf } = await import('./sessions/task-web')
       return json({ filing: await nativeFilingOf(url.searchParams.get('session') ?? '') })
     }
     // Every native session's note (the session menu's Note, `native-notes.ts`) — the web's native rows read it.
     if (url.pathname === '/api/fleet/native-notes' && req.method === 'GET') {
+      { const { nativeGateRefusal, nativeExperimentalOn } = await import('./native-gate'); const g = nativeGateRefusal(url.pathname, nativeExperimentalOn()); if (g) return json(g.body, g.status) }
       const { readNativeNotes } = await import('./sessions/native-notes')
       return json({ notes: await readNativeNotes(AGENTISTICS_DATA_DIR) })
     }
@@ -2420,6 +2430,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     }
     // Every native session's filing at once (UI.UNIFY) — the fleet list's native rows read it.
     if (url.pathname === '/api/tasks/native-filings' && req.method === 'GET') {
+      { const { nativeGateRefusal, nativeExperimentalOn } = await import('./native-gate'); const g = nativeGateRefusal(url.pathname, nativeExperimentalOn()); if (g) return json(g.body, g.status) }
       const { nativeFilingsAll } = await import('./sessions/task-web')
       return json({ filings: await nativeFilingsAll() })
     }

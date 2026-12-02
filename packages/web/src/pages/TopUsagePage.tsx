@@ -116,7 +116,7 @@ export default function TopUsagePage() {
 
       <div className="ag-grid cols-2">
         {dimensions.map(dim => {
-          const result = rankTop(sessions, dim.id, metric)
+          const result = rankTop(sessions, dim.id, metric, 3, derived.historicalUsage)
           const Icon = dim.icon
           const totalLabel =
             metric === "cost" ? fmtCost(planFactors ? planCostOf(result.costByHarness, planFactors) : result.total, currency, brlRate)

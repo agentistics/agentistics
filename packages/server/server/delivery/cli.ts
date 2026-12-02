@@ -98,6 +98,14 @@ export async function runDeliveryCli(
   auth: () => Promise<CliAuth> = realCliAuth,
 ): Promise<number> {
   if (argv[0] === 'help' || argv[0] === '--help' || argv[0] === '-h') { io.out(DELIVERY_FLOW_HELP.trimEnd()); return 0 }
+  // HARNESS.AGENTISTICS-OCULTO (RE-QA r12): delivery records, evidence and the queue name the sessions that wrote them —
+  // while the native harness is hidden, every line this CLI prints passes the same scrub as the REST readers.
+  const hidden = await (await import('../sessions/task-web')).hiddenNativeNamesForOutput().catch(() => null)
+  if (hidden) {
+    const { scrubNativeLine } = await import('../sessions/task-native')
+    const raw = io
+    io = { out: l => raw.out(scrubNativeLine(l, hidden)), err: l => raw.err(scrubNativeLine(l, hidden)) }
+  }
   const svc = service ?? (await import('./host')).deliveryService()
   const isTaskStage = argv[0] === 'task-stage'
   // S1c: `agentop task evidence add|ls|rm` (routed here by cli-task.ts) — the same service the REST route and the MCP tool reach.

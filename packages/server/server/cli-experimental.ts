@@ -10,7 +10,7 @@
  * exported only here would be reported as an override that the running server never saw. It says
  * which it is looking at, and prefers the running server's own answer when there is one.
  */
-import { EXPERIMENTAL_FEATURES, resolveExperimental, type ExperimentalStatus } from '@agentistics/core'
+import { EXPERIMENTAL_FEATURES, resolveExperimental, surfacedExperimental, type ExperimentalStatus } from '@agentistics/core'
 import { readPreferencesOrExit, writePreferences } from './preferences'
 import { resolveLang, type CliLang } from './cli-lang'
 
@@ -56,7 +56,7 @@ const T = {
 export function statusLines(pref: boolean | undefined, rows: ExperimentalStatus[], lang: CliLang): string[] {
   const t = T[lang]
   const out = [t.header(pref === true)]
-  for (const r of rows) {
+  for (const r of surfacedExperimental(rows)) {
     const f = EXPERIMENTAL_FEATURES.find(x => x.id === r.id)!
     const why = r.source === 'env'
       ? (r.overridden ? t.overridden(r.env, r.envValue ?? '') : t.byEnv(r.env, r.envValue ?? ''))

@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'bun:test'
 import type { SessionMeta } from '@agentistics/core'
-import { isNativeRow, nativeRows, sanitizeNativeUsage } from './task-native'
+import { harnessKeyOf, isNativeRow, nativeRows, sanitizeNativeUsage, scrubHiddenNativeEvents, scrubNativeDeep, scrubNativeLine, visibleSessionRows } from './task-native'
 import { buildTaskDetail, buildTaskList } from './task-report'
 import { buildBoardOverview } from './task-overview'
 import { rollupAttempt } from './task-rollup'
@@ -30,13 +30,64 @@ const costOf = () => 5
 
 describe('nativeRows', () => {
   it('a flagged row: native harness, the session id as its conversation, the filing stamp, the snapshot', () => {
-    const [r] = nativeRows([link('ses_a', 'tA', { subtaskId: 's1', label: 'Fix it', cwd: '/w', usage: usage() })])
+    const [r] = nativeRows([link('ses_a', 'tA', { subtaskId: 's1', label: 'Fix it', cwd: '/w', usage: usage() })], true)
     expect(isNativeRow(r!)).toBe(true)
     expect(r).toMatchObject({
       id: 'ses_a', harness: 'agentistics', conversationId: 'ses_a', taskId: 'tA', subtaskId: 's1',
       createdAt: at(3), label: 'Fix it', cwd: '/w', model: 'anthropic/claude-sonnet-4.6', native: true,
     })
     expect(r!.nativeUsage?.costUSD).toBe(0.42)
+  })
+})
+
+describe('while the native harness is HIDDEN (owner, 2026-12-01): spend stays, the name goes', () => {
+  const rows = () => [cliRow({ id: 'r1', taskId: 'tA', conversationId: 'c1' }), ...nativeRows([link('ses_a', 'tA', { subtaskId: 's1', usage: usage() })], false)]
+  it('the row carries no harness name and is flagged hidden', () => {
+    const [r] = nativeRows([link('ses_a', 'tA', { usage: usage() })], false)
+    expect(r).toMatchObject({ hidden: true, native: true })
+    expect(harnessKeyOf(r!)).toBe('')
+    expect(visibleSessionRows([r!])).toEqual([])
+  })
+  it('task detail: totals keep the native cost, the session list and every breakdown key drop it', () => {
+    const d = buildTaskDetail({ task: task('tA'), attempts: [], rows: rows(), metas: new Map([['c1', meta('c1')]]), costOf, subtasks: [sub('s1', 'tA')] })
+    expect(d.rollup).toMatchObject({ costUSD: 5.42, tokens: 1650, rounds: 6, sessionsUsed: 1, sessionsLinked: 1 })
+    expect(d.rollup.costByHarness).toEqual({ claude: 5, '': 0.42 })
+    expect(d.sessions.map(s => s.id)).toEqual(['r1'])
+    expect(d.sessions.some(s => s.native)).toBe(false)
+    expect(d.subtaskRollups.find(v => v.id === 's1')?.rollup.costUSD).toBe(0.42)
+    expect(JSON.stringify(d)).not.toContain('agentistics')
+  })
+  it('task list: the cost is in the total, the harness chip is not', () => {
+    const [item] = buildTaskList({ tasks: [task('tA')], attempts: [], rows: rows(), metas: new Map([['c1', meta('c1')]]), costOf })
+    expect(item!.rollup.costUSD).toBe(5.42)
+    expect(item!.harnesses).toEqual(['claude'])
+    expect(JSON.stringify(item)).not.toContain('agentistics')
+  })
+  it('board overview: summed once, never ranked or keyed as a harness', () => {
+    const o = buildBoardOverview({ tasks: [task('tA')], rows: rows(), metas: new Map([['c1', meta('c1')]]), costOf })
+    expect(o.totalCostUSD).toBe(5.42)
+    expect(o.totalSessions).toBe(1)
+    expect(o.topHarnesses.map(h => h.key)).toEqual(['claude'])
+    expect(JSON.stringify(o)).not.toContain('agentistics')
+  })
+  it('activity: no native title or session id is served; the stored events are untouched', () => {
+    const sid = `ses_${'a'.repeat(32)}`
+    const events = [
+      { kind: 'session', actor: 'Old native', detail: 'agentistics · native', to: sid },
+      { kind: 'session', actor: 'Gone native', detail: 'agentistics · historical', to: 'ses_hist' },
+      { kind: 'status', actor: 'Old native', from: 'todo', to: 'in_progress' },
+      { kind: 'status', actor: 'Gone native', from: 'in_progress', to: 'done' },
+      { kind: 'comment', actor: sid, detail: JSON.stringify({ message: { from: sid } }) },
+      { kind: 'session', actor: 'claude one', detail: 'claude', to: 'abc' },
+    ]
+    const links = [link(sid, 'tA', { label: 'Old native' })]
+    const out = scrubHiddenNativeEvents(events, links, false)
+    expect(JSON.stringify(out)).not.toMatch(/Old native|Gone native|ses_|agentistics/)
+    expect(out.map(e => [e.kind, e.actor])).toEqual([
+      ['status', 'assistant'], ['status', 'assistant'], ['comment', 'assistant'], ['session', 'claude one'],
+    ])
+    expect(out.at(-1)).toBe(events.at(-1)!)
+    expect(scrubHiddenNativeEvents(events, links, true)).toEqual(events)
   })
 })
 
@@ -53,7 +104,7 @@ describe('sanitizeNativeUsage', () => {
 
 describe('the rollup reads the engine snapshot', () => {
   it('a native session counts its cost (measured), tokens and rounds, keyed by its own harness', () => {
-    const rows = [cliRow({ id: 'r1', taskId: 'tA', conversationId: 'c1' }), ...nativeRows([link('ses_a', 'tA', { usage: usage() })])]
+    const rows = [cliRow({ id: 'r1', taskId: 'tA', conversationId: 'c1' }), ...nativeRows([link('ses_a', 'tA', { usage: usage() })], true)]
     const d = buildTaskDetail({ task: task('tA'), attempts: [], rows, metas: new Map([['c1', meta('c1')]]), costOf })
     expect(d.rollup).toMatchObject({
       sessionsUsed: 2, sessionsLinked: 2, costUSD: 5.42, tokens: 1650, rounds: 6,
@@ -66,12 +117,12 @@ describe('the rollup reads the engine snapshot', () => {
   it('with no snapshot yet: a session used, unmeasured — never a confident zero', () => {
     const r = rollupAttempt({ sessions: [] })
     expect(r.costUSD).toBeNull()
-    const d = buildTaskDetail({ task: task('tA'), attempts: [], rows: nativeRows([link('ses_a', 'tA')]), metas: new Map(), costOf })
+    const d = buildTaskDetail({ task: task('tA'), attempts: [], rows: nativeRows([link('ses_a', 'tA')], true), metas: new Map(), costOf })
     expect(d.rollup).toMatchObject({ sessionsUsed: 1, sessionsLinked: 0, costUSD: null, tokens: null, rounds: null })
   })
 
   it('a session filed under a subtask lands in that subtask\'s bucket, and the list total includes it', () => {
-    const rows = nativeRows([link('ses_a', 'tA', { subtaskId: 's1', usage: usage() })])
+    const rows = nativeRows([link('ses_a', 'tA', { subtaskId: 's1', usage: usage() })], true)
     const d = buildTaskDetail({ task: task('tA'), attempts: [], rows, metas: new Map(), costOf, subtasks: [sub('s1', 'tA')] })
     expect(d.subtaskRollups.find(v => v.id === 's1')?.rollup.costUSD).toBe(0.42)
     const [item] = buildTaskList({ tasks: [task('tA')], attempts: [], rows, metas: new Map(), costOf })
@@ -80,9 +131,38 @@ describe('the rollup reads the engine snapshot', () => {
   })
 
   it('the board overview sums it once, with its model and harness', () => {
-    const rows = nativeRows([link('ses_a', 'tA', { usage: usage() })])
+    const rows = nativeRows([link('ses_a', 'tA', { usage: usage() })], true)
     const o = buildBoardOverview({ tasks: [task('tA')], rows, metas: new Map(), costOf })
     expect(JSON.stringify(o)).toContain('agentistics')
     expect(o.costByHarness).toEqual({ agentistics: 0.42 })
+  })
+})
+
+describe('scrubNativeDeep — the last line of the board readers (RE-QA r9)', () => {
+  const SID = 'ses_' + 'b'.repeat(32)
+  it('drops native ids, anonymises a name beside one, keeps free text, titles and other sessions', () => {
+    const reply = {
+      task: { id: 't', title: 'Old native', repoFromSession: SID, claim: { by: 'Holder', sessionId: SID } },
+      subtasks: [{ id: 's', title: 'Sub', sessionId: SID, ownerRequest: { sessionId: SID, conversationId: SID, text: 'pedido' } }],
+      comments: [{ author: 'Old native', body: `quoted ${SID} stays`, sessionId: 'claude-1' }, { author: 'W', sessionId: 'claude-2' }],
+      sessionIds: [SID, 'claude-3'],
+    }
+    const out = scrubNativeDeep(reply, new Set(['Old native']))
+    expect(out.task).toEqual({ id: 't', title: 'Old native', claim: { by: 'assistant' } } as never)
+    expect(out.subtasks[0]).toEqual({ id: 's', title: 'Sub', ownerRequest: { text: 'pedido' } } as never)
+    expect(out.comments).toEqual([{ author: 'assistant', body: `quoted ${SID} stays`, sessionId: 'claude-1' }, { author: 'W', sessionId: 'claude-2' }])
+    expect(out.sessionIds).toEqual(['claude-3'])
+    expect(reply.task.repoFromSession).toBe(SID) // input untouched
+  })
+})
+
+describe('scrubNativeLine — text rule (RE-QA r14 observation)', () => {
+  it('replaces a hidden title only as a whole word, never inside another word', () => {
+    const names = new Set(['Fix', 'Old native', 'ses_aaaaaaaaaaaaaaaa'])
+    expect(scrubNativeLine('Fixture kept · Fix by Old native (ses_aaaaaaaaaaaaaaaa)', names)).toBe('Fixture kept · assistant by assistant (assistant)')
+    expect(scrubNativeLine('prefix-Fix_x and Fix.', names)).toBe('prefix-Fix_x and assistant.')
+  })
+  it('escapes regex characters in a title', () => {
+    expect(scrubNativeLine('run (a+b)? done', new Set(['(a+b)?']))).toBe('run assistant done')
   })
 })

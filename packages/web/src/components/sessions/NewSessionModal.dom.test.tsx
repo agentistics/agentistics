@@ -10,6 +10,7 @@ import { afterAll, beforeAll, beforeEach, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { act, createElement } from 'react'
 import { MemoryRouter } from 'react-router-dom'
+import { NATIVE_HARNESS_ENABLED } from '@agentistics/core'
 
 let createRoot: typeof import('react-dom/client').createRoot
 let NewSessionModal: typeof import('./NewSessionModal').NewSessionModal
@@ -41,6 +42,11 @@ beforeAll(async () => {
       if (init?.method === 'PUT') Object.assign(userPrefs, JSON.parse(String(init.body)))
       return Response.json(userPrefs)
     }
+    if (url === '/api/engine') return Response.json({
+      present: true,
+      manifest: { provides: { nativeRuntime: true } },
+      nativeExperimental: true,
+    })
     if (url.startsWith('/api/fleet/new')) return Response.json({ harnesses: [CLAUDE, CODEX], projects: [] })
     if (url.startsWith('/api/chat-harnesses')) return Response.json([
       { id: 'claude', label: 'Claude Code', installed: true, canInstall: true, authReady: true, ready: true, models: [], defaultModel: '', setup: {} },
@@ -93,6 +99,15 @@ test('the new-session modal shows NO uninstall control, even with an installed a
     .map(e => `${e.getAttribute('aria-label') ?? ''} ${e.getAttribute('title') ?? ''}`)
     .filter(s => /desinstalar|uninstall/i.test(s))
   expect(labelled).toEqual([])
+  await act(async () => root.unmount())
+})
+
+test('the new-session modal hides the native harness even when the engine reports it available', async () => {
+  const { root, host } = await open()
+  expect(NATIVE_HARNESS_ENABLED).toBe(false)
+  expect(host.querySelector('[data-harness-card="agentistics"]')).toBeNull()
+  expect(Array.from(host.querySelectorAll('[data-harness-card]')).map(card => card.getAttribute('data-harness-card')))
+    .toEqual(['claude', 'codex'])
   await act(async () => root.unmount())
 })
 

@@ -142,8 +142,8 @@ export interface MetricsQuery {
   /** The key of the last group already returned; the page starts strictly after it. */
   after?: (string | null)[]
   /**
-   * Harnesses whose facts this answer leaves out entirely — the native harness while it is
-   * experimental and off (`native-gate.ts`). Set by the route, never by a caller.
+   * Harnesses hidden from identity groups/exclusion labels. Their recorded spend still counts
+   * in totals. Set by the route, never by a caller.
    */
   hiddenHarnesses?: readonly string[]
 }
@@ -381,7 +381,9 @@ function compileFilter(q: MetricsQuery): (f: Fact) => boolean {
   const hidden = q.hiddenHarnesses && q.hiddenHarnesses.length > 0 ? new Set(q.hiddenHarnesses) : null
   if (active.length === 0 && !from && !to && sub === undefined && hidden === null) return () => true
   return (f: Fact) => {
-    if (hidden && hidden.has(f.harness)) return false
+    // Hide identity-bearing groups, not historical spend. Model/day/project totals still include
+    // the facts; harness/run/agent rows would disclose the disabled runtime.
+    if (hidden?.has(f.harness) && q.groupBy.some(d => d === 'harness' || d === 'run' || d === 'agent')) return false
     // A cost fact is one agent's, so it passes or not. A run fact has both sides; it passes, and
     // the run loop cuts its tools to the selected side (`toolSide`).
     if (sub !== undefined && 'subagent' in f && f.subagent !== sub) return false
@@ -440,6 +442,7 @@ interface GroupAcc {
   lastSession: string | null
   lastRun: string | null
   byHarness: Map<RunHarness, HarnessAcc>
+  hiddenHarnesses?: readonly string[]
 }
 
 function harnessAcc(g: GroupAcc, h: RunHarness): HarnessAcc {
@@ -685,7 +688,9 @@ function partition(caps: CapabilityTable, g: GroupAcc, metric: MetricId): { capa
     if (!a) continue
     const rows = stream === 'cost' ? a.costRows : stream === 'run' ? a.runRows : a.costRows + a.runRows
     if (rows === 0) continue
-    const c = capabilityCheck(caps, h, metric)
+    // These are measured historical facts. No capability/exclusion label for the hidden harness
+    // may appear in the response; its numeric contribution remains in aggregate cells.
+    const c = g.hiddenHarnesses?.includes(h) ? { ok: true as const } : capabilityCheck(caps, h, metric)
     if (c.ok) capable.push([h, a])
     else { excluded.push({ harness: h, reason: c.reason }); excludedRows += rows }
   }
@@ -859,13 +864,15 @@ export async function runMetricsQuery(
         lastSession: null,
         lastRun: null,
         byHarness: new Map(),
+        hiddenHarnesses: q.hiddenHarnesses,
       }
       groups.set(id, g)
     }
     g.rows++
     if (f.confidence !== 'exact') g.weakest = weaker(g.weakest, f.confidence)
-    if (countIds && g.sessions && f.sessionId !== g.lastSession) { g.sessions.add(f.sessionId); g.lastSession = f.sessionId }
-    if (countIds && g.runs && f.runId !== null && f.runId !== g.lastRun) { g.runs.add(f.runId); g.lastRun = f.runId }
+    const visibleIds = countIds && !q.hiddenHarnesses?.includes(f.harness)
+    if (visibleIds && g.sessions && f.sessionId !== g.lastSession) { g.sessions.add(f.sessionId); g.lastSession = f.sessionId }
+    if (visibleIds && g.runs && f.runId !== null && f.runId !== g.lastRun) { g.runs.add(f.runId); g.lastRun = f.runId }
     conf[f.confidence]++
     return g
   }

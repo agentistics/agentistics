@@ -16,7 +16,7 @@ import type {
 import { groupMembers, isGroupMember, isGroupSubtask, legacyTaskId } from './task-model'
 import { conversationOwners, distinctConversations } from './task-conversations'
 import { isHistoricalRow } from './task-historical'
-import { isNativeRow, nativeRollupSession } from './task-native'
+import { harnessKeyOf, hiddenNativeNames, isNativeRow, scrubHiddenNativeComment, scrubHiddenNativeThread, nativeRollupSession, visibleSessionRows, scrubHiddenNativeClaim } from './task-native'
 import { rollupAttempt, type AttemptRollup, type RollupSession } from './task-rollup'
 import { scopedTaskStats, taskStats, type TaskStats } from './task-stats'
 import { sessionActivityOf, type SessionActivity } from './task-live-steps'
@@ -562,15 +562,19 @@ export function buildTaskList(o: {
   threads?: readonly TaskThread[]
   subtasks?: readonly Subtask[]
   files?: readonly TaskFile[]
+  /** The server's native gate; `false` anonymises a claim a native session holds (RE-QA r8). */
+  nativeShown?: boolean
 }): TaskListRow[] {
   // Ownership is decided ONCE over the whole registry, not once per task.
   const owners = conversationOwners(o.rows)
+  const hiddenNames = hiddenNativeNames(o.rows)
+  const scrubClaims = hiddenNames.size > 0 || o.nativeShown === false
   return o.tasks.map(task => {
     const mine = rowsOfTask(task, o.rows, owners)
     const subs = effectiveSubtasks((o.subtasks ?? []).filter(t => t.taskId === task.id))
     const comments = commentCounts((o.comments ?? []).filter(c => c.taskId === task.id), subs)
     return {
-      task,
+      task: scrubClaims ? scrubHiddenNativeClaim(task, hiddenNames) : task,
       attempts: o.attempts.filter(a => a.taskId === task.id).length,
       rollup: rollupAttempt({ sessions: rollupSessionsFor(mine, o.metas, o.costOf) }),
       counts: {
@@ -583,7 +587,8 @@ export function buildTaskList(o: {
         files: (o.files ?? []).filter(f => f.taskId === task.id).length,
         ...threadCounts(task.id, o.threads ?? []),
       },
-      harnesses: [...new Set(mine.map(r => r.harness))],
+      // A hidden native row is keyed '' (task-native.ts harnessKeyOf): spend, never a chip.
+      harnesses: [...new Set(mine.map(harnessKeyOf))].filter(Boolean),
       repos: reposOfRows(mine, o.metas),
     }
   })
@@ -602,6 +607,10 @@ export function buildTaskDetail(o: {
   /** `conversationOwners(rows)`, when the caller builds many details over the same rows (the live line
    *  builds one per task: recomputing it for each was ~230 ms of a 136-task read). */
   owners?: ReadonlyMap<string, string>
+  /** The server's native gate (`nativeExperimentalOn()`). `false` scrubs native identities from comments
+   *  and threads even when no hidden native row is filed any more (RE-QA r5 F1: detaching the last one
+   *  must not bring an old signature back). Omitted = decided from the rows alone. */
+  nativeShown?: boolean
 }): TaskDetail {
   // ONE ROW PER CONVERSATION, decided ONCE and handed to everything below — the newest row of each
   // conversation, because it carries the current filing and the current liveness. Every figure and
@@ -613,8 +622,13 @@ export function buildTaskDetail(o: {
     .filter((m): m is SessionMeta => m !== undefined)
 
   const subtasks = effectiveSubtasks((o.subtasks ?? []).filter(s => s.taskId === o.task.id))
+  // A hidden native session signs nothing a reader sees: comments and threads are READ anonymised.
+  const hidden = hiddenNativeNames(o.rows)
+  const scrub = hidden.size > 0 || o.nativeShown === false
+  const comments = scrub ? (o.comments ?? []).map(c => scrubHiddenNativeComment(c, hidden)) : (o.comments ?? [])
+  const threads = scrub ? (o.threads ?? []).map(t => scrubHiddenNativeThread(t, hidden)) : (o.threads ?? [])
   return {
-    task: o.task,
+    task: scrub ? scrubHiddenNativeClaim(o.task, hidden) : o.task,
     attempts: attemptViews(o.task, o.attempts, mine, o.metas, o.costOf),
     // The task's own total is computed over its rows ONCE, never by summing the attempt rollups:
     // a session filed under no attempt belongs to the task all the same, and summing the views
@@ -641,7 +655,7 @@ export function buildTaskDetail(o: {
     //
     // It is the twin of the 2026-09-08 defect recorded on `rollupSessionsFor`, which was fixed in
     // the figures and left in the list standing next to them.
-    sessions: mine.map(r => {
+    sessions: visibleSessionRows(mine).map(r => {
       const meta = r.conversationId ? o.metas.get(r.conversationId) ?? null : null
       return {
         id: r.id,
@@ -674,12 +688,12 @@ export function buildTaskDetail(o: {
       }
     }),
     // Newest last, the way a conversation reads.
-    comments: [...(o.comments ?? [])].sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+    comments: [...comments].sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
     commentThreads: commentsByTarget(
-      o.comments ?? [],
+      comments,
       [...(o.subtasks ?? [])].sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
     ),
-    threads: [...(o.threads ?? [])].sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+    threads: [...threads].sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
     subtasks: [...subtasks].sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
     files: [...(o.files ?? [])].sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
     subtaskRollups: subtaskViews(o.task, subtasks, mine, o.metas, o.costOf),

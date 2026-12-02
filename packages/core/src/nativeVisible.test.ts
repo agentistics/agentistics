@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'bun:test'
-import { HARNESS_ORDER, NATIVE_HARNESS_ID, SURFACE_HARNESS_ORDER, nativeVisibleFrom, surfaceHarnesses, withoutHiddenNative, type SurfaceHarnessId } from './types'
+import { HARNESS_ORDER, NATIVE_HARNESS_ENABLED, NATIVE_HARNESS_ID, nativeHarnessVisible, nativeVisibleFrom, surfaceHarnesses, withoutHiddenNative, type SurfaceHarnessId } from './types'
+
+/** Owner, 2026-12-01: the native harness is OFF and invisible. Flipping the switch must turn this red. */
+describe('NATIVE_HARNESS_ENABLED — the central switch is pinned OFF', () => {
+  it('is false', () => {
+    expect(NATIVE_HARNESS_ENABLED).toBe(false)
+  })
+  it('hides the harness even when the runtime says it is available', () => {
+    expect(nativeHarnessVisible(true)).toBe(false)
+    expect(nativeHarnessVisible(false)).toBe(false)
+  })
+})
 
 /**
  * v2.103 listed the native harness on every surface with the experimental flag OFF. These pin the
@@ -10,8 +21,8 @@ const engine = (over: Record<string, unknown> = {}) => ({
 })
 
 describe('nativeVisibleFrom — the gate read off GET /api/engine', () => {
-  it('is visible only with an engine that provides the runtime AND the flag on', () => {
-    expect(nativeVisibleFrom(engine())).toBe(true)
+  it('a full engine with the flag on is STILL hidden: the central switch is off', () => {
+    expect(nativeVisibleFrom(engine())).toBe(false)
   })
   it('the flag off hides it — the v2.103 regression', () => {
     expect(nativeVisibleFrom(engine({ nativeExperimental: false }))).toBe(false)
@@ -26,12 +37,17 @@ describe('nativeVisibleFrom — the gate read off GET /api/engine', () => {
 })
 
 describe('surfaceHarnesses', () => {
+  it('never lists the native harness while the central switch is off, even if a caller says visible', () => {
+    expect(surfaceHarnesses(true)).toEqual(HARNESS_ORDER)
+    expect(surfaceHarnesses(true)).not.toContain(NATIVE_HARNESS_ID)
+  })
   it('drops the native harness while hidden, and only it', () => {
     expect(surfaceHarnesses(false)).toEqual(HARNESS_ORDER)
     expect(surfaceHarnesses(false)).not.toContain(NATIVE_HARNESS_ID)
   })
-  it('is the whole surface registry while visible', () => {
-    expect(surfaceHarnesses(true)).toEqual(SURFACE_HARNESS_ORDER)
+  it('every other harness stays listed (the switch removes only the native one)', () => {
+    expect(surfaceHarnesses(true).length).toBe(HARNESS_ORDER.length)
+    expect(HARNESS_ORDER.length).toBeGreaterThan(0)
   })
 })
 
@@ -48,8 +64,11 @@ describe('withoutHiddenNative', () => {
     expect(out.other).toBe(1)
     expect(data.harnesses).toContain(NATIVE_HARNESS_ID) // never mutates
   })
-  it('is the identity while visible, and when nothing native is present', () => {
-    expect(withoutHiddenNative(data, true)).toBe(data)
+  it('scrubs native records even when the runtime gate says visible (central switch off)', () => {
+    const shown = withoutHiddenNative(data, true)
+    expect(shown).not.toBe(data)
+    expect(shown.harnesses).toEqual(['claude'])
+    expect(shown.sessions).toEqual([{ harness: 'claude' }, {}])
     const plain = { harnesses: ['claude'] as SurfaceHarnessId[], sessions: [{}] }
     expect(withoutHiddenNative(plain, false)).toBe(plain)
   })

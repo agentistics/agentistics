@@ -1,11 +1,11 @@
 /**
- * NativeGate — a route that belongs to the native harness or the providers (Settings → Providers, a
- * native session's page). The native runtime is EXPERIMENTAL (owner decision 2026-10-03): unknown yet,
- * the fallback; not shown here (a community build, or the flag off), a notice naming the command that
- * turns it on — never the page, and never a page that would only fail its first request.
+ * NativeGate — a route that belongs to the native harness or its providers (Settings → Providers, a
+ * native session's page). Unknown runtime state uses the fallback; when unavailable, show a sentence
+ * instead of the page, which would otherwise fail its first request.
  */
 import type { ReactNode } from 'react'
 import { FlaskConical } from 'lucide-react'
+import { nativeHarnessVisible } from '@agentistics/core'
 import { useEngineCaps } from '../hooks/useEngineCaps'
 import { NATIVE_EXPERIMENTAL_SENTENCE } from '../lib/nativeSession'
 
@@ -21,7 +21,8 @@ export function NativeExperimentalNotice({ lang }: { lang: 'pt' | 'en' }) {
 
 export function NativeGate({ lang, fallback, children, shown }: { lang: 'pt' | 'en'; fallback?: ReactNode; children: ReactNode; shown?: boolean | null }) {
   const caps = useEngineCaps()
-  const on = shown !== undefined ? shown : caps.nativeRuntime
+  const runtimeVisible = shown !== undefined ? shown : caps.nativeRuntime
+  const on = runtimeVisible === null ? null : nativeHarnessVisible(runtimeVisible)
   if (on === null) return <>{fallback ?? null}</>
   if (!on) return <NativeExperimentalNotice lang={lang} />
   return <>{children}</>

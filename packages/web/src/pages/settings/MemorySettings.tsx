@@ -10,8 +10,14 @@ import type { AppContext } from '../../lib/app-context'
 import { memoryGroups, type MemoryFactWire } from '../../lib/memoryView'
 import { SectionHeader } from './primitives'
 import { CenteredLoader } from '../../components/CenteredLoader'
+import { NativeGate } from '../../components/NativeGate'
 
 export default function MemorySettings() {
+  const { lang } = useOutletContext<AppContext>()
+  return <NativeGate lang={lang}><MemorySettingsBody /></NativeGate>
+}
+
+function MemorySettingsBody() {
   const { lang } = useOutletContext<AppContext>()
   const pt = lang === 'pt'
   const [facts, setFacts] = useState<MemoryFactWire[] | null>(null)

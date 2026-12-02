@@ -20,6 +20,13 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.247.0': {
+    features: [],
+    fixes: [{
+      pt: 'O harness nativo do Agentistics foi desativado e removido dos seletores; os demais assistentes continuam disponíveis e o histórico foi preservado.',
+      en: 'The native Agentistics harness is disabled and no longer appears in selectors; other assistants remain available and existing history is preserved.',
+    }],
+  },
   '2.246.0': {
     features: [{
       pt: 'Nova sessão: marque ★ ao lado do modelo para usá-lo como padrão desse assistente. Clique de novo para remover a escolha.',

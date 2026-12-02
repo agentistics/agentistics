@@ -15,11 +15,11 @@ const onApplied = () => {}
 describe('buildExperimentalReport', () => {
   test('carries each feature words and whether the switch governs it', () => {
     const r = buildExperimentalReport(false, {})
-    const provider = r.features.find(f => f.id === 'provider')!
-    expect(provider.switchable).toBe(true)
-    expect(provider.on).toBe(false)
-    expect(provider.description.en.length).toBeGreaterThan(10)
-    expect(provider.description.pt.length).toBeGreaterThan(10)
+    // the native runtime is not announced while the central switch is off (owner, 2026-12-01)
+    expect(r.features.find(f => f.id === 'provider')).toBeUndefined()
+    const journal = r.features.find(f => f.id === 'journal')!
+    expect(journal.description.en.length).toBeGreaterThan(10)
+    expect(journal.description.pt.length).toBeGreaterThan(10)
     // journal/projections/adapter-chat are on by default: the preference is not what decides them
     expect(r.features.filter(f => !f.switchable).map(f => f.id).sort()).toEqual(['journal', 'projections'])
     expect(r.features.find(f => f.id === 'adapter-chat')!.switchable).toBe(true)
@@ -64,9 +64,14 @@ describe('setExperimental — applies live, never restarts', () => {
     const r = await setExperimental(true, { env, readPrefs: async () => ({}), writePrefs: async p => { writes.push(p) }, onApplied })
     expect(writes).toEqual([{ experimental: true }])
     expect(providerFlagOn(env)).toBe(true)
-    expect(nativeExperimentalOn(env)).toBe(true)
+    expect(nativeExperimentalOn(env)).toBe(false) // central switch off (owner, 2026-12-01)
     expect(r.enabled).toBe(true)
-    expect(r.features.find(f => f.id === 'provider')!.on).toBe(true)
+    expect(r.features.find(f => f.id === 'provider')).toBeUndefined()
+  })
+
+  test('AGENTISTICS_PROVIDER=1 never makes the report announce the native runtime (on:true / switchable:true)', () => {
+    const r = buildExperimentalReport(true, { AGENTISTICS_PROVIDER: '1' })
+    expect(JSON.stringify(r)).not.toMatch(/provider|PROVIDER|Native runtime|Runtime nativo/)
   })
 
   test('disable: persists, removes only what the preference wrote, reports off', async () => {
@@ -78,7 +83,7 @@ describe('setExperimental — applies live, never restarts', () => {
     expect(nativeExperimentalOn(env)).toBe(false)
     expect(env[EXPERIMENTAL_APPLIED_ENV]).toBeUndefined()
     expect(r.enabled).toBe(false)
-    expect(r.features.find(f => f.id === 'provider')!.on).toBe(false)
+    expect(r.features.find(f => f.id === 'provider')).toBeUndefined()
   })
 
   test('no change is not written again', async () => {
