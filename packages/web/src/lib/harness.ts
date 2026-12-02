@@ -390,16 +390,16 @@ export const HARNESS_INFO: Record<SurfaceHarnessId, HarnessInfo> = {
   },
   hermes: {
     blurb: {
-      en: 'Hermes (Nous Research): sessions, tokens, cost, model, tools and active time, read from its local database.',
-      pt: 'Hermes (Nous Research): sessões, tokens, custo, modelo, ferramentas e tempo ativo, lidos do banco local dele.',
+      en: 'Hermes (Nous Research): sessions, tokens, cost, model, tools and active time, read from its local database. agentistics can also run it as a structured chat (ACP, hermes acp), from the Sessions page or with agentop session hermes. It has no terminal view.',
+      pt: 'Hermes (Nous Research): sessões, tokens, custo, modelo, ferramentas e tempo ativo, lidos do banco local dele. O agentistics também pode rodá-lo como chat estruturado (ACP, hermes acp), pela página Sessões ou com agentop session hermes. Não há visão de terminal.',
     },
     format: {
-      en: 'A SQLite database (state.db), opened read-only. Its layout was taken from Hermes source code and has not been checked against a real install yet.',
-      pt: 'Um banco SQLite (state.db), aberto somente para leitura. O formato foi tirado do código-fonte do Hermes e ainda não foi conferido numa instalação real.',
+      en: 'A SQLite database (state.db), opened read-only. Checked against a real install (schema 31) with a stub model; not yet against a paid provider.',
+      pt: 'Um banco SQLite (state.db), aberto somente para leitura. Conferido numa instalação real (schema 31) com um modelo falso; ainda não com um provedor pago.',
     },
     retention: {
-      en: 'Unknown: not measured on a live install.',
-      pt: 'Desconhecida: não medida em uma instalação real.',
+      en: 'Unknown: how long Hermes keeps its history has not been measured.',
+      pt: 'Desconhecida: não foi medido por quanto tempo o Hermes guarda o histórico.',
     },
     source: ['$HERMES_HOME/state.db (default ~/.hermes/state.db)'],
     contains: [
@@ -416,8 +416,23 @@ export const HARNESS_INFO: Record<SurfaceHarnessId, HarnessInfo> = {
         why: { en: 'Hermes does not record whether a tool call failed.', pt: 'O Hermes não registra se uma chamada de ferramenta falhou.' },
       },
       {
-        item: { en: 'Context gauge and git lines', pt: 'Medidor de contexto e linhas de git' },
-        why: { en: 'The database does not record the context window or the full set of line changes.', pt: 'O banco não registra a janela de contexto nem todas as linhas alteradas.' },
+        item: { en: 'Separate reasoning tokens', pt: 'Tokens de raciocínio separados' },
+        why: { en: 'Reasoning is already counted inside output and gets no number of its own.', pt: 'O raciocínio já é contado dentro da saída e não ganha um número próprio.' },
+      },
+      {
+        item: { en: 'Context gauge', pt: 'Medidor de contexto' },
+        why: {
+          en: 'The database does not record the context window. A running structured chat reports its context use live, but the web chat does not draw a meter for it yet.',
+          pt: 'O banco não registra a janela de contexto. Um chat estruturado em andamento informa o uso de contexto ao vivo, mas o chat da web ainda não desenha um medidor para ele.',
+        },
+      },
+      {
+        item: { en: 'Git lines', pt: 'Linhas de git' },
+        why: { en: 'The database does not record the full set of line changes.', pt: 'O banco não registra todas as linhas alteradas.' },
+      },
+      {
+        item: { en: 'Plan limits', pt: 'Limites do plano' },
+        why: { en: 'agentistics has no source for a Hermes plan limit.', pt: 'O agentistics não tem fonte para um limite de plano do Hermes.' },
       },
     ],
     note: {
