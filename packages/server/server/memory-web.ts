@@ -10,17 +10,7 @@
  * (`memory-service.ts`), so an answer is never staler than the journal.
  */
 import { createMemoryService, type MemoryService } from './memory-service'
-import { providerFlagOn } from './config'
-
-// The native gate's rule and sentence (`native-gate.ts` on fix/native-experimental-gate, which this
-// branch predates): ONE flag, the one `agentop experimental` command writes. When both branches meet,
-// this becomes `import { EXPERIMENTAL_REFUSAL, nativeExperimentalOn } from './native-gate'`.
-const EXPERIMENTAL_REFUSAL = {
-  error: 'experimental',
-  sentence: 'The native Agentistics harness is still in development and is not available in this version.',
-  sentencePt: 'O harness nativo do Agentistics ainda está em desenvolvimento e não está disponível nesta versão.',
-} as const
-const nativeExperimentalOn = () => providerFlagOn()
+import { EXPERIMENTAL_REFUSAL, nativeExperimentalOn } from './native-gate'
 
 export interface MemoryWebDeps {
   nativeOn: boolean

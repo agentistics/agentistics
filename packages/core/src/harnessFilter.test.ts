@@ -5,6 +5,10 @@ describe('distinctHarnesses', () => {
   it('lists each harness once, in canonical order, reading a missing one as claude', () => {
     expect(distinctHarnesses([{ harness: 'codex' }, {}, { harness: 'codex' }])).toEqual(['claude', 'codex'])
   })
+  it('does not enumerate native history as a selectable harness', () => {
+    expect(distinctHarnesses([{ harness: 'agentistics' }, { harness: 'opencode' }, { harness: 'hermes' }]))
+      .toEqual(['opencode', 'hermes'])
+  })
 })
 
 describe('filterByHarnesses', () => {

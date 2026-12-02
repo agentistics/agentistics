@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { handleMemoryRequest } from './memory-web'
+import { handleMemoryRequest, liveMemoryDeps } from './memory-web'
 import type { MemoryService } from './memory-service'
 
 const svc = {
@@ -19,5 +19,19 @@ describe('B6.6: /api/memory', () => {
   })
   test('experimental with the native harness', async () => {
     expect(await call('GET', '/api/memory', deps({ nativeOn: false }))).toMatchObject({ status: 403, body: { error: 'experimental' } })
+  })
+  test('RE-QA r3 F2: the live gate is the central one — the provider flag alone does not open it', async () => {
+    const before = process.env.AGENTISTICS_PROVIDER
+    process.env.AGENTISTICS_PROVIDER = '1'
+    try {
+      const d = await liveMemoryDeps()
+      expect(d.nativeOn).toBe(false)
+      for (const [method, path] of [['GET', '/api/memory'], ['DELETE', '/api/memory/mem_aaaaaaaa']] as const) {
+        expect(await call(method, path, { ...d, service: async () => svc })).toMatchObject({ status: 403, body: { error: 'experimental' } })
+      }
+    } finally {
+      if (before === undefined) delete process.env.AGENTISTICS_PROVIDER
+      else process.env.AGENTISTICS_PROVIDER = before
+    }
   })
 })

@@ -16,7 +16,7 @@ import type {
 import { groupMembers, isGroupMember, isGroupSubtask, legacyTaskId } from './task-model'
 import { conversationOwners, distinctConversations } from './task-conversations'
 import { isHistoricalRow } from './task-historical'
-import { isNativeRow, nativeRollupSession } from './task-native'
+import { harnessKeyOf, hiddenNativeNames, isNativeRow, scrubHiddenNativeComment, scrubHiddenNativeThread, nativeRollupSession, visibleSessionRows } from './task-native'
 import { rollupAttempt, type AttemptRollup, type RollupSession } from './task-rollup'
 import { scopedTaskStats, taskStats, type TaskStats } from './task-stats'
 import { sessionActivityOf, type SessionActivity } from './task-live-steps'
@@ -583,7 +583,8 @@ export function buildTaskList(o: {
         files: (o.files ?? []).filter(f => f.taskId === task.id).length,
         ...threadCounts(task.id, o.threads ?? []),
       },
-      harnesses: [...new Set(mine.map(r => r.harness))],
+      // A hidden native row is keyed '' (task-native.ts harnessKeyOf): spend, never a chip.
+      harnesses: [...new Set(mine.map(harnessKeyOf))].filter(Boolean),
       repos: reposOfRows(mine, o.metas),
     }
   })
@@ -613,6 +614,10 @@ export function buildTaskDetail(o: {
     .filter((m): m is SessionMeta => m !== undefined)
 
   const subtasks = effectiveSubtasks((o.subtasks ?? []).filter(s => s.taskId === o.task.id))
+  // A hidden native session signs nothing a reader sees: comments and threads are READ anonymised.
+  const hidden = hiddenNativeNames(o.rows)
+  const comments = hidden.size === 0 ? (o.comments ?? []) : (o.comments ?? []).map(c => scrubHiddenNativeComment(c, hidden))
+  const threads = hidden.size === 0 ? (o.threads ?? []) : (o.threads ?? []).map(t => scrubHiddenNativeThread(t, hidden))
   return {
     task: o.task,
     attempts: attemptViews(o.task, o.attempts, mine, o.metas, o.costOf),
@@ -641,7 +646,7 @@ export function buildTaskDetail(o: {
     //
     // It is the twin of the 2026-09-08 defect recorded on `rollupSessionsFor`, which was fixed in
     // the figures and left in the list standing next to them.
-    sessions: mine.map(r => {
+    sessions: visibleSessionRows(mine).map(r => {
       const meta = r.conversationId ? o.metas.get(r.conversationId) ?? null : null
       return {
         id: r.id,
@@ -674,12 +679,12 @@ export function buildTaskDetail(o: {
       }
     }),
     // Newest last, the way a conversation reads.
-    comments: [...(o.comments ?? [])].sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+    comments: [...comments].sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
     commentThreads: commentsByTarget(
-      o.comments ?? [],
+      comments,
       [...(o.subtasks ?? [])].sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
     ),
-    threads: [...(o.threads ?? [])].sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+    threads: [...threads].sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
     subtasks: [...subtasks].sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
     files: [...(o.files ?? [])].sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
     subtaskRollups: subtaskViews(o.task, subtasks, mine, o.metas, o.costOf),

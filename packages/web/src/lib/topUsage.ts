@@ -1,5 +1,5 @@
-import { canonicalProjectPath, calcCost, sessionCostUSD, sessionModelUsage, sessionTokenTotal } from '@agentistics/core'
-import type { SessionMeta } from '@agentistics/core'
+import { anonymousUsageSession, canonicalProjectPath, calcCost, sessionCostUSD, sessionModelUsage, sessionTokenTotal } from '@agentistics/core'
+import type { HistoricalUsage, SessionMeta } from '@agentistics/core'
 
 /** What the podium is ranked by. Cost answers "where is the money", tokens "where is the volume",
  *  sessions "where do I actually spend my days" — and they routinely disagree, which is the point
@@ -73,9 +73,11 @@ export function rankTop(
   dim: TopDimension,
   metric: TopMetric,
   limit = 3,
+  /** Hidden historical spend: counted in a PROJECT's or REPOSITORY's amounts, never as a session. */
+  historicalUsage: readonly HistoricalUsage[] = [],
 ): TopResult {
   const acc = new Map<string, TopEntry>()
-  for (const s of sessions) {
+  const add = (s: SessionMeta, countsAsSession: number) => {
     for (const c of contributions(s, dim)) {
       const e = acc.get(c.key) ?? { key: c.key, cost: 0, costByHarness: {}, tokens: 0, sessions: 0 }
       e.cost += c.cost
@@ -84,10 +86,12 @@ export function rankTop(
       e.tokens += c.tokens
       // A session spanning two models counts once for each: the question is how many sessions
       // touched that model, and a session that used both really did touch both.
-      e.sessions += 1
+      e.sessions += countsAsSession
       acc.set(c.key, e)
     }
   }
+  for (const s of sessions) add(s, 1)
+  if (dim === 'project' || dim === 'repo') for (const fact of historicalUsage) add(anonymousUsageSession(fact), 0)
 
   const all = [...acc.values()]
   const value = (e: TopEntry): number => (metric === 'cost' ? e.cost : metric === 'tokens' ? e.tokens : e.sessions)

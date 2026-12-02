@@ -6,6 +6,8 @@
  * provides it AND `nativeExperimental` — the same rule as the web. An older server that does not say
  * reads as hidden. Opening one opens its chat in the web app: the conversation lives there.
  */
+import { nativeVisibleFrom } from '@agentistics/core'
+
 export type NativeActivity = 'working' | 'waiting-approval' | 'waiting' | 'exited'
 
 export interface NativeRow {
@@ -17,11 +19,13 @@ export interface NativeRow {
   updatedAt: string
 }
 
-/** The web's own rule (`nativeRuntimeFrom`). */
+/**
+ * The web's own rule, read through core's `nativeVisibleFrom` — which also applies the central
+ * `NATIVE_HARNESS_ENABLED` switch (owner, 2026-12-01: the native harness is off and not visible).
+ * Never a copy of the rule: a copy is how the editor kept listing native sessions after the switch.
+ */
 export function nativeVisible(status: unknown): boolean {
-  if (!status || typeof status !== 'object') return false
-  const s = status as { present?: unknown; nativeExperimental?: unknown; manifest?: { provides?: { nativeRuntime?: unknown } } }
-  return s.present === true && s.manifest?.provides?.nativeRuntime === true && s.nativeExperimental === true
+  return nativeVisibleFrom(status)
 }
 
 const ACTIVITIES: ReadonlySet<string> = new Set(['working', 'waiting-approval', 'waiting', 'exited'])

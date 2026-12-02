@@ -17,7 +17,7 @@ import type { SessionMeta } from '@agentistics/core'
 import { sessionTokens } from '@agentistics/core'
 import { isClosed, type Task } from './task-model'
 import type { Bucket } from './task-stats'
-import { isNativeRow } from './task-native'
+import { harnessKeyOf, isNativeRow, visibleSessionRows } from './task-native'
 import type { BoardRow } from './types'
 import { conversationOwners, distinctConversations } from './task-conversations'
 import { rowsOfTask } from './task-report'
@@ -176,8 +176,10 @@ export function buildBoardOverview(o: {
     // times: measured on a live board, the overview read 13.110.140.051 tokens where the
     // deliveries under it summed to 2.493.697.631.
     const mine = distinctConversations(rowsOfTask(task, o.rows, owners))
-    totalSessions += mine.length
-    sessionsPer.push(mine.length)
+    // A hidden native session is spend (summed below), never a counted session.
+    const listedCount = visibleSessionRows(mine).length
+    totalSessions += listedCount
+    sessionsPer.push(listedCount)
 
     let taskCost: number | null = null
     const taskByHarness: Record<string, number> = {}
@@ -190,7 +192,8 @@ export function buildBoardOverview(o: {
         if (!u) continue
         if (u.costUSD !== null) {
           taskCost = (taskCost ?? 0) + u.costUSD
-          taskByHarness[r.harness] = (taskByHarness[r.harness] ?? 0) + u.costUSD
+          const key = harnessKeyOf(r) // '' while hidden: in the total, under no harness name
+          taskByHarness[key] = (taskByHarness[key] ?? 0) + u.costUSD
         }
         taskRounds = (taskRounds ?? 0) + u.rounds
         if (u.tokens !== null) totalTokens = (totalTokens ?? 0) + u.tokens
@@ -199,7 +202,8 @@ export function buildBoardOverview(o: {
           m.set(key, { sessions: cur.sessions + 1, tokens: u.tokens === null ? cur.tokens : (cur.tokens ?? 0) + u.tokens })
         }
         if (u.model) bumpNative(models, u.model)
-        bumpNative(harnesses, r.harness)
+        // A hidden native row (harness '') stays in the totals but never ranks as a harness.
+        if (harnessKeyOf(r)) bumpNative(harnesses, harnessKeyOf(r))
         continue
       }
       const meta = r.conversationId ? o.metas.get(r.conversationId) : undefined

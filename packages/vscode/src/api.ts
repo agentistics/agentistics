@@ -194,8 +194,8 @@ export class AgentopClient {
     try {
       const res = await fetch(this.url('/api/data'), { signal: AbortSignal.timeout(DATA_TIMEOUT_MS) })
       if (!res.ok) return null
-      const data = await res.json() as { sessions?: SessionMeta[] }
-      return todayTotals(data.sessions ?? [], now)
+      const data = await res.json() as { sessions?: SessionMeta[]; historicalUsage?: import('@agentistics/core').HistoricalUsage[] }
+      return todayTotals(data.sessions ?? [], now, data.historicalUsage)
     } catch {
       return null
     }

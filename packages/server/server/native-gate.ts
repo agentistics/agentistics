@@ -1,8 +1,8 @@
 /**
  * native-gate.ts — the NATIVE harness and the model PROVIDERS are experimental (owner decision,
- * 2026-10-03): visible and usable only with the experimental flag on (`agentop experimental enable`,
- * which writes `AGENTISTICS_PROVIDER=1` at boot — `applyExperimental`; an explicit variable still
- * decides, as for every row of `EXPERIMENTAL_FEATURES`). ONE reading, here, for every surface:
+ * 2026-10-03): visible and usable only when the central harness switch and experimental flag are on
+ * (`agentop experimental enable` writes `AGENTISTICS_PROVIDER=1` at boot — `applyExperimental`).
+ * ONE reading, here, for every surface:
  *
  * - the engine's native and provider routes answer 403 `experimental` (an engine that is present but
  *   gated — never the 404 `engine-absent` of a community build);
@@ -10,6 +10,7 @@
  * - the projection query hides the native harness's figures (`agentistics`) and refuses to be asked
  *   for them by name.
  */
+import { nativeHarnessVisible } from '@agentistics/core'
 import { providerFlagOn } from './config'
 
 /** The native runtime's harness id in the journal and the projections. */
@@ -19,7 +20,7 @@ export const NATIVE_HARNESS = 'agentistics'
 export const NATIVE_PREFIXES = ['/api/runtime/sessions', '/api/provider'] as const
 
 export function nativeExperimentalOn(env: Record<string, string | undefined> = process.env): boolean {
-  return providerFlagOn(env)
+  return nativeHarnessVisible(providerFlagOn(env))
 }
 
 export function flowsExperimentalOn(env: Record<string, string | undefined> = process.env): boolean {

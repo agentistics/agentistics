@@ -7,6 +7,7 @@
  * the second would tell a community user the documentation is wrong.
  */
 import type { EngineCommand, EngineStatus } from '@agentistics/engine-api'
+import { nativeHarnessVisible } from '@agentistics/core'
 import { cliStrings, ENGINE_VERB_HELP, ENGINE_VERBS, type CliLang, type EngineVerb } from '../cli-i18n'
 import { EXPERIMENTAL_SENTENCE, flowsExperimentalOn, nativeExperimentalOn } from '../native-gate'
 
@@ -39,11 +40,16 @@ export function resolveEngineVerb(
   if (!status.present && FLOW_VERBS.includes(verb) && status.reason === 'community-build') {
     return { refuse: lang === 'pt' ? 'fluxos exigem o build oficial' : 'flows require the official build' }
   }
+  // The hidden native harness is not advertised by a build that does not carry it: no "official
+  // build", no download link, no word about what the verb would run.
+  if (!status.present && !nativeHarnessVisible(nativeOn) && NATIVE_VERBS.includes(verb)) {
+    return { refuse: lang === 'pt' ? `\`agentop ${verb}\` não está disponível nesta versão.` : `\`agentop ${verb}\` is not available in this version.` }
+  }
+  if (!status.present) return { refuse: s.engineVerbAbsent(verb, status.reason) }
   // `code` and `provider` ARE the native harness and the providers: experimental (owner decision
   // 2026-10-03), refused in one sentence naming the command that turns them on. `ingest` is not.
-  if (!nativeOn && NATIVE_VERBS.includes(verb)) return { refuse: EXPERIMENTAL_SENTENCE[lang] }
+  if (!nativeHarnessVisible(nativeOn) && NATIVE_VERBS.includes(verb)) return { refuse: EXPERIMENTAL_SENTENCE[lang] }
   if (!flowsOn && FLOW_VERBS.includes(verb)) return { refuse: lang === 'pt' ? 'experimental desligado: AGENTISTICS_FLOWS' : 'experimental disabled: AGENTISTICS_FLOWS' }
-  if (!status.present) return { refuse: s.engineVerbAbsent(verb, status.reason) }
   const cmd = commands.find(c => c.verb === verb)
   return cmd ? { run: cmd } : { refuse: s.engineVerbNotProvided(verb) }
 }
@@ -90,7 +96,7 @@ export function engineHelpLines(commands: readonly EngineCommand[] | null, nativ
   for (const verb of ENGINE_VERBS) {
     // `code` and `provider` are the experimental native harness: with the flag off they are not
     // documented here at all, exactly as before v2.103 (the verb still answers, in its sentence).
-    if (!nativeOn && NATIVE_VERBS.includes(verb)) continue
+    if (!nativeHarnessVisible(nativeOn) && NATIVE_VERBS.includes(verb)) continue
     if (!flowsOn && FLOW_VERBS.includes(verb)) continue
     const cmd = commands?.find(c => c.verb === verb)
     if (!cmd && MAINTAINER_VERBS.includes(verb)) continue

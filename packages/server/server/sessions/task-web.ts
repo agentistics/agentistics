@@ -23,7 +23,8 @@ import { planLiveReplyRead } from './live-fleet-plan'
 import { writeStatusStageMirror } from './status-stage-sync'
 import { conversationOwners } from './task-conversations'
 import { historicalLinkId, nativeLinkId, type HistoricalSession, type NativeSessionLink, type NativeSessionUsage } from './task-model'
-import { sanitizeNativeUsage } from './task-native'
+import { sanitizeNativeUsage, scrubHiddenNativeEvents } from './task-native'
+import { nativeExperimentalOn } from '../native-gate'
 import { planConversationFiling } from './task-historical'
 import { normalizeTaskRepo } from './task-repo'
 import { buildTaskDetail, buildTaskList, findTask, rowsOfTask, subtaskHasSession } from './task-report'
@@ -708,7 +709,8 @@ export async function taskActivity(o: { ref?: string; limit?: number } = {}): Pr
   const task = o.ref ? findTask(o.ref, w.book.tasks) : null
   if (o.ref && !task) return []
   const all = task ? w.book.events.filter(e => e.taskId === task.id) : w.book.events
-  const newestFirst = [...all].reverse()
+  const shown = nativeExperimentalOn()
+  const newestFirst = scrubHiddenNativeEvents(all, w.book.nativeSessions, shown).reverse()
   return o.limit !== undefined ? newestFirst.slice(0, Math.max(0, o.limit)) : newestFirst
 }
 
@@ -2250,6 +2252,8 @@ export async function fileNativeSession(o: {
 /** Where a native session is filed — task id, title and subtask — or null when it is not. */
 export async function nativeFilingOf(sessionId: string): Promise<{ taskId: string; taskTitle: string; subtaskId?: string } | null> {
   if (!NATIVE_SESSION_ID.test(sessionId)) return null
+  // Hidden harness: no surface may place a native session on a task (owner, 2026-12-01).
+  if (!nativeExperimentalOn()) return null
   const w = await loadTaskWorld()
   const link = w.book.nativeSessions.find(n => n.sessionId === sessionId)
   const task = link ? w.book.tasks.find(t => t.id === link.taskId) : undefined
@@ -2266,6 +2270,8 @@ export async function nativeFilingOf(sessionId: string): Promise<{ taskId: strin
 export async function nativeFilingsAll(): Promise<Record<string, { taskId: string; taskTitle: string; subtaskId?: string; costUSD?: number; tokens?: number }>> {
   const w = await loadTaskWorld()
   const out: Record<string, { taskId: string; taskTitle: string; subtaskId?: string; costUSD?: number; tokens?: number }> = {}
+  // Hidden harness: no native row exists on any surface, so there is nothing to annotate.
+  if (!nativeExperimentalOn()) return out
   for (const link of w.book.nativeSessions) {
     const task = w.book.tasks.find(t => t.id === link.taskId)
     if (!task) continue

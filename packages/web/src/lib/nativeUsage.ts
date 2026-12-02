@@ -8,6 +8,7 @@
  * A machine without projections (the flag off) answers 404/409: no card, not a zero.
  */
 import { useEffect, useState } from 'react'
+import { nativeHarnessVisible } from '@agentistics/core'
 import { nativeRuntimeFrom } from './nativeSession'
 import { onEngineCapsInvalidated } from './engineCapsBus'
 
@@ -89,7 +90,8 @@ export function nativeUsageOf(body: { groups?: MetricsGroupWire[] } | null | und
  * or the flag off (owner decision 2026-10-03) — there is no card, whatever the journal holds.
  */
 export function nativeCard(engine: boolean, usage: NativeUsage | null): { show: boolean; usage: NativeUsage | null } {
-  return { show: engine, usage: engine ? usage : null }
+  const show = nativeHarnessVisible(engine)
+  return { show, usage: show ? usage : null }
 }
 
 /** The card's data, refreshed once a minute. */
@@ -105,10 +107,12 @@ export function useNativeUsage(): { show: boolean; usage: NativeUsage | null } {
         if (e.ok) engine = nativeRuntimeFrom(await e.json())
       } catch { /* engine unknown: treated as absent */ }
       let usage: NativeUsage | null = null
-      try {
-        const res = await fetch(NATIVE_USAGE_URL, { cache: 'no-store' })
-        if (res.ok) usage = nativeUsageOf(await res.json())
-      } catch { /* no projections: no rows */ }
+      if (engine) {
+        try {
+          const res = await fetch(NATIVE_USAGE_URL, { cache: 'no-store' })
+          if (res.ok) usage = nativeUsageOf(await res.json())
+        } catch { /* no projections: no rows */ }
+      }
       if (alive) setState({ engine, usage })
     }
     void load()
