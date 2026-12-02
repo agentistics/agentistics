@@ -390,8 +390,8 @@ export const HARNESS_INFO: Record<SurfaceHarnessId, HarnessInfo> = {
   },
   hermes: {
     blurb: {
-      en: 'Hermes (Nous Research): sessions, tokens, cost, model, tools and active time, read from its local database. agentistics can also run it as a structured chat (ACP, hermes acp), from the Sessions page or with agentop session hermes. It has no terminal view.',
-      pt: 'Hermes (Nous Research): sessões, tokens, custo, modelo, ferramentas e tempo ativo, lidos do banco local dele. O agentistics também pode rodá-lo como chat estruturado (ACP, hermes acp), pela página Sessões ou com agentop session hermes. Não há visão de terminal.',
+      en: 'Hermes (Nous Research): sessions, tokens, cost, model, tools and active time, read from its local database. agentistics can also run it as a structured chat (ACP, hermes acp), from the Sessions page or with agentop session hermes --bg. It has no terminal view.',
+      pt: 'Hermes (Nous Research): sessões, tokens, custo, modelo, ferramentas e tempo ativo, lidos do banco local dele. O agentistics também pode rodá-lo como chat estruturado (ACP, hermes acp), pela página Sessões ou com agentop session hermes --bg. Não há visão de terminal.',
     },
     format: {
       en: 'A SQLite database (state.db), opened read-only. Checked against a real install (schema 31) with a stub model; not yet against a paid provider.',
