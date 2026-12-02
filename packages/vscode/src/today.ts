@@ -25,7 +25,7 @@
  * not slightly low, it is off by roughly 300x while the cost beside it disagrees by 10x.
  */
 
-import { cutSessionUsage, sessionCostUSD, sessionTokenTotal, type SessionMeta } from '@agentistics/core'
+import { cutSessionUsage, sessionCostUSD, sessionTokenTotal, type SessionMeta, type HistoricalUsage } from '@agentistics/core'
 
 export interface TodayTotals {
   costUSD: number
@@ -38,7 +38,7 @@ export function dayKey(now: Date): string {
   return now.toISOString().slice(0, 10)
 }
 
-export function todayTotals(sessions: readonly SessionMeta[], now: Date): TodayTotals {
+export function todayTotals(sessions: readonly SessionMeta[], now: Date, historicalUsage: readonly HistoricalUsage[] = []): TodayTotals {
   const key = dayKey(now)
   let costUSD = 0
   let tokens = 0
@@ -62,6 +62,11 @@ export function todayTotals(sessions: readonly SessionMeta[], now: Date): TodayT
     const measuredTokens = sessionTokenTotal(day)
     if (measuredTokens !== undefined) tokens += measuredTokens
     costUSD += sessionCostUSD(day) ?? 0
+  }
+  if (historicalUsage.length) {
+    const history = todayTotals(historicalUsage as SessionMeta[], now)
+    costUSD += history.costUSD
+    tokens += history.tokens
   }
   return { costUSD, tokens, sessions: count }
 }

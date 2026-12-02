@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { NATIVE_HARNESS_ENABLED } from '@agentistics/core'
 import {
   NATIVE_HARNESS_ID,
   approveUrl,
@@ -19,7 +20,8 @@ import { stepReady, toWizardHarness, type WizardDraft } from './wizardSteps'
 
 describe('nativeRuntimeFrom — the engine gate (GET /api/engine)', () => {
   test('only a present engine that provides the native runtime, with the experimental flag on, opens it', () => {
-    expect(nativeRuntimeFrom({ present: true, nativeExperimental: true, manifest: { provides: { nativeRuntime: true } } })).toBe(true)
+    expect(NATIVE_HARNESS_ENABLED).toBe(false)
+    expect(nativeRuntimeFrom({ present: true, nativeExperimental: true, manifest: { provides: { nativeRuntime: true } } })).toBe(false) // central switch off
     // v2.101.0's answer (no flag field): hidden — the native harness is experimental.
     expect(nativeRuntimeFrom({ present: true, manifest: { provides: { nativeRuntime: true } } })).toBe(false)
     expect(nativeRuntimeFrom({ present: true, nativeExperimental: false, manifest: { provides: { nativeRuntime: true } } })).toBe(false)
@@ -44,8 +46,8 @@ describe('the native harness in the wizard', () => {
     const base = [{ id: 'claude', label: 'Claude Code', modelSuggestions: [], supportsModel: true, efforts: [] }]
     expect(withNativeHarness(base, false, [])).toEqual(base)
     const withIt = withNativeHarness(base, true, [])
-    expect(withIt!.map(h => h.id)).toEqual(['claude', NATIVE_HARNESS_ID])
-    expect(withNativeHarness(withIt, true, [])!.filter(h => h.id === NATIVE_HARNESS_ID)).toHaveLength(1)
+    expect(withIt!.map(h => h.id)).toEqual(['claude'])
+    expect(withNativeHarness(withIt, true, [])!.filter(h => h.id === NATIVE_HARNESS_ID)).toHaveLength(0)
     expect(withNativeHarness(null, true, [])).toBeNull()
   })
 

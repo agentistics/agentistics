@@ -2391,11 +2391,13 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     // Where a NATIVE session is filed (UI follow-up 2): the native session page's filing control reads
     // it — a native session has no fleet row to carry its task name.
     if (url.pathname === '/api/tasks/native-filing' && req.method === 'GET') {
+      { const { nativeGateRefusal, nativeExperimentalOn } = await import('./native-gate'); const g = nativeGateRefusal(url.pathname, nativeExperimentalOn()); if (g) return json(g.body, g.status) }
       const { nativeFilingOf } = await import('./sessions/task-web')
       return json({ filing: await nativeFilingOf(url.searchParams.get('session') ?? '') })
     }
     // Every native session's note (the session menu's Note, `native-notes.ts`) — the web's native rows read it.
     if (url.pathname === '/api/fleet/native-notes' && req.method === 'GET') {
+      { const { nativeGateRefusal, nativeExperimentalOn } = await import('./native-gate'); const g = nativeGateRefusal(url.pathname, nativeExperimentalOn()); if (g) return json(g.body, g.status) }
       const { readNativeNotes } = await import('./sessions/native-notes')
       return json({ notes: await readNativeNotes(AGENTISTICS_DATA_DIR) })
     }
@@ -2420,6 +2422,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     }
     // Every native session's filing at once (UI.UNIFY) — the fleet list's native rows read it.
     if (url.pathname === '/api/tasks/native-filings' && req.method === 'GET') {
+      { const { nativeGateRefusal, nativeExperimentalOn } = await import('./native-gate'); const g = nativeGateRefusal(url.pathname, nativeExperimentalOn()); if (g) return json(g.body, g.status) }
       const { nativeFilingsAll } = await import('./sessions/task-web')
       return json({ filings: await nativeFilingsAll() })
     }

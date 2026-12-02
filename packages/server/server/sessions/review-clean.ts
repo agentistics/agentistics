@@ -6,6 +6,8 @@ import { loadTaskWorld } from './task-source'
 import { newCommentId, type TaskComment } from './task-model'
 import { ownerIntent } from '../flows/owner-intent'
 import { unattributedContext } from '../delivery/guard'
+import { nativeExperimentalOn } from '../native-gate'
+import { hiddenNativeNames, isHiddenNativeIdentity, isHiddenNativeRow, scrubHiddenNativeComment } from './task-native'
 
 export interface ReviewCleanEntry {
   taskId: string; taskTitle: string; subtaskId: string | null; subtaskTitle: string | null; status: string
@@ -34,6 +36,11 @@ export async function buildReviewCleanPlan(): Promise<ReviewCleanPlan> {
   const world = await loadTaskWorld()
   const records = await (async () => { try { return (await (await import('../delivery/store')).createDeliveryStore().read()).deliveries } catch { return {} } })()
   const entries: ReviewCleanEntry[] = []
+  // The plan is printed (--json, --out): it names no hidden native session, title or ses_ id. The
+  // DECISION still counts its work (spend is work); only what the plan shows is anonymous (RE-QA r6).
+  const shown = nativeExperimentalOn()
+  const names = shown ? new Set<string>() : hiddenNativeNames(world.rollupRows)
+  const visibleId = (r: Parameters<typeof isHiddenNativeRow>[0]) => shown || (!isHiddenNativeRow(r) && !isHiddenNativeIdentity(names, r.id))
   for (const task of world.book.tasks) {
     const subs = world.book.subtasks.filter(s => s.taskId === task.id)
     const pieces = subs.length ? subs.map(sub => ({ sub, status: sub.status, title: sub.title })) : [{ sub: null, status: task.status, title: task.title }]
@@ -43,8 +50,8 @@ export async function buildReviewCleanPlan(): Promise<ReviewCleanPlan> {
       const sessions = world.rollupRows.filter(r => r.taskId === task.id && (subtaskId === null || r.subtaskId === subtaskId))
       const comments = world.book.comments.filter(c => c.taskId === task.id && (c.subtaskId ?? null) === subtaskId)
       entries.push({ taskId: task.id, taskTitle: task.title, subtaskId, subtaskTitle: piece.sub?.title ?? null, status: piece.status, conversationIds: [],
-        text: [task.detail, piece.sub?.notes, ...comments.map(c => c.body)].filter(Boolean).join('\n\n'), sessionIds: sessions.map(s => s.id),
-        comments: comments.map(c => ({ id: c.id, author: c.author, body: c.body, createdAt: c.createdAt })), record: subtaskId ? records[subtaskId] ?? null : records[task.id] ?? null,
+        text: [task.detail, piece.sub?.notes, ...comments.map(c => c.body)].filter(Boolean).join('\n\n'), sessionIds: sessions.filter(visibleId).map(s => s.id),
+        comments: comments.map(c => shown ? c : scrubHiddenNativeComment(c, names)).map(c => ({ id: c.id, author: c.author, body: c.body, createdAt: c.createdAt })), record: subtaskId ? records[subtaskId] ?? null : records[task.id] ?? null,
         action: 'report-only', reason: 'pending classification' })
       const entry = entries.at(-1)!
       const record = entry.record as any

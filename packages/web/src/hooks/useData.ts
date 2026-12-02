@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef, startTransition } fr
 import { accumulateUsageCost, hasModelCost } from '@agentistics/core'
 import { activeInDays, activeInWindow, countsByDay, countsInDays, dayKey, daysBetween, expandHours, MAX_RANGE_DAYS, sliceSession, workedDays, type DayUsage } from '../lib/sessionDaySlice'
 import type { AppData, Filters, DateRange, AgentInvocation, SurfaceHarnessId, SessionMeta, TokenBreakdown } from '@agentistics/core'
-import { applyDataPatch, type DataPatch, calcStreak, calcCost, canonicalProjectPath, cutSessionUsage, sessionModelUsage, sessionCostUSD, unpricedTokens, getModelPrice, MODEL_PRICING, withoutHiddenNative, surfaceHarnesses, NATIVE_HARNESS_ID, HARNESS_CAPABILITIES, filterByHarnesses, distinctHarnesses, mergeStatsCaches, repoShortName, EMPTY_TOKENS, addTokens, sessionTokens, sessionTokenTotal, sumTokens, totalTokens, usageTokenTotal, usageTokens } from '@agentistics/core'
+import { anonymousUsageSession, applyDataPatch, type DataPatch, calcStreak, calcCost, canonicalProjectPath, cutSessionUsage, sessionModelUsage, sessionCostUSD, unpricedTokens, getModelPrice, MODEL_PRICING, withoutHiddenNative, surfaceHarnesses, NATIVE_HARNESS_ID, HARNESS_CAPABILITIES, filterByHarnesses, distinctHarnesses, mergeStatsCaches, repoShortName, EMPTY_TOKENS, addTokens, sessionTokens, sessionTokenTotal, sumTokens, totalTokens, usageTokenTotal, usageTokens } from '@agentistics/core'
 import { startOfDay, endOfDay, subDays, isAfter, isBefore, parseISO, format, differenceInCalendarDays, addDays, getDay } from 'date-fns'
 import { makeTagFilter, type TagDef } from '../lib/tagMatch'
 import { eventStream, subscribeEvent } from '../lib/eventStream'
@@ -2137,6 +2137,25 @@ export function computeDerivedStats(
       }
     }
 
+    // Anonymous history belongs to totals only. A harness/tag/live selection asks for visible
+    // sessions instead. Retain the recorded date/project/model scope without creating a row/chip.
+    const historical = !harnessActive && !filters.harness && !activeOnly
+      ? (data.historicalUsage ?? []).filter(s => inDateRange(s)
+        && (!tagMatches || tagMatches(anonymousUsageSession(s)))
+        && (!projectFiltered || inProjects(projectSet, s.project_path))
+        && (!repoFiltered || repoSet.has(s.git_remote || ''))
+        && (!modelSet || !!s.model && modelSet.has(s.model)))
+        .map(s => {
+          const cut = rangeBounded ? sliceSession(s as SessionMeta, rangeDays) : null
+          return cut ? cutSessionUsage(s, cut) : s
+        })
+      : []
+    for (const usage of historical) {
+      totalCostUSD += sessionCostUSD(usage) ?? 0
+      totalTokensAll += totalTokens(sessionTokens(usage))
+      unpricedTokensAll += unpricedTokens(usage)
+    }
+
     // Exact by construction: Σ(days) + undated === totalCostUSD, whichever fork ran. A NEGATIVE
     // residue means the daily series reports MORE than the cumulative total it is supposed to
     // decompose — the two local sources contradicting each other, not merely disagreeing about
@@ -2245,23 +2264,36 @@ export function computeDerivedStats(
     }
 
     const repoStatsMap: Record<string, RepoStat> = {}
-    for (const s of filteredSessions) {
+    const repoCardOf = (s: Pick<SessionMeta, 'git_remote' | 'project_path'>): RepoStat => {
       const linked = !!s.git_remote
       // Linked sessions group by remote; unlinked sessions group per project folder so each
       // shows up as its own card (folder name + path), never lumped into one bucket.
       const key = linked ? s.git_remote! : `folder:${s.project_path || 'Unknown'}`
-      let r = repoStatsMap[key]
-      if (!r) {
-        r = repoStatsMap[key] = {
-          id: key, remote: linked ? s.git_remote! : '', linked, name: '', path: '',
-          sessions: 0, messages: 0, tools: 0, costUSD: 0, costByHarness: {},
-          inputTokens: 0, outputTokens: 0, tokens: EMPTY_TOKENS,
-          gitCommits: 0, linesAdded: 0, linesRemoved: 0, filesModified: 0,
-          harnesses: [],
-          firstActive: '', lastActive: '', activityByDay: {},
-          _harnesses: new Set<SurfaceHarnessId>(), _paths: {},
-        }
+      return repoStatsMap[key] ??= {
+        id: key, remote: linked ? s.git_remote! : '', linked, name: '', path: '',
+        sessions: 0, messages: 0, tools: 0, costUSD: 0, costByHarness: {},
+        inputTokens: 0, outputTokens: 0, tokens: EMPTY_TOKENS,
+        gitCommits: 0, linesAdded: 0, linesRemoved: 0, filesModified: 0,
+        harnesses: [],
+        firstActive: '', lastActive: '', activityByDay: {},
+        _harnesses: new Set<SurfaceHarnessId>(), _paths: {},
       }
+    }
+    // The hidden historical spend of a repository: amounts only — no session, harness or activity.
+    // Its slice is keyed `''`, which no plan factor covers (the board's own convention).
+    for (const fact of historical) {
+      const r = repoCardOf(fact)
+      if (fact.project_path) r._paths[fact.project_path] ??= 0
+      const cost = repoSessionCostUSD(anonymousUsageSession(fact))
+      r.costUSD += cost
+      const byHarness = (r.costByHarness ??= {})
+      byHarness[''] = (byHarness[''] ?? 0) + cost
+      r.inputTokens += fact.input_tokens ?? 0
+      r.outputTokens += fact.output_tokens ?? 0
+      r.tokens = addTokens(r.tokens, sessionTokens(fact))
+    }
+    for (const s of filteredSessions) {
+      const r = repoCardOf(s)
       if (s.project_path) r._paths[s.project_path] = (r._paths[s.project_path] ?? 0) + 1
       r.sessions++
       r.messages += (s.user_message_count ?? 0)
@@ -2337,7 +2369,7 @@ export function computeDerivedStats(
      * that used to write `derived.inputTokens + derived.outputTokens` — the header counter, the
      * comparison sides, the totals panel — reads this instead.
      */
-    const tokenTotals: TokenBreakdown = sumTokens(Object.values(filteredModelUsage).map(usageTokens))
+    const tokenTotals: TokenBreakdown = sumTokens([...Object.values(filteredModelUsage).map(usageTokens), ...historical.map(sessionTokens)])
 
     const blended = blendedCostPerToken(globalModelUsage)
     // The cache figures (hit rate, savings, per model): one function, shared with the projected
@@ -2403,12 +2435,15 @@ export function computeDerivedStats(
       linesAdded,
       linesRemoved,
       filesModified,
-      inputTokens,
-      outputTokens,
+      // @tokens-intentional: the conversational pair only (never labelled "tokens"); the full total is `tokenTotals`.
+      inputTokens: inputTokens + historical.reduce((n, s) => n + (s.input_tokens ?? 0), 0),
+      outputTokens: outputTokens + historical.reduce((n, s) => n + (s.output_tokens ?? 0), 0),
       hourCounts,
       hourMeta,
       projectStats,
       repoStats,
+      /** Hidden historical spend in the current scope — amounts for per-project/repo rankings, never rows. */
+      historicalUsage: historical,
       filteredSessions,
       filteredDailyActivity,
       longestSession,

@@ -14,11 +14,12 @@
  *
  * ## The gate
  *
- * Shown only when `GET /api/engine` says an engine is present AND provides the native runtime — a
- * community build has none, and an entry that can only fail is not an option.
+ * Shown only when the central user-facing switch is on and `GET /api/engine` says an engine is
+ * present AND provides the native runtime — a community build has none, and an entry that can only
+ * fail is not an option.
  */
 
-import { nativeVisibleFrom } from '@agentistics/core'
+import { nativeHarnessVisible, nativeVisibleFrom } from '@agentistics/core'
 import type { HarnessAnswer } from './wizardSteps'
 
 export const NATIVE_HARNESS_ID = 'agentistics'
@@ -59,7 +60,7 @@ export function withNativeHarness(
   models: { id: string; label: string }[],
 ): HarnessAnswer[] | null {
   if (harnesses === null) return null
-  if (!nativeRuntime) return harnesses
+  if (!nativeHarnessVisible(nativeRuntime)) return harnesses
   return [...harnesses.filter(h => h.id !== NATIVE_HARNESS_ID), nativeHarnessAnswer(models)]
 }
 

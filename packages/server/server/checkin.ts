@@ -7,6 +7,8 @@ import { readRegistry as realReadRegistry } from './sessions/registry'
 import { readRolesDoc as realReadRolesDoc, roleOfRow as realRoleOfRow } from './sessions/session-roles'
 import { readFleet as realReadFleet, runFleetAction as realRunFleetAction } from './sessions/fleet-web'
 import { loadTaskWorld as realLoadTaskWorld } from './sessions/task-source'
+import { scrubHiddenNativeEvents } from './sessions/task-native'
+import { nativeExperimentalOn } from './native-gate'
 import { newEventId as realNewEventId, type TaskEvent } from './sessions/task-model'
 import { sseEncoder, sseClients as realSseClients } from './sse'
 import { planBudget, planPace, parseAwayState, sessionAwayState, windowRenewed, type HarnessId, type PlanLimits, type PlanBudget, type PlanPace } from '@agentistics/core'
@@ -85,7 +87,11 @@ export function checkinAccountLimits(limits: readonly PlanLimits[], budgets: rea
   return checkinLimitInputs(rows.map(r => r.l), now, rows.map(r => r.budget))
 }
 
-const defaultCheckinActivity: CheckinDeps['readCheckinActivity'] = async (_since, leader) => checkinActivity((await deps.loadTaskWorld()).book.events, leader)
+const defaultCheckinActivity: CheckinDeps['readCheckinActivity'] = async (_since, leader) => {
+  // RE-QA r3 F1: a check-in report is a surface too — the hidden native harness is not named in it.
+  const { book } = await deps.loadTaskWorld()
+  return checkinActivity(scrubHiddenNativeEvents(book.events, book.nativeSessions ?? [], nativeExperimentalOn()), leader)
+}
 
 const defaultDeps: CheckinDeps = {
   readPreferences: realReadPreferences,

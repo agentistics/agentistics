@@ -104,7 +104,7 @@ import { formatBytes, layerTotal, retainedTotal } from './backup/backup-size'
 import { lastBackup, lastPerHarness, lastBackupRun, loadBackupHistory } from './backup/backup-store'
 import { scheduleStatus } from './backup/schedule'
 import { loadConsolidated } from './consolidate'
-import { backgroundBaseline, cachedBaseline, resetBaselineCache } from './sessions/fleet-baseline'
+import { fleetBaseline, resetBaselineCache } from './sessions/fleet-baseline'
 import { onOutputLine, publishLines, streamCommand } from './cli-stream'
 import {
   composeRebuildCommands,
@@ -3946,9 +3946,7 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
       // A failed store read costs freshness, never the fleet: the fleet is what this method is for.
       const baseline = await timeFleetPhase(
         'sessions: cachedBaseline',
-        () => isServerProcess()
-          ? Promise.resolve(backgroundBaseline(async () => [...(await loadConsolidated()).values()], Date.now()))
-          : cachedBaseline(async () => [...(await loadConsolidated()).values()], Date.now()),
+        () => fleetBaseline(isServerProcess(), async () => [...(await loadConsolidated()).values()], async () => (await import('./native-gate')).nativeExperimentalOn()),
       ).catch(() => undefined)
       // Resolved per session and MEMOIZED by directory: a directory does not change repository, and
       // this poll runs every five seconds over the whole fleet — asking git three times per session

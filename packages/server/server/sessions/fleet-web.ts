@@ -48,7 +48,7 @@ import { forceRowScreen } from './adapter-state-host'
 import {
   buildFleetFrame, closedPage, compactFleetRows, compactFleetSession, compactGetBody, fleetEventsResponse, type FleetFrame,
 } from './fleet-events'
-import { backgroundBaseline } from './fleet-baseline'
+import { fleetBaseline } from './fleet-baseline'
 import { loadConsolidated } from '../consolidate'
 import { readHarnessSkills, skillsReason, type HarnessSkill } from './harness-skills'
 import { HARNESS_CAPABILITIES, HARNESS_LABELS, HARNESS_ORDER, type ModelOption, type Baseline } from '@agentistics/core'
@@ -57,6 +57,8 @@ import { artifactPathsFromTurns, type AllowedArtifact } from './artifact-file'
 import type { ArtifactResponse } from './artifact-web'
 import { readRegistry, patchSession } from './registry'
 import { loadConversations } from './conversations'
+import { nativeHarnessVisible } from '@agentistics/core'
+import { nativeExperimentalOn } from '../native-gate'
 import { createHandoffQuotaSampler, handoffMetrics, type HandoffQuotaRate } from './handoff-panel'
 import { readAccounts } from '../harness-accounts'
 import { handoffSessionLimit, artifactReplyCounts, readBilledReplies, refreshArtifactReplies, windowQuotaRate, retainedQuotaRate, readQuotaRates, saveQuotaRates, countBilledReplies, replyKey } from './handoff-usage'
@@ -72,6 +74,7 @@ export type { FleetSpawnBody } from './fleet-spawn'
 export type {
   FleetArrangement, FleetGroup, FleetViewRequest, Facet, FacetValue,
 } from './fleet-arrange'
+
 
 export interface FleetPayload {
   historyLoading?: boolean
@@ -347,7 +350,7 @@ export async function readFleet(lang: CliLang, view?: FleetViewRequest): Promise
     const host = await hostFor(lang)
     if (!host.sessions) return { sessions: [], rows: [], attention: 0, tasks: [], finishedTasks: [] }
     const source = await timeFleetPhase('readFleet: host.sessions()', () => host.sessions!())
-    const fleet = { ...source, sessions: [...source.sessions] }
+    const fleet = { ...source, sessions: source.sessions.filter(s => s.harness !== 'agentistics' || nativeHarnessVisible(nativeExperimentalOn())) }
     const forgotten = (await readPreferences()).ui?.forgottenSessionRows
     if (Array.isArray(forgotten)) fleet.sessions = fleet.sessions.filter(r => !forgotten.includes(r.id))
     // Leaders get one low-noise handoff hint. It reads the RAW context numbers off the hub's
@@ -422,10 +425,7 @@ export async function readFleet(lang: CliLang, view?: FleetViewRequest): Promise
     const tasks = host.sessionTasks ? await host.sessionTasks().catch(() => []) : []
     const finishedTasks = fleet.finishedTasks ?? []
     // A failed store read costs freshness, never the fleet: the fleet is what this route is for.
-    const baseline = backgroundBaseline(
-      async () => [...(await loadConsolidated()).values()],
-      Date.now(),
-    )
+    const baseline = await fleetBaseline(true, async () => [...(await loadConsolidated()).values()], () => nativeExperimentalOn())
     return {
       historyLoading: fleet.historyLoading ?? false,
       sessions: fleet.sessions.map(row => fleetRow(row, s)),

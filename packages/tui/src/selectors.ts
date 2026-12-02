@@ -11,7 +11,7 @@
  */
 
 import type { AppData, SurfaceHarnessId, ModelUsage, SessionMeta, StatsCache } from '@agentistics/core'
-import { calcCost, isUnpricedModel, unpricedTokens, canonicalProjectPath, sessionCostUSD, sessionModelUsage, sessionLabel, sessionTokenTotal, usageTokenTotal, surfaceHarnesses, NATIVE_HARNESS_ID } from '@agentistics/core'
+import { calcCost, isUnpricedModel, unpricedTokens, canonicalProjectPath, sessionCostUSD, sessionModelUsage, sessionLabel, sessionTokenTotal, usageTokenTotal, surfaceHarnesses, NATIVE_HARNESS_ID, anonymousUsageSession } from '@agentistics/core'
 
 export interface HarnessRow {
   harness: SurfaceHarnessId
@@ -150,7 +150,7 @@ export function harnessRows(data: AppData): HarnessRow[] {
 }
 
 export function overviewTotals(data: AppData): Totals {
-  return harnessRows(data).reduce<Totals>(
+  const totals = harnessRows(data).reduce<Totals>(
     (acc, r) => ({
       sessions: acc.sessions + r.sessions,
       tokens: acc.tokens + r.tokens,
@@ -160,6 +160,13 @@ export function overviewTotals(data: AppData): Totals {
     }),
     { sessions: 0, tokens: 0, costUSD: 0, messages: 0 },
   )
+  for (const usage of data.historicalUsage ?? []) {
+    totals.tokens += sessionTokenTotal(usage) ?? 0
+    totals.costUSD += sessionCostUSD(usage) ?? 0
+    const unpriced = unpricedTokens(usage)
+    if (unpriced) totals.unpricedTokens = (totals.unpricedTokens ?? 0) + unpriced
+  }
+  return totals
 }
 
 function isoDay(d: Date): string {
@@ -194,22 +201,33 @@ function basename(path: string): string {
 
 export function projectRows(data: AppData): ProjectRow[] {
   const acc = new Map<string, ProjectRow>()
-  for (const s of data.sessions ?? []) {
+  const rowOf = (projectPath: string): ProjectRow => {
     // The project ROOT: a worktree's sessions roll up to its repository, as on every surface.
-    const path = canonicalProjectPath(s.project_path || '')
+    const path = canonicalProjectPath(projectPath)
     let row = acc.get(path)
     if (!row) {
       row = { name: basename(path), path, sessions: 0, tokens: 0, costUSD: 0, lastActivity: '' }
       acc.set(path, row)
     }
-    row.sessions += 1
+    return row
+  }
+  const addAmounts = (row: ProjectRow, s: Parameters<typeof sessionTokens>[0]) => {
     const measuredTokens = sessionTokens(s)
     if (measuredTokens !== undefined) {
       row.tokens += measuredTokens
       row.costUSD += sessionCostUSD(s) ?? 0
     }
+  }
+  for (const s of data.sessions ?? []) {
+    const row = rowOf(s.project_path || '')
+    row.sessions += 1
+    addAmounts(row, s)
     const t = s.end_time || s.start_time || ''
     if (t > row.lastActivity) row.lastActivity = t
+  }
+  // The hidden historical spend happened in these projects: amounts only, never a session.
+  for (const fact of data.historicalUsage ?? []) {
+    if (fact.project_path) addAmounts(rowOf(fact.project_path), anonymousUsageSession(fact))
   }
   return [...acc.values()].sort((a, b) => b.costUSD - a.costUSD)
 }

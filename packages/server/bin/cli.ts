@@ -526,12 +526,9 @@ if (command === 'code' || command === 'provider' || command === 'ingest' || comm
   // code host; everything else — a pipe, `ls`, `--help`, an engine without one — is the engine's line mode.
   if (command === 'code') {
     const { opensCockpit, parseCodeLaunch } = await import('../server/code-launch.ts')
-    if (opensCockpit(args, { stdin: Boolean(process.stdin.isTTY), stdout: Boolean(process.stdout.isTTY) })) {
-      const { nativeExperimentalOn, EXPERIMENTAL_SENTENCE } = await import('../server/native-gate.ts')
-      if (!nativeExperimentalOn()) {
-        process.stderr.write(`${EXPERIMENTAL_SENTENCE[await resolveCliLang()]}\n`)
-        process.exit(2)
-      }
+    const { nativeExperimentalOn } = await import('../server/native-gate.ts')
+    // Gate off: fall through to `runEngineVerb`, which refuses in the sentence this BUILD may say.
+    if (opensCockpit(args, { stdin: Boolean(process.stdin.isTTY), stdout: Boolean(process.stdout.isTTY) }) && nativeExperimentalOn()) {
       const { engine, engineStatus, loadEngine } = await import('../server/engine/load.ts')
       await loadEngine()
       const e = engineStatus().present ? engine() : null

@@ -1,11 +1,11 @@
-import { SURFACE_HARNESS_ORDER, type SurfaceHarnessId } from './types'
+import { surfaceHarnesses, type SurfaceHarnessId } from './types'
 
 /** Distinct harnesses present in a session list (missing harness = 'claude'), in the canonical
- *  `SURFACE_HARNESS_ORDER`. Pure. */
+ *  the enabled surface registry. Pure. */
 export function distinctHarnesses(sessions: { harness?: SurfaceHarnessId }[]): SurfaceHarnessId[] {
   const set = new Set<SurfaceHarnessId>()
   for (const s of sessions) set.add(s.harness ?? 'claude')
-  return SURFACE_HARNESS_ORDER.filter(h => set.has(h))
+  return surfaceHarnesses(true).filter(h => set.has(h))
 }
 
 /** Multi-select harness predicate. Empty/undefined selection = all sessions pass.

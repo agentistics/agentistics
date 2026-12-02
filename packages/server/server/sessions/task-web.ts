@@ -23,7 +23,8 @@ import { planLiveReplyRead } from './live-fleet-plan'
 import { writeStatusStageMirror } from './status-stage-sync'
 import { conversationOwners } from './task-conversations'
 import { historicalLinkId, nativeLinkId, type HistoricalSession, type NativeSessionLink, type NativeSessionUsage } from './task-model'
-import { sanitizeNativeUsage } from './task-native'
+import { anonClaimHolder, hiddenNativeNames, sanitizeNativeUsage, scrubHiddenNativeClaim, scrubHiddenNativeEvents } from './task-native'
+import { nativeExperimentalOn } from '../native-gate'
 import { planConversationFiling } from './task-historical'
 import { normalizeTaskRepo } from './task-repo'
 import { buildTaskDetail, buildTaskList, findTask, rowsOfTask, subtaskHasSession } from './task-report'
@@ -150,6 +151,7 @@ async function buildLiveReply(key: string): Promise<LiveBuildCache['reply']> {
     for (const c of w.book.comments) { const l = commentsOfTask.get(c.taskId); if (l) l.push(c); else commentsOfTask.set(c.taskId, [c]) }
     const details = w.book.tasks.map(task => buildTaskDetail({
       owners,
+      nativeShown: nativeExperimentalOn(),
       task,
       attempts: w.book.attempts,
       rows: w.rollupRows,
@@ -251,7 +253,7 @@ async function shaPiecesOfBook(): Promise<NonNullable<typeof shaPiecesMemo>> {
   const commentsOfTask = new Map<string, typeof w.book.comments>()
   for (const c of w.book.comments) { const l = commentsOfTask.get(c.taskId); if (l) l.push(c); else commentsOfTask.set(c.taskId, [c]) }
   const details = w.book.tasks.map(task => buildTaskDetail({
-    owners, task, attempts: w.book.attempts, rows: w.rollupRows, metas: w.metas, costOf: w.costOf,
+    owners, nativeShown: nativeExperimentalOn(), task, attempts: w.book.attempts, rows: w.rollupRows, metas: w.metas, costOf: w.costOf,
     comments: commentsOfTask.get(task.id) ?? [], threads: [], subtasks: w.book.subtasks.filter(t => t.taskId === task.id), files: [],
   }))
   const pieces = legacyReviewShaPieces(details, w.book.events)
@@ -340,6 +342,7 @@ async function buildListReply(filter?: TaskFilter): Promise<TaskListReply> {
     threads: w.book.threads,
     subtasks: w.book.subtasks,
     files: w.book.files,
+    nativeShown: nativeExperimentalOn(),
   })
   return {
     tasks,
@@ -413,6 +416,7 @@ export async function showTask(
     excludedByFilter: scoped.excluded,
     task: buildTaskDetail({
       task,
+      nativeShown: nativeExperimentalOn(),
       attempts: w.book.attempts,
       rows: w.rollupRows,
       metas: scoped.metas,
@@ -645,7 +649,7 @@ export async function claimTask(o: {
     return {
       ok: false,
       reason: res.reason,
-      ...(res.task?.claim ? { heldBy: res.task.claim.by, until: res.task.claim.expiresAt } : {}),
+      ...(res.task?.claim ? { heldBy: await claimHolderShown(res.task.claim), until: res.task.claim.expiresAt } : {}),
     }
   }
   await w.store.logEvents([event(task.id, by, 'claim', {
@@ -653,6 +657,13 @@ export async function claimTask(o: {
     ...(o.takeover ? { detail: 'takeover' } : {}),
   })])
   return { ok: true, task: res.task }
+}
+
+/** Who a refusal says holds a lease: `assistant` for a hidden native session (RE-QA r8). */
+async function claimHolderShown(claim: { by: string; sessionId?: string }): Promise<string> {
+  if (nativeExperimentalOn()) return claim.by
+  const w = await loadTaskWorld()
+  return anonClaimHolder(claim, hiddenNativeNames(w.rollupRows)) ? 'assistant' : claim.by
 }
 
 export async function releaseTask(o: { ref: string; by: string; force?: boolean }):
@@ -664,7 +675,7 @@ Promise<{ ok: boolean; reason?: string; heldBy?: string }> {
     id: task.id, by: o.by.trim(), ...(o.force ? { force: true } : {}),
   })
   if (!res.ok) {
-    return { ok: false, reason: res.reason, ...(res.task?.claim ? { heldBy: res.task.claim.by } : {}) }
+    return { ok: false, reason: res.reason, ...(res.task?.claim ? { heldBy: await claimHolderShown(res.task.claim) } : {}) }
   }
   await w.store.logEvents([event(task.id, o.by.trim() || 'you', 'release')])
   return { ok: true }
@@ -688,14 +699,18 @@ export async function nextTasks(o: { actor?: string; limit?: number } = {}): Pro
     ...(o.actor ? { actor: o.actor } : {}),
     ...(o.limit !== undefined ? { limit: o.limit } : {}),
   })
+  // A lease a hidden native session holds reads as `assistant` (RE-QA r8); the plan itself ran on the real one.
+  const shown = nativeExperimentalOn()
+  const names = shown ? new Set<string>() : hiddenNativeNames(w.rollupRows)
+  const anon = (t: Task) => shown ? t : scrubHiddenNativeClaim(t, names)
   return {
-    ready: plan.ready,
+    ready: plan.ready.map(r => ({ ...r, task: anon(r.task) })),
     withheld: plan.withheld.map(x => ({
       id: x.task.id,
       title: x.task.title,
       why: x.why.reason,
       ...(x.why.reason === 'blocked' ? { detail: x.why.by.join(', ') } : {}),
-      ...(x.why.reason === 'claimed' ? { detail: `${x.why.by} until ${x.why.until}` } : {}),
+      ...(x.why.reason === 'claimed' ? { detail: `${anon(x.task).claim?.by ?? x.why.by} until ${x.why.until}` } : {}),
       ...(x.why.reason === 'status' ? { detail: x.why.status } : {}),
     })),
     progress: boardProgress(w.book.tasks, nowMs),
@@ -708,7 +723,8 @@ export async function taskActivity(o: { ref?: string; limit?: number } = {}): Pr
   const task = o.ref ? findTask(o.ref, w.book.tasks) : null
   if (o.ref && !task) return []
   const all = task ? w.book.events.filter(e => e.taskId === task.id) : w.book.events
-  const newestFirst = [...all].reverse()
+  const shown = nativeExperimentalOn()
+  const newestFirst = scrubHiddenNativeEvents(all, w.book.nativeSessions, shown).reverse()
   return o.limit !== undefined ? newestFirst.slice(0, Math.max(0, o.limit)) : newestFirst
 }
 
@@ -2250,6 +2266,8 @@ export async function fileNativeSession(o: {
 /** Where a native session is filed — task id, title and subtask — or null when it is not. */
 export async function nativeFilingOf(sessionId: string): Promise<{ taskId: string; taskTitle: string; subtaskId?: string } | null> {
   if (!NATIVE_SESSION_ID.test(sessionId)) return null
+  // Hidden harness: no surface may place a native session on a task (owner, 2026-12-01).
+  if (!nativeExperimentalOn()) return null
   const w = await loadTaskWorld()
   const link = w.book.nativeSessions.find(n => n.sessionId === sessionId)
   const task = link ? w.book.tasks.find(t => t.id === link.taskId) : undefined
@@ -2266,6 +2284,8 @@ export async function nativeFilingOf(sessionId: string): Promise<{ taskId: strin
 export async function nativeFilingsAll(): Promise<Record<string, { taskId: string; taskTitle: string; subtaskId?: string; costUSD?: number; tokens?: number }>> {
   const w = await loadTaskWorld()
   const out: Record<string, { taskId: string; taskTitle: string; subtaskId?: string; costUSD?: number; tokens?: number }> = {}
+  // Hidden harness: no native row exists on any surface, so there is nothing to annotate.
+  if (!nativeExperimentalOn()) return out
   for (const link of w.book.nativeSessions) {
     const task = w.book.tasks.find(t => t.id === link.taskId)
     if (!task) continue

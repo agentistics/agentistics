@@ -63,6 +63,12 @@ export type HarnessId = 'claude' | 'codex' | 'gemini' | 'copilot' | 'antigravity
 
 /** The NATIVE Agentistics harness: a harness on every surface, but with no adapter (no transcript, no spawn spec). */
 export const NATIVE_HARNESS_ID = 'agentistics' as const
+/** User-facing availability switch for the native harness; keep its engine and historical data intact. */
+export const NATIVE_HARNESS_ENABLED = false
+/** Combines the central switch with a runtime's own availability answer. */
+export function nativeHarnessVisible(runtimeVisible: boolean): boolean {
+  return NATIVE_HARNESS_ENABLED && runtimeVisible
+}
 /** Every harness a SURFACE may show: the adapters plus the native one. `HarnessId` stays the ADAPTER set. */
 export type SurfaceHarnessId = HarnessId | typeof NATIVE_HARNESS_ID
 
@@ -211,43 +217,71 @@ export const SURFACE_HARNESS_ORDER: SurfaceHarnessId[] = [...HARNESS_ORDER, NATI
 
 /**
  * The surface registry as a person may SEE it. The native harness is EXPERIMENTAL (owner decision
- * 2026-10-03): while the runtime is not on — the provider flag off, or no engine providing
- * `nativeRuntime` — it is INVISIBLE on every surface, exactly as before v2.103. `nativeVisible` is that
- * gate's answer, read by each surface from its own source of truth (the web's `GET /api/engine`, the
- * server's `native-gate.ts`); a surface lists harnesses through THIS, never `SURFACE_HARNESS_ORDER`
- * bare — `harnessRegistry.lint.test.ts` refuses the bare form in web, tui and mcp.
+ * 2026-10-03) and additionally controlled by `NATIVE_HARNESS_ENABLED`: while that switch is off, or
+ * the runtime is unavailable, it is INVISIBLE on every surface. `nativeVisible` is the runtime gate's
+ * answer, read by each surface from its own source of truth; a surface lists harnesses through THIS,
+ * never `SURFACE_HARNESS_ORDER` bare — `harnessRegistry.lint.test.ts` refuses the bare form in web,
+ * tui and mcp.
  */
 export function surfaceHarnesses(nativeVisible: boolean): SurfaceHarnessId[] {
-  return nativeVisible ? SURFACE_HARNESS_ORDER : SURFACE_HARNESS_ORDER.filter(h => h !== NATIVE_HARNESS_ID)
+  return nativeHarnessVisible(nativeVisible)
+    ? SURFACE_HARNESS_ORDER
+    : SURFACE_HARNESS_ORDER.filter(h => h !== NATIVE_HARNESS_ID)
 }
 
 /**
  * The gate's answer read off `GET /api/engine`: an engine is present, provides the native runtime, AND
- * the server says the experimental flag is on (`nativeExperimental`, `native-gate.ts`). Anything else —
- * a community build, a refused or malformed answer, the flag off — is HIDDEN. Pure; the web, the MCP and
- * the VS Code extension all read the same answer through this.
+ * the server says the native runtime is enabled (`nativeExperimental`, `native-gate.ts`), and the
+ * central user-facing switch is on. Anything else — a community build, a refused or malformed answer,
+ * either gate off — is HIDDEN. Pure; the web, the MCP and the VS Code extension all read the same answer
+ * through this.
  */
 export function nativeVisibleFrom(status: unknown): boolean {
   if (!status || typeof status !== 'object') return false
   const s = status as { present?: unknown; nativeExperimental?: unknown; manifest?: { provides?: { nativeRuntime?: unknown } } }
-  return s.present === true && s.manifest?.provides?.nativeRuntime === true && s.nativeExperimental === true
+  return nativeHarnessVisible(s.present === true && s.manifest?.provides?.nativeRuntime === true && s.nativeExperimental === true)
 }
 
 /**
- * An answer with the native harness removed when it may not be seen: its sessions, its entry in
- * `harnesses`. Pure and total; the input is returned untouched when `nativeVisible` (or when it holds
- * nothing native), so a flag that is on costs nothing.
+ * Remove hidden native rows and indexes, retaining anonymous usage for totals. Pure and total;
+ * applying it twice does not duplicate history. A visible runtime or an already-scrubbed answer
+ * returns untouched.
  */
-export function withoutHiddenNative<T extends { sessions?: { harness?: SurfaceHarnessId }[]; harnesses?: SurfaceHarnessId[] }>(
+export type HistoricalUsage = Pick<SessionMeta, 'start_time' | 'end_time' | 'project_path' | 'git_remote' | 'model' | 'model_usage' | 'daily' | 'input_tokens' | 'output_tokens' | 'cache_read_input_tokens' | 'cache_creation_input_tokens' | 'cache_creation_1h_input_tokens' | 'cache_creation_5m_input_tokens' | 'tokens_unavailable'>
+
+/**
+ * A historical fact in the shape the pure session readers take (cost, tokens, day, project, model),
+ * with harness `''` so no harness rule ever claims it. For AMOUNTS only: never count it as a
+ * session, list it or key a harness off it.
+ */
+export function anonymousUsageSession(fact: HistoricalUsage): SessionMeta {
+  return { ...fact, harness: '' } as unknown as SessionMeta
+}
+
+export function withoutHiddenNative<T extends { sessions?: { harness?: SurfaceHarnessId; session_id?: string }[]; harnesses?: SurfaceHarnessId[]; historicalUsage?: HistoricalUsage[]; projects?: { sessions: { sessionId: string }[] }[]; allSessions?: { sessionId: string }[] }>(
   data: T,
   nativeVisible: boolean,
 ): T {
-  if (nativeVisible) return data
+  if (nativeHarnessVisible(nativeVisible)) return data
   const hasSession = data.sessions?.some(s => s.harness === NATIVE_HARNESS_ID) ?? false
   const hasHarness = data.harnesses?.includes(NATIVE_HARNESS_ID) ?? false
   if (!hasSession && !hasHarness) return data
+  const hiddenIds = new Set(data.sessions?.filter(s => s.harness === NATIVE_HARNESS_ID).map(s => s.session_id))
   return {
     ...data,
+    ...(hasSession && data.projects ? { projects: data.projects.map(p => ({ ...p, sessions: p.sessions.filter(s => !hiddenIds.has(s.sessionId)) })) } : {}),
+    ...(hasSession && data.allSessions ? { allSessions: data.allSessions.filter(s => !hiddenIds.has(s.sessionId)) } : {}),
+    // Usage facts survive the removal of rows. Explicit allowlist: no harness, session identity,
+    // prompt or label can escape into a list. Re-applying this scrub never duplicates the facts.
+    ...(hasSession ? { historicalUsage: [...(data.historicalUsage ?? []), ...data.sessions!
+      .filter(s => s.harness === NATIVE_HARNESS_ID)
+      .map(s => {
+        const usage: Record<string, unknown> = {}
+        for (const k of ['start_time', 'end_time', 'project_path', 'git_remote', 'model', 'model_usage', 'daily', 'input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens', 'cache_creation_1h_input_tokens', 'cache_creation_5m_input_tokens', 'tokens_unavailable'] as const) {
+          if (k in s) usage[k] = (s as Record<string, unknown>)[k]
+        }
+        return usage as HistoricalUsage
+      })] } : {}),
     ...(data.sessions ? { sessions: data.sessions.filter(s => s.harness !== NATIVE_HARNESS_ID) } : {}),
     ...(data.harnesses ? { harnesses: data.harnesses.filter(h => h !== NATIVE_HARNESS_ID) } : {}),
   }
@@ -820,6 +854,8 @@ export interface LiveProcess {
 export interface AppData {
   statsCache: StatsCache
   sessions: SessionMeta[]
+  /** Anonymous historical usage, counted in totals only; never a session/harness list. */
+  historicalUsage?: HistoricalUsage[]
   projects: Project[]
   allSessions: SessionIndex[]
   healthIssues?: HealthIssue[]

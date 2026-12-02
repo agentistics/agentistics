@@ -173,7 +173,13 @@ export async function sendFromThread(ref: string, threadId: string, o: SendInput
     ...(o.attachments?.length ? { attachments: o.attachments } : {}),
   })
   await w.store.updateThread(threadId, t => { const { resolvedAt: _r, ...rest } = t; return rest })
-  return { ok: true, id, deliveries }
+  // The REPLY names no hidden native session (the stored record keeps what happened): RE-QA r6.
+  const { nativeExperimentalOn } = await import('../native-gate')
+  if (nativeExperimentalOn()) return { ok: true, id, deliveries }
+  const { isHiddenNativeIdentity } = await import('./task-native')
+  // A native session's id is its `ses_` id (filed or detached), which the identity test matches on its own.
+  const names = new Set<string>()
+  return { ok: true, id, deliveries: deliveries.filter(d => !isHiddenNativeIdentity(names, d.sessionId) && !isHiddenNativeIdentity(names, d.conversationId)) }
 }
 
 export type ThreadVerb = 'resolve' | 'reopen' | 'mute' | 'unmute' | 'rename'
