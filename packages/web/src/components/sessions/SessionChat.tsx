@@ -2397,6 +2397,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
             <ChatBubble
               turn={t}
               sessionId={session.id}
+              cwd={session.cwd}
               lang={lang}
               harness={session.harness}
               {...(payload?.attachmentSends ? { attachmentSends: payload.attachmentSends } : {})}
@@ -2905,6 +2906,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
               key={`echo-${i}`}
               turn={{ role: 'user', text: q.text, ...(q.packs ? { packs: q.packs } : {}) }}
               sessionId={session.id}
+              cwd={session.cwd}
               lang={lang}
               harness={session.harness}
               {...(payload?.attachmentSends ? { attachmentSends: payload.attachmentSends } : {})}
@@ -2954,7 +2956,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
             <ReasoningRow text={structuredReasoning} running={reasoningRunning} clock={reasoningClock} lang={lang} />
           )}
           {structuredText && (
-            <ChatBubble turn={{ role: 'assistant', text: structuredText }} lang={lang} harness={session.harness} sessionId={session.id} />
+            <ChatBubble turn={{ role: 'assistant', text: structuredText }} lang={lang} harness={session.harness} sessionId={session.id} cwd={session.cwd} />
           )}
 
           {showWorking && !liveActivity && (

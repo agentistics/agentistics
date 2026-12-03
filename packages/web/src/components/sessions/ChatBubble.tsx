@@ -23,12 +23,13 @@ import { EMPTY_REASONING_CLOCK } from '../../lib/reasoningRow'
 
 import { OpenCheckinButton } from './CheckinModal'
 import { useEscapeOwner } from '../../lib/overlayStack'
-import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { stripDictatedMark } from '../../lib/dictationMark'
 import { parseVoiceMessage } from '../../lib/voiceMessage'
 import { VoiceMessageBody } from '../chat/VoiceMessage'
 import ReactMarkdown from 'react-markdown'
 import { codeCopyComponents } from '../chat/CodeCopyPre'
+import { ChatImage } from '../chat/ChatImage'
 import remarkGfm from 'remark-gfm'
 // A single newline is a LINE BREAK here. Without this plugin markdown collapses it to a space, so a
 // message written across several lines renders as one run-on paragraph — which is what "the
@@ -147,6 +148,7 @@ export interface ChatBubbleProps {
   turn: ChatTurn
   /** Session id for assistant-viewed Codex images, served by the transcript-bound route. */
   sessionId?: string
+  cwd?: string
   /** What agentop typed into this session's pane, so a `[Image #N]` marker can find its file. */
   attachmentSends?: readonly AttachmentSend[]
   /** What each delivered message carried, for this conversation — see `AttachmentMessage`. */
@@ -402,9 +404,10 @@ function SystemNote({ note, noteRef, pt, sessionId }: { note: string; noteRef?: 
 /** One action on a queued message's caption: its words and what it runs. */
 export interface AwaitingAction { label: string; hint: string; run: () => void }
 
-const ChatBubbleInner = memo(function ChatBubbleInner({ turn, lang, harness, sessionId, provisional, awaiting, awaitingWorking, awaitingSinceMs, awaitingActions, stranded, onReply, onReplyExcerpt, onQuoteClick, anchorId, attachmentSends, attachmentMessages, markerSinceMs, onForward, onSelectStart, selectMode, selected, onToggleSelect, vaultGrant, surfaceSubmitted, inside }: ChatBubbleProps & { surfaceSubmitted?: boolean }) {
+const ChatBubbleInner = memo(function ChatBubbleInner({ turn, lang, harness, sessionId, cwd, provisional, awaiting, awaitingWorking, awaitingSinceMs, awaitingActions, stranded, onReply, onReplyExcerpt, onQuoteClick, anchorId, attachmentSends, attachmentMessages, markerSinceMs, onForward, onSelectStart, selectMode, selected, onToggleSelect, vaultGrant, surfaceSubmitted, inside }: ChatBubbleProps & { surfaceSubmitted?: boolean }) {
   const isMobile = useIsMobile()
   const pt = lang === 'pt'
+  const markdownComponents = useMemo(() => ({ ...codeCopyComponents(pt), img: ({ src, alt }: { src?: string; alt?: string }) => <ChatImage src={src} alt={alt} pt={pt} sessionId={sessionId} cwd={cwd} /> }), [pt, sessionId, cwd])
   const mine = turn.role === 'user'
   const imageUrl = useCallback((path: string) => (
     !mine && sessionId ? sessionViewedUrl(sessionId, path) : attachmentUrl(path)
@@ -1030,7 +1033,7 @@ const ChatBubbleInner = memo(function ChatBubbleInner({ turn, lang, harness, ses
                   <>
                     {splitPastedContent(text).map((seg, i) => seg.kind === 'paste'
                       ? <PastedBlock key={i} text={seg.text} pt={pt} />
-                      : <ReactMarkdown key={i} remarkPlugins={[remarkGfm, remarkBreaks]} components={codeCopyComponents(pt)}>{seg.text}</ReactMarkdown>)}
+                      : <ReactMarkdown key={i} remarkPlugins={[remarkGfm, remarkBreaks]} components={markdownComponents}>{seg.text}</ReactMarkdown>)}
                   </>
                 )
               }
@@ -1050,7 +1053,7 @@ const ChatBubbleInner = memo(function ChatBubbleInner({ turn, lang, harness, ses
                         </div>
                       ) : (
                         <div key={i} style={{ marginBottom: i < segs.length - 1 ? 8 : 0 }}>
-                          <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]} components={codeCopyComponents(pt)}>{seg.text}</ReactMarkdown>
+                          <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]} components={markdownComponents}>{seg.text}</ReactMarkdown>
                         </div>
                       ))}
                     </>
@@ -1058,7 +1061,7 @@ const ChatBubbleInner = memo(function ChatBubbleInner({ turn, lang, harness, ses
                 }
               }
               if (command === '') {
-                return <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]} components={codeCopyComponents(pt)}>{renderedText}</ReactMarkdown>
+                return <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]} components={markdownComponents}>{renderedText}</ReactMarkdown>
               }
               return (
                 <>
@@ -1067,7 +1070,7 @@ const ChatBubbleInner = memo(function ChatBubbleInner({ turn, lang, harness, ses
                     fontWeight: 650, color: 'var(--anthropic-orange)',
                   }}>{command}</span>
                   {rest.trim() !== '' && (
-                    <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]} components={codeCopyComponents(pt)}>{rest}</ReactMarkdown>
+                    <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]} components={markdownComponents}>{rest}</ReactMarkdown>
                   )}
                 </>
               )

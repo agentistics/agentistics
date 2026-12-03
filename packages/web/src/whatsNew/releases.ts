@@ -20,6 +20,10 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.248.4': {
+    features: [],
+    fixes: [{ pt: 'Imagens enviadas pelo assistente agora aparecem dentro da conversa.', en: 'Images sent by the assistant now appear inside the conversation.' }],
+  },
   '2.248.2': {
     features: [],
     fixes: [{
