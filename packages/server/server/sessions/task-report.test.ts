@@ -777,7 +777,7 @@ describe('subtaskViews times (from sessions, not status)', () => {
   })
   it('a NATIVE session filed on a subtask counts too: its span starts when it was filed (UI.3 x times)', () => {
     const subs = [subtask({ id: 's1', done: true, startedAt: '2026-09-01T00:00:00Z', deliveredAt: '2026-09-01T01:00:00Z' })]
-    const rows = nativeRows([{ sessionId: 'ses_n1', taskId: 't1', subtaskId: 's1', linkedAt: '2026-10-03T09:00:00Z' } as NativeSessionLink])
+    const rows = nativeRows([{ sessionId: 'ses_n1', taskId: 't1', subtaskId: 's1', linkedAt: '2026-10-03T09:00:00Z' } as NativeSessionLink], false)
     const v = subtaskViews(task(), subs, rows, metas, () => 0).find(x => x.id === 's1')!
     expect(v.times).toMatchObject({ source: 'sessions', startedAt: '2026-10-03T09:00:00.000Z' })
   })

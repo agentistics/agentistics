@@ -287,6 +287,7 @@ export default function HomePage() {
       <Section flashId="top-boards" title={<><Crown size={14} /> {lang === 'pt' ? 'Quem lidera' : 'Who leads'}</>}>
         <TopBoards
           sessions={derived.filteredSessions}
+          historicalUsage={derived.historicalUsage}
           lang={lang}
           currency={currency}
           brlRate={brlRate}

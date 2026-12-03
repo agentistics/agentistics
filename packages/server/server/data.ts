@@ -1,8 +1,9 @@
 import { createBuildTimer } from './build-timer'
 import { join } from 'path'
 import { readFile } from 'fs/promises'
-import type { StatsCache, SessionMeta, ProjectGitStats, HealthIssue, SurfaceHarnessId, WorkflowRun } from '@agentistics/core'
-import { mergeStatsCaches, sessionDay, sanitizeStatsCache, normalizeSessionTimes, sessionTokenTotal, coerceLanguages } from '@agentistics/core'
+import type { HistoricalUsage, StatsCache, SessionMeta, ProjectGitStats, HealthIssue, SurfaceHarnessId, WorkflowRun } from '@agentistics/core'
+import { mergeStatsCaches, sessionDay, sanitizeStatsCache, normalizeSessionTimes, sessionTokenTotal, coerceLanguages, withoutHiddenNative } from '@agentistics/core'
+import { nativeExperimentalOn } from './native-gate'
 import { AGENTISTICS_DATA_DIR, PROJECTS_DIR, SESSION_META_DIR, ARCHIVE_PROJECTS_DIR, ARCHIVE_SESSION_META_DIR, STATS_CACHE_FILE, ARCHIVE_STATS_DIR, ARCHIVE_ENABLED, HOME_DIR, PARSE_CACHE_ENABLED, JOURNAL_ENABLED, harnessRoots } from './config'
 import { getArchiveMode } from './preferences'
 import { writeConsolidated, loadConsolidated } from './consolidate'
@@ -63,6 +64,8 @@ export interface ApiResponse {
   homeDir: string
   harnesses: SurfaceHarnessId[]
   workflows?: WorkflowRun[]
+  /** Hidden historical spend (`withoutHiddenNative`): amounts for totals, never sessions. */
+  historicalUsage?: HistoricalUsage[]
   /** Set ONLY on an answer served before the first fresh build finished (`/api/data?partial=1`):
    *  `quick` is the cheap subset (stats cache + stored sessions, no project scan, no git), `snapshot`
    *  the previous run's full build read back from disk. The web app renders it and keeps asking
@@ -954,7 +957,8 @@ async function buildQuickResponse(): Promise<ApiResponse> {
     applySessionLabels(sessions, linkManagedSessions(await readRegistry(), sessions))
   } catch { /* labels are a nicety here; the full build applies them too */ }
   console.log(`[data] quick first payload: ${sessions.length} sessions, ${projects.length} projects in ${Math.round(performance.now() - t0)} ms`)
-  return { statsCache, projects, allSessions: [] as [], sessions, healthIssues: [], homeDir: HOME_DIR, harnesses: [...harnessSet], workflows: [], partial: true, partialReason: 'quick' }
+  // The native harness hidden (central switch or runtime gate): no reader of /api/data sees its sessions.
+  return withoutHiddenNative({ statsCache, projects, allSessions: [] as [], sessions, healthIssues: [], homeDir: HOME_DIR, harnesses: [...harnessSet], workflows: [], partial: true, partialReason: 'quick' as const }, nativeExperimentalOn())
 }
 
 /** Start the quick subset ahead of any request (the server calls this at boot when there is no
@@ -1417,7 +1421,9 @@ async function _buildApiResponseCore(onProgress: ProgressFn): Promise<ApiRespons
     // and are never persisted (`consolidate.ts`) nor fed to the shadow journal (they ARE the journal's).
     {
       const { loadNativeSessions } = await import('./native-sessions')
-      for (const s of await loadNativeSessions()) {
+      // Read-only historical facts survive disabling the runtime. The final withoutHiddenNative
+      // boundary carries their anonymous usage into totals and removes every session/index row.
+      for (const s of await loadNativeSessions({ forTotals: true })) {
         sessions.push(s)
         harnessSet.add(s.harness)
         const existing = projects.find(p => p.path === s.project_path && p.path)
@@ -1523,7 +1529,9 @@ async function _buildApiResponseCore(onProgress: ProgressFn): Promise<ApiRespons
     if (deferredGit.size > 0) {
       console.warn(`[data] git for ${deferredGit.size} project(s) took longer than ${GIT_SOFT_DEADLINE_MS} ms; their figures follow in a later build: ${[...deferredGit].slice(0, 5).join(', ')}${deferredGit.size > 5 ? ', …' : ''}`)
     }
-    return { statsCache, projects, allSessions: [] as [], sessions: dedupedSessions, healthIssues, homeDir: HOME_DIR, harnesses: Array.from(harnessSet), workflows, ...(deferredGit.size > 0 ? { deferredRepos: [...deferredGit] } : {}) }
+    // The native harness hidden (central switch or runtime gate): no reader of /api/data — web, MCP,
+    // VS Code, TUI — sees its sessions or its harness entry, even an old record the store still holds.
+    return withoutHiddenNative({ statsCache, projects, allSessions: [] as [], sessions: dedupedSessions, healthIssues, homeDir: HOME_DIR, harnesses: Array.from(harnessSet), workflows, ...(deferredGit.size > 0 ? { deferredRepos: [...deferredGit] } : {}) }, nativeExperimentalOn())
   }
 
   // `withTimeout`, never a bare `Promise.race` against `setTimeout`: the bare form left the 5-minute

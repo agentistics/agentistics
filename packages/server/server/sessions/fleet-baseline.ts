@@ -10,7 +10,7 @@
  * boundary: reading the consolidate store is a directory scan, and the fleet poll runs every five
  * seconds, so the answer is held for a while.
  */
-import { profileOf, type Baseline, type SessionMeta } from '@agentistics/core'
+import { profileOf, withoutHiddenNative, type Baseline, type SessionMeta } from '@agentistics/core'
 
 /** Long, because the answer moves once per session and the scan is the expensive part. */
 export const BASELINE_TTL_MS = 5 * 60_000
@@ -74,3 +74,23 @@ export function backgroundBaseline(load: () => Promise<SessionMeta[]>, nowMs: nu
   return cached?.value
 }
 let scheduled: ReturnType<typeof setTimeout> | null = null
+
+/**
+ * The sample the baseline is computed over, WITHOUT the hidden native harness (owner, 2026-12-01):
+ * its spend stays in every total as an anonymous fact, its identity never reaches the population.
+ * `shown` is the caller's native gate answer (this module stays gate-free — the doors lint).
+ */
+export async function baselineSample(load: () => Promise<SessionMeta[]>, shown: () => boolean | Promise<boolean>): Promise<SessionMeta[]> {
+  return withoutHiddenNative({ sessions: await load() }, await shown()).sessions
+}
+
+/** The ONE entry the baseline's callers use: the server's background read, or the client's own. */
+export function fleetBaseline(
+  server: boolean,
+  load: () => Promise<SessionMeta[]>,
+  shown: () => boolean | Promise<boolean>,
+  nowMs: number = Date.now(),
+): Promise<Baseline | undefined> {
+  const sample = () => baselineSample(load, shown)
+  return server ? Promise.resolve(backgroundBaseline(sample, nowMs)) : cachedBaseline(sample, nowMs)
+}

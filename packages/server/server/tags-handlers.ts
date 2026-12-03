@@ -14,7 +14,7 @@ import { localTagStore, type TagDoc } from './tags-local-store'
 import { resolveTagSessions, TAG_SOURCE_TYPES, type TagSource, type TagSourceType, type TagWindow } from './tags-resolve'
 import { aggregateSessions, type TagAggregate } from './tags-aggregate'
 import { aggregateTagDetail } from './tags-detail'
-import type { SessionMeta } from '@agentistics/core'
+import { anonymousUsageSession, type SessionMeta } from '@agentistics/core'
 
 /** The single machine this instance knows about. */
 export const LOCAL_MACHINE_ID = 'local'
@@ -38,7 +38,10 @@ const SOURCE_TYPES = new Set<string>(TAG_SOURCE_TYPES)
 
 const SESSIONS_TTL_MS = 30_000
 
-let _sessions: Promise<SessionMeta[]> | null = null
+/** The listable sessions, plus the hidden historical spend (amounts only, never a session). */
+interface SessionSet { sessions: SessionMeta[]; anonymous: SessionMeta[] }
+
+let _sessions: Promise<SessionSet> | null = null
 let _sessionsAt = 0
 let _refreshing = false
 
@@ -54,13 +57,14 @@ export function stampLocalMachine(sessions: SessionMeta[]): SessionMeta[] {
   return sessions.map(s => ({ ...s, memberId: LOCAL_MACHINE_ID }))
 }
 
-async function loadLocalSessions(): Promise<SessionMeta[]> {
+async function loadSessionSet(): Promise<SessionSet> {
   const { buildApiResponse } = await import('./data')
   const res = await buildApiResponse()
-  return stampLocalMachine(res.sessions)
+  return {
+    sessions: stampLocalMachine(res.sessions),
+    anonymous: stampLocalMachine((res.historicalUsage ?? []).map(anonymousUsageSession)),
+  }
 }
-
-function loadSessionSet(): Promise<SessionMeta[]> { return loadLocalSessions() }
 
 /** Swap in a fresh set when it arrives; on failure keep serving the previous good one. */
 function refreshSessionsInBackground(): void {
@@ -73,7 +77,7 @@ function refreshSessionsInBackground(): void {
 }
 
 /** All sessions this instance knows about. Aggregates are computed here and only numbers leave. */
-async function loadAllSessions(): Promise<SessionMeta[]> {
+async function loadAllSessions(): Promise<SessionSet> {
   if (_sessions) {
     if (Date.now() - _sessionsAt >= SESSIONS_TTL_MS) refreshSessionsInBackground()
     return _sessions
@@ -89,9 +93,15 @@ async function loadAllSessions(): Promise<SessionMeta[]> {
   return pending
 }
 
-function withAggregate(tag: TagDoc, sessions: SessionMeta[]): TagDoc & { aggregate: TagAggregate } {
-  const resolved = resolveTagSessions(sessions, tag.sources, tag.filters ?? [], tag.window)
-  return { ...tag, aggregate: aggregateSessions(resolved) }
+function aggregateOf(set: SessionSet, sources: TagSource[], tag: TagDoc): TagAggregate {
+  return aggregateSessions(
+    resolveTagSessions(set.sessions, sources, tag.filters ?? [], tag.window),
+    resolveTagSessions(set.anonymous, sources, tag.filters ?? [], tag.window),
+  )
+}
+
+function withAggregate(tag: TagDoc, set: SessionSet): TagDoc & { aggregate: TagAggregate } {
+  return { ...tag, aggregate: aggregateOf(set, tag.sources, tag) }
 }
 
 function parseSources(raw: unknown): TagSource[] {
@@ -180,25 +190,24 @@ export async function handleTags(req: Request): Promise<Response> {
   if (req.method === 'GET' && idFromPath) {
     const tag = await getTag(idFromPath)
     if (!tag) return json({ error: 'tag not found' }, 404)
-    const sessions = await loadAllSessions()
+    const set = await loadAllSessions()
     // The period applies to the per-source breakdown too — otherwise the parts of a windowed tag
     // add up to more than the whole it is shown next to.
-    const resolved = resolveTagSessions(sessions, tag.sources, tag.filters ?? [], tag.window)
-    const breakdown = tag.sources.map(src => ({
-      source: src,
-      aggregate: aggregateSessions(resolveTagSessions(sessions, [src], tag.filters ?? [], tag.window)),
-    }))
+    const breakdown = tag.sources.map(src => ({ source: src, aggregate: aggregateOf(set, [src], tag) }))
     return json({
-      tag: { ...tag, aggregate: aggregateSessions(resolved) },
+      tag: withAggregate(tag, set),
       breakdown,
-      stats: aggregateTagDetail(resolved),
+      stats: aggregateTagDetail(
+        resolveTagSessions(set.sessions, tag.sources, tag.filters ?? [], tag.window),
+        resolveTagSessions(set.anonymous, tag.sources, tag.filters ?? [], tag.window),
+      ),
     })
   }
 
   if (req.method === 'GET') {
-    const sessions = await loadAllSessions()
+    const set = await loadAllSessions()
     const tags = await listAllTags()
-    return json({ tags: tags.map(t => withAggregate(t, sessions)) })
+    return json({ tags: tags.map(t => withAggregate(t, set)) })
   }
 
   const body = await req.json().catch(() => null) as Record<string, unknown> | null

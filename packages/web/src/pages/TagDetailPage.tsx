@@ -248,7 +248,8 @@ export default function TagDetailPage() {
 
   // Every billed counter — see `tokens.ts` in the core.
   const totalTokens = totalTokensOf(tag.aggregate.tokens)
-  const empty = tag.aggregate.sessions === 0
+  // A tag may hold spend with no listable session (hidden historical usage): that is not empty.
+  const empty = tag.aggregate.sessions === 0 && tag.aggregate.costUSD === 0 && totalTokens === 0
 
   const metricLabel: Record<Metric, string> = {
     costUSD: pt ? 'Custo' : 'Cost',
