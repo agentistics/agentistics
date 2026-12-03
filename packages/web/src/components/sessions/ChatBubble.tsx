@@ -23,12 +23,13 @@ import { EMPTY_REASONING_CLOCK } from '../../lib/reasoningRow'
 
 import { OpenCheckinButton } from './CheckinModal'
 import { useEscapeOwner } from '../../lib/overlayStack'
-import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { stripDictatedMark } from '../../lib/dictationMark'
-import { parseVoiceMessage } from '../../lib/voiceMessage'
+import { parseVoiceBundle } from '../../lib/voiceBlocks'
 import { VoiceMessageBody } from '../chat/VoiceMessage'
 import ReactMarkdown from 'react-markdown'
 import { codeCopyComponents } from '../chat/CodeCopyPre'
+import { ChatImage } from '../chat/ChatImage'
 import remarkGfm from 'remark-gfm'
 // A single newline is a LINE BREAK here. Without this plugin markdown collapses it to a space, so a
 // message written across several lines renders as one run-on paragraph — which is what "the
@@ -147,6 +148,7 @@ export interface ChatBubbleProps {
   turn: ChatTurn
   /** Session id for assistant-viewed Codex images, served by the transcript-bound route. */
   sessionId?: string
+  cwd?: string
   /** What agentop typed into this session's pane, so a `[Image #N]` marker can find its file. */
   attachmentSends?: readonly AttachmentSend[]
   /** What each delivered message carried, for this conversation — see `AttachmentMessage`. */
@@ -402,9 +404,10 @@ function SystemNote({ note, noteRef, pt, sessionId }: { note: string; noteRef?: 
 /** One action on a queued message's caption: its words and what it runs. */
 export interface AwaitingAction { label: string; hint: string; run: () => void }
 
-const ChatBubbleInner = memo(function ChatBubbleInner({ turn, lang, harness, sessionId, provisional, awaiting, awaitingWorking, awaitingSinceMs, awaitingActions, stranded, onReply, onReplyExcerpt, onQuoteClick, anchorId, attachmentSends, attachmentMessages, markerSinceMs, onForward, onSelectStart, selectMode, selected, onToggleSelect, vaultGrant, surfaceSubmitted, inside }: ChatBubbleProps & { surfaceSubmitted?: boolean }) {
+const ChatBubbleInner = memo(function ChatBubbleInner({ turn, lang, harness, sessionId, cwd, provisional, awaiting, awaitingWorking, awaitingSinceMs, awaitingActions, stranded, onReply, onReplyExcerpt, onQuoteClick, anchorId, attachmentSends, attachmentMessages, markerSinceMs, onForward, onSelectStart, selectMode, selected, onToggleSelect, vaultGrant, surfaceSubmitted, inside }: ChatBubbleProps & { surfaceSubmitted?: boolean }) {
   const isMobile = useIsMobile()
   const pt = lang === 'pt'
+  const markdownComponents = useMemo(() => ({ ...codeCopyComponents(pt), img: ({ src, alt }: { src?: string; alt?: string }) => <ChatImage src={src} alt={alt} pt={pt} sessionId={sessionId} cwd={cwd} /> }), [pt, sessionId, cwd])
   const mine = turn.role === 'user'
   const imageUrl = useCallback((path: string) => (
     !mine && sessionId ? sessionViewedUrl(sessionId, path) : attachmentUrl(path)
@@ -543,13 +546,15 @@ const ChatBubbleInner = memo(function ChatBubbleInner({ turn, lang, harness, ses
   // A DICTATED message carries a one-line mark for the model (`dictationMark.ts`); the person sees
   // their words and a small microphone instead of the mark.
   const { text: spokenText, dictated } = mine ? stripDictatedMark(turn.text) : { text: turn.text, dictated: false }
-  // A VOICE MESSAGE (`voiceMessage.ts`): its audio path and transcription mark become a player and a
-  // "show transcription" toggle — the same in every harness's chat, read from the text alone.
-  const voiceMsg = mine ? parseVoiceMessage(spokenText) : null
+  // VOICE (`voiceBlocks.ts`): each audio path and its transcription mark become a player and a "show
+  // transcription" toggle, in the order they were sent, the typed text after them — the same in every
+  // harness's chat, read from the text alone.
+  const voiceMsg = mine ? parseVoiceBundle(spokenText) : null
+  const besideVoice = voiceMsg ? [voiceMsg.others.join('\n'), voiceMsg.text].filter(Boolean).join('\n\n') : spokenText
   // Only the person's message has composer attachment lines. Scanning assistant prose here turns
   // example names (including `{uuid}-arquivo.jpg`) and code samples into broken image chips.
   const { images, text: prose } = mine
-    ? splitImageAttachments(stripInjectedBlocks(spokenText))
+    ? splitImageAttachments(stripInjectedBlocks(besideVoice))
     : { images: [] as string[], text: spokenText }
 
   // And `[Image #4]` — the same question asked of what the HARNESS substituted rather than what the
@@ -574,7 +579,9 @@ const ChatBubbleInner = memo(function ChatBubbleInner({ turn, lang, harness, ses
 
   // A turn that said nothing AND attached nothing is not a message. Tool calls and reasoning are
   // the work between messages, and the row's state already reports that the session is working.
-  if (text.trim() === '' && images.length === 0 && markers.length === 0) return null
+  if (text.trim() === '' && images.length === 0 && markers.length === 0 && !voiceMsg) return null
+  /** One audio and nothing else: the player carries the time. */
+  const soloVoice = voiceMsg !== null && voiceMsg.clips.length === 1 && text.trim() === '' && images.length === 0
 
   // NOT a message, and not drawn as one: no avatar, no bubble, no side. A dim centred note naming
   // what the harness put in the transcript, so the reply below it still has something above it
@@ -999,15 +1006,19 @@ const ChatBubbleInner = memo(function ChatBubbleInner({ turn, lang, harness, ses
           <ReasoningBlock text={reasoningShown} pt={pt} />
         )}
 
-        {voiceMsg ? (
-          <VoiceMessageBody
-            message={voiceMsg}
-            src={imageUrl(voiceMsg.audioPath)}
-            pt={pt}
-            isMobile={isMobile}
-            stamp={!awaiting && stamp ? { ...stamp, ...(turn.at ? { iso: turn.at } : {}) } : null}
-          />
-        ) : text.trim() !== '' && (
+        {voiceMsg?.clips.map((clip, i) => (
+          <Fragment key={clip.audioPath}>
+            {i > 0 && <div aria-hidden style={{ height: 1, background: 'var(--border)', margin: '6px 0' }} />}
+            <VoiceMessageBody
+              message={clip}
+              src={imageUrl(clip.audioPath)}
+              pt={pt}
+              isMobile={isMobile}
+              stamp={soloVoice && !awaiting && stamp ? { ...stamp, ...(turn.at ? { iso: turn.at } : {}) } : null}
+            />
+          </Fragment>
+        ))}
+        {text.trim() !== '' && (
           <div
             className="ag-chat-md"
             style={{
@@ -1030,7 +1041,7 @@ const ChatBubbleInner = memo(function ChatBubbleInner({ turn, lang, harness, ses
                   <>
                     {splitPastedContent(text).map((seg, i) => seg.kind === 'paste'
                       ? <PastedBlock key={i} text={seg.text} pt={pt} />
-                      : <ReactMarkdown key={i} remarkPlugins={[remarkGfm, remarkBreaks]} components={codeCopyComponents(pt)}>{seg.text}</ReactMarkdown>)}
+                      : <ReactMarkdown key={i} remarkPlugins={[remarkGfm, remarkBreaks]} components={markdownComponents}>{seg.text}</ReactMarkdown>)}
                   </>
                 )
               }
@@ -1050,7 +1061,7 @@ const ChatBubbleInner = memo(function ChatBubbleInner({ turn, lang, harness, ses
                         </div>
                       ) : (
                         <div key={i} style={{ marginBottom: i < segs.length - 1 ? 8 : 0 }}>
-                          <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]} components={codeCopyComponents(pt)}>{seg.text}</ReactMarkdown>
+                          <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]} components={markdownComponents}>{seg.text}</ReactMarkdown>
                         </div>
                       ))}
                     </>
@@ -1058,7 +1069,7 @@ const ChatBubbleInner = memo(function ChatBubbleInner({ turn, lang, harness, ses
                 }
               }
               if (command === '') {
-                return <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]} components={codeCopyComponents(pt)}>{renderedText}</ReactMarkdown>
+                return <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]} components={markdownComponents}>{renderedText}</ReactMarkdown>
               }
               return (
                 <>
@@ -1067,7 +1078,7 @@ const ChatBubbleInner = memo(function ChatBubbleInner({ turn, lang, harness, ses
                     fontWeight: 650, color: 'var(--anthropic-orange)',
                   }}>{command}</span>
                   {rest.trim() !== '' && (
-                    <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]} components={codeCopyComponents(pt)}>{rest}</ReactMarkdown>
+                    <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]} components={markdownComponents}>{rest}</ReactMarkdown>
                   )}
                 </>
               )
@@ -1084,7 +1095,7 @@ const ChatBubbleInner = memo(function ChatBubbleInner({ turn, lang, harness, ses
             awaiting delivery: the status line below already occupies that spot and says something
             more urgent, and a message that has not landed has no send time to state. The `title`
             carries the whole instant — the stamp is abbreviated by design. */}
-        {!awaiting && stamp && !voiceMsg && (
+        {!awaiting && stamp && !soloVoice && (
           <time
             dateTime={turn.at}
             title={stamp.full}

@@ -11,8 +11,10 @@
  * the origin session's composer sends.
  */
 
-import { dictationLocale, dictationSupport, splitDictation } from './dictation'
+import { appendDictation, dictationLocale, dictationSupport, splitDictation } from './dictation'
 import { pushLocalNotification } from './notifications'
+import { sessionScratch } from './sessionScratch'
+import { sortDrafts } from './voiceBlocks'
 import { HOLD_MS, IDLE, elapsedMs, formatClock, micErrorMessage, recording, reduce, type RecEvent, type RecState } from './voiceRecorder'
 import { createVoiceStore, type VoiceDraft, type VoiceStore } from './voiceStore'
 
@@ -24,31 +26,8 @@ type Recognition = {
   onerror: ((e: { error?: string }) => void) | null
 }
 
-export interface VoiceRecording {
-  blob: Blob
-  mime: string
-  durationMs: number
-  /** `null` when no transcription could be made. */
-  transcript: string | null
-}
-
-/** The session a recording belongs to. */
-export interface VoiceTarget { origin: string; sessionId: string }
-
-export interface VoiceHandlers {
-  lang: 'pt' | 'en'
-  /** `true` once the message was delivered: only then is the audio deleted. */
-  onSend: (rec: VoiceRecording) => void | boolean | Promise<boolean | void>
-  onNotice: (sentence: string) => void
-}
-
-export interface VoiceSnapshot {
-  active: (VoiceTarget & { id: string; state: RecState }) | null
-  /** A short-tap hint is showing, for this origin. */
-  hint: string | null
-  /** Recordings kept and not being recorded or sent right now. */
-  drafts: VoiceDraft[]
-}
+import { draftOf, type VoiceRecording, type VoiceMode, type VoiceTarget, type VoiceHandlers, type VoiceSnapshot } from './voiceTypes'
+export { draftOf, type VoiceRecording, type VoiceMode, type VoiceTarget, type VoiceHandlers, type VoiceSnapshot } from './voiceTypes'
 
 /** A recording stops (into a draft, never sent) at this length. */
 export const MAX_RECORDING_MS = 15 * 60_000
@@ -58,19 +37,24 @@ const BEAT_MS = 2000
 /** Without Web Locks: a `recording` entry silent for this long belongs to a page that is gone. */
 const STALE_MS = 15_000
 const TRANSCRIPT_GRACE_MS = 1500
-const REMOUNT_MS = 300
 
-const owns = (d: VoiceTarget, t: VoiceTarget): boolean => d.origin === t.origin || d.sessionId === t.sessionId
-export const draftOf = owns
+const owns = draftOf
 
-export function createVoiceController(store: VoiceStore = createVoiceStore(), opts: { wallClock?: () => number } = {}) {
+/** Put words into a conversation's text draft when its composer is not on screen. */
+function appendToScratch(origin: string, text: string): void {
+  sessionScratch.writeDraft(origin, appendDictation(sessionScratch.readDraft(origin), text))
+}
+
+export function createVoiceController(store: VoiceStore = createVoiceStore(), opts: { wallClock?: () => number; appendText?: (origin: string, text: string) => void } = {}) {
   const wallClock = opts.wallClock ?? (() => Date.now())
+  const appendText = opts.appendText ?? appendToScratch
   const listeners = new Set<() => void>()
   const composers = new Map<string, { target: VoiceTarget; handlers: () => VoiceHandlers }[]>()
   const levels: { current: number[] } = { current: [] }
   let state: RecState = IDLE
   /** What is being armed or recorded; `null` while idle. */
   let target: (VoiceTarget & { id: string; lang: 'pt' | 'en' }) | null = null
+  let mode: VoiceMode = 'audio'
   let all: VoiceDraft[] = []
   const busy = new Set<string>()
   const said = new Set<string>()
@@ -95,6 +79,7 @@ export function createVoiceController(store: VoiceStore = createVoiceStore(), op
     unlock: null as (() => void) | null,
     recog: null as Recognition | null,
     heard: [] as string[],
+    interim: '',
     recogDone: null as Promise<void> | null,
     armTimer: null as ReturnType<typeof setTimeout> | null,
     opening: null as Promise<boolean> | null,
@@ -105,9 +90,15 @@ export function createVoiceController(store: VoiceStore = createVoiceStore(), op
   function publish(): void {
     const live = target
     snapshot = {
-      active: live && state.phase !== 'idle' ? { id: live.id, origin: live.origin, sessionId: live.sessionId, state } : null,
+      active: live && state.phase !== 'idle'
+        ? {
+          id: live.id, origin: live.origin, sessionId: live.sessionId, label: live.label, state, mode,
+          heard: [...io.heard, io.interim].map(s => s.trim()).filter(Boolean).join(' '),
+          shown: composerOf(live) !== null,
+        }
+        : null,
       hint,
-      drafts: all.filter(d => d.status === 'draft' && !busy.has(d.id)),
+      drafts: sortDrafts(all.filter(d => d.status === 'draft' && !busy.has(d.id))),
     }
     for (const l of listeners) l()
   }
@@ -194,7 +185,6 @@ export function createVoiceController(store: VoiceStore = createVoiceStore(), op
   }
 
   function startTranscript(lang: 'pt' | 'en', io: Resources): void {
-    io.heard = []
     io.recogDone = null
     if (typeof window === 'undefined' || dictationSupport(window as never, lang).state !== 'ready') return
     const w = window as unknown as { SpeechRecognition?: new () => Recognition; webkitSpeechRecognition?: new () => Recognition }
@@ -204,14 +194,21 @@ export function createVoiceController(store: VoiceStore = createVoiceStore(), op
       const rec = new Ctor()
       rec.lang = dictationLocale(lang)
       rec.continuous = true
-      rec.interimResults = false
+      rec.interimResults = true
       let resolveDone: () => void = () => {}
       io.recogDone = new Promise<void>(res => { resolveDone = res })
-      rec.onresult = e => { const { final } = splitDictation(e as never); if (final !== '') io.heard.push(final) }
+      rec.onresult = e => {
+        // A paused recogniser can still deliver queued results, even after a new one starts.
+        if (io.recog !== rec) return
+        const { final, interim } = splitDictation(e as never)
+        if (final !== '') io.heard.push(final)
+        io.interim = interim
+        publish()
+      }
       rec.onend = () => { resolveDone() }
       rec.onerror = () => { resolveDone() }
-      rec.start()
       io.recog = rec
+      rec.start()
     } catch { io.recog = null; io.recogDone = null }
   }
 
@@ -306,23 +303,29 @@ export function createVoiceController(store: VoiceStore = createVoiceStore(), op
     startTranscript(mine.lang, io)
   }
 
-  /** `send` delivers it, `keep` leaves a draft, `drop` throws it away. */
-  async function finish(mode: 'send' | 'keep' | 'drop', durationMs: number): Promise<void> {
+  /**
+   * `send` delivers it, `add` puts it in the draft ("+"), `stop` is the indicator's stop (the same,
+   * from outside the chat), `keep` just keeps the audio, `drop` throws it away.
+   */
+  type Finish = 'send' | 'add' | 'stop' | 'keep' | 'drop'
+  async function finish(how: Finish, durationMs: number): Promise<void> {
     const run = io
     // Publish idle only after detaching the old resources. Its callbacks retain `run` until the
     // native recorder has delivered the last chunk and every IndexedDB write has settled.
     io = resources()
-    await finishRecording(run, mode, durationMs)
+    await finishRecording(run, how, durationMs)
   }
 
-  async function finishRecording(io: Resources, mode: 'send' | 'keep' | 'drop', durationMs: number): Promise<void> {
+  async function finishRecording(io: Resources, how: Finish, durationMs: number): Promise<void> {
     const recorder = io.recorder
     const meta = io.meta
     const chunks = io.chunks
     const writes = io.writes
     const who = target
-    // The send handler is the one on screen when send was asked for.
-    const sender = who && mode === 'send' ? composerOf(who)?.handlers().onSend : undefined
+    const chosen = mode
+    // The handlers are the ones on screen when the button was pressed.
+    const handlers = who ? composerOf(who)?.handlers() : undefined
+    const sender = how === 'send' ? handlers?.onSend : how === 'add' && chosen === 'text' ? handlers?.onAdd : undefined
     io.recorder = null
     io.meta = null
     target = null
@@ -335,7 +338,7 @@ export function createVoiceController(store: VoiceStore = createVoiceStore(), op
       recorder.onstop = () => res()
       try { recorder.stop() } catch { res() }
     })
-    if (mode === 'drop' || !recorder || !meta) {
+    if (how === 'drop' || !recorder || !meta) {
       release(io)
       if (meta) {
         await stopped
@@ -368,8 +371,11 @@ export function createVoiceController(store: VoiceStore = createVoiceStore(), op
     const draft: VoiceDraft = { ...meta, status: 'draft', durationMs, transcript }
     await store.put(draft)
     said.add(draft.id)
-    if (sender) await deliver(draft.id, () => sender({ blob, mime: draft.mime, durationMs, transcript }))
-    else { busy.delete(draft.id); await reload() }
+    if (sender) await deliver(draft.id, () => sender({ blob, mime: draft.mime, durationMs, transcript, mode: chosen }))
+    else if (how === 'stop' && chosen === 'text' && transcript !== null) {
+      // The strip's stop on a "becomes text" recording: the words go to that chat's text field.
+      await deliver(draft.id, () => { appendText(draft.origin, transcript); return true })
+    } else { busy.delete(draft.id); await reload() }
   }
 
   async function deliver(id: string, send: () => void | boolean | Promise<boolean | void>): Promise<void> {
@@ -395,7 +401,8 @@ export function createVoiceController(store: VoiceStore = createVoiceStore(), op
         return
       }
       if (before.phase === 'idle' && (e.type === 'press' || e.type === 'key')) {
-        target = { origin: from.origin, sessionId: from.sessionId, lang: from.lang, id: crypto.randomUUID() }
+        mode = 'audio'
+        target = { origin: from.origin, sessionId: from.sessionId, label: from.label, lang: from.lang, id: crypto.randomUUID() }
       }
     }
     const { state: next, effect } = reduce(before, e)
@@ -403,6 +410,7 @@ export function createVoiceController(store: VoiceStore = createVoiceStore(), op
     switch (effect) {
       case 'start': hint = null; void startRecording(); break
       case 'send': void finish('send', elapsedMs(before, 'at' in e ? e.at : performance.now())); break
+      case 'add': void finish('add', elapsedMs(before, 'at' in e ? e.at : performance.now())); break
       case 'cancel': { const who = target; void finish('drop', 0); notify(who, who?.lang === 'en' ? 'Recording discarded.' : 'Gravação descartada.'); break }
       case 'too-short': { const who = target; void finish('drop', 0); notify(who, who?.lang === 'en' ? 'Too short — hold for at least a second.' : 'Áudio curto demais — segure por pelo menos 1 segundo.'); break }
       case 'hint':
@@ -413,8 +421,22 @@ export function createVoiceController(store: VoiceStore = createVoiceStore(), op
         release(io)
         io = resources()
         break
-      case 'pause': try { io.recorder?.pause() } catch { /* ignore */ } keepMeta(io); break
-      case 'resume': try { io.recorder?.resume() } catch { /* ignore */ } break
+      case 'pause': {
+        const rec = io.recog
+        // Invalidate callbacks before stop: native recognition stops asynchronously.
+        io.recog = null
+        io.recogDone = null
+        if (io.interim.trim()) io.heard.push(io.interim.trim())
+        io.interim = ''
+        try { rec?.stop() } catch { /* already ended */ }
+        try { io.recorder?.pause() } catch { /* ignore */ }
+        keepMeta(io)
+        break
+      }
+      case 'resume':
+        try { io.recorder?.resume() } catch { /* ignore */ }
+        if (target) startTranscript(target.lang, io)
+        break
       default: break
     }
     if (state.phase === 'idle') {
@@ -442,6 +464,7 @@ export function createVoiceController(store: VoiceStore = createVoiceStore(), op
     attach(t: VoiceTarget, handlers: () => VoiceHandlers): () => void {
       const entry = { target: t, handlers }
       composers.set(t.origin, [...(composers.get(t.origin) ?? []), entry])
+      if (target) publish()
       return () => {
         const rest = (composers.get(t.origin) ?? []).filter(c => c !== entry)
         if (rest.length > 0) composers.set(t.origin, rest)
@@ -450,13 +473,8 @@ export function createVoiceController(store: VoiceStore = createVoiceStore(), op
         // Mid-gesture, the finger's composer is gone: nothing recorded yet is dropped, a hold locks.
         if (state.phase === 'arming') { this.disarm(); dispatch({ type: 'discard' }); return }
         else if (state.phase === 'holding') dispatch({ type: 'interrupt', at: performance.now() })
-        const id = target.id
-        setTimeout(() => {
-          if (!target || target.id !== id || !recording(state) || composerOf(target)) return
-          notify(target, target.lang === 'en'
-            ? 'Still recording. Go back to that chat to send it — nothing is lost.'
-            : 'Continua gravando. Volte para aquela conversa para enviar — nada se perde.')
-        }, REMOUNT_MS)
+        // The app-wide indicator takes over from here.
+        publish()
       }
     },
 
@@ -522,10 +540,54 @@ export function createVoiceController(store: VoiceStore = createVoiceStore(), op
       const ms = elapsedMs(state, performance.now())
       const who = target
       state = IDLE
-      void finish('keep', ms)
+      void finish(reason === 'user' ? 'stop' : 'keep', ms)
       notify(who, `${reason === 'user'
-        ? (who?.lang === 'en' ? 'The audio was kept, not sent' : 'O áudio foi guardado, não enviado')
+        ? (who?.lang === 'en' ? 'Kept in the draft, not sent' : 'Guardado no rascunho, sem enviar')
         : (who?.lang === 'en' ? 'The session ended; the audio was kept' : 'A sessão foi encerrada; o áudio foi guardado')} (${formatClock(ms)}).`)
+    },
+
+    /** The "Vira: Texto / Áudio" switch of the running recording. */
+    setMode(next: VoiceMode): void {
+      if (state.phase === 'idle' || mode === next) return
+      mode = next
+      publish()
+    },
+
+    /** The draft's blocks in the order the person put them. */
+    async reorder(ids: readonly string[]): Promise<void> {
+      const stored = await store.list()
+      for (const [i, id] of ids.entries()) {
+        const d = stored.find(x => x.id === id)
+        if (d) await store.put({ ...d, order: i })
+      }
+      await reload()
+    },
+
+    /** Send several kept blocks as one message; their audio goes only when `send` answers `true`. */
+    async sendMany(ids: readonly string[], send: (recs: VoiceRecording[]) => Promise<boolean>): Promise<boolean> {
+      if (ids.some(id => busy.has(id))) return false
+      for (const id of ids) busy.add(id)
+      publish()
+      let ok = false
+      try {
+        const stored = await store.list()
+        const recs: VoiceRecording[] = []
+        const used: string[] = []
+        for (const id of ids) {
+          const d = stored.find(x => x.id === id)
+          const blob = d ? await store.blob(d.id, d.mime) : null
+          // Another tab already sent or deleted it.
+          if (!d || !blob || blob.size === 0) continue
+          used.push(id)
+          recs.push({ blob, mime: d.mime, durationMs: d.durationMs, transcript: d.transcript, mode: 'audio' })
+        }
+        ok = await send(recs)
+        if (ok) for (const id of used) await store.remove(id)
+      } finally {
+        for (const id of ids) busy.delete(id)
+        await reload()
+      }
+      return ok
     },
   }
 }

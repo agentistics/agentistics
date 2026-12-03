@@ -174,26 +174,33 @@ test('without Web Locks the heartbeat protects for 14999 ms and recovers at 1500
   await act(async () => controller.stopToDraft())
 })
 
-test('Escape stops and keeps the recording as a draft without sending', async () => {
-  const { controller } = setup()
-  await mount(controller, 'conv:a')
+test('Escape asks before discarding a recording, and never sends it', async () => {
+  const { VoiceRecordToolbar } = await import('../components/chat/VoiceControls')
+  const { controller, idb } = setup()
+  function Toolbar() {
+    api = hook.useVoiceRecorder({ lang: 'pt', controller, origin: 'conv:a', onSend: () => { sent.push(1); return true }, onNotice: () => {} })
+    return api.active ? <VoiceRecordToolbar voice={api} pt sending={false} /> : null
+  }
+  await act(async () => root.render(<Toolbar />))
   await startHandsFree()
   await act(async () => recorders[0]!.emit('keep me'))
   clock += 5000
   await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })) })
   await tick()
-  expect(api.active).toBe(false)
-  expect(api.drafts).toHaveLength(1)
-  expect(await (await controller.blobOf(api.drafts[0])).text()).toBe('keep me')
+  expect(api.active).toBe(true)
+  expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+  expect(idb.count('chunks')).toBe(1)
   expect(sent).toEqual([])
+  await act(async () => api.dispatch({ type: 'discard' }))
+  await tick()
 })
 
 test('trash asks before discarding more than 3 seconds; cancel and Escape preserve audio', async () => {
-  const { VoiceLockedToolbar } = await import('../components/chat/VoiceMessage')
+  const { VoiceRecordToolbar } = await import('../components/chat/VoiceControls')
   const { controller, idb } = setup()
   function Toolbar() {
     api = hook.useVoiceRecorder({ lang: 'pt', controller, origin: 'conv:a', onSend: () => true, onNotice: () => {} })
-    return <VoiceLockedToolbar voice={api} pt sending={false} />
+    return <VoiceRecordToolbar voice={api} pt sending={false} />
   }
   await act(async () => root.render(<Toolbar />))
   await startHandsFree()

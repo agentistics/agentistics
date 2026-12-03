@@ -1,14 +1,14 @@
 /**
- * VoiceDrafts — the recordings of this session that were kept and not sent: play, download, delete
- * or send. Composed from the parts the composer already has (the voice bubble's player and the
- * toolbar buttons); it is drawn ABOVE the composer, so it is still there when the session ended and
- * the field is replaced by Reopen.
+ * VoiceDrafts — the kept, unsent recordings where there is NO composer to hold them (an ended session,
+ * the Reopen bar): play, download, delete or send. With a composer they are its draft blocks instead
+ * (`VoiceBlocks.tsx`).
  */
 
 import { useEffect, useState } from 'react'
 import { Download, Trash2 } from 'lucide-react'
 import { ComposerIconButton, ComposerSendButton } from './ComposerShell'
-import { VoiceLockedToolbar, VoiceMessageBody, VoiceRecordBar } from './VoiceMessage'
+import { VoiceMessageBody } from './VoiceMessage'
+import { VoiceRecordBar, VoiceRecordToolbar } from './VoiceControls'
 import { ConfirmModal } from '../../pages/settings/primitives'
 import { voiceFileName } from '../../lib/voiceMessage'
 import { formatClock } from '../../lib/voiceRecorder'
@@ -107,8 +107,8 @@ export function VoiceInReach({ voice, pt, isMobile, sending }: { voice: VoiceRec
     <>
       {voice.active && (
         <div data-composer-field style={{ padding: '5px 8px', borderRadius: 14, background: 'var(--bg-input)', border: '1px solid var(--border)' }}>
-          <VoiceRecordBar voice={voice} pt={pt} isMobile={isMobile} />
-          {voice.locked && <VoiceLockedToolbar voice={voice} pt={pt} sending={sending} />}
+          <VoiceRecordBar voice={voice} pt={pt} />
+          {voice.locked && <VoiceRecordToolbar voice={voice} pt={pt} sending={sending} isMobile={isMobile} />}
         </div>
       )}
       <VoiceDrafts voice={voice} pt={pt} isMobile={isMobile} canSend={false} />

@@ -20,6 +20,16 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.248.4': {
+    features: [],
+    fixes: [{
+      pt: 'Imagens que o assistente mostra agora aparecem dentro da conversa; quando não dá para mostrar, aparece o nome em texto em vez de um quadro quebrado.',
+      en: 'Images the assistant shows now appear inside the conversation; when one cannot be shown, its name appears as text instead of a broken box.',
+    }, {
+      pt: 'Ditado e mensagem de voz viraram um único botão de microfone; enquanto grava, Enviar manda na hora e "+" junta ao rascunho, e pausar não capta mais o que você fala.',
+      en: 'Dictation and voice messages are now a single microphone button; while recording, Send sends right away and "+" adds to the draft, and pausing no longer picks up what you say.',
+    }],
+  },
   '2.248.3': {
     features: [],
     fixes: [{

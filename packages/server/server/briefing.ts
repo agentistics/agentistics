@@ -8,10 +8,11 @@ import { join } from 'node:path'
 import { flowBriefing } from './briefing-flow'
 import { AUTONOMOUS_APPROVAL_RULE, AUTONOMOUS_ON_RULE, type HarnessId } from '@agentistics/core'
 
-export const BRIEFING_VERSION = 5
+export const BRIEFING_VERSION = 6
 export const MANAGED_OPEN = '<!-- agentistics-managed-briefing: v'
 export const MANAGED_CLOSE = '<!-- /agentistics-managed-briefing -->'
 export const PLAN_LIMITS_TOOL = 'agentistics_plan_limits'
+const IMAGE_INSTRUCTION = 'To show an image inline in agentistics chat, save it inside the session working directory and write standard Markdown: `![alt](image.png)` or `![alt](/absolute/path/in/workspace/image.png)`. Images outside the workspace may appear as text instead.'
 
 export type BriefingSkill = {
   name: string
@@ -85,14 +86,14 @@ export function briefingText(lang: 'en' | 'pt' = 'en', o: { planLimitsAvailable?
       : '\nBefore opening sessions, read agentistics_plan_limits and follow its recommendation: keep cadence.parallel workers running; if paceStatus is under, pull work from the queue. Hold only when the 5-hour window is at least 85% (short pause until renewal); weekly quota is not a brake unless it is at least 95%.\n'
     : ''
   const installed = lang === 'pt' ? 'Habilidades gerenciadas instaladas' : 'Installed managed skills'
-  return `${text.trim()}${limits}\n${installed}: ${BRIEFING_SKILL_NAMES.join(', ')}.`
+  return `${text.trim()}\n\n${IMAGE_INSTRUCTION}${limits}\n${installed}: ${BRIEFING_SKILL_NAMES.join(', ')}.`
 }
 
 const skills: readonly BriefingSkill[] = [
   {
     name: 'agentistics-session-flow',
     description: 'Use at the start of every session, in any project, to follow the numbered agentistics flow (role, task, progress, finish).',
-    body: `# Session flow\n${flowBriefing()}`,
+    body: `# Session flow\n${flowBriefing()}\n\n${IMAGE_INSTRUCTION}`,
   },
   {
     name: 'agentistics-board-agentask',

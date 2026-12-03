@@ -7,39 +7,24 @@
  */
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { IDLE, elapsedMs, isApplePlatform, isRecordShortcut, recording, type RecEvent, type RecState } from './voiceRecorder'
-import { draftOf, voiceController, type VoiceController, type VoiceHandlers, type VoiceRecording } from './voiceController'
+import { IDLE, elapsedMs, isApplePlatform, isRecordShortcut, recording, type RecEvent } from './voiceRecorder'
+import { draftOf, voiceController, type VoiceController, type VoiceHandlers, type VoiceMode, type VoiceRecording } from './voiceController'
 import type { VoiceDraft } from './voiceStore'
 
 export type { VoiceRecording }
 
-export interface VoiceRecorder {
-  state: RecState
-  /** Recorded time, refreshed while recording. */
-  elapsed: number
-  /** Live input levels (0..1), newest last — read by the wave on every frame. */
-  levels: React.MutableRefObject<number[]>
-  /** A short-tap hint is showing. */
-  hint: boolean
-  active: boolean
-  locked: boolean
-  paused: boolean
-  dispatch: (e: RecEvent) => void
-  /** Pointer handlers for the voice button. */
-  onPointerDown: (e: React.PointerEvent<HTMLElement>) => void
-  onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => void
-  /** This session's recordings kept and not sent. */
-  drafts: VoiceDraft[]
-  sendDraft: (d: VoiceDraft) => Promise<void>
-  discardDraft: (id: string) => Promise<void>
-  blobOf: (d: VoiceDraft) => Promise<Blob>
-}
+export type { VoiceRecorder } from './voiceTypes'
+import type { VoiceRecorder } from './voiceTypes'
 
-export function useVoiceRecorder({ lang, onSend, onNotice, shortcut, origin = 'anon', sessionId = origin, controller }: {
+export function useVoiceRecorder({ lang, onSend, onAdd, onNotice, shortcut, origin = 'anon', sessionId = origin, label, controller }: {
   lang: 'pt' | 'en'
   /** Answer `true` only once delivered: that is when the audio is deleted. */
   onSend: VoiceHandlers['onSend']
+  /** "+" on a recording that becomes text: `true` once the words are in the field. */
+  onAdd?: VoiceHandlers['onAdd']
   onNotice: (sentence: string) => void
+  /** The session's title, for the indicator shown outside this chat. */
+  label?: string
   /**
    * CHAT.AUDIO-R2: Ctrl+R (Cmd+R on Apple) starts a hands-free recording and stops (sends) it.
    * `root` is the chat it belongs to; `enabled` false still swallows the key inside the chat (a
@@ -60,14 +45,15 @@ export function useVoiceRecorder({ lang, onSend, onNotice, shortcut, origin = 'a
   const state = active?.state ?? IDLE
   const stateRef = useRef(state); stateRef.current = state
   const [elapsed, setElapsed] = useState(0)
-  const handlers = useRef<VoiceHandlers>({ lang, onSend, onNotice })
-  handlers.current = { lang, onSend, onNotice }
+  const handlers = useRef<VoiceHandlers>({ lang, onSend, onAdd, onNotice })
+  handlers.current = { lang, onSend, onAdd, onNotice }
+  const labelRef = useRef(label); labelRef.current = label
 
   useEffect(() => c.attach(mine, () => handlers.current), [c, mine])
   // A recording a crash or a reload left behind shows up as soon as a composer is there.
   useEffect(() => { void c.restore().catch(() => {}) }, [c])
 
-  const from = useCallback(() => ({ ...mine, lang: handlers.current.lang }), [mine])
+  const from = useCallback(() => ({ ...mine, label: labelRef.current, lang: handlers.current.lang }), [mine])
   const dispatch = useCallback((e: RecEvent) => c.dispatch(e, from()), [c, from])
 
   // The timer, while recording.
@@ -78,62 +64,6 @@ export function useVoiceRecorder({ lang, onSend, onNotice, shortcut, origin = 'a
     const t = setInterval(tick, 200)
     return () => clearInterval(t)
   }, [state])
-
-  // Pointer tracking for the hold — on the window, so a drag off the button still counts.
-  const pointerCleanup = useRef<(() => void) | null>(null)
-  useEffect(() => () => { pointerCleanup.current?.(); pointerCleanup.current = null }, [])
-  const onPointerDown = useCallback((e: React.PointerEvent<HTMLElement>) => {
-    if (e.button !== 0 || stateRef.current.phase !== 'idle') return
-    e.preventDefault()
-    const busyElsewhere = c.state().phase !== 'idle'
-    dispatch({ type: 'press', x: e.clientX, y: e.clientY })
-    if (busyElsewhere) return
-    // Ask for the microphone NOW, so the permission prompt (first use) overlaps the hold time.
-    void c.openMic()
-    c.armSoon(from())
-    const move = (ev: PointerEvent) => dispatch({ type: 'move', x: ev.clientX, y: ev.clientY })
-    const cleanup = () => {
-      window.removeEventListener('pointermove', move)
-      window.removeEventListener('pointerup', end)
-      window.removeEventListener('pointercancel', end)
-    }
-    const end = (ev: PointerEvent) => {
-      cleanup()
-      pointerCleanup.current = null
-      c.disarm()
-      dispatch(ev.type === 'pointercancel' ? { type: 'interrupt', at: performance.now() } : { type: 'release', at: performance.now() })
-    }
-    window.addEventListener('pointermove', move)
-    window.addEventListener('pointerup', end)
-    window.addEventListener('pointercancel', end)
-    pointerCleanup.current?.()
-    pointerCleanup.current = cleanup
-  }, [c, dispatch, from])
-
-  const onKeyDown = useCallback((e: React.KeyboardEvent<HTMLElement>) => {
-    if (e.repeat) return
-    if (e.key === ' ' || e.key === 'Enter') {
-      e.preventDefault()
-      dispatch({ type: 'key', at: performance.now() })
-    }
-  }, [dispatch])
-
-  // Escape stops into a draft; the page going to the background locks a hold (never sends it).
-  // Only the recording's OWN composer listens: Escape on another screen must not destroy audio.
-  useEffect(() => {
-    if (!recording(state)) return
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); c.stopToDraft('user') } }
-    const hide = () => { if (document.visibilityState === 'hidden') dispatch({ type: 'interrupt', at: performance.now() }) }
-    const blur = () => dispatch({ type: 'interrupt', at: performance.now() })
-    window.addEventListener('keydown', key, true)
-    document.addEventListener('visibilitychange', hide)
-    window.addEventListener('blur', blur)
-    return () => {
-      window.removeEventListener('keydown', key, true)
-      document.removeEventListener('visibilitychange', hide)
-      window.removeEventListener('blur', blur)
-    }
-  }, [state, dispatch, c])
 
   // Ctrl+R / Cmd+R. Several chats can be on screen (split view, the Nay dock): the one holding the
   // focus owns the key; with the focus in no chat, the FIRST chat in the page does. Outside every
@@ -154,7 +84,6 @@ export function useVoiceRecorder({ lang, onSend, onNotice, shortcut, origin = 'a
       e.stopPropagation()
       if (e.repeat) return
       const phase = stateRef.current.phase
-      if (phase === 'holding' || phase === 'arming') return
       if (phase === 'idle' && !sc.enabled) {
         handlers.current.onNotice(pt ? 'Esta sessão não está aceitando mensagens agora.' : 'This session is not taking messages right now.')
         return
@@ -170,6 +99,11 @@ export function useVoiceRecorder({ lang, onSend, onNotice, shortcut, origin = 'a
   const discardDraft = useCallback((id: string) => c.discard(id), [c])
   const blobOf = useCallback((d: VoiceDraft) => c.blobOf(d), [c])
 
+  const sendMany = useCallback<VoiceController['sendMany']>((ids, send) => c.sendMany(ids, send), [c])
+  const reorder = useCallback((ids: readonly string[]) => c.reorder(ids), [c])
+  const setMode = useCallback((m: VoiceMode) => c.setMode(m), [c])
+  const other = snap.active && !active ? snap.active : null
+
   return {
     state,
     elapsed,
@@ -179,10 +113,14 @@ export function useVoiceRecorder({ lang, onSend, onNotice, shortcut, origin = 'a
     locked: state.phase === 'locked',
     paused: state.pausedAt !== null,
     dispatch,
-    onPointerDown,
-    onKeyDown,
+    mode: active?.mode ?? 'audio',
+    setMode,
+    heard: active?.heard ?? '',
+    elsewhere: other ? other.label ?? other.sessionId : null,
     drafts,
     sendDraft,
+    sendMany,
+    reorder,
     discardDraft,
     blobOf,
   }
