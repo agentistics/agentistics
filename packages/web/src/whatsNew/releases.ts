@@ -20,6 +20,19 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.248.3': {
+    features: [],
+    fixes: [{
+      pt: 'Adicionar a conta do Claude Code no Mac volta a funcionar quando o login fica guardado no Keychain; se o Claude não responder, a verificação termina sozinha em vez de ficar presa.',
+      en: 'Adding a Claude Code account on a Mac works again when the login is kept in the Keychain; if Claude does not answer, the check ends on its own instead of hanging.',
+    }, {
+      pt: 'O indicador de pacote ativo agora acende também quando o assistente carrega o pacote sozinho, numa resposta só com ferramentas.',
+      en: 'The active pack indicator now also lights up when the assistant loads the pack by itself, in a reply that only uses tools.',
+    }, {
+      pt: 'O Hermes passa a ler também o export oficial de sessões e o uso acumulado de cada conversa, para métricas mais completas.',
+      en: 'Hermes now also reads the official sessions export and the cumulative usage of each conversation, for more complete metrics.',
+    }],
+  },
   '2.248.2': {
     features: [],
     fixes: [{

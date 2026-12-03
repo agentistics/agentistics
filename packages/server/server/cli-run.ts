@@ -185,7 +185,11 @@ export type ThrowawayState = {
 
 type RunOptions = { name: string; ttl: string; portOffset: number | null; remove: boolean; command: string[]; serve: boolean; seedFrom: string | null; seedReal: boolean; cwd: string | null; keepEnv: string[]; noNetns: boolean; artifact: string | null; workdir: string | null; passFds: number[]; roBinds: string[]; memoryMax: string }
 /** Seams for code (never reachable from the command line or the environment): `containment: 0` stands for a build without R2. */
-export type RunDeps = { containment?: 0 | 1 }
+export type RunDeps = {
+  containment?: 0 | 1
+  /** Isolate process ancestry in tests; production reads the real /proc tree. */
+  ancestorCmdlines?: () => string[]
+}
 
 /** A Unix socket path (sun_path) holds 108 bytes including the NUL; Chrome/tmux sockets live under TMPDIR. */
 export const SOCKET_PATH_MAX = 107
@@ -1054,7 +1058,7 @@ async function startRun(options: RunOptions, deps: RunDeps = {}): Promise<number
   if (seeded === 'interrupted') return 143
   const state: ThrowawayState = { name: options.name, home, apiPort, webPort, reservationPaths, startedAt: new Date().toISOString(), command: options.command }
   const script = process.argv[1]
-  const inside = insideHeavyLock(process.env, ancestorCmdlines())
+  const inside = insideHeavyLock(process.env, (deps.ancestorCmdlines ?? ancestorCmdlines)())
   // An artefact run never queues behind the heavy lock: the engine's ceiling bounds how many run at once.
   const heavyPrefix = options.serve || plan.artifact ? [] : shouldWrapHeavy({
     hasCommand: options.command.length > 0, linux: process.platform === 'linux', hasFlock: !!hostWhich('flock'),

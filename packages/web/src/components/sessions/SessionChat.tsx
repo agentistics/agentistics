@@ -130,6 +130,7 @@ import { REPO_DRAG_MIME, readRepoDrag } from '../../lib/repoDrag'
 import { useNavigate } from 'react-router-dom'
 import { SessionBrowserBlock, SessionBrowserOverlay, useSessionBrowser } from '../browser/SessionBrowser'
 import { anchorItemPosition } from '../../lib/browserCard'
+import { packPillPosition } from '../../lib/packPill'
 import { readComposerMenuFolded, visibleComposerMenuGroups, writeComposerMenuFolded, type ComposerMenuGroupId } from '../../lib/composerMenuGroups'
 import { useFleet } from '../../lib/fleet'
 import {
@@ -2436,12 +2437,14 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
               }
             />
             </NoticeReplyFold>
-            {/* Only live packs appear here; completed delivery remains in its original transcript turn. */}
-            {i === lastAssistantAt && sessionPacks.active.map(a => (
-              <PackRunPill key={a.packId} active={a} card={packCatalog.packs.find(p => p.id === a.packId)} lang={lang} liveState={rowLineStatusKind(session)} />
-            ))}
             </Fragment>
   )
+  // Only live packs appear here; completed delivery remains in its original transcript turn. Placed in the rendered
+  // LIST (`packPill.ts`): a turn that only used tools never reaches `renderTurn` with the activity line on.
+  const packPillAt = packPillPosition(chatActivityOn ? activityItems : null, lastAssistantAt, firstShown)
+  const packPills = sessionPacks.active.map(a => (
+    <PackRunPill key={`pack-${a.packId}`} active={a} card={packCatalog.packs.find(p => p.id === a.packId)} lang={lang} liveState={rowLineStatusKind(session)} />
+  ))
 
   /**
    * A VOICE MESSAGE goes out on its own, beside whatever is in the field (the draft is left alone):
@@ -2888,10 +2891,12 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
             ? activityItems.map((item, k) => [item.type === 'turn'
               ? renderTurn(item.turn, firstShown + item.index)
               : <ToolActivity key={item.group.key} group={item.group} lang={lang} variant="live" />,
+            k === packPillAt ? <Fragment key="session-packs">{packPills}</Fragment> : null,
             k === browserAt ? <Fragment key="session-browser">{browserBlock}</Fragment> : null])
             : turns.slice(firstShown).map((t, j) => {
               const silent = silentRuns.get(j)
               return [silent ? <ToolActivity key={silent.key} group={silent} lang={lang} variant="live" /> : renderTurn(t, firstShown + j),
+                j === packPillAt ? <Fragment key="session-packs">{packPills}</Fragment> : null,
                 j === browserAt ? <Fragment key="session-browser">{browserBlock}</Fragment> : null]
             })}
           {placedAttention.after.map((m, j) => <AttentionMarkLine key={`am-end-${j}`} mark={m} pt={pt} />)}

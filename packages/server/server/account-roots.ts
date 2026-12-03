@@ -35,7 +35,8 @@ import {
 } from './harness-accounts'
 import { agentisticsMcpLaunch, rootMcpRegistration } from './mcp-launch'
 import { reportAuditFailure, writeAudit } from './audit'
-import { claudeKeychainService, launchLoginProcess, loginLog, LOGIN_ADAPTERS, LOGIN_MESSAGES, LoginFailure, startAccountLogin, type LoginError, type LoginHandle, type LoginInfo, type LoginOptions } from './account-login'
+import { claudeProbeNote } from './claude-probe'
+import { claudeKeychainService,launchLoginProcess, loginLog, LOGIN_ADAPTERS, LOGIN_MESSAGES, LoginFailure, startAccountLogin, type LoginError, type LoginHandle, type LoginInfo, type LoginOptions } from './account-login'
 import { applyAccountToPlan } from './sessions/account-plan'
 
 export { applyAccountToPlan }
@@ -162,6 +163,8 @@ export interface AccountRootsDeps {
   sessionsOfAccount?: (accountId: string) => Promise<string[]>
   registerMcp?: (harness: HarnessId, root: string) => Promise<void>
   probe?: (harness: HarnessId, root: string) => Promise<AccountIdentity>
+  /** What the last identity probe of this root answered, when it identified no one. */
+  probeNote?: (root: string) => string | undefined
   bind?: typeof bindAccount
   retire?: typeof retireAccount
   getAccount?: typeof byId
@@ -254,6 +257,7 @@ export function createAccountRoots(deps: AccountRootsDeps = {}) {
   const starting = new Set<string>()
   const login = deps.login ?? startAccountLogin
   const probe = deps.probe ?? ((h: HarnessId, root: string) => forceProbe(h, root))
+  const probeNote = deps.probeNote ?? claudeProbeNote
   const bind = deps.bind ?? bindAccount
   const retire = deps.retire ?? retireAccount
   const getAccount = deps.getAccount ?? byId
@@ -425,7 +429,12 @@ export function createAccountRoots(deps: AccountRootsDeps = {}) {
       return { ok: false as const, reason: 'login_timeout', message: LOGIN_MESSAGES.login_timeout }
     }
     const identity = await probe(row.harness, row.root).catch(() => null)
-    if (!identity || identity.key === 'default') return { ok: false as const, reason: 'login_unreadable', message: LOGIN_MESSAGES.login_unreadable }
+    if (!identity || identity.key === 'default') {
+      const detail = row.harness === 'claude' ? probeNote(row.root) : undefined
+      if (detail) row.detail = detail
+      log(`[account-roots] pending ${row.harness} root ${id}: verify again still sees no login${detail ? `: ${detail}` : ''}`)
+      return { ok: false as const, reason: 'login_unreadable', message: LOGIN_MESSAGES.login_unreadable, ...(detail ? { detail } : {}) }
+    }
     const { account } = await bind(row.root, { harness: row.harness, ...identity })
     failures.delete(id)
     auditLater({ action: 'account.update', ip: 'local', targetId: account.id, meta: { op: 'root_login', harness: row.harness } })
@@ -446,7 +455,10 @@ export function createAccountRoots(deps: AccountRootsDeps = {}) {
           const found = await probe(dir.harness, dir.root).catch(() => null)
           if (found && found.key !== 'default') identity = found
           // Only once a code went in: before that "no login" is the expected answer.
-          if (logins.get(dir.pendingId)?.submitted?.()) noteProbe(dir, !found ? 'failed' : identity ? 'found the login' : 'sees no login')
+          if (logins.get(dir.pendingId)?.submitted?.()) {
+            const why = !identity && dir.harness === 'claude' ? probeNote(dir.root) : undefined
+            noteProbe(dir, `${!found ? 'failed' : identity ? 'found the login' : 'sees no login'}${why ? `: ${why}` : ''}`)
+          }
         } else {
           // No probe: only the harness's own marker on disk shows a login, and the fallback key is never an identity.
           if (await hasLoginMarker(dir.harness, dir.root)) {

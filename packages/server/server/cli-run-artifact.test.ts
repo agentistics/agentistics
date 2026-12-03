@@ -385,10 +385,11 @@ describe.skipIf(skipReason !== null)(`D·R1 real runs${skipReason ? ` (skipped: 
       const f4 = join(scratch, 'a4'); writeFileSync(f4, 'env-block\n')
       const script = `pwd; cat hello; echo; cat <&4; echo made > ../written; ls -A ${runtime} | wc -l; touch /art/x 2>/dev/null || echo ROOT-RO; id -u; echo "heavy=${'$'}{AGENTISTICS_HEAVY_JOB:-none}"`
       const args = ['--rm', '--artifact', dir, '--workdir', 'app', '--pass-fd', '4', '--memory-max', '1G', '--', 'sh', '-c', script]
-      // not inside a heavy job: a plain run here would be wrapped in `agentop heavy`; an artefact run must not be
+      // Simulate a caller outside a heavy job, even when the test hook itself runs under flock.
+      // Clearing the env marker alone is insufficient: runRun also reads the real /proc ancestry.
       const env = childEnv()
       delete env.AGENTISTICS_HEAVY_JOB
-      const r = await finish(Bun.spawn(['bash', '-c', `exec "$0" "$@" 4<${f4}`, process.execPath, '-e', `const { runRun } = await import(${JSON.stringify(CLI_RUN)}); process.exit(await runRun(${JSON.stringify(args)}, { containment: 1 }))`],
+      const r = await finish(Bun.spawn(['bash', '-c', `exec "$0" "$@" 4<${f4}`, process.execPath, '-e', `const { runRun } = await import(${JSON.stringify(CLI_RUN)}); process.exit(await runRun(${JSON.stringify(args)}, { containment: 1, ancestorCmdlines: () => [] }))`],
         { stdout: 'pipe', stderr: 'pipe', env }))
       expect([r.code, r.err.includes('refused'), lastLine(r.err)]).toEqual([0, false, 'agentop-run: exit 0'])
       expect(r.out).toContain(`${ARTIFACT_WORK}/app\nfrom-the-export\nenv-block\n0\nROOT-RO\n${uid}\nheavy=none\n`)
@@ -420,8 +421,9 @@ describe.skipIf(skipReason !== null)(`D·R1 real runs${skipReason ? ` (skipped: 
       const script = 'echo "t0=$(date +%s%N)"; sleep 2; echo "t1=$(date +%s%N)"'
       const env = childEnv()
       delete env.AGENTISTICS_HEAVY_JOB
+      // Exercise the artefact queue bypass independently of a host hook's flock ancestry.
       const results = await Promise.all(dirs.map((dir, i) => finish(Bun.spawn([process.execPath, '-e',
-        `const { runRun } = await import(${JSON.stringify(CLI_RUN)}); process.exit(await runRun(${JSON.stringify(['--rm', '--name', `r1three-${process.pid}-${i}`, '--artifact', dir, '--', 'sh', '-c', script])}, { containment: 1 }))`],
+        `const { runRun } = await import(${JSON.stringify(CLI_RUN)}); process.exit(await runRun(${JSON.stringify(['--rm', '--name', `r1three-${process.pid}-${i}`, '--artifact', dir, '--', 'sh', '-c', script])}, { containment: 1, ancestorCmdlines: () => [] }))`],
         { stdout: 'pipe', stderr: 'pipe', env }))))
       const span = (out: string, k: string) => Number(new RegExp(`^${k}=(\\d+)$`, 'm').exec(out)?.[1])
       for (const r of results) expect(r.code).toBe(0)
