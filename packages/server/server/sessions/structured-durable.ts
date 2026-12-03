@@ -467,6 +467,11 @@ export function durableStore(root: string, relay: RelayCommand = relayCommand())
   const specOf = (bin: string, args: readonly string[], cwd: string, env?: Readonly<Record<string, string>>, unsetEnv?: readonly string[]): RelayLaunchSpec =>
     ({ bin, args: [...args], cwd, ...(env ? { env: { ...env } } : {}), ...(unsetEnv ? { unsetEnv: [...unsetEnv] } : {}) })
 
+  const spawnFile = {
+    create(dir: string, saved: SavedSpawn) {
+      writeFileSync(path.join(dir, FILES.saved), JSON.stringify(saved), { mode: 0o600 })
+    },
+  }
   const store: DurableStore = {
     root,
     dirOf,
@@ -485,7 +490,7 @@ export function durableStore(root: string, relay: RelayCommand = relayCommand())
       const dir = dirOf(id)
       rmSync(dir, { recursive: true, force: true })
       mkdirSync(dir, { recursive: true, mode: 0o700 })
-      writeFileSync(path.join(dir, FILES.saved), JSON.stringify(saved), { mode: 0o600 })
+      spawnFile.create(dir, saved)
       // `born`: when this record started being kept — a key claimed before it cannot be "absent" from it (E7).
       writeFileSync(path.join(dir, FILES.owner), JSON.stringify({ root: realRoot(), born: Date.now() }), { mode: 0o600 })
       const gens: Generation[] = []
@@ -517,7 +522,7 @@ export function durableStore(root: string, relay: RelayCommand = relayCommand())
       if (!saved) return false
       if (saved.backend.localShell === false) return true
       saved.backend.localShell = false
-      writeFileSync(path.join(dirOf(id), FILES.saved), JSON.stringify(saved), { mode: 0o600 })
+      spawnFile.create(dirOf(id), saved)
       return true
     },
     alive: () => ids().filter(isAlive),
