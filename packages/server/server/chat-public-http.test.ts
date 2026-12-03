@@ -68,7 +68,7 @@ async function boot(profile: 'public' | 'local' = 'public'): Promise<Booted> {
     for (const k of ['AGENTISTICS_FLOWS', 'TMUX', 'TMUX_PANE', 'AGENTOP_MANAGED_ID', 'CLAUDE_CONFIG_DIR', 'XDG_RUNTIME_DIR']) delete env[k]
     env.PUBLIC_CHAT_RECEIVED = received
     env.PUBLIC_CHAT_WORK = work
-    const proc = Bun.spawn([BUN, '--preload', join(import.meta.dir, 'testing/public-chat-preload.ts'), SERVER_INDEX], { env, cwd: root, stdout: 'ignore', stderr: 'ignore' })
+    const proc = Bun.spawn([BUN, '--preload', join(import.meta.dir, 'testing/public-chat-preload.fixture.ts'), SERVER_INDEX], { env, cwd: root, stdout: 'ignore', stderr: 'ignore' })
     const base = `http://127.0.0.1:${port}`
     const deadline = Date.now() + 40_000
     while (Date.now() < deadline && proc.exitCode === null) {
