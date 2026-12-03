@@ -20,6 +20,13 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.249.0': {
+    features: [{
+      pt: 'Um servidor publicado no perfil público agora pode manter o chat ligado: quem entra conversa com os assistentes pelo chat, sem terminal e sem acesso aos arquivos, processos ou contas da máquina.',
+      en: 'A server published with the public profile can now keep the chat on: visitors talk to the assistants through the chat only, with no terminal and no access to the machine\'s files, processes or accounts.',
+    }],
+    fixes: [],
+  },
   '2.248.4': {
     features: [],
     fixes: [{
