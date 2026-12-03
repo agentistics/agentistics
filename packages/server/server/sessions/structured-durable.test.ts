@@ -524,6 +524,25 @@ describe('a structured session survives a server restart', () => {
 })
 
 describe('open in terminal, kill, and the flag', () => {
+  for (const inherited of [false, true]) test(`a ${inherited ? 'previously local' : 'public'} session retains its terminal restriction through durable recovery`, async () => {
+    const r = rig()
+    const A = r.server()
+    await A.b.spawn({ ...webSpawn(r.root, 'one'), localShell: inherited ? undefined : false })
+    await until(() => prompts(r).length === 1)
+    const B = r.server({ flagOn: false })
+    if (inherited) expect(B.b.requireStructured!('m-1')).toBe(true)
+    expect(r.store.saved('m-1')?.backend.localShell).toBe(false)
+    expect(await B.b.toTerminal('m-1')).toMatchObject({ ok: false })
+    expect(B.base.spawned).toHaveLength(0)
+    await sleep(200)
+    ;(r.started[0]!.transport as DurableTransport).detach()
+    const inPath = path.join(r.store.dirOf('m-1'), 'in.jsonl')
+    writeFileSync(inPath, readFileSync(inPath, 'utf8').replace('"one', '"ONE'))
+    await B.b.reattach()
+    expect(B.b.structuredSessions()).toHaveLength(0)
+    expect(B.base.spawned).toHaveLength(0)
+  }, 20_000)
+
   for (const extra of [false, true]) test(`another process opens in TUI with ${extra ? 'extra' : 'default'} account isolation`, async () => {
     const r = rig()
     const owner = r.server()

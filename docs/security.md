@@ -75,7 +75,7 @@ Order matters, and every step is where it is for a reason
 | 3 | **Rate limiting** | before any expensive work, so a caller cannot spend CPU |
 | 4 | **CSRF** | a cross-site request is refused without touching a handler |
 | 5 | **Capability guard** | host-power routes do not exist on an exposed profile |
-| 6 | **Host allowlist** (`localShell` routes only, HTTP and WS upgrades alike) | closes DNS rebinding before a host-power route dispatches — see §4a for what it does and does not close |
+| 6 | **Host allowlist** (`localShell` and `localChat` routes while `localShell` is enabled, HTTP and WS upgrades alike) | closes DNS rebinding before dispatch — see §4a for what it does and does not close |
 | 7 | Handler | per-resource checks |
 | 8 | Security headers stamped on the way out | in a wrapper, so a new route cannot forget them |
 
@@ -108,11 +108,12 @@ native server never reads, on the one deployment it should have flagged.
 **The gate.** `host-allow.ts`'s `hostGate` is called from ONE place in the pipeline — step 7 above,
 right after the capability guard and before any route handler — so it covers HTTP routes and the
 WebSocket upgrades alike; a socket is refused at the same point an ordinary request would be, before
-either reaches a handler. It applies only to the requests `capability-guard.ts` already classes as
-`localShell`, walked from that same table rather than a second list — a `localShell` route added
+either reaches a handler. It applies to the requests `capability-guard.ts` classes as
+`localShell` or `localChat`, walked from that same table rather than a second list — a route added
 later is covered by having been added, the guarantee `capability-guard.ts` already gives itself for
 everything else. It is skipped entirely wherever the profile has revoked `localShell`
-(`lan`/`public` without the opt-in): those requests still get the existing 403, unchanged.
+(`public`, and `lan` without the opt-in): host routes there get the existing 403, and the chat that
+`public` serves is reached under the publisher's own name, behind their sign-in.
 
 A request's Host passes when it is, on one of the server's own two ports:
 - a loopback name or address — `localhost`, `127.0.0.0/8`, `::1`;
@@ -156,8 +157,8 @@ one the gate accepts, so it is refused regardless of which Origin the browser se
   non-browser client this is trivial: it sends whatever Host it likes. The gate closes the one thing
   a page running in a stranger's browser cannot forge — a Host equal to the machine's own name — and
   nothing about who is allowed to hold that name in the first place.
-- **The softer capabilities.** `localChat`, `localTranscripts`, `localProcesses` and `mcpAdmin` are
-  not `localShell`; a route classed under one of them does not ride this gate.
+- **The softer capabilities.** `localTranscripts`, `localProcesses` and `mcpAdmin` are neither
+  `localShell` nor `localChat`; a route classed under one of them does not ride this gate.
 
 **The doctor check.** `agentop doctor` (and `--exposed`) gains a `native-bind` check that reads the native
 server's ACTUAL listening sockets — `/proc/net/tcp{,6}` on Linux, `lsof` on macOS — instead of
@@ -195,9 +196,9 @@ that the person switches between — not identities of this server.
 
 | Control | Does | Does **not** |
 |---|---|---|
-| **Exposure profile** (`exposure.ts`) | decides whether host-power routes exist at all; `public` revokes them permanently and ignores the opt-in flag; an unknown value fails closed | protect you from marking a public instance `local` — that env value is the trust anchor, which is why `doctor --exposed` re-checks against the strict bar |
-| **Capability guard** (`capability-guard.ts`) | 403s `/api/exec`, `/api/chat-tty`, the whole `/api/fleet` prefix, host transcript readers and MCP admin before auth | cover a route nobody registered — an unregistered route is assumed harmless |
-| **Host allowlist** (`host-allow.ts`, §4a) | 421s a `localShell` request (HTTP or WS) whose Host is not the machine's own name/address or an allowlisted origin, closing DNS rebinding | decide who may reach the port — any peer already on the LAN/tailnet passes by sending one of the machine's own names, and non-`localShell` capabilities ride no such gate |
+| **Exposure profile** (`exposure.ts`) | decides whether host-power routes exist at all; `public` revokes them permanently (chat stays, as on `local`) and ignores the opt-in flag; an unknown value fails closed | protect you from marking a public instance `local` — that env value is the trust anchor, which is why `doctor --exposed` re-checks against the strict bar |
+| **Capability guard** (`capability-guard.ts`) | 403s `/api/exec`, the shell, the terminal and file routes under `/api/fleet`, host transcript readers and MCP admin before auth (chat operations need `localChat`) | cover a route nobody registered — an unregistered route is assumed harmless |
+| **Host allowlist** (`host-allow.ts`, §4a) | while `localShell` is on, 421s a `localShell` or `localChat` request (HTTP or WS) whose Host is not the machine's own name/address or an allowlisted origin, closing DNS rebinding | decide who may reach the port — any peer already on the LAN/tailnet passes by sending one of the machine's own names, and non-`localShell` capabilities ride no such gate |
 | **Rate limiting** (`rate-limit.ts`) | a hard per-IP ceiling with doubling backoff on `/api` | survive a process restart, or coordinate across replicas — an edge limiter is the front line |
 | **CSRF** (`csrf.ts`) | rejects unsafe methods that carry a cookie without same-origin provenance | apply to clients that carry no cookie, which are exempt by definition |
 | **CORS** (`cors.ts`) | exact-match allowlist; no ACAO at all for an unknown origin | matter to non-browser clients, which ignore CORS entirely |
@@ -708,23 +709,36 @@ offers it only when the server says it is on (`codeOnlyAfterHelloError`), which 
 
 ## 8b. The fleet routes — starting an assistant is the strongest thing this server does
 
-`/api/fleet` and everything under it is host power under another name. Reading the fleet CAPTURES
-each live session's screen — a coding assistant's terminal, transcript and all. `/api/fleet/act`
-types into it, answers a permission prompt for it, or kills it. `/api/fleet/stream` streams that
-screen continuously. `/api/fleet/attach` hands out the command that ENTERS it. And
-`/api/fleet/input` sends RAW KEYSTROKES into a live one, and
-`/api/fleet/new` **starts a fresh coding assistant, with a prompt, in a directory the request
-names** — billable, on this machine, with whatever access the assistant itself has.
+The fleet holds two different powers. **Chat** (`localChat`): listing sessions, starting or
+resuming one (`/api/fleet/new`, `/api/fleet/spawn`, `/api/fleet/nay`), sending text and
+attachments, reading the conversation, answering a permission prompt and cancelling
+(`/api/fleet/act`). `/api/fleet/new` **starts a fresh coding assistant, with a prompt, in a
+directory the request names** — billable, on this machine, with whatever access the assistant itself
+has. **Host power** (`localShell`): `/api/chat-tty` launches a harness directly on the host,
+`/api/fleet/stream` streams a live screen, `/api/fleet/input`
+sends RAW KEYSTROKES into one, `GET /api/fleet/attach` hands out the command that ENTERS it, the
+tree and file routes read and write this machine's files, and the `terminal`, `task` and
+`deleteTask` verbs of `/api/fleet/act` are checked for it too.
+
+`public` serves structured chat only and refuses every host-power route; the entry barrier
+there is the publisher's own sign-in in front of the instance (see `docs/exposure.md`).
+
+Without `localShell`, every start and resume (including forks, group reopen and broadcast reopen)
+requires an enabled, ready structured route for the requested mode. A missing driver, disabled
+adapter, refused start or failed recovery never falls back to a terminal. This restriction survives
+durable reattachment. Sending to a session already running in a terminal requires `localShell`,
+as does `prompt` with `asTask`, which registers and links work on the board. These requests return
+403 on `public`. Local and opted-in LAN profiles retain their terminal fallback.
 
 Three things bound it, and only one of them is wording:
 
-1. **`localShell`, registered as a PREFIX.** The whole `/api/fleet` subtree maps to `localShell` in
-   `capability-guard.ts`, so it is 403 on a `lan` or `public` profile *before* the auth gate,
-   whoever is authenticated. It is a prefix and not five names on purpose: a route that is not
-   registered is assumed harmless, so the next fleet route someone adds must be guarded by having
-   been added at all, never by having remembered a second table. `capability-guard.test.ts` asserts
-   a path nobody has written yet resolves to `localShell`, and that a near-miss (`/api/fleetwide`)
-   does not.
+1. **`localShell` as the PREFIX, chat named one by one.** `capability-guard.ts` maps the
+   `/api/fleet` subtree to `localShell` and lists the chat operations individually as `localChat`, so
+   a route that was not named is refused wherever `localShell` is — a route that is not registered is
+   assumed harmless, so the next fleet route someone adds must be guarded by having been added at
+   all. `capability-guard.test.ts` asserts a path nobody has written yet resolves to `localShell`,
+   and that a near-miss (`/api/fleetwide`) does not. On a `lan` profile without the opt-in both
+   capabilities are off, so the whole subtree is 403.
 2. **What a start request may ask for** (`fleet-spawn.ts`, pure and tested). The directory must be
    ABSOLUTE — a relative path resolves against the server's own working directory, so the session
    would open somewhere nobody named. The harness must be one this machine can start. An `effort`

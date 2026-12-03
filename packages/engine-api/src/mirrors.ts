@@ -25,7 +25,6 @@ export type CapabilityName =
   | 'localTranscripts'
   | 'localProcesses'
   | 'mcpAdmin'
-  | 'requireMfaForOwner'
   | 'requireSecureCookies'
 
 /** The part of a canonical event the contract reads. The host's event type is assignable to it. */

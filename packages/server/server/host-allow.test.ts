@@ -54,14 +54,14 @@ function localShellPaths(): string[] {
   const out: string[] = []
   for (const r of registeredRoutes()) {
     if (r.capability !== 'localShell') continue
-    out.push(r.path)
+    if (routeCapability(r.path) === 'localShell') out.push(r.path)
     if (r.match === 'prefix') {
       out.push(`${r.path}/some-id`, `${r.path}/route-nobody-has-written-yet`)
     }
   }
   // The two WebSocket write channels and the stream readers, by name: the walk above already
   // covers them through their prefixes, and naming them makes a regression read as what it is.
-  out.push('/api/fleet/input', '/api/fleet/stream', '/api/fleet/new', '/api/shell/input', '/api/shell/stream', '/api/shell/open')
+  out.push('/api/fleet/input', '/api/fleet/stream', '/api/fleet/resize', '/api/shell/input', '/api/shell/stream', '/api/shell/open')
   return out
 }
 
@@ -258,8 +258,15 @@ describe('hostGate', () => {
     expect(hostGate('/api/data', 'evil.example:47291', list, localCaps)).toBeNull()
     expect(hostGate('/', 'evil.example:47291', list, localCaps)).toBeNull()
     // Other capabilities are not this finding's subject and keep their own behaviour.
-    expect(hostGate('/api/chat-tty', 'evil.example:47291', list, localCaps)).toBeNull()
     expect(hostGate('/api/claude-sessions', 'evil.example:47291', list, localCaps)).toBeNull()
+  })
+
+  it('guards the chat routes too while localShell is on, and not on a published profile', () => {
+    for (const path of ['/api/fleet', '/api/fleet/act', '/api/fleet/new', '/api/fleet/chat-stream']) {
+      expect(routeCapability(path)).toBe('localChat')
+      expect(hostGate(path, 'evil.example:47291', list, localCaps)?.status).toBe(421)
+      expect(hostGate(path, 'evil.example:47291', list, publicCaps)).toBeNull()
+    }
   })
 
   it('with localShell OFF it returns null, so the existing 403 answers exactly as before', () => {

@@ -223,6 +223,8 @@ export type SpawnPlanResult =
 
 /** What the backend is asked to host. Harness-agnostic by construction. */
 export interface BackendSpawn {
+  /** Server-only transport policy, retained for recovery: false forbids terminal fallback. */
+  localShell?: boolean
   /** Our session id. The backend derives its own name from it; callers never see that name. */
   id: string
   cwd: string
@@ -859,6 +861,8 @@ export interface SessionBackend {
    * these rows; `undefined`/false for every other session, a TUI that came back from `toTerminal` included.
    */
   isStructured?(id: string): boolean
+  /** Apply a server-request transport restriction to an existing structured session and its recovery. */
+  requireStructured?(id: string): boolean
   /** F2.0b — recover surviving/CLI-born structured sessions (owner process only; concurrent calls share recovery). */
   reattach?(): Promise<void>
 }

@@ -53,7 +53,7 @@ export interface SavedSpawn {
   /** Exactly what the driver was given, minus the transport. */
   spawn: Omit<StructuredSpawn, 'transport'>
   /** The bits of the host's `BackendSpawn` the fallback needs (`resumeSpawn`). */
-  backend: { id: string; cwd: string; env?: Record<string, string>; unsetEnv?: string[]; structured?: unknown }
+  backend: { id: string; cwd: string; localShell?: boolean; env?: Record<string, string>; unsetEnv?: string[]; structured?: unknown }
   /**
    * The process that started the relay and drives it until it ends. A `--bg` CLI spawn exits seconds later and
    * leaves the child to nobody; the server adopts a relay whose driver is gone (`withStructured`'s `list()`).
@@ -235,6 +235,8 @@ export interface DurableStore {
   /** A new durable session: writes `spawn.json`, returns the transport the driver launches through. */
   create(id: string, saved: SavedSpawn): DurableTransport
   saved(id: string): SavedSpawn | null
+  /** Strengthen a session's recovery policy before a public request reaches its driver. */
+  requireStructured?(id: string): boolean
   /** Managed ids whose relay is alive now, or that are between two children the driver started. */
   alive(): string[]
   isAlive(id: string): boolean
@@ -465,6 +467,11 @@ export function durableStore(root: string, relay: RelayCommand = relayCommand())
   const specOf = (bin: string, args: readonly string[], cwd: string, env?: Readonly<Record<string, string>>, unsetEnv?: readonly string[]): RelayLaunchSpec =>
     ({ bin, args: [...args], cwd, ...(env ? { env: { ...env } } : {}), ...(unsetEnv ? { unsetEnv: [...unsetEnv] } : {}) })
 
+  const spawnFile = {
+    create(dir: string, saved: SavedSpawn) {
+      writeFileSync(path.join(dir, FILES.saved), JSON.stringify(saved), { mode: 0o600 })
+    },
+  }
   const store: DurableStore = {
     root,
     dirOf,
@@ -483,7 +490,7 @@ export function durableStore(root: string, relay: RelayCommand = relayCommand())
       const dir = dirOf(id)
       rmSync(dir, { recursive: true, force: true })
       mkdirSync(dir, { recursive: true, mode: 0o700 })
-      writeFileSync(path.join(dir, FILES.saved), JSON.stringify(saved), { mode: 0o600 })
+      spawnFile.create(dir, saved)
       // `born`: when this record started being kept — a key claimed before it cannot be "absent" from it (E7).
       writeFileSync(path.join(dir, FILES.owner), JSON.stringify({ root: realRoot(), born: Date.now() }), { mode: 0o600 })
       const gens: Generation[] = []
@@ -508,6 +515,15 @@ export function durableStore(root: string, relay: RelayCommand = relayCommand())
       const raw = read(id, FILES.saved)
       if (!raw) return null
       try { const s = JSON.parse(raw) as SavedSpawn; return s && s.v === 1 ? s : null } catch { return null }
+    },
+    requireStructured(id) {
+      if (foreign(id)) return false
+      const saved = this.saved(id)
+      if (!saved) return false
+      if (saved.backend.localShell === false) return true
+      saved.backend.localShell = false
+      spawnFile.create(dirOf(id), saved)
+      return true
     },
     alive: () => ids().filter(isAlive),
     isAlive,

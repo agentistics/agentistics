@@ -2181,8 +2181,7 @@ export default function AppLayout() {
     if (o.bell) pushNotification(o.bell)
     if (o.install) void startUpgrade(versionAnswer.latest, lang === 'pt' ? 'pt' : 'en')
   }, [versionAnswer, lang])
-  const nayOffered = hostSession?.capabilities?.localChat !== false
-    && hostSession?.capabilities?.localShell !== false && chatOffered
+  const nayOffered = hostSession?.capabilities?.localChat !== false && chatOffered
   const renderUpdatePrompt = promptVisible && versionAnswer
     ? (placement: UpdateCardPlacement) => (
         <HiddenWhileAreaSheetOpen>
@@ -4334,9 +4333,8 @@ export default function AppLayout() {
       )}
 
       {/* The Nay chat — floating button + a panel of REAL sessions (`NayDock`). A Nay conversation
-          is a managed session, so the panel needs BOTH the chat switch and the session power: the
-          `localChat` capability + the user's chat switch (`chatOffered`), and `localShell`, which
-          guards every `/api/fleet` route. */}
+          is a managed session, so the panel needs the `localChat` capability (which guards the
+          fleet's chat operations) and the user's chat switch (`chatOffered`). */}
       {nayOffered && (
         <NayDock
           lang={lang}

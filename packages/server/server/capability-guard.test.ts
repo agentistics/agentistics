@@ -4,7 +4,7 @@
  */
 import { describe, expect, it, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
-import { routeCapability, capabilityDenied, registeredRoutes } from './capability-guard'
+import { routeCapability, capabilityDenied, registeredRoutes, fleetActNeeds } from './capability-guard'
 import { capabilitiesFor, resolveProfile, type ExposureEnv } from './exposure'
 import { RESERVED_PREFIXES } from '@agentistics/engine-api'
 
@@ -37,27 +37,42 @@ describe('routeCapability', () => {
     expect(routeCapability('/api/upgrade')).toBe('localShell')
   })
 
-  it('maps the session fleet routes to localShell', () => {
-    // Reading the fleet CAPTURES each live session's screen and acting on it types keystrokes into
-    // a terminal on this host. That is shell access under another name, so it must be unreachable
-    // on an exposed profile whoever is authenticated.
-    expect(routeCapability('/api/fleet')).toBe('localShell')
-    expect(routeCapability('/api/fleet/act')).toBe('localShell')
-    // The live terminal channel streams a session's SCREEN. It is a read, but a read of a coding
-    // assistant's terminal, so it must be as unreachable on an exposed profile as the fleet itself.
-    expect(routeCapability('/api/fleet/stream')).toBe('localShell')
-    // The attach ticket hands out the command that ENTERS a session, and `new` starts a fresh
-    // assistant in a directory the caller names — the most powerful call on the whole route table.
-    expect(routeCapability('/api/fleet/attach')).toBe('localShell')
-    expect(routeCapability('/api/fleet/new')).toBe('localShell')
-    expect(routeCapability('/api/fleet/skills')).toBe('localShell')
-    // The live terminal WRITE channel (WS) types key-by-key into a session, control keys included —
-    // strictly more power than the line prompt, so it rides localShell too (A5: refused off `local`).
-    expect(routeCapability('/api/fleet/input')).toBe('localShell')
-    // The artifacts panel's one route READS A FILE OFF THE DISK for a page. Its own two gates
-    // (membership in what the session touched, then containment in the session's cwd) decide WHICH
-    // file; this decides whether the question may be asked at all on an exposed profile.
-    expect(routeCapability('/api/fleet/file')).toBe('localShell')
+  const CHAT = [
+    '/api/fleet', '/api/fleet/events', '/api/fleet/closed', '/api/fleet/new', '/api/fleet/spawn', '/api/fleet/nay',
+    '/api/fleet/act', '/api/fleet/chat', '/api/fleet/chat-stream', '/api/fleet/chat-search', '/api/fleet/skills',
+    '/api/fleet/attachment', '/api/fleet/attachment/by-name',
+  ]
+  const HOST = [
+    '/api/fleet/stream', '/api/fleet/input', '/api/fleet/resize', '/api/fleet/attach', '/api/fleet/snapshot',
+    '/api/fleet/tree', '/api/fleet/tree/file', '/api/fleet/file', '/api/fleet/media', '/api/fleet/viewed',
+    '/api/fleet/artifacts', '/api/fleet/step', '/api/fleet/skill', '/api/fleet/subagents', '/api/fleet/workflows',
+    '/api/fleet/switch-account', '/api/fleet/transcribe', '/api/fleet/conversation', '/api/fleet/prs', '/api/fleet/holds',
+  ]
+
+  it('maps each chat operation of the fleet to localChat, and public grants it', () => {
+    for (const path of CHAT) {
+      expect([path, routeCapability(path)]).toEqual([path, 'localChat'])
+      expect(capabilityDenied(routeCapability(path)!, publicCaps)).toBeNull()
+    }
+  })
+
+  it('keeps terminal, screen, file and transcript routes on localShell, refused on public', () => {
+    for (const path of HOST) {
+      expect([path, routeCapability(path)]).toEqual([path, 'localShell'])
+      expect(capabilityDenied(routeCapability(path)!, publicCaps)?.status).toBe(403)
+    }
+  })
+
+  it('tells the attachment upload (chat) from the attach ticket (terminal) by method', () => {
+    expect(routeCapability('/api/fleet/attach', 'POST')).toBe('localChat')
+    expect(routeCapability('/api/fleet/attach', 'GET')).toBe('localShell')
+    expect(routeCapability('/api/fleet/attach', 'DELETE')).toBe('localShell')
+    expect(routeCapability('/api/fleet/stream', 'POST')).toBe('localShell')
+  })
+
+  it('refuses the terminal and board verbs of /api/fleet/act without localShell', () => {
+    for (const verb of ['terminal', 'task', 'deleteTask']) expect(fleetActNeeds(verb)).toBe('localShell')
+    for (const verb of ['prompt', 'approve', 'interrupt', 'kill', 'resume', 'rename', 'setMode', undefined, 7]) expect(fleetActNeeds(verb)).toBeNull()
   })
 
   it('guards a fleet route nobody has written yet', () => {
@@ -83,10 +98,16 @@ describe('routeCapability', () => {
   })
 
   it('maps the local chat routes', () => {
-    expect(routeCapability('/api/chat-tty')).toBe('localChat')
+    expect(routeCapability('/api/chat-tty')).toBe('localShell')
+    expect(capabilityDenied(routeCapability('/api/chat-tty')!, publicCaps)?.status).toBe(403)
+    expect(capabilityDenied(routeCapability('/api/chat-tty')!, localCaps)).toBeNull()
     expect(routeCapability('/api/chat-harnesses')).toBe('localChat')
-    expect(routeCapability('/api/harnesses/codex/install')).toBe('localChat')
-    expect(routeCapability('/api/harnesses/codex/update')).toBe('localChat')
+  })
+
+  it('keeps installing assistant CLIs a host operation', () => {
+    expect(routeCapability('/api/harnesses/codex/install')).toBe('localShell')
+    expect(routeCapability('/api/harnesses/codex/update')).toBe('localShell')
+    expect(routeCapability('/api/harnesses/codex/uninstall')).toBe('localShell')
   })
 
   it('maps every host transcript reader, including detail sub-paths', () => {
@@ -239,7 +260,9 @@ describe('registeredRoutes — the table, exported for walking', () => {
     expect(routes.some(r => r.path === '/api/exec' && r.match === 'exact' && r.capability === 'localShell')).toBe(true)
     expect(routes.some(r => r.path === '/api/fleet' && r.match === 'prefix' && r.capability === 'localShell')).toBe(true)
     for (const r of routes) {
-      expect(routeCapability(r.path)).toBe(r.capability)
+      // `/api/fleet` is both: the list itself is chat (exact), everything under it is not (prefix).
+      const shadowed = r.match === 'prefix' && routes.some(o => o.match === 'exact' && o.path === r.path)
+      if (!shadowed) expect(routeCapability(r.path)).toBe(r.capability)
       if (r.match === 'prefix') expect(routeCapability(`${r.path}/not-written-yet`)).toBe(r.capability)
     }
   })
