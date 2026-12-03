@@ -7,11 +7,13 @@
  * - a WEB-born spawn, flag `adapter-chat` ON, a READY driver for the harness (`Engine.structured`, or a
  *   1.9 engine's `Engine.acp` adapted) → started over the harness's protocol;
  * - A5.4's opt-in (`preferences.acpHarnesses` + `Engine.acp`) → exactly as before;
- * - everything else → tmux, the same request, byte for byte.
+ * - everything else → tmux only when the request permits localShell; otherwise refused.
  *
  * Fallback, both ends: a structured start that is refused goes to tmux with the SAME request; a
  * structured session whose driver FAILS mid-life (`onExit({kind:'failed'})`) is resumed in tmux by its
  * conversation id under the SAME managed id (`provider.resumeSpawn`), so the row continues as a TUI.
+ * Requests with localShell=false never take either terminal fallback; their durable record retains
+ * that policy through reattachment and failed recovery.
  *
  * What each verb means for a structured session:
  * - `capture` / `captureTerminal` — the driver's rendered view (never journaled);
@@ -273,7 +275,7 @@ export function savedOf(req: BackendSpawn, harness: HarnessId, spawn: Structured
   const { transport: _t, ...rest } = spawn
   return {
     v: 1, harness, spawn: rest,
-    backend: { id: req.id, cwd: req.cwd, ...(req.env ? { env: req.env } : {}), ...(req.unsetEnv ? { unsetEnv: req.unsetEnv } : {}), ...(req.structured ? { structured: req.structured } : {}) },
+    backend: { id: req.id, cwd: req.cwd, localShell: req.localShell, ...(req.env ? { env: req.env } : {}), ...(req.unsetEnv ? { unsetEnv: req.unsetEnv } : {}), ...(req.structured ? { structured: req.structured } : {}) },
     driverPid: process.pid,
   }
 }
@@ -395,6 +397,7 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
   }
 
   const fallBack = async (id: string, req: BackendSpawn, conv: string | null, reason: string): Promise<boolean> => {
+    if (durable?.saved(id)?.backend.localShell === false) req = { ...req, localShell: false }
     if (await (provider.closed?.(id) ?? Promise.resolve(false)).catch(() => false)) {
       provider.onFallback?.(id, { reason: `${reason}; the session is closed — not relaunched`, resumed: false })
       return false
@@ -402,6 +405,10 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
     if (conv && await relaunchStructured(id, req, conv)) {
       provider.onFallback?.(id, { reason, resumed: true, structured: true })
       return true
+    }
+    if (req.localShell === false || durable?.saved(id)?.backend.localShell === false) {
+      provider.onFallback?.(id, { reason: `${reason}; terminal fallback requires localShell`, resumed: false })
+      return false
     }
     const resume =conv && provider.resumeSpawn ? await provider.resumeSpawn(req, conv).catch(() => null) : null
     let resumed = false
@@ -490,7 +497,7 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
     const saved = durable.saved(id)
     const rt = durable.replay(id)
     const req: BackendSpawn = saved
-      ? { id, cwd: saved.backend.cwd, argv: [], ...(saved.backend.env ? { env: saved.backend.env } : {}), ...(saved.backend.unsetEnv ? { unsetEnv: saved.backend.unsetEnv } : {}), ...(saved.backend.structured ? { structured: saved.backend.structured as BackendSpawn['structured'] } : {}) }
+      ? { id, cwd: saved.backend.cwd, localShell: saved.backend.localShell, argv: [], ...(saved.backend.env ? { env: saved.backend.env } : {}), ...(saved.backend.unsetEnv ? { unsetEnv: saved.backend.unsetEnv } : {}), ...(saved.backend.structured ? { structured: saved.backend.structured as BackendSpawn['structured'] } : {}) }
       : { id, cwd: '', argv: [] }
     const giveUp = async (reason: string, s?: StructuredSession) => {
       durable.markEnding(id, 'reattach-failed')
@@ -544,8 +551,9 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
       if (!(l && l.route === 'structured') && !durableAlive) return { ok: false, why: 'not-structured' }
       const saved = l ? null : durable!.saved(id)
       const req: BackendSpawn | null = l ? l.req
-        : saved ? { id, cwd: saved.backend.cwd, argv: [], ...(saved.backend.env ? { env: saved.backend.env } : {}), ...(saved.backend.unsetEnv ? { unsetEnv: saved.backend.unsetEnv } : {}), ...(saved.backend.structured ? { structured: saved.backend.structured as BackendSpawn['structured'] } : {}) } : null
+        : saved ? { id, cwd: saved.backend.cwd, localShell: saved.backend.localShell, argv: [], ...(saved.backend.env ? { env: saved.backend.env } : {}), ...(saved.backend.unsetEnv ? { unsetEnv: saved.backend.unsetEnv } : {}), ...(saved.backend.structured ? { structured: saved.backend.structured as BackendSpawn['structured'] } : {}) } : null
       if (!req) return { ok: false, why: 'not-structured' }
+      if (req.localShell === false || durable?.saved(id)?.backend.localShell === false) return { ok: false, why: 'no-resume' }
       if (req.structured?.harness === 'hermes') return { ok: false, why: 'hermes-structured-only' }
       const conv = l?.s.conversationId() ?? (await provider.conversationOf?.(id).catch(() => null)) ?? req.structured?.resumeId ?? null
       if (!conv) return { ok: false, why: 'no-conversation' }
@@ -585,6 +593,7 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
         ...(mode ? { mode } : {}),
         ...(startModes ? { startModes } : {}),
       })
+      if (req.localShell === false && route !== 'structured') throw new Error('Structured chat is unavailable for this harness or mode; terminal fallback requires localShell.')
       // A FORK is never "the same request, the usual way": the TUI spawn knows nothing of it and would open a fresh
       // conversation. It goes only to a structured driver whose declaration offers `fork`; every other road — no such
       // route, an engine older than 1.18 (its declaration has no `fork`), a refused start — is a notice, not a fallback.
@@ -600,6 +609,7 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
         if (harness === 'hermes') throw new Error(HERMES_STRUCTURED_ONLY_NOTICE)
         // A refused structured start: the same request, the usual way.
       }
+      if (req.localShell === false) throw new Error('Structured chat is unavailable for this harness or mode; terminal fallback requires localShell.')
       if (harness === 'hermes') throw new Error(HERMES_STRUCTURED_ONLY_NOTICE)
       // MODE.EVERYWHERE — the TUI argv cannot carry this mode (its CLI has no flag for it): refused in a
       // sentence, never started in another mode than the one asked for.
@@ -683,6 +693,15 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
       return s.attention()?.options.map(o => o.label)
     },
     isStructured(id) { return structuredOnly(id) !== undefined || (!!durable && durable.isAlive(id)) },
+    requireStructured(id) {
+      const l = live.get(id)
+      if (!structuredOnly(id) && !durable?.isAlive(id)) return false
+      // Persist before dispatch: an old local session may fail while handling this public prompt,
+      // including when another process owns its driver. Its recovery must keep using a protocol.
+      if (durable?.saved(id) && durable.requireStructured?.(id) !== true) return false
+      if (l) l.req.localShell = false
+      return true
+    },
     attentionOf(id) { const l = structuredOnly(id); return l ? l.s.attention() : base.attentionOf?.(id) },
     modeOf(id) { const l = structuredOnly(id); return l ? (l.s.mode?.() ?? null) : base.modeOf?.(id) },
     modesOf(id) { const l = structuredOnly(id); return l ? (l.s.modes ? [...l.s.modes()] : undefined) : base.modesOf?.(id) },

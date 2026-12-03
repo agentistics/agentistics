@@ -90,6 +90,17 @@ export interface SessionHub {
 export const DEFAULT_LEASE_MS = 15_000
 export const DEFAULT_IDLE_MAX_AGE_MS = 1_000
 
+/**
+ * PURE: a snapshot without the `external` rows — assistants agentop did not start, read off the host's
+ * process list. A profile without `localProcesses` (published instances) must not hand them out: the
+ * fleet routes are chat there, and chat is the conversations agentop drives.
+ */
+export function withoutExternalRows(snap: SessionSnapshot, localProcesses: boolean): SessionSnapshot {
+  if (localProcesses) return snap
+  const sessions = snap.sessions.filter(v => v.status !== 'external')
+  return sessions.length === snap.sessions.length ? snap : { ...snap, sessions }
+}
+
 export function createSessionHub(o: SessionHubOptions): SessionHub {
   const now = o.now ?? (() => Date.now())
   const setTimer = o.setTimer ?? ((f, ms) => setTimeout(f, ms))

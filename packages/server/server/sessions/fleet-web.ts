@@ -88,9 +88,8 @@ export interface FleetPayload {
    * `FleetRow` would have forced the browser to re-derive them, which is the one thing this whole
    * bridge exists to prevent — the same argument `fleet-row.ts` makes about the verbs.
    *
-   * It carries nothing `FleetRow` did not already carry, including the approval screen: this route
-   * is `localShell` in `capability-guard.ts`, refused on every exposed profile, so
-   * it is not a new class of exposure. It is the same machine reading its own terminals.
+   * It carries the same conversation metadata as `FleetRow`. The list is localChat; terminal
+   * screen/input routes still require localShell, and external rows are filtered at the hub.
    */
   rows: ControlSession[]
   /** How many are waiting on a person — the same count the cockpit's header carries. */
@@ -764,9 +763,10 @@ export async function runFleetAction(
    * from the request body, so a browser cannot call its own message a notice.
    */
   sent: PromptOrigin = {},
+  access: { localShell?: boolean } = {},
 ): Promise<FleetActionResponse> {
   try {
-    const out = await runFleetActionOnce(lang, req, sent)
+    const out = await runFleetActionOnce(lang, req, sent, access)
     if (!out || typeof out.ok !== 'boolean') throw new Error('Session action returned no result')
     // Every verb that worked changed something a row shows (a state, a label, a dialog that closed).
     if (out.ok) kickFleet(req.id)
@@ -780,6 +780,7 @@ async function runFleetActionOnce(
   lang: CliLang,
   req: FleetActionRequest,
   origin: PromptOrigin,
+  access: { localShell?: boolean },
 ): Promise<FleetActionResponse> {
   const s = controlStrings(lang)
   const host = await hostFor(lang)
@@ -832,6 +833,7 @@ async function runFleetActionOnce(
       let taskNote: string | undefined
       let ownerNote: string | undefined
       if (req.asTask !== undefined) {
+        if (access.localShell === false) return { ok: false, message: 'Task registration requires localShell.' }
         const { registerComposerTask } = await import('../flows/composer-task')
         const registered = await registerComposerTask(req, lang)
         if (!registered.ok) return registered
@@ -893,7 +895,7 @@ async function runFleetActionOnce(
       // THE RESPONSE IS NOT HELD FOR A SLOW PANE. `promptSession` is a chain of tmux spawns under
       // the pane's write lock; past `PROMPT_ACK_MS` the keys are in flight, so the browser is told
       // the message was accepted and a LATE failure is raised as a notification instead.
-      const raced = await withDeadline(host.promptSession(req.id, deliveredText), PROMPT_ACK_MS, late => {
+      const raced = await withDeadline(host.promptSession(req.id, deliveredText, access), PROMPT_ACK_MS, late => {
         if ('value' in late && late.value.ok) { void record(); return }
         const message = 'value' in late ? late.value.message : (lang === 'pt' ? 'A mensagem não foi entregue.' : 'The message was not delivered.')
         void import('../sse').then(m => m.broadcastNotification({ type: 'error', title: 'Message not delivered', message })).catch(() => {})
@@ -985,7 +987,7 @@ async function runFleetActionOnce(
     }
     case 'sendNow': {
       if (!host.sendQueuedNow) return { ok: false, message: s.sessionsNoHost }
-      return await host.sendQueuedNow(req.id)
+      return await host.sendQueuedNow(req.id, access)
     }
     case 'terminal':
       if (!host.openInTerminal) return { ok: false, message: s.sessionsNoHost }
@@ -993,13 +995,13 @@ async function runFleetActionOnce(
     case 'fork':
       if (!host.forkSession) return { ok: false, message: s.sessionsNoHost }
       {
-        const out = await host.forkSession(req.id, req.callerVerified === true, req.force === true)
+        const out = await host.forkSession(req.id, req.callerVerified === true, req.force === true, access)
         // The memory gate refused: the browser offers "start anyway" (re-sent with `force: true`), taking the queue entry off first.
         return out.memoryRefusal ? { ...out, memoryBudget: true as const, ...(out.memoryRefusal.queuedId ? { queuedId: out.memoryRefusal.queuedId } : {}) } : out
       }
     case 'structured':
       if (!host.backToStructured) return { ok: false, message: s.sessionsNoHost }
-      return await host.backToStructured(req.id)
+      return await host.backToStructured(req.id, access)
     case 'interrupt': {
       // Only meaningful on a session that is actually doing something: pressing Escape into an idle
       // prompt closes whatever the harness has open, which is not what "stop" means.
@@ -1018,7 +1020,7 @@ async function runFleetActionOnce(
       if (!host.reopenFell) return { ok: false, message: s.sessionsNoHost }
       // PLAN.ACCOUNTS D3: the verified caller reaches every spawn of the group, like `resume`.
       {
-        const { accountRefusal, ...out } = await host.reopenFell(ids, req.callerVerified === true ? { callerVerified: true } : {})
+        const { accountRefusal, ...out } = await host.reopenFell(ids, { ...access, ...(req.callerVerified === true ? { callerVerified: true } : {}) })
         return { ...out, ...(accountRefusal ? { code: accountRefusal } : {}) }
       }
     /**
@@ -1028,7 +1030,7 @@ async function runFleetActionOnce(
      */
     case 'broadcast':
       if (!host.broadcastPrompt) return { ok: false, message: s.sessionsNoHost }
-      return await host.broadcastPrompt(ids ?? [], text, req.confirm === true)
+      return await host.broadcastPrompt(ids ?? [], text, req.confirm === true, access)
     // The one action whose subject is a NAME rather than a row: a task is not a session.
     case 'deleteTask':
       if (!host.deleteTask) return { ok: false, message: s.sessionsNoHost }
@@ -1066,6 +1068,7 @@ async function runFleetActionOnce(
       if (!row) return { ok: false, message: s.sessionsRowGone }
       if (!row.resume) return { ok: false, message: s.sessionsReopenNone }
       const out = await host.resumeSession({
+        localShell: access.localShell,
         sessionId: row.resume.sessionId,
         harness: row.harness,
         cwd: row.cwd,
@@ -1078,7 +1081,7 @@ async function runFleetActionOnce(
         // does not exist.
         ...(row.actionable ? { replaces: row.id } : {}),
         // A reopen pressed in the browser is a web-born spawn of that conversation: structured again
-        // where the harness has a driver (and the flag is on), a TUI resume otherwise.
+        // where the harness has a driver (and the flag is on); terminal fallback requires localShell.
         origin: 'web',
         attach: false,
         // PLAN.ACCOUNTS D3: a verified agent may not reopen a row whose account is off for agents.
@@ -1559,9 +1562,8 @@ export interface FleetSpawnResponse {
  * reopening names an existing conversation, so a directory in the body could only ever contradict
  * it, while STARTING is the act of choosing where work happens and has nothing else to read it
  * from. The power that comes with it is real and is bounded by exposure rather than by wording:
- * `capability-guard.ts` maps this route to `localShell`, so it is unreachable on a `lan` or
- * `public` profile whoever is authenticated — the same gate the rest of the fleet already sits
- * behind, for the same reason.
+ * `capability-guard.ts` maps this route to `localChat`; the server-only localShell context forbids
+ * terminal fallback on public, through every spawn and recovery path.
  *
  * The request is read by the pure `planFleetSpawn` against the harnesses THIS host says it can
  * start, so the checks the wizard makes by construction are made here explicitly, and the refusal
@@ -1577,7 +1579,7 @@ export async function runFleetSpawn(
   lang: CliLang,
   body: FleetSpawnBody,
   /** In-process only (never read from a request body): engine-api 1.31 — the OWNER's own session an engine opens, see `SpawnSessionRequest.ownerSession`. */
-  extra?: { ownerSession?: SpawnSessionRequest['ownerSession'] },
+  extra?: { ownerSession?: SpawnSessionRequest['ownerSession']; localShell?: boolean },
 ): Promise<FleetSpawnResponse> {
   const s = controlStrings(lang)
   const host = await hostFor(lang)
@@ -1626,7 +1628,7 @@ export async function runFleetSpawn(
   }
 
   // F2.0: born in the browser — with `adapter-chat` on and a ready driver it runs structured.
-  const out = await host.spawnSession({ ...decision.plan, origin: 'web', ...(extra?.ownerSession ? { ownerSession: extra.ownerSession } : {}) })
+  const out = await host.spawnSession({ ...decision.plan, origin: 'web', localShell: extra?.localShell, ...(extra?.ownerSession ? { ownerSession: extra.ownerSession } : {}) })
   if (out.ok) kickFleet()
   return spawnResponse(out, lang)
 }

@@ -1,6 +1,7 @@
 # Test files the pre-commit hook skips (profiled 2026-10-02: each spawns a server or is a perf
 # benchmark). CI and `bun test` still run them — this list only narrows the HOOK.
 packages/server/server/claude-chat-removed.test.ts   # ~28s, spawns a server
+packages/server/server/chat-public-http.test.ts  # spawns a server and a private tmux (public-profile chat)
 packages/web/vite-dev-gate.test.ts  # spawns the server and the Vite dev server
 packages/server/server/runtime-metrics-perf.test.ts  # ~23s, perf benchmark
 packages/server/server/rebuild-incremental.test.ts  # ~8s, builds a synthetic home + two child builds

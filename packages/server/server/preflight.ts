@@ -41,15 +41,15 @@ export function runPreflight(input: PreflightInput): Check[] {
   const strict = input.profile === 'public'
   const checks: Check[] = []
 
-  const anyLocalPower =
-    input.caps.localShell || input.caps.localChat || input.caps.localTranscripts || input.caps.mcpAdmin
+  // Chat (`localChat`) is not host power: a published instance serves it, behind its own sign-in.
+  const anyHostPower = input.caps.localShell || input.caps.localTranscripts || input.caps.mcpAdmin
   checks.push({
     id: 'local-shell',
-    label: 'Local shell / chat / transcript / MCP routes are disabled',
-    status: !strict || !anyLocalPower ? 'pass' : 'fail',
-    detail: anyLocalPower
-      ? 'POST /api/exec, /api/chat-tty, the transcript readers or /api/mcp-action are reachable. Set AGENTISTICS_EXPOSURE=public and unset AGENTISTICS_ALLOW_LOCAL_SHELL.'
-      : 'All host-power routes answer 403.',
+    label: 'Local shell / transcript / MCP routes are disabled',
+    status: !strict || !anyHostPower ? 'pass' : 'fail',
+    detail: anyHostPower
+      ? 'POST /api/exec, the terminals, the transcript readers or /api/mcp are reachable. Set AGENTISTICS_EXPOSURE=public and unset AGENTISTICS_ALLOW_LOCAL_SHELL.'
+      : 'All host-power routes answer 403. Chat stays available.',
   })
 
   checks.push({

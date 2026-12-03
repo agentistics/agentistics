@@ -77,24 +77,39 @@ One setting decides what the instance may do. It is read once at boot by
 `packages/server/server/exposure.ts`, which every dangerous capability asks instead of re-deriving
 the answer at the call site.
 
-| `AGENTISTICS_EXPOSURE` | Meaning | Local shell / chat / host transcripts / MCP admin |
-|---|---|---|
-| unset or `local` | this machine, on 127.0.0.1 | available |
-| `lan` | trusted network | off unless `AGENTISTICS_ALLOW_LOCAL_SHELL=1` |
-| `public` | published on the internet | **permanently off** |
+| `AGENTISTICS_EXPOSURE` | Meaning | Chat | Shell / terminal / host transcripts / process list / MCP admin |
+|---|---|---|---|
+| unset or `local` | this machine, on 127.0.0.1 | available | available |
+| `lan` | trusted network | off unless `AGENTISTICS_ALLOW_LOCAL_SHELL=1` | off unless `AGENTISTICS_ALLOW_LOCAL_SHELL=1` |
+| `public` | published on the internet | available, as on `local` | **permanently off** |
 
 `public` ignores `AGENTISTICS_ALLOW_LOCAL_SHELL` — there is no opt-in for arbitrary shell on an
 instance strangers can reach. **An unrecognised value resolves to `public`**, so a typo fails
 closed.
 
+**Chat on `public` uses structured protocols only**: starting and resuming a session, sending text
+and attachments, reading the conversation, answering permission prompts and cancelling. A chat drives
+a coding assistant that has whatever access that assistant has on this machine, so whoever can reach
+the instance can use it. The entry barrier is the publisher's own sign-in in front of the instance
+(§4); the app adds no authentication of its own. Every start, resume, fork and group reopen requires
+a ready structured driver, the adapter flag enabled and a routable mode. Otherwise the request is
+refused; it never falls back to tmux, including after driver failure or server restart. Actions on
+existing terminal sessions and task registration from a prompt require `localShell` and return 403
+on `public`. Local and opted-in LAN profiles retain terminal fallback.
+
 What `public` revokes, and why each mattered:
 
 - `POST /api/exec` — runs `bash -c` with the caller's string.
-- `POST /api/chat-tty` — spawns the local coding-assistant CLI and rewrites `~/.claude.json`.
+- `POST /api/chat-tty` — launches a harness directly on the host outside structured chat.
+- The utility shell (`/api/shell/*`) and every live terminal: the screen stream, the keystroke
+  socket, the pane resize and the attach command (`GET /api/fleet/attach`).
 - `GET /api/{claude,codex,gemini,copilot,nay}-sessions` — returns the **host's own raw
-  transcripts**.
-- `POST /api/mcp-action`, `GET /api/mcp-list` — edit the host's MCP registration.
-- the whole `/api/fleet` prefix — starting, driving and killing assistants.
+  transcripts** — and the file, artifact, step, subagent and workflow readers under `/api/fleet`.
+- The repository tree and editor (`/api/fleet/tree/*`), installing or updating assistant CLIs
+  (`/api/harnesses/*`), and the other host-administration routes (upgrade, backup, accounts, tasks).
+- `/api/mcp/*` — reads and edits the host's MCP registration.
+- Assistants agentop did not start are left out of the fleet (they are read off the process list),
+  and the fleet verbs that open a terminal or write the task board are refused.
 
 They answer `403 {"error":"capability_disabled"}` **before** anything else runs, so an exposed
 instance does not even reveal what exists behind the door.
@@ -230,8 +245,8 @@ support on the target group, or the live streams silently fail.
 - Rate-limit `/api` at the edge — the in-app limiter is the backstop, not the front line.
 - Enable whatever managed WAF / bot protection the entry point offers.
 - Put an authentication layer in front (Cloudflare Access, Tailscale, a proxy with auth): the
-  instance itself has no login, and on a `public` profile the vault is the only thing that asks
-  for a credential.
+  instance itself has no login, and this layer is what stands between the internet and the chat.
+  The vault asks for its own credential only for the secrets it holds.
 
 ---
 
@@ -254,7 +269,8 @@ H=https://metrics.example.com
 curl -s -o /dev/null -w '%{http_code}\n' -X POST $H/api/exec \
   -H 'Content-Type: application/json' -d '{"command":"id"}'      # 403
 curl -s -o /dev/null -w '%{http_code}\n' $H/api/claude-sessions   # 403
-curl -s -o /dev/null -w '%{http_code}\n' $H/api/fleet             # 403
+curl -s -o /dev/null -w '%{http_code}\n' "$H/api/fleet/stream?id=x"  # 403 (terminal screen)
+curl -s -o /dev/null -w '%{http_code}\n' -X POST $H/api/shell/open   # 403
 
 curl -sI $H/ | grep -iE 'content-security-policy|strict-transport|x-frame|referrer|permissions'
 curl -sI -H 'Origin: https://evil.tld' $H/api/health | grep -i access-control-allow-origin  # empty
