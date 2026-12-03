@@ -97,6 +97,20 @@ describe('CONTAS.LOGIN r3: a failed attempt says what the assistant said', () =>
   })
 })
 
+describe('CONTAS.LOGIN-MAC-KEYCHAIN: the Mac failure names something to do', () => {
+  test('both languages name the keychain unlock command and keep "verify again"', () => {
+    for (const pt of [true, false]) {
+      const said = failureText({ error: 'login_unreadable', detail: 'the Claude keychain item is there' }, pt)
+      expect(said).toContain('security unlock-keychain')
+      expect(said).toContain(pt ? 'Verifique de novo' : 'Verify again')
+      expect(said).toContain('the Claude keychain item is there')
+    }
+  })
+  test('a refused "Verify again" keeps what the server observed', () => {
+    expect(readFileSync(new URL('./AddAccount.tsx', import.meta.url), 'utf8')).toContain('failureText({ error: refusalCode(body), detail: body?.detail }, pt)')
+  })
+})
+
 describe('HARNESS.LOGIN.TODOS: an installed assistant is always offered, and "Entrar" never goes silent', () => {
   const ALL = ['claude', 'codex', 'gemini', 'copilot', 'kimi', 'antigravity'] as const
   test('every installed assistant is offered even with no sessions and no account', () => {

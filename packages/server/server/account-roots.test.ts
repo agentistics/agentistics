@@ -387,3 +387,38 @@ describe('CONTAS.LOGIN r3: a pending login the probe cannot see is logged once p
     } finally { roots.stopPoller?.(); await rm(base, { recursive: true, force: true }) }
   })
 })
+
+describe('CONTAS.LOGIN-MAC-KEYCHAIN: "Verify again" says why it still sees no login', () => {
+  test('the probe\'s reason is in the log, in the answer and on the retained row', async () => {
+    const base = await mkdtemp(join(tmpdir(), 'mac-verify-'))
+    const lines: string[] = []
+    let fail!: (reason: 'login_unreadable', detail?: string) => Promise<void>
+    const note = '`claude auth status` answered "not logged in"'
+    const roots = createAccountRoots({
+      base, flagOn: () => true, defaultDir: () => join(base, 'none'), registerMcp: async () => {}, audit: async () => {},
+      log: l => lines.push(l), probeNote: () => note,
+      probe: async () => ({ key: 'default', label: 'Default account' }),
+      listAccounts: async () => ({ accounts: [] }) as never,
+      login: async (_req, onFailure) => {
+        fail = onFailure
+        return {
+          ready: Promise.resolve({ kind: 'paste' as const, url: 'https://claude.com/cai/oauth/authorize', expiresAt: Date.now() + 60_000 }),
+          info: () => undefined, submit: async () => {}, stop: async () => {}, submitted: () => true,
+        }
+      },
+    })
+    try {
+      const made = await roots.addRoot('claude')
+      if (!made.ok) throw new Error('no root')
+      await roots.pollPending()
+      expect(lines.some(l => l.includes(`probe sees no login: ${note}`))).toBe(true)
+      await fail('login_unreadable', 'first detail')
+      const out = await roots.verifyPending(made.pendingId)
+      expect(out).toMatchObject({ ok: false, reason: 'login_unreadable', detail: note })
+      expect(lines.at(-1)).toContain(`verify again still sees no login: ${note}`)
+      // The route hands the same reason to the dialog.
+      expect(await Bun.file(join(import.meta.dir, 'accounts-web.ts')).text()).toContain("'detail' in out ? { detail: out.detail } : {}")
+      expect((await roots.list())[0]!.detail).toBe(note)
+    } finally { roots.stopPoller?.(); await rm(base, { recursive: true, force: true }) }
+  })
+})

@@ -9,6 +9,7 @@ import { isSessionGoneError, SHELL_SOCKET } from './sessions/tmux-cli'
 import { findHarnessBinary, harnessSearchPath } from './sessions/user-path'
 import { AGENTISTICS_DATA_DIR } from './config'
 import { defaultClaudeConfigDir } from './default-claude-root'
+import { claudeProbeNote } from './claude-probe'
 
 export type LoginKind = 'paste' | 'device'
 export type LoginError = 'login_unavailable' | 'login_timeout' | 'login_failed' | 'plaintext_refused' | 'invalid_code' | 'keychain_unreadable' | 'login_not_saved' | 'login_unreadable'
@@ -33,7 +34,7 @@ export const LOGIN_MESSAGES: Record<LoginError, string> = {
   invalid_code: 'Enter the authorization code shown by the sign-in page.',
   keychain_unreadable: 'macOS did not let agentistics read the Claude login it just saved. Open Keychain Access, find the "Claude Code-credentials" item for this account and allow access, or sign in again and choose "Always Allow" when macOS asks.',
   login_not_saved: 'The sign-in finished, but the login was not saved on this computer. Try again; if it repeats, sign in once in a terminal with `claude auth login`.',
-  login_unreadable: 'Claude signed in, but agentistics could not read the login on this Mac. Verify again; no new code is needed.',
+  login_unreadable: 'Claude signed in, but agentistics could not read the login on this Mac. Verify again; no new code is needed. If it repeats, run `security unlock-keychain` in Terminal first.',
 }
 export class LoginFailure extends Error {
   constructor(readonly reason: LoginError, readonly detail?: string) { super(LOGIN_MESSAGES[reason]) }
@@ -122,6 +123,8 @@ export interface LoginOptions {
    * be known (macOS: is the keychain item there?). `undefined` keeps `login_failed`.
    */
   diagnose?: (req: LoginRequest) => Promise<LoginError | undefined>
+  /** What the last identity probe of this root answered, for the failure's detail. */
+  probeNote?: (root: string) => string | undefined
   /** Where a failed sign-in's (masked) CLI screen is recorded. */
   log?: (line: string) => void
   now?: () => number
@@ -154,8 +157,11 @@ export async function startAccountLogin(req: LoginRequest, onFailure: (reason: L
     if (diagnosable && hasSubmitted) diagnosis = await (opts.diagnose ?? diagnoseLogin)(req).catch(() => undefined)
     if (diagnosis) reason = diagnosis === 'login_not_saved' || diagnosis === 'keychain_unreadable' ? 'login_unreadable' : diagnosis
     if (stopped) return
+    // Only what was observed: the diagnosis sees the ITEM, never whether it can be read; the probe
+    // note is what `claude` itself answered about the login.
+    const observed = diagnosis === 'login_not_saved' ? 'the Claude keychain item was absent' : diagnosis === 'keychain_unreadable' ? 'the Claude keychain item is there' : undefined
     const detail = hasSubmitted
-      ? [diagnosis === 'login_not_saved' ? 'the Claude keychain item was absent' : diagnosis === 'keychain_unreadable' ? 'the Claude keychain item was present but unreadable' : undefined, loginScreenSaid(lastScreen, secrets)].filter(Boolean).join('; ') || undefined
+      ? [observed, observed ? (opts.probeNote ?? claudeProbeNote)(req.root) : undefined, loginScreenSaid(lastScreen, secrets)].filter(Boolean).join('; ') || undefined
       : undefined
     if (hasSubmitted) log(`[account-login] ${req.harness} sign-in ${why ?? reason}; the CLI screen said: ${detail ?? '(nothing)'}`)
     try { await stop(reason); await onFailure(reason, detail) } finally { rejectReady(new LoginFailure(reason, detail)) }
@@ -410,9 +416,25 @@ export async function runClaudeInLoginContext(root: string | null, argv: string[
 }
 async function runClaudeDirect(executable: string, argv: string[], env: Record<string, string>): Promise<{ stdout: string; code: number }> {
   return await new Promise(resolve => execFile(executable, argv.slice(1), { env, timeout: 15_000, maxBuffer: 64 * 1024 }, (error, stdout) => {
-    const status = error && typeof error === 'object' && 'status' in error && typeof error.status === 'number' ? error.status : error ? 127 : 0
+    // `execFile` puts the exit status in `code` (a string there means it never ran); a kill is the timeout.
+    const status = !error ? 0 : typeof error.code === 'number' ? error.code : error.killed ? 124 : 127
     resolve({ stdout, code: status })
   }))
+}
+/**
+ * The same non-interactive Claude command with the same clean environment, as a direct child of this
+ * server — the other side of the process boundary `runClaudeInLoginContext` asks from.
+ */
+export async function runClaudeOutsideTmux(root: string | null, argv: string[]): Promise<{ stdout: string; code: number }> {
+  const executable = await resolveExecutable(argv[0]!)
+  if (!executable) return { stdout: '', code: 127 }
+  const probeRoot = root ?? await mkdtemp(join(tmpdir(), 'agentistics-claude-probe-'))
+  const configDir = root ?? defaultClaudeConfigDir(process.env, AGENTISTICS_DATA_DIR)
+  const { bin, env } = await makeLoginEnvironment(probeRoot, configDir ? { CLAUDE_CONFIG_DIR: configDir } : {}, `.account-probe-${randomBytes(6).toString('hex')}-bin`)
+  try { return await runClaudeDirect(executable, argv, env) } finally {
+    await rm(bin, { recursive: true, force: true }).catch(() => {})
+    if (root === null) await rm(probeRoot, { recursive: true, force: true }).catch(() => {})
+  }
 }
 async function resolveExecutable(name: string): Promise<string | undefined> {
   if (name.includes('/')) return await Bun.file(name).exists() ? name : undefined
