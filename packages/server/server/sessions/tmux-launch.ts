@@ -28,12 +28,19 @@ export function planTmuxLiteral(id: string, text: string): { load: string[]; pas
   }
 }
 
-export function planTmuxLaunch(argv: string[], dir: string, nonce: string): {
+export function planTmuxLaunch(argv: string[], dir: string, nonce: string, secretEnv?: Readonly<Record<string, string>>): {
   argv: string[]
   file?: { path: string; text: string }
 } {
-  if (!needsPayloadTransport(argv)) return { argv }
+  // HARNESS.CONFIG-PELA-INTERFACE: a provider key for an OpenCode/Hermes pane never rides tmux `-e` (visible in
+  // `ps`) or an argv: it is exported by the same private, self-deleting launcher, so it lands only in the child's
+  // environment. A name that is not a variable, or a value with a line break, is dropped rather than half-written.
+  const exports = Object.entries(secretEnv ?? {})
+    .filter(([k, v]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k) && !/[\n\r\0]/.test(v))
+    .map(([k, v]) => `export ${k}=${quote(v)}\n`).join('')
+  if (!exports && !needsPayloadTransport(argv)) return { argv }
   const path = join(dir, `launch-${nonce}.sh`)
+  if (exports) return { argv: ['/bin/sh', path], file: { path, text: `#!/bin/sh\nrm -f -- "$0"\n${exports}exec ${argv.map(quote).join(' ')}\n` } }
   // exec preserves the pane pid, signals, terminal and exit status. The script is data on disk;
   // tmux only sees /bin/sh and its short path, never the payload, even for first-message channels.
   // The launcher deletes itself before anything else: the shell already holds the open file, so the

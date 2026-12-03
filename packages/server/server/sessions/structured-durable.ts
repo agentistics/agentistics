@@ -41,10 +41,15 @@ import path, { join } from 'node:path'
 import type { HarnessId, StructuredPipe, StructuredSession, StructuredSpawn, StructuredTransport } from '@agentistics/engine-api'
 import { AGENTISTICS_DATA_DIR } from '../config'
 import { RELAY_FILES, type RelayLaunchSpec } from './structured-relay'
+import { harnessProviderEnvSync, providerSecretsForBin, withPlainProviderEnv } from './harness-provider-env'
+import { SPAWN_SPECS } from './spawn-spec'
 import {
   callByKey, isInRecord, isOutRecord, isReplayCall, parseJsonl, writeCheck,
   type InRecord, type OutRecord, type ReplayCall, type SessionCall,
 } from './structured-replay'
+
+/** The spawn specs' binaries of the provider-env harnesses (harness-provider-env.ts is pure and is handed them). */
+const PROVIDER_BINS = { opencode: SPAWN_SPECS.opencode?.bin, hermes: SPAWN_SPECS.hermes?.bin }
 
 /** What re-attach needs to start the same driver again. JSON, no secret. */
 export interface SavedSpawn {
@@ -78,11 +83,15 @@ export function relayCommand(): RelayCommand {
  * SERVES (its child's) — never inherited from whoever started it. A relay started by a CLI inside
  * session X otherwise carried X's marker, so it was listed under X, and ending X could have ended it.
  */
-export function relayEnv(env: NodeJS.ProcessEnv, spec: Pick<RelayLaunchSpec, 'env'>): NodeJS.ProcessEnv {
+export function relayEnv(env: NodeJS.ProcessEnv, spec: Pick<RelayLaunchSpec, 'env'> & Partial<Pick<RelayLaunchSpec, 'bin' | 'harness'>>): NodeJS.ProcessEnv {
   const out = { ...env }
   const own = spec.env?.AGENTOP_MANAGED_ID
   if (own) out.AGENTOP_MANAGED_ID = own
   else delete out.AGENTOP_MANAGED_ID
+  // HARNESS.CONFIG-PELA-INTERFACE: an OpenCode/Hermes child's provider KEYS ride the relay's own environment (the relay
+  // hands its env to the child), never `launch.json`. Read from the engine's answer `prepareHarnessProviderEnv` cached.
+  const keys = providerSecretsForBin(spec.bin, PROVIDER_BINS, spec.harness)
+  if (keys) Object.assign(out, keys)
   return out
 }
 
@@ -384,7 +393,13 @@ export function durableStore(root: string, relay: RelayCommand = relayCommand())
   const booting = new Map<string, { pid: number; exited: Promise<void> }>()
   /** Ids `terminate` was asked to end: a generation still waiting on its predecessor never starts after it. */
   const terminated = new Set<string>()
-  function startRelay(dir: string, spec: RelayLaunchSpec): void {
+  function startRelay(dir: string, rawSpec: RelayLaunchSpec, harness = ''): void {
+    // HARNESS.CONFIG-PELA-INTERFACE: an OpenCode/Hermes child gets its provider connections. The config content
+    // (references only, no value) joins the spec; the KEYS go only into the relay's own process environment, which
+    // the relay hands to its child (`relayEnv`, keyed by `spec.harness`) — never into `launch.json`, which is on disk.
+    const providerEnv = harnessProviderEnvSync(harness)
+    const plainEnv = providerEnv ? withPlainProviderEnv(rawSpec.env, providerEnv) : rawSpec.env
+    const spec: RelayLaunchSpec = providerEnv ? { ...rawSpec, ...(plainEnv ? { env: plainEnv } : {}), harness } : rawSpec
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     writeFileSync(path.join(dir, FILES.launch), JSON.stringify(spec), { mode: 0o600 })
     const child = spawnChild(relay.command, [...relay.args, dir], { detached: true, stdio: 'ignore', cwd: dir, env: relayEnv(process.env, spec) })
@@ -432,7 +447,7 @@ export function durableStore(root: string, relay: RelayCommand = relayCommand())
       if (detached) return
       // Terminated while it waited for the previous child: starting now would outlive the terminate.
       if (terminated.has(id)) { end(null); return }
-      try { startRelay(dir, spec) } catch { end(null); return }
+      try { startRelay(dir, spec, harness) } catch { end(null); return }
       if (gen.killed) markKilled(dir)
       conn = relayConnection(path.join(dir, FILES.sock), 0, {
         line: (l, t) => { noteStructuredLine(l, t, accountOf, launchConfigRoot(spec)); noteComposingLine(id, harness, l); lines.push(l, t) },

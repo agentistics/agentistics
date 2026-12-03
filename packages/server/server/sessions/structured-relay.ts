@@ -45,6 +45,8 @@ export interface RelayLaunchSpec {
   cwd: string
   env?: Record<string, string>
   unsetEnv?: string[]
+  /** The harness the child is (HARNESS.CONFIG: which provider keys `relayEnv` adds). A name, never a value. */
+  harness?: string
 }
 
 const KILL_GRACE_MS = 3000
