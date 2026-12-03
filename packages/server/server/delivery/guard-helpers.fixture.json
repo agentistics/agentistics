@@ -2534,6 +2534,9 @@
   "web/src/lib/voiceController.ts": [
     "raw-writer-helper"
   ],
+  "web/src/lib/packPill.ts": [
+    "raw-writer-helper"
+  ],
   "web/src/lib/voiceRecovery.ts": [
     "raw-writer-helper"
   ]

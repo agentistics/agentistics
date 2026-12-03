@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdtemp, rm, stat } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import claudeCapture from './fixtures/account-login/claude.json'
@@ -7,7 +7,7 @@ import codexCapture from './fixtures/account-login/codex.json'
 import copilotCapture from './fixtures/account-login/copilot.json'
 import geminiPreamble from './fixtures/account-login/gemini.json'
 import geminiRetryCapture from './fixtures/account-login/gemini-url-invalid.json'
-import { claudeKeychainService, diagnoseLogin, parseExitRecord, LOGIN_ADAPTERS, stripLoginAnsi, loginRefusal, LoginFailure, maskLoginText, loginScreenSaid, parseLoginOutput, parsePaneDead, startAccountLogin, submitPasted, codeStillTyped, type LoginProcess, type LoginRequest } from './account-login'
+import { runClaudeOutsideTmux, claudeKeychainService, diagnoseLogin,parseExitRecord, LOGIN_ADAPTERS, stripLoginAnsi, loginRefusal, LoginFailure, maskLoginText, loginScreenSaid, parseLoginOutput, parsePaneDead, startAccountLogin, submitPasted, codeStillTyped, type LoginProcess, type LoginRequest } from './account-login'
 import { createAccountRoots, rootEnv } from './account-roots'
 import { claudeProbeEnv, createHarnessAccounts } from './harness-accounts'
 
@@ -418,6 +418,64 @@ describe('CONTAS.LOGIN r3: a finished sign-in the probe cannot see says why (mac
     await new Promise(r => setTimeout(r, 50))
     expect(failures).toEqual(['login_unreadable'])
   })
+})
+
+describe('CONTAS.LOGIN-MAC-KEYCHAIN: the failure carries what was observed, not a guess', () => {
+  async function failedDetail(note: string | undefined) {
+    const cli = fakeCli([samples.claude])
+    cli.proc.snapshot = true
+    const details: (string | undefined)[] = []
+    const handle = await startAccountLogin(request('claude'), async (_r, detail) => { details.push(detail) },
+      { launch: async () => cli.proc, bindGraceMs: 10, diagnose: async () => 'keychain_unreadable', probeNote: () => note, log: () => {} })
+    await handle.ready
+    await handle.submit('FAKE_CODE')
+    cli.output('Paste code here if prompted > Login successful')
+    await tick()
+    cli.exit(0)
+    await new Promise(r => setTimeout(r, 50))
+    return details[0]!
+  }
+  test('item there + the probe\'s own answer; never "unreadable", which nothing measured', async () => {
+    const detail = await failedDetail('`claude auth status` answered "not logged in"')
+    expect(detail).toBe('the Claude keychain item is there; `claude auth status` answered "not logged in"; Login successful')
+    expect(detail).not.toContain('unreadable')
+  })
+  test('no note: the item alone', async () => {
+    expect(await failedDetail(undefined)).toBe('the Claude keychain item is there; Login successful')
+  })
+})
+
+describe('CONTAS.LOGIN-MAC-KEYCHAIN: asking claude outside tmux', () => {
+  test('same CLAUDE_CONFIG_DIR, and the CLI\'s own exit status and answer come back', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'outside-tmux-'))
+    const bin = join(dir, 'bin'), root = join(dir, 'root')
+    await mkdir(bin); await mkdir(root)
+    await writeFile(join(bin, 'claude'), '#!/bin/sh\nprintf \'{"loggedIn":false,"dir":"%s"}\' "$CLAUDE_CONFIG_DIR"\nexit 1\n')
+    await chmod(join(bin, 'claude'), 0o700)
+    const path = process.env.PATH
+    process.env.PATH = `${bin}:${path}`
+    try {
+      const out = await runClaudeOutsideTmux(root, ['claude', 'auth', 'status', '--json'])
+      expect(out).toEqual({ stdout: `{"loggedIn":false,"dir":"${root}"}`, code: 1 })
+      expect(await readdir(root)).toEqual([])
+    } finally { process.env.PATH = path; await rm(dir, { recursive: true, force: true }) }
+  })
+  test('a CLI that ignores SIGTERM is killed at the budget and answers 124 (QA Codex 03/12)', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'outside-tmux-hang-'))
+    const bin = join(dir, 'bin'), root = join(dir, 'root')
+    await mkdir(bin); await mkdir(root)
+    await writeFile(join(bin, 'claude'), '#!/bin/sh\ntrap "" TERM\n/bin/sleep 30\nprintf late\n')
+    await chmod(join(bin, 'claude'), 0o700)
+    const path = process.env.PATH
+    process.env.PATH = `${bin}:${path}`
+    try {
+      const t0 = Date.now()
+      const out = await runClaudeOutsideTmux(root, ['claude', 'auth', 'status', '--json'], 500)
+      expect(out.code).toBe(124)
+      expect(out.stdout).not.toContain('late')
+      expect(Date.now() - t0).toBeLessThan(3_000)
+    } finally { process.env.PATH = path; await rm(dir, { recursive: true, force: true }) }
+  }, 10_000)
 })
 
 /**

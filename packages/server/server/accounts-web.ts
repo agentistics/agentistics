@@ -78,7 +78,7 @@ export async function handleAccountsRequest(
     if (verifyMatch) {
       if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405)
       const out = await roots.verifyPending(decodeURIComponent(verifyMatch[1]!))
-      return out.ok ? json(out) : json({ error: out.reason, message: out.message }, out.reason === 'not_found' ? 404 : 400)
+      return out.ok ? json(out) : json({ error: out.reason, message: out.message, ...('detail' in out ? { detail: out.detail } : {}) }, out.reason === 'not_found' ? 404 : 400)
     }
     const m = /^\/api\/accounts\/roots\/([^/]+)$/.exec(path)
     if (!m) return json({ error: 'Not found' }, 404)
