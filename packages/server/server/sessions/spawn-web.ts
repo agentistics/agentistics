@@ -110,9 +110,10 @@ export async function webTasks(host: StartHost): Promise<string[]> {
 export async function reopenFellFromWeb(
   host: StartHost,
   lang: CliLang,
+  access: { localShell?: boolean } = {},
 ): Promise<{ ok: boolean; message: string }> {
   const s = controlStrings(lang)
   if (!host.reopenFell) return { ok: false, message: s.sessionsNoHost }
-  const out = await host.reopenFell()
+  const out = await host.reopenFell(undefined, access)
   return { ok: out.ok, message: out.message }
 }

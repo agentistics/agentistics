@@ -87,11 +87,15 @@ the answer at the call site.
 instance strangers can reach. **An unrecognised value resolves to `public`**, so a typo fails
 closed.
 
-**Chat on `public` is the same chat as on `local`**: starting and resuming a session, sending text
+**Chat on `public` uses structured protocols only**: starting and resuming a session, sending text
 and attachments, reading the conversation, answering permission prompts and cancelling. A chat drives
 a coding assistant that has whatever access that assistant has on this machine, so whoever can reach
 the instance can use it. The entry barrier is the publisher's own sign-in in front of the instance
-(§4); the app adds no authentication of its own.
+(§4); the app adds no authentication of its own. Every start, resume, fork and group reopen requires
+a ready structured driver, the adapter flag enabled and a routable mode. Otherwise the request is
+refused; it never falls back to tmux, including after driver failure or server restart. Actions on
+existing terminal sessions and task registration from a prompt require `localShell` and return 403
+on `public`. Local and opted-in LAN profiles retain terminal fallback.
 
 What `public` revokes, and why each mattered:
 

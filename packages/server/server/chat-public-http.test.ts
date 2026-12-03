@@ -3,8 +3,9 @@
  * real server (child process, own HOME, data dir and tmux server, random port,
  * `AGENTISTICS_EXPOSURE=public`).
  *
- * The assistant is a FIXTURE: a script named `claude` on the child's PATH that records every line
- * typed into it and writes a transcript where the real CLI would. No provider is contacted.
+ * The assistant is a protocol fixture installed by a child preload, which records prompts and
+ * writes a transcript where the CLI would. A separate inherited terminal proves it stays gated.
+ * No provider is contacted.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -23,6 +24,7 @@ const fixtureClaude = (received: string, home: string) => `#!${BUN}
 const fs = require('node:fs'), path = require('node:path')
 const args = process.argv.slice(2)
 if (args.includes('--version')) { console.log('2.1.263 (Claude Code)'); process.exit(0) }
+if (process.env.TMUX) fs.appendFileSync(${JSON.stringify(received)}, 'terminal-start\\n')
 const at = args.indexOf('--session-id') >= 0 ? args.indexOf('--session-id') : args.indexOf('--resume')
 const id = at >= 0 ? args[at + 1] : 'fixture'
 const dir = path.join(${JSON.stringify(home)}, '.claude', 'projects', process.cwd().replace(/[^a-zA-Z0-9]/g, '-'))
@@ -52,6 +54,7 @@ async function boot(): Promise<Booted> {
   writeFileSync(received, '')
   writeFileSync(join(data, 'preferences.json'), JSON.stringify({ archiveMode: 'off' }))
   writeFileSync(join(bin, 'claude'), fixtureClaude(received, home), { mode: 0o700 })
+  writeFileSync(join(bin, 'codex'), fixtureClaude(received, home), { mode: 0o700 })
   for (let attempt = 0; attempt < 3; attempt++) {
     const port = 20000 + Math.floor(Math.random() * 20000)
     const env: Record<string, string | undefined> = {
@@ -61,7 +64,9 @@ async function boot(): Promise<Booted> {
       SERVE_STATIC: '0', PORT: String(port), WEB_PORT: String(port), TMUX_TMPDIR: tmux, PATH: `${bin}:/usr/bin:/bin`,
     }
     for (const k of ['AGENTISTICS_FLOWS', 'TMUX', 'TMUX_PANE', 'AGENTOP_MANAGED_ID', 'CLAUDE_CONFIG_DIR', 'XDG_RUNTIME_DIR']) delete env[k]
-    const proc = Bun.spawn([BUN, SERVER_INDEX], { env, cwd: root, stdout: 'ignore', stderr: 'ignore' })
+    env.PUBLIC_CHAT_RECEIVED = received
+    env.PUBLIC_CHAT_WORK = work
+    const proc = Bun.spawn([BUN, '--preload', join(import.meta.dir, 'testing/public-chat-preload.ts'), SERVER_INDEX], { env, cwd: root, stdout: 'ignore', stderr: 'ignore' })
     const base = `http://127.0.0.1:${port}`
     const deadline = Date.now() + 40_000
     while (Date.now() < deadline && proc.exitCode === null) {
@@ -159,6 +164,38 @@ describe('public: the chat works as it does locally', () => {
     expect((await fetch(url('/api/fleet/closed'))).status).toBe(200)
   }, 30_000)
 
+  test('external process rows never reach the public list, events, chat or actions', async () => {
+    const list = await (await fetch(url('/api/fleet'))).text()
+    expect(list).not.toContain('external:public-fixture')
+    expect(await readStream('/api/fleet/events', 'event: snapshot')).not.toContain('external:public-fixture')
+    const chat = await fetch(url('/api/fleet/chat?id=external%3Apublic-fixture'))
+    expect(await chat.text()).not.toContain('fixture reply')
+    for (const action of ['prompt', 'sendNow', 'kill']) {
+      expect((await json('/api/fleet/act', { id: 'external:public-fixture', action, text: '!printf external-probe' })).status).toBe(403)
+    }
+    const resumed = await (await json('/api/fleet/act', { id: 'external:public-fixture', action: 'resume' })).json() as { ok: boolean }
+    expect(resumed.ok).toBe(false)
+  })
+
+  test('an installed harness without a structured driver is refused without tmux fallback', async () => {
+    const before = readFileSync(s!.received, 'utf8')
+    const res = await json('/api/fleet/new', { harness: 'codex', cwd: s!.work, localShell: true })
+    expect(res.status).toBe(200)
+    const out = await res.json() as { ok: boolean; message: string }
+    expect(out.ok).toBe(false)
+    expect(out.message).toContain('terminal fallback requires localShell')
+    expect(readFileSync(s!.received, 'utf8')).toBe(before)
+  }, 60_000)
+
+  test('terminal prompts, bang commands, sendNow and broadcasts require shell capability', async () => {
+    for (const body of [
+      { id: 'terminal-fixture', action: 'prompt', text: '!printf terminal-public-probe' },
+      { id: 'terminal-fixture', action: 'sendNow' },
+      { id: '', ids: ['terminal-fixture'], action: 'broadcast', text: '!printf terminal-public-probe', confirm: true },
+    ]) expect((await capabilityRefusal(await json('/api/fleet/act', body))).capability).toBe('localShell')
+    expect(readFileSync(s!.received, 'utf8')).not.toContain('terminal-public-probe')
+  })
+
   test('attach a file, read it back', async () => {
     const form = new FormData()
     form.set('file', new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], 'shot.png', { type: 'image/png' }))
@@ -196,6 +233,11 @@ describe('public: the chat works as it does locally', () => {
 })
 
 describe('public: every host door stays shut', () => {
+  test('prompt with task registration requires shell capability', async () => {
+    const started = await (await json('/api/fleet/new', { harness: 'claude', cwd: s!.work })).json() as { id: string }
+    const res = await json('/api/fleet/act', { id: started.id, action: 'prompt', text: 'hello', asTask: {} })
+    expect((await capabilityRefusal(res)).capability).toBe('localShell')
+  }, 30_000)
   const GETS = [
     '/api/fleet/stream?id=x', '/api/fleet/input?id=x', '/api/fleet/attach?id=x', '/api/fleet/snapshot',
     '/api/fleet/tree?session=x', '/api/fleet/file?id=x&path=/etc/passwd', '/api/fleet/media?id=x&path=/etc/passwd',
