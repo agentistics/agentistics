@@ -16,6 +16,22 @@ function host(resumeSession: (req?: unknown) => Promise<unknown>) {
   } as never
 }
 
+test('a public resume keeps the server transport policy even if the body claims shell access', async () => {
+  let seen: unknown
+  __setFleetHostForTest('en', host(async req => { seen = req; return { ok: false, message: 'fixture' } }))
+  await runFleetAction('en', { action: 'resume', id: 'fallen', localShell: true } as never, {}, { localShell: false })
+  expect(seen).toMatchObject({ localShell: false, origin: 'web' })
+})
+
+for (const [action, method, argument] of [['fork', 'forkSession', 3], ['reopenFell', 'reopenFell', 1], ['broadcast', 'broadcastPrompt', 3], ['structured', 'backToStructured', 1]] as const) {
+  test(`${action} carries the public transport policy to the host`, async () => {
+    let seen: unknown[] = []
+    __setFleetHostForTest('en', { [method]: async (...args: unknown[]) => { seen = args; return { ok: false, message: 'fixture' } } } as never)
+    await runFleetAction('en', { action, id: 'fallen', ids: ['fallen'], text: 'hello' }, {}, { localShell: false })
+    expect(seen[argument]).toMatchObject({ localShell: false })
+  })
+}
+
 test('an unsupported action returns a sentence instead of falling through to undefined', async () => {
   __setFleetHostForTest('en', host(async () => ({ ok: true })))
   const out = await runFleetAction('en', { action: 'reopen', id: 'fallen' } as never)

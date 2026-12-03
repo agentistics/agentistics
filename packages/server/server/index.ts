@@ -3216,8 +3216,8 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     // The same list PUSHED (ENGINE.MAP 09 §6): a `snapshot` of the requested view (every live row and
     // the `closed` most recent closed ones), then `delta` events — row upserts/removes and changed
     // fields — on every tick of the server's ONE poller (`session-hub.ts`). Protocol: `fleet-events.ts`.
-    // 503 past the stream cap: the client keeps polling `/api/fleet`. Rides the `/api/fleet` prefix in
-    // `capability-guard.ts` (localShell), like every fleet route.
+    // 503 past the stream cap: the client keeps polling `/api/fleet`. Named localChat in the
+    // capability table; external process rows are removed at the shared hub boundary.
     if (url.pathname === '/api/fleet/events' && req.method === 'GET') {
       const { openFleetEvents, fleetLang } = await import('./sessions/fleet-web')
       const { readClosedLimit } = await import('./sessions/fleet-events')
@@ -3273,7 +3273,9 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
           })
         }
         // The route is chat (`localChat`); the verbs that open a terminal or write the board are not.
-        const verbNeeds = fleetActNeeds((body.value as { action?: unknown } | null)?.action)
+        const actionBody = body.value as { action?: unknown; asTask?: unknown } | null
+        const verbNeeds = actionBody?.action === 'prompt' && actionBody.asTask !== undefined
+          ? 'localShell' : fleetActNeeds(actionBody?.action)
         const verbDenied = verbNeeds ? capabilityDenied(verbNeeds) : null
         if (verbDenied) {
           void writeAudit({ action: 'capability.denied', ip: clientIp, meta: { path: url.pathname, capability: verbNeeds } })
@@ -3283,8 +3285,21 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
         const { markCallerVerified } = await import('./sessions/session-roles')
         const { verifySessionIdentity } = await import('./sessions/session-identity')
         await markCallerVerified(body.value, verifySessionIdentity)
+        if (!CAPS.localShell) {
+          const action = body.value.action
+          const ids = action === 'broadcast' ? (Array.isArray(body.value.ids) ? body.value.ids : []) : [body.value.id]
+          if (!['resume', 'reopenFell', 'fork'].includes(action)) {
+            const { resolveBackend } = await import('./sessions')
+            const backend = await resolveBackend()
+            await backend.list()
+            if (ids.some(id => typeof id === 'string' && (backend.isStructured?.(id) !== true || backend.requireStructured?.(id) !== true))) {
+              const denied = capabilityDenied('localShell')!
+              return new Response(denied.body, { status: denied.status, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } })
+            }
+          }
+        }
         // A `kill` that arrives here is the person's (or a leader's) own end of the session.
-        const out = await runFleetAction(fleetLang(url.searchParams.get('lang')), body.value, 'final')
+        const out = await runFleetAction(fleetLang(url.searchParams.get('lang')), body.value, 'final', { localShell: CAPS.localShell })
         // An account refusal (reopen, group reopen, external continuation) keeps its status.
         const { spawnAccountStatus } = await import('./sessions/spawn-account')
         return new Response(JSON.stringify(out), {
@@ -3410,10 +3425,10 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     // Start one. The most powerful thing on this route table: it spawns a billable coding assistant,
     // with a prompt, in a directory the request names — see the header of `runFleetSpawn` for why
     // this one call reads a directory from the body when `resume` refuses to, and `fleet-spawn.ts`
-    // for every check made on it. `localShell` is what bounds it: unreachable on a `lan` or `public`
-    // profile whoever is authenticated.
+    // for every check made on it. localChat permits the request; localShell=false requires a
+    // structured route all the way through start and recovery.
     // A NAY conversation: a managed `claude` session in Nay's own directory, filed under the "Nay"
-    // group (`sessions/nay-web.ts`). It rides `/api/fleet`'s `localShell` guard like every start, and
+    // group (`sessions/nay-web.ts`). It rides the named `localChat` guard like every chat start, and
     // it is also the chat — so the user's chat switch (`chat-gate.ts`) must be on too.
     // CONTA.TROCA — move a session to another account of its harness (`sessions/account-switch-web.ts`).
     if (url.pathname === '/api/fleet/switch-account') {
@@ -3444,7 +3459,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
         const callerVerified = await markCallerVerified(proof, verifySessionIdentity)
         const out = await startNaySession(fleetLang(url.searchParams.get('lang')), defaultNayDeps(PORT), {
           harness: body?.harness, model: body?.model, effort: body?.effort,
-        }, { callerVerified })
+        }, { callerVerified, localShell: CAPS.localShell })
         return new Response(JSON.stringify(out), {
           status: out.code === 'memory_budget' ? 409 : out.code ? spawnAccountStatus(out.code) : 200,
           headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
@@ -3487,7 +3502,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
         await markParentVerified(spawnBody, verifySessionIdentity)
         // PLAN.ACCOUNTS D3: an agent is asking only when the body carries a VALID session proof.
         await markCallerVerified(spawnBody, verifySessionIdentity)
-        const out = await runFleetSpawn(fleetLang(url.searchParams.get('lang')), spawnBody)
+        const out = await runFleetSpawn(fleetLang(url.searchParams.get('lang')), spawnBody, { localShell: CAPS.localShell })
         // A memory-budget refusal is a DISTINCT status, not the plain `ok: false` every other
         // `planFleetSpawn` refusal answers with (an unknown harness, a relative path, …) — 409
         // Conflict, because the request is well-formed and refused only by the state of the machine
@@ -3555,7 +3570,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     // (iOS Safari). Local `whisper` only, bounded in input, time, memory and concurrency (see
     // voice-transcribe-web.ts); absent = `unavailable`, said in words. It has NO gate of its own: it is
     // reached only after the global CSRF/provenance check, the capability guard (`/api/fleet/transcribe`
-    // is registered by name, localShell), the auth gate and the Host allowlist, like every fleet write.
+    // is registered by name, localShell), the auth gate and the Host allowlist.
     // On top of that it takes a JSON body ONLY: a `text/plain` / form POST — the shapes a foreign page
     // can send without a CORS preflight — is refused before anything is read.
     if (url.pathname === '/api/fleet/transcribe' && req.method === 'POST') {
@@ -3733,7 +3748,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
               : 'This route only reopens what fell. To start a session, use POST /api/fleet/new.',
           }), { status: 400, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } })
         }
-        const out = await reopenFellFromWeb(host, lang)
+        const out = await reopenFellFromWeb(host, lang, { localShell: CAPS.localShell })
         return new Response(JSON.stringify(out), {
           headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
         })
@@ -4219,8 +4234,8 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     // — literal characters with NO implicit Enter, and named control keys (`C-c`). Ordering is
     // guaranteed by ONE connection per session (TCP order) plus a per-connection serial queue on the
     // server (sessions/input-channel.ts), and every message is confirmed by an ack. It already rides
-    // the SAME gates as `/api/fleet/act`: `localShell` (capability-guard, refused before this block)
-    // — typing into a session is more power than its line prompt, not less.
+    // `localShell` (capability-guard, refused before this block): raw terminal keystrokes require
+    // host power even where structured chat prompts are available.
     // This handler adds the two checks a WS UPGRADE needs on top of those: SAME-ORIGIN (CSWSH —
     // `localShell` being on does not stop a malicious page in the user's own browser from opening a
     // socket to localhost) and SCOPE (the session must be one this machine manages), plus the ceiling.

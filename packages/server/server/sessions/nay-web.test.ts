@@ -17,6 +17,16 @@ function deps(over: Partial<NaySpawnDeps> = {}) {
 }
 
 describe('startNaySession', () => {
+  test('the server transport policy reaches the shared spawn without becoming a body field', async () => {
+    let access: unknown
+    const { d } = deps({ spawn: async (_lang, body, extra) => {
+      access = extra
+      expect(body).not.toHaveProperty('localShell')
+      return { ok: false, message: 'fixture' }
+    } })
+    await startNaySession('en', d, {}, { localShell: false })
+    expect(access).toMatchObject({ localShell: false })
+  })
   test('starts claude in Nay\'s own directory and files it by its conversation key', async () => {
     const { d, calls } = deps()
     const out = await startNaySession('pt', d)

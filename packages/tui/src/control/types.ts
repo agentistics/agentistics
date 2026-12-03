@@ -1666,13 +1666,13 @@ export interface ControlHost {
    * FALLBACK.STRUCTURED — "back to the new mode": end a row that runs as a TUI and resume the SAME
    * conversation over the harness's protocol (the reopen machinery; row identity inherited).
    */
-  backToStructured?(id: string): Promise<ActionResult>
+  backToStructured?(id: string, access?: { localShell?: boolean }): Promise<ActionResult>
   /**
    * V-OPENCODE.2 — FORK a structured row's conversation into a NEW session through its protocol. The original
    * keeps running untouched; the answer carries the new row's `id`. Refused in a sentence where the driver
    * offers no fork — never a fresh empty conversation in its place.
    */
-  forkSession?(id: string, callerVerified?: boolean, force?: boolean): Promise<ActionResult>
+  forkSession?(id: string, callerVerified?: boolean, force?: boolean, access?: { localShell?: boolean }): Promise<ActionResult>
 
   /**
    * Restore a session's conversation to the point BEFORE one of the person's own prompts, using the
@@ -1686,7 +1686,7 @@ export interface ControlHost {
    * Send the messages a busy session is holding in its own queue NOW, instead of when its turn ends.
    * All of them, in order — the harness's own rule.
    */
-  sendQueuedNow?(id: string): Promise<ActionResult>
+  sendQueuedNow?(id: string, access?: { localShell?: boolean }): Promise<ActionResult>
 
   /**
    * Advance a session's harness to its NEXT mode, without attaching to it.
@@ -1723,7 +1723,7 @@ export interface ControlHost {
    * question nobody read. The host re-reads the screen before sending and refuses in words; the
    * screen cannot decide it, because its list is up to a poll old.
    */
-  promptSession?(id: string, text: string): Promise<ActionResult>
+  promptSession?(id: string, text: string, access?: { localShell?: boolean }): Promise<ActionResult>
 
 
   /**
@@ -1760,7 +1760,7 @@ export interface ControlHost {
    * list is a decision, and starting eight assistants because a list arrived empty is the accident
    * `selectFell` exists to make impossible.
    */
-  reopenFell?(ids?: readonly string[], caller?: { callerVerified?: boolean }): Promise<ActionResult>
+  reopenFell?(ids?: readonly string[], caller?: { callerVerified?: boolean; localShell?: boolean }): Promise<ActionResult>
 
   /**
    * ONE PROMPT, SEVERAL SESSIONS.
@@ -1774,7 +1774,7 @@ export interface ControlHost {
    * mid-dialog by the time its turn comes, one has just died — and "sent to 5 sessions" would hide
    * exactly the failures the re-read exists to produce.
    */
-  broadcastPrompt?(ids: readonly string[], text: string, confirm?: boolean): Promise<ActionResult>
+  broadcastPrompt?(ids: readonly string[], text: string, confirm?: boolean, access?: { localShell?: boolean }): Promise<ActionResult>
 
   renameSession?(id: string, label: string): Promise<ActionResult>
   noteSession?(id: string, text: string): Promise<ActionResult>
@@ -1998,6 +1998,8 @@ export interface ProjectOption {
 }
 
 export interface SpawnSessionRequest {
+  /** Server-only transport policy. False forbids terminal fallback. */
+  localShell?: boolean
   harness: string
   cwd: string
   /**
@@ -2086,6 +2088,8 @@ export interface SpawnSessionRequest {
 }
 
 export interface ResumeSessionRequest {
+  /** Server-only transport policy. False forbids terminal fallback. */
+  localShell?: boolean
   /** The HARNESS's own conversation id. */
   sessionId: string
   harness: string

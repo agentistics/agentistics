@@ -113,6 +113,36 @@ const web = (harness: HarnessId, extra: Partial<BackendSpawn> = {}): BackendSpaw
   ...extra,
 })
 
+describe('public transport policy', () => {
+  for (const scenario of ['missing driver', 'flag off', 'unroutable mode', 'refused start'] as const) {
+    test(`${scenario}: no terminal is spawned without localShell`, async () => {
+      const base = fakeBase()
+      const eng = fakeEngine({ ...(scenario === 'refused start' ? { refuse: 'fixture refusal' } : {}) })
+      const backend = withStructured(base, provider(scenario === 'missing driver' ? null : eng.reg, { flagOn: () => scenario !== 'flag off' }))
+      const req = web('gemini', { localShell: false })
+      if (scenario === 'unroutable mode') req.structured!.mode = 'plan'
+      await expect(backend.spawn(req)).rejects.toThrow('terminal fallback requires localShell')
+      expect(base.calls.filter(([name]) => name === 'spawn')).toEqual([])
+    })
+  }
+
+  for (const inherited of [false, true]) test(`a failed ${inherited ? 'inherited' : 'public'} driver cannot recover into tmux`, async () => {
+    const base = fakeBase()
+    const eng = fakeEngine({ refuseAfter: 1 })
+    const outcomes: unknown[] = []
+    const backend = withStructured(base, provider(eng.reg, {
+      resumeSpawn: async req => req,
+      onFallback: (_id, out) => { outcomes.push(out) },
+    }))
+    await backend.spawn(web('gemini', { localShell: inherited ? undefined : false }))
+    if (inherited) expect(backend.requireStructured!('m-1')).toBe(true)
+    eng.sessions[0]!.fail('fixture failure')
+    for (let n = 0; n < 50 && outcomes.length === 0; n++) await Bun.sleep(10)
+    expect(outcomes).toContainEqual(expect.objectContaining({ resumed: false, reason: expect.stringContaining('localShell') }))
+    expect(base.calls.filter(([name]) => name === 'spawn')).toEqual([])
+  })
+})
+
 describe('routeSpawn (pure)', () => {
   const base = { harness: 'gemini' as HarnessId, driver: 'acp' as const, acpDriven: false, acpOptIn: [] as string[] }
   test('structured for a web-born or background spawn, flag ON, with a ready driver', () => {

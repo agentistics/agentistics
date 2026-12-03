@@ -2100,6 +2100,7 @@ function withSupersedes<T extends object>(row: T, replaced: string | undefined):
 }
 
 export async function spawnManaged(req: {
+  localShell?: boolean
   harness: HarnessId
   cwd: string
   attach: boolean
@@ -2429,6 +2430,7 @@ export async function spawnManaged(req: {
   try {
     if (logFile) await mkdir(dirname(logFile), { recursive: true, mode: 0o700 })
     await backend.spawn({
+      localShell: req.localShell,
       id,
       cwd: req.cwd,
       argv: planned.plan.argv,
@@ -2619,10 +2621,11 @@ async function endProcess(pid: number): Promise<boolean> {
 export function reopenRowRequest(
   m: ManagedSession,
   row: { resumeId: string; label: string },
-  caller: { callerVerified?: boolean } = {},
+  caller: { callerVerified?: boolean; localShell?: boolean } = {},
 ): Parameters<typeof spawnManaged>[0] {
   return {
     harness: m.harness,
+    localShell: caller.localShell,
     cwd: m.cwd,
     resumeId: row.resumeId,
     label: row.label,
@@ -2644,7 +2647,7 @@ async function reopenEntries(
   s: CliStrings,
   lang: CliLang,
   /** PLAN.ACCOUNTS D3: a VERIFIED agent is reopening — each row is held to the account rule. */
-  caller: { callerVerified?: boolean } = {},
+  caller: { callerVerified?: boolean; localShell?: boolean } = {},
 ): Promise<{ plan: TaskReopenPlan; opened: number; skipped: number; admissionRefusal?: AdmissionRefusal; backendUnreadable?: true; accountRefusals: { id: string; reason: AccountRefusalCode; message: string }[]; openedIds: string[] }> {
   const backend = await resolveBackend()
   // A backend that cannot be LISTED is not one with nothing running: reading it as empty made every
@@ -3188,6 +3191,7 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
       if (probe.admit && probe.overridden && probe.refusal.hardFloor) floorNote = admissionOverrideNote(probe, lang === 'pt' ? 'pt' : 'en')
     }
     const spawned = await spawnManaged({
+      localShell: req.localShell,
       harness: req.harness as HarnessId,
       cwd: req.cwd,
       resumeId: req.sessionId,
@@ -4166,7 +4170,7 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
       return { ok: false, message: s.sessRewindFailed(out) }
     },
 
-    async sendQueuedNow(id: string): Promise<ActionResult> {
+    async sendQueuedNow(id: string, access: { localShell?: boolean } = {}): Promise<ActionResult> {
       const s = S()
       const backend = await resolveBackend()
       const blocked = await backend.unavailable()
@@ -4179,6 +4183,7 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
       const live = (await backend.list().catch(() => [])).find(b => b.id === id)
       if (!live?.alive) return { ok: false, message: s.sessNotRunning }
       // The outcome is read off the screen, not assumed from the keystroke — see `sendNow.ts`.
+      if (access.localShell === false && backend.isStructured?.(id) !== true) return { ok: false, message: 'Terminal sessions require localShell.' }
       const outcome = await backend.sendQueuedNow(id)
       return { ok: sendNowDelivered(outcome), message: s.sessSendNowOutcome(outcome, id) }
     },
@@ -4207,7 +4212,7 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
      * replaced the way an account switch replaces it. A relaunch the driver refuses falls to tmux by the
      * spawn's own rule; the answer then says so, in a sentence, and the conversation is not lost.
      */
-    async backToStructured(id: string): Promise<ActionResult> {
+    async backToStructured(id: string, access: { localShell?: boolean } = {}): Promise<ActionResult> {
       const pt = lang === 'pt'
       const backend = await resolveBackend()
       const row = (await readRegistry()).find(m => m.id === id)
@@ -4228,6 +4233,7 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
         if (!ended) return { ok: false, message: pt ? 'Não foi possível encerrar a sessão no terminal. Nada mudou.' : 'The session could not be ended in the terminal. Nothing changed.' }
       }
       const out = await this.resumeSession!({
+        localShell: access.localShell,
         sessionId: conversationId, harness: row.harness, cwd: row.cwd, label: row.label ?? '',
         replaces: id, attach: false, origin: 'web', force: true,
       }).catch(e => ({ ok: false, message: e instanceof Error ? e.message : String(e) }) as SpawnSessionResult)
@@ -4238,7 +4244,7 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
         : { ok: true, message: pt ? 'A conversa foi retomada, mas o modo novo não subiu; ela segue no terminal.' : 'The conversation was resumed, but the new mode did not start; it continues in the terminal.' }
     },
 
-    async forkSession(id: string, callerVerified = false, force = false): Promise<ActionResult> {
+    async forkSession(id: string, callerVerified = false, force = false, access: { localShell?: boolean } = {}): Promise<ActionResult> {
       const pt = lang === 'pt'
       const backend = await resolveBackend()
       const row = (await readRegistry()).find(m => m.id === id)
@@ -4250,6 +4256,7 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
       // name with a suffix, and the original is left exactly as it was.
       const launch = forkLaunch(row, row.harness, { mode: backend.modeOf?.(id)?.canonical, model: backend.modelsOf?.(id)?.current })
       const out = await this.spawnSession!({
+        localShell: access.localShell,
         harness: row.harness, cwd: row.cwd, attach: false, origin: 'web', forkOf: row.conversationId,
         ...launch,
         label: `${row.label ?? row.harness} (fork)`,
@@ -4548,7 +4555,7 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
      * registry read and one `tmux list-sessions`, and it is the difference between reopening what
      * fell and reopening what fell as of a moment ago.
      */
-    async reopenFell(ids?: readonly string[], caller: { callerVerified?: boolean } = {}): Promise<ActionResult> {
+    async reopenFell(ids?: readonly string[], caller: { callerVerified?: boolean; localShell?: boolean } = {}): Promise<ActionResult> {
       const s = S()
       const backend = await resolveBackend()
       const blocked = await backend.unavailable()
@@ -4608,7 +4615,7 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
      * a load spike on the machine the user is sitting at. One at a time is also what makes the
      * report readable in the order the list was shown.
      */
-    async broadcastPrompt(ids: readonly string[], text: string, confirmed = false): Promise<ActionResult> {
+    async broadcastPrompt(ids: readonly string[], text: string, confirmed = false, access: { localShell?: boolean } = {}): Promise<ActionResult> {
       const s = S()
       const backend = await resolveBackend()
       const blocked = await backend.unavailable()
@@ -4670,6 +4677,7 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
             continue
           }
           const back = await this.resumeSession!({
+            localShell: access.localShell,
             sessionId: row.resume.sessionId,
             harness: row.harness,
             cwd: row.cwd,
@@ -4690,11 +4698,15 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
           }
           reopened++
           // The reopen mints a NEW row for the same conversation, so the prompt goes to that one.
-          const out = await this.promptSession!(live, text)
+          const out = await this.promptSession!(live, text, access)
           outcomes.push({ id: live, title: t.title, ok: out.ok, message: out.message })
           continue
         }
-        const out = await this.promptSession!(t.id, text)
+        if (access.localShell === false && backend.isStructured?.(t.id) !== true) {
+          outcomes.push({ id: t.id, title: t.title, ok: false, message: 'Terminal sessions require localShell.' })
+          continue
+        }
+        const out = await this.promptSession!(t.id, text, access)
         outcomes.push({ id: t.id, title: t.title, ok: out.ok, message: out.message })
       }
       const report = broadcastReport(outcomes, plan.skipped)
@@ -4715,7 +4727,7 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
      * where its input line is a menu and a typed sentence is an answer to a question nobody read. A
      * poll-old belief is not good enough to write into somebody's session on.
      */
-    async promptSession(id: string, text: string): Promise<ActionResult> {
+    async promptSession(id: string, text: string, access: { localShell?: boolean } = {}): Promise<ActionResult> {
       const s = S()
       const body = text.trim()
       if (!body) return { ok: false, message: s.sessPromptEmpty }
@@ -4735,7 +4747,7 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
           ? conversationHeldBy(await liveConversationHolders(backend), managed.conversationId, id)
           : undefined
         if (holder?.kind === 'managed') {
-          const out = await this.promptSession!(holder.id, body)
+          const out = await this.promptSession!(holder.id, body, access)
           return { ...out, ...(out.ok ? { id: holder.id } : {}) }
         }
         return { ok: false, message: s.sessNotRunning }
@@ -4750,6 +4762,7 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
         if (backend.isStructured?.(id) && !backend.chatOf?.(id)) return { ok: false, message: s.sessSendFailed(id) }
       }
 
+      if (access.localShell === false && backend.isStructured?.(id) !== true) return { ok: false, message: 'Terminal sessions require localShell.' }
       // F3.3 — a STRUCTURED session states its open request; a prompt then would race the answer the
       // person is being asked for (the screen rules below read a TUI footer it never draws).
       if (backend.attentionOf?.(id)) return { ok: false, message: s.sessPromptBlocked, failure: 'prompt' }
@@ -5239,6 +5252,7 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
 
       }
       return spawnManaged({
+        localShell: req.localShell,
         harness: req.harness as HarnessId,
         cwd: filing.cwd,
         attach: req.attach,

@@ -53,7 +53,7 @@ export interface SavedSpawn {
   /** Exactly what the driver was given, minus the transport. */
   spawn: Omit<StructuredSpawn, 'transport'>
   /** The bits of the host's `BackendSpawn` the fallback needs (`resumeSpawn`). */
-  backend: { id: string; cwd: string; env?: Record<string, string>; unsetEnv?: string[]; structured?: unknown }
+  backend: { id: string; cwd: string; localShell?: boolean; env?: Record<string, string>; unsetEnv?: string[]; structured?: unknown }
   /**
    * The process that started the relay and drives it until it ends. A `--bg` CLI spawn exits seconds later and
    * leaves the child to nobody; the server adopts a relay whose driver is gone (`withStructured`'s `list()`).
@@ -235,6 +235,8 @@ export interface DurableStore {
   /** A new durable session: writes `spawn.json`, returns the transport the driver launches through. */
   create(id: string, saved: SavedSpawn): DurableTransport
   saved(id: string): SavedSpawn | null
+  /** Strengthen a session's recovery policy before a public request reaches its driver. */
+  requireStructured?(id: string): boolean
   /** Managed ids whose relay is alive now, or that are between two children the driver started. */
   alive(): string[]
   isAlive(id: string): boolean
@@ -508,6 +510,15 @@ export function durableStore(root: string, relay: RelayCommand = relayCommand())
       const raw = read(id, FILES.saved)
       if (!raw) return null
       try { const s = JSON.parse(raw) as SavedSpawn; return s && s.v === 1 ? s : null } catch { return null }
+    },
+    requireStructured(id) {
+      if (foreign(id)) return false
+      const saved = this.saved(id)
+      if (!saved) return false
+      if (saved.backend.localShell === false) return true
+      saved.backend.localShell = false
+      writeFileSync(path.join(dirOf(id), FILES.saved), JSON.stringify(saved), { mode: 0o600 })
+      return true
     },
     alive: () => ids().filter(isAlive),
     isAlive,

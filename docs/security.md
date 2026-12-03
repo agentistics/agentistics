@@ -75,7 +75,7 @@ Order matters, and every step is where it is for a reason
 | 3 | **Rate limiting** | before any expensive work, so a caller cannot spend CPU |
 | 4 | **CSRF** | a cross-site request is refused without touching a handler |
 | 5 | **Capability guard** | host-power routes do not exist on an exposed profile |
-| 6 | **Host allowlist** (`localShell` routes only, HTTP and WS upgrades alike) | closes DNS rebinding before a host-power route dispatches — see §4a for what it does and does not close |
+| 6 | **Host allowlist** (`localShell` and `localChat` routes while `localShell` is enabled, HTTP and WS upgrades alike) | closes DNS rebinding before dispatch — see §4a for what it does and does not close |
 | 7 | Handler | per-resource checks |
 | 8 | Security headers stamped on the way out | in a wrapper, so a new route cannot forget them |
 
@@ -719,8 +719,15 @@ sends RAW KEYSTROKES into one, `GET /api/fleet/attach` hands out the command tha
 tree and file routes read and write this machine's files, and the `terminal`, `task` and
 `deleteTask` verbs of `/api/fleet/act` are checked for it too.
 
-`public` serves chat exactly as `local` does and refuses every host-power route; the entry barrier
+`public` serves structured chat only and refuses every host-power route; the entry barrier
 there is the publisher's own sign-in in front of the instance (see `docs/exposure.md`).
+
+Without `localShell`, every start and resume (including forks, group reopen and broadcast reopen)
+requires an enabled, ready structured route for the requested mode. A missing driver, disabled
+adapter, refused start or failed recovery never falls back to a terminal. This restriction survives
+durable reattachment. Sending to a session already running in a terminal requires `localShell`,
+as does `prompt` with `asTask`, which registers and links work on the board. These requests return
+403 on `public`. Local and opted-in LAN profiles retain their terminal fallback.
 
 Three things bound it, and only one of them is wording:
 
