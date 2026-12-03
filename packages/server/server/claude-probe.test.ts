@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { claudeProbeNote, probeClaudeStatus, readClaudeStatus, type ClaudeRunner } from './claude-probe'
+
+const readText = (p: string): Promise<string> => readFile(p, 'utf8')
 
 let root: string
 beforeEach(async () => { root = await mkdtemp(join(tmpdir(), 'claude-probe-')) })
@@ -29,32 +31,32 @@ describe('readClaudeStatus: what one run of `claude auth status --json` says', (
 
 describe('CONTAS.LOGIN-MAC-KEYCHAIN: the login context is not the only witness on macOS', () => {
   test('macOS: refused in the login context, answered outside it → the account is identified', async () => {
-    const found = await probeClaudeStatus(root, { platform: 'darwin', run: answer(refused, 1), runOutside: answer(signedIn) })
+    const found = await probeClaudeStatus(root, { readText, platform: 'darwin', run: answer(refused, 1), runOutside: answer(signedIn) })
     expect(found).toEqual({ kind: 'ok', key: 'org:seat@example.invalid', label: 'seat@example.invalid', plan: 'max' })
     expect(claudeProbeNote(root)).toBeUndefined()
   })
   test('macOS: no answer in the login context (timeout, crash) → still asked outside it', async () => {
     for (const code of [124, 127, 1]) {
-      const found = await probeClaudeStatus(root, { platform: 'darwin', run: async () => ({ stdout: '', code }), runOutside: answer(signedIn) })
+      const found = await probeClaudeStatus(root, { readText, platform: 'darwin', run: async () => ({ stdout: '', code }), runOutside: answer(signedIn) })
       expect(found.kind).toBe('ok')
     }
   })
   test('refused in both contexts: signed out, and the reason is kept for the dialog', async () => {
-    const found = await probeClaudeStatus(root, { platform: 'darwin', run: answer(refused, 1), runOutside: answer(refused, 1) })
+    const found = await probeClaudeStatus(root, { readText, platform: 'darwin', run: answer(refused, 1), runOutside: answer(refused, 1) })
     expect(found.kind).toBe('signed_out')
     expect(claudeProbeNote(root)).toBe('`claude auth status` answered "not logged in" (asked in the sign-in context and outside it)')
   })
   test('outside tmux fails to run: the login context\'s own answer stands', async () => {
-    const found = await probeClaudeStatus(root, { platform: 'darwin', run: answer(refused, 1), runOutside: async () => { throw new Error('spawn') } })
+    const found = await probeClaudeStatus(root, { readText, platform: 'darwin', run: answer(refused, 1), runOutside: async () => { throw new Error('spawn') } })
     expect(found.kind).toBe('signed_out')
   })
   test('elsewhere there is one context only', async () => {
-    const found = await probeClaudeStatus(root, { platform: 'linux', run: answer(refused, 1), runOutside: never })
+    const found = await probeClaudeStatus(root, { readText, platform: 'linux', run: answer(refused, 1), runOutside: never })
     expect(found.kind).toBe('signed_out')
     expect(claudeProbeNote(root)).toBe('`claude auth status` answered "not logged in"')
   })
   test('a first answer that identifies never asks twice', async () => {
-    expect((await probeClaudeStatus(root, { platform: 'darwin', run: answer(signedIn), runOutside: never })).kind).toBe('ok')
+    expect((await probeClaudeStatus(root, { readText, platform: 'darwin', run: answer(signedIn), runOutside: never })).kind).toBe('ok')
   })
 })
 
@@ -62,35 +64,35 @@ describe('logged in, but the status names no e-mail or organization', () => {
   const nameless = answer({ loggedIn: true, authMethod: 'oauth_token', subscriptionType: 'max' })
   test('the root\'s own .claude.json names the account, keyed exactly as the status would', async () => {
     await writeFile(join(root, '.claude.json'), JSON.stringify({ oauthAccount: { emailAddress: 'seat@example.invalid', organizationUuid: 'org', accessToken: 'FAKE_TOKEN' } }))
-    const found = await probeClaudeStatus(root, { platform: 'linux', run: nameless, runOutside: never })
+    const found = await probeClaudeStatus(root, { readText, platform: 'linux', run: nameless, runOutside: never })
     expect(found).toEqual({ kind: 'ok', key: 'org:seat@example.invalid', label: 'seat@example.invalid', plan: 'max' })
     expect(JSON.stringify(found)).not.toContain('FAKE_TOKEN')
   })
   test('no .claude.json: no identity, and the reason says so', async () => {
-    expect((await probeClaudeStatus(root, { platform: 'linux', run: nameless, runOutside: never })).kind).toBe('no_identity')
+    expect((await probeClaudeStatus(root, { readText, platform: 'linux', run: nameless, runOutside: never })).kind).toBe('no_identity')
     expect(claudeProbeNote(root)).toBe('`claude auth status` answered "logged in" with no e-mail or organization')
   })
   test('the file is never believed over "not logged in", nor for a status without loggedIn:true', async () => {
     await writeFile(join(root, '.claude.json'), JSON.stringify({ oauthAccount: { emailAddress: 'stale@example.invalid' } }))
-    expect((await probeClaudeStatus(root, { platform: 'linux', run: answer(refused, 1), runOutside: never })).kind).toBe('signed_out')
-    expect((await probeClaudeStatus(root, { platform: 'linux', run: answer({}), runOutside: never })).kind).toBe('no_identity')
+    expect((await probeClaudeStatus(root, { readText, platform: 'linux', run: answer(refused, 1), runOutside: never })).kind).toBe('signed_out')
+    expect((await probeClaudeStatus(root, { readText, platform: 'linux', run: answer({}), runOutside: never })).kind).toBe('no_identity')
   })
   test('the default root (null) reads no file', async () => {
-    expect((await probeClaudeStatus(null, { platform: 'linux', run: nameless, runOutside: never })).kind).toBe('no_identity')
+    expect((await probeClaudeStatus(null, { readText, platform: 'linux', run: nameless, runOutside: never })).kind).toBe('no_identity')
   })
 })
 
 describe('the reason of a probe', () => {
   test('is there while the probe has not answered yet', async () => {
     let release!: () => void
-    const pending = probeClaudeStatus(root, { platform: 'linux', run: () => new Promise(r => { release = () => r({ stdout: JSON.stringify(signedIn), code: 0 }) }), runOutside: never })
+    const pending = probeClaudeStatus(root, { readText, platform: 'linux', run: () => new Promise(r => { release = () => r({ stdout: JSON.stringify(signedIn), code: 0 }) }), runOutside: never })
     expect(claudeProbeNote(root)).toBe('`claude auth status` has not answered yet')
     release()
     await pending
     expect(claudeProbeNote(root)).toBeUndefined()
   })
   test('a failed run names its exit status, never what it printed', async () => {
-    await probeClaudeStatus(root, { platform: 'linux', run: async () => ({ stdout: 'sk-ant-SECRET', code: 3 }), runOutside: never })
+    await probeClaudeStatus(root, { readText, platform: 'linux', run: async () => ({ stdout: 'sk-ant-SECRET', code: 3 }), runOutside: never })
     expect(claudeProbeNote(root)).toBe('`claude auth status` failed with exit status 3')
   })
 })

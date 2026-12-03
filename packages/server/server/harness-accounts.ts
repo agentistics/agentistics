@@ -185,7 +185,7 @@ async function withClaudeProbeSlot<T>(run: () => Promise<T>): Promise<T> {
 }
 export const IDENTITY_PROBES: Record<HarnessId, ((root: string | null) => Promise<AccountIdentity>) | null> = {
   claude: root => withClaudeProbeSlot(async () => {
-    const status = await probeClaudeStatus(root, { run: runClaudeInLoginContext, runOutside: runClaudeOutsideTmux })
+    const status = await probeClaudeStatus(root, { run: runClaudeInLoginContext, runOutside: runClaudeOutsideTmux, readText: p => readFile(p, 'utf8') })
     if (status.kind === 'ok') return { key: status.key, label: status.label, ...(status.plan ? { plan: status.plan } : {}) }
     if (status.kind === 'signed_out') throw new SignedOutError()
     if (status.kind === 'no_identity') return fallback()

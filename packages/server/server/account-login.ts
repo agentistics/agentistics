@@ -371,6 +371,11 @@ async function tmux(args: string[], input?: string, missingOkay = false) {
   return out
 }
 
+/** The Claude config dir a probe reads: the account root, or the default one beside the data dir. */
+function probeConfigDir(root: string | null): string | undefined {
+  return root ?? defaultClaudeConfigDir(process.env, AGENTISTICS_DATA_DIR)
+}
+
 /**
  * Run a non-interactive Claude command in the same clean tmux/socket boundary as login.
  * macOS keychain visibility is tied to that process/session boundary, so a direct child of the
@@ -381,7 +386,7 @@ export async function runClaudeInLoginContext(root: string | null, argv: string[
   if (!executable) return { stdout: '', code: 127 }
   const name = `account-probe-${randomBytes(6).toString('hex')}`
   const probeRoot = root ?? await mkdtemp(join(tmpdir(), 'agentistics-claude-probe-'))
-  const configDir = root ?? defaultClaudeConfigDir(process.env, AGENTISTICS_DATA_DIR)
+  const configDir = probeConfigDir(root)
   const { bin, env } = await makeLoginEnvironment(probeRoot, configDir ? { CLAUDE_CONFIG_DIR: configDir } : {}, `.${name}-bin`)
   // Keep the pane alive briefly after the command exits. A very fast fake/real CLI can disappear
   // between new-session and set-option; preserving the original exit status keeps diagnosis exact.
@@ -437,7 +442,7 @@ export async function runClaudeOutsideTmux(root: string | null, argv: string[], 
   const executable = await resolveExecutable(argv[0]!)
   if (!executable) return { stdout: '', code: 127 }
   const probeRoot = root ?? await mkdtemp(join(tmpdir(), 'agentistics-claude-probe-'))
-  const configDir = root ?? defaultClaudeConfigDir(process.env, AGENTISTICS_DATA_DIR)
+  const configDir = probeConfigDir(root)
   const { bin, env } = await makeLoginEnvironment(probeRoot, configDir ? { CLAUDE_CONFIG_DIR: configDir } : {}, `.account-probe-${randomBytes(6).toString('hex')}-bin`)
   try { return await runClaudeDirect(executable, argv, env, timeoutMs) } finally {
     await rm(bin, { recursive: true, force: true }).catch(() => {})

@@ -14,7 +14,6 @@
  *
  * Nothing here returns, logs or keeps the command's output beyond those fields.
  */
-import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 export type ClaudeRunner = (root: string | null, argv: string[]) => Promise<{ stdout: string; code: number }>
@@ -57,9 +56,10 @@ export function readClaudeStatus(result: { stdout: string; code: number }): Clau
 export const claudeSignedOut = (stdout: string): boolean => readClaudeStatus({ stdout, code: 0 }).kind === 'signed_out'
 
 /** The account a root's `.claude.json` names, or undefined. Only `oauthAccount`'s two names are read. */
-async function accountInConfig(root: string, plan: string | undefined): Promise<ClaudeStatus | undefined> {
+async function accountInConfig(root: string, plan: string | undefined, readText?: (path: string) => Promise<string>): Promise<ClaudeStatus | undefined> {
+  if (!readText) return undefined
   try {
-    const doc = JSON.parse(await readFile(join(root, '.claude.json'), 'utf8')) as { oauthAccount?: { emailAddress?: unknown; organizationUuid?: unknown } }
+    const doc = JSON.parse(await readText(join(root, '.claude.json'))) as { oauthAccount?: { emailAddress?: unknown; organizationUuid?: unknown } }
     return identityOf(text(doc?.oauthAccount?.organizationUuid), text(doc?.oauthAccount?.emailAddress), plan)
   } catch { return undefined }
 }
@@ -86,14 +86,15 @@ const weight = (s: ClaudeStatus): number => s.kind === 'ok' ? 3 : s.kind === 'no
 
 export async function probeClaudeStatus(
   root: string | null,
-  deps: { run: ClaudeRunner; runOutside: ClaudeRunner; platform?: NodeJS.Platform },
+  // `readText` reads the root's `.claude.json` (the caller owns file access; this module stays pure of fs).
+  deps: { run: ClaudeRunner; runOutside: ClaudeRunner; platform?: NodeJS.Platform; readText?: (path: string) => Promise<string> },
 ): Promise<ClaudeStatus> {
   const key = root ?? ''
   const argv = ['claude', 'auth', 'status', '--json']
   const ask = async (runner: ClaudeRunner): Promise<ClaudeStatus> => {
     const status = readClaudeStatus(await runner(root, argv))
     if (status.kind !== 'no_identity' || !status.loggedIn || root === null) return status
-    return await accountInConfig(root, status.plan) ?? status
+    return await accountInConfig(root, status.plan, deps.readText) ?? status
   }
   notes.set(key, '`claude auth status` has not answered yet')
   let status = await ask(deps.run)
