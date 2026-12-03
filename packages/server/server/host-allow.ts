@@ -1,5 +1,6 @@
 /**
- * host-allow.ts — refuse a `localShell` request whose Host header does not name this machine.
+ * host-allow.ts — refuse a `localShell` or `localChat` request whose Host header does not name this
+ * machine (while this machine's own, unauthenticated profile is in force).
  *
  * ## The attack this closes: DNS rebinding
  *
@@ -142,12 +143,13 @@ function refusalMessage(verdict: Exclude<HostVerdict, { ok: true }>, raw: string
 }
 
 /**
- * A ready 421 when a `localShell` route was reached by a name that is not this machine's, or null
- * when the request may proceed.
+ * A ready 421 when a `localShell` or `localChat` route was reached by a name that is not this
+ * machine's, or null when the request may proceed.
  *
- * Applies ONLY while `localShell` is ON. When it is off the capability guard has already answered
- * 403 (it runs first), and a public profile must keep answering exactly as it did —
- * this gate exists for the profile where that 403 is not there to protect anything.
+ * Applies ONLY while `localShell` is ON. When it is off, the profile is an exposed one: the host
+ * routes have already answered 403 (the capability guard runs first), and the chat routes are
+ * reached by whatever public name the publisher gave the instance, behind their own sign-in. This
+ * gate exists for the profile where nothing else asks who is calling.
  *
  * 421 Misdirected Request is the status for "this server is not authoritative for the name you
  * asked for", which is precisely the situation. The caller spreads CORS_HEADERS over it.
@@ -158,7 +160,8 @@ export function hostGate(
   allowlist: HostAllowlist,
   caps: Capabilities,
 ): Response | null {
-  if (routeCapability(pathname) !== 'localShell') return null
+  const cap = routeCapability(pathname)
+  if (cap !== 'localShell' && cap !== 'localChat') return null
   if (!caps.localShell) return null
   const verdict = hostAllowed(hostHeader, allowlist)
   if (verdict.ok) return null

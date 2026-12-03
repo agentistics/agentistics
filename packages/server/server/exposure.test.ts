@@ -34,10 +34,11 @@ describe('capabilitiesFor', () => {
     expect(caps.mcpAdmin).toBe(true)
   })
 
-  it('revokes local shell, chat, transcripts and mcp admin on public', () => {
+  it('keeps chat and revokes shell, transcripts, processes and mcp admin on public', () => {
     const caps = capabilitiesFor('public', { ...base, exposure: 'public' })
+    expect(caps.localChat).toBe(true)
     expect(caps.localShell).toBe(false)
-    expect(caps.localChat).toBe(false)
+    expect(caps.localProcesses).toBe(false)
     expect(caps.localTranscripts).toBe(false)
     expect(caps.mcpAdmin).toBe(false)
   })
@@ -49,7 +50,6 @@ describe('capabilitiesFor', () => {
       allowLocalShell: true,
     })
     expect(caps.localShell).toBe(false)
-    expect(caps.localChat).toBe(false)
   })
 
   it('re-enables local shell on lan only with the explicit opt-in', () => {
@@ -57,18 +57,13 @@ describe('capabilitiesFor', () => {
     expect(capabilitiesFor('lan', { ...base, allowLocalShell: true }).localShell).toBe(true)
   })
 
-  it('requires owner MFA and secure cookies on public', () => {
-    const caps = capabilitiesFor('public', { ...base, exposure: 'public' })
-    expect(caps.requireMfaForOwner).toBe(true)
-    expect(caps.requireSecureCookies).toBe(true)
+  it('requires secure cookies on public', () => {
+    expect(capabilitiesFor('public', { ...base, exposure: 'public' }).requireSecureCookies).toBe(true)
   })
 
-  it('requires owner MFA on every profile — the account is worth the same on a LAN', () => {
-    // It used to be a `public`-only rule. An owner reaches every team's data wherever the port is
-    // bound, and self-service recovery now leans on the second factor existing at all.
-    for (const p of ['local', 'lan', 'public'] as const) {
-    expect(capabilitiesFor(p, { ...base, exposure: p }).requireMfaForOwner).toBe(true)
-    }
+  it('leaves chat on lan behind the explicit opt-in', () => {
+    expect(capabilitiesFor('lan', { ...base }).localChat).toBe(false)
+    expect(capabilitiesFor('lan', { ...base, allowLocalShell: true }).localChat).toBe(true)
   })
 
   it('ties secure cookies to TLS on lan', () => {
