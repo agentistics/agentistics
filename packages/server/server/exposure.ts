@@ -26,10 +26,10 @@ export interface ExposureEnv {
 }
 
 export interface Capabilities {
-  /** POST /api/exec — arbitrary shell on the host. */
+  /** Host shell and direct CLI execution, including POST /api/chat-tty. */
   localShell: boolean
   /** The chat: start/resume a session, send text and attachments, read the conversation, answer a
-   *  permission prompt, cancel (`/api/fleet` chat operations, `/api/chat-tty`). */
+   *  permission prompt, cancel (`/api/fleet` chat operations). */
   localChat: boolean
   /** GET /api/{claude,codex,gemini,copilot,nay}-sessions — reads host transcripts. */
   localTranscripts: boolean

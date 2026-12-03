@@ -30,7 +30,7 @@ const EXACT: ReadonlyMap<string, keyof Capabilities> = new Map<string, keyof Cap
   // ask `tools/list`, so it rides `localShell` rather than the `mcpAdmin` prefix below — reading
   // and writing the CONFIGURATION is a different power from RUNNING it.
   ['/api/mcp/tools', 'localShell'],
-  ['/api/chat-tty', 'localChat'],
+  ['/api/chat-tty', 'localShell'],
   ['/api/chat-harnesses', 'localChat'],
   ['/api/projects-list', 'localTranscripts'],
   ['/api/plan-limits', 'localTranscripts'],

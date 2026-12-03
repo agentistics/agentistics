@@ -262,7 +262,7 @@ describe('hostGate', () => {
   })
 
   it('guards the chat routes too while localShell is on, and not on a published profile', () => {
-    for (const path of ['/api/fleet', '/api/fleet/act', '/api/fleet/new', '/api/fleet/chat-stream', '/api/chat-tty']) {
+    for (const path of ['/api/fleet', '/api/fleet/act', '/api/fleet/new', '/api/fleet/chat-stream']) {
       expect(routeCapability(path)).toBe('localChat')
       expect(hostGate(path, 'evil.example:47291', list, localCaps)?.status).toBe(421)
       expect(hostGate(path, 'evil.example:47291', list, publicCaps)).toBeNull()
