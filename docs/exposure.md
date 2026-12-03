@@ -100,6 +100,7 @@ on `public`. Local and opted-in LAN profiles retain terminal fallback.
 What `public` revokes, and why each mattered:
 
 - `POST /api/exec` — runs `bash -c` with the caller's string.
+- `POST /api/chat-tty` — launches a harness directly on the host outside structured chat.
 - The utility shell (`/api/shell/*`) and every live terminal: the screen stream, the keystroke
   socket, the pane resize and the attach command (`GET /api/fleet/attach`).
 - `GET /api/{claude,codex,gemini,copilot,nay}-sessions` — returns the **host's own raw

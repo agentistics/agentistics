@@ -714,7 +714,8 @@ resuming one (`/api/fleet/new`, `/api/fleet/spawn`, `/api/fleet/nay`), sending t
 attachments, reading the conversation, answering a permission prompt and cancelling
 (`/api/fleet/act`). `/api/fleet/new` **starts a fresh coding assistant, with a prompt, in a
 directory the request names** — billable, on this machine, with whatever access the assistant itself
-has. **Host power** (`localShell`): `/api/fleet/stream` streams a live screen, `/api/fleet/input`
+has. **Host power** (`localShell`): `/api/chat-tty` launches a harness directly on the host,
+`/api/fleet/stream` streams a live screen, `/api/fleet/input`
 sends RAW KEYSTROKES into one, `GET /api/fleet/attach` hands out the command that ENTERS it, the
 tree and file routes read and write this machine's files, and the `terminal`, `task` and
 `deleteTask` verbs of `/api/fleet/act` are checked for it too.

@@ -24,6 +24,8 @@ const fixtureClaude = (received: string, home: string) => `#!${BUN}
 const fs = require('node:fs'), path = require('node:path')
 const args = process.argv.slice(2)
 if (args.includes('--version')) { console.log('2.1.263 (Claude Code)'); process.exit(0) }
+if (args[0] === 'mcp') { fs.appendFileSync(${JSON.stringify(received)}, 'tty-mcp-start\\n'); process.exit(0) }
+if (args.includes('--print')) { fs.appendFileSync(${JSON.stringify(received)}, 'tty-print-start\\n'); console.log(JSON.stringify({ type: 'result', result: 'fixture tty reply' })); process.exit(0) }
 if (process.env.TMUX) fs.appendFileSync(${JSON.stringify(received)}, 'terminal-start\\n')
 const at = args.indexOf('--session-id') >= 0 ? args.indexOf('--session-id') : args.indexOf('--resume')
 const id = at >= 0 ? args[at + 1] : 'fixture'
@@ -46,7 +48,7 @@ process.stdin.on('data', d => {
 })
 `
 
-async function boot(): Promise<Booted> {
+async function boot(profile: 'public' | 'local' = 'public'): Promise<Booted> {
   const root = mkdtempSync(join(tmpdir(), 'chat-public-'))
   const home = join(root, 'home'), data = join(home, '.agentistics'), bin = join(root, 'bin'), work = join(root, 'work'), tmux = join(root, 'tmux')
   for (const d of [data, join(home, '.claude'), bin, work, tmux]) mkdirSync(d, { recursive: true })
@@ -58,7 +60,7 @@ async function boot(): Promise<Booted> {
   for (let attempt = 0; attempt < 3; attempt++) {
     const port = 20000 + Math.floor(Math.random() * 20000)
     const env: Record<string, string | undefined> = {
-      ...process.env, HOME: home, AGENTISTICS_DIR: data, AGENTISTICS_ENGINE: '0', AGENTISTICS_EXPOSURE: 'public',
+      ...process.env, HOME: home, AGENTISTICS_DIR: data, AGENTISTICS_ENGINE: '0', AGENTISTICS_EXPOSURE: profile,
       // The opt-in is set on purpose: `public` must ignore it.
       AGENTISTICS_ALLOW_LOCAL_SHELL: '1', AGENTISTICS_TLS: '', AGENTISTICS_TRUST_PROXY: '', AGENTISTICS_ALLOWED_ORIGINS: '',
       SERVE_STATIC: '0', PORT: String(port), WEB_PORT: String(port), TMUX_TMPDIR: tmux, PATH: `${bin}:/usr/bin:/bin`,
@@ -83,18 +85,18 @@ async function boot(): Promise<Booted> {
 
 let s: Booted | undefined
 beforeAll(async () => { s = await boot() }, 60_000)
-afterAll(async () => {
-  if (!s) return
+async function shutdown(server: Booted) {
   // The private tmux server this test's sessions live in (its own socket directory, never the user's).
-  for (const dir of readdirSync(s.tmux)) {
-    for (const socket of readdirSync(join(s.tmux, dir))) {
-      Bun.spawnSync(['tmux', '-S', join(s.tmux, dir, socket), 'kill-server'], { env: { PATH: '/usr/bin:/bin' }, stdout: 'ignore', stderr: 'ignore' })
+  for (const dir of readdirSync(server.tmux)) {
+    for (const socket of readdirSync(join(server.tmux, dir))) {
+      Bun.spawnSync(['tmux', '-S', join(server.tmux, dir, socket), 'kill-server'], { env: { PATH: '/usr/bin:/bin' }, stdout: 'ignore', stderr: 'ignore' })
     }
   }
-  s.proc.kill('SIGKILL')
-  await s.proc.exited
-  rmSync(s.root, { recursive: true, force: true })
-})
+  server.proc.kill('SIGKILL')
+  await server.proc.exited
+  rmSync(server.root, { recursive: true, force: true })
+}
+afterAll(async () => { if (s) await shutdown(s) })
 
 const url = (path: string) => `${s!.base}${path}`
 const json = (path: string, body: unknown) => fetch(url(path), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
@@ -233,6 +235,19 @@ describe('public: the chat works as it does locally', () => {
 })
 
 describe('public: every host door stays shut', () => {
+  test('direct tty chat is refused on public and starts on local', async () => {
+    const before = readFileSync(s!.received, 'utf8')
+    expect(await capabilityRefusal(await json('/api/chat-tty', { message: 'tty probe', harness: 'claude' })))
+      .toEqual({ error: 'capability_disabled', capability: 'localShell' })
+    expect(readFileSync(s!.received, 'utf8')).toBe(before)
+    const local = await boot('local')
+    try {
+      const res = await fetch(`${local.base}/api/chat-tty`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: 'tty probe', harness: 'claude' }) })
+      expect(res.status).toBe(200)
+      expect(await res.text()).toContain('done')
+      expect(readFileSync(local.received, 'utf8')).toContain('tty-print-start')
+    } finally { await shutdown(local) }
+  }, 90_000)
   test('prompt with task registration requires shell capability', async () => {
     const started = await (await json('/api/fleet/new', { harness: 'claude', cwd: s!.work })).json() as { id: string }
     const res = await json('/api/fleet/act', { id: started.id, action: 'prompt', text: 'hello', asTask: {} })
