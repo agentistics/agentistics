@@ -9,23 +9,8 @@
  * recording survives the page and the caller can warn that it will not survive a reload.
  */
 
-export interface VoiceDraft {
-  id: string
-  /** `scratchKey` of the session the recording belongs to (the conversation, where it has one). */
-  origin: string
-  /** The row it was recorded in. */
-  sessionId: string
-  startedAt: number
-  mime: string
-  durationMs: number
-  /** What the browser heard; `null` lets the server transcribe on send. */
-  transcript: string | null
-  status: 'recording' | 'draft'
-  /** Wall clock of the last sign of life while recording. */
-  heartbeat: number
-  /** The session that took over, as the registry named it while the origin row still existed. */
-  successorId?: string
-}
+import type { VoiceDraft } from './voiceTypes'
+export type { VoiceDraft } from './voiceTypes'
 
 export interface VoiceStore {
   put(draft: VoiceDraft): Promise<'stored' | 'memory'>

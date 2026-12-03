@@ -79,7 +79,18 @@ export interface VoiceMessage {
   missing?: NoTranscript | null
 }
 
-function isAudioPath(path: string): boolean {
+/** One mark line read back, or `null` when the line is not a mark. */
+export function readVoiceMark(line: string): { durationSec: number; transcribed: boolean; missing: NoTranscript } | null {
+  const m = MARK.exec(line.trim())
+  if (!m) return null
+  return {
+    durationSec: Number(m[1]) * 60 + Number(m[2]),
+    transcribed: m[3] === TRANSCRIBED,
+    missing: m[3] === TOO_SHORT ? 'short' : m[3] === NO_SPEECH ? 'no-speech' : 'unavailable',
+  }
+}
+
+export function isAudioPath(path: string): boolean {
   const ext = path.split('/').pop()?.split('.').pop()?.toLowerCase() ?? ''
   return AUDIO_EXT.has(ext)
 }

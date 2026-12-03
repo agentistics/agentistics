@@ -1,4 +1,6 @@
 import { IconButton } from '../sessions/RepoSearchView'
+import { VoiceRowMark } from '../chat/VoiceMessage'
+import { scratchKey } from '../../lib/sessionScratch'
 import { ActionNotice } from '../sessions/ActionNotice'
 import { hasLeaderTitle, sessionDisplayTitle } from '../../lib/sessionDisplayTitle'
 import { useEscapeOwner } from '../../lib/overlayStack'
@@ -2980,6 +2982,7 @@ export function SessionRow({ session, selected, compact = false, pinned, tap, on
         {...(lang ? { lang } : {})}
         {...(cardStyle.stateTextColor ? { metaColor: cardStyle.stateTextColor } : {})}
       />}
+      <VoiceRowMark origin={scratchKey(session)} sessionId={session.id} lang={lang ?? 'pt'} />
       </span>
       </button>
       {onReopen && reopenVerb && (

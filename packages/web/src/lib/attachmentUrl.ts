@@ -24,7 +24,7 @@ export function setAttachmentsDir(dir: string | null): void {
 /** Is `path` inside the attachments directory — the REAL one once known, the default guess
  *  otherwise. Exact prefix match on the real one, never a substring: a relocated directory can sit
  *  anywhere, including under a path that would otherwise collide with an unrelated folder. */
-function isAttachmentPath(path: string): boolean {
+export function isAttachmentPath(path: string): boolean {
   if (knownAttachmentsDir !== null) return path === knownAttachmentsDir || path.startsWith(`${knownAttachmentsDir}/`)
   return path.includes(ATTACHMENT_DIR_MARK)
 }

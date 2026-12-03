@@ -19,6 +19,8 @@
  */
 
 import { createContext, useContext, useEffect, useRef, type CSSProperties, type ReactNode } from 'react'
+import { VoiceRowMark } from '../chat/VoiceMessage'
+import { scratchKey } from '../../lib/sessionScratch'
 import { RoleIcon, type RoleIconKind } from './RoleIcon'
 import { BellOff, MoreVertical, Pin, RotateCcw, SquareArrowOutUpRight } from 'lucide-react'
 import type { ControlSession } from '@agentistics/tui/control/session-fleet'
@@ -190,6 +192,8 @@ export function SessionLine({
         </span>
         {/* J.7 0.2 §C — the small Agentiskills mark: this session runs a pack (public title in the tooltip). */}
         {packs && <span style={{ display: 'flex', alignItems: 'center', height: TITLE_LINE_PX, flexShrink: 0 }}><PackBadge packs={packs} lang={pt ? 'pt' : 'en'} /></span>}
+        {/* VOZ.UNIFICADA: ● and the time while this chat is being recorded, "rascunho" while it holds audios. */}
+        <VoiceRowMark origin={scratchKey(session)} sessionId={session.id} lang={pt ? 'pt' : 'en'} />
         {/* Muted sits with the title, not in the trailing columns, so time and icon keep their x. */}
         {muted && (
           <span role="img" aria-label={mutedTooltip(pt)} title={mutedTooltip(pt)}

@@ -32,11 +32,13 @@ import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useR
 import { createPortal } from 'react-dom'
 import { flushSync } from 'react-dom'
 import { GROW_AT_PX, GROW_TURNS, INITIAL_TURNS, shownToInclude, windowStart } from '../../lib/turnWindow'
-import { ComposerAttachButton, ComposerAttachments, ComposerMicButton, ComposerSegmentField, ComposerSendButton, ComposerShell, ComposerToolbar, composerFieldStyle } from '../chat/ComposerShell'
+import { ComposerAttachButton, ComposerAttachments, ComposerSegmentField, ComposerSendButton, ComposerShell, ComposerToolbar, composerFieldStyle } from '../chat/ComposerShell'
 import { mutedTooltip, useMutedKeys } from '../../lib/notifyMenu'
 import { toggleSessionMuted } from '../../lib/mutedSessions'
 import { markDictated, stripDictatedMark } from '../../lib/dictationMark'
-import { ComposerTip, VoiceLockedToolbar, VoiceMessageButton, VoiceRecordBar } from '../chat/VoiceMessage'
+import { VoiceButton, VoiceElsewhereNote, VoiceRecordBar, VoiceRecordToolbar } from '../chat/VoiceControls'
+import { VoiceBlocks } from '../chat/VoiceBlocks'
+import { composeVoiceBundle, type VoiceClip } from '../../lib/voiceBlocks'
 import { useVoiceRecorder, type VoiceRecording } from '../../lib/useVoiceRecorder'
 import { VoiceDrafts, VoiceInReach } from '../chat/VoiceDrafts'
 import { composeVoiceMessage, serverTranscript, noTranscriptNotice, voiceFileName, type NoTranscript } from '../../lib/voiceMessage'
@@ -78,7 +80,7 @@ import { nudgeFleet } from '../../lib/fleet'
 import { artifactsFromTurns, hasUnlistedWrites, type Artifact } from '../../lib/sessionArtifacts'
 import type { LiveTurn } from '../../lib/artifactTabs'
 import { MAX_ATTACHMENTS, attachmentRoom, planPaste } from '../../lib/pastePlan'
-import { appendDictation, dictationError, dictationLocale, dictationSupport, insecureAlternative, splitDictation } from '../../lib/dictation'
+import { appendDictation, dictationSupport, insecureAlternative } from '../../lib/dictation'
 import { modelSwitchLine, modelSwitchReason } from '../../lib/modelSwitch'
 import {
   applySkill, emptyPickerReason, filterSkills, flattenGroups, groupSkills, slashMisplaced,
@@ -103,7 +105,6 @@ import { AgentisticsLoader } from '../AgentisticsLoader'
 import { CenteredLoader } from '../CenteredLoader'
 import { EngineSurfaceButtons } from '../EngineSurfaceButtons'
 import { EngineSurfaceInlineSlot } from '../EngineSurfaceHost'
-import { useHasActiveComposerSurface } from '../../lib/engineSurfaceHost'
 
 import {
   applyDraftRequest, consumeDraftRequest, getDraftRequest, useDraftRequest,
@@ -482,17 +483,6 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scratchId])
   const [sending, setSending] = useState(false)
-  /** Dictation. `recognitionRef` holds the live recogniser so a second click stops it. */
-  const [listening, setListening] = useState(false)
-  /**
-   * What the recogniser is hearing RIGHT NOW, before it has settled on it.
-   *
-   * Shown beside the field and never written into the draft: an interim result is a guess the
-   * recogniser replaces as it hears more. It is the whole of "see the capture happening" — with
-   * `interimResults` off, a person speaking saw an unchanged field and concluded the microphone was
-   * broken, which is exactly what was reported.
-   */
-  const [heard, setHeard] = useState('')
   /**
    * THIS DRAFT HOLDS DICTATED TEXT — set when the recogniser settles on words, cleared when the
    * message goes or the draft is emptied. The send then tells the model the message was transcribed
@@ -501,7 +491,6 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
   const dictatedRef = useRef(false)
   // A draft emptied by hand no longer holds anything dictated.
   useEffect(() => { if (draft === '') dictatedRef.current = false }, [draft])
-  const recognitionRef = useRef<{ stop: () => void; abort?: () => void; onresult: unknown } | null>(null)
   const dictation = useMemo(
     () => dictationSupport(typeof window === 'undefined' ? undefined : (window as never), pt ? 'pt' : 'en'),
     [pt],
@@ -520,88 +509,6 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
   /** This session's notification switch — the mute follows the conversation (`sessionIdentityKey`). */
   const notifyKey = sessionIdentityKey(session)
   const notifyMuted = useMutedKeys().includes(notifyKey)
-
-  /**
-   * Start or stop dictation.
-   *
-   * The recognised text is APPENDED to the draft and nothing is sent: what reaches the session is
-   * still what the user chose to send, exactly as if they had typed it. No audio leaves the
-   * browser — the recognition is the browser's own, and this product uploads nothing.
-   */
-  /** A composer surface with an active face is up for this session: it owns the microphone, so dictation steps aside. */
-  const engineSurfaceActive = useHasActiveComposerSurface(session.id)
-  const toggleDictation = useCallback(() => {
-    if (listening) { recognitionRef.current?.stop(); return }
-    const w = window as unknown as { SpeechRecognition?: new () => never; webkitSpeechRecognition?: new () => never }
-    const Ctor = w.SpeechRecognition ?? w.webkitSpeechRecognition
-    if (!Ctor) return
-    try {
-      const rec = new Ctor() as unknown as {
-        lang: string; continuous: boolean; interimResults: boolean
-        start: () => void; stop: () => void
-        onresult: ((e: { resultIndex: number; results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null
-        onend: (() => void) | null
-        onerror: ((e: { error?: string }) => void) | null
-      }
-      rec.lang = dictationLocale(pt ? 'pt' : 'en')
-      rec.continuous = true
-      // ON. See `heard`: without it nothing reaches the screen until a phrase is over.
-      rec.interimResults = true
-      // Both decisions are PURE and tested (`dictation.ts`): which results this event contributed,
-      // and where they land in what is already typed. This loop used to read `e.results` from index
-      // 0 on every event while `continuous` is true — and that list is CUMULATIVE, so every event
-      // re-emitted the whole session and the draft grew "one", "one one two", "one one two one two
-      // three". `resultIndex` is the index of the first result the event changed, which is exactly
-      // what this event contributed.
-      rec.onresult = e => {
-        const { final, interim } = splitDictation(e)
-        // Only the settled half is kept. The rest is shown and thrown away on the next event.
-        if (final !== '') { dictatedRef.current = true; editDraft(d => appendDictation(d, final)) }
-        setHeard(interim)
-      }
-      // Both end the same way. A recogniser that stopped on its own (a timeout, a denied
-      // permission) must not leave the button lit — a control that says it is listening when it
-      // is not is worse than one that never started.
-      rec.onend = () => { setListening(false); setHeard(''); recognitionRef.current = null }
-      rec.onerror = e => {
-        setListening(false)
-        setHeard('')
-        recognitionRef.current = null
-        // The REASON reaches the screen. This handler used to discard its event, so a refused
-        // permission, an unreachable recognition service, a missing microphone and a moment of
-        // silence all looked identical: the button lit up and went out. A button that fails
-        // silently is indistinguishable from a broken one.
-        // `aborted` (our own stop, or the send ending it) has no sentence and must not clear another notice.
-        const why = dictationError(e?.error ?? 'unknown', pt ? 'pt' : 'en')
-        if (why) setNotice(why)
-      }
-      rec.start()
-      recognitionRef.current = rec
-      setListening(true)
-    } catch {
-      setListening(false)
-    }
-  }, [listening, pt])
-
-  /**
-   * SENDING ENDS THE DICTATION.
-   *
-   * The microphone used to stay on after a send, so it went on listening into a composer that had
-   * just been emptied: the tail of a sentence still being recognised landed in the NEXT draft, and
-   * the tab's microphone indicator stayed lit for a message already delivered. What was said up to
-   * the send is what was sent — so the recogniser is detached FIRST (a result arriving on the way
-   * down would otherwise be appended to the fresh draft) and then aborted, which, unlike `stop`,
-   * discards whatever it had not settled on yet. Pressing the microphone again starts a new one.
-   */
-  const endDictationForSend = useCallback(() => {
-    const rec = recognitionRef.current
-    if (!rec) return
-    rec.onresult = null
-    recognitionRef.current = null
-    try { (rec.abort ?? rec.stop).call(rec) } catch { /* already ended */ }
-    setListening(false)
-    setHeard('')
-  }, [])
 
   // A click anywhere else closes the model menu. Requiring a second click on the button is the
   // behaviour of a toggle, and a dropdown is not one — every menu in this app and every menu the
@@ -638,10 +545,6 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
       document.removeEventListener('mousedown', close)
     }
   }, [modeMenuOpen])
-
-  // A recogniser left running after this panel unmounts keeps the tab's microphone indicator on
-  // for a session nobody is looking at.
-  useEffect(() => () => { recognitionRef.current?.stop() }, [])
 
   /**
    * The models this harness offers, from `/api/fleet/new` — the SAME source the New session wizard
@@ -2008,7 +1911,9 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
     // The recording belongs to the CONVERSATION and outlives this view (`voiceController.ts`).
     origin: scratchId,
     sessionId: session.id,
-    onSend: rec => sendVoice(rec),
+    label: session.title,
+    onSend: rec => (answeringNow || rec.mode === 'text' ? sendVoiceText(rec) : sendVoice(rec)),
+    onAdd: rec => addVoiceText(rec),
     onNotice: setNotice,
     // CHAT.AUDIO-R2: Ctrl+R / Cmd+R records while this chat is the one in use.
     shortcut: { root: chatRootRef, enabled: canPrompt && !sending },
@@ -2078,7 +1983,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
       isMobile,
       answeringNow,
       hasPrompts: promptList.length > 0,
-      dictationReady: dictation.state === 'ready',
+      dictationReady: dictation.state !== 'insecure',
       hasModel: Boolean(sourceControls?.model || modelReason || menuModels.length > 0 || menuFreeText),
       hasNotifications: notifyKey.length > 0,
     }),
@@ -2296,10 +2201,10 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
     working,
     stopEnabled,
     draft,
-    attachments: attached.length,
+    attachments: attached.length + voice.drafts.length,
   })
   /** What the send button could send. The same predicate decides its label, its colour and `stopShown`. */
-  const somethingToSend = hasSomethingToSend({ draft: stripQuotedLines(ownText), attachments: attached.length })
+  const somethingToSend = hasSomethingToSend({ draft: stripQuotedLines(ownText), attachments: attached.length + (answeringNow ? 0 : voice.drafts.length) })
   const [stopping, setStopping] = useState(false)
   async function stopNow() {
     if (!stopEnabled || stopping) return
@@ -2398,6 +2303,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
             <ChatBubble
               turn={t}
               sessionId={session.id}
+              cwd={session.cwd}
               lang={lang}
               harness={session.harness}
               {...(payload?.attachmentSends ? { attachmentSends: payload.attachmentSends } : {})}
@@ -2446,60 +2352,70 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
     <PackRunPill key={`pack-${a.packId}`} active={a} card={packCatalog.packs.find(p => p.id === a.packId)} lang={lang} liveState={rowLineStatusKind(session)} />
   ))
 
-  /**
-   * A VOICE MESSAGE goes out on its own, beside whatever is in the field (the draft is left alone):
-   * the recording is uploaded to the chat's own attachment store, exactly like a picked file, and
-   * the session receives its path plus the marked transcription (`composeVoiceMessage`). It travels
-   * the same `prompt` route as a typed message and draws the same echo until the transcript has it.
-   * `true` only once delivered: until then the recording stays kept as a draft clip of this session.
-   */
-  async function sendVoice(rec: VoiceRecording): Promise<boolean> {
-    if (!canPrompt) {
-      setNotice(pt ? 'Esta sessão não está aceitando mensagens agora — a gravação não foi enviada e ficou guardada.' : 'This session is not taking messages right now — the recording was not sent and was kept.')
-      return false
-    }
-    setSending(true)
-    let path: string
+  /** Store a recording in the chat's own attachment store; `null` (said why) when it could not be. */
+  async function storeAudio(rec: VoiceRecording): Promise<string | null> {
     try {
       const body = new FormData()
       body.append('file', new File([rec.blob], voiceFileName(rec.mime, new Date(), pt), { type: rec.mime }))
       body.append('session', session.id)
       const res = await fetch(`/api/fleet/attach?lang=${lang}`, { method: 'POST', headers: { 'X-Agentistics-Request': '1' }, body })
       const json = await res.json() as { ok: boolean; path?: string; name?: string; message?: string }
-      if (!json.ok || !json.path || !json.name) {
-        setSending(false)
-        setNotice(json.message ?? (pt ? 'Não foi possível guardar o áudio.' : 'The audio could not be stored.'))
-        return false
-      }
-      path = json.path
+      if (json.ok && json.path && json.name) return json.path
+      setNotice(json.message ?? (pt ? 'Não foi possível guardar o áudio.' : 'The audio could not be stored.'))
     } catch {
-      setSending(false)
       setNotice(pt ? 'Erro de rede ao enviar o áudio.' : 'Network error uploading the audio.')
-      return false
     }
-    // CHAT.AUDIO-R2: the browser heard nothing (iOS Safari will not recognise speech on a microphone
-    // the page is recording) — ask this computer's own transcriber. `serverTranscript` never throws.
-    let transcript = rec.transcript
-    let missing: NoTranscript = 'unavailable'
-    let detail: string | undefined
-    if (transcript === null) {
-      const out = await serverTranscript(path, rec.durationMs, pt ? 'pt' : 'en')
-      transcript = out.text
-      missing = out.missing
-      detail = out.detail
+    return null
+  }
+
+  /** CHAT.AUDIO-R2: when the browser heard nothing, this computer's own transcriber is asked. */
+  async function transcriptOf(rec: VoiceRecording, path: string): Promise<{ text: string | null; missing: NoTranscript; detail?: string }> {
+    if (rec.transcript !== null) return { text: rec.transcript, missing: 'unavailable' }
+    return serverTranscript(path, rec.durationMs, pt ? 'pt' : 'en')
+  }
+
+  /** The words of a "becomes text" recording; `null` (said why) when there are none. */
+  async function wordsOf(rec: VoiceRecording): Promise<string | null> {
+    if (rec.transcript !== null) return rec.transcript
+    const path = await storeAudio(rec)
+    if (path === null) return null
+    const out = await transcriptOf(rec, path)
+    if (out.text === null) {
+      setNotice(pt
+        ? 'Não foi possível transformar a gravação em texto. O áudio ficou guardado no rascunho.'
+        : 'The recording could not be turned into text. The audio was kept in the draft.')
     }
-    const full = composeVoiceMessage(path, rec.durationMs, transcript, missing)
+    return out.text
+  }
+
+  /** "+" on a "becomes text" recording: the words join what is already typed. */
+  async function addVoiceText(rec: VoiceRecording): Promise<boolean> {
+    const words = await wordsOf(rec)
+    if (words === null) return false
+    dictatedRef.current = true
+    editDraft(d => appendDictation(d, words))
+    return true
+  }
+
+  /** One recording sent on its own, through the same prompt/answer route as typed words. */
+  async function deliverVoice(full: string): Promise<boolean> {
     if (sentHere.current.id !== session.id) sentHere.current = { id: session.id, texts: new Set() }
     sentHere.current.texts.add(full)
     if (!source) editEcho(list => [...list, full])
     setAtTail(true)
     toTail()
-    const out = await act(promptActRequest(session.id, full, {}, []))
+    const answeringShape = answeringNow && answering ? answering.shape : null
+    const out = answeringNow && answering
+      ? await act(composerAnswerRequest(session.id, answering, full))
+      : await act(promptActRequest(session.id, full, {}, []))
     setSending(false)
     if (out.ok) {
       if (out.id && out.id !== session.id) onReopened?.(out.id)
       nudgeChat.current()
-      if (transcript === null) setNotice(noTranscriptNotice(missing, pt, detail))
+      if (answeringShape !== null) {
+        dialogAnswerEchoes.current.set(full, answeringShape)
+        setAnswering(null)
+      }
       return true
     }
     if (out.failure === 'unconfirmed') { setNotice(out.message); return false }
@@ -2508,6 +2424,37 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
       ? `${out.message} O áudio ficou guardado como não enviado.`
       : `${out.message} The audio was kept as unsent.`)
     return false
+  }
+
+  function refuseVoice(): false {
+    setNotice(pt ? 'Esta sessão não está aceitando mensagens agora — a gravação não foi enviada e ficou guardada.' : 'This session is not taking messages right now — the recording was not sent and was kept.')
+    return false
+  }
+
+  /** Send, in "Texto": the words go out as an ordinary (dictated) message; the draft is left alone. */
+  async function sendVoiceText(rec: VoiceRecording): Promise<boolean> {
+    if (!canPrompt) return refuseVoice()
+    setSending(true)
+    const words = await wordsOf(rec)
+    if (words === null) { setSending(false); return false }
+    return deliverVoice(markDictated(words))
+  }
+
+  /**
+   * A VOICE MESSAGE sent from the recording bar goes out on its own, beside whatever is in the field
+   * (the draft is left alone): the recording is uploaded like a picked file and the session receives
+   * its path plus the marked transcription (`composeVoiceMessage`).
+   * `true` only once delivered: until then the recording stays kept as a draft block of this session.
+   */
+  async function sendVoice(rec: VoiceRecording): Promise<boolean> {
+    if (!canPrompt) return refuseVoice()
+    setSending(true)
+    const path = await storeAudio(rec)
+    if (path === null) { setSending(false); return false }
+    const out = await transcriptOf(rec, path)
+    const ok = await deliverVoice(composeVoiceMessage(path, rec.durationMs, out.text, out.missing))
+    if (ok && out.text === null) setNotice(noTranscriptNotice(out.missing, pt, out.detail))
+    return ok
   }
 
   async function upload(files: readonly File[]): Promise<void> {
@@ -2588,7 +2535,26 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
     pick(e.dataTransfer.files)
   }
 
-  async function send() {
+  async function send(): Promise<void> {
+    const blocks = answeringNow ? [] : voice.drafts
+    if (blocks.length === 0) { await sendComposed([]); return }
+    if (!canPrompt || sending) { await sendComposed(blocks.map(() => ({ path: '', durationMs: 0, transcript: null }))); return }
+    setSending(true)
+    await voice.sendMany(blocks.map(d => d.id), async recs => {
+      const clips: VoiceClip[] = []
+      for (const rec of recs) {
+        const path = await storeAudio(rec)
+        if (path === null) { setSending(false); return false }
+        const out = await transcriptOf(rec, path)
+        clips.push({ path, durationMs: rec.durationMs, transcript: out.text, missing: out.missing })
+      }
+      return sendComposed(clips)
+    })
+    setSending(false)
+  }
+
+  /** `true` once delivered. `clips` are the draft's audios, already stored, in the draft's order. */
+  async function sendComposed(clips: VoiceClip[]): Promise<boolean> {
     // A trailing `@server:` is the picker's scaffolding and was never typed — it must not be sent.
     // `#` chips become their lean reference HERE, so the harness never sees a raw `#` — which Claude
     // Code would read as a memory note when it opens the message. See `sessionMention.ts`.
@@ -2600,9 +2566,9 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
     // `canPrompt` is checked HERE now rather than only on the field's `disabled`, which no longer
     // follows it — see the note on the textarea. This is where it belonged anyway: the rule is
     // about what may be DELIVERED, not about what may be typed.
-    if (ownWords === '' && attached.length === 0) return
+    if (ownWords === '' && attached.length === 0 && clips.length === 0) return false
     // The previous message is still on its way: SAY so and keep the draft — returning in silence is a key that looks broken.
-    if (sending) { setNotice(pt ? 'A mensagem anterior ainda está sendo enviada — a sua continua aqui; envie de novo em instantes.' : 'The previous message is still being sent — yours is kept here; send again in a moment.'); return }
+    if (sending) { setNotice(pt ? 'A mensagem anterior ainda está sendo enviada — a sua continua aqui; envie de novo em instantes.' : 'The previous message is still being sent — yours is kept here; send again in a moment.'); return false }
     /**
      * A REFUSAL IS SAID, NEVER RETURNED IN SILENCE.
      *
@@ -2620,10 +2586,8 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
         : (pt
           ? 'Esta sessão não está aceitando mensagens agora. Se ela parou, use Reabrir.'
           : 'This session is not taking messages right now. If it has stopped, use Reopen.'))
-      return
+      return false
     }
-    // The message is going out: the microphone stops with it — see `endDictationForSend`.
-    endDictationForSend()
     // Paths first, on their own lines, then what was typed — the assistant reads the files it is
     // pointed at, and burying the paths inside a sentence makes them easy to miss.
     // Quote first, then the paths, then what was typed. The quote is trimmed to a few lines: a
@@ -2641,20 +2605,25 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
     // grant that is refused stops the send and keeps the draft — a message pointing at secrets the
     // session cannot use would only fail later, at the command.
     if (hasVaultChip(composed)) {
-      if (!vaultSel) { setNotice(pt ? 'Escolha de novo os segredos do chip 🔐 (clique nele).' : 'Choose the 🔐 chip\'s secrets again (click it).'); return }
+      if (!vaultSel) { setNotice(pt ? 'Escolha de novo os segredos do chip 🔐 (clique nele).' : 'Choose the 🔐 chip\'s secrets again (click it).'); return false }
       const key = JSON.stringify({ items: vaultSel.items.map(i => i.id).sort(), groups: vaultSel.groups.map(g => g.id).sort() })
       const cached = vaultGrantCache?.key === key && vaultGrantCache.expiresAt > Date.now() ? vaultGrantCache : null
       if (cached) {
         composed = expandVaultChip(composed, cached.refs, cached.briefing)
       } else {
         const g = await grantVault(vaultSel)
-        if (!g.ok) { setNotice(g.sentence || (pt ? 'Os segredos não foram liberados; nada foi enviado.' : 'The secrets were not granted; nothing was sent.')); return }
+        if (!g.ok) { setNotice(g.sentence || (pt ? 'Os segredos não foram liberados; nada foi enviado.' : 'The secrets were not granted; nothing was sent.')); return false }
         // A failed pane write may be retried without another Hello, but never keep a browser-side
         // resolved grant indefinitely if the person abandons the composer.
         setVaultGrantCache({ key, refs: g.refs.map(r => r.ref), briefing: g.briefing, expiresAt: Date.now() + 2 * 60_000 })
         setNotice(null)
         composed = expandVaultChip(composed, g.refs.map(r => r.ref), g.briefing)
       }
+    }
+    // The audios lead as attachments, then one mark and transcription each, in the draft's order.
+    if (clips.length > 0) {
+      const parts = splitMessage(composed)
+      composed = composeVoiceBundle(clips, parts.attachments, parts.text)
     }
     // Dictated? The model is told in one short trailing line — see `dictationMark.ts`. Taken and
     // cleared here, so the NEXT message starts undictated unless the microphone is used again.
@@ -2736,7 +2705,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
       // goes when the row stops reporting the dialog, which is the server's answer and not ours.
       // Everything else was already cleared on the keystroke — see the optimistic clear above.
       setAnswering(null)
-      return
+      return true
     }
     // UNCONFIRMED: the keys were written to a pane that is alive and the submit could not be shown to
     // have landed — the message MAY be in the session (or sitting typed in its box, where the person
@@ -2746,7 +2715,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
     if (out.failure === 'unconfirmed') {
       composerTask.complete()
       setNotice(out.message)
-      return
+      return false
     }
     // It did not go. Take the echo back out — leaving it would show a message that is waiting for
     // a session that never received it — and give the person their words back untouched.
@@ -2754,7 +2723,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
     // leave the composer empty instead of duplicating it.
     if (out.failure === 'prompt' || out.failure === 'ended') setDeliveryFailure(out.failure)
     if (taskRequest.asTask && !out.confirm) setTaskSendError(out.message)
-    if (!out.confirm && !shouldRestoreDraft(pendingRef.current, full)) { setNotice(out.message); return }
+    if (!out.confirm && !shouldRestoreDraft(pendingRef.current, full)) { setNotice(out.message); return false }
     editEcho(list => list.filter(t => t !== full))
     // EXT.OPEN: not a failure — a QUESTION. The words stay in the field, and the one confirmation
     // sends exactly them (`continueHere`).
@@ -2768,6 +2737,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
     editReply(restore.replyTo)
     // A question is asked in its dialog, once — not again as a line under the field.
     if (!out.confirm) setNotice(out.message)
+    return false
   }
 
   // Hooks stay ABOVE the `unavailable` early return: an ended session with no transcript renders that
@@ -2910,6 +2880,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
               key={`echo-${i}`}
               turn={{ role: 'user', text: q.text, ...(q.packs ? { packs: q.packs } : {}) }}
               sessionId={session.id}
+              cwd={session.cwd}
               lang={lang}
               harness={session.harness}
               {...(payload?.attachmentSends ? { attachmentSends: payload.attachmentSends } : {})}
@@ -2959,7 +2930,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
             <ReasoningRow text={structuredReasoning} running={reasoningRunning} clock={reasoningClock} lang={lang} />
           )}
           {structuredText && (
-            <ChatBubble turn={{ role: 'assistant', text: structuredText }} lang={lang} harness={session.harness} sessionId={session.id} />
+            <ChatBubble turn={{ role: 'assistant', text: structuredText }} lang={lang} harness={session.harness} sessionId={session.id} cwd={session.cwd} />
           )}
 
           {showWorking && !liveActivity && (
@@ -3390,29 +3361,13 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
                 </p>
               )}
 
-              {/* WHAT THE MICROPHONE IS HEARING, live. Interim results are a guess the recogniser
-                  keeps revising, so they are shown here and never written into the field — the
-                  settled words land in the draft on their own. `role="status"` so it is announced,
-                  and it disappears the moment listening stops. */}
-              {listening && (
-                <p role="status" style={{
-                  margin: '0 0 8px', padding: '6px 10px', borderRadius: 9,
-                  background: 'var(--bg-elevated)', borderLeft: '3px solid var(--accent-red)',
-                  fontSize: 12, lineHeight: 1.45, color: 'var(--text-secondary)',
-                  fontStyle: heard === '' ? 'italic' : 'normal',
-                }}>
-                  {heard === ''
-                    ? (pt ? 'ouvindo…' : 'listening…')
-                    : heard}
-                </p>
-              )}
-
               {/* A session that is not running cannot be written to, and a disabled field is a dead
                   end. The conversation is still fully readable above; what is offered here is the
                   way BACK INTO it. The verb is the row's own `resume`, which the server enables only
                   when it has a conversation to reopen — where it does not, the sentence says why
                   rather than a button that fails. */}
-              <VoiceDrafts voice={voice} pt={pt} isMobile={isMobile} canSend={canPrompt && !sending} />
+              {/* With a composer, kept recordings are its draft blocks; without one they stay here. */}
+              {showReopen && <VoiceDrafts voice={voice} pt={pt} isMobile={isMobile} canSend={canPrompt && !sending} />}
               {showReopen && reopen && (
                 <div style={{
                   display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
@@ -3634,6 +3589,8 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
                 )}
                 {/* J.7 — the Agentiskill chips sit ABOVE the attachments row (mockup v3). */}
                 <AgentiskillChips ids={packChips} packs={packCatalog.packs} lang={lang} onRemove={id => setPackChips(c => c.filter(x => x !== id))} />
+                <VoiceElsewhereNote voice={voice} pt={pt} />
+                <VoiceBlocks voice={voice} pt={pt} isMobile={isMobile} attachments={attached.length}>
                 <ComposerAttachments
                   items={attached}
                   pt={pt}
@@ -3642,6 +3599,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
                   onOpenImage={path => setComposerLightbox(composerImages.indexOf(path))}
                   onRemove={path => editAttached(list => list.filter(x => x.path !== path))}
                 />
+                </VoiceBlocks>
                 {/* THE INVOCATION IS PAINTED LIKE A BUTTON, IN THE FIELD ITSELF.
                     A textarea cannot hold a coloured span, so a FOUND command is drawn by a mirror:
                     a div with the SAME typography, padding and wrapping, behind the field, drawing
@@ -3666,7 +3624,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
                     field, and a screen reader must not hear it twice) and takes no pointer events. */}
                 {/* RECORDING A VOICE MESSAGE: the field becomes the recording bar (timer, live wave,
                     "slide to cancel"). The text is kept, only hidden — the draft is untouched. */}
-                {voice.active && <VoiceRecordBar voice={voice} pt={pt} isMobile={isMobile} />}
+                {voice.active && <VoiceRecordBar voice={voice} pt={pt} />}
                 <div style={{ position: 'relative', display: voice.active ? 'none' : undefined }}>
                   {needsMirror(cmdToken, mentions) && (
                     <div
@@ -3895,7 +3853,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
                   {pt ? 'Parece um pedido — criar tarefa?' : 'Looks like a request — create a task?'}
                 </button>}
                 {/* LOCKED: the row becomes the recording's own controls (discard, pause, send). */}
-                {voice.locked && <VoiceLockedToolbar voice={voice} pt={pt} sending={sending} />}
+                {voice.locked && <VoiceRecordToolbar voice={voice} pt={pt} sending={sending} isMobile={isMobile} textOnly={answeringNow} />}
                 <ComposerToolbar hidden={voice.locked}>
                 {/* ANSWERING A QUESTION IS NOT WRITING A PROMPT, so the row is not the same row.
                     An answer travels a different route — `answerSession` presses the option's
@@ -3912,36 +3870,6 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
                   uploading={uploading}
                   label={pt ? 'Anexar arquivo' : 'Attach file'}
                 />
-                )}
-
-                {/* DICTATION, beside attach — the pair that PREPARES a message, which is what the
-                    left of this row is. It was reachable only through the "more" menu, and two
-                    clicks for a control used mid-sentence is one too many.
-                    ONLY WHEN IT CAN WORK. Its refusal needs a LINE, not a `title` — the Web Speech
-                    API needs a secure context, so a dashboard opened over plain HTTP on a LAN has
-                    no microphone at all — and that line only fits in the menu, where the control
-                    stays in that case. A control that is present and silently does nothing is the
-                    thing this codebase refuses everywhere else.
-                    IT IS NO LONGER HIDDEN ON A PHONE. That was a WIDTH argument, written when this
-                    was one row holding the field and the buttons together; it became a column, and
-                    the row now has the space. Reported as the composer not looking like the
-                    desktop's — the microphone was the whole of the difference. Where it cannot
-                    work it is still in the menu, on a phone exactly as anywhere else, because there
-                    is the only place the reason fits. */}
-                {dictation.state === 'ready' && !engineSurfaceActive && (
-                  <ComposerTip
-                    title={pt ? 'Ditado' : 'Dictation'}
-                    body={pt ? 'Toque e fale: a fala vira texto no campo.' : 'Tap and speak: your speech becomes text in the field.'}
-                    align="start"
-                  >
-                    <ComposerMicButton
-                      onClick={toggleDictation}
-                      disabled={!canPrompt}
-                      listening={listening}
-                      untitled
-                      label={listening ? (pt ? 'Parar de ouvir' : 'Stop listening') : (pt ? 'Ditar' : 'Dictate')}
-                    />
-                  </ComposerTip>
                 )}
 
                 {!answeringNow && (
@@ -4088,13 +4016,9 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
                     is the control that ends what is running, so while active it leaves the tool row
                     (`only="inactive"` there) and sits immediately before the send slot — the next tab
                     stop before Send. Idle and parked faces stay in the tool row. */}
-                {/* VOICE MESSAGE, right next to Send (placement R, owner 29/11): orange waves, never
-                    the grey dictation mic. Only an ACTIVE surface's button (the rule above) may sit
-                    between them. Not while answering a question — an attachment is a path line, and
-                    a path is not an answer. */}
-                {!answeringNow && (
-                  <VoiceMessageButton voice={voice} disabled={!canPrompt || sending} pt={pt} />
-                )}
+                {/* THE ONE VOICE CONTROL, right next to Send (prototype r4 "C"). While a dialog is being
+                    answered it only puts words in the field (`textOnly`). */}
+                <VoiceButton voice={voice} disabled={!canPrompt || sending} pt={pt} />
                 {!answeringNow && (
                   <EngineSurfaceButtons placement="composer" only="active" sessionId={session.id} sessionKind={isNayCwd(session.cwd) ? 'nay' : 'session'} slotId={engineSlotId} lang={pt ? 'pt' : 'en'} />
                 )}
@@ -4179,39 +4103,9 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
                             </button>
                           )}
                           <div id="composer-menu-message-region" style={{ display: foldedMenuGroups.has('message') ? 'none' : 'block' }}>
-                      {dictation.state === 'ready' && !engineSurfaceActive && (
-                        <button
-                          type="button"
-                          onClick={toggleDictation}
-                          disabled={!canPrompt}
-                          style={{ ...menuItemStyle(isMobile), opacity: canPrompt ? 1 : 0.55, cursor: canPrompt ? 'pointer' : 'default' }}
-                        >
-                          <Mic size={14} />
-                          {listening ? (pt ? 'Parar de ouvir' : 'Stop listening') : (pt ? 'Ditar' : 'Dictate')}
-                        </button>
-                      )}
-                      {/* DICTATION. Its refusal is a LINE, not a `title`: a phone has no hover, and
-                          this is exactly where it is refused most — the Web Speech API needs a
-                          secure context, so a dashboard reached over plain HTTP on a LAN never has
-                          a microphone. A control that silently does nothing there is one people
-                          report as broken, which is what happened. */}
-                      {/* NOT RENDERED where the standalone button above is shown, so dictation is
-                          in ONE place at a time — two controls for one act is two states to keep in
-                          agreement. Where it cannot work it lives here, because only here can it
-                          say why. The `isMobile` half of this condition is gone with the one on the
-                          row: the two are the SAME switch, and leaving one of them would put the
-                          microphone in both places on a phone, which is the bug below.
-                          It was `hidden` and that did nothing: the row sets `display: flex` inline,
-                          and an inline style beats the user-agent rule `[hidden] { display: none }`
-                          without `!important`. So the microphone appeared TWICE — reported as
-                          exactly that. A conditional render has no such loophole. */}
-                      {/* IT IS ONLY EVER DISABLED HERE, and the compiler is what said so: this
-                          branch is reached only when the state is NOT `ready`, so the enabled half
-                          of this row — its click, its cursor, its "Parar de ouvir" — was code that
-                          could not run. It existed for the phone, which used to be sent here even
-                          when dictation worked. The row is now what it always was in practice: the
-                          REASON dictation is unavailable, said where there is room to say it. */}
-                      {dictation.state !== 'ready' && <div
+                      {/* Why the microphone cannot be used here, said where there is room for it: a
+                          plain-HTTP page has none, for dictation or for audio. */}
+                      {dictation.state === 'insecure' && <div
                         style={{
                           display: 'flex', alignItems: 'flex-start', gap: 8, width: '100%',
                           minHeight: 40, padding: '6px 8px', borderRadius: 7,
@@ -4220,7 +4114,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
                       >
                         <Mic size={14} style={{ flexShrink: 0, marginTop: 2 }} />
                         <span style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
-                          <span>{pt ? 'Ditar' : 'Dictate'}</span>
+                          <span>{pt ? 'Voz' : 'Voice'}</span>
                           {dictation.reason && (
                             <span style={{ fontSize: 10.5, lineHeight: 1.4, overflowWrap: 'anywhere' }}>
                               {dictation.reason}

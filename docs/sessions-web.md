@@ -252,8 +252,18 @@ explicit pasted-text file attachments keep their attachment rendering. This chan
 metadata only; it does not change bracketed paste or any other harness input behavior. Older
 messages whose in-memory fingerprints were already lost cannot be identified retroactively.
 
-- **Dictation shows what it is hearing.** `interimResults` is on, the interim text is previewed, and
-  the mic pulses while it is live — a control that records silently is one you cannot tell is broken.
+- **One voice control.** One microphone beside Send (dictation and audio are no longer two buttons).
+  While recording, a "Vira: Texto / Áudio" switch says what the recording becomes and can be changed
+  at any moment; the browser's live transcription is shown where there is one. **"+"** puts it in the
+  draft (text joins the field; audio becomes a block) and **Send** sends it at once. The draft's audio
+  blocks keep an order (drag, or ↑/↓), and the composer's Send sends all of them, the files and the
+  text as one message (`voiceBlocks.ts`). Outside the origin chat a strip on top shows time and wave,
+  with pause, stop (keeps it in that chat's draft) and "back"; the session row shows ● and the time,
+  and other chats' microphones are off with the reason — one recording at a time.
+  Pausing stops both the audio recorder and speech recognizer; queued results from that recognizer
+  are ignored even after resume. Resume starts a fresh recognizer and preserves the captured words.
+  Dialog answers keep **Send** and **+** visible, with the Text/Audio switch locked to Text and an
+  explanation. Send uses the dialog's answer route with the transcribed words; + adds them to the field.
 - **Voice recordings belong to the page, not the mounted composer.** `voiceController.ts` owns
   the microphone and writes one-second chunks to IndexedDB (`agentistics-voice`). Navigation keeps
   recording; returning to the origin restores its controls. A reload recovers interrupted recordings
@@ -264,11 +274,13 @@ messages whose in-memory fingerprints were already lost cannot be identified ret
   Every recording owns its stream, recognizer, chunk sequence, writes and Web Lock through the
   final native `dataavailable`/`stop` events. Starting another clip during that flush cannot overwrite
   the previous clip or stop the new microphone. Leaving during the initial 250 ms arming gesture
-  cancels that pending gesture and releases its microphone; after arming, leaving locks the hold.
+  cancels that pending gesture and releases its microphone.
   Web Locks protect live recordings from recovery by another tab; browsers without them use a
-  15-second heartbeat timeout. The 15-minute cap stops into a draft. Escape also stops and keeps
-  a draft without sending. The recording's trash button requires the existing confirmation dialog
-  after three seconds; sliding left remains an explicit cancel gesture.
+  15-second heartbeat timeout. The 15-minute cap stops into a draft. The recording's trash button
+  and Escape discard it, asking for confirmation after three seconds.
+  Pure presentation contracts live in `voiceTypes.ts`; shared wave, tooltip and player UI live in
+  `VoicePresentation.tsx`. `VoiceMessage.tsx` binds the app-wide indicators to the singleton
+  controller, keeping the new voice views free of storage capability.
 - **The SERVER may not deny the microphone to its own page.** The baseline security header said
   `Permissions-Policy: microphone=()`, which denies the document itself and not merely a third
   party, so dictation was dead on `localhost` too — where the secure context it needs is satisfied.
