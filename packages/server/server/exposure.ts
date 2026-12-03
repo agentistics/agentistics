@@ -9,8 +9,10 @@
  *   local  — solo machine on 127.0.0.1. Full local power, no auth (today's behaviour).
  *   lan    — an instance reachable from a trusted network (LAN/Tailscale). Auth on, local power
  *            off unless explicitly opted in.
- *   public — an instance published on the internet. Local power is unavailable, period: there is
- *            no opt-in for arbitrary shell on an instance strangers can reach.
+ *   public — an instance published on the internet. Chat works as it does locally (the publisher's
+ *            own sign-in in front of the instance is the entry barrier); every other host power —
+ *            shell, terminal, exec, raw transcripts, process list, MCP admin — is unavailable,
+ *            with no opt-in.
  *
  * Fail-closed: an unrecognised AGENTISTICS_EXPOSURE value resolves to `public`.
  */
@@ -26,7 +28,8 @@ export interface ExposureEnv {
 export interface Capabilities {
   /** POST /api/exec — arbitrary shell on the host. */
   localShell: boolean
-  /** POST /api/chat-tty — spawns a coding-assistant CLI on the host. */
+  /** The chat: start/resume a session, send text and attachments, read the conversation, answer a
+   *  permission prompt, cancel (`/api/fleet` chat operations, `/api/chat-tty`). */
   localChat: boolean
   /** GET /api/{claude,codex,gemini,copilot,nay}-sessions — reads host transcripts. */
   localTranscripts: boolean
@@ -39,8 +42,6 @@ export interface Capabilities {
    *  `/api/mcp/install` and `/api/mcp/remove`, runs `claude mcp` to change it (~/.claude.json).
    *  RUNNING a configured server (`/api/mcp/check`, `/api/mcp/tools`) is `localShell`, not this. */
   mcpAdmin: boolean
-  /** Owner accounts must have TOTP enrolled before they can use the instance. */
-  requireMfaForOwner: boolean
   /** Session cookies must carry Secure + the __Host- prefix. */
   requireSecureCookies: boolean
 }
@@ -59,12 +60,6 @@ export function capabilitiesFor(profile: ExposureProfile, env: ExposureEnv): Cap
       localTranscripts: true,
       localProcesses: true,
       mcpAdmin: true,
-      // Required on EVERY profile, not only `public`. Two reasons, and neither is about the
-      // network: an owner account can reach every team's data and every admin route, and — since
-      // account recovery is now self-service through the second factor — an owner with no second
-      // factor has no way back in except the host. "Local" describes where the port is bound,
-      // not how much the account is worth.
-      requireMfaForOwner: true,
       requireSecureCookies: false,
     }
   }
@@ -76,17 +71,15 @@ export function capabilitiesFor(profile: ExposureProfile, env: ExposureEnv): Cap
       // LAN host powers require explicit opt-in.
       localProcesses: env.allowLocalShell,
       mcpAdmin: env.allowLocalShell,
-      requireMfaForOwner: true,
       requireSecureCookies: env.tls,
     }
   }
   return {
     localShell: false,
-    localChat: false,
+    localChat: true,
     localTranscripts: false,
     localProcesses: false,
     mcpAdmin: false,
-    requireMfaForOwner: true,
     requireSecureCookies: true,
   }
 }

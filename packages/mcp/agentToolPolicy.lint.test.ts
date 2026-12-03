@@ -179,6 +179,8 @@ describe('agent tool policy table', () => {
     for (const [name, p] of Object.entries(AGENT_TOOL_POLICY)) {
       const caps = new Set(p.routes.map((r) => routeCapability(r.split(' ')[1]!.replace(/:[A-Za-z]+/g, 'x'))))
       caps.delete(null)
+      // A tool that touches a host route and a chat route is a host tool: the stricter one names it.
+      if (caps.has('localShell')) caps.delete('localChat')
       expect([...caps], name).toEqual(p.capability ? [p.capability] : [])
       expect(p.host, name).toBe(p.capability !== undefined)
     }

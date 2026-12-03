@@ -208,7 +208,8 @@ import {
   createSessionsPoller, linkProcessConversation, sampleProcessLinks, SESSION_POLL_MS, type SessionsPoller,
   type SessionSnapshot,
 } from './sessions/sessions-host'
-import { createSessionHub, setProcessSessionHub, type SessionHub } from './sessions/session-hub'
+import { createSessionHub, setProcessSessionHub, withoutExternalRows, type SessionHub } from './sessions/session-hub'
+import { CAPS } from './exposure'
 import { hostAdapterState, hostTailState, onAdapterStateChange } from './sessions/adapter-state-host'
 import { HARNESS_PROCESS_TRANSCRIPTS } from './sessions/harness-session-file'
 import { inlineSteps, readInlineSelected } from './sessions/inline-select'
@@ -1717,7 +1718,7 @@ export function ensureSessionHub(): Promise<SessionHub> {
     sessionHub = (async () => {
       const poller = await ensureSessionsPoller()
       const hub = createSessionHub({
-        poll: () => poller.poll(), intervalMs: SESSION_POLL_MS,
+        poll: async () => withoutExternalRows(await poller.poll(), CAPS.localProcesses), intervalMs: SESSION_POLL_MS,
         // PERF.SLOW: with nobody looking and no turn running, the event producer's poll slows to
         // HUB_IDLE_POLL_MS; any reader, any `working` row or any act brings back the full rate.
         idleIntervalMs: HUB_IDLE_POLL_MS,

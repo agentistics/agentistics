@@ -59,8 +59,42 @@ const EXACT: ReadonlyMap<string, keyof Capabilities> = new Map<string, keyof Cap
   // tool policy's NEVER entry for it (packages/core/src/agentToolPolicy.ts) is checked against an
   // explicit line, not against whatever the prefix happens to say.
   ['/api/fleet/transcribe', 'localShell'],
-  // The session fleet is registered as a PREFIX below, not name by name — see the note there.
+  // THE CHAT half of the session fleet, named one operation at a time. The `/api/fleet` PREFIX below
+  // stays `localShell`, so every fleet route NOT named here (terminal screen, input socket, resize,
+  // attach ticket, tree/editor, artifacts and files, step, workflows, snapshot, …) is host power,
+  // and so is the next one somebody adds. Chat works wherever `localChat` does; the host half is
+  // refused on `public`. `/api/fleet/act` also checks its verb (`fleetActNeeds`).
+  ['/api/fleet', 'localChat'],
+  ['/api/fleet/events', 'localChat'],
+  ['/api/fleet/closed', 'localChat'],
+  ['/api/fleet/new', 'localChat'],
+  ['/api/fleet/spawn', 'localChat'],
+  ['/api/fleet/nay', 'localChat'],
+  ['/api/fleet/act', 'localChat'],
+  ['/api/fleet/chat', 'localChat'],
+  ['/api/fleet/chat-stream', 'localChat'],
+  ['/api/fleet/chat-search', 'localChat'],
+  ['/api/fleet/skills', 'localChat'],
+  ['/api/fleet/attachment', 'localChat'],
+  ['/api/fleet/attachment/by-name', 'localChat'],
 ])
+
+/**
+ * One path, two powers, told apart by METHOD. `POST /api/fleet/attach` uploads a chat attachment;
+ * `GET /api/fleet/attach` hands out the command that ENTERS a live terminal. A caller that does not
+ * state the method gets the prefix's answer (`localShell`) — the stricter one.
+ */
+const BY_METHOD: ReadonlyMap<string, Readonly<Record<string, keyof Capabilities>>> = new Map([
+  ['/api/fleet/attach', { POST: 'localChat' }],
+])
+
+/** `/api/fleet/act` verbs that are NOT chat: they open a terminal or write the task board. */
+const HOST_ACT_VERBS: ReadonlySet<string> = new Set(['terminal', 'task', 'deleteTask'])
+
+/** The extra capability a fleet verb needs on top of the route's own, or null for a chat verb. */
+export function fleetActNeeds(action: unknown): keyof Capabilities | null {
+  return typeof action === 'string' && HOST_ACT_VERBS.has(action) ? 'localShell' : null
+}
 
 /** Prefix (no trailing slash) → capability. Matches `<prefix>` and `<prefix>/…` only. */
 const PREFIXES: ReadonlyArray<readonly [string, keyof Capabilities]> = [
@@ -75,7 +109,9 @@ const PREFIXES: ReadonlyArray<readonly [string, keyof Capabilities]> = [
   // OpenCode provider connections WRITE a credential file (`auth.json`) on this host. Same gate as the
   // account roots: it must be unreachable on an exposed instance whoever is signed in.
   ['/api/opencode', 'localShell'],
-  ['/api/harnesses', 'localChat'],
+  // Installing, updating or uninstalling an assistant CLI runs a package manager on this host: that
+  // is administration of the machine, not chat, so it is `localShell`.
+  ['/api/harnesses', 'localShell'],
   // RES.1 — the process governor: reads every agentop process on the host, kills on request, and
   // registers helper processes. Host power, so the strictest capability.
   ['/api/resources', 'localShell'],
@@ -84,13 +120,10 @@ const PREFIXES: ReadonlyArray<readonly [string, keyof Capabilities]> = [
   ['/api/gemini-sessions', 'localTranscripts'],
   ['/api/copilot-sessions', 'localTranscripts'],
   ['/api/nay-sessions', 'localTranscripts'],
-  // The session fleet, and everything under it. `/api/fleet` alone captures each live session's
-  // SCREEN — a coding assistant's terminal, transcript and all — `/api/fleet/act` types into it,
-  // answers a permission prompt for it or kills it, `/api/fleet/stream` streams that screen
-  // continuously, `/api/fleet/attach` hands out the command that enters it, and `/api/fleet/new`
-  // starts a fresh assistant in a directory the caller names. That is shell access with extra
-  // steps, so it rides `localShell` rather than the softer `localChat`: there is no deployment that
-  // should expose someone's keyboard to the internet and a shell is the honest name for it.
+  // The session fleet, and everything under it that is not a chat operation named above:
+  // `/api/fleet/stream` streams a live screen, `/api/fleet/input` types raw keys into it,
+  // `/api/fleet/attach` (GET) hands out the command that enters it, the tree and file routes read and
+  // write this host's files. That is shell access with extra steps, so it rides `localShell`.
   //
   // A PREFIX and not five names: a route that is not registered here is assumed harmless, so the
   // next fleet route someone adds must be guarded by having been added AT ALL, never by having
@@ -242,7 +275,9 @@ export function explicitRouteCapability(pathname: string): keyof Capabilities | 
   return EXACT.get(pathname) ?? null
 }
 
-export function routeCapability(pathname: string): keyof Capabilities | null {
+export function routeCapability(pathname: string, method?: string): keyof Capabilities | null {
+  const byMethod = method ? BY_METHOD.get(pathname)?.[method] : undefined
+  if (byMethod) return byMethod
   const exact = EXACT.get(pathname)
   if (exact) return exact
   for (const [prefix, cap] of PREFIXES) {

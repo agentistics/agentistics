@@ -5,11 +5,10 @@ const good: PreflightInput = {
   profile: 'public',
   caps: {
     localShell: false,
-    localChat: false,
+    localChat: true,
     localTranscripts: false,
     localProcesses: false,
     mcpAdmin: false,
-    requireMfaForOwner: true,
     requireSecureCookies: true,
   },
   tls: true,
@@ -22,6 +21,12 @@ const idOf = (checks: ReturnType<typeof runPreflight>, id: string) => checks.fin
 describe('runPreflight', () => {
   it('passes a fully hardened public instance', () => {
     expect(allPassed(runPreflight(good))).toBe(true)
+  })
+
+  it('accepts chat on a public instance, with or without it', () => {
+    expect(idOf(runPreflight(good), 'local-shell').status).toBe('pass')
+    expect(idOf(runPreflight(good), 'local-shell').detail).toContain('Chat stays available')
+    expect(allPassed(runPreflight({ ...good, caps: { ...good.caps, localChat: false } }))).toBe(true)
   })
 
   it('fails when local shell is still reachable', () => {

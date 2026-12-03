@@ -38,7 +38,7 @@ import { ensureVapidPublicKey, isMobileUserAgent, parseMobileStore, readMobileSu
 import { decodeProjectDir } from './git'
 import { getEnabledAdapters } from './adapters/types'
 import { handleSession } from './session-info'
-import { routeCapability, capabilityDenied } from './capability-guard'
+import { routeCapability, capabilityDenied, fleetActNeeds } from './capability-guard'
 import { RESERVED_PREFIXES } from '@agentistics/engine-api'
 import { startEngineBook } from './engine/start-book'
 import { disposeEngine,reservedPrefixMiss, engine, engineStatus, loadEngine } from './engine/load'
@@ -626,7 +626,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     // BEFORE every route handler on purpose.
     // ---------------------------------------------------------------------------
     {
-      const needed = routeCapability(url.pathname)
+      const needed = routeCapability(url.pathname, req.method)
       if (needed) {
         const denied = capabilityDenied(needed)
         if (denied) {
@@ -3286,6 +3286,13 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
             status: 400,
             headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
           })
+        }
+        // The route is chat (`localChat`); the verbs that open a terminal or write the board are not.
+        const verbNeeds = fleetActNeeds((body.value as { action?: unknown } | null)?.action)
+        const verbDenied = verbNeeds ? capabilityDenied(verbNeeds) : null
+        if (verbDenied) {
+          void writeAudit({ action: 'capability.denied', ip: clientIp, meta: { path: url.pathname, capability: verbNeeds } })
+          return new Response(verbDenied.body, { status: verbDenied.status, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } })
         }
         // PLAN.ACCOUNTS D3: a reopen by a VERIFIED agent is held to the account rule; overwritten here.
         const { markCallerVerified } = await import('./sessions/session-roles')
