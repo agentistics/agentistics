@@ -4,9 +4,10 @@
  * It touches no host power beyond the preferences file `/api/preferences` already writes, so it
  * is not registered in capability-guard.ts — the same standing as `/api/accessibility`.
  */
-import { PROFILE } from './exposure'
+import { CAPS, PROFILE } from './exposure'
+import { changedHostKeys } from './preferences-scope'
 import { readPreferences, updatePreferences, type Preferences } from './preferences'
-import { machineUiPatch, parseUserUiPut, readMachineUiPrefs } from './user-ui-prefs'
+import { machineHome, machineUiPatch, parseUserUiPut, readMachineUiPrefs, type UserUiPrefKey } from './user-ui-prefs'
 import { readJsonLimited } from './limits'
 import { safeError } from './errors'
 import { validateNayPreferencePatch } from './sessions/nay-persona'
@@ -18,6 +19,8 @@ const MAX_BODY_BYTES = 512 * 1024
 export interface UserUiPrefsDeps {
   readMachine(): Promise<Record<string, unknown>>
   updateMachine(mutate: (current: Record<string, unknown>) => Record<string, unknown>): Promise<Record<string, unknown>>
+  /** Does this server give the caller host power (`CAPS.localShell`)? Injectable so the refusal is tested. */
+  localShell?: boolean
 }
 
 const LIVE_DEPS: UserUiPrefsDeps = {
@@ -47,6 +50,15 @@ export async function handleUserUiPrefs(
       if (!read.ok) return json({ error: read.error }, read.error === 'too_large' ? 413 : 400)
       const put = parseUserUiPut(read.value)
       if (!put.ok) return json({ error: put.error, key: put.key }, 400)
+      // A key here can be a HOST field (`chatWorkingDir`, `chatMcpEnabled` — a directory a session runs in,
+      // an MCP attached to it): without `localShell` changing one is refused, exactly as in
+      // PUT /api/preferences (preferences-scope.ts).
+      if (!(deps.localShell ?? CAPS.localShell)) {
+        // Only a `top` key is a field of the `Preferences` document (a `ui` key lives under `ui.<key>`, an interface choice).
+        const topPatch = Object.fromEntries(Object.entries(put.patch).filter(([k]) => machineHome(k as UserUiPrefKey) === 'top'))
+        const touched = changedHostKeys(await deps.readMachine(), topPatch)
+        if (touched.length > 0) return json({ error: 'capability_disabled', capability: 'localShell' }, 403)
+      }
       let validatedPatch = put.patch
       if (Object.keys(put.patch).some(key => key === 'chatResponder' || key === 'chatWorkingDir')) {
         try {
