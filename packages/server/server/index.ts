@@ -79,7 +79,7 @@ async function readLocalLiveSnapshot(sessions: SessionMeta[]): Promise<{
   }
 }
 import { CAPS, PROFILE } from './exposure'
-import { chatAllowed } from './chat-gate'
+import { chatAllowed, chatDisabledResponse, fleetActNeedsChat } from './chat-gate'
 import { shellAllowedNow } from './sessions/shell-gate'
 import { getShellOverride, setShellOverride } from './sessions/shell-override-store'
 import { editorAllowed } from './sessions/editor-gate'
@@ -1106,6 +1106,19 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
         // ENTREGA.GARANTIDA: `delivery.ownerProof` moves only through the owner's fresh proof (vault door), so a
         // whole-document PUT (the page echoes the document it read) can neither flip the mode nor erase it.
         delete body.delivery
+        // A visitor of a server without `localShell` (the `public` profile) may change how the interface
+        // looks, never the host's own configuration. "Change" is a comparison with what is stored: the
+        // page re-sends the whole document it read, so a host field that is merely PRESENT and equal is
+        // fine. Refused BEFORE anything is written (preferences-scope.ts holds the classification).
+        if (!CAPS.localShell) {
+          const { changedHostKeys } = await import('./preferences-scope')
+          const touched = changedHostKeys(await readPreferences() as Record<string, unknown>, body as Record<string, unknown>)
+          if (touched.length > 0) {
+            void writeAudit({ action: 'capability.denied', ip: clientIp, meta: { path: url.pathname, capability: 'localShell', fields: touched } })
+            const denied = capabilityDenied('localShell')!
+            return new Response(denied.body, { status: denied.status, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } })
+          }
+        }
         if (body.handoffConfig !== undefined) {
           const { normalizeHandoffConfig } = await import('@agentistics/core')
           body.handoffConfig = normalizeHandoffConfig(body.handoffConfig)
@@ -3291,6 +3304,10 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
         const actionBody = body.value as { action?: unknown; asTask?: unknown } | null
         const verbNeeds = actionBody?.action === 'prompt' && actionBody.asTask !== undefined
           ? 'localShell' : fleetActNeeds(actionBody?.action)
+        // The owner's chat switch (chat-gate.ts): the verbs that open, resume, fork or send are refused while it is off.
+        if (fleetActNeedsChat(actionBody?.action) && !chatAllowed(CAPS.localChat, (await readPreferences()).chatEnabled)) {
+          return chatDisabledResponse(CORS_HEADERS)
+        }
         const verbDenied = verbNeeds ? capabilityDenied(verbNeeds) : null
         if (verbDenied) {
           void writeAudit({ action: 'capability.denied', ip: clientIp, meta: { path: url.pathname, capability: verbNeeds } })
@@ -3451,12 +3468,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
       if (res) return res
     }
     if (url.pathname === '/api/fleet/nay' && req.method === 'POST') {
-      if (!chatAllowed(CAPS.localChat, (await readPreferences()).chatEnabled)) {
-        return new Response(JSON.stringify({ ok: false, message: 'chat_disabled' }), {
-          status: 403,
-          headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
-        })
-      }
+      if (!chatAllowed(CAPS.localChat, (await readPreferences()).chatEnabled)) return chatDisabledResponse(CORS_HEADERS)
       try {
         const { fleetLang } = await import('./sessions/fleet-web')
         const { startNaySession, defaultNayDeps } = await import('./sessions/nay-web')
@@ -3497,6 +3509,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     // ended at once with an empty screen (CONTAS.LOGIN r4).
 
     if (url.pathname === '/api/fleet/new' && req.method === 'POST') {
+      if (!chatAllowed(CAPS.localChat, (await readPreferences()).chatEnabled)) return chatDisabledResponse(CORS_HEADERS)
       try {
         const { runFleetSpawn, fleetLang } = await import('./sessions/fleet-web')
         const { spawnAccountStatus } = await import('./sessions/spawn-account')
@@ -3540,6 +3553,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     // One attachment: written to agentop's own directory, its PATH returned for the message. A
     // multipart body rather than JSON, so a 20 MB file is not base64-inflated by a third on the way.
     if (url.pathname === '/api/fleet/attach' && req.method === 'POST') {
+      if (!chatAllowed(CAPS.localChat, (await readPreferences()).chatEnabled)) return chatDisabledResponse(CORS_HEADERS)
       try {
         const { storeAttachment, MAX_ATTACHMENT_BYTES } = await import('./sessions/attachment-web')
         const lang = url.searchParams.get('lang') === 'pt' ? 'pt' : 'en'
@@ -3738,6 +3752,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     // relative cwd, an unknown effort and a model a harness has no flag for. The route survives for
     // the reopen, which takes no body fields at all.
     if (url.pathname === '/api/fleet/spawn' && req.method === 'POST') {
+      if (!chatAllowed(CAPS.localChat, (await readPreferences()).chatEnabled)) return chatDisabledResponse(CORS_HEADERS)
       try {
         const { reopenFellFromWeb } = await import('./sessions/spawn-web')
         const { hostForFleet, fleetLang } = await import('./sessions/fleet-web')

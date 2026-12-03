@@ -22,3 +22,34 @@
 export function chatAllowed(capable: boolean, preference: boolean | undefined): boolean {
   return capable && preference !== false
 }
+
+/**
+ * FLEET CHAT, SWITCHED OFF. `chatEnabled=false` used to close only `/api/fleet/nay`, `/api/chat-tty` and
+ * `/api/chat-harnesses`, so a machine whose owner had turned the chat off still opened, resumed, forked
+ * and fed sessions through `/api/fleet/new`, `/api/fleet/spawn`, `/api/fleet/attach` (upload) and
+ * `/api/fleet/act`. The verbs below are the ones that START or CONTINUE a conversation; every one is a
+ * 403 `chat_disabled` while the switch is off, in every profile (the switch only ever narrows `CAPS.localChat`).
+ *
+ * READING (list, events, closed, chat, chat-stream, chat-search, attachment) is deliberately NOT here:
+ * whether a switched-off chat should still show old conversations is an open question for the owner
+ * (the VM-EDGE 3.1 mockup asks it). Verbs that act on a live dialog or tidy a row (approve, interrupt,
+ * kill, rename, note, forget, setMode…) are not here either: they open and send nothing new.
+ */
+export const FLEET_CHAT_OPEN_VERBS: ReadonlySet<string> = new Set([
+  'prompt', 'sendNow', 'broadcast', 'resume', 'reopenFell', 'fork', 'structured',
+])
+
+/** Does this `/api/fleet/act` verb open, resume, fork or send into a conversation? */
+export function fleetActNeedsChat(action: unknown): boolean {
+  return typeof action === 'string' && FLEET_CHAT_OPEN_VERBS.has(action)
+}
+
+/** The ONE refusal every switched-off chat route answers with (`message` is what the web matches on). */
+export function chatDisabledResponse(cors: Record<string, string>): Response {
+  return new Response(JSON.stringify({
+    ok: false,
+    message: 'chat_disabled',
+    error: 'chat_disabled',
+    reason: 'The chat is turned off on this machine (preferences chatEnabled=false), so no session can be opened, resumed, forked or sent to. Turn it on in Settings -> Chat, on the machine that runs the server.',
+  }), { status: 403, headers: { ...cors, 'Content-Type': 'application/json' } })
+}

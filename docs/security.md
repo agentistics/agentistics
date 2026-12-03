@@ -720,6 +720,28 @@ sends RAW KEYSTROKES into one, `GET /api/fleet/attach` hands out the command tha
 tree and file routes read and write this machine's files, and the `terminal`, `task` and
 `deleteTask` verbs of `/api/fleet/act` are checked for it too.
 
+**The owner's chat switch (`chatEnabled=false`)** also closes the verbs that open or continue a
+conversation — `/api/fleet/new`, `/spawn`, `/nay`, the upload `POST /api/fleet/attach`, and `act`
+`prompt`/`sendNow`/`broadcast`/`resume`/`reopenFell`/`fork`/`structured` — with 403 `chat_disabled`,
+in every profile; reading stays (an open question for the owner). It only ever narrows `localChat`.
+
+**The preferences document is two things.** `PUT /api/preferences` carried no capability, so on a
+`public` instance a visitor could rewrite the host's configuration. `preferences-scope.ts` classifies
+every `Preferences` field (compile-time total) and a PUT that changes a `host` field without
+`localShell` is a 403 before any write. A re-sent, unchanged value is not a change (the page echoes the
+whole document).
+
+| Group | Fields |
+|---|---|
+| `host` (needs `localShell` to change) | `delivery`, `handoffConfig`, `checkin`, `checkinDefaults`, `briefingAutoInstall`, `cloud`, `scanRoots`, `telemetryEnabled`, `telemetryNoticeDismissed`, `delegation`, `acpHarnesses`, `chatWorkingDir`, `chatMcpEnabled`, `chatEnabled`, `shellEnabled`, `browserEnabled`, `browserHomeUrl`, `away`, `experimental`, `envBackend`, `envBackendChosenAt`, `envBackendOfferedFor`, `editorEnabled`, `autoSwitchAccounts`, `archiveMode`, `archiveSessions`, `sessionPollMs`, `backup`, `sessionPresets`, and any key the table does not list |
+| `ui` (writable everywhere) | `customLayout`, `monthlyBudgetUSD`, `cardOrder`, `lang`, `theme`, `currency`, `textScale`, `cardPrecision`, `chatModel`, `chatHarness`, `chatEffort`, `chatSoundEnabled`, `chatSoundId`, `chatResponder`, `chatLabel`, `opencodePlan`, `taskMessageSuggestions`, `editorAutosave`, `installDismissed`, `pinnedSessions`, `mutedSessions`, `sessionGroups`, `idleSessions`, `dismissedHealth`, `notificationSettings`, `nayMotion`, `tagsLayout`, `galleryView`, `galleryScope`, `skillFormat`, `pricingGroupBy`, `accessibility`, `ui`, `billing`, `comparisons`, `sessionView`, `finishedTasks`, `mouse`, `tuiTheme`, `tuiKeys` |
+
+**The profile is the floor of the terminal policy.** The structured backend refuses a tmux spawn
+whenever `CAPS.localShell` is off, whatever `BackendSpawn.localShell` says (a request may only narrow
+further), so a caller that forgets the parameter fails closed. And a resume from a server without
+`localShell` leaves a host process that holds the conversation alone (`cli-start.ts` takeover) rather
+than signalling it.
+
 `public` serves structured chat only and refuses every host-power route; the entry barrier
 there is the publisher's own sign-in in front of the instance (see `docs/exposure.md`).
 

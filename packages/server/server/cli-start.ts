@@ -3173,6 +3173,12 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
       if (!decided.ok) return { ok: false, message: spawnAccountMessage(decided.reason, decided.detail, lang === 'pt' ? 'pt' : 'en', true), accountRefusal: decided.reason }
     }
     if (plan.kind === 'takeover') {
+      // ENDING a process of the host is host power. A resume that comes from a server without `localShell` (the
+      // `public` profile — `act resume` is exempt from the HTTP gate) or from a request that says so leaves the
+      // holder alone and says why; the profile is the floor, so a caller that forgets the flag is refused too.
+      if (req.localShell === false || !CAPS.localShell) {
+        return { ok: false, message: s.sessResumeHeldByHost(plan.holder.label ?? req.sessionId) }
+      }
       // A pid is not an identity — see `isAssistantPid`. Confirmed against the live scan in the
       // moment before signalling, or the takeover is abandoned: the cost of being wrong here is
       // SIGKILL on somebody else's process. The planner cannot do this: it is pure, and this is a

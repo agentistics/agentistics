@@ -24,6 +24,7 @@
  * - `kill` — end it; `attachCommand` — no terminal to attach to, said in a sentence.
  */
 import { stopSessionProcesses } from './session-reaper-io'
+import { CAPS } from '../exposure'
 import type {
   EngineAcp, EngineAcpSession, EngineStructured, HarnessChat, HarnessChatDelta, HarnessId,
   StructuredAnswer, StructuredAttention, StructuredDeclaration, StructuredDriverId, StructuredExit,
@@ -92,6 +93,13 @@ export interface StructuredProvider {
   durable?: DurableStore
   /** F2.0b — the conversation a row is linked to, from the registry (for a session this process does not drive). */
   conversationOf?(id: string): Promise<string | null>
+  /**
+   * THE FLOOR OF THE TERMINAL POLICY: does this PROFILE give host power (`CAPS.localShell`)? Absent reads the
+   * process's own exposure profile, so a caller that forgets `BackendSpawn.localShell` (it is opt-in, per
+   * request: `undefined` used to mean "terminal allowed") still cannot reach tmux on a server without it.
+   * `BackendSpawn.localShell === false` can only narrow further. Injectable so the policy is tested.
+   */
+  localShell?(): boolean
   /** F2.0b — a session was re-attached after a restart (or could not be), for the log. */
   onReattach?(id: string, outcome: { ok: true } | { ok: false; reason: string; resumed: boolean }): void
 }
@@ -364,6 +372,15 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
   }
 
   const durable = provider.durable
+  /** FAIL CLOSED: no terminal when the profile has no `localShell`, whatever the request carries; a request may only narrow. */
+  const profileShell = (): boolean => provider.localShell?.() ?? CAPS.localShell
+  const terminalDenied = (id: string, req: BackendSpawn): boolean =>
+    !profileShell() || req.localShell === false || durable?.saved(id)?.backend.localShell === false
+  /** The ONLY way this backend reaches tmux. */
+  const spawnTerminal = (req: BackendSpawn): ReturnType<SessionBackend['spawn']> => {
+    if (!profileShell() || req.localShell === false) return Promise.reject(new Error('Structured chat is unavailable for this harness or mode; terminal fallback requires localShell.'))
+    return base.spawn(req)
+  }
   /** Ended ON PURPOSE (a kill, "open in terminal" — from any process): its exit is not a failure. */
   const endedOnPurpose = (id: string) => !!durable && (durable.ending(id) !== null || durable.saved(id) === null)
 
@@ -406,13 +423,13 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
       provider.onFallback?.(id, { reason, resumed: true, structured: true })
       return true
     }
-    if (req.localShell === false || durable?.saved(id)?.backend.localShell === false) {
+    if (terminalDenied(id, req)) {
       provider.onFallback?.(id, { reason: `${reason}; terminal fallback requires localShell`, resumed: false })
       return false
     }
     const resume =conv && provider.resumeSpawn ? await provider.resumeSpawn(req, conv).catch(() => null) : null
     let resumed = false
-    if (resume) resumed = await base.spawn({ ...resume, id }).then(() => true, () => false)
+    if (resume) resumed = await spawnTerminal({ ...resume, id }).then(() => true, () => false)
     provider.onFallback?.(id, { reason, resumed })
     return resumed
   }
@@ -553,7 +570,7 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
       const req: BackendSpawn | null = l ? l.req
         : saved ? { id, cwd: saved.backend.cwd, localShell: saved.backend.localShell, argv: [], ...(saved.backend.env ? { env: saved.backend.env } : {}), ...(saved.backend.unsetEnv ? { unsetEnv: saved.backend.unsetEnv } : {}), ...(saved.backend.structured ? { structured: saved.backend.structured as BackendSpawn['structured'] } : {}) } : null
       if (!req) return { ok: false, why: 'not-structured' }
-      if (req.localShell === false || durable?.saved(id)?.backend.localShell === false) return { ok: false, why: 'no-resume' }
+      if (terminalDenied(id, req)) return { ok: false, why: 'no-resume' }
       if (req.structured?.harness === 'hermes') return { ok: false, why: 'hermes-structured-only' }
       const conv = l?.s.conversationId() ?? (await provider.conversationOf?.(id).catch(() => null)) ?? req.structured?.resumeId ?? null
       if (!conv) return { ok: false, why: 'no-conversation' }
@@ -567,7 +584,7 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
       if (l) { live.delete(id); l.off(); l.s.dispose() }
       if (durable && !await durable.terminate(id).catch(() => false)) return { ok: false, why: 'still-running' }
       durable?.remove(id)
-      const ok = await base.spawn({ ...resume, id }).then(() => true, () => false)
+      const ok = await spawnTerminal({ ...resume, id }).then(() => true, () => false)
       return ok ? { ok: true } : { ok: false, why: 'spawn-failed' }
     },
     async spawn(req) {
@@ -593,7 +610,7 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
         ...(mode ? { mode } : {}),
         ...(startModes ? { startModes } : {}),
       })
-      if (req.localShell === false && route !== 'structured') throw new Error('Structured chat is unavailable for this harness or mode; terminal fallback requires localShell.')
+      if ((!profileShell() || req.localShell === false) && route !== 'structured') throw new Error('Structured chat is unavailable for this harness or mode; terminal fallback requires localShell.')
       // A FORK is never "the same request, the usual way": the TUI spawn knows nothing of it and would open a fresh
       // conversation. It goes only to a structured driver whose declaration offers `fork`; every other road — no such
       // route, an engine older than 1.18 (its declaration has no `fork`), a refused start — is a notice, not a fallback.
@@ -609,12 +626,12 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
         if (harness === 'hermes') throw new Error(HERMES_STRUCTURED_ONLY_NOTICE)
         // A refused structured start: the same request, the usual way.
       }
-      if (req.localShell === false) throw new Error('Structured chat is unavailable for this harness or mode; terminal fallback requires localShell.')
+      if (!profileShell() || req.localShell === false) throw new Error('Structured chat is unavailable for this harness or mode; terminal fallback requires localShell.')
       if (harness === 'hermes') throw new Error(HERMES_STRUCTURED_ONLY_NOTICE)
       // MODE.EVERYWHERE — the TUI argv cannot carry this mode (its CLI has no flag for it): refused in a
       // sentence, never started in another mode than the one asked for.
       if (req.modeNeedsProtocol) throw new Error(modeNeedsProtocolSentence(harness, req.modeNeedsProtocol))
-      return base.spawn(req)
+      return spawnTerminal(req)
     },
     async list() {
       if (reattaching) await reattaching

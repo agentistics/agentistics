@@ -9,7 +9,7 @@
  */
 import { survivingFixtures } from './fixtures/fixture-guard'
 import { afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import type {
@@ -541,6 +541,26 @@ describe('open in terminal, kill, and the flag', () => {
     await B.b.reattach()
     expect(B.b.structuredSessions()).toHaveLength(0)
     expect(B.base.spawned).toHaveLength(0)
+  }, 20_000)
+
+  // N1 (QA r5): `requireStructured` must refuse a record another server root owns, and must not rewrite it.
+  // Without the `foreign(id)` guard a public server could stamp (and re-write) a record it does not own.
+  test('requireStructured refuses a record owned by ANOTHER root and leaves its bytes alone', async () => {
+    const r = rig()
+    const A = r.server()
+    await A.b.spawn({ ...webSpawn(r.root, 'one'), localShell: undefined })
+    await until(() => prompts(r).length === 1)
+    const savedPath = path.join(r.store.dirOf('m-1'), 'spawn.json')
+    const before = readFileSync(savedPath, 'utf8')
+    expect(r.store.saved('m-1')?.backend.localShell).toBeUndefined()
+    writeFileSync(path.join(r.store.dirOf('m-1'), 'owner.json'), JSON.stringify({ root: path.join(r.root, 'another-server-root'), born: 1 }))
+    expect(r.store.requireStructured!('m-1')).toBe(false)
+    expect(readFileSync(savedPath, 'utf8')).toBe(before)
+    expect(r.store.saved('m-1')?.backend.localShell).toBeUndefined()
+    // The same record, when the stamp is ours again, is stamped and the answer is true (the guard is the ONLY difference).
+    writeFileSync(path.join(r.store.dirOf('m-1'), 'owner.json'), JSON.stringify({ root: realpathSync(r.store.root), born: 1 }))
+    expect(r.store.requireStructured!('m-1')).toBe(true)
+    expect(r.store.saved('m-1')?.backend.localShell).toBe(false)
   }, 20_000)
 
   for (const extra of [false, true]) test(`another process opens in TUI with ${extra ? 'extra' : 'default'} account isolation`, async () => {
