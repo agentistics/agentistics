@@ -41,6 +41,15 @@ export function legacySummary(data: any, harness?: string): unknown {
       if (!Number.isNaN(d.getTime())) localDates.add(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`);
     }
   }
+  // Hidden session rows are absent from lists and rankings, but their real spend stays in totals.
+  if (unified) for (const s of data.historicalUsage ?? []) {
+    const t = sessionTokens(s);
+    totalUnpriced += t.unpriced;
+    if (!t.tokensUnavailable) {
+      totalInput += t.input; totalOutput += t.output; totalCacheRead += t.cacheRead; totalCacheWrite += t.cacheWrite;
+      totalCostUSD += t.cost;
+    }
+  }
   const grandTokens = totalInput + totalOutput + totalCacheRead + totalCacheWrite;
   const allUnpriced = totalUnpriced > 0 && totalUnpriced >= grandTokens && totalCostUSD === 0 && !(unified || harness === "claude" ? totals.cost : 0);
   const claudeFallback = unified || harness === "claude";
@@ -104,6 +113,19 @@ export function legacyHarnesses(data: any): unknown {
   return rows;
 }
 
+/** Hidden historical usage a view may count: only the all-harness one (it belongs to no listed harness). */
+function anonymousUsage(data: any, harness?: string): AnySession[] {
+  return !harness || harness === "all" ? (data.historicalUsage ?? []) as AnySession[] : [];
+}
+
+function addAmounts(agg: { inputTokens: number; outputTokens: number; cacheRead: number; cacheWrite: number; costUSD: number; unpriced: number }, s: AnySession): void {
+  const t = sessionTokens(s);
+  agg.unpriced += t.unpriced;
+  if (t.tokensUnavailable) return;
+  agg.inputTokens += t.input; agg.outputTokens += t.output; agg.cacheRead += t.cacheRead; agg.cacheWrite += t.cacheWrite;
+  agg.costUSD += t.cost;
+}
+
 export function legacyProjects(data: any, harness?: string): unknown {
   // projects[] only has {name, path, sessions:[{sessionId}]} — aggregate tokens/cost from sessions
   const allSessions = filterSessions((data.sessions ?? []) as AnySession[], harness);
@@ -127,6 +149,12 @@ export function legacyProjects(data: any, harness?: string): unknown {
     agg.messages     += sessionMessages(s);
     if (!agg.lastActive || (s.start_time ?? "") > agg.lastActive) agg.lastActive = s.start_time ?? "";
     for (const lang of s.languages ?? []) if (!agg.languages.includes(lang)) agg.languages.push(lang);
+  }
+  // The hidden historical spend happened in these projects: amounts only, never a session.
+  for (const s of anonymousUsage(data, harness)) {
+    const key = canonicalProjectPath(s.project_path as string);
+    if (!key) continue;
+    addAmounts(byPath[key] ??= { sessions: 0, inputTokens: 0, outputTokens: 0, cacheRead: 0, cacheWrite: 0, costUSD: 0, unpriced: 0, messages: 0, lastActive: "", languages: [] }, s);
   }
   // `data.projects` lists every worktree as its own entry: fold them into their root, counting their
   // sessions together, and name the row after the root's own entry when there is one.
@@ -167,7 +195,7 @@ export function legacyCosts(data: any, harness?: string): unknown {
   // The unified/claude view uses statsCache.modelUsage (Claude-complete, incl.
   // meta-only sessions). A specific harness is aggregated per-model from its
   // sessions, since statsCache is Claude-only.
-  if (!harness || harness === "all" || harness === "claude") {
+  if (harness === "claude" || ((!harness || harness === "all") && !(data.sessions?.length || data.historicalUsage?.length))) {
     const usage = (data.statsCache?.modelUsage ?? {}) as Record<string, any>;
     const breakdown = Object.entries(usage)
       .map(([model, u]: [string, any]) => ({
@@ -183,7 +211,17 @@ export function legacyCosts(data: any, harness?: string): unknown {
     return breakdown;
   }
   const byModel: Record<string, { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; estimatedCostUSD: number }> = {};
-  for (const s of filterSessions((data.sessions ?? []) as AnySession[], harness)) {
+  const unified = !harness || harness === 'all';
+  const cached = unified ? Object.entries(data.statsCache?.modelUsage ?? {}) : [];
+  for (const [model, u] of cached as [string, any][]) byModel[model] = {
+    inputTokens: u.inputTokens ?? 0, outputTokens: u.outputTokens ?? 0,
+    cacheReadTokens: u.cacheReadTokens ?? u.cacheReadInputTokens ?? 0,
+    cacheWriteTokens: u.cacheWriteTokens ?? u.cacheCreationInputTokens ?? 0,
+    estimatedCostUSD: statsCacheTotals({ modelUsage: { [model]: u } }).cost,
+  };
+  const visible = filterSessions((data.sessions ?? []) as AnySession[], harness)
+    .filter(s => !cached.length || sessionHarness(s) !== 'claude');
+  for (const s of [...visible, ...(unified ? data.historicalUsage ?? [] : [])]) {
     const model = (s.model as string) || "unknown";
     if (!byModel[model]) byModel[model] = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, estimatedCostUSD: 0 };
     const agg = byModel[model]!;
@@ -223,6 +261,9 @@ export function legacyRepos(data: any, harness?: string): unknown {
       agg.costUSD += cost;
     }
     if (s.start_time && String(s.start_time) > agg.lastActive) agg.lastActive = String(s.start_time);
+  }
+  for (const s of anonymousUsage(data, harness)) {
+    addAmounts(byRemote[(s.git_remote as string) || ""] ??= { sessions: 0, messages: 0, inputTokens: 0, outputTokens: 0, cacheRead: 0, cacheWrite: 0, costUSD: 0, unpriced: 0, lastActive: "" }, s);
   }
   const rows = Object.entries(byRemote)
     .map(([remote, agg]) => ({

@@ -8,7 +8,7 @@
 import { describe, expect, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { HARNESS_ORDER, SURFACE_HARNESS_ORDER } from '@agentistics/core'
+import { HARNESS_ORDER, NATIVE_HARNESS_ENABLED } from '@agentistics/core'
 import { harnessParam, toolsForGate } from './session-tokens'
 
 describe('MCP: no native or provider surface of its own', () => {
@@ -23,7 +23,9 @@ describe('MCP: no native or provider surface of its own', () => {
   // `/api/data` and `/api/runtime/metrics`, which leave them out while the flag is off, so the gate is
   // the server's and a name in an enum opens nothing.
   test('the harness enum names the native harness ONLY while the native runtime is visible', () => {
-    expect(harnessParam(true).enum).toEqual(['all', ...SURFACE_HARNESS_ORDER])
+    expect(NATIVE_HARNESS_ENABLED).toBe(false)
+    expect(harnessParam(true).enum).toEqual(['all', ...HARNESS_ORDER])
+    expect((harnessParam(true).enum as readonly string[]).includes('agentistics')).toBe(false)
     expect(harnessParam(false).enum).toEqual(['all', ...HARNESS_ORDER])
     expect((harnessParam(false).enum as readonly string[]).includes('agentistics')).toBe(false)
   })
@@ -36,7 +38,7 @@ describe('MCP: no native or provider surface of its own', () => {
     expect((off[0]!.inputSchema.properties as { harness: { enum: string[] } }).harness.enum.includes('agentistics')).toBe(false)
     expect(off[1]).toBe(tools[1]!)
     const on = toolsForGate(tools, true)
-    expect((on[0]!.inputSchema.properties as { harness: { enum: string[] } }).harness.enum.includes('agentistics')).toBe(true)
+    expect((on[0]!.inputSchema.properties as { harness: { enum: string[] } }).harness.enum.includes('agentistics')).toBe(false)
   })
   test('the server never lists tools before asking the gate', () => {
     const src = readFileSync(join(import.meta.dir, 'agentistics-mcp.ts'), 'utf8')

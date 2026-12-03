@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { HARNESS_ORDER, SURFACE_HARNESS_ORDER, type HarnessId } from "@agentistics/core";
+import { HARNESS_ORDER, NATIVE_HARNESS_ENABLED, type HarnessId } from "@agentistics/core";
 import { planLimitsTool } from "./plan-limits-tool.js";
 import { harnessIds, harnessParam } from "./session-tokens.js";
 
@@ -12,8 +12,10 @@ import { harnessIds, harnessParam } from "./session-tokens.js";
 test("All HarnessIds from core must be in the MCP HARNESS_IDS", () => {
   const expectedHarnesses: HarnessId[] = ["claude", "codex", "gemini", "copilot", "antigravity", "kimi", "opencode", "hermes"];
 
-  // Every SURFACE harness while the native runtime is visible; the adapters alone while it is not.
-  expect(harnessIds(true)).toEqual(SURFACE_HARNESS_ORDER);
+  // The native harness is switched OFF (owner, 2026-12-01): the adapters alone, whatever the gate says.
+  expect(NATIVE_HARNESS_ENABLED).toBe(false);
+  expect(harnessIds(true)).toEqual(HARNESS_ORDER);
+  expect(harnessIds(true)).not.toContain("agentistics");
   expect(harnessIds(false)).toEqual(HARNESS_ORDER);
 
   // HARNESS_ORDER should include all expected harnesses
@@ -39,10 +41,11 @@ test("harnessParam() includes all harnesses and 'all'", () => {
   // Should include kimi
   expect(param.enum).toContain("kimi");
 
-  // Should include every surface harness, the native one included
-  for (const harness of SURFACE_HARNESS_ORDER) {
+  // Every adapter harness, and never the switched-off native one.
+  for (const harness of HARNESS_ORDER) {
     expect(param.enum).toContain(harness);
   }
+  expect(param.enum).not.toContain("agentistics");
 });
 
 test("plan limits MCP tool answers with a recommendation from the real payload shape", async () => {

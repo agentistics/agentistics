@@ -408,9 +408,9 @@ describe('computeHarnessSummaries', () => {
     expect(summaries['agentistics'].costUSD).toBeGreaterThan(0)
     // Claude's figures are untouched by a native session that ran a Claude model.
     expect(summaries['claude'].sessions).toBe(computeHarnessSummaries(makeAppData()).claude.sessions)
-    // The harness filter selects it.
+    // Hidden (owner, 2026-12-01): no screen offers it as an active harness, even asked for by id.
     const filtered = computeFilteredHarnessSummaries(data, { dateRange: 'all', projects: [], models: [], harnesses: ['agentistics'] } as never)
-    expect(filtered.activeHarnesses).toEqual(['agentistics'])
+    expect(filtered.activeHarnesses).toEqual([])
     expect(filterByHarness(data.sessions, 'agentistics').map(s => s.session_id)).toEqual(['ses_n1'])
   })
 

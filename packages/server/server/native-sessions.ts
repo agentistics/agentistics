@@ -140,16 +140,19 @@ export function nativeSessionsFrom(body: unknown): SessionMeta[] {
 export const NATIVE_FACTS_PATH = '/api/runtime/sessions/facts'
 
 /**
- * The native sessions of THIS machine, or `[]`: the native runtime is experimental (`native-gate.ts` — the
- * flag off means no native figure anywhere), and an engine that is absent, older than
- * this route, or failing answers nothing rather than breaking the data build.
+ * The native sessions of THIS machine, or `[]`: session surfaces honor the native gate. The data
+ * build alone can read historical usage for totals while that gate is closed. An engine that is
+ * absent, older than this route, or failing answers nothing rather than breaking the data build.
  */
 export async function loadNativeSessions(opts: {
   on?: boolean
+  /** Internal data build only: read recorded usage even when session surfaces are disabled.
+   * The data boundary anonymizes these facts before returning them to any client. */
+  forTotals?: boolean
   fetch?: (path: string) => Promise<Response | null>
 } = {}): Promise<SessionMeta[]> {
   const { nativeExperimentalOn } = await import('./native-gate')
-  if (!(opts.on ?? nativeExperimentalOn())) return []
+  if (!(opts.on ?? nativeExperimentalOn()) && !opts.forTotals) return []
   try {
     const ask = opts.fetch ?? (async (p: string) => (await import('./engine/load')).engineFetch(p))
     const res = await ask(NATIVE_FACTS_PATH)

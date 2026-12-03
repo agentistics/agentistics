@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { NATIVE_HARNESS_ENABLED } from '@agentistics/core'
 import { nativeUsageOf } from './nativeUsage'
 
 describe('nativeUsageOf — the native calls card', () => {
@@ -20,11 +21,12 @@ describe('nativeUsageOf — the native calls card', () => {
 
 import { nativeCard } from './nativeUsage'
 describe('nativeCard — shown whenever the native runtime may be shown (engine + experimental flag)', () => {
-  test('engine + no calls: card shows (empty state)', () => expect(nativeCard(true, null)).toEqual({ show: true, usage: null }))
+  test('engine + no calls: hidden, the central switch is off', () => expect(nativeCard(true, null)).toEqual({ show: false, usage: null }))
   test('no engine, no calls: hidden', () => expect(nativeCard(false, null).show).toBe(false))
   test('the flag off (or no engine) with usage on record: hidden — the native card is experimental', () => {
     const u = nativeUsageOf({ groups: [{ key: { model: 'm' }, metrics: { responses: { count: 1 }, tokens: { total: 1 } } }] })
     expect(nativeCard(false, u)).toEqual({ show: false, usage: null })
-    expect(nativeCard(true, u).show).toBe(true)
+    expect(NATIVE_HARNESS_ENABLED).toBe(false)
+    expect(nativeCard(true, u)).toEqual({ show: false, usage: null })
   })
 })

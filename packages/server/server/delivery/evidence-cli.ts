@@ -25,6 +25,11 @@ export const EVIDENCE_CLI_HELP = `agentop task evidence — the proof a piece ne
 The server validates the bytes, computes the hash and binds the item to the piece's verified commit; you supply neither.
 Capture an API response for an api-capture with:  agentop evidence capture <url> --out capture.txt`
 
+/** An item's `by` may be a hidden native session: the CLI prints it scrubbed, like the REST and MCP readers (RE-QA r12). */
+async function hiddenNativeScrub<T>(value: T): Promise<T> {
+  return (await import('../sessions/task-web')).scrubForHiddenNative(value)
+}
+
 function parseRepoRef(s: string): { repo: string; sha: string; path: string } | null {
   const m = /^(.+)@([0-9a-f]{7,40}):(.+)$/i.exec(s)
   return m ? { repo: m[1]!, sha: m[2]!, path: m[3]! } : null
@@ -40,7 +45,7 @@ export async function runEvidenceCli(svc: DeliveryService, argv: readonly string
   if (verb === 'ls') {
     const r = await svc.evidenceList(piece)
     if (!r.ok) return show(r)
-    io.out(JSON.stringify({ ok: true, evidence: r.evidence, binding: r.binding }, null, 2)); return 0
+    io.out(JSON.stringify(await hiddenNativeScrub({ ok: true, evidence: r.evidence, binding: r.binding }), null, 2)); return 0
   }
   if (verb === 'rm') {
     if (!flags.id) { io.err('--id <evidence id> is required'); return 2 }
@@ -68,6 +73,6 @@ export async function runEvidenceCli(svc: DeliveryService, argv: readonly string
   }
   const r = await svc.evidenceAdd(piece, input, actor)
   if (!r.ok) return show(r)
-  io.out(JSON.stringify({ ok: true, evidence: r.evidence, ...(r.warnings.length ? { warnings: r.warnings } : {}) }, null, 2))
+  io.out(JSON.stringify(await hiddenNativeScrub({ ok: true, evidence: r.evidence, ...(r.warnings.length ? { warnings: r.warnings } : {}) }), null, 2))
   return 0
 }

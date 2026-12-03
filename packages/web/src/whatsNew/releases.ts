@@ -20,6 +20,16 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.248.2': {
+    features: [],
+    fixes: [{
+      pt: 'O harness nativo do Agentistics foi desativado e removido dos seletores; os demais assistentes continuam disponíveis e o histórico foi preservado.',
+      en: 'The native Agentistics harness is disabled and no longer appears in selectors; other assistants remain available and existing history is preserved.',
+    }, {
+      pt: 'A ajuda do Hermes ficou mais precisa: diz o que já foi conferido numa instalação real, como rodá-lo como chat estruturado e o que ainda não é medido.',
+      en: 'The Hermes help is more accurate: it says what was checked against a real install, how to run it as a structured chat, and what is not measured yet.',
+    }],
+  },
   '2.248.1': {
     features: [],
     fixes: [{

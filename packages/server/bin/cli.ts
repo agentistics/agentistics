@@ -429,7 +429,8 @@ if (command === 'evidence') {
 if (command === 'tasks') {
   if (args[0] !== 'limpar-revisao') { console.error('Usage: agentop tasks limpar-revisao [--json|--out <file>] [--apply <plan.json>]'); process.exit(2) }
   const { runReviewClean } = await import('../server/sessions/review-clean.ts')
-  process.exit(await runReviewClean(args.slice(1)))
+  const { withHiddenNativeOutput } = await import('../server/sessions/task-web.ts')
+  process.exit(await withHiddenNativeOutput(() => runReviewClean(args.slice(1))))
 }
 
 if (command === 'hooks') {
@@ -453,7 +454,8 @@ if (command === 'briefing') {
 
 if (command === 'events') {
   const { runEvents } = await import('../server/cli-events.ts')
-  const code = await runEvents(args)
+  const { withHiddenNativeOutput } = await import('../server/sessions/task-web.ts')
+  const code = await withHiddenNativeOutput(() => runEvents(args))
   process.exit(code)
 }
 
@@ -516,7 +518,10 @@ if (command === 'restore') {
 // they run against the delivery records in-process, with or without the experimental flows flag.
 if (command === 'flow') {
   const delivery = await import('../server/delivery/cli.ts')
-  if (delivery.isDeliveryFlowVerb(args)) process.exit(await delivery.runDeliveryCli(args))
+  if (delivery.isDeliveryFlowVerb(args)) {
+    const { withHiddenNativeOutput } = await import('../server/sessions/task-web.ts')
+    process.exit(await withHiddenNativeOutput(() => delivery.runDeliveryCli(args)))
+  }
 }
 
 // The engine's verbs — recognised by every build, run by the engine when it offers them, and
@@ -526,12 +531,9 @@ if (command === 'code' || command === 'provider' || command === 'ingest' || comm
   // code host; everything else — a pipe, `ls`, `--help`, an engine without one — is the engine's line mode.
   if (command === 'code') {
     const { opensCockpit, parseCodeLaunch } = await import('../server/code-launch.ts')
-    if (opensCockpit(args, { stdin: Boolean(process.stdin.isTTY), stdout: Boolean(process.stdout.isTTY) })) {
-      const { nativeExperimentalOn, EXPERIMENTAL_SENTENCE } = await import('../server/native-gate.ts')
-      if (!nativeExperimentalOn()) {
-        process.stderr.write(`${EXPERIMENTAL_SENTENCE[await resolveCliLang()]}\n`)
-        process.exit(2)
-      }
+    const { nativeExperimentalOn } = await import('../server/native-gate.ts')
+    // Gate off: fall through to `runEngineVerb`, which refuses in the sentence this BUILD may say.
+    if (opensCockpit(args, { stdin: Boolean(process.stdin.isTTY), stdout: Boolean(process.stdout.isTTY) }) && nativeExperimentalOn()) {
       const { engine, engineStatus, loadEngine } = await import('../server/engine/load.ts')
       await loadEngine()
       const e = engineStatus().present ? engine() : null
