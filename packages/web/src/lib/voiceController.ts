@@ -17,6 +17,7 @@ import { sessionScratch } from './sessionScratch'
 import { sortDrafts } from './voiceBlocks'
 import { HOLD_MS, IDLE, elapsedMs, formatClock, micErrorMessage, recording, reduce, type RecEvent, type RecState } from './voiceRecorder'
 import { createVoiceStore, type VoiceDraft, type VoiceStore } from './voiceStore'
+import { playVoiceCue, type VoiceCue } from './voiceSounds'
 
 type Recognition = {
   lang: string; continuous: boolean; interimResults: boolean
@@ -45,8 +46,9 @@ function appendToScratch(origin: string, text: string): void {
   sessionScratch.writeDraft(origin, appendDictation(sessionScratch.readDraft(origin), text))
 }
 
-export function createVoiceController(store: VoiceStore = createVoiceStore(), opts: { wallClock?: () => number; appendText?: (origin: string, text: string) => void } = {}) {
+export function createVoiceController(store: VoiceStore = createVoiceStore(), opts: { wallClock?: () => number; appendText?: (origin: string, text: string) => void; cue?: (cue: VoiceCue) => void } = {}) {
   const wallClock = opts.wallClock ?? (() => Date.now())
+  const cue = opts.cue ?? playVoiceCue
   const appendText = opts.appendText ?? appendToScratch
   const listeners = new Set<() => void>()
   const composers = new Map<string, { target: VoiceTarget; handlers: () => VoiceHandlers }[]>()
@@ -288,6 +290,7 @@ export function createVoiceController(store: VoiceStore = createVoiceStore(), op
       io.meta = meta
       rec.start(CHUNK_MS)
       io.recorder = rec
+      cue('start')
       keepMeta(io)
     } catch {
       notify(mine, micErrorMessage('no-recorder', pt()))
@@ -371,6 +374,8 @@ export function createVoiceController(store: VoiceStore = createVoiceStore(), op
     const draft: VoiceDraft = { ...meta, status: 'draft', durationMs, transcript }
     await store.put(draft)
     said.add(draft.id)
+    // Only the recording's own Send, and only when what goes is the audio (not dictation).
+    if (sender && how === 'send' && chosen === 'audio') cue('send')
     if (sender) await deliver(draft.id, () => sender({ blob, mime: draft.mime, durationMs, transcript, mode: chosen }))
     else if (how === 'stop' && chosen === 'text' && transcript !== null) {
       // The strip's stop on a "becomes text" recording: the words go to that chat's text field.

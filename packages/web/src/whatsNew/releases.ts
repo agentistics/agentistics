@@ -20,6 +20,13 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.251.0': {
+    features: [{
+      pt: 'Mensagem de voz agora tem um som curto quando a gravação começa e outro quando o áudio é enviado direto; segue a opção de efeitos sonoros e o volume.',
+      en: 'Voice messages now play a short sound when recording starts and another when the audio is sent straight away; it follows the sound effects switch and volume.',
+    }],
+    fixes: [],
+  },
   '2.249.0': {
     features: [{
       pt: 'Um servidor publicado no perfil público agora pode manter o chat ligado: depois do seu login, você conversa com os assistentes só pelo chat, e o terminal, os arquivos, os processos e as contas da máquina continuam desligados.',
