@@ -50,6 +50,11 @@ export interface AgentToolPolicy {
 
 /** Every tool the MCP exposes today — 38 on `origin/dev` (the spec's §1 said 44; P0.3 re-counted). */
 export const AGENT_TOOL_NAMES = [
+  'agentistics_telemetry_usage',
+  'agentistics_telemetry_track',
+  'agentistics_telemetry_notice',
+  'agentistics_telemetry_rotate',
+  'agentistics_telemetry_erase',
   // ALM (19)
   'agentistics_tasks',
   'agentistics_task',
@@ -165,6 +170,11 @@ const DATA = { host: false, allowance: null } as const
 const PREFS = DATA
 
 export const AGENT_TOOL_POLICY: Record<AgentToolName, AgentToolPolicy> = {
+  agentistics_telemetry_usage: { risk: 'R', reason: 'reads the bounded anonymous payload preview', routes: ['GET /api/telemetry/usage'], capability: 'localTranscripts', host: true, allowance: null },
+  agentistics_telemetry_track: { risk: 'W', reason: 'records only closed-catalogue counters after notice', routes: ['POST /api/telemetry/track'], capability: 'localTranscripts', host: true, allowance: null },
+  agentistics_telemetry_notice: { risk: 'D', reason: 'returns the owner notice; cannot claim a person saw it', routes: [], host: false, allowance: null },
+  agentistics_telemetry_rotate: { risk: 'D', reason: 'directs the owner to privacy controls; cannot replace identity without approval', routes: [], host: false, allowance: null },
+  agentistics_telemetry_erase: { risk: 'D', reason: 'directs the owner to privacy controls; cannot erase sent data without approval', routes: [], host: false, allowance: null },
   // ------------------------------------------------------------------ ALM
   agentistics_tasks: { ...TASKS, risk: 'R', routes: ['GET /api/tasks'], reason: 'lists the board; changes nothing' },
   agentistics_task: { ...TASKS, risk: 'R', routes: ['GET /api/tasks/:ref'], reason: 'reads one task (its comments are untrusted text, §4.8)' },
@@ -448,6 +458,9 @@ const WRITES = ['POST', 'PUT', 'PATCH', 'DELETE'] as const
  * this list by a spec decision, never by a drive-by.
  */
 export const NEVER_ROUTES: readonly NeverRoute[] = [
+  { prefix: '/api/telemetry/notice', reason: 'only a rendered owner notice can acknowledge disclosure', capability: 'localTranscripts' },
+  { prefix: '/api/telemetry/rotate', reason: 'owner privacy control until destructive intents exist', capability: 'localTranscripts' },
+  { prefix: '/api/telemetry/erase', reason: 'owner privacy control until destructive intents exist', capability: 'localTranscripts' },
   { prefix: '/api/exec', reason: 'arbitrary process on the host' },
   { prefix: '/api/chat-tty', reason: 'spawns a model on the host; Nay spawning Nay is a loop with a wallet' },
   { prefix: '/api/claude-chat', reason: 'deleted in P0.1; must never come back through the MCP' },

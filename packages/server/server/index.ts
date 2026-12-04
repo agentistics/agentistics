@@ -9,7 +9,8 @@ import type { LiveProcess, LiveUnavailableReason, SessionMeta } from '@agentisti
 import { featureOn, LIVE_PERIODS, LIVE_TABS, parseLiveSort, type LivePeriod, type LiveTab } from '@agentistics/core'
 import { getRates } from './rates'
 import { getVersionInfo, startVersionRecheck } from './version'
-import { sendTelemetry } from './telemetry'
+import { sendTelemetry, usageTelemetry } from './telemetry'
+import { createTelemetryUsageRoute } from './telemetry-usage-routes'
 import { createMuxState, onMuxMessage, closeMux, type MuxState } from './stream-mux'
 import { handleUpgradeRoute, upgradableHint, versionWithRestart } from './upgrade-web'
 import { compressResponse, negotiateEncoding } from './http-compress'
@@ -17,7 +18,7 @@ import { encodedBody, etagMatches, versionOf } from './data-response-cache'
 import { slimApiResponse, slimSerialized } from './data-slim'
 import { recordRequestLatency } from './flows/perf-watch'
 import { buildApiResponse, buildApiResponseForClient, buildApiResponseWithin, cachedApiResponse, buildApiResponseStream, invalidateCache, loadDataSnapshot, prepareQuickPayload, peekApiResponse, serializedData } from './data'
-import { readPreferences, writePreferences, PreferencesLockTimeoutError, type Preferences } from './preferences'
+import { readPreferences, writePreferences, updatePreferences, PreferencesLockTimeoutError, type Preferences } from './preferences'
 import {
   readStoredNotifications, addStoredNotification, markStoredNotificationsRead,
   dismissStoredNotification, clearStoredNotifications, type NotificationInput,
@@ -119,6 +120,8 @@ import { wsInputOriginOk } from './sessions/input-protocol'
 // a socket of that kind cannot exist before that import has resolved.
 import type { BrowserInputState } from './browser/browser-input-web'
 let browserInputMod: typeof import('./browser/browser-input-web') | null = null
+// The routes are pure over their dependencies; the one telemetry writer lives in `./telemetry`.
+const telemetryUsageRoute = createTelemetryUsageRoute(usageTelemetry, { read: readPreferences, update: updatePreferences })
 // Type only: the module itself reaches `cli-start` → `@agentistics/tui/control` → Ink, and is
 // loaded by dynamic import inside the two /api/fleet handlers.
 import {
@@ -988,6 +991,11 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
       })
     }
 
+    if (url.pathname.startsWith('/api/telemetry/')) {
+      const response = await telemetryUsageRoute(req)
+      for (const [key, value] of Object.entries(CORS_HEADERS)) response.headers.set(key, value)
+      return response
+    }
     if (url.pathname === '/api/preferences' && req.method === 'GET') {
       try {
         // Secrets never leave the process: the UI adds a connection by POSTing a token and every
@@ -1106,11 +1114,14 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
         // ENTREGA.GARANTIDA: `delivery.ownerProof` moves only through the owner's fresh proof (vault door), so a
         // whole-document PUT (the page echoes the document it read) can neither flip the mode nor erase it.
         delete body.delivery
+        // A generic settings write cannot claim that the new disclosure was rendered.
+        delete body.usageNoticeSeenAt
         if (body.handoffConfig !== undefined) {
           const { normalizeHandoffConfig } = await import('@agentistics/core')
           body.handoffConfig = normalizeHandoffConfig(body.handoffConfig)
         }
         await writePreferences(body)
+        if (body.telemetryEnabled === false) await usageTelemetry.clear()
         if (body.scanRoots !== undefined) forgetProjects()
         // On an archive-mode change, refresh the cache and immediately persist:
         // 'full' also mirrors raw files; any non-off mode warms a build that
@@ -5013,8 +5024,10 @@ console.log(`[boot] +${Math.round(performance.now())} ms listening on ${PORT}${S
 // Anonymous daily usage signal: tried at boot and every 6 h; `sendTelemetry` itself sends at most once per UTC day.
 const telemetryTick = () => {
   void readPreferences().then(async prefs => {
-    if (prefs.telemetryEnabled === false) return
+    if (prefs.telemetryEnabled === false) { await usageTelemetry.clear(); return }
     await sendTelemetry({ enabled: true, loadSessions: async () => (await buildApiResponse()).sessions })
+    await usageTelemetry.captureHarness((await buildApiResponse()).sessions)
+    await usageTelemetry.sendClosedDays()
   }).catch(() => {})
 }
 telemetryTick()

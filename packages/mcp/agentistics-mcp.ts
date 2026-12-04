@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { StaleAnswer, toolText, withStaleNote } from "./stale-note";
+import { FEATURE_BY_KEY } from '@agentistics/core';
 import { liveDeliveryQuery } from "./live-delivery-args";
 import { deliveryCalendarQuery } from "./delivery-calendar-args";
 import { flowStatusRunId } from './flow-status'
@@ -286,6 +287,11 @@ const server = new Server(
 );
 
 const TOOLS: Tool[] = [
+  { name: 'agentistics_telemetry_usage', description: 'See exactly the closed anonymous daily payloads pending upload. No prompts, paths or session ids.', inputSchema: { type: 'object', properties: {} } },
+  { name: 'agentistics_telemetry_track', description: 'Record closed-catalogue feature counts locally, only after the person has seen the usage notice.', inputSchema: { type: 'object', properties: { events: { type: 'array', maxItems: 100, items: { type: 'object', properties: { name: { type: 'string' }, surface: { enum: ['web','tui','cli','vscode','agente'] }, count: { type: 'integer', minimum: 1, maximum: 10000 } }, required: ['name','surface'] } } }, required: ['events'] } },
+  { name: 'agentistics_telemetry_notice', description: 'Owner-only UI acknowledgement. Never call on behalf of a person who has not actually read the notice.', inputSchema: { type: 'object', properties: {} } },
+  { name: 'agentistics_telemetry_rotate', description: 'Replace the anonymous install id; discards pending counts. Requires owner approval.', inputSchema: { type: 'object', properties: {} } },
+  { name: 'agentistics_telemetry_erase', description: 'Erase this install’s sent anonymous data and rotate its id. Requires owner approval.', inputSchema: { type: 'object', properties: {} } },
   // ---------------------------------------------------------------- the ALM (task board)
   //
   // These let an assistant read and drive the board the way a person does: see what everyone is
@@ -1466,6 +1472,8 @@ for (const sig of ["SIGINT", "SIGTERM"] as const) {
 }
 
 server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
+  const feature = `mcp.tool.${req.params.name}` as import('@agentistics/core').FeatureName;
+  if (FEATURE_BY_KEY.has(feature)) void apiSend('POST', '/api/telemetry/track', { events: [{ name: feature, surface: 'agente' }] }).catch(() => {});
   const result = await callTool(req, extra);
   const first = result.content?.[0];
   audit.recordCall({
@@ -1496,6 +1504,11 @@ async function callTool(
     const viaEngine = await engineTools.call(name, args as Record<string, unknown> | undefined, sessionProof(process.env));
     if (viaEngine) return viaEngine;
     switch (name) {
+      case 'agentistics_telemetry_usage': return toolText(await apiGet('/api/telemetry/usage'));
+      case 'agentistics_telemetry_track': return toolText(await apiSend('POST', '/api/telemetry/track', { events: args?.events }));
+      case 'agentistics_telemetry_notice': return toolText({ requiresOwner: true, page: '/settings/preferences', message: 'The usage notice must be displayed to the person. An agent cannot acknowledge it.' });
+      case 'agentistics_telemetry_rotate': return toolText({ requiresOwner: true, page: '/settings/preferences', action: 'Generate new anonymous id' });
+      case 'agentistics_telemetry_erase': return toolText({ requiresOwner: true, page: '/settings/preferences', action: 'Erase my sent data' });
       // ------------------------------------------------------------ the ALM (task board)
       case "agentistics_tasks": {
         const body = await apiGet("/api/tasks");

@@ -15,6 +15,11 @@ import { CAPS, type Capabilities } from './exposure'
 
 /** Exact path → capability. Detail sub-paths are handled by the prefix table below. */
 const EXACT: ReadonlyMap<string, keyof Capabilities> = new Map<string, keyof Capabilities>([
+  ['/api/telemetry/usage', 'localTranscripts'],
+  ['/api/telemetry/track', 'localTranscripts'],
+  ['/api/telemetry/notice', 'localTranscripts'],
+  ['/api/telemetry/rotate', 'localTranscripts'],
+  ['/api/telemetry/erase', 'localTranscripts'],
   ['/api/exec', 'localShell'],
   // It DOWNLOADS a release binary, EXECUTES it and restarts the service serving this page — the
   // most powerful thing this product does from a browser, so it rides the gate the shell rides.
