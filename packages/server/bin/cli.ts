@@ -41,8 +41,9 @@ if (command === 'run') {
 
 // Only the closed-catalogue verb and TTY state; never copy arguments.
 if (!command?.startsWith('__') && !['server','run'].includes(command ?? 'start')) {
-  const { trackRemote, cliTelemetryEvent } = await import('@agentistics/core')
-  const event = cliTelemetryEvent(command, Boolean(process.stdin.isTTY))
+  const { trackRemote, cliTelemetryEvent, isOwnInvocation } = await import('@agentistics/core')
+  const own = isOwnInvocation(command, args, process.env.AGENTISTICS_UPGRADE_LOCK !== undefined)
+  const event = own ? undefined : cliTelemetryEvent(command, Boolean(process.stdin.isTTY))
   if (event) void trackRemote(`http://127.0.0.1:${process.env.PORT ?? '47291'}`, event.name, event.surface)
 }
 

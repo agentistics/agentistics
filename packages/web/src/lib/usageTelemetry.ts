@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { useLocation, matchPath } from 'react-router-dom'
 import { type FeatureName } from '@agentistics/core'
-import { installActionObserver } from './usageActions'
+import { createUsageQueue, installActionObserver, sendUsage, sendUsageOnLeave, type UsageEvent } from './usageActions'
 
 /** Explicit aliases preserve the receiver's 233-entry catalogue. Dynamic parameters never leave. */
 export const USAGE_ROUTES: Record<string, FeatureName | null> = {
@@ -24,18 +24,48 @@ export function useUsageTelemetry() {
   useEffect(() => {
     const name = routeUsageName(pathname)
     if (!name) return
-    let pending = 1
-    let touched = false
-    const active = () => document.visibilityState === 'visible' && document.hasFocus()
-    const interact = () => { if (active()) touched = true }
-    const flush = () => {
-      if (!touched || !active()) return
-      const activeOnly = pending === 0; pending = 0; touched = false
-      void fetch('/api/telemetry/track', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ events: [{ name, surface: 'web', activeOnly }] }), keepalive: true }).catch(() => {})
-    }
-    interact()
-    document.addEventListener('pointerdown', interact); document.addEventListener('keydown', interact); document.addEventListener('scroll', interact, { passive: true })
-    const timer = setInterval(flush, 30000)
-    return () => { flush(); clearInterval(timer); document.removeEventListener('pointerdown', interact); document.removeEventListener('keydown', interact); document.removeEventListener('scroll', interact) }
+    return watchRouteView(name, { document, window, queue: queueView, leave: event => sendUsageOnLeave(event) })
   }, [pathname])
+}
+
+/** One batch for the whole app, so it outlives the screen that was counted. */
+const queueView = createUsageQueue(events => sendUsage(events))
+
+export interface RouteViewEnv {
+  document: Pick<Document, 'visibilityState' | 'hasFocus' | 'addEventListener' | 'removeEventListener'>
+  window: Pick<Window, 'addEventListener' | 'removeEventListener'>
+  queue: (event: UsageEvent) => void
+  leave: (event: UsageEvent) => void
+}
+
+/**
+ * One screen view, sent as soon as it is counted (on arrival with the page focused, else at the first
+ * focused interaction). A request made while a page is going away is lost now and then under the PWA's
+ * service worker, so leaving only carries the activity mark: later focused interactions, also sent every
+ * 30 s and on changing screen. Returns the cleanup.
+ */
+export function watchRouteView(name: FeatureName, { document, window, queue, leave }: RouteViewEnv): () => void {
+  let counted = false
+  let touched = false
+  const active = () => document.visibilityState === 'visible' && document.hasFocus()
+  const activity: UsageEvent = { name, surface: 'web', activeOnly: true }
+  const interact = () => {
+    if (!active()) return
+    if (counted) { touched = true; return }
+    counted = true
+    queue({ name, surface: 'web', activeOnly: false })
+  }
+  const take = () => { const had = touched; touched = false; return had }
+  const flush = () => { if (active() && take()) queue(activity) }
+  const away = () => { if (take()) leave(activity) }
+  const hidden = () => { if (document.visibilityState === 'hidden') away() }
+  interact()
+  document.addEventListener('pointerdown', interact); document.addEventListener('keydown', interact); document.addEventListener('scroll', interact, { passive: true })
+  document.addEventListener('visibilitychange', hidden); window.addEventListener('pagehide', away)
+  const timer = setInterval(flush, 30000)
+  return () => {
+    flush(); clearInterval(timer)
+    document.removeEventListener('pointerdown', interact); document.removeEventListener('keydown', interact); document.removeEventListener('scroll', interact)
+    document.removeEventListener('visibilitychange', hidden); window.removeEventListener('pagehide', away)
+  }
 }

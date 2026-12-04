@@ -20,6 +20,7 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.251.0': { features: [], fixes: [{ pt: 'A contagem anônima agora registra a tela assim que ela é vista (depois de cerca de 2 segundos), mesmo que a página seja recarregada ou fechada logo em seguida, e deixou de contar tarefas que o próprio Agentistics roda em segundo plano.', en: 'Anonymous counting now records a screen as soon as it is seen (after about 2 seconds), even if the page is reloaded or closed right after, and no longer counts tasks Agentistics runs on its own in the background.' }] },
   '2.249.0': {
     features: [{
       pt: 'Um servidor publicado no perfil público agora pode manter o chat ligado: depois do seu login, você conversa com os assistentes só pelo chat, e o terminal, os arquivos, os processos e as contas da máquina continuam desligados.',

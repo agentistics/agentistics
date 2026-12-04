@@ -1,6 +1,18 @@
 import { FEATURE_BY_KEY, type FeatureName } from './catalog'
 
-/** Map only a command verb, never its arguments, to the closed catalogue. */
+/**
+ * A verb Agentistics ran on itself is not a use of it: the server's own `journal import --background`
+ * and the detached auto-update (`upgrade` holding the update lock). Arguments are only read here.
+ */
+export function isOwnInvocation(command: string | undefined, args: readonly string[], upgradeLockHeld: boolean): boolean {
+  if (command === 'journal') return args[0] === 'import' && args.includes('--background')
+  return command === 'upgrade' && upgradeLockHeld
+}
+
+/**
+ * Map only a command verb, never its arguments, to the closed catalogue. A flag such as `--version`
+ * is not a catalogued verb, so it is never counted on any channel.
+ */
 export function cliTelemetryEvent(command: string | undefined, tty: boolean): { name: FeatureName; surface: 'cli' | 'agente' } | undefined {
   const verb = command === 'tui' ? 'start' : command ?? 'start'
   const name = `cli.verbo.${verb.replaceAll('-', '_')}` as FeatureName
