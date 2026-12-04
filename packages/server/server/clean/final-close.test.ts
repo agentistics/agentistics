@@ -68,7 +68,7 @@ describe('each door passes its reason', () => {
     ['../../tui/src/control/tabs/Sessions.tsx', "kill.call(host, sess.id, false, 'final')"],
     ['../../tui/src/control/tabs/Sessions.tsx', "kill.call(host, session.id, false, 'final')"],
     ['engine/engine-delegate.ts', "runFleetAction(lang(), { id, action: 'kill' }, 'delegation')"],
-    ['sessions/fleet-web.ts', 'host.killSession(req.id, req.force === true, endReason)'],
+    ['sessions/fleet-web.ts', 'host.killSession(req.id, req.force === true, endReason, access)'],
     ['index.ts', "runFleetAction(fleetLang(url.searchParams.get('lang')), body.value, 'final', { localShell: CAPS.localShell })"],
     ['flows/host-ops.ts', "runFleetAction('en', { action: 'kill', id: rowId }, 'final')"],
     ['engine/engine-book-host.ts', "runFleetAction(lang(), { id, action: 'kill' }, 'handoff')"],

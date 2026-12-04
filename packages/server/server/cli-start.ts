@@ -3173,6 +3173,12 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
       if (!decided.ok) return { ok: false, message: spawnAccountMessage(decided.reason, decided.detail, lang === 'pt' ? 'pt' : 'en', true), accountRefusal: decided.reason }
     }
     if (plan.kind === 'takeover') {
+      // ENDING a process of the host is host power. A resume that comes from a server without `localShell` (the
+      // `public` profile — `act resume` is exempt from the HTTP gate) or from a request that says so leaves the
+      // holder alone and says why; the profile is the floor, so a caller that forgets the flag is refused too.
+      if (req.localShell === false || !CAPS.localShell) {
+        return { ok: false, message: s.sessResumeHeldByHost(plan.holder.label ?? req.sessionId) }
+      }
       // A pid is not an identity — see `isAssistantPid`. Confirmed against the live scan in the
       // moment before signalling, or the takeover is abandoned: the cost of being wrong here is
       // SIGKILL on somebody else's process. The planner cannot do this: it is pure, and this is a
@@ -4292,7 +4298,7 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
      * `force`: the person confirmed "end anyway" on a session something live is using. Without it the
      * first press is refused (`held: true`) and nothing happens — not even the hand-off flush below.
      */
-    async killSession(id: string, force: boolean | undefined = false, endReason: KillEndReason): Promise<ActionResult> {
+    async killSession(id: string, force: boolean | undefined = false, endReason: KillEndReason, access: { localShell?: boolean } = {}): Promise<ActionResult> {
       // A NATIVE session has no pane to kill: ENDING it is the engine's verb (`native-fleet.ts`).
       if (isNativeSessionId(id)) return runNativeVerb(id, 'kill', lang)
       const s = S()
@@ -4304,7 +4310,13 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
       if (held) return held
       // HANDOFF.RELAY: a predecessor's last answer to the owner reaches its successor before it dies.
       const { flushBeforeKill } = await import('./sessions/handoff-relay-io')
-      const flushed = await flushBeforeKill(id, async (to, text) => (await this.promptSession!(to, text)).ok, lang)
+      const flushed = await flushBeforeKill(id, async (to, text) => (await this.promptSession!(to, text, access)).ok, lang, {
+        canSend: async to => {
+          if ((await readPreferences()).chatEnabled === false) return 'chat_disabled'
+          if ((access.localShell === false || !CAPS.localShell) && backend.isStructured?.(to) !== true) return 'localShell required for terminal successor'
+          return null
+        },
+      })
       let ended: boolean
       try { ended = await killAndRetireSession(id, () => backend.kill(id), undefined, { force, endReason }) } catch (e) { return heldAsRefusal(e, lang) }
       if (!ended) return { ok: false, message: s.sessKillUnconfirmed(id) }

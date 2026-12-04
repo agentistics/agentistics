@@ -5,6 +5,7 @@
  * session's own chat channel. A5.4's ACP scenarios stay in `acp-backend.test.ts`, run through this module.
  */
 import { describe, expect, test } from 'bun:test'
+import { join } from 'node:path'
 import { featureOn } from '@agentistics/core'
 import type {
   EngineAcp, EngineStructured, HarnessChatDelta, HarnessId, StructuredAnswer, StructuredAttention,
@@ -140,6 +141,80 @@ describe('public transport policy', () => {
     for (let n = 0; n < 50 && outcomes.length === 0; n++) await Bun.sleep(10)
     expect(outcomes).toContainEqual(expect.objectContaining({ resumed: false, reason: expect.stringContaining('localShell') }))
     expect(base.calls.filter(([name]) => name === 'spawn')).toEqual([])
+  })
+})
+
+// VM-EDGE 3.2 (r3 finding 3): `BackendSpawn.localShell` is opt-in per request, so a caller that FORGETS it (`undefined`)
+// used to be allowed a terminal. The profile (`CAPS.localShell`) is now the floor: no localShell there, no tmux,
+// whatever the request says. `provider.localShell` is the injection point; absent it reads the real CAPS (test below).
+describe('the exposure profile is the FLOOR of the transport policy', () => {
+  const noShell = { localShell: () => false }
+  for (const scenario of ['missing driver', 'flag off', 'unroutable mode', 'refused start'] as const) {
+    test(`${scenario}: a request that forgot localShell still spawns no terminal when the profile has none`, async () => {
+      const base = fakeBase()
+      const eng = fakeEngine({ ...(scenario === 'refused start' ? { refuse: 'fixture refusal' } : {}) })
+      const backend = withStructured(base, provider(scenario === 'missing driver' ? null : eng.reg, { ...noShell, flagOn: () => scenario !== 'flag off' }))
+      const req = web('gemini')
+      expect(req.localShell).toBeUndefined()
+      if (scenario === 'unroutable mode') req.structured!.mode = 'plan'
+      await expect(backend.spawn(req)).rejects.toThrow('terminal fallback requires localShell')
+      expect(base.calls.filter(([name]) => name === 'spawn')).toEqual([])
+    })
+  }
+
+  test('a request that says localShell:true cannot lift the floor', async () => {
+    const base = fakeBase()
+    const backend = withStructured(base, provider(null, noShell))
+    await expect(backend.spawn(web('gemini', { localShell: true }))).rejects.toThrow('terminal fallback requires localShell')
+    expect(base.calls.filter(([name]) => name === 'spawn')).toEqual([])
+  })
+
+  test('a failed driver cannot recover into tmux when the profile has no localShell, even if the request forgot the flag', async () => {
+    const base = fakeBase()
+    const eng = fakeEngine({ refuseAfter: 1 })
+    const outcomes: unknown[] = []
+    const backend = withStructured(base, provider(eng.reg, { ...noShell, resumeSpawn: async req => req, onFallback: (_id, out) => { outcomes.push(out) } }))
+    await backend.spawn(web('gemini'))
+    eng.sessions[0]!.fail('fixture failure')
+    for (let n = 0; n < 50 && outcomes.length === 0; n++) await Bun.sleep(10)
+    expect(outcomes).toContainEqual(expect.objectContaining({ resumed: false, reason: expect.stringContaining('localShell') }))
+    expect(base.calls.filter(([name]) => name === 'spawn')).toEqual([])
+  })
+
+  test('toTerminal is refused when the profile has no localShell', async () => {
+    const base = fakeBase()
+    const eng = fakeEngine()
+    const backend = withStructured(base, provider(eng.reg, { ...noShell, resumeSpawn: async req => req }))
+    await backend.spawn(web('gemini'))
+    expect(await backend.toTerminal!('m-1')).toEqual({ ok: false, why: 'no-resume' })
+    expect(base.calls.filter(([name]) => name === 'spawn')).toEqual([])
+  })
+
+  test('with the profile\'s localShell on, nothing changes: the forgotten flag still means a terminal may be used', async () => {
+    const base = fakeBase()
+    const backend = withStructured(base, provider(null, { localShell: () => true }))
+    await backend.spawn(web('gemini'))
+    expect(base.calls.filter(([name]) => name === 'spawn').length).toBe(1)
+  })
+
+  test('with NO injected hook the real exposure profile decides: AGENTISTICS_EXPOSURE=public refuses, local allows', async () => {
+    const script = `
+      import { withStructured } from ${JSON.stringify(join(import.meta.dir, 'structured-backend'))}
+      let spawned = 0
+      const base = { id: 'tmux', unavailable: async () => undefined, spawn: async () => { spawned++ }, list: async () => [], kill: async () => true }
+      const backend = withStructured(base as never, { structured: async () => null, acp: async () => null, allowed: async () => [], flagOn: () => true })
+      let refused = false
+      try { await backend.spawn({ id: 'm-1', cwd: '/w', argv: ['/usr/bin/gemini'] } as never) } catch { refused = true }
+      console.log(JSON.stringify({ spawned, refused }))
+      process.exit(0)
+    `
+    const run = (exposure: string) => {
+      const env: Record<string, string | undefined> = { ...process.env, AGENTISTICS_EXPOSURE: exposure, AGENTISTICS_ALLOW_LOCAL_SHELL: '1' }
+      const out = Bun.spawnSync([process.execPath, '-e', script], { env, stdout: 'pipe', stderr: 'pipe' })
+      return JSON.parse(new TextDecoder().decode(out.stdout).trim().split('\n').pop()!) as { spawned: number; refused: boolean }
+    }
+    expect(run('public')).toEqual({ spawned: 0, refused: true })
+    expect(run('local')).toEqual({ spawned: 1, refused: false })
   })
 })
 

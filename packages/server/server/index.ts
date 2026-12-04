@@ -17,7 +17,8 @@ import { encodedBody, etagMatches, versionOf } from './data-response-cache'
 import { slimApiResponse, slimSerialized } from './data-slim'
 import { recordRequestLatency } from './flows/perf-watch'
 import { buildApiResponse, buildApiResponseForClient, buildApiResponseWithin, cachedApiResponse, buildApiResponseStream, invalidateCache, loadDataSnapshot, prepareQuickPayload, peekApiResponse, serializedData } from './data'
-import { readPreferences, writePreferences, PreferencesLockTimeoutError, type Preferences } from './preferences'
+import { readPreferences, writePreferences, updatePreferences, PreferencesLockTimeoutError, type Preferences } from './preferences'
+import { handlePreferencesPut } from './preferences-put-route'
 import {
   readStoredNotifications, addStoredNotification, markStoredNotificationsRead,
   dismissStoredNotification, clearStoredNotifications, type NotificationInput,
@@ -79,7 +80,7 @@ async function readLocalLiveSnapshot(sessions: SessionMeta[]): Promise<{
   }
 }
 import { CAPS, PROFILE } from './exposure'
-import { chatAllowed } from './chat-gate'
+import { chatAllowed, chatDisabledResponse, fleetActNeedsChat } from './chat-gate'
 import { shellAllowedNow } from './sessions/shell-gate'
 import { getShellOverride, setShellOverride } from './sessions/shell-override-store'
 import { editorAllowed } from './sessions/editor-gate'
@@ -1099,33 +1100,22 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
 
     if (url.pathname === '/api/preferences' && req.method === 'PUT') {
       try {
-        let body = await req.json() as Preferences
-        // ENTREGA.GARANTIDA: `delivery.ownerProof` moves only through the owner's fresh proof (vault door), so a
-        // whole-document PUT (the page echoes the document it read) can neither flip the mode nor erase it.
-        delete body.delivery
-        if (body.handoffConfig !== undefined) {
-          const { normalizeHandoffConfig } = await import('@agentistics/core')
-          body.handoffConfig = normalizeHandoffConfig(body.handoffConfig)
-        }
-        await writePreferences(body)
-        if (body.scanRoots !== undefined) forgetProjects()
-        // On an archive-mode change, refresh the cache and immediately persist:
-        // 'full' also mirrors raw files; any non-off mode warms a build that
-        // writes the consolidated metrics store.
-        if (body.archiveMode !== undefined) {
-          invalidateCache()
-          if (body.archiveMode === 'full') {
-            fullSync().catch(err => console.warn('[archive] post-consent sync failed:', String(err)))
-          }
-          if (body.archiveMode !== 'off') {
-            buildApiResponse().catch(err => console.warn('[archive] post-consent consolidation failed:', String(err)))
-          }
-        }
-        // Redacted on the way out too — the response is the same document the GET returns.
-        const updated = await readPreferences()
-        return new Response(JSON.stringify(updated), {
-          status: 200,
-          headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+        const body = await req.json() as Record<string, unknown>
+        // A visitor of a server without `localShell` (the `public` profile) may change how the interface
+        // looks, never the host's own configuration (preferences-scope.ts holds the classification).
+        return await handlePreferencesPut(body, CORS_HEADERS, {
+          localShell: CAPS.localShell,
+          write: (patch, guard) => writePreferences(patch as Preferences, guard),
+          read: readPreferences,
+          denied: fields => {
+            void writeAudit({ action: 'capability.denied', ip: clientIp, meta: { path: url.pathname, capability: 'localShell', fields } })
+            const denied = capabilityDenied('localShell')!
+            return new Response(denied.body, { status: denied.status, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } })
+          },
+          forgetProjects,
+          invalidateCache,
+          fullSync,
+          rebuild: buildApiResponse,
         })
       } catch (err) {
         // R4: a lock timeout is transient contention, not a bad request — a 400/500 tells the
@@ -3273,9 +3263,13 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
           })
         }
         // The route is chat (`localChat`); the verbs that open a terminal or write the board are not.
-        const actionBody = body.value as { action?: unknown; asTask?: unknown } | null
+        const actionBody = body.value as { action?: unknown; asTask?: unknown; text?: unknown } | null
         const verbNeeds = actionBody?.action === 'prompt' && actionBody.asTask !== undefined
           ? 'localShell' : fleetActNeeds(actionBody?.action)
+        // The owner's chat switch (chat-gate.ts): the verbs that open, resume, fork or send are refused while it is off.
+        if (fleetActNeedsChat(actionBody?.action, actionBody?.text) &&!chatAllowed(CAPS.localChat, (await readPreferences()).chatEnabled)) {
+          return chatDisabledResponse(CORS_HEADERS)
+        }
         const verbDenied = verbNeeds ? capabilityDenied(verbNeeds) : null
         if (verbDenied) {
           void writeAudit({ action: 'capability.denied', ip: clientIp, meta: { path: url.pathname, capability: verbNeeds } })
@@ -3437,12 +3431,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
       if (res) return res
     }
     if (url.pathname === '/api/fleet/nay' && req.method === 'POST') {
-      if (!chatAllowed(CAPS.localChat, (await readPreferences()).chatEnabled)) {
-        return new Response(JSON.stringify({ ok: false, message: 'chat_disabled' }), {
-          status: 403,
-          headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
-        })
-      }
+      if (!chatAllowed(CAPS.localChat, (await readPreferences()).chatEnabled)) return chatDisabledResponse(CORS_HEADERS)
       try {
         const { fleetLang } = await import('./sessions/fleet-web')
         const { startNaySession, defaultNayDeps } = await import('./sessions/nay-web')
@@ -3483,6 +3472,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     // ended at once with an empty screen (CONTAS.LOGIN r4).
 
     if (url.pathname === '/api/fleet/new' && req.method === 'POST') {
+      if (!chatAllowed(CAPS.localChat, (await readPreferences()).chatEnabled)) return chatDisabledResponse(CORS_HEADERS)
       try {
         const { runFleetSpawn, fleetLang } = await import('./sessions/fleet-web')
         const { spawnAccountStatus } = await import('./sessions/spawn-account')
@@ -3526,6 +3516,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     // One attachment: written to agentop's own directory, its PATH returned for the message. A
     // multipart body rather than JSON, so a 20 MB file is not base64-inflated by a third on the way.
     if (url.pathname === '/api/fleet/attach' && req.method === 'POST') {
+      if (!chatAllowed(CAPS.localChat, (await readPreferences()).chatEnabled)) return chatDisabledResponse(CORS_HEADERS)
       try {
         const { storeAttachment, MAX_ATTACHMENT_BYTES } = await import('./sessions/attachment-web')
         const lang = url.searchParams.get('lang') === 'pt' ? 'pt' : 'en'
@@ -3724,6 +3715,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     // relative cwd, an unknown effort and a model a harness has no flag for. The route survives for
     // the reopen, which takes no body fields at all.
     if (url.pathname === '/api/fleet/spawn' && req.method === 'POST') {
+      if (!chatAllowed(CAPS.localChat, (await readPreferences()).chatEnabled)) return chatDisabledResponse(CORS_HEADERS)
       try {
         const { reopenFellFromWeb } = await import('./sessions/spawn-web')
         const { hostForFleet, fleetLang } = await import('./sessions/fleet-web')
@@ -4240,6 +4232,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     // `localShell` being on does not stop a malicious page in the user's own browser from opening a
     // socket to localhost) and SCOPE (the session must be one this machine manages), plus the ceiling.
     if (url.pathname === '/api/fleet/input') {
+      if (!chatAllowed(CAPS.localChat, (await readPreferences()).chatEnabled)) return chatDisabledResponse(CORS_HEADERS)
       const id = url.searchParams.get('id')
       if (!id) {
         return new Response(JSON.stringify({ error: 'bad_request' }), {
