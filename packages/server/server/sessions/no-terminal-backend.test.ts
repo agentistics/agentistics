@@ -6,7 +6,8 @@
  * hub called. The `full` profile is proven unchanged by resolving the same backends with
  * `terminals: true`.
  */
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, test as bunTest } from 'bun:test'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import type {
   EngineStructured, HarnessChatDelta, StructuredSession, StructuredSpawn, StructuredExit,
 } from '@agentistics/engine-api'
@@ -23,6 +24,17 @@ import { resizeFleetPane } from './fleet-resize'
 import { runClaudeInLoginContext, tmux as loginTmux } from '../account-login'
 import { RUNTIME, servicesFor } from '../runtime-profile'
 
+/*
+ * The suite runs every file in ONE process, so a timer or promise another file left behind can reach
+ * the global spy mid-test (it did, in CI). A spawn counts only when it comes from the async context
+ * of a test in THIS file — which follows every await, timer and callback the code under test starts.
+ * A foreign one is still blocked, and named on stderr so its owner can be found.
+ */
+const ownTest = new AsyncLocalStorage<true>()
+const test = (name: string, fn: () => void | Promise<void>): void => {
+  bunTest(name, () => ownTest.run(true, fn))
+}
+
 const spawned: string[][] = []
 const realSpawn = Bun.spawn
 const realSpawnSync = Bun.spawnSync
@@ -30,7 +42,8 @@ const realSpawnSync = Bun.spawnSync
 beforeAll(() => {
   const spy = (cmd: unknown) => {
     const argv = Array.isArray(cmd) ? (cmd as string[]) : ((cmd as { cmd: string[] }).cmd ?? [])
-    spawned.push(argv.map(String))
+    if (ownTest.getStore()) spawned.push(argv.map(String))
+    else console.warn(`no-terminal-backend.test: foreign spawn blocked: ${argv.join(' ')}\n${new Error().stack}`)
     throw new Error(`Bun.spawn blocked by the test: ${argv.join(' ')}`)
   }
   ;(Bun as unknown as { spawn: unknown }).spawn = spy
