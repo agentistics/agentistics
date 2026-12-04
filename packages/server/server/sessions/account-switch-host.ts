@@ -27,6 +27,7 @@ import { spawnAccountMessage } from './spawn-account'
 import { HoldError, killAndRetireSession, readRegistry } from './registry'
 import { observeHoldNow } from './hold-guard'
 import type { HoldObservation } from './retire-plan'
+import { harnessScopeMessage, type RuntimeProfile, type Services } from '../runtime-profile'
 import type { ManagedSession, SessionBackend } from './types'
 import { registryOfSpawnRows, resolveSessionAccount } from './session-account'
 
@@ -40,6 +41,8 @@ const location = (row: Pick<ManagedSession, 'accountId'>): { accountId?: string 
 
 export interface SwitchHostDeps {
   lang: 'en' | 'pt'
+  /** The runtime's harness list; absent = this process's own (tests inject one). */
+  scope?: { services: Services; profile: RuntimeProfile }
   backend: Pick<SessionBackend, 'list' | 'kill'>
   /** `resumeSessionLocked` — the reopen body, WITHOUT taking the lock again. */
   resume: (r: ResumeSessionRequest) => Promise<SpawnSessionResult>
@@ -94,7 +97,7 @@ function floorSentence(r: SpawnSessionResult): string {
 }
 
 /** `ended` + `endedId`: the session WAS ended and could not be given back — the UI offers Reopen on that row. */
-export type SwitchResult = SpawnSessionResult & { code?: SwitchRefusal; status?: number; ended?: boolean; endedId?: string; /** held back by a hold; it will be tried again once it ends */ deferred?: true }
+export type SwitchResult = SpawnSessionResult & { code?: SwitchRefusal | 'harness_out_of_scope'; status?: number; ended?: boolean; endedId?: string; /** held back by a hold; it will be tried again once it ends */ deferred?: true }
 
 /** The switch is deferred until the hold ends: refused with its own code so the auto-switch does not count the target as tried. */
 function deferredByHold(lang: 'en' | 'pt'): SwitchResult {
@@ -120,6 +123,13 @@ export async function switchSessionAccountImpl(req: SwitchAccountRequest, deps: 
   // Before anything else, on both paths (same harness or another): each one ends this row's process.
   if (req.callerSessionId && switchesItself(rows, row, req.callerSessionId)) {
     return refuse('self_switch', `${req.harness ?? harness} ${req.accountId}`, lang)
+  }
+  // E-PUB-1 r3: the runtime's harness list, BEFORE anything is ended or copied — the same-harness path kills
+  // this row's process first, and a resume that refuses afterwards would leave the person with no session.
+  // The harness asked for (a cross-harness switch) is judged too.
+  for (const h of [harness, req.harness ?? harness]) {
+    const outOfScope = harnessScopeMessage(h, deps.scope?.services, deps.scope?.profile)
+    if (outOfScope) return { ok: false, code: 'harness_out_of_scope', status: 403, message: outOfScope }
   }
   if (req.harness && req.harness !== harness) return crossHarnessSwitch(row, rows, req, deps, io)
   // A session something live is using is idle between turns: ending it for a switch would cut that off. The switch waits

@@ -1,3 +1,4 @@
+import { harnessScopeMessage } from './runtime-profile'
 import { hostWhich } from './host-which'
 import { INITIAL_SESSION_LIMIT, isInitialSnapshot } from './sessions/boot-fleet'
 import { sessionNotify, type ControlSession } from '@agentistics/tui/control/session-fleet'
@@ -2191,6 +2192,10 @@ export async function spawnManaged(req: {
   /** PLAN.ACCOUNTS D3: a VERIFIED agent is asking (see `SpawnSessionRequest.callerVerified`). */
   callerVerified?: boolean
 }, s: CliStrings, lang: CliLang): Promise<SpawnSessionResult> {
+  // E-PUB-1 r2: the ONE point every start passes through (new, nay, hand-off, resume, reopen, fork,
+  // queued spawns, an engine's delegation) — the runtime's harness list is judged here, below them all.
+  const outOfScope = harnessScopeMessage(req.harness)
+  if (outOfScope) return { ok: false, message: outOfScope }
   const backend = await resolveBackend()
   const blocked = await backend.unavailable()
   if (blocked) return { ok: false, message: blocked }
@@ -3089,6 +3094,9 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
    */
   async function resumeSessionLocked(req: ResumeSessionRequest, host: StartHost): Promise<SpawnSessionResult> {
     const s = S()
+    // E-PUB-1 r2: before anything is ended — `spawnManaged` judges it too, but only after a holder may have been killed.
+    const outOfScope = harnessScopeMessage(req.harness)
+    if (outOfScope) return { ok: false, message: outOfScope }
     // What the old row knew about this work — its task and its note — comes with it. A reopen
     // that dropped them would file the recovered session nowhere and lose what someone wrote
     // about it, which is most of the reason the row was worth keeping across the reboot.
@@ -4223,6 +4231,9 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
       const backend = await resolveBackend()
       const row = (await readRegistry()).find(m => m.id === id)
       if (!row) return { ok: false, message: S().sessNoRegistryEntry }
+      // Before the live terminal is ended below: a refusal must leave the session exactly as it was.
+      const outOfScope = harnessScopeMessage(row.harness)
+      if (outOfScope) return { ok: false, message: outOfScope }
       if (backend.isStructured?.(id)) {
         return { ok: true, message: pt ? 'Esta sessão já roda no modo novo.' : 'This session already runs in the new mode.' }
       }
@@ -4255,6 +4266,8 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
       const backend = await resolveBackend()
       const row = (await readRegistry()).find(m => m.id === id)
       if (!row) return { ok: false, message: S().sessNoRegistryEntry }
+      const outOfScope = harnessScopeMessage(row.harness)
+      if (outOfScope) return { ok: false, message: outOfScope }
       if (!backend.isStructured?.(id) || !row.conversationId) {
         return { ok: false, message: pt ? 'Só uma sessão em andamento no modo novo, com conversa vinculada, pode ser ramificada.' : 'Only a running session in the new mode, with a linked conversation, can be forked.' }
       }
@@ -4585,7 +4598,11 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
        * caller is acting on a list that has moved, and a count that quietly shrinks is what makes
        * somebody press again.
        */
-      const { chosen, unknown } = selectFell(group.entries, ids ?? null)
+      const picked = selectFell(group.entries, ids ?? null)
+      const { unknown } = picked
+      // E-PUB-1 r2: a row of a harness this runtime does not serve is left as it is (never reopened, never retired).
+      const chosen = picked.chosen.filter(e => harnessScopeMessage(e.harness) === null)
+      if (chosen.length === 0 && picked.chosen.length > 0) return { ok: false, message: harnessScopeMessage(picked.chosen[0]!.harness)! }
       if (chosen.length === 0) {
         return { ok: false, message: unknown.length > 0 ? s.sessFellGone(unknown.length) : s.sessFellNonePicked }
       }
