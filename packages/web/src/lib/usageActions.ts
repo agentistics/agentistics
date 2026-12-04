@@ -55,9 +55,57 @@ export function actionFor(method: string, url: string, rawBody: unknown): { name
   return name ? { name, throttled: rule.throttled === true } : undefined
 }
 
-/** One local count, to this app's own server, which drops it unless the person has seen the notice and left it on. */
+export type UsageEvent = { name: FeatureName; surface: 'web'; activeOnly?: boolean }
+
+/** The last answer about the counting switch; `undefined` until one arrived. Only a leaving page relies on it. */
+let counting: boolean | undefined
+export function noteCounting(value: boolean | undefined): void { counting = value }
+
+function post(events: UsageEvent[], send: typeof fetch): Promise<unknown> {
+  return send('/api/telemetry/track', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ events }), keepalive: true })
+}
+
+/**
+ * Local counts, to this app's own server. The preference is read first, so with counting off the browser
+ * makes no POST at all; an unreadable preference sends nothing. The server still drops what arrives
+ * before the person has seen the notice.
+ */
+export async function sendUsage(events: UsageEvent[], send: typeof fetch = fetch): Promise<void> {
+  try {
+    const response = await send('/api/preferences')
+    if (!response.ok) return
+    counting = ((await response.json()) as { telemetryEnabled?: boolean }).telemetryEnabled !== false
+    if (counting) await post(events, send)
+  } catch { /* telemetry cannot fail the app */ }
+}
+
+/** A page going away cannot wait for a read: it sends only when counting is already known to be on. */
+export function sendUsageOnLeave(event: UsageEvent, send: typeof fetch = fetch): void {
+  if (counting === true) void Promise.resolve(post([event], send)).catch(() => {})
+}
+
+export const BATCH_DELAY_MS = 2000
+
+/** A short batch. The timer is never pushed back, so a person who keeps changing screens still sends. */
+export function createUsageQueue(deliver: (events: UsageEvent[]) => unknown, delayMs: number = BATCH_DELAY_MS): (event: UsageEvent) => void {
+  let batch: UsageEvent[] = []
+  return event => {
+    if (batch.push(event) > 1) return
+    setTimeout(() => { const events = batch; batch = []; void deliver(events) }, delayMs)
+  }
+}
+
 export function trackWeb(name: FeatureName, send: typeof fetch = fetch): void {
-  void Promise.resolve(send('/api/telemetry/track', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ events: [{ name, surface: 'web' }] }), keepalive: true })).catch(() => {})
+  void sendUsage([{ name, surface: 'web' }], send)
+}
+
+/** Turning the switch off or on in this tab takes effect before the next leaving page could use a stale answer. */
+function noteSwitchWrite(method: string, url: string, body: unknown): void {
+  if (method.toUpperCase() !== 'PUT' || url !== '/api/preferences' || typeof body !== 'string') return
+  try {
+    const value = (JSON.parse(body) as { telemetryEnabled?: unknown }).telemetryEnabled
+    if (typeof value === 'boolean') counting = value
+  } catch { /* not a switch write */ }
 }
 
 /** Wraps `target.fetch` once and counts a catalogued action when the server answered it. Returns the undo. */
@@ -65,6 +113,7 @@ export function installActionObserver(target: { fetch: typeof fetch }, now: () =
   const original = target.fetch
   const last = new Map<FeatureName, number>()
   const observed = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (typeof input === 'string') noteSwitchWrite(init?.method ?? 'GET', input, init?.body)
     const response = await original.call(target, input, init)
     try {
       const hit = response.ok && typeof input === 'string' ? actionFor(init?.method ?? 'GET', input, init?.body) : undefined

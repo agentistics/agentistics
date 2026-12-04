@@ -1,23 +1,43 @@
+import { minutesLeft } from './vaultApi'
+
 /**
- * The auto-lock warning (owner, 2026-10-04): 5 minutes before the vault locks itself the person is ASKED —
- * "Seu cofre vai se trancar em 5 min. Manter aberto?". Pure half: when to ask, and only once per window.
+ * The auto-lock warning (owner, 2026-10-04; proportional since 2026-12-02): shortly before the vault
+ * locks itself the person is ASKED whether to keep it open. Pure half: when to ask, only once per
+ * window, and the sentence.
  *
- * `autoLockInMs` is the server's own countdown (`/api/vault`), which resets on any use of the vault, so
- * "already warned" is forgotten the moment the countdown climbs back above the threshold (an extension
- * or ordinary use) and the NEXT approach warns again. Nothing here ever extends anything: that is a click.
+ * "Shortly" is 20% of the lock period, never under 1 minute nor over 5 — and never before half the
+ * period has gone by, so a short lock cannot warn right after unlocking. `autoLockInMs` is the
+ * server's own countdown (`/api/vault`), which resets on any use of the vault, so `period − countdown`
+ * is the time since the last opening/extension, and "already warned" is forgotten the moment the
+ * countdown climbs back out of the window. Nothing here ever extends anything: that is a click.
  */
-export const WARN_BEFORE_MS = 5 * 60_000
+export function warnBeforeMs(periodMs: number): number {
+  return Math.min(5 * 60_000, Math.max(60_000, periodMs * 0.2))
+}
+
+/** PURE. Is the warning true right now? An unknown period or a vault that is not open says nothing. */
+export function warnDue(autoLockInMs: number | null, periodMs: number | null): boolean {
+  if (autoLockInMs === null || periodMs === null || autoLockInMs <= 0) return false
+  return autoLockInMs <= warnBeforeMs(periodMs) && periodMs - autoLockInMs >= periodMs / 2
+}
 
 export interface WarnState { warned: boolean }
 export const WARN_INITIAL: WarnState = { warned: false }
 
-export function nextWarn(s: WarnState, autoLockInMs: number | null, periodMs = Infinity): { state: WarnState; fire: boolean } {
-  // Not open (null), or a window no longer than the warning itself: nothing to ask about.
-  if (autoLockInMs === null || periodMs <= WARN_BEFORE_MS) return { state: WARN_INITIAL, fire: false }
-  if (autoLockInMs > WARN_BEFORE_MS) return { state: WARN_INITIAL, fire: false }
-  if (autoLockInMs <= 0) return { state: s, fire: false }
+export function nextWarn(s: WarnState, autoLockInMs: number | null, periodMs: number | null): { state: WarnState; fire: boolean } {
+  // Already due: the lock is about to be reported, so nothing is asked and nothing is forgotten.
+  if (autoLockInMs !== null && autoLockInMs <= 0) return { state: s, fire: false }
+  if (!warnDue(autoLockInMs, periodMs)) return { state: WARN_INITIAL, fire: false }
   if (s.warned) return { state: s, fire: false }
   return { state: { warned: true }, fire: true }
+}
+
+/** PURE. The warning's sentence with the real time left: minutes (rounded up), then seconds. */
+export function expiryTitle(autoLockInMs: number, pt: boolean): string {
+  // Judged on the rounded seconds, so a hair under a minute reads "1 min", never "60 s".
+  const s = Math.max(1, Math.ceil(autoLockInMs / 1000))
+  const left = s >= 60 ? `${minutesLeft(s * 1000)} min` : `${s} s`
+  return pt ? `Seu cofre tranca em ${left}` : `Your vault locks in ${left}`
 }
 
 /** PURE. Is this page served from the machine itself? Off-loopback the browser is a phone/other device,

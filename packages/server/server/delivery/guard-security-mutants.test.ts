@@ -34,11 +34,11 @@ function change(file: string, from: string, to: string) {
   expect(src.includes(from), `${file}: mutation anchor`).toBe(true)
   writeFileSync(join(root, file), src.replace(from, to))
 }
-async function run(targets: string[], pattern?: string) {
+async function run(targets: string[], pattern?: string, limitMs = 90_000) {
   const child = Bun.spawn([process.execPath, 'test', ...targets, ...(pattern ? ['--test-name-pattern', pattern] : [])], {
     cwd: root, env: { ...process.env, HOME: join(root, 'home'), AGENTISTICS_DIR: join(root, 'data') }, stdout: 'pipe', stderr: 'pipe',
   })
-  const timer = setTimeout(() => child.kill(), 90_000)
+  const timer = setTimeout(() => child.kill(), limitMs)
   try {
     const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()])
     return { code, output: stdout + stderr }
@@ -116,9 +116,10 @@ async function killed(id: string, targets = [storeTest]) {
 
 test('mutation harness positive control: unmodified probes pass', async () => {
   reset()
-  const r = await run([storeTest, restore.replace('.ts', '.test.ts'), delivery + 'guard-context.lint.test.ts', delivery + 'doors.lint.test.ts'])
+  // Four files, ~130 s together on a loaded developer machine (base and batch alike): its own limit.
+  const r = await run([storeTest, restore.replace('.ts', '.test.ts'), delivery + 'guard-context.lint.test.ts', delivery + 'doors.lint.test.ts'], undefined, 270_000)
   expect(r.code, r.output).toBe(0)
-}, 120_000)
+}, 300_000)
 
 test('mutant F1: restore bypassing rule A is killed by real archive probe', async () => {
   reset(); change(restore, "if (await ruleAState(anchor.dir) === 'on')", 'if (false)')

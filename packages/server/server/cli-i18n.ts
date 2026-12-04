@@ -281,6 +281,8 @@ export interface CliStrings {
   sessResumeInUse: (holder: string) => string
   /** A recorded assistant child is still running although its relay died — never a second assistant over it. */
   sessResumeChildAlive: string
+  /** A resume from a server without host power met a conversation open in a process of the host: it is left alone. */
+  sessResumeHeldByHost: (holder: string) => string
   /**
    * A takeover that could not end the process holding the conversation.
    *
@@ -755,6 +757,8 @@ const EN: CliStrings = {
     `that conversation is already open in ${holder} — open it there instead of starting a second assistant in it.`,
   sessResumeChildAlive:
     'an assistant process is still running in this conversation; close it or wait for it to finish.',
+  sessResumeHeldByHost: (holder: string) =>
+    `that conversation is open in ${holder}, a program running on the machine that hosts this server. This server may not end it, so it was left alone and nothing was opened — close it there first.`,
   sessAdoptFailed: (holder: string) =>
     `the assistant running that conversation (${holder}) would not stop, so it was left alone — nothing was opened.`,
   sessTakeoverRefused: (reason: TakeoverRefusal) => {
@@ -1191,6 +1195,8 @@ const PT: CliStrings = {
     `essa conversa já está aberta em ${holder} — abra ela por lá, em vez de colocar um segundo assistente dentro dela.`,
   sessResumeChildAlive:
     'ainda há um processo do assistente rodando nesta conversa; feche-o ou espere.',
+  sessResumeHeldByHost: (holder: string) =>
+    `essa conversa está aberta em ${holder}, um programa rodando no computador que hospeda este servidor. Este servidor não pode encerrá-lo, então ele foi deixado como estava e nada foi aberto — feche-o por lá primeiro.`,
   sessAdoptFailed: (holder: string) =>
     `o assistente que roda essa conversa (${holder}) não encerrou, então foi deixado como estava — nada foi aberto.`,
   sessTakeoverRefused: (reason: TakeoverRefusal) => {

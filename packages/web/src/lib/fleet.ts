@@ -110,6 +110,7 @@ export interface FleetRow {
   modes?: SessionMode[]
   /** 1.20 — the models a structured row can switch to through its protocol (`setModel`); absent: no protocol switch. */
   models?: Array<{ id: string; label: string }>
+  structured?: true
   conversationId?: string
   /** Exact managed successor recorded by the existing handoff registry. */
   handoffTo?: string

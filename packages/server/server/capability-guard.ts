@@ -117,6 +117,9 @@ const PREFIXES: ReadonlyArray<readonly [string, keyof Capabilities]> = [
   // Installing, updating or uninstalling an assistant CLI runs a package manager on this host: that
   // is administration of the machine, not chat, so it is `localShell`.
   ['/api/harnesses', 'localShell'],
+  // HARNESS.CONFIG-PELA-INTERFACE: OpenCode/Hermes model providers through the engine — seals keys, writes the
+  // harnesses' config and (on request) their plain-text files, starts `opencode serve`. Host power.
+  ['/api/harness-providers', 'localShell'],
   // RES.1 — the process governor: reads every agentop process on the host, kills on request, and
   // registers helper processes. Host power, so the strictest capability.
   ['/api/resources', 'localShell'],

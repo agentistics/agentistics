@@ -8,3 +8,4 @@ packages/server/server/rebuild-incremental.test.ts  # ~8s, builds a synthetic ho
 packages/server/server/book-wiring.test.ts  # spawns a server and the bin
 packages/server/server/sessions/notice-thread-http.test.ts  # ~13s, spawns a server
 packages/server/server/sessions/voice-transcribe-http.test.ts  # spawns a server (CHAT.AUDIO-R2 transcribe route)
+packages/server/server/harness-models-http.test.ts  # spawns a server (per-account model catalog route)

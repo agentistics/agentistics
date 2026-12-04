@@ -19,10 +19,14 @@ import { readNayAlerts, releaseDue, snoozeAlert } from './nayNotifyStore'
  */
 
 /** A minimal localStorage, so the module runs outside a browser; deliveries are observed directly. */
+/** `window = globalThis` below must not outlive the file: later files decide "is there a DOM" with `'window' in globalThis`. */
+let windowBefore: PropertyDescriptor | undefined
+let windowSaved = false
 function installBrowser(): { notifications: Array<{ title: string; body: string }> } {
   const store = new Map<string, string>()
   const notifications: Array<{ title: string; body: string }> = []
   const g = globalThis as Record<string, unknown>
+  if (!windowSaved) { windowBefore = Object.getOwnPropertyDescriptor(globalThis, 'window'); windowSaved = true }
   g.localStorage = {
     getItem: (k: string) => store.get(k) ?? null,
     setItem: (k: string, v: string) => { store.set(k, v) },
@@ -54,6 +58,11 @@ afterEach(() => {
   const g = globalThis as Record<string, unknown>
   observeDeliveries(null)
   delete g.localStorage
+  if (windowSaved) {
+    if (windowBefore) Object.defineProperty(globalThis, 'window', windowBefore)
+    else delete g.window
+    windowBefore = undefined; windowSaved = false
+  }
   setSessionRole('mute-worker-managed', null)
   setSessionRole('mute-worker-conversation', null)
   setSessionRole('mute-leader', null)

@@ -1,0 +1,11 @@
+# Custom providers in Usage → Accounts
+
+OpenCode and Hermes accept an OpenAI-compatible service from the custom-provider window. The Address step collects its name, base URL and optional key. LiteLLM and OmniRoute presets fill the name and local address; change the address for a remote proxy. A key is required only when the service requires one and is sealed in the vault when saved.
+
+After discovery, step 2 (Models) keeps the address fields visible above the discovered models. Select the models and default, or use “Add a model by name” for an alias the service does not list. “Test and save” proceeds to the connection result; “Back” returns to Address. Editing the address or key requires discovery again before saving. The window uses the shared fields, model picker and dialog actions; on phones the primary action appears above Back.
+
+## Sign-in, logos and keys (engine-api 1.33)
+
+A provider that signs in with an account (OAuth) opens its sign-in page from a link the person clicks after "Sign in with …" starts the flow; the screen never opens a window by script. Provider logos come from models.dev, fetched by the local server and kept in a bounded in-memory cache (a restart fetches them again). The keys of an OpenCode/Hermes session reach only that child's environment: a terminal pane exports them from its private self-deleting launcher, a structured child's relay receives them in its own environment (`relayEnv`), never in `launch.json`. The route and the env helper write no file of their own (the delivery guard, `doors.lint`).
+
+The structured relay redacts every stdout line of an OpenCode/Hermes child before recording or forwarding it: the exact key values (also `\uXXXX`/`\/`-escaped, inside JSON encoded twice, and their base64/base64url forms) and known credential shapes. A key split across streaming deltas is caught by holding a line while the end of a field is the start of a key (bounded, flushed when idle). Known limits: the terminal (TUI) pane in tmux and the harness's own files do not pass through this redactor, and a base64 key split across deltas is only held by its prefix. A plain-text copy for the terminal is written only when a person turns "Use outside agentistics" on, sees the unencrypted warning and types the key in that same window.

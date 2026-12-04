@@ -20,6 +20,43 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.251.0': {
+    features: [{
+      pt: 'Mensagem de voz agora tem um som curto quando a gravação começa e outro quando o áudio é enviado direto; segue a opção de efeitos sonoros e o volume.',
+      en: 'Voice messages now play a short sound when recording starts and another when the audio is sent straight away; it follows the sound effects switch and volume.',
+    }, {
+      pt: 'Na tela de Contas, instalar e desinstalar assistentes agora fica numa seção própria, "Harnesses", junto de "Adicionar conta".',
+      en: 'On the Accounts screen, installing and uninstalling assistants now has its own "Harnesses" section next to "Add account".',
+    }, {
+      pt: 'Provedores de modelo do OpenCode e do Hermes pela tela, em Uso → Contas: OpenRouter, LiteLLM, OmniRoute, os que o OpenCode conhece e provedores personalizados, com escolha dos modelos e do modelo padrão, sem abrir o terminal.',
+      en: 'OpenCode and Hermes model providers from the screen, in Usage → Accounts: OpenRouter, LiteLLM, OmniRoute, the ones OpenCode knows and custom providers, with the choice of models and default model, no terminal needed.',
+    }, {
+      pt: 'Uma chave colada uma vez serve aos dois assistentes, fica criptografada no cofre e cada conexão mostra se está funcionando. Assistentes também podem conectar provedores, usando só uma chave do cofre.',
+      en: 'A key pasted once serves both assistants, stays encrypted in the vault, and every connection shows whether it works. Assistants can connect providers too, using only a key from the vault.',
+    }],
+    fixes: [{
+      pt: 'Avisos de andamento entre sessões não se perdem nem acordam quem está parado: ficam guardados e chegam juntos na próxima mensagem. A reação a um aviso fica dentro do próprio aviso.',
+      en: 'Progress notices between sessions are no longer lost and no longer wake an idle one: they are held and arrive together with its next message. The reaction to a notice sits inside the notice itself.',
+    }, {
+      pt: 'O popup "Uso dos planos" deixou de listar contas de assistentes que não estão instalados.',
+      en: 'The "Plan usage" popup no longer lists accounts of assistants that are not installed.',
+    }, {
+      pt: 'O aviso de que o cofre vai trancar agora é proporcional ao tempo de tranca (com 5 minutos, só no último minuto) e mostra o tempo que falta em contagem regressiva.',
+      en: 'The warning that the vault is about to lock is now proportional to the lock time (with 5 minutes, only in the last minute) and counts down the time left.',
+    }, {
+      pt: 'A contagem anônima de uso ficou mais confiável: registra a tela depois de cerca de 2 segundos (~2 s), mesmo que a página feche logo em seguida, não envia nada com a contagem desligada e não conta tarefas internas.',
+      en: 'Anonymous usage counting is more reliable: it records a screen after about 2 seconds (~2 s), even if the page closes right after, sends nothing while counting is off and ignores internal tasks.',
+    }, {
+      pt: 'Trocar o modelo no meio da conversa agora continua valendo depois de reabrir a sessão, ou quando ela volta sozinha após uma queda.',
+      en: 'A model switched mid-conversation now stays after you reopen the session, or when it comes back by itself after a crash.',
+    }, {
+      pt: 'O seletor de modelo funciona nas sessões do Claude e cada conta mostra a própria lista de modelos.',
+      en: 'The model picker works in Claude sessions, and each account shows its own list of models.',
+    }, {
+      pt: 'Melhorias de segurança e estabilidade no modo servidor.',
+      en: 'Security and stability improvements in server mode.',
+    }],
+  },
   '2.249.0': {
     features: [{
       pt: 'Um servidor publicado no perfil público agora pode manter o chat ligado: depois do seu login, você conversa com os assistentes só pelo chat, e o terminal, os arquivos, os processos e as contas da máquina continuam desligados.',

@@ -11,6 +11,7 @@ import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { applyAutonomousFlows, applyExperimental, awayActive, parseAwayState } from '@agentistics/core'
+import { applyRuntimeFlags, resolveRuntime } from './runtime-profile'
 
 export function preferencesPathForBoot(env: Record<string, string | undefined> = process.env): string {
   return join(env.AGENTISTICS_DIR || join(homedir(), '.agentistics'), 'preferences.json')
@@ -25,7 +26,10 @@ export function readExperimentalPreference(path: string = preferencesPathForBoot
   }
 }
 
-/** Returns the ids of the features this call turned on (empty when off — nothing touched). */
+/**
+ * Returns the ids of the features this call turned on (empty when off — nothing touched).
+ * The edge runtime's forced flags are written last, over everything above (`runtime-profile.ts`).
+ */
 export function applyExperimentalFromDisk(env: Record<string, string | undefined> = process.env): string[] {
   const applied = applyExperimental(readExperimentalPreference(preferencesPathForBoot(env)), env)
   // AUTONOMOUS MODE (stored in preferences.away): the flows start on with it, unless set explicitly.
@@ -33,5 +37,8 @@ export function applyExperimentalFromDisk(env: Record<string, string | undefined
     const raw = (JSON.parse(readFileSync(preferencesPathForBoot(env), 'utf8')) as { away?: unknown }).away
     if (applyAutonomousFlows(awayActive(parseAwayState(raw), Date.now()), env)) applied.push('flows')
   } catch { /* no preferences yet: nothing to apply */ }
+  const { profile } = resolveRuntime(env)
+  applyRuntimeFlags(profile, env)
+  if (profile === 'edge') return applied.filter(id => id !== 'flows')
   return applied
 }

@@ -25,6 +25,23 @@ describe('resolveProfile', () => {
   })
 })
 
+describe('resolveProfile under the edge runtime', () => {
+  it('is public when AGENTISTICS_EXPOSURE is unset', () => {
+    expect(resolveProfile({ ...base, runtime: 'edge' })).toBe('public')
+    expect(resolveProfile({ ...base, runtime: 'edge', exposure: '' })).toBe('public')
+  })
+
+  it('never widens, even for the explicit values the boot refuses', () => {
+    expect(resolveProfile({ ...base, runtime: 'edge', exposure: 'local' })).toBe('public')
+    expect(resolveProfile({ ...base, runtime: 'edge', exposure: 'lan' })).toBe('public')
+  })
+
+  it('changes nothing on the full runtime', () => {
+    expect(resolveProfile({ ...base, runtime: 'full' })).toBe('local')
+    expect(resolveProfile({ ...base, runtime: 'full', exposure: 'lan' })).toBe('lan')
+  })
+})
+
 describe('capabilitiesFor', () => {
   it('grants every local capability on a local profile', () => {
     const caps = capabilitiesFor('local', base)

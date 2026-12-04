@@ -6,12 +6,12 @@ import { CodeCopyBlock } from './chat/CodeCopyPre'
 import remarkGfm from 'remark-gfm'
 import remarkBreaks from 'remark-breaks'
 import { ChevronLeft, ChevronDown, ChevronUp } from 'lucide-react'
-import type { HarnessId } from '@agentistics/core'
+import { splitQueuedTurns, type HarnessId } from '@agentistics/core'
 import { HARNESS_LABELS, HARNESS_COLORS } from '../lib/harness'
 import { splitInlinedHistory } from '../lib/transcriptSplit'
 import { useIsMobile } from '../hooks/useIsMobile'
-import { surfaceTurnText, parseSystemEvent, isRenameEcho, noticeReplyIndexes } from '../lib/systemEvent'
-import { FleetSystemEventRow, NoticeReplyFold } from './sessions/ChatBubble'
+import { surfaceTurnText, parseSystemEvent, isRenameEcho, noticeReactions } from '../lib/systemEvent'
+import { FleetSystemEventRow } from './sessions/ChatBubble'
 
 interface HarnessChatProps {
   harness: HarnessId
@@ -88,32 +88,36 @@ function ToolsBlock({ tools, pt }: { tools: string[]; pt: boolean }) {
 }
 
 /**
- * The transcript's messages as drawn: inlined history split out, and a session's REACTION to a notice from
- * another session folded under the "Aviso" row exactly as the sessions chat does (owner, 27/11: one session
- * shell for every harness — this view serves claude, codex, gemini, copilot, kimi, antigravity and opencode).
+ * The transcript's messages as drawn: inlined history and queued notices split out, and a session's REACTION
+ * to a notice from another session read inside the notice card exactly as the sessions chat does (owner, 27/11:
+ * one session shell for every harness — this view serves claude, codex, gemini, copilot, kimi, antigravity and opencode).
  */
 export function TranscriptMessages({ transcript, harness, pt }: { transcript: readonly TranscriptMessage[]; harness: HarnessId; pt: boolean }) {
   const folded = useMemo(() => transcript.flatMap((msg, i) =>
-    splitInlinedHistory(msg.role, msg.content).map((split, j) => ({ key: `${i}-${j}`, msg: { ...msg, role: split.role, content: split.content } }))), [transcript])
-  const noticeReplies = useMemo(() => noticeReplyIndexes(folded.map(f => ({ role: f.msg.role, text: f.msg.content }))), [folded])
+    splitInlinedHistory(msg.role, msg.content)
+      .flatMap(split => splitQueuedTurns([{ role: split.role, text: split.content }]))
+      .map((split, j) => ({ key: `${i}-${j}`, msg: { ...msg, role: split.role, content: split.text } }))), [transcript])
+  const noticeReplies = useMemo(() => noticeReactions(folded.map(f => ({ role: f.msg.role, text: f.msg.content }))), [folded])
+  const inNotice = new Set([...noticeReplies.values()].flat())
   return (
     <>
-      {folded.map(({ msg, key }, k) => (
-        <NoticeReplyFold key={key} fold={noticeReplies.has(k)} pt={pt} panelId={`notice-reply-${key}`}>
-          <MessageBubble msg={msg} harness={harness} pt={pt} />
-        </NoticeReplyFold>
-      ))}
+      {folded.map(({ msg, key }, k) => {
+        if (inNotice.has(k)) return null
+        const replies = noticeReplies.get(k)
+        return <MessageBubble key={key} msg={msg} harness={harness} pt={pt}
+          reaction={replies?.map(j => <MessageBubble key={folded[j]!.key} msg={folded[j]!.msg} harness={harness} pt={pt} />)} />
+      })}
     </>
   )
 }
 
-export function MessageBubble({ msg, harness, pt }: { msg: TranscriptMessage; harness: HarnessId; pt: boolean }) {
+export function MessageBubble({ msg, harness, pt, reaction }: { msg: TranscriptMessage; harness: HarnessId; pt: boolean; reaction?: React.ReactNode }) {
   const isUser = msg.role === 'user'
   if (isRenameEcho(msg.content)) return null
   // A prompt agentistics injected (another session's handback, away, check-in) is not the person's.
   const surfaceText = isUser ? surfaceTurnText(msg.content) : null
   const event = isUser && surfaceText === null ? (msg.system ? { kind: 'notice' as const, label: msg.system, body: msg.system } : parseSystemEvent(msg.content)) : null
-  if (event) return <FleetSystemEventRow event={event} lang={pt ? 'pt' : 'en'} at={msg.timestamp} />
+  if (event) return <FleetSystemEventRow event={event} lang={pt ? 'pt' : 'en'} at={msg.timestamp} reaction={reaction} />
   const color = HARNESS_COLORS[harness]
   return (
     <div style={{

@@ -2539,5 +2539,14 @@
   ],
   "web/src/lib/voiceRecovery.ts": [
     "raw-writer-helper"
+  ],
+  "server/server/sessions/model-record.ts": [
+    "raw-writer-helper"
+  ],
+  "web/src/lib/voiceSounds.ts": [
+    "raw-writer-helper"
+  ],
+  "web/src/pages/settings/AccountsHarnesses.tsx": [
+    "raw-writer-helper"
   ]
 }

@@ -24,6 +24,7 @@
  * - `kill` — end it; `attachCommand` — no terminal to attach to, said in a sentence.
  */
 import { stopSessionProcesses } from './session-reaper-io'
+import { CAPS } from '../exposure'
 import type {
   EngineAcp, EngineAcpSession, EngineStructured, HarnessChat, HarnessChatDelta, HarnessId,
   StructuredAnswer, StructuredAttention, StructuredDeclaration, StructuredDriverId, StructuredExit,
@@ -31,6 +32,7 @@ import type {
 } from '@agentistics/engine-api'
 import { answerFits, limitsOf, TUI_LIMITS } from '@agentistics/engine-api'
 import { SPAWN_SPECS } from './spawn-spec'
+import { prepareHarnessProviderEnv, type ProviderEnvEngine } from './harness-provider-env'
 import { ensureClaudeProjectTrusted } from './claude-trust'
 import { forkUnavailableNotice, harnessBlockedNotice } from './harness-notice'
 import type { DurableStore, DurableTransport, SavedSpawn } from './structured-durable'
@@ -40,6 +42,11 @@ import {
   type SpawnRoute,
 } from './structured-route'
 import type { BackendSession, BackendSpawn, SessionActivity, SessionBackend, TerminalCapture } from './types'
+
+/** The loaded engine's `harnessProviders` (1.33), or null (harness-provider-env.ts is pure and is handed it). */
+async function providerEngine(): Promise<ProviderEnvEngine | null> {
+  try { return (await import('../engine/load')).engine()?.harnessProviders ?? null } catch { return null }
+}
 
 /** Which harness an argv starts — by its binary's base name against the spawn specs. */
 export function harnessOfArgv(argv: readonly string[]): HarnessId | null {
@@ -90,8 +97,20 @@ export interface StructuredProvider {
    * the driver spawns its child itself and it dies with this process (F2.0's behaviour).
    */
   durable?: DurableStore
+  /**
+   * The model the session's registry row records. A live switch changes the row, not the spawn request this
+   * process (or the durable relay) kept, so everything that brings a session back asks here. Null = none.
+   */
+  modelOf?(id: string): Promise<string | null>
   /** F2.0b — the conversation a row is linked to, from the registry (for a session this process does not drive). */
   conversationOf?(id: string): Promise<string | null>
+  /**
+   * THE FLOOR OF THE TERMINAL POLICY: does this PROFILE give host power (`CAPS.localShell`)? Absent reads the
+   * process's own exposure profile, so a caller that forgets `BackendSpawn.localShell` (it is opt-in, per
+   * request: `undefined` used to mean "terminal allowed") still cannot reach tmux on a server without it.
+   * `BackendSpawn.localShell === false` can only narrow further. Injectable so the policy is tested.
+   */
+  localShell?(): boolean
   /** F2.0b — a session was re-attached after a restart (or could not be), for the log. */
   onReattach?(id: string, outcome: { ok: true } | { ok: false; reason: string; resumed: boolean }): void
 }
@@ -364,6 +383,15 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
   }
 
   const durable = provider.durable
+  /** FAIL CLOSED: no terminal when the profile has no `localShell`, whatever the request carries; a request may only narrow. */
+  const profileShell = (): boolean => provider.localShell?.() ?? CAPS.localShell
+  const terminalDenied = (id: string, req: BackendSpawn): boolean =>
+    !profileShell() || req.localShell === false || durable?.saved(id)?.backend.localShell === false
+  /** The ONLY way this backend reaches tmux. */
+  const spawnTerminal = (req: BackendSpawn): ReturnType<SessionBackend['spawn']> => {
+    if (!profileShell() || req.localShell === false) return Promise.reject(new Error('Structured chat is unavailable for this harness or mode; terminal fallback requires localShell.'))
+    return base.spawn(req)
+  }
   /** Ended ON PURPOSE (a kill, "open in terminal" — from any process): its exit is not a failure. */
   const endedOnPurpose = (id: string) => !!durable && (durable.ending(id) !== null || durable.saved(id) === null)
 
@@ -396,7 +424,14 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
     return startVia({ ...bare, structured: { ...rest, resumeId: conv } }, 'structured', i.harness, reg, null).catch(() => false)
   }
 
+  /** The request that brings `id` back, on the model it was last switched to rather than the one it started with. */
+  const onRecordedModel = async (id: string, req: BackendSpawn): Promise<BackendSpawn> => {
+    const model = await provider.modelOf?.(id).catch(() => null)
+    return model && req.structured ? { ...req, structured: { ...req.structured, model } } : req
+  }
+
   const fallBack = async (id: string, req: BackendSpawn, conv: string | null, reason: string): Promise<boolean> => {
+    req = await onRecordedModel(id, req)
     if (durable?.saved(id)?.backend.localShell === false) req = { ...req, localShell: false }
     if (await (provider.closed?.(id) ?? Promise.resolve(false)).catch(() => false)) {
       provider.onFallback?.(id, { reason: `${reason}; the session is closed — not relaunched`, resumed: false })
@@ -406,13 +441,13 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
       provider.onFallback?.(id, { reason, resumed: true, structured: true })
       return true
     }
-    if (req.localShell === false || durable?.saved(id)?.backend.localShell === false) {
+    if (terminalDenied(id, req)) {
       provider.onFallback?.(id, { reason: `${reason}; terminal fallback requires localShell`, resumed: false })
       return false
     }
     const resume =conv && provider.resumeSpawn ? await provider.resumeSpawn(req, conv).catch(() => null) : null
     let resumed = false
-    if (resume) resumed = await base.spawn({ ...resume, id }).then(() => true, () => false)
+    if (resume) resumed = await spawnTerminal({ ...resume, id }).then(() => true, () => false)
     provider.onFallback?.(id, { reason, resumed })
     return resumed
   }
@@ -450,6 +485,8 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
 
   async function startViaNow(req: BackendSpawn, route: Exclude<SpawnRoute, 'tmux'>, harness: HarnessId, reg: EngineStructured, acp: EngineAcp | null): Promise<boolean> {
     if (route === 'structured') await provider.prepare?.().catch(() => {})
+    // HARNESS.CONFIG-PELA-INTERFACE: the provider env a relayed OpenCode/Hermes child needs, read before the sync launch.
+    if (route === 'structured') await prepareHarnessProviderEnv(harness, await providerEngine())
     // F2.0b — a structured child is launched through a relay that outlives this process.
     // The asking screen's language wins (QA F2); the server's stored preference is only the fallback.
     const lang = route === 'structured' && !req.structured?.lang && provider.lang ? await provider.lang().catch(() => 'en' as const) : undefined
@@ -508,6 +545,7 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
       const resumed = saved ? await fallBack(id, req, conv, reason).catch(() => false) : false
       provider.onReattach?.(id, { ok: false, reason, resumed })
     }
+    if (saved) await prepareHarnessProviderEnv(saved.harness, await providerEngine())
     if (!saved || !rt || !reg) { await giveUp(!reg ? 'no structured driver in this build' : 'nothing to re-attach to'); return }
     const r = await reg.start({ ...saved.spawn, transport: rt }).catch((e: unknown) => ({ ok: false as const, reason: e instanceof Error ? e.message : 'start failed' }))
     if (!r.ok) { await giveUp(r.reason); return }
@@ -553,13 +591,14 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
       const req: BackendSpawn | null = l ? l.req
         : saved ? { id, cwd: saved.backend.cwd, localShell: saved.backend.localShell, argv: [], ...(saved.backend.env ? { env: saved.backend.env } : {}), ...(saved.backend.unsetEnv ? { unsetEnv: saved.backend.unsetEnv } : {}), ...(saved.backend.structured ? { structured: saved.backend.structured as BackendSpawn['structured'] } : {}) } : null
       if (!req) return { ok: false, why: 'not-structured' }
-      if (req.localShell === false || durable?.saved(id)?.backend.localShell === false) return { ok: false, why: 'no-resume' }
+      if (terminalDenied(id, req)) return { ok: false, why: 'no-resume' }
       if (req.structured?.harness === 'hermes') return { ok: false, why: 'hermes-structured-only' }
       const conv = l?.s.conversationId() ?? (await provider.conversationOf?.(id).catch(() => null)) ?? req.structured?.resumeId ?? null
       if (!conv) return { ok: false, why: 'no-conversation' }
       // MODE.EVERYWHERE — the mode it is in NOW (the chip may have changed it since the start).
       const nowMode = l?.s.mode?.()?.canonical
-      const asked: BackendSpawn = nowMode && req.structured ? { ...req, structured: { ...req.structured, mode: nowMode } } : req
+      const switched = await onRecordedModel(id, req)
+      const asked: BackendSpawn = nowMode && switched.structured ? { ...switched, structured: { ...switched.structured, mode: nowMode } } : switched
       const resume = provider.resumeSpawn ? await provider.resumeSpawn(asked, conv).catch(() => null) : null
       if (!resume) return { ok: false, why: 'no-resume' }
       // End the child FIRST and wait until it is gone: two processes must never write one conversation.
@@ -567,7 +606,7 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
       if (l) { live.delete(id); l.off(); l.s.dispose() }
       if (durable && !await durable.terminate(id).catch(() => false)) return { ok: false, why: 'still-running' }
       durable?.remove(id)
-      const ok = await base.spawn({ ...resume, id }).then(() => true, () => false)
+      const ok = await spawnTerminal({ ...resume, id }).then(() => true, () => false)
       return ok ? { ok: true } : { ok: false, why: 'spawn-failed' }
     },
     async spawn(req) {
@@ -593,7 +632,7 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
         ...(mode ? { mode } : {}),
         ...(startModes ? { startModes } : {}),
       })
-      if (req.localShell === false && route !== 'structured') throw new Error('Structured chat is unavailable for this harness or mode; terminal fallback requires localShell.')
+      if ((!profileShell() || req.localShell === false) && route !== 'structured') throw new Error('Structured chat is unavailable for this harness or mode; terminal fallback requires localShell.')
       // A FORK is never "the same request, the usual way": the TUI spawn knows nothing of it and would open a fresh
       // conversation. It goes only to a structured driver whose declaration offers `fork`; every other road — no such
       // route, an engine older than 1.18 (its declaration has no `fork`), a refused start — is a notice, not a fallback.
@@ -609,12 +648,12 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
         if (harness === 'hermes') throw new Error(HERMES_STRUCTURED_ONLY_NOTICE)
         // A refused structured start: the same request, the usual way.
       }
-      if (req.localShell === false) throw new Error('Structured chat is unavailable for this harness or mode; terminal fallback requires localShell.')
+      if (!profileShell() || req.localShell === false) throw new Error('Structured chat is unavailable for this harness or mode; terminal fallback requires localShell.')
       if (harness === 'hermes') throw new Error(HERMES_STRUCTURED_ONLY_NOTICE)
       // MODE.EVERYWHERE — the TUI argv cannot carry this mode (its CLI has no flag for it): refused in a
       // sentence, never started in another mode than the one asked for.
       if (req.modeNeedsProtocol) throw new Error(modeNeedsProtocolSentence(harness, req.modeNeedsProtocol))
-      return base.spawn(req)
+      return spawnTerminal(req)
     },
     async list() {
       if (reattaching) await reattaching

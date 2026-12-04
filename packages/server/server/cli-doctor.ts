@@ -11,6 +11,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { capabilitiesFor, resolveProfile } from './exposure'
+import { resolveRuntime } from './runtime-profile'
 import { runPreflight, allPassed } from './preflight'
 import { readNativeBind } from './native-bind'
 import { PORT, WEB_PORT } from './config'
@@ -206,6 +207,7 @@ async function runDoctor(exposed: boolean, verdictLine: boolean): Promise<boolea
     exposure: envVars.AGENTISTICS_EXPOSURE,
     allowLocalShell: envVars.AGENTISTICS_ALLOW_LOCAL_SHELL === '1',
     tls,
+    runtime: resolveRuntime(envVars).profile,
   }
   const profile = resolveProfile(env)
   const caps = capabilitiesFor(profile, env)

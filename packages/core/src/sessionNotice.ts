@@ -17,11 +17,14 @@ export interface NoticeThreadRef {
   threadId: string
 }
 
+/** What a `notice` is, said to whoever might send one back: an order sent as a notice may sit in a queue. */
+export const NOTICE_MEANING = "A notice is information that can wait for the target's next turn; an order that needs action is NOT a notice (use question)."
+
 /** The one line appended to a notice's body. Short on purpose: it is typed into a live session. */
 export function noticeInstruction(thread?: NoticeThreadRef): string {
   return thread
-    ? `${NOTICE_INSTRUCTION_MARK} If you must react, post ONE comment in its thread — agentistics_task_comment ref=${thread.taskId} threadId=${thread.threadId} — and end your turn with no chat text addressed to the user.)`
-    : `${NOTICE_INSTRUCTION_MARK} If nothing needs doing, end your turn with no chat text addressed to the user.)`
+    ? `${NOTICE_INSTRUCTION_MARK} If you must react, post ONE comment in its thread — agentistics_task_comment ref=${thread.taskId} threadId=${thread.threadId} — and end your turn with no chat text addressed to the user. ${NOTICE_MEANING})`
+    : `${NOTICE_INSTRUCTION_MARK} If nothing needs doing, end your turn with no chat text addressed to the user. ${NOTICE_MEANING})`
 }
 
 /** The notice body without its instruction line (the line is for the model, not for the person). */

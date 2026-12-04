@@ -15,7 +15,11 @@
  *            with no opt-in.
  *
  * Fail-closed: an unrecognised AGENTISTICS_EXPOSURE value resolves to `public`.
+ *
+ * The edge runtime (`runtime-profile.ts`) is always `public`. An explicit `local`/`lan` or the
+ * local-shell opt-in beside it also refuses the boot; here it merely can never widen anything.
  */
+import { RUNTIME, type RuntimeProfile } from './runtime-profile'
 
 export type ExposureProfile = 'local' | 'lan' | 'public'
 
@@ -23,6 +27,8 @@ export interface ExposureEnv {
   exposure: string | undefined
   allowLocalShell: boolean
   tls: boolean
+  /** Absent means `full`. */
+  runtime?: RuntimeProfile
 }
 
 export interface Capabilities {
@@ -47,6 +53,7 @@ export interface Capabilities {
 }
 
 export function resolveProfile(env: ExposureEnv): ExposureProfile {
+  if (env.runtime === 'edge') return 'public'
   if (env.exposure === undefined || env.exposure === '') return 'local'
   if (env.exposure === 'local' || env.exposure === 'lan' || env.exposure === 'public') return env.exposure
   return 'public' // unknown value → most restrictive
@@ -93,6 +100,7 @@ export const EXPOSURE_ENV: ExposureEnv = {
   exposure: process.env.AGENTISTICS_EXPOSURE,
   allowLocalShell: process.env.AGENTISTICS_ALLOW_LOCAL_SHELL === '1',
   tls: process.env.AGENTISTICS_TLS === '1',
+  runtime: RUNTIME,
 }
 
 export const PROFILE: ExposureProfile = resolveProfile(EXPOSURE_ENV)

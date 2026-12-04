@@ -1,13 +1,13 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { Drawer } from './Drawer'
+import { installWindowStub, type WindowStub } from '../lib/windowStub.testutil'
 
 // `useIsMobile` reads the viewport on first render; a phone-sized one, as on the session screen —
-// installed for this file only, so no other test sees a `window` that is not there.
-const g = globalThis as { window?: unknown }
-const hadWindow = 'window' in g
-beforeAll(() => { if (!hadWindow) g.window = { innerWidth: 390 } })
-afterAll(() => { if (!hadWindow) delete g.window })
+// installed for this file only (and only when the `window` already there has no viewport), then put back exactly.
+let stub: WindowStub
+beforeAll(() => { stub = installWindowStub() })
+afterAll(() => { stub.restore() })
 
 describe('Drawer', () => {
   test('closed renders nothing', () => {
