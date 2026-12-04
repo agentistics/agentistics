@@ -3312,11 +3312,11 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
           })
         }
         // The route is chat (`localChat`); the verbs that open a terminal or write the board are not.
-        const actionBody = body.value as { action?: unknown; asTask?: unknown } | null
+        const actionBody = body.value as { action?: unknown; asTask?: unknown; text?: unknown } | null
         const verbNeeds = actionBody?.action === 'prompt' && actionBody.asTask !== undefined
           ? 'localShell' : fleetActNeeds(actionBody?.action)
         // The owner's chat switch (chat-gate.ts): the verbs that open, resume, fork or send are refused while it is off.
-        if (fleetActNeedsChat(actionBody?.action) && !chatAllowed(CAPS.localChat, (await readPreferences()).chatEnabled)) {
+        if (fleetActNeedsChat(actionBody?.action, actionBody?.text) &&!chatAllowed(CAPS.localChat, (await readPreferences()).chatEnabled)) {
           return chatDisabledResponse(CORS_HEADERS)
         }
         const verbDenied = verbNeeds ? capabilityDenied(verbNeeds) : null

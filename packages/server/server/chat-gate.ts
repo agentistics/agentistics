@@ -32,15 +32,18 @@ export function chatAllowed(capable: boolean, preference: boolean | undefined): 
  *
  * READING (list, events, closed, chat, chat-stream, chat-search, attachment) is deliberately NOT here:
  * whether a switched-off chat should still show old conversations is an open question for the owner
- * (the VM-EDGE 3.1 mockup asks it). Verbs that act on a live dialog or tidy a row (approve, interrupt,
- * kill, rename, note, forget, setMode…) are not here either: they open and send nothing new.
+ * (the VM-EDGE 3.1 mockup asks it). `terminal` is here because it ends the protocol child and relaunches
+ * the same conversation as a TUI. Verbs that act on a live dialog or tidy a row (approve by option number,
+ * interrupt, kill, rename, note, forget, setMode…) are not: they open and send nothing new. An `approve`
+ * that carries FREE TEXT (the dialog's "Type something" option) is a prompt in disguise and is closed.
  */
 export const FLEET_CHAT_OPEN_VERBS: ReadonlySet<string> = new Set([
-  'prompt', 'sendNow', 'broadcast', 'resume', 'reopenFell', 'fork', 'structured',
+  'prompt', 'sendNow', 'broadcast', 'resume', 'reopenFell', 'fork', 'structured', 'terminal',
 ])
 
-/** Does this `/api/fleet/act` verb open, resume, fork or send into a conversation? */
-export function fleetActNeedsChat(action: unknown): boolean {
+/** Does this `/api/fleet/act` request open, resume, fork or send into a conversation? */
+export function fleetActNeedsChat(action: unknown, text?: unknown): boolean {
+  if (action === 'approve') return text !== undefined && text !== null && text !== ''
   return typeof action === 'string' && FLEET_CHAT_OPEN_VERBS.has(action)
 }
 

@@ -722,10 +722,10 @@ tree and file routes read and write this machine's files, and the `terminal`, `t
 
 **The owner's chat switch (`chatEnabled=false`)** also closes the verbs that open or continue a
 conversation — `/api/fleet/new`, `/spawn`, `/nay`, the upload `POST /api/fleet/attach`, and `act`
-`prompt`/`sendNow`/`broadcast`/`resume`/`reopenFell`/`fork`/`structured` — with 403 `chat_disabled`,
+`prompt`/`sendNow`/`broadcast`/`resume`/`reopenFell`/`fork`/`structured`/`terminal`, plus an `approve` carrying free text — with 403 `chat_disabled`,
 in every profile; reading stays (an open question for the owner). It only ever narrows `localChat`.
 The `/api/fleet/input` upgrade also returns `chat_disabled` when `localShell` permits it; otherwise the capability guard refuses it first.
-Approve, interrupt, kill and rename remain available. Kill preserves an owed relay without sending it when chat is disabled or when its terminal successor requires `localShell`; the reason is logged.
+Approve by option number, interrupt, kill and rename remain available. When chat is disabled, or a terminal successor requires `localShell`, a kill withholds the owed relay, copies it to the task as a comment (or the notification bell when there is no task), logs the reason, and never re-sends it to the successor.
 
 **The preferences document is two things.** `PUT /api/preferences` carried no capability, so on a
 `public` instance a visitor could rewrite the host's configuration. `preferences-scope.ts` classifies
@@ -735,12 +735,13 @@ whole document).
 
 | Group | Fields |
 |---|---|
-| `host` (needs `localShell` to change) | `delivery`, `handoffConfig`, `checkin`, `checkinDefaults`, `briefingAutoInstall`, `cloud`, `scanRoots`, `telemetryEnabled`, `telemetryNoticeDismissed`, `delegation`, `acpHarnesses`, `chatWorkingDir`, `chatMcpEnabled`, `chatEnabled`, `chatModel`, `chatHarness`, `chatEffort`, `chatResponder`, `opencodePlan`, `billing`, `shellEnabled`, `browserEnabled`, `browserHomeUrl`, `away`, `experimental`, `envBackend`, `envBackendChosenAt`, `envBackendOfferedFor`, `editorEnabled`, `autoSwitchAccounts`, `archiveMode`, `archiveSessions`, `sessionPollMs`, `backup`, `sessionPresets`, and any key the table does not list |
-| `ui` (writable everywhere) | `customLayout`, `monthlyBudgetUSD`, `cardOrder`, `lang`, `theme`, `currency`, `textScale`, `cardPrecision`, `chatSoundEnabled`, `chatSoundId`, `chatLabel`, `taskMessageSuggestions`, `editorAutosave`, `installDismissed`, `pinnedSessions`, `mutedSessions`, `sessionGroups`, `idleSessions`, `dismissedHealth`, `notificationSettings`, `nayMotion`, `tagsLayout`, `galleryView`, `galleryScope`, `skillFormat`, `pricingGroupBy`, `accessibility`, `ui`, `comparisons`, `sessionView`, `finishedTasks`, `mouse`, `tuiTheme`, `tuiKeys` |
+| `host` (needs `localShell` to change) | `delivery`, `handoffConfig`, `checkin`, `checkinDefaults`, `briefingAutoInstall`, `cloud`, `scanRoots`, `telemetryEnabled`, `telemetryNoticeDismissed`, `delegation`, `acpHarnesses`, `chatWorkingDir`, `chatMcpEnabled`, `chatEnabled`, `chatModel`, `chatHarness`, `chatEffort`, `chatResponder`, `opencodePlan`, `billing`, `shellEnabled`, `browserEnabled`, `browserHomeUrl`, `away`, `experimental`, `envBackend`, `envBackendChosenAt`, `envBackendOfferedFor`, `editorEnabled`, `autoSwitchAccounts`, `archiveMode`, `archiveSessions`, `sessionPollMs`, `backup`, `sessionPresets`, `mutedSessions`, `sessionGroups`, `finishedTasks`, and any key the table does not list |
+| `ui` (writable everywhere) | `customLayout`, `monthlyBudgetUSD`, `cardOrder`, `lang`, `theme`, `currency`, `textScale`, `cardPrecision`, `chatSoundEnabled`, `chatSoundId`, `chatLabel`, `taskMessageSuggestions`, `editorAutosave`, `installDismissed`, `pinnedSessions`, `idleSessions`, `dismissedHealth`, `notificationSettings`, `nayMotion`, `tagsLayout`, `galleryView`, `galleryScope`, `skillFormat`, `pricingGroupBy`, `accessibility`, `ui`, `comparisons`, `sessionView`, `mouse`, `tuiTheme`, `tuiKeys` |
 
-Exceptions within `ui`: `muteWorkers` (worker notifications), `sessionRoles` (role migration),
-`forgottenSessionRows` (fleet filtering) and `floatingPanels` (identity migration) are read by the
-host. Both preference routes refuse changes to these fields without `localShell`.
+Exceptions within `ui`: `muteWorkers` (worker notifications), `sessionRoles` (role migration) and
+`forgottenSessionRows` (fleet filtering) are read by the host. Both preference routes refuse changes
+to these fields without `localShell`. `floatingPanels` stays writable: its only host consumer, the
+identity migration, just renames keys.
 
 **The profile is the floor of the terminal policy.** The structured backend refuses a tmux spawn
 whenever `CAPS.localShell` is off, whatever `BackendSpawn.localShell` says (a request may only narrow

@@ -109,12 +109,23 @@ describe('public: PUT /api/preferences', () => {
     expect((await put(s, '/api/preferences', { ui: { taskBoard: 'a' } })).status).toBe(403)
     expect((await put(s, '/api/user-prefs', { muteWorkers: false })).status).toBe(403)
     expect((await put(s, '/api/user-prefs', { sessionRoles: { a: 'leader' } })).status).toBe(403)
-    expect((await put(s, '/api/user-prefs', { floatingPanels: { v: 1 } })).status).toBe(403)
+    expect((await put(s, '/api/user-prefs', { floatingPanels: { v: 1 } })).status).toBe(200)
     expect((await put(s, '/api/preferences', { ui: { muteWorkers: true, forgottenSessionRows: ['x'] } })).status).toBe(403)
     expect((await put(s, '/api/user-prefs', { muteWorkers: true })).status).toBe(200)
     expect((await put(s, '/api/user-prefs', { taskBoard: 'b' })).status).toBe(200)
     expect((await put(s, '/api/preferences', { ui: { muteWorkers: true, taskBoard: 'c' } })).status).toBe(200)
     expect(stored(s).ui).toEqual({ muteWorkers: true, taskBoard: 'c' })
+  }, 60_000)
+
+  test('mutedSessions, sessionGroups and finishedTasks are host policy through both preference routes', async () => {
+    const s = await boot('public', { ...SEED, mutedSessions: ['a'], sessionGroups: [], finishedTasks: [] })
+    for (const patch of [{ mutedSessions: ['a', 'b'] }, { sessionGroups: [{ id: 'g', name: 'x', members: [] }] }, { finishedTasks: ['x'] }]) {
+      expect((await put(s, '/api/preferences', patch)).status, JSON.stringify(patch)).toBe(403)
+    }
+    expect((await put(s, '/api/user-prefs', { mutedSessions: ['a', 'b'] })).status).toBe(403)
+    expect((await put(s, '/api/user-prefs', { sessionGroups: [{ id: 'g', name: 'x', members: [] }] })).status).toBe(403)
+    expect((await put(s, '/api/user-prefs', { mutedSessions: ['a'] })).status).toBe(200)
+    expect(stored(s)).toMatchObject({ mutedSessions: ['a'], sessionGroups: [], finishedTasks: [] })
   }, 60_000)
 })
 
@@ -145,11 +156,18 @@ for (const profile of ['public', 'local'] as const) {
       await closed(await fetch(`${s.base}/api/fleet/attach`, { method: 'POST', body: form, headers: { 'X-Agentistics-Request': '1' } }))
     }, 60_000)
 
-    test('act: prompt, sendNow, broadcast, resume, reopenFell, fork, structured', async () => {
+    test('act: prompt, sendNow, broadcast, resume, reopenFell, fork, structured, terminal', async () => {
       const s = await boot(profile, SEED)
-      for (const action of ['prompt', 'sendNow', 'broadcast', 'resume', 'reopenFell', 'fork', 'structured']) {
+      for (const action of ['prompt', 'sendNow', 'broadcast', 'resume', 'reopenFell', 'fork', 'structured', 'terminal']) {
         await closed(await post(s, '/api/fleet/act', { action, id: 'nobody', ids: ['nobody'], text: 'hi' }))
       }
+    }, 60_000)
+
+    test('act approve: free text is refused, an option number is not', async () => {
+      const s = await boot(profile, SEED)
+      await closed(await post(s, '/api/fleet/act', { action: 'approve', id: 'nobody', choice: 3, text: 'run this instead' }))
+      const res = await post(s, '/api/fleet/act', { action: 'approve', id: 'nobody', choice: 1 })
+      expect((await res.json() as { message?: string }).message).not.toBe('chat_disabled')
     }, 60_000)
 
     if (profile === 'local') test('terminal input upgrade is refused while chat is off', async () => {

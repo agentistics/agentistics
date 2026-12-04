@@ -11,12 +11,13 @@ describe('classification', () => {
   test('the host fields a visitor must never write are host', () => {
     for (const k of ['scanRoots', 'archiveMode', 'handoffConfig', 'chatEnabled', 'shellEnabled', 'browserEnabled', 'editorEnabled', 'chatWorkingDir', 'chatMcpEnabled',
       'backup', 'cloud', 'sessionPresets', 'away', 'autoSwitchAccounts', 'acpHarnesses', 'delegation', 'checkin', 'checkinDefaults', 'delivery', 'experimental',
-      'envBackend', 'telemetryEnabled', 'briefingAutoInstall', 'sessionPollMs', 'browserHomeUrl', 'chatResponder', 'billing', 'chatHarness', 'chatModel', 'chatEffort', 'opencodePlan']) {
+      'envBackend', 'telemetryEnabled', 'briefingAutoInstall', 'sessionPollMs', 'browserHomeUrl', 'chatResponder', 'billing', 'chatHarness', 'chatModel', 'chatEffort', 'opencodePlan',
+      'mutedSessions', 'sessionGroups', 'finishedTasks']) {
       expect(scopeOf(k), k).toBe('host')
     }
   })
   test('how a person reads the product stays writable', () => {
-    for (const k of ['lang', 'theme', 'currency', 'textScale', 'customLayout', 'cardOrder', 'pinnedSessions', 'sessionGroups', 'ui', 'accessibility', 'sessionView']) {
+    for (const k of ['lang', 'theme', 'currency', 'textScale', 'customLayout', 'cardOrder', 'pinnedSessions', 'ui','accessibility', 'sessionView']) {
       expect(scopeOf(k), k).toBe('ui')
     }
   })
@@ -68,8 +69,11 @@ describe('changedHostKeys', () => {
     expect(changedHostKeys(current, { ...current })).toEqual([])
   })
   test('all ui subkeys consumed by the host require localShell', () => {
-    for (const key of ['sessionRoles', 'forgottenSessionRows', 'floatingPanels']) {
+    for (const key of ['sessionRoles', 'forgottenSessionRows']) {
       expect(changedHostKeys({}, { ui: { [key]: { value: 1 } } })).toEqual([`ui.${key}`])
     }
+  })
+  test("ui.floatingPanels is a visitor's own layout, not host policy", () => {
+    expect(changedHostKeys({}, { ui: { floatingPanels: { v: 1 } } })).toEqual([])
   })
 })

@@ -20,8 +20,15 @@ test('turning it off works even where the capability allows it', () => {
 })
 
 test('the fleet verbs that open, resume, fork or send are the ones the switch closes', () => {
-  for (const v of ['prompt', 'sendNow', 'broadcast', 'resume', 'reopenFell', 'fork', 'structured']) expect(fleetActNeedsChat(v), v).toBe(true)
-  expect([...FLEET_CHAT_OPEN_VERBS].sort()).toEqual(['broadcast', 'fork', 'prompt', 'reopenFell', 'resume', 'sendNow', 'structured'])
+  for (const v of ['prompt', 'sendNow', 'broadcast', 'resume', 'reopenFell', 'fork', 'structured', 'terminal']) expect(fleetActNeedsChat(v), v).toBe(true)
+  expect([...FLEET_CHAT_OPEN_VERBS].sort()).toEqual(['broadcast', 'fork', 'prompt', 'reopenFell', 'resume', 'sendNow', 'structured', 'terminal'])
+})
+
+test('an approve with free text is a prompt; an approve by option number is not', () => {
+  expect(fleetActNeedsChat('approve', 'do something else')).toBe(true)
+  expect(fleetActNeedsChat('approve', 7)).toBe(true)
+  for (const t of [undefined, null, '']) expect(fleetActNeedsChat('approve', t), String(t)).toBe(false)
+  expect(fleetActNeedsChat('kill', 'x')).toBe(false)
 })
 
 test('verbs that open and send nothing new are not closed (reading and tidying stay)', () => {
