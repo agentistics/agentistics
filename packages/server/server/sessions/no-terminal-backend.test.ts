@@ -12,8 +12,7 @@ import type {
   EngineStructured, HarnessChatDelta, StructuredSession, StructuredSpawn, StructuredExit,
 } from '@agentistics/engine-api'
 import { structuredRegistry } from '@agentistics/engine-api'
-import { noTerminalBackend } from './no-terminal-backend'
-import { baseBackendFor, __setSessionBackendForTest, resolveBackend } from './index'
+import { noTerminalBackend, baseBackendFor, __setSessionBackendForTest, resolveBackend } from './index'
 import { withStructured, type StructuredProvider } from './structured-backend'
 import { structuredIntentOf } from './structured-route'
 import { createSessionsPoller } from './sessions-host'
