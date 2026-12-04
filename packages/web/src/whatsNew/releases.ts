@@ -27,6 +27,16 @@ export const RELEASES: Record<string, ReleaseNotes> = {
     }],
     fixes: [],
   },
+  '2.251.0': {
+    features: [{
+      pt: 'Na tela de Contas, instalar e desinstalar assistentes agora fica na seção "Harnesses", junto de "Adicionar conta", e não mais no topo da tela.',
+      en: 'On the Accounts screen, installing and uninstalling assistants now lives in a "Harnesses" section next to "Add account", no longer at the top of the screen.',
+    }],
+    fixes: [{
+      pt: 'O popup "Uso dos planos" deixou de listar contas de assistentes que não estão instalados.',
+      en: 'The "Plan usage" popup no longer lists accounts of assistants that are not installed.',
+    }],
+  },
   '2.250.0': { features: [{ pt: 'Após um aviso, o Agentistics conta anonimamente as telas e comandos usados e os blocos de 5 minutos de atividade. Em Preferências você pode ver o envio, desligar a contagem ou apagar seus dados.', en: 'After a notice, Agentistics anonymously counts screens and commands used and 5-minute activity blocks. In Preferences you can inspect the upload, turn counting off or erase your data.' }], fixes: [] },
   '2.248.4': {
     features: [],

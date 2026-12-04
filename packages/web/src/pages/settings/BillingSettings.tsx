@@ -66,6 +66,8 @@ import {
 } from './accountBilling'
 import { createAccountMutator } from './accountMutations'
 import AddAccount from './AddAccount'
+import { AccountsHarnesses } from './AccountsHarnesses'
+import type { HarnessChatStatus } from '../../hooks/useChatHarnesses'
 import OpenCodeProviders from './OpenCodeProviders'
 import { addErrorText } from './addAccountLogic'
 import { accountLabelKey, fmtWhen, usePlanLimits } from '../../lib/planLimits'
@@ -100,7 +102,7 @@ export default function BillingSettings() {
 /** The anchor `/usage#contas` (and every old "adjust limits" / "manage plans" link) lands on. */
 export const ACCOUNTS_ANCHOR = 'contas'
 
-export function BillingAccountsPanel({ catalog }: { catalog?: readonly { id: string; installed: boolean }[] } = {}) {
+export function BillingAccountsPanel({ catalog, onCatalogChanged }: { catalog?: readonly HarnessChatStatus[]; /** Given, the "Harnesses" section (install / uninstall) is drawn beside "Add account". */ onCatalogChanged?: () => void } = {}) {
   const ctx = useOutletContext<AppContext>()
   const pt = ctx.lang === 'pt'
   const isMobile = useIsMobile()
@@ -455,6 +457,7 @@ export function BillingAccountsPanel({ catalog }: { catalog?: readonly { id: str
           onClose={() => { setRelogin(null); reloadAccounts() }} onDone={() => reloadAccounts()} />
       )}
       <AddAccount lang={ctx.lang} harnesses={harnesses} catalog={catalog} onBound={reloadAccounts} />
+      {onCatalogChanged && catalog && <AccountsHarnesses lang={ctx.lang} catalog={catalog} onChanged={onCatalogChanged} />}
       <OpenCodeProviders lang={ctx.lang} show={harnesses.includes('opencode')} onChanged={reloadAccounts} />
       {removeError && <div role="alert" style={{ margin: '0 0 10px', fontSize: 12, color: 'var(--accent-red)' }}>{removeError}</div>}
 
