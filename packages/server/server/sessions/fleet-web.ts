@@ -959,7 +959,7 @@ async function runFleetActionOnce(
         return { ok, message: ok ? cliStrings(lang).sessKilled(name) : cliStrings(lang).sessKillUnconfirmed(name) }
       }
       if (!host.killSession) return { ok: false, message: s.sessionsNoHost }
-      return await host.killSession(req.id, req.force === true)
+      return await host.killSession(req.id, req.force === true, access)
     // Only a NATIVE session has a store to archive or delete from (`native-fleet.ts`); any other id is
     // refused in words rather than reaching a host verb that does not exist.
     case 'archive':
@@ -1374,6 +1374,8 @@ export interface FleetNewOptions {
      * so a client reading an older server still parses; absent reads as `table`.
      */
     modelsSource?: 'cli' | 'table'
+    /** Account selected by the same routing rule as a new session, or null for the default root. */
+    modelsAccount?: string | null
     /** The picker must also accept a typed id — true exactly when the list is the table. */
     modelFreeText?: boolean
     /**
@@ -1429,7 +1431,7 @@ export interface FleetNewOptions {
 /** How long the wizard waits on anything but the harness list itself. */
 const NEW_OPTIONS_BUDGET_MS = 3_000
 
-export async function readNewOptions(lang: CliLang, query: string, disk?: string): Promise<FleetNewOptions> {
+export async function readNewOptions(lang: CliLang, query: string, disk?: string, account?: string, accountHarness?: string): Promise<FleetNewOptions> {
   const s = controlStrings(lang)
   try {
     const host = await hostFor(lang)
@@ -1456,9 +1458,9 @@ export async function readNewOptions(lang: CliLang, query: string, disk?: string
     )))
     // The models each harness offers HERE — its own list where it publishes one, the verified
     // table where it does not. Never waits on a command (`agy models` goes to the network).
-    const { modelCatalog } = await import('../model-catalog')
-    const catalogs = new Map(await Promise.all(harnesses.map(async h =>
-      [h.id, await bounded(modelCatalog(h.id as HarnessId), NEW_OPTIONS_BUDGET_MS, undefined)] as const,
+    const { accountModelCatalog } = await import('../model-catalog')
+    const catalogs = new Map(await Promise.all(HARNESS_ORDER.map(async id =>
+      [id, await bounded(accountModelCatalog(id, id === accountHarness ? account : undefined), NEW_OPTIONS_BUDGET_MS, undefined)] as const,
     )))
     // An EMPTY list with a reason is a fault the wizard must say out loud — see `harnessNotice`.
     const notice = harnesses.length === 0 ? host.harnessNotice?.() : undefined
@@ -1480,7 +1482,8 @@ export async function readNewOptions(lang: CliLang, query: string, disk?: string
         return {
           id: h.id,
           label: h.label,
-          ...catalogFields(h.modelSuggestions, catalogs.get(h.id)),
+          ...catalogFields(h.modelSuggestions, catalogs.get(h.id as HarnessId)),
+          ...(catalogs.get(h.id as HarnessId) ? { modelsAccount: catalogs.get(h.id as HarnessId)!.account } : {}),
           ...(defaultModel ? { defaultModel } : {}),
           ...(here.modelStale && !h.defaultModel ? { defaultModelStale: true as const } : {}),
           supportsModel: h.supportsModel,

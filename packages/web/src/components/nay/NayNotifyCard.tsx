@@ -28,6 +28,9 @@
 
 import { createPortal } from 'react-dom'
 import { VaultExpiryActions } from '../vault/VaultExpiryActions'
+import { expiryTitle } from '../../lib/vaultExpiry'
+import { useVaultWatch } from '../../lib/vaultWatch'
+import { remainingMs } from '../../lib/vaultApi'
 import { cleanSize } from '../../lib/cleanPresentation'
 import { limitNoticeText } from '../../lib/planLimits'
 import { PlanLimitMeter } from '../PlanLimitMeter'
@@ -135,7 +138,8 @@ function bottomInset(isMobile: boolean): number {
 }
 
 const SAY: Record<NayAlert['kind'], { pt: string; en: string }> = {
-  'vault-expiry': { pt: 'Seu cofre vai se trancar em 5 min. Manter aberto?', en: 'Your vault locks in 5 min. Keep it open?' },
+  // Only when the countdown is not known; the live sentence is `vaultSay`.
+  'vault-expiry': { pt: 'Seu cofre vai se trancar. Manter aberto?', en: 'Your vault is about to lock. Keep it open?' },
   clean: { pt: 'Ei, a varredura está pronta.', en: 'Hey, the scan is ready.' },
   turn: { pt: 'Ei, a sessão respondeu.', en: 'Hey, the session replied.' },
   approval: { pt: 'Ei, olha essa sessão: ela pediu permissão.', en: 'Hey, look at this session: it is asking for permission.' },
@@ -236,12 +240,15 @@ export function NayNotifyCard({ lang, isMobile, rows, finishedTasks, act, fabSty
     if (el) playShock(el, prefersReducedMotion())
   }, [shock, pathname])
 
-  // The wait is live: re-rendered every 30 s while a card is up.
+  // The wait is live: re-rendered every 30 s while a card is up — every second for the vault's countdown.
   useEffect(() => {
     if (!alert) return
-    const t = window.setInterval(() => tick(n => n + 1), 30_000)
+    const t = window.setInterval(() => tick(n => n + 1), vault ? 1000 : 30_000)
     return () => window.clearInterval(t)
-  }, [alert])
+  }, [alert, vault])
+  const vaultWatch = useVaultWatch(vault)
+  const vaultLeft = remainingMs(vaultWatch.autoLockInMs, vaultWatch.at, Date.now())
+  const vaultSay = vault && vaultLeft !== null ? `${expiryTitle(vaultLeft, pt)}. ${pt ? 'Manter aberto?' : 'Keep it open?'}` : null
 
   /*
    * IT LEAVES BY ITSELF after the chosen time (5 s by default), and a REGRESSIVE BAR along its foot
@@ -441,7 +448,7 @@ export function NayNotifyCard({ lang, isMobile, rows, finishedTasks, act, fabSty
 
   const limitText = alert.limit ? limitNoticeText(alert.limit, lang) : null
   const ck = alert.checkin
-  const say = limitText ? limitText.title : ck ? (ck.summary ? summaryTitle(lang) : needsTitle(ck.items.length, lang)) : SAY[alert.kind][lang]
+  const say = limitText ? limitText.title : ck ? (ck.summary ? summaryTitle(lang) : needsTitle(ck.items.length, lang)) : vaultSay ?? SAY[alert.kind][lang]
   const chip = STATE_CHIP[alert.kind]
   const harnessLabel = alert.harness ? (HARNESS_LABELS[alert.harness as HarnessId] ?? alert.harness) : null
   const harnessColor = alert.harness ? (HARNESS_COLORS[alert.harness as HarnessId] ?? 'var(--text-tertiary)') : null

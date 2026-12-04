@@ -28,12 +28,46 @@ export function planTmuxLiteral(id: string, text: string): { load: string[]; pas
   }
 }
 
-export function planTmuxLaunch(argv: string[], dir: string, nonce: string): {
+/** How long the launcher waits for the key buffer (polls every 50 ms), and when the backend drops an unclaimed one. */
+export const SECRET_BUFFER_WAIT_POLLS = 200
+export const SECRET_BUFFER_DROP_MS = 15_000
+
+export function planTmuxLaunch(argv: string[], dir: string, nonce: string, secretEnv?: Readonly<Record<string, string>>, socket: string = TMUX_SOCKET): {
   argv: string[]
   file?: { path: string; text: string }
+  /** The provider keys, carried in a tmux BUFFER (server memory) loaded through stdin after the session exists. */
+  secretBuffer?: { name: string; load: string[]; stdin: string; drop: string[] }
 } {
-  if (!needsPayloadTransport(argv)) return { argv }
+  // HARNESS.CONFIG-PELA-INTERFACE (r9): a provider key for an OpenCode/Hermes pane is NEVER written to disk, never
+  // rides tmux `-e` (visible in `ps`) nor an argv. The launcher on disk carries only a buffer NAME; the backend
+  // loads the `export` lines into that tmux buffer through STDIN (`load-buffer -`, the same transport
+  // `planTmuxLiteral` uses) once the session exists; the launcher reads it into shell memory, deletes it, and
+  // execs the harness — so the keys exist only in tmux's memory for that moment and then in the child's env.
+  // A name that is not a variable, or a value with a line break, is dropped rather than half-written.
+  const exports = Object.entries(secretEnv ?? {})
+    .filter(([k, v]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k) && !/[\n\r\0]/.test(v))
+    .map(([k, v]) => `export ${k}=${quote(v)}\n`).join('')
+  if (!exports && !needsPayloadTransport(argv)) return { argv }
   const path = join(dir, `launch-${nonce}.sh`)
+  if (exports) {
+    const name = `agentop-env-${nonce.replace(/[^A-Za-z0-9-]/g, '')}`
+    const t = `tmux -L ${quote(socket)}`
+    const fetch = [
+      'i=0',
+      `while ! b=$(${t} show-buffer -b ${name} 2>/dev/null); do`,
+      `  i=$((i+1)); if [ "$i" -ge ${SECRET_BUFFER_WAIT_POLLS} ]; then b=; echo 'agentistics: the provider keys did not arrive; starting without them' >&2; break; fi`,
+      '  sleep 0.05',
+      'done',
+      `${t} delete-buffer -b ${name} 2>/dev/null`,
+      'eval "$b"',
+      'unset b i',
+    ].join('\n')
+    return {
+      argv: ['/bin/sh', path],
+      file: { path, text: `#!/bin/sh\nrm -f -- "$0"\n${fetch}\nexec ${argv.map(quote).join(' ')}\n` },
+      secretBuffer: { name, load: ['-L', socket, 'load-buffer', '-b', name, '-'], stdin: exports, drop: ['-L', socket, 'delete-buffer', '-b', name] },
+    }
+  }
   // exec preserves the pane pid, signals, terminal and exit status. The script is data on disk;
   // tmux only sees /bin/sh and its short path, never the payload, even for first-message channels.
   // The launcher deletes itself before anything else: the shell already holds the open file, so the

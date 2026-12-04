@@ -150,8 +150,10 @@ async function readCopilotIdentity(file: string): Promise<AccountIdentity> {
 }
 
 export { ISOLATION_ENV }
+/** The server's own `CLAUDE_CONFIG_DIR` when it really names the default login (never one of our account roots). */
+export const inheritedClaudeConfigDir = (): string | undefined => defaultClaudeConfigDir(process.env, AGENTISTICS_DATA_DIR)
 const DEFAULT_ROOTS: Record<HarnessId, () => string> = {
-  claude: () => defaultClaudeConfigDir(process.env, AGENTISTICS_DATA_DIR) ?? join(homedir(), '.claude'),
+  claude: () => inheritedClaudeConfigDir() ?? join(homedir(), '.claude'),
   codex: () => process.env.CODEX_HOME ?? join(homedir(), '.codex'),
   copilot: () => process.env.COPILOT_HOME ?? join(homedir(), '.copilot'),
   gemini: () => process.env.GEMINI_CLI_HOME ?? join(homedir(), '.gemini'),

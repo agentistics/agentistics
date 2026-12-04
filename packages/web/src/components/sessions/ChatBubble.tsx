@@ -38,8 +38,7 @@ import remarkBreaks from 'remark-breaks'
 import { ArrowUpRight, Info, Check, ChevronDown, Clock, Copy, CornerUpLeft, Ellipsis, ExternalLink, Forward, Image as ImageIcon, KeyRound, Link2, ListChecks, Loader, Mic, User, Workflow } from 'lucide-react'
 import { HARNESS_COLORS, HARNESS_LABELS } from '../../lib/harness'
 import { loadClosedFleet, useFleet } from '../../lib/fleet'
-import { surfaceTurnText, parseSystemEvent, isRenameEcho, systemEventLine, systemEventTitle, systemEventSender, noticeReplyLabel, type SystemEvent } from '../../lib/systemEvent'
-import { Disclosure } from '../Disclosure'
+import { surfaceTurnText, parseSystemEvent, isRenameEcho, systemEventLine, systemEventTitle, systemEventSender, type SystemEvent } from '../../lib/systemEvent'
 import type { ChatTaskEnd } from '@agentistics/core'
 import { chatNote, type ChatNoteTab } from '../../lib/chatNote'
 import { openArtifacts } from '../../lib/artifactsStore'
@@ -146,6 +145,8 @@ export interface ChatTurn {
 
 export interface ChatBubbleProps {
   turn: ChatTurn
+  /** Only on a notice from another session: what it set off, drawn inside its card. */
+  reaction?: ReactNode
   /** Session id for assistant-viewed Codex images, served by the transcript-bound route. */
   sessionId?: string
   cwd?: string
@@ -1339,7 +1340,7 @@ function ShellRunBlock({ run, pt }: { run: NonNullable<ChatTurn['shell']>; pt: b
 }
 
 /** A message agentistics injected: one compact row, full text on click. No bubble, no echo chrome. */
-export function SystemEventRow({ event, pt, sessionId, titleOf, senderSessionId, at, defaultOpen = false, open: controlledOpen, onOpenChange }: { event: SystemEvent; pt: boolean; sessionId?: string; titleOf?: (id: string) => string | undefined; senderSessionId?: string; at?: string | number; defaultOpen?: boolean; open?: boolean; onOpenChange?: (open: boolean) => void }) {
+export function SystemEventRow({ event, pt, sessionId, titleOf, senderSessionId, at, defaultOpen = false, open: controlledOpen, onOpenChange, reaction }: { event: SystemEvent; pt: boolean; sessionId?: string; titleOf?: (id: string) => string | undefined; senderSessionId?: string; at?: string | number; defaultOpen?: boolean; open?: boolean; onOpenChange?: (open: boolean) => void; /** What the session did after a notice — read inside the card, never in the conversation. */ reaction?: ReactNode }) {
   const [innerOpen, setInnerOpen] = useState(defaultOpen)
   const open = controlledOpen ?? innerOpen
   const setOpen = (v: boolean) => { if (controlledOpen === undefined) setInnerOpen(v); onOpenChange?.(v) }
@@ -1368,6 +1369,10 @@ export function SystemEventRow({ event, pt, sessionId, titleOf, senderSessionId,
             {stamp && <time dateTime={new Date(at!).toISOString()} title={stamp.full} style={{ fontSize: 10.5, color: 'var(--text-tertiary)' }}>{stamp.label}</time>}
           </div>}
           <div className="ag-chat-md"><ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]} components={codeCopyComponents(pt)}>{event.body || (pt ? '(sem texto)' : '(no text)')}</ReactMarkdown></div>
+          {reaction && <div data-notice-reply="" style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--border-subtle)' }}>
+            <div style={{ fontSize: 10.5, color: 'var(--text-tertiary)', marginBottom: 4 }}>{pt ? 'Reação ao aviso' : 'Reaction to the notice'}</div>
+            {reaction}
+          </div>}
         </div>
       )}
     >
@@ -1386,30 +1391,7 @@ export function SystemEventRow({ event, pt, sessionId, titleOf, senderSessionId,
   )
 }
 
-/**
- * The session's own reaction to a notice from another session, folded under the "Aviso" row: it is not an
- * answer to the person (owner, 27/11). `fold=false` renders the children untouched.
- */
-export function NoticeReplyFold({ fold, pt, panelId, children }: { fold: boolean; pt: boolean; panelId: string; children: ReactNode }) {
-  const [open, setOpen] = useState(false)
-  if (!fold) return <>{children}</>
-  return (
-    <div data-notice-reply="" style={{ margin: '0 0 4px' }}>
-      <Disclosure
-        open={open}
-        onToggle={() => setOpen(v => !v)}
-        panelId={panelId}
-        panelLabel={noticeReplyLabel(pt)}
-        buttonStyle={{ width: 'auto', padding: '2px 6px', color: 'var(--text-tertiary)', fontSize: 12 }}
-        header={chevron => <>{chevron}<span>{noticeReplyLabel(pt)}</span></>}
-      >
-        {children}
-      </Disclosure>
-    </div>
-  )
-}
-
-export function FleetSystemEventRow({ event, lang, at }: { event: SystemEvent; lang: ChatBubbleProps['lang']; at?: string | number }) {
+export function FleetSystemEventRow({ event, lang, at, reaction }: { event: SystemEvent; lang: ChatBubbleProps['lang']; at?: string | number; reaction?: ReactNode }) {
   const { fleet, loading } = useFleet(lang)
   const sender = event.sender ? systemEventSender(fleet.rows, event.sender) : undefined
   // The shared stream starts with active rows. Ask its existing history loader for ended senders.
@@ -1417,7 +1399,7 @@ export function FleetSystemEventRow({ event, lang, at }: { event: SystemEvent; l
     if (event.sender && !sender && !loading) loadClosedFleet()
   }, [event.sender, sender, loading])
   const titleOf = useCallback(() => sender?.title || undefined, [sender?.title])
-  return <SystemEventRow event={event} pt={lang === 'pt'} titleOf={titleOf} senderSessionId={sender?.id} at={at} />
+  return <SystemEventRow event={event} pt={lang === 'pt'} titleOf={titleOf} senderSessionId={sender?.id} at={at} reaction={reaction} />
 }
 
 export const ChatBubble = memo(function ChatBubble(props: ChatBubbleProps) {
@@ -1426,7 +1408,7 @@ export const ChatBubble = memo(function ChatBubble(props: ChatBubbleProps) {
   // Only the confirmed turn says the rename happened. Queued commands keep their delivery status.
   const event = parsed?.kind === 'rename' && (props.awaiting || props.turn.pending) ? null : parsed
   if (event) return event.sender
-    ? <FleetSystemEventRow event={event} lang={props.lang} at={props.turn.at} />
+    ? <FleetSystemEventRow event={event} lang={props.lang} at={props.turn.at} reaction={props.reaction} />
     : <SystemEventRow event={event} pt={props.lang === 'pt'} sessionId={props.sessionId} />
   const surfaceText = props.turn.role === 'user' ? surfaceTurnText(props.turn.text) : null
   if (surfaceText !== null) return <ChatBubbleInner {...props} surfaceSubmitted turn={{ ...props.turn, text: surfaceText }} />

@@ -23,6 +23,8 @@ export interface HarnessPickerOption {
   /** A missing harness with no integrated installer: `docUrl` is the official page, shown as "Como instalar". */
   canInstall?: boolean
   docUrl?: string
+  /** An installed harness the app can remove: its chip then carries "Desinstalar" where a missing one carries "Instalar". */
+  canUninstall?: boolean
 }
 
 /**
@@ -60,6 +62,7 @@ export interface HarnessPickerProps {
   notice?: string
   onRetry?: () => void
   onInstall?: (id: string) => void
+  onUninstall?: (id: string) => void
   /** PLAN.LIMITS: each harness's plan windows (`usePlanLimits`). The chip keeps its shape; the one
    *  with most room wears a small "mais folga" tag, and hovering a chip shows its windows. */
   planLimits?: readonly PlanLimits[] | null
@@ -67,7 +70,7 @@ export interface HarnessPickerProps {
   now?: number
 }
 
-export function HarnessPicker({ lang, harnesses, value, onChange, notice, onRetry, onInstall, planLimits, now = Date.now() }: HarnessPickerProps) {
+export function HarnessPicker({ lang, harnesses, value, onChange, notice, onRetry, onInstall, onUninstall, planLimits, now = Date.now() }: HarnessPickerProps) {
   const pt = lang === 'pt'
   const roomiest = planLimits ? mostRoom(planLimits, now) : null
   const known = (harnesses ?? []).filter(h => h.installed !== false).map(h => h.id)
@@ -123,7 +126,7 @@ export function HarnessPicker({ lang, harnesses, value, onChange, notice, onRetr
             key={h.id}
             type="button"
             title={missing ? (pt ? `${name} não está instalado — clique para instalar` : `${name} is not installed — click to install`) : undefined}
-            onClick={howTo ? undefined : () => (missing ? onInstall?.(h.id) : onChange(h.id))}
+            onClick={howTo ? undefined : () => (missing ? onInstall?.(h.id) : h.canUninstall && onUninstall ? onUninstall(h.id) : onChange(h.id))}
             onMouseEnter={peek} onFocus={peek}
             onMouseLeave={() => setHover(null)} onBlur={() => setHover(null)}
             data-harness-card={h.id}
@@ -154,6 +157,11 @@ export function HarnessPicker({ lang, harnesses, value, onChange, notice, onRetr
             {missing && (
               <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--anthropic-orange)', marginLeft: 2 }}>
                 {howTo ? (pt ? 'Como instalar' : 'How to install') : (pt ? 'Instalar' : 'Install')}
+              </span>
+            )}
+            {!missing && h.canUninstall && onUninstall && (
+              <span data-harness-uninstall style={{ fontSize: 11, fontWeight: 600, color: 'var(--accent-red)', marginLeft: 2 }}>
+                {pt ? 'Desinstalar' : 'Uninstall'}
               </span>
             )}
           </Tag>

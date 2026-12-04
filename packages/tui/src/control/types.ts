@@ -1639,7 +1639,7 @@ export interface ControlHost {
   attachSession?(id: string): Promise<AttachTicket | null>
 
   /** `force`: the person confirmed ending a session something live is using (the first press is refused with `held`). */
-  killSession?(id: string, force?: boolean): Promise<ActionResult>
+  killSession?(id: string, force?: boolean, access?: { localShell?: boolean }): Promise<ActionResult>
 
   /**
    * Stop the current turn WITHOUT ending the session.

@@ -68,17 +68,19 @@ test('requests map to actions; ids, paths and bodies only pick a catalogue name'
 test('the observer counts an answered request once, skips refusals, and throttles reads', async () => {
   const calls: { url: string; body: string }[] = []
   let status = 200
-  const target = { fetch: (async (url: unknown, init?: RequestInit) => { calls.push({ url: String(url), body: String(init?.body ?? '') }); return new Response('', { status }) }) as typeof fetch }
+  const target = { fetch: (async (url: unknown, init?: RequestInit) => { calls.push({ url: String(url), body: String(init?.body ?? '') }); return Response.json({}, { status: url === '/api/preferences' ? 200 : status }) }) as typeof fetch }
   let now = 0
   const undo = installActionObserver(target, () => now)
   const tracked = () => calls.filter(c => c.url === '/api/telemetry/track').map(c => JSON.parse(c.body).events[0].name)
-  await target.fetch('/api/fleet/new', { method: 'POST', body: '{"cwd":"/home/private"}' })
+  // A count reads the preference before it posts, so it lands a few microtasks after the request.
+  const request = async (...args: Parameters<typeof fetch>) => { await target.fetch(...args); await Bun.sleep(5) }
+  await request('/api/fleet/new', { method: 'POST', body: '{"cwd":"/home/private"}' })
   expect(tracked()).toEqual(['web.acao.sessao.criar'])
   expect(calls.filter(c => c.url === '/api/telemetry/track')[0]!.body).not.toContain('private')
-  status = 500; await target.fetch('/api/fleet/new', { method: 'POST' }); expect(tracked()).toHaveLength(1)
+  status = 500; await request('/api/fleet/new', { method: 'POST' }); expect(tracked()).toHaveLength(1)
   status = 200
-  await target.fetch('/api/fleet/tree/file?path=a'); await target.fetch('/api/fleet/tree/file?path=b')
+  await request('/api/fleet/tree/file?path=a'); await request('/api/fleet/tree/file?path=b')
   expect(tracked()).toHaveLength(2)
-  now = THROTTLE_MS; await target.fetch('/api/fleet/tree/file?path=c'); expect(tracked()).toHaveLength(3)
-  undo(); await target.fetch('/api/fleet/new', { method: 'POST' }); expect(tracked()).toHaveLength(3)
+  now = THROTTLE_MS; await request('/api/fleet/tree/file?path=c'); expect(tracked()).toHaveLength(3)
+  undo(); await request('/api/fleet/new', { method: 'POST' }); expect(tracked()).toHaveLength(3)
 })

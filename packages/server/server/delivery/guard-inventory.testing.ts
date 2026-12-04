@@ -62,6 +62,15 @@ export interface ReachInventory { base: string; writers: Record<string, string[]
  * and the re-probe's mkdtemp + two rm of its OWN private temp dir. It reaches no book (reach growth: none).
  * `web/src/lib/packPill.ts` (PACOTE.ATIVO-VIA-MCP, s-4833835c49) is one helper entry: it imports the pure
  * `anchorItemPosition` from `browserCard`, a module that already holds browser writes; it writes nothing itself.
+ *
+ * RELEASE 2.251.0 admission (2026-12-04, junction, leader decision, recorded on s-ac07e01bbb). Three helper entries, none
+ * of which calls a task or delivery store (`tasks.json` / `deliveries.json` are untouched and not on their call path):
+ * `server/sessions/model-record.ts` writes only the `model` of a managed row (`managed-sessions.json`) through
+ * `registry.patchSession`, and reads it through `readRegistry`; the module graph of `registry` reaches the book stores,
+ * but `patch` calls neither of them. `web/src/lib/voiceSounds.ts` writes nothing: it imports `getAudioContext` and the
+ * sound settings reader from `sessionNotifications` (browser storage module). `web/src/pages/settings/AccountsHarnesses.tsx`
+ * writes nothing itself: it draws `HarnessPicker` and the install/uninstall dialogs, which ask the server over HTTP and
+ * reach only the browser's event stream.
  */
 export const R3_INVENTORY_DIGEST = '8f1cbe2afc7d5091696e69187f3a273c9cf7f436d10f23a9c868596491c2654c'
 export function r3Inventory(): ReachInventory {
@@ -124,6 +133,6 @@ export function helperInventory(sources: Readonly<Record<string, string>>, base 
 /** r5 pins existing helper reuse independently; new importers must never be added to this ceiling (one admission: VOICE TRANSCRIPTION, above). */
 export function helperCeiling(): Record<string, string[]> {
   const text = readFileSync(join(import.meta.dir, 'guard-helpers.fixture.json'), 'utf8')
-  if (digest(text) !== '27e4053c5d60ee8f61faddbaf0f04c948859c433a62bfc7a9521a505e7b179d5') throw new Error('Historical raw-writer helper inventory changed: shrink only')
+  if (digest(text) !== 'd0836c1775027e2b0fdc1f7b7eab82c80d1bc50413ba50f8b9ab3cbb9b9e0838') throw new Error('Historical raw-writer helper inventory changed: shrink only')
   return JSON.parse(text)
 }

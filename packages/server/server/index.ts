@@ -1,5 +1,8 @@
 // embeddedDist is loaded inside server/sse.ts (conditional on SERVE_STATIC=1)
 
+// BEFORE EVERY OTHER IMPORT: `bun run dev` starts this file without bin/cli.ts, so the runtime
+// profile's refusal and forced flags have to happen here too (idempotent).
+import './runtime-enforce'
 // FIRST: this process is the vault's holder (SECRETS.4 §5.2) before any module below reads a secret.
 import { bootstrapServer } from './server-bootstrap'
 import { readFile } from 'node:fs/promises'
@@ -19,6 +22,7 @@ import { slimApiResponse, slimSerialized } from './data-slim'
 import { recordRequestLatency } from './flows/perf-watch'
 import { buildApiResponse, buildApiResponseForClient, buildApiResponseWithin, cachedApiResponse, buildApiResponseStream, invalidateCache, loadDataSnapshot, prepareQuickPayload, peekApiResponse, serializedData } from './data'
 import { readPreferences, writePreferences, updatePreferences, PreferencesLockTimeoutError, type Preferences } from './preferences'
+import { handlePreferencesPut } from './preferences-put-route'
 import {
   readStoredNotifications, addStoredNotification, markStoredNotificationsRead,
   dismissStoredNotification, clearStoredNotifications, type NotificationInput,
@@ -80,7 +84,7 @@ async function readLocalLiveSnapshot(sessions: SessionMeta[]): Promise<{
   }
 }
 import { CAPS, PROFILE } from './exposure'
-import { chatAllowed } from './chat-gate'
+import { chatAllowed, chatDisabledResponse, fleetActNeedsChat } from './chat-gate'
 import { shellAllowedNow } from './sessions/shell-gate'
 import { getShellOverride, setShellOverride } from './sessions/shell-override-store'
 import { editorAllowed } from './sessions/editor-gate'
@@ -1110,36 +1114,25 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
 
     if (url.pathname === '/api/preferences' && req.method === 'PUT') {
       try {
-        let body = await req.json() as Preferences
-        // ENTREGA.GARANTIDA: `delivery.ownerProof` moves only through the owner's fresh proof (vault door), so a
-        // whole-document PUT (the page echoes the document it read) can neither flip the mode nor erase it.
-        delete body.delivery
+        const body = await req.json() as Record<string, unknown>
         // A generic settings write cannot claim that the new disclosure was rendered.
         delete body.usageNoticeSeenAt
-        if (body.handoffConfig !== undefined) {
-          const { normalizeHandoffConfig } = await import('@agentistics/core')
-          body.handoffConfig = normalizeHandoffConfig(body.handoffConfig)
-        }
-        await writePreferences(body)
-        if (body.telemetryEnabled === false) await usageTelemetry.clear()
-        if (body.scanRoots !== undefined) forgetProjects()
-        // On an archive-mode change, refresh the cache and immediately persist:
-        // 'full' also mirrors raw files; any non-off mode warms a build that
-        // writes the consolidated metrics store.
-        if (body.archiveMode !== undefined) {
-          invalidateCache()
-          if (body.archiveMode === 'full') {
-            fullSync().catch(err => console.warn('[archive] post-consent sync failed:', String(err)))
-          }
-          if (body.archiveMode !== 'off') {
-            buildApiResponse().catch(err => console.warn('[archive] post-consent consolidation failed:', String(err)))
-          }
-        }
-        // Redacted on the way out too — the response is the same document the GET returns.
-        const updated = await readPreferences()
-        return new Response(JSON.stringify(updated), {
-          status: 200,
-          headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+        // A visitor of a server without `localShell` (the `public` profile) may change how the interface
+        // looks, never the host's own configuration (preferences-scope.ts holds the classification).
+        return await handlePreferencesPut(body, CORS_HEADERS, {
+          localShell: CAPS.localShell,
+          write: (patch, guard) => writePreferences(patch as Preferences, guard),
+          read: readPreferences,
+          denied: fields => {
+            void writeAudit({ action: 'capability.denied', ip: clientIp, meta: { path: url.pathname, capability: 'localShell', fields } })
+            const denied = capabilityDenied('localShell')!
+            return new Response(denied.body, { status: denied.status, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } })
+          },
+          forgetProjects,
+          invalidateCache,
+          fullSync,
+          rebuild: buildApiResponse,
+          clearTelemetry: () => usageTelemetry.clear(),
         })
       } catch (err) {
         // R4: a lock timeout is transient contention, not a bad request — a 400/500 tells the
@@ -1171,6 +1164,20 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     if (url.pathname.startsWith('/api/opencode/')) {
       const { handleOpencodeRequest } = await import('./opencode-web')
       return handleOpencodeRequest(req, CORS_HEADERS)
+    }
+
+    if (url.pathname === '/api/harness-providers' || url.pathname.startsWith('/api/harness-providers/')) {
+      const [{ handleHarnessProvidersRequest }, { verifySessionIdentity }, { useRef }] = await Promise.all([
+        import('./harness-providers-web'), import('./sessions/session-identity'), import('./vault/grants'),
+      ])
+      return handleHarnessProvidersRequest(req, {
+        hp: engine()?.harnessProviders ?? null,
+        verifySession: verifySessionIdentity,
+        resolveRef: (sessionId, ref) => useRef(sessionId, ref, { command: null, harness: 'harness-providers' }),
+        audit: input => { void writeAudit(input) },
+        ip: clientIp,
+        headers: CORS_HEADERS,
+      })
     }
 
     if (url.pathname === '/api/accounts' || url.pathname.startsWith('/api/accounts/')) {
@@ -3299,9 +3306,13 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
           })
         }
         // The route is chat (`localChat`); the verbs that open a terminal or write the board are not.
-        const actionBody = body.value as { action?: unknown; asTask?: unknown } | null
+        const actionBody = body.value as { action?: unknown; asTask?: unknown; text?: unknown } | null
         const verbNeeds = actionBody?.action === 'prompt' && actionBody.asTask !== undefined
           ? 'localShell' : fleetActNeeds(actionBody?.action)
+        // The owner's chat switch (chat-gate.ts): the verbs that open, resume, fork or send are refused while it is off.
+        if (fleetActNeedsChat(actionBody?.action, actionBody?.text) &&!chatAllowed(CAPS.localChat, (await readPreferences()).chatEnabled)) {
+          return chatDisabledResponse(CORS_HEADERS)
+        }
         const verbDenied = verbNeeds ? capabilityDenied(verbNeeds) : null
         if (verbDenied) {
           void writeAudit({ action: 'capability.denied', ip: clientIp, meta: { path: url.pathname, capability: verbNeeds } })
@@ -3369,12 +3380,40 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     // The wizard, as data: which harnesses this machine can START, where a session could start, and
     // the tasks that already exist. A GET because it asks a question and changes nothing — the
     // project search is a `q` on it, so a client can re-ask as the user types.
+    if (url.pathname === '/api/fleet/harness-models' && req.method === 'GET') {
+      const { HARNESS_ORDER } = await import('@agentistics/core')
+      const harness = url.searchParams.get('harness')
+      const account = url.searchParams.get('account') || undefined
+      if (!harness || !HARNESS_ORDER.includes(harness as typeof HARNESS_ORDER[number])) return json({ error: 'unknown_harness' }, 400)
+      const { accountModelCatalog, AccountCatalogError } = await import('./model-catalog')
+      try {
+        return json({ harness, ...await accountModelCatalog(harness as typeof HARNESS_ORDER[number], account) })
+      } catch (error) {
+        if (!(error instanceof AccountCatalogError)) throw error
+        return json({ error: error.code }, error.code === 'account_signed_out' ? 409 : 400)
+      }
+    }
     if (url.pathname === '/api/fleet/new' && req.method === 'GET') {
+      const requestedAccount = url.searchParams.get('account')
+      if (requestedAccount) {
+        const { HARNESS_ORDER } = await import('@agentistics/core')
+        const harness = url.searchParams.get('harness')
+        if (!harness || !HARNESS_ORDER.includes(harness as typeof HARNESS_ORDER[number])) return json({ error: 'unknown_harness' }, 400)
+        const { checkCatalogAccount, AccountCatalogError } = await import('./model-catalog')
+        try {
+          await checkCatalogAccount(harness as typeof HARNESS_ORDER[number], requestedAccount)
+        } catch (error) {
+          if (!(error instanceof AccountCatalogError)) throw error
+          return json({ error: error.code }, error.code === 'account_signed_out' ? 409 : 400)
+        }
+      }
       const { readNewOptions, fleetLang } = await import('./sessions/fleet-web')
       const out = await readNewOptions(
         fleetLang(url.searchParams.get('lang')),
         url.searchParams.get('q') ?? '',
         url.searchParams.get('disk') ?? undefined,
+        url.searchParams.get('account') ?? undefined,
+        url.searchParams.get('harness') ?? undefined,
       )
       return new Response(JSON.stringify(out), {
         headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
@@ -3462,12 +3501,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
       if (res) return res
     }
     if (url.pathname === '/api/fleet/nay' && req.method === 'POST') {
-      if (!chatAllowed(CAPS.localChat, (await readPreferences()).chatEnabled)) {
-        return new Response(JSON.stringify({ ok: false, message: 'chat_disabled' }), {
-          status: 403,
-          headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
-        })
-      }
+      if (!chatAllowed(CAPS.localChat, (await readPreferences()).chatEnabled)) return chatDisabledResponse(CORS_HEADERS)
       try {
         const { fleetLang } = await import('./sessions/fleet-web')
         const { startNaySession, defaultNayDeps } = await import('./sessions/nay-web')
@@ -3508,6 +3542,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     // ended at once with an empty screen (CONTAS.LOGIN r4).
 
     if (url.pathname === '/api/fleet/new' && req.method === 'POST') {
+      if (!chatAllowed(CAPS.localChat, (await readPreferences()).chatEnabled)) return chatDisabledResponse(CORS_HEADERS)
       try {
         const { runFleetSpawn, fleetLang } = await import('./sessions/fleet-web')
         const { spawnAccountStatus } = await import('./sessions/spawn-account')
@@ -3551,6 +3586,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     // One attachment: written to agentop's own directory, its PATH returned for the message. A
     // multipart body rather than JSON, so a 20 MB file is not base64-inflated by a third on the way.
     if (url.pathname === '/api/fleet/attach' && req.method === 'POST') {
+      if (!chatAllowed(CAPS.localChat, (await readPreferences()).chatEnabled)) return chatDisabledResponse(CORS_HEADERS)
       try {
         const { storeAttachment, MAX_ATTACHMENT_BYTES } = await import('./sessions/attachment-web')
         const lang = url.searchParams.get('lang') === 'pt' ? 'pt' : 'en'
@@ -3749,6 +3785,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     // relative cwd, an unknown effort and a model a harness has no flag for. The route survives for
     // the reopen, which takes no body fields at all.
     if (url.pathname === '/api/fleet/spawn' && req.method === 'POST') {
+      if (!chatAllowed(CAPS.localChat, (await readPreferences()).chatEnabled)) return chatDisabledResponse(CORS_HEADERS)
       try {
         const { reopenFellFromWeb } = await import('./sessions/spawn-web')
         const { hostForFleet, fleetLang } = await import('./sessions/fleet-web')
@@ -4265,6 +4302,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     // `localShell` being on does not stop a malicious page in the user's own browser from opening a
     // socket to localhost) and SCOPE (the session must be one this machine manages), plus the ceiling.
     if (url.pathname === '/api/fleet/input') {
+      if (!chatAllowed(CAPS.localChat, (await readPreferences()).chatEnabled)) return chatDisabledResponse(CORS_HEADERS)
       const id = url.searchParams.get('id')
       if (!id) {
         return new Response(JSON.stringify({ error: 'bad_request' }), {

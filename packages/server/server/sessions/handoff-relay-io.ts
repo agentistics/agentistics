@@ -178,7 +178,7 @@ export async function flushHandoffRelay(
   parent: ManagedSession,
   registry: readonly ManagedSession[],
   send: RelaySend,
-  io: { read?: (m: ManagedSession) => Promise<TurnsRead>; patch?: typeof patchSession; ownerMessages?: (target: string, source: ManagedSession, messages: RelayForward['owner']) => Promise<void> } = {},
+  io: { read?: (m: ManagedSession) => Promise<TurnsRead>; patch?: typeof patchSession; ownerMessages?: (target: string, source: ManagedSession, messages: RelayForward['owner']) => Promise<void>; canSend?: (target: string) => Promise<string | null> } = {},
 ): Promise<FlushResult> {
   const patch = io.patch ?? patchSession
   const cursorMs = parent.handoffRelayedAt ? Date.parse(parent.handoffRelayedAt) : NaN
@@ -204,6 +204,11 @@ export async function flushHandoffRelay(
   const successor = successorRow(registry, parent.handoffTo)
   if (!successor) return { ok: false, delivered: false, reason: 'missing', owed: fwd }
   if (!successorAlive(successor)) return { ok: false, delivered: false, reason: 'dead', owed: fwd }
+  const denied = await io.canSend?.(successor.id)
+  if (denied) {
+    console.warn(`[handoff] relay deferred: ${denied}`)
+    return { ok: false, delivered: false, reason: 'send-failed', owed: fwd }
+  }
   try {
     const register = io.ownerMessages ?? (await import('../flows/owner-message')).emitRelayedOwnerMessages
     await register(successor.id, parent, originalOwners(got.turns, fwd.owner))
@@ -303,6 +308,7 @@ export async function flushBeforeKill(
     now?: number; registry?: readonly ManagedSession[]; read?: (m: ManagedSession) => Promise<TurnsRead>
     patch?: typeof patchSession; comment?: (taskRef: string, body: string, subtaskId?: string) => Promise<boolean>
     notify?: (title: string, message: string) => Promise<boolean> | boolean; sendTimeoutMs?: number; lateGraceMs?: number
+    canSend?: (target: string) => Promise<string | null>
   } = {},
 ): Promise<KillFlush> {
   try {
@@ -315,7 +321,7 @@ export async function flushBeforeKill(
     if (!await patch(row.id, { handoffRelayClosing: new Date(io.now ?? Date.now()).toISOString() })) return { warning: null }
     const read = io.read ?? ((m: ManagedSession) => readSessionTurns(m, { fromCursor: m.handoffRelayedAt ?? '' }))
     const bounded = withTimeout(send, io.sendTimeoutMs ?? KILL_SEND_TIMEOUT_MS)
-    const r = await flushOnce(row, registry, bounded.send, { read, patch }, async result => {
+    const r = await flushOnce(row, registry, bounded.send, { read, patch, canSend: io.canSend }, async result => {
       // Keep inFlight until late() settles too, protecting even a loop with an older snapshot.
       if (!result.ok && result.reason === 'send-failed' && bounded.timedOut() && await bounded.late(io.lateGraceMs ?? LATE_SEND_GRACE_MS)) {
         await patch(row.id, {

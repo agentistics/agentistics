@@ -26,7 +26,8 @@ const PLAN_CODES = new Set([
 ])
 
 // 'owner_proof_required' / 'reserved_actor' / 'so_o_dono' are HTTP refusal codes of the request principal (delivery/principal.ts), not notifications.
-const FIXTURES = new Set(['a', 'b', 'c', 'x', 'custom', 'ambiguous', 'missing_field', 'some.new_code_nobody_scoped', 'owner_proof_required', 'reserved_actor', 'so_o_dono'])
+// 'internal' is the 500 answer of /api/harness-providers/* (harness-providers-web.ts), which carries its own pt/en sentence.
+const FIXTURES = new Set(['a', 'b', 'c', 'x', 'custom', 'ambiguous', 'missing_field', 'some.new_code_nobody_scoped', 'owner_proof_required', 'reserved_actor', 'so_o_dono', 'internal'])
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {

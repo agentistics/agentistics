@@ -18,8 +18,12 @@ folding rules are pure, in `core/src/telemetry/usage.ts`, and the routes receive
 (off, an environment switch, rotation, erasure) overwrites the file with no days. A slot is a five-minute UTC window;
 human activity is the union of web, CLI, TUI and VS Code windows, never their sum. Agent MCP calls
 and CLI verbs without a TTY are separate. A web route view increments its feature once;
-subsequent focused, visible interactions only update its activity window. Web traffic is batched
-every 30 seconds. Route changes flush pending activity. Hidden or unfocused tabs do not count.
+subsequent focused, visible interactions only update its activity window. The view is sent as soon
+as it is counted, in a batch of about two seconds; it never waits for the page to be left, because
+a request made while a page unloads is lost now and then under the PWA's service worker. Activity is
+sent every 30 seconds and on route changes; hiding, reloading or closing the page carries only
+pending activity. The browser reads `telemetryEnabled` before sending and, with counting off, makes
+no `track` request at all (views and actions alike). Hidden or unfocused tabs do not count.
 
 The ping tick (boot and every six hours) captures harness activity from session timestamps and
 uploads closed days to `/v1/usage`. Session identities are hashed only for local daily deduplication;
@@ -45,7 +49,10 @@ screens separately. `/vault` has no alias: opening the page is not unlocking it.
 Web actions are counted at the request that performs them (`web/src/lib/usageActions.ts`, one table over the app's own
 `/api` calls; only answered requests, only the catalogue name leaves it; viewer reads at most once a minute) plus three
 client-only gestures (`trackWeb`: date preset, opening notifications, PDF export). The TUI counts a screen once when it
-is opened, never per keystroke. CLI verbs are counted by name, `check-update` always as agent. A catalogue entry that no
+is opened, never per keystroke. CLI verbs are counted by name, `check-update` always as agent. The channel is `cli` with a
+terminal on stdin and `agente` without one (an assistant's shell). Flags such as `--version` are not catalogued verbs and
+are never counted. Verbs Agentistics runs on itself (`journal import --background`, the detached auto-update) are not
+counted. A catalogue entry that no
 code path counts is marked `measured: false` and the panel shows it as "não medida" (not measured), never as never
 used. `usageActions.test.ts` fails when an entry is neither counted nor so marked; the receiver's catalogue mirrors the set.
 

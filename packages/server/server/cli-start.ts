@@ -134,6 +134,7 @@ import { scanProcesses, type HarnessProcess } from './live-sessions'
 import { resolveBackend } from './sessions'
 import { forkLaunch, inheritedIdentity, inheritedLaunch } from './sessions/reopen-inherit'
 import { recordChipMode } from './sessions/chip-mode-record'
+import { recordSwitchedModel } from './sessions/model-record'
 import { SessionNotice, sessionActionError } from './sessions/action-error'
 import { SPAWN_SPECS, planSpawn, tuiStartModes } from './sessions/spawn-spec'
 import { spawnCapabilities } from './sessions/codex-capabilities'
@@ -143,6 +144,8 @@ import { agentisticsMcpLaunch } from './mcp-launch'
 import { applyAccountToPlan } from './sessions/account-plan'
 import { ensureClaudeProjectTrusted } from './sessions/claude-trust'
 import { prependContext } from './sessions/agentistics-context'
+import { deliverWithQueued } from './sessions/notice-queue'
+const noticeStore = { rows: () => readRegistry(), drop: (qids: ReadonlySet<string>) => dropSessionNotices(qids) }
 import { rootIfLeader } from './sessions/team-links'
 import { buildSpawnContext, pendingContextFor, parentLinkOf, resolveContextAway, resolveContextBrowser, resolveContextParent, resolveContextRole, resolveContextTask, resolveAutonomousMode, resolveSpawnAwayFor, withOwnerRequests, withCustodyQueue, withPassagem, writeContextFile } from './sessions/spawn-context'
 import { applyRoleTitle, ensureSpawnRole, markRoleDelivered, rekeyStoredRole, spawnRoleOriginFor, storedRoleFor } from './sessions/session-roles'
@@ -202,7 +205,7 @@ import { liveConversationHolders } from './sessions/live-claims'
 import type { ManagedSession, SessionBackend, SpawnPlanError } from './sessions/types'
 import { structuredOnlyNotice } from './sessions/spawn-error'
 import {
-  addSession, adoptSessionRecords, newSessionId, linkConversationVerified, patchSession, patchSessions, readRegistry, removeSession, retireFallenSessions, killAndRetireSession, HoldError, touchSessions,
+  addSession, adoptSessionRecords, newSessionId, linkConversationVerified, patchSession, patchSessions, readRegistry, dropSessionNotices, removeSession, retireFallenSessions, killAndRetireSession, HoldError, touchSessions,
 } from './sessions/registry'
 import {
   createSessionsPoller, linkProcessConversation, sampleProcessLinks, SESSION_POLL_MS, type SessionsPoller,
@@ -3173,6 +3176,12 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
       if (!decided.ok) return { ok: false, message: spawnAccountMessage(decided.reason, decided.detail, lang === 'pt' ? 'pt' : 'en', true), accountRefusal: decided.reason }
     }
     if (plan.kind === 'takeover') {
+      // ENDING a process of the host is host power. A resume that comes from a server without `localShell` (the
+      // `public` profile — `act resume` is exempt from the HTTP gate) or from a request that says so leaves the
+      // holder alone and says why; the profile is the floor, so a caller that forgets the flag is refused too.
+      if (req.localShell === false || !CAPS.localShell) {
+        return { ok: false, message: s.sessResumeHeldByHost(plan.holder.label ?? req.sessionId) }
+      }
       // A pid is not an identity — see `isAssistantPid`. Confirmed against the live scan in the
       // moment before signalling, or the takeover is abandoned: the cost of being wrong here is
       // SIGKILL on somebody else's process. The planner cannot do this: it is pure, and this is a
@@ -4130,6 +4139,7 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
       }
       const r = await backend.setModel(id, modelId)
       if (r.ok) {
+        await recordSwitchedModel(id, modelId)
         return { ok: true, message: pt ? `Modelo: ${modelId}` : `Model: ${modelId}` }
       }
       if (r.blocked) {
@@ -4290,7 +4300,7 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
      * `force`: the person confirmed "end anyway" on a session something live is using. Without it the
      * first press is refused (`held: true`) and nothing happens — not even the hand-off flush below.
      */
-    async killSession(id: string, force = false): Promise<ActionResult> {
+    async killSession(id: string, force = false, access: { localShell?: boolean } = {}): Promise<ActionResult> {
       // A NATIVE session has no pane to kill: ENDING it is the engine's verb (`native-fleet.ts`).
       if (isNativeSessionId(id)) return runNativeVerb(id, 'kill', lang)
       const s = S()
@@ -4302,7 +4312,13 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
       if (held) return held
       // HANDOFF.RELAY: a predecessor's last answer to the owner reaches its successor before it dies.
       const { flushBeforeKill } = await import('./sessions/handoff-relay-io')
-      const flushed = await flushBeforeKill(id, async (to, text) => (await this.promptSession!(to, text)).ok, lang)
+      const flushed = await flushBeforeKill(id, async (to, text) => (await this.promptSession!(to, text, access)).ok, lang, {
+        canSend: async to => {
+          if ((await readPreferences()).chatEnabled === false) return 'chat_disabled'
+          if ((access.localShell === false || !CAPS.localShell) && backend.isStructured?.(to) !== true) return 'localShell required for terminal successor'
+          return null
+        },
+      })
       let ended: boolean
       try { ended = await killAndRetireSession(id, () => backend.kill(id), undefined, { force }) } catch (e) { return heldAsRefusal(e, lang) }
       if (!ended) return { ok: false, message: s.sessKillUnconfirmed(id) }
@@ -4768,7 +4784,7 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
       // The structured protocol states whether input is blocked. Send through its driver;
       // Codex's TUI-only reliable paste method cannot address a structured process.
       if (backend.chatOf?.(id)) {
-        return await backend.sendText(id, body)
+        return await deliverWithQueued(noticeStore, managed, body, async out => backend.sendText(id, out))
           ? { ok: true, message: s.sessPrompted(id) }
           : { ok: false, message: s.sessSendFailed(id) }
       }
@@ -4780,10 +4796,11 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
 
       // A context HELD at spawn (no invisible channel, no first message then) rides in front of the
       // first real prompt, once — never sent alone, where the assistant would answer it.
+      // Notices queued while the session was idle go in front of everything, the held context included.
       const outgoing = managed.pendingContext ? prependContext(managed.pendingContext, body) : body
-      const sent = await (managed.harness === 'codex' && backend.sendTextReliable
-        ? backend.sendTextReliable(id, outgoing, managed.harness)
-        : backend.sendText(id, outgoing))
+      const sent = await deliverWithQueued(noticeStore, managed, outgoing, async out => (managed.harness === 'codex' && backend.sendTextReliable
+        ? backend.sendTextReliable(id, out, managed.harness)
+        : backend.sendText(id, out)))
       if (sent) {
         if (managed.pendingContext) await patchSession(id, { pendingContext: null }).catch(() => {})
         return { ok: true, message: s.sessPrompted(id) }
