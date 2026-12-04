@@ -18,7 +18,7 @@ mock.module('../../lib/fleet', () => ({
   ...realFleet,
   useFleet: () => ({ fleet: { rows: [{ id: 'ab12cdef', conversationId: 'c1', title: '[ LEADER ] - Leader Xyzzy' }, { id: 'closed:claude:ended-conversation', conversationId: 'ended-conversation', title: '[ LÍDER ] - Ended Xyzzy', state: 'closed' }] } }),
 }))
-const { ChatBubble, NoticeReplyFold, SystemEventRow } = await import('./ChatBubble')
+const { ChatBubble, SystemEventRow } = await import('./ChatBubble')
 
 const turn = (text: string) => ({ role: 'user', text } as never)
 
@@ -243,22 +243,26 @@ test('surface turns render the person bubble and mic chip without the transport 
   expect(html).not.toContain('aria-expanded="false"')
 })
 
-test('a reaction to a notice is folded under a closed header, pt and en; an ordinary reply is not', () => {
-  for (const [lang, label] of [['pt', 'Reação ao aviso · não é para você'], ['en', 'Reaction to the notice · not addressed to you']] as const) {
-    const html = renderToStaticMarkup(
-      <NoticeReplyFold fold pt={lang === 'pt'} panelId="np-1">
-        <ChatBubble turn={{ role: 'assistant', text: 'xyzzy-reaction-marker' }} lang={lang} harness="claude" />
-      </NoticeReplyFold>,
-    )
-    expect(html).toContain(label)
-    expect(html).toContain('aria-expanded="false"')
-    expect(html).not.toContain('xyzzy-reaction-marker')
+test('a reaction to a notice lives inside the notice card: nothing of it until the card is opened', () => {
+  const event = parseSystemEvent('[from session ab12 · notice — no reply needed]\nxyzzy-notice-body')!
+  const reaction = <ChatBubble turn={{ role: 'assistant', text: 'xyzzy-reaction-marker' }} lang="pt" harness="claude" />
+  for (const [pt, label] of [[true, 'Reação ao aviso'], [false, 'Reaction to the notice']] as const) {
+    const closed = renderToStaticMarkup(<SystemEventRow event={event} pt={pt} reaction={reaction} />)
+    expect(closed).not.toContain('xyzzy-reaction-marker')
+    expect(closed).not.toContain(label)
+    expect(closed.match(/aria-expanded/g)).toHaveLength(1)
+    const open = renderToStaticMarkup(<SystemEventRow event={event} pt={pt} reaction={reaction} defaultOpen />)
+    expect(open).toContain(label)
+    expect(open.indexOf('xyzzy-reaction-marker')).toBeGreaterThan(open.indexOf('xyzzy-notice-body'))
   }
-  const plain = renderToStaticMarkup(
-    <NoticeReplyFold fold={false} pt panelId="np-2"><ChatBubble turn={{ role: 'assistant', text: 'xyzzy-normal-reply' }} lang="pt" harness="claude" /></NoticeReplyFold>,
-  )
-  expect(plain).toContain('xyzzy-normal-reply')
-  expect(plain).not.toContain('Reação ao aviso')
+})
+
+test('the queued notices block is a collapsed notice card, never the person\'s bubble', () => {
+  const html = renderToStaticMarkup(<ChatBubble turn={turn('[avisos enfileirados · 1]\n- [from session ab12 · notice — no reply needed] xyzzy-queued\n[/avisos enfileirados]')} lang="pt" harness="claude" />)
+  expect(html).toContain('Avisos enfileirados · 1')
+  expect(html).toContain('aria-expanded="false"')
+  expect(html).not.toContain('xyzzy-queued')
+  expect(html).not.toContain('lucide-user')
 })
 
 test('a notice row shows "Aviso" and hides the instruction meant for the model', () => {

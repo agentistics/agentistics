@@ -1,4 +1,4 @@
-import { parseInjectedHeader, roleLine, slashInvocation, stripNoticeInstruction, unwrapAllPasted } from '@agentistics/core'
+import { parseInjectedHeader, roleLine, slashInvocation, splitQueuedNotices, stripNoticeInstruction, unwrapAllPasted } from '@agentistics/core'
 
 /**
  * systemEvent.ts — PURE: recognise a message agentistics itself injected into a session.
@@ -13,7 +13,7 @@ import { parseInjectedHeader, roleLine, slashInvocation, stripNoticeInstruction,
  * so the header is no longer the first line. Whole-message wrappers are unwrapped before matching;
  * a wrapper the person really pasted around ordinary text still finds no header and stays theirs.
  */
-export type SystemEventKind = 'away' | 'away-off' | 'question' | 'handback' | 'block' | 'session-question' | 'session-notice' | 'checkin' | 'role' | 'rename' | 'relay' | 'notice' | 'session-note' | 'flow'
+export type SystemEventKind = 'away' | 'away-off' | 'question' | 'handback' | 'block' | 'session-question' | 'session-notice' | 'checkin' | 'role' | 'rename' | 'relay' | 'notice' | 'session-note' | 'flow' | 'queued-notices'
 
 export interface SystemEvent {
   kind: SystemEventKind
@@ -61,6 +61,8 @@ export function parseSystemEvent(raw: string): SystemEvent | null {
     const handoff = /handoff|passagem|predecessor|successor/i.test(text)
     return { kind: 'notice', label: handoff ? 'handoff' : 'context', body: '' }
   }
+  const queued = splitQueuedNotices(text)
+  if (queued) return { kind: 'queued-notices', label: String(queued.count), body: queued.block.split('\n').slice(1, -1).map(l => l.replace(/^- \[from session [^\]]*\] /, '- ')).join('\n') }
   const agentBody = unwrapAgentMessage(text)
   const normalized = agentBody ?? text
   const h = parseInjectedHeader(agentBody ?? raw)
@@ -100,23 +102,21 @@ export function parseSystemEvent(raw: string): SystemEvent | null {
 }
 
 /**
- * Indexes of the assistant turns that REACTED to a notice from another session: every assistant turn after
- * a `session-notice` row, up to the next user turn. Owner, 27/11: that reaction is not a reply to the person,
- * so the chat draws it folded under the "Aviso" row instead of as a normal answer.
+ * What each notice from another session set off: notice turn index → the assistant turns after it, up to the
+ * next user turn. That reaction is not a reply to the person, so the chat draws it INSIDE the notice card
+ * (open to read it) and nowhere in the flow.
  */
-export function noticeReplyIndexes(turns: readonly { role: 'user' | 'assistant'; text: string }[]): Set<number> {
-  const out = new Set<number>()
-  let inNotice = false
+export function noticeReactions(turns: readonly { role: 'user' | 'assistant'; text: string }[]): Map<number, number[]> {
+  const out = new Map<number, number[]>()
+  let notice: number | null = null
   turns.forEach((t, i) => {
-    if (t.role === 'user') { inNotice = parseSystemEvent(t.text)?.kind === 'session-notice'; return }
-    if (inNotice) out.add(i)
+    if (t.role === 'user') { notice = parseSystemEvent(t.text)?.kind === 'session-notice' ? i : null; return }
+    if (notice === null) return
+    const list = out.get(notice)
+    if (list) list.push(i)
+    else out.set(notice, [i])
   })
   return out
-}
-
-/** The fold's header over a notice reaction. */
-export function noticeReplyLabel(pt: boolean): string {
-  return pt ? 'Reação ao aviso · não é para você' : 'Reaction to the notice · not addressed to you'
 }
 
 /** Session titles are shown without the role prefix used by the sidebar. */
@@ -147,6 +147,7 @@ export function systemEventLine(e: SystemEvent, pt: boolean, who?: string): stri
     case 'block': return (pt ? 'Sessão bloqueada' : 'Session blocked') + suffix
     case 'session-question': return (pt ? 'Pergunta de uma sessão' : 'Question from a session') + suffix
     case 'session-notice': return (pt ? 'Aviso' : 'Notice') + suffix
+    case 'queued-notices': return `${pt ? 'Avisos enfileirados' : 'Queued notices'} · ${e.label}`
     case 'relay': return pt ? 'Mensagem encaminhada da sessão anterior' : 'Forwarded from the previous session'
     case 'notice':
       if (e.label === 'handoff') return pt ? 'Passagem de bastão · sistema' : 'Handoff context · system'

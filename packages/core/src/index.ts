@@ -102,6 +102,7 @@ export * from './opencodeGo'
 export * from './awayMode'
 export * from './newProject'
 export * from './injectedHeader'
+export * from './queuedNotices'
 
 export * from './handoffConfig'
 export type { CleanKind, CleanWebItem, CleanScanLog, CleanScanState, CleanWebPlan, CleanResult, CleanJob } from './clean'

@@ -36,19 +36,18 @@ describe('TranscriptMessages — a reaction to a notice', () => {
     { role: 'user', content: 'e agora?' },
     { role: 'assistant', content: 'Resposta normal.' },
   ] as never
-  test('is folded under the notice row (pt), the next ordinary answer is not', () => {
+  test('adds no line of its own: only the closed notice card, the next ordinary answer stays', () => {
     const html = renderToStaticMarkup(<TranscriptMessages transcript={turns} harness="codex" pt />)
-    expect(html).toContain('data-notice-reply')
-    expect(html).toContain('Reação ao aviso')
-    expect(html.match(/data-notice-reply/g)!.length).toBe(1)
+    expect(html).not.toContain('Entendido: registrei a troca.')
+    expect(html).not.toContain('Reação ao aviso')
+    expect(html).toContain('Aviso')
     expect(html).toContain('Resposta normal.')
-    expect(html).not.toContain('no reply to the user')
   })
-  test('en label', () => {
-    expect(renderToStaticMarkup(<TranscriptMessages transcript={turns} harness="gemini" pt={false} />)).toContain('Reaction to the notice')
-  })
-  test('without a notice nothing is folded', () => {
-    const html = renderToStaticMarkup(<TranscriptMessages transcript={(turns as unknown as unknown[]).slice(2) as never} harness="claude" pt />)
-    expect(html).not.toContain('data-notice-reply')
+  test('a queued block in front of a prompt is a notice card followed by the person\'s own bubble', () => {
+    const content = '[avisos enfileirados · 1]\n- [from session ab · notice — no reply needed] xyzzy-queued\n[/avisos enfileirados]\nfaça isso'
+    const html = renderToStaticMarkup(<TranscriptMessages transcript={[{ role: 'user', content }] as never} harness="claude" pt />)
+    expect(html).toContain('Avisos enfileirados · 1')
+    expect(html).not.toContain('xyzzy-queued')
+    expect(html).toContain('faça isso')
   })
 })

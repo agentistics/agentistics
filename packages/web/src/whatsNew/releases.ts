@@ -27,6 +27,7 @@ export const RELEASES: Record<string, ReleaseNotes> = {
     }],
     fixes: [],
   },
+  '2.250.1': { features: [], fixes: [{ pt: 'Avisos de andamento entre sessões não acordam mais quem está parado: ficam guardados e chegam juntos na próxima mensagem. A reação a um aviso agora fica dentro do próprio aviso, visível só ao abri-lo.', en: 'Progress notices between sessions no longer wake an idle one: they are held and arrive together with its next message. The reaction to a notice now sits inside the notice itself, seen only when you open it.' }] },
   '2.250.0': { features: [{ pt: 'Após um aviso, o Agentistics conta anonimamente as telas e comandos usados e os blocos de 5 minutos de atividade. Em Preferências você pode ver o envio, desligar a contagem ou apagar seus dados.', en: 'After a notice, Agentistics anonymously counts screens and commands used and 5-minute activity blocks. In Preferences you can inspect the upload, turn counting off or erase your data.' }], fixes: [] },
   '2.248.4': {
     features: [],

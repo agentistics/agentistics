@@ -22,6 +22,7 @@
  *  - a mutation that changes nothing (`remove` of an id that was never there) does not write at all.
  */
 
+import { QUEUE_MAX_PER_SESSION, sanitizeQueuedNotices } from './notice-queue'
 import { mkdir, readFile, rename, stat } from 'node:fs/promises'
 import { alertQuarantined, durableWrite, emptiesExistingLedger, readLastGood, recoverVanished, refreshLastGood, sweepStaleDurableTmps } from '../durable-file'
 import { dirname } from 'node:path'
@@ -178,6 +179,9 @@ export interface SessionRegistry {
   remove(id: string): Promise<void>
   /** False when no session carries that id — never a silent success. */
   patch(id: string, patch: SessionPatch): Promise<boolean>
+  /** Append a held notice (`notice-queue.ts`). False when the row is unknown. */
+  queueNotice(id: string, notice: { header: string; body: string }): Promise<boolean>
+  dropNotices(qids: ReadonlySet<string>): Promise<void>
   /** The same patch on every id given, in ONE read-modify-write. Returns how many rows matched. */
   patchMany(ids: readonly string[], patch: SessionPatch): Promise<number>
   /**
@@ -283,6 +287,7 @@ function sanitize(raw: unknown): ManagedSession | null {
       : {}),
     // The notice mark (SESSAO.AVISO-NA-THREAD). Missing here, the first heartbeat rewrite would drop it.
     ...sanitizeLastMessage(s.lastMessage),
+    ...(sanitizeQueuedNotices(s.queuedNotices).length > 0 ? { queuedNotices: sanitizeQueuedNotices(s.queuedNotices) } : {}),
     ...(typeof s.structuredDriver === 'string' && s.structuredDriver ? { structuredDriver: s.structuredDriver } : {}),
     // Per-session autonomous mode. Missing here, a flag set at spawn or by the switch was wiped by the
     // first heartbeat rewrite — the session went on being told the owner was out, and the row said not.
@@ -534,6 +539,27 @@ export function createSessionRegistry(file: string, deps: { lock?: typeof withFi
         await write(list.filter(s => s.id !== id))
       })
     },
+    queueNotice(id, notice) {
+      return enqueue(async () => {
+        const list = await read()
+        const row = list.find(s => s.id === id)
+        if (!row) return false
+        row.queuedNotices = [...(row.queuedNotices ?? []), { qid: crypto.randomUUID(), at: Date.now(), header: notice.header, body: notice.body }].slice(-QUEUE_MAX_PER_SESSION)
+        await write(list)
+        return true
+      })
+    },
+    dropNotices(qids) {
+      return enqueue(async () => {
+        const list = await read()
+        for (const row of list) {
+          if (!row.queuedNotices) continue
+          row.queuedNotices = row.queuedNotices.filter(n => !qids.has(n.qid))
+          if (row.queuedNotices.length === 0) delete row.queuedNotices
+        }
+        await write(list)
+      })
+    },
     patch(id, patch) {
       return enqueue(async () => {
         const list = await read()
@@ -639,6 +665,8 @@ export async function registryUnreadable(file = MANAGED_SESSIONS_FILE): Promise<
 export const adoptSessionRecords = (rs: readonly ManagedSession[]): Promise<void> => defaultRegistry.adopt(rs)
 export const addSession = (s: ManagedSession): Promise<void> => defaultRegistry.add(s)
 export const removeSession = (id: string): Promise<void> => defaultRegistry.remove(id)
+export const queueSessionNotice = (id: string, notice: { header: string; body: string }): Promise<boolean> => defaultRegistry.queueNotice(id, notice)
+export const dropSessionNotices = (qids: ReadonlySet<string>): Promise<void> => defaultRegistry.dropNotices(qids)
 export const patchSession = (
   id: string,
   patch: SessionPatch,

@@ -143,6 +143,8 @@ import { agentisticsMcpLaunch } from './mcp-launch'
 import { applyAccountToPlan } from './sessions/account-plan'
 import { ensureClaudeProjectTrusted } from './sessions/claude-trust'
 import { prependContext } from './sessions/agentistics-context'
+import { deliverWithQueued } from './sessions/notice-queue'
+const noticeStore = { rows: () => readRegistry(), drop: (qids: ReadonlySet<string>) => dropSessionNotices(qids) }
 import { rootIfLeader } from './sessions/team-links'
 import { buildSpawnContext, pendingContextFor, parentLinkOf, resolveContextAway, resolveContextBrowser, resolveContextParent, resolveContextRole, resolveContextTask, resolveAutonomousMode, resolveSpawnAwayFor, withOwnerRequests, withCustodyQueue, withPassagem, writeContextFile } from './sessions/spawn-context'
 import { applyRoleTitle, ensureSpawnRole, markRoleDelivered, rekeyStoredRole, spawnRoleOriginFor, storedRoleFor } from './sessions/session-roles'
@@ -202,7 +204,7 @@ import { liveConversationHolders } from './sessions/live-claims'
 import type { ManagedSession, SessionBackend, SpawnPlanError } from './sessions/types'
 import { structuredOnlyNotice } from './sessions/spawn-error'
 import {
-  addSession, adoptSessionRecords, newSessionId, linkConversationVerified, patchSession, patchSessions, readRegistry, removeSession, retireFallenSessions, killAndRetireSession, HoldError, touchSessions,
+  addSession, adoptSessionRecords, newSessionId, linkConversationVerified, patchSession, patchSessions, readRegistry, dropSessionNotices, removeSession, retireFallenSessions, killAndRetireSession, HoldError, touchSessions,
 } from './sessions/registry'
 import {
   createSessionsPoller, linkProcessConversation, sampleProcessLinks, SESSION_POLL_MS, type SessionsPoller,
@@ -4768,7 +4770,7 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
       // The structured protocol states whether input is blocked. Send through its driver;
       // Codex's TUI-only reliable paste method cannot address a structured process.
       if (backend.chatOf?.(id)) {
-        return await backend.sendText(id, body)
+        return await deliverWithQueued(noticeStore, managed, body, async out => backend.sendText(id, out))
           ? { ok: true, message: s.sessPrompted(id) }
           : { ok: false, message: s.sessSendFailed(id) }
       }
@@ -4780,10 +4782,11 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
 
       // A context HELD at spawn (no invisible channel, no first message then) rides in front of the
       // first real prompt, once — never sent alone, where the assistant would answer it.
+      // Notices queued while the session was idle go in front of everything, the held context included.
       const outgoing = managed.pendingContext ? prependContext(managed.pendingContext, body) : body
-      const sent = await (managed.harness === 'codex' && backend.sendTextReliable
-        ? backend.sendTextReliable(id, outgoing, managed.harness)
-        : backend.sendText(id, outgoing))
+      const sent = await deliverWithQueued(noticeStore, managed, outgoing, async out => (managed.harness === 'codex' && backend.sendTextReliable
+        ? backend.sendTextReliable(id, out, managed.harness)
+        : backend.sendText(id, out)))
       if (sent) {
         if (managed.pendingContext) await patchSession(id, { pendingContext: null }).catch(() => {})
         return { ok: true, message: s.sessPrompted(id) }

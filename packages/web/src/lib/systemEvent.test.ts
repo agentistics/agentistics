@@ -1,6 +1,6 @@
-import { noticeInstruction, roleChangeNote, roleLine } from '@agentistics/core'
+import { composeQueuedBlock, noticeInstruction, roleChangeNote, roleLine } from '@agentistics/core'
 import { describe, expect, test } from 'bun:test'
-import { noticeReplyIndexes, noticeReplyLabel, parseSystemEvent, systemEventLine, systemEventSender, systemEventTitle } from './systemEvent'
+import { noticeReactions, parseSystemEvent, systemEventLine, systemEventSender, systemEventTitle } from './systemEvent'
 
 describe('parseSystemEvent', () => {
   test('a session message wrapped as pasted content by the harness is still a system event', () => {
@@ -238,18 +238,21 @@ describe('notice → thread (owner, 27/11)', () => {
       { role: 'user' as const, text: 'next person message' },
       { role: 'assistant' as const, text: 'normal reply' },
     ]
-    expect([...noticeReplyIndexes(turns)]).toEqual([3, 4])
+    expect([...noticeReactions(turns)]).toEqual([[2, [3, 4]]])
   })
 
-  test('older kinds do not fold their replies', () => {
+  test('older kinds keep their replies in the conversation', () => {
     for (const kind of ['handback', 'block', 'question']) {
       const turns = [{ role: 'user' as const, text: `[from session ab · ${kind}]\nx` }, { role: 'assistant' as const, text: 'answer' }]
-      expect(noticeReplyIndexes(turns).size).toBe(0)
+      expect(noticeReactions(turns).size).toBe(0)
     }
   })
 
-  test('the fold header says it is not addressed to the person, pt and en', () => {
-    expect(noticeReplyLabel(true)).toBe('Reação ao aviso · não é para você')
-    expect(noticeReplyLabel(false)).toBe('Reaction to the notice · not addressed to you')
+  test('a queued-notices block is a notice row, never the person, and the reply after it is a normal one', () => {
+    const block = composeQueuedBlock([{ header: '[from session ab · notice — no reply needed]', body: 'one' }, { header: '[from session cd · notice — no reply needed]', body: 'two' }])
+    expect(parseSystemEvent(block)).toEqual({ kind: 'queued-notices', label: '2', body: '- one\n- two' })
+    expect(systemEventLine(parseSystemEvent(block)!, true)).toBe('Avisos enfileirados · 2')
+    expect(systemEventLine(parseSystemEvent(block)!, false)).toBe('Queued notices · 2')
+    expect(noticeReactions([{ role: 'user', text: block }, { role: 'assistant', text: 'answer' }]).size).toBe(0)
   })
 })

@@ -58,8 +58,8 @@ import { composerAnswerRequest } from '../../lib/dialogAnswer'
 import { TypedModel } from './ModelSelect'
 import { approvalIdentity } from '../../lib/approvalQuestion'
 import { dialogAnswersToRetire } from '../../lib/dialogAnswerEcho'
-import { ChatBubble, NoticeReplyFold, type ChatTurn } from './ChatBubble'
-import { noticeReplyIndexes } from '../../lib/systemEvent'
+import { ChatBubble, type ChatTurn } from './ChatBubble'
+import { noticeReactions } from '../../lib/systemEvent'
 import { ReasoningRow, useReasoningClock } from './ReasoningRow'
 import { enterSends } from '../../lib/composerEnter'
 import { WorkingNote } from './WorkingNote'
@@ -2269,14 +2269,19 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
   // CHAT.ACTIVITY — flag off = the historic render, untouched.
   const [chatActivityOn, setChatActivityOn] = useState(() => chatActivityStore.get())
   useEffect(() => chatActivityStore.subscribe(() => setChatActivityOn(chatActivityStore.get())), [])
+  // A reaction to a notice from another session is not an answer to the person: it is read inside the notice's
+  // own card (owner, 03/12), so in the flow those turns are blank — no bubble, no activity line.
+  const noticeReplies = useMemo(() => noticeReactions(turns), [turns])
+  const inNotice = useMemo(() => new Set([...noticeReplies.values()].flat()), [noticeReplies])
+  const flowTurns = useMemo(() => (inNotice.size === 0 ? turns : turns.map((t, i): ChatTurn => (inNotice.has(i) ? { role: 'assistant', text: '' } : t))), [turns, inNotice])
   const activityItems: ChatItem<ChatTurn>[] = useMemo(
-    () => (chatActivityOn ? markTrailingRunning(groupConsecutive(turns.slice(firstShown)), showWorking && !composing) : []),
-    [chatActivityOn, turns, firstShown, showWorking, composing],
+    () => (chatActivityOn ? markTrailingRunning(groupConsecutive(flowTurns.slice(firstShown)), showWorking && !composing) : []),
+    [chatActivityOn, flowTurns, firstShown, showWorking, composing],
   )
   // Activity line OFF: a reply that only used tools would draw nothing at all — it still gets its one line.
   const silentRuns = useMemo(
-    () => (chatActivityOn ? new Map<number, never>() : silentToolRuns(turns.slice(firstShown), showWorking && !composing)),
-    [chatActivityOn, turns, firstShown, showWorking, composing],
+    () => (chatActivityOn ? new Map<number, never>() : silentToolRuns(flowTurns.slice(firstShown), showWorking && !composing)),
+    [chatActivityOn, flowTurns, firstShown, showWorking, composing],
   )
   const liveActivity = chatActivityOn && activityItems[activityItems.length - 1]?.type === 'activity' && showWorking && !composing
   // NAVEGADOR S5 — the session's browser card: ONE per session, after the item holding its first browser call
@@ -2293,15 +2298,13 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
   const browserBlock = browserAt === null ? null : (
     <SessionBrowserBlock managedId={session.id} lang={lang} model={sessionBrowser} onOpenVault={openVault} title={session.title} />
   )
-  // A reaction to a notice from another session is not an answer to the person: folded (owner, 27/11).
-  const noticeReplies = useMemo(() => noticeReplyIndexes(turns), [turns])
   // Rendered per turn exactly as before; shared by both paths so the flag changes grouping only.
   const renderTurn = (t: ChatTurn, i: number) => (
             <Fragment key={i}>
             {(placedAttention.before.get(i) ?? []).map((m, k) => <AttentionMarkLine key={`am-${i}-${k}`} mark={m} pt={pt} />)}
-            <NoticeReplyFold fold={noticeReplies.has(i)} pt={pt} panelId={`notice-reply-${session.id}-${i}`}>
-            <ChatBubble
+            {inNotice.has(i) ? null : <ChatBubble
               turn={t}
+              {...(noticeReplies.has(i) ? { reaction: <NoticeReaction turns={noticeReplies.get(i)!.map(j => turns[j]!)} grouped={chatActivityOn} sessionId={session.id} cwd={session.cwd} lang={lang} harness={session.harness} /> } : {})}
               sessionId={session.id}
               cwd={session.cwd}
               lang={lang}
@@ -2341,8 +2344,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
                 // session says nothing it did not already read from you a moment ago.
                 ...(canPrompt && t.role === 'assistant' ? { onReplyExcerpt: onReplyToExcerpt } : {})
               }
-            />
-            </NoticeReplyFold>
+            />}
             </Fragment>
   )
   // Only live packs appear here; completed delivery remains in its original transcript turn. Placed in the rendered
@@ -4483,6 +4485,29 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
 /** Whitespace-insensitive, because the harness re-wraps what it stores. */
 function collapse(s: string): string {
   return s.replace(/\s+/g, ' ').trim()
+}
+
+/** What a notice set off, read inside that notice's card: the conversation's own bubbles and activity lines, read-only. */
+function NoticeReaction({ turns, grouped, sessionId, cwd, lang, harness }: {
+  turns: readonly ChatTurn[]
+  /** The activity-line setting, so tool calls read here as they do in the flow. */
+  grouped: boolean
+  sessionId: string
+  cwd?: string
+  lang: 'pt' | 'en'
+  harness: string
+}) {
+  const bubble = (turn: ChatTurn, key: number) => <ChatBubble key={key} turn={turn} sessionId={sessionId} {...(cwd ? { cwd } : {})} lang={lang} harness={harness} />
+  if (grouped) {
+    return <>{groupConsecutive(turns).map(item => (item.type === 'turn'
+      ? bubble(item.turn, item.index)
+      : <ToolActivity key={item.group.key} group={item.group} lang={lang} variant="live" />))}</>
+  }
+  const silent = silentToolRuns(turns)
+  return <>{turns.map((turn, i) => {
+    const run = silent.get(i)
+    return run ? <ToolActivity key={run.key} group={run} lang={lang} variant="live" /> : bubble(turn, i)
+  })}</>
 }
 
 function Loading({ pt }: { pt: boolean }) {
