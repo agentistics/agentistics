@@ -24,10 +24,45 @@
  * Windows ConPTY path has not been exercised in this project.
  */
 
+import { SERVICES, type Services } from '../runtime-profile'
 import { tmuxBackend } from './backend-tmux'
 import { spawnCapabilities } from './codex-capabilities'
 import type { SessionBackend } from './types'
 
+export const NO_TERMINAL_SENTENCE =
+  'This runtime has no terminal sessions (edge runtime): only structured chat sessions can be started here.'
+
+/**
+ * The base `SessionBackend` of the edge runtime: there is no terminal multiplexer, and nothing here
+ * may start one.
+ *
+ * It sits under `withStructured` exactly where `tmuxBackend` does on the full profile. Structured
+ * sessions never reach it (the composite answers for them); what does reach it is the part that
+ * would otherwise run tmux — the fleet poll's `list()`, a resume into a TUI, a kill or a key sent
+ * to a session the composite does not own.
+ *
+ * `unavailable()` is deliberately `undefined`: callers treat a string there as "session management
+ * cannot run here" and would then refuse the structured spawn too. Every terminal verb instead
+ * answers its own honest "nothing" (an empty list, `false`, `null`), and a TUI `spawn` throws.
+ *
+ * No optional member is defined on purpose: an absent `captureMany` / `listPanePids` / … is how
+ * callers know the backend has no such capability, and a stub would be one more place to reach tmux.
+ */
+export const noTerminalBackend: SessionBackend = {
+  id: 'tmux',
+  async unavailable() { return undefined },
+  async spawn() { throw new Error(NO_TERMINAL_SENTENCE) },
+  async list() { return [] },
+  async capture() { return [] },
+  async captureTerminal() { return null },
+  async sendText() { return false },
+  async sendTextRaw() { return false },
+  async sendKey() { return false },
+  async sendPaste() { return false },
+  async kill() { return false },
+  attachCommand() { return [] },
+  async detachHint() { return '' },
+}
 
 /**
  * The tmux backend, wrapped so that on Windows the reason names the actual remedy.
@@ -44,6 +79,14 @@ const windowsBackend: SessionBackend = {
 }
 
 /**
+ * The backend under the structured composite. The edge runtime (`SERVICES.terminals === false`) has
+ * no terminal multiplexer: its base never starts one. The full profile gets exactly `tmuxBackend`.
+ */
+export function baseBackendFor(services: Pick<Services, 'terminals'>): SessionBackend {
+  return services.terminals ? tmuxBackend : noTerminalBackend
+}
+
+/**
  * Once, the tmux backend wrapped by the STRUCTURED composite (`structured-backend.ts`, F2.0 — which
  * generalises A5.4's ACP composite). A web-born spawn with the `adapter-chat` flag on runs over its
  * harness's protocol when a driver is ready (`engine.structured`, or a 1.9 engine's `engine.acp`);
@@ -56,11 +99,11 @@ let composite: SessionBackend | null = null
 export function __setSessionBackendForTest(next: SessionBackend | null): void { composite = next }
 
 export async function resolveBackend(): Promise<SessionBackend> {
-  if (process.platform === 'win32') return windowsBackend
+  if (process.platform === 'win32' && SERVICES.terminals) return windowsBackend
   if (!composite) {
     const { withStructured } = await import('./structured-backend')
     const { featureOn } = await import('@agentistics/core')
-    composite = withStructured(tmuxBackend, {
+    composite = withStructured(baseBackendFor(SERVICES), {
       // The load is awaited (memoized; asked only for a web spawn with the flag on, and by the boot
       // re-attach, which can run before the server's own `loadEngine()` settles — reading "no engine"
       // then would end every surviving session).

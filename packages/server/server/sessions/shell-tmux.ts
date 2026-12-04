@@ -1,4 +1,5 @@
 import { hostWhich } from '../host-which'
+import { SERVICES, type Services } from '../runtime-profile'
 /** All utility shell channels must resolve the SAME executable, including under launchd's PATH. */
 export function resolveShellTmux(
   platform: string,
@@ -15,7 +16,12 @@ export function resolveShellTmux(
   return null
 }
 
-export async function shellTmux(args: string[]): Promise<{ code: number; out: string; err: string }> {
+export async function shellTmux(
+  args: string[],
+  services: Pick<Services, 'terminals'> = SERVICES,
+): Promise<{ code: number; out: string; err: string }> {
+  // The edge runtime starts no terminal multiplexer: answer as if tmux were absent, without looking.
+  if (!services.terminals) return { code: 127, out: '', err: 'tmux is not available in the edge runtime' }
   const executable = resolveShellTmux(process.platform, name => hostWhich(name, { negativeTtlMs: 30_000 }))
   if (!executable) return { code: 127, out: '', err: 'tmux executable not found' }
   try {
