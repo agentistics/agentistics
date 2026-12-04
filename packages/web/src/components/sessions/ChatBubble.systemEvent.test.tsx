@@ -1,7 +1,7 @@
 import { roleChangeNote } from '@agentistics/core'
 import { closeCheckinModal, openCheckinModal, readCheckinModalRequest } from '../../lib/checkinModal'
 import { rememberCheckinState } from '../../lib/checkin'
-import { afterAll, expect, mock, test } from 'bun:test'
+import { afterAll, describe, expect, mock, test } from 'bun:test'
 import * as React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import * as realFleet from '../../lib/fleet'
@@ -282,4 +282,28 @@ test('a flow nudge renders as a COLLAPSED system card with the flow icon and nam
   expect(wait).toMatchObject({ kind: 'flow', flow: 'wait', label: 'nudge' })
   // The person typing the marker mid-text stays theirs.
   expect(parseSystemEvent('look at [from flow x · nudge] in the log')).toBeNull()
+})
+
+describe('a notice carries its own reaction', () => {
+  const ev = { kind: 'session-notice' as const, sender: undefined, body: 'xyzzy-notice-text' }
+  const reaction = <ChatBubble turn={{ role: 'assistant', text: 'xyzzy-inside-reaction' }} lang="pt" harness="claude" />
+  test('closed: only the notice line plus a discreet hint; the reaction text is not drawn', () => {
+    for (const [pt, hint] of [[true, 'com reação'], [false, 'with reaction']] as const) {
+      const html = renderToStaticMarkup(<SystemEventRow event={ev as never} pt={pt} reaction={reaction} />)
+      expect(html).toContain(hint)
+      expect(html).not.toContain('xyzzy-inside-reaction')
+      expect(html).not.toContain('Reação ao aviso')
+      expect(html).not.toContain('data-notice-reply')
+    }
+  })
+  test('open: the notice text and, below it, the reaction', () => {
+    const html = renderToStaticMarkup(<SystemEventRow event={ev as never} pt reaction={reaction} defaultOpen />)
+    expect(html.indexOf('xyzzy-notice-text')).toBeGreaterThan(-1)
+    expect(html.indexOf('xyzzy-inside-reaction')).toBeGreaterThan(html.indexOf('xyzzy-notice-text'))
+    expect(html).not.toContain('Reação ao aviso')
+  })
+  test('without a reaction nothing changes', () => {
+    const html = renderToStaticMarkup(<SystemEventRow event={ev as never} pt />)
+    expect(html).not.toContain('com reação')
+  })
 })

@@ -28,7 +28,7 @@ import { AccountLimitBand, AccountLoginBand } from './AccountSwitch'
 
 import { useEscapeOwner } from '../../lib/overlayStack'
 import { reopeningLabel, withReopening } from '../../lib/reopeningStore'
-import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { flushSync } from 'react-dom'
 import { GROW_AT_PX, GROW_TURNS, INITIAL_TURNS, shownToInclude, windowStart } from '../../lib/turnWindow'
@@ -58,8 +58,8 @@ import { composerAnswerRequest } from '../../lib/dialogAnswer'
 import { TypedModel } from './ModelSelect'
 import { approvalIdentity } from '../../lib/approvalQuestion'
 import { dialogAnswersToRetire } from '../../lib/dialogAnswerEcho'
-import { ChatBubble, NoticeReplyFold, type ChatTurn } from './ChatBubble'
-import { noticeReplyIndexes } from '../../lib/systemEvent'
+import { ChatBubble, NoticeReplyFold, type ChatTurn, noticeReactionNode, type ChatBubbleProps } from './ChatBubble'
+import { noticeReactionGroups, noticeReplyIndexes } from '../../lib/systemEvent'
 import { ReasoningRow, useReasoningClock } from './ReasoningRow'
 import { enterSends } from '../../lib/composerEnter'
 import { WorkingNote } from './WorkingNote'
@@ -2294,57 +2294,67 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
     <SessionBrowserBlock managedId={session.id} lang={lang} model={sessionBrowser} onOpenVault={openVault} title={session.title} />
   )
   // A reaction to a notice from another session is not an answer to the person: folded (owner, 27/11).
-  const noticeReplies = useMemo(() => noticeReplyIndexes(turns), [turns])
+  // The reaction is drawn INSIDE its notice (owner, 03/12). Only a reply whose notice is outside the loaded
+  // window keeps the standalone fold.
+  const noticeReplies = useMemo(() => {
+    const all = noticeReplyIndexes(turns)
+    const g = noticeReactionGroups(turns.map(t => ({ role: t.role, text: t.text })), firstShown)
+    for (const i of g.grouped) all.delete(i)
+    return all
+  }, [turns, firstShown])
+  const noticeReactions = useMemo(() => noticeReactionGroups(turns.map(t => ({ role: t.role, text: t.text })), firstShown), [turns, firstShown])
   // Rendered per turn exactly as before; shared by both paths so the flag changes grouping only.
-  const renderTurn = (t: ChatTurn, i: number) => (
-            <Fragment key={i}>
-            {(placedAttention.before.get(i) ?? []).map((m, k) => <AttentionMarkLine key={`am-${i}-${k}`} mark={m} pt={pt} />)}
-            <NoticeReplyFold fold={noticeReplies.has(i)} pt={pt} panelId={`notice-reply-${session.id}-${i}`}>
-            <ChatBubble
-              turn={t}
-              sessionId={session.id}
-              cwd={session.cwd}
-              lang={lang}
-              harness={session.harness}
-              {...(payload?.attachmentSends ? { attachmentSends: payload.attachmentSends } : {})}
-              {...(payload?.attachmentMessages
-                ? { attachmentMessages: payload.attachmentMessages, markerSinceMs: previousPersonTurnMs(turns, i) }
-                : {})}
-              {...(turnAnchors[i] ? { anchorId: turnAnchors[i]! } : {})}
-              {...(t.role === 'user' ? (() => { const grant = vaultGrantMessage(t.text, sessionGrants, pt); return grant ? { vaultGrant: grant } : {} })() : {})}
-              {...(t.role === 'user' ? { onQuoteClick: onSentQuote } : {})}
-              {
-                // J.7 0.2 §B — the Agentiskill cards THIS assistant turn asked for, INSIDE its message (mockup v3);
-                // the click is a structured user turn.
-                ...(suggestionsAt.get(i)?.length ? {
-                  inside: suggestionsAt.get(i)!.map(s => (
-                    <PackSuggestionCard key={`${s.packId}-${s.at}`} suggestion={s} lang={lang} disabled={!canPrompt} onAnswer={accepted => void answerPack(s, accepted)} />
-                  )),
-                } : {})
-              }
-              {...(canPrompt && selecting === null ? { onReply: onReplyToTurn } : {})}
-              {
-                // Forwarding and selecting READ this conversation, so they need nothing from the
-                // session's state — only a message that says something.
-                ...(forwardable(t) && !t.system && !t.task
-                  ? {
-                    onForward: onForwardTurn,
-                    onSelectStart,
-                    ...(selecting !== null
-                      ? { selectMode: true, selected: selecting.has(turnKeyOf(t)), onToggleSelect }
-                      : {}),
-                  }
-                  : {})
-              }
-              {
-                // Only on the assistant's side: quoting a fragment of your OWN message back at the
-                // session says nothing it did not already read from you a moment ago.
-                ...(canPrompt && t.role === 'assistant' ? { onReplyExcerpt: onReplyToExcerpt } : {})
-              }
-            />
-            </NoticeReplyFold>
-            </Fragment>
-  )
+  // ONE builder for a turn's bubble: the standalone turn and the reaction drawn inside its notice (never diverge).
+  const bubbleProps = (t: ChatTurn, i: number): ChatBubbleProps => ({
+    turn: t,
+    sessionId: session.id,
+    cwd: session.cwd,
+    lang,
+    harness: session.harness,
+    ...(payload?.attachmentSends ? { attachmentSends: payload.attachmentSends } : {}),
+    ...(payload?.attachmentMessages
+      ? { attachmentMessages: payload.attachmentMessages, markerSinceMs: previousPersonTurnMs(turns, i) }
+      : {}),
+    ...(turnAnchors[i] ? { anchorId: turnAnchors[i]! } : {}),
+    ...(t.role === 'user' ? (() => { const grant = vaultGrantMessage(t.text, sessionGrants, pt); return grant ? { vaultGrant: grant } : {} })() : {}),
+    ...(t.role === 'user' ? { onQuoteClick: onSentQuote } : {}),
+    // J.7 0.2 §B — the Agentiskill cards THIS assistant turn asked for, INSIDE its message (mockup v3);
+    // the click is a structured user turn.
+    ...(suggestionsAt.get(i)?.length ? {
+      inside: suggestionsAt.get(i)!.map(s => (
+        <PackSuggestionCard key={`${s.packId}-${s.at}`} suggestion={s} lang={lang} disabled={!canPrompt} onAnswer={accepted => void answerPack(s, accepted)} />
+      )),
+    } : {}),
+    ...(canPrompt && selecting === null ? { onReply: onReplyToTurn } : {}),
+    // Forwarding and selecting READ this conversation, so they need nothing from the
+    // session's state — only a message that says something.
+    ...(forwardable(t) && !t.system && !t.task
+      ? {
+        onForward: onForwardTurn,
+        onSelectStart,
+        ...(selecting !== null
+          ? { selectMode: true, selected: selecting.has(turnKeyOf(t)), onToggleSelect }
+          : {}),
+      }
+      : {}),
+    // Only on the assistant's side: quoting a fragment of your OWN message back at the
+    // session says nothing it did not already read from you a moment ago.
+    ...(canPrompt && t.role === 'assistant' ? { onReplyExcerpt: onReplyToExcerpt } : {}),
+  })
+  const marksBefore = (i: number) => (placedAttention.before.get(i) ?? []).map((m, k) => <AttentionMarkLine key={`am-${i}-${k}`} mark={m} pt={pt} />)
+  const renderTurn = (t: ChatTurn, i: number): ReactNode => {
+    // A grouped reaction lives inside its notice; its timeline marks stay in the list.
+    if (noticeReactions.grouped.has(i)) return <Fragment key={i}>{marksBefore(i)}</Fragment>
+    const reaction = noticeReactionNode(noticeReactions.byNotice.get(i), turns, bubbleProps)
+    return (
+      <Fragment key={i}>
+        {marksBefore(i)}
+        <NoticeReplyFold fold={noticeReplies.has(i)} pt={pt} panelId={`notice-reply-${session.id}-${i}`}>
+          <ChatBubble {...bubbleProps(t, i)} {...(reaction ? { reaction } : {})} />
+        </NoticeReplyFold>
+      </Fragment>
+    )
+  }
   // Only live packs appear here; completed delivery remains in its original transcript turn. Placed in the rendered
   // LIST (`packPill.ts`): a turn that only used tools never reaches `renderTurn` with the activity line on.
   const packPillAt = packPillPosition(chatActivityOn ? activityItems : null, lastAssistantAt, firstShown)

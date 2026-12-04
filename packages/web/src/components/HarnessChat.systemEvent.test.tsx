@@ -36,16 +36,21 @@ describe('TranscriptMessages — a reaction to a notice', () => {
     { role: 'user', content: 'e agora?' },
     { role: 'assistant', content: 'Resposta normal.' },
   ] as never
-  test('is folded under the notice row (pt), the next ordinary answer is not', () => {
+  test('lives inside the notice row (pt): no loose line, a hint instead; the next ordinary answer is plain', () => {
     const html = renderToStaticMarkup(<TranscriptMessages transcript={turns} harness="codex" pt />)
-    expect(html).toContain('data-notice-reply')
-    expect(html).toContain('Reação ao aviso')
-    expect(html.match(/data-notice-reply/g)!.length).toBe(1)
+    expect(html).not.toContain('data-notice-reply')
+    expect(html).not.toContain('Reação ao aviso')
+    expect(html).toContain('com reação')
+    expect(html).not.toContain('Entendido: registrei a troca.')
     expect(html).toContain('Resposta normal.')
     expect(html).not.toContain('no reply to the user')
   })
   test('en label', () => {
-    expect(renderToStaticMarkup(<TranscriptMessages transcript={turns} harness="gemini" pt={false} />)).toContain('Reaction to the notice')
+    expect(renderToStaticMarkup(<TranscriptMessages transcript={turns} harness="gemini" pt={false} />)).toContain('with reaction')
+  })
+  test('a reaction whose notice is not in the transcript keeps its own fold', () => {
+    const orphan = [{ role: 'assistant', content: 'solta' }] as never
+    expect(renderToStaticMarkup(<TranscriptMessages transcript={orphan} harness="claude" pt />)).not.toContain('data-notice-reply')
   })
   test('without a notice nothing is folded', () => {
     const html = renderToStaticMarkup(<TranscriptMessages transcript={(turns as unknown as unknown[]).slice(2) as never} harness="claude" pt />)

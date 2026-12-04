@@ -114,6 +114,30 @@ export function noticeReplyIndexes(turns: readonly { role: 'user' | 'assistant';
   return out
 }
 
+/**
+ * Reactions grouped INTO their notice (owner, 03/12: a loose "Reaction to the notice" line under every notice
+ * pollutes the chat). `byNotice` maps a notice turn to the reply turns it owns; `grouped` is every reply that
+ * lives inside one. A reply whose notice is before `from` (outside the loaded window) is NOT grouped — it
+ * keeps the standalone fold it always had.
+ */
+export function noticeReactionGroups(turns: readonly { role: 'user' | 'assistant'; text: string }[], from = 0): { byNotice: Map<number, number[]>; grouped: Set<number> } {
+  const byNotice = new Map<number, number[]>()
+  const grouped = new Set<number>()
+  let owner = -1
+  turns.forEach((t, i) => {
+    if (t.role === 'user') { owner = parseSystemEvent(t.text)?.kind === 'session-notice' ? i : -1; return }
+    if (owner < 0 || owner < from) return
+    byNotice.set(owner, [...(byNotice.get(owner) ?? []), i])
+    grouped.add(i)
+  })
+  return { byNotice, grouped }
+}
+
+/** The closed notice row's discreet hint that a reaction lives inside it. */
+export function noticeReactionHint(pt: boolean): string {
+  return pt ? 'com reação' : 'with reaction'
+}
+
 /** The fold's header over a notice reaction. */
 export function noticeReplyLabel(pt: boolean): string {
   return pt ? 'Reação ao aviso · não é para você' : 'Reaction to the notice · not addressed to you'

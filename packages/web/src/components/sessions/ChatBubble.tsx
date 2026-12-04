@@ -38,7 +38,7 @@ import remarkBreaks from 'remark-breaks'
 import { ArrowUpRight, Info, Check, ChevronDown, Clock, Copy, CornerUpLeft, Ellipsis, ExternalLink, Forward, Image as ImageIcon, KeyRound, Link2, ListChecks, Loader, Mic, User, Workflow } from 'lucide-react'
 import { HARNESS_COLORS, HARNESS_LABELS } from '../../lib/harness'
 import { loadClosedFleet, useFleet } from '../../lib/fleet'
-import { surfaceTurnText, parseSystemEvent, isRenameEcho, systemEventLine, systemEventTitle, systemEventSender, noticeReplyLabel, type SystemEvent } from '../../lib/systemEvent'
+import { surfaceTurnText, parseSystemEvent, isRenameEcho, systemEventLine, systemEventTitle, systemEventSender, noticeReplyLabel, noticeReactionHint, type SystemEvent } from '../../lib/systemEvent'
 import { Disclosure } from '../Disclosure'
 import type { ChatTaskEnd } from '@agentistics/core'
 import { chatNote, type ChatNoteTab } from '../../lib/chatNote'
@@ -146,6 +146,8 @@ export interface ChatTurn {
 
 export interface ChatBubbleProps {
   turn: ChatTurn
+  /** For a notice turn: the session's reaction(s), drawn INSIDE the opened notice (never a loose line). */
+  reaction?: ReactNode
   /** Session id for assistant-viewed Codex images, served by the transcript-bound route. */
   sessionId?: string
   cwd?: string
@@ -1339,7 +1341,7 @@ function ShellRunBlock({ run, pt }: { run: NonNullable<ChatTurn['shell']>; pt: b
 }
 
 /** A message agentistics injected: one compact row, full text on click. No bubble, no echo chrome. */
-export function SystemEventRow({ event, pt, sessionId, titleOf, senderSessionId, at, defaultOpen = false, open: controlledOpen, onOpenChange }: { event: SystemEvent; pt: boolean; sessionId?: string; titleOf?: (id: string) => string | undefined; senderSessionId?: string; at?: string | number; defaultOpen?: boolean; open?: boolean; onOpenChange?: (open: boolean) => void }) {
+export function SystemEventRow({ event, pt, sessionId, titleOf, senderSessionId, at, defaultOpen = false, open: controlledOpen, onOpenChange, reaction }: { reaction?: ReactNode; event: SystemEvent; pt: boolean; sessionId?: string; titleOf?: (id: string) => string | undefined; senderSessionId?: string; at?: string | number; defaultOpen?: boolean; open?: boolean; onOpenChange?: (open: boolean) => void }) {
   const [innerOpen, setInnerOpen] = useState(defaultOpen)
   const open = controlledOpen ?? innerOpen
   const setOpen = (v: boolean) => { if (controlledOpen === undefined) setInnerOpen(v); onOpenChange?.(v) }
@@ -1368,6 +1370,7 @@ export function SystemEventRow({ event, pt, sessionId, titleOf, senderSessionId,
             {stamp && <time dateTime={new Date(at!).toISOString()} title={stamp.full} style={{ fontSize: 10.5, color: 'var(--text-tertiary)' }}>{stamp.label}</time>}
           </div>}
           <div className="ag-chat-md"><ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]} components={codeCopyComponents(pt)}>{event.body || (pt ? '(sem texto)' : '(no text)')}</ReactMarkdown></div>
+          {reaction && <div data-notice-reaction="" style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--border)' }}>{reaction}</div>}
         </div>
       )}
     >
@@ -1378,7 +1381,7 @@ export function SystemEventRow({ event, pt, sessionId, titleOf, senderSessionId,
         style={{ ...sysBtn, gap: 5, ...touch(isMobile) }}
       >
         {event.kind === 'flow' ? <Workflow size={14} style={{ flexShrink: 0 }} aria-label="flow" /> : <Info size={14} style={{ flexShrink: 0 }} />}
-        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}{title && <span style={{ color: 'var(--text-tertiary)' }}> · {title}</span>}</span>
+        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}{title && <span style={{ color: 'var(--text-tertiary)' }}> · {title}</span>}{reaction && <span style={{ color: 'var(--text-tertiary)' }}> · {noticeReactionHint(pt)}</span>}</span>
         <ChevronDown size={12} style={{ flexShrink: 0, transform: open ? 'rotate(180deg)' : undefined }} />
       </button>
       {event.kind === 'checkin' && sessionId && <OpenCheckinButton sessionId={sessionId} lang={pt ? 'pt' : 'en'} style={{ ...sysLink, ...touch(isMobile) }} />}
@@ -1409,7 +1412,16 @@ export function NoticeReplyFold({ fold, pt, panelId, children }: { fold: boolean
   )
 }
 
-export function FleetSystemEventRow({ event, lang, at }: { event: SystemEvent; lang: ChatBubbleProps['lang']; at?: string | number }) {
+/**
+ * A notice's reaction, drawn inside it. `propsOf` is the SAME builder the standalone turn uses, so the grouped
+ * reaction keeps every action, anchor, attachment and card — never a second, poorer list of props.
+ */
+export function noticeReactionNode(owned: readonly number[] | undefined, turns: readonly ChatTurn[], propsOf: (t: ChatTurn, i: number) => ChatBubbleProps): ReactNode {
+  if (!owned?.length) return undefined
+  return <>{owned.map(j => <ChatBubble key={j} {...propsOf(turns[j]!, j)} />)}</>
+}
+
+export function FleetSystemEventRow({ event, lang, at, reaction }: { event: SystemEvent; lang: ChatBubbleProps['lang']; at?: string | number; reaction?: ReactNode }) {
   const { fleet, loading } = useFleet(lang)
   const sender = event.sender ? systemEventSender(fleet.rows, event.sender) : undefined
   // The shared stream starts with active rows. Ask its existing history loader for ended senders.
@@ -1417,7 +1429,7 @@ export function FleetSystemEventRow({ event, lang, at }: { event: SystemEvent; l
     if (event.sender && !sender && !loading) loadClosedFleet()
   }, [event.sender, sender, loading])
   const titleOf = useCallback(() => sender?.title || undefined, [sender?.title])
-  return <SystemEventRow event={event} pt={lang === 'pt'} titleOf={titleOf} senderSessionId={sender?.id} at={at} />
+  return <SystemEventRow event={event} pt={lang === 'pt'} titleOf={titleOf} senderSessionId={sender?.id} at={at} reaction={reaction} />
 }
 
 export const ChatBubble = memo(function ChatBubble(props: ChatBubbleProps) {
@@ -1426,8 +1438,8 @@ export const ChatBubble = memo(function ChatBubble(props: ChatBubbleProps) {
   // Only the confirmed turn says the rename happened. Queued commands keep their delivery status.
   const event = parsed?.kind === 'rename' && (props.awaiting || props.turn.pending) ? null : parsed
   if (event) return event.sender
-    ? <FleetSystemEventRow event={event} lang={props.lang} at={props.turn.at} />
-    : <SystemEventRow event={event} pt={props.lang === 'pt'} sessionId={props.sessionId} />
+    ? <FleetSystemEventRow event={event} lang={props.lang} at={props.turn.at} reaction={props.reaction} />
+    : <SystemEventRow event={event} pt={props.lang === 'pt'} sessionId={props.sessionId} reaction={props.reaction} />
   const surfaceText = props.turn.role === 'user' ? surfaceTurnText(props.turn.text) : null
   if (surfaceText !== null) return <ChatBubbleInner {...props} surfaceSubmitted turn={{ ...props.turn, text: surfaceText }} />
   return <ChatBubbleInner {...props} />

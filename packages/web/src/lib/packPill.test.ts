@@ -47,7 +47,10 @@ describe('packPillPosition — a pack loaded through MCP shows its pill though t
 describe('SessionChat places the pill in the rendered LIST, never inside a turn’s own render', () => {
   const src = readFileSync(join(import.meta.dir, '../components/sessions/SessionChat.tsx'), 'utf8')
   const start = src.indexOf('const renderTurn =')
-  const renderTurn = src.slice(start, src.indexOf('</Fragment>\n  )', start))
+  // Up to the next statement after renderTurn: its body may close with any indentation.
+  const end = src.indexOf('const packPillAt =', start)
+  const renderTurn = src.slice(start, end)
+  test('renderTurn is sliced on its own', () => { expect(start).toBeGreaterThan(-1); expect(end).toBeGreaterThan(start) })
   test('renderTurn draws no pill', () => {
     expect(src).toContain('<PackRunPill')
     expect(renderTurn).not.toContain('<PackRunPill')

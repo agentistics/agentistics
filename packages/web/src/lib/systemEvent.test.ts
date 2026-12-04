@@ -1,6 +1,6 @@
 import { noticeInstruction, roleChangeNote, roleLine } from '@agentistics/core'
 import { describe, expect, test } from 'bun:test'
-import { noticeReplyIndexes, noticeReplyLabel, parseSystemEvent, systemEventLine, systemEventSender, systemEventTitle } from './systemEvent'
+import { noticeReactionGroups, noticeReactionHint, noticeReplyIndexes, noticeReplyLabel, parseSystemEvent, systemEventLine, systemEventSender, systemEventTitle } from './systemEvent'
 
 describe('parseSystemEvent', () => {
   test('a session message wrapped as pasted content by the harness is still a system event', () => {
@@ -251,5 +251,28 @@ describe('notice → thread (owner, 27/11)', () => {
   test('the fold header says it is not addressed to the person, pt and en', () => {
     expect(noticeReplyLabel(true)).toBe('Reação ao aviso · não é para você')
     expect(noticeReplyLabel(false)).toBe('Reaction to the notice · not addressed to you')
+  })
+})
+
+describe('noticeReactionGroups', () => {
+  const n = { role: 'user' as const, text: '[from session ab · notice]\nx' }
+  const a = (t: string) => ({ role: 'assistant' as const, text: t })
+  test('every reply after a notice belongs to it; the next person turn ends the group', () => {
+    const turns = [n, a('r1'), a('r2'), { role: 'user' as const, text: 'hi' }, a('normal'), n, a('r3')]
+    const g = noticeReactionGroups(turns)
+    expect([...g.byNotice]).toEqual([[0, [1, 2]], [5, [6]]])
+    expect([...g.grouped]).toEqual([1, 2, 6])
+  })
+  test('a reply whose notice is before the window is not grouped (keeps the old fold)', () => {
+    const g = noticeReactionGroups([n, a('r1'), n, a('r2')], 2)
+    expect([...g.byNotice]).toEqual([[2, [3]]])
+    expect(g.grouped.has(1)).toBe(false)
+  })
+  test('a notice without reply owns nothing', () => {
+    expect(noticeReactionGroups([n]).byNotice.size).toBe(0)
+  })
+  test('hint pt/en', () => {
+    expect(noticeReactionHint(true)).toBe('com reação')
+    expect(noticeReactionHint(false)).toBe('with reaction')
   })
 })

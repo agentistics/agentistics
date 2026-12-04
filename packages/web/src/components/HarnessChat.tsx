@@ -1,6 +1,6 @@
 import { SurfaceTurnBadge } from './SurfaceTurnBadge'
 import { AgentisticsLoader } from './AgentisticsLoader'
-import React, { useState, useEffect, useRef, useLayoutEffect, useCallback, useMemo } from 'react'
+import React, { useState, useEffect, useRef, useLayoutEffect, useCallback, useMemo, type ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
 import { CodeCopyBlock } from './chat/CodeCopyPre'
 import remarkGfm from 'remark-gfm'
@@ -10,8 +10,8 @@ import type { HarnessId } from '@agentistics/core'
 import { HARNESS_LABELS, HARNESS_COLORS } from '../lib/harness'
 import { splitInlinedHistory } from '../lib/transcriptSplit'
 import { useIsMobile } from '../hooks/useIsMobile'
-import { surfaceTurnText, parseSystemEvent, isRenameEcho, noticeReplyIndexes } from '../lib/systemEvent'
-import { FleetSystemEventRow, NoticeReplyFold } from './sessions/ChatBubble'
+import { surfaceTurnText, parseSystemEvent, isRenameEcho, noticeReactionGroups } from '../lib/systemEvent'
+import { FleetSystemEventRow } from './sessions/ChatBubble'
 
 interface HarnessChatProps {
   harness: HarnessId
@@ -95,25 +95,29 @@ function ToolsBlock({ tools, pt }: { tools: string[]; pt: boolean }) {
 export function TranscriptMessages({ transcript, harness, pt }: { transcript: readonly TranscriptMessage[]; harness: HarnessId; pt: boolean }) {
   const folded = useMemo(() => transcript.flatMap((msg, i) =>
     splitInlinedHistory(msg.role, msg.content).map((split, j) => ({ key: `${i}-${j}`, msg: { ...msg, role: split.role, content: split.content } }))), [transcript])
-  const noticeReplies = useMemo(() => noticeReplyIndexes(folded.map(f => ({ role: f.msg.role, text: f.msg.content }))), [folded])
+  const groups = useMemo(() => noticeReactionGroups(folded.map(f => ({ role: f.msg.role, text: f.msg.content }))), [folded])
   return (
     <>
-      {folded.map(({ msg, key }, k) => (
-        <NoticeReplyFold key={key} fold={noticeReplies.has(k)} pt={pt} panelId={`notice-reply-${key}`}>
-          <MessageBubble msg={msg} harness={harness} pt={pt} />
-        </NoticeReplyFold>
-      ))}
+      {folded.map(({ msg, key }, k) => {
+        // The reaction lives inside its notice (owner, 03/12): no loose row of its own.
+        if (groups.grouped.has(k)) return null
+        const owned = groups.byNotice.get(k)
+        const reaction = owned?.length
+          ? <>{owned.map(j => <MessageBubble key={folded[j]!.key} msg={folded[j]!.msg} harness={harness} pt={pt} />)}</>
+          : undefined
+        return <MessageBubble key={key} msg={msg} harness={harness} pt={pt} reaction={reaction} />
+      })}
     </>
   )
 }
 
-export function MessageBubble({ msg, harness, pt }: { msg: TranscriptMessage; harness: HarnessId; pt: boolean }) {
+export function MessageBubble({ msg, harness, pt, reaction }: { msg: TranscriptMessage; harness: HarnessId; pt: boolean; reaction?: ReactNode }) {
   const isUser = msg.role === 'user'
   if (isRenameEcho(msg.content)) return null
   // A prompt agentistics injected (another session's handback, away, check-in) is not the person's.
   const surfaceText = isUser ? surfaceTurnText(msg.content) : null
   const event = isUser && surfaceText === null ? (msg.system ? { kind: 'notice' as const, label: msg.system, body: msg.system } : parseSystemEvent(msg.content)) : null
-  if (event) return <FleetSystemEventRow event={event} lang={pt ? 'pt' : 'en'} at={msg.timestamp} />
+  if (event) return <FleetSystemEventRow event={event} lang={pt ? 'pt' : 'en'} at={msg.timestamp} reaction={reaction} />
   const color = HARNESS_COLORS[harness]
   return (
     <div style={{
