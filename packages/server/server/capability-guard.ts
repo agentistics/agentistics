@@ -75,6 +75,9 @@ const PREFIXES: ReadonlyArray<readonly [string, keyof Capabilities]> = [
   // OpenCode provider connections WRITE a credential file (`auth.json`) on this host. Same gate as the
   // account roots: it must be unreachable on an exposed instance whoever is signed in.
   ['/api/opencode', 'localShell'],
+  // HARNESS.CONFIG-PELA-INTERFACE: OpenCode/Hermes model providers through the engine — seals keys, writes the
+  // harnesses' config and (on request) their plain-text files, starts `opencode serve`. Host power.
+  ['/api/harness-providers', 'localShell'],
   ['/api/harnesses', 'localChat'],
   // RES.1 — the process governor: reads every agentop process on the host, kills on request, and
   // registers helper processes. Host power, so the strictest capability.

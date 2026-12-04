@@ -1162,6 +1162,20 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
       return handleOpencodeRequest(req, CORS_HEADERS)
     }
 
+    if (url.pathname === '/api/harness-providers' || url.pathname.startsWith('/api/harness-providers/')) {
+      const [{ handleHarnessProvidersRequest }, { verifySessionIdentity }, { useRef }] = await Promise.all([
+        import('./harness-providers-web'), import('./sessions/session-identity'), import('./vault/grants'),
+      ])
+      return handleHarnessProvidersRequest(req, {
+        hp: engine()?.harnessProviders ?? null,
+        verifySession: verifySessionIdentity,
+        resolveRef: (sessionId, ref) => useRef(sessionId, ref, { command: null, harness: 'harness-providers' }),
+        audit: input => { void writeAudit(input) },
+        ip: clientIp,
+        headers: CORS_HEADERS,
+      })
+    }
+
     if (url.pathname === '/api/accounts' || url.pathname.startsWith('/api/accounts/')) {
       const { handleAccountsRequest } = await import('./accounts-web')
       const adapters = await getEnabledAdapters()

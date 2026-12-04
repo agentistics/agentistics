@@ -13,6 +13,7 @@ import type { EngineStructured } from './structured'
 import type { EngineHostServices, PersonAsker } from './host'
 import { apiCompatible } from './version'
 import { mcpToolRefusals, type EngineMcpTool, type McpToolRefusalReason } from './mcp-tools'
+import type { EngineHarnessProviders } from './harness-providers'
 import { surfaceRefusals, type EngineSurface, type EngineSocketHandlers, type SurfaceRefusalReason } from './surfaces'
 
 export interface EngineManifest {
@@ -294,6 +295,12 @@ export interface Engine<E extends EngineEvent = EngineEvent> {
     /** Optional, ENGINE-provided: a read-only view a host renders (`pedidos` for the leader briefing); `null` when flows are off. */
     read?(kind: string, query?: Record<string, unknown>): Promise<unknown>
   }
+  /**
+   * 1.33 — configure the model providers of OpenCode and Hermes without a terminal (`harness-providers.ts`): catalogue,
+   * sealed keys, test, custom providers, models, OAuth, and the env the host hands the harness children IT starts.
+   * Absent: the host keeps its community `auth.json` flow.
+   */
+  harnessProviders?: EngineHarnessProviders
   /** Health checks the engine contributes. */
   health?: () => Promise<EngineHealthIssue[]>
   dispose(): Promise<void>
