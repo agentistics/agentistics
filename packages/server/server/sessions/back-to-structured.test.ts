@@ -175,4 +175,38 @@ describe('backToStructured', () => {
     expect(await runFleetAction('en', { action: 'fork', id: 'm-1', force: true } as never)).toMatchObject({ ok: true, id: 'm-3' })
     expect(seen).toEqual([['m-1', false, false], ['m-1', false, true]])
   })
+
+  // ---- The PUBLIC transport policy at the host level (VM-EDGE 3.2). The HTTP gate already makes these two paths
+  // unreachable on a `public` server (every id must be a live structured session first), so only a test of the
+  // HOST proves the policy still travels if that gate ever moves. Each fails when the argument is dropped.
+  test('backToStructured carries localShell:false into the resume, so the spawn it makes can never take a terminal', async () => {
+    const m = tmuxRow()
+    await addSession(m)
+    const rec = recordingBackend({ alive: [m.id], landsStructured: true })
+    __setSessionBackendForTest(rec.b)
+    try {
+      const out = await createControlHost('en', NO_TERMINAL).backToStructured!(m.id, { localShell: false })
+      expect(out.ok).toBe(true)
+      expect(rec.spawned.length).toBe(1)
+      expect(rec.spawned[0]!.localShell).toBe(false)
+    } finally {
+      for (const r of await readRegistry()) if (r.cwd === dir) await removeSession(r.id)
+    }
+  })
+
+  test('a broadcast that REOPENS a closed row carries localShell:false into that resume', async () => {
+    const rec = recordingBackend({ alive: [], landsStructured: true })
+    __setSessionBackendForTest(rec.b)
+    const host = createControlHost('en', NO_TERMINAL)
+    const seen: Array<{ localShell?: boolean; sessionId: string }> = []
+    ;(host as { sessions: unknown }).sessions = async () => ({
+      sessions: [{ id: 'm-closed', title: 'Closed', state: 'exited', harness: 'claude', cwd: dir, named: true, resume: { sessionId: 'conv-closed', title: 'Closed' }, actionable: true }],
+    })
+    ;(host as { resumeSession: unknown }).resumeSession = async (req: { localShell?: boolean; sessionId: string }) => {
+      seen.push({ localShell: req.localShell, sessionId: req.sessionId })
+      return { ok: false, message: 'fixture' }
+    }
+    await host.broadcastPrompt!(['m-closed'], 'hello', true, { localShell: false })
+    expect(seen).toEqual([{ localShell: false, sessionId: 'conv-closed' }])
+  })
 })

@@ -4,11 +4,12 @@ import { handleUserUiPrefs, type UserUiPrefsDeps } from './user-ui-prefs-routes'
 import { routeCapability } from './capability-guard'
 
 /** The machine's preferences file, in memory — the shape the real IO has. */
-function world(initialMachine: Record<string, unknown> = {}) {
+function world(initialMachine: Record<string, unknown> = {}, localShell?: boolean) {
   let machine: Record<string, unknown> = { chatEnabled: true, theme: 'dark', ui: { taskBoard: { view: 'board' } }, ...initialMachine }
   const deps: UserUiPrefsDeps = {
     readMachine: async () => machine,
     updateMachine: async mutate => { machine = { ...machine, ...mutate(machine) }; return machine },
+    ...(localShell !== undefined ? { localShell } : {}),
   }
   const call = async (method: 'GET' | 'PUT', body?: unknown) => {
     const res = await handleUserUiPrefs(new Request('http://x/api/user-prefs', {
@@ -59,6 +60,33 @@ describe('/api/user-prefs — each key at its own home', () => {
     expect(r.status).toBe(400)
     expect(w.machine().theme).toBe('dark')
     expect(w.machine().chatEnabled).toBe(true)
+  })
+})
+
+describe('host fields behind /api/user-prefs need localShell (VM-EDGE 3.2)', () => {
+  test('without localShell, changing chatWorkingDir or chatMcpEnabled is a 403 and nothing is written', async () => {
+    const w = world({ chatWorkingDir: '/srv/a' }, false)
+    const dir = await w.call('PUT', { chatResponder: 'own-agent', chatWorkingDir: '/tmp' })
+    expect(dir.status).toBe(403)
+    expect(dir.body).toMatchObject({ error: 'capability_disabled', capability: 'localShell' })
+    const mcp = await w.call('PUT', { chatMcpEnabled: true })
+    expect(mcp.status).toBe(403)
+    expect(w.machine().chatWorkingDir).toBe('/srv/a')
+    expect(w.machine().chatMcpEnabled).toBeUndefined()
+  })
+  test('without localShell, interface choices still write', async () => {
+    const w = world({}, false)
+    expect((await w.call('PUT', { theme: 'light', sessionsAside: { groupBy: 'status' } })).status).toBe(200)
+    expect(w.machine().theme).toBe('light')
+  })
+  test('without localShell, re-sending the stored host value is not a change', async () => {
+    const w = world({ chatMcpEnabled: true }, false)
+    expect((await w.call('PUT', { chatMcpEnabled: true, theme: 'light' })).status).toBe(200)
+  })
+  test('with localShell the host fields write as before', async () => {
+    const w = world({}, true)
+    expect((await w.call('PUT', { chatMcpEnabled: true })).status).toBe(200)
+    expect(w.machine().chatMcpEnabled).toBe(true)
   })
 })
 

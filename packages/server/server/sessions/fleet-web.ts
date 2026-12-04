@@ -967,7 +967,7 @@ async function runFleetActionOnce(
       if (!host.killSession) return { ok: false, message: s.sessionsNoHost }
       // The overloads make a reason mandatory; this only answers a caller that lied to them.
       if (!endReason) throw new Error('a kill must say why the session ends')
-      return await host.killSession(req.id, req.force === true, endReason)
+      return await host.killSession(req.id, req.force === true, endReason, access)
     // Only a NATIVE session has a store to archive or delete from (`native-fleet.ts`); any other id is
     // refused in words rather than reaching a host verb that does not exist.
     case 'archive':
