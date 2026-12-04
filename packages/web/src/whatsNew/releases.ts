@@ -20,6 +20,13 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.252.0': {
+    features: [],
+    fixes: [{
+      pt: 'Tocar em Enviar enquanto grava agora manda tudo junto: o áudio, o texto digitado e os anexos, numa mensagem só.',
+      en: 'Pressing Send while recording now sends everything together: the audio, the typed text and the attachments, in one message.',
+    }],
+  },
   '2.249.0': {
     features: [{
       pt: 'Um servidor publicado no perfil público agora pode manter o chat ligado: depois do seu login, você conversa com os assistentes só pelo chat, e o terminal, os arquivos, os processos e as contas da máquina continuam desligados.',

@@ -29,6 +29,11 @@ export interface VoiceRecording {
   transcript: string | null
   /** What the person chose for it with the "Vira" switch. */
   mode?: VoiceMode
+  /**
+   * Send was pressed WHILE recording: the message is everything in the composer plus this audio.
+   * Absent for a kept draft sent on its own (no composer to take anything from).
+   */
+  fromRecording?: boolean
 }
 
 /** What a recording becomes: the words, or the audio itself. */

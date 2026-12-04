@@ -371,7 +371,7 @@ export function createVoiceController(store: VoiceStore = createVoiceStore(), op
     const draft: VoiceDraft = { ...meta, status: 'draft', durationMs, transcript }
     await store.put(draft)
     said.add(draft.id)
-    if (sender) await deliver(draft.id, () => sender({ blob, mime: draft.mime, durationMs, transcript, mode: chosen }))
+    if (sender) await deliver(draft.id, () => sender({ blob, mime: draft.mime, durationMs, transcript, mode: chosen, ...(how === 'send' ? { fromRecording: true } : {}) }))
     else if (how === 'stop' && chosen === 'text' && transcript !== null) {
       // The strip's stop on a "becomes text" recording: the words go to that chat's text field.
       await deliver(draft.id, () => { appendText(draft.origin, transcript); return true })
