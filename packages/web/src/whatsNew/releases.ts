@@ -27,6 +27,13 @@ export const RELEASES: Record<string, ReleaseNotes> = {
     }],
     fixes: [],
   },
+  '2.251.0': {
+    features: [],
+    fixes: [{
+      pt: 'O aviso de que o cofre vai trancar agora é proporcional ao tempo de tranca (com 5 minutos, só no último minuto) e mostra o tempo que falta em contagem regressiva.',
+      en: 'The warning that the vault is about to lock is now proportional to the lock time (with 5 minutes, only in the last minute) and counts down the time left.',
+    }],
+  },
   '2.250.0': { features: [{ pt: 'Após um aviso, o Agentistics conta anonimamente as telas e comandos usados e os blocos de 5 minutos de atividade. Em Preferências você pode ver o envio, desligar a contagem ou apagar seus dados.', en: 'After a notice, Agentistics anonymously counts screens and commands used and 5-minute activity blocks. In Preferences you can inspect the upload, turn counting off or erase your data.' }], fixes: [] },
   '2.248.4': {
     features: [],
