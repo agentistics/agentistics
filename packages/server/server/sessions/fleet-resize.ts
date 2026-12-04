@@ -6,6 +6,7 @@
  * one alone. The decision is `pane-resize.ts`; the socket discipline is `createPaneResizer`'s.
  */
 
+import { SERVICES, type Services } from '../runtime-profile'
 import { createPaneResizer } from './pane-resize-web'
 
 async function tmux(args: string[]): Promise<{ code: number; out: string; err: string }> {
@@ -23,6 +24,12 @@ async function tmux(args: string[]): Promise<{ code: number; out: string; err: s
 
 const resize = createPaneResizer(tmux)
 
-export function resizeFleetPane(id: string, want: { cols: number; rows: number }) {
+export function resizeFleetPane(
+  id: string,
+  want: { cols: number; rows: number },
+  services: Pick<Services, 'terminals'> = SERVICES,
+) {
+  // The edge runtime has no terminal multiplexer: refuse before any tmux process could start.
+  if (!services.terminals) return Promise.resolve({ ok: false, reason: 'no-terminal' } as const)
   return resize('fleet', id, want)
 }
