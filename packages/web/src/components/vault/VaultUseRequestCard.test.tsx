@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { UseRequestDialog, useRequestWords } from './VaultUseRequestCard'
+import { installWindowStub } from '../../lib/windowStub.testutil'
 import type { VaultUseRequest } from '../../lib/vaultApi'
 
 const req: VaultUseRequest = { id: 'use-1', sessionTitle: 'Painel', harness: 'codex', name: 'OpenAI', field: 'value', command: 'curl https://example.invalid', flags: ['network'], count: 1, expiresAt: 0 }
@@ -16,14 +17,13 @@ describe('VaultUseRequestCard', () => {
     expect(useRequestWords({ ...req, flags: [], command: null }, 'en').message).toBe('Painel (codex) — OpenAI · value')
   })
   test('renders through the shared ConfirmModal with both buttons', () => {
-    const g = globalThis as Record<string, unknown>, had = 'window' in g
-    if (!had) g.window = { innerWidth: 1280, matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }), addEventListener() {}, removeEventListener() {} }
+    const stub = installWindowStub({ innerWidth: 1280 })
     try {
     for (const lang of ['pt', 'en'] as const) {
       const html = renderToStaticMarkup(<UseRequestDialog request={req} lang={lang} busy={false} onDecide={() => {}} onClose={() => {}} />)
       const w = useRequestWords(req, lang)
       expect(html).toContain(w.cancel); expect(html).toContain(w.confirm)
     }
-    } finally { if (!had) delete g.window }
+    } finally { stub.restore() }
   })
 })
