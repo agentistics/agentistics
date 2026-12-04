@@ -67,14 +67,14 @@ const put = (s: Booted, path: string, body: unknown) =>
   fetch(`${s.base}${path}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
 const stored = (s: Booted) => JSON.parse(readFileSync(s.prefs, 'utf8')) as Record<string, unknown>
 
-const SEED = { archiveMode: 'off', scanRoots: ['/seed'], chatEnabled: false, theme: 'dark', backup: { schedule: 'off' } }
+const SEED = { archiveMode: 'off', scanRoots: ['/seed'], chatEnabled: false, chatWorkingDir: '/tmp', theme: 'dark', backup: { schedule: 'off' } }
 
 describe('public: PUT /api/preferences', () => {
   test('changing a host field is a 403 localShell and NOTHING is written', async () => {
     const s = await boot('public', SEED)
     const before = readFileSync(s.prefs, 'utf8')
     for (const patch of [{ scanRoots: ['/etc'] }, { archiveMode: 'full' }, { chatEnabled: true }, { backup: { schedule: 'daily', destDir: '/tmp/x' } },
-      { browserEnabled: true }, { chatWorkingDir: '/tmp' }, { handoffConfig: { x: 1 } }, { notAKnownKey: 1 }]) {
+      { browserEnabled: true }, { chatWorkingDir: '/elsewhere' }, { handoffConfig: { x: 1 } }, { notAKnownKey: 1 }, { chatResponder: 'own-agent' }, { billing: { accounts: [] } }, { chatHarness: 'codex' }, { chatModel: 'x' }, { chatEffort: 'high' }, { opencodePlan: 'go' }]) {
       const res = await put(s, '/api/preferences', patch)
       expect(res.status, JSON.stringify(patch)).toBe(403)
       expect(await res.json()).toMatchObject({ error: 'capability_disabled', capability: 'localShell' })
@@ -96,10 +96,25 @@ describe('public: PUT /api/preferences', () => {
   test('/api/user-prefs: the host keys it carries (chatWorkingDir, chatMcpEnabled) are refused, theme is not', async () => {
     const s = await boot('public', SEED)
     expect((await put(s, '/api/user-prefs', { chatMcpEnabled: true })).status).toBe(403)
+    expect((await put(s, '/api/user-prefs', { chatResponder: 'own-agent' })).status).toBe(403)
     expect((await put(s, '/api/user-prefs', { chatResponder: 'own-agent', chatWorkingDir: '/tmp' })).status).toBe(403)
     expect(stored(s).chatMcpEnabled).toBeUndefined()
     expect((await put(s, '/api/user-prefs', { theme: 'light' })).status).toBe(200)
     expect(stored(s).theme).toBe('light')
+  }, 60_000)
+
+  test('ui.muteWorkers is host through both preference routes; other ui choices remain writable', async () => {
+    const s = await boot('public', { ...SEED, ui: { muteWorkers: true, taskBoard: 'a' } })
+    expect((await put(s, '/api/preferences', { ui: { muteWorkers: false, taskBoard: 'a' } })).status).toBe(403)
+    expect((await put(s, '/api/preferences', { ui: { taskBoard: 'a' } })).status).toBe(403)
+    expect((await put(s, '/api/user-prefs', { muteWorkers: false })).status).toBe(403)
+    expect((await put(s, '/api/user-prefs', { sessionRoles: { a: 'leader' } })).status).toBe(403)
+    expect((await put(s, '/api/user-prefs', { floatingPanels: { v: 1 } })).status).toBe(403)
+    expect((await put(s, '/api/preferences', { ui: { muteWorkers: true, forgottenSessionRows: ['x'] } })).status).toBe(403)
+    expect((await put(s, '/api/user-prefs', { muteWorkers: true })).status).toBe(200)
+    expect((await put(s, '/api/user-prefs', { taskBoard: 'b' })).status).toBe(200)
+    expect((await put(s, '/api/preferences', { ui: { muteWorkers: true, taskBoard: 'c' } })).status).toBe(200)
+    expect(stored(s).ui).toEqual({ muteWorkers: true, taskBoard: 'c' })
   }, 60_000)
 })
 
@@ -135,6 +150,11 @@ for (const profile of ['public', 'local'] as const) {
       for (const action of ['prompt', 'sendNow', 'broadcast', 'resume', 'reopenFell', 'fork', 'structured']) {
         await closed(await post(s, '/api/fleet/act', { action, id: 'nobody', ids: ['nobody'], text: 'hi' }))
       }
+    }, 60_000)
+
+    if (profile === 'local') test('terminal input upgrade is refused while chat is off', async () => {
+      const s = await boot(profile, SEED)
+      await closed(await fetch(`${s.base}/api/fleet/input?id=nobody`, { headers: { Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ==' } }))
     }, 60_000)
 
     test('reading stays, and a verb that opens nothing is not the switch\'s to refuse', async () => {
