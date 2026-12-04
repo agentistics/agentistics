@@ -53,11 +53,13 @@ export async function handleUserUiPrefs(
       // A key here can be a HOST field (`chatWorkingDir`, `chatMcpEnabled` — a directory a session runs in,
       // an MCP attached to it): without `localShell` changing one is refused, exactly as in
       // PUT /api/preferences (preferences-scope.ts).
-      if (!(deps.localShell ?? CAPS.localShell)) {
-        const current = await deps.readMachine()
-        const touched = changedHostKeys(current, machineUiPatch(current, put.patch))
-        if (touched.length > 0) return json({ error: 'capability_disabled', capability: 'localShell' }, 403)
-      }
+      const localShell = deps.localShell ?? CAPS.localShell
+      const changesHost = (current: Record<string, unknown>, patch: typeof put.patch) =>
+        !localShell && changedHostKeys(current, machineUiPatch(current, patch)).length > 0
+      const denied = () => json({ error: 'capability_disabled', capability: 'localShell' }, 403)
+      // An early refusal, so the validation below never answers a visitor about the host's directories.
+      // It decides nothing about the write: that comparison is repeated under the write's own lock.
+      if (!localShell && changesHost(await deps.readMachine(), put.patch)) return denied()
       let validatedPatch = put.patch
       if (Object.keys(put.patch).some(key => key === 'chatResponder' || key === 'chatWorkingDir')) {
         try {
@@ -68,8 +70,18 @@ export async function handleUserUiPrefs(
       }
       // Each key goes to its own machine home — a legacy `top` key stays the field the rest of
       // the server reads; a new key goes under `ui` (see `USER_UI_PREF_REGISTRY`).
-      const next = await deps.updateMachine(current => machineUiPatch(current, validatedPatch))
-      return json(readMachineUiPrefs(next))
+      // `mutate` runs inside the write's critical section; throwing there writes nothing.
+      const refused = new Error('host field changed')
+      try {
+        const next = await deps.updateMachine(current => {
+          if (changesHost(current, validatedPatch)) throw refused
+          return machineUiPatch(current, validatedPatch)
+        })
+        return json(readMachineUiPrefs(next))
+      } catch (err) {
+        if (err === refused) return denied()
+        throw err
+      }
     }
 
     return json({ error: 'method not allowed' }, 405)

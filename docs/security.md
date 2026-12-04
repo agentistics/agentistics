@@ -731,7 +731,9 @@ Approve by option number, interrupt, kill and rename remain available. When chat
 `public` instance a visitor could rewrite the host's configuration. `preferences-scope.ts` classifies
 every `Preferences` field (compile-time total) and a PUT that changes a `host` field without
 `localShell` is a 403 before any write. A re-sent, unchanged value is not a change (the page echoes the
-whole document).
+whole document). Both preference routes make that comparison under the same write lock that saves, so a
+host change landing in between cannot be undone by an echo; and a host effect (full mirror, rebuild, project
+index refresh) runs only when the stored value actually changed.
 
 | Group | Fields |
 |---|---|

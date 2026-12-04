@@ -921,8 +921,15 @@ function enqueueWrite<T>(fn: () => Promise<T>): Promise<T> {
   return next
 }
 
-/** Merge `prefs` over the current preferences and persist to `primary`. Exported for tests. */
-export async function writePreferencesTo(primary: string, legacy: string | null, prefs: Preferences): Promise<void> {
+/**
+ * Runs INSIDE the write's critical section, against the document the write is about to merge into. A non-empty
+ * answer (the refused field names) writes nothing. Synchronous and pure, like a `PreferencesMutator`.
+ */
+export type PreferencesWriteGuard = (current: Preferences) => string[]
+
+/** Merge `prefs` over the current preferences and persist to `primary`. Returns what `guard` refused
+ *  (empty = written). Exported for tests. */
+export async function writePreferencesTo(primary: string, legacy: string | null, prefs: Preferences, guard?: PreferencesWriteGuard): Promise<string[]> {
   return enqueueWrite(async () => {
     if (prefs.checkinDefaults !== undefined) {
       // Load only at the write boundary: checkin itself imports the preferences store.
@@ -932,18 +939,22 @@ export async function writePreferencesTo(primary: string, legacy: string | null,
     const release = await acquireFileLock(primary)
     try {
       const { prefs: current } = await readEffective(primary, legacy, true)
+      // Before the validation below: its error text says whether a directory exists.
+      const refused = guard?.(current) ?? []
+      if (refused.length > 0) return refused
       const { validateNayPreferencePatch } = await import('./sessions/nay-persona')
       const nayPatch = await validateNayPreferencePatch(current as Record<string, unknown>, prefs as Record<string, unknown>)
       const merged = { ...current, ...nayPatch } as Preferences
       await writePrefsFile(primary, merged)
+      return []
     } finally {
       await release()
     }
   })
 }
 
-export async function writePreferences(prefs: Preferences): Promise<void> {
-  return writePreferencesTo(PREFERENCES_FILE, LEGACY_PREFERENCES_FILE, prefs)
+export async function writePreferences(prefs: Preferences, guard?: PreferencesWriteGuard): Promise<string[]> {
+  return writePreferencesTo(PREFERENCES_FILE, LEGACY_PREFERENCES_FILE, prefs, guard)
 }
 
 /**
