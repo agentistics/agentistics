@@ -31,6 +31,7 @@ import type {
 } from '@agentistics/engine-api'
 import { answerFits, limitsOf, TUI_LIMITS } from '@agentistics/engine-api'
 import { SPAWN_SPECS } from './spawn-spec'
+import { prepareHarnessProviderEnv, type ProviderEnvEngine } from './harness-provider-env'
 import { ensureClaudeProjectTrusted } from './claude-trust'
 import { forkUnavailableNotice, harnessBlockedNotice } from './harness-notice'
 import type { DurableStore, DurableTransport, SavedSpawn } from './structured-durable'
@@ -40,6 +41,11 @@ import {
   type SpawnRoute,
 } from './structured-route'
 import type { BackendSession, BackendSpawn, SessionActivity, SessionBackend, TerminalCapture } from './types'
+
+/** The loaded engine's `harnessProviders` (1.33), or null (harness-provider-env.ts is pure and is handed it). */
+async function providerEngine(): Promise<ProviderEnvEngine | null> {
+  try { return (await import('../engine/load')).engine()?.harnessProviders ?? null } catch { return null }
+}
 
 /** Which harness an argv starts — by its binary's base name against the spawn specs. */
 export function harnessOfArgv(argv: readonly string[]): HarnessId | null {
@@ -450,6 +456,8 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
 
   async function startViaNow(req: BackendSpawn, route: Exclude<SpawnRoute, 'tmux'>, harness: HarnessId, reg: EngineStructured, acp: EngineAcp | null): Promise<boolean> {
     if (route === 'structured') await provider.prepare?.().catch(() => {})
+    // HARNESS.CONFIG-PELA-INTERFACE: the provider env a relayed OpenCode/Hermes child needs, read before the sync launch.
+    if (route === 'structured') await prepareHarnessProviderEnv(harness, await providerEngine())
     // F2.0b — a structured child is launched through a relay that outlives this process.
     // The asking screen's language wins (QA F2); the server's stored preference is only the fallback.
     const lang = route === 'structured' && !req.structured?.lang && provider.lang ? await provider.lang().catch(() => 'en' as const) : undefined
@@ -508,6 +516,7 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
       const resumed = saved ? await fallBack(id, req, conv, reason).catch(() => false) : false
       provider.onReattach?.(id, { ok: false, reason, resumed })
     }
+    if (saved) await prepareHarnessProviderEnv(saved.harness, await providerEngine())
     if (!saved || !rt || !reg) { await giveUp(!reg ? 'no structured driver in this build' : 'nothing to re-attach to'); return }
     const r = await reg.start({ ...saved.spawn, transport: rt }).catch((e: unknown) => ({ ok: false as const, reason: e instanceof Error ? e.message : 'start failed' }))
     if (!r.ok) { await giveUp(r.reason); return }

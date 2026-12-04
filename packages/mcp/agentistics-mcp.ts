@@ -38,6 +38,7 @@ import { benchmarkObservedTool, benchmarkQueryFromArgs } from "./benchmark-tool.
 import { harnessesTool } from "./harnesses-tool.js";
 import { holdAnswer } from "./session-hold.js";
 import { deliveryIntegrityOf, vaultStatusTool } from "./vault-tool.js";
+import { compactCatalog, connectBody, customBody, idBody, modelsBody, oauthFinishBody, oauthStartBody, readQuery } from "./harness-providers-tool.js";
 import { browserReply, browserSessionBody, browserStatusTool } from "./browser-tool.js";
 import { HOLDABLE_BROWSER_TOOLS, browserLockBody, progressTokenOf, withProgress } from "./browser-tools.js";
 import { legacyCosts, legacyHarnesses, legacyProjects, legacyRepos, legacySummary } from "./legacy-analytics.js";
@@ -1270,6 +1271,69 @@ const TOOLS: Tool[] = [
       "How this machine's vault is protected — never what it holds. Returns the state (open/locked/uninitialized…), the ways to confirm it is you already in use (touchid = Touch ID or the Mac password, hello = Windows Hello, password = the vault's own password, fido2 = a security key), the ways this machine offers (a security key only when its tools are present, marked advanced), whether an old app-code record is still on disk (it is no longer asked; it is deleted once a way to confirm is chosen), whether the 24-word recovery key exists, the auto-lock minutes, and the vault-password rules (the same table the page and the server enforce). Setting up, unlocking and confirming are the person's: on the /vault page or with `agentop vault` — never pass a vault password or recovery words through a tool.",
     inputSchema: { type: "object", properties: {}, required: [] },
   },
+  // HARNESS.CONFIG-PELA-INTERFACE S8 — the model providers of OpenCode/Hermes (same verbs as Usage → Accounts).
+  {
+    name: "agentistics_harness_providers",
+    description:
+      "Read the model providers OpenCode and Hermes can use on this machine. `what`: `harnesses` (which of the two can be configured here, and why not), `catalog` (EVERY provider the harness itself knows — OpenCode ~320, Hermes ~80 — with how each connects: methods and the fields each needs; `query` narrows by name/id), `models` (one provider's full model list: `providerId`), `connections` (the providers connected, which harnesses use each, the key's storage and last 4 characters only, the models shown/default per harness, and the last connection test). Never returns a key. / Lê os provedores de modelo do OpenCode e do Hermes.",
+    inputSchema: { type: "object", properties: {
+      what: { type: "string", enum: ["harnesses", "catalog", "models", "connections"] },
+      harness: { type: "string", enum: ["opencode", "hermes"], description: "For catalog/models (default opencode)" },
+      query: { type: "string", description: "catalog: filter by provider name or id" },
+      providerId: { type: "string", description: "models: the provider id in that harness's catalog" },
+    }, required: [] },
+  },
+  {
+    name: "agentistics_harness_provider_connect",
+    description:
+      "Connect a model provider for OpenCode/Hermes with a key from the VAULT. Secret fields accept ONLY `vault://name` (a vault item granted to this session) — a raw key is refused, always; to use a key the person has, ask them to save it in the Vault and grant it, or to paste it on the Usage → Accounts screen. Plain fields (an Azure resource name, a GitLab URL) are text. One connection serves every harness that knows the provider (`useIn`, default all). The connection is tested before it is saved (a refused key is not saved; a network failure is 'cannot tell', not 'refused'). Get `providerId`, `methodId` and the field keys from agentistics_harness_providers what=catalog. / Conecta um provedor com uma chave do cofre (só vault://).",
+    inputSchema: { type: "object", properties: {
+      providerId: { type: "string" }, harness: { type: "string", enum: ["opencode", "hermes"], description: "Whose catalog providerId is from (default opencode)" },
+      methodId: { type: "string", description: "The method id from the catalog (default api)" },
+      key: { type: "string", description: "vault://name — the provider key (shorthand for the method's key field)" },
+      fields: { type: "object", description: "Field key → value: vault://name for a secret field, text for a plain one" },
+      secretFields: { type: "array", items: { type: "string" }, description: "Field keys that are secrets (from the catalog's `secret: true`)" },
+      useIn: { type: "array", items: { type: "string", enum: ["opencode", "hermes"] } },
+      test: { type: "boolean", description: "Test before saving (default true)" },
+    }, required: ["providerId"] },
+  },
+  {
+    name: "agentistics_harness_provider_custom",
+    description:
+      "A custom OpenAI-compatible provider (LiteLLM, vLLM, Ollama, a company proxy) for OpenCode/Hermes: `baseUrl` (…/v1), optional `key` as `vault://name` ONLY (a raw key is refused), `models` typed by hand added to the ones its /models lists. `discoverOnly: true` only lists the models the address states, saving nothing. / Provedor personalizado (URL compatível com OpenAI).",
+    inputSchema: { type: "object", properties: {
+      name: { type: "string" }, baseUrl: { type: "string" }, key: { type: "string", description: "vault://name" },
+      models: { type: "array", items: { type: "string" } }, useIn: { type: "array", items: { type: "string", enum: ["opencode", "hermes"] } },
+      id: { type: "string", description: "An existing custom connection id, to edit it" }, discoverOnly: { type: "boolean" },
+    }, required: ["baseUrl"] },
+  },
+  {
+    name: "agentistics_harness_provider_test",
+    description:
+      "Test one provider connection now (lists its models; spends nothing). Providers with no model list (Bedrock, Vertex, Azure, sign-in) answer `untested` unless `allowMessage: true`, which sends ONE short real message through the harness. States: ok / refused (the key is wrong) / no-model-access / unknown (network or provider down — never read as a wrong key). / Testa uma conexão.",
+    inputSchema: { type: "object", properties: { connectionId: { type: "string" }, harness: { type: "string", enum: ["opencode", "hermes"] }, allowMessage: { type: "boolean" } }, required: ["connectionId"] },
+  },
+  {
+    name: "agentistics_harness_provider_models",
+    description:
+      "Choose which models of a connection a harness shows (`enabled`: model ids, or null = all) and its default (`default`: a model id, or null). For OpenCode this is the provider's model list and the session default; for Hermes, the default model of new sessions. / Escolhe modelos e o padrão.",
+    inputSchema: { type: "object", properties: { connectionId: { type: "string" }, harness: { type: "string", enum: ["opencode", "hermes"] }, enabled: { type: ["array", "null"], items: { type: "string" } }, default: { type: ["string", "null"] } }, required: ["connectionId", "harness"] },
+  },
+  {
+    name: "agentistics_harness_provider_remove",
+    description:
+      "Remove a provider connection (its sealed key goes with it; `terminal: true` also removes the plain-text copies it wrote for the terminal). Reconnecting restores it. / Remove uma conexão.",
+    inputSchema: { type: "object", properties: { connectionId: { type: "string" }, terminal: { type: "boolean" } }, required: ["connectionId"] },
+  },
+  {
+    name: "agentistics_harness_provider_oauth",
+    description:
+      "Sign in to a provider with the person's account (OpenAI ChatGPT, GitHub Copilot, GitLab…). `action: start` (providerId, methodId of an oauth method, `inputs` for its plain fields) returns a LINK for the PERSON to open — give it to them; `action: finish` (flowId, plus `code` when the page showed one the person pasted to you) completes it. You never sign in for them. / Login com conta: devolve o link para a pessoa abrir.",
+    inputSchema: { type: "object", properties: {
+      action: { type: "string", enum: ["start", "finish"] }, providerId: { type: "string" }, methodId: { type: "string" },
+      inputs: { type: "object" }, flowId: { type: "string" }, code: { type: "string" },
+    }, required: ["action"] },
+  },
   {
     name: "agentistics_browser_status",
     description:
@@ -2372,6 +2436,38 @@ async function callTool(
         // S0d: the delivery owner-proof mode and the guard files' seal ride along (absent when the server cannot say).
         const delivery = deliveryIntegrityOf(await apiGet("/api/deliveries/integrity").catch(() => null));
         return text({ ...vaultStatusTool(body), ...(delivery ? { delivery } : {}) });
+      }
+
+      case "agentistics_harness_providers": {
+        const a = args as Record<string, unknown> | undefined;
+        const { kind, query } = readQuery(a);
+        if (kind === "catalog") return text(compactCatalog(await apiGet(`/api/harness-providers/catalog?${query}`)));
+        if (kind === "models") return text(await apiGet(`/api/harness-providers/models?${query}`));
+        if (kind === "connections") return text(await apiGet("/api/harness-providers/connections"));
+        return text(await apiGet("/api/harness-providers"));
+      }
+      case "agentistics_harness_provider_connect":
+        return text(await apiSend("POST", "/api/harness-providers/connect", connectBody(args as Record<string, unknown> | undefined, sessionProof(process.env))));
+      case "agentistics_harness_provider_custom": {
+        const a = args as Record<string, unknown> | undefined;
+        const body = customBody(a, sessionProof(process.env));
+        if (a?.discoverOnly === true) return text(await apiSend("POST", "/api/harness-providers/discover", body));
+        return text(await apiSend("POST", "/api/harness-providers/custom", body));
+      }
+      case "agentistics_harness_provider_test": {
+        const a = args as Record<string, unknown> | undefined;
+        return text(await apiSend("POST", "/api/harness-providers/test", idBody(a, sessionProof(process.env), { ...(a?.harness ? { harness: a.harness } : {}), ...(a?.allowMessage === true ? { allowMessage: true } : {}) })));
+      }
+      case "agentistics_harness_provider_models":
+        return text(await apiSend("POST", "/api/harness-providers/set-models", modelsBody(args as Record<string, unknown> | undefined, sessionProof(process.env))));
+      case "agentistics_harness_provider_remove": {
+        const a = args as Record<string, unknown> | undefined;
+        return text(await apiSend("POST", "/api/harness-providers/remove", idBody(a, sessionProof(process.env), a?.terminal === true ? { terminal: true } : {})));
+      }
+      case "agentistics_harness_provider_oauth": {
+        const a = args as Record<string, unknown> | undefined;
+        if (a?.action === "finish") return text(await apiSend("POST", "/api/harness-providers/oauth/finish", oauthFinishBody(a, sessionProof(process.env))));
+        return text(await apiSend("POST", "/api/harness-providers/oauth/start", oauthStartBody(a, sessionProof(process.env))));
       }
 
       case "agentistics_browser_navigate":

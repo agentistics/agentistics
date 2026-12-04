@@ -104,6 +104,13 @@ const TOOL_GROUPS = {
   // DOCKER.AMBIENTES S1: where a worker's environment runs (status, scoped choice, install hint) — behind the
   // `docker-env` flag, so not listed in the briefing; the tools stay discoverable through the MCP.
   Env: ['agentistics_env_status', 'agentistics_env_use', 'agentistics_env_install_hint'],
+  // HARNESS.CONFIG: model providers of OpenCode/Hermes (catalog, connect, custom endpoint, test, models, remove, OAuth) —
+  // a person's setup screen, so not listed in the briefing; the tools stay discoverable through the MCP.
+  HarnessProviders: [
+    'agentistics_harness_providers', 'agentistics_harness_provider_connect', 'agentistics_harness_provider_custom',
+    'agentistics_harness_provider_test', 'agentistics_harness_provider_models', 'agentistics_harness_provider_remove',
+    'agentistics_harness_provider_oauth',
+  ],
   // The built-in browser: not listed tool by tool — `BROWSER_RULE_LINE` names the group, and only where it works.
   Browser: [
     'agentistics_browser_status', 'agentistics_browser_navigate', 'agentistics_browser_back', 'agentistics_browser_forward',
