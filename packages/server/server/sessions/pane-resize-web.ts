@@ -21,7 +21,7 @@ export type ResizeOutcome =
   /** Nothing to do: the numbers were unusable, or the plan landed on what is already there. */
   | { ok: true; changed: false }
   /** The pane could not be read, or tmux refused. Reported rather than swallowed. */
-  | { ok: false; reason: 'unreadable' | 'failed' }
+  | { ok: false; reason: 'unreadable' | 'failed' | 'no-terminal' }
 
 export function createPaneResizer(run: TmuxRun) {
   return async function resize(
