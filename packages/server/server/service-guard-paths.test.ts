@@ -20,7 +20,7 @@ async function run(runtime: 'edge' | 'full'): Promise<Outcome> {
     AGENTISTICS_RUNTIME: runtime, GUARD_CWD: cwd, PATH: '/usr/bin:/bin', TMUX_TMPDIR: join(root, runtime),
   }
   for (const k of ['AGENTISTICS_FLOWS', 'AGENTISTICS_EXPOSURE', 'AGENTISTICS_ALLOW_LOCAL_SHELL', 'TMUX', 'AGENTOP_MANAGED_ID']) delete env[k]
-  const proc = Bun.spawn([process.execPath, join(import.meta.dir, 'testing/service-guard-paths.script.ts')], { env, cwd: root, stdout: 'pipe', stderr: 'pipe' })
+  const proc = Bun.spawn([process.execPath, join(import.meta.dir, 'testing/service-guard-paths.fixture.ts')], { env, cwd: root, stdout: 'pipe', stderr: 'pipe' })
   const [text, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()])
   await proc.exited
   const line = text.split('\n').find(l => l.startsWith('RESULT '))
