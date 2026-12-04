@@ -1,3 +1,5 @@
+// First: `bun run watch` starts this file without bin/cli.ts (runtime-enforce.ts).
+import './runtime-enforce'
 import { sessionDay } from '@agentistics/core'
 /**
  * Claude Stats — Watcher / Daemon mode with optional OpenTelemetry export.
