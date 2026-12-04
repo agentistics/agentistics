@@ -9,6 +9,7 @@ import { costCellText, sessionCostCell, unpricedTokens, formatModel, formatProje
 import { useDerivedStats, blendedCostPerToken, blendedSessionCost, type BlendedRates, type HarnessSummary } from '../hooks/useData'
 import { HARNESS_LABELS, HARNESS_COLORS, capable } from '../lib/harness'
 import { brandAsset } from '../lib/brand'
+import { trackWeb } from '../lib/usageActions'
 
 // Types
 
@@ -669,6 +670,7 @@ function MiniHighlightsSection({ sessions, c, lang }: {
 
 export async function runPDFCapture(el: HTMLElement, pdfTheme: PDFTheme, filename?: string): Promise<void> {
   const resolvedFilename = filename ?? `claude-stats-${format(new Date(), 'yyyy-MM-dd')}.pdf`
+  trackWeb('web.acao.relatorio.pdf')
   const html2canvas = (await import('html2canvas')).default
   const { jsPDF } = await import('jspdf')
 

@@ -21,6 +21,7 @@ export function enqueueToasts(state: ToastQueue, incoming: AppNotification[], no
   const summarize = (n: AppNotification) => { ids.add(n.id) }
   if (away || burst) {
     items = items.filter(n => {
+      if (n.code === 'telemetry.first_use') return true
       if (!away && n.type === 'error') return true
       summarize(n)
       return false
@@ -28,7 +29,8 @@ export function enqueueToasts(state: ToastQueue, incoming: AppNotification[], no
   }
   // A summary takes a slot too. Prefer errors when several cards compete for space.
   if (items.length + (ids.size ? 1 : 0) > 3) {
-    const ranked = [...items.filter(n => n.type === 'error'), ...items.filter(n => n.type !== 'error')]
+    const priority = (n: AppNotification) => n.code === 'telemetry.first_use'
+    const ranked = [...items.filter(priority), ...items.filter(n => !priority(n) && n.type === 'error'), ...items.filter(n => !priority(n) && n.type !== 'error')]
     items = ranked.slice(0, 2)
     ranked.slice(2).forEach(summarize)
   }

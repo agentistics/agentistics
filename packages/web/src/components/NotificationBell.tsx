@@ -6,6 +6,7 @@ import { useEscapeOwner } from '../lib/overlayStack'
 import { useIsMobile } from '../hooks/useIsMobile'
 import { openWhatsNew } from '../whatsNew/open'
 import { requestIdleReview } from '../lib/idleReviewRequest'
+import { trackWeb } from '../lib/usageActions'
 import { muteSessionWithToast, SESSION_MUTED_CODE } from '../lib/notifyMenu'
 import { setMuteWorkers, useMuteWorkers } from '../lib/sessionRoles'
 import { useCleanScan } from '../lib/cleanScan'
@@ -120,6 +121,7 @@ export function NotificationBell({ lang, buttonStyle, buttonClassName, label, to
     const next = !open
     setOpen(next)
     if (next) markAllRead() // opening the panel clears the unread badge
+    if (next) trackWeb('web.acao.notificacoes.abrir')
   }
 
   return (

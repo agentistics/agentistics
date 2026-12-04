@@ -304,8 +304,8 @@ export const NOTIFICATION_TEXT: Record<string, { pt: Localized; en: Localized }>
     en: { title: 'Plan usage dropped sharply', message: 'Usage dropped sharply — counting from zero for this account.' },
   },
   'telemetry.first_use': {
-    pt: { title: 'Uso anônimo do Agentistics', message: 'Enviar um sinal anônimo de uso (um número aleatório, a versão e o sistema) uma vez por dia, para sabermos quantas pessoas usam o Agentistics. Nada do seu trabalho é enviado.' },
-    en: { title: 'Anonymous Agentistics usage', message: 'Send an anonymous usage signal (a random number, the version, and the system) once a day, so we can know how many people use Agentistics. None of your work is sent.' },
+    pt: { title: 'Ajude a melhorar o Agentistics', message: 'Além do sinal diário, enviaremos uma vez por dia contagens anônimas de telas e comandos, blocos de 5 minutos de uso e assistentes. Nunca enviamos textos, prompts, nomes de arquivos, projetos ou sessões. Você pode desligar aqui ou nas Preferências.' },
+    en: { title: 'Help improve Agentistics', message: 'Alongside the daily signal, we will send anonymous daily counts of screens and commands, 5-minute activity blocks and assistants. We never send text, prompts, file names, projects or sessions. Turn this off here or in Preferences.' },
   },
   'backup.started': {
     pt: { title: 'Backup em andamento', message: 'Salvando {layers}. Você pode continuar usando a máquina.' },

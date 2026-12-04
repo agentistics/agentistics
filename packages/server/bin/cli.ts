@@ -39,6 +39,13 @@ if (command === 'run') {
   installThrowawayFetchGuard()
 }
 
+// Only the closed-catalogue verb and TTY state; never copy arguments.
+if (!command?.startsWith('__') && !['server','run'].includes(command ?? 'start')) {
+  const { trackRemote, cliTelemetryEvent } = await import('@agentistics/core')
+  const event = cliTelemetryEvent(command, Boolean(process.stdin.isTTY))
+  if (event) void trackRemote(`http://127.0.0.1:${process.env.PORT ?? '47291'}`, event.name, event.surface)
+}
+
 // RES.1 — declare this process to the governor. Bun makes its processes non-dumpable, so the
 // environment the governor would read (HOME, CLAUDE_PID) is unreadable from outside; the card is how
 // it learns who owns this process. Synchronous and tiny; never throws.

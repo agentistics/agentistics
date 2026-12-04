@@ -27,6 +27,7 @@ export const RELEASES: Record<string, ReleaseNotes> = {
     }],
     fixes: [],
   },
+  '2.250.0': { features: [{ pt: 'Após um aviso, o Agentistics conta anonimamente as telas e comandos usados e os blocos de 5 minutos de atividade. Em Preferências você pode ver o envio, desligar a contagem ou apagar seus dados.', en: 'After a notice, Agentistics anonymously counts screens and commands used and 5-minute activity blocks. In Preferences you can inspect the upload, turn counting off or erase your data.' }], fixes: [] },
   '2.248.4': {
     features: [],
     fixes: [{
