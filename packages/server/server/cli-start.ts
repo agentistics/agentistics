@@ -4296,7 +4296,7 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
      * `force`: the person confirmed "end anyway" on a session something live is using. Without it the
      * first press is refused (`held: true`) and nothing happens — not even the hand-off flush below.
      */
-    async killSession(id: string, force = false): Promise<ActionResult> {
+    async killSession(id: string, force = false, access: { localShell?: boolean } = {}): Promise<ActionResult> {
       // A NATIVE session has no pane to kill: ENDING it is the engine's verb (`native-fleet.ts`).
       if (isNativeSessionId(id)) return runNativeVerb(id, 'kill', lang)
       const s = S()
@@ -4308,7 +4308,13 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
       if (held) return held
       // HANDOFF.RELAY: a predecessor's last answer to the owner reaches its successor before it dies.
       const { flushBeforeKill } = await import('./sessions/handoff-relay-io')
-      const flushed = await flushBeforeKill(id, async (to, text) => (await this.promptSession!(to, text)).ok, lang)
+      const flushed = await flushBeforeKill(id, async (to, text) => (await this.promptSession!(to, text, access)).ok, lang, {
+        canSend: async to => {
+          if ((await readPreferences()).chatEnabled === false) return 'chat_disabled'
+          if ((access.localShell === false || !CAPS.localShell) && backend.isStructured?.(to) !== true) return 'localShell required for terminal successor'
+          return null
+        },
+      })
       let ended: boolean
       try { ended = await killAndRetireSession(id, () => backend.kill(id), undefined, { force }) } catch (e) { return heldAsRefusal(e, lang) }
       if (!ended) return { ok: false, message: s.sessKillUnconfirmed(id) }

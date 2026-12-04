@@ -11,12 +11,12 @@ describe('classification', () => {
   test('the host fields a visitor must never write are host', () => {
     for (const k of ['scanRoots', 'archiveMode', 'handoffConfig', 'chatEnabled', 'shellEnabled', 'browserEnabled', 'editorEnabled', 'chatWorkingDir', 'chatMcpEnabled',
       'backup', 'cloud', 'sessionPresets', 'away', 'autoSwitchAccounts', 'acpHarnesses', 'delegation', 'checkin', 'checkinDefaults', 'delivery', 'experimental',
-      'envBackend', 'telemetryEnabled', 'briefingAutoInstall', 'sessionPollMs', 'browserHomeUrl']) {
+      'envBackend', 'telemetryEnabled', 'briefingAutoInstall', 'sessionPollMs', 'browserHomeUrl', 'chatResponder', 'billing', 'chatHarness', 'chatModel', 'chatEffort', 'opencodePlan']) {
       expect(scopeOf(k), k).toBe('host')
     }
   })
   test('how a person reads the product stays writable', () => {
-    for (const k of ['lang', 'theme', 'currency', 'textScale', 'customLayout', 'cardOrder', 'pinnedSessions', 'sessionGroups', 'ui', 'accessibility', 'sessionView', 'chatModel']) {
+    for (const k of ['lang', 'theme', 'currency', 'textScale', 'customLayout', 'cardOrder', 'pinnedSessions', 'sessionGroups', 'ui', 'accessibility', 'sessionView']) {
       expect(scopeOf(k), k).toBe('ui')
     }
   })
@@ -58,5 +58,18 @@ describe('changedHostKeys', () => {
   })
   test('ui keys are never reported, however much they change', () => {
     expect(changedHostKeys(stored, { theme: 'light', lang: 'pt', ui: { a: 1 } })).toEqual([])
+  })
+  test('ui.muteWorkers is host even when the whole ui object is replaced', () => {
+    const current = { ui: { muteWorkers: true, taskBoard: 'a' } }
+    expect(changedHostKeys(current, { ui: { muteWorkers: false, taskBoard: 'a' } })).toEqual(['ui.muteWorkers'])
+    expect(changedHostKeys(current, { ui: { taskBoard: 'a' } })).toEqual(['ui.muteWorkers'])
+    expect(changedHostKeys(current, { ui: null })).toEqual(['ui.muteWorkers'])
+    expect(changedHostKeys(current, { ui: { muteWorkers: true, taskBoard: 'b' } })).toEqual([])
+    expect(changedHostKeys(current, { ...current })).toEqual([])
+  })
+  test('all ui subkeys consumed by the host require localShell', () => {
+    for (const key of ['sessionRoles', 'forgottenSessionRows', 'floatingPanels']) {
+      expect(changedHostKeys({}, { ui: { [key]: { value: 1 } } })).toEqual([`ui.${key}`])
+    }
   })
 })

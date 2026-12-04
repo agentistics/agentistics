@@ -4280,6 +4280,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     // `localShell` being on does not stop a malicious page in the user's own browser from opening a
     // socket to localhost) and SCOPE (the session must be one this machine manages), plus the ceiling.
     if (url.pathname === '/api/fleet/input') {
+      if (!chatAllowed(CAPS.localChat, (await readPreferences()).chatEnabled)) return chatDisabledResponse(CORS_HEADERS)
       const id = url.searchParams.get('id')
       if (!id) {
         return new Response(JSON.stringify({ error: 'bad_request' }), {

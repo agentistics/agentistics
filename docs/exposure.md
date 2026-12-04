@@ -114,7 +114,7 @@ an assistant the owner runs in a local terminal, the takeover (which would signa
 refused with a sentence instead — the process is left alone and nothing is opened.
 
 **Preferences on `public`.** `PUT /api/preferences` (and the host-field keys behind `/api/user-prefs`,
-`chatWorkingDir` and `chatMcpEnabled`) refuses with 403 `localShell`, before writing anything, any
+including `chatWorkingDir`, `chatMcpEnabled`, the chat persona and spawn defaults) refuses with 403 `localShell`, before writing anything, any
 request that CHANGES a host field — paths, commands, accounts, the backup destination, the switches
 for chat, shell, browser and editor, `archiveMode`, the Cloud URL… Interface choices (language, theme,
 layout, pins, groups…) stay writable. "Change" means "a value different from the one stored": the page
@@ -122,16 +122,21 @@ re-sends the whole document it read, so a host field that is merely present and 
 A key the classification does not know is a host key. The classification lives in
 `preferences-scope.ts` (`Record<keyof Preferences, 'ui' | 'host'>`, so a new field fails the build
 until it is placed) and is tabulated in docs/security.md.
+Within `ui`, `muteWorkers`, `sessionRoles`, `forgottenSessionRows` and `floatingPanels` are host
+configuration, because server consumers read them. Changing or removing one without `localShell`
+is refused by both preference routes. Other `ui` choices and an unchanged echo remain writable.
 
 **`chatEnabled=false` closes the fleet chat.** The owner's switch used to close only `/api/fleet/nay`,
 `/api/chat-tty` and `/api/chat-harnesses`. It now also refuses, with 403 `chat_disabled` and a reason
 sentence, every verb that opens or continues a conversation: `POST /api/fleet/new`, `/api/fleet/spawn`,
 `/api/fleet/nay`, the attachment upload `POST /api/fleet/attach`, and `/api/fleet/act` with `prompt`,
-`sendNow`, `broadcast`, `resume`, `reopenFell`, `fork` or `structured`. It applies in EVERY profile
+`sendNow`, `broadcast`, `resume`, `reopenFell`, `fork` or `structured`. The `/api/fleet/input` WebSocket upgrade also refuses with `chat_disabled` where `localShell` permits it; otherwise the capability guard refuses it first. The switch applies in EVERY profile
 (it only ever narrows `CAPS.localChat`). Reading — the list, the event stream, closed rows, the chat
 and its stream, search, attachments — is NOT closed: whether a switched-off chat should still show
 old conversations is an open question for the owner. On `public` the switch cannot be flipped from
 the page (the preference is a host field, above); the publisher changes it on the server's machine.
+Approve, interrupt, kill and rename remain available. Kill does not forward a pending handoff relay when chat is disabled, or to a terminal successor without `localShell`; the owed message is preserved and the refusal is logged.
+The host's periodic `flushAllHandoffRelays` continues independently when `chatEnabled=false`.
 
 What `public` revokes, and why each mattered:
 

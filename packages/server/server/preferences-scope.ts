@@ -60,14 +60,14 @@ export const PREFERENCE_SCOPE = {
   currency: 'ui',
   textScale: 'ui',
   cardPrecision: 'ui',
-  chatModel: 'ui',
-  chatHarness: 'ui',
-  chatEffort: 'ui',
+  chatModel: 'host',
+  chatHarness: 'host',
+  chatEffort: 'host',
   chatSoundEnabled: 'ui',
   chatSoundId: 'ui',
-  chatResponder: 'ui',
+  chatResponder: 'host',
   chatLabel: 'ui',
-  opencodePlan: 'ui',
+  opencodePlan: 'host',
   taskMessageSuggestions: 'ui',
   editorAutosave: 'ui',
   installDismissed: 'ui',
@@ -85,7 +85,7 @@ export const PREFERENCE_SCOPE = {
   pricingGroupBy: 'ui',
   accessibility: 'ui',
   ui: 'ui',
-  billing: 'ui',
+  billing: 'host',
   comparisons: 'ui',
   sessionView: 'ui',
   finishedTasks: 'ui',
@@ -119,6 +119,15 @@ function canonical(v: unknown): string {
 export function changedHostKeys(current: Record<string, unknown>, body: Record<string, unknown>): string[] {
   const out: string[] = []
   for (const key of Object.keys(body)) {
+    if (key === 'ui') {
+      // A whole-document PUT replaces ui; omitting a protected subkey therefore removes it.
+      const nested = (v: unknown): Record<string, unknown> =>
+        v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {}
+      for (const subkey of ['muteWorkers', 'sessionRoles', 'forgottenSessionRows', 'floatingPanels']) {
+        if (canonical(nested(body.ui)[subkey]) !== canonical(nested(current.ui)[subkey])) out.push(`ui.${subkey}`)
+      }
+      continue
+    }
     if (scopeOf(key) !== 'host') continue
     if (canonical(body[key]) !== canonical(current[key])) out.push(key)
   }
