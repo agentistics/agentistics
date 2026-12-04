@@ -117,7 +117,7 @@ refused with a sentence instead — the process is left alone and nothing is ope
 including `chatWorkingDir`, `chatMcpEnabled`, the chat persona and spawn defaults) refuses with 403 `localShell`, before writing anything, any
 request that CHANGES a host field — paths, commands, accounts, the backup destination, the switches
 for chat, shell, browser and editor, `archiveMode`, the Cloud URL… Interface choices (language, theme,
-layout, pins, groups…) stay writable. "Change" means "a value different from the one stored": the page
+layout, pins, sound…) stay writable; session folders (`sessionGroups`) and muted sessions are host fields. "Change" means "a value different from the one stored": the page
 re-sends the whole document it read, so a host field that is merely present and equal is not refused.
 A key the classification does not know is a host key. The classification lives in
 `preferences-scope.ts` (`Record<keyof Preferences, 'ui' | 'host'>`, so a new field fails the build
