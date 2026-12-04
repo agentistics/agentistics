@@ -121,6 +121,8 @@ export interface SessionPatch {
   handoffBaseTokens?: number
   /** The permission mode the chip last SET (`chip-mode-record.ts`): a reopen restores it, not the start mode. */
   mode?: import('@agentistics/core').CanonicalMode
+  /** The model a live switch was ACCEPTED for (`model-record.ts`): a reopen or relaunch asks for it, not the start model. */
+  model?: string
   label?: string
   /** Written alongside `label`, never on its own — see `ManagedSession.labelSince`. */
   labelSince?: number

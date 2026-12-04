@@ -134,6 +134,7 @@ import { scanProcesses, type HarnessProcess } from './live-sessions'
 import { resolveBackend } from './sessions'
 import { forkLaunch, inheritedIdentity, inheritedLaunch } from './sessions/reopen-inherit'
 import { recordChipMode } from './sessions/chip-mode-record'
+import { recordSwitchedModel } from './sessions/model-record'
 import { SessionNotice, sessionActionError } from './sessions/action-error'
 import { SPAWN_SPECS, planSpawn, tuiStartModes } from './sessions/spawn-spec'
 import { spawnCapabilities } from './sessions/codex-capabilities'
@@ -4130,6 +4131,7 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
       }
       const r = await backend.setModel(id, modelId)
       if (r.ok) {
+        await recordSwitchedModel(id, modelId)
         return { ok: true, message: pt ? `Modelo: ${modelId}` : `Model: ${modelId}` }
       }
       if (r.blocked) {

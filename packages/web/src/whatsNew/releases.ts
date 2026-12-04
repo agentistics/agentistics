@@ -20,6 +20,13 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.251.0': {
+    features: [],
+    fixes: [{
+      pt: 'Trocar o modelo no meio da conversa agora vale também depois de reabrir a sessão, ou quando ela volta sozinha após uma queda: ela continua no modelo escolhido, não no da criação.',
+      en: 'Switching the model mid-conversation now also holds after you reopen the session, or when it comes back by itself after a crash: it stays on the model you picked, not the one it was created with.',
+    }],
+  },
   '2.249.0': {
     features: [{
       pt: 'Um servidor publicado no perfil público agora pode manter o chat ligado: depois do seu login, você conversa com os assistentes só pelo chat, e o terminal, os arquivos, os processos e as contas da máquina continuam desligados.',
