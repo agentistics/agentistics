@@ -11,12 +11,12 @@ describe('classification', () => {
   test('the host fields a visitor must never write are host', () => {
     for (const k of ['scanRoots', 'archiveMode', 'handoffConfig', 'chatEnabled', 'shellEnabled', 'browserEnabled', 'editorEnabled', 'chatWorkingDir', 'chatMcpEnabled',
       'backup', 'cloud', 'sessionPresets', 'away', 'autoSwitchAccounts', 'acpHarnesses', 'delegation', 'checkin', 'checkinDefaults', 'delivery', 'experimental',
-      'envBackend', 'telemetryEnabled', 'briefingAutoInstall', 'sessionPollMs', 'browserHomeUrl']) {
+      'envBackend', 'telemetryEnabled', 'briefingAutoInstall', 'sessionPollMs', 'browserHomeUrl', 'chatResponder', 'billing', 'chatHarness', 'chatModel', 'chatEffort', 'opencodePlan']) {
       expect(scopeOf(k), k).toBe('host')
     }
   })
   test('how a person reads the product stays writable', () => {
-    for (const k of ['lang', 'theme', 'currency', 'textScale', 'customLayout', 'cardOrder', 'pinnedSessions', 'sessionGroups', 'ui', 'accessibility', 'sessionView', 'chatModel']) {
+    for (const k of ['lang', 'theme', 'currency', 'textScale', 'customLayout', 'cardOrder', 'pinnedSessions', 'sessionGroups', 'ui', 'accessibility', 'sessionView']) {
       expect(scopeOf(k), k).toBe('ui')
     }
   })

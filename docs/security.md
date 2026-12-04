@@ -724,6 +724,8 @@ tree and file routes read and write this machine's files, and the `terminal`, `t
 conversation — `/api/fleet/new`, `/spawn`, `/nay`, the upload `POST /api/fleet/attach`, and `act`
 `prompt`/`sendNow`/`broadcast`/`resume`/`reopenFell`/`fork`/`structured` — with 403 `chat_disabled`,
 in every profile; reading stays (an open question for the owner). It only ever narrows `localChat`.
+The `/api/fleet/input` upgrade also returns `chat_disabled` when `localShell` permits it; otherwise the capability guard refuses it first.
+Approve, interrupt, kill and rename remain available. Kill preserves an owed relay without sending it when chat is disabled or when its terminal successor requires `localShell`; the reason is logged.
 
 **The preferences document is two things.** `PUT /api/preferences` carried no capability, so on a
 `public` instance a visitor could rewrite the host's configuration. `preferences-scope.ts` classifies
@@ -733,8 +735,8 @@ whole document).
 
 | Group | Fields |
 |---|---|
-| `host` (needs `localShell` to change) | `delivery`, `handoffConfig`, `checkin`, `checkinDefaults`, `briefingAutoInstall`, `cloud`, `scanRoots`, `telemetryEnabled`, `telemetryNoticeDismissed`, `delegation`, `acpHarnesses`, `chatWorkingDir`, `chatMcpEnabled`, `chatEnabled`, `shellEnabled`, `browserEnabled`, `browserHomeUrl`, `away`, `experimental`, `envBackend`, `envBackendChosenAt`, `envBackendOfferedFor`, `editorEnabled`, `autoSwitchAccounts`, `archiveMode`, `archiveSessions`, `sessionPollMs`, `backup`, `sessionPresets`, and any key the table does not list |
-| `ui` (writable everywhere) | `customLayout`, `monthlyBudgetUSD`, `cardOrder`, `lang`, `theme`, `currency`, `textScale`, `cardPrecision`, `chatModel`, `chatHarness`, `chatEffort`, `chatSoundEnabled`, `chatSoundId`, `chatResponder`, `chatLabel`, `opencodePlan`, `taskMessageSuggestions`, `editorAutosave`, `installDismissed`, `pinnedSessions`, `mutedSessions`, `sessionGroups`, `idleSessions`, `dismissedHealth`, `notificationSettings`, `nayMotion`, `tagsLayout`, `galleryView`, `galleryScope`, `skillFormat`, `pricingGroupBy`, `accessibility`, `ui`, `billing`, `comparisons`, `sessionView`, `finishedTasks`, `mouse`, `tuiTheme`, `tuiKeys` |
+| `host` (needs `localShell` to change) | `delivery`, `handoffConfig`, `checkin`, `checkinDefaults`, `briefingAutoInstall`, `cloud`, `scanRoots`, `telemetryEnabled`, `telemetryNoticeDismissed`, `delegation`, `acpHarnesses`, `chatWorkingDir`, `chatMcpEnabled`, `chatEnabled`, `chatModel`, `chatHarness`, `chatEffort`, `chatResponder`, `opencodePlan`, `billing`, `shellEnabled`, `browserEnabled`, `browserHomeUrl`, `away`, `experimental`, `envBackend`, `envBackendChosenAt`, `envBackendOfferedFor`, `editorEnabled`, `autoSwitchAccounts`, `archiveMode`, `archiveSessions`, `sessionPollMs`, `backup`, `sessionPresets`, and any key the table does not list |
+| `ui` (writable everywhere) | `customLayout`, `monthlyBudgetUSD`, `cardOrder`, `lang`, `theme`, `currency`, `textScale`, `cardPrecision`, `chatSoundEnabled`, `chatSoundId`, `chatLabel`, `taskMessageSuggestions`, `editorAutosave`, `installDismissed`, `pinnedSessions`, `mutedSessions`, `sessionGroups`, `idleSessions`, `dismissedHealth`, `notificationSettings`, `nayMotion`, `tagsLayout`, `galleryView`, `galleryScope`, `skillFormat`, `pricingGroupBy`, `accessibility`, `ui`, `comparisons`, `sessionView`, `finishedTasks`, `mouse`, `tuiTheme`, `tuiKeys` |
 
 **The profile is the floor of the terminal policy.** The structured backend refuses a tmux spawn
 whenever `CAPS.localShell` is off, whatever `BackendSpawn.localShell` says (a request may only narrow

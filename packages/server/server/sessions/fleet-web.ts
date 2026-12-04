@@ -959,7 +959,7 @@ async function runFleetActionOnce(
         return { ok, message: ok ? cliStrings(lang).sessKilled(name) : cliStrings(lang).sessKillUnconfirmed(name) }
       }
       if (!host.killSession) return { ok: false, message: s.sessionsNoHost }
-      return await host.killSession(req.id, req.force === true)
+      return await host.killSession(req.id, req.force === true, access)
     // Only a NATIVE session has a store to archive or delete from (`native-fleet.ts`); any other id is
     // refused in words rather than reaching a host verb that does not exist.
     case 'archive':
