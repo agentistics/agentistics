@@ -731,11 +731,13 @@ Approve by option number, interrupt, kill and rename remain available. When chat
 `public` instance a visitor could rewrite the host's configuration. `preferences-scope.ts` classifies
 every `Preferences` field (compile-time total) and a PUT that changes a `host` field without
 `localShell` is a 403 before any write. A re-sent, unchanged value is not a change (the page echoes the
-whole document).
+whole document). Both preference routes make that comparison under the same write lock that saves, so a
+host change landing in between cannot be undone by an echo; and a host effect (full mirror, rebuild, project
+index refresh) runs only when the stored value actually changed.
 
 | Group | Fields |
 |---|---|
-| `host` (needs `localShell` to change) | `delivery`, `handoffConfig`, `checkin`, `checkinDefaults`, `briefingAutoInstall`, `cloud`, `scanRoots`, `telemetryEnabled`, `telemetryNoticeDismissed`, `delegation`, `acpHarnesses`, `chatWorkingDir`, `chatMcpEnabled`, `chatEnabled`, `chatModel`, `chatHarness`, `chatEffort`, `chatResponder`, `opencodePlan`, `billing`, `shellEnabled`, `browserEnabled`, `browserHomeUrl`, `away`, `experimental`, `envBackend`, `envBackendChosenAt`, `envBackendOfferedFor`, `editorEnabled`, `autoSwitchAccounts`, `archiveMode`, `archiveSessions`, `sessionPollMs`, `backup`, `sessionPresets`, `mutedSessions`, `sessionGroups`, `finishedTasks`, and any key the table does not list |
+| `host` (needs `localShell` to change) | `delivery`, `handoffConfig`, `checkin`, `checkinDefaults`, `briefingAutoInstall`, `cloud`, `scanRoots`, `telemetryEnabled`, `telemetryNoticeDismissed`, `usageNoticeSeenAt`, `delegation`, `acpHarnesses`, `chatWorkingDir`, `chatMcpEnabled`, `chatEnabled`, `chatModel`, `chatHarness`, `chatEffort`, `chatResponder`, `opencodePlan`, `billing`, `shellEnabled`, `browserEnabled`, `browserHomeUrl`, `away`, `experimental`, `envBackend`, `envBackendChosenAt`, `envBackendOfferedFor`, `editorEnabled`, `autoSwitchAccounts`, `archiveMode`, `archiveSessions`, `sessionPollMs`, `backup`, `sessionPresets`, `mutedSessions`, `sessionGroups`, `finishedTasks`, and any key the table does not list |
 | `ui` (writable everywhere) | `customLayout`, `monthlyBudgetUSD`, `cardOrder`, `lang`, `theme`, `currency`, `textScale`, `cardPrecision`, `chatSoundEnabled`, `chatSoundId`, `chatLabel`, `taskMessageSuggestions`, `editorAutosave`, `installDismissed`, `pinnedSessions`, `idleSessions`, `dismissedHealth`, `notificationSettings`, `nayMotion`, `tagsLayout`, `galleryView`, `galleryScope`, `skillFormat`, `pricingGroupBy`, `accessibility`, `ui`, `comparisons`, `sessionView`, `mouse`, `tuiTheme`, `tuiKeys` |
 
 Exceptions within `ui`: `muteWorkers` (worker notifications), `sessionRoles` (role migration) and

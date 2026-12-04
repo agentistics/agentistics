@@ -19,6 +19,7 @@ import { slimApiResponse, slimSerialized } from './data-slim'
 import { recordRequestLatency } from './flows/perf-watch'
 import { buildApiResponse, buildApiResponseForClient, buildApiResponseWithin, cachedApiResponse, buildApiResponseStream, invalidateCache, loadDataSnapshot, prepareQuickPayload, peekApiResponse, serializedData } from './data'
 import { readPreferences, writePreferences, updatePreferences, PreferencesLockTimeoutError, type Preferences } from './preferences'
+import { handlePreferencesPut } from './preferences-put-route'
 import {
   readStoredNotifications, addStoredNotification, markStoredNotificationsRead,
   dismissStoredNotification, clearStoredNotifications, type NotificationInput,
@@ -1110,49 +1111,25 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
 
     if (url.pathname === '/api/preferences' && req.method === 'PUT') {
       try {
-        let body = await req.json() as Preferences
-        // ENTREGA.GARANTIDA: `delivery.ownerProof` moves only through the owner's fresh proof (vault door), so a
-        // whole-document PUT (the page echoes the document it read) can neither flip the mode nor erase it.
-        delete body.delivery
+        const body = await req.json() as Record<string, unknown>
         // A generic settings write cannot claim that the new disclosure was rendered.
         delete body.usageNoticeSeenAt
         // A visitor of a server without `localShell` (the `public` profile) may change how the interface
-        // looks, never the host's own configuration. "Change" is a comparison with what is stored: the
-        // page re-sends the whole document it read, so a host field that is merely PRESENT and equal is
-        // fine. Refused BEFORE anything is written (preferences-scope.ts holds the classification).
-        if (!CAPS.localShell) {
-          const { changedHostKeys } = await import('./preferences-scope')
-          const touched = changedHostKeys(await readPreferences() as Record<string, unknown>, body as Record<string, unknown>)
-          if (touched.length > 0) {
-            void writeAudit({ action: 'capability.denied', ip: clientIp, meta: { path: url.pathname, capability: 'localShell', fields: touched } })
+        // looks, never the host's own configuration (preferences-scope.ts holds the classification).
+        return await handlePreferencesPut(body, CORS_HEADERS, {
+          localShell: CAPS.localShell,
+          write: (patch, guard) => writePreferences(patch as Preferences, guard),
+          read: readPreferences,
+          denied: fields => {
+            void writeAudit({ action: 'capability.denied', ip: clientIp, meta: { path: url.pathname, capability: 'localShell', fields } })
             const denied = capabilityDenied('localShell')!
             return new Response(denied.body, { status: denied.status, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } })
-          }
-        }
-        if (body.handoffConfig !== undefined) {
-          const { normalizeHandoffConfig } = await import('@agentistics/core')
-          body.handoffConfig = normalizeHandoffConfig(body.handoffConfig)
-        }
-        await writePreferences(body)
-        if (body.telemetryEnabled === false) await usageTelemetry.clear()
-        if (body.scanRoots !== undefined) forgetProjects()
-        // On an archive-mode change, refresh the cache and immediately persist:
-        // 'full' also mirrors raw files; any non-off mode warms a build that
-        // writes the consolidated metrics store.
-        if (body.archiveMode !== undefined) {
-          invalidateCache()
-          if (body.archiveMode === 'full') {
-            fullSync().catch(err => console.warn('[archive] post-consent sync failed:', String(err)))
-          }
-          if (body.archiveMode !== 'off') {
-            buildApiResponse().catch(err => console.warn('[archive] post-consent consolidation failed:', String(err)))
-          }
-        }
-        // Redacted on the way out too — the response is the same document the GET returns.
-        const updated = await readPreferences()
-        return new Response(JSON.stringify(updated), {
-          status: 200,
-          headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+          },
+          forgetProjects,
+          invalidateCache,
+          fullSync,
+          rebuild: buildApiResponse,
+          clearTelemetry: () => usageTelemetry.clear(),
         })
       } catch (err) {
         // R4: a lock timeout is transient contention, not a bad request — a 400/500 tells the
