@@ -1,0 +1,20 @@
+diff --git a/packages/server/server/sessions/account-switch-host.test.ts b/packages/server/server/sessions/account-switch-host.test.ts
+index 6a0b62ab2..7ccc3a82d 100644
+--- a/packages/server/server/sessions/account-switch-host.test.ts
++++ b/packages/server/server/sessions/account-switch-host.test.ts
+@@ -92,6 +92,15 @@ describe('HIGH-1: an account switch never ends a held session', () => {
+ })
+ 
+ describe('switchSessionAccountImpl', () => {
++  test('QA edge refuses an out-of-scope account switch before ending the row', async () => {
++    const w = world()
++    const { harnessScopeMessage } = await import('../runtime-profile')
++    w.deps.resume = async r => ({ ok: false, message: harnessScopeMessage(r.harness) ?? 'unexpected scope' })
++    const out = await switchSessionAccountImpl({ id: 'm1', accountId: 'acc_b' }, w.deps)
++    expect(out.ok).toBe(false)
++    expect(w.killed).toEqual([])
++    expect(w.copied).toEqual([])
++  })
+   test('ends, copies, resumes the same conversation on the target; one live row', async () => {
+     const w = world({ pending: 'fix the bug' })
+     const out = await switchSessionAccountImpl({ id: 'm1', accountId: 'acc_b', resendPending: true }, w.deps)

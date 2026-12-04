@@ -1,0 +1,38 @@
+throwaway run-mx8txryn
+  api:  http://localhost:48104
+  web:  http://localhost:48105
+  home: /home/mithrandir/.cache/agentistics-throwaway/run-mx8txryn-gD8n1Y
+  stop: agentop run stop run-mx8txryn
+Running scope as unit: agentistics-throwaway-run-mx8txryn.scope
+bun test v1.3.14 (0d9b296a)
+
+packages/server/server/sessions/account-switch-host.test.ts:
+[account-switch] m1: resume on acc_b failed: This server does not start the "claude" assistant: only the ones its runtime profile serves.
+[account-switch] m1: reopening on the previous account failed too: This server does not start the "claude" assistant: only the ones its runtime profile serves.
+ 96 |     const w = world()
+ 97 |     const { harnessScopeMessage } = await import('../runtime-profile')
+ 98 |     w.deps.resume = async r => ({ ok: false, message: harnessScopeMessage(r.harness) ?? 'unexpected scope' })
+ 99 |     const out = await switchSessionAccountImpl({ id: 'm1', accountId: 'acc_b' }, w.deps)
+100 |     expect(out.ok).toBe(false)
+101 |     expect(w.killed).toEqual([])
+                           ^
+error: expect(received).toEqual(expected)
+
+- []
++ [
++   "m1",
++ ]
+
+- Expected  - 1
++ Received  + 3
+
+      at <anonymous> (/home/mithrandir/agentistics/.worktrees/vm-edge-e-pub-1-qa/packages/server/server/sessions/account-switch-host.test.ts:101:22)
+(fail) switchSessionAccountImpl > QA edge refuses an out-of-scope account switch before ending the row [4.07ms]
+
+ 0 pass
+ 26 filtered out
+ 1 fail
+ 2 expect() calls
+Ran 1 test across 1 file. [176.00ms]
+exit 1
+removed /home/mithrandir/.cache/agentistics-throwaway/run-mx8txryn-gD8n1Y

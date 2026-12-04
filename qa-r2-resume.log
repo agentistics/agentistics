@@ -1,0 +1,18 @@
+throwaway run-mx8tw7q7
+  api:  http://localhost:48106
+  web:  http://localhost:48107
+  home: /home/mithrandir/.cache/agentistics-throwaway/run-mx8tw7q7-ZZkyg1
+  stop: agentop run stop run-mx8tw7q7
+Running scope as unit: agentistics-throwaway-run-mx8tw7q7.scope
+bun test v1.3.14 (0d9b296a)
+
+qa-r2.test.ts:
+(pass) edge fleet resume blocks claude before querying a fake backend [7.19ms]
+
+ 1 pass
+ 0 fail
+ 3 expect() calls
+Ran 1 test across 1 file. [789.00ms]
+agentop run: cpu 0.6s over 1.0s wall (0.59 cores) · memory peak 83 MB of the 2.0 GB cap
+exit 0
+removed /home/mithrandir/.cache/agentistics-throwaway/run-mx8tw7q7-ZZkyg1

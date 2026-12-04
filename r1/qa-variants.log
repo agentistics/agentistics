@@ -1,0 +1,143 @@
+throwaway run-mx8t3uhj
+  api:  http://localhost:48102
+  web:  http://localhost:48103
+  home: /home/mithrandir/.cache/agentistics-throwaway/run-mx8t3uhj-zQWThG
+  stop: agentop run stop run-mx8t3uhj
+Running scope as unit: agentistics-throwaway-run-mx8t3uhj.scope
+bun test v1.3.14 (0d9b296a)
+
+packages/server/server/service-guard-http.test.ts:
+(pass) edge: every service route answers 403 service_disabled > GET /api/browser/status [2.38ms]
+(pass) edge: every service route answers 403 service_disabled > GET /api/browser/never-written-yet [0.52ms]
+(pass) edge: every service route answers 403 service_disabled > GET /api/shell/list [0.58ms]
+(pass) edge: every service route answers 403 service_disabled > GET /api/fleet/stream?id=x [0.50ms]
+(pass) edge: every service route answers 403 service_disabled > GET /api/fleet/input?id=x [0.42ms]
+(pass) edge: every service route answers 403 service_disabled > GET /api/fleet/attach?id=x [0.39ms]
+(pass) edge: every service route answers 403 service_disabled > GET /api/chat-harnesses [0.38ms]
+(pass) edge: every service route answers 403 service_disabled > GET /api/claude-sessions [0.36ms]
+(pass) edge: every service route answers 403 service_disabled > GET /api/nay-sessions/never-written-yet [0.46ms]
+(pass) edge: every service route answers 403 service_disabled > GET /api/projects-list [0.66ms]
+(pass) edge: every service route answers 403 service_disabled > GET /api/plan-limits [0.37ms]
+(pass) edge: every service route answers 403 service_disabled > GET /api/clean/job [0.42ms]
+(pass) edge: every service route answers 403 service_disabled > POST /api/browser/session/navigate [0.50ms]
+(pass) edge: every service route answers 403 service_disabled > POST /api/shell/open [0.32ms]
+(pass) edge: every service route answers 403 service_disabled > POST /api/fleet/resize [0.53ms]
+(pass) edge: every service route answers 403 service_disabled > POST /api/exec [0.48ms]
+(pass) edge: every service route answers 403 service_disabled > POST /api/chat-tty [0.47ms]
+(pass) edge: every service route answers 403 service_disabled > POST /api/journal/import [0.37ms]
+(pass) edge: every service route answers 403 service_disabled > POST /api/fleet/transcribe [0.39ms]
+(pass) edge: every service route answers 403 service_disabled > POST /api/clean/apply [0.35ms]
+(pass) edge: every service route answers 403 service_disabled > POST /api/upgrade [0.32ms]
+(pass) edge: every service route answers 403 service_disabled > the terminal socket is refused before any upgrade (WS /api/fleet/input, /api/shell/input, /api/browser/input) [1.23ms]
+(pass) edge: every service route answers 403 service_disabled > the edge keeps the chat doors and the orchestration answering [106.22ms]
+130 | 
+131 | describe('edge: a start is scoped to the harness list', () => {
+132 |   for (const [method, path] of [['OPTIONS', '/api/browser/status'], ['GET', '/api/exec/'], ['GET', '/api/browser%2Fstatus'], ['GET', '/API/browser/status']]) {
+133 |     test(`QA: ${method} ${path} retains service denial`, async () => {
+134 |       const res = await fetch(`${edge!.base}${path}`, { method })
+135 |       expect({ method, path, status: res.status, body: await res.text() }).toMatchObject({ method, path, status: 403, body: expect.stringContaining('service_disabled') })
+                                                                                 ^
+error: expect(received).toMatchObject(expected)
+
+  {
+-   "body": StringContaining "service_disabled",
++   "body": "",
+    "method": "OPTIONS",
+    "path": "/api/browser/status",
+-   "status": 403,
++   "status": 204,
+  }
+
+- Expected  - 2
++ Received  + 2
+
+      at <anonymous> (/home/mithrandir/agentistics/.worktrees/vm-edge-e-pub-1-qa/packages/server/server/service-guard-http.test.ts:135:76)
+(fail) edge: a start is scoped to the harness list > QA: OPTIONS /api/browser/status retains service denial [0.99ms]
+130 | 
+131 | describe('edge: a start is scoped to the harness list', () => {
+132 |   for (const [method, path] of [['OPTIONS', '/api/browser/status'], ['GET', '/api/exec/'], ['GET', '/api/browser%2Fstatus'], ['GET', '/API/browser/status']]) {
+133 |     test(`QA: ${method} ${path} retains service denial`, async () => {
+134 |       const res = await fetch(`${edge!.base}${path}`, { method })
+135 |       expect({ method, path, status: res.status, body: await res.text() }).toMatchObject({ method, path, status: 403, body: expect.stringContaining('service_disabled') })
+                                                                                 ^
+error: expect(received).toMatchObject(expected)
+
+  {
+-   "body": StringContaining "service_disabled",
++   "body": "{"error":"Not Found"}",
+    "method": "GET",
+    "path": "/api/exec/",
+-   "status": 403,
++   "status": 404,
+  }
+
+- Expected  - 2
++ Received  + 2
+
+      at <anonymous> (/home/mithrandir/agentistics/.worktrees/vm-edge-e-pub-1-qa/packages/server/server/service-guard-http.test.ts:135:76)
+(fail) edge: a start is scoped to the harness list > QA: GET /api/exec/ retains service denial [0.94ms]
+130 | 
+131 | describe('edge: a start is scoped to the harness list', () => {
+132 |   for (const [method, path] of [['OPTIONS', '/api/browser/status'], ['GET', '/api/exec/'], ['GET', '/api/browser%2Fstatus'], ['GET', '/API/browser/status']]) {
+133 |     test(`QA: ${method} ${path} retains service denial`, async () => {
+134 |       const res = await fetch(`${edge!.base}${path}`, { method })
+135 |       expect({ method, path, status: res.status, body: await res.text() }).toMatchObject({ method, path, status: 403, body: expect.stringContaining('service_disabled') })
+                                                                                 ^
+error: expect(received).toMatchObject(expected)
+
+  {
+-   "body": StringContaining "service_disabled",
++   "body": "{"error":"Not Found"}",
+    "method": "GET",
+    "path": "/api/browser%2Fstatus",
+-   "status": 403,
++   "status": 404,
+  }
+
+- Expected  - 2
++ Received  + 2
+
+      at <anonymous> (/home/mithrandir/agentistics/.worktrees/vm-edge-e-pub-1-qa/packages/server/server/service-guard-http.test.ts:135:76)
+(fail) edge: a start is scoped to the harness list > QA: GET /api/browser%2Fstatus retains service denial [1.00ms]
+130 | 
+131 | describe('edge: a start is scoped to the harness list', () => {
+132 |   for (const [method, path] of [['OPTIONS', '/api/browser/status'], ['GET', '/api/exec/'], ['GET', '/api/browser%2Fstatus'], ['GET', '/API/browser/status']]) {
+133 |     test(`QA: ${method} ${path} retains service denial`, async () => {
+134 |       const res = await fetch(`${edge!.base}${path}`, { method })
+135 |       expect({ method, path, status: res.status, body: await res.text() }).toMatchObject({ method, path, status: 403, body: expect.stringContaining('service_disabled') })
+                                                                                 ^
+error: expect(received).toMatchObject(expected)
+
+  {
+-   "body": StringContaining "service_disabled",
++   "body": "{"error":"Not Found"}",
+    "method": "GET",
+    "path": "/API/browser/status",
+-   "status": 403,
++   "status": 404,
+  }
+
+- Expected  - 2
++ Received  + 2
+
+      at <anonymous> (/home/mithrandir/agentistics/.worktrees/vm-edge-e-pub-1-qa/packages/server/server/service-guard-http.test.ts:135:76)
+(fail) edge: a start is scoped to the harness list > QA: GET /API/browser/status retains service denial [0.68ms]
+(pass) edge: a start is scoped to the harness list > /api/fleet/new {harness:"claude"} → 403 harness_out_of_scope [1.47ms]
+(pass) edge: a start is scoped to the harness list > /api/fleet/new {harness:"codex"} → 403 harness_out_of_scope [1.01ms]
+(pass) edge: a start is scoped to the harness list > /api/fleet/nay → 403 harness_out_of_scope (the default is claude) [19.63ms]
+(pass) edge: a start is scoped to the harness list > /api/fleet/new {harness:"hermes"} → 200 and a session id [5212.11ms]
+(pass) full: the same requests are not refused for a service reason > no route of the table answers service_disabled or harness_out_of_scope [610.51ms]
+
+4 tests failed:
+(fail) edge: a start is scoped to the harness list > QA: OPTIONS /api/browser/status retains service denial [0.99ms]
+(fail) edge: a start is scoped to the harness list > QA: GET /api/exec/ retains service denial [0.94ms]
+(fail) edge: a start is scoped to the harness list > QA: GET /api/browser%2Fstatus retains service denial [1.00ms]
+(fail) edge: a start is scoped to the harness list > QA: GET /API/browser/status retains service denial [0.68ms]
+
+ 28 pass
+ 4 fail
+ 69 expect() calls
+Ran 32 tests across 1 file. [7.57s]
+agentop run: cpu 3.5s over 7.8s wall (0.45 cores) · memory peak 290 MB of the 2.0 GB cap
+exit 1
+removed /home/mithrandir/.cache/agentistics-throwaway/run-mx8t3uhj-zQWThG

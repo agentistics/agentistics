@@ -43,6 +43,7 @@ import { decodeProjectDir } from './git'
 import { getEnabledAdapters } from './adapters/types'
 import { handleSession } from './session-info'
 import { routeCapability, capabilityDenied, fleetActNeeds } from './capability-guard'
+import { routeServiceDenied, harnessOutOfScope } from './runtime-profile'
 import { RESERVED_PREFIXES } from '@agentistics/engine-api'
 import { startEngineBook } from './engine/start-book'
 import { disposeEngine,reservedPrefixMiss, engine, engineStatus, loadEngine } from './engine/load'
@@ -631,6 +632,20 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     // whenever the exposure profile revokes the capability (see exposure.ts). Checked
     // BEFORE every route handler on purpose.
     // ---------------------------------------------------------------------------
+    // Runtime-profile guard (E-PUB-1): a route that would start a service this runtime does not run
+    // (browser, terminals, other assistants, STT, housekeeping, update) answers 403 `service_disabled`,
+    // BEFORE the capability check so the refusal names the service. It covers the WebSocket
+    // handshakes too, which are upgraded further down. `full` runs every service: a no-op there.
+    {
+      const off = routeServiceDenied(url.pathname, req.method)
+      if (off) {
+        void writeAudit({ action: 'service.denied', ip: clientIp, meta: { path: url.pathname } })
+        return new Response(off.body, {
+          status: off.status,
+          headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+        })
+      }
+    }
     {
       const needed = routeCapability(url.pathname, req.method)
       if (needed) {
@@ -3488,6 +3503,10 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
         const out = await startNaySession(fleetLang(url.searchParams.get('lang')), defaultNayDeps(PORT), {
           harness: body?.harness, model: body?.model, effort: body?.effort,
         }, { callerVerified, localShell: CAPS.localShell })
+        if (out.code === 'harness_out_of_scope') {
+          const refused = harnessOutOfScope(out.harness ?? '')!
+          return new Response(refused.body, { status: refused.status, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } })
+        }
         return new Response(JSON.stringify(out), {
           status: out.code === 'memory_budget' ? 409 : out.code ? spawnAccountStatus(out.code) : 200,
           headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
@@ -3524,6 +3543,9 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
         // `parentVerified` is the SERVER's statement, never the wire's: overwrite whatever arrived, then set
         // it only when the body's `session` proof is valid and names the `parent` it claims.
         const spawnBody = body.value as FleetSpawnBody & { session?: { id?: unknown; token?: unknown } }
+        // E-PUB-1: the runtime's harness list, before any other work (the edge serves hermes only).
+        const outOfScope = harnessOutOfScope(spawnBody.harness)
+        if (outOfScope) return new Response(outOfScope.body, { status: outOfScope.status, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } })
         const { markParentVerified, markCallerVerified } = await import('./sessions/session-roles')
         const { verifySessionIdentity } = await import('./sessions/session-identity')
         delete spawnBody.bookPassage // only the book host states a passage, never the wire
@@ -3535,6 +3557,10 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
         // `planFleetSpawn` refusal answers with (an unknown harness, a relative path, …) — 409
         // Conflict, because the request is well-formed and refused only by the state of the machine
         // right now, which a retry with `force: true` or fewer sessions can resolve.
+        if (out.code === 'harness_out_of_scope') {
+          const refused = harnessOutOfScope(out.harness ?? '')!
+          return new Response(refused.body, { status: refused.status, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } })
+        }
         return new Response(JSON.stringify(out), {
           status: out.code === 'memory_budget' ? 409 : out.code ? spawnAccountStatus(out.code) : 200,
           headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
@@ -5058,6 +5084,8 @@ void import('./server-ports').then(m => m.recordServerPorts(AGENTISTICS_DATA_DIR
         dataDir: AGENTISTICS_DATA_DIR,
         routes,
         guard: pathname => {
+          const off = routeServiceDenied(pathname)
+          if (off) return off
           const needed = routeCapability(pathname)
           const denied = needed ? capabilityDenied(needed) : null
           return denied

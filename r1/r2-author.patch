@@ -1,0 +1,786 @@
+diff --git a/packages/server/server/cli-start.ts b/packages/server/server/cli-start.ts
+index ebc64e4b0..e8f1ec879 100644
+--- a/packages/server/server/cli-start.ts
++++ b/packages/server/server/cli-start.ts
+@@ -1,3 +1,4 @@
++import { harnessScopeMessage } from './runtime-profile'
+ import { hostWhich } from './host-which'
+ import { INITIAL_SESSION_LIMIT, isInitialSnapshot } from './sessions/boot-fleet'
+ import { sessionNotify, type ControlSession } from '@agentistics/tui/control/session-fleet'
+@@ -2191,6 +2192,10 @@ export async function spawnManaged(req: {
+   /** PLAN.ACCOUNTS D3: a VERIFIED agent is asking (see `SpawnSessionRequest.callerVerified`). */
+   callerVerified?: boolean
+ }, s: CliStrings, lang: CliLang): Promise<SpawnSessionResult> {
++  // E-PUB-1 r2: the ONE point every start passes through (new, nay, hand-off, resume, reopen, fork,
++  // queued spawns, an engine's delegation) — the runtime's harness list is judged here, below them all.
++  const outOfScope = harnessScopeMessage(req.harness)
++  if (outOfScope) return { ok: false, message: outOfScope }
+   const backend = await resolveBackend()
+   const blocked = await backend.unavailable()
+   if (blocked) return { ok: false, message: blocked }
+@@ -3089,6 +3094,9 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
+    */
+   async function resumeSessionLocked(req: ResumeSessionRequest, host: StartHost): Promise<SpawnSessionResult> {
+     const s = S()
++    // E-PUB-1 r2: before anything is ended — `spawnManaged` judges it too, but only after a holder may have been killed.
++    const outOfScope = harnessScopeMessage(req.harness)
++    if (outOfScope) return { ok: false, message: outOfScope }
+     // What the old row knew about this work — its task and its note — comes with it. A reopen
+     // that dropped them would file the recovered session nowhere and lose what someone wrote
+     // about it, which is most of the reason the row was worth keeping across the reboot.
+@@ -4215,6 +4223,9 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
+       const backend = await resolveBackend()
+       const row = (await readRegistry()).find(m => m.id === id)
+       if (!row) return { ok: false, message: S().sessNoRegistryEntry }
++      // Before the live terminal is ended below: a refusal must leave the session exactly as it was.
++      const outOfScope = harnessScopeMessage(row.harness)
++      if (outOfScope) return { ok: false, message: outOfScope }
+       if (backend.isStructured?.(id)) {
+         return { ok: true, message: pt ? 'Esta sessão já roda no modo novo.' : 'This session already runs in the new mode.' }
+       }
+@@ -4247,6 +4258,8 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
+       const backend = await resolveBackend()
+       const row = (await readRegistry()).find(m => m.id === id)
+       if (!row) return { ok: false, message: S().sessNoRegistryEntry }
++      const outOfScope = harnessScopeMessage(row.harness)
++      if (outOfScope) return { ok: false, message: outOfScope }
+       if (!backend.isStructured?.(id) || !row.conversationId) {
+         return { ok: false, message: pt ? 'Só uma sessão em andamento no modo novo, com conversa vinculada, pode ser ramificada.' : 'Only a running session in the new mode, with a linked conversation, can be forked.' }
+       }
+@@ -4571,7 +4584,11 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
+        * caller is acting on a list that has moved, and a count that quietly shrinks is what makes
+        * somebody press again.
+        */
+-      const { chosen, unknown } = selectFell(group.entries, ids ?? null)
++      const picked = selectFell(group.entries, ids ?? null)
++      const { unknown } = picked
++      // E-PUB-1 r2: a row of a harness this runtime does not serve is left as it is (never reopened, never retired).
++      const chosen = picked.chosen.filter(e => harnessScopeMessage(e.harness) === null)
++      if (chosen.length === 0 && picked.chosen.length > 0) return { ok: false, message: harnessScopeMessage(picked.chosen[0]!.harness)! }
+       if (chosen.length === 0) {
+         return { ok: false, message: unknown.length > 0 ? s.sessFellGone(unknown.length) : s.sessFellNonePicked }
+       }
+diff --git a/packages/server/server/index.ts b/packages/server/server/index.ts
+index 30aac8f43..cf14acb66 100644
+--- a/packages/server/server/index.ts
++++ b/packages/server/server/index.ts
+@@ -43,6 +43,7 @@ import { decodeProjectDir } from './git'
+ import { getEnabledAdapters } from './adapters/types'
+ import { handleSession } from './session-info'
+ import { routeCapability, capabilityDenied, fleetActNeeds } from './capability-guard'
++import { routeServiceDenied, harnessOutOfScope } from './runtime-profile'
+ import { RESERVED_PREFIXES } from '@agentistics/engine-api'
+ import { startEngineBook } from './engine/start-book'
+ import { disposeEngine,reservedPrefixMiss, engine, engineStatus, loadEngine } from './engine/load'
+@@ -631,6 +632,20 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
+     // whenever the exposure profile revokes the capability (see exposure.ts). Checked
+     // BEFORE every route handler on purpose.
+     // ---------------------------------------------------------------------------
++    // Runtime-profile guard (E-PUB-1): a route that would start a service this runtime does not run
++    // (browser, terminals, other assistants, STT, housekeeping, update) answers 403 `service_disabled`,
++    // BEFORE the capability check so the refusal names the service. It covers the WebSocket
++    // handshakes too, which are upgraded further down. `full` runs every service: a no-op there.
++    {
++      const off = routeServiceDenied(url.pathname, req.method)
++      if (off) {
++        void writeAudit({ action: 'service.denied', ip: clientIp, meta: { path: url.pathname } })
++        return new Response(off.body, {
++          status: off.status,
++          headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
++        })
++      }
++    }
+     {
+       const needed = routeCapability(url.pathname, req.method)
+       if (needed) {
+@@ -3488,6 +3503,10 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
+         const out = await startNaySession(fleetLang(url.searchParams.get('lang')), defaultNayDeps(PORT), {
+           harness: body?.harness, model: body?.model, effort: body?.effort,
+         }, { callerVerified, localShell: CAPS.localShell })
++        if (out.code === 'harness_out_of_scope') {
++          const refused = harnessOutOfScope(out.harness ?? '')!
++          return new Response(refused.body, { status: refused.status, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } })
++        }
+         return new Response(JSON.stringify(out), {
+           status: out.code === 'memory_budget' ? 409 : out.code ? spawnAccountStatus(out.code) : 200,
+           headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+@@ -3524,6 +3543,9 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
+         // `parentVerified` is the SERVER's statement, never the wire's: overwrite whatever arrived, then set
+         // it only when the body's `session` proof is valid and names the `parent` it claims.
+         const spawnBody = body.value as FleetSpawnBody & { session?: { id?: unknown; token?: unknown } }
++        // E-PUB-1: the runtime's harness list, before any other work (the edge serves hermes only).
++        const outOfScope = harnessOutOfScope(spawnBody.harness)
++        if (outOfScope) return new Response(outOfScope.body, { status: outOfScope.status, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } })
+         const { markParentVerified, markCallerVerified } = await import('./sessions/session-roles')
+         const { verifySessionIdentity } = await import('./sessions/session-identity')
+         delete spawnBody.bookPassage // only the book host states a passage, never the wire
+@@ -3535,6 +3557,10 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
+         // `planFleetSpawn` refusal answers with (an unknown harness, a relative path, …) — 409
+         // Conflict, because the request is well-formed and refused only by the state of the machine
+         // right now, which a retry with `force: true` or fewer sessions can resolve.
++        if (out.code === 'harness_out_of_scope') {
++          const refused = harnessOutOfScope(out.harness ?? '')!
++          return new Response(refused.body, { status: refused.status, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } })
++        }
+         return new Response(JSON.stringify(out), {
+           status: out.code === 'memory_budget' ? 409 : out.code ? spawnAccountStatus(out.code) : 200,
+           headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+@@ -5058,6 +5084,8 @@ void import('./server-ports').then(m => m.recordServerPorts(AGENTISTICS_DATA_DIR
+         dataDir: AGENTISTICS_DATA_DIR,
+         routes,
+         guard: pathname => {
++          const off = routeServiceDenied(pathname)
++          if (off) return off
+           const needed = routeCapability(pathname)
+           const denied = needed ? capabilityDenied(needed) : null
+           return denied
+diff --git a/packages/server/server/runtime-profile.ts b/packages/server/server/runtime-profile.ts
+index 9364ae7cf..b12e9d427 100644
+--- a/packages/server/server/runtime-profile.ts
++++ b/packages/server/server/runtime-profile.ts
+@@ -94,6 +94,150 @@ export function servicesFor(profile: RuntimeProfile, env: Env = {}): Services {
+   }
+ }
+ 
++// ---------------------------------------------------------------------------------------------
++// The route table: which SERVICE a path starts. Same shape as `capability-guard.ts` (an EXACT map,
++// a PREFIXES list, and a read-only walk of both for the tests), and consulted at the same place,
++// BEFORE the capability check, so an edge refusal says which service is off.
++//
++// `edge ⇒ public`, so the capability guard already closes most of these on the edge; this table is
++// the second, independent axis (CAPS: what a client may ask for; SERVICES: what this process may
++// start). A route that only the chat needs (`/api/fleet`, `/api/fleet/new`, chat, events, tasks)
++// is deliberately NOT here.
++// ---------------------------------------------------------------------------------------------
++
++export type ServiceName = Exclude<keyof Services, 'harnessScope'>
++
++export interface ServiceRoute {
++  readonly path: string
++  readonly match: 'exact' | 'prefix'
++  readonly service: ServiceName
++  /** Set when the path answers for ONE method only (the other method is not a service route). */
++  readonly method?: string
++}
++
++const SERVICE_EXACT: ReadonlyMap<string, ServiceName> = new Map<string, ServiceName>([
++  ['/api/exec', 'terminals'],
++  ['/api/fleet/stream', 'terminals'],
++  ['/api/fleet/input', 'terminals'],
++  ['/api/fleet/resize', 'terminals'],
++  ['/api/chat-tty', 'foreignHarnesses'],
++  ['/api/chat-harnesses', 'foreignHarnesses'],
++  ['/api/projects-list', 'foreignHarnesses'],
++  ['/api/billing/detect', 'foreignHarnesses'],
++  ['/api/plan-limits', 'foreignHarnesses'],
++  ['/api/journal/import', 'foreignHarnesses'],
++  ['/api/fleet/transcribe', 'stt'],
++  ['/api/upgrade', 'updateCheck'],
++])
++
++/**
++ * One path, two jobs, told apart by METHOD: `GET /api/fleet/attach` hands out the command that ENTERS
++ * a live terminal, `POST` uploads a chat attachment. A caller that states no method gets the
++ * stricter answer (the terminal one), as in `capability-guard.ts`.
++ */
++const SERVICE_BY_METHOD: ReadonlyMap<string, { readonly method: string; readonly service: ServiceName }> = new Map([
++  ['/api/fleet/attach', { method: 'GET', service: 'terminals' }],
++])
++
++/** Prefix (no trailing slash) → service. Matches `<prefix>` and `<prefix>/…` only. */
++const SERVICE_PREFIXES: ReadonlyArray<readonly [string, ServiceName]> = [
++  ['/api/browser', 'browser'],
++  ['/api/shell', 'terminals'],
++  ['/api/claude-sessions', 'foreignHarnesses'],
++  ['/api/codex-sessions', 'foreignHarnesses'],
++  ['/api/gemini-sessions', 'foreignHarnesses'],
++  ['/api/copilot-sessions', 'foreignHarnesses'],
++  ['/api/nay-sessions', 'foreignHarnesses'],
++  ['/api/clean', 'housekeeping'],
++]
++
++/** Every registration, read-only, so a test can WALK the table instead of restating it. */
++export function registeredServiceRoutes(): readonly ServiceRoute[] {
++  const out: ServiceRoute[] = []
++  for (const [path, service] of SERVICE_EXACT) out.push(Object.freeze({ path, match: 'exact' as const, service }))
++  for (const [path, { method, service }] of SERVICE_BY_METHOD) out.push(Object.freeze({ path, match: 'exact' as const, service, method }))
++  for (const [path, service] of SERVICE_PREFIXES) out.push(Object.freeze({ path, match: 'prefix' as const, service }))
++  return Object.freeze(out)
++}
++
++/** The service a request starts, or `null` when the route needs none. */
++export function serviceForRoute(pathname: string, method?: string): ServiceName | null {
++  const byMethod = SERVICE_BY_METHOD.get(pathname)
++  if (byMethod && (method === undefined || method === byMethod.method)) return byMethod.service
++  const exact = SERVICE_EXACT.get(pathname)
++  if (exact) return exact
++  for (const [prefix, service] of SERVICE_PREFIXES) {
++    if (pathname === prefix || pathname.startsWith(prefix + '/')) return service
++  }
++  return null
++}
++
++const refuse = (body: Record<string, string>): Response =>
++  new Response(JSON.stringify(body), { status: 403, headers: { 'Content-Type': 'application/json' } })
++
++/**
++ * A ready 403 when the service is off in this runtime, or `null` when the call may proceed.
++ * The caller spreads CORS_HEADERS over the response (as for `capabilityDenied`).
++ */
++export function serviceDenied(
++  service: ServiceName,
++  services: Services = SERVICES,
++  profile: RuntimeProfile = RUNTIME,
++): Response | null {
++  if (services[service]) return null
++  return refuse({ error: 'service_disabled', service, profile })
++}
++
++/** `serviceDenied` for a request: the table lookup and the answer in one call. */
++export function routeServiceDenied(
++  pathname: string,
++  method?: string,
++  services: Services = SERVICES,
++  profile: RuntimeProfile = RUNTIME,
++): Response | null {
++  const service = serviceForRoute(pathname, method)
++  return service ? serviceDenied(service, services, profile) : null
++}
++
++/**
++ * A ready 403 when a start asks for a harness this runtime does not serve. `full` serves them all
++ * and answers `null` for ANY value (what is not a harness is refused downstream, as ever); on the
++ * edge anything that is not a string in `harnessScope` is out of scope.
++ */
++export function harnessOutOfScope(
++  harness: unknown,
++  services: Services = SERVICES,
++  profile: RuntimeProfile = RUNTIME,
++): Response | null {
++  if (harnessInScope(harness, services, profile)) return null
++  return refuse({ error: 'harness_out_of_scope', harness: typeof harness === 'string' ? harness : '', profile })
++}
++
++/** Whether this runtime serves `harness`. `full` serves every value (what is not a harness is refused downstream). */
++export function harnessInScope(
++  harness: unknown,
++  services: Services = SERVICES,
++  profile: RuntimeProfile = RUNTIME,
++): boolean {
++  if (profile === 'full') return true
++  return typeof harness === 'string' && (services.harnessScope as readonly string[]).includes(harness)
++}
++
++/**
++ * The sentence for a start, reopen, resume or fork of a harness this runtime does not serve, or
++ * `null`. For the layers BELOW the HTTP routes (the host's `spawnManaged` and every verb above it),
++ * which answer in words rather than with a Response.
++ */
++export function harnessScopeMessage(
++  harness: unknown,
++  services: Services = SERVICES,
++  profile: RuntimeProfile = RUNTIME,
++): string | null {
++  if (harnessInScope(harness, services, profile)) return null
++  const asked = typeof harness === 'string' ? harness : ''
++  return `This server does not start the "${asked}" assistant: only the ones its runtime profile serves.`
++}
++
+ /** The experimental rows the edge runtime decides itself, whatever the preference or variable said. */
+ const FORCED_FEATURES: readonly { id: string; env: string; value: '0' | '1' }[] = [
+   // Without the engine's chat channel there is no structured chat.
+diff --git a/packages/server/server/service-guard-http.test.ts b/packages/server/server/service-guard-http.test.ts
+new file mode 100644
+index 000000000..3adb0e7f5
+--- /dev/null
++++ b/packages/server/server/service-guard-http.test.ts
+@@ -0,0 +1,160 @@
++/**
++ * service-guard-http.test.ts — E-PUB-1 through a REAL server (child process, own HOME, data dir and
++ * port) booted with `AGENTISTICS_RUNTIME=edge`. The assistant is the protocol fixture of
++ * `testing/service-guard-preload.fixture.ts`; nothing contacts a provider.
++ *
++ * What it proves: every door that would start a process the edge may not run answers 403
++ * `service_disabled` BEFORE the capability check, a start of another harness answers 403
++ * `harness_out_of_scope`, and a start of hermes goes through. A control server on the `full`
++ * runtime shows the same requests are not refused for a service reason there.
++ */
++import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
++import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
++import { tmpdir } from 'node:os'
++import { join } from 'node:path'
++import type { Subprocess } from 'bun'
++
++const SERVER_INDEX = join(import.meta.dir, 'index.ts')
++const EX_TEMPFAIL = 75
++const BUN = process.execPath
++
++interface Booted { base: string; proc: Subprocess; root: string; work: string }
++
++/** A harness binary that answers `--version` and otherwise exits: only its presence on PATH matters here. */
++const fixtureBin = `#!${BUN}
++if (process.argv.includes('--version')) { console.log('0.0.0 (fixture)'); process.exit(0) }
++process.exit(0)
++`
++
++async function boot(runtime: 'edge' | 'full'): Promise<Booted> {
++  const root = mkdtempSync(join(tmpdir(), 'service-guard-'))
++  const home = join(root, 'home'), data = join(home, '.agentistics'), bin = join(root, 'bin'), work = join(root, 'work'), tmux = join(root, 'tmux')
++  for (const d of [data, join(home, '.claude'), bin, work, tmux]) mkdirSync(d, { recursive: true })
++  writeFileSync(join(data, 'preferences.json'), JSON.stringify({ archiveMode: 'off' }))
++  for (const name of ['claude', 'codex', 'hermes']) writeFileSync(join(bin, name), fixtureBin, { mode: 0o700 })
++  for (let attempt = 0; attempt < 3; attempt++) {
++    const port = 20000 + Math.floor(Math.random() * 20000)
++    const env: Record<string, string | undefined> = {
++      ...process.env, HOME: home, AGENTISTICS_DIR: data, AGENTISTICS_ENGINE: '0', AGENTISTICS_RUNTIME: runtime,
++      AGENTISTICS_TLS: '', AGENTISTICS_TRUST_PROXY: '', AGENTISTICS_ALLOWED_ORIGINS: '',
++      SERVE_STATIC: '0', PORT: String(port), WEB_PORT: String(port), TMUX_TMPDIR: tmux, PATH: `${bin}:/usr/bin:/bin`,
++      PUBLIC_CHAT_RECEIVED: join(root, 'received.txt'), PUBLIC_CHAT_WORK: work,
++    }
++    // The edge refuses a local exposure and a local shell; the full control runs as a local server.
++    for (const k of ['AGENTISTICS_FLOWS', 'AGENTISTICS_EXPOSURE', 'AGENTISTICS_ALLOW_LOCAL_SHELL', 'TMUX', 'TMUX_PANE', 'AGENTOP_MANAGED_ID', 'CLAUDE_CONFIG_DIR', 'XDG_RUNTIME_DIR']) delete env[k]
++    if (runtime === 'full') env.AGENTISTICS_EXPOSURE = 'local'
++    const proc = Bun.spawn([BUN, '--preload', join(import.meta.dir, 'testing/service-guard-preload.fixture.ts'), SERVER_INDEX], { env, cwd: root, stdout: 'ignore', stderr: process.env.SG_DEBUG ? 'inherit' : 'ignore' })
++    const base = `http://127.0.0.1:${port}`
++    const deadline = Date.now() + 40_000
++    while (Date.now() < deadline && proc.exitCode === null) {
++      try { if ((await fetch(`${base}/api/health`)).ok) return { base, proc, root, work } } catch { /* not up yet */ }
++      await Bun.sleep(200)
++    }
++    proc.kill()
++    await proc.exited
++    if (proc.exitCode !== EX_TEMPFAIL) break
++  }
++  rmSync(root, { recursive: true, force: true })
++  throw new Error('the server did not come up')
++}
++
++async function shutdown(server: Booted) {
++  server.proc.kill('SIGKILL')
++  await server.proc.exited
++  rmSync(server.root, { recursive: true, force: true })
++}
++
++let edge: Booted | undefined
++let full: Booted | undefined
++beforeAll(async () => { edge = await boot('edge'); full = await boot('full') }, 120_000)
++afterAll(async () => { if (edge) await shutdown(edge); if (full) await shutdown(full) })
++
++const post = (s: Booted, path: string, body: unknown) =>
++  fetch(`${s.base}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
++const refusal = async (res: Response) => {
++  expect(res.status).toBe(403)
++  return await res.json() as { error: string; service?: string; harness?: string; profile?: string }
++}
++
++describe('edge: every service route answers 403 service_disabled', () => {
++  const GETS: Array<[string, string]> = [
++    ['/api/browser/status', 'browser'],
++    ['/api/browser/never-written-yet', 'browser'],
++    ['/api/shell/list', 'terminals'],
++    ['/api/fleet/stream?id=x', 'terminals'],
++    ['/api/fleet/input?id=x', 'terminals'],
++    ['/api/fleet/attach?id=x', 'terminals'],
++    ['/api/chat-harnesses', 'foreignHarnesses'],
++    ['/api/claude-sessions', 'foreignHarnesses'],
++    ['/api/nay-sessions/never-written-yet', 'foreignHarnesses'],
++    ['/api/projects-list', 'foreignHarnesses'],
++    ['/api/plan-limits', 'foreignHarnesses'],
++    ['/api/clean/job', 'housekeeping'],
++  ]
++  for (const [path, service] of GETS) {
++    test(`GET ${path}`, async () => {
++      expect(await refusal(await fetch(`${edge!.base}${path}`))).toEqual({ error: 'service_disabled', service, profile: 'edge' })
++    })
++  }
++  const POSTS: Array<[string, string]> = [
++    ['/api/browser/session/navigate', 'browser'],
++    ['/api/shell/open', 'terminals'],
++    ['/api/fleet/resize', 'terminals'],
++    ['/api/exec', 'terminals'],
++    ['/api/chat-tty', 'foreignHarnesses'],
++    ['/api/journal/import', 'foreignHarnesses'],
++    ['/api/fleet/transcribe', 'stt'],
++    ['/api/clean/apply', 'housekeeping'],
++    ['/api/upgrade', 'updateCheck'],
++  ]
++  for (const [path, service] of POSTS) {
++    test(`POST ${path}`, async () => {
++      expect(await refusal(await post(edge!, path, { id: 'x' }))).toEqual({ error: 'service_disabled', service, profile: 'edge' })
++    })
++  }
++
++  test('the terminal socket is refused before any upgrade (WS /api/fleet/input, /api/shell/input, /api/browser/input)', async () => {
++    for (const path of ['/api/fleet/input', '/api/shell/input', '/api/browser/input']) {
++      const res = await fetch(`${edge!.base}${path}?id=x`, { headers: { Upgrade: 'websocket', Connection: 'Upgrade', 'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ==', 'Sec-WebSocket-Version': '13', Origin: edge!.base } })
++      expect({ path, status: res.status, error: (await res.json() as { error: string }).error }).toEqual({ path, status: 403, error: 'service_disabled' })
++    }
++  })
++
++  test('the edge keeps the chat doors and the orchestration answering', async () => {
++    for (const path of ['/api/health', '/api/fleet', '/api/fleet/closed', '/api/session', '/api/tasks']) {
++      const res = await fetch(`${edge!.base}${path}`)
++      expect({ path, refused: res.status === 403 && (await res.clone().text()).includes('service_disabled') }).toEqual({ path, refused: false })
++    }
++  })
++})
++
++describe('edge: a start is scoped to the harness list', () => {
++  test('/api/fleet/new {harness:"claude"} → 403 harness_out_of_scope', async () => {
++    expect(await refusal(await post(edge!, '/api/fleet/new', { harness: 'claude', cwd: edge!.work })))
++      .toEqual({ error: 'harness_out_of_scope', harness: 'claude', profile: 'edge' })
++  })
++  test('/api/fleet/new {harness:"codex"} → 403 harness_out_of_scope', async () => {
++    expect((await refusal(await post(edge!, '/api/fleet/new', { harness: 'codex', cwd: edge!.work }))).error).toBe('harness_out_of_scope')
++  })
++  test('/api/fleet/nay → 403 harness_out_of_scope (the default is claude)', async () => {
++    expect((await refusal(await post(edge!, '/api/fleet/nay', {}))).error).toBe('harness_out_of_scope')
++    expect((await refusal(await post(edge!, '/api/fleet/nay', { harness: 'codex' }))).error).toBe('harness_out_of_scope')
++  })
++  test('/api/fleet/new {harness:"hermes"} → 200 and a session id', async () => {
++    const res = await post(edge!, '/api/fleet/new', { harness: 'hermes', cwd: edge!.work })
++    expect(res.status).toBe(200)
++    expect(await res.json()).toMatchObject({ ok: true })
++  }, 60_000)
++})
++
++describe('full: the same requests are not refused for a service reason', () => {
++  test('no route of the table answers service_disabled or harness_out_of_scope', async () => {
++    for (const path of ['/api/chat-harnesses', '/api/fleet/stream?id=x', '/api/shell/list', '/api/browser/status']) {
++      const res = await fetch(`${full!.base}${path}`)
++      const text = await res.text()
++      expect({ path, text: /service_disabled|harness_out_of_scope/.test(text) }).toEqual({ path, text: false })
++    }
++    const res = await post(full!, '/api/fleet/new', { harness: 'codex', cwd: full!.work })
++    expect(await res.text()).not.toContain('harness_out_of_scope')
++  }, 60_000)
++})
+diff --git a/packages/server/server/service-guard-paths.test.ts b/packages/server/server/service-guard-paths.test.ts
+new file mode 100644
+index 000000000..9a1ad47ad
+--- /dev/null
++++ b/packages/server/server/service-guard-paths.test.ts
+@@ -0,0 +1,57 @@
++/**
++ * service-guard-paths.test.ts — E-PUB-1 r2: `harnessScope` binds EVERY way a session is opened:
++ * a new start, a hand-off, resume, reopen of what fell, fork, back-to-structured and the host's
++ * `spawnManaged` they all end in. Each runs in a child process booted with the runtime under test
++ * (the profile is read from the environment at import).
++ */
++import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
++import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
++import { tmpdir } from 'node:os'
++import { join } from 'node:path'
++
++type Outcome = Record<string, { ok: boolean; refused: boolean }>
++let root = ''
++
++async function run(runtime: 'edge' | 'full'): Promise<Outcome> {
++  const home = join(root, runtime, 'home'), cwd = join(root, runtime, 'work')
++  mkdirSync(join(home, '.agentistics'), { recursive: true }); mkdirSync(cwd, { recursive: true })
++  const env: Record<string, string | undefined> = {
++    ...process.env, HOME: home, AGENTISTICS_DIR: join(home, '.agentistics'), AGENTISTICS_ENGINE: '0',
++    AGENTISTICS_RUNTIME: runtime, GUARD_CWD: cwd, PATH: '/usr/bin:/bin', TMUX_TMPDIR: join(root, runtime),
++  }
++  for (const k of ['AGENTISTICS_FLOWS', 'AGENTISTICS_EXPOSURE', 'AGENTISTICS_ALLOW_LOCAL_SHELL', 'TMUX', 'AGENTOP_MANAGED_ID']) delete env[k]
++  const proc = Bun.spawn([process.execPath, join(import.meta.dir, 'testing/service-guard-paths.script.ts')], { env, cwd: root, stdout: 'pipe', stderr: 'pipe' })
++  const [text, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()])
++  await proc.exited
++  const line = text.split('\n').find(l => l.startsWith('RESULT '))
++  if (!line) throw new Error(`driver said nothing: ${err.slice(0, 800)}`)
++  return JSON.parse(line.slice(7)) as Outcome
++}
++
++let edge: Outcome, full: Outcome
++beforeAll(async () => { root = mkdtempSync(join(tmpdir(), 'guard-paths-')); edge = await run('edge'); full = await run('full') }, 120_000)
++afterAll(() => { rmSync(root, { recursive: true, force: true }) })
++
++const PATHS = ['resume', 'backToStructured', 'fork', 'spawn', 'spawnManaged', 'handoff']
++
++describe('edge: a harness outside the scope is refused on every path that opens a session', () => {
++  for (const p of PATHS) {
++    test(`claude:${p}`, () => { expect(edge[`claude:${p}`]).toEqual({ ok: false, refused: true }) })
++  }
++  test('claude:reopenFell (the fell group) refuses and reopens nothing', () => {
++    expect(edge['claude:reopenFell']).toEqual({ ok: false, refused: true })
++  })
++})
++
++describe('edge: hermes is never refused for scope', () => {
++  for (const p of PATHS) {
++    test(`hermes:${p}`, () => { expect(edge[`hermes:${p}`]!.refused).toBe(false) })
++  }
++})
++
++describe('full: nothing is refused for scope', () => {
++  for (const p of PATHS) {
++    test(`claude:${p}`, () => { expect(full[`claude:${p}`]!.refused).toBe(false) })
++  }
++  test('claude:reopenFell', () => { expect(full['claude:reopenFell']!.refused).toBe(false) })
++})
+diff --git a/packages/server/server/service-guard.test.ts b/packages/server/server/service-guard.test.ts
+new file mode 100644
+index 000000000..f1fa14f53
+--- /dev/null
++++ b/packages/server/server/service-guard.test.ts
+@@ -0,0 +1,117 @@
++/**
++ * service-guard.test.ts — E-PUB-1: the route table of the edge runtime. Pure: it walks the table
++ * (the way `host-allow.test.ts` walks the capability table), so a route added there is covered by
++ * having been added, including a sub-path nobody has written yet under every prefix.
++ */
++import { describe, expect, test } from 'bun:test'
++import { HARNESS_ORDER } from '@agentistics/core'
++import {
++  harnessOutOfScope,
++  registeredServiceRoutes,
++  serviceDenied,
++  serviceForRoute,
++  servicesFor,
++  type ServiceName,
++} from './runtime-profile'
++
++const FULL = servicesFor('full', {})
++const EDGE = servicesFor('edge', {})
++
++/** A path under a prefix that no route has ever used. */
++const invented = (prefix: string) => `${prefix}/never-written-yet/deeper`
++
++describe('the service route table', () => {
++  test('registers every route named by the design', () => {
++    const expected: Array<[string, ServiceName]> = [
++      ['/api/browser', 'browser'],
++      ['/api/shell', 'terminals'],
++      ['/api/fleet/stream', 'terminals'],
++      ['/api/fleet/input', 'terminals'],
++      ['/api/fleet/resize', 'terminals'],
++      ['/api/exec', 'terminals'],
++      ['/api/chat-tty', 'foreignHarnesses'],
++      ['/api/chat-harnesses', 'foreignHarnesses'],
++      ['/api/claude-sessions', 'foreignHarnesses'],
++      ['/api/codex-sessions', 'foreignHarnesses'],
++      ['/api/gemini-sessions', 'foreignHarnesses'],
++      ['/api/copilot-sessions', 'foreignHarnesses'],
++      ['/api/nay-sessions', 'foreignHarnesses'],
++      ['/api/projects-list', 'foreignHarnesses'],
++      ['/api/billing/detect', 'foreignHarnesses'],
++      ['/api/plan-limits', 'foreignHarnesses'],
++      ['/api/journal/import', 'foreignHarnesses'],
++      ['/api/fleet/transcribe', 'stt'],
++      ['/api/clean', 'housekeeping'],
++      ['/api/upgrade', 'updateCheck'],
++    ]
++    for (const [path, service] of expected) expect({ path, service: serviceForRoute(path) }).toEqual({ path, service })
++  })
++
++  test('the attach ticket is a terminal on GET and a chat attachment upload on POST', () => {
++    expect(serviceForRoute('/api/fleet/attach', 'GET')).toBe('terminals')
++    expect(serviceForRoute('/api/fleet/attach')).toBe('terminals') // no method: the stricter answer
++    expect(serviceForRoute('/api/fleet/attach', 'POST')).toBeNull()
++  })
++
++  test('what the edge keeps on is not in the table', () => {
++    for (const path of [
++      '/api/fleet', '/api/fleet/new', '/api/fleet/nay', '/api/fleet/spawn', '/api/fleet/act', '/api/fleet/chat',
++      '/api/fleet/chat-stream', '/api/fleet/events', '/api/fleet/closed', '/api/tasks', '/api/health', '/api/data',
++      '/api/session', '/api/vault', '/api/preferences', '/api/session-message',
++    ]) expect({ path, service: serviceForRoute(path, 'POST') }).toEqual({ path, service: null })
++  })
++
++  test('a name that merely starts like a prefix is not under it', () => {
++    expect(serviceForRoute('/api/shellfish')).toBeNull()
++    expect(serviceForRoute('/api/browser-x')).toBeNull()
++    expect(serviceForRoute('/api/clean-up')).toBeNull()
++  })
++
++  test('walks every registered route: edge refuses it with 403 service_disabled, full lets it through', async () => {
++    const routes = registeredServiceRoutes()
++    expect(routes.length).toBeGreaterThan(15)
++    for (const r of routes) {
++      const paths = r.match === 'prefix' ? [r.path, invented(r.path)] : [r.path]
++      for (const path of paths) {
++        for (const method of ['GET', 'POST']) {
++          if (r.method && r.method !== method) continue
++          const service = serviceForRoute(path, method)
++          expect({ path, method, service }).toEqual({ path, method, service: r.service })
++          const denied = serviceDenied(service!, EDGE, 'edge')
++          expect({ path, status: denied?.status }).toEqual({ path, status: 403 })
++          expect(await denied!.json()).toEqual({ error: 'service_disabled', service: r.service, profile: 'edge' })
++          expect({ path, denied: serviceDenied(service!, FULL, 'full') }).toEqual({ path, denied: null })
++        }
++      }
++    }
++  })
++
++  test('speech to text follows its own switch: on once the edge opts in', () => {
++    const optedIn = servicesFor('edge', { AGENTISTICS_EDGE_STT: '1' })
++    expect(serviceDenied('stt', optedIn, 'edge')).toBeNull()
++    expect(serviceDenied('stt', EDGE, 'edge')?.status).toBe(403)
++  })
++
++  test('the full profile changes nothing: every service is on, so no route is ever refused', () => {
++    for (const r of registeredServiceRoutes()) expect(serviceDenied(r.service, FULL, 'full')).toBeNull()
++    expect(FULL.harnessScope).toEqual(HARNESS_ORDER)
++    for (const id of HARNESS_ORDER) expect(harnessOutOfScope(id, FULL, 'full')).toBeNull()
++  })
++})
++
++describe('harness scope on a start', () => {
++  test('the edge starts hermes and refuses every other harness with 403 harness_out_of_scope', async () => {
++    expect(harnessOutOfScope('hermes', EDGE, 'edge')).toBeNull()
++    for (const id of HARNESS_ORDER.filter(h => h !== 'hermes')) {
++      const denied = harnessOutOfScope(id, EDGE, 'edge')
++      expect({ id, status: denied?.status }).toEqual({ id, status: 403 })
++      expect(await denied!.json()).toEqual({ error: 'harness_out_of_scope', harness: id, profile: 'edge' })
++    }
++  })
++
++  test('a harness that is not a string or not known is out of scope too (fail closed)', () => {
++    for (const bad of [undefined, null, 7, {}, 'not-a-harness', '']) {
++      expect(harnessOutOfScope(bad, EDGE, 'edge')?.status).toBe(403)
++    }
++  })
++})
+diff --git a/packages/server/server/sessions/fleet-web.ts b/packages/server/server/sessions/fleet-web.ts
+index 68224d714..8a83066d2 100644
+--- a/packages/server/server/sessions/fleet-web.ts
++++ b/packages/server/server/sessions/fleet-web.ts
+@@ -66,6 +66,7 @@ import type { SessionSnapshot } from './sessions-host'
+ import type { ManagedSession } from './types'
+ import { computeHandoffWhy, findHandoffFile, HANDOFF_RAMP_CALLS, hintCandidates, isLeaderRow, sendHandoffHints, type HandoffHintRow } from './handoff-hint'
+ import { startFailureSentence } from './account-switch'
++import { harnessOutOfScope, type RuntimeProfile, type Services } from '../runtime-profile'
+ 
+ // The REQUEST shape lives in the leaf `fleet-row.ts` so `index.ts` can name it without naming
+ // this module — see the note there.
+@@ -1542,7 +1543,9 @@ export interface FleetSpawnResponse {
+    * `force: true`) without composing its own sentence. `index.ts` answers this shape with HTTP 409.
+    * See `spawn-admission.ts`'s `AdmissionRefusalBody`.
+    */
+-  code?: 'memory_budget' | SpawnAccountRefusal
++  code?: 'memory_budget' | 'harness_out_of_scope' | SpawnAccountRefusal
++  /** Set with `code: 'harness_out_of_scope'`: the harness that was asked for. */
++  harness?: string
+   refusal?: AdmissionRefusal
+   /**
+    * `ok: true` and this is set exactly when the request carried `force: true` and the budget had, in
+@@ -1579,9 +1582,20 @@ export async function runFleetSpawn(
+   lang: CliLang,
+   body: FleetSpawnBody,
+   /** In-process only (never read from a request body): engine-api 1.31 — the OWNER's own session an engine opens, see `SpawnSessionRequest.ownerSession`. */
+-  extra?: { ownerSession?: SpawnSessionRequest['ownerSession']; localShell?: boolean },
++  extra?: { ownerSession?: SpawnSessionRequest['ownerSession']; localShell?: boolean; services?: Services; profile?: RuntimeProfile },
+ ): Promise<FleetSpawnResponse> {
+   const s = controlStrings(lang)
++  // E-PUB-1: the runtime's harness list gates EVERY start (`/api/fleet/new`, Nay, a hand-off), at the
++  // one function they all pass through — the route checks it too, this is the layer that cannot be skipped.
++  if (harnessOutOfScope(body.harness, extra?.services, extra?.profile)) {
++    const asked = typeof body.harness === 'string' ? body.harness : ''
++    return {
++      ok: false, code: 'harness_out_of_scope', harness: asked,
++      message: lang === 'pt'
++        ? `Este servidor não inicia o assistente "${asked}": só os do seu perfil de execução.`
++        : `This server does not start the "${asked}" assistant: only the ones its runtime profile serves.`,
++    }
++  }
+   const host = await hostFor(lang)
+   if (!host.spawnSession || !host.startableHarnesses) return { ok: false, message: s.sessionsNoHost }
+ 
+diff --git a/packages/server/server/testing/service-guard-paths.script.ts b/packages/server/server/testing/service-guard-paths.script.ts
+new file mode 100644
+index 000000000..fbee686e8
+--- /dev/null
++++ b/packages/server/server/testing/service-guard-paths.script.ts
+@@ -0,0 +1,35 @@
++/**
++ * Child-process driver for service-guard-paths.test.ts: the runtime profile is read from the
++ * environment at import, so each profile needs its own process. Calls every host verb that can open,
++ * resume, reopen or fork a session and prints what each answered, as one JSON line.
++ */
++import { createControlHost } from '../cli-start'
++import { addSession } from '../sessions/registry'
++import { spawnManaged } from '../cli-start'
++
++const cwd = process.env.GUARD_CWD!
++const host = createControlHost('en', { suspend: async (fn: () => unknown) => fn() } as never)
++const row = (id: string, harness: 'claude' | 'hermes', ended: boolean) => ({
++  id, harness, cwd, createdAt: new Date(Date.now() - 60_000).toISOString(),
++  conversationId: `conv-${id}`, label: id, ...(ended ? { endedAt: new Date().toISOString() } : {}),
++})
++for (const r of [row('agentop-c1', 'claude', true), row('agentop-h1', 'hermes', true)]) await addSession(r as never)
++// A session that FELL with the machine: no end recorded, alive a moment ago, no backend entry.
++await addSession({ ...row('agentop-c2', 'claude', false), lastSeenMs: Date.now() - 5_000 } as never)
++
++const scope = (m: { ok: boolean; message: string }) => ({ ok: m.ok, refused: m.message.includes('does not start the') })
++const out: Record<string, { ok: boolean; refused: boolean }> = {}
++const call = async (name: string, f: () => Promise<{ ok: boolean; message: string }>) => {
++  try { out[name] = scope(await f()) } catch (e) { out[name] = { ok: false, refused: false } }
++}
++for (const [h, id] of [['claude', 'agentop-c1'], ['hermes', 'agentop-h1']] as const) {
++  await call(`${h}:resume`, () => host.resumeSession!({ sessionId: `conv-${id}`, harness: h, cwd, label: id, attach: false, replaces: id }))
++  await call(`${h}:backToStructured`, () => host.backToStructured!(id))
++  await call(`${h}:fork`, () => host.forkSession!(id))
++  await call(`${h}:spawn`, () => host.spawnSession!({ harness: h, cwd, attach: false, origin: 'web' }))
++  await call(`${h}:spawnManaged`, () => spawnManaged({ harness: h, cwd, attach: false }, {} as never, 'en'))
++  await call(`${h}:handoff`, () => host.spawnSession!({ harness: h, cwd, attach: false, origin: 'web', handoff: true, parentSessionId: id } as never))
++}
++await call('claude:reopenFell', () => host.reopenFell!(['agentop-c2']))
++console.log('RESULT ' + JSON.stringify(out))
++process.exit(0)
+diff --git a/packages/server/server/testing/service-guard-preload.fixture.ts b/packages/server/server/testing/service-guard-preload.fixture.ts
+new file mode 100644
+index 000000000..510362906
+--- /dev/null
++++ b/packages/server/server/testing/service-guard-preload.fixture.ts
+@@ -0,0 +1,51 @@
++/** Child-process fixture for service-guard-http.test.ts: chat-public-preload plus a hermes driver, no terminal session. */
++import { appendFileSync, mkdirSync } from 'node:fs'
++import { join } from 'node:path'
++import { structuredRegistry, type StructuredSession, type StructuredSpawn, type HarnessChatDelta, type StructuredExit } from '@agentistics/engine-api'
++import { withStructured } from '../sessions/structured-backend'
++import { tmuxBackend } from '../sessions/backend-tmux'
++import { __setSessionBackendForTest } from '../sessions'
++import { patchSession } from '../sessions/registry'
++
++
++const reg = structuredRegistry([{
++  id: 'claude-stream-json', status: 'ready', harnesses: ['claude', 'hermes'], note: 'HTTP test fixture',
++  declares: () => ({
++    assignId: { via: 'fixture' }, resume: { via: 'fixture' }, model: { absent: 'fixture' }, effort: { absent: 'fixture' },
++    mcp: { absent: 'fixture' }, instructions: { channel: 'protocol', via: 'fixture' }, live: { via: 'fixture' },
++    permissions: { absent: 'fixture' }, questions: { absent: 'fixture' }, cancel: { via: 'fixture' },
++  }),
++  async start(req: StructuredSpawn) {
++    const conversation = req.resumeId ?? req.conversationId ?? req.id
++    const turns: Array<{ role: 'user' | 'assistant'; text: string }> = []
++    const subs = new Set<(d: HarnessChatDelta) => void>()
++    const exits = new Set<(e: StructuredExit) => void>()
++    let ended = false
++    const dir = join(process.env.HOME!, '.claude', 'projects', req.cwd.replace(/[^a-zA-Z0-9]/g, '-'))
++    mkdirSync(dir, { recursive: true })
++    const session: StructuredSession = {
++      id: req.id, harness: req.harness, driver: 'claude-stream-json',
++      conversationId: () => conversation, activity: () => ended ? 'exited' : 'waiting', attention: () => null,
++      screen: () => ['fixture ready', '> '], lastActivityMs: () => Date.now(),
++      prompt(text) {
++        appendFileSync(process.env.PUBLIC_CHAT_RECEIVED!, text + '\n')
++        for (const [role, body] of [['user', text], ['assistant', 'fixture reply']] as const) {
++          turns.push({ role, text: body })
++          appendFileSync(join(dir, conversation + '.jsonl'), JSON.stringify({ type: role, sessionId: conversation, cwd: req.cwd, timestamp: new Date().toISOString(), uuid: crypto.randomUUID(), message: { role, content: role === 'user' ? body : [{ type: 'text', text: body }] } }) + '\n')
++        }
++        for (const on of subs) on({ kind: 'window', turns: [...turns], older: false })
++        return true
++      },
++      answer: () => false, cancel() {},
++      follow(_max, on) { on({ kind: 'window', turns: [...turns], older: false }); on({ kind: 'state', working: false }); subs.add(on); return () => { subs.delete(on) } },
++      onExit(on) { exits.add(on); return () => { exits.delete(on) } },
++      dispose() { ended = true; for (const on of exits) on({ kind: 'disposed' }) },
++    }
++    return { ok: true, session }
++  },
++}])
++__setSessionBackendForTest(withStructured(tmuxBackend, {
++  structured: async () => reg, acp: async () => null, allowed: async () => [], flagOn: () => true,
++  onStarted: (id, driver) => { void patchSession(id, { structuredDriver: driver }) },
++  onConversation: async (id, conversationId) => { await patchSession(id, { conversationId }) },
++}))

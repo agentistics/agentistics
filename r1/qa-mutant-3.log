@@ -1,0 +1,45 @@
+throwaway run-mx8t5ity
+  api:  http://localhost:48104
+  web:  http://localhost:48105
+  home: /home/mithrandir/.cache/agentistics-throwaway/run-mx8t5ity-SETeS7
+  stop: agentop run stop run-mx8t5ity
+Running scope as unit: agentistics-throwaway-run-mx8t5ity.scope
+bun test v1.3.14 (0d9b296a)
+
+packages/server/server/service-guard.test.ts:
+42 |       ['/api/journal/import', 'foreignHarnesses'],
+43 |       ['/api/fleet/transcribe', 'stt'],
+44 |       ['/api/clean', 'housekeeping'],
+45 |       ['/api/upgrade', 'updateCheck'],
+46 |     ]
+47 |     for (const [path, service] of expected) expect({ path, service: serviceForRoute(path) }).toEqual({ path, service })
+                                                                                                  ^
+error: expect(received).toEqual(expected)
+
+  {
+    "path": "/api/fleet/transcribe",
+-   "service": "stt",
++   "service": "browser",
+  }
+
+- Expected  - 1
++ Received  + 1
+
+      at <anonymous> (/home/mithrandir/agentistics/.worktrees/vm-edge-e-pub-1-qa/packages/server/server/service-guard.test.ts:47:94)
+(fail) the service route table > registers every route named by the design [0.68ms]
+(pass) the service route table > the attach ticket is a terminal on GET and a chat attachment upload on POST [0.13ms]
+(pass) the service route table > what the edge keeps on is not in the table [0.17ms]
+(pass) the service route table > a name that merely starts like a prefix is not under it [0.03ms]
+(pass) the service route table > walks every registered route: edge refuses it with 403 service_disabled, full lets it through [1.41ms]
+(pass) the service route table > speech to text follows its own switch: on once the edge opts in [0.05ms]
+(pass) the service route table > the full profile changes nothing: every service is on, so no route is ever refused [0.09ms]
+(pass) harness scope on a start > the edge starts hermes and refuses every other harness with 403 harness_out_of_scope [0.16ms]
+(pass) harness scope on a start > a harness that is not a string or not known is out of scope too (fail closed) [0.04ms]
+
+ 8 pass
+ 1 fail
+ 322 expect() calls
+Ran 9 tests across 1 file. [250.00ms]
+agentop run: cpu 0.3s over 0.5s wall (0.62 cores) · memory peak 39 MB of the 2.0 GB cap
+exit 1
+removed /home/mithrandir/.cache/agentistics-throwaway/run-mx8t5ity-SETeS7

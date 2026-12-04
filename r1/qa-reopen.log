@@ -1,0 +1,38 @@
+Running scope as unit: agentistics-throwaway-run-mx8t7oum.scope
+throwaway run-mx8t7oum
+  api:  http://localhost:48104
+  web:  http://localhost:48105
+  home: /home/mithrandir/.cache/agentistics-throwaway/run-mx8t7oum-wms48A
+  stop: agentop run stop run-mx8t7oum
+bun test v1.3.14 (0d9b296a)
+
+qa-reopen-scope.test.ts:
+ 7 |     sessions: async () => ({ sessions: [{ id: 'old', harness: 'claude', cwd: '/tmp', resume: { sessionId: 'old-conversation' } }] }),
+ 8 |     resumeSession: async (req: unknown) => { seen = req; return { ok: false, message: 'fixture' } },
+ 9 |   } as never)
+10 |   try {
+11 |     await runFleetAction('en', { id: 'old', action: 'resume' }, {}, { localShell: false })
+12 |     expect(seen).toBeNull()
+                      ^
+error: expect(received).toBeNull()
+
+Received: {
+  localShell: false,
+  sessionId: "old-conversation",
+  harness: "claude",
+  cwd: "/tmp",
+  label: undefined,
+  origin: "web",
+  attach: false,
+}
+
+      at <anonymous> (/home/mithrandir/agentistics/.worktrees/vm-edge-e-pub-1-qa/qa-reopen-scope.test.ts:12:18)
+(fail) edge resume refuses an out-of-scope harness before the host [9.90ms]
+
+ 0 pass
+ 1 fail
+ 1 expect() calls
+Ran 1 test across 1 file. [497.00ms]
+agentop run: cpu 0.6s over 0.7s wall (0.94 cores) · memory peak 86 MB of the 2.0 GB cap
+exit 1
+removed /home/mithrandir/.cache/agentistics-throwaway/run-mx8t7oum-wms48A

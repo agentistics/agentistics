@@ -1,0 +1,164 @@
+throwaway run-mx8twu0d
+  api:  http://localhost:48104
+  web:  http://localhost:48105
+  home: /home/mithrandir/.cache/agentistics-throwaway/run-mx8twu0d-31jAnw
+  stop: agentop run stop run-mx8twu0d
+Running scope as unit: agentistics-throwaway-run-mx8twu0d.scope
+bun test v1.3.14 (0d9b296a)
+
+packages/server/server/runtime-profile.test.ts:
+(pass) resolveRuntime: env → profile > absent or empty is full [0.05ms]
+(pass) resolveRuntime: env → profile > the two known values are honoured [0.02ms]
+(pass) resolveRuntime: env → profile > an unknown value fails closed to edge [0.03ms]
+(pass) resolveRuntime: conflicts > edge with an explicit local or lan exposure is a conflict that names both variables [0.04ms]
+(pass) resolveRuntime: conflicts > edge with the local shell opt-in is a conflict [0.01ms]
+(pass) resolveRuntime: conflicts > both mistakes are named in one refusal [0.02ms]
+(pass) resolveRuntime: conflicts > a typo that failed closed to edge says so in the refusal [0.02ms]
+(pass) resolveRuntime: conflicts > edge with no exposure, public, empty or unknown exposure is not a conflict [0.03ms]
+(pass) resolveRuntime: conflicts > full never conflicts
+(pass) servicesFor > full keeps everything on and every harness in scope [0.05ms]
+(pass) servicesFor > edge turns every listed service off and scopes the harnesses to hermes [0.02ms]
+(pass) servicesFor > edge speech-to-text comes back only with its own explicit opt-in [0.02ms]
+(pass) applyRuntimeFlags: the forced edge flags > full leaves the environment identical [0.07ms]
+(pass) applyRuntimeFlags: the forced edge flags > edge overrides explicit values [0.13ms]
+(pass) applyRuntimeFlags: the forced edge flags > neither the experimental switch nor autonomous mode can undo them on a running server [1.47ms]
+(pass) applyRuntimeFlags: the forced edge flags > boot with the preference and autonomous mode on still ends with the flows off [0.66ms]
+(pass) applyRuntimeFlags: the forced edge flags > an autonomous marker still present is cleared, so switching away off keeps the flows off [0.06ms]
+(pass) applyRuntimeFlags: the forced edge flags > boot without the edge runtime writes none of them [0.41ms]
+(pass) boot (bin/cli.ts) > `agentop server` refuses a conflicting configuration with a message and exit 78 [111.08ms]
+(pass) boot (bin/cli.ts) > `agentop start` refuses a conflicting configuration with a message and exit 78 [102.22ms]
+(pass) boot (bin/cli.ts) > `agentop watch` refuses a conflicting configuration with a message and exit 78 [98.22ms]
+(pass) boot through the direct entry points (bun server/index.ts, no bin/cli.ts) > a conflicting configuration exits 78 with the message [327.19ms]
+(pass) boot through the direct entry points (bun server/index.ts, no bin/cli.ts) > the watcher daemon refuses it too [357.17ms]
+(pass) boot through the direct entry points (bun server/index.ts, no bin/cli.ts) > edge without a conflict applies the forced flags to the running server [446.33ms]
+(pass) boot through the direct entry points (bun server/index.ts, no bin/cli.ts) > calling the boot guard twice has the effect of calling it once [0.35ms]
+(pass) boot through the direct entry points (bun server/index.ts, no bin/cli.ts) > index.ts runs the guard before any other import [0.81ms]
+(pass) boot through the direct entry points (bun server/index.ts, no bin/cli.ts) > otel-watcher.ts runs the guard before any other import [0.17ms]
+(pass) diagnosing verbs keep working under a conflicting edge configuration > --version prints the version and exits 0 [179.00ms]
+(pass) diagnosing verbs keep working under a conflicting edge configuration > doctor runs its checks and reads the instance as public [463.16ms]
+
+packages/server/server/service-guard-paths.test.ts:
+(pass) edge: a harness outside the scope is refused on every path that opens a session > claude:resume [0.13ms]
+(pass) edge: a harness outside the scope is refused on every path that opens a session > claude:backToStructured
+(pass) edge: a harness outside the scope is refused on every path that opens a session > claude:fork
+(pass) edge: a harness outside the scope is refused on every path that opens a session > claude:spawn
+(pass) edge: a harness outside the scope is refused on every path that opens a session > claude:spawnManaged
+(pass) edge: a harness outside the scope is refused on every path that opens a session > claude:handoff
+(pass) edge: a harness outside the scope is refused on every path that opens a session > claude:reopenFell (the fell group) refuses and reopens nothing [0.02ms]
+(pass) edge: hermes is never refused for scope > hermes:resume [0.02ms]
+(pass) edge: hermes is never refused for scope > hermes:backToStructured
+(pass) edge: hermes is never refused for scope > hermes:fork
+(pass) edge: hermes is never refused for scope > hermes:spawn
+(pass) edge: hermes is never refused for scope > hermes:spawnManaged
+(pass) edge: hermes is never refused for scope > hermes:handoff
+(pass) full: nothing is refused for scope > claude:resume [0.01ms]
+(pass) full: nothing is refused for scope > claude:backToStructured
+(pass) full: nothing is refused for scope > claude:fork
+(pass) full: nothing is refused for scope > claude:spawn
+(pass) full: nothing is refused for scope > claude:spawnManaged
+(pass) full: nothing is refused for scope > claude:handoff
+(pass) full: nothing is refused for scope > claude:reopenFell [0.01ms]
+
+packages/server/server/service-guard-http.test.ts:
+(pass) edge: every service route answers 403 service_disabled > GET /api/browser/status [1.25ms]
+(pass) edge: every service route answers 403 service_disabled > GET /api/browser/never-written-yet [0.58ms]
+(pass) edge: every service route answers 403 service_disabled > GET /api/shell/list [0.73ms]
+(pass) edge: every service route answers 403 service_disabled > GET /api/fleet/stream?id=x [0.50ms]
+(pass) edge: every service route answers 403 service_disabled > GET /api/fleet/input?id=x [0.41ms]
+(pass) edge: every service route answers 403 service_disabled > GET /api/fleet/attach?id=x [0.50ms]
+(pass) edge: every service route answers 403 service_disabled > GET /api/chat-harnesses [0.39ms]
+(pass) edge: every service route answers 403 service_disabled > GET /api/claude-sessions [0.34ms]
+(pass) edge: every service route answers 403 service_disabled > GET /api/nay-sessions/never-written-yet [0.36ms]
+(pass) edge: every service route answers 403 service_disabled > GET /api/projects-list [0.53ms]
+(pass) edge: every service route answers 403 service_disabled > GET /api/plan-limits [0.53ms]
+(pass) edge: every service route answers 403 service_disabled > GET /api/clean/job [0.39ms]
+(pass) edge: every service route answers 403 service_disabled > POST /api/browser/session/navigate [0.48ms]
+(pass) edge: every service route answers 403 service_disabled > POST /api/shell/open [0.45ms]
+(pass) edge: every service route answers 403 service_disabled > POST /api/fleet/resize [1.31ms]
+(pass) edge: every service route answers 403 service_disabled > POST /api/exec [0.57ms]
+(pass) edge: every service route answers 403 service_disabled > POST /api/chat-tty [0.64ms]
+(pass) edge: every service route answers 403 service_disabled > POST /api/journal/import [0.55ms]
+(pass) edge: every service route answers 403 service_disabled > POST /api/fleet/transcribe [0.60ms]
+(pass) edge: every service route answers 403 service_disabled > POST /api/clean/apply [0.45ms]
+(pass) edge: every service route answers 403 service_disabled > POST /api/upgrade [0.66ms]
+(pass) edge: every service route answers 403 service_disabled > the terminal socket is refused before any upgrade (WS /api/fleet/input, /api/shell/input, /api/browser/input) [1.42ms]
+(pass) edge: every service route answers 403 service_disabled > the edge keeps the chat doors and the orchestration answering [118.31ms]
+(pass) edge: a start is scoped to the harness list > /api/fleet/new {harness:"claude"} → 403 harness_out_of_scope [1.79ms]
+(pass) edge: a start is scoped to the harness list > /api/fleet/new {harness:"codex"} → 403 harness_out_of_scope [1.96ms]
+(pass) edge: a start is scoped to the harness list > /api/fleet/nay → 403 harness_out_of_scope (the default is claude) [19.65ms]
+(pass) edge: a start is scoped to the harness list > /api/fleet/new {harness:"hermes"} → 200 and a session id [5220.60ms]
+(pass) full: the same requests are not refused for a service reason > no route of the table answers service_disabled or harness_out_of_scope [617.09ms]
+
+packages/server/server/service-guard.test.ts:
+(pass) the service route table > registers every route named by the design [0.30ms]
+(pass) the service route table > the attach ticket is a terminal on GET and a chat attachment upload on POST [0.05ms]
+(pass) the service route table > what the edge keeps on is not in the table [0.24ms]
+(pass) the service route table > a name that merely starts like a prefix is not under it [0.10ms]
+(pass) the service route table > walks every registered route: edge refuses it with 403 service_disabled, full lets it through [0.97ms]
+(pass) the service route table > speech to text follows its own switch: on once the edge opts in [0.05ms]
+(pass) the service route table > the full profile changes nothing: every service is on, so no route is ever refused [0.11ms]
+(pass) harness scope on a start > the edge starts hermes and refuses every other harness with 403 harness_out_of_scope [0.18ms]
+(pass) harness scope on a start > a harness that is not a string or not known is out of scope too (fail closed) [0.04ms]
+
+packages/server/server/sessions/account-switch-host.test.ts:
+(pass) HIGH-1: an account switch never ends a held session > same harness: deferred, in words, with its own code; nothing killed, copied or resumed [0.98ms]
+(pass) HIGH-1: an account switch never ends a held session > an unreadable hold is held too [0.08ms]
+(pass) HIGH-1: an account switch never ends a held session > a hold that starts between the check and the kill (the guard inside the kill) still stops it, before anything is copied [1.45ms]
+(pass) HIGH-1: an account switch never ends a held session > another harness: nothing is spawned beside a session that cannot be ended [91.37ms]
+(pass) HIGH-1: an account switch never ends a held session > no hold: unchanged [0.42ms]
+(pass) switchSessionAccountImpl > ends, copies, resumes the same conversation on the target; one live row [13.12ms]
+(pass) switchSessionAccountImpl > two requests at once: one switch, the pending prompt sent ONCE, the second refused [0.42ms]
+(pass) switchSessionAccountImpl > without resendPending, no prompt rides the resume [0.16ms]
+(pass) switchSessionAccountImpl > a resume forced below the memory floor says so in the switch message [0.30ms]
+(pass) switchSessionAccountImpl > a failed copy gives the session back on its own account [0.42ms]
+(pass) switchSessionAccountImpl > every resume is forced: the process it replaces was just ended [0.26ms]
+[account-switch] m1: resume on acc_b failed: the session exited as soon as it started: claude: boom
+(pass) switchSessionAccountImpl > a target that refuses to start gives the session back on its own account, in words [0.69ms]
+[account-switch] m1: resume on acc_b failed: the session exited as soon as it started: claude: boom
+[account-switch] m1: reopening on the previous account failed too: the session exited as soon as it started: claude: boom
+(pass) switchSessionAccountImpl > when even the old account cannot start, the message says the conversation is kept [0.63ms]
+[account-switch] m1: resume on acc_b failed: the session exited as soon as it started: claude: boom
+[account-switch] m1: reopening on the previous account failed too: the session exited as soon as it started: claude: boom
+[account-switch] m1: resume on acc_b failed: the session exited as soon as it started: claude: boom
+(pass) switchSessionAccountImpl > the double failure speaks Portuguese too, and a single failure carries no ended flag [0.40ms]
+[account-switch] m1: resume on acc_b failed: the session exited as soon as it started: claude: boom
+[account-switch] m1: reopening on the previous account failed too: the session exited as soon as it started: claude: boom
+[account-switch] m1: resume on acc_b failed: the session exited as soon as it started: claude: boom
+[account-switch] m1: reopening on the previous account failed too: the session exited as soon as it started: claude: boom
+(pass) switchSessionAccountImpl > text audit: "nothing was ended / nada foi encerrado" appears only on refusals that end nothing [0.91ms]
+(pass) switchSessionAccountImpl > refusals end nothing [0.68ms]
+(pass) switchSessionAccountImpl > an unknown row is refused in words [0.10ms]
+(pass) switchSessionAccountImpl — another harness (v2 hand-off) > starts the new session FIRST, briefed with a summary, inheriting cwd/filing/role/parent; ends the old one after [1.07ms]
+[account-switch] m1: hand-off to codex failed: codex: command not found
+[account-switch] m1: hand-off to codex failed: started
+(pass) switchSessionAccountImpl — another harness (v2 hand-off) > a spawn that fails, or a pane that died at launch, leaves the old session untouched [0.38ms]
+(pass) switchSessionAccountImpl — another harness (v2 hand-off) > refusals start and end nothing [0.17ms]
+(pass) switchSessionAccountImpl — another harness (v2 hand-off) > without --resend no pending message rides the summary [0.11ms]
+(pass) switchSessionAccountImpl — CONTA.IDENTIDADE > a default-home row IS the account bound there: asking for it again is same_account [0.14ms]
+(pass) switchSessionAccountImpl — CONTA.IDENTIDADE > a default-home row is same_account when that login also has its own root [0.15ms]
+(pass) switchSessionAccountImpl — CONTA.IDENTIDADE > a default-home row still copies FROM the default home and reads its limit there (no account root) [0.45ms]
+(pass) switchSessionAccountImpl — CONTA.IDENTIDADE > a row on its own account reads its limit under that account [0.16ms]
+[account-switch] m1: hand-off to codex failed: started
+(pass) switchSessionAccountImpl — CONTA.IDENTIDADE hand-off label > the "from" account of a default-home row is the account bound there, not nothing [0.30ms]
+
+packages/server/server/sessions/fleet-reopen.test.ts:
+(pass) a public resume keeps the server transport policy even if the body claims shell access [6.95ms]
+(pass) fork carries the public transport policy to the host [0.29ms]
+(pass) reopenFell carries the public transport policy to the host [0.05ms]
+(pass) broadcast carries the public transport policy to the host [0.01ms]
+(pass) structured carries the public transport policy to the host
+(pass) an unsupported action returns a sentence instead of falling through to undefined [0.67ms]
+(pass) a throwing resume returns a localized sentence and logs the failure (en) [0.39ms]
+(pass) a throwing resume returns a localized sentence and logs the failure (pt) [0.05ms]
+(pass) an undefined resume result is diagnosed without exposing a JavaScript error [0.19ms]
+(pass) a resume result keeps the replacement id and account refusal [0.45ms]
+(pass) a notice thrown by the resume (a reopen already in progress) keeps its own sentence [0.18ms]
+(pass) a memory-gate refusal says so (memoryBudget), and "reopen anyway" reaches the resume as force [0.37ms]
+
+ 124 pass
+ 0 fail
+ 635 expect() calls
+Ran 124 tests across 6 files. [12.37s]
+agentop run: cpu 10.7s over 12.6s wall (0.85 cores) · memory peak 308 MB of the 2.0 GB cap
+exit 0
+removed /home/mithrandir/.cache/agentistics-throwaway/run-mx8twu0d-31jAnw

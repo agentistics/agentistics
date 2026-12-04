@@ -1,0 +1,11 @@
+throwaway run-mx8th8df
+  api:  http://localhost:48100
+  web:  http://localhost:48101
+  home: /home/mithrandir/.cache/agentistics-throwaway/run-mx8th8df-7fFWRD
+  stop: agentop run stop run-mx8th8df
+Running scope as unit: agentistics-throwaway-run-mx8th8df.scope
+packages/server/server/engine/engine-api-mirrors.test.ts(79,4): error TS2344: Type 'false' does not satisfy the constraint 'true'.
+error: "tsc" exited with code 2
+agentop run: cpu 5m53s over 8m59s wall (0.66 cores) · memory peak 2.0 GB of the 2.0 GB cap · cap reached 128057× · swap peak 1.4 GB
+exit 2
+removed /home/mithrandir/.cache/agentistics-throwaway/run-mx8th8df-7fFWRD

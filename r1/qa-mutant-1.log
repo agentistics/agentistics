@@ -1,0 +1,91 @@
+throwaway run-mx8t57rq
+  api:  http://localhost:48104
+  web:  http://localhost:48105
+  home: /home/mithrandir/.cache/agentistics-throwaway/run-mx8t57rq-XQOZ3e
+  stop: agentop run stop run-mx8t57rq
+Running scope as unit: agentistics-throwaway-run-mx8t57rq.scope
+bun test v1.3.14 (0d9b296a)
+
+packages/server/server/service-guard.test.ts:
+(pass) the service route table > registers every route named by the design [0.13ms]
+(pass) the service route table > the attach ticket is a terminal on GET and a chat attachment upload on POST [1.35ms]
+(pass) the service route table > what the edge keeps on is not in the table [0.24ms]
+(pass) the service route table > a name that merely starts like a prefix is not under it [0.10ms]
+76 |         for (const method of ['GET', 'POST']) {
+77 |           if (r.method && r.method !== method) continue
+78 |           const service = serviceForRoute(path, method)
+79 |           expect({ path, method, service }).toEqual({ path, method, service: r.service })
+80 |           const denied = serviceDenied(service!, EDGE, 'edge')
+81 |           expect({ path, status: denied?.status }).toEqual({ path, status: 403 })
+                                                        ^
+error: expect(received).toEqual(expected)
+
+  {
+    "path": "/api/exec",
+-   "status": 403,
++   "status": undefined,
+  }
+
+- Expected  - 1
++ Received  + 1
+
+      at <anonymous> (/home/mithrandir/agentistics/.worktrees/vm-edge-e-pub-1-qa/packages/server/server/service-guard.test.ts:81:52)
+(fail) the service route table > walks every registered route: edge refuses it with 403 service_disabled, full lets it through [0.93ms]
+86 |     }
+87 |   })
+88 | 
+89 |   test('speech to text follows its own switch: on once the edge opts in', () => {
+90 |     const optedIn = servicesFor('edge', { AGENTISTICS_EDGE_STT: '1' })
+91 |     expect(serviceDenied('stt', optedIn, 'edge')).toBeNull()
+                                                       ^
+error: expect(received).toBeNull()
+
+Received: Response (61 bytes) {
+  ok: false,
+  url: "",
+  status: 403,
+  statusText: "",
+  headers: Headers {
+    "content-type": "application/json",
+  },
+  redirected: false,
+  bodyUsed: false,
+  Blob (61 bytes)
+}
+
+      at <anonymous> (/home/mithrandir/agentistics/.worktrees/vm-edge-e-pub-1-qa/packages/server/server/service-guard.test.ts:91:51)
+(fail) the service route table > speech to text follows its own switch: on once the edge opts in [0.32ms]
+91 |     expect(serviceDenied('stt', optedIn, 'edge')).toBeNull()
+92 |     expect(serviceDenied('stt', EDGE, 'edge')?.status).toBe(403)
+93 |   })
+94 | 
+95 |   test('the full profile changes nothing: every service is on, so no route is ever refused', () => {
+96 |     for (const r of registeredServiceRoutes()) expect(serviceDenied(r.service, FULL, 'full')).toBeNull()
+                                                                                                   ^
+error: expect(received).toBeNull()
+
+Received: Response (67 bytes) {
+  ok: false,
+  url: "",
+  status: 403,
+  statusText: "",
+  headers: Headers {
+    "content-type": "application/json",
+  },
+  redirected: false,
+  bodyUsed: false,
+  Blob (67 bytes)
+}
+
+      at <anonymous> (/home/mithrandir/agentistics/.worktrees/vm-edge-e-pub-1-qa/packages/server/server/service-guard.test.ts:96:95)
+(fail) the service route table > the full profile changes nothing: every service is on, so no route is ever refused [0.24ms]
+(pass) harness scope on a start > the edge starts hermes and refuses every other harness with 403 harness_out_of_scope [0.38ms]
+(pass) harness scope on a start > a harness that is not a string or not known is out of scope too (fail closed) [0.08ms]
+
+ 6 pass
+ 3 fail
+ 68 expect() calls
+Ran 9 tests across 1 file. [345.00ms]
+agentop run: cpu 0.2s over 0.7s wall (0.33 cores) · memory peak 9 MB of the 2.0 GB cap
+exit 1
+removed /home/mithrandir/.cache/agentistics-throwaway/run-mx8t57rq-XQOZ3e

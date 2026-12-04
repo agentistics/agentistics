@@ -1,0 +1,58 @@
+Running scope as unit: agentistics-throwaway-run-mx8t5dms.scope
+throwaway run-mx8t5dms
+  api:  http://localhost:48104
+  web:  http://localhost:48105
+  home: /home/mithrandir/.cache/agentistics-throwaway/run-mx8t5dms-hSSvL3
+  stop: agentop run stop run-mx8t5dms
+bun test v1.3.14 (0d9b296a)
+
+packages/server/server/service-guard.test.ts:
+(pass) the service route table > registers every route named by the design [0.14ms]
+(pass) the service route table > the attach ticket is a terminal on GET and a chat attachment upload on POST [0.03ms]
+(pass) the service route table > what the edge keeps on is not in the table [0.11ms]
+(pass) the service route table > a name that merely starts like a prefix is not under it [0.03ms]
+(pass) the service route table > walks every registered route: edge refuses it with 403 service_disabled, full lets it through [1.39ms]
+(pass) the service route table > speech to text follows its own switch: on once the edge opts in [0.06ms]
+(pass) the service route table > the full profile changes nothing: every service is on, so no route is ever refused [0.13ms]
+102 | describe('harness scope on a start', () => {
+103 |   test('the edge starts hermes and refuses every other harness with 403 harness_out_of_scope', async () => {
+104 |     expect(harnessOutOfScope('hermes', EDGE, 'edge')).toBeNull()
+105 |     for (const id of HARNESS_ORDER.filter(h => h !== 'hermes')) {
+106 |       const denied = harnessOutOfScope(id, EDGE, 'edge')
+107 |       expect({ id, status: denied?.status }).toEqual({ id, status: 403 })
+                                                   ^
+error: expect(received).toEqual(expected)
+
+  {
+    "id": "claude",
+-   "status": 403,
++   "status": undefined,
+  }
+
+- Expected  - 1
++ Received  + 1
+
+      at <anonymous> (/home/mithrandir/agentistics/.worktrees/vm-edge-e-pub-1-qa/packages/server/server/service-guard.test.ts:107:46)
+(fail) harness scope on a start > the edge starts hermes and refuses every other harness with 403 harness_out_of_scope [0.39ms]
+109 |     }
+110 |   })
+111 | 
+112 |   test('a harness that is not a string or not known is out of scope too (fail closed)', () => {
+113 |     for (const bad of [undefined, null, 7, {}, 'not-a-harness', '']) {
+114 |       expect(harnessOutOfScope(bad, EDGE, 'edge')?.status).toBe(403)
+                                                                 ^
+error: expect(received).toBe(expected)
+
+Expected: 403
+Received: undefined
+
+      at <anonymous> (/home/mithrandir/agentistics/.worktrees/vm-edge-e-pub-1-qa/packages/server/server/service-guard.test.ts:114:60)
+(fail) harness scope on a start > a harness that is not a string or not known is out of scope too (fail closed) [0.59ms]
+
+ 7 pass
+ 2 fail
+ 310 expect() calls
+Ran 9 tests across 1 file. [226.00ms]
+agentop run: cpu 0.0s over 0.4s wall (0.00 cores) · memory peak 1 MB of the 2.0 GB cap
+exit 1
+removed /home/mithrandir/.cache/agentistics-throwaway/run-mx8t5dms-hSSvL3

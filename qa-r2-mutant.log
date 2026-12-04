@@ -1,0 +1,38 @@
+throwaway run-mx8twm7c
+  api:  http://localhost:48104
+  web:  http://localhost:48105
+  home: /home/mithrandir/.cache/agentistics-throwaway/run-mx8twm7c-FXbIyt
+  stop: agentop run stop run-mx8twm7c
+Running scope as unit: agentistics-throwaway-run-mx8twm7c.scope
+bun test v1.3.14 (0d9b296a)
+
+qa-r2.test.ts:
+[boot-fleet] identity repair (background): 0 ms
+14 |   } as never)
+15 |   try {
+16 |     const out = await runFleetAction('en', { id: 'old', action: 'resume' }, {}, { localShell: false })
+17 |     expect(out.ok).toBe(false)
+18 |     expect(out.message).toContain('does not start the')
+19 |     expect({ lists, kills }).toEqual({ lists: 0, kills: 0 })
+                                  ^
+error: expect(received).toEqual(expected)
+
+  {
+    "kills": 0,
+-   "lists": 0,
++   "lists": 1,
+  }
+
+- Expected  - 1
++ Received  + 1
+
+      at <anonymous> (/home/mithrandir/agentistics/.worktrees/vm-edge-e-pub-1-qa/qa-r2.test.ts:19:30)
+(fail) edge fleet resume blocks claude before querying a fake backend [41.69ms]
+
+ 0 pass
+ 1 fail
+ 3 expect() calls
+Ran 1 test across 1 file. [594.00ms]
+agentop run: cpu 0.5s over 0.8s wall (0.63 cores) · memory peak 68 MB of the 2.0 GB cap
+exit 1
+removed /home/mithrandir/.cache/agentistics-throwaway/run-mx8twm7c-FXbIyt
