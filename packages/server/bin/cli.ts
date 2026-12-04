@@ -808,6 +808,13 @@ if (command === 'restart') {
 // `agentop start` — the control center, same as bare `agentop`. When the user picks "foreground"
 // (or stdin isn't a TTY) runStart returns 'foreground' and we fall through to the same in-process
 // server startup as `agentop server` below (keeping the Bun.serve alive).
+// A contradictory edge configuration refuses to boot, before the control center or anything that
+// serves can start (runtime-profile.ts). Never resolved silently in either direction.
+if (command === 'server' || command === 'start' || command === 'watch' || !command) {
+  const { enforceRuntimeAtBoot } = await import('../server/runtime-boot.ts')
+  enforceRuntimeAtBoot()
+}
+
 if (command === 'start') {
   const { runStart } = await import('../server/cli-start.ts')
   const result = await runStart()

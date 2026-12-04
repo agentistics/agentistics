@@ -1,5 +1,8 @@
 // embeddedDist is loaded inside server/sse.ts (conditional on SERVE_STATIC=1)
 
+// BEFORE EVERY OTHER IMPORT: `bun run dev` starts this file without bin/cli.ts, so the runtime
+// profile's refusal and forced flags have to happen here too (idempotent).
+import './runtime-enforce'
 // FIRST: this process is the vault's holder (SECRETS.4 §5.2) before any module below reads a secret.
 import { bootstrapServer } from './server-bootstrap'
 import { readFile } from 'node:fs/promises'
