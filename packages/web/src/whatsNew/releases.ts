@@ -20,6 +20,23 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.248.4': {
+    features: [
+      {
+        pt: 'Provedores de modelo do OpenCode e do Hermes pela tela, em Uso → Contas: todos os provedores que o OpenCode conhece, provedor personalizado (LiteLLM, vLLM, Ollama, proxy da empresa), escolha de modelos e do modelo padrão — sem abrir o terminal.',
+        en: 'OpenCode and Hermes model providers from the screen, in Usage → Accounts: every provider OpenCode knows, custom providers (LiteLLM, vLLM, Ollama, a company proxy), and which models and default model to use — no terminal needed.',
+      },
+      {
+        pt: 'Uma chave colada uma vez serve aos dois assistentes, fica criptografada no cofre e cada conexão mostra se está funcionando, com o que fazer quando não está.',
+        en: 'A key pasted once serves both assistants, stays encrypted in the vault, and every connection shows whether it works — and what to do when it does not.',
+      },
+      {
+        pt: 'Assistentes também podem conectar provedores pela ferramenta MCP, só com uma chave do cofre (vault://), nunca com a chave em texto.',
+        en: 'Assistants can connect providers through the MCP tools too, only with a vault key (vault://), never with the key itself.',
+      },
+    ],
+    fixes: [],
+  },
   '2.248.3': {
     features: [],
     fixes: [{

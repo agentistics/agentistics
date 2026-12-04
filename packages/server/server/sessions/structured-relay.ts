@@ -26,6 +26,7 @@
 import { spawn } from 'node:child_process'
 import { appendFileSync, existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createServer, type Socket } from 'node:net'
+import { REDACT_KEYS_VAR, RelayRedactor, redactValues } from './relay-redact'
 import { join } from 'node:path'
 import { IdleSwap, JsonWorker, executableVersion, runningExecutableVersion, helperCommand, swapLog } from '../helper-hotswap'
 import type { RelayDecision } from './relay-worker'
@@ -45,6 +46,8 @@ export interface RelayLaunchSpec {
   cwd: string
   env?: Record<string, string>
   unsetEnv?: string[]
+  /** The harness the child is (HARNESS.CONFIG: which provider keys `relayEnv` adds). A name, never a value. */
+  harness?: string
 }
 
 const KILL_GRACE_MS = 3000
@@ -115,6 +118,10 @@ export function runRelay(dir: string, pollMs = 5000): void {
   // relay terminate the whole tree, rather than leaving a helper behind when the CLI ignores TERM.
   const childEnv = { ...process.env, ...extra }
   for (const key of spec.unsetEnv ?? []) delete childEnv[key]
+  // HARNESS.CONFIG r9: the provider keys the child carries (named by the server in REDACT_KEYS_VAR, never the values)
+  // are redacted from every stdout line BEFORE it is recorded or forwarded; the marker itself never reaches the child.
+  const redactor = new RelayRedactor(redactValues(childEnv, childEnv[REDACT_KEYS_VAR]))
+  delete childEnv[REDACT_KEYS_VAR]
   const child = spawn(spec.bin, spec.args, { cwd: spec.cwd, detached: true, stdio: ['pipe', 'pipe', 'ignore'], env: childEnv })
 
   const makeWorker = (): JsonWorker => {
@@ -160,12 +167,20 @@ export function runRelay(dir: string, pollMs = 5000): void {
     send(client, message)
     replayOutput?.push(message)
   }
+  // A line whose tail could be the start of a key split across deltas is held; an idle child must not hold it for long.
+  let holdTimer: ReturnType<typeof setTimeout> | null = null
+  const flushHeld = (): void => { if (holdTimer) { clearTimeout(holdTimer); holdTimer = null } for (const l of redactor.flush()) record(l) }
+  const take = (raw: string): void => {
+    for (const l of redactor.push(raw)) record(l)
+    if (holdTimer) { clearTimeout(holdTimer); holdTimer = null }
+    if (redactor.held > 0) { holdTimer = setTimeout(flushHeld, 1500); holdTimer.unref?.() }
+  }
   child.stdout!.setEncoding('utf8')
   child.stdout!.on('data', (chunk: string) => {
     partial += chunk
     let nl: number
     while ((nl = partial.indexOf('\n')) !== -1) {
-      record(partial.slice(0, nl))
+      take(partial.slice(0, nl))
       partial = partial.slice(nl + 1)
     }
   })
@@ -178,7 +193,8 @@ export function runRelay(dir: string, pollMs = 5000): void {
   let childExited = false
   const finishOutput = (force = false): void => {
     if (ended || (!force && (!stdoutClosed || !childExited))) return
-    if (partial !== '') { record(partial); partial = '' }
+    if (partial !== '') { take(partial); partial = '' }
+    flushHeld()
     ended = true
     writeFileSync(join(dir, RELAY_FILES.exit), JSON.stringify({ code: child.exitCode, at: Date.now() }), { mode: 0o600 })
     send(client, { x: child.exitCode })
