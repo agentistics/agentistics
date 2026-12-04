@@ -8,8 +8,38 @@ import { __setSessionBackendForTest } from './index'
 import { addSession, readRegistry, removeSession } from './registry'
 import { __setFleetHostForTest, runFleetAction } from './fleet-web'
 import type { ManagedSession, SessionBackend } from './types'
+import { flushAllHandoffRelays } from './handoff-relay-io'
+import { createTask } from './task-web'
+import { loadTaskWorld } from './task-source'
 
 afterAll(() => { __setSessionBackendForTest(null); __setFleetHostForTest('en', null) })
+
+test('chat off: the owed relay is not delivered, it is copied onto the task, and it is never re-sent', async () => {
+  const id = 'relay-comment', next = 'relay-comment-next'
+  const conversationId = '55555555-5555-4555-8555-555555555555'
+  const at = new Date(Date.now() - 60_000).toISOString()
+  const dir = join(CODEX_SESSIONS_DIR, '2026', '12', '03')
+  await mkdir(dir, { recursive: true })
+  await writeFile(join(dir, `rollout-2026-12-03T00-00-00-${conversationId}.jsonl`), JSON.stringify({ timestamp: new Date().toISOString(), type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'owed owner question' }] } }) + '\n')
+  const task = await createTask({ title: 'relay owed comment' })
+  const row = { id, harness: 'codex', cwd: '/tmp', conversationId, createdAt: at, handoffTo: next, handoffRelayedAt: at } as ManagedSession
+  await addSession(row)
+  await addSession({ ...row, id: next, conversationId: undefined, handoffTo: undefined, taskId: task!.id } as ManagedSession)
+  await writePreferences({ chatEnabled: false })
+  const sent: string[] = []
+  __setSessionBackendForTest({ id: 'tmux', unavailable: async () => undefined, list: async () => [{ id: next, alive: true }], isStructured: () => true, chatOf: () => ({}), sendText: async (_id: string, text: string) => { sent.push(text); return true }, kill: async () => true } as unknown as SessionBackend)
+  const host = createControlHost('en', { suspend: async fn => fn() })
+  try {
+    expect((await host.killSession!(id)).ok).toBe(true)
+    expect(sent).toEqual([])
+    const comments = (await loadTaskWorld()).book.comments.filter(c => c.taskId === task!.id)
+    expect(comments.map(c => c.body).join('\n')).toContain('owed owner question')
+    // Chat back on: the periodic pass does not send it to the successor later.
+    await writePreferences({ chatEnabled: true })
+    await flushAllHandoffRelays(async (_to, text) => { sent.push(text); return true })
+    expect(sent).toEqual([])
+  } finally { await removeSession(id); await removeSession(next); await writePreferences({ chatEnabled: undefined }) }
+})
 
 test('fleet kill passes caller access to the host', async () => {
   let access: unknown

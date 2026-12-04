@@ -72,8 +72,8 @@ export const PREFERENCE_SCOPE = {
   editorAutosave: 'ui',
   installDismissed: 'ui',
   pinnedSessions: 'ui',
-  mutedSessions: 'ui',
-  sessionGroups: 'ui',
+  mutedSessions: 'host', // events/notifier.ts drops the message to the leader for a muted session
+  sessionGroups: 'host', // custody of a delivery piece falls back to the folders (delivery/host.ts)
   idleSessions: 'ui',
   dismissedHealth: 'ui',
   notificationSettings: 'ui',
@@ -88,7 +88,7 @@ export const PREFERENCE_SCOPE = {
   billing: 'host',
   comparisons: 'ui',
   sessionView: 'ui',
-  finishedTasks: 'ui',
+  finishedTasks: 'host', // seeds legacy tasks on a new board (sessions/task-source.ts)
   mouse: 'ui',
   tuiTheme: 'ui',
   tuiKeys: 'ui',
@@ -123,7 +123,8 @@ export function changedHostKeys(current: Record<string, unknown>, body: Record<s
       // A whole-document PUT replaces ui; omitting a protected subkey therefore removes it.
       const nested = (v: unknown): Record<string, unknown> =>
         v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {}
-      for (const subkey of ['muteWorkers', 'sessionRoles', 'forgottenSessionRows', 'floatingPanels']) {
+      // `floatingPanels` is NOT here: its only host consumer (identity migration) just renames keys.
+      for (const subkey of ['muteWorkers', 'sessionRoles', 'forgottenSessionRows']) {
         if (canonical(nested(body.ui)[subkey]) !== canonical(nested(current.ui)[subkey])) out.push(`ui.${subkey}`)
       }
       continue
