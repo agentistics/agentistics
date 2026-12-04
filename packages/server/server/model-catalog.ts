@@ -31,6 +31,7 @@ import {
   type CatalogProvenance,
 } from './model-catalog-parse'
 import { catalogStale, type PlanEntry } from './model-catalog-plan'
+import { SERVICES } from './runtime-profile'
 
 export interface ModelCatalog {
   models: ModelOption[]
@@ -224,7 +225,7 @@ function currentEntry(harness: HarnessId): Entry | undefined {
 
 function refresh(harness: HarnessId): Promise<void> {
   const reader = READERS[harness]
-  if (!reader) return Promise.resolve()
+  if (!reader || !SERVICES.harnessScope.includes(harness)) return Promise.resolve()
   const running = inflight.get(harness)
   if (running) return running
   const p = { verifiedAt: today(), source: '' }

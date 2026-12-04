@@ -15,6 +15,7 @@ import { join } from 'node:path'
 import { parseAntigravityModels, type PlanLimits } from '@agentistics/core'
 import { ANTIGRAVITY_DIR } from './config'
 import { ingestFromRoot } from './plan-limits'
+import { SERVICES } from './runtime-profile'
 
 export const ANTIGRAVITY_USAGE_POLL_MS = 5 * 60_000
 const MAX_BACKOFF_MS = 30 * 60_000
@@ -29,7 +30,7 @@ export const ANTIGRAVITY_HOSTS = {
 type AuthMethod = keyof typeof ANTIGRAVITY_HOSTS
 
 export type AntigravitySkip =
-  | 'no-credential' | 'expired' | 'unknown-auth' | 'no-project' | 'no-agy' | 'http' | 'rate-limited' | 'unparseable' | 'network'
+  | 'no-credential' | 'expired' | 'unknown-auth' | 'no-project' | 'no-agy' | 'http' | 'rate-limited' | 'unparseable' | 'network' | 'out-of-scope'
 export type AntigravityResult = { limits: PlanLimits } | { skip: AntigravitySkip }
 
 const tokenFile = (root: string): string => join(root, 'antigravity-oauth-token')
@@ -119,6 +120,7 @@ async function planLabelOf(host: string, root: string, token: string, projectId:
 
 /** One read of the quota. Never throws; the reason for nothing is a code, never text. */
 export async function fetchAntigravityUsage(deps: AntigravityUsageDeps = {}): Promise<AntigravityResult> {
+  if (!SERVICES.harnessScope.includes('antigravity')) return { skip: 'out-of-scope' }
   const now = deps.now ?? Date.now
   const root = deps.root ?? ANTIGRAVITY_DIR
   if (!(await (deps.agyLive ?? defaultAgyLive)().catch(() => false))) return { skip: 'no-agy' }
@@ -151,7 +153,7 @@ export async function fetchAntigravityUsage(deps: AntigravityUsageDeps = {}): Pr
  * after a 429. `AGENTISTICS_ANTIGRAVITY_USAGE=0` turns it off. Returns the stop function.
  */
 export function startAntigravityUsagePoll(deps: AntigravityUsageDeps = {}): () => void {
-  if (process.env.AGENTISTICS_ANTIGRAVITY_USAGE === '0') return () => {}
+  if (process.env.AGENTISTICS_ANTIGRAVITY_USAGE === '0' || !SERVICES.harnessScope.includes('antigravity')) return () => {}
   let delay = ANTIGRAVITY_USAGE_POLL_MS
   let timer: ReturnType<typeof setTimeout> | null = null
   let stopped = false

@@ -17,6 +17,7 @@ import { parseClaudeUsageResponse, type PlanLimits } from '@agentistics/core'
 import { AGENTISTICS_DATA_DIR, HOME_DIR } from './config'
 import { defaultClaudeConfigDir } from './default-claude-root'
 import { ingestFromRoot } from './plan-limits'
+import { SERVICES } from './runtime-profile'
 
 export const CLAUDE_USAGE_URL = 'https://api.anthropic.com/api/oauth/usage'
 export const CLAUDE_USAGE_POLL_MS = 5 * 60_000
@@ -45,7 +46,7 @@ async function claudeAccountRoots(deps: UsageDeps): Promise<string[]> {
   } catch { return [] }
 }
 
-export type UsageSkip = 'no-credential' | 'expired' | 'no-scope' | 'http' | 'rate-limited' | 'unparseable' | 'network'
+export type UsageSkip = 'no-credential' | 'expired' | 'no-scope' | 'http' | 'rate-limited' | 'unparseable' | 'network' | 'out-of-scope'
 export type UsageResult = { limits: PlanLimits } | { skip: UsageSkip }
 
 /** The access token, or why there is none. PURE over the file's text; the token is only returned. */
@@ -82,6 +83,7 @@ export interface UsageDeps {
 
 /** One read of the usage endpoint. Never throws; the reason for nothing is a code, never text. */
 export async function fetchClaudeUsage(deps: UsageDeps = {}): Promise<UsageResult> {
+  if (!SERVICES.harnessScope.includes('claude')) return { skip: 'out-of-scope' }
   const now = deps.now ?? Date.now
   const read = deps.readCredential ?? (() => readFile(claudeCredentialsFile(), 'utf8').catch(() => null))
   const cred = claudeAccessToken(await read(), now())
@@ -107,7 +109,7 @@ export async function fetchClaudeUsage(deps: UsageDeps = {}): Promise<UsageResul
  * off. Returns the stop function.
  */
 export function startClaudeUsagePoll(deps: UsageDeps = {}): () => void {
-  if (process.env.AGENTISTICS_CLAUDE_USAGE === '0') return () => {}
+  if (process.env.AGENTISTICS_CLAUDE_USAGE === '0' || !SERVICES.harnessScope.includes('claude')) return () => {}
   const pollMs = deps.pollMs ?? CLAUDE_USAGE_POLL_MS
   let delay = pollMs
   let timer: ReturnType<typeof setTimeout> | null = null

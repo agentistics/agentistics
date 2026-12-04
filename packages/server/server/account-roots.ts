@@ -38,6 +38,7 @@ import { reportAuditFailure, writeAudit } from './audit'
 import { claudeProbeNote } from './claude-probe'
 import { claudeKeychainService,launchLoginProcess, loginLog, LOGIN_ADAPTERS, LOGIN_MESSAGES, LoginFailure, startAccountLogin, type LoginError, type LoginHandle, type LoginInfo, type LoginOptions } from './account-login'
 import { applyAccountToPlan } from './sessions/account-plan'
+import { SERVICES } from './runtime-profile'
 
 export { applyAccountToPlan }
 
@@ -728,6 +729,7 @@ export async function registerRootMcp(
   harness: HarnessId, root: string,
   opts: { spawn?: (argv: string[], env: Record<string, string>) => McpChild; timeoutMs?: number } = {},
 ): Promise<void> {
+  if (!SERVICES.harnessScope.includes(harness)) return
   const reg = rootMcpRegistration(harness, root, agentisticsMcpLaunch(), `http://localhost:${PORT}`)
   if (!reg) return
   const spawn = opts.spawn ?? ((argv, env) => Bun.spawn(argv, {

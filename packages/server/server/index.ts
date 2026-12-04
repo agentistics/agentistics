@@ -26,6 +26,7 @@ import {
   readStoredNotifications, addStoredNotification, markStoredNotificationsRead,
   dismissStoredNotification, clearStoredNotifications, type NotificationInput,
 } from './notifications-store'
+import { SERVICES } from './runtime-profile'
 import { streamViaClaude, execCommand, ensureNayChat, type ChatMessage, type ChatAttachment } from './chat-tty'
 import { getChatDriver, chatHarnessStatus, chatDefaultModel } from './chat-drivers/index'
 import { modelCatalog } from './model-catalog'
@@ -292,11 +293,14 @@ void setupFileWatcher()
     // A record another agentop process wrote (it holds no sink) reaches the browser through the file.
     pl.watchPlanLimitsFile()
     // TUI claude sessions emit no stream-json: read the subscription usage Claude Code's /usage reads.
-    void import('./claude-usage').then(m => m.startClaudeUsagePoll()).catch(() => {})
-    // agy keeps one weekly quota per model group: read it while an agy process is alive.
-    void import('./antigravity-usage').then(m => m.startAntigravityUsagePoll()).catch(() => {})
-    // OpenCode Go: the allowance its responses counted, estimated from the cost OpenCode stamps on each.
-    void import('./opencode-usage').then(m => m.startOpencodeUsagePoll()).catch(() => {})
+    // The edge runtime polls no vendor (each starter also refuses on its own).
+    if (SERVICES.foreignHarnesses) {
+      void import('./claude-usage').then(m => m.startClaudeUsagePoll()).catch(() => {})
+      // agy keeps one weekly quota per model group: read it while an agy process is alive.
+      void import('./antigravity-usage').then(m => m.startAntigravityUsagePoll()).catch(() => {})
+      // OpenCode Go: the allowance its responses counted, estimated from the cost OpenCode stamps on each.
+      void import('./opencode-usage').then(m => m.startOpencodeUsagePoll()).catch(() => {})
+    }
     // CONTAS.AGENDA-AGENTICA: once a minute, each account's agent schedule writes its effective `available`.
     void import('./agent-schedule-host').then(m => m.startAgentScheduleTicker()).catch(() => {})
     return pl.seedPlanLimits(sd.STRUCTURED_DIR)
@@ -323,36 +327,39 @@ try { startVersionRecheck() } catch (err) { console.warn('[version] recheck fail
 // a full stack, so one optional side feature failing to start printed ten lines that read like the
 // server itself had crashed. The message is what a reader can act on; the stack belongs to a bug
 // report, not to every boot.
-ensureNayChat(PORT).catch(err => console.warn('[nay-chat] failed to initialize:', err instanceof Error ? err.message : String(err)))
-// THE MCP COMES UP WITH THE SERVER, for every assistant installed here — not only Claude (which
-// `ensureNayChat` registers) and not only once somebody opens a chat with that driver, which is when
-// codex/gemini/copilot used to be registered. Each registration launches THIS binary's own
-// `agentop mcp` (see `mcp-launch.ts`), so the tools an assistant sees always match the version
-// installed, and each is idempotent: an up-to-date entry is left alone.
-void (async () => {
-  const { ALL_DRIVERS } = await import('./chat-drivers')
-  for (const driver of ALL_DRIVERS) {
-    if (driver.id === 'claude' || !driver.isAvailable()) continue
-    await driver.ensureMcp(PORT).catch(err =>
-      console.warn(`[mcp] could not register for ${driver.id}:`, err instanceof Error ? err.message : String(err)))
-  }
-  // Kimi has no chat driver (its chat is a real session), so it is not in ALL_DRIVERS — P-20.
-  await import('./kimi-mcp').then(m => m.ensureKimiMcp(PORT)).catch(err =>
-    console.warn('[mcp] could not register for kimi:', err instanceof Error ? err.message : String(err)))
-  // OpenCode's TUI route reads `mcp` from its own opencode.json (format measured on 1.17.9).
-  await import('./opencode-mcp').then(m => m.ensureOpencodeMcp(PORT)).catch(err =>
-    console.warn('[mcp] could not register for opencode:', err instanceof Error ? err.message : String(err)))
-  // Antigravity has no chat driver but has an MCP config of its own (`agy mcp add`, ENGINE.MAP P-20).
-  const { ensureAgyMcp } = await import('./agy-mcp')
-  await ensureAgyMcp(PORT).then(r => { if (r.action === 'refuse') console.warn(`[mcp] agy left alone: ${r.reason}`) }, err =>
-    console.warn('[mcp] could not register for antigravity:', err instanceof Error ? err.message : String(err)))
-  // Extra account roots (flag `multi-account`) keep their own MCP config: repair them too.
-  await import('./account-roots').then(m => m.accountRoots().reregisterMcp()).catch(err =>
-    console.warn('[mcp] could not repair account roots:', err instanceof Error ? err.message : String(err)))
-})()
-// The model pickers read the CLIs' own lists (`model-catalog.ts`); warm the ones that are COMMANDS
-// (`agy models` goes to the network) so the first wizard open already offers them.
-void import('./model-catalog').then(m => m.warmModelCatalogs())
+// The edge runtime registers no MCP and lists no models of another assistant.
+if (SERVICES.foreignHarnesses) {
+  ensureNayChat(PORT).catch(err => console.warn('[nay-chat] failed to initialize:', err instanceof Error ? err.message : String(err)))
+  // THE MCP COMES UP WITH THE SERVER, for every assistant installed here — not only Claude (which
+  // `ensureNayChat` registers) and not only once somebody opens a chat with that driver, which is when
+  // codex/gemini/copilot used to be registered. Each registration launches THIS binary's own
+  // `agentop mcp` (see `mcp-launch.ts`), so the tools an assistant sees always match the version
+  // installed, and each is idempotent: an up-to-date entry is left alone.
+  void (async () => {
+    const { ALL_DRIVERS } = await import('./chat-drivers')
+    for (const driver of ALL_DRIVERS) {
+      if (driver.id === 'claude' || !driver.isAvailable()) continue
+      await driver.ensureMcp(PORT).catch(err =>
+        console.warn(`[mcp] could not register for ${driver.id}:`, err instanceof Error ? err.message : String(err)))
+    }
+    // Kimi has no chat driver (its chat is a real session), so it is not in ALL_DRIVERS — P-20.
+    await import('./kimi-mcp').then(m => m.ensureKimiMcp(PORT)).catch(err =>
+      console.warn('[mcp] could not register for kimi:', err instanceof Error ? err.message : String(err)))
+    // OpenCode's TUI route reads `mcp` from its own opencode.json (format measured on 1.17.9).
+    await import('./opencode-mcp').then(m => m.ensureOpencodeMcp(PORT)).catch(err =>
+      console.warn('[mcp] could not register for opencode:', err instanceof Error ? err.message : String(err)))
+    // Antigravity has no chat driver but has an MCP config of its own (`agy mcp add`, ENGINE.MAP P-20).
+    const { ensureAgyMcp } = await import('./agy-mcp')
+    await ensureAgyMcp(PORT).then(r => { if (r.action === 'refuse') console.warn(`[mcp] agy left alone: ${r.reason}`) }, err =>
+      console.warn('[mcp] could not register for antigravity:', err instanceof Error ? err.message : String(err)))
+    // Extra account roots (flag `multi-account`) keep their own MCP config: repair them too.
+    await import('./account-roots').then(m => m.accountRoots().reregisterMcp()).catch(err =>
+      console.warn('[mcp] could not repair account roots:', err instanceof Error ? err.message : String(err)))
+  })()
+  // The model pickers read the CLIs' own lists (`model-catalog.ts`); warm the ones that are COMMANDS
+  // (`agy models` goes to the network) so the first wizard open already offers them.
+  void import('./model-catalog').then(m => m.warmModelCatalogs())
+}
 
 // RES.1 — the process governor: one inventory of every agentop-owned process, kills only what
 // provably serves nobody (orphaned MCPs, helpers whose owner ended or that sat idle past their own

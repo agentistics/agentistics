@@ -10,6 +10,11 @@ const base = {
   defaultDataDir: '/home/operator/.agentistics',
 }
 
+test('the edge runtime registers nothing, even from the canonical default server', () => {
+  expect(mcpRegistrationDecision({ ...base, edge: true })).toEqual({ allowed: false, reason: 'edge runtime' })
+  expect(mcpRegistrationDecision({ ...base, edge: false })).toEqual({ allowed: true })
+})
+
 test('allows only the canonical default server to register harness MCP', () => {
   expect(mcpRegistrationDecision(base)).toEqual({ allowed: true })
   expect(mcpRegistrationDecision({ ...base, port: 48801 }).allowed).toBe(false)

@@ -5,6 +5,7 @@ import { availableHarnesses } from './sessions/harness-available'
 import { AGENTISTICS_DATA_DIR, HOME_DIR } from './config'
 import { readPreferences } from './preferences'
 import { BRIEFING_VERSION, MANAGED_OPEN, briefingSkills, managedBlock, managedTargets, removeManagedBlocks, replaceManagedBlock, skillMarkdown, type ManagedTarget } from './briefing'
+import { SERVICES } from './runtime-profile'
 
 export type InstallOptions = { home: string; harnesses?: readonly HarnessId[]; uninstall?: boolean; planLimitsAvailable?: boolean; toolNames?: readonly string[] }
 export type InstallResult = { harness: HarnessId; path: string; changed: boolean; removed?: boolean; skipped?: boolean }[]
@@ -33,7 +34,7 @@ async function pruneEmpty(path: string): Promise<void> {
 
 export async function installBriefing(o: InstallOptions): Promise<InstallResult> {
   const out: InstallResult = []
-  for (const target of selected(o)) {
+  for (const target of selected(o).filter(t => SERVICES.harnessScope.includes(t.harness))) {
     const before = await read(target.path)
     if (target.skills) {
       const root = join(dirname(target.path), 'skills')
@@ -109,6 +110,8 @@ async function readState(path: string): Promise<BriefingState | null> {
 
 /** Install managed briefing content once per product briefing version, without touching user text. */
 export async function ensureBriefingInstalled(o: AutoInstallOptions = {}): Promise<InstallResult | null> {
+  // Returns before the version state is written, so a machine moved back to `full` still installs.
+  if (!SERVICES.foreignHarnesses) return null
   const env = o.env ?? process.env
   if (env.AGENTISTICS_BRIEFING === '0' || env.AGENTISTICS_BRIEFING_AUTO_INSTALL === '0') return null
   const settings = await (o.readSettings ?? readPreferences)()

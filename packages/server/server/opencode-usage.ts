@@ -18,6 +18,7 @@ import { readAuth, authDir, authDirCandidates } from './opencode-auth'
 import { readPreferences, updatePreferences } from './preferences'
 import { ingestFromRoot } from './plan-limits'
 import { readGoLimit, type OpencodeLimit } from './sessions/opencode-limit'
+import { SERVICES } from './runtime-profile'
 
 const PLAN_IDS: readonly OpencodePlanId[] = ['go', 'go-plus', 'go-teams', 'zen', 'none']
 export const isPlanId = (v: unknown): v is OpencodePlanId => typeof v === 'string' && (PLAN_IDS as readonly string[]).includes(v)
@@ -99,7 +100,7 @@ export const OPENCODE_USAGE_POLL_MS = 5 * 60_000
  * unmeasured plan (including any observed refusal), never estimated routing windows. Returns the stop function.
  */
 export function startOpencodeUsagePoll(): () => void {
-  if (process.env.AGENTISTICS_OPENCODE_USAGE === '0') return () => {}
+  if (process.env.AGENTISTICS_OPENCODE_USAGE === '0' || !SERVICES.harnessScope.includes('opencode')) return () => {}
   let timer: ReturnType<typeof setTimeout> | null = null
   let stopped = false
   const tick = async (): Promise<void> => {

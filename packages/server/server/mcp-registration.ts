@@ -1,5 +1,6 @@
 import { AGENTISTICS_DATA_DIR, DEFAULT_AGENTISTICS_DATA_DIR, HOME_DIR, WEB_PORT } from './config'
 import { accountHome } from './account-home'
+import { SERVICES } from './runtime-profile'
 
 export interface McpRegistrationFacts {
   port: number
@@ -10,6 +11,8 @@ export interface McpRegistrationFacts {
   defaultDataDir: string
   explicitHome?: boolean
   explicitDataDir?: boolean
+  /** The edge runtime touches no other assistant's configuration. */
+  edge?: boolean
 }
 
 export interface McpRegistrationDecision {
@@ -19,6 +22,7 @@ export interface McpRegistrationDecision {
 
 /** Only the user's canonical, default server may mutate user-scope harness config. */
 export function mcpRegistrationDecision(facts: McpRegistrationFacts): McpRegistrationDecision {
+  if (facts.edge) return { allowed: false, reason: 'edge runtime' }
   if (facts.port !== 47291 || facts.webPort !== 47292) {
     return { allowed: false, reason: `non-default ports (${facts.port}/${facts.webPort})` }
   }
@@ -43,6 +47,7 @@ export function mayRegisterHarnessMcp(port: number): boolean {
     defaultDataDir: DEFAULT_AGENTISTICS_DATA_DIR,
     explicitHome: HOME_DIR !== accountHome(),
     explicitDataDir: Boolean(process.env.AGENTISTICS_DIR),
+    edge: !SERVICES.foreignHarnesses,
   })
   if (!decision.allowed && !refusalLogged) {
     refusalLogged = true
