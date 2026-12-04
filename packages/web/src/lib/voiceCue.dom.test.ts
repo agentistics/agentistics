@@ -40,6 +40,9 @@ beforeAll(async () => {
   notif = await import('./sessionNotifications')
   cue = await import('./voiceSounds')
   original = notif.getNotificationSettings()
+  // In one process (CI) an earlier file may leave its own context cached: retire it so ours is built.
+  const stale = notif.getAudioContext() as unknown as object | null
+  if (stale && !(stale instanceof FakeAudioContext)) Object.defineProperty(stale, 'state', { value: 'closed', configurable: true })
 })
 let original: ReturnType<typeof import('./sessionNotifications')['getNotificationSettings']>
 // `getAudioContext` caches one context per process: close the fake so a later test file builds its own.
