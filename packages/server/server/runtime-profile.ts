@@ -94,6 +94,150 @@ export function servicesFor(profile: RuntimeProfile, env: Env = {}): Services {
   }
 }
 
+// ---------------------------------------------------------------------------------------------
+// The route table: which SERVICE a path starts. Same shape as `capability-guard.ts` (an EXACT map,
+// a PREFIXES list, and a read-only walk of both for the tests), and consulted at the same place,
+// BEFORE the capability check, so an edge refusal says which service is off.
+//
+// `edge ⇒ public`, so the capability guard already closes most of these on the edge; this table is
+// the second, independent axis (CAPS: what a client may ask for; SERVICES: what this process may
+// start). A route that only the chat needs (`/api/fleet`, `/api/fleet/new`, chat, events, tasks)
+// is deliberately NOT here.
+// ---------------------------------------------------------------------------------------------
+
+export type ServiceName = Exclude<keyof Services, 'harnessScope'>
+
+export interface ServiceRoute {
+  readonly path: string
+  readonly match: 'exact' | 'prefix'
+  readonly service: ServiceName
+  /** Set when the path answers for ONE method only (the other method is not a service route). */
+  readonly method?: string
+}
+
+const SERVICE_EXACT: ReadonlyMap<string, ServiceName> = new Map<string, ServiceName>([
+  ['/api/exec', 'terminals'],
+  ['/api/fleet/stream', 'terminals'],
+  ['/api/fleet/input', 'terminals'],
+  ['/api/fleet/resize', 'terminals'],
+  ['/api/chat-tty', 'foreignHarnesses'],
+  ['/api/chat-harnesses', 'foreignHarnesses'],
+  ['/api/projects-list', 'foreignHarnesses'],
+  ['/api/billing/detect', 'foreignHarnesses'],
+  ['/api/plan-limits', 'foreignHarnesses'],
+  ['/api/journal/import', 'foreignHarnesses'],
+  ['/api/fleet/transcribe', 'stt'],
+  ['/api/upgrade', 'updateCheck'],
+])
+
+/**
+ * One path, two jobs, told apart by METHOD: `GET /api/fleet/attach` hands out the command that ENTERS
+ * a live terminal, `POST` uploads a chat attachment. A caller that states no method gets the
+ * stricter answer (the terminal one), as in `capability-guard.ts`.
+ */
+const SERVICE_BY_METHOD: ReadonlyMap<string, { readonly method: string; readonly service: ServiceName }> = new Map([
+  ['/api/fleet/attach', { method: 'GET', service: 'terminals' }],
+])
+
+/** Prefix (no trailing slash) → service. Matches `<prefix>` and `<prefix>/…` only. */
+const SERVICE_PREFIXES: ReadonlyArray<readonly [string, ServiceName]> = [
+  ['/api/browser', 'browser'],
+  ['/api/shell', 'terminals'],
+  ['/api/claude-sessions', 'foreignHarnesses'],
+  ['/api/codex-sessions', 'foreignHarnesses'],
+  ['/api/gemini-sessions', 'foreignHarnesses'],
+  ['/api/copilot-sessions', 'foreignHarnesses'],
+  ['/api/nay-sessions', 'foreignHarnesses'],
+  ['/api/clean', 'housekeeping'],
+]
+
+/** Every registration, read-only, so a test can WALK the table instead of restating it. */
+export function registeredServiceRoutes(): readonly ServiceRoute[] {
+  const out: ServiceRoute[] = []
+  for (const [path, service] of SERVICE_EXACT) out.push(Object.freeze({ path, match: 'exact' as const, service }))
+  for (const [path, { method, service }] of SERVICE_BY_METHOD) out.push(Object.freeze({ path, match: 'exact' as const, service, method }))
+  for (const [path, service] of SERVICE_PREFIXES) out.push(Object.freeze({ path, match: 'prefix' as const, service }))
+  return Object.freeze(out)
+}
+
+/** The service a request starts, or `null` when the route needs none. */
+export function serviceForRoute(pathname: string, method?: string): ServiceName | null {
+  const byMethod = SERVICE_BY_METHOD.get(pathname)
+  if (byMethod && (method === undefined || method === byMethod.method)) return byMethod.service
+  const exact = SERVICE_EXACT.get(pathname)
+  if (exact) return exact
+  for (const [prefix, service] of SERVICE_PREFIXES) {
+    if (pathname === prefix || pathname.startsWith(prefix + '/')) return service
+  }
+  return null
+}
+
+const refuse = (body: Record<string, string>): Response =>
+  new Response(JSON.stringify(body), { status: 403, headers: { 'Content-Type': 'application/json' } })
+
+/**
+ * A ready 403 when the service is off in this runtime, or `null` when the call may proceed.
+ * The caller spreads CORS_HEADERS over the response (as for `capabilityDenied`).
+ */
+export function serviceDenied(
+  service: ServiceName,
+  services: Services = SERVICES,
+  profile: RuntimeProfile = RUNTIME,
+): Response | null {
+  if (services[service]) return null
+  return refuse({ error: 'service_disabled', service, profile })
+}
+
+/** `serviceDenied` for a request: the table lookup and the answer in one call. */
+export function routeServiceDenied(
+  pathname: string,
+  method?: string,
+  services: Services = SERVICES,
+  profile: RuntimeProfile = RUNTIME,
+): Response | null {
+  const service = serviceForRoute(pathname, method)
+  return service ? serviceDenied(service, services, profile) : null
+}
+
+/**
+ * A ready 403 when a start asks for a harness this runtime does not serve. `full` serves them all
+ * and answers `null` for ANY value (what is not a harness is refused downstream, as ever); on the
+ * edge anything that is not a string in `harnessScope` is out of scope.
+ */
+export function harnessOutOfScope(
+  harness: unknown,
+  services: Services = SERVICES,
+  profile: RuntimeProfile = RUNTIME,
+): Response | null {
+  if (harnessInScope(harness, services, profile)) return null
+  return refuse({ error: 'harness_out_of_scope', harness: typeof harness === 'string' ? harness : '', profile })
+}
+
+/** Whether this runtime serves `harness`. `full` serves every value (what is not a harness is refused downstream). */
+export function harnessInScope(
+  harness: unknown,
+  services: Services = SERVICES,
+  profile: RuntimeProfile = RUNTIME,
+): boolean {
+  if (profile === 'full') return true
+  return typeof harness === 'string' && (services.harnessScope as readonly string[]).includes(harness)
+}
+
+/**
+ * The sentence for a start, reopen, resume or fork of a harness this runtime does not serve, or
+ * `null`. For the layers BELOW the HTTP routes (the host's `spawnManaged` and every verb above it),
+ * which answer in words rather than with a Response.
+ */
+export function harnessScopeMessage(
+  harness: unknown,
+  services: Services = SERVICES,
+  profile: RuntimeProfile = RUNTIME,
+): string | null {
+  if (harnessInScope(harness, services, profile)) return null
+  const asked = typeof harness === 'string' ? harness : ''
+  return `This server does not start the "${asked}" assistant: only the ones its runtime profile serves.`
+}
+
 /** The experimental rows the edge runtime decides itself, whatever the preference or variable said. */
 const FORCED_FEATURES: readonly { id: string; env: string; value: '0' | '1' }[] = [
   // Without the engine's chat channel there is no structured chat.

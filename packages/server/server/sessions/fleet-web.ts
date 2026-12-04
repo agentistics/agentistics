@@ -64,6 +64,7 @@ import type { SessionSnapshot } from './sessions-host'
 import type { ManagedSession } from './types'
 import { computeHandoffWhy, findHandoffFile, HANDOFF_RAMP_CALLS, hintCandidates, isLeaderRow, sendHandoffHints, type HandoffHintRow } from './handoff-hint'
 import { startFailureSentence } from './account-switch'
+import { harnessOutOfScope, type RuntimeProfile, type Services } from '../runtime-profile'
 
 // The REQUEST shape lives in the leaf `fleet-row.ts` so `index.ts` can name it without naming
 // this module — see the note there.
@@ -1550,7 +1551,9 @@ export interface FleetSpawnResponse {
    * `force: true`) without composing its own sentence. `index.ts` answers this shape with HTTP 409.
    * See `spawn-admission.ts`'s `AdmissionRefusalBody`.
    */
-  code?: 'memory_budget' | SpawnAccountRefusal
+  code?: 'memory_budget' | 'harness_out_of_scope' | SpawnAccountRefusal
+  /** Set with `code: 'harness_out_of_scope'`: the harness that was asked for. */
+  harness?: string
   refusal?: AdmissionRefusal
   /**
    * `ok: true` and this is set exactly when the request carried `force: true` and the budget had, in
@@ -1587,9 +1590,20 @@ export async function runFleetSpawn(
   lang: CliLang,
   body: FleetSpawnBody,
   /** In-process only (never read from a request body): engine-api 1.31 — the OWNER's own session an engine opens, see `SpawnSessionRequest.ownerSession`. */
-  extra?: { ownerSession?: SpawnSessionRequest['ownerSession']; localShell?: boolean },
+  extra?: { ownerSession?: SpawnSessionRequest['ownerSession']; localShell?: boolean; services?: Services; profile?: RuntimeProfile },
 ): Promise<FleetSpawnResponse> {
   const s = controlStrings(lang)
+  // E-PUB-1: the runtime's harness list gates EVERY start (`/api/fleet/new`, Nay, a hand-off), at the
+  // one function they all pass through — the route checks it too, this is the layer that cannot be skipped.
+  if (harnessOutOfScope(body.harness, extra?.services, extra?.profile)) {
+    const asked = typeof body.harness === 'string' ? body.harness : ''
+    return {
+      ok: false, code: 'harness_out_of_scope', harness: asked,
+      message: lang === 'pt'
+        ? `Este servidor não inicia o assistente "${asked}": só os do seu perfil de execução.`
+        : `This server does not start the "${asked}" assistant: only the ones its runtime profile serves.`,
+    }
+  }
   const host = await hostFor(lang)
   if (!host.spawnSession || !host.startableHarnesses) return { ok: false, message: s.sessionsNoHost }
 

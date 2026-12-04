@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import type { ResumeSessionRequest, SpawnSessionRequest } from '@agentistics/tui/control'
 import { switchSessionAccountImpl, type SwitchHostDeps } from './account-switch-host'
 import { withResumeLock } from './resume-lock'
+import { servicesFor } from '../runtime-profile'
 import type { SpawnAccountRow } from './spawn-account'
 import type { ManagedSession } from './types'
 
@@ -376,5 +377,49 @@ describe('switchSessionAccountImpl — CONTA.IDENTIDADE hand-off label', () => {
     }
     await switchSessionAccountImpl({ id: 'm1', accountId: 'acc_k', harness: 'codex' }, deps)
     expect(asked).toEqual(['acc_a'])
+  })
+})
+
+describe('E-PUB-1 r3: the runtime harness list binds the account switch BEFORE anything is ended', () => {
+  const edge = { services: servicesFor('edge', {}), profile: 'edge' as const }
+  const full = { services: servicesFor('full', {}), profile: 'full' as const }
+
+  test('edge, a claude session: refused with harness_out_of_scope; no kill, no copy, no resume, the session lives', async () => {
+    const w = world()
+    w.deps.scope = edge
+    const out = await switchSessionAccountImpl({ id: 'm1', accountId: 'acc_b' }, w.deps)
+    expect(out).toMatchObject({ ok: false, code: 'harness_out_of_scope', status: 403 })
+    expect(w.killed).toEqual([])
+    expect(w.copied).toEqual([])
+    expect(w.resumed).toEqual([])
+    expect(w.live().map(r => r.id)).toEqual(['m1'])
+  })
+
+  test('edge, a switch to another harness that is out of scope is refused before anything starts', async () => {
+    const w = world()
+    w.rows[0]!.harness = 'hermes'
+    w.deps.scope = edge
+    let spawned = 0
+    w.deps.spawn = async () => { spawned++; return { ok: true, message: 'ok', id: 'x' } }
+    const out = await switchSessionAccountImpl({ id: 'm1', accountId: 'acc_b', harness: 'claude' }, w.deps)
+    expect(out).toMatchObject({ ok: false, code: 'harness_out_of_scope', status: 403 })
+    expect({ spawned, killed: w.killed, resumed: w.resumed }).toEqual({ spawned: 0, killed: [], resumed: [] })
+  })
+
+  test('edge, hermes: the switch is not refused for scope (it goes on to the ordinary rules)', async () => {
+    const w = world()
+    w.rows[0]!.harness = 'hermes'
+    w.deps.scope = edge
+    const out = await switchSessionAccountImpl({ id: 'm1', accountId: 'acc_b' }, w.deps)
+    expect(out.code).not.toBe('harness_out_of_scope')
+  })
+
+  test('full: a claude switch is untouched (kill, copy and resume happen as before)', async () => {
+    const w = world()
+    w.deps.scope = full
+    const out = await switchSessionAccountImpl({ id: 'm1', accountId: 'acc_b' }, w.deps)
+    expect(out.ok).toBe(true)
+    expect(w.killed).toEqual(['m1'])
+    expect(w.resumed.length).toBe(1)
   })
 })
