@@ -2,6 +2,13 @@ import { expect, test } from 'bun:test'
 import { emptyToastQueue, enqueueToasts, removeToast, SUMMARY_ID } from './toastQueue'
 import type { AppNotification } from './notifications'
 const note = (id: number, type: AppNotification['type'] = 'info'): AppNotification => ({ id: String(id), type, title: `News ${id}`, ts: id, read: false })
+test('the privacy disclosure stays visible through bursts and autonomous backlog', () => {
+  const notice = { ...note(99), code: 'telemetry.first_use' }
+  for (const away of [false, true]) {
+    const q = enqueueToasts(emptyToastQueue(), [notice, ...Array.from({ length: 20 }, (_, i) => note(i))], 100, away)
+    expect(q.items.some(n => n.id === notice.id)).toBe(true)
+  }
+})
 test('one new notification keeps the normal toast', () => {
   const q = enqueueToasts(emptyToastQueue(), [note(1)], 100, false)
   expect(q.items.map(n => n.id)).toEqual(['1'])

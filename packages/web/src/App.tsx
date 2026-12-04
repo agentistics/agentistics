@@ -1,4 +1,5 @@
 import { EngineSurfaceButtons } from './components/EngineSurfaceButtons'
+import { useUsageTelemetry } from './lib/usageTelemetry'
 import { EngineSurfaceHost } from './components/EngineSurfaceHost'
 import { BrowserDrawer } from './components/browser/BrowserDrawer'
 import { BrowserWindows } from './components/browser/BrowserWindows'
@@ -859,6 +860,7 @@ function HiddenWhileAreaSheetOpen({ children }: { children: React.ReactNode }) {
 }
 
 export default function AppLayout() {
+  useUsageTelemetry()
   const [cleanOpen, setCleanOpen] = useState(false)
   useEffect(() => { const open = () => setCleanOpen(true); window.addEventListener('agentistics:open-clean', open); return () => window.removeEventListener('agentistics:open-clean', open) }, [])
   // The boot splash (`index.html` #ag-preboot) is the ONLY boot screen. Every commit asks for it to
@@ -2050,12 +2052,6 @@ export default function AppLayout() {
       // Resolve the archive mode (migrates the legacy archiveSessions boolean). Only reached on
       // a successful load — a failed fetch is retried in `load`, never funneled through here.
       setArchiveChoice(resolveArchiveChoice(prefs))
-      if (prefs.telemetryNoticeDismissed !== true) {
-        pushNotification({ type: 'info', code: 'telemetry.first_use' })
-        // Mark it at emission time: an auto-dismiss, reload, or notification-history clear must not
-        // turn the first-use notice into a recurring prompt.
-        void fetch('/api/preferences', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ telemetryNoticeDismissed: true }) }).catch(() => {})
-      }
     }
     const load = async (attempt = 0) => {
       try {
@@ -3561,8 +3557,8 @@ export default function AppLayout() {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14, flex: '1 1 200px' }}>
               <p style={{ fontSize: '0.875rem', color: 'var(--text-secondary)', lineHeight: 1.7, margin: 0 }}>
                 {lang === 'pt'
-                  ? 'Dashboard local de uso do Claude Code. Seus dados ficam no seu computador — sem servidores, sem rastreamento.'
-                  : 'Local Claude Code usage dashboard. Your data stays on your machine — no servers, no tracking.'}
+                  ? 'Seu histórico de trabalho fica nesta máquina. Você pode desligar o uso anônimo nas Preferências.'
+                  : 'Your work history stays on this machine. You can turn off anonymous usage in Preferences.'}
               </p>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 {/* Live stats pill */}

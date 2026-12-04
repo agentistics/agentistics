@@ -10,6 +10,7 @@ import { ProjectsModal } from './ProjectsModal'
 import { DatePicker } from './DatePicker'
 import { format } from 'date-fns'
 import { useIsMobile } from '../hooks/useIsMobile'
+import { trackWeb } from '../lib/usageActions'
 
 interface Props {
   /**
@@ -494,7 +495,7 @@ export function FiltersBar({ only, filters, onChange, projects, sessionCountByPr
             return (
               <button
                 key={r.key}
-                onClick={() => onChange({ ...filters, dateRange: r.key, customStart: '', customEnd: '' })}
+                onClick={() => { trackWeb('web.acao.filtro.periodo'); onChange({ ...filters, dateRange: r.key, customStart: '', customEnd: '' }) }}
                 style={{
                   ...CTL,
                   ...(isMobile ? mobileTarget : {}),
