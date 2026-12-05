@@ -23,8 +23,8 @@ export const RELEASES: Record<string, ReleaseNotes> = {
   '2.252.0': {
     features: [],
     fixes: [{
-      pt: 'Tocar em Enviar enquanto grava agora manda tudo junto: o áudio, o texto digitado e os anexos, numa mensagem só.',
-      en: 'Pressing Send while recording now sends everything together: the audio, the typed text and the attachments, in one message.',
+      pt: 'Tocar em Enviar (ou apertar Enter) enquanto grava agora manda tudo junto: o áudio, o texto digitado e os anexos, numa mensagem só.',
+      en: 'Pressing Send (or Enter) while recording now sends everything together: the audio, the typed text and the attachments, in one message.',
     }],
   },
   '2.249.0': {
