@@ -15,6 +15,8 @@ import { ComposerTip, LiveWave } from './VoicePresentation'
 import { ConfirmModal } from '../../pages/settings/primitives'
 import { elapsedMs, formatClock, isApplePlatform, recordShortcutLabel } from '../../lib/voiceRecorder'
 import type { VoiceRecorder, VoiceMode } from '../../lib/voiceTypes'
+import { enterSends } from '../../lib/composerEnter'
+import { chatOnScreen } from '../../lib/useVoiceRecorder'
 
 export function VoiceButton({ voice, disabled, pt }: { voice: VoiceRecorder; disabled: boolean; pt: boolean }) {
   const label = pt ? 'Voz: ditado ou áudio' : 'Voice: dictation or audio'
@@ -130,12 +132,27 @@ function ModeSwitch({ voice, pt, isMobile, textOnly = false }: { voice: VoiceRec
 }
 
 /**
+ * May Enter on `target` send the recording? A control on screen keeps its own Enter (Delete, Pause,
+ * "+", Send itself, anything elsewhere on the page); the mode switch has none, and the composer's own
+ * text fields would otherwise send the message WITHOUT the recording.
+ */
+function enterIsFree(bar: Element, target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return true
+  const control = target.closest('button, a, input, textarea, select, [contenteditable="true"], [role="button"], [role="menuitem"], [role="dialog"]')
+  if (!control || !chatOnScreen(control)) return true
+  if (control.getAttribute('role') === 'radio') return bar.contains(control)
+  const chat = bar.closest('[data-chat-root]')
+  return control.tagName === 'TEXTAREA' && chat !== null && chat.contains(control)
+}
+
+/**
  * The toolbar while recording. Dialog answers keep both actions and the switch, locked to Text.
  */
 export function VoiceRecordToolbar({ voice, pt, sending, isMobile = false, textOnly = false }: {
   voice: VoiceRecorder; pt: boolean; sending: boolean; isMobile?: boolean; textOnly?: boolean
 }) {
   const sendRef = useRef<HTMLDivElement>(null)
+  const barRef = useRef<HTMLDivElement>(null)
   const [asking, setAsking] = useState(false)
   const voiceRef = useRef(voice); voiceRef.current = voice
   const askingRef = useRef(asking); askingRef.current = asking
@@ -171,12 +188,31 @@ export function VoiceRecordToolbar({ voice, pt, sending, isMobile = false, textO
     if (textOnly) voice.setMode('text')
     voice.dispatch({ type, at: at() })
   }
+
+  // ENTER IS THE SEND BUTTON while recording (owner 04/12): the field is hidden, so the key is taken
+  // here, through the same `finish`. Shift+Enter and an IME composition are left alone.
+  const enterRef = useRef((_: KeyboardEvent) => {})
+  enterRef.current = e => {
+    const bar = barRef.current
+    if (!bar || askingRef.current || sending || e.repeat || !chatOnScreen(bar)) return
+    if (!enterSends({ key: e.key, shiftKey: e.shiftKey, metaKey: e.metaKey, ctrlKey: e.ctrlKey, isComposing: e.isComposing, keyCode: e.keyCode, isMobile: false })) return
+    if (!enterIsFree(bar, e.target)) return
+    e.preventDefault()
+    e.stopPropagation()
+    finish('send')
+  }
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => enterRef.current(e)
+    window.addEventListener('keydown', key, true)
+    return () => window.removeEventListener('keydown', key, true)
+  }, [])
+
   const addLabel = text
     ? (pt ? 'Pôr o texto no campo' : 'Put the text in the field')
     : (pt ? 'Adicionar ao rascunho' : 'Add to the draft')
   const pauseLabel = voice.paused ? (pt ? 'Retomar' : 'Resume') : (pt ? 'Pausar' : 'Pause')
   return (
-    <div style={{ display: 'flex', flexWrap: 'nowrap', alignItems: 'center', gap: 6 }}>
+    <div ref={barRef} style={{ display: 'flex', flexWrap: 'nowrap', alignItems: 'center', gap: 6 }}>
       <ComposerIconButton
         className="ag-tap-icon"
         aria-label={pt ? 'Apagar gravação' : 'Delete recording'}

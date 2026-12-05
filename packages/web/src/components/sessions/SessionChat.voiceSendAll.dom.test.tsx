@@ -125,6 +125,11 @@ async function pressEnter() {
   await tick(80)
 }
 
+async function enterOn(target: Element, over: Record<string, unknown> = {}) {
+  await act(async () => { target.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...over }) as unknown as Event) })
+  await tick(80)
+}
+
 const L = {
   en: { send: 'Send voice message', sendText: 'Send the text', add: 'Add to the draft' },
   pt: { send: 'Enviar mensagem de voz', sendText: 'Enviar o texto', add: 'Adicionar ao rascunho' },
@@ -161,6 +166,37 @@ describe.each(['en', 'pt'] as const)('Send while recording (%s)', lang => {
       expect(sent[0]!.indexOf('typed words')).toBeLessThan(sent[0]!.indexOf('spoken words'))
       expect(field().value).toBe('')
     })
+  })
+
+  describe.each([['the page', () => document.body], ['the hidden field', () => field()], ['the mode switch', () => host.querySelector('[data-voice-mode="audio"]')!]] as const)('Enter on %s while recording', (_where, target) => {
+    test('is Send: one message with audio, text and attachment', async () => {
+      const { sent } = await mountComposer({ lang, withSource: true })
+      await record()
+      await enterOn(target())
+      expect(sent).toHaveLength(1)
+      expect(sent[0]).toContain('voz-1.weba')
+      expect(sent[0]).toContain(FILE)
+      expect(sent[0]).toContain('typed words')
+      expect(field().value).toBe('')
+    })
+  })
+
+  test('Shift+Enter and a composing Enter send nothing; the recording goes on', async () => {
+    const { sent } = await mountComposer({ lang, withSource: true })
+    await record()
+    for (const target of [document.body, field()]) {
+      await enterOn(target, { shiftKey: true })
+      await enterOn(target, { isComposing: true })
+    }
+    expect(sent).toEqual([])
+    expect(button(L[lang].send)).not.toBeNull()
+  })
+
+  test('Enter on "+" is that button\'s own, not Send', async () => {
+    const { sent } = await mountComposer({ lang, withSource: true })
+    await record()
+    await enterOn(button(L[lang].add))
+    expect(sent).toEqual([])
   })
 
   test('an audio already in the draft goes too, before the one being recorded', async () => {
