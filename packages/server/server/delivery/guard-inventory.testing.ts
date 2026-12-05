@@ -71,8 +71,15 @@ export interface ReachInventory { base: string; writers: Record<string, string[]
  * sound settings reader from `sessionNotifications` (browser storage module). `web/src/pages/settings/AccountsHarnesses.tsx`
  * writes nothing itself: it draws `HarnessPicker` and the install/uninstall dialogs, which ask the server over HTTP and
  * reach only the browser's event stream.
+ *
+ * ACCOUNT ROOT AUTH admission (2026-12-04, CONTAS.LOGIN-MAC, s-f90332d541): `server/claude-auth-override.ts` removes
+ * what beats an account's own login from the settings INSIDE one account root. Four writers: the `.bak` of the previous
+ * content, a temp file in the root, the rename that swaps it in (replacing a shared link, never writing through it) and
+ * the rm of a leftover temp (module capabilities: fs, fs/promises). It reaches no book (reach growth: none).
+ * The macOS relogin witness adds one argv-only `security find-generic-password` process in
+ * `account-credentials.ts`, reading only metadata; it does not request a password or reach a book.
  */
-export const R3_INVENTORY_DIGEST = '8f1cbe2afc7d5091696e69187f3a273c9cf7f436d10f23a9c868596491c2654c'
+export const R3_INVENTORY_DIGEST = '8b88ed09adb3236117cff7ac8da33f4eca3b78688072d9698745628af8a48aad'
 export function r3Inventory(): ReachInventory {
   const text = readFileSync(join(import.meta.dir, 'guard-inventory-r3.fixture.json'), 'utf8')
   if (digest(text) !== R3_INVENTORY_DIGEST) throw new Error('Historical guard inventory changed: the S2a r3 ceiling is pinned; a writer or a book reference may disappear, never be added')
@@ -102,7 +109,7 @@ export function liveInventory(pkgs: string): { writers: Record<string, string[]>
 /** Independently pinned r3 source ceiling. Capability-bearing modules may disappear, never grow (one admission: VOICE TRANSCRIPTION, above). */
 export function moduleCeiling(): Record<string, string[]> {
   const text = readFileSync(join(import.meta.dir, 'guard-modules.fixture.json'), 'utf8')
-  if (digest(text) !== '68a613cb1a04e74e20876f19ce481bce0e0044abbd7b5c1433e32506e2f6ed4e') throw new Error('Historical module capability inventory changed: shrink only')
+  if (digest(text) !== '84aaaaca39d9a5bee756bb6ce7f8ad38294b6f86e4d31ab2d00d56fd71451b99') throw new Error('Historical module capability inventory changed: shrink only')
   return JSON.parse(text).modules
 }
 

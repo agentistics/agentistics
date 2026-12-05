@@ -70,6 +70,9 @@
       "779c99a8bfe634bb293b5e5bacb038680a7bb8b7a6d574c75480b02dbf05ec18",
       "ef79ba9b0b5add7a14a27d62c2e93126a9be20dfccba388efb63815fe0ff558d"
     ],
+    "server/server/account-credentials.ts": [
+      "1df2c29759968d9b0255cdd1dc9f33f1209f4794d3967a1ec4ced8e471eebbc1"
+    ],
     "server/server/account-login.ts": [
       "336efcc30efd55d93323f14f1307a77e8447201126d424332871b473d951bd0c",
       "89f5ba0ec9bc3826b32e94ba87836ff6cdfe20a9713cb62a5104563fdca86070",
@@ -128,6 +131,12 @@
     ],
     "server/server/clean/clean-web.ts": [
       "a370ebd61d59b6567984f8fe559e23871e803909ead8b9d902c7edb7aae81a78"
+    ],
+    "server/server/claude-auth-override.ts": [
+      "d69cfd12325f0381371015cd1ff8f6be03e4468dc9ac78c6a2356519daf076a5",
+      "5815e61b62701c8ae5c3a2bc90575e870d65153e0e80bbabf4aa97c180d4b3a9",
+      "3e49b50f8c218200e4e8227b2b44f0b9fd492d6e27648973755fb98ea9f8ae12",
+      "b2152f3ba652f8b7836411444ef185d4d2e45b77213e3b09ca1b242987fa237d"
     ],
     "server/server/cli-backup.ts": [
       "3a53d671473b3d632e94e90634f2e3e7363d21e05c57019fd3cb91b173949236",
