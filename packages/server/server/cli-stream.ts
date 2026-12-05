@@ -110,7 +110,14 @@ const STREAM_ENV: Record<string, string> = {
 
 export interface StreamCommandOptions {
   cwd?: string
-  env?: Record<string, string>
+  /** An `undefined` value removes the variable, a stream default included. */
+  env?: Record<string, string | undefined>
+  /** A caller that reads the raw bytes itself (one sink per pipe) instead of the pane channel. */
+  sink?: () => ChunkSink
+  /** The signal that ended the child, when one did. */
+  onSignal?: (signal: string) => void
+  /** The command could not be started. */
+  onSpawnError?: (message: string) => void
 }
 
 /**
@@ -124,8 +131,8 @@ export async function streamCommand(
   cmd: string[],
   opts: StreamCommandOptions = {},
 ): Promise<number> {
-  const out = createChunkSink()
-  const err = createChunkSink()
+  const out = (opts.sink ?? createChunkSink)()
+  const err = (opts.sink ?? createChunkSink)()
   try {
     const child = Bun.spawn(cmd, {
       cwd: opts.cwd,
@@ -135,10 +142,14 @@ export async function streamCommand(
       env: { ...process.env, ...STREAM_ENV, ...opts.env },
     })
     await Promise.all([pumpStream(child.stdout, out), pumpStream(child.stderr, err)])
-    return await child.exited
+    const code = await child.exited
+    if (child.signalCode) opts.onSignal?.(child.signalCode)
+    return code
   } catch (err2) {
     // A command that cannot be spawned at all still has to say so somewhere the user is looking.
-    publishLines([`${cmd[0]}: ${err2 instanceof Error ? err2.message : String(err2)}`])
+    const message = err2 instanceof Error ? err2.message : String(err2)
+    opts.onSpawnError?.(message)
+    publishLines([`${cmd[0]}: ${message}`])
     return 127
   } finally {
     out.flush()

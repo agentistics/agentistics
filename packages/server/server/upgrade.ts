@@ -1,6 +1,6 @@
 import { rename, chmod, unlink, rm } from 'fs/promises'
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { spawn as spawnChild } from 'node:child_process'
 import { platform } from 'os'
 import { basename, dirname, join } from 'path'
@@ -9,17 +9,32 @@ import { launchdPlistPath, restartAutostart } from './autostart.ts'
 import { AGENTISTICS_DATA_DIR, PORT } from './config.ts'
 import { cliStrings, type CliLang, type CliStrings } from './cli-i18n.ts'
 import { PRIMARY_REPO, fetchFirstOk, releaseAssetUrls } from './release-source.ts'
-import { parseUpgradeProgress, shouldWriteDownload, type UpgradeProgress } from './upgrade-progress.ts'
+import { parseUpgradeProgress, sanitizeUpgradeText, shouldWriteDownload, type UpgradeProgress } from './upgrade-progress.ts'
 
 /** Where a running upgrade narrates itself for the page that started it (`upgrade-progress.ts`). */
 export const UPGRADE_PROGRESS_FILE = join(AGENTISTICS_DATA_DIR, 'upgrade-progress.json')
 
+/** Set by the page's supervisor on the updater it spawns. Taken out of the environment at once, so a
+ *  server restarted by that updater never hands it to a later, unrelated upgrade. */
+export const UPGRADE_ATTEMPT_ENV = 'AGENTISTICS_UPGRADE_ATTEMPT'
+const uiAttempt = process.env[UPGRADE_ATTEMPT_ENV] || undefined
+delete process.env[UPGRADE_ATTEMPT_ENV]
+
+export const busyReason = (pid: number): string => `another update is already running (pid ${pid}); wait for it to finish`
+export const permissionDeniedReason = (tmp: string, bin: string): string =>
+  `permission denied: the new binary is ready; run sudo mv ${tmp} ${bin}`
+
 /** Best-effort: a progress file that cannot be written costs the page its narration, never the upgrade. */
-function writeProgress(p: Omit<UpgradeProgress, 'at'>): void {
+export function writeProgress(input: Omit<UpgradeProgress, 'at'>): { at: number; failureId?: string } {
+  const at = Date.now()
+  const failureId = input.stage === 'failed' ? randomUUID() : undefined
   try {
     mkdirSync(AGENTISTICS_DATA_DIR, { recursive: true })
+    const reason = input.reason === undefined ? undefined : sanitizeUpgradeText(input.reason)
+    const p = { attempt: uiAttempt, ...input, reason, failureId }
     writeFileSync(UPGRADE_PROGRESS_FILE, JSON.stringify({ ...p, at: Date.now() }))
   } catch { /* unwritable data dir */ }
+  return { at, failureId }
 }
 
 /**
@@ -1146,6 +1161,8 @@ export async function runUpgrade(lang: CliLang = 'en'): Promise<number> {
   const lock = acquireUpgradeLock('', process.env[UPGRADE_LOCK_ENV] === '1')
   if (lock.state === 'busy') {
     process.stdout.write(`\n  ${_D}${s.upgradeInProgress(lock.pid)}${_R}\n\n`)
+    // The page already shows `checking` for this press; without this nothing would ever explain it.
+    if (uiAttempt) writeProgress({ stage: 'failed', version: '', reason: busyReason(lock.pid) })
     return 0
   }
   if (lock.state === 'unavailable') {
@@ -1264,7 +1281,7 @@ export async function runUpgrade(lang: CliLang = 'en'): Promise<number> {
       }
       process.stderr.write('\n')
     }
-    recordUpgradeFailure(info.latest, installed.reason ?? 'install failed')
+    recordUpgradeFailure(info.latest, installed.keptTmp ? permissionDeniedReason(installed.keptTmp, currentBin) : installed.reason ?? 'install failed')
     return 1
   }
 

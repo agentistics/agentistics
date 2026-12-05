@@ -28,6 +28,7 @@ import { stripContextTurns } from './agentistics-context'
 import { anyGrant, scrubDeep } from '../vault/grants'
 import { presentChatTurns } from '../engine/present-turns'
 import { dropEchoedTwins } from './chat-twins'
+import { headerModelOf } from './model-record'
 import { isExternalRowId } from './external-continue'
 import type { StartHost } from '../cli-start'
 import { applyPendingRewind, forgetRewind, pendingRewindFor } from './rewind-pending'
@@ -155,6 +156,8 @@ export interface ChatPayload {
   recorded?: ChatRecorded
   /** True while the session is running, so the view knows whether to expect more. */
   live: boolean
+  /** The model the session is on NOW (`effective-model.ts`); Claude only, absent = say nothing. */
+  model?: string
   /**
    * A dialog shown before the harness creates its conversation (for example, trusting the folder).
    * The fleet row normally carries these fields, but an unlinked first-run session must carry them
@@ -228,7 +231,20 @@ async function retentionSetting(harness: string): Promise<number | undefined> {
   return typeof n === 'number' && Number.isFinite(n) && n > 0 ? n : undefined
 }
 
-async function readSessionChatCore(
+/**
+ * Every payload of a row carries the recorded model, the early returns included (a transcript that is
+ * missing or unreadable never reaches `finishChatRead`, which is where a read conversation gets it).
+ */
+async function readSessionChatCore(...args: Parameters<typeof readSessionChatTurns>): Promise<ChatPayload> {
+  const [host, lang, id, readerFor, onRow, onPath, maxTurns] = args
+  let rowId: string | undefined
+  const payload = await readSessionChatTurns(host, lang, id, readerFor, row => { rowId = row.id; onRow?.(row) }, onPath, maxTurns)
+  if (payload.model !== undefined || rowId === undefined) return payload
+  const model = await headerModelOf(rowId)
+  return model ? { ...payload, model } : payload
+}
+
+async function readSessionChatTurns(
   host: StartHost,
   lang: CliLang,
   id: string,
@@ -522,8 +538,10 @@ export async function finishChatRead(
     pending = await scrubDeep(id, pending)
     stranded = await scrubDeep(id, stranded)
   }
+  const model = await headerModelOf(pendingId)
   return {
     turns: read.turns,
+    ...(model ? { model } : {}),
     attachmentsDir: ATTACHMENT_DIR,
     ...(sends.length > 0 ? { attachmentSends: sends } : {}),
     ...(messages.length > 0 ? { attachmentMessages: messages } : {}),

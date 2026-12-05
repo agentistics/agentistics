@@ -24,6 +24,10 @@ const EXACT: ReadonlyMap<string, keyof Capabilities> = new Map<string, keyof Cap
   // It DOWNLOADS a release binary, EXECUTES it and restarts the service serving this page — the
   // most powerful thing this product does from a browser, so it rides the gate the shell rides.
   ['/api/upgrade', 'localShell'],
+  // They WRITE the upgrade's stored state (what the page saw fail; "Close"), so they take the same
+  // gate — and with it the Host check — as the upgrade itself.
+  ['/api/upgrade/report', 'localShell'],
+  ['/api/upgrade/dismiss', 'localShell'],
   ['/api/journal/import', 'localShell'],
   // It SPAWNS `tailscale` to read what this machine is already serving — a process, so it is host
   // power and belongs here. It configures nothing; see `secure-origin.ts`.

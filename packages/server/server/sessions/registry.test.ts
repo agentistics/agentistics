@@ -6,6 +6,8 @@ import { conversationOwnedElsewhere, createSessionRegistry, killAndRetireSession
 import { planCrashGroup } from './crash-group'
 import type { KillOptions } from './registry'
 import { HoldError } from './hold-guard'
+import * as sessionsIndex from './index'
+import { addSession, readRegistry, removeSession } from './registry'
 
 const noHold: KillOptions = { endReason: 'final', scheduleCleanup: () => {}, observe: async () => ({ state: 'none' }) }
 
@@ -26,6 +28,23 @@ const session = (id: string) => ({
 })
 
 describe('createSessionRegistry', () => {
+  it('keeps a failed production fallback write visible through readRegistry', async () => {
+    const id = `fallback-integration-${process.pid}`
+    const fallback = { reason: 'refused' as const, firstRefusal: 'login', at: '2026-12-05T00:00:00Z', en: 'Opened in terminal', pt: 'Aberta no terminal' }
+    try {
+      const record = (sessionsIndex as unknown as { recordProvisionFallback: (id: string, f: typeof fallback) => Promise<void> }).recordProvisionFallback
+      await expect(record(id, fallback)).rejects.toThrow()
+      await addSession(session(id))
+      expect((await readRegistry()).find(row => row.id === id)?.provisionFallback).toEqual(fallback)
+    } finally { await removeSession(id) }
+  })
+  it('persists provisioning fallback with both localized notices across registry reloads', async () => {
+    const reg = createSessionRegistry(file)
+    await reg.add(session('a'))
+    const fallback = { reason: 'refused' as const, firstRefusal: 'login', secondRefusal: 'offline', at: '2026-12-05T00:00:00Z', en: 'Opened in terminal', pt: 'Aberta no terminal' }
+    expect(await reg.patch('a', { provisionFallback: fallback })).toBe(true)
+    expect((await createSessionRegistry(file).read())[0]?.provisionFallback).toEqual(fallback)
+  })
   it('a caller editing what read() returned never reaches the kept copy (APP.LENTO)', async () => {
     const reg = createSessionRegistry(file)
     await reg.add({ ...session('a'), label: 'kept', repo: { repo: 'r', worktree: false } } as never)

@@ -84,7 +84,7 @@ async function sendTelemetryLocked(options: SendTelemetryOptions): Promise<boole
 export interface UsageOptions {
   dataDir?: string; tmpDir?: string; env?: NodeJS.ProcessEnv; isCompiled?: boolean
   preferences?: () => Promise<{ telemetryEnabled?: boolean; usageNoticeSeenAt?: string }>
-  now?: () => Date; fetchFn?: typeof fetch; version?: string
+  now?: () => Date; fetchFn?: typeof fetch; version?: string; log?: (line: string) => void
 }
 export interface UsageTelemetry extends UsageControls {
   path: string
@@ -160,13 +160,16 @@ export function createUsageTelemetry(options: UsageOptions = {}): UsageTelemetry
         if (utcDay(new Date((await prefs()).usageNoticeSeenAt!)) >= utcDay(clock())) return 0
         const days = await load(), state = await ensureTelemetryId(statePath)
         let sent = 0
+        // One line per run, and only the status or the error's kind: never the body, the id or a URL.
+        let failure: string | undefined
         for (const day of pendingDays(days)) {
           if (!await enabled()) return sent
           try {
             const response = await (options.fetchFn ?? fetch)(usageUrl('/v1/usage'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload(day, days, state.id)), signal: AbortSignal.timeout(5000) })
-            if (response.ok) { days[day]!.sent = true; sent++ }
-          } catch { /* retry at the next tick */ }
+            if (response.ok) { days[day]!.sent = true; sent++ } else failure = `HTTP ${response.status}`
+          } catch (err) { failure = err instanceof Error || err instanceof DOMException ? err.name : 'unknown error' }
         }
+        if (failure) (options.log ?? console.warn)(`[telemetry] usage send failed: ${failure}; will retry`)
         await save(days); return sent
       })
     },

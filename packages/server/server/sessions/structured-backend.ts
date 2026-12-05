@@ -24,6 +24,7 @@
  * - `kill` — end it; `attachCommand` — no terminal to attach to, said in a sentence.
  */
 import { stopSessionProcesses } from './session-reaper-io'
+import { redactSecrets } from '@agentistics/core'
 import { CAPS } from '../exposure'
 import type {
   EngineAcp, EngineAcpSession, EngineStructured, HarnessChat, HarnessChatDelta, HarnessId,
@@ -35,11 +36,13 @@ import { SPAWN_SPECS } from './spawn-spec'
 import { prepareHarnessProviderEnv, type ProviderEnvEngine } from './harness-provider-env'
 import { ensureClaudeProjectTrusted } from './claude-trust'
 import { forkUnavailableNotice, harnessBlockedNotice } from './harness-notice'
+import { provisionMark, provisionNote } from './provision-trace'
+import { SessionNotice } from './action-error'
 import type { DurableStore, DurableTransport, SavedSpawn } from './structured-durable'
 import { pidAlive } from './structured-durable'
 import {
-  HERMES_STRUCTURED_ONLY_NOTICE, modeNeedsProtocolSentence, routableDriver, routeSpawn, structuredOrigin,
-  type SpawnRoute,
+  HERMES_STRUCTURED_ONLY_NOTICE, modeNeedsProtocolSentence, routableDriver, routeSpawn, structuredOrigin, whyNotStructured,
+  type NotStructuredWhy, type SpawnRoute,
 } from './structured-route'
 import type { BackendSession, BackendSpawn, SessionActivity, SessionBackend, TerminalCapture } from './types'
 
@@ -56,12 +59,16 @@ export function harnessOfArgv(argv: readonly string[]): HarnessId | null {
 }
 
 export interface StructuredProvider {
+  /** Persist only after terminal creation succeeds. */
+  onProvisionFallback?(id: string, fallback: import('./types').ProvisionFallback): Promise<void>
   /** `Engine.structured` (1.10), or null. */
   structured(): Promise<EngineStructured | null>
   /** `Engine.acp` (1.7), or null — A5.4's opt-in path, and a 1.9 engine's only structured driver. */
   acp(): Promise<EngineAcp | null>
   /** `preferences.acpHarnesses`, read fresh each spawn. */
   allowed(): Promise<readonly string[]>
+  /** SESSAO.PROVISIONAMENTO-VISIVEL — why the engine is absent (`EngineStatus.reason`), null when it is present. Absent = unknown. */
+  engineAbsent?(): Promise<string | null>
   /** `featureOn('adapter-chat')`, read each spawn. Absent = on (F4.A); '0' turns it off. */
   flagOn?(): boolean
   /** The tmux spawn that resumes `conversationId` under the same managed id; null = no resume possible. */
@@ -431,6 +438,7 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
   }
 
   const fallBack = async (id: string, req: BackendSpawn, conv: string | null, reason: string): Promise<boolean> => {
+    reason = redactSecrets(reason)
     req = await onRecordedModel(id, req)
     if (durable?.saved(id)?.backend.localShell === false) req = { ...req, localShell: false }
     if (await (provider.closed?.(id) ?? Promise.resolve(false)).catch(() => false)) {
@@ -477,6 +485,8 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
 
   /** Relays THIS process is starting right now: on disk and alive, not yet `live` — never adopted from under it. */
   const starting = new Set<string>()
+  /** The reason the LAST structured start of an id was refused (read once by `spawn`, then dropped). */
+  const refusals = new Map<string, string>()
 
   async function startVia(req: BackendSpawn, route: Exclude<SpawnRoute, 'tmux'>, harness: HarnessId, reg: EngineStructured, acp: EngineAcp | null): Promise<boolean> {
     starting.add(req.id)
@@ -485,8 +495,10 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
 
   async function startViaNow(req: BackendSpawn, route: Exclude<SpawnRoute, 'tmux'>, harness: HarnessId, reg: EngineStructured, acp: EngineAcp | null): Promise<boolean> {
     if (route === 'structured') await provider.prepare?.().catch(() => {})
+    if (route === 'structured') provisionMark('driver-prepare')
     // HARNESS.CONFIG-PELA-INTERFACE: the provider env a relayed OpenCode/Hermes child needs, read before the sync launch.
     if (route === 'structured') await prepareHarnessProviderEnv(harness, await providerEngine())
+    if (route === 'structured') provisionMark('driver-env')
     // F2.0b — a structured child is launched through a relay that outlives this process.
     // The asking screen's language wins (QA F2); the server's stored preference is only the fallback.
     const lang = route === 'structured' && !req.structured?.lang && provider.lang ? await provider.lang().catch(() => 'en' as const) : undefined
@@ -500,12 +512,18 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
       : await acp!.start({ id: req.id, harness, cwd: req.cwd, ...(req.initialPrompt ? { initialPrompt: req.initialPrompt.text } : {}) })
         .then(x => (x.ok ? { ok: true as const, session: acpSessionAsStructured(x.session, harness) } : x), () => ({ ok: false as const, reason: 'start failed' }))
     if (!r.ok) {
+      const reason = redactSecrets(r.reason)
+      provisionMark('driver-start', `refused: ${reason}`)
+      // SESSAO.PROVISIONAMENTO-VISIVEL — a refusal is ALWAYS said, never only turned into a quiet tmux start.
+      refusals.set(req.id, reason)
+      console.warn(`[sessions] structured start of ${req.id} (${harness}, ${route}) refused: ${reason}`)
       // A relay may have started before the refusal: end it, and leave nothing on disk.
       if (transport && durable) { durable.markEnding(req.id, 'refused'); await durable.terminate(req.id).catch(() => false); durable.remove(req.id) }
       // The harness's own build is the wall: a TUI would meet the same one, so tell the person instead of falling back.
       if (r.blocked) throw harnessBlockedNotice(harness, r.blocked)
       return false
     }
+    provisionMark('driver-start', 'started')
     const session = transport ? recordingSession(r.session, transport) : r.session
     const l: Live = { s: session, route, createdMs: Date.now(), req, declares: route === 'structured' ? reg.declares(harness) : null, reported: false, off: () => {} }
     live.set(req.id, l)
@@ -537,6 +555,7 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
       ? { id, cwd: saved.backend.cwd, localShell: saved.backend.localShell, argv: [], ...(saved.backend.env ? { env: saved.backend.env } : {}), ...(saved.backend.unsetEnv ? { unsetEnv: saved.backend.unsetEnv } : {}), ...(saved.backend.structured ? { structured: saved.backend.structured as BackendSpawn['structured'] } : {}) }
       : { id, cwd: '', argv: [] }
     const giveUp = async (reason: string, s?: StructuredSession) => {
+      reason = redactSecrets(reason)
       durable.markEnding(id, 'reattach-failed')
       s?.dispose()
       await durable.terminate(id).catch(() => false)
@@ -618,13 +637,13 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
       // Only ask what this route needs: flag off and not web → never touch `structured()`.
       const wantsStructured = flagOn && structuredOrigin(origin) && harness !== null
       const acp = await provider.acp().catch(() => null)
-      const reg = wantsStructured
+      let reg = wantsStructured
         ? (await provider.structured().catch(() => null)) ?? (acp ? acpAsStructured(acp) : null)
         : null
       const acpDriven = !!(acp && harness && acp.harnesses().includes(harness))
       const mode = req.structured?.mode
-      const startModes = reg && harness ? reg.declares(harness)?.startModes : undefined
-      const route = routeSpawn({
+      let startModes = reg && harness ? reg.declares(harness)?.startModes : undefined
+      let route = routeSpawn({
         flagOn, ...(origin ? { origin } : {}), harness,
         driver: reg && harness ? routableDriver(harness, reg.driverFor(harness)) : null,
         acpDriven,
@@ -632,7 +651,33 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
         ...(mode ? { mode } : {}),
         ...(startModes ? { startModes } : {}),
       })
-      if ((!profileShell() || req.localShell === false) && route !== 'structured') throw new Error('Structured chat is unavailable for this harness or mode; terminal fallback requires localShell.')
+      // SESSAO.PROVISIONAMENTO-VISIVEL — a web/background spawn that will not run structured says WHY, every time.
+      const fresh = !req.structured?.resumeId && !req.structured?.forkOf
+      const noted = (why: NotStructuredWhy | null, r: SpawnRoute, detail?: string) => {
+        provisionNote({ route: r, ...(why ? { fallbackReason: detail ? `${why}: ${detail}` : why } : {}) })
+        provisionMark('route', why ? `${r} (${why}${detail ? `: ${detail}` : ''})` : r)
+        if (why && why !== 'flag-off' && why !== 'engine-absent') console.warn(`[sessions] ${origin ?? 'terminal'} spawn ${req.id} (${harness}) will not run structured: ${why}${detail ? ` — ${detail}` : ''}; route ${r}`)
+      }
+      const engineAbsent = wantsStructured && reg === null ? await (provider.engineAbsent?.() ?? Promise.resolve(null)).catch(() => null) : null
+      const engineFailure = engineAbsent === 'load-failed' || engineAbsent === 'api-mismatch' ? `Structured engine could not load (${redactSecrets(engineAbsent)}).` : ''
+      let why = route === 'structured' ? null : whyNotStructured({
+        flagOn, ...(origin ? { origin } : {}), harness,
+        engineLoaded: reg !== null,
+        engineAbsent,
+        driver: reg && harness ? reg.driverFor(harness) : null,
+        ...(mode ? { mode } : {}),
+        ...(startModes ? { startModes } : {}),
+      })
+      noted(why, route, engineAbsent ?? undefined)
+      let fallback: import('./types').ProvisionFallback | undefined
+      const fallbackOf = (reason: 'no-engine' | 'refused', firstRefusal: string, secondRefusal?: string): import('./types').ProvisionFallback => ({
+        reason, firstRefusal, ...(secondRefusal ? { secondRefusal } : {}), at: new Date().toISOString(),
+        en: `Chat could not start (${firstRefusal}${secondRefusal ? `; ${secondRefusal}` : ''}). The session opened in the terminal instead.`,
+        pt: `O chat não pôde iniciar (${firstRefusal}${secondRefusal ? `; ${secondRefusal}` : ''}). A sessão foi aberta no terminal.`,
+      })
+      // The production engine loader caches failures; another lookup cannot recover it.
+      if (why === 'no-engine' && origin === 'web' && fresh && harness) fallback = fallbackOf('no-engine', engineAbsent ?? 'engine unavailable')
+      if ((!profileShell() || req.localShell === false) && route !== 'structured' && !fallback) throw new Error(`Structured chat is unavailable for this harness or mode; terminal fallback requires localShell.${engineFailure ? ` ${engineFailure}` : ''}`)
       // A FORK is never "the same request, the usual way": the TUI spawn knows nothing of it and would open a fresh
       // conversation. It goes only to a structured driver whose declaration offers `fork`; every other road — no such
       // route, an engine older than 1.18 (its declaration has no `fork`), a refused start — is a notice, not a fallback.
@@ -644,16 +689,43 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
         throw forkUnavailableNotice(harness)
       }
       if (route !== 'tmux' && harness) {
+        refusals.delete(req.id)
         if (await startVia(req, route, harness, reg ?? acpAsStructured(acp!), acp)) return {}
-        if (harness === 'hermes') throw new Error(HERMES_STRUCTURED_ONLY_NOTICE)
-        // A refused structured start: the same request, the usual way.
+        const detail = refusals.get(req.id)
+        refusals.delete(req.id)
+        noted('refused', 'tmux', detail)
+        if (origin === 'web' && fresh) {
+          provisionMark('retry', `refused: ${detail ?? 'unknown'}`)
+          if (await startVia(req, route, harness, reg ?? acpAsStructured(acp!), acp)) { refusals.delete(req.id); provisionNote({ route, fallbackReason: undefined }); return {} }
+          const second = refusals.get(req.id)
+          refusals.delete(req.id)
+          fallback = fallbackOf('refused', detail ?? 'start failed', second)
+          noted('refused', 'tmux', second)
+        }
+        if (harness === 'hermes') {
+          const reason = fallback ? [fallback.firstRefusal, fallback.secondRefusal].filter(Boolean).join('; ') : detail ?? 'start failed'
+          throw new SessionNotice(`${HERMES_STRUCTURED_ONLY_NOTICE} ${reason}`, `O Hermes funciona apenas como chat estruturado (ACP); abra e responda pela página de sessões do aplicativo web. ${reason}`)
+        }
+        if (req.modeNeedsProtocol) throw new Error(`${modeNeedsProtocolSentence(harness, req.modeNeedsProtocol)} ${fallback ? [fallback.firstRefusal, fallback.secondRefusal].filter(Boolean).join('; ') : detail ?? 'start failed'}`)
       }
-      if (!profileShell() || req.localShell === false) throw new Error('Structured chat is unavailable for this harness or mode; terminal fallback requires localShell.')
-      if (harness === 'hermes') throw new Error(HERMES_STRUCTURED_ONLY_NOTICE)
+      if (harness === 'hermes') {
+        if (engineFailure) throw new SessionNotice(`${HERMES_STRUCTURED_ONLY_NOTICE} ${engineFailure}`, `O Hermes funciona apenas como chat estruturado (ACP); abra e responda pela página de sessões do aplicativo web. O motor estruturado não carregou (${engineAbsent}).`)
+        throw new Error(HERMES_STRUCTURED_ONLY_NOTICE)
+      }
       // MODE.EVERYWHERE — the TUI argv cannot carry this mode (its CLI has no flag for it): refused in a
       // sentence, never started in another mode than the one asked for.
-      if (req.modeNeedsProtocol) throw new Error(modeNeedsProtocolSentence(harness, req.modeNeedsProtocol))
-      return spawnTerminal(req)
+      if (req.modeNeedsProtocol) throw new Error(`${modeNeedsProtocolSentence(harness, req.modeNeedsProtocol)}${engineFailure ? ` ${engineFailure}` : ''}`)
+      let result: Awaited<ReturnType<SessionBackend['spawn']>>
+      try { result = await spawnTerminal(req) } catch (e) {
+        if (!fallback) throw e
+        const terminal = e instanceof Error ? e.message : String(e)
+        throw new SessionNotice(`Structured start failed (${fallback.firstRefusal}${fallback.secondRefusal ? `; ${fallback.secondRefusal}` : ''}); terminal start failed (${terminal}).`, `O início estruturado falhou (${fallback.firstRefusal}${fallback.secondRefusal ? `; ${fallback.secondRefusal}` : ''}); o terminal também falhou (${terminal}).`)
+      }
+      if (fallback) {
+        try { await provider.onProvisionFallback?.(req.id, fallback) }
+        catch (e) { console.warn(`[sessions] could not record provisioning fallback for ${req.id}: ${redactSecrets(e instanceof Error ? e.message : String(e))}`) }
+      }
+      return result
     },
     async list() {
       if (reattaching) await reattaching

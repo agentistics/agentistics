@@ -37,7 +37,7 @@ import type { ProjectSearchResult, SpawnSessionResult, SpawnSessionRequest } fro
 import { sessionRunning } from '@agentistics/tui/control/session-dimensions'
 import { fleetRow, type FleetActionRequest, type FleetRow } from './fleet-row'
 import { planFleetSpawn, type FleetSpawnBody } from './fleet-spawn'
-import { isAccountRefusal, spawnAccountMessage, type SpawnAccountRefusal } from './spawn-account'
+import { isAccountRefusal, type SpawnAccountRefusal } from './spawn-account'
 import type { AdmissionRefusal } from './spawn-admission'
 import { arrangeFleet, type FleetArrangement, type FleetViewRequest } from './fleet-arrange'
 import { markFleetPhase, timeFleetPhase } from './fleet-profile'
@@ -67,6 +67,7 @@ import type { ManagedSession } from './types'
 import { computeHandoffWhy, findHandoffFile, HANDOFF_RAMP_CALLS, hintCandidates, isLeaderRow, sendHandoffHints, type HandoffHintRow } from './handoff-hint'
 import { startFailureSentence } from './account-switch'
 import { harnessOutOfScope, type RuntimeProfile, type Services } from '../runtime-profile'
+import { provisionMark, withProvisionTrace } from './provision-trace'
 
 // The REQUEST shape lives in the leaf `fleet-row.ts` so `index.ts` can name it without naming
 // this module — see the note there.
@@ -1597,6 +1598,19 @@ export async function runFleetSpawn(
   /** In-process only (never read from a request body): engine-api 1.31 — the OWNER's own session an engine opens, see `SpawnSessionRequest.ownerSession`. */
   extra?: { ownerSession?: SpawnSessionRequest['ownerSession']; localShell?: boolean; services?: Services; profile?: RuntimeProfile },
 ): Promise<FleetSpawnResponse> {
+  // SESSAO.PROVISIONAMENTO-VISIVEL — every browser spawn is timed step by step (`provision-trace.ts`).
+  return withProvisionTrace(
+    { origin: 'web', ...(typeof body.harness === 'string' ? { harness: body.harness } : {}) },
+    () => runFleetSpawnTraced(lang, body, extra),
+    out => out.ok,
+  )
+}
+
+async function runFleetSpawnTraced(
+  lang: CliLang,
+  body: FleetSpawnBody,
+  extra?: { ownerSession?: SpawnSessionRequest['ownerSession']; localShell?: boolean; services?: Services; profile?: RuntimeProfile },
+): Promise<FleetSpawnResponse> {
   const s = controlStrings(lang)
   // E-PUB-1: the runtime's harness list gates EVERY start (`/api/fleet/new`, Nay, a hand-off), at the
   // one function they all pass through — the route checks it too, this is the layer that cannot be skipped.
@@ -1636,6 +1650,7 @@ export async function runFleetSpawn(
   }
   const asked = HARNESS_ORDER.filter(h => h === body.harness && body.account === undefined)
   const decision = planFleetSpawn(body, await host.startableHarnesses(), await spawnAccountContext(asked))
+  provisionMark('account', 'harnesses + account context')
   // A harness refused as unknown because the host's PATH reaches NO assistant at all is the PATH's
   // fault, and "no spawn spec for it here" would send someone looking for a bug in agentop.
   const blindNotice = !decision.ok && decision.reason === 'unknown_harness' ? host.harnessNotice?.() : undefined
@@ -1649,7 +1664,7 @@ export async function runFleetSpawn(
       : decision.reason === 'unknown_effort' ? s.spawnUnknownEffort(detail)
       : decision.reason === 'unknown_mode' ? s.spawnUnknownMode(detail)
       : decision.reason === 'bad_away' ? (lang === 'pt' ? `"away" aceita true, false ou "inherit", não "${detail}".` : `"away" takes true, false or "inherit", not "${detail}".`)
-      : isAccountRefusal(decision.reason) ? spawnAccountMessage(decision.reason, detail, lang === 'pt' ? 'pt' : 'en')
+      : isAccountRefusal(decision.reason) ? await (await import('./spawn-account-io')).spawnRefusalText({ reason: decision.reason, detail, lang: lang === 'pt' ? 'pt' : 'en', agentCaller: body.callerVerified === true, harness: body.harness as HarnessId })
       : s.spawnModelUnsupported(detail)
     return { ok: false, message, ...(isAccountRefusal(decision.reason) ? { code: decision.reason } : {}) }
   }

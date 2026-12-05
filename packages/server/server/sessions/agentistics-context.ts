@@ -11,7 +11,7 @@
 
 import { flowLines } from '../briefing-flow'
 export { flowLines }
-import { awayActive, awayBriefingLines, HARNESS_ORDER, roleLine, type AwayState } from '@agentistics/core'
+import { awayActive, awayBriefingLines, HARNESS_ORDER, leaderRulesText, roleLine, type AwayState } from '@agentistics/core'
 import { HANDOFF_TAKEOVER_LINE } from './handoff-template'
 import { briefingText, PLAN_LIMITS_TOOL } from '../briefing'
 
@@ -175,6 +175,8 @@ export function contextText(i: ContextInput): string {
     briefingText(i.lang ?? 'en', { planLimitsAvailable: planLimits && !worker, away }),
     ...(i.packsBriefing ? [i.packsBriefing[i.lang === 'pt' ? 'pt' : 'en']] : []),
     roleLine(i.role),
+    // The leader's mandatory rules, once; a session with no role yet may become leader and gets them up front.
+    ...(planLimits && !worker ? [i.role === 'leader' ? leaderRulesText() : `If you are or become the leader. ${leaderRulesText()}`] : []),
     ...awayBriefingLines(i.away, i.role, now, { planLimitsInBriefing: planLimits, ruleInBriefing: true, lang: i.lang }),
     ...flowLines(i.lang ?? 'en', i.role, !!i.taskId),
   ]
