@@ -16,7 +16,7 @@ import { ConfirmModal } from '../../pages/settings/primitives'
 import { elapsedMs, formatClock, isApplePlatform, recordShortcutLabel } from '../../lib/voiceRecorder'
 import type { VoiceRecorder, VoiceMode } from '../../lib/voiceTypes'
 import { enterSends } from '../../lib/composerEnter'
-import { chatOnScreen } from '../../lib/useVoiceRecorder'
+import { chatOnScreen } from '../../lib/chatOnScreen'
 
 export function VoiceButton({ voice, disabled, pt }: { voice: VoiceRecorder; disabled: boolean; pt: boolean }) {
   const label = pt ? 'Voz: ditado ou áudio' : 'Voice: dictation or audio'
