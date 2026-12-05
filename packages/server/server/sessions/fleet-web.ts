@@ -66,6 +66,7 @@ import type { SessionSnapshot } from './sessions-host'
 import type { ManagedSession } from './types'
 import { computeHandoffWhy, findHandoffFile, HANDOFF_RAMP_CALLS, hintCandidates, isLeaderRow, sendHandoffHints, type HandoffHintRow } from './handoff-hint'
 import { startFailureSentence } from './account-switch'
+import { provisionMark, withProvisionTrace } from './provision-trace'
 
 // The REQUEST shape lives in the leaf `fleet-row.ts` so `index.ts` can name it without naming
 // this module — see the note there.
@@ -1584,6 +1585,19 @@ export async function runFleetSpawn(
   /** In-process only (never read from a request body): engine-api 1.31 — the OWNER's own session an engine opens, see `SpawnSessionRequest.ownerSession`. */
   extra?: { ownerSession?: SpawnSessionRequest['ownerSession']; localShell?: boolean },
 ): Promise<FleetSpawnResponse> {
+  // SESSAO.PROVISIONAMENTO-VISIVEL — every browser spawn is timed step by step (`provision-trace.ts`).
+  return withProvisionTrace(
+    { origin: 'web', ...(typeof body.harness === 'string' ? { harness: body.harness } : {}) },
+    () => runFleetSpawnTraced(lang, body, extra),
+    out => out.ok,
+  )
+}
+
+async function runFleetSpawnTraced(
+  lang: CliLang,
+  body: FleetSpawnBody,
+  extra?: { ownerSession?: SpawnSessionRequest['ownerSession']; localShell?: boolean },
+): Promise<FleetSpawnResponse> {
   const s = controlStrings(lang)
   const host = await hostFor(lang)
   if (!host.spawnSession || !host.startableHarnesses) return { ok: false, message: s.sessionsNoHost }
@@ -1612,6 +1626,7 @@ export async function runFleetSpawn(
   }
   const asked = HARNESS_ORDER.filter(h => h === body.harness && body.account === undefined)
   const decision = planFleetSpawn(body, await host.startableHarnesses(), await spawnAccountContext(asked))
+  provisionMark('account', 'harnesses + account context')
   // A harness refused as unknown because the host's PATH reaches NO assistant at all is the PATH's
   // fault, and "no spawn spec for it here" would send someone looking for a bug in agentop.
   const blindNotice = !decision.ok && decision.reason === 'unknown_harness' ? host.harnessNotice?.() : undefined

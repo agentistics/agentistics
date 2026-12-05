@@ -222,6 +222,16 @@ export type SpawnPlanResult =
   | { ok: false; error: SpawnPlanError }
 
 /** What the backend is asked to host. Harness-agnostic by construction. */
+/** Stable provisioning fallback record shared with the session fleet and the future stepper. */
+export interface ProvisionFallback {
+  reason: 'no-engine' | 'refused'
+  firstRefusal: string
+  secondRefusal?: string
+  at: string
+  en: string
+  pt: string
+}
+
 export interface BackendSpawn {
   /** Server-only transport policy, retained for recovery: false forbids terminal fallback. */
   localShell?: boolean
@@ -345,6 +355,7 @@ export interface RetireRequest {
 
 /** One session as the PRODUCT sees it. Persisted; the backend knows none of this. */
 export interface ManagedSession {
+  provisionFallback?: ProvisionFallback
   id: string
   harness: HarnessId
   cwd: string

@@ -105,6 +105,7 @@ export function conversationOwnedElsewhere(
 const warnedRefusals = new RefusalLog()
 
 export interface SessionPatch {
+  provisionFallback?: import('./types').ProvisionFallback
   spawnConfiguration?: import('./spawn-configuration').SpawnConfiguration
   leader?: boolean
   /** Last confirmed handoff prompt delivery (manual or automatic). */
@@ -289,6 +290,7 @@ function sanitize(raw: unknown): ManagedSession | null {
       : {}),
     // The notice mark (SESSAO.AVISO-NA-THREAD). Missing here, the first heartbeat rewrite would drop it.
     ...sanitizeLastMessage(s.lastMessage),
+    ...sanitizeProvisionFallback(s.provisionFallback),
     ...(sanitizeQueuedNotices(s.queuedNotices).length > 0 ? { queuedNotices: sanitizeQueuedNotices(s.queuedNotices) } : {}),
     ...(typeof s.structuredDriver === 'string' && s.structuredDriver ? { structuredDriver: s.structuredDriver } : {}),
     // Per-session autonomous mode. Missing here, a flag set at spawn or by the switch was wiped by the
@@ -308,6 +310,13 @@ function sanitize(raw: unknown): ManagedSession | null {
 }
 
 /** The notice mark, only with a parseable `at` and string extras: this is a hand-editable file. */
+function sanitizeProvisionFallback(raw: unknown): { provisionFallback?: import('./types').ProvisionFallback } {
+  if (!raw || typeof raw !== 'object') return {}
+  const f = raw as Record<string, unknown>
+  if ((f.reason !== 'refused' && f.reason !== 'no-engine') || typeof f.firstRefusal !== 'string' || typeof f.at !== 'string' || typeof f.en !== 'string' || typeof f.pt !== 'string') return {}
+  return { provisionFallback: { reason: f.reason, firstRefusal: f.firstRefusal, ...(typeof f.secondRefusal === 'string' ? { secondRefusal: f.secondRefusal } : {}), at: f.at, en: f.en, pt: f.pt } }
+}
+
 function sanitizeLastMessage(raw: unknown): { lastMessage?: { at: string; from?: string; kind?: string } } {
   const m = raw as { at?: unknown; from?: unknown; kind?: unknown } | null | undefined
   if (!m || typeof m !== 'object' || typeof m.at !== 'string' || !Number.isFinite(Date.parse(m.at))) return {}
@@ -653,7 +662,20 @@ const defaultRegistry = withIdentityPreferences(createSessionRegistry(MANAGED_SE
   },
 })
 
-export const readRegistry = (): Promise<ManagedSession[]> => defaultRegistry.read()
+// Keep a fallback visible to this process when its disk write failed. It remains volatile and is
+// discarded when the row is removed or a subsequent persistence succeeds.
+const volatileProvisionFallbacks = new Map<string, NonNullable<ManagedSession['provisionFallback']>>()
+export function rememberProvisionFallback(id: string, value: NonNullable<ManagedSession['provisionFallback']> | null): void {
+  if (value) volatileProvisionFallbacks.set(id, value)
+  else volatileProvisionFallbacks.delete(id)
+}
+export function overlayProvisionFallbacks(rows: ManagedSession[]): ManagedSession[] {
+  return rows.map(row => {
+    const fallback = volatileProvisionFallbacks.get(row.id)
+    return fallback ? { ...row, provisionFallback: fallback } : row
+  })
+}
+export const readRegistry = async (): Promise<ManagedSession[]> => overlayProvisionFallbacks(await defaultRegistry.read())
 /** True when the persisted fleet document exists but cannot be parsed safely. */
 export async function registryUnreadable(file = MANAGED_SESSIONS_FILE): Promise<boolean> {
   try {
@@ -666,7 +688,7 @@ export async function registryUnreadable(file = MANAGED_SESSIONS_FILE): Promise<
 }
 export const adoptSessionRecords = (rs: readonly ManagedSession[]): Promise<void> => defaultRegistry.adopt(rs)
 export const addSession = (s: ManagedSession): Promise<void> => defaultRegistry.add(s)
-export const removeSession = (id: string): Promise<void> => defaultRegistry.remove(id)
+export const removeSession = async (id: string): Promise<void> => { await defaultRegistry.remove(id); rememberProvisionFallback(id, null) }
 export const queueSessionNotice = (id: string, notice: { header: string; body: string }): Promise<boolean> => defaultRegistry.queueNotice(id, notice)
 export const dropSessionNotices = (qids: ReadonlySet<string>): Promise<void> => defaultRegistry.dropNotices(qids)
 export const patchSession = (

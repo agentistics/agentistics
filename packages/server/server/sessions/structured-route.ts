@@ -97,6 +97,44 @@ export function routeSpawn(i: RouteInput): SpawnRoute {
 }
 
 /**
+ * SESSAO.PROVISIONAMENTO-VISIVEL — why a spawn did NOT take the structured road. `null` = it did (or it was never
+ * asked to: a terminal-born spawn is a TUI by definition). Every other answer is a fact about THIS machine that a
+ * person can act on, and it is logged on every spawn and carried by the provisioning trace.
+ */
+export type NotStructuredWhy =
+  | 'flag-off'      // the `adapter-chat` flag is off here: web sessions are a TUI by design
+  | 'no-engine'     // the engine (and with it every structured driver) FAILED to load: a broken install, a contract mismatch
+  | 'engine-absent' // no engine by design (community build, switched off, or no structured drivers): web sessions are a TUI
+  | 'no-driver'     // the engine loaded and has no ready driver for this harness
+  | 'route-off'     // `STRUCTURED_ROUTE_OFF` switches this harness's driver off
+  | 'mode'          // the driver cannot START in the asked mode; the TUI carries it
+  | 'refused'       // the driver was asked and refused the start
+
+export function whyNotStructured(i: {
+  flagOn: boolean
+  origin?: SpawnOrigin
+  harness: HarnessId | null
+  /** `provider.structured()` (or the ACP fallback) answered at all. */
+  engineLoaded: boolean
+  /** Why the engine is absent, when it is (`EngineStatus.reason`). `community-build` and `disabled` are by design. */
+  engineAbsent?: string | null
+  /** The driver the engine names for this harness BEFORE `STRUCTURED_ROUTE_OFF` is applied. */
+  driver: StructuredDriverId | null
+  mode?: CanonicalMode
+  startModes?: readonly CanonicalMode[]
+}): NotStructuredWhy | null {
+  if (!i.harness || !structuredOrigin(i.origin)) return null
+  if (!i.flagOn) return 'flag-off'
+  // Only a load that FAILED is a fault; a build without an engine, an engine switched off, an engine with no structured
+  // drivers or a reason nobody stated is the by-design TUI road.
+  if (!i.engineLoaded) return i.engineAbsent === 'load-failed' || i.engineAbsent === 'api-mismatch' ? 'no-engine' : 'engine-absent'
+  if (!i.driver) return 'no-driver'
+  if (!routableDriver(i.harness, i.driver)) return 'route-off'
+  if (!modeRoutable(i.mode, i.startModes)) return 'mode'
+  return null
+}
+
+/**
  * PURE. The origin a REOPEN routes as. A reopen starts a NEW process for a conversation whose old one is
  * gone, so there is no TUI to turn into anything: the browser's reopen is `web`, and one nobody attaches
  * to is `background` (`spawnOriginOf`). Only a reopen a person ATTACHES to in a terminal is a TUI.

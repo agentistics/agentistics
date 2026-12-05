@@ -155,6 +155,7 @@ export function toControlSession(
         ? s.sessConversationLost(harness)
         : undefined
   return {
+    ...(v.provisionFallback ? { provisionFallback: v.provisionFallback } : {}),
     id: v.id,
     title: picked.title,
     // Said only where the two sources DISAGREE — `other` is absent otherwise, so an ordinary row

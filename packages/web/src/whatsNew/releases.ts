@@ -35,6 +35,9 @@ export const RELEASES: Record<string, ReleaseNotes> = {
       en: 'A key pasted once serves both assistants, stays encrypted in the vault, and every connection shows whether it works. Assistants can connect providers too, using only a key from the vault.',
     }],
     fixes: [{
+      pt: 'Criar uma sessão de chat ficou cerca de 5 segundos mais rápido. Se o chat não iniciar, o Agentistics tenta novamente e abre pelo terminal quando possível, guardando o motivo.',
+      en: 'Creating a chat session is about 5 seconds faster. If chat does not start, Agentistics retries and opens the terminal when possible, recording the reason.',
+    }, {
       pt: 'Avisos de andamento entre sessões não se perdem nem acordam quem está parado: ficam guardados e chegam juntos na próxima mensagem. A reação a um aviso fica dentro do próprio aviso.',
       en: 'Progress notices between sessions are no longer lost and no longer wake an idle one: they are held and arrive together with its next message. The reaction to a notice sits inside the notice itself.',
     }, {
