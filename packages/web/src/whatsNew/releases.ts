@@ -44,8 +44,8 @@ export const RELEASES: Record<string, ReleaseNotes> = {
       pt: 'Líderes em OpenCode, Codex, Copilot e Hermes seguem as mesmas regras do Claude: escolhem uma conta ou assistente com folga, abrem sessões visíveis e, quando uma conta está desligada para agentes, já veem as outras opções.',
       en: 'Leaders on OpenCode, Codex, Copilot and Hermes follow the same rules as on Claude: they pick an account or assistant with room, open visible sessions and, when an account is off for agents, see the other options.',
     }, {
-      pt: 'Algumas mensagens de erro ficaram mais claras.',
-      en: 'Some error messages are clearer.',
+      pt: 'Algumas mensagens de erro ficaram mais claras, e há melhorias de confiabilidade.',
+      en: 'Some error messages are clearer, with general reliability improvements.',
     }],
   },
   '2.252.0': {
