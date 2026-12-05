@@ -20,6 +20,7 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.253.0': { features: [], fixes: [{ pt: 'Quando a atualização falha, a tela mostra o motivo e o próximo passo, inclusive depois de recarregar.', en: 'When an update fails, the screen shows the reason and next step, including after a reload.' }] },
   '2.251.0': {
     features: [{
       pt: 'Mensagem de voz agora tem um som curto quando a gravação começa e outro quando o áudio é enviado direto; segue a opção de efeitos sonoros e o volume.',

@@ -15,9 +15,47 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { RotateCw, X } from 'lucide-react'
 import type { Lang } from '@agentistics/core'
 import { PHRASE_ROTATE_MS, pickPhrase, ut, versionSeed } from '../lib/updateI18n'
-import { dismissFlow, startUpgrade, useUpgradeFlow } from '../lib/upgradeFlow'
+import { dismissFlow, restoreFailedUpgrade, startUpgrade, useUpgradeFlow } from '../lib/upgradeFlow'
 import { prefersReducedMotion } from '../lib/nayNotifyAnim'
 import { StageText, canvasStyle, titleText, useRunScene, useStageRefs } from './UpdateStage'
+
+const sentence = (text: string) => /[.!?…]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`
+
+/** The updater's detailed diagnostics are in English; give the step in the selected language too.
+ *  The page's OWN sentences (`local`) are complete and are never attributed to the updater. */
+export function failureReason(lang: Lang, reason: string | null, source: 'updater' | 'local' = 'updater'): string {
+  if (!reason) return ut(lang, 'loader.reason_unknown')
+  if (source === 'local') return sentence(reason)
+  if (lang !== 'pt') return sentence(`The updater reported an error: ${reason}`)
+  const r = reason.toLowerCase()
+  const label = /permission|eacces|eperm/.test(r) ? 'Permissão negada'
+    : /another update/.test(r) ? 'Já existe outra atualização em andamento'
+    : /download/.test(r) ? 'Falha no download'
+    : /version check/.test(r) ? 'Falha ao consultar a versão'
+    : /unsupported platform/.test(r) ? 'Plataforma não suportada'
+    : /restart|server|launchctl/.test(r) ? 'Falha ao reiniciar ou confirmar o servidor'
+    : /binary|install|write|back up/.test(r) ? 'Falha ao verificar ou trocar o aplicativo'
+    : 'O atualizador informou um erro'
+  return sentence(`${label}: ${reason}`)
+}
+
+/** Reason, then the next step, then what stays true meanwhile. */
+function failureText(lang: Lang, flow: { phase: string; message: string | null; source?: 'updater' | 'local'; restartReady?: boolean }): string {
+  const reason = failureReason(lang, flow.message, flow.source)
+  if (flow.restartReady) return `${reason} ${ut(lang, 'loader.restart_body')}`
+  if (flow.phase === 'timeout') return `${reason} ${ut(lang, 'loader.timeout_body')}`
+  // The generic "try again" is already the body's last sentence; only a specific step is added.
+  const action = failureAction(lang, flow.message)
+  const step = action === ut(lang, 'loader.failure_action') ? '' : `${action} `
+  return `${reason} ${step}${ut(lang, 'loader.failed_body')}`
+}
+
+export function failureAction(lang: Lang, reason: string | null): string {
+  const r = reason?.toLowerCase() ?? ''
+  return ut(lang, /permission|eacces|eperm/.test(r) ? 'loader.action_permission'
+    : /download|version check/.test(r) ? 'loader.action_network'
+    : /unsupported platform/.test(r) ? 'loader.action_platform' : 'loader.failure_action')
+}
 
 export function UpgradeOverlay({ lang, isMobile }: { lang: Lang; isMobile: boolean }) {
   const flow = useUpgradeFlow()
@@ -33,6 +71,7 @@ export function UpgradeOverlay({ lang, isMobile }: { lang: Lang; isMobile: boole
   // "Restart now" asks first: it takes the app offline for a few seconds (owner rule — a notice
   // offers the action itself, behind a confirmation).
   const [confirming, setConfirming] = useState(false)
+  useEffect(() => { void restoreFailedUpgrade(lang === 'pt' ? 'pt' : 'en') }, [])
   useEffect(() => { if (!stopped) setConfirming(false) }, [stopped])
 
   // A new line every few seconds while a step lasts; a new step starts its own pool from the top.
@@ -73,9 +112,7 @@ export function UpgradeOverlay({ lang, isMobile }: { lang: Lang; isMobile: boole
             <p style={{ fontSize: 13, color: '#cbd5e1', margin: '0 0 16px', lineHeight: 1.6 }}>
               {confirming
                 ? ut(lang, 'loader.restart_confirm')
-                : flow.restartReady
-                  ? ut(lang, 'loader.restart_body')
-                  : flow.message ?? ut(lang, flow.phase === 'failed' ? 'loader.failed_body' : 'loader.timeout_body')}
+                : failureText(lang, flow)}
             </p>
             <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}>
               {confirming ? (
