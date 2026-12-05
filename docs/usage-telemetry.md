@@ -31,9 +31,16 @@ only counts by closed harness/model family leave the machine. Custom or unknown 
 `outro`. The receiver's ten-field v1 schema and 8192-byte cap are enforced. If all catalogue
 counters cannot fit, sorted feature keys are included up to the cap; this is a coverage limit
 for unusually broad usage days. Failed uploads remain pending. Successful uploads mark that
-closed local batch as sent within the seven-day retention window. No current-day payload is sent.
+closed local batch as sent within the seven-day retention window.
 
-Preferences offers the exact closed-day payload preview, identity rotation, and deletion of sent
+The current UTC day is also sent, as a partial day: at every tick and, between ticks, hourly (what is
+already counted; no history rebuild, so harness counts are as of the last six-hour capture). The
+receiver replaces `(day, id)` on every resend. One hourly timer drives both (every sixth firing is the
+full tick), and a firing that finds a run in progress is skipped. A partial send never marks the day
+sent, has no short retry (the retry offers closed days only), and obeys the same gates (including nothing on the notice day). Once the day closes it is sent
+once as final.
+
+Preferences offers the exact payload preview (pending closed days and today), identity rotation, and deletion of sent
 data. Rotation discards pending local usage. Deletion calls the receiver with the existing random
 id and rotates only on success; failure keeps the id for retry. Turning off clears pending usage.
 Ping sends and privacy controls share an identity lock so an in-flight ping cannot restore an old id.

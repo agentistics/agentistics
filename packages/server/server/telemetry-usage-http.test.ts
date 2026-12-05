@@ -27,7 +27,9 @@ for (const enabled of [true, false]) test(`HTTP tracking of three routes; flag $
       const day = Object.values(JSON.parse(text).days)[0] as any
       expect(day.features).toEqual({ 'web.rota.inicio': 1, 'web.rota.sessoes.detalhe': 1, 'web.rota.tarefas': 1 })
       expect(text).not.toContain('private-id')
-      expect((await (await fetch(`${base}/api/telemetry/usage`)).json()).pending).toEqual([])
+      // The preview shows today's partial day; no closed day is waiting, and nothing leaves on the notice day.
+      expect((await (await fetch(`${base}/api/telemetry/usage`)).json()).pending.map((p: { day: string }) => p.day)).toEqual([new Date().toISOString().slice(0, 10)])
+      expect(await store.sendToday()).toBe(false)
       expect(await store.sendClosedDays()).toBe(0)
       prefs.telemetryEnabled = false; await store.clear()
     }

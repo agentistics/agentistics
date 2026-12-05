@@ -9,6 +9,7 @@ import {
 import { AGENTISTICS_DATA_DIR } from './config'
 import { readPreferences } from './preferences'
 import { CURRENT_VERSION } from './version'
+import { failureCategory } from './telemetry-tick'
 
 export const TELEMETRY_URL = process.env.AGENTISTICS_TELEMETRY_URL ?? 'https://telemetry.agentistics.com.br/v1/ping'
 export const TELEMETRY_STATE_FILE = join(AGENTISTICS_DATA_DIR, 'telemetry.json')
@@ -90,6 +91,10 @@ export interface UsageTelemetry extends UsageControls {
   path: string
   captureHarness(sessions: readonly SessionMeta[]): Promise<void>
   sendClosedDays(): Promise<number>
+  /** The current UTC day as it stands: the receiver replaces it on every resend, and it is never marked sent. */
+  sendToday(): Promise<boolean>
+  /** Closed days still waiting to be accepted. */
+  pendingClosed(): Promise<number>
   clear(): Promise<void>
 }
 /**
@@ -128,7 +133,19 @@ export function createUsageTelemetry(options: UsageOptions = {}): UsageTelemetry
   }
   const payload = (day: string, days: UsageDays, id: string): UsagePayload => usagePayload(day, days[day]!, id, options.version ?? CURRENT_VERSION, process.platform)
   const usageUrl = (suffix: string) => { const url = new URL(env.AGENTISTICS_TELEMETRY_URL ?? TELEMETRY_URL); url.pathname = suffix; return url }
-  const pendingDays = (days: UsageDays) => Object.keys(days).filter(d => d < utcDay(clock()) && !days[d]!.sent).sort()
+  // A closed day already sent can become pending again: a late harness capture drops `sent` (`addUsageHarness`), and
+  // it is resent on purpose, since the receiver replaces `(day, id)` and the newer figures correct the day.
+  const pendingDays =(days: UsageDays) => Object.keys(days).filter(d => d < utcDay(clock()) && !days[d]!.sent).sort()
+  /** Nothing leaves on the day the notice was seen, closed or partial. */
+  const mayUpload = async () => await enabled() && utcDay(new Date((await prefs()).usageNoticeSeenAt!)) < utcDay(clock())
+  /** `null` when the receiver accepted it, else a fixed category: never the body, the id, a URL or the error's own words. */
+  const post = async (body: UsagePayload): Promise<string | null> => {
+    try {
+      const response = await (options.fetchFn ?? fetch)(usageUrl('/v1/usage'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(5000) })
+      return response.ok ? null : failureCategory({ status: response.status })
+      // Only `fetch` can throw here, so anything that is not a timeout is the network.
+    } catch (err) { return failureCategory(err) === 'timeout' ? 'timeout' : 'network' }
+  }
   return {
     path,
     captureHarness(sessions) {
@@ -150,24 +167,35 @@ export function createUsageTelemetry(options: UsageOptions = {}): UsageTelemetry
     preview() {
       return serial(async () => {
         if (!await enabled()) return []
-        const days = await load(), state = await ensureTelemetryId(statePath)
-        return pendingDays(days).map(d => payload(d, days, state.id))
+        const days = await load(), state = await ensureTelemetryId(statePath), today = utcDay(clock())
+        return [...pendingDays(days), ...(days[today] ? [today] : [])].map(d => payload(d, days, state.id))
+      })
+    },
+    pendingClosed() {
+      return serial(async () => await enabled() ? pendingDays(await load()).length : 0)
+    },
+    sendToday() {
+      return serial(async () => {
+        if (!await mayUpload()) return false
+        const days = await load(), today = utcDay(clock())
+        if (!days[today]) return false
+        const failure = await post(payload(today, days, (await ensureTelemetryId(statePath)).id))
+        if (failure) (options.log ?? console.warn)(`[telemetry] usage partial send failed: ${failure}`)
+        return !failure
       })
     },
     sendClosedDays() {
       return serial(async () => {
-        if (!await enabled()) return 0
-        if (utcDay(new Date((await prefs()).usageNoticeSeenAt!)) >= utcDay(clock())) return 0
+        if (!await mayUpload()) return 0
         const days = await load(), state = await ensureTelemetryId(statePath)
         let sent = 0
-        // One line per run, and only the status or the error's kind: never the body, the id or a URL.
+        // One line per run.
         let failure: string | undefined
         for (const day of pendingDays(days)) {
           if (!await enabled()) return sent
-          try {
-            const response = await (options.fetchFn ?? fetch)(usageUrl('/v1/usage'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload(day, days, state.id)), signal: AbortSignal.timeout(5000) })
-            if (response.ok) { days[day]!.sent = true; sent++ } else failure = `HTTP ${response.status}`
-          } catch (err) { failure = err instanceof Error || err instanceof DOMException ? err.name : 'unknown error' }
+          const refused = await post(payload(day, days, state.id))
+          if (refused) failure = refused
+          else { days[day]!.sent = true; sent++ }
         }
         if (failure) (options.log ?? console.warn)(`[telemetry] usage send failed: ${failure}; will retry`)
         await save(days); return sent

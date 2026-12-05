@@ -288,7 +288,7 @@ const server = new Server(
 );
 
 const TOOLS: Tool[] = [
-  { name: 'agentistics_telemetry_usage', description: 'See exactly the closed anonymous daily payloads pending upload. No prompts, paths or session ids.', inputSchema: { type: 'object', properties: {} } },
+  { name: 'agentistics_telemetry_usage', description: 'See exactly the anonymous daily payloads that will be uploaded (pending closed days and today so far). No prompts, paths or session ids.', inputSchema: { type: 'object', properties: {} } },
   { name: 'agentistics_telemetry_track', description: 'Record closed-catalogue feature counts locally, only after the person has seen the usage notice.', inputSchema: { type: 'object', properties: { events: { type: 'array', maxItems: 100, items: { type: 'object', properties: { name: { type: 'string' }, surface: { enum: ['web','tui','cli','vscode','agente'] }, count: { type: 'integer', minimum: 1, maximum: 10000 } }, required: ['name','surface'] } } }, required: ['events'] } },
   { name: 'agentistics_telemetry_notice', description: 'Owner-only UI acknowledgement. Never call on behalf of a person who has not actually read the notice.', inputSchema: { type: 'object', properties: {} } },
   { name: 'agentistics_telemetry_rotate', description: 'Replace the anonymous install id; discards pending counts. Requires owner approval.', inputSchema: { type: 'object', properties: {} } },
