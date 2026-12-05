@@ -9,6 +9,7 @@
 
 import { readdir, readFile, stat } from 'fs/promises'
 import { join, relative } from 'path'
+import { contentTypeOf } from '../server/content-type'
 
 const SERVER_PKG = new URL('..', import.meta.url).pathname
 const ROOT = join(SERVER_PKG, '..', '..')
@@ -25,23 +26,6 @@ async function* walkDir(dir: string): AsyncGenerator<string> {
       yield fullPath
     }
   }
-}
-
-function getContentType(filename: string): string {
-  if (filename.endsWith('.html')) return 'text/html; charset=utf-8'
-  if (filename.endsWith('.js') || filename.endsWith('.mjs')) return 'application/javascript'
-  if (filename.endsWith('.css')) return 'text/css'
-  if (filename.endsWith('.json')) return 'application/json'
-  if (filename.endsWith('.webmanifest')) return 'application/manifest+json'
-  if (filename.endsWith('.svg')) return 'image/svg+xml'
-  if (filename.endsWith('.png')) return 'image/png'
-  if (filename.endsWith('.jpg') || filename.endsWith('.jpeg')) return 'image/jpeg'
-  if (filename.endsWith('.ico')) return 'image/x-icon'
-  if (filename.endsWith('.woff')) return 'font/woff'
-  if (filename.endsWith('.woff2')) return 'font/woff2'
-  if (filename.endsWith('.ttf')) return 'font/ttf'
-  if (filename.endsWith('.txt')) return 'text/plain; charset=utf-8'
-  return 'application/octet-stream'
 }
 
 const TEXT_EXTS = new Set([
@@ -75,7 +59,7 @@ let totalBytes = 0
 
 for await (const file of walkDir(distDir)) {
   const urlPath = '/' + relative(distDir, file).replace(/\\/g, '/')
-  const contentType = getContentType(file)
+  const contentType = contentTypeOf(file)
   const raw = await readFile(file)
   totalBytes += raw.byteLength
 

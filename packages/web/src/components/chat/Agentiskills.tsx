@@ -16,10 +16,11 @@ import { createPortal } from 'react-dom'
 import { brandAsset } from '../../lib/brand'
 import { useIsMobile } from '../../hooks/useIsMobile'
 import {
-  ALL_PACK_CATEGORIES, addDisabled, addLabel, byLine, catalogCountText, filterPackCards, packCategories, packCategoryLabel, packCategoryOf, pillParts, selectionSummary, skillText, toggleDraft,
+  ALL_PACK_CATEGORIES, addDisabled, addLabel, byLine, catalogCountText, filterPackCards, packCategories, packCategoryLabel, packCategoryOf, packIdCategory, pillParts, selectionSummary, skillText, toggleDraft,
   type PackActive, type PackCard, type PackCatalogState, type PackSuggestion, type SkillLang,
 } from '../../lib/agentiskills'
 import './agentiskills.css'
+import { packCover, type PackCover } from './packCovers'
 import { lineStatusWord, type LineStatusKind } from '../../lib/lineStatus'
 
 const MARK = () => brandAsset('/minimalistLogo.png')
@@ -68,20 +69,48 @@ function Animated3DPreview() {
   )
 }
 
+/** Reduced motion, or the phone's card (its crop of the loop is mostly dark): the cover stands still. */
+const STILL_QUERIES = ['(prefers-reduced-motion: reduce)', '(max-width: 580px)']
+const isStill = () => STILL_QUERIES.some(q => window.matchMedia(q).matches)
+
+/** The embedded cover: the picture, or its muted loop. */
+function CoverArt({ id, cover }: { id: string; cover: PackCover }) {
+  const [still, setStill] = useState(isStill)
+  useEffect(() => {
+    const queries = STILL_QUERIES.map(q => window.matchMedia(q))
+    const update = () => setStill(isStill())
+    update()
+    queries.forEach(q => q.addEventListener?.('change', update))
+    return () => queries.forEach(q => q.removeEventListener?.('change', update))
+  }, [])
+  if (cover.video && !still) {
+    return <video className="ags-art ags-cover" data-pack-cover={id} src={cover.video} poster={cover.image} muted autoPlay loop playsInline aria-hidden="true" tabIndex={-1} />
+  }
+  return (
+    <picture aria-hidden="true">
+      {cover.mobile && <source media="(max-width: 580px)" srcSet={cover.mobile} />}
+      <img className="ags-art ags-cover" data-pack-cover={id} src={cover.image} alt="" />
+    </picture>
+  )
+}
+
 /**
- * The card's media, as the approved prototype r2-a draws it: a site window, a video frame or a 3D cube in
- * an orbit. The picker always draws the illustration (a real thumb does not fit that frame without being
- * cropped under the tag); `poster` is the popover, which keeps showing a real thumb when there is one.
+ * The card's media: the pack's embedded cover (`packCovers.ts`), or — for a pack without one — the art of the
+ * approved prototype r2-a (a site window, a video frame or a 3D cube in an orbit). A remote thumb never goes
+ * into the picker; `poster` is the popover, which shows a real thumb when there is one.
  */
 function PackMedia({ card, lang, poster }: { card: PackCard; lang: SkillLang; poster?: boolean }) {
   const kind = card.proofs[0]?.kind ?? 'site'
   const thumb = poster ? card.proofs.find(p => p.thumb)?.thumb : undefined
   const is3d = kind === 'image' || /(?:^|\W)3d(?:$|\W)/i.test(packCategoryOf(card))
-  const art = kind === 'video' ? 'video' : is3d ? 'd3' : 'site'
+  const byId = packIdCategory(card)
+  const art = byId ? (byId === '3d' ? 'd3' : byId) : kind === 'video' ? 'video' : is3d ? 'd3' : 'site'
+  const cover = thumb ? undefined : packCover(card.id)
   return (
     <div className={`ags-media${art === 'd3' ? ' is-3d' : ''}`}>
       {thumb
         ? <div className="ags-art" style={{ backgroundImage: `url("${thumb.replace(/"/g, '%22')}")` }} />
+        : cover ? <CoverArt id={card.id} cover={cover} />
         : (
           <div className={`ags-art ${art}`} aria-hidden="true">
             {art === 'site' && (
@@ -99,7 +128,7 @@ function PackMedia({ card, lang, poster }: { card: PackCard; lang: SkillLang; po
             {art === 'd3' && <div className="ags-orbit" />}
           </div>
         )}
-      {art === 'd3' && <Animated3DPreview />}
+      {art === 'd3' && !thumb && !cover && <Animated3DPreview />}
       <span className="ags-tag">{skillText(lang, art === 'video' ? 'agentiskills.kind.video' : art === 'd3' ? 'agentiskills.kind.image' : 'agentiskills.kind.site')}</span>
       <span className="ags-check" aria-hidden>
         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12.5 10 17 19 7" /></svg>
