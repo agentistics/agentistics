@@ -7,6 +7,7 @@
  */
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { chatOnScreen } from './chatOnScreen'
 import { IDLE, elapsedMs, isApplePlatform, isRecordShortcut, recording, type RecEvent } from './voiceRecorder'
 import { draftOf, voiceController, type VoiceController, type VoiceHandlers, type VoiceMode, type VoiceRecording } from './voiceController'
 import type { VoiceDraft } from './voiceStore'
@@ -141,20 +142,4 @@ export function ownsShortcut(root: HTMLElement, active: Element | null): boolean
   return first === root
 }
 
-/**
- * Is this chat actually shown? Connected, the page itself visible, and neither it nor an ancestor
- * `hidden`, `inert`, `display:none` or `visibility:hidden`/`collapse`. Read from computed style
- * (not layout), so it holds in a DOM without layout too.
- */
-export function chatOnScreen(el: Element): boolean {
-  const doc = el.ownerDocument
-  if (!el.isConnected || doc.visibilityState === 'hidden') return false
-  const view = doc.defaultView
-  for (let n: Element | null = el; n; n = n.parentElement) {
-    if (n.hasAttribute('hidden') || n.hasAttribute('inert')) return false
-    const cs = view?.getComputedStyle(n)
-    if (cs?.display === 'none') return false
-    if (n === el && (cs?.visibility === 'hidden' || cs?.visibility === 'collapse')) return false
-  }
-  return true
-}
+export { chatOnScreen }

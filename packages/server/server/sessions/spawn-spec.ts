@@ -89,7 +89,14 @@ export const SPAWN_SPECS: Record<HarnessId, SpawnSpec | null> = {
     // both front doors reject it on this version (`[claude-code:unrecognized_model] {"model":
     // "mythos"}` / `Model 'mythos' not found`). That regex is a "does this look Anthropic" test,
     // not the catalog — the catalog is what answers, so the catalog is what was asked.
-    modelSuggestions: ['fable', 'opus', 'sonnet', 'haiku'],
+    // 2026-12-04, claude 2.1.332: the aliases plus every full id `initialize` announces.
+    modelSuggestions: [
+      'fable', 'opus', 'sonnet', 'haiku',
+      'claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5',
+      'claude-fable-5-1', 'claude-haiku-4-5-20251001', 'claude-sonnet-5', 'claude-opus-5',
+      'claude-fable-5', 'claude-opus-4-8', 'claude-opus-4-7', 'claude-opus-4-6',
+      'claude-sonnet-4-6',
+    ],
     effortFlag: '--effort',
     // "Effort level for the current session (low, medium, high, xhigh, max)"
     efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
@@ -137,7 +144,11 @@ export const SPAWN_SPECS: Record<HarnessId, SpawnSpec | null> = {
     // to copy: each row is gated by an `available_in_plans` array, and the account here answers
     // `{"detail":"The '…' model is not supported when using Codex with a ChatGPT account."}` — so a
     // list lifted from it would offer models this user cannot run. Nothing to name honestly.
-    modelSuggestions: [],
+    // `model/list` (codex-cli 0.161.0), the visible rows.
+    modelSuggestions: [
+      'gpt-6.1-terra', 'gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-sol',
+      'gpt-6-luna', 'gpt-5.6-luna',
+    ],
     effortArgs: effort => ['-c', `model_reasoning_effort=${JSON.stringify(effort)}`],
     efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
     // MODE.EVERYWHERE — `codex --help` 0.161.0: `-s, --sandbox <read-only|workspace-write|danger-full-access>`,

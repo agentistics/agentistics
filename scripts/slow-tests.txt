@@ -9,3 +9,4 @@ packages/server/server/book-wiring.test.ts  # spawns a server and the bin
 packages/server/server/sessions/notice-thread-http.test.ts  # ~13s, spawns a server
 packages/server/server/sessions/voice-transcribe-http.test.ts  # spawns a server (CHAT.AUDIO-R2 transcribe route)
 packages/server/server/harness-models-http.test.ts  # spawns a server (per-account model catalog route)
+packages/server/server/model-catalog-newmachine.test.ts  # ~9s, waits out the 8s limit of a CLI that never answers

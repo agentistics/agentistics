@@ -116,6 +116,18 @@ export const AUTH_COPY = (pt: boolean) => ({
   drawerExpired: pt
     ? 'O assistente recusou o login desta conta. Nenhuma sessão nova nem troca automática vai para ela até você entrar de novo.'
     : 'The assistant refused this account\'s login. No new session or automatic switch lands on it until you sign in again.',
+  rowOverridden: pt ? 'Outra autenticação' : 'Other sign-in wins',
+  overridden: (who: string) => pt
+    ? `${who}: outra autenticação tem precedência sobre o login desta conta`
+    : `${who}: another authentication takes precedence over this account’s login`,
+  overriddenRoot: (names: string) => pt
+    ? `A pasta desta conta tem ${names} nos ajustes do Claude, e isso é usado no lugar do login. Remover só altera a pasta desta conta; seu Claude principal não muda.`
+    : `This account’s folder has ${names} in Claude’s settings, and that is used instead of the login. Removing it only changes this account’s folder; your main Claude is not touched.`,
+  overriddenServer: (names: string) => pt
+    ? `O agentistics foi iniciado com ${names} no ambiente, e as sessões herdam isso. Tire essa variável de onde o agentistics é iniciado e reinicie.`
+    : `agentistics was started with ${names} in its environment, and sessions inherit it. Remove the variable where agentistics is started and restart it.`,
+  clearOverride: pt ? 'Remover da pasta desta conta' : 'Remove from this account’s folder',
+  clearFailed: pt ? 'Não foi possível remover. Tente de novo.' : 'Could not remove it. Try again.',
   drawerSignedOut: pt
     ? 'Nenhum login guarda esta conta neste computador. Entre de novo para ela voltar a receber sessões.'
     : 'No login holds this account on this computer. Sign in again so it can take sessions.',

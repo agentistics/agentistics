@@ -21,7 +21,7 @@
  * whatever Claude decided to call itself). Everything else on that step has a defensible unset
  * state the CLI resolves; a session nobody can pick out of a list of forty does not.
  */
-import { isCanonicalMode, type CanonicalMode } from '@agentistics/core'
+import { findModel, isCanonicalMode, type CanonicalMode } from '@agentistics/core'
 
 export type StepId = 'assistant' | 'where' | 'message' | 'review'
 
@@ -30,7 +30,7 @@ export const STEP_ORDER: StepId[] = ['assistant', 'where', 'message', 'review']
 export interface WizardHarness {
   id: string
   label: string
-  models: { id: string; label: string }[]
+  models: { id: string; label: string; also?: string[] }[]
   /**
    * The list is the server's incomplete fallback TABLE (the CLI publishes none of its own), so the
    * picker also takes a typed id — a closed list there would forbid models the CLI accepts.
@@ -125,13 +125,13 @@ export function stepReady(step: StepId, draft: WizardDraft, harness: WizardHarne
  * `null` for an unset model: that is the assistant's default, which is a sentence, not a value.
  */
 export function modelDisplay(
-  models: { id: string; label: string }[],
+  models: { id: string; label: string; also?: string[] }[],
   id: string,
 ): { label: string; id: string | null } | null {
   if (id === '') return null
   // An id the list does not carry is still a legitimate choice — every one of these CLIs accepts a
   // full model name — so it is shown as itself rather than dropped.
-  const label = models.find(m => m.id === id)?.label ?? id
+  const label = findModel(models, id)?.label ?? id
   return { label, id: label === id ? null : id }
 }
 
@@ -168,7 +168,7 @@ export interface HarnessAnswer {
   modelSuggestions: string[]
   /** The same ids, each with the name the harness's own CLI prints. Absent from an older server's
    *  answer, which is why callers fall back to the ids rather than to nothing. */
-  models?: { id: string; label: string }[]
+  models?: { id: string; label: string; also?: string[] }[]
   /** Where `models` came from — see `WizardHarness.modelFreeText`. Absent on an older server. */
   modelFreeText?: boolean
   supportsModel: boolean
@@ -243,7 +243,7 @@ export function prevStep(step: StepId): StepId {
  */
 export function clearForHarness(draft: WizardDraft, harness: WizardHarness | null): WizardDraft {
   const q = visibleQuestions(harness)
-  const keepModel = q.model && harness!.models.some(m => m.id === draft.model)
+  const keepModel = q.model && !!findModel(harness!.models, draft.model)
   const keepEffort = q.effort && harness!.efforts.includes(draft.effort)
   return { ...draft, model: keepModel ? draft.model : '', effort: keepEffort ? draft.effort : '' }
 }

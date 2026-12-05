@@ -347,6 +347,9 @@ void (async () => {
   const { ensureAgyMcp } = await import('./agy-mcp')
   await ensureAgyMcp(PORT).then(r => { if (r.action === 'refuse') console.warn(`[mcp] agy left alone: ${r.reason}`) }, err =>
     console.warn('[mcp] could not register for antigravity:', err instanceof Error ? err.message : String(err)))
+  // One time: account roots made before this release share settings that override their own login.
+  await import('./account-roots').then(m => m.accountRoots().cleanupAuthOverrides()).catch(err =>
+    console.warn('[account-roots] could not clean account roots:', err instanceof Error ? err.message : String(err)))
   // Extra account roots (flag `multi-account`) keep their own MCP config: repair them too.
   await import('./account-roots').then(m => m.accountRoots().reregisterMcp()).catch(err =>
     console.warn('[mcp] could not repair account roots:', err instanceof Error ? err.message : String(err)))
@@ -3387,7 +3390,10 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
       if (!harness || !HARNESS_ORDER.includes(harness as typeof HARNESS_ORDER[number])) return json({ error: 'unknown_harness' }, 400)
       const { accountModelCatalog, AccountCatalogError } = await import('./model-catalog')
       try {
-        return json({ harness, ...await accountModelCatalog(harness as typeof HARNESS_ORDER[number], account) })
+        const { foldAliases } = await import('@agentistics/core')
+        const { chatDefaultModel } = await import('./chat-drivers')
+        const catalog = await accountModelCatalog(harness as typeof HARNESS_ORDER[number], account)
+        return json({ harness, ...catalog, models: foldAliases(harness, catalog.models, await chatDefaultModel(harness as typeof HARNESS_ORDER[number])) })
       } catch (error) {
         if (!(error instanceof AccountCatalogError)) throw error
         return json({ error: error.code }, error.code === 'account_signed_out' ? 409 : 400)

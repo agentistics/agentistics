@@ -11,6 +11,7 @@ const opt = (id: string) => ({ id, label: id, verifiedAt: '2026-11-06', source: 
 
 test('file catalogs and caches are isolated by account root', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'catalog-accounts-'))
+  setCliResolverForTests(() => null) // the FILE route: never this machine's CLI
   try {
     for (const name of ['a', 'b']) {
       const root = join(dir, name)

@@ -376,7 +376,7 @@ export function createVoiceController(store: VoiceStore = createVoiceStore(), op
     said.add(draft.id)
     // Only the recording's own Send, and only when what goes is the audio (not dictation).
     if (sender && how === 'send' && chosen === 'audio') cue('send')
-    if (sender) await deliver(draft.id, () => sender({ blob, mime: draft.mime, durationMs, transcript, mode: chosen }))
+    if (sender) await deliver(draft.id, () => sender({ blob, mime: draft.mime, durationMs, transcript, mode: chosen, ...(how === 'send' ? { fromRecording: true } : {}) }))
     else if (how === 'stop' && chosen === 'text' && transcript !== null) {
       // The strip's stop on a "becomes text" recording: the words go to that chat's text field.
       await deliver(draft.id, () => { appendText(draft.origin, transcript); return true })

@@ -61,7 +61,8 @@ describe('CONTAS.LOGIN-MAC-KEYCHAIN: the login context is not the only witness o
 })
 
 describe('logged in, but the status names no e-mail or organization', () => {
-  const nameless = answer({ loggedIn: true, authMethod: 'oauth_token', subscriptionType: 'max' })
+  // A stored account login answers authMethod claude.ai; oauth_token is an outside token (overridden).
+  const nameless = answer({ loggedIn: true, authMethod: 'claude.ai', subscriptionType: 'max' })
   test('the root\'s own .claude.json names the account, keyed exactly as the status would', async () => {
     await writeFile(join(root, '.claude.json'), JSON.stringify({ oauthAccount: { emailAddress: 'seat@example.invalid', organizationUuid: 'org', accessToken: 'FAKE_TOKEN' } }))
     const found = await probeClaudeStatus(root, { readText, platform: 'linux', run: nameless, runOutside: never })

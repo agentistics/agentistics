@@ -30,6 +30,11 @@ export interface AccountRowData {
   login?: 'ok' | 'expired' | 'signed_out'
   /** "Sign in again" can run from the app for this account, re-binding the same id. */
   relogin?: boolean
+  /**
+   * CONTAS.LOGIN-MAC — something beats this account's own login: names found in its folder's
+   * settings, and variables set on the server. Names only. Absent when nothing does.
+   */
+  authOverride?: { root: string[]; server: string[] }
   /** CONTAS.AGENDA-AGENTICA: when agents may use the account, and (schedule active) why it is on/off now. */
   agentSchedule?: AgentSchedule
   agentUse?: AgentUseView

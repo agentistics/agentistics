@@ -12,6 +12,9 @@
  * - a status that says "logged in" without naming anyone is named from the root's own `.claude.json`
  *   (`oauthAccount`, the very object the status reads). Only the e-mail and organization id leave it.
  *
+ * - "logged in" through an API key helper, an API key or a token is NOT this folder's account login:
+ *   it beats the OAuth login and is told apart as `overridden`.
+ *
  * Nothing here returns, logs or keeps the command's output beyond those fields.
  */
 import { join } from 'node:path'
@@ -25,6 +28,27 @@ export type ClaudeStatus =
   | { kind: 'exit'; code: number }
   | { kind: 'no_json' }
   | { kind: 'no_identity'; loggedIn: boolean; plan?: string }
+  | { kind: 'overridden'; source: string }
+
+/** The words every note about it carries: callers recognise the state by them. */
+export const OVERRIDE_NOTE = 'another authentication takes precedence over the account login'
+
+// Measured on claude 2.1.332 (2026-12-04) with fake values in a throwaway config folder.
+const OVERRIDING_METHODS = new Set(['api_key_helper', 'oauth_token'])
+const OVERRIDING_SOURCES = new Set(['apiKeyHelper', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'])
+
+/** PURE. What `claude auth status --json` says authenticates INSTEAD of an account login, if anything. */
+export function claudeOverrideSource(stdout: string): string | undefined {
+  const start = stdout.indexOf('{')
+  const end = stdout.lastIndexOf('}') + 1
+  if (start < 0 || end <= start) return undefined
+  try {
+    const raw = JSON.parse(stdout.slice(start, end)) as { loggedIn?: unknown; authMethod?: unknown; apiKeySource?: unknown }
+    if (raw?.loggedIn !== true) return undefined
+    if (typeof raw.apiKeySource === 'string' && OVERRIDING_SOURCES.has(raw.apiKeySource)) return raw.apiKeySource
+    return typeof raw.authMethod === 'string' && OVERRIDING_METHODS.has(raw.authMethod) ? raw.authMethod : undefined
+  } catch { return undefined }
+}
 
 const text = (value: unknown): string | undefined => typeof value === 'string' && value.trim() ? value : undefined
 
@@ -75,6 +99,7 @@ function describe(status: Exclude<ClaudeStatus, { kind: 'ok' }>): string {
     case 'timeout': return '`claude auth status` did not answer in time'
     case 'exit': return `\`claude auth status\` failed with exit status ${status.code}`
     case 'no_json': return '`claude auth status` printed no status'
+    case 'overridden': return `${OVERRIDE_NOTE} (${status.source})`
     case 'no_identity': return status.loggedIn
       ? '`claude auth status` answered "logged in" with no e-mail or organization'
       : '`claude auth status` named no account'
@@ -82,18 +107,31 @@ function describe(status: Exclude<ClaudeStatus, { kind: 'ok' }>): string {
 }
 
 /** How much an unidentified answer says: claude's own statement beats a run that never answered. */
-const weight = (s: ClaudeStatus): number => s.kind === 'ok' ? 3 : s.kind === 'no_identity' ? 2 : s.kind === 'signed_out' ? 1 : 0
+const weight = (s: ClaudeStatus): number => s.kind === 'ok' ? 4 : s.kind === 'overridden' ? 3 : s.kind === 'no_identity' ? 2 : s.kind === 'signed_out' ? 1 : 0
 
 export async function probeClaudeStatus(
   root: string | null,
   // `readText` reads the root's `.claude.json` (the caller owns file access; this module stays pure of fs).
-  deps: { run: ClaudeRunner; runOutside: ClaudeRunner; platform?: NodeJS.Platform; readText?: (path: string) => Promise<string> },
+  deps: {
+    run: ClaudeRunner; runOutside: ClaudeRunner; platform?: NodeJS.Platform
+    readText?: (path: string) => Promise<string>
+    /** The overriding keys the root's own settings hold: evidence for a CLI that does not say how. */
+    overridesIn?: (root: string) => string[]
+  },
 ): Promise<ClaudeStatus> {
   const key = root ?? ''
   const argv = ['claude', 'auth', 'status', '--json']
   const ask = async (runner: ClaudeRunner): Promise<ClaudeStatus> => {
-    const status = readClaudeStatus(await runner(root, argv))
-    if (status.kind !== 'no_identity' || !status.loggedIn || root === null) return status
+    const result = await runner(root, argv)
+    const status = readClaudeStatus(result)
+    // The DEFAULT login (root null) is the user's own setup: a gateway there is what they chose.
+    if (root === null || (status.kind !== 'ok' && status.kind !== 'no_identity')) return status
+    const source = claudeOverrideSource(result.stdout)
+    if (source) return { kind: 'overridden', source }
+    if (status.kind !== 'no_identity' || !status.loggedIn) return status
+    // "Logged in" naming nobody, in a folder whose settings override the login: not the account's.
+    const inSettings = deps.overridesIn?.(root) ?? []
+    if (inSettings.length) return { kind: 'overridden', source: inSettings.join(', ') }
     return await accountInConfig(root, status.plan, deps.readText) ?? status
   }
   notes.set(key, '`claude auth status` has not answered yet')

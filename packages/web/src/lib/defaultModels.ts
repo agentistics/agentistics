@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { findModel } from '@agentistics/core'
 import { createSharedPref, PERSONAL_PREFS } from './sharedPref'
 
 export type DefaultModels = Record<string, string>
@@ -22,9 +23,9 @@ const store = createSharedPref<DefaultModels>({
   fallback: {}, parse: parseDefaultModels, adoptLocalWhenAbsent: true,
 })
 
-export function offeredDefaultModel(defaults: DefaultModels, harness: string, models: readonly { id: string }[]): string {
+export function offeredDefaultModel(defaults: DefaultModels, harness: string, models: readonly { id: string; also?: string[] }[]): string {
   const id = defaults[harness]
-  return id && models.some(m => m.id === id) ? id : ''
+  return id && findModel(models, id) ? id : ''
 }
 
 export function setDefaultModel(harness: string, model: string): void {

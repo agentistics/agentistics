@@ -166,9 +166,9 @@ describe('harness · model · effort on every card (item e)', () => {
     expect(p.split(' · ').length).toBeGreaterThanOrEqual(h === 'gemini' || h === 'opencode' || h === 'hermes' ? 2 : 3)
   })
   test('the live agent wins, then the registry facts, then the default marked as such', () => {
-    expect(cardPills(cardOf('claude', [agent('claude', { model: 'sonnet', effort: 'max' })]), accountOf, 'conta', runtime, true).runtime).toBe('claude · Sonnet 5 · max')
-    expect(cardPills(cardOf('claude', [], { models: ['opus'], efforts: ['low'] }), accountOf, 'conta', runtime, true).runtime).toBe('claude · Opus 5 · low')
-    expect(cardPills(cardOf('claude', []), accountOf, 'conta', runtime, true).runtime).toBe('claude · Opus 5 (padrão) · high (padrão)')
+    expect(cardPills(cardOf('claude', [agent('claude', { model: 'sonnet', effort: 'max' })]), accountOf, 'conta', runtime, true).runtime).toBe('claude · Sonnet 5.5 · max')
+    expect(cardPills(cardOf('claude', [], { models: ['opus'], efforts: ['low'] }), accountOf, 'conta', runtime, true).runtime).toBe('claude · Opus 5.5 · low')
+    expect(cardPills(cardOf('claude', []), accountOf, 'conta', runtime, true).runtime).toBe('claude · Opus 5.5 (padrão) · high (padrão)')
     expect(cardPills(cardOf('gemini', []), accountOf, 'conta', runtime, true).runtime).toBe('gemini · modelo padrão')
   })
 })

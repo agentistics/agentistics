@@ -51,4 +51,16 @@ describe('claudeCredentialWrittenSince', () => {
     expect(claudeCredentialWrittenSince('/r', 1, { ...base, platform: 'darwin', mtime: () => 5 })).toBe(false)
     expect(claudeCredentialWrittenSince('/r', 1, { ...base, env: { CLAUDE_CODE_OAUTH_TOKEN: 't' }, mtime: () => 5 })).toBe(false)
   })
+  test('macOS reads only the date attribute of the root-specific item', () => {
+    const since = Date.parse('2026-12-04T17:51:00Z')
+    const args: string[][] = []
+    const security = (argv: string[]) => { args.push(argv); return '    "mdat"<timedate>=0x32303236313230343137353130315A00  "20261204175101Z\\000"\npassword: FAKE_SECRET' }
+    expect(claudeCredentialWrittenSince('/r/acc', since, { platform: 'darwin', env: {}, security })).toBe(true)
+    expect(args).toEqual([['find-generic-password', '-s', 'Claude Code-credentials-c879987b']])
+    expect(claudeCredentialWrittenSince('/r/acc', since + 2000, { platform: 'darwin', env: {}, security })).toBe(false)
+    // Same second as the code (the keychain drops milliseconds): still a fresh login.
+    expect(claudeCredentialWrittenSince('/r/acc', since + 1400, { platform: 'darwin', env: {}, security })).toBe(true)
+    expect(claudeCredentialWrittenSince('/r/acc', since, { platform: 'darwin', env: {}, security: () => { throw Error('missing') } })).toBe(false)
+    expect(claudeCredentialWrittenSince('/r/acc', since, { platform: 'darwin', env: { CLAUDE_CODE_OAUTH_TOKEN: 'x' }, security: () => { throw Error('must not run') } })).toBe(false)
+  })
 })

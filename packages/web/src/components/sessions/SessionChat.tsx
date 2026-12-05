@@ -97,7 +97,7 @@ import {
   composeQuoted, locateExcerpt,
 } from '../../lib/quoteCards'
 import { ROW_FLASH } from '../../lib/noteFocus'
-import { isNayCwd, modelLabel, pendingEchoes, sessionIdentityKey } from '@agentistics/core'
+import { findModel, isNayCwd, modelLabel, pendingEchoes, sessionIdentityKey } from '@agentistics/core'
 import { personQueuedCount, queuedBubbleActions, sendNowPillOffered, shouldRestoreDraft, strandedCards, visibleQueued, mergeQueued } from '../../lib/queuedCards'
 import { StrandedList } from './StrandedList'
 import { SendNowControl, type SendNowRun } from './SendNowControl'
@@ -319,6 +319,9 @@ const REFRESH_NOTICE_MS = 400
 
 // How tall the composer's field may grow is `composerHeight.ts` — a share of the viewport rather
 // than a constant, because a fixed number is most of a phone and a sliver of a desktop.
+
+/** The words of a "becomes text" recording on their way out with the composer's message. */
+type Spoken = { words: string; maybeSent?: boolean }
 
 /**
  * How far from the bottom still counts as "at the tail", in px.
@@ -562,7 +565,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
    * readers already follow — and the wrong answer here would be an EMPTY picker on a machine whose
    * `/model` works perfectly.
    */
-  const [models, setModels] = useState<{ id: string; label: string }[]>([])
+  const [models, setModels] = useState<{ id: string; label: string; also?: string[] }[]>([])
   /** The list is the server's fallback table, so a typed id is offered too — see `ModelSelect`. */
   const [modelFreeText, setModelFreeText] = useState(false)
   // A SOURCE with its own settings (the native runtime) gives its model list and switch itself.
@@ -590,7 +593,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
         return null
       })
       .then((d: {
-        harnesses?: { id: string; models?: { id: string; label: string }[]; modelSuggestions?: string[]; modelFreeText?: boolean }[]
+        harnesses?: { id: string; models?: { id: string; label: string; also?: string[] }[]; modelSuggestions?: string[]; modelFreeText?: boolean }[]
       } | null) => {
         if (!alive || !d?.harnesses) return
         const h = d.harnesses.find(x => x.id === row.harness)
@@ -604,7 +607,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
   const menuFreeText = sourceControls?.model ? sourceControls.model.freeText : (protocolModels ? false : modelFreeText)
   const statedModelId = sourceControls?.model?.current ?? (protocolModels ? row?.model : undefined)
   const currentModelId = statedModelId ?? session.model ?? ''
-  const currentModelLabel = menuModels.find(model => model.id === currentModelId)?.label ?? currentModelId
+  const currentModelLabel = findModel<{ id: string; label: string; also?: string[] }>(menuModels, currentModelId)?.label ?? currentModelId
   /** M3 status band: the model button always names a model — the live control's, else the one the
    *  session was started on — and the effort when one is known. Never a bare "Modelo". */
   // The SAME reading the stats card shows (`modelDisplay`): the model the transcript says answered
@@ -1919,7 +1922,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
     origin: scratchId,
     sessionId: session.id,
     label: session.title,
-    onSend: rec => (answeringNow || rec.mode === 'text' ? sendVoiceText(rec) : sendVoice(rec)),
+    onSend: rec => (rec.fromRecording ? sendRecording(rec) : answeringNow || rec.mode === 'text' ? sendVoiceText(rec) : sendVoice(rec)),
     onAdd: rec => addVoiceText(rec),
     onNotice: setNotice,
     // CHAT.AUDIO-R2: Ctrl+R / Cmd+R records while this chat is the one in use.
@@ -2450,9 +2453,51 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
   }
 
   /**
-   * A VOICE MESSAGE sent from the recording bar goes out on its own, beside whatever is in the field
-   * (the draft is left alone): the recording is uploaded like a picked file and the session receives
-   * its path plus the marked transcription (`composeVoiceMessage`).
+   * Send pressed WHILE recording (owner 04/12): ONE message with everything in the composer — what
+   * is typed, the attachments, the audios already in the draft — plus this recording, exactly as if
+   * it had been added first and Send pressed. In "Texto" its words join the typed text.
+   * `true` only once delivered; a failure gives the composer back and keeps the audio.
+   */
+  async function sendRecording(rec: VoiceRecording): Promise<boolean> {
+    if (!canPrompt) return refuseVoice()
+    if (sending) { setNotice(pt ? 'A mensagem anterior ainda está sendo enviada — a gravação ficou guardada.' : 'The previous message is still being sent — the recording was kept.'); return false }
+    setSending(true)
+    try {
+      const asText = answeringNow || rec.mode === 'text'
+      const words = asText ? await wordsOf(rec) : null
+      if (asText && words === null) return false
+      let own: VoiceClip | null = null
+      let ownDetail: string | undefined
+      if (!asText) {
+        const path = await storeAudio(rec)
+        if (path === null) return false
+        const out = await transcriptOf(rec, path)
+        own = { path, durationMs: rec.durationMs, transcript: out.text, missing: out.missing }
+        ownDetail = out.detail
+      }
+      const spoken: Spoken | undefined = words === null ? undefined : { words }
+      const ok = await sendWithDrafts(own ? [own] : [], spoken)
+      // "Texto" that did not go: the words come back AS WORDS, after what was typed, and the audio
+      // is consumed (as "+" does) so a resend cannot turn them into an audio or say them twice.
+      if (!ok && spoken && !spoken.maybeSent) {
+        // Scratch first: the words must survive even if this chat was left during the send.
+        const back = appendDictation(sessionScratch.readDraft(scratchId), spoken.words)
+        sessionScratch.writeDraft(scratchId, back)
+        setDraft(back)
+        dictatedRef.current = true
+        return true
+      }
+      if (ok && own && own.transcript === null) setNotice(noTranscriptNotice(own.missing ?? 'unavailable', pt, ownDetail))
+      return ok
+    } finally {
+      setSending(false)
+    }
+  }
+
+  /**
+   * A kept recording sent on its own, where there is no composer to take anything from (the ended
+   * session's drafts): the recording is uploaded like a picked file and the session receives its
+   * path plus the marked transcription (`composeVoiceMessage`).
    * `true` only once delivered: until then the recording stays kept as a draft block of this session.
    */
   async function sendVoice(rec: VoiceRecording): Promise<boolean> {
@@ -2549,26 +2594,40 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
     if (blocks.length === 0) { await sendComposed([]); return }
     if (!canPrompt || sending) { await sendComposed(blocks.map(() => ({ path: '', durationMs: 0, transcript: null }))); return }
     setSending(true)
-    await voice.sendMany(blocks.map(d => d.id), async recs => {
-      const clips: VoiceClip[] = []
-      for (const rec of recs) {
-        const path = await storeAudio(rec)
-        if (path === null) { setSending(false); return false }
-        const out = await transcriptOf(rec, path)
-        clips.push({ path, durationMs: rec.durationMs, transcript: out.text, missing: out.missing })
-      }
-      return sendComposed(clips)
-    })
+    await sendWithDrafts([])
     setSending(false)
   }
 
-  /** `true` once delivered. `clips` are the draft's audios, already stored, in the draft's order. */
-  async function sendComposed(clips: VoiceClip[]): Promise<boolean> {
+  /**
+   * The composer's message with the draft's audio blocks (not into a dialog answer), `last` after
+   * them and `spoken` words joined to the typed text. The blocks' audio goes only once delivered.
+   */
+  async function sendWithDrafts(last: VoiceClip[], spoken?: Spoken): Promise<boolean> {
+    const blocks = answeringNow ? [] : voice.drafts
+    if (blocks.length === 0) return sendComposed(last, spoken)
+    return voice.sendMany(blocks.map(d => d.id), async recs => {
+      const clips: VoiceClip[] = []
+      for (const rec of recs) {
+        const path = await storeAudio(rec)
+        if (path === null) return false
+        const out = await transcriptOf(rec, path)
+        clips.push({ path, durationMs: rec.durationMs, transcript: out.text, missing: out.missing })
+      }
+      return sendComposed([...clips, ...last], spoken)
+    })
+  }
+
+  /**
+   * `true` once delivered. `clips` are audios already stored, in order; `spoken` is a "becomes text"
+   * recording's words — sent after what is typed. `maybeSent` is set when the message may already be in
+   * the session, so the caller must not hand the words back (a resend would say them twice).
+   */
+  async function sendComposed(clips: VoiceClip[], spoken?: Spoken): Promise<boolean> {
     // A trailing `@server:` is the picker's scaffolding and was never typed — it must not be sent.
     // `#` chips become their lean reference HERE, so the harness never sees a raw `#` — which Claude
     // Code would read as a memory note when it opens the message. See `sessionMention.ts`.
     // The quotes go out WHERE THEY SIT, each followed by its reply (`serializeFields`).
-    const fields = toFields(replyTo, draft)
+    const fields = toFields(replyTo, spoken ? appendDictation(draft, spoken.words) : draft)
     // A message that is only quotes, with nothing of the person's own, says nothing.
     const ownWords = stripQuotedLines(fields.fields.join('\n')).trim()
     // A message that is ONLY attachments is still a message: the paths are the content.
@@ -2636,7 +2695,8 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
     }
     // Dictated? The model is told in one short trailing line — see `dictationMark.ts`. Taken and
     // cleared here, so the NEXT message starts undictated unless the microphone is used again.
-    const full = dictatedRef.current ? markDictated(composed) : composed
+    const dictated = dictatedRef.current
+    const full = dictated || spoken ? markDictated(composed) : composed
     dictatedRef.current = false
     /**
      * THE COMPOSER EMPTIES ON THE KEYSTROKE, NOT ON THE ANSWER.
@@ -2656,7 +2716,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
      * The one thing a person must never lose is what they wrote, and an optimistic clear that
      * cannot undo itself is how that happens.
      */
-    const restore = { draft, attached, replyTo }
+    const restore = { draft, attached, replyTo, dictated }
     // J.7: the chips go with THIS message as metadata (ids the catalog still carries), and come back if it does not go.
     const sentPacks = answeringNow ? [] : keptChips(packChips, packCatalog.packs)
     setPackChips([])
@@ -2722,6 +2782,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
     // next time they press send, so the echo stays (the transcript retires it when the message
     // lands), the field stays empty, and the server's sentence says to look before resending.
     if (out.failure === 'unconfirmed') {
+      if (spoken) spoken.maybeSent = true
       composerTask.complete()
       setNotice(out.message)
       return false
@@ -2732,7 +2793,11 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
     // leave the composer empty instead of duplicating it.
     if (out.failure === 'prompt' || out.failure === 'ended') setDeliveryFailure(out.failure)
     if (taskRequest.asTask && !out.confirm) setTaskSendError(out.message)
-    if (!out.confirm && !shouldRestoreDraft(pendingRef.current, full)) { setNotice(out.message); return false }
+    if (!out.confirm && !shouldRestoreDraft(pendingRef.current, full)) {
+      if (spoken) spoken.maybeSent = true
+      setNotice(out.message)
+      return false
+    }
     editEcho(list => list.filter(t => t !== full))
     // EXT.OPEN: not a failure — a QUESTION. The words stay in the field, and the one confirmation
     // sends exactly them (`continueHere`).
@@ -2744,6 +2809,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
     setPackChips(sentPacks)
     sessionScratch.writeAttachments(scratchId, restore.attached)
     editReply(restore.replyTo)
+    dictatedRef.current = restore.dictated
     // A question is asked in its dialog, once — not again as a line under the field.
     if (!out.confirm) setNotice(out.message)
     return false

@@ -12,7 +12,7 @@ import { defaultClaudeConfigDir } from './default-claude-root'
 import { claudeProbeNote } from './claude-probe'
 
 export type LoginKind = 'paste' | 'device'
-export type LoginError = 'login_unavailable' | 'login_timeout' | 'login_failed' | 'plaintext_refused' | 'invalid_code' | 'keychain_unreadable' | 'login_not_saved' | 'login_unreadable'
+export type LoginError = 'login_unavailable' | 'login_timeout' | 'login_failed' | 'plaintext_refused' | 'invalid_code' | 'keychain_unreadable' | 'login_not_saved' | 'login_unreadable' | 'auth_override'
 export interface LoginInfo { kind: LoginKind; url: string; code?: string; expiresAt: number; error?: 'invalid_code' }
 interface LoginAdapter { argv: string[]; kind: LoginKind; pty: boolean; hosts: readonly string[]; path: RegExp }
 // @harness-adapters-only: login protocols are facts of each vendor CLI, not a preferred assistant.
@@ -34,6 +34,7 @@ export const LOGIN_MESSAGES: Record<LoginError, string> = {
   invalid_code: 'Enter the authorization code shown by the sign-in page.',
   keychain_unreadable: 'macOS did not let agentistics read the Claude login it just saved. Open Keychain Access, find the "Claude Code-credentials" item for this account and allow access, or sign in again and choose "Always Allow" when macOS asks.',
   login_not_saved: 'The sign-in finished, but the login was not saved on this computer. Try again; if it repeats, sign in once in a terminal with `claude auth login`.',
+  auth_override: 'The sign-in finished, but another authentication takes precedence over the account login in Claude’s settings (an apiKeyHelper or an Anthropic key or token). Remove it and sign in again.',
   login_unreadable: 'Claude signed in, but agentistics could not read the login on this Mac. Verify again; no new code is needed. If it repeats, run `security unlock-keychain` in Terminal first.',
 }
 export class LoginFailure extends Error {
