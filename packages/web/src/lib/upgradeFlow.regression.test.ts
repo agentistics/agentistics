@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { RESTORE_KEY, encodeRestore } from './updateToast'
-import { IDLE_FLOW, consumeRestore, dismissFlow, getFlow, resetFlow, setFlowForTest, startUpgrade } from './upgradeFlow'
+import { IDLE_FLOW, consumeRestore, dismissFlow, getFlow, resetFlow, restoreFailedUpgrade, setFlowForTest, startUpgrade } from './upgradeFlow'
 
 const src = (rel: string) => readFileSync(join(import.meta.dir, '..', rel), 'utf8')
 
@@ -70,6 +70,42 @@ describe('the overlay cannot be dismissed from outside while the upgrade runs', 
 })
 
 describe('one run: no restart loop; the server being down is part of it; arrival reloads once', () => {
+  test('a reload restores the failed update and its reason from the server', async () => {
+    install(async (url) => url === '/api/upgrade/status'
+      ? json({ progress: { stage: 'failed', version: '2.0.0', at: Date.now(), reason: 'download failed: HTTP 404' } })
+      : json({ current: '1.0.0' }))
+    await restoreFailedUpgrade()
+    expect(getFlow()).toMatchObject({ phase: 'failed', target: '2.0.0', message: 'download failed: HTTP 404' })
+  })
+  test('a refused request without a message records the failure', async () => {
+    install(async (_url, init) => init?.method === 'POST' ? json({ ok: false }, false) : json({ current: '1.0.0' }))
+    await startUpgrade('2.0.0', 'en')
+    expect(getFlow().message).toBeTruthy()
+  })
+  test('an unreachable POST records a localized reason', async () => {
+    install(async (_url, init) => { if (init?.method === 'POST') throw new Error('offline'); return json({ current: '1.0.0' }) })
+    await startUpgrade('2.0.0', 'pt')
+    expect(getFlow()).toMatchObject({ phase: 'failed', message: 'Não foi possível falar com o servidor para iniciar a atualização.' })
+  })
+  test('a wait that expires reports why it stopped', async () => {
+    install(async (_url, init) => init?.method === 'POST' ? json({ ok: true }) : json({ current: '1.0.0' }))
+    const originalNow = Date.now
+    let calls = 0
+    Date.now = () => ++calls === 1 ? 1_000_000 : 2_000_000
+    try {
+      await startUpgrade('2.0.0', 'en')
+      expect(getFlow()).toMatchObject({ phase: 'timeout', message: 'The server did not confirm the update within the expected time.' })
+    } finally { Date.now = originalNow }
+  })
+  test('a failed updater record carries its reason into the flow', async () => {
+    install(async (url, init) => {
+      if (init?.method === 'POST') return json({ ok: true })
+      if (url === '/api/upgrade/status') return json({ progress: { stage: 'failed', version: '2.0.0', reason: 'permission denied', at: Date.now() } })
+      return json({ current: '1.0.0' })
+    })
+    await startUpgrade('2.0.0', 'en')
+    expect(getFlow()).toMatchObject({ phase: 'failed', message: 'permission denied' })
+  })
   test('POST once; refused/unreachable server polls do not fail the run; the new version reloads exactly once and empties the caches', async () => {
     let posts = 0, polls = 0
     install(async (url, init) => {

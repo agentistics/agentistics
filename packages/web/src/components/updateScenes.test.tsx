@@ -37,6 +37,17 @@ test('a timeout offers a plain Restart now button instead of sending a non-techn
   resetFlow()
 })
 
+test('a failure shows its reason and a next step in both languages', () => {
+  setFlowForTest({ ...IDLE_FLOW, phase: 'failed', target: '2.31.0', message: 'download failed: HTTP 404' })
+  for (const [lang, reason, action] of [['pt', 'download', 'tente'], ['en', 'download', 'try']] as const) {
+    const html = renderToStaticMarkup(<UpgradeOverlay lang={lang} isMobile />)
+    expect(html.toLowerCase()).toContain(reason)
+    expect(html).toContain('HTTP 404')
+    expect(html.toLowerCase()).toContain(action)
+  }
+  resetFlow()
+})
+
 test('2026-10-09: a failure with the new version installed offers "Restart now" (asked first), never "Try again"', () => {
   setFlowForTest({ ...IDLE_FLOW, phase: 'failed', target: '2.114.1', from: '2.114.0', startedAt: 1, restartReady: true })
   for (const [lang, restart, retry, nothing] of [['pt', 'Reiniciar agora', 'Tentar de novo', 'Nada foi trocado'], ['en', 'Restart now', 'Try again', 'Nothing was replaced']] as const) {
