@@ -134,7 +134,8 @@ import { scanProcesses, type HarnessProcess } from './live-sessions'
 import { resolveBackend } from './sessions'
 import { forkLaunch, inheritedIdentity, inheritedLaunch } from './sessions/reopen-inherit'
 import { recordChipMode } from './sessions/chip-mode-record'
-import { recordSwitchedModel } from './sessions/model-record'
+import { recordSwitchedModel, withEffectiveModel } from './sessions/model-record'
+import { modelCommandOf } from './sessions/effective-model'
 import { SessionNotice, sessionActionError } from './sessions/action-error'
 import { SPAWN_SPECS, planSpawn, tuiStartModes } from './sessions/spawn-spec'
 import { spawnCapabilities } from './sessions/codex-capabilities'
@@ -151,9 +152,11 @@ import { buildSpawnContext, pendingContextFor, parentLinkOf, resolveContextAway,
 import { applyRoleTitle, ensureSpawnRole, markRoleDelivered, rekeyStoredRole, spawnRoleOriginFor, storedRoleFor } from './sessions/session-roles'
 import { availableHarnesses } from './sessions/harness-available'
 import { spawnDeath } from './sessions/spawn-check'
+import { provisionMark, provisionNote } from './sessions/provision-trace'
 import { bornConversationLink } from './sessions/born-link'
 import { recordRewind } from './sessions/rewind-pending'
-import { codexStartupFailure, execFailed, LAUNCH_SETTLE_MS, SETTLE_MS } from './sessions/spawn-outcome'
+import { codexStartupFailure, execFailed, settleWindowMs } from './sessions/spawn-outcome'
+import { noteFreshSpawn } from './sessions/harness-spawnable'
 import { planTakeover } from './sessions/takeover'
 import { findProjects } from './sessions/project-source'
 import { candidatePath } from './sessions/project-search'
@@ -2215,9 +2218,8 @@ export async function spawnManaged(req: {
   let accountRoot: string | null | undefined
   if (accountId || req.callerVerified) {
     const { recordedSpawnAccount } = await import('./sessions/spawn-account-io')
-    const { spawnAccountMessage } = await import('./sessions/spawn-account')
     const decided = await recordedSpawnAccount(accountId, { agentCaller: req.callerVerified === true, harness: req.harness })
-    if (!decided.ok) return { ok: false, message: spawnAccountMessage(decided.reason, decided.detail, lang === 'pt' ? 'pt' : 'en', !!req.inherit), accountRefusal: decided.reason }
+    if (!decided.ok) return { ok: false, message: await (await import('./sessions/spawn-account-io')).spawnRefusalText({ reason: decided.reason, detail: decided.detail, lang: lang === 'pt' ? 'pt' : 'en', reopen: !!req.inherit, agentCaller: req.callerVerified === true, harness: req.harness }), accountRefusal: decided.reason }
     accountRoot = decided.account?.root
   }
 
@@ -2283,15 +2285,17 @@ export async function spawnManaged(req: {
     }
     admittedWith = admissionOverrideNote(admission, lang)
   }
+  provisionMark('gate', 'spawn gate + memory admission')
 
   // A REOPEN keeps the model and effort the replaced row was started with — `claude --resume <id>`
   // otherwise comes back on the global default, so a Sonnet worker returned as Opus. Anything the
   // request states explicitly wins.
-  const launch = req.resumeId ? inheritedLaunch(req.inherit, req.harness) : {}
+  const launch = req.resumeId ? inheritedLaunch(await withEffectiveModel(req.inherit), req.harness) : {}
   const model = req.model ?? launch.model
   const effort = req.effort ?? launch.effort
   // Minted BEFORE the plan: the agentistics context tells the harness its own session id.
   const id = newSessionId()
+  provisionNote({ id })
   const offeredConversationId = randomUUID()
   const role = gate.role
     ? await ensureSpawnRole([req.resumeId, req.inherit?.id, req.inherit?.conversationId, offeredConversationId, id], gate.role, undefined, await spawnRoleOriginFor(req.parentSessionId, req.parentVerified === true))
@@ -2352,6 +2356,7 @@ export async function spawnManaged(req: {
     ...(accountRoot !== undefined ? { account: { root: accountRoot } } : {}),
   }, await spawnCapabilities(req.harness))
   if (!planned.ok) return { ok: false, message: explainSpawnError(planned.error, s) }
+  provisionMark('plan')
   if (req.account) applyAccountToPlan(planned.plan, req.account)
   const claudeConfigRoot = planned.plan.env?.CLAUDE_CONFIG_DIR
   if (req.harness === 'claude' && claudeConfigRoot && !req.account?.loginArgv) {
@@ -2429,6 +2434,7 @@ export async function spawnManaged(req: {
   }
   // A launch that fails takes its row with it: no row is ever left for a pane that is not there.
   const abandon = () => removeSession(id).catch(() => {})
+  provisionMark('spawn')
   await writeContextFile(planned.plan)
   try {
     if (logFile) await mkdir(dirname(logFile), { recursive: true, mode: 0o700 })
@@ -2466,15 +2472,22 @@ export async function spawnManaged(req: {
   // session". A dead pane is killed and its row removed, so the failure is the answer the caller
   // gets. Fresh sessions use the full startup window to catch slower argument rejections;
   // resumes retain the shorter exec check and do not change fresh-spawn health.
-  const died = await spawnDeath(backend, id, req.resumeId ? LAUNCH_SETTLE_MS : SETTLE_MS, req.resumeId ? undefined : req.harness)
+  // SESSAO.PROVISIONAMENTO-VISIVEL — a structured session has no pane to watch (`settleWindowMs`): no five-second wait.
+  const settleMs = settleWindowMs({ structured: backend.isStructured?.(id) === true, resume: !!req.resumeId })
+  provisionMark('spawned', settleMs === 0 ? 'structured' : 'tmux')
+  // It started: the harness's spawn health is recorded as it would have been at the end of the watch.
+  if (settleMs === 0 && !req.resumeId) noteFreshSpawn(req.harness, undefined, Date.now())
+  const died = settleMs === 0 ? undefined : await spawnDeath(backend, id, settleMs, req.resumeId ? undefined : req.harness)
+  provisionMark('settled', died ? 'died' : 'alive')
   if (died) {
+    const fallback = (await readRegistry().catch(() => [])).find(row => row.id === id)?.provisionFallback
     await backend.kill(id).catch(() => {})
     await abandon()
     const message = bin && execFailed(died, bin)
       ? s.sessNotOnPath(bin, process.env.PATH ?? '')
       : req.harness === 'codex' ? codexStartupFailure(await readHarnessVersion('codex'), died.status)
       : died.message ? s.sessDiedAtSpawn(died.message) : s.sessDiedAtSpawnStatus(died.status)
-    return { ok: false, message }
+    return { ok: false, message: fallback ? `${lang === 'pt' ? 'O início do chat falhou' : 'Chat start failed'} (${fallback.firstRefusal}${fallback.secondRefusal ? `; ${fallback.secondRefusal}` : ''}). ${message}` : message }
   }
   // An owner session is spoken to through the structured protocol and nothing else: a harness that came up as a TUI (no
   // driver, the flag off) is stopped and the start refused — the engine then keeps its private conversation.
@@ -3171,9 +3184,8 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
     const recordedAccountId = req.switchToAccount ?? await accountForReopen(recorded?.accountId, harness, req.cwd, req.sessionId)
     if (recordedAccountId || req.callerVerified) {
       const { recordedSpawnAccount } = await import('./sessions/spawn-account-io')
-      const { spawnAccountMessage } = await import('./sessions/spawn-account')
       const decided = await recordedSpawnAccount(recordedAccountId, { agentCaller: req.callerVerified === true, harness })
-      if (!decided.ok) return { ok: false, message: spawnAccountMessage(decided.reason, decided.detail, lang === 'pt' ? 'pt' : 'en', true), accountRefusal: decided.reason }
+      if (!decided.ok) return { ok: false, message: await (await import('./sessions/spawn-account-io')).spawnRefusalText({ reason: decided.reason, detail: decided.detail, lang: lang === 'pt' ? 'pt' : 'en', reopen: true, agentCaller: req.callerVerified === true, harness }), accountRefusal: decided.reason }
     }
     if (plan.kind === 'takeover') {
       // ENDING a process of the host is host power. A resume that comes from a server without `localShell` (the
@@ -4262,7 +4274,7 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
       }
       // The fork is a NEW row beside the original: it files under the same task and carries the same
       // name with a suffix, and the original is left exactly as it was.
-      const launch = forkLaunch(row, row.harness, { mode: backend.modeOf?.(id)?.canonical, model: backend.modelsOf?.(id)?.current })
+      const launch = forkLaunch(await withEffectiveModel(row), row.harness,{ mode: backend.modeOf?.(id)?.canonical, model: backend.modelsOf?.(id)?.current })
       const out = await this.spawnSession!({
         localShell: access.localShell,
         harness: row.harness, cwd: row.cwd, attach: false, origin: 'web', forkOf: row.conversationId,
@@ -4798,10 +4810,17 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
       // first real prompt, once — never sent alone, where the assistant would answer it.
       // Notices queued while the session was idle go in front of everything, the held context included.
       const outgoing = managed.pendingContext ? prependContext(managed.pendingContext, body) : body
-      const sent = await deliverWithQueued(noticeStore, managed, outgoing, async out => (managed.harness === 'codex' && backend.sendTextReliable
-        ? backend.sendTextReliable(id, out, managed.harness)
-        : backend.sendText(id, out)))
+      // What actually reached the pane: a `/model` with anything in front of it is not a command.
+      let typed = ''
+      const sent = await deliverWithQueued(noticeStore, managed, outgoing, async out => {
+        typed = out
+        return managed.harness === 'codex' && backend.sendTextReliable
+          ? backend.sendTextReliable(id, out, managed.harness)
+          : backend.sendText(id, out)
+      })
       if (sent) {
+        const switched = modelCommandOf(managed.harness, typed)
+        if (switched) await recordSwitchedModel(id, switched)
         if (managed.pendingContext) await patchSession(id, { pendingContext: null }).catch(() => {})
         return { ok: true, message: s.sessPrompted(id) }
       }
@@ -5230,6 +5249,7 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
         ...(req.callerVerified ? { callerVerified: true } : {}),
       }, lang === 'pt' ? 'pt' : 'en')
       if (!chosen.ok) return { ok: false, message: chosen.message, accountRefusal: chosen.reason }
+      provisionMark('account', 'host account')
       // WHERE this session is filed is the one planner's answer (`spawn-filing.ts`), shared with
       // `session start` / `batch`: references resolved on the board, a group member filed on its
       // group, a hand-off inheriting its predecessor's filing, cwd and folder. A refusal spawns nothing.
@@ -5237,6 +5257,7 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
       const { filingRow, refusalText, spawnSessionFilingRequest } = await import('./sessions/spawn-row')
       const filing = await planSpawnFilingSafe(spawnSessionFilingRequest({ ...req, handoffKeepsRole }))
       if (!filing.ok) return { ok: false, message: refusalText(filing) }
+      provisionMark('filing')
       const taskId = filing.taskId
       const subtaskId = filing.subtaskId
       const rowFiling = filingRow(filing, req.task)

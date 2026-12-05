@@ -1055,6 +1055,9 @@ function SessionsPageBody({ pane, sessionId, splitRoute, publishesRightEdge }: S
     const bottomIsTabOrHardware = bottomIsTab || bottomIsHardware || bottomIsBrowser
     if (!rightIsTabOrHardware && !bottomIsTabOrHardware) setTabFullscreen(false)
   }, [rightIsTab, rightIsHardware, rightIsBrowser, bottomIsTab, bottomIsHardware, bottomIsBrowser])
+  /** The model each open chat says it is on now — keyed by id so a switch of rows never borrows one. */
+  const [chatModel, setChatModel] = useState<{ id: string; model: string | undefined }>()
+  const onModel = useCallback((id: string, model: string | undefined) => setChatModel({ id, model }), [])
   const onArtifacts = useCallback((a: { artifacts: Artifact[]; loading: boolean; unavailable?: string; older?: string; unlisted: boolean; turns: readonly LiveTurn[] }) => {
     setArtifacts(a.artifacts)
     setArtifactTurns(a.turns)
@@ -2147,6 +2150,7 @@ function SessionsPageBody({ pane, sessionId, splitRoute, publishesRightEdge }: S
       view={sessionView}
       onViewChange={setSessionView}
       onArtifacts={onArtifacts}
+      onModel={onModel}
       // The capability AND the user's switch, as the server reports them. Absent reads as OFF.
       shellEnabled={shellEnabled}
       shellCapable={shellCapable}
@@ -3044,6 +3048,7 @@ function SessionsPageBody({ pane, sessionId, splitRoute, publishesRightEdge }: S
             onOpenLive={ref => { closeSessionDrawer(); openArtifacts('live', ref) }}
             {...(sessionMetrics ? { onOpenFull: () => { closeSessionDrawer(); openArtifacts('metrics') } } : {})}
             {...(selected.model ? { startedModel: selected.model } : {})}
+            effectiveModel={chatModel?.id === selected.id ? chatModel.model : undefined}
             {...(selected.effort ? { startedEffort: selected.effort } : {})}
           />,
           { open: drawerCtxOpen, toggle: () => setDrawerCtxOpen(v => !v) },

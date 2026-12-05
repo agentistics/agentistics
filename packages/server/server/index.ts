@@ -13,6 +13,7 @@ import { featureOn, LIVE_PERIODS, LIVE_TABS, parseLiveSort, type LivePeriod, typ
 import { getRates } from './rates'
 import { getVersionInfo, startVersionRecheck } from './version'
 import { sendTelemetry, usageTelemetry } from './telemetry'
+import { startTelemetrySchedule } from './telemetry-tick'
 import { createTelemetryUsageRoute } from './telemetry-usage-routes'
 import { createMuxState, onMuxMessage, closeMux, type MuxState } from './stream-mux'
 import { handleUpgradeRoute, upgradableHint, versionWithRestart } from './upgrade-web'
@@ -5066,16 +5067,15 @@ const scheduleBackfillCheck = (catchUp = false) => {
 // One line with the boot's own clock, so a slow start can be read off the service's journal.
 console.log(`[boot] +${Math.round(performance.now())} ms listening on ${PORT}${SERVE_STATIC ? ` and ${WEB_PORT}` : ''}`)
 // Anonymous daily usage signal: tried at boot and every 6 h; `sendTelemetry` itself sends at most once per UTC day.
-const telemetryTick = () => {
-  void readPreferences().then(async prefs => {
-    if (prefs.telemetryEnabled === false) { await usageTelemetry.clear(); return }
-    await sendTelemetry({ enabled: true, loadSessions: async () => (await buildApiResponse()).sessions })
-    await usageTelemetry.captureHarness((await buildApiResponse()).sessions)
-    await usageTelemetry.sendClosedDays()
-  }).catch(() => {})
-}
-telemetryTick()
-setInterval(telemetryTick, 6 * 60 * 60 * 1000).unref?.()
+void startTelemetrySchedule({
+  enabled: async () => (await readPreferences()).telemetryEnabled !== false,
+  clear: () => usageTelemetry.clear(),
+  ping: () => sendTelemetry({ enabled: true, loadSessions: async () => (await buildApiResponse()).sessions }),
+  capture: async () => usageTelemetry.captureHarness((await buildApiResponse()).sessions),
+  send: () => usageTelemetry.sendClosedDays(),
+  pending: async () => (await usageTelemetry.preview()).length,
+  log: line => console.warn(line),
+})
 // Which ports this data dir's server listens on, beside its lock — so a CLI bounce from this data dir
 // restarts THIS server on its own ports, never whatever answers on the default one (`server-ports.ts`).
 // NAVEGADOR S1: clean up browsers/profiles a previous server left behind (by saved PID, identity

@@ -42,6 +42,13 @@ export interface ServerProgress {
   version: string
   received?: number
   total?: number
+  reason?: string
+  /** A failure the PAGE reported (`/api/upgrade/report`), worded by the page. */
+  kind?: 'refused' | 'unreachable' | 'wait'
+  /** Set when the record belongs to an attempt started from a page. */
+  attempt?: string
+  failureId?: string
+  dismissed?: boolean
   at: number
 }
 

@@ -21,6 +21,11 @@
 const command = process.argv[2] === 'tui' ? 'start' : process.argv[2]
 const args = process.argv.slice(3)
 
+if (command === '__upgrade-ui') {
+  const { runUpgradeUi } = await import('../server/upgrade-web.ts')
+  process.exit(await runUpgradeUi(args[0] ?? '', args[1] === 'restart', args[2] ?? 'page'))
+}
+
 // A shell started by the server can inherit this marker. Only this process's server
 // dispatch below may enable it; one-shot CLI readers must never act as the server.
 delete process.env.SERVE_STATIC

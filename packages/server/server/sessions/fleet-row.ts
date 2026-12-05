@@ -219,6 +219,7 @@ export interface FleetVerb {
 }
 
 export interface FleetRow {
+  provisionFallback?: ControlSession['provisionFallback']
   id: string
   title: string
   harness: string
@@ -369,6 +370,7 @@ export function fleetRow(row: ControlSession, s: ControlStrings): FleetRow {
   if (isNativeRow(row)) verbs.push(...nativeStoreVerbs(row, s))
   return {
     id: row.id,
+    ...(row.provisionFallback ? { provisionFallback: row.provisionFallback } : {}),
     title: row.title,
     harness: row.harness,
     cwd: row.cwd,

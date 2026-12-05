@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { hasRolePrefix, roleChangeNote, roleLine, rolePrefix, stripRolePrefix, titleForRole } from './sessionRole'
+import { hasRolePrefix, roleBrief, roleChangeNote, roleLine, rolePrefix, stripRolePrefix, titleForRole } from './sessionRole'
 
 describe('role title prefix', () => {
   test('leader adds the prefix in the UI language, keeping the title', () => {
@@ -46,7 +46,7 @@ describe('role lines', () => {
     expect(roleLine('leader')).not.toContain('agentistics_session_role')
   })
   test('the change note quotes the role line', () => {
-    expect(roleChangeNote('leader')).toBe(`[from agentistics · role]\n[agentistics] your role is now LEADER — ${roleLine('leader')}`)
+    expect(roleChangeNote('leader')).toBe(`[from agentistics · role]\n[agentistics] your role is now LEADER — ${roleBrief('leader')}`)
     expect(roleChangeNote(null)).toContain('AUTO')
   })
 })
