@@ -13,6 +13,9 @@
  * fact that matters is `/api/version` answering the target version, which the page polls itself.
  */
 
+import { homedir } from 'node:os'
+import { sanitizeUpgradeText as redactUpgradeText } from '@agentistics/core'
+
 export const UPGRADE_STAGES = ['checking', 'downloading', 'verifying', 'swapping', 'restarting', 'done', 'failed'] as const
 export type UpgradeStage = (typeof UPGRADE_STAGES)[number]
 
@@ -24,10 +27,42 @@ export interface UpgradeProgress {
   received?: number
   /** Total bytes, when the server sent a `content-length`. */
   total?: number
-  /** Machine-readable failure cause — only on `failed`. Never shown verbatim (it can carry paths). */
+  /** Updater failure detail — only on `failed`. Sanitized before leaving the server. */
   reason?: string
+  /** Set when the PAGE reported the failure (not the updater) — the page words it itself. */
+  kind?: UpgradeFailureKind
+  /** Set when this record belongs to an attempt started from the page. */
+  attempt?: string
+  failureId?: string
   /** Epoch ms of the write. */
   at: number
+}
+
+export const UPGRADE_FAILURE_KINDS = ['refused', 'unreachable', 'wait'] as const
+export type UpgradeFailureKind = (typeof UPGRADE_FAILURE_KINDS)[number]
+export const isFailureKind = (v: unknown): v is UpgradeFailureKind => (UPGRADE_FAILURE_KINDS as readonly unknown[]).includes(v)
+
+/** The id a page gives its attempt: `page-<start ms>-<n>`. */
+export const PAGE_ATTEMPT = /^page-\d{1,15}(-\d{1,9})?$/
+
+/** `[ms, n]` of a page or server (`<ms>`) attempt id; `null` when the id says nothing about order. */
+function attemptOrder(attempt: string | undefined): [number, number] | null {
+  const m = /^(?:page-)?(\d+)(?:-(\d+))?$/.exec(attempt ?? '')
+  return m ? [Number(m[1]), Number(m[2] ?? 0)] : null
+}
+
+/** Whether the stored record belongs to a LATER attempt than the one reporting. */
+export function reportIsStale(stored: string | undefined, reported: string): boolean {
+  const s = attemptOrder(stored), r = attemptOrder(reported)
+  return !!s && !!r && (s[0] - r[0] || s[1] - r[1]) > 0
+}
+
+/** Room for a path plus a command to run (`sudo mv <tmp> <bin>`). */
+const REASON_MAX = 600
+
+/** The shared redactor (core), told this machine's home folder. */
+export function sanitizeUpgradeText(text: string, home = homedir()): string {
+  return redactUpgradeText(text, home)
 }
 
 /** A record older than this describes an upgrade that is not running any more. */
@@ -47,24 +82,26 @@ export function parseUpgradeProgress(raw: string | null | undefined): UpgradePro
   const out: UpgradeProgress = { stage: r.stage as UpgradeStage, version: r.version, at: r.at }
   if (isCount(r.received)) out.received = r.received
   if (isCount(r.total) && r.total > 0) out.total = r.total
-  if (typeof r.reason === 'string' && r.stage === 'failed') out.reason = r.reason.slice(0, 200)
+  if (typeof r.reason === 'string' && r.stage === 'failed') out.reason = r.reason.slice(0, REASON_MAX)
+  if (r.stage === 'failed' && isFailureKind(r.kind)) out.kind = r.kind
+  if (typeof r.attempt === 'string' && r.attempt) out.attempt = r.attempt.slice(0, 40)
+  if (r.stage === 'failed' && typeof r.failureId === 'string' && r.failureId) out.failureId = r.failureId.slice(0, 100)
   return out
 }
 
 /**
- * What the status route answers. A stale record is `null` (an upgrade that died an hour ago is not
- * "in progress"), and `reason` is DROPPED: it is the CLI's own text and can name local paths, so
- * the page shows its own sentence for a failure rather than the child's.
+ * Running records expire; the last failure remains until another attempt replaces it. Secrets and
+ * the user's home prefix are removed from its detail before it leaves the server.
  */
-export function progressForWire(p: UpgradeProgress | null, now: number, current?: string): Omit<UpgradeProgress, 'reason'> | null {
+export function progressForWire(p: UpgradeProgress | null, now: number, current?: string): UpgradeProgress | null {
   if (!p) return null
   // A `failed` record for the very version this server RUNS is not a failure the page can act on:
   // whatever went wrong, the thing it tried to install is installed and answering. Showing "the
   // update did not finish" over it contradicts the version number on the same screen.
   if (p.stage === 'failed' && current !== undefined && p.version === current) return null
-  if (now - p.at > PROGRESS_STALE_MS || p.at - now > 60_000) return null
-  const { reason: _drop, ...rest } = p
-  return rest
+  if ((p.stage !== 'failed' && now - p.at > PROGRESS_STALE_MS) || p.at - now > 60_000) return null
+  // Records written by an older version carry the raw text.
+  return p.reason ? { ...p, reason: sanitizeUpgradeText(p.reason) } : p
 }
 
 /**

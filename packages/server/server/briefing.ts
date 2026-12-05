@@ -6,9 +6,9 @@
  */
 import { join } from 'node:path'
 import { flowBriefing } from './briefing-flow'
-import { AUTONOMOUS_APPROVAL_RULE, AUTONOMOUS_ON_RULE, type HarnessId } from '@agentistics/core'
+import { AUTONOMOUS_APPROVAL_RULE, AUTONOMOUS_ON_RULE, leaderRulesText, type HarnessId } from '@agentistics/core'
 
-export const BRIEFING_VERSION = 6
+export const BRIEFING_VERSION = 7
 export const MANAGED_OPEN = '<!-- agentistics-managed-briefing: v'
 export const MANAGED_CLOSE = '<!-- /agentistics-managed-briefing -->'
 export const PLAN_LIMITS_TOOL = 'agentistics_plan_limits'
@@ -103,7 +103,7 @@ const skills: readonly BriefingSkill[] = [
   {
     name: 'agentistics-sessions-hand-offs',
     description: 'Use when starting workers, coordinating parent and child sessions, or handing work over.',
-    body: '# Sessions and hand-offs\nOpen other sessions only after explicit approval, unless autonomous mode pre-authorises it (then act within the authorisations and never wait for the owner). Give each worker a complete prompt, task, subtask, done criteria, and files it must not touch. A worker reports with agentistics_session_message(kind=handback|block|question); the product moves a filed subtask to review on handback. A leader hand-off started from the CLI uses `agentop session <harness> --handoff --bg -p "Read the hand-off file and take over"` (from inside the old leader): the successor inherits folder, pin, title, check-in, role, away and approval mode. Workers inherit the verified parent task, folder and approval mode; pass their own subtask.',
+    body: '# Sessions and hand-offs\nOpen other sessions only after explicit approval, unless autonomous mode pre-authorises it (then act within the authorisations and never wait for the owner). Give each worker a complete prompt, task, subtask, done criteria, and files it must not touch. A worker reports with agentistics_session_message(kind=handback|block|question); the product moves a filed subtask to review on handback. A leader hand-off started from the CLI uses `agentop session <harness> --handoff --bg -p "Read the hand-off file and take over"` (from inside the old leader): the successor inherits folder, pin, title, check-in, role, away and approval mode. Workers inherit the verified parent task, folder and approval mode; pass their own subtask. ' + leaderRulesText(),
   },
   {
     name: 'agentistics-vault',

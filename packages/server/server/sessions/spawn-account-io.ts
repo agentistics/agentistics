@@ -4,12 +4,12 @@
  * plan-limits budgets. Every door (`/api/fleet/new`, `agentop session start|batch`, every reopen)
  * reads its context here, so none of them can grow a second idea of which accounts exist.
  */
-import { featureOn, type HarnessId } from '@agentistics/core'
+import { featureOn, type AccountBudget, type HarnessId } from '@agentistics/core'
 import { readAccounts, type AccountsFile } from '../harness-accounts'
 import { resolveChatTranscriptPath } from './chat-tail'
 import { storeDirOf, transcriptMtimeMs } from './account-transcript-roots'
 import {
-  decideRecordedAccount, decideSpawnAccount, routerFallbacks, routerPicks,spawnAccountMessage, type SpawnAccountContext, type SpawnAccountDecision, type SpawnAccountRefusal, type SpawnAccountRow,
+  decideRecordedAccount, decideSpawnAccount, routerFallbacks, routerPicks, spawnAccountMessage, spawnAlternatives, type SpawnAccountContext, type SpawnAccountDecision, type SpawnAccountRefusal, type SpawnAccountRow, type SpawnHold,
 } from './spawn-account'
 
 /**
@@ -130,6 +130,49 @@ export async function recordedSpawnAccount(
   return decideRecordedAccount(accountId, await spawnAccountRows(), caller)
 }
 
+export interface RefusalTextDeps {
+  context?: () => Promise<SpawnAccountContext>
+  /** The agent-visible budgets and the harnesses installed here that agents may use. */
+  plan?: () => Promise<AlternativesPlan>
+}
+
+/** `unmeasured`: the accounts on hold that have no budget row. */
+type AlternativesPlan = { budgets: readonly AccountBudget[]; harnesses: readonly HarnessId[]; unmeasured?: readonly SpawnHold[] }
+
+/** What the refusal reads from a plan_limits payload: holds without a budget row stay in (`unmeasured`). */
+export function alternativesPlanFrom(p: {
+  budgets: readonly AccountBudget[]
+  harnesses: Partial<Record<HarnessId, { spawnable?: boolean } | undefined>>
+  unmeasured?: readonly SpawnHold[]
+}): AlternativesPlan {
+  const harnesses = (Object.keys(p.harnesses) as HarnessId[]).filter(h => p.harnesses[h]?.spawnable !== false)
+  return { budgets: p.budgets, harnesses, unmeasured: p.unmeasured }
+}
+
+async function planForAlternatives(): Promise<AlternativesPlan> {
+  const [{ planLimitsPayload }, { readPreferences }] = await Promise.all([import('../plan-limits'), import('../preferences')])
+  return alternativesPlanFrom(await planLimitsPayload((await readPreferences()).billing))
+}
+
+/**
+ * The refusal a door answers. For an AGENT it lists what it can start instead (best effort: a read
+ * that fails still refuses in words); a person gets the plain sentence and nothing is read.
+ */
+export async function spawnRefusalText(
+  r: { reason: SpawnAccountRefusal; detail: string; lang: 'en' | 'pt'; agentCaller: boolean; harness: HarnessId; reopen?: boolean },
+  deps: RefusalTextDeps = {},
+): Promise<string> {
+  let alternatives
+  if (r.agentCaller) {
+    try {
+      const context = await (deps.context ?? (async () => ({ enabled: featureOn('multi-account'), accounts: await spawnAccountRows() })))()
+      const plan = await (deps.plan ?? planForAlternatives)()
+      alternatives = spawnAlternatives({ refused: { harness: r.harness, accountId: r.detail }, context, ...plan })
+    } catch { /* the sentence below still says what not to do and where to look */ }
+  }
+  return spawnAccountMessage(r.reason, r.detail, r.lang, r.reopen === true, alternatives)
+}
+
 /**
  * The account of a spawn that reached the HOST without one decided — the cockpit wizard's own start.
  * `/api/fleet/new` decides in `planFleetSpawn` and says so (`accountDecided`); a LOGIN session carries
@@ -148,7 +191,10 @@ export async function hostSpawnAccount(req: {
   const decided = decideSpawnAccount({
     harness: req.harness, agentCaller: req.callerVerified === true, context: await spawnAccountContext([req.harness]),
   })
-  if (!decided.ok) return { ok: false, message: spawnAccountMessage(decided.reason, decided.detail, lang), reason: decided.reason }
+  if (!decided.ok) {
+    const message = await spawnRefusalText({ reason: decided.reason, detail: decided.detail, lang, agentCaller: req.callerVerified === true, harness: req.harness })
+    return { ok: false, message, reason: decided.reason }
+  }
   return { ok: true, ...(decided.account ? { accountId: decided.account.id } : {}) }
 }
 

@@ -98,6 +98,17 @@ let composite: SessionBackend | null = null
 /** Tests install a recording backend; never the owner's tmux. `null` restores the real one. */
 export function __setSessionBackendForTest(next: SessionBackend | null): void { composite = next }
 
+export async function recordProvisionFallback(id: string, fallback: import('./types').ProvisionFallback): Promise<void> {
+  const registry = await import('./registry')
+  try {
+    if (!await registry.patchSession(id, { provisionFallback: fallback })) throw new Error('could not record provisioning fallback')
+    registry.rememberProvisionFallback(id, null)
+  } catch (e) {
+    registry.rememberProvisionFallback(id, fallback)
+    throw e
+  }
+}
+
 export async function resolveBackend(): Promise<SessionBackend> {
   if (process.platform === 'win32' && SERVICES.terminals) return windowsBackend
   if (!composite) {
@@ -109,6 +120,7 @@ export async function resolveBackend(): Promise<SessionBackend> {
       // then would end every surviving session).
       structured: async () => { const m = await import('../engine/load'); await m.loadEngine(); return m.engine()?.structured ?? null },
       acp: async () => (await import('../engine/load')).engine()?.acp ?? null,
+      engineAbsent: async () => { const m = await import('../engine/load'); await m.loadEngine(); const st = m.engineStatus(); return st.present ? null : st.reason },
       allowed: async () => ((await (await import('../preferences')).readPreferences()).acpHarnesses ?? []),
       // 1.20 — the screen's language, for the sentences a driver writes into the chat (a stalled turn).
       lang: async () => { try { return (await (await import('../preferences')).readPreferences()).lang === 'pt' ? 'pt' : 'en' } catch { return 'en' } },
@@ -160,6 +172,7 @@ export async function resolveBackend(): Promise<SessionBackend> {
         if (o.structured) console.warn(`[sessions] structured session ${id} came back structured (resumed by conversation id): ${o.reason}`)
         else console.warn(`[sessions] structured session ${id} fell back to tmux (${o.resumed ? 'resumed by conversation id' : 'could not resume'}): ${o.reason}`)
       },
+      onProvisionFallback: recordProvisionFallback,
       // F2.0b — a structured child runs under a relay that outlives this process (`structured-durable.ts`).
       durable: (await import('./structured-durable')).defaultDurableStore(),
       modelOf: async id => (await import('./model-record')).recordedModelOf(id),

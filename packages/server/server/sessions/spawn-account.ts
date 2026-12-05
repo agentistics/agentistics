@@ -26,7 +26,7 @@
  *   says now, and is never moved to another one. An AGENT reopening a row whose account is now off
  *   for agents is refused in words; the owner may still reopen it.
  */
-import { pickAccount, pickWithHeadroom, type AccountBudget, type HarnessId } from '@agentistics/core'
+import { accountHasHeadroom, pickAccount, pickWithHeadroom, type AccountBudget, type HarnessId } from '@agentistics/core'
 import type { AccountRefusalCode } from '@agentistics/tui/control'
 
 /** What a spawn needs to know about one registered account — a structural subset of `HarnessAccount`. */
@@ -207,8 +207,92 @@ export function spawnAccountStatus(reason: SpawnAccountRefusal): 403 | 409 | 422
   return reason === 'account_unavailable' ? 403 : reason === 'account_retired' || reason === 'account_signed_out' ? 409 : 422
 }
 
-/** The sentence for a refusal, in the caller's language. */
-export function spawnAccountMessage(reason: SpawnAccountRefusal, detail: string, lang: 'en' | 'pt', reopen = false): string {
+/** One start an agent may still make, with the command ready to run. */
+export interface SpawnAlternative { harness: HarnessId; account?: string; room?: string; command: string }
+
+const ALTERNATIVES_MAX = 6
+const command = (harness: HarnessId, account?: string) =>
+  `agentop session ${harness}${account ? ` --account ${account}` : ''} --bg --cwd <dir> -p "<request>"`
+
+/** An account `planLimitsPayload().unmeasured` holds: it has no budget row, and is never a start. */
+export interface SpawnHold { harness: HarnessId; account: string }
+
+/**
+ * The shared headroom rule with pace left out (owner decision: pace is not a brake). What stops a
+ * start is a hold, a login that cannot start, 5 h >= 85 % or the week >= 95 %.
+ */
+const hasRoom = (b: AccountBudget): boolean => accountHasHeadroom({ ...b, paceStatus: undefined })
+
+/**
+ * What an AGENT can start instead of a refused spawn, the most headroom first (accounts with no fresh
+ * reading after the measured ones; ties: the refused harness, then the given order), capped only after
+ * that. Only starts `decideSpawnAccount` would accept for an agent, never the refused account, never
+ * one the plan limits hold (budgets or `unmeasured`) or whose login expired.
+ */
+export function spawnAlternatives(input: {
+  refused: { harness: HarnessId; accountId?: string }
+  context: SpawnAccountContext
+  /** Harnesses installed here and not hidden from agents. */
+  harnesses: readonly HarnessId[]
+  budgets: readonly AccountBudget[]
+  unmeasured?: readonly SpawnHold[]
+}): SpawnAlternative[] {
+  const { refused, context, budgets, unmeasured = [] } = input
+  const order = [...input.harnesses].sort((a, b) => Number(b === refused.harness) - Number(a === refused.harness))
+  const out: (SpawnAlternative & { used: number })[] = []
+  const add = (harness: HarnessId, account: string | undefined, key: string) => {
+    if (unmeasured.some(u => u.harness === harness && u.account === key)) return
+    const own = budgets.find(x => x.harness === harness && x.account === key)
+    // A stale duplicate meter speaks through the fresh row of the same login.
+    const b = (own?.yieldsTo ? budgets.find(x => x.harness === harness && x.account === own.yieldsTo) : undefined) ?? own
+    if (b && !hasRoom(b)) return
+    const read = b && !b.stale ? b : undefined
+    out.push({
+      harness, ...(account ? { account } : {}),
+      ...(read ? { room: `5h ${Math.round(read.fiveHourPct)}%, week ${Math.round(read.weekPct)}%` } : {}),
+      command: command(harness, account),
+      used: read ? Math.max(read.fiveHourPct, read.weekPct) : Number.MAX_SAFE_INTEGER,
+    })
+  }
+  for (const harness of order) {
+    const mine = context.accounts.filter(a => a.harness === harness && !a.retired)
+    if (context.enabled && mine.length) {
+      for (const a of mine) if (a.id !== refused.accountId && usable(a)) add(harness, a.id, a.id)
+      continue
+    }
+    const login = defaultLoginOf(context.accounts.filter(a => a.harness === harness))
+    if (login && (!visible(login) || login.expired || login.id === refused.accountId)) continue
+    add(harness, undefined, login?.id ?? 'default')
+  }
+  // Stable sort: equal readings keep the order built above.
+  return out.sort((a, b) => a.used - b.used).slice(0, ALTERNATIVES_MAX).map(({ used: _used, ...a }) => a)
+}
+
+/** The part of a refusal that tells a model what to do next. `undefined` = the caller could not look. */
+function nextStep(alternatives: readonly SpawnAlternative[] | undefined, lang: 'en' | 'pt'): string {
+  const pt = lang === 'pt'
+  const never = pt
+    ? 'Não peça ao dono para ligá-la e não use subagente no lugar de um worker.'
+    : 'Do not ask the owner to turn it on, and do not use a subagent instead of a worker session.'
+  if (alternatives && !alternatives.length) {
+    return `${never} ${pt
+      ? 'Nenhuma outra conta ou harness está disponível para agentes agora: registre o bloqueio na subtarefa (agentistics_task_comment) e siga com o resto do trabalho.'
+      : 'No other account or harness is available to agents right now: record the block on the subtask (agentistics_task_comment) and carry on with the rest of the work.'}`
+  }
+  if (!alternatives) {
+    return `${never} ${pt ? 'Escolha outra conta ou harness com folga em agentistics_plan_limits.' : 'Pick another account or harness with headroom from agentistics_plan_limits.'}`
+  }
+  return `${never} ${pt ? 'Abra o worker em uma destas opções:' : 'Start the worker on one of these instead:'}\n${alternatives.map(a => `- ${a.command}${a.room ? `  (${a.room})` : ''}`).join('\n')}`
+}
+
+/** The sentence for a refusal, in the caller's language; `alternatives` is what a model can do instead. */
+export function spawnAccountMessage(reason: SpawnAccountRefusal, detail: string, lang: 'en' | 'pt', reopen = false, alternatives?: readonly SpawnAlternative[]): string {
+  const said = refusalReason(reason, detail, lang, reopen)
+  // `account_unavailable` is only ever answered to an agent, so it always says what to do next.
+  return reason === 'account_unavailable' || alternatives ? `${said} ${nextStep(alternatives, lang)}` : said
+}
+
+function refusalReason(reason: SpawnAccountRefusal, detail: string, lang: 'en' | 'pt', reopen: boolean): string {
   const pt = lang === 'pt'
   switch (reason) {
     case 'accounts_disabled':
@@ -223,11 +307,11 @@ export function spawnAccountMessage(reason: SpawnAccountRefusal, detail: string,
         : `No account "${detail}" of this assistant is registered.`
     case 'account_unavailable':
       if (reopen) {
-        return pt ? `Esta conversa pertence à conta "${detail}", que está desligada para agentes; só o dono pode reabri-la.`
-          : `This conversation belongs to account "${detail}", which is off for agents; only the owner can reopen it.`
+        return pt ? `Esta conversa pertence à conta "${detail}", que está desligada para agentes; um agente não pode reabri-la.`
+          : `This conversation belongs to account "${detail}", which is off for agents; an agent cannot reopen it.`
       }
-      return pt ? `A conta "${detail}" está desligada para agentes; só o dono pode iniciar sessões nela.`
-        : `Account "${detail}" is off for agents; only the owner can start sessions on it.`
+      return pt ? `A conta "${detail}" está desligada para agentes.`
+        : `Account "${detail}" is off for agents.`
     case 'account_signed_out':
       return pt ? `A conta "${detail}" não está conectada em nenhuma pasta deste assistente; entre nela de novo antes de ${reopen ? 'reabrir esta conversa' : 'iniciar uma sessão nela'}.`
         : `Account "${detail}" is not signed in anywhere for this assistant; sign in to it again before ${reopen ? 'reopening this conversation' : 'starting a session on it'}.`

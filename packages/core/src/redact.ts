@@ -107,3 +107,15 @@ export function redactSecrets(text: string): string {
 export function containsSecret(text: string): boolean {
   return typeof text === 'string' && text !== '' && redactSecrets(text) !== text
 }
+
+/**
+ * Everything an upgrade says, before it reaches disk, wire, log, screen or browser storage:
+ * `redactSecrets` plus what an installer's output carries (signed download URLs, short `sk-` keys)
+ * and ANY user's home folder. The server also passes its own `home`; the browser has none.
+ */
+export function sanitizeUpgradeText(text: string, home = ''): string {
+  const out = redactSecrets(text)
+    .replace(/(X-Amz-(?:Signature|Credential|Security-Token)=)[^&\s"']+/gi, '$1[REDACTED]')
+    .replace(/\bsk-[A-Za-z0-9_-]{6,}/g, '[REDACTED]')
+  return (home.length > 1 ? out.split(home).join('~') : out).replace(/\/(?:Users|home)\/[^/\s"':]+/g, '~')
+}
