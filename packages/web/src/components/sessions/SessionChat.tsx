@@ -75,6 +75,7 @@ import { scratchKey, sessionScratch } from '../../lib/sessionScratch'
 import { sessionRunning } from '@agentistics/tui/control/session-dimensions'
 import { chatReadAt, firstFrameStale, refreshChat, subscribeChat } from '../../lib/chatFeed'
 import { composerMaxHeight } from '../../lib/composerHeight'
+import { cardAnswersHere, cardRetiresRefusal } from '../../lib/questionRefusal'
 import { isPickerSelectKey } from '../../lib/pickerKeys'
 import { nudgeFleet } from '../../lib/fleet'
 import { artifactsFromTurns, hasUnlistedWrites, type Artifact } from '../../lib/sessionArtifacts'
@@ -1829,6 +1830,15 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
     }
   }, [row, payload?.approvalLines, payload?.dialogOptions, payload?.chooseBlind])
   const blocked = !source && (approvalRow?.approvalLines?.length ?? 0) > 0
+  // A message refused because a question was open, before its card arrived: once a card that can answer it
+  // shows, that is where it is answered — the sentence and the "open in the terminal" button under the composer
+  // go (OPENCODE.PERGUNTA-PRESA). A card that cannot answer from here keeps them: the terminal is the way out.
+  const cardAnswers = blocked && approvalRow != null && cardAnswersHere(approvalRow)
+  useEffect(() => {
+    if (!cardRetiresRefusal(cardAnswers, deliveryFailure)) return
+    setDeliveryFailure(null)
+    setNotice(null)
+  }, [cardAnswers, deliveryFailure])
   const loading = payload === null
 
   /**
@@ -1869,10 +1879,16 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
    * Keyed by the exact text sent, valued by `dialogShape` AT THE MOMENT it was sent: the one thing
    * that tells this echo apart from an ordinary prompt's, whose transcript containment check
    * (`pendingEchoes`, below) can never match it — the answer lands as a `tool_result`, never a user
-   * turn. A ref, not state: it is bookkeeping for the effect below and must never itself trigger a
-   * render.
+   * turn. A ref plus a tick: the answer is registered only after the server replies, and by then the
+   * dialog may already be gone — without the tick nothing re-ran the check and the bubble stayed
+   * "not read yet" for ever.
    */
   const dialogAnswerEchoes = useRef(new Map<string, string>())
+  const [answerSent, setAnswerSent] = useState(0)
+  const trackAnswerEcho = (text: string, shape: string): void => {
+    dialogAnswerEchoes.current.set(text, shape)
+    setAnswerSent(n => n + 1)
+  }
   useEffect(() => {
     const pending = dialogAnswerEchoes.current
     if (pending.size === 0) return
@@ -1882,7 +1898,7 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
     if (done.length === 0) return
     for (const text of done) pending.delete(text)
     editEcho(list => list.filter(t => !done.includes(t)))
-  }, [blocked, dialogShape, editEcho])
+  }, [blocked, dialogShape, editEcho, answerSent])
 
   /**
    * Hand the artifact list to whoever is drawing the panel.
@@ -2430,7 +2446,7 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
       if (out.id && out.id !== session.id) onReopened?.(out.id)
       nudgeChat.current()
       if (answeringShape !== null) {
-        dialogAnswerEchoes.current.set(full, answeringShape)
+        trackAnswerEcho(full, answeringShape)
         setAnswering(null)
       }
       return true
@@ -2774,7 +2790,7 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
       // THIS ECHO WILL NEVER BE RETIRED BY THE TRANSCRIPT. A free-text dialog answer lands as a
       // `tool_result`, never a user turn, so `pendingEchoes`'s containment check has nothing to
       // ever match it against — without this it queued on screen forever. See `dialogAnswerEcho.ts`.
-      if (answeringShape !== null) dialogAnswerEchoes.current.set(full, answeringShape)
+      if (answeringShape !== null) trackAnswerEcho(full, answeringShape)
       // The question has been answered; the composer stops being an answer field. The card itself
       // goes when the row stops reporting the dialog, which is the server's answer and not ours.
       // Everything else was already cleared on the keystroke — see the optimistic clear above.

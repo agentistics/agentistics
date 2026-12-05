@@ -1064,6 +1064,10 @@ button:focus-within .ag-row-pin,
   clip-path: inset(0 calc(-100vmax / var(--ui-zoom, 1)) calc(-100vmax / var(--ui-zoom, 1)));
   color: var(--text-secondary);
 }
+/* The clip-path above makes the band a stacking context, so its painted ground sits ON TOP of whatever the
+   composer draws after it (refusal sentences, Reopen / terminal buttons, errors): they were in the DOM and
+   invisible, reading as a gap under the composer. `:where` keeps specificity at zero. */
+:where(.ag-composer-status ~ *) { position: relative; z-index: 1; }
 .ag-composer-status-left,
 .ag-composer-status-right {
   display: flex;
