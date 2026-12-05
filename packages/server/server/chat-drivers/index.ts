@@ -1,4 +1,4 @@
-import { HARNESS_CATALOG, HARNESS_LABELS, HARNESS_ORDER, harnessInstallKind, type HarnessId } from '@agentistics/core'
+import { HARNESS_CATALOG, HARNESS_LABELS, HARNESS_ORDER, foldAliases, harnessInstallKind, type HarnessId, type ModelOption } from '@agentistics/core'
 import type { ChatDriver, HarnessChatStatus } from './types'
 import { claudeDriver } from './claude'
 import { codexDriver } from './codex'
@@ -25,6 +25,10 @@ export function getChatDriver(harness: HarnessId): ChatDriver | undefined {
 export async function chatDefaultModel(harness: HarnessId): Promise<string> {
   const configured = await readHarnessDefaults(harness).catch(() => ({} as { model?: string }))
   return configured.model ?? ''
+}
+
+function shownModels(harness: HarnessId, models: ModelOption[], keep: string): { id: string; label: string; also?: string[] }[] {
+  return foldAliases(harness, models, keep).map(({ id, label, also }) => ({ id, label, ...(also ? { also } : {}) }))
 }
 
 /**
@@ -56,7 +60,7 @@ export async function chatHarnessStatus(all = false): Promise<HarnessChatStatus[
         ready: false,
         ...(version ? { version } : {}),
         updateAvailable: false,
-        models: catalog.models.map(m => ({ id: m.id, label: m.label })),
+        models: shownModels(id, catalog.models, await chatDefaultModel(id)),
         modelsSource: catalog.source,
         modelFreeText: catalog.freeText,
         defaultModel: '',
@@ -68,6 +72,7 @@ export async function chatHarnessStatus(all = false): Promise<HarnessChatStatus[
     const installed = all ? installedIds.has(id) : driver.isAvailable()
     const authReady = driver.authReady()
     const version = installed ? await readHarnessVersion(driver.id) : undefined
+    const defaultModel = await chatDefaultModel(driver.id)
     return {
       id,
       label: HARNESS_LABELS[id],
@@ -77,10 +82,10 @@ export async function chatHarnessStatus(all = false): Promise<HarnessChatStatus[
       ready: installed && authReady,
       ...(version ? { version } : {}),
       updateAvailable: false,
-      models: catalog.models.map(m => ({ id: m.id, label: m.label })),
+      models: shownModels(id, catalog.models, defaultModel),
       modelsSource: catalog.source,
       modelFreeText: catalog.freeText,
-      defaultModel: await chatDefaultModel(driver.id),
+      defaultModel,
       setup: { ...driver.setup, docUrl: driver.setup.docUrl ?? HARNESS_CATALOG[id].docUrl },
       installKind: harnessInstallKind(id, process.platform, libc),
       chat: true,

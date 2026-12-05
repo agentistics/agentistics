@@ -3387,7 +3387,10 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
       if (!harness || !HARNESS_ORDER.includes(harness as typeof HARNESS_ORDER[number])) return json({ error: 'unknown_harness' }, 400)
       const { accountModelCatalog, AccountCatalogError } = await import('./model-catalog')
       try {
-        return json({ harness, ...await accountModelCatalog(harness as typeof HARNESS_ORDER[number], account) })
+        const { foldAliases } = await import('@agentistics/core')
+        const { chatDefaultModel } = await import('./chat-drivers')
+        const catalog = await accountModelCatalog(harness as typeof HARNESS_ORDER[number], account)
+        return json({ harness, ...catalog, models: foldAliases(harness, catalog.models, await chatDefaultModel(harness as typeof HARNESS_ORDER[number])) })
       } catch (error) {
         if (!(error instanceof AccountCatalogError)) throw error
         return json({ error: error.code }, error.code === 'account_signed_out' ? 409 : 400)

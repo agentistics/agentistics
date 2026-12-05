@@ -1482,7 +1482,7 @@ export async function readNewOptions(lang: CliLang, query: string, disk?: string
         return {
           id: h.id,
           label: h.label,
-          ...catalogFields(h.modelSuggestions, catalogs.get(h.id as HarnessId)),
+          ...catalogFields(h.modelSuggestions, catalogs.get(h.id as HarnessId), { harness: h.id, keep: defaultModel }),
           ...(catalogs.get(h.id as HarnessId) ? { modelsAccount: catalogs.get(h.id as HarnessId)!.account } : {}),
           ...(defaultModel ? { defaultModel } : {}),
           ...(here.modelStale && !h.defaultModel ? { defaultModelStale: true as const } : {}),

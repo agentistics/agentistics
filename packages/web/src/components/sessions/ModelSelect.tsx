@@ -25,6 +25,7 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import { Check, ChevronDown, TriangleAlert } from 'lucide-react'
+import { findModel } from '@agentistics/core'
 import { useIsMobile } from '../../hooks/useIsMobile'
 import { modelDisplay } from '../../lib/wizardSteps'
 import { inputStyle } from './formBits'
@@ -39,7 +40,7 @@ export interface ModelSelectProps {
   /** The id, or `''` for "leave it to the assistant". */
   value: string
   onChange: (id: string) => void
-  options: { id: string; label: string }[]
+  options: { id: string; label: string; also?: string[] }[]
   /** The sentence for the unset row — what happens when nothing is picked, in words. */
   unsetLabel: string
   /** Also accept a typed id — true only where the list is the incomplete fallback table. */
@@ -200,7 +201,7 @@ export function ModelSelect({ lang, open, onOpenChange, value, onChange, options
               )}
               {g.options.map(o => {
                 const shown = modelDisplay(options, o.id)!
-                return row(o.id, o.id === value, shown.label, shown.id, () => onChange(o.id), trainsOnData(o.id) ? trainsLabel : undefined)
+                return row(o.id, findModel(options, value)?.id === o.id, shown.label, shown.id, () => onChange(o.id), trainsOnData(o.id) ? trainsLabel : undefined)
               })}
             </div>
           ))}
@@ -212,7 +213,7 @@ export function ModelSelect({ lang, open, onOpenChange, value, onChange, options
       </div>
       {onDefaultChange && (
         <Button
-          disabled={!value || !options.some(o => o.id === value)}
+          disabled={!value || !findModel(options, value)}
           aria-label={defaultLabel(value, chosen?.label ?? value)}
           aria-pressed={starred}
           onClick={() => onDefaultChange(starred ? '' : value)}
