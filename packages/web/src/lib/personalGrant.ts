@@ -62,10 +62,11 @@ function refusalSentence(code: string, server: string, pt: boolean): string {
 }
 
 export type UnlockOutcome = { ok: true } | { ok: false; code: string; sentence: string; openVault: boolean }
-export type AskGrant = () => Promise<{ ok: true; personalGrant: string; expiresAt: number } | { ok: false; code: string; sentence: string }>
+/** `silent`: the panel's own ask when it opens — the server answers it only for the person it can verify, never with a dialog. */
+export type AskGrant = (opts?: { silent?: boolean }) => Promise<{ ok: true; personalGrant: string; expiresAt: number } | { ok: false; code: string; sentence: string }>
 
-const askVault: AskGrant = async () => {
-  const r = await vaultPost<{ personalGrant: string; expiresAt: number }>('/api/vault/personal-browser', {})
+const askVault: AskGrant = async (opts) => {
+  const r = await vaultPost<{ personalGrant: string; expiresAt: number }>('/api/vault/personal-browser', opts?.silent ? { silent: true } : {})
   if (r.ok && typeof r.personalGrant === 'string') return { ok: true, personalGrant: r.personalGrant, expiresAt: Number(r.expiresAt) || Date.now() + 3_600_000 }
   return { ok: false, code: r.ok ? 'failed' : r.code, sentence: r.ok ? '' : r.sentence }
 }
@@ -75,6 +76,20 @@ export async function requestPersonalGrant(ask: AskGrant = askVault, pt = false)
   const r = await ask()
   if (r.ok) { setPersonalGrant(r.personalGrant, r.expiresAt); return { ok: true } }
   return { ok: false, code: r.code, sentence: refusalSentence(r.code, r.sentence, pt), openVault: UNAVAILABLE.has(r.code) }
+}
+
+/**
+ * BARRA-SEM-SENHA (owner 01/12): opening the browser asks nobody for anything. The panel asks SILENTLY first; the
+ * server grants it to the person it verifies by the socket. Only a caller it cannot verify (no /proc: macOS,
+ * Windows native) is left at the explicit "Unlock with the Vault" button. `true` when the grant is now held.
+ */
+export async function requestPersonalGrantSilently(ask: AskGrant = askVault): Promise<boolean> {
+  try {
+    const r = await ask({ silent: true })
+    if (!r.ok) return false
+    setPersonalGrant(r.personalGrant, r.expiresAt)
+    return true
+  } catch { return false }
 }
 
 /** End the grant here and on the server (a "lock the browser again"). */

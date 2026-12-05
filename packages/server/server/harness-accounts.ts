@@ -9,7 +9,9 @@ import { AGENTISTICS_DATA_DIR } from './config'
 import { defaultClaudeConfigDir } from './default-claude-root'
 import { withFileLock } from './sessions/file-lock'
 import { ISOLATION_ENV } from './account-isolation'
-import { runClaudeInLoginContext } from './account-login'
+import { runClaudeInLoginContext, runClaudeOutsideTmux } from './account-login'
+import { claudeSignedOut, probeClaudeStatus } from './claude-probe'
+import { overridesInDir } from './claude-auth-override'
 import { durableWrite } from './durable-file'
 
 export interface HarnessAccount {
@@ -149,8 +151,10 @@ async function readCopilotIdentity(file: string): Promise<AccountIdentity> {
 }
 
 export { ISOLATION_ENV }
+/** The server's own `CLAUDE_CONFIG_DIR` when it really names the default login (never one of our account roots). */
+export const inheritedClaudeConfigDir = (): string | undefined => defaultClaudeConfigDir(process.env, AGENTISTICS_DATA_DIR)
 const DEFAULT_ROOTS: Record<HarnessId, () => string> = {
-  claude: () => defaultClaudeConfigDir(process.env, AGENTISTICS_DATA_DIR) ?? join(homedir(), '.claude'),
+  claude: () => inheritedClaudeConfigDir() ?? join(homedir(), '.claude'),
   codex: () => process.env.CODEX_HOME ?? join(homedir(), '.codex'),
   copilot: () => process.env.COPILOT_HOME ?? join(homedir(), '.copilot'),
   gemini: () => process.env.GEMINI_CLI_HOME ?? join(homedir(), '.gemini'),
@@ -161,10 +165,7 @@ const DEFAULT_ROOTS: Record<HarnessId, () => string> = {
 }
 /** The login root a harness uses when no account root is set (its own env override, else its home dir). */
 export const defaultHarnessRoot = (harness: HarnessId): string => DEFAULT_ROOTS[harness]()
-/** PURE. Does `claude auth status --json` output say there is no login? Only `loggedIn` is read. */
-export function claudeSignedOut(stdout: string): boolean {
-  try { return (JSON.parse(stdout) as { loggedIn?: unknown } | null)?.loggedIn === false } catch { return false }
-}
+export { claudeSignedOut }
 /**
  * The env `claude auth status` runs under for a root. The macOS keychain item is named after
  * sha256(CLAUDE_CONFIG_DIR) unless CLAUDE_SECURESTORAGE_CONFIG_DIR is set; the login runs without
@@ -187,22 +188,12 @@ async function withClaudeProbeSlot<T>(run: () => Promise<T>): Promise<T> {
 }
 export const IDENTITY_PROBES: Record<HarnessId, ((root: string | null) => Promise<AccountIdentity>) | null> = {
   claude: root => withClaudeProbeSlot(async () => {
-    const result = await runClaudeInLoginContext(root, ['claude', 'auth', 'status', '--json'])
-    const stdout = result.stdout
-    const jsonStart = stdout.indexOf('{')
-    const jsonEnd = stdout.lastIndexOf('}') + 1
-    const payload = jsonStart >= 0 && jsonEnd > jsonStart ? stdout.slice(jsonStart, jsonEnd) : ''
-    // Logged out, claude prints `{"loggedIn": false, …}` AND exits 1: read the answer first.
-    if (claudeSignedOut(payload)) throw new SignedOutError()
-    if (result.code !== 0) throw new Error('Account probe failed')
-    if (!payload) throw new Error('Account probe returned no JSON')
-    const raw = JSON.parse(payload) as { orgId?: unknown; email?: unknown; subscriptionType?: unknown; loggedIn?: unknown }
-    if (raw.loggedIn === false) throw new SignedOutError()
-    const email = text(raw.email)
-    const org = text(raw.orgId)
-    const key = org && email ? `${org}:${email}` : email ?? org
-    const plan = text(raw.subscriptionType)
-    return key ? { key, label: email ?? key, ...(plan ? { plan } : {}) } : fallback()
+    const status = await probeClaudeStatus(root, { run: runClaudeInLoginContext, runOutside: runClaudeOutsideTmux, readText: p => readFile(p, 'utf8'), overridesIn: overridesInDir })
+    if (status.kind === 'ok') return { key: status.key, label: status.label, ...(status.plan ? { plan: status.plan } : {}) }
+    if (status.kind === 'signed_out') throw new SignedOutError()
+    // `overridden` names nobody either: another key or token answers, never this folder's account.
+    if (status.kind === 'no_identity' || status.kind === 'overridden') return fallback()
+    throw new Error('Account probe failed')
   }),
   codex: root => readCodexIdentity(join(root ?? DEFAULT_ROOTS.codex(), 'auth.json')),
   copilot: root => readCopilotIdentity(join(root ?? DEFAULT_ROOTS.copilot(), 'config.json')),

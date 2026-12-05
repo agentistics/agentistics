@@ -76,7 +76,7 @@ export async function webHarnesses(
 ): Promise<WebHarnessOption[]> {
   if (!host.startableHarnesses) return []
   const found = await host.startableHarnesses()
-  return Promise.all(found.map(async h => ({ ...h, installed: true, ...catalogFields(h.modelSuggestions, await catalogOf(h.id as HarnessId)) })))
+  return Promise.all(found.map(async h => ({ ...h, installed: true, ...catalogFields(h.modelSuggestions, await catalogOf(h.id as HarnessId), { harness: h.id, keep: h.defaultModel }) })))
 }
 
 /** Directories to offer, from the LOCAL store — so the picker works with the server's data cold. */

@@ -62,3 +62,23 @@ deleted.
   defect, tracked with the Nay revival spec.
 - The rest of the Nay revival: the `--budget-tokens` flag, the MCP allow-list, the layering. That
   gets its own spec.
+
+# Account-scoped catalog update
+
+The new-session list and `agentistics_harness_models` use the same server catalog.
+An optional registered account selects that account's Claude or Codex root; when
+omitted, the server applies the account router used for a new session. Catalog
+entries are isolated by harness and root, and a changed CLI binary invalidates the
+corresponding entry. The MCP response includes the selected account id and whether
+the models came from CLI discovery or the fallback table.
+
+- An account's root comes from the registry's BINDINGS. A signed-out account answers
+  `409 account_signed_out`, never another root's list; an unknown or retired one `400`.
+- The old id of a merged account follows its alias.
+- `account=default` asks for the harness's own default login. The composer sends the
+  session's `accountId`, or `default` when the row records none, so a live session is
+  never given the list of the account a NEW session would get. A row that records no
+  account (external or closed conversation, or no account bound to the default home)
+  cannot be told apart further, and reads the default root.
+- A live switch: Claude types `/model` (terminal and structured) unless the session's
+  engine advertises `row.models`, in which case `setModel` is used.

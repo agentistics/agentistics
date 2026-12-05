@@ -32,6 +32,7 @@ import type {
 } from '@agentistics/engine-api'
 import { answerFits, limitsOf, TUI_LIMITS } from '@agentistics/engine-api'
 import { SPAWN_SPECS } from './spawn-spec'
+import { prepareHarnessProviderEnv, type ProviderEnvEngine } from './harness-provider-env'
 import { ensureClaudeProjectTrusted } from './claude-trust'
 import { forkUnavailableNotice, harnessBlockedNotice } from './harness-notice'
 import type { DurableStore, DurableTransport, SavedSpawn } from './structured-durable'
@@ -41,6 +42,11 @@ import {
   type SpawnRoute,
 } from './structured-route'
 import type { BackendSession, BackendSpawn, SessionActivity, SessionBackend, TerminalCapture } from './types'
+
+/** The loaded engine's `harnessProviders` (1.33), or null (harness-provider-env.ts is pure and is handed it). */
+async function providerEngine(): Promise<ProviderEnvEngine | null> {
+  try { return (await import('../engine/load')).engine()?.harnessProviders ?? null } catch { return null }
+}
 
 /** Which harness an argv starts — by its binary's base name against the spawn specs. */
 export function harnessOfArgv(argv: readonly string[]): HarnessId | null {
@@ -91,6 +97,11 @@ export interface StructuredProvider {
    * the driver spawns its child itself and it dies with this process (F2.0's behaviour).
    */
   durable?: DurableStore
+  /**
+   * The model the session's registry row records. A live switch changes the row, not the spawn request this
+   * process (or the durable relay) kept, so everything that brings a session back asks here. Null = none.
+   */
+  modelOf?(id: string): Promise<string | null>
   /** F2.0b — the conversation a row is linked to, from the registry (for a session this process does not drive). */
   conversationOf?(id: string): Promise<string | null>
   /**
@@ -413,7 +424,14 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
     return startVia({ ...bare, structured: { ...rest, resumeId: conv } }, 'structured', i.harness, reg, null).catch(() => false)
   }
 
+  /** The request that brings `id` back, on the model it was last switched to rather than the one it started with. */
+  const onRecordedModel = async (id: string, req: BackendSpawn): Promise<BackendSpawn> => {
+    const model = await provider.modelOf?.(id).catch(() => null)
+    return model && req.structured ? { ...req, structured: { ...req.structured, model } } : req
+  }
+
   const fallBack = async (id: string, req: BackendSpawn, conv: string | null, reason: string): Promise<boolean> => {
+    req = await onRecordedModel(id, req)
     if (durable?.saved(id)?.backend.localShell === false) req = { ...req, localShell: false }
     if (await (provider.closed?.(id) ?? Promise.resolve(false)).catch(() => false)) {
       provider.onFallback?.(id, { reason: `${reason}; the session is closed — not relaunched`, resumed: false })
@@ -467,6 +485,8 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
 
   async function startViaNow(req: BackendSpawn, route: Exclude<SpawnRoute, 'tmux'>, harness: HarnessId, reg: EngineStructured, acp: EngineAcp | null): Promise<boolean> {
     if (route === 'structured') await provider.prepare?.().catch(() => {})
+    // HARNESS.CONFIG-PELA-INTERFACE: the provider env a relayed OpenCode/Hermes child needs, read before the sync launch.
+    if (route === 'structured') await prepareHarnessProviderEnv(harness, await providerEngine())
     // F2.0b — a structured child is launched through a relay that outlives this process.
     // The asking screen's language wins (QA F2); the server's stored preference is only the fallback.
     const lang = route === 'structured' && !req.structured?.lang && provider.lang ? await provider.lang().catch(() => 'en' as const) : undefined
@@ -525,6 +545,7 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
       const resumed = saved ? await fallBack(id, req, conv, reason).catch(() => false) : false
       provider.onReattach?.(id, { ok: false, reason, resumed })
     }
+    if (saved) await prepareHarnessProviderEnv(saved.harness, await providerEngine())
     if (!saved || !rt || !reg) { await giveUp(!reg ? 'no structured driver in this build' : 'nothing to re-attach to'); return }
     const r = await reg.start({ ...saved.spawn, transport: rt }).catch((e: unknown) => ({ ok: false as const, reason: e instanceof Error ? e.message : 'start failed' }))
     if (!r.ok) { await giveUp(r.reason); return }
@@ -576,7 +597,8 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
       if (!conv) return { ok: false, why: 'no-conversation' }
       // MODE.EVERYWHERE — the mode it is in NOW (the chip may have changed it since the start).
       const nowMode = l?.s.mode?.()?.canonical
-      const asked: BackendSpawn = nowMode && req.structured ? { ...req, structured: { ...req.structured, mode: nowMode } } : req
+      const switched = await onRecordedModel(id, req)
+      const asked: BackendSpawn = nowMode && switched.structured ? { ...switched, structured: { ...switched.structured, mode: nowMode } } : switched
       const resume = provider.resumeSpawn ? await provider.resumeSpawn(asked, conv).catch(() => null) : null
       if (!resume) return { ok: false, why: 'no-resume' }
       // End the child FIRST and wait until it is gone: two processes must never write one conversation.

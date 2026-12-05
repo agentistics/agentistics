@@ -282,8 +282,15 @@ export function rawWriters(src: string) {
   }
   bindAliases(file); bindAliases(file)
   const writerName = (name: string) => WRITES.has(name) || MODULE_WRITES.has(name) || name.startsWith('Bun.')
+  // The fixed system lsof binary only observes open descriptors; it cannot write to a store.
+  const isDarwinLsofProbe = (call: ts.CallExpression): boolean => {
+    const e = unwrap(call.expression)
+    if (!ts.isIdentifier(e) || aliases.get(e.text) !== 'spawnSync') return false
+    return literalText(call.arguments[0]) === '/usr/sbin/lsof'
+  }
   const sites = calls(src).filter(c => {
     const e = unwrap(c.node.expression)
+    if (isDarwinLsofProbe(c.node)) return false
     if (ts.isIdentifier(e)) { const a = aliases.get(e.text); return a !== undefined ? writerName(a) : WRITES.has(e.text) }
     if (ts.isElementAccessExpression(e)) {
       const key = literalText(e.argumentExpression)

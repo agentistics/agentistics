@@ -44,10 +44,11 @@ function basename(path: string): string {
 
 export async function projectedFigures(q: MetricsQueryFn, harness: SurfaceHarnessId | null = null): Promise<DashboardFigures> {
   const scope = harness ?? undefined
-  const [byHarness, byProject, byModel] = await Promise.all([
+  const [byHarness, byProject, byModel, whole] = await Promise.all([
     projectedRollup(q, 'harness', scope),
     projectedRollup(q, 'project', scope),
     projectedRollup(q, 'model', scope),
+    projectedRollup(q, null, scope),
   ])
   const rows: HarnessRow[] = [...byHarness.values()]
     .filter(r => r.key)
@@ -56,8 +57,8 @@ export async function projectedFigures(q: MetricsQueryFn, harness: SurfaceHarnes
   // row arrives only when it may be seen — and one that arrives otherwise is dropped by the order itself.
   const order = surfaceHarnesses(rows.some(r => r.harness === NATIVE_HARNESS_ID))
   const harnesses = rows.filter(r => order.includes(r.harness)).sort((a, b) => order.indexOf(a.harness) - order.indexOf(b.harness))
-  const totals = harnesses.reduce<Totals>(
-    (acc, r) => ({ sessions: acc.sessions + r.sessions, tokens: acc.tokens + r.tokens, costUSD: acc.costUSD + r.costUSD, messages: null }),
+  const totals = [...whole.values()].reduce<Totals>(
+    (acc, r) => ({ sessions: acc.sessions + r.sessions, tokens: acc.tokens + mainTokens(r), costUSD: acc.costUSD + r.mainCost, messages: null }),
     { sessions: 0, tokens: 0, costUSD: 0, messages: null },
   )
   const projects: ProjectRow[] = [...byProject.values()]

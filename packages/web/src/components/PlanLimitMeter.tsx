@@ -24,6 +24,7 @@ import {
 } from '../lib/planLimits'
 import { ToggleSwitch } from './ToggleSwitch'
 import { useApiUsage } from '../lib/apiUsage'
+import { withoutUninstalled } from '../lib/notInstalledHarnesses'
 import { accountsSectionTitle, ApiUsageRows, SectionTitle, apiSectionTitle } from './ApiUsageSection'
 
 type Lang = 'pt' | 'en'
@@ -138,12 +139,14 @@ export function PlanUsageRowCells({ harness, name, plan, limits: reading, now, l
   </>
 }
 
-export function PlanUsageSummary({ limits, registered = [], accountLabels, now, lang, onOpen, embedded = false, agentUse, onRelogin }: {
+export function PlanUsageSummary({ limits, registered = [], accountLabels, now, lang, onOpen, embedded = false, agentUse, onRelogin, hiddenHarnesses }: {
+  /** Assistants not installed on this machine: their accounts are not listed here (they stay on Usage → Accounts). */
+  hiddenHarnesses?: ReadonlySet<string>
   /** The popup's per-account controls: ONLY the agent-use switch and "Sign in again" (never the schedule). */
   agentUse?: ((harness: PlanLimits['harness'], account?: string) => { on: boolean; enabled: boolean; override: boolean; pending: boolean; setEnabled: (next: boolean) => void; setOverride: (next: boolean) => void; accountId: string; view?: AgentUseView; reloginable: boolean; loginBroken?: boolean } | undefined) & { loaded?: boolean; accounts?: readonly { harness: PlanLimits['harness']; id: string; label?: string }[] }
   onRelogin?: (r: { accountId: string; harness: PlanLimits['harness']; who: string }) => void
   onOpen?: () => void; limits: PlanLimits[] | null; registered?: RegisteredPlan[]; accountLabels?: Record<string, string>; now: number; lang: Lang; /** Inside a card that already carries the title: fill its width, no own title or inset. */ embedded?: boolean }) {
-  const rows = subscriptionRows(limits, registered, accountLabels, agentUse?.accounts)
+  const rows = withoutUninstalled(subscriptionRows(limits, registered, accountLabels, agentUse?.accounts), hiddenHarnesses ?? new Set())
   const apis = useApiUsage().items ?? []
   const sectioned = apis.length > 0
   return <div data-plan-usage-summary style={{ width: '100%', boxSizing: 'border-box', padding: embedded ? 0 : 10, display: 'flex', flexDirection: 'column', gap: 4, ...(embedded ? {} : { minHeight: 0, flex: '1 1 auto' }) }}>

@@ -7,7 +7,7 @@
  * elsewhere. A write carries the session proof, like the static write tools. `fetch` is injected for the tests.
  */
 import { mcpToolRefusals, mcpToolPathOk, type EngineMcpTool } from "@agentistics/engine-api";
-import { ENGINE_TOOL_PREFIX } from "@agentistics/core";
+import { ENGINE_TOOL_PREFIX, withAgentisticsRequest } from "@agentistics/core";
 import { setEngineToolRisks } from "./agent-audit.js";
 
 export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
@@ -64,7 +64,7 @@ export function createEngineTools(opts: { api: string; fetch?: Fetch; now?: () =
       // The proof comes from THIS process's environment only: a `session` the model put in the args never stands in for it.
       const { session: _ignored, ...rest } = a;
       const body = proof ? { ...rest, session: proof } : rest;
-      res = await f(`${opts.api}${tool.path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
+      res = await f(`${opts.api}${tool.path}`, withAgentisticsRequest({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal }));
     }
     if (!res.ok) {
       const detail = await res.text().catch(() => "");

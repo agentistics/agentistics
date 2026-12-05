@@ -870,7 +870,7 @@ export async function uploadFile(ref: string, file: File, author?: string): Prom
   form.append('file', file)
   if (author) form.append('author', author)
   try {
-    const r = await fetch(`/api/tasks/${encodeURIComponent(ref)}/files`, { method: 'POST', body: form })
+    const r = await fetch(`/api/tasks/${encodeURIComponent(ref)}/files`, { method: 'POST', headers: { 'X-Agentistics-Request': '1' }, body: form })
     if (!r.ok) return null
     const body = await r.json() as { id?: unknown }
     return typeof body.id === 'string' ? body.id : null
@@ -1112,7 +1112,7 @@ export async function materializeStagedAttachments(
       const blob = await got.blob()
       const form = new FormData()
       form.append('file', new File([blob], meta.name))
-      const res = await fetch(`/api/fleet/attach?lang=${lang}`, { method: 'POST', body: form })
+      const res = await fetch(`/api/fleet/attach?lang=${lang}`, { method: 'POST', headers: { 'X-Agentistics-Request': '1' }, body: form })
       if (!res.ok) continue
       const body = await res.json() as { ok: boolean; path?: string }
       if (body.ok && body.path) paths.push(body.path)

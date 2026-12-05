@@ -6,7 +6,7 @@
  *   - `AgentiskillChips`    the chips row above the attachments row (logo + title + x; click → the card in a popover);
  *                           `readOnly` draws the same chips on a SENT bubble
  *   - `PackSuggestionCard`  0.2 §B — the card an assistant turn asked for: [Ver detalhes] [Agora não] [Usar]
- *   - `PackRunPill`         0.2 §C — "<title> · em execução · <stage> (n/m)" with the travelling light; a calm check when done
+ *   - `PackRunPill`         0.2 §C — "<title> · em execução · <stage> (n/m)" while active; delivery stays in the transcript
  *   - `PackBadge`           the small logo on a session row (sidebar, Live)
  * Everything shown is PUBLIC catalog metadata (`lib/agentiskills.ts`). Keyboard: tab through cards, space/enter
  * toggles, Esc closes the modal and any popover. Reduced motion is honoured in `agentiskills.css`.
@@ -14,11 +14,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { brandAsset } from '../../lib/brand'
+import { useIsMobile } from '../../hooks/useIsMobile'
 import {
-  addDisabled, addLabel, byLine, pillParts, selectionSummary, skillText, toggleDraft,
+  ALL_PACK_CATEGORIES, addDisabled, addLabel, byLine, catalogCountText, filterPackCards, packCategories, packCategoryLabel, packCategoryOf, pillParts, selectionSummary, skillText, toggleDraft,
   type PackActive, type PackCard, type PackCatalogState, type PackSuggestion, type SkillLang,
 } from '../../lib/agentiskills'
 import './agentiskills.css'
+import { lineStatusWord, type LineStatusKind } from '../../lib/lineStatus'
 
 const MARK = () => brandAsset('/minimalistLogo.png')
 
@@ -28,21 +30,77 @@ const Ext = () => (
 const XIcon = ({ size = 12 }: { size?: number }) => (
   <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden><path d="M18 6 6 18M6 6l12 12" /></svg>
 )
-const KIND_ICON: Record<'site' | 'video' | 'image', ReactNode> = {
-  site: <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><circle cx="12" cy="12" r="10" /><path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20" /></svg>,
-  video: <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><path d="m5 3 14 9-14 9z" /></svg>,
-  image: <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><path d="M21 16V8l-9-5-9 5v8l9 5zM3.3 7 12 12l8.7-5M12 22V12" /></svg>,
+function Animated3DPreview() {
+  const ref = useRef<HTMLDivElement>(null)
+  const [visible, setVisible] = useState(false)
+  const [pageVisible, setPageVisible] = useState(() => typeof document === 'undefined' || document.visibilityState !== 'hidden')
+  const [reducedMotion, setReducedMotion] = useState(() => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+
+  useEffect(() => {
+    const node = ref.current
+    const observer = node && 'IntersectionObserver' in window
+      ? new IntersectionObserver(([entry]) => setVisible(entry?.isIntersecting === true), { threshold: 0.1 })
+      : null
+    if (observer && node) observer.observe(node)
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const updateMotion = () => setReducedMotion(motion.matches)
+    const updateVisibility = () => setPageVisible(document.visibilityState !== 'hidden')
+    updateMotion()
+    updateVisibility()
+    motion.addEventListener?.('change', updateMotion)
+    document.addEventListener('visibilitychange', updateVisibility)
+    return () => {
+      observer?.disconnect()
+      motion.removeEventListener?.('change', updateMotion)
+      document.removeEventListener('visibilitychange', updateVisibility)
+    }
+  }, [])
+
+  const animate = visible && pageVisible && !reducedMotion
+  return (
+    <div ref={ref} className="ags-3d-preview" aria-hidden="true" data-3d-preview data-preview-motion={animate ? 'running' : 'paused'}>
+      <span className="ags-3d-shadow" />
+      <div className="ags-3d-cube">
+        <i className="front" /><i className="back" /><i className="right" />
+        <i className="left" /><i className="top" /><i className="bottom" />
+      </div>
+    </div>
+  )
 }
 
-/** The card's media: the first proof decides the art and the tag (site / video / 3D); a real thumb when there is one. */
-function PackMedia({ card, lang }: { card: PackCard; lang: SkillLang }) {
+/**
+ * The card's media, as the approved prototype r2-a draws it: a site window, a video frame or a 3D cube in
+ * an orbit. The picker always draws the illustration (a real thumb does not fit that frame without being
+ * cropped under the tag); `poster` is the popover, which keeps showing a real thumb when there is one.
+ */
+function PackMedia({ card, lang, poster }: { card: PackCard; lang: SkillLang; poster?: boolean }) {
   const kind = card.proofs[0]?.kind ?? 'site'
-  const thumb = card.proofs.find(p => p.thumb)?.thumb
-  const art = kind === 'video' ? 'video' : kind === 'image' ? 'd3' : 'site'
+  const thumb = poster ? card.proofs.find(p => p.thumb)?.thumb : undefined
+  const is3d = kind === 'image' || /(?:^|\W)3d(?:$|\W)/i.test(packCategoryOf(card))
+  const art = kind === 'video' ? 'video' : is3d ? 'd3' : 'site'
   return (
-    <div className="ags-media">
-      <div className={`ags-art ${thumb ? '' : art}`} style={thumb ? { backgroundImage: `url("${thumb.replace(/"/g, '%22')}")` } : undefined} />
-      <span className="ags-tag">{KIND_ICON[kind]}{skillText(lang, kind === 'video' ? 'agentiskills.kind.video' : kind === 'image' ? 'agentiskills.kind.image' : 'agentiskills.kind.site')}</span>
+    <div className={`ags-media${art === 'd3' ? ' is-3d' : ''}`}>
+      {thumb
+        ? <div className="ags-art" style={{ backgroundImage: `url("${thumb.replace(/"/g, '%22')}")` }} />
+        : (
+          <div className={`ags-art ${art}`} aria-hidden="true">
+            {art === 'site' && (
+              <div className="ags-site-frame">
+                <div className="ags-site-top"><i /><i /><i /></div>
+                <div className="ags-site-copy">
+                  <small>{skillText(lang, 'agentiskills.art.kicker')}</small>
+                  <strong>{skillText(lang, 'agentiskills.art.line')}</strong>
+                  <span />
+                </div>
+                <div className="ags-site-sphere" /><div className="ags-site-orbit" />
+              </div>
+            )}
+            {art === 'video' && <><div className="ags-video-frame" /><div className="ags-video-sphere" /><div className="ags-play">▶</div><div className="ags-timeline" /></>}
+            {art === 'd3' && <div className="ags-orbit" />}
+          </div>
+        )}
+      {art === 'd3' && <Animated3DPreview />}
+      <span className="ags-tag">{skillText(lang, art === 'video' ? 'agentiskills.kind.video' : art === 'd3' ? 'agentiskills.kind.image' : 'agentiskills.kind.site')}</span>
       <span className="ags-check" aria-hidden>
         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12.5 10 17 19 7" /></svg>
       </span>
@@ -54,7 +112,7 @@ function PackMedia({ card, lang }: { card: PackCard; lang: SkillLang }) {
 export function PackCardBody({ card, lang }: { card: PackCard; lang: SkillLang }) {
   return (
     <>
-      <PackMedia card={card} lang={lang} />
+      <PackMedia card={card} lang={lang} poster />
       <div className="ags-body">
         <h3>{card.title}</h3>
         {card.oneLiner && <p className="one">{card.oneLiner}</p>}
@@ -103,7 +161,7 @@ export function AgentiskillsButton({ lang, count, state, disabled, onOpen }: {
 /** What Tab may land on inside the modal, in DOM order (disabled controls and `tabindex="-1"` excluded). */
 function focusablesIn(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(
-    'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]',
+    'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, [tabindex="0"]',
   )).filter(el => !el.closest('[inert],[hidden]'))
 }
 
@@ -112,16 +170,27 @@ export function AgentiskillsModal({ lang, state, packs, chosen, onCancel, onConf
   onCancel: () => void; onConfirm: (ids: string[]) => void
 }) {
   const [draft, setDraft] = useState<string[]>(chosen)
+  const [search, setSearch] = useState('')
+  const [settledSearch, setSettledSearch] = useState('')
+  const [category, setCategory] = useState(ALL_PACK_CATEGORIES)
   const gridRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
   const opener = useRef<Element | null>(typeof document !== 'undefined' ? document.activeElement : null)
   const scrimRef = useRef<HTMLDivElement>(null)
   const cancelRef = useRef(onCancel)
   cancelRef.current = onCancel
+  const searchRef = useRef(search)
+  searchRef.current = search
+  const isMobile = useIsMobile()
   useEffect(() => {
     const t = setTimeout(() => ((gridRef.current?.querySelector('[data-pack-card]') as HTMLElement | null) ?? closeRef.current)?.focus(), 60)
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.stopPropagation(); cancelRef.current(); return }
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        // typed text goes first; only an Esc on an empty search closes (and discards the selection)
+        if (searchRef.current) { e.preventDefault(); searchRef.current = ''; setSearch(''); setSettledSearch(''); return }
+        cancelRef.current(); return
+      }
       // aria-modal is a promise: Tab and Shift+Tab cycle INSIDE the dialog, never onto the page behind it
       if (e.key === 'Tab' && scrimRef.current) {
         const targets = focusablesIn(scrimRef.current)
@@ -138,7 +207,14 @@ export function AgentiskillsModal({ lang, state, packs, chosen, onCancel, onConf
     const back = opener.current
     return () => { clearTimeout(t); document.removeEventListener('keydown', onKey, true); (back as HTMLElement | null)?.focus?.() }
   }, [])
+  useEffect(() => {
+    const timer = setTimeout(() => setSettledSearch(search), 120)
+    return () => clearTimeout(timer)
+  }, [search])
   const n = draft.length
+  const categories = packCategories(packs)
+  const filteredPacks = filterPackCards(packs, settledSearch, category, lang)
+  const narrowed = settledSearch.trim() !== '' || category !== ALL_PACK_CATEGORIES
   const note = state === 'ready' ? null
     : state === 'loading' ? skillText(lang, 'agentiskills.loading')
     : state === 'community' ? skillText(lang, 'agentiskills.communityBody')
@@ -162,8 +238,36 @@ export function AgentiskillsModal({ lang, state, packs, chosen, onCancel, onConf
           {note
             ? <div className="ags-note" role="status">{note}</div>
             : (
-              <div className="ags-grid" ref={gridRef}>
-                {packs.map(card => {
+              <div className="ags-picker-body">
+                <div className="ags-controls">
+                  <label className="ags-search-wrap">
+                    <span className="ags-search-icon" aria-hidden>⌕</span>
+                    <input
+                      className="ags-search"
+                      type="search"
+                      aria-label={skillText(lang, 'agentiskills.search')}
+                      placeholder={skillText(lang, isMobile ? 'agentiskills.searchPlaceholderShort' : 'agentiskills.searchPlaceholder')}
+                      value={search}
+                      onChange={event => setSearch(event.currentTarget.value)}
+                    />
+                  </label>
+                  <div className="ags-categories" role="group" aria-label={skillText(lang, 'agentiskills.category.filter')}>
+                    <button type="button" className={`ags-category${category === ALL_PACK_CATEGORIES ? ' active' : ''}`} aria-pressed={category === ALL_PACK_CATEGORIES} onClick={() => setCategory(ALL_PACK_CATEGORIES)}>
+                      {skillText(lang, 'agentiskills.category.all')}
+                    </button>
+                    {categories.map(value => (
+                      <button key={value} type="button" className={`ags-category${category === value ? ' active' : ''}`} aria-pressed={category === value} onClick={() => setCategory(value)}>
+                        {packCategoryLabel(value, lang)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="ags-body-label">
+                  <span>{skillText(lang, 'agentiskills.choose')}</span>
+                  <span className="ags-count" aria-live="polite">{catalogCountText(filteredPacks.length, narrowed, lang)}</span>
+                </div>
+                {filteredPacks.length > 0 ? <div className="ags-grid" ref={gridRef}>
+                {filteredPacks.map(card => {
                   const sel = draft.includes(card.id)
                   return (
                     <div
@@ -174,15 +278,40 @@ export function AgentiskillsModal({ lang, state, packs, chosen, onCancel, onConf
                       aria-checked={sel}
                       aria-label={card.title}
                       tabIndex={0}
-                      onClick={e => { if ((e.target as HTMLElement).closest('a')) return; setDraft(d => toggleDraft(d, card.id)) }}
+                      onClick={e => { if ((e.target as HTMLElement).closest('a,summary,button,input')) return; setDraft(d => toggleDraft(d, card.id)) }}
                       onKeyDown={e => {
                         if ((e.key === ' ' || e.key === 'Enter') && e.target === e.currentTarget) { e.preventDefault(); setDraft(d => toggleDraft(d, card.id)) }
                       }}
                     >
-                      <PackCardBody card={card} lang={lang} />
+                      <PackMedia card={card} lang={lang} />
+                      <div className="ags-body">
+                        <h3>{card.title}</h3>
+                        {card.oneLiner && <p className="one">{card.oneLiner}</p>}
+                        {card.proofs.length > 0 && (
+                          <div className="ags-proofs">
+                            {card.proofs.map((p, i) => p.url
+                              ? <a key={i} className="ags-proof" href={p.url} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()}><span className="t">{p.label}</span><Ext /></a>
+                              : <span key={i} className="ags-proof soon"><span className="t">{p.label} <span className="soon-tag">· {skillText(lang, 'agentiskills.proofSoon')}</span></span></span>)}
+                          </div>
+                        )}
+                        {card.canDo.length > 0 && (
+                          <details className="ags-details" onClick={e => e.stopPropagation()}>
+                            <summary>{skillText(lang, 'agentiskills.details')}</summary>
+                            <ul className="ags-can" aria-label={skillText(lang, 'agentiskills.canDo')}>
+                              {card.canDo.map((item, i) => <li key={i}>{item}</li>)}
+                            </ul>
+                          </details>
+                        )}
+                      </div>
                     </div>
                   )
                 })}
+              </div> : (
+                <div className="ags-filtered-empty" role="status">
+                  <p>{skillText(lang, 'agentiskills.filteredEmpty')}</p>
+                  <button type="button" className="ags-clear" onClick={() => { setSearch(''); setSettledSearch(''); setCategory(ALL_PACK_CATEGORIES) }}>{skillText(lang, 'agentiskills.clearFilters')}</button>
+                </div>
+              )}
               </div>
             )}
           <div className="ags-foot">
@@ -303,25 +432,32 @@ export function PackSuggestionCard({ suggestion, lang, disabled, onAnswer }: {
   )
 }
 
-export function PackRunPill({ active, card, lang }: { active: PackActive; card?: PackCard; lang: SkillLang }) {
+export function PackRunPill({ active, card, lang, liveState }: { active: PackActive; card?: PackCard; lang: SkillLang; liveState: LineStatusKind }) {
   const [open, setOpen] = useState<DOMRect | null>(null)
+  // A pack's last reported stage survives the turn; only the session can say it is still working.
+  const running = !active.done && ['writing', 'cmd', 'task', 'queue', 'workers'].includes(liveState)
   // the elapsed time is the only thing that moves while no stage is reported: re-render it every 30 s
   const [now, setNow] = useState(() => Date.now())
-  const ticking = !active.done && !active.stage && !!active.since
+  const ticking = running && !active.stage && !!active.since
   useEffect(() => {
     if (!ticking) return
     const t = setInterval(() => setNow(Date.now()), 30_000)
     return () => clearInterval(t)
   }, [ticking])
+  // Completion is durable pack data, not a dismiss timer or local UI state. Keep the delivery in
+  // its original transcript turn rather than following later work with a completed progress bar.
+  if (active.done) return null
   const p = pillParts(active, lang, now)
+  const status = active.done || running ? p.status
+    : lineStatusWord(liveState === 'idle' || liveState === 'approval' ? 'you' : liveState, lang === 'pt')
   return (
     <div className="ags-root ags-run-wrap" data-pack-running={active.packId}>
-      <button type="button" className={`ags-run${active.done ? ' fin' : ''}`} aria-live="polite"
+      <button type="button" className={`ags-run${active.done ? ' fin' : running ? '' : ' waiting'}`} aria-live="polite"
         onClick={e => { if (card) setOpen(e.currentTarget.getBoundingClientRect()) }}>
-        {!active.done && <span className="ags-ring" />}
+        {running && <span className="ags-ring" />}
         <span className="in">
           <span className="ags-m"><img src={MARK()} alt="" /></span>
-          <span className="txt"><b>{p.title}</b> · {p.status}{p.stage && <> · <span className="st">{p.stage}</span></>}</span>
+          <span className="txt"><b>{p.title}</b> · {status}{p.stage && (active.stage || running || active.done) && <> · <span className="st">{p.stage}</span></>}</span>
           {p.dots.length > 0 && <span className="ags-dots" aria-hidden>{p.dots.map((d, i) => <i key={i} className={d} />)}</span>}
         </span>
       </button>

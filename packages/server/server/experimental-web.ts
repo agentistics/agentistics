@@ -12,7 +12,7 @@
  * afterwards reads it at boot (`experimental-boot.ts`), so the two doors cannot disagree.
  */
 import {
-  EXPERIMENTAL_APPLIED_ENV, EXPERIMENTAL_APPLIED_OFF_ENV, EXPERIMENTAL_FEATURES, applyExperimental, resolveExperimental,
+  EXPERIMENTAL_APPLIED_ENV, EXPERIMENTAL_APPLIED_OFF_ENV, EXPERIMENTAL_FEATURES, applyExperimental, resolveExperimental, surfacedExperimental,
   type ExperimentalStatus,
 } from '@agentistics/core'
 import { readPreferences, writePreferences } from './preferences'
@@ -36,7 +36,7 @@ export function buildExperimentalReport(preference: boolean | undefined, env: En
   const rows = resolveExperimental(preference, env)
   return {
     enabled: preference === true,
-    features: rows.map(r => {
+    features: surfacedExperimental(rows).map(r => {
       const f = EXPERIMENTAL_FEATURES.find(x => x.id === r.id)!
       return { ...r, description: f.description, switchable: f.defaultOn !== true || f.offByPreference === true }
     }),

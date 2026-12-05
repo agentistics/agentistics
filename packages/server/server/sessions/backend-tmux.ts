@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { AGENTISTICS_DATA_DIR } from '../config'
-import { planTmuxLaunch, planTmuxLiteral, sweepStaleLaunchers, tmuxSpawnError } from './tmux-launch'
+import { planTmuxLaunch, planTmuxLiteral, SECRET_BUFFER_DROP_MS, sweepStaleLaunchers, tmuxSpawnError } from './tmux-launch'
 import { ensureSessionIdentityKey } from './session-identity'
 import { FOCUS_ATTEMPTS, inputFocusOf } from './input-focus'
 import { highlightedRow, parseRewindMenu, REWIND_MAX_STEPS, rewindRowMatches } from './claude-rewind'
@@ -26,6 +26,8 @@ import { collectOwnPids, escalateKill, procIO } from './kill-escalate'
 import { dependencyCommandLine } from './dependency-plan'
 import { probeDependency } from './dependency-probe'
 import { sessionEnv } from './login-env'
+import { mergeConfigContent, prepareHarnessProviderEnv, providerHarnessOfArgv, withPlainProviderEnv, type ProviderEnvEngine } from './harness-provider-env'
+import { SPAWN_SPECS } from './spawn-spec'
 import { planPromptDelivery } from './initial-prompt'
 import { frameChanged, needsSecondReturn } from './submit-check'
 import { planCodexSend } from './codex-send'
@@ -37,6 +39,13 @@ import {
 import type {
   BackendInitialPrompt, BackendSession, BackendSpawn, SessionBackend, TerminalCapture,
 } from './types'
+
+/** The spawn specs' binaries of the provider-env harnesses (harness-provider-env.ts is pure and is handed them). */
+const PROVIDER_BINS = { opencode: SPAWN_SPECS.opencode?.bin, hermes: SPAWN_SPECS.hermes?.bin }
+/** The loaded engine's `harnessProviders` (1.33), or null — no engine, an older one, or a load failure. */
+async function providerEngine(): Promise<ProviderEnvEngine | null> {
+  try { return (await import('../engine/load')).engine()?.harnessProviders ?? null } catch { return null }
+}
 
 /** How often to re-read the pane while waiting for the harness to be ready to receive the prompt. */
 const DELIVER_POLL_MS = 400
@@ -553,7 +562,16 @@ export const tmuxBackend: SessionBackend = {
     // VAULT.PERSONAL §8.3: the session's OWN id, so a Claude Code hook inside it can name the grant it
     // acts under. Not a secret (the id is on every fleet row); a value never travels this way — tmux
     // `-e` is visible in `ps`.
+    // HARNESS.CONFIG-PELA-INTERFACE: an OpenCode/Hermes pane gets its provider connections. The config content
+    // (references only) and the keys travel through a tmux buffer loaded by STDIN (r9), never a file nor `-e`.
+    const providerEnv = await prepareHarnessProviderEnv(providerHarnessOfArgv(req.argv, PROVIDER_BINS), await providerEngine())
     const env: Record<string, string> = { ...utf8LocaleEnv(await sessionEnv()), AGENTOP_MANAGED_ID: req.id, ...(req.env ?? {}) }
+    const launchSecrets = providerEnv ? { ...(withPlainProviderEnv(undefined, providerEnv) ?? {}), ...providerEnv.secret } : undefined
+    if (providerEnv?.plain.OPENCODE_CONFIG_CONTENT) {
+      const merged = mergeConfigContent(env.OPENCODE_CONFIG_CONTENT, providerEnv.plain.OPENCODE_CONFIG_CONTENT)
+      if (merged && launchSecrets) launchSecrets.OPENCODE_CONFIG_CONTENT = merged
+      delete env.OPENCODE_CONFIG_CONTENT
+    }
     // The same id is what an Agentask comment proves it came from (`session-identity.ts`): the MCP
     // derives the proof from a 0600 key file, so no token is ever put on a command line. The key is
     // created here, before the first session that could need it exists.
@@ -561,7 +579,7 @@ export const tmuxBackend: SessionBackend = {
     // The first session of a cold socket also starts the tmux SERVER — in a scope of its own, so the
     // fleet does not live and die with this service's cgroup. See `coldStartArgv`.
     const dir = join(AGENTISTICS_DATA_DIR, 'session-context', req.id)
-    const launch = planTmuxLaunch(req.argv, dir, randomUUID())
+    const launch = planTmuxLaunch(req.argv, dir, randomUUID(), launchSecrets)
     if (launch.file) {
       void sweepStaleLaunchers(join(AGENTISTICS_DATA_DIR, 'session-context'))
       await mkdir(dir, { recursive: true, mode: 0o700 })
@@ -576,6 +594,15 @@ export const tmuxBackend: SessionBackend = {
     } catch (e) {
       if (launch.file) await unlink(launch.file.path).catch(() => {})
       throw e
+    }
+    // HARNESS.CONFIG (r9): the provider keys go into a tmux buffer through STDIN — never a file, never an argv.
+    // The launcher is already polling for it; it reads it into shell memory and deletes it. An unclaimed buffer
+    // (the pane died before reading it) is dropped here after `SECRET_BUFFER_DROP_MS`.
+    if (launch.secretBuffer) {
+      const sb = launch.secretBuffer
+      const r = await tmux(sb.load, sb.stdin)
+      if (r.code !== 0) console.error(`[session] ${req.id}: provider keys not handed to the pane (tmux load-buffer exit ${r.code})`)
+      setTimeout(() => { void tmux(sb.drop) }, SECRET_BUFFER_DROP_MS).unref?.()
     }
     if (req.initialPrompt) {
       // Deliver the prompt only once the harness is READY — polled, not a fixed sleep — so a slow

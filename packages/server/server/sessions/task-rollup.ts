@@ -43,7 +43,8 @@ export interface RollupSession {
    * runtime, not a `HarnessId`), so its figures arrive here instead. `reported` is false until the
    * engine has stated any — such a session is used but not linked, exactly like a dead registry link.
    */
-  native?: { harness: 'agentistics'; tokens: number | null; rounds: number | null; reported: boolean }
+  /** `harness: ''` while the native harness is hidden — its cost stays in the totals under no harness name. */
+  native?: { harness: 'agentistics' | ''; tokens: number | null; rounds: number | null; reported: boolean }
 }
 
 export interface AttemptRollup {
@@ -96,8 +97,12 @@ function sessionHasTokens(s: RollupSession): boolean {
 }
 
 export function rollupAttempt(o: { sessions: readonly RollupSession[] }): AttemptRollup {
+  // A HIDDEN native session (`native.harness === ''`, task-native.ts) is spend, never a listed
+  // session: its cost, tokens and rounds stay in the totals below, but the session COUNTS leave it
+  // out, or the card would say "2 sessions" over a list that draws one.
+  const listed = o.sessions.filter(s => s.native?.harness !== '')
   const provenance: Record<LinkProvenance, number> = { assigned: 0, observed: 0, none: 0 }
-  for (const s of o.sessions) provenance[s.provenance] += 1
+  for (const s of listed) provenance[s.provenance] += 1
 
   const linked = o.sessions.filter(s => s.meta !== null || s.native?.reported === true)
 
@@ -130,8 +135,8 @@ export function rollupAttempt(o: { sessions: readonly RollupSession[] }): Attemp
   }
 
   return {
-    sessionsUsed: o.sessions.length,
-    sessionsLinked: linked.length,
+    sessionsUsed: listed.length,
+    sessionsLinked: linked.filter(s => s.native?.harness !== '').length,
     provenance,
     rounds: sumOrNull(linked.map(s => (s.native ? s.native.rounds : s.meta!.user_message_count))),
     // The engine states no active time yet: a native session adds none (absent, never zero).

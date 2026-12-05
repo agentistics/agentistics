@@ -23,7 +23,8 @@ import { planLiveReplyRead } from './live-fleet-plan'
 import { writeStatusStageMirror } from './status-stage-sync'
 import { conversationOwners } from './task-conversations'
 import { historicalLinkId, nativeLinkId, type HistoricalSession, type NativeSessionLink, type NativeSessionUsage } from './task-model'
-import { sanitizeNativeUsage } from './task-native'
+import { anonClaimHolder, hiddenNativeNames, sanitizeNativeUsage, scrubHiddenNativeClaim, scrubHiddenNativeEvents, scrubNativeDeep, hiddenNativeNamesEver } from './task-native'
+import { nativeExperimentalOn } from '../native-gate'
 import { planConversationFiling } from './task-historical'
 import { normalizeTaskRepo } from './task-repo'
 import { buildTaskDetail, buildTaskList, findTask, rowsOfTask, subtaskHasSession } from './task-report'
@@ -36,8 +37,8 @@ import { readPreferences, writePreferences } from '../preferences'
 import {
   isGroupMember, legacyTaskId, marksStart, migratePriority, newCommentId, newEventId, newFileId,
   newLinkId, newSubtaskId, newTaskId, statusAfterAllSubtasksDone, statusAfterAttach, statusAfterHandback,
-  repoInheritancePatch, statusAfterSubtaskProgress, subtaskDone,
-  type Subtask, type Task, type TaskEvent, type TaskStatus,
+  repoInheritancePatch, settleTriage, statusAfterSubtaskProgress, subtaskDone,
+  type Subtask, type Task, type TaskEvent, type TaskPriority, type TaskStatus,
 } from './task-model'
 import { boardProgress, DEFAULT_LEASE_MS, planNext } from './task-next'
 import { LEADER_ONLY_MESSAGE, checkParentGroup, directFilingAllowed, planAttach, sanitizeSubtaskBlockedBy } from './task-attach'
@@ -87,6 +88,8 @@ let liveBuildInFlight: { key: string; promise: Promise<LiveBuildCache> } | null 
 let forecastHistoryCache: { key: string; history: ForecastHistory } | null = null
 /** The cohorts the last Live build prepared (none before the first build): the estimate for a piece filed without a due day reads them. */
 const estimatedDue = (): string => estimateDueDay(Date.now(), ms => estimateUnstartedAtMs(ms, forecastHistoryCache?.history.cohorts))
+/** The same estimate, for a composer request whose message named no due day (`flows/composer-task.ts`). */
+export const estimatedDueDay = (): string => estimatedDue()
 const LIVE_REPLY_MAX_AGE_MS = 5_000
 
 /** Background ownership of persistence: GET only fills the in-memory projection. */
@@ -150,6 +153,7 @@ async function buildLiveReply(key: string): Promise<LiveBuildCache['reply']> {
     for (const c of w.book.comments) { const l = commentsOfTask.get(c.taskId); if (l) l.push(c); else commentsOfTask.set(c.taskId, [c]) }
     const details = w.book.tasks.map(task => buildTaskDetail({
       owners,
+      nativeShown: nativeExperimentalOn(),
       task,
       attempts: w.book.attempts,
       rows: w.rollupRows,
@@ -251,7 +255,7 @@ async function shaPiecesOfBook(): Promise<NonNullable<typeof shaPiecesMemo>> {
   const commentsOfTask = new Map<string, typeof w.book.comments>()
   for (const c of w.book.comments) { const l = commentsOfTask.get(c.taskId); if (l) l.push(c); else commentsOfTask.set(c.taskId, [c]) }
   const details = w.book.tasks.map(task => buildTaskDetail({
-    owners, task, attempts: w.book.attempts, rows: w.rollupRows, metas: w.metas, costOf: w.costOf,
+    owners, nativeShown: nativeExperimentalOn(), task, attempts: w.book.attempts, rows: w.rollupRows, metas: w.metas, costOf: w.costOf,
     comments: commentsOfTask.get(task.id) ?? [], threads: [], subtasks: w.book.subtasks.filter(t => t.taskId === task.id), files: [],
   }))
   const pieces = legacyReviewShaPieces(details, w.book.events)
@@ -340,8 +344,9 @@ async function buildListReply(filter?: TaskFilter): Promise<TaskListReply> {
     threads: w.book.threads,
     subtasks: w.book.subtasks,
     files: w.book.files,
+    nativeShown: nativeExperimentalOn(),
   })
-  return {
+  const reply: TaskListReply = {
     tasks,
     overview: buildBoardOverview({
       tasks: w.book.tasks, rows: w.rollupRows, metas: scoped.metas, costOf: w.costOf,
@@ -350,6 +355,7 @@ async function buildListReply(filter?: TaskFilter): Promise<TaskListReply> {
     excludedByFilter: scoped.excluded,
     total: tasks.length,
   }
+  return nativeExperimentalOn() ? reply : scrubNativeDeep(reply, hiddenNativeNamesEver(w.rollupRows, w.book.nativeSessions, w.book.events))
 }
 
 /**
@@ -409,10 +415,11 @@ export async function showTask(
   const task = findTask(ref, w.book.tasks)
   if (!task) return null
   const scoped = scopeMetas(w.metas, filter)
-  return {
+  const reply: TaskDetailReply = {
     excludedByFilter: scoped.excluded,
     task: buildTaskDetail({
       task,
+      nativeShown: nativeExperimentalOn(),
       attempts: w.book.attempts,
       rows: w.rollupRows,
       metas: scoped.metas,
@@ -423,6 +430,7 @@ export async function showTask(
       files: w.book.files.filter(f => f.taskId === task.id),
     }),
   }
+  return nativeExperimentalOn() ? reply : scrubNativeDeep(reply, hiddenNativeNamesEver(w.rollupRows, w.book.nativeSessions, w.book.events))
 }
 
 /**
@@ -645,7 +653,7 @@ export async function claimTask(o: {
     return {
       ok: false,
       reason: res.reason,
-      ...(res.task?.claim ? { heldBy: res.task.claim.by, until: res.task.claim.expiresAt } : {}),
+      ...(res.task?.claim ? { heldBy: await claimHolderShown(res.task.claim), until: res.task.claim.expiresAt } : {}),
     }
   }
   await w.store.logEvents([event(task.id, by, 'claim', {
@@ -653,6 +661,13 @@ export async function claimTask(o: {
     ...(o.takeover ? { detail: 'takeover' } : {}),
   })])
   return { ok: true, task: res.task }
+}
+
+/** Who a refusal says holds a lease: `assistant` for a hidden native session (RE-QA r8). */
+async function claimHolderShown(claim: { by: string; sessionId?: string }): Promise<string> {
+  if (nativeExperimentalOn()) return claim.by
+  const w = await loadTaskWorld()
+  return anonClaimHolder(claim, hiddenNativeNames(w.rollupRows)) ? 'assistant' : claim.by
 }
 
 export async function releaseTask(o: { ref: string; by: string; force?: boolean }):
@@ -664,7 +679,7 @@ Promise<{ ok: boolean; reason?: string; heldBy?: string }> {
     id: task.id, by: o.by.trim(), ...(o.force ? { force: true } : {}),
   })
   if (!res.ok) {
-    return { ok: false, reason: res.reason, ...(res.task?.claim ? { heldBy: res.task.claim.by } : {}) }
+    return { ok: false, reason: res.reason, ...(res.task?.claim ? { heldBy: await claimHolderShown(res.task.claim) } : {}) }
   }
   await w.store.logEvents([event(task.id, o.by.trim() || 'you', 'release')])
   return { ok: true }
@@ -688,18 +703,23 @@ export async function nextTasks(o: { actor?: string; limit?: number } = {}): Pro
     ...(o.actor ? { actor: o.actor } : {}),
     ...(o.limit !== undefined ? { limit: o.limit } : {}),
   })
-  return {
-    ready: plan.ready,
+  // A lease a hidden native session holds reads as `assistant` (RE-QA r8); the plan itself ran on the real one.
+  const shown = nativeExperimentalOn()
+  const names = shown ? new Set<string>() : hiddenNativeNamesEver(w.rollupRows, w.book.nativeSessions, w.book.events)
+  const anon = (t: Task) => shown ? t : scrubHiddenNativeClaim(t, names)
+  const reply = {
+    ready: plan.ready.map(r => ({ ...r, task: anon(r.task) })),
     withheld: plan.withheld.map(x => ({
       id: x.task.id,
       title: x.task.title,
       why: x.why.reason,
       ...(x.why.reason === 'blocked' ? { detail: x.why.by.join(', ') } : {}),
-      ...(x.why.reason === 'claimed' ? { detail: `${x.why.by} until ${x.why.until}` } : {}),
+      ...(x.why.reason === 'claimed' ? { detail: `${anon(x.task).claim?.by ?? x.why.by} until ${x.why.until}` } : {}),
       ...(x.why.reason === 'status' ? { detail: x.why.status } : {}),
     })),
     progress: boardProgress(w.book.tasks, nowMs),
   }
+  return shown ? reply : scrubNativeDeep(reply, names)
 }
 
 /** The activity log, newest FIRST here — a reader starts at what just happened. */
@@ -708,7 +728,8 @@ export async function taskActivity(o: { ref?: string; limit?: number } = {}): Pr
   const task = o.ref ? findTask(o.ref, w.book.tasks) : null
   if (o.ref && !task) return []
   const all = task ? w.book.events.filter(e => e.taskId === task.id) : w.book.events
-  const newestFirst = [...all].reverse()
+  const shown = nativeExperimentalOn()
+  const newestFirst = scrubHiddenNativeEvents(all, w.book.nativeSessions, shown).reverse()
   return o.limit !== undefined ? newestFirst.slice(0, Math.max(0, o.limit)) : newestFirst
 }
 
@@ -1388,6 +1409,8 @@ async function patchSubtaskInner(subtaskId: string, guard: GuardContext, patch: 
   title?: string
   status?: TaskStatus
   dueDate?: string
+  /** CHAT.TAREFA-ALTERNAR: how a leader settles a composer request's priority (clears it from `triage`). */
+  priority?: TaskPriority
   startDate?: string
   sessionId?: string
   notes?: string
@@ -1557,8 +1580,11 @@ async function patchSubtaskInner(subtaskId: string, guard: GuardContext, patch: 
     const standingDue = patch.dueDate !== undefined ? patch.dueDate.trim() : current.dueDate
     const estimated = needsEstimate({ bySession: patch.bySession === true, dueDate: standingDue || undefined, closed: isClosedStatus(status) }) ? estimatedDue() : undefined
     applied = { prior: current, status, startsNow, ...(estimated ? { estimated } : {}) }
+    const triage = settleTriage(current.triage, { priority: patch.priority !== undefined, dueDate: patch.dueDate !== undefined && !!patch.dueDate.trim() })
     return {
       ...current,
+      ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
+      ...(current.triage ? { triage } : {}),
       ...(patch.title?.trim() ? { title: patch.title.trim() } : {}),
       status,
       ...(status !== 'blocked' ? { blockedReason: undefined } : {}),
@@ -2250,6 +2276,8 @@ export async function fileNativeSession(o: {
 /** Where a native session is filed — task id, title and subtask — or null when it is not. */
 export async function nativeFilingOf(sessionId: string): Promise<{ taskId: string; taskTitle: string; subtaskId?: string } | null> {
   if (!NATIVE_SESSION_ID.test(sessionId)) return null
+  // Hidden harness: no surface may place a native session on a task (owner, 2026-12-01).
+  if (!nativeExperimentalOn()) return null
   const w = await loadTaskWorld()
   const link = w.book.nativeSessions.find(n => n.sessionId === sessionId)
   const task = link ? w.book.tasks.find(t => t.id === link.taskId) : undefined
@@ -2266,6 +2294,8 @@ export async function nativeFilingOf(sessionId: string): Promise<{ taskId: strin
 export async function nativeFilingsAll(): Promise<Record<string, { taskId: string; taskTitle: string; subtaskId?: string; costUSD?: number; tokens?: number }>> {
   const w = await loadTaskWorld()
   const out: Record<string, { taskId: string; taskTitle: string; subtaskId?: string; costUSD?: number; tokens?: number }> = {}
+  // Hidden harness: no native row exists on any surface, so there is nothing to annotate.
+  if (!nativeExperimentalOn()) return out
   for (const link of w.book.nativeSessions) {
     const task = w.book.tasks.find(t => t.id === link.taskId)
     if (!task) continue
@@ -2652,4 +2682,64 @@ export async function setSubtaskCi(subtaskId: string, ci: Subtask['ci'] | null, 
 export async function logSubtaskStep(taskId: string, subtaskId: string, step: number, actor: string): Promise<void> {
   const w = await loadTaskWorld()
   await w.store.logEvents([{ ...event(taskId, actor, 'step', { to: String(step), detail: `passo ${step}` }), subtaskId }])
+}
+
+/**
+ * Any other reader's reply as served while the native harness is hidden (`scrubNativeDeep` with every
+ * identity a native session ever had here) — the delivery routes use it (RE-QA r9). Unchanged when shown.
+ */
+/** The hidden native identities to scrub from printed output, or `null` while the native harness is shown. */
+export async function hiddenNativeNamesForOutput(): Promise<Set<string> | null> {
+  if (nativeExperimentalOn()) return null
+  const w = await loadTaskWorld()
+  return hiddenNativeNamesEver(w.rollupRows, w.book.nativeSessions, w.book.events)
+}
+
+/**
+ * Run a board CLI with its whole printed output scrubbed while the native harness is hidden: every `console.*` line
+ * and every write to stdout/stderr passes `scrubNativeLine`. Commands print records in many shapes (tables, JSON,
+ * summaries — RE-QA r13: `task criteria` printed a waiver signer), so the guard sits on the output, not on each
+ * command. With the native harness shown it only runs `fn`.
+ */
+export async function withHiddenNativeOutput<T>(fn: () => Promise<T>): Promise<T> {
+  const names = await hiddenNativeNamesForOutput().catch(() => null)
+  if (!names) return fn()
+  const { scrubNativeLine } = await import('./task-native')
+  const { format } = await import('node:util')
+  const clean = (chunk: unknown): unknown => (typeof chunk === 'string' ? scrubNativeLine(chunk, names)
+    : chunk instanceof Uint8Array ? Buffer.from(scrubNativeLine(Buffer.from(chunk).toString('utf8'), names), 'utf8') : chunk)
+  const saved = { log: console.log, info: console.info, warn: console.warn, error: console.error, out: process.stdout.write, err: process.stderr.write }
+  const line = (orig: (...a: unknown[]) => void) => (...a: unknown[]) => orig(clean(format(...a)))
+  console.log = line(saved.log); console.info = line(saved.info); console.warn = line(saved.warn); console.error = line(saved.error)
+  process.stdout.write = ((chunk: unknown, ...rest: unknown[]) => (saved.out as (...a: unknown[]) => boolean).call(process.stdout, clean(chunk), ...rest)) as typeof process.stdout.write
+  process.stderr.write = ((chunk: unknown, ...rest: unknown[]) => (saved.err as (...a: unknown[]) => boolean).call(process.stderr, clean(chunk), ...rest)) as typeof process.stderr.write
+  try { return await fn() } finally {
+    console.log = saved.log; console.info = saved.info; console.warn = saved.warn; console.error = saved.error
+    process.stdout.write = saved.out; process.stderr.write = saved.err
+  }
+}
+
+/** The board's READ routes: every JSON they answer passes the hidden-native scrub (RE-QA r12: a route the per-route
+ *  wiring missed — GET …/evidence — still returned a raw `ses_` author). */
+export const HIDDEN_NATIVE_SCRUB_PATH = /^\/api\/(tasks|deliveries)(\/|$)/
+
+/**
+ * Last line for the board's routes (read AND write answers, RE-QA r14) while the native harness is hidden: a JSON answer is re-read and scrubbed as a
+ * whole, so a reader added later cannot leak a hidden session's id or title by forgetting to call the scrub. Streams
+ * (SSE) and non-JSON bodies pass untouched; with the native harness shown nothing is re-read.
+ */
+export async function scrubHiddenNativeResponse(res: Response, method: string, pathname: string): Promise<Response> {
+  if (method === 'OPTIONS' || method === 'HEAD' || !HIDDEN_NATIVE_SCRUB_PATH.test(pathname) || nativeExperimentalOn()) return res
+  if (!(res.headers.get('content-type') ?? '').includes('application/json')) return res
+  let parsed: unknown
+  try { parsed = JSON.parse(await res.clone().text()) } catch { return res }
+  const headers = new Headers(res.headers)
+  headers.delete('content-length')
+  return new Response(JSON.stringify(await scrubForHiddenNative(parsed)), { status: res.status, statusText: res.statusText, headers })
+}
+
+export async function scrubForHiddenNative<T>(value: T): Promise<T> {
+  if (nativeExperimentalOn()) return value
+  const w = await loadTaskWorld()
+  return scrubNativeDeep(value, hiddenNativeNamesEver(w.rollupRows, w.book.nativeSessions, w.book.events))
 }

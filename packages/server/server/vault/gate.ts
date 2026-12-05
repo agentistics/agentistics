@@ -822,12 +822,29 @@ function personalProofNoVault(): Refusal {
  * that the person's UI sends on every personal door. Unlike a padlock grant it is not single-use: it stands for
  * the whole sitting. Off this computer: `owner-proof-local-only`; a vault that cannot ask a person: the Vault action.
  */
-export async function mintPersonalBrowserGrant(ctx: GateContext): Promise<{ ok: true; grant: string; expiresAt: number } | Refusal> {
+export async function mintPersonalBrowserGrant(
+  ctx: GateContext,
+  opts: { verifiedPerson?: boolean; silent?: boolean } = {},
+): Promise<{ ok: true; grant: string; expiresAt: number } | Refusal> {
   if (!ctx.loopback && !fromSocket(ctx)) return ownerProofLocalOnly()
+  const { personalGrants } = await import('../browser/personal-grant')
+  // BARRA-SEM-SENHA (owner 01/12): opening the browser must never ask for a password. A caller the socket PROVES is
+  // the person on this computer gets the grant with no vault at all (locked, absent or never set up). Every door
+  // still refuses a known session holding it; a stored secret (a saved login) keeps its own vault ask, at its use.
+  if (opts.verifiedPerson) {
+    const minted = personalGrants().mint(ctx.session)
+    vaultAudit({ type: 'browser.owner-proof', purpose: deliveryGrantHash(minted.token), name: 'personal-socket' })
+    return { ok: true, grant: minted.token, expiresAt: minted.expiresAt }
+  }
+  // The panel's own ask on opening: never a dialog nobody clicked for — the button is the explicit ask.
+  if (opts.silent) {
+    return refused('personal-proof-required', vaultLang() === 'pt'
+      ? 'Para usar o navegador pessoal, confirme que é você com o Cofre (senha, Windows Hello ou Touch ID).'
+      : 'To use your own browser, confirm it is you with the Vault (password, Windows Hello or Touch ID).')
+  }
   if ((await vaultStatus()).state === 'uninitialized') return personalProofNoVault()
   const proven = await proveOwnerFresh()
   if (!proven.ok) return proven.code === 'owner-proof-unavailable' ? personalProofNoVault() : proven
-  const { personalGrants } = await import('../browser/personal-grant')
   const minted = personalGrants().mint(ctx.session)
   vaultAudit({ type: 'browser.owner-proof', purpose: deliveryGrantHash(minted.token), name: 'personal' })
   return { ok: true, grant: minted.token, expiresAt: minted.expiresAt }

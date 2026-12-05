@@ -98,12 +98,19 @@ const TOOL_GROUPS = {
     'agentistics_task_phase', 'agentistics_task_stage', 'agentistics_task_evidence', 'agentistics_task_criteria', 'agentistics_task_queue', 'agentistics_task_queue_answer',
   ],
   Sessions: ['agentistics_sessions', 'agentistics_session_groups', 'agentistics_session_group_create', 'agentistics_session_group_edit', 'agentistics_session_notify', 'agentistics_session_message', 'agentistics_session_role', 'agentistics_session_leads', 'agentistics_session_away', 'agentistics_session_hold', 'agentistics_session_switch_account', 'agentistics_checkin_report'],
-  Metrics: ['agentistics_live_delivery', 'agentistics_delivery_calendar', 'agentistics_benchmark_observed', 'agentistics_summary', 'agentistics_costs', 'agentistics_projects', 'agentistics_repos', 'agentistics_harnesses', 'agentistics_plan_limits', 'agentistics_tags', 'agentistics_tag_detail', 'agentistics_flow_run', 'agentistics_flow_status', 'agentistics_wait', 'agentistics_nay_call'],
+  Metrics: ['agentistics_live_delivery', 'agentistics_delivery_calendar', 'agentistics_benchmark_observed', 'agentistics_summary', 'agentistics_costs', 'agentistics_projects', 'agentistics_repos', 'agentistics_harnesses', 'agentistics_harness_models', 'agentistics_plan_limits', 'agentistics_tags', 'agentistics_tag_detail', 'agentistics_flow_run', 'agentistics_flow_status', 'agentistics_wait', 'agentistics_nay_call'],
   // COFRE.DESBLOQUEIO: how the vault is protected (never what it holds) — read-only, not listed in the briefing.
   Vault: ['agentistics_vault_status'],
   // DOCKER.AMBIENTES S1: where a worker's environment runs (status, scoped choice, install hint) — behind the
   // `docker-env` flag, so not listed in the briefing; the tools stay discoverable through the MCP.
   Env: ['agentistics_env_status', 'agentistics_env_use', 'agentistics_env_install_hint'],
+  // HARNESS.CONFIG: model providers of OpenCode/Hermes (catalog, connect, custom endpoint, test, models, remove, OAuth) —
+  // a person's setup screen, so not listed in the briefing; the tools stay discoverable through the MCP.
+  HarnessProviders: [
+    'agentistics_harness_providers', 'agentistics_harness_provider_connect', 'agentistics_harness_provider_custom',
+    'agentistics_harness_provider_test', 'agentistics_harness_provider_models', 'agentistics_harness_provider_remove',
+    'agentistics_harness_provider_oauth',
+  ],
   // The built-in browser: not listed tool by tool — `BROWSER_RULE_LINE` names the group, and only where it works.
   Browser: [
     'agentistics_browser_status', 'agentistics_browser_navigate', 'agentistics_browser_back', 'agentistics_browser_forward',

@@ -4,6 +4,7 @@ import { accountRoots, reloginRoot, reloginSupported, type AccountRootsDeps } fr
 import { accountLoginState, listHarnessAccounts, readAccounts, setAccountAvailable, type HarnessAccount } from './harness-accounts'
 import { spawnRowsOf } from './sessions/spawn-account-io'
 import { accountCredentialBroken } from './account-credentials'
+import { overridesInDir, serverAuthOverrides } from './claude-auth-override'
 import { parseAgentSchedule, type AgentSchedule, type PlanLimits } from '@agentistics/core'
 import { agentUseView, setAccountAgentUse, toggleAccountAgentUse, type AgentUseView } from './agent-schedule-host'
 
@@ -78,7 +79,16 @@ export async function handleAccountsRequest(
     if (verifyMatch) {
       if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405)
       const out = await roots.verifyPending(decodeURIComponent(verifyMatch[1]!))
-      return out.ok ? json(out) : json({ error: out.reason, message: out.message }, out.reason === 'not_found' ? 404 : 400)
+      return out.ok ? json(out) : json({ error: out.reason, message: out.message, ...('detail' in out ? { detail: out.detail } : {}) }, out.reason === 'not_found' ? 404 : 400)
+    }
+    // Under `/api/accounts/roots`: the capability guard covers it, it writes inside an account folder.
+    const clearMatch = /^\/api\/accounts\/roots\/([^/]+)\/clear-auth$/.exec(path)
+    if (clearMatch) {
+      if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405)
+      let id: string
+      try { id = decodeURIComponent(clearMatch[1]!) } catch { return json({ error: 'Invalid request' }, 400) }
+      const out = await roots.clearAuthOverride(id)
+      return out.ok ? json(out) : json({ error: out.reason, message: out.message }, out.reason === 'unsupported' || out.reason === 'unsafe_path' ? 422 : 404)
     }
     const m = /^\/api\/accounts\/roots\/([^/]+)$/.exec(path)
     if (!m) return json({ error: 'Not found' }, 404)
@@ -94,7 +104,8 @@ export async function handleAccountsRequest(
   if (path === '/api/accounts' && req.method === 'GET') {
     const limits = await agentLimits()
     const now = new Date()
-    return json({ accounts: withLoginState(await listHarnessAccounts(harnesses), await readAccounts().catch(() => null)).map(a => withAgentUse(a, limits, now)) })
+    const file = await readAccounts().catch(() => null)
+    return json({ accounts: withAuthOverride(withLoginState(await listHarnessAccounts(harnesses), file), file).map(a => withAgentUse(a, limits, now)) })
   }
   const idMatch = /^\/api\/accounts\/([^/]+)$/.exec(path)
   if (idMatch) {
@@ -149,6 +160,26 @@ export async function handleAccountsRequest(
     ? await toggleAccountAgentUse(found.id, desired)
     : await setAccountAvailable(harness, key, desired)
   return account ? json({ account }) : json({ error: 'Account not found' }, 404)
+}
+
+/** What beats this account's own login: keys in its folder's settings, variables on the server. */
+export interface AuthOverrideView { root: string[]; server: string[] }
+
+/**
+ * A Claude account with its OWN folder whose login is not what would answer. The default login is
+ * left alone: a gateway there is the user's own choice. Reads names only.
+ */
+export function withAuthOverride<T extends HarnessAccount>(
+  accounts: readonly T[], file: { bindings: Record<string, string> } | null,
+  inDir: (dir: string) => string[] = overridesInDir, server: string[] = serverAuthOverrides(),
+): Array<T & { authOverride?: AuthOverrideView }> {
+  return accounts.map(a => {
+    if (!file || !a.id || a.retired || a.harness !== 'claude') return a
+    const dir = reloginRoot(file, a)
+    if (!dir) return a
+    const root = inDir(dir)
+    return root.length || server.length ? { ...a, authOverride: { root, server } } : a
+  })
 }
 
 /**

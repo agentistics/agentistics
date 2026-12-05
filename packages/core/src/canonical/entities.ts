@@ -372,6 +372,69 @@ export interface BrowserAction {
 export const WORK_ARTIFACT_KINDS = ['html', 'svg', 'mermaid', 'markdown', 'chart', 'slides', 'table', 'findings', 'image', 'diff'] as const
 export type WorkArtifactKind = (typeof WORK_ARTIFACT_KINDS)[number]
 
+/**
+ * Local artefacts (group D, S1 — spec 2026-11-30 §2.1): the four kinds a person can PLAY. `site` is a
+ * bundle of static files, `video` a media blob, `app` a manifest the runner replays from a commit, and
+ * `companion` a visual-companion screen per version. Kept apart from `WORK_ARTIFACT_KINDS` on purpose:
+ * that list is what the native runtime's tools offer today, and widening it would hand an agent a
+ * runnable kind before the op that validates one (S2) exists.
+ */
+export const LOCAL_ARTIFACT_KINDS = ['site', 'video', 'app', 'companion'] as const
+export type LocalArtifactKind = (typeof LOCAL_ARTIFACT_KINDS)[number]
+
+/** Every kind the artifact store can hold: the ten work kinds plus the four local ones. */
+export const ARTIFACT_STORE_KINDS = [...WORK_ARTIFACT_KINDS, ...LOCAL_ARTIFACT_KINDS] as const
+export type ArtifactStoreKind = (typeof ARTIFACT_STORE_KINDS)[number]
+
+const ARTIFACT_STORE_KIND_SET: ReadonlySet<string> = new Set<string>(ARTIFACT_STORE_KINDS)
+const LOCAL_ARTIFACT_KIND_SET: ReadonlySet<string> = new Set<string>(LOCAL_ARTIFACT_KINDS)
+
+/** Whether a string names a kind the artifact store holds (closed set: anything else is refused). */
+export function isArtifactStoreKind(x: string): x is ArtifactStoreKind {
+  return ARTIFACT_STORE_KIND_SET.has(x)
+}
+
+/** Whether a kind is one of the four playable local kinds. */
+export function isLocalArtifactKind(x: string): x is LocalArtifactKind {
+  return LOCAL_ARTIFACT_KIND_SET.has(x)
+}
+
+/**
+ * Local artefact id (§2.2): `art_` + 10 lowercase RFC 4648 base32 characters (`a-z2-7`), random and
+ * global — 50 bits. Lowercase because the id travels in a hostname (`a-<id>-<n>.localhost`, §3.4),
+ * where case is not preserved. ART.2 ids written before S1 keep whatever shape they had: the event's
+ * `artifactId` stays a plain string so an old journal replays unchanged; this is the format NEW
+ * artefacts are minted in.
+ */
+export const ARTIFACT_ID_PREFIX = 'art_'
+export const ARTIFACT_ID_BODY_LENGTH = 10
+const BASE32_ALPHABET = 'abcdefghijklmnopqrstuvwxyz234567'
+const ARTIFACT_ID_RE = /^art_[a-z2-7]{10}$/
+
+/** Whether a string is a well-formed local artefact id. */
+export function isArtifactId(x: string): boolean {
+  return ARTIFACT_ID_RE.test(x)
+}
+
+/**
+ * Mint a new artefact id. `randomBytes` is injectable for tests; the default is the platform's CSPRNG
+ * (`crypto.getRandomValues`, present in Bun and every browser). Each character takes the low 5 bits of
+ * one random byte (256 is a multiple of 32, so the draw is uniform).
+ */
+export function newArtifactId(randomBytes: (n: number) => Uint8Array = defaultRandomBytes): string {
+  const bytes = randomBytes(ARTIFACT_ID_BODY_LENGTH)
+  if (bytes.length < ARTIFACT_ID_BODY_LENGTH) throw new Error('newArtifactId: not enough random bytes')
+  let body = ''
+  for (let i = 0; i < ARTIFACT_ID_BODY_LENGTH; i++) body += BASE32_ALPHABET[bytes[i]! & 31]
+  return ARTIFACT_ID_PREFIX + body
+}
+
+function defaultRandomBytes(n: number): Uint8Array {
+  const out = new Uint8Array(n)
+  globalThis.crypto.getRandomValues(out)
+  return out
+}
+
 export const ARTIFACT_KINDS = ['file', 'screenshot', 'diff', 'log', 'report'] as const
 export type ArtifactKind = (typeof ARTIFACT_KINDS)[number]
 

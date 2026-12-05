@@ -50,6 +50,11 @@ export interface AgentToolPolicy {
 
 /** Every tool the MCP exposes today — 38 on `origin/dev` (the spec's §1 said 44; P0.3 re-counted). */
 export const AGENT_TOOL_NAMES = [
+  'agentistics_telemetry_usage',
+  'agentistics_telemetry_track',
+  'agentistics_telemetry_notice',
+  'agentistics_telemetry_rotate',
+  'agentistics_telemetry_erase',
   // ALM (19)
   'agentistics_tasks',
   'agentistics_task',
@@ -100,9 +105,10 @@ export const AGENT_TOOL_NAMES = [
   'agentistics_session_hold',
   'agentistics_nay_call',
   'agentistics_session_switch_account',
-  // Metrics (6)
+  // Metrics (7)
   'agentistics_summary',
   'agentistics_harnesses',
+  'agentistics_harness_models',
   'agentistics_plan_limits',
   'agentistics_projects',
   'agentistics_sessions',
@@ -135,6 +141,14 @@ export const AGENT_TOOL_NAMES = [
   'agentistics_clean_apply',
   // Vault (1) — COFRE.DESBLOQUEIO
   'agentistics_vault_status',
+  // Harness providers (7) — HARNESS.CONFIG-PELA-INTERFACE S8
+  'agentistics_harness_providers',
+  'agentistics_harness_provider_connect',
+  'agentistics_harness_provider_custom',
+  'agentistics_harness_provider_test',
+  'agentistics_harness_provider_models',
+  'agentistics_harness_provider_remove',
+  'agentistics_harness_provider_oauth',
   // Browser — NAVEGADOR S1 (status) + S2 (the session's own browser; the lock is S3)
   'agentistics_browser_status',
   'agentistics_browser_navigate',
@@ -168,6 +182,11 @@ const DATA = { host: false, allowance: null } as const
 const PREFS = DATA
 
 export const AGENT_TOOL_POLICY: Record<AgentToolName, AgentToolPolicy> = {
+  agentistics_telemetry_usage: { risk: 'R', reason: 'reads the bounded anonymous payload preview', routes: ['GET /api/telemetry/usage'], capability: 'localTranscripts', host: true, allowance: null },
+  agentistics_telemetry_track: { risk: 'W', reason: 'records only closed-catalogue counters after notice', routes: ['POST /api/telemetry/track'], capability: 'localTranscripts', host: true, allowance: null },
+  agentistics_telemetry_notice: { risk: 'D', reason: 'returns the owner notice; cannot claim a person saw it', routes: [], host: false, allowance: null },
+  agentistics_telemetry_rotate: { risk: 'D', reason: 'directs the owner to privacy controls; cannot replace identity without approval', routes: [], host: false, allowance: null },
+  agentistics_telemetry_erase: { risk: 'D', reason: 'directs the owner to privacy controls; cannot erase sent data without approval', routes: [], host: false, allowance: null },
   // ------------------------------------------------------------------ ALM
   agentistics_tasks: { ...TASKS, risk: 'R', routes: ['GET /api/tasks'], reason: 'lists the board; changes nothing' },
   agentistics_task: { ...TASKS, risk: 'R', routes: ['GET /api/tasks/:ref'], reason: 'reads one task (its comments are untrusted text, §4.8)' },
@@ -309,6 +328,7 @@ export const AGENT_TOOL_POLICY: Record<AgentToolName, AgentToolPolicy> = {
   // ------------------------------------------------------------------ Metrics
   agentistics_summary: { ...DATA, capability: 'localTranscripts', host: true, risk: 'R', routes: ['GET /api/data', 'GET /api/runtime/metrics'], reason: 'reads computed metrics' },
   agentistics_harnesses: { ...DATA, capability: 'localTranscripts', host: true, risk: 'R', routes: ['GET /api/data', 'GET /api/runtime/metrics', 'GET /api/plan-limits'], reason: 'reads computed metrics per harness and whether each can be spawned' },
+  agentistics_harness_models: { ...DATA, capability: 'localShell', host: true, risk: 'R', routes: ['GET /api/fleet/harness-models'], reason: 'lists the models a harness offers for one registered account; does not start work' },
   agentistics_plan_limits: { ...DATA, capability: 'localTranscripts', host: true, risk: 'R', routes: ['GET /api/plan-limits'], reason: 'reads subscription windows and routing guidance; does not start work' },
   agentistics_projects: { ...DATA, capability: 'localTranscripts', host: true, risk: 'R', routes: ['GET /api/data', 'GET /api/runtime/metrics'], reason: 'reads computed metrics per project' },
   agentistics_sessions: { ...DATA, capability: 'localShell', host: true, risk: 'R', routes: ['GET /api/data', 'GET /api/fleet', 'GET /api/flows/delivered-open', 'GET /api/engine/x/packs/active'], reason: 'reads session metadata (and J.5 D1b packsActive: public pack ids/titles) (first_prompt is untrusted text, §4.8)' },
@@ -318,7 +338,7 @@ export const AGENT_TOOL_POLICY: Record<AgentToolName, AgentToolPolicy> = {
   // ------------------------------------------------------------------ Layouts (custom page, stored in preferences)
   agentistics_component_catalog: { ...DATA, risk: 'R', routes: [], reason: 'returns a static list; calls nothing' },
   agentistics_get_layouts: { ...PREFS, risk: 'R', routes: ['GET /api/preferences'], reason: 'reads the saved layouts' },
-  agentistics_get_preferences: { ...PREFS, risk: 'R', routes: ['GET /api/preferences'], reason: 'reads the Nay persona preferences' },
+  agentistics_get_preferences: { ...PREFS, risk: 'R', routes: ['GET /api/preferences', 'GET /api/user-prefs'], reason: 'reads the Nay persona preferences and the default model per assistant' },
   agentistics_set_preferences: { ...PREFS, risk: 'W', routes: ['GET /api/preferences', 'PUT /api/preferences'], reason: 'updates the Nay persona preferences through the validated preference boundary' },
   agentistics_create_layout: { ...PREFS, risk: 'W', routes: ['GET /api/preferences', 'PUT /api/preferences'], reason: 'adds a layout; removed by delete_layout' },
   agentistics_add_component: { ...PREFS, risk: 'W', routes: ['GET /api/preferences', 'PUT /api/preferences'], reason: 'adds a widget; removed by remove_component' },
@@ -338,6 +358,35 @@ export const AGENT_TOOL_POLICY: Record<AgentToolName, AgentToolPolicy> = {
   agentistics_vault_status: {
     ...TASKS, risk: 'R', routes: ['GET /api/vault', 'GET /api/deliveries/integrity'],
     reason: 'reads how the vault is protected (state, ways to confirm in use and offered, password rules) through an allowlist, plus the delivery owner-proof mode and whether the guard files carry their seal; never an item, a key id or a secret',
+  },
+  // ------------------------------------------------------------------ Harness providers (HARNESS.CONFIG-PELA-INTERFACE S8)
+  agentistics_harness_providers: {
+    ...TASKS, risk: 'R', routes: ['GET /api/harness-providers', 'GET /api/harness-providers/catalog', 'GET /api/harness-providers/models', 'GET /api/harness-providers/connections'],
+    reason: 'reads the OpenCode/Hermes provider catalog and the connections (storage and last 4 characters of a key at most); never a key',
+  },
+  agentistics_harness_provider_connect: {
+    ...TASKS, risk: 'W', routes: ['POST /api/harness-providers/connect'],
+    reason: 'connects a provider with a key the person put in the vault and granted to the session (vault:// only, a raw key is refused twice); removable with one call, audited without values',
+  },
+  agentistics_harness_provider_custom: {
+    ...TASKS, risk: 'W', routes: ['POST /api/harness-providers/discover', 'POST /api/harness-providers/custom'],
+    reason: 'adds or edits a custom OpenAI-compatible provider (key by vault:// only) or lists the models an address states; removable with one call',
+  },
+  agentistics_harness_provider_test: {
+    ...TASKS, risk: 'W', routes: ['POST /api/harness-providers/test'],
+    reason: 'tests a connection by listing its models (free); only with allowMessage does it send one short message through the harness',
+  },
+  agentistics_harness_provider_models: {
+    ...TASKS, risk: 'W', routes: ['POST /api/harness-providers/set-models'],
+    reason: 'chooses the models a harness shows for a connection and its default; set back with one more call',
+  },
+  agentistics_harness_provider_remove: {
+    ...TASKS, risk: 'W', routes: ['POST /api/harness-providers/remove'],
+    reason: 'removes a provider connection; reconnecting restores it (the key comes back from the vault), audited without values',
+  },
+  agentistics_harness_provider_oauth: {
+    ...TASKS, risk: 'W', routes: ['POST /api/harness-providers/oauth/start', 'POST /api/harness-providers/oauth/finish'],
+    reason: 'starts a sign-in and returns the link for the PERSON to open, then completes it with the code they pasted; the assistant never signs in',
   },
   // ------------------------------------------------------------------ Browser (NAVEGADOR S1)
   agentistics_browser_status: {
@@ -460,6 +509,9 @@ const WRITES = ['POST', 'PUT', 'PATCH', 'DELETE'] as const
  * this list by a spec decision, never by a drive-by.
  */
 export const NEVER_ROUTES: readonly NeverRoute[] = [
+  { prefix: '/api/telemetry/notice', reason: 'only a rendered owner notice can acknowledge disclosure', capability: 'localTranscripts' },
+  { prefix: '/api/telemetry/rotate', reason: 'owner privacy control until destructive intents exist', capability: 'localTranscripts' },
+  { prefix: '/api/telemetry/erase', reason: 'owner privacy control until destructive intents exist', capability: 'localTranscripts' },
   { prefix: '/api/exec', reason: 'arbitrary process on the host' },
   { prefix: '/api/chat-tty', reason: 'spawns a model on the host; Nay spawning Nay is a loop with a wallet' },
   { prefix: '/api/claude-chat', reason: 'deleted in P0.1; must never come back through the MCP' },

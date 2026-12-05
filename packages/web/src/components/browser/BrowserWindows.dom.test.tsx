@@ -281,13 +281,14 @@ describe('A1 floating (a1-floating)', () => {
 })
 
 describe('B1 floating (b1-floating)', () => {
-  test('the prototype\'s button order — full screen, Voltar para a barra, minimize, close — and the vault lock still applies', () => {
+  test('the prototype\'s button order — full screen, Voltar para a barra, minimize, close — and no grant streams nothing', () => {
     render('/tasks')
     floatB1()
     expect(q('[role="complementary"] header')!.textContent).toContain('Navegador')
     expect(headerButtons()).toEqual(['Tela cheia', 'Voltar para a barra', 'Minimizar', 'Fechar a janela'])
-    // No grant: the person's browser stays locked behind the vault, exactly as in the rail (S10).
-    expect(q('[data-browser-window="personal"] [data-browser-locked]')).not.toBeNull()
+    // No grant yet: the panel asks for it quietly (BARRA-SEM-SENHA) — no lock drawn, and nothing streams until it lands.
+    expect(q('[data-browser-window="personal"] [data-browser-opening]')).not.toBeNull()
+    expect(q('[data-browser-window="personal"] [data-browser-locked]')).toBeNull()
     expect(live()).toHaveLength(0)
   })
 

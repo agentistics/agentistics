@@ -494,6 +494,8 @@ function sanitizeSubtask(raw: unknown): Subtask | null {
     ...(typeof t.priority === 'string' && ['urgent', 'high', 'medium', 'low'].includes(t.priority) ? { priority: t.priority as TaskPriority } : {}),
     ...(t.assignee === 'leader' || t.assignee === 'worker' ? { assignee: t.assignee } : {}),
     ...(validOwnerRequest(t.ownerRequest) ? { ownerRequest: t.ownerRequest } : {}),
+    ...(Array.isArray(t.triage) && t.triage.some(f => f === 'priority' || f === 'dueDate')
+      ? { triage: (['priority', 'dueDate'] as const).filter(f => (t.triage as unknown[]).includes(f)) } : {}),
     status,
     // Derived, never trusted from the file: two fields for one fact drift, and a row saying
     // `done: false, status: 'done'` has no correct reading.
@@ -1000,7 +1002,7 @@ export function createTaskStore(file: string, opts: { guard?: GuardWiring } = {}
         if (adopted && (adopted.taskId !== subtask.taskId || adopted.ownerRequest || !adopted.title.includes(request.pedidoId))) return null
         // Read progress under THIS lock: filing may have started the engine's card since the caller read it.
         const saved: Subtask = adopted ? { ...adopted, title: subtask.title, priority: subtask.priority,
-          notes: subtask.notes, dueDate: subtask.dueDate, ownerRequest: request, updatedAt: subtask.updatedAt,
+          notes: subtask.notes, dueDate: subtask.dueDate, dueEstimated: subtask.dueEstimated, triage: subtask.triage, ownerRequest: request, updatedAt: subtask.updatedAt,
           assignee: adopted.assignee ?? subtask.assignee } : subtask
         const registered: TaskEvent = { id: `e-${saved.id.slice(2)}`, taskId: saved.taskId, subtaskId: saved.id,
           actor: 'owner:composer', kind: 'create', at: request.at, detail: saved.title, to: saved.status }

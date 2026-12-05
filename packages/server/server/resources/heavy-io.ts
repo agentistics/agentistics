@@ -44,9 +44,28 @@ group=$$
     fi
     sleep 0.1
   done
-) </dev/null >/dev/null 2>&1 &
+) </dev/null >/dev/null 2>&1 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- &
 export AGENTISTICS_HEAVY_JOB=1
 exec "$@"
+`
+
+/**
+ * D·R1.1 M2: with `--pass-fd`, `flock <file> <cmd>` would keep the passed descriptors open in its waiting parent for the whole job.
+ * This shell takes the same slot on a descriptor of its own (3), starts the job without it, then closes ITS copies of the passed
+ * descriptors and waits; the lock lives as long as this shell holds 3. Args: lock file, blocking (1/0), busy code, passed fds, job.
+ */
+export const PASS_FD_LOCK_SHELL = `
+lock=$1; block=$2; busy=$3; fds=$4
+shift 4
+exec 3<>"$lock" || exit 1
+if [ "$block" = 1 ]; then flock 3 || exit 1; else flock -n -E "$busy" 3 || exit $?; fi
+"$@" 3<&- &
+p=$!
+for f in $fds; do case "$f" in [4-9]) eval "exec $f<&-";; esac; done
+trap 'kill -TERM "$p" 2>/dev/null' TERM INT HUP
+wait "$p"; rc=$?
+while kill -0 "$p" 2>/dev/null; do wait "$p"; rc=$?; done
+exit "$rc"
 `
 
 export type { HeavyRunning } from './heavy'
@@ -183,8 +202,14 @@ export async function readHeavyState(dir = HEAVY_DIR, lockDir = '/tmp'): Promise
  * `say` prints the queue state to stderr (stdout belongs to the command).
  */
 export async function runHeavy(argv: string[], say: (line: string) => void, dir = HEAVY_DIR, lockDir = '/tmp'): Promise<number> {
-  const job = argv[0] === '--' ? argv.slice(1) : argv
+  // `--pass-fd n` (4-9): descriptors `agentop run --pass-fd` wants the command to inherit; a spawn drops every one it does not name.
+  let rest = argv
+  const passFds: number[] = []
+  while (rest[0] === '--pass-fd' && /^[4-9]$/.test(rest[1] ?? '')) { passFds.push(Number(rest[1])); rest = rest.slice(2) }
+  const job = rest[0] === '--' ? rest.slice(1) : rest
   if (job.length === 0) { say('usage: agentop heavy -- <command> [args…]'); return 2 }
+  const stdio: ('inherit' | 'ignore' | number)[] = ['inherit', 'inherit', 'inherit']
+  for (let fd = 3; fd <= Math.max(0, ...passFds); fd++) stdio[fd] = passFds.includes(fd) ? fd : 'ignore'
   const flock = hostWhich('flock')
   // setsid makes the child its own process group (same pid: it is not a group leader, so it execs, never forks).
   const setsid = hostWhich('setsid')
@@ -234,8 +259,11 @@ export async function runHeavy(argv: string[], say: (line: string) => void, dir 
       for (const { slot, blocking } of attempts) {
         if (blocking && state) reportWaiting(state)
         // One spawn site for both paths: the slotted argv wraps the job in setsid + the parent watchdog + flock.
-        const cmd = slotted ? [setsid!, 'sh', '-c', PARENT_WATCHDOG, 'agentop-heavy-watch', String(process.pid), waitFile, runFile, flock!, ...heavyFlockArgs({ slot, blocking }, job, lockDir)] : job
-        const child = activeChild = Bun.spawn(cmd, { stdio: ['inherit', 'inherit', 'inherit'] })
+        const locked = passFds.length
+          ? ['sh', '-c', PASS_FD_LOCK_SHELL, 'agentop-heavy-lock', heavyLockPath(slot, lockDir), blocking ? '1' : '0', String(FLOCK_BUSY_CODE), passFds.join(' '), ...job]
+          : [flock!, ...heavyFlockArgs({ slot, blocking }, job, lockDir)]
+        const cmd = slotted ? [setsid!, 'sh', '-c', PARENT_WATCHDOG, 'agentop-heavy-watch', String(process.pid), waitFile, runFile, ...locked] : job
+        const child = activeChild = Bun.spawn(cmd, { stdio: stdio as ['inherit', 'inherit', 'inherit'] })
         if (blocking) {
           // Keep the parent at the head until the child really acquires the lock. Readers use
           // flockPid to identify our waiting child and the eventual holder without double counts.

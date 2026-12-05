@@ -1,4 +1,5 @@
 import { EngineSurfaceButtons } from './components/EngineSurfaceButtons'
+import { useUsageTelemetry } from './lib/usageTelemetry'
 import { EngineSurfaceHost } from './components/EngineSurfaceHost'
 import { BrowserDrawer } from './components/browser/BrowserDrawer'
 import { BrowserWindows } from './components/browser/BrowserWindows'
@@ -57,6 +58,8 @@ import { ModelBreakdown } from './components/ModelBreakdown'
 import { ProjectsList } from './components/ProjectsList'
 import { FiltersBar } from './components/FiltersBar'
 import { NotificationToasts } from './components/NotificationToasts'
+import { VoiceRecoveryHost } from './components/VoiceRecoveryHost'
+import { VoiceStrip } from './components/chat/VoiceMessage'
 import { VaultUnlockHost } from './components/vault/VaultUnlockHost'
 import { KeyboardProbe, keyboardProbeOn } from './components/KeyboardProbe'
 import { shouldNudgeViewport, shouldResetDocumentScroll } from './lib/viewportReset'
@@ -655,7 +658,7 @@ function SideNav({
   )
   return (
     <aside data-app-aside style={{
-      position: 'fixed', top: 0, left: 0, bottom: 0,
+      position: 'fixed', top: 'var(--ag-voice-strip-h, 0px)', left: 0, bottom: 0,
       // The Sessões area adds the area rail (and its gap) in front of the list; the list keeps its width.
       width: (collapsed ? SIDEBAR_W_COLLAPSED : width) + (mode === 'sessions' ? AREA_RAIL_W + PANEL_GAP : 0), zIndex: ASIDE_Z,
       // FLOATING-PANELS DESIGN (`sdd/brief.md`): in the sessions workspace this element is the
@@ -857,6 +860,7 @@ function HiddenWhileAreaSheetOpen({ children }: { children: React.ReactNode }) {
 }
 
 export default function AppLayout() {
+  useUsageTelemetry()
   const [cleanOpen, setCleanOpen] = useState(false)
   useEffect(() => { const open = () => setCleanOpen(true); window.addEventListener('agentistics:open-clean', open); return () => window.removeEventListener('agentistics:open-clean', open) }, [])
   // The boot splash (`index.html` #ag-preboot) is the ONLY boot screen. Every commit asks for it to
@@ -1693,7 +1697,7 @@ export default function AppLayout() {
   const [tabNoticeHeight, setTabNoticeHeight] = useState(0)
   const topbarExtra = tabsRowOn ? TABS_ROW_H + tabNoticeHeight : 0
   useEffect(() => {
-    document.documentElement.style.setProperty('--ag-topbar-h', `${isMobile ? 0 : TOPBAR_H + topbarExtra}px`)
+    document.documentElement.style.setProperty('--ag-topbar-h', `calc(${isMobile ? 0 : TOPBAR_H + topbarExtra}px + var(--ag-voice-strip-h, 0px))`)
   }, [isMobile, topbarExtra])
   const awayGlobal = useAway()
 
@@ -2048,12 +2052,6 @@ export default function AppLayout() {
       // Resolve the archive mode (migrates the legacy archiveSessions boolean). Only reached on
       // a successful load — a failed fetch is retried in `load`, never funneled through here.
       setArchiveChoice(resolveArchiveChoice(prefs))
-      if (prefs.telemetryNoticeDismissed !== true) {
-        pushNotification({ type: 'info', code: 'telemetry.first_use' })
-        // Mark it at emission time: an auto-dismiss, reload, or notification-history clear must not
-        // turn the first-use notice into a recurring prompt.
-        void fetch('/api/preferences', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ telemetryNoticeDismissed: true }) }).catch(() => {})
-      }
     }
     const load = async (attempt = 0) => {
       try {
@@ -3559,8 +3557,8 @@ export default function AppLayout() {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14, flex: '1 1 200px' }}>
               <p style={{ fontSize: '0.875rem', color: 'var(--text-secondary)', lineHeight: 1.7, margin: 0 }}>
                 {lang === 'pt'
-                  ? 'Dashboard local de uso do Claude Code. Seus dados ficam no seu computador — sem servidores, sem rastreamento.'
-                  : 'Local Claude Code usage dashboard. Your data stays on your machine — no servers, no tracking.'}
+                  ? 'Seu histórico de trabalho fica nesta máquina. Você pode desligar o uso anônimo nas Preferências.'
+                  : 'Your work history stays on this machine. You can turn off anonymous usage in Preferences.'}
               </p>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 {/* Live stats pill */}
@@ -3802,7 +3800,7 @@ export default function AppLayout() {
         : {}),
       background: 'var(--bg-base)', display: 'flex', flexDirection: 'column',
       paddingLeft: isMobile ? 0 : leftAsideW,
-      paddingTop: isMobile ? 0 : 'var(--ag-topbar-h)',
+      paddingTop: isMobile ? 'var(--ag-voice-strip-h, 0px)' : 'var(--ag-topbar-h)',
       boxSizing: 'border-box',
       transition: 'padding-left 0.22s cubic-bezier(0.22, 1, 0.36, 1)',
     }}>
@@ -3905,7 +3903,7 @@ export default function AppLayout() {
         position: 'sticky',
         // Beneath the fixed strip, never at the viewport top: one is window chrome and the other is
         // page chrome, and neither may slide under the other.
-        top: isMobile ? 0 : 'var(--ag-topbar-h)',
+        top: isMobile ? 'var(--ag-voice-strip-h, 0px)' : 'var(--ag-topbar-h)',
         // The status-bar band belongs to the BAR, not to the page under it: the header's own
         // background and blur run up behind the clock, and its content starts below. Zero in a
         // browser tab — see `--safe-top`.
@@ -4355,6 +4353,8 @@ export default function AppLayout() {
       {retryImportModal}
       {/* Global notification toasts (auto-dismiss with an exit animation; history in the bell) */}
       <NotificationToasts lang={lang} />
+      <VoiceRecoveryHost lang={lang === 'pt' ? 'pt' : 'en'} />
+      <VoiceStrip lang={lang === 'pt' ? 'pt' : 'en'} />
       <CloudHost lang={lang === 'pt' ? 'pt' : 'en'} />
       <StatusWriteFeedback lang={lang} />
       {/* The Live's external window belongs to the app, not to the popover that opened it. */}

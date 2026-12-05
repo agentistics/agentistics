@@ -21,7 +21,7 @@ describe('the leader line names the model the way the composer does (QA MED 9)',
     expect(leaderRuntime(l({ model: 'claude-opus-5-5', effort: 'high' }), undefined, true)).toBe('claude · Opus 5.5 · high')
   })
   test('with no model known it says default, and marks the harness default it falls back to', () => {
-    expect(leaderRuntime(l({}), { claude: { model: 'opus', effortConcept: true } }, true)).toContain('Opus 5 (padrão)')
+    expect(leaderRuntime(l({}), { claude: { model: 'opus', effortConcept: true } }, true)).toContain('Opus 5.5 (padrão)')
     expect(leaderRuntime(l({}), undefined, true)).toBe('claude · modelo padrão')
   })
 })

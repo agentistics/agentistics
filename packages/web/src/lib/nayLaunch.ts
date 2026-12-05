@@ -8,6 +8,7 @@
  * flag, no model picker at all (`HarnessAnswer` from `/api/fleet/new`, built from `spawn-spec.ts`).
  */
 
+import { findModel } from '@agentistics/core'
 import type { HarnessAnswer } from './wizardSteps'
 
 export interface NayLaunchChoice { harness: string; model: string; effort: string }
@@ -29,10 +30,13 @@ const defaultLabel = (pt: boolean, name?: string) =>
 export function modelOptions(h: HarnessAnswer | undefined, pt: boolean, current = ''): SelectOption[] | null {
   if (!h || !h.supportsModel) return null
   const models = h.models && h.models.length > 0 ? h.models : h.modelSuggestions.map(id => ({ id, label: id }))
-  const named = h.defaultModel ? models.find(m => m.id === h.defaultModel)?.label ?? h.defaultModel : undefined
+  const named = h.defaultModel ? findModel(models, h.defaultModel)?.label ?? h.defaultModel : undefined
   const out = [{ value: '', label: defaultLabel(pt, named) }, ...models.map(m => ({ value: m.id, label: m.label }))]
   // A typed id the catalog does not list (a free-text CLI) stays selectable rather than vanishing.
-  if (current && !out.some(o => o.value === current)) out.push({ value: current, label: current })
+  if (current && !out.some(o => o.value === current)) {
+    // A saved alias folded into another row keeps that model's name; an unknown typed id is itself.
+    out.push({ value: current, label: findModel(models, current)?.label ?? current })
+  }
   return out
 }
 
@@ -51,8 +55,8 @@ export function normalizeChoice(c: Partial<NayLaunchChoice>, harnesses: readonly
   const ids = harnesses.map(h => h.id)
   const harness = [c.harness, NAY_DEFAULT_HARNESS, ids[0]].find(id => id && ids.includes(id)) ?? (c.harness || NAY_DEFAULT_HARNESS)
   const h = harnesses.find(x => x.id === harness)
-  const models = h?.models?.map(m => m.id) ?? h?.modelSuggestions ?? []
-  const model = h?.supportsModel && c.model && (models.includes(c.model) || h.modelFreeText) ? c.model : ''
+  const models: { id: string; also?: string[] }[] = h?.models ?? (h?.modelSuggestions ?? []).map(id => ({ id }))
+  const model = h?.supportsModel && c.model && (findModel(models, c.model) || h.modelFreeText) ? c.model : ''
   const effort = h && c.effort && h.efforts.includes(c.effort) ? c.effort : ''
   return { harness, model, effort }
 }
@@ -75,7 +79,7 @@ export function launchSummary(
 ): string {
   const parts = [harnessLabel]
   if (!harness || harness.supportsModel) {
-    const name = run.model ? harness?.models?.find(m => m.id === run.model)?.label ?? run.model : (pt ? 'modelo padrão' : 'default model')
+    const name = run.model ? findModel(harness?.models ?? [], run.model)?.label ?? run.model : (pt ? 'modelo padrão' : 'default model')
     parts.push(name)
   }
   if (run.effort) parts.push(run.effort)

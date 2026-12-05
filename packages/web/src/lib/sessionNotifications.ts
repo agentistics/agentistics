@@ -213,9 +213,10 @@ store.subscribe(() => setMutedCategories(store.get().mutedCategories ?? []))
 
 let audioCtx: AudioContext | null = null
 
-function getAudioContext(): AudioContext | null {
+export function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null
-  if (!audioCtx) {
+  // A closed context never plays again, so it is replaced rather than reused.
+  if (!audioCtx || audioCtx.state === 'closed') {
     const AudioContextClass = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
     if (AudioContextClass) {
       audioCtx = new AudioContextClass()

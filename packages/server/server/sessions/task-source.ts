@@ -17,6 +17,7 @@ import { createTaskStore, onBookWrite, type TaskStore } from './task-store'
 import { migrateLegacyTasks, type TaskBook } from './task-model'
 import { historicalRows } from './task-historical'
 import { nativeRows } from './task-native'
+import { nativeExperimentalOn } from '../native-gate'
 import { withNativeAliases } from './native-id-alias'
 import type { BoardRow, ManagedSession } from './types'
 import { unattributedContext } from '../delivery/guard'
@@ -249,14 +250,19 @@ export function taskBoardLoads(): number { return _boardLoads }
 export async function loadTaskWorld(): Promise<TaskWorld> {
   const store = openTaskStore()
   const registryRows = await readRegistry()
+  // The native harness hidden: an old native record the store still holds must not reach a task's
+  // stats as a harness bucket. Its spend reaches the totals through the native row's own snapshot.
+  const shown = nativeExperimentalOn()
   const [book, metas] = await Promise.all([
     readSeededBook(store, registryRows),
     // The store is an enrichment, never a prerequisite: one that cannot be read costs the money
     // column, not the list.
-    loadConsolidated().then(withNativeAliases).catch(() => new Map<string, SessionMeta>()),
+    loadConsolidated()
+      .then(m => { if (!shown) for (const [id, s] of m) if ((s.harness as string | undefined) === 'agentistics') m.delete(id); return m })
+      .then(withNativeAliases).catch(() => new Map<string, SessionMeta>()),
   ])
   return {
     store, book, registryRows, metas, costOf: sessionCostUSD,
-    rollupRows: [...registryRows, ...historicalRows(book.historicalSessions, metas), ...nativeRows(book.nativeSessions)],
+    rollupRows: [...registryRows, ...historicalRows(book.historicalSessions, metas), ...nativeRows(book.nativeSessions, shown)],
   }
 }

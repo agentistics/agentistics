@@ -12,7 +12,8 @@ import type { LiveProcess, LiveUnavailableReason, SessionMeta } from '@agentisti
 import { featureOn, LIVE_PERIODS, LIVE_TABS, parseLiveSort, type LivePeriod, type LiveTab } from '@agentistics/core'
 import { getRates } from './rates'
 import { getVersionInfo, startVersionRecheck } from './version'
-import { sendTelemetry } from './telemetry'
+import { sendTelemetry, usageTelemetry } from './telemetry'
+import { createTelemetryUsageRoute } from './telemetry-usage-routes'
 import { createMuxState, onMuxMessage, closeMux, type MuxState } from './stream-mux'
 import { handleUpgradeRoute, upgradableHint, versionWithRestart } from './upgrade-web'
 import { compressResponse, negotiateEncoding } from './http-compress'
@@ -91,7 +92,7 @@ import { editorAllowed } from './sessions/editor-gate'
 import { limiter, RULES, rateRuleFor, tooManyRequests } from './rate-limit'
 import { resolveClientIp } from './client-ip'
 import { corsHeadersFor } from './cors'
-import { bodyTypeVerdict, csrfVerdict, ownOriginsOf, requestHasBody } from './csrf'
+import { AGENTISTICS_REQUEST_HEADER, bodyRefusal, bodyTypeVerdict, csrfVerdict, ownOriginsOf, provenFirstParty, requestHasBody } from './csrf'
 import { applyBaselineHeaders, OPAQUE_MEDIA_CSP } from './response-policy'
 import { TRUST_PROXY, ALLOWED_ORIGINS, TLS } from './config'
 import { writeAudit } from './audit'
@@ -124,6 +125,8 @@ import { wsInputOriginOk } from './sessions/input-protocol'
 // a socket of that kind cannot exist before that import has resolved.
 import type { BrowserInputState } from './browser/browser-input-web'
 let browserInputMod: typeof import('./browser/browser-input-web') | null = null
+// The routes are pure over their dependencies; the one telemetry writer lives in `./telemetry`.
+const telemetryUsageRoute = createTelemetryUsageRoute(usageTelemetry, { read: readPreferences, update: updatePreferences })
 // Type only: the module itself reaches `cli-start` → `@agentistics/tui/control` → Ink, and is
 // loaded by dynamic import inside the two /api/fleet handlers.
 import {
@@ -203,7 +206,9 @@ const serverProcStatsMap = new Map<number, ProcStatSample>()
   // Started by the service manager (systemd sets INVOCATION_ID): WAIT, bounded, for a server started
   // elsewhere to let go of the data dir instead of leaving the machine with no server once it does
   // (2026-10-03: ten minutes after a reboot). A start by hand still exits at once, with the sentence.
-  const lock = process.env.INVOCATION_ID
+  // macOS: our LaunchAgent sets AGENTISTICS_LAUNCHD=1 — the same wait (`startedByServiceManager`).
+  const { startedByServiceManager } = await import('./server-ownership')
+  const lock = startedByServiceManager(process.env)
     ? await waitForInstanceLock(serverLockFile(), {
         ...SERVICE_LOCK_WAIT,
         onWait: holder => console.log(`[startup] another agentop server${holder ? ` (pid ${holder})` : ''} holds ${LOCK_DIR} — waiting for it to stop (up to 10 min), then starting`),
@@ -346,6 +351,9 @@ void (async () => {
   const { ensureAgyMcp } = await import('./agy-mcp')
   await ensureAgyMcp(PORT).then(r => { if (r.action === 'refuse') console.warn(`[mcp] agy left alone: ${r.reason}`) }, err =>
     console.warn('[mcp] could not register for antigravity:', err instanceof Error ? err.message : String(err)))
+  // One time: account roots made before this release share settings that override their own login.
+  await import('./account-roots').then(m => m.accountRoots().cleanupAuthOverrides()).catch(err =>
+    console.warn('[account-roots] could not clean account roots:', err instanceof Error ? err.message : String(err)))
   // Extra account roots (flag `multi-account`) keep their own MCP config: repair them too.
   await import('./account-roots').then(m => m.accountRoots().reregisterMcp()).catch(err =>
     console.warn('[mcp] could not repair account roots:', err instanceof Error ? err.message : String(err)))
@@ -439,9 +447,14 @@ async function handleRequest(req: Request, server: Server<WSData>): Promise<Resp
     return unroutable
   }
   const startedMs = performance.now()
-  const res = await handleRequestInner(req, server)
-  if (!res) return res // WebSocket upgrade handed off
+  const inner = await handleRequestInner(req, server)
+  if (!inner) return inner // WebSocket upgrade handed off
   const pathname = new URL(req.url).pathname
+  // HARNESS.AGENTISTICS-OCULTO: a hidden native session never leaves a board route (read OR write answer, RE-QA r14),
+  // whichever route answered. Only the answer is projected; the stored record is untouched.
+  const res = /^\/api\/(tasks|deliveries)(\/|$)/.test(pathname)
+    ? await (await import('./sessions/task-web')).scrubHiddenNativeResponse(inner, req.method, pathname)
+    : inner
   // APP.LENTO: the REAL latency of every answered request feeds `vigia-desempenho` (flows/perf-watch.ts).
   recordRequestLatency(pathname, performance.now() - startedMs)
   const isApi = pathname.startsWith('/api/')
@@ -576,17 +589,18 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     if (url.pathname.startsWith('/api/')) {
       const origin = req.headers.get('origin')
       const secFetchSite = req.headers.get('sec-fetch-site')
+      const ownOrigins = ownOriginsOf({
+        protocol: url.protocol,
+        host: url.host,
+        tls: TLS,
+        trustProxy: TRUST_PROXY,
+        forwardedProto: req.headers.get('x-forwarded-proto'),
+      })
       const verdict = csrfVerdict({
         method: req.method,
         origin,
         secFetchSite,
-        ownOrigins: ownOriginsOf({
-          protocol: url.protocol,
-          host: url.host,
-          tls: TLS,
-          trustProxy: TRUST_PROXY,
-          forwardedProto: req.headers.get('x-forwarded-proto'),
-        }),
+        ownOrigins,
         hasCookie: req.headers.has('cookie'),
         allowlist: ALLOWED_ORIGINS,
       })
@@ -603,9 +617,16 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
         hasBody: requestHasBody(req.headers),
         hasBrowserHeaders: origin !== null || secFetchSite !== null,
         hasAuthorization: req.headers.has('authorization'),
+        proven: provenFirstParty({
+          origin,
+          secFetchSite,
+          ownOrigins,
+          allowlist: ALLOWED_ORIGINS,
+          customHeader: req.headers.get(AGENTISTICS_REQUEST_HEADER),
+        }),
       })
       if (!body.ok) {
-        return new Response(JSON.stringify({ error: 'unsupported_media_type' }), {
+        return new Response(JSON.stringify(bodyRefusal(body.reason)), {
           status: 415,
           headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
         })
@@ -1004,6 +1025,11 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
       })
     }
 
+    if (url.pathname.startsWith('/api/telemetry/')) {
+      const response = await telemetryUsageRoute(req)
+      for (const [key, value] of Object.entries(CORS_HEADERS)) response.headers.set(key, value)
+      return response
+    }
     if (url.pathname === '/api/preferences' && req.method === 'GET') {
       try {
         // Secrets never leave the process: the UI adds a connection by POSTing a token and every
@@ -1119,6 +1145,8 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     if (url.pathname === '/api/preferences' && req.method === 'PUT') {
       try {
         const body = await req.json() as Record<string, unknown>
+        // A generic settings write cannot claim that the new disclosure was rendered.
+        delete body.usageNoticeSeenAt
         // A visitor of a server without `localShell` (the `public` profile) may change how the interface
         // looks, never the host's own configuration (preferences-scope.ts holds the classification).
         return await handlePreferencesPut(body, CORS_HEADERS, {
@@ -1134,6 +1162,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
           invalidateCache,
           fullSync,
           rebuild: buildApiResponse,
+          clearTelemetry: () => usageTelemetry.clear(),
         })
       } catch (err) {
         // R4: a lock timeout is transient contention, not a bad request — a 400/500 tells the
@@ -1165,6 +1194,20 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     if (url.pathname.startsWith('/api/opencode/')) {
       const { handleOpencodeRequest } = await import('./opencode-web')
       return handleOpencodeRequest(req, CORS_HEADERS)
+    }
+
+    if (url.pathname === '/api/harness-providers' || url.pathname.startsWith('/api/harness-providers/')) {
+      const [{ handleHarnessProvidersRequest }, { verifySessionIdentity }, { useRef }] = await Promise.all([
+        import('./harness-providers-web'), import('./sessions/session-identity'), import('./vault/grants'),
+      ])
+      return handleHarnessProvidersRequest(req, {
+        hp: engine()?.harnessProviders ?? null,
+        verifySession: verifySessionIdentity,
+        resolveRef: (sessionId, ref) => useRef(sessionId, ref, { command: null, harness: 'harness-providers' }),
+        audit: input => { void writeAudit(input) },
+        ip: clientIp,
+        headers: CORS_HEADERS,
+      })
     }
 
     if (url.pathname === '/api/accounts' || url.pathname.startsWith('/api/accounts/')) {
@@ -1288,7 +1331,10 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
         // The vault's session for the page is the constant `http:local` (vault/http.ts) — the same one the proof was minted under.
         consumeGrant: (token, scope) => gateMod.consumeDeliveryGrant(token, { session: 'http:local', loopback: browser.loopbackPeer }, scope),
       }, req.signal)
-      return json(out.body, out.status)
+      // A delivery record names its author/QA/leader sessions: none of them may be a hidden native one, in a read or a
+      // write answer (RE-QA r9, r14).
+      const { scrubForHiddenNative } = await import('./sessions/task-web')
+      return json(await scrubForHiddenNative(out.body), out.status)
     }
 
     // Experimental deterministic flows. The engine owns execution and durable run records;
@@ -1360,6 +1406,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
       const json = { ...CORS_HEADERS, 'Content-Type': 'application/json' }
       try {
         const { handleVaultHttp } = await import('./vault/http')
+        let verifiedPerson = false
         // NAVEGADOR S4b: a KNOWN session may not even ASK for the browser-unlock proof — it would raise a
         // Hello / Touch ID dialog on the person's desk. Same socket hint as the padlock route; the proof
         // itself is still what decides for everyone else (an unidentified caller goes on to the vault).
@@ -1367,17 +1414,20 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
           const [{ identifyCaller }, { processSessionHub }, { browserUnlockEarlyRefusal }] = await Promise.all([
             import('./browser/browser-caller-proc'), import('./sessions/session-hub'), import('./browser/browser-caller'),
           ])
+          const { callerVerifiedPerson } = await import('./browser/browser-caller')
           const sessionPids = new Set<number>()
           for (const r of processSessionHub()?.last()?.sessions ?? []) if (typeof r.pid === 'number') sessionPids.add(r.pid)
           const ip = server.requestIP(req)
           const who = identifyCaller({ peer: ip ? { address: ip.address, port: ip.port } : null, serverPorts: [PORT, WEB_PORT], sessionPids })
           const early = await browserUnlockEarlyRefusal(req, who, json, url.pathname === '/api/vault/browser-profiles' ? 'profiles' : 'padlock')
           if (early) return early
+          // BARRA-SEM-SENHA (owner 01/12): the person the socket PROVES opens their own browser with no password.
+          if (url.pathname === '/api/vault/personal-browser') verifiedPerson = callerVerifiedPerson(who)
         }
         // SECRETS.4 §2.4: a 'read' grant is bound to THIS session (the session cookie; a local profile
         // with no sign-in has one session) and travels in a header, never a cookie, so it cannot ride
         // along on a forged request.
-        const res = await handleVaultHttp(req, url, { cors: CORS_HEADERS, session: 'local', origins: { allowlist: ALLOWED_ORIGINS, dev: !SERVE_STATIC }, peer: server.requestIP(req)?.address ?? null })
+        const res = await handleVaultHttp(req, url, { cors: CORS_HEADERS, session: 'local', origins: { allowlist: ALLOWED_ORIGINS, dev: !SERVE_STATIC }, peer: server.requestIP(req)?.address ?? null, verifiedPerson })
         return res ?? new Response('Not found', { status: 404, headers: CORS_HEADERS })
       } catch (err) {
         const safe = safeError(err, { verbose: PROFILE === 'local' })
@@ -2403,11 +2453,13 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     // Where a NATIVE session is filed (UI follow-up 2): the native session page's filing control reads
     // it — a native session has no fleet row to carry its task name.
     if (url.pathname === '/api/tasks/native-filing' && req.method === 'GET') {
+      { const { nativeGateRefusal, nativeExperimentalOn } = await import('./native-gate'); const g = nativeGateRefusal(url.pathname, nativeExperimentalOn()); if (g) return json(g.body, g.status) }
       const { nativeFilingOf } = await import('./sessions/task-web')
       return json({ filing: await nativeFilingOf(url.searchParams.get('session') ?? '') })
     }
     // Every native session's note (the session menu's Note, `native-notes.ts`) — the web's native rows read it.
     if (url.pathname === '/api/fleet/native-notes' && req.method === 'GET') {
+      { const { nativeGateRefusal, nativeExperimentalOn } = await import('./native-gate'); const g = nativeGateRefusal(url.pathname, nativeExperimentalOn()); if (g) return json(g.body, g.status) }
       const { readNativeNotes } = await import('./sessions/native-notes')
       return json({ notes: await readNativeNotes(AGENTISTICS_DATA_DIR) })
     }
@@ -2432,6 +2484,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     }
     // Every native session's filing at once (UI.UNIFY) — the fleet list's native rows read it.
     if (url.pathname === '/api/tasks/native-filings' && req.method === 'GET') {
+      { const { nativeGateRefusal, nativeExperimentalOn } = await import('./native-gate'); const g = nativeGateRefusal(url.pathname, nativeExperimentalOn()); if (g) return json(g.body, g.status) }
       const { nativeFilingsAll } = await import('./sessions/task-web')
       return json({ filings: await nativeFilingsAll() })
     }
@@ -3006,6 +3059,8 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
             ...(typeof body.title === 'string' ? { title: body.title } : {}),
             ...(typeof body.status === 'string' ? { status: body.status as never } : {}),
             ...(typeof body.dueDate === 'string' ? { dueDate: body.dueDate } : {}),
+            // CHAT.TAREFA-ALTERNAR: settling a composer request's priority. An unknown word is ignored, never coerced.
+            ...(['urgent', 'high', 'medium', 'low'].includes(body.priority as string) ? { priority: body.priority as 'urgent' | 'high' | 'medium' | 'low' } : {}),
             ...(sessionClaim && typeof sessionClaim === 'object' && typeof sessionClaim.id === 'string' ? { bySession: true } : {}),
             ...(typeof body.startDate === 'string' ? { startDate: body.startDate } : {}),
             ...(typeof body.sessionId === 'string' ? { sessionId: body.sessionId } : {}),
@@ -3356,12 +3411,43 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     // The wizard, as data: which harnesses this machine can START, where a session could start, and
     // the tasks that already exist. A GET because it asks a question and changes nothing — the
     // project search is a `q` on it, so a client can re-ask as the user types.
+    if (url.pathname === '/api/fleet/harness-models' && req.method === 'GET') {
+      const { HARNESS_ORDER } = await import('@agentistics/core')
+      const harness = url.searchParams.get('harness')
+      const account = url.searchParams.get('account') || undefined
+      if (!harness || !HARNESS_ORDER.includes(harness as typeof HARNESS_ORDER[number])) return json({ error: 'unknown_harness' }, 400)
+      const { accountModelCatalog, AccountCatalogError } = await import('./model-catalog')
+      try {
+        const { foldAliases } = await import('@agentistics/core')
+        const { chatDefaultModel } = await import('./chat-drivers')
+        const catalog = await accountModelCatalog(harness as typeof HARNESS_ORDER[number], account)
+        return json({ harness, ...catalog, models: foldAliases(harness, catalog.models, await chatDefaultModel(harness as typeof HARNESS_ORDER[number])) })
+      } catch (error) {
+        if (!(error instanceof AccountCatalogError)) throw error
+        return json({ error: error.code }, error.code === 'account_signed_out' ? 409 : 400)
+      }
+    }
     if (url.pathname === '/api/fleet/new' && req.method === 'GET') {
+      const requestedAccount = url.searchParams.get('account')
+      if (requestedAccount) {
+        const { HARNESS_ORDER } = await import('@agentistics/core')
+        const harness = url.searchParams.get('harness')
+        if (!harness || !HARNESS_ORDER.includes(harness as typeof HARNESS_ORDER[number])) return json({ error: 'unknown_harness' }, 400)
+        const { checkCatalogAccount, AccountCatalogError } = await import('./model-catalog')
+        try {
+          await checkCatalogAccount(harness as typeof HARNESS_ORDER[number], requestedAccount)
+        } catch (error) {
+          if (!(error instanceof AccountCatalogError)) throw error
+          return json({ error: error.code }, error.code === 'account_signed_out' ? 409 : 400)
+        }
+      }
       const { readNewOptions, fleetLang } = await import('./sessions/fleet-web')
       const out = await readNewOptions(
         fleetLang(url.searchParams.get('lang')),
         url.searchParams.get('q') ?? '',
         url.searchParams.get('disk') ?? undefined,
+        url.searchParams.get('account') ?? undefined,
+        url.searchParams.get('harness') ?? undefined,
       )
       return new Response(JSON.stringify(out), {
         headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
@@ -5024,8 +5110,10 @@ console.log(`[boot] +${Math.round(performance.now())} ms listening on ${PORT}${S
 // Anonymous daily usage signal: tried at boot and every 6 h; `sendTelemetry` itself sends at most once per UTC day.
 const telemetryTick = () => {
   void readPreferences().then(async prefs => {
-    if (prefs.telemetryEnabled === false) return
+    if (prefs.telemetryEnabled === false) { await usageTelemetry.clear(); return }
     await sendTelemetry({ enabled: true, loadSessions: async () => (await buildApiResponse()).sessions })
+    await usageTelemetry.captureHarness((await buildApiResponse()).sessions)
+    await usageTelemetry.sendClosedDays()
   }).catch(() => {})
 }
 telemetryTick()

@@ -2063,7 +2063,7 @@ function SessionsPageBody({ pane, sessionId, splitRoute, publishesRightEdge }: S
   )
   const rightSlotContent = rightSlotFullscreen ? (
     <div style={{
-      position: 'fixed', top: 0, left: isMobile ? 0 : leftAsideEdge, bottom: 0,
+      position: 'fixed', top: 'var(--ag-voice-strip-h, 0px)', left: isMobile ? 0 : leftAsideEdge, bottom: 0,
       right: isMobile ? 0 : rawSlotLayout.railWidth,
       zIndex: PANEL_FULLSCREEN_Z,
       display: 'flex', flexDirection: 'column', background: 'var(--bg-surface)',

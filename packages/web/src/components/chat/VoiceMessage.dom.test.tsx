@@ -5,6 +5,7 @@ import type { Root } from 'react-dom/client'
 
 let createRoot: typeof import('react-dom/client').createRoot
 let mod: typeof import('./VoiceMessage')
+let controls: typeof import('./VoiceControls')
 let hook: typeof import('../../lib/useVoiceRecorder')
 let host: HTMLDivElement, root: Root
 let oldAct: boolean | undefined
@@ -15,6 +16,7 @@ beforeAll(async () => {
   ;(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true
   createRoot = (await import('react-dom/client')).createRoot
   mod = await import('./VoiceMessage')
+  controls = await import('./VoiceControls')
   hook = await import('../../lib/useVoiceRecorder')
 })
 beforeEach(() => {
@@ -74,7 +76,7 @@ function Harness({ notices, sent }: { notices: string[]; sent: unknown[] }) {
   return (
     <div>
       <span data-phase>{voice.state.phase}</span>
-      <mod.VoiceMessageButton voice={voice} disabled={false} pt />
+      <controls.VoiceButton voice={voice} disabled={false} pt />
     </div>
   )
 }
@@ -90,9 +92,9 @@ test('microphone permission denied: said in words, back to idle, nothing sent', 
   const sent: unknown[] = []
   await act(async () => root.render(<Harness notices={notices} sent={sent} />))
   const btn = host.querySelector<HTMLButtonElement>('[data-voice-button]')!
-  expect(btn.getAttribute('aria-label')).toBe('Mensagem de voz')
-  // Keyboard start (Space): a hands-free recording is asked for…
-  await act(async () => { btn.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true })) })
+  expect(btn.getAttribute('aria-label')).toBe('Voz: ditado ou áudio')
+  // A press (Enter/Space on a button is a click): a recording is asked for…
+  await act(async () => { btn.click() })
   await act(async () => { await new Promise(r => setTimeout(r, 10)) })
   // …the browser refuses, and the person is told why.
   expect(notices.some(n => /Libere o microfone/.test(n))).toBe(true)
@@ -105,7 +107,7 @@ test('no microphone at all (insecure page): said in words', async () => {
   const notices: string[] = []
   await act(async () => root.render(<Harness notices={notices} sent={[]} />))
   const btn = host.querySelector<HTMLButtonElement>('[data-voice-button]')!
-  await act(async () => { btn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+  await act(async () => { btn.click() })
   await act(async () => { await new Promise(r => setTimeout(r, 10)) })
   expect(notices.some(n => /HTTPS/.test(n))).toBe(true)
   expect(host.querySelector('[data-phase]')!.textContent).toBe('idle')

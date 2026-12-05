@@ -6,6 +6,7 @@ import type { AppContext, PrefsDraft } from '../../lib/app-context'
 import { SectionHeader, Divider, TabSelect, PrefRow, Toggle, Checkbox } from './primitives'
 import { DEFAULT_CARD_ORDER, type CardId } from '../../lib/cardOrder'
 import ProjectDisksSection from './ProjectDisksSection'
+import { TelemetryPreview } from '../../components/TelemetryPreview'
 import { chatActivityStore, sessionTabsStore } from '../../lib/appFlags'
 
 /** One label per `CardId`. Typed as the Record so the build fails if a card is added and this is
@@ -45,6 +46,16 @@ export default function PreferencesSettings() {
   useEffect(() => chatActivityStore.subscribe(() => setChatActivityOn(chatActivityStore.get())), [])
   const [telemetryEnabled, setTelemetryEnabled] = useState(true)
   const [savingTelemetry, setSavingTelemetry] = useState(false)
+  const [privacyResult, setPrivacyResult] = useState('')
+  const privacyButton: React.CSSProperties = { padding: '7px 12px', borderRadius: 7, border: '1px solid var(--border)', background: 'transparent', color: 'var(--text-secondary)', font: 'inherit', fontSize: 12, cursor: savingTelemetry ? 'wait' : 'pointer' }
+  async function privacyAction(action: 'rotate' | 'erase') {
+    setSavingTelemetry(true)
+    try {
+      const r = await fetch(`/api/telemetry/${action}`, { method: action === 'erase' ? 'DELETE' : 'POST' })
+      if (!r.ok) throw new Error()
+      setPrivacyResult(pt ? (action === 'erase' ? 'Dados enviados apagados. Novo id gerado.' : 'Novo id anônimo gerado.') : (action === 'erase' ? 'Sent data erased. New id generated.' : 'New anonymous id generated.'))
+    } catch { setPrivacyResult(pt ? 'Não foi possível concluir. Seu id foi mantido para tentar novamente.' : 'Could not complete. Your id was kept for retry.') } finally { setSavingTelemetry(false) }
+  }
   useEffect(() => { void fetch('/api/preferences').then(r => r.ok ? r.json() : null).then(p => { if (p) setTelemetryEnabled(p.telemetryEnabled !== false) }).catch(() => {}) }, [])
   async function toggleTelemetry(value: boolean) {
     setSavingTelemetry(true); setTelemetryEnabled(value)
@@ -108,10 +119,16 @@ export default function PreferencesSettings() {
       <SectionHeader label={pt ? 'Privacidade' : 'Privacy'} />
       <PrefRow
         label={pt ? 'Enviar um sinal anônimo de uso' : 'Send an anonymous usage signal'}
-        sub={pt ? 'Enviar um número aleatório, a versão e o sistema uma vez por dia, para sabermos quantas pessoas usam o Agentistics. Nada do seu trabalho é enviado.' : 'Send a random number, the version, and the system once a day, so we can know how many people use Agentistics. None of your work is sent.'}
+        sub={pt ? 'Uma vez por dia, contagens anônimas de telas e comandos, blocos de 5 minutos de uso e assistentes. Nunca enviamos textos, prompts, arquivos, projetos ou sessões. Desligar também apaga o lote local pendente.' : 'Once a day, anonymous counts of screens and commands, 5-minute activity blocks and assistants. We never send text, prompts, files, projects or sessions. Turning off also clears the pending local batch.'}
       >
         <span style={{ opacity: savingTelemetry ? 0.6 : 1 }}><Checkbox checked={telemetryEnabled} onChange={toggleTelemetry} label={pt ? 'Enviar sinal anônimo' : 'Send anonymous signal'} disabled={savingTelemetry} /></span>
       </PrefRow>
+      <TelemetryPreview pt={pt} />
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, margin: '10px 0' }}>
+        <button type="button" style={privacyButton} disabled={savingTelemetry} onClick={() => void privacyAction('rotate')}>{pt ? 'Gerar novo id anônimo' : 'Generate new anonymous id'}</button>
+        <button type="button" style={privacyButton} disabled={savingTelemetry} onClick={() => void privacyAction('erase')}>{pt ? 'Apagar meus dados enviados' : 'Erase my sent data'}</button>
+      </div>
+      <p role="status" style={{ fontSize: 12 }}>{privacyResult}</p>
       <Divider />
       <SectionHeader label={pt ? 'Exibição' : 'Display'} />
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 16 }}>

@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'bun:test'
 import {
-  AGENTISKILLS_TEXT, addDisabled, addLabel, answerText, byLine, keptChips, parseCatalog, parseSessionPacks,
-  elapsedLabel, pillParts, placeSuggestions, promptActRequest, selectionSummary, skillText, toggleDraft, type PackCard,
+  AGENTISKILLS_PRODUCT_NAME, AGENTISKILLS_TEXT, addDisabled, addLabel, answerText, byLine, catalogCountText, filterPackCards, keptChips,
+  packCategories, packCategoryLabel, packCategoryOf, parseCatalog, parseSessionPacks, elapsedLabel, pillParts,
+  placeSuggestions, promptActRequest, selectionSummary, skillText, toggleDraft, type PackCard,
 } from './agentiskills'
+import { stripComments } from './stripComments'
 
 const card = (id: string): PackCard => ({ id, title: `T ${id}`, oneLiner: 'o', canDo: ['a'], proofs: [], stages: ['A', 'B', 'C'], status: 'ready' })
 
@@ -15,6 +17,41 @@ describe('agentiskills i18n', () => {
   })
   test('the community line is the approved one', () => {
     expect(skillText('pt', 'agentiskills.community')).toBe('Disponível no agentistics oficial')
+  })
+  test('the visible product name has one shared source, per language', () => {
+    for (const lang of ['pt', 'en'] as const) {
+      expect(AGENTISKILLS_TEXT[lang]['agentiskills.name']).toBe(AGENTISKILLS_PRODUCT_NAME[lang])
+      expect(skillText(lang, 'agentiskills.tooltip')).toContain(AGENTISKILLS_PRODUCT_NAME[lang])
+    }
+  })
+  test('counts are singular for exactly one, and never both at once', () => {
+    expect(catalogCountText(1, true, 'pt')).toBe('1 habilidade')
+    expect(catalogCountText(0, true, 'pt')).toBe('0 habilidades')
+    expect(catalogCountText(3, true, 'pt')).toBe('3 habilidades')
+    expect(catalogCountText(1, false, 'pt')).toBe('1 disponível')
+    expect(catalogCountText(3, false, 'pt')).toBe('3 disponíveis')
+    expect(catalogCountText(1, true, 'en')).toBe('1 skill')
+    expect(catalogCountText(2, true, 'en')).toBe('2 skills')
+  })
+  test('sentences never use the product name as a common noun', () => {
+    expect(skillText('pt', 'agentiskills.empty')).toStartWith('Nenhuma habilidade disponível')
+    expect(skillText('pt', 'agentiskills.communityBody')).toContain('As habilidades vêm')
+    for (const key of ['agentiskills.loading', 'agentiskills.empty', 'agentiskills.offline', 'agentiskills.communityBody', 'agentiskills.attached'] as const) {
+      for (const lang of ['pt', 'en'] as const) expect(AGENTISKILLS_TEXT[lang][key]).not.toContain('{product}')
+    }
+  })
+})
+
+describe('popover wraps: the one-line rules are scoped to the grid', () => {
+  test('no nowrap / clipping rule reaches the shared card body outside .ags-grid', async () => {
+    const css = stripComments(await Bun.file(new URL('../components/chat/agentiskills.css', import.meta.url).pathname).text())
+    const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(m => ({ selectors: m[1]!.split(',').map(x => x.trim()), body: m[2]! }))
+    const clipping = rules.filter(r => /white-space:\s*nowrap|flex-wrap:\s*nowrap|overflow:\s*hidden|text-overflow/.test(r.body))
+    const shared = clipping.flatMap(r => r.selectors).filter(x => /\.ags-(body|proofs|proof|can)\b/.test(x))
+    expect(shared.length).toBeGreaterThan(0)
+    expect(shared.filter(x => !x.startsWith('.ags-grid '))).toEqual([])
+    // and the grid's proof ROW never clips, or the focus ring of a link is cut
+    expect(rules.filter(r => r.selectors.includes('.ags-grid .ags-proofs') && /overflow/.test(r.body))).toEqual([])
   })
 })
 
@@ -48,6 +85,29 @@ describe('catalog parsing', () => {
   })
 })
 
+describe('pack catalogue filters', () => {
+  const packs: PackCard[] = [
+    { ...card('site-builder'), title: 'Interface para café', oneLiner: 'Crie um site com identidade visual', category: 'site' },
+    { ...card('video-local'), title: 'Vídeo de produto', oneLiner: 'Renderize um filme curto', category: 'video' },
+    { ...card('character-3d'), title: 'Personagens 3D', oneLiner: 'Modele e ilumine personagens', category: 'image' },
+    { ...card('future-pack'), title: 'Uma categoria nova', oneLiner: 'Prototipe algo diferente', category: 'Laboratório' },
+  ]
+
+  test('categories come from the catalogue and proof kinds provide the compatibility fallback', () => {
+    expect(packCategoryOf({ category: '', proofs: [{ label: 'x', kind: 'image', url: '', thumb: '' }] })).toBe('image')
+    expect(packCategories(packs)).toEqual(['site', 'video', 'image', 'Laboratório'])
+    expect(packCategoryLabel('site', 'pt')).toBe('Interface')
+    expect(packCategoryLabel('image', 'en')).toBe('3D modeling')
+    expect(packCategoryLabel('Laboratório', 'pt')).toBe('Laboratório')
+  })
+  test('filters by category and accent-insensitive name, description and category as typed', () => {
+    expect(filterPackCards(packs, '', 'video', 'pt').map(p => p.id)).toEqual(['video-local'])
+    expect(filterPackCards(packs, 'cafe', '', 'pt').map(p => p.id)).toEqual(['site-builder'])
+    expect(filterPackCards(packs, 'MODELAGEM', '', 'pt').map(p => p.id)).toEqual(['character-3d'])
+    expect(filterPackCards(packs, 'LABORATORIO', '', 'en').map(p => p.id)).toEqual(['future-pack'])
+  })
+})
+
 describe('suggestion placement', () => {
   const turns = [
     { role: 'user', at: '2026-11-28T12:00:00Z' },
@@ -68,7 +128,7 @@ describe('suggestion placement', () => {
     expect(placeSuggestions([{ role: 'user' }], [{ packId: 'p', reason: 'r', at: '', card: null }]).size).toBe(0)
   })
   test('the click is words plus structure', () => {
-    expect(answerText('Sites 3D', true, 'pt')).toBe('Usar a Agentiskill «Sites 3D».')
+    expect(answerText('Sites 3D', true, 'pt')).toBe('Usar a habilidade «Sites 3D».')
     expect(answerText('Sites 3D', false, 'en')).toBe('Not now — go on without «Sites 3D».')
   })
   test('session payload parsing drops junk', () => {

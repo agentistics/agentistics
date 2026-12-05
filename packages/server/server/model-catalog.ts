@@ -17,12 +17,15 @@ import { hostWhich } from './host-which'
 import { readdir, readFile } from 'node:fs/promises'
 import { statSync } from 'node:fs'
 import { join, delimiter } from 'node:path'
+import { tmpdir } from 'node:os'
 import { HARNESS_ORDER, modelsFor, type HarnessId, type ModelOption } from '@agentistics/core'
 import { CODEX_DIR, HOME_DIR, KIMI_DIR } from './config'
+import { inheritedClaudeConfigDir } from './harness-accounts'
 import { opencodePaths } from './opencode-paths'
 import { userSearchPath } from './sessions/user-path'
 import {
   parseAgyModels,
+  parseClaudeInitialize,
   parseClaudeModelCatalog,
   parseCodexModelsCache,
   parseKimiModelAliases,
@@ -43,10 +46,65 @@ export interface ModelCatalog {
   freeText: boolean
 }
 
-type Reader = (p: CatalogProvenance) => Promise<ModelOption[] | null>
+/**
+ * The `account` value that asks for the harness's DEFAULT root: what a session with no recorded
+ * account runs on. Distinct from naming no account, which asks for the router's pick for a NEW
+ * session. Registry ids are `acc_<hex>`, so it can never name a real one.
+ */
+export const DEFAULT_ROOT_ACCOUNT = 'default'
+
+/** HTTP refusal codes of the model-catalog routes (answered to the caller, never notified). */
+export type AccountCatalogErrorCode = 'unknown_account' | 'account_signed_out'
+
+/** Why an asked account has no catalog. Never answered with another root's list. */
+export class AccountCatalogError extends Error {
+  constructor(readonly code: AccountCatalogErrorCode) {
+    super(code === 'account_signed_out' ? 'That account is not signed in, so it has no model list.' : 'Unknown harness account')
+  }
+}
+
+/**
+ * Resolve only registered account ids, never a path supplied over the wire. The ROOT comes from the
+ * registry's bindings (`spawnRowsOf`): a signed-out account's `HarnessAccount.root` reads `null`
+ * too, which is NOT the default login. An id of a merged account follows its alias.
+ */
+async function resolveCatalogAccount(harness: HarnessId, account: string): Promise<{ id: string | null; root: string | undefined }> {
+  if (account === DEFAULT_ROOT_ACCOUNT) return { id: null, root: undefined }
+  const [{ readAccounts, canonicalAccountId }, { spawnRowsOf }] = await Promise.all([
+    import('./harness-accounts'), import('./sessions/spawn-account-io'),
+  ])
+  const file = await readAccounts()
+  const id = canonicalAccountId(file, account)
+  const row = spawnRowsOf(file).find(a => a.id === id && a.harness === harness && !a.retired)
+  if (!row) throw new AccountCatalogError('unknown_account')
+  if (!row.bound) throw new AccountCatalogError('account_signed_out')
+  return { id, root: row.root ?? undefined }
+}
+
+/** Throws `AccountCatalogError` when the account cannot be listed. */
+export async function checkCatalogAccount(harness: HarnessId, account: string): Promise<void> {
+  await resolveCatalogAccount(harness, account)
+}
+
+export async function accountModelCatalog(harness: HarnessId, account?: string): Promise<ModelCatalog & { account: string | null }> {
+  if (!account) {
+    const [{ spawnAccountContext }, { decideSpawnAccount }] = await Promise.all([
+      import('./sessions/spawn-account-io'), import('./sessions/spawn-account'),
+    ])
+    const decision = decideSpawnAccount({ harness, agentCaller: false, context: await spawnAccountContext([harness]) })
+    if (decision.ok) account = decision.account?.id
+  }
+  const resolved = account ? await resolveCatalogAccount(harness, account) : { id: null, root: undefined }
+  return { ...await modelCatalog(harness, resolved.root), account: resolved.id }
+}
+
+type Reader = (p: CatalogProvenance, root?: string) => Promise<ModelOption[] | null>
 
 const FILE_TTL_MS = 60_000
 const COMMAND_TTL_MS = 6 * 60 * 60_000
+/** A `claude` is spawned at most this often per account, and only when somebody asks for the list. */
+const CLAUDE_TTL_MS = 6 * 60 * 60_000
+const CLAUDE_INITIALIZE_TIMEOUT_MS = 8_000
 const COMMAND_TIMEOUT_MS = 15_000
 
 function today(): string {
@@ -78,9 +136,9 @@ export function catalogCliPath(path: string | undefined = process.env.PATH, home
 let resolveCli: (name: string) => string | null = name => hostWhich(name, { PATH: catalogCliPath() })
 
 /** Run a CLI with the user's usual bin dirs on PATH (a sidecar's PATH is often stripped). */
-async function runCli(argv: string[]): Promise<string | null> {
+async function runCli(argv: string[], extraEnv: Record<string, string> = {}): Promise<string | null> {
   try {
-    const env = { ...process.env }
+    const env: Record<string, string | undefined> = { ...process.env, ...extraEnv }
     env.PATH = catalogCliPath(process.env.PATH)
     // Resolve the binary ourselves: a bare name is otherwise looked up on the parent's PATH on some
     // platforms, which is exactly the one that lacks it.
@@ -93,6 +151,51 @@ async function runCli(argv: string[]): Promise<string | null> {
   } catch {
     return null
   }
+}
+
+const INITIALIZE_REQUEST = JSON.stringify({ type: 'control_request', request_id: 'catalog', request: { subtype: 'initialize' } }) + '\n'
+
+/**
+ * Claude Code's `initialize` over stream-json: the account's model list, with NO user turn (nothing is
+ * billed). No settings, MCP servers or saved session. `root` is the account's `CLAUDE_CONFIG_DIR`.
+ */
+async function askClaudeInitialize(bin: string, root: string | undefined): Promise<unknown> {
+  let proc: ReturnType<typeof Bun.spawn> | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const env: Record<string, string | undefined> = { ...process.env, PATH: catalogCliPath(process.env.PATH), ...(root ? { CLAUDE_CONFIG_DIR: root } : {}) }
+    proc = Bun.spawn([bin, '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
+      '--no-session-persistence', '--strict-mcp-config', '--setting-sources', ''],
+    { stdin: new TextEncoder().encode(INITIALIZE_REQUEST), stdout: 'pipe', stderr: 'ignore', cwd: tmpdir(), env })
+    // Raced, not only killed: a grandchild holding stdout open must not outlive the limit.
+    const late = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), CLAUDE_INITIALIZE_TIMEOUT_MS) })
+    return await Promise.race([initializeModels(proc.stdout as ReadableStream<Uint8Array>), late])
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
+    proc?.kill('SIGKILL') // our own child, by its handle; a no-op once it has exited
+  }
+}
+
+/** The `models` of the first `control_response` line, or null when the stream ends without one. */
+async function initializeModels(stdout: ReadableStream<Uint8Array>): Promise<unknown> {
+  const decoder = new TextDecoder()
+  let buffer = ''
+  for await (const chunk of stdout as unknown as AsyncIterable<Uint8Array>) {
+    buffer += decoder.decode(chunk, { stream: true })
+    const lines = buffer.split('\n')
+    buffer = lines.pop() ?? ''
+    for (const line of lines) {
+      if (!line.includes('"control_response"')) continue
+      try {
+        return (JSON.parse(line) as { response?: { response?: { models?: unknown } } }).response?.response?.models
+      } catch {
+        return null
+      }
+    }
+  }
+  return null
 }
 
 function fileStamp(path: string): string {
@@ -118,6 +221,10 @@ interface Source {
   cli?: string
   ttl: number
   read: Reader
+  /** How long a COLD ask waits for a command before answering with the table. */
+  waitMs?: number
+  /** Never warmed at boot: read only when somebody asks. */
+  onDemand?: true
   /**
    * A fingerprint of what the list DEPENDS ON besides the binary (opencode: which providers are
    * connected). When it changes the cached list is void — `opencode models` lists only the
@@ -125,25 +232,39 @@ interface Source {
    * about an account that no longer exists, and the binary-only key kept it for the full TTL.
    */
   stamp?: () => string
-  /** A PARTIAL list for when `read` says nothing (the CLI cannot run): offered with the typed-id box still open. */
+  /** A PARTIAL list for when `read` says nothing: offered with the typed-id box still open. */
   fallback?: Reader
 }
 
 const READERS: Partial<Record<HarnessId, Source>> = {
   claude: {
-    ttl: FILE_TTL_MS,
-    read: async p => {
+    cli: 'claude',
+    ttl: CLAUDE_TTL_MS,
+    waitMs: 2_500,
+    onDemand: true,
+    // The account's own announcement first, Claude Code's cached catalog second, the table last.
+    read: async (p, root) => {
+      const bin = resolveCli('claude')
+      const announced = bin ? parseClaudeInitialize(await askClaudeInitialize(bin, root), { ...p, source: 'claude initialize' }) : null
+      if (announced) return announced
+      const dir = root ? join(root, 'cache', 'model-catalog') : CLAUDE_CATALOG_DIR
       let names: string[]
-      try { names = (await readdir(CLAUDE_CATALOG_DIR)).filter(n => n.endsWith('.json')) } catch { return null }
-      const texts = (await Promise.all(names.map(n => readText(join(CLAUDE_CATALOG_DIR, n))))).filter((t): t is string => t !== null)
+      try { names = (await readdir(dir)).filter(n => n.endsWith('.json')) } catch { return null }
+      const texts = (await Promise.all(names.map(n => readText(join(dir, n))))).filter((t): t is string => t !== null)
       return parseClaudeModelCatalog(texts, { ...p, source: '~/.claude/cache/model-catalog (Claude Code\'s own catalog)' })
     },
   },
   codex: {
+    cli: 'codex',
     ttl: FILE_TTL_MS,
-    read: async p => {
-      const text = await readText(join(CODEX_DIR, 'models_cache.json'))
+    read: async (p, root) => {
+      const text = await readText(join(root ?? CODEX_DIR, 'models_cache.json'))
       return text === null ? null : parseCodexModelsCache(text, { ...p, source: '~/.codex/models_cache.json' })
+    },
+    // No cache yet (never ran here): the list the installed binary carries.
+    fallback: async (p, root) => {
+      const out = await runCli(['codex', 'debug', 'models'], { CODEX_HOME: root ?? CODEX_DIR })
+      return out === null ? null : parseCodexModelsCache(out, { ...p, source: 'codex debug models' })
     },
   },
   kimi: {
@@ -184,8 +305,13 @@ const READERS: Partial<Record<HarnessId, Source>> = {
 }
 
 interface Entry extends PlanEntry { models: ModelOption[] | null; partial: ModelOption[] | null; bin: string | null; stamp: string | null }
-const cache = new Map<HarnessId, Entry>()
-const inflight = new Map<HarnessId, Promise<void>>()
+const cache = new Map<string, Entry>()
+const inflight = new Map<string, Promise<void>>()
+const catalogKey = (harness: HarnessId, root?: string) => JSON.stringify([harness, root ?? null])
+// The DEFAULT root, as `harness-accounts` defines it: an inherited MANAGED account dir is not it.
+const effectiveRoot = (harness: HarnessId, root?: string) => root ?? (harness === 'claude'
+  ? inheritedClaudeConfigDir()
+  : harness === 'codex' ? process.env.CODEX_HOME : undefined)
 let clock: () => number = Date.now
 
 function tableAnswer(harness: HarnessId, partial: ModelOption[] | null = null): ModelCatalog {
@@ -203,11 +329,14 @@ function answerFrom(harness: HarnessId, entry: Entry | undefined): ModelCatalog 
  * it (a second installation appeared, or `~/.local/bin` joined PATH): a list is a fact about one
  * binary, and keeping it for the TTL would answer for an installation that is no longer the one run.
  */
-function currentEntry(harness: HarnessId): Entry | undefined {
-  const entry = cache.get(harness)
+function currentEntry(harness: HarnessId, root?: string): Entry | undefined {
+  const key = catalogKey(harness, root)
+  const entry = cache.get(key)
   const cli = READERS[harness]?.cli
-  if (entry && cli && entry.bin !== resolveCli(cli)) {
-    cache.delete(harness)
+  const resolved = cli ? resolveCli(cli) : null
+  const identity = resolved ? `${resolved}:${fileStamp(resolved)}` : null
+  if (entry && cli && entry.bin !== identity) {
+    cache.delete(key)
     return undefined
   }
   // The same for the account: a different set of connected providers is a different list. The
@@ -222,24 +351,26 @@ function currentEntry(harness: HarnessId): Entry | undefined {
   return entry
 }
 
-function refresh(harness: HarnessId): Promise<void> {
+function refresh(harness: HarnessId, root?: string): Promise<void> {
   const reader = READERS[harness]
   if (!reader) return Promise.resolve()
-  const running = inflight.get(harness)
+  const key = catalogKey(harness, root)
+  const running = inflight.get(key)
   if (running) return running
   const p = { verifiedAt: today(), source: '' }
-  const bin = reader.cli ? resolveCli(reader.cli) : null
+  const path = reader.cli ? resolveCli(reader.cli) : null
+  const bin = path ? `${path}:${fileStamp(path)}` : null
   const stamp = reader.stamp?.() ?? null
-  const job = reader.read(p)
+  const job = reader.read(p, root)
     .catch(() => null)
     .then(async models => {
-      const prev = cache.get(harness)?.bin === bin ? cache.get(harness) : undefined
+      const prev = cache.get(key)?.bin === bin ? cache.get(key) : undefined
       // The fallback is read only when the source said nothing, and never allowed to fail the refresh.
-      const partial = models || !reader.fallback ? (prev?.partial ?? null) : await reader.fallback(p).catch(() => null)
+      const partial = models || !reader.fallback ? (prev?.partial ?? null) : await reader.fallback(p, root).catch(() => null)
       // A failed read keeps the last good list rather than dropping back to the table — a CLI that
       // is offline for a minute has not stopped offering its models. It is also asked again SOON
       // (`catalogStale`): a failure is a fact about the moment, never worth six hours.
-      cache.set(harness, {
+      cache.set(key, {
         at: clock(),
         ok: models !== null,
         failures: models !== null ? 0 : (prev?.failures ?? 0) + 1,
@@ -249,8 +380,8 @@ function refresh(harness: HarnessId): Promise<void> {
         stamp,
       })
     })
-    .finally(() => inflight.delete(harness))
-  inflight.set(harness, job)
+    .finally(() => inflight.delete(key))
+  inflight.set(key, job)
   return job
 }
 
@@ -260,28 +391,32 @@ function stale(harness: HarnessId, entry: Entry | undefined): boolean {
 }
 
 /** The catalog NOW, never waiting. A stale or cold entry starts a background refresh. */
-export function peekModelCatalog(harness: HarnessId): ModelCatalog {
-  const entry = currentEntry(harness)
-  if (stale(harness, entry)) void refresh(harness)
+export function peekModelCatalog(harness: HarnessId, root?: string): ModelCatalog {
+  root = effectiveRoot(harness, root)
+  const entry = currentEntry(harness, root)
+  if (stale(harness, entry)) void refresh(harness, root)
   return answerFrom(harness, entry)
 }
 
 /**
- * The catalog, waiting for a read that is cheap (a FILE) and never for a command: a cold command
- * source answers with the table this once and fills in behind it.
+ * The catalog, waiting for a read that is cheap (a FILE), and at most `waitMs` for a cold source that
+ * declares one. Any other command source answers with the table this once and fills in behind it.
  */
-export async function modelCatalog(harness: HarnessId): Promise<ModelCatalog> {
-  const entry = currentEntry(harness)
+export async function modelCatalog(harness: HarnessId, root?: string): Promise<ModelCatalog> {
+  root = effectiveRoot(harness, root)
+  const entry = currentEntry(harness, root)
   if (stale(harness, entry)) {
-    const job = refresh(harness)
-    if (READERS[harness]!.ttl === FILE_TTL_MS) await job
+    const job = refresh(harness, root)
+    const { ttl, waitMs } = READERS[harness]!
+    if (ttl === FILE_TTL_MS) await job
+    else if (waitMs && !entry?.models) await Promise.race([job, Bun.sleep(waitMs)])
   }
-  return answerFrom(harness, currentEntry(harness))
+  return answerFrom(harness, currentEntry(harness, root))
 }
 
 /** Warm every command-backed source once, so the first wizard open already has the CLI's list. */
 export function warmModelCatalogs(): void {
-  for (const h of HARNESS_ORDER) if (READERS[h]) void refresh(h)
+  for (const h of HARNESS_ORDER) if (READERS[h] && !READERS[h]!.onDemand) void refresh(h)
 }
 
 /** Test seam: forget everything. */
@@ -301,6 +436,11 @@ export function setModelReaderForTests(harness: HarnessId, read: Reader, now?: (
   const stamp = ORIGINAL_READERS[harness]?.stamp
   READERS[harness] = { ttl: COMMAND_TTL_MS, read, ...(cli ? { cli } : {}), ...(stamp ? { stamp } : {}), ...(fallback ? { fallback } : {}) }
   if (now) clock = now
+}
+
+/** Test seam: the clock the TTLs are measured on, keeping every real source. */
+export function setCatalogClockForTests(now: () => number): void {
+  clock = now
 }
 
 /** Test seam: how a CLI name resolves to a binary (the cache is keyed on the answer). */

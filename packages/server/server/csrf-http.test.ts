@@ -141,7 +141,7 @@ describe('refused before any route runs (no cookie involved)', () => {
   test('a body that is not JSON is refused from this server\'s own pages too', async () => {
     const res = await send('/api/exec', { origin: prod!.base, 'sec-fetch-site': 'same-origin', 'content-type': 'text/plain' }, JSON.stringify({ command: 'true' }))
     expect(res.status).toBe(415)
-    expect(await res.json()).toEqual({ error: 'unsupported_media_type' })
+    expect(await res.json()).toMatchObject({ error: 'unsupported_media_type', reason: 'content_type' })
     expect((await send('/api/tasks', { 'sec-fetch-site': 'none', 'content-type': 'text/plain' })).status).toBe(415)
     expect((await send('/api/tasks', { origin: prod!.base, 'sec-fetch-site': 'same-origin' }, new Blob(['{}']))).status).toBe(415)
   })
@@ -157,9 +157,43 @@ describe('refused before any route runs (no cookie involved)', () => {
     for (const type of ['text/plain;charset=UTF-8', 'application/x-www-form-urlencoded', 'multipart/form-data; boundary=x']) {
       const res = await send('/api/tasks', { 'content-type': type })
       expect(res.status).toBe(415)
-      expect(await res.json()).toEqual({ error: 'unsupported_media_type' })
+      expect(await res.json()).toMatchObject({ error: 'unsupported_media_type', reason: 'content_type' })
     }
     expect((await send('/api/tasks', {}, new Blob([JSON.stringify({ title: 'x' })]))).status).toBe(415)
+  })
+
+  test('S8: a cookie-less no-cors POST to /api/exec is refused, from another site and from a *.localhost page', async () => {
+    // What `fetch(…/api/exec, {method:'POST', mode:'no-cors', credentials:'omit'})` puts on the wire.
+    for (const origin of ['https://evil.example', `http://evil.localhost:${prod!.port}`]) {
+      const res = await send('/api/exec', { origin, 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'no-cors', 'content-type': 'text/plain;charset=UTF-8' }, JSON.stringify({ command: 'true' }))
+      expect(res.status).toBe(403)
+      expect(await res.json()).toEqual({ error: 'csrf_blocked' })
+    }
+  })
+
+  test('S8: a bodiless write without proof is 415, with the sentence in both languages', async () => {
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+      const res = await send('/api/tasks/nope', {}, null, method)
+      expect(res.status).toBe(415)
+      const body = await res.json() as { error: string; reason: string; sentence: string; sentencePt: string }
+      expect(body.error).toBe('unsupported_media_type')
+      expect(body.reason).toBe('bodyless_unproven')
+      expect(body.sentence).toContain('X-Agentistics-Request: 1')
+      expect(body.sentencePt).toContain('X-Agentistics-Request: 1')
+    }
+  })
+
+  test('S8: a multipart upload from a non-browser client without the header is 415', async () => {
+    const form = new FormData()
+    form.set('file', new File(['x'], 'x.txt', { type: 'text/plain' }))
+    const res = await send('/api/fleet/attach', {}, form)
+    expect(res.status).toBe(415)
+    expect(await res.json()).toMatchObject({ reason: 'multipart_unproven' })
+  })
+
+  test('S8: the header does not open the door to a body that is not JSON', async () => {
+    const res = await send('/api/exec', { 'x-agentistics-request': '1', 'content-type': 'text/plain' }, JSON.stringify({ command: 'true' }))
+    expect(res.status).toBe(415)
   })
 
   test('PUT and DELETE are held to the same rules', async () => {
@@ -231,10 +265,31 @@ describe('legitimate callers still pass', () => {
     expect((await send('/api/tasks', { 'content-type': 'application/json' })).status).toBe(200)
   })
 
-  test('a bodiless POST from a non-browser client is left to the route', async () => {
-    const res = await send('/api/tasks/nope/claim', {}, null)
-    expect(res.status).not.toBe(415)
-    expect(await gateError(res)).toBe(false)
+  test('a bodiless POST / DELETE from a non-browser client carrying X-Agentistics-Request reaches the route', async () => {
+    for (const method of ['POST', 'DELETE']) {
+      const res = await send('/api/tasks/nope/claim', { 'x-agentistics-request': '1' }, null, method)
+      expect(res.status).not.toBe(415)
+      expect(await gateError(res)).toBe(false)
+    }
+  })
+
+  test('a bodiless write from this server\'s own page (same-origin, or only its Origin) reaches the route', async () => {
+    for (const headers of <Record<string, string>[]>[{ origin: prod!.base, 'sec-fetch-site': 'same-origin' }, { origin: prod!.base }]) {
+      const res = await send('/api/tasks/nope', headers, null, 'DELETE')
+      expect(await gateError(res)).toBe(false)
+    }
+  })
+
+  test('a multipart upload from a non-browser client carrying X-Agentistics-Request', async () => {
+    const form = new FormData()
+    form.set('file', new File(['csrf upload'], 'probe.txt', { type: 'text/plain' }))
+    const res = await send('/api/fleet/attach', { 'x-agentistics-request': '1' }, form)
+    expect(res.status).toBe(200)
+  })
+
+  test('the preflight names X-Agentistics-Request among the allowed headers', async () => {
+    const res = await fetch(prod!.base + '/api/tasks', { method: 'OPTIONS', headers: { 'access-control-request-method': 'DELETE' } })
+    expect(res.headers.get('access-control-allow-headers') ?? '').toContain('X-Agentistics-Request')
   })
 
   test('a Bearer client is not held to the body rule', async () => {

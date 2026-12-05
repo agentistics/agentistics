@@ -258,6 +258,7 @@ export interface FleetRow {
   modes?: SessionMode[]
   /** 1.20 — the models this STRUCTURED row can switch to through its protocol (`setModel`); absent: no protocol switch. */
   models?: Array<{ id: string; label: string }>
+  structured?: true
   conversationId?: string
   /** Exact managed successor recorded by the existing handoff registry. */
   handoffTo?: string
@@ -388,6 +389,7 @@ export function fleetRow(row: ControlSession, s: ControlStrings): FleetRow {
     ...(row.mode ? { mode: row.mode } : {}),
     ...(row.modeChoices ? { modes: row.modeChoices } : {}),
     ...(row.modelChoices ? { models: row.modelChoices.options } : {}),
+    ...(row.structured ? { structured: true as const } : {}),
     ...(row.handoffTo ? { handoffTo: row.handoffTo } : {}),
     ...(row.conversationId ? { conversationId: row.conversationId } : {}),
     ...(row.link !== undefined ? { link: row.link } : {}),

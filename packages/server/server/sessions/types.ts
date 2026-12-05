@@ -577,6 +577,8 @@ export interface ManagedSession {
    * message kind (`notice`, `handback`, …); absent = a person's own prompt.
    */
   lastMessage?: { at: string; from?: string; kind?: string }
+  /** Notices held while this session was idle, typed in front of its next prompt (`notice-queue.ts`). */
+  queuedNotices?: import('./notice-queue').QueuedNotice[]
   /**
    * F2.0 — the structured driver this session ran under (`acp`, `claude-stream-json`, …), stamped when
    * it was hosted over its harness's protocol. A web reopen of such a row runs structured again; a row

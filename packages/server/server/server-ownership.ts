@@ -61,19 +61,66 @@ export function isInsideUnit(cgroup: string, invocationId: string | undefined, l
   return managedByAgentopUnit(cgroup) || (invocationId !== undefined && invocationId !== '') || launchdMarker
 }
 
+/**
+ * Was THIS process started by a service manager (systemd's `INVOCATION_ID`, or the
+ * `AGENTISTICS_LAUNCHD=1` our LaunchAgent plist sets)? Such a server takes a provable stray's data
+ * dir back and waits (bounded) for the lock instead of exiting at once.
+ *
+ * 2026-11-30 (macOS, "não sobe nem atualiza"): `cli.ts` gated both on `INVOCATION_ID` alone, so the
+ * LaunchAgent's server found a stray holding the lock, exited 75 at once, and `KeepAlive` relaunched
+ * it forever — while the stray went on serving the old version through every upgrade.
+ */
+export function startedByServiceManager(env: Record<string, string | undefined>): boolean {
+  return (env.INVOCATION_ID !== undefined && env.INVOCATION_ID !== '') || env.AGENTISTICS_LAUNCHD === '1'
+}
+
+/**
+ * PURE: ps text alone cannot establish argv boundaries. Only an independently confirmed full
+ * executable path plus the exact bare server command can establish the two accepted arguments.
+ */
+export function argvFromPsCommand(command: string, executable?: string): string[] {
+  // Text alone has lost argv boundaries and is NEVER evidence for signalling.
+  return executable && command.trim() === `${executable} server` ? [executable, 'server'] : []
+}
+
 export type ReclaimPlan =
   | { kind: 'reclaim'; pid: number }
   /** Nothing to take back: nobody holds the data dir, or the holder is the unit's own server. */
   | { kind: 'none' }
   /** Somebody holds it and cannot be PROVEN ours — report, never kill. `reason` is a code. */
-  | { kind: 'unproven'; pid: number; reason: 'not-agentop-server' | 'unreadable' | 'is-self' }
+  | { kind: 'unproven'; pid: number; reason: 'not-agentop-server' | 'unreadable' | 'is-self' | 'manager-unknown' }
+
+/**
+ * What the platform's service manager says about its OWN server job, as a closed fact.
+ * `not-asked`: no manager answers by pid here (Linux decides by cgroup). `unknown`: the manager was
+ * asked and its answer could not be read — launchd may be running the holder itself, so nothing is
+ * signalled (QA r3, 2026-12-01: a `null` pid used to read as "nothing managed").
+ */
+export type ManagedJobFact =
+  | { kind: 'not-asked' }
+  | { kind: 'not-running' }
+  | { kind: 'pid'; pid: number }
+  | { kind: 'unknown' }
 
 /**
  * Should the holder of THIS data dir's lock be stopped so the unit can serve?
  * `holder` is the lock's live holder (`probeInstanceLock`), `proc` what `/proc` says about it.
  */
-export function planStrayReclaim(o: { holder: number | null; proc: ServerProc | null; selfPid: number }): ReclaimPlan {
+export function planStrayReclaim(o: {
+  holder: number | null
+  proc: ServerProc | null
+  selfPid: number
+  /**
+   * What the service manager itself reports for its job (macOS: `launchctl print` of the
+   * LaunchAgent). There is no cgroup on macOS, so this is how the unit's OWN server is told apart
+   * from a stray there. Absent = `not-asked` (Linux decides by cgroup); `unknown` NEVER reclaims.
+   */
+  managed?: ManagedJobFact
+}): ReclaimPlan {
   if (o.holder === null) return { kind: 'none' }
+  const managed = o.managed ?? { kind: 'not-asked' }
+  if (managed.kind === 'pid' && o.holder === managed.pid) return { kind: 'none' }
+  if (managed.kind === 'unknown') return { kind: 'unproven', pid: o.holder, reason: 'manager-unknown' }
   if (o.holder === o.selfPid) return { kind: 'unproven', pid: o.holder, reason: 'is-self' }
   if (!o.proc || o.proc.pid !== o.holder) return { kind: 'unproven', pid: o.holder, reason: 'unreadable' }
   if (managedByAgentopUnit(o.proc.cgroup)) return { kind: 'none' }

@@ -66,7 +66,10 @@ import {
 } from './accountBilling'
 import { createAccountMutator } from './accountMutations'
 import AddAccount from './AddAccount'
+import { AccountsHarnesses } from './AccountsHarnesses'
+import type { HarnessChatStatus } from '../../hooks/useChatHarnesses'
 import OpenCodeProviders from './OpenCodeProviders'
+import HarnessProvidersSection from './harnessProviders/HarnessProvidersSection'
 import { addErrorText } from './addAccountLogic'
 import { accountLabelKey, fmtWhen, usePlanLimits } from '../../lib/planLimits'
 import { hasMeasuredPace } from '../../lib/usagePlan'
@@ -100,7 +103,7 @@ export default function BillingSettings() {
 /** The anchor `/usage#contas` (and every old "adjust limits" / "manage plans" link) lands on. */
 export const ACCOUNTS_ANCHOR = 'contas'
 
-export function BillingAccountsPanel({ catalog }: { catalog?: readonly { id: string; installed: boolean }[] } = {}) {
+export function BillingAccountsPanel({ catalog, onCatalogChanged }: { catalog?: readonly HarnessChatStatus[]; /** Given, the "Harnesses" section (install / uninstall) is drawn beside "Add account". */ onCatalogChanged?: () => void } = {}) {
   const ctx = useOutletContext<AppContext>()
   const pt = ctx.lang === 'pt'
   const isMobile = useIsMobile()
@@ -135,6 +138,17 @@ export function BillingAccountsPanel({ catalog }: { catalog?: readonly { id: str
   const [relogin, setRelogin] = useState<{ id: string; harness: HarnessId; who: string } | null>(null)
   const [accountsReload, setAccountsReload] = useState(0)
   const reloadAccounts = useCallback(() => { resetUsageWarmup(); setAccountsReload(n => n + 1) }, [])
+  const [clearingAuth, setClearingAuth] = useState(false), [clearAuthFailed, setClearAuthFailed] = useState(false)
+  /** Takes what beats the login out of THIS account's folder; the user's main settings are not touched. */
+  const clearAuthOverride = async (accountId: string) => {
+    setClearingAuth(true); setClearAuthFailed(false)
+    try {
+      const res = await fetch(`/api/accounts/roots/${encodeURIComponent(accountId)}/clear-auth`, { method: 'POST' })
+      if (!res.ok) setClearAuthFailed(true)
+      else reloadAccounts()
+    } catch { setClearAuthFailed(true) }
+    finally { setClearingAuth(false) }
+  }
   useEffect(() => {
     if (accountsReload === 0 && seeded.current?.accounts) return
     let cancelled = false
@@ -455,7 +469,8 @@ export function BillingAccountsPanel({ catalog }: { catalog?: readonly { id: str
           onClose={() => { setRelogin(null); reloadAccounts() }} onDone={() => reloadAccounts()} />
       )}
       <AddAccount lang={ctx.lang} harnesses={harnesses} catalog={catalog} onBound={reloadAccounts} />
-      <OpenCodeProviders lang={ctx.lang} show={harnesses.includes('opencode')} onChanged={reloadAccounts} />
+      {onCatalogChanged && catalog && <AccountsHarnesses lang={ctx.lang} catalog={catalog} onChanged={onCatalogChanged} />}
+      <HarnessProvidersSection lang={ctx.lang} fallback={<OpenCodeProviders lang={ctx.lang} show={harnesses.includes('opencode')} onChanged={reloadAccounts} />} />
       {removeError && <div role="alert" style={{ margin: '0 0 10px', fontSize: 12, color: 'var(--accent-red)' }}>{removeError}</div>}
 
       {/* Accounts that load late must not list every account timeline as stray for a moment. */}
@@ -536,6 +551,27 @@ export function BillingAccountsPanel({ catalog }: { catalog?: readonly { id: str
                       <KeyRound size={15} aria-hidden />{a.relogin}
                     </button>
                   )}
+                </div>
+              )
+            })()}
+            {row.account?.authOverride && (() => {
+              const a = AUTH_COPY(pt)
+              const acct = row.account
+              const over = acct.authOverride!
+              return (
+                <div role="alert" data-account-drawer-auth-override style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 16, padding: '12px 14px', borderRadius: 'var(--radius-lg)', border: '1px solid color-mix(in srgb, var(--accent-red) 45%, var(--border))', background: 'color-mix(in srgb, var(--accent-red) 8%, var(--bg-card))' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5, fontWeight: 700, color: 'var(--accent-red)' }}>
+                    <KeyRound size={15} aria-hidden />{a.overridden(row.title)}
+                  </div>
+                  {over.root.length > 0 && <p style={{ margin: 0, fontSize: 12.5, lineHeight: 1.5, color: 'var(--text-secondary)', overflowWrap: 'anywhere' }}>{a.overriddenRoot(over.root.join(', '))}</p>}
+                  {over.server.length > 0 && <p data-account-auth-server style={{ margin: 0, fontSize: 12.5, lineHeight: 1.5, color: 'var(--text-secondary)', overflowWrap: 'anywhere' }}>{a.overriddenServer(over.server.join(', '))}</p>}
+                  {over.root.length > 0 && (
+                    <button type="button" data-account-clear-auth disabled={clearingAuth} onClick={() => { void clearAuthOverride(acct.id) }}
+                      style={{ ...dialogButtonStyle('primary', isMobile, clearingAuth), alignSelf: isMobile ? 'stretch' : 'flex-start' }}>
+                      {a.clearOverride}
+                    </button>
+                  )}
+                  {clearAuthFailed && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--accent-red)' }}>{a.clearFailed}</p>}
                 </div>
               )
             })()}

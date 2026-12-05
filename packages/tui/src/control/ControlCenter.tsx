@@ -22,6 +22,7 @@ import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react'
 import type { WizardServices } from './code-wizard'
 import { wizardPlaces } from './wizard-places'
 import { Box, useInput } from 'ink'
+import { TUI_SCREEN_FEATURES, trackRemote } from '@agentistics/core'
 import { useTerminalSize } from '../useTerminalSize'
 import { bodyHeight, changedShellKeys, isQuitChord, pressMatches, rebindHint, resolveScrollKey, resolveShellKey, scrollBy, shellKeys, type NavKey, type ShellKeys } from './nav'
 import { attentionRings, fitTabs, headerLayout, tabAtColumn } from './chrome.ts'
@@ -510,6 +511,26 @@ export function ControlCenter({ host, lang: initialLang, initial, onExit, mouse 
   // Ctrl-C on its own handler, always live. Ink is in raw mode with `exitOnCtrlC: false`, so no
   // SIGINT is generated and this is the ONLY way out of a screen that is capturing input — without
   // it, a half-typed prompt would be a trap.
+  const telemetryApiUrl = status?.services.find(s => s.id === 'agentistics')?.active?.apiUrl
+  // ONE count per screen OPENED, never per keystroke (QA): the ref survives a status poll that
+  // momentarily loses the url, so the same screen is not counted again when it comes back.
+  const countedTab = useRef<TabId | null>(null)
+  useEffect(() => {
+    const name = TUI_SCREEN_FEATURES[tab]
+    if (!telemetryApiUrl || countedTab.current === tab) return
+    countedTab.current = tab
+    if (name) void trackRemote(telemetryApiUrl.replace(/\/$/, ''), name, 'tui')
+  }, [tab, telemetryApiUrl])
+  // A key is proof of presence: it marks the active 5-minute window (activeOnly) and counts NO screen
+  // or feature. Keys in the same window repeat the same mark, so at most one call per 30 s.
+  const lastBeat = useRef(0)
+  useInput(() => {
+    const name = TUI_SCREEN_FEATURES[tab]
+    const now = Date.now()
+    if (!telemetryApiUrl || !name || now - lastBeat.current < 30_000) return
+    lastBeat.current = now
+    void trackRemote(telemetryApiUrl.replace(/\/$/, ''), name, 'tui', true)
+  })
   useInput((_input, key) => {
     if (isQuitChord({ input: _input, ctrl: key.ctrl })) onExit({ kind: 'quit', code: 130 })
   })

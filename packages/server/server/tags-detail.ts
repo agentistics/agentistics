@@ -57,11 +57,11 @@ function sessionCost(s: SessionMeta): number {
 function tokensOf(s: SessionMeta): number | undefined { return sessionTokenTotal(s) }
 
 /** Accumulate one session into a keyed bucket map. Empty keys are skipped by the caller. */
-function bump(map: Map<string, TagBucket>, key: string, s: SessionMeta): void {
+function bump(map: Map<string, TagBucket>, key: string, s: SessionMeta, count = 1): void {
   if (s.tokens_unavailable) return
   let b = map.get(key)
   if (!b) { b = { key, sessions: 0, costUSD: 0, tokens: 0 }; map.set(key, b) }
-  b.sessions += 1
+  b.sessions += count
   b.costUSD += sessionCost(s)
   const tokens = tokensOf(s)
   if (tokens !== undefined) b.tokens += tokens
@@ -78,7 +78,8 @@ function dayOf(iso: string): string | null {
   return /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null
 }
 
-export function aggregateTagDetail(sessions: SessionMeta[]): TagDetailStats {
+/** `anonymous` (hidden historical spend) adds to project/model/repo/day AMOUNTS only. */
+export function aggregateTagDetail(sessions: SessionMeta[], anonymous: SessionMeta[] = []): TagDetailStats {
   const projects = new Map<string, TagBucket>()
   const models = new Map<string, TagBucket>()
   const harnesses = new Map<string, TagBucket>()
@@ -107,6 +108,20 @@ export function aggregateTagDetail(sessions: SessionMeta[]): TagDetailStats {
       if (!first || day < first) first = day
       if (!last || day > last) last = day
     }
+  }
+
+  // Hidden historical spend: amounts only — no session count, harness, activity window or model-less tally.
+  for (const s of anonymous) {
+    if (s.tokens_unavailable) continue
+    if (s.project_path) bump(projects, s.project_path, s, 0)
+    if (s.model) bump(models, s.model, s, 0)
+    if (s.git_remote) bump(repos, s.git_remote, s, 0)
+    const day = s.start_time ? dayOf(s.start_time) : null
+    if (!day) continue
+    let p = days.get(day)
+    if (!p) { p = { date: day, sessions: 0, costUSD: 0, tokens: 0 }; days.set(day, p) }
+    p.costUSD += sessionCost(s)
+    p.tokens += tokensOf(s) ?? 0
   }
 
   return {
