@@ -37,7 +37,7 @@ import type { ProjectSearchResult, SpawnSessionResult, SpawnSessionRequest } fro
 import { sessionRunning } from '@agentistics/tui/control/session-dimensions'
 import { fleetRow, type FleetActionRequest, type FleetRow } from './fleet-row'
 import { planFleetSpawn, type FleetSpawnBody } from './fleet-spawn'
-import { isAccountRefusal, spawnAccountMessage, type SpawnAccountRefusal } from './spawn-account'
+import { isAccountRefusal, type SpawnAccountRefusal } from './spawn-account'
 import type { AdmissionRefusal } from './spawn-admission'
 import { arrangeFleet, type FleetArrangement, type FleetViewRequest } from './fleet-arrange'
 import { markFleetPhase, timeFleetPhase } from './fleet-profile'
@@ -1640,7 +1640,7 @@ async function runFleetSpawnTraced(
       : decision.reason === 'unknown_effort' ? s.spawnUnknownEffort(detail)
       : decision.reason === 'unknown_mode' ? s.spawnUnknownMode(detail)
       : decision.reason === 'bad_away' ? (lang === 'pt' ? `"away" aceita true, false ou "inherit", não "${detail}".` : `"away" takes true, false or "inherit", not "${detail}".`)
-      : isAccountRefusal(decision.reason) ? spawnAccountMessage(decision.reason, detail, lang === 'pt' ? 'pt' : 'en')
+      : isAccountRefusal(decision.reason) ? await (await import('./spawn-account-io')).spawnRefusalText({ reason: decision.reason, detail, lang: lang === 'pt' ? 'pt' : 'en', agentCaller: body.callerVerified === true, harness: body.harness as HarnessId })
       : s.spawnModelUnsupported(detail)
     return { ok: false, message, ...(isAccountRefusal(decision.reason) ? { code: decision.reason } : {}) }
   }
