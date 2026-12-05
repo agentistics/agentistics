@@ -11,6 +11,7 @@ import { withFileLock } from './sessions/file-lock'
 import { ISOLATION_ENV } from './account-isolation'
 import { runClaudeInLoginContext, runClaudeOutsideTmux } from './account-login'
 import { claudeSignedOut, probeClaudeStatus } from './claude-probe'
+import { overridesInDir } from './claude-auth-override'
 import { durableWrite } from './durable-file'
 
 export interface HarnessAccount {
@@ -187,10 +188,11 @@ async function withClaudeProbeSlot<T>(run: () => Promise<T>): Promise<T> {
 }
 export const IDENTITY_PROBES: Record<HarnessId, ((root: string | null) => Promise<AccountIdentity>) | null> = {
   claude: root => withClaudeProbeSlot(async () => {
-    const status = await probeClaudeStatus(root, { run: runClaudeInLoginContext, runOutside: runClaudeOutsideTmux, readText: p => readFile(p, 'utf8') })
+    const status = await probeClaudeStatus(root, { run: runClaudeInLoginContext, runOutside: runClaudeOutsideTmux, readText: p => readFile(p, 'utf8'), overridesIn: overridesInDir })
     if (status.kind === 'ok') return { key: status.key, label: status.label, ...(status.plan ? { plan: status.plan } : {}) }
     if (status.kind === 'signed_out') throw new SignedOutError()
-    if (status.kind === 'no_identity') return fallback()
+    // `overridden` names nobody either: another key or token answers, never this folder's account.
+    if (status.kind === 'no_identity' || status.kind === 'overridden') return fallback()
     throw new Error('Account probe failed')
   }),
   codex: root => readCodexIdentity(join(root ?? DEFAULT_ROOTS.codex(), 'auth.json')),

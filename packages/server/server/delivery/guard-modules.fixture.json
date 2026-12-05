@@ -95,6 +95,7 @@
       "module:fs/promises"
     ],
     "server/server/account-credentials.ts": [
+      "module:child_process",
       "module:fs"
     ],
     "server/server/account-home.ts": [
@@ -217,6 +218,10 @@
       "module:fs/promises"
     ],
     "server/server/checkin.ts": [
+      "module:fs/promises"
+    ],
+    "server/server/claude-auth-override.ts": [
+      "module:fs",
       "module:fs/promises"
     ],
     "server/server/claude-usage.ts": [

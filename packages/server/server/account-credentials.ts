@@ -15,9 +15,11 @@
  */
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { execFileSync } from 'node:child_process'
 import type { HarnessId } from '@agentistics/core'
 import { AGENTISTICS_DATA_DIR, HOME_DIR } from './config'
 import { defaultClaudeConfigDir } from './default-claude-root'
+import { claudeKeychainService } from './account-login'
 
 export type CredentialState = 'ok' | 'missing' | 'empty' | 'invalid' | 'unknown'
 
@@ -74,16 +76,34 @@ export function accountCredentialBroken(a: { harness: HarnessId; retired?: boole
  * did not announce: its process may still be alive, may have ended with an odd status, or the app's
  * own wait may have run out an instant before the file appeared — the credential on disk is what says
  * the sign-in worked. Fresh means "newer than the code the person pasted", which is what keeps the
- * OLD token of an expired account from reading as a new login. Claude only, and never on macOS (the
- * login is in the keychain there, so a file proves nothing).
+ * OLD token of an expired account from reading as a new login. On macOS use the keychain item's
+ * modification timestamp, without requesting its password.
  */
+export interface CredentialWitnessOptions {
+  platform?: NodeJS.Platform; env?: NodeJS.ProcessEnv; read?: (path: string) => string | null
+  mtime?: (path: string) => number | null
+  security?: (argv: string[]) => string
+}
 export function claudeCredentialWrittenSince(
   root: string | null, since: number,
-  o: { platform?: NodeJS.Platform; env?: NodeJS.ProcessEnv; read?: (path: string) => string | null; mtime?: (path: string) => number | null } = {},
+  o: CredentialWitnessOptions = {},
 ): boolean {
   const platform = o.platform ?? process.platform
   const env = o.env ?? process.env
-  if (platform === 'darwin' || env.CLAUDE_CODE_OAUTH_TOKEN) return false
+  if (env.CLAUDE_CODE_OAUTH_TOKEN) return false
+  if (platform === 'darwin') {
+    // Login is launched with a clean environment: the default root has no config override.
+    const service = claudeKeychainService(root ? { CLAUDE_CONFIG_DIR: root } : {})
+    const run = o.security ?? ((argv: string[]) => execFileSync('security', argv, { encoding: 'utf8', timeout: 3000, maxBuffer: 64 * 1024, stdio: ['ignore', 'pipe', 'ignore'] }))
+    try {
+      const output = run(['find-generic-password', '-s', service])
+      const match = /^\s*"mdat"<timedate>=(?:0x[0-9a-fA-F]+\s+)?"(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})Z(?:\\000)?"\s*$/m.exec(output)
+      if (!match) return false
+      const at = Date.parse(`${match[1]}-${match[2]}-${match[3]}T${match[4]}:${match[5]}:${match[6]}Z`)
+      // The keychain keeps whole seconds: compare against the second the code went in, never its milliseconds.
+      return Number.isFinite(at) && at >= Math.floor(since / 1000) * 1000
+    } catch { return false }
+  }
   const dir = root ?? (defaultClaudeConfigDir(process.env, AGENTISTICS_DATA_DIR) || join(HOME_DIR, '.claude'))
   const file = join(dir, '.credentials.json')
   const mtime = o.mtime ?? ((path: string) => { try { return statSync(path).mtimeMs } catch { return null } })

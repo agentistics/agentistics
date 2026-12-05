@@ -347,6 +347,9 @@ void (async () => {
   const { ensureAgyMcp } = await import('./agy-mcp')
   await ensureAgyMcp(PORT).then(r => { if (r.action === 'refuse') console.warn(`[mcp] agy left alone: ${r.reason}`) }, err =>
     console.warn('[mcp] could not register for antigravity:', err instanceof Error ? err.message : String(err)))
+  // One time: account roots made before this release share settings that override their own login.
+  await import('./account-roots').then(m => m.accountRoots().cleanupAuthOverrides()).catch(err =>
+    console.warn('[account-roots] could not clean account roots:', err instanceof Error ? err.message : String(err)))
   // Extra account roots (flag `multi-account`) keep their own MCP config: repair them too.
   await import('./account-roots').then(m => m.accountRoots().reregisterMcp()).catch(err =>
     console.warn('[mcp] could not repair account roots:', err instanceof Error ? err.message : String(err)))

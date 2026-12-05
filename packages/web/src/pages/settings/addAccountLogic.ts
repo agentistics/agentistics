@@ -114,7 +114,7 @@ export function pendingCardState(row: RootRowView): 'live' | 'expired' {
  * Refusals that mean "this sign-in attempt is over" — the folder is gone, timed out or failed. Each
  * becomes the expired state with a "Try again" that starts a NEW login, never a loose sentence.
  */
-const OVER = new Set(['not_found', 'login_timeout', 'login_failed', 'keychain_unreadable', 'login_not_saved'])
+const OVER = new Set(['not_found', 'login_timeout', 'login_failed', 'keychain_unreadable', 'login_not_saved', 'auth_override'])
 export const attemptIsOver = (code: string | undefined | null): boolean => !!code && OVER.has(code)
 export const refusalCode = (body: unknown): string | undefined => {
   const e = body && typeof body === 'object' ? (body as { error?: unknown }).error : undefined
@@ -131,6 +131,7 @@ const REFUSALS: Record<string, { pt: string; en: string }> = {
   invalid_code: { pt: 'O código não foi aceito. Abra o link atual e cole um novo código de autorização.', en: 'The code was not accepted. Open the current link and paste a new authorization code.' },
   keychain_unreadable: { pt: 'O macOS não deixou o agentistics ler o login do Claude que acabou de ser salvo. Abra o Acesso às Chaves, procure o item “Claude Code-credentials” desta conta e permita o acesso — ou entre de novo e escolha “Permitir sempre” quando o macOS perguntar.', en: 'macOS did not let agentistics read the Claude login it just saved. Open Keychain Access, find the “Claude Code-credentials” item for this account and allow access — or sign in again and choose “Always Allow” when macOS asks.' },
   login_not_saved: { pt: 'O login terminou, mas não foi salvo neste computador. Tente de novo; se repetir, entre uma vez num terminal com `claude auth login`.', en: 'The sign-in finished, but the login was not saved on this computer. Try again; if it repeats, sign in once in a terminal with `claude auth login`.' },
+  auth_override: { pt: 'O login terminou, mas outra autenticação nos ajustes do Claude tem precedência sobre o login da conta (um apiKeyHelper ou uma chave ou token da Anthropic). Remova e entre de novo.', en: 'The sign-in finished, but another authentication in Claude’s settings takes precedence over the account login (an apiKeyHelper or an Anthropic key or token). Remove it and sign in again.' },
   login_unreadable: { pt: 'O Claude entrou, mas o agentistics não conseguiu ler o login neste Mac. Verifique de novo — não é preciso pedir outro código. Se repetir, rode antes `security unlock-keychain` no Terminal.', en: 'Claude signed in, but agentistics could not read the login on this Mac. Verify again; no new code is needed. If it repeats, run `security unlock-keychain` in Terminal first.' },
   root_in_use: { pt: 'Ainda há uma sessão aberta nesta conta. Encerre-a primeiro.', en: 'A session is still running in this account. End it first.' },
   unsupported: { pt: 'Este assistente mantém um só login por computador, então não dá para separar uma segunda conta.', en: 'This assistant keeps a single login per computer, so a second account cannot be kept apart.' },

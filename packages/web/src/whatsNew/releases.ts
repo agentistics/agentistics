@@ -25,6 +25,21 @@ export const RELEASES: Record<string, ReleaseNotes> = {
     fixes: [{
       pt: 'Em um computador novo, sem histórico, "Nova sessão" mostra a lista completa e atual de modelos do Claude e do Codex, e não só alguns nomes antigos.',
       en: 'On a new computer with no history, "New session" shows the complete, current model list for Claude and Codex instead of a few old names.',
+    }, {
+      pt: 'Tocar em Enviar (ou apertar Enter) enquanto grava agora manda tudo junto: o áudio, o texto digitado e os anexos, numa mensagem só.',
+      en: 'Pressing Send (or Enter) while recording now sends everything together: the audio, the typed text and the attachments, in one message.',
+    }, {
+      pt: 'No Mac, entrar de novo numa conta do Claude volta a ser confirmado.',
+      en: 'On a Mac, signing in to a Claude account again is confirmed once more.',
+    }, {
+      pt: 'Contas extras do Claude não copiam mais a chave de gateway do seu Claude principal: ela vencia o login da conta e as mensagens falhavam. O seu Claude principal não muda, e as contas já criadas são limpas uma vez, com cópia de segurança.',
+      en: 'Extra Claude accounts no longer inherit your main Claude’s gateway key: it beat the account’s login and messages failed. Your main Claude is not touched, and existing accounts are cleaned once, keeping a backup.',
+    }, {
+      pt: 'A tela de Contas avisa quando outra autenticação tem precedência sobre o login de uma conta e oferece removê-la da pasta daquela conta.',
+      en: 'The Accounts screen now says when another sign-in takes precedence over an account’s login, and offers to remove it from that account’s folder.',
+    }, {
+      pt: 'Entrar numa conta não mostra mais erro antes de a última conferência do login terminar.',
+      en: 'Signing in to an account no longer shows an error before the last check of the login finishes.',
     }],
   },
   '2.251.0': {

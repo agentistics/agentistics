@@ -138,6 +138,17 @@ export function BillingAccountsPanel({ catalog, onCatalogChanged }: { catalog?: 
   const [relogin, setRelogin] = useState<{ id: string; harness: HarnessId; who: string } | null>(null)
   const [accountsReload, setAccountsReload] = useState(0)
   const reloadAccounts = useCallback(() => { resetUsageWarmup(); setAccountsReload(n => n + 1) }, [])
+  const [clearingAuth, setClearingAuth] = useState(false), [clearAuthFailed, setClearAuthFailed] = useState(false)
+  /** Takes what beats the login out of THIS account's folder; the user's main settings are not touched. */
+  const clearAuthOverride = async (accountId: string) => {
+    setClearingAuth(true); setClearAuthFailed(false)
+    try {
+      const res = await fetch(`/api/accounts/roots/${encodeURIComponent(accountId)}/clear-auth`, { method: 'POST' })
+      if (!res.ok) setClearAuthFailed(true)
+      else reloadAccounts()
+    } catch { setClearAuthFailed(true) }
+    finally { setClearingAuth(false) }
+  }
   useEffect(() => {
     if (accountsReload === 0 && seeded.current?.accounts) return
     let cancelled = false
@@ -540,6 +551,27 @@ export function BillingAccountsPanel({ catalog, onCatalogChanged }: { catalog?: 
                       <KeyRound size={15} aria-hidden />{a.relogin}
                     </button>
                   )}
+                </div>
+              )
+            })()}
+            {row.account?.authOverride && (() => {
+              const a = AUTH_COPY(pt)
+              const acct = row.account
+              const over = acct.authOverride!
+              return (
+                <div role="alert" data-account-drawer-auth-override style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 16, padding: '12px 14px', borderRadius: 'var(--radius-lg)', border: '1px solid color-mix(in srgb, var(--accent-red) 45%, var(--border))', background: 'color-mix(in srgb, var(--accent-red) 8%, var(--bg-card))' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5, fontWeight: 700, color: 'var(--accent-red)' }}>
+                    <KeyRound size={15} aria-hidden />{a.overridden(row.title)}
+                  </div>
+                  {over.root.length > 0 && <p style={{ margin: 0, fontSize: 12.5, lineHeight: 1.5, color: 'var(--text-secondary)', overflowWrap: 'anywhere' }}>{a.overriddenRoot(over.root.join(', '))}</p>}
+                  {over.server.length > 0 && <p data-account-auth-server style={{ margin: 0, fontSize: 12.5, lineHeight: 1.5, color: 'var(--text-secondary)', overflowWrap: 'anywhere' }}>{a.overriddenServer(over.server.join(', '))}</p>}
+                  {over.root.length > 0 && (
+                    <button type="button" data-account-clear-auth disabled={clearingAuth} onClick={() => { void clearAuthOverride(acct.id) }}
+                      style={{ ...dialogButtonStyle('primary', isMobile, clearingAuth), alignSelf: isMobile ? 'stretch' : 'flex-start' }}>
+                      {a.clearOverride}
+                    </button>
+                  )}
+                  {clearAuthFailed && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--accent-red)' }}>{a.clearFailed}</p>}
                 </div>
               )
             })()}
