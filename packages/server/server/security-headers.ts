@@ -33,6 +33,8 @@ export function buildCsp(opts: { dev: boolean; embed?: boolean }): string {
     "script-src 'self'",
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
+    // A kept voice recording is played from the browser's own storage, before it was ever uploaded.
+    "media-src 'self' blob:",
     "font-src 'self'",
     `connect-src ${connect}`,
     "worker-src 'self'",

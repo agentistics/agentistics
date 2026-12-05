@@ -5,6 +5,7 @@
 import { readdirSync, readFileSync } from 'fs'
 import { probeInstanceLock } from './single-instance.ts'
 import type { ServerProc } from './server-restart-plan.ts'
+import { signalIdentity } from './single-instance'
 
 /** Every process `/proc` lets us read, with its argv and cgroup. Linux only; elsewhere `[]`. */
 export function readProcs(): ServerProc[] {
@@ -29,6 +30,8 @@ function alive(pid: number): boolean {
 }
 
 export interface HandoverDeps {
+  /** Full authorization on Darwin; stable boot-clock start identity on Linux. Re-read before EVERY signal. */
+  identity?: (pid: number) => Promise<string | null>
   kill?: (pid: number, sig: NodeJS.Signals) => void
   isAlive?: (pid: number) => boolean
   lockHolder?: () => Promise<number | null>
@@ -53,6 +56,14 @@ export async function handOverDetached(pids: readonly number[], lockFile: string
   const termMs = deps.termMs ?? 15_000
   const killMs = deps.killMs ?? 5_000
   const step = 250
+  const identity = deps.identity ?? (async pid => signalIdentity(pid, lockFile))
+  const originals = new Map<number, string>()
+  for (const pid of pids) {
+    const id = await identity(pid)
+    if (!id) return { ok: false, reason: `Cannot safely identify process ${pid}. Close the server from the terminal that started it, then run agentop doctor --fix.` }
+    originals.set(pid, id)
+  }
+  const unchanged = async (pid: number) => (await identity(pid)) === originals.get(pid)
 
   const waitGone = async (budget: number) => {
     for (let t = 0; t < budget; t += step) {
@@ -62,9 +73,15 @@ export async function handOverDetached(pids: readonly number[], lockFile: string
     return pids.every(p => !isAlive(p)) && (await lockHolder()) === null
   }
 
-  for (const pid of pids) { try { kill(pid, 'SIGTERM') } catch { /* already gone */ } }
+  for (const pid of pids) {
+    if (!(await unchanged(pid))) return { ok: false, reason: `Process ${pid} changed; left alone. Run agentop doctor to check the installation.` }
+    try { kill(pid, 'SIGTERM') } catch { /* already gone */ }
+  }
   if (!(await waitGone(termMs))) {
-    for (const pid of pids) { if (isAlive(pid)) { try { kill(pid, 'SIGKILL') } catch { /* gone */ } } }
+    for (const pid of pids) { if (isAlive(pid)) {
+      if (!(await unchanged(pid))) return { ok: false, reason: `Process ${pid} changed; left alone. Run agentop doctor to check the installation.` }
+      try { kill(pid, 'SIGKILL') } catch { /* gone */ }
+    } }
     if (!(await waitGone(killMs))) {
       const holder = await lockHolder()
       return { ok: false, reason: `the old server did not exit${holder ? ` (pid ${holder} still holds the data dir)` : ''} — not starting a second one` }

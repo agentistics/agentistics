@@ -9,6 +9,40 @@ afterEach(() => resetModelCatalogForTests())
 
 const opt = (id: string) => ({ id, label: id, verifiedAt: '2026-11-06', source: 't' })
 
+test('file catalogs and caches are isolated by account root', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'catalog-accounts-'))
+  setCliResolverForTests(() => null) // the FILE route: never this machine's CLI
+  try {
+    for (const name of ['a', 'b']) {
+      const root = join(dir, name)
+      mkdirSync(join(root, 'cache', 'model-catalog'), { recursive: true })
+      writeFileSync(join(root, 'cache', 'model-catalog', 'catalog.json'), JSON.stringify({ catalog: { config: { models: [{ id: `claude-${name}`, name }] } } }))
+      writeFileSync(join(root, 'models_cache.json'), JSON.stringify({ models: [{ slug: `codex-${name}`, visibility: 'list' }] }))
+    }
+    for (const harness of ['claude', 'codex'] as const) {
+      expect((await modelCatalog(harness, join(dir, 'a'))).models.map(m => m.id)).toEqual([`${harness}-a`])
+      expect((await modelCatalog(harness, join(dir, 'b'))).models.map(m => m.id)).toEqual([`${harness}-b`])
+      expect((await modelCatalog(harness, join(dir, 'a'))).models.map(m => m.id)).toEqual([`${harness}-a`])
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('a CLI replaced at the same path invalidates its cached list', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'catalog-version-'))
+  try {
+    const cli = join(dir, 'opencode')
+    writeFileSync(cli, 'v1')
+    let generation = 0
+    setCliResolverForTests(() => cli)
+    setModelReaderForTests('opencode', async () => [opt(`v${++generation}`)])
+    await modelCatalog('opencode'); await Bun.sleep(5)
+    expect(peekModelCatalog('opencode').models[0]?.id).toBe('v1')
+    writeFileSync(cli, 'version-two')
+    await modelCatalog('opencode'); await Bun.sleep(5)
+    expect(peekModelCatalog('opencode').models[0]?.id).toBe('v2')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
 describe('catalogCliPath', () => {
   test('a LaunchAgent PATH still reaches Homebrew and /usr/local — where opencode lives on a Mac', () => {
     const path = catalogCliPath('/usr/bin:/bin:/usr/sbin:/sbin', '/Users/dono').split(':')

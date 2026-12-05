@@ -1,10 +1,12 @@
 import { describe, expect, test } from 'bun:test'
+import { NATIVE_HARNESS_ENABLED } from '@agentistics/core'
 import { nativeAttention, nativeRowsFrom, nativeSessionUrl, nativeVisible } from './native'
 
 describe('H22: native sessions in the editor', () => {
-  test('shown only where the native runtime may be (an engine providing it, the experimental flag on)', () => {
+  test('hidden even where the native runtime is available: the central switch is off (owner, 2026-12-01)', () => {
     const on = { present: true, nativeExperimental: true, manifest: { provides: { nativeRuntime: true } } }
-    expect(nativeVisible(on)).toBe(true)
+    expect(NATIVE_HARNESS_ENABLED).toBe(false)
+    expect(nativeVisible(on)).toBe(false)
     expect(nativeVisible({ ...on, nativeExperimental: undefined })).toBe(false)
     expect(nativeVisible({ ...on, present: false })).toBe(false)
     expect(nativeVisible(null)).toBe(false)

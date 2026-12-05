@@ -11,6 +11,7 @@ import { LimitLevelIcon, PlanUsageSummary } from './PlanLimitMeter'
 import { usePlanAgentUse } from '../lib/usePlanAgentUse'
 import { ReloginModal } from '../pages/settings/ReloginModal'
 import type { HarnessId } from '@agentistics/core'
+import { useNotInstalledHarnesses } from '../lib/notInstalledHarnesses'
 
 const POP_W = 344
 const CARET = 10
@@ -50,6 +51,7 @@ export function PlanUsageFootButton({ lang, collapsed, footBtn }: { lang: 'pt' |
   const [rect, setRect] = useState<DOMRect | null>(null)
   // CONTAS.AGENDA-AGENTICA: per account, ONLY the agent-use switch and "Sign in again".
   const agentUse = usePlanAgentUse(rect !== null, lang)
+  const notInstalled = useNotInstalledHarnesses(rect !== null)
   const [relogin, setRelogin] = useState<{ accountId: string; harness: HarnessId; who: string } | null>(null)
   const worst = useMemo(() => (snap.limits ?? []).flatMap(l => l.windows.map(w => ({ l, w, pct: currentUsedPct(w, snap.now) }))).sort((a, b) => b.pct - a.pct)[0], [snap.limits, snap.now])
   const level = limitLevel(worst?.pct ?? null)
@@ -132,7 +134,7 @@ export function PlanUsageFootButton({ lang, collapsed, footBtn }: { lang: 'pt' |
     const style: CSSProperties = { ...common, left: popLeft, width: popW, top: '50%', transform: 'translateY(-50%)', maxHeight }
     pop = createPortal(
       <div ref={popRef} role="dialog" aria-labelledby="plan-usage-summary-title" data-plan-usage-popover data-plan-usage-placement="beside-centered" style={style} onMouseEnter={open} onMouseLeave={closeSoon} onFocus={open} onBlur={closeSoon} onKeyDown={onPopKey}>
-        <PlanUsageSummary onOpen={openModal} agentUse={agentUse} onRelogin={r => { close(); setRelogin(r) }} limits={snap.limits} registered={snap.registered} accountLabels={snap.accountLabels} now={snap.now} lang={lang} />
+        <PlanUsageSummary hiddenHarnesses={notInstalled} onOpen={openModal} agentUse={agentUse} onRelogin={r => { close(); setRelogin(r) }} limits={snap.limits} registered={snap.registered} accountLabels={snap.accountLabels} now={snap.now} lang={lang} />
       </div>,
       document.body,
     )
@@ -181,6 +183,7 @@ export function PlanUsagePhoneSheet({ lang }: { lang: 'pt' | 'en' }) {
   const [open, setOpen] = useState(false)
   const snap = usePlanLimits()
   const agentUse = usePlanAgentUse(open, lang)
+  const notInstalled = useNotInstalledHarnesses(open)
   const [relogin, setRelogin] = useState<{ accountId: string; harness: HarnessId; who: string } | null>(null)
   const close = useCallback(() => setOpen(false), [])
   useEffect(() => subscribePlanUsagePopup(() => setOpen(true)), [])
@@ -191,7 +194,7 @@ export function PlanUsagePhoneSheet({ lang }: { lang: 'pt' | 'en' }) {
       <div data-plan-usage-scrim onClick={close} style={{ position: 'fixed', inset: 0, zIndex: 599, background: 'var(--ag-scrim, rgba(0,0,0,0.55))' }}>
         <div role="dialog" aria-modal="true" aria-labelledby="plan-usage-summary-title" data-plan-usage-popover data-plan-usage-placement="phone-sheet" onClick={e => e.stopPropagation()}
           style={{ display: 'flex', flexDirection: 'column', position: 'fixed', zIndex: 600, background: 'var(--bg-card)', border: '1px solid var(--ag-tint-4)', borderRadius: 12, boxShadow: 'var(--ag-shadow-menu)', left, width, top: '50%', transform: 'translateY(-50%)', maxHeight }}>
-          <PlanUsageSummary onOpen={() => { close(); requestUsagePage() }} agentUse={agentUse} onRelogin={r => { close(); setRelogin(r) }} limits={snap.limits} registered={snap.registered} accountLabels={snap.accountLabels} now={snap.now} lang={lang} />
+          <PlanUsageSummary hiddenHarnesses={notInstalled} onOpen={() => { close(); requestUsagePage() }} agentUse={agentUse} onRelogin={r => { close(); setRelogin(r) }} limits={snap.limits} registered={snap.registered} accountLabels={snap.accountLabels} now={snap.now} lang={lang} />
         </div>
       </div>,
       document.body,

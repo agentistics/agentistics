@@ -5,7 +5,7 @@ import { networkInterfaces, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs, pruneStaleRuns, stateRoot, statePath, stopState } from './cli-run'
 import { scopeNotice } from './cli-run'
-import { BLOCKED_V4_RANGES, createCtlDir, decideNetns, hostBlockRules, newHostAddrs, pollHostAddresses, removeCtlDir, socketDirs, hiddenDirs, hostAddresses, inRanges, netnsHardening, socketCandidates, hostfwdRequests, NETNS_BLOCKED_PORTS, NETNS_MARKER, netnsArgv, netnsInnerScript, netnsNotice, slirpArgv, stopSlirp, type NetnsInputs } from './run-netns'
+import { BLOCKED_V4_RANGES, createCtlDir, decideNetns, hostBlockRules, newHostAddrs, pollHostAddresses, removeCtlDir, socketDirs, hiddenDirs, hostAddresses, inRanges, netnsHardening, socketCandidates, hostfwdRequests, NETNS_BLOCKED_PORTS, NETNS_MARKER, netnsArgv, netnsInnerScript, netnsOuterScript, netnsNotice, slirpArgv, stopSlirp, type NetnsInputs } from './run-netns'
 
 const OK: NetnsInputs = { noNetns: false, platform: 'linux', binaries: { unshare: true, setpriv: true, slirp4netns: true, nft: true, ip: true, sh: true }, usernsWorks: true }
 
@@ -46,9 +46,17 @@ describe('RUN.ISOLAMENTO-REDE: the launcher decision', () => {
 describe('RUN.ISOLAMENTO-REDE: the namespace argv and its script', () => {
   const argv = netnsArgv(['bun', 'test', 'a b'], 1000, 1001)
   test('new user (root-mapped), net, mount and pid namespaces (the real server\'s pid and sockets are not visible), then the command verbatim', () => {
-    expect(argv.slice(0, 14)).toEqual(['unshare', '--map-root-user', '--net', '--mount', '--pid', '--fork', '--mount-proc', '--', 'env', '--default-signal=INT,TERM,QUIT,HUP', 'setpriv', '--pdeathsig', 'SIGKILL', 'sh'])
+    // D·R1.1 M2: no `--fork` (its waiting parent kept every passed descriptor); a shell is the waiter and closes its copies, and the
+    // inner script (the pid namespace's init) mounts its own /proc
+    expect(argv.slice(0, 9)).toEqual(['unshare', '--map-root-user', '--net', '--mount', '--pid', '--', 'env', '--default-signal=INT,TERM,QUIT,HUP', 'sh'])
+    expect(argv[9]).toBe('-c'); expect(argv[10]).toBe(netnsOuterScript([])); expect(argv[11]).toBe(`${NETNS_MARKER}-outer`)
+    expect(argv[12]).toContain('mount -t proc -o nosuid,nodev,noexec proc /proc')
     expect(argv.slice(-3)).toEqual(['bun', 'test', 'a b'])
-    expect(argv).toContain(NETNS_MARKER)
+    expect(netnsOuterScript([4, 6])).toContain('setpriv --pdeathsig SIGKILL env --default-signal=INT,TERM,QUIT,HUP sh -c "$s" agr-netns "$@" &')
+    // the waiter closes the status channel and every passed descriptor right after starting the inner script, before it waits
+    const outer = netnsOuterScript([4, 6])
+    expect(outer.indexOf('exec 3>&- 4>&- 6>&-')).toBeGreaterThan(outer.indexOf('p=$!'))
+    expect(outer.indexOf('exec 3>&- 4>&- 6>&-')).toBeLessThan(outer.indexOf('wait "$p"'))
   })
   const script = netnsInnerScript(1000, 1001)
   test('the real uid/gid are mapped back in a NESTED user namespace, so files stay owned by the user', () => {

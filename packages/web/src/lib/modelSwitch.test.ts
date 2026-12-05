@@ -1,12 +1,13 @@
 import { describe, it, expect } from 'bun:test'
 import { MODEL_SWITCH, modelSwitchLine, modelSwitchReason } from './modelSwitch'
+import { HARNESS_ORDER } from '@agentistics/core'
 
 describe('MODEL_SWITCH', () => {
   it('wires ONLY claude, and states every other harness explicitly', () => {
     // A guessed slash command does not fail loudly — it types a line of nonsense into a live
     // session. Each null here is a finding, not an omission.
     expect(MODEL_SWITCH.claude).toEqual({ line: '/model {model}' })
-    for (const h of ['codex', 'gemini', 'copilot', 'antigravity', 'kimi', 'opencode']) {
+    for (const h of ['codex', 'gemini', 'copilot', 'antigravity', 'kimi', 'opencode', 'hermes'] as const) {
       expect(h in MODEL_SWITCH).toBe(true)
       expect(MODEL_SWITCH[h]).toBeNull()
     }
@@ -42,8 +43,18 @@ describe('modelSwitchLine', () => {
 })
 
 describe('modelSwitchReason', () => {
+  it('covers every harness and never repeats the obsolete claim', () => {
+    expect(Object.keys(MODEL_SWITCH).sort()).toEqual([...HARNESS_ORDER].sort())
+    for (const h of HARNESS_ORDER.filter(h => h !== 'claude')) {
+      for (const lang of ['en', 'pt'] as const) {
+        expect(modelSwitchReason(h, lang)).toBeTruthy()
+        expect(modelSwitchReason(h, lang)).not.toContain('only verified')
+      }
+    }
+  })
   it('says nothing where the switch works', () => {
     expect(modelSwitchReason('claude', 'en')).toBeNull()
+    expect(modelSwitchReason('claude', 'pt')).toBeNull()
   })
 
   it('explains the absence in both languages', () => {

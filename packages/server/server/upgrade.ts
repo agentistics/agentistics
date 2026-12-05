@@ -430,11 +430,21 @@ export type RestartOutcome = {
  * exactly one replacement. The old version matched `pgrep -f 'agentop.*(server|start)'`, which
  * killed the systemd unit's own server on 2026-10-03 (docs/incidents/2026-10-03-restart-loop.md).
  */
-async function handOverUnmanagedServers(pids: readonly number[], newBin: string): Promise<{ ok: true } | { ok: false; reason: string }> {
+async function handOverUnmanagedServers(
+  pids: readonly number[], newBin: string, expectedIdentity?: string,
+  /** Asked before EVERY signal: may the service manager's own server be this pid? (macOS: launchd) */
+  managerAllows?: (pid: number) => Promise<boolean>,
+): Promise<{ ok: true } | { ok: false; reason: string }> {
   const { handOverDetached } = await import('./server-restart-io.ts')
   const { serverLockFile } = await import('./config.ts')
+  const { signalIdentity } = await import('./single-instance.ts')
   process.stdout.write('  Restarting the agentop server started outside any service manager…\n')
   return handOverDetached(pids, serverLockFile(), {
+    identity: async pid => {
+      if (managerAllows && !(await managerAllows(pid))) return null
+      const current = signalIdentity(pid, serverLockFile())
+      return expectedIdentity && current !== expectedIdentity ? null : current
+    },
     spawnServer: () => {
       const log = join(AGENTISTICS_DATA_DIR, 'agentop-server.log')
       const fd = openSync(log, 'a')
@@ -447,7 +457,21 @@ async function handOverUnmanagedServers(pids: readonly number[], newBin: string)
   })
 }
 
-async function restartRunningServices(newBin: string, wantVersion?: string, backup?: string): Promise<RestartOutcome> {
+export interface RestartServicesDeps {
+  platform?: string
+  plistPresent?: boolean
+  holder?: () => Promise<number | null>
+  identity?: (pid: number) => Promise<string | null>
+  reclaim?: () => Promise<import('./server-ownership-io').ReclaimResult>
+  handover?: typeof handOverUnmanagedServers
+  /** What launchd says about the server job (default: `launchctl print`). Never signal its pid. */
+  managedJob?: () => Promise<import('./server-ownership').ManagedJobFact>
+  parentOf?: (pid: number) => Promise<number | null>
+  run?: typeof sh
+  dockerRunning?: typeof dockerRunning
+}
+
+export async function restartRunningServices(newBin: string, wantVersion?: string, backup?: string, deps: RestartServicesDeps = {}): Promise<RestartOutcome> {
   let didSomething = false
   let restartedServer = false
   const failures: string[] = []
@@ -456,18 +480,56 @@ async function restartRunningServices(newBin: string, wantVersion?: string, back
   //    Decided once, here, from the unit file, the manager's own answer and /proc — never by
   //    killing whatever a pattern matched. `watch` keeps its own unit-only path below.
   let serverPlan: import('./server-restart-plan.ts').ServerRestartPlan = { kind: 'none' }
-  if (platform() === 'darwin') {
+  if ((deps.platform ?? platform()) === 'darwin') {
+    const run = deps.run ?? sh
     const { darwinRestartPlan } = await import('./server-restart-plan.ts')
     const plist = launchdPlistPath('server')
-    const plan = darwinRestartPlan({ plistPresent: existsSync(plist) })
+    const plistPresent = deps.plistPresent ?? existsSync(plist)
+    const { serverLockFile } = await import('./config.ts')
+    const { probeInstanceLock } = await import('./single-instance.ts')
+    const { signalIdentity } = await import('./single-instance.ts')
+    const holder = plistPresent ? null : await (deps.holder ?? (() => probeInstanceLock(serverLockFile()).catch(() => null)))()
+    const holderIdentity = holder === null ? null : await (deps.identity ?? (async pid => signalIdentity(pid, serverLockFile())))(holder)
+    const plan = darwinRestartPlan({ plistPresent, holder, holderIdentity })
+    if (!plistPresent && holder !== null && plan.kind === 'none') {
+      failures.push(`Cannot safely identify process ${holder}. Close the server from the terminal that started it, then run agentop doctor --fix. Nothing was stopped.`)
+      didSomething = true
+    }
+    if (plan.kind === 'detached') {
+      // No plist does not prove launchd runs nothing: a job loaded before the plist was removed still
+      // runs under our label. Its pid is never signalled — asked now, and again before every signal;
+      // an answer that cannot be read is a NO (QA r3, 2026-12-01).
+      const { defaultManagedJob, managerAllowsSignal, psParentOf } = await import('./server-ownership-io.ts')
+      const askJob = async () => (deps.managedJob ?? defaultManagedJob('darwin'))().catch(() => ({ kind: 'unknown' }) as const)
+      const parentOf = deps.parentOf ?? (pid => psParentOf(pid))
+      const managerAllows = async (pid: number) => managerAllowsSignal(pid, await askJob(), parentOf)
+      const allowed = (await Promise.all(plan.pids.map(managerAllows))).every(Boolean)
+      if (!allowed) {
+        failures.push(`Cannot safely identify process ${plan.pids.join(', ')}. Close the server from the terminal that started it, then run agentop doctor --fix. Nothing was stopped.`)
+      } else {
+        const res = await (deps.handover ?? handOverUnmanagedServers)(plan.pids, newBin, holderIdentity ?? undefined, managerAllows)
+        if (!res.ok) failures.push(`background agentop server: ${res.reason}`)
+        restartedServer = res.ok
+      }
+      didSomething = true
+    }
     if (plan.kind === 'launchd') {
       const uid = String(process.getuid?.() ?? '')
       const label = 'com.agentistics.agentop-server'
+      // A server running OUTSIDE the LaunchAgent holds the data dir: the agent's own server can never
+      // claim it, and a kickstart would leave that stray serving the OLD version (2026-11-30, "Mac não
+      // atualiza"). Take it back first when it is provably ours; anything else is left alone.
+      const { reclaimStrayServer } = await import('./server-ownership-io.ts')
+      const reclaimed = await (deps.reclaim ?? (() => reclaimStrayServer()))()
+      if (reclaimed.kind === 'reclaimed') process.stdout.write(`  Stopped agentop server pid ${reclaimed.pid}, which ran outside the LaunchAgent.\n`)
+      else if (reclaimed.kind === 'failed' || reclaimed.kind === 'unproven') {
+        return { ok: false, restartedServer: false, failures: [`Cannot safely restart process ${reclaimed.pid}. Close the server from the terminal that started it, then run agentop doctor --fix.${reclaimed.kind === 'failed' ? ` ${reclaimed.reason}` : ''}`] }
+      }
       process.stdout.write(`  Restarting the macOS LaunchAgent ${label}…\n`)
       // A stopped agent is not loaded (`bootout`): load it first, or kickstart has nothing to kick.
       // Fails harmlessly when it is already loaded.
-      await sh(['launchctl', 'bootstrap', `gui/${uid}`, plist])
-      const kick = await sh(['launchctl', 'kickstart', '-k', `gui/${uid}/${label}`])
+      await run(['launchctl', 'bootstrap', `gui/${uid}`, plist])
+      const kick = await run(['launchctl', 'kickstart', '-k', `gui/${uid}/${label}`])
       if (kick.code !== 0) {
         failures.push(`macOS LaunchAgent: launchctl kickstart failed (${kick.out || `exit ${kick.code}`})`)
       } else if (wantVersion) {
@@ -575,7 +637,7 @@ async function restartRunningServices(newBin: string, wantVersion?: string, back
   //    and when it isn't, the container KEEPS RUNNING THE OLD VERSION, which is a failure,
   //    not a footnote. The machine runs with `network_mode: host`
   //    (docker/machine.yml), so it binds `PORT` directly and counts toward `restartedServer`.
-  if (await dockerRunning(`ancestor=${MACHINE_IMAGE}`)) {
+  if (await (deps.dockerRunning ?? dockerRunning)(`ancestor=${MACHINE_IMAGE}`)) {
     const compose = join(process.cwd(), 'docker', 'machine.yml')
     if (await Bun.file(compose).exists()) {
       process.stdout.write('  Recreating the machine container (Docker)…\n')

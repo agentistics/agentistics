@@ -44,8 +44,49 @@ export interface ReachInventory { base: string; writers: Record<string, string[]
  * `server/sessions/voice-transcribe-web.ts` runs a local speech model over a chat attachment. Its four sites are
  * exactly mkdtemp + copyFile + rm of its OWN private temp dir and the one argv-only `spawn` of ffprobe/whisper;
  * it reaches no book (reach growth: none). The same single module is the one helper and module entry added.
+ *
+ * D·R1 admission (2026-11-30, `agentop run` artefact mode, leader decision, recorded on s-04c3070218): D·R1: --pass-fd
+ * needs the descriptor in the spawn; the --ro-bind denylist names the store only to DENY access to it. Four entries:
+ * the two spawn sites that now carry the passed descriptors (`cli-run.ts`, `resources/heavy-io.ts`, each REPLACING the
+ * digest of the call it was) and `cli-run.ts`'s two denylist names (`.agentistics`, `AGENTISTICS_DIR`). No book is reached.
+ *
+ * VOICE DRAFTS admission (2026-12-01, CHAT.AUDIO-GRAVACAO-PERSISTE, leader decision recorded on s-ffe20cef24): the browser
+ * keeps a voice recording in IndexedDB until a confirmed send or an explicit discard, so it survives navigation, reload and
+ * the session ending. `web/src/lib/voiceStore.ts` adds two sites, both `IDBFactory.open` (the browser database, never a
+ * file: the detector reads `.open(` as fs). It reaches no book (reach growth: none). Its importers (the recorder, the
+ * composer and the recovery host) are the helper entries added.
+ *
+ * MAC KEYCHAIN LOGIN admission (2026-12-03, CONTAS.LOGIN-MAC-KEYCHAIN, leader decision recorded on s-2806b7ad1d):
+ * `server/account-login.ts` probes `claude` after a login to read the account the macOS Keychain holds. Four entries:
+ * the argv-only `execFile` of the probe now carries a hard SIGKILL timeout (REPLACING the digest of the call it was),
+ * and the re-probe's mkdtemp + two rm of its OWN private temp dir. It reaches no book (reach growth: none).
+ * `web/src/lib/packPill.ts` (PACOTE.ATIVO-VIA-MCP, s-4833835c49) is one helper entry: it imports the pure
+ * `anchorItemPosition` from `browserCard`, a module that already holds browser writes; it writes nothing itself.
+ *
+ * RELEASE 2.251.0 admission (2026-12-04, junction, leader decision, recorded on s-ac07e01bbb). Three helper entries, none
+ * of which calls a task or delivery store (`tasks.json` / `deliveries.json` are untouched and not on their call path):
+ * `server/sessions/model-record.ts` writes only the `model` of a managed row (`managed-sessions.json`) through
+ * `registry.patchSession`, and reads it through `readRegistry`; the module graph of `registry` reaches the book stores,
+ * but `patch` calls neither of them. `web/src/lib/voiceSounds.ts` writes nothing: it imports `getAudioContext` and the
+ * sound settings reader from `sessionNotifications` (browser storage module). `web/src/pages/settings/AccountsHarnesses.tsx`
+ * writes nothing itself: it draws `HarnessPicker` and the install/uninstall dialogs, which ask the server over HTTP and
+ * reach only the browser's event stream.
+ *
+ * CLAUDE MODEL LIST admission (2026-12-04, SESSAO.MODELOS-LISTA-COMPLETA, leader decision, recorded on s-0a40a823d2): one
+ * site, the argv-only `Bun.spawn` of `claude` in `server/model-catalog.ts` that asks the `initialize` control request (no
+ * user turn). It writes no task, delivery or book: its only input is that fixed request on the child's stdin, and the
+ * answer is held in memory. Reach growth: none.
+ *
+ * ACCOUNT ROOT AUTH admission (2026-12-04, CONTAS.LOGIN-MAC, s-f90332d541): `server/claude-auth-override.ts` removes
+ * what beats an account's own login from the settings INSIDE one account root. Four writers: the `.bak` of the previous
+ * content, a temp file in the root, the rename that swaps it in (replacing a shared link, never writing through it) and
+ * the rm of a leftover temp (module capabilities: fs, fs/promises). It reaches no book (reach growth: none).
+ * The macOS relogin witness adds one argv-only `security find-generic-password` process in
+ * `account-credentials.ts`, reading only metadata; it does not request a password or reach a book.
+ * SYNC.DEV 2.252.0 (main into dev): the r3 and module ceilings are the three-way union of what dev and main
+ * each admitted (a removal on either side stays removed); their digests were recomputed from that union only.
  */
-export const R3_INVENTORY_DIGEST = '646da09e737ab734c42c32d8e8a0087baada30475e8d13c28efed175bbcb566d'
+export const R3_INVENTORY_DIGEST = 'dd0f825dee62f0052d3c8fbbf406edacfb3801a100527ae24c6ab9f64a364600'
 export function r3Inventory(): ReachInventory {
   const text = readFileSync(join(import.meta.dir, 'guard-inventory-r3.fixture.json'), 'utf8')
   if (digest(text) !== R3_INVENTORY_DIGEST) throw new Error('Historical guard inventory changed: the S2a r3 ceiling is pinned; a writer or a book reference may disappear, never be added')
@@ -75,7 +116,7 @@ export function liveInventory(pkgs: string): { writers: Record<string, string[]>
 /** Independently pinned r3 source ceiling. Capability-bearing modules may disappear, never grow (one admission: VOICE TRANSCRIPTION, above). */
 export function moduleCeiling(): Record<string, string[]> {
   const text = readFileSync(join(import.meta.dir, 'guard-modules.fixture.json'), 'utf8')
-  if (digest(text) !== '90da2c2b743aac35fd7fa1b201236eb2bfa3127481cc8cdecf70a493a76e9b05') throw new Error('Historical module capability inventory changed: shrink only')
+  if (digest(text) !== '84de511493d42a1707112516d75cd59733082be972228ca1b23c9534d48b6971') throw new Error('Historical module capability inventory changed: shrink only')
   return JSON.parse(text).modules
 }
 
@@ -106,6 +147,6 @@ export function helperInventory(sources: Readonly<Record<string, string>>, base 
 /** r5 pins existing helper reuse independently; new importers must never be added to this ceiling (one admission: VOICE TRANSCRIPTION, above). */
 export function helperCeiling(): Record<string, string[]> {
   const text = readFileSync(join(import.meta.dir, 'guard-helpers.fixture.json'), 'utf8')
-  if (digest(text) !== '1bf3fd60e398b2d2c470018b2367457cb4108b5f5204772c291c483ca07621a4') throw new Error('Historical raw-writer helper inventory changed: shrink only')
+  if (digest(text) !== 'd0836c1775027e2b0fdc1f7b7eab82c80d1bc50413ba50f8b9ab3cbb9b9e0838') throw new Error('Historical raw-writer helper inventory changed: shrink only')
   return JSON.parse(text)
 }

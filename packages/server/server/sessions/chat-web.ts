@@ -33,7 +33,7 @@ import type { StartHost } from '../cli-start'
 import { applyPendingRewind, forgetRewind, pendingRewindFor } from './rewind-pending'
 import type { CliLang } from '../cli-lang'
 import { controlStrings } from '@agentistics/tui/control/i18n'
-import { historicalWireRow, type ChatTurn } from '@agentistics/core'
+import { historicalWireRow, splitQueuedTurns, type ChatTurn } from '@agentistics/core'
 import type { AttachmentMessage, AttachmentSend, HarnessId } from '@agentistics/core'
 import { ATTACHMENT_DIR, readAttachmentLog } from './attachment-web'
 import { transcriptReaderFor } from './harness-transcript'
@@ -482,6 +482,9 @@ export async function finishChatRead(
   // A message sent mid-turn that a reader holds twice (in place, and re-appended by the structured
   // driver after a re-attach) is shown once, at its own time — see `chat-twins.ts`.
   read.turns = dropEchoedTwins(read.turns)
+  // Queued notices rode in front of a prompt: the block is its own turn, so the prompt keeps its bubble,
+  // its echo and its composer mark.
+  read.turns = splitQueuedTurns(read.turns)
   // The fenced agentistics context (a harness with no invisible channel gets it in its first message)
   // never reaches a bubble: the person's own words stay, and one small chip says it was sent.
   read.turns = stripContextTurns(read.turns)

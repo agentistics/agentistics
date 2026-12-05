@@ -153,7 +153,7 @@ for (const profile of ['public', 'local'] as const) {
       await closed(await post(s, '/api/fleet/nay', {}))
       const form = new FormData()
       form.append('file', new File(['x'], 'x.txt', { type: 'text/plain' }))
-      await closed(await fetch(`${s.base}/api/fleet/attach`, { method: 'POST', body: form, headers: { Origin: s.base } }))
+      await closed(await fetch(`${s.base}/api/fleet/attach`, { method: 'POST', body: form, headers: { 'X-Agentistics-Request': '1' } }))
     }, 60_000)
 
     test('act: prompt, sendNow, broadcast, resume, reopenFell, fork, structured, terminal', async () => {

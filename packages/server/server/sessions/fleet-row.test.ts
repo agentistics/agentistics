@@ -228,11 +228,13 @@ describe('fleetRow — "open in terminal" (F2.0b)', () => {
 
   it('is offered on a row running over its protocol, in the row\'s language, and enabled', () => {
     const r = fleetRow(row({ structured: true, state: 'waiting' }), S)
+    expect(r.structured).toBe(true)
     expect(verb(r, 'terminal')).toEqual({ action: 'terminal' as never, label: 'Open in terminal', enabled: true })
     expect(verb(fleetRow(row({ structured: true }), controlStrings('pt')), 'terminal').label).toBe('Abrir no terminal')
   })
 
   it('is ABSENT (not dimmed) on a pane session — it already is a terminal', () => {
+    expect(fleetRow(row(), S).structured).toBeUndefined()
     expect(fleetRow(row(), S).verbs.some(v => (v.action as string) === 'terminal')).toBe(false)
   })
 

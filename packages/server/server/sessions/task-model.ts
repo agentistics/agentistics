@@ -252,6 +252,17 @@ export function migratePriority(raw: unknown): TaskPriority {
 }
 
 /**
+ * PURE (CHAT.TAREFA-ALTERNAR): what is left for the leader to decide after an edit. A column the edit SET is
+ * settled — whoever set it decided it, even to the same value the default had. `undefined` when nothing is left.
+ */
+export function settleTriage(
+  triage: Subtask['triage'], set: { priority: boolean; dueDate: boolean },
+): Subtask['triage'] {
+  const left = (triage ?? []).filter(f => !set[f])
+  return left.length > 0 ? left : undefined
+}
+
+/**
  * A LEASE on a task, not a lock.
  *
  * Two agents pulling the same task off a board and doing it twice is the failure this exists to
@@ -492,6 +503,12 @@ export interface Subtask {
   blockedReason?: string
   /** Explicit composer registration, persisted for retry/restart deduplication and MCP readers. */
   ownerRequest?: { messageId: string; sessionId: string; conversationId: string; at: string; text: string; pedidoId: string }
+  /**
+   * CHAT.TAREFA-ALTERNAR: the columns a composer registration filled BY DEFAULT because the message did not state
+   * them (priority `medium`, an estimated due day). The leader's to-do: setting a column through the subtask edit
+   * removes it from the list, and the key is dropped when the list empties. Absent = nothing left to decide.
+   */
+  triage?: Array<'priority' | 'dueDate'>
   priority?: TaskPriority
   assignee?: 'leader' | 'worker'
   id: string

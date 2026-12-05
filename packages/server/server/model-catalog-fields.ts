@@ -8,7 +8,7 @@
  * `modelSuggestions` keeps the spawn spec's ids, which `harnessModels.test.ts` pins equal to it.
  */
 
-import type { ModelOption } from '@agentistics/core'
+import { foldAliases, type ModelOption } from '@agentistics/core'
 
 export interface CatalogFieldsInput {
   models: ModelOption[]
@@ -23,11 +23,16 @@ export interface CatalogFields {
   modelFreeText: boolean
 }
 
-export function catalogFields(specSuggestions: readonly string[], catalog: CatalogFieldsInput | undefined): CatalogFields {
+export function catalogFields(
+  specSuggestions: readonly string[],
+  catalog: CatalogFieldsInput | undefined,
+  /** Which harness, and its configured default: `models` is what a person reads, one row per model. */
+  shown: { harness?: string; keep?: string } = {},
+): CatalogFields {
   if (!catalog) return { modelSuggestions: [...specSuggestions], models: [], modelsSource: 'table', modelFreeText: true }
   return {
     modelSuggestions: catalog.source === 'cli' ? catalog.models.map(m => m.id) : [...specSuggestions],
-    models: catalog.models,
+    models: foldAliases(shown.harness ?? '', catalog.models, shown.keep),
     modelsSource: catalog.source,
     modelFreeText: catalog.freeText,
   }

@@ -79,6 +79,9 @@ describe('loadNativeSessions', () => {
   test('a switched-off flag answers nothing', async () => {
     expect(await loadNativeSessions({ on: false, fetch: ok })).toEqual([])
   })
+  test('the internal totals read keeps recorded usage while the session surface is off', async () => {
+    expect(await loadNativeSessions({ on: false, forTotals: true, fetch: ok })).toHaveLength(1)
+  })
   test('an absent or failing engine answers nothing rather than throwing', async () => {
     expect(await loadNativeSessions({ on: true, fetch: async () => null })).toEqual([])
     expect(await loadNativeSessions({ on: true, fetch: async () => new Response('x', { status: 500 }) })).toEqual([])

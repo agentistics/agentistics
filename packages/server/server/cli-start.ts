@@ -49,7 +49,7 @@ import {
   followFleet, HARNESS_ORDER, repoShortName, sendNowDelivered,
   type ConversationLinkReason, type HarnessId, type KillEndReason,
   CANONICAL_MODES, type CanonicalMode, CANONICAL_MODE_TEXT, canonicalOfTuiMode,
-  hasRolePrefix,
+  hasRolePrefix, withAgentisticsRequest,
 } from '@agentistics/core'
 import type {
   ActionResult,
@@ -105,7 +105,7 @@ import { formatBytes, layerTotal, retainedTotal } from './backup/backup-size'
 import { lastBackup, lastPerHarness, lastBackupRun, loadBackupHistory } from './backup/backup-store'
 import { scheduleStatus } from './backup/schedule'
 import { loadConsolidated } from './consolidate'
-import { backgroundBaseline, cachedBaseline, resetBaselineCache } from './sessions/fleet-baseline'
+import { fleetBaseline, resetBaselineCache } from './sessions/fleet-baseline'
 import { onOutputLine, publishLines, streamCommand } from './cli-stream'
 import {
   composeRebuildCommands,
@@ -135,6 +135,7 @@ import { scanProcesses, type HarnessProcess } from './live-sessions'
 import { resolveBackend } from './sessions'
 import { forkLaunch, inheritedIdentity, inheritedLaunch } from './sessions/reopen-inherit'
 import { recordChipMode } from './sessions/chip-mode-record'
+import { recordSwitchedModel } from './sessions/model-record'
 import { SessionNotice, sessionActionError } from './sessions/action-error'
 import { SPAWN_SPECS, planSpawn, tuiStartModes } from './sessions/spawn-spec'
 import { spawnCapabilities } from './sessions/codex-capabilities'
@@ -144,6 +145,8 @@ import { agentisticsMcpLaunch } from './mcp-launch'
 import { applyAccountToPlan } from './sessions/account-plan'
 import { ensureClaudeProjectTrusted } from './sessions/claude-trust'
 import { prependContext } from './sessions/agentistics-context'
+import { deliverWithQueued } from './sessions/notice-queue'
+const noticeStore = { rows: () => readRegistry(), drop: (qids: ReadonlySet<string>) => dropSessionNotices(qids) }
 import { rootIfLeader } from './sessions/team-links'
 import { buildSpawnContext, pendingContextFor, parentLinkOf, resolveContextAway, resolveContextBrowser, resolveContextParent, resolveContextRole, resolveContextTask, resolveAutonomousMode, resolveSpawnAwayFor, withOwnerRequests, withCustodyQueue, withPassagem, writeContextFile } from './sessions/spawn-context'
 import { applyRoleTitle, ensureSpawnRole, markRoleDelivered, rekeyStoredRole, spawnRoleOriginFor, storedRoleFor } from './sessions/session-roles'
@@ -203,7 +206,7 @@ import { liveConversationHolders } from './sessions/live-claims'
 import type { ManagedSession, SessionBackend, SpawnPlanError } from './sessions/types'
 import { structuredOnlyNotice } from './sessions/spawn-error'
 import {
-  addSession, adoptSessionRecords, newSessionId, linkConversationVerified, patchSession, patchSessions, readRegistry, removeSession, retireFallenSessions, killAndRetireSession, HoldError, touchSessions,
+  addSession, adoptSessionRecords, newSessionId, linkConversationVerified, patchSession, patchSessions, readRegistry, dropSessionNotices, removeSession, retireFallenSessions, killAndRetireSession, HoldError, touchSessions,
 } from './sessions/registry'
 import {
   createSessionsPoller, linkProcessConversation, sampleProcessLinks, SESSION_POLL_MS, type SessionsPoller,
@@ -3965,9 +3968,7 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
       // A failed store read costs freshness, never the fleet: the fleet is what this method is for.
       const baseline = await timeFleetPhase(
         'sessions: cachedBaseline',
-        () => isServerProcess()
-          ? Promise.resolve(backgroundBaseline(async () => [...(await loadConsolidated()).values()], Date.now()))
-          : cachedBaseline(async () => [...(await loadConsolidated()).values()], Date.now()),
+        () => fleetBaseline(isServerProcess(), async () => [...(await loadConsolidated()).values()], async () => (await import('./native-gate')).nativeExperimentalOn()),
       ).catch(() => undefined)
       // Resolved per session and MEMOIZED by directory: a directory does not change repository, and
       // this poll runs every five seconds over the whole fleet — asking git three times per session
@@ -4146,6 +4147,7 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
       }
       const r = await backend.setModel(id, modelId)
       if (r.ok) {
+        await recordSwitchedModel(id, modelId)
         return { ok: true, message: pt ? `Modelo: ${modelId}` : `Model: ${modelId}` }
       }
       if (r.blocked) {
@@ -4799,7 +4801,7 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
       // The structured protocol states whether input is blocked. Send through its driver;
       // Codex's TUI-only reliable paste method cannot address a structured process.
       if (backend.chatOf?.(id)) {
-        return await backend.sendText(id, body)
+        return await deliverWithQueued(noticeStore, managed, body, async out => backend.sendText(id, out))
           ? { ok: true, message: s.sessPrompted(id) }
           : { ok: false, message: s.sessSendFailed(id) }
       }
@@ -4811,10 +4813,11 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
 
       // A context HELD at spawn (no invisible channel, no first message then) rides in front of the
       // first real prompt, once — never sent alone, where the assistant would answer it.
+      // Notices queued while the session was idle go in front of everything, the held context included.
       const outgoing = managed.pendingContext ? prependContext(managed.pendingContext, body) : body
-      const sent = await (managed.harness === 'codex' && backend.sendTextReliable
-        ? backend.sendTextReliable(id, outgoing, managed.harness)
-        : backend.sendText(id, outgoing))
+      const sent = await deliverWithQueued(noticeStore, managed, outgoing, async out => (managed.harness === 'codex' && backend.sendTextReliable
+        ? backend.sendTextReliable(id, out, managed.harness)
+        : backend.sendText(id, out)))
       if (sent) {
         if (managed.pendingContext) await patchSession(id, { pendingContext: null }).catch(() => {})
         return { ok: true, message: s.sessPrompted(id) }
@@ -5528,7 +5531,7 @@ export async function runStart(codeStart?: CodeStart): Promise<StartResult> {
   // ── settings (ST-01…ST-07): the same routes and preferences the web's Settings uses ──────────────
   const api = async (path: string, init: RequestInit = {}, ms = 8000): Promise<{ status: number; body: Record<string, unknown> | null }> => {
     try {
-      const r = await fetch(`http://127.0.0.1:${PORT}${path}`, { ...init, signal: AbortSignal.timeout(ms) })
+      const r = await fetch(`http://127.0.0.1:${PORT}${path}`, withAgentisticsRequest({ ...init, signal: AbortSignal.timeout(ms) }))
       const body = await r.json().catch(() => null) as Record<string, unknown> | null
       return { status: r.status, body }
     } catch {

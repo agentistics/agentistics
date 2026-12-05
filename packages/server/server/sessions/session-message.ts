@@ -81,7 +81,26 @@ export interface MessageDeps {
    * sender is still registered — `fechar-entregue` may end it right after this handback. Best effort; absent = nothing.
    */
   stampProvenance?: (senderId: string) => Promise<void>
+  /** Is the sender the leader of the target (the session whose team it is in)? Absent = nothing is queued. */
+  leads?: (senderId: string, target: FleetRowForGroups) => Promise<boolean>
+  /** Hold a notice for the target's next prompt. Absent = nothing is queued. */
+  queueNotice?: (target: FleetRowForGroups, notice: { header: string; body: string }) => Promise<void>
   now: () => number
+}
+
+/** Running with no turn in progress: a typed line would START one. Anything else goes the ordinary way. */
+const IDLE_STATES: ReadonlySet<string> = new Set(['waiting', 'idle', 'waiting-approval'])
+
+async function queueIfItCanWait(senderId: string, target: FleetRowForGroups, body: string, deps: MessageDeps): Promise<boolean> {
+  if (!deps.leads || !deps.queueNotice || !IDLE_STATES.has(target.state ?? '')) return false
+  try {
+    if (await deps.leads(senderId, target)) return false
+    // No instruction line here: it says "no reply to the user", and it would ride beside the user's prompt.
+    await deps.queueNotice(target, { header: messageHeader(senderId, 'notice'), body })
+    return true
+  } catch {
+    return false
+  }
 }
 
 export interface HandbackEvent { type: 'session.handback'; id: string; payload: { sessionId: string; to: string; at: string; taskId?: string; subtaskId?: string; text?: string; awaiting?: string } }
@@ -98,7 +117,7 @@ export function handbackFlowEvent(senderId: string, to: string, at: number, file
 }
 
 export type MessageReply =
-  | { ok: true; to: string; kind: MessageKind; delivered: true; message: string; mirrored: boolean; /** kind=notice: the thread opened for it on the sender's task. */ threadId?: string;/** FLUXO.AVISOS 8: read as one slice of a longer piece. */ intermediate?: boolean; /** S2a: the move to review was REFUSED (handback held): its code and what is missing. */ held?: { code: string; missing: string[] } }
+  | { ok: true; to: string; kind: MessageKind; delivered: boolean; /** kind=notice held for the idle target's next prompt. */ queued?: true; message: string; mirrored: boolean;/** kind=notice: the thread opened for it on the sender's task. */ threadId?: string;/** FLUXO.AVISOS 8: read as one slice of a longer piece. */ intermediate?: boolean; /** S2a: the move to review was REFUSED (handback held): its code and what is missing. */ held?: { code: string; missing: string[] } }
   | { ok: false; code: string; message: string; matches?: string[] }
 
 const MESSAGES: Record<string, string> = {
@@ -171,21 +190,29 @@ export async function sendSessionMessage(
   // chosen here — the thread is opened AFTER delivery, so the board never shows a notice nobody received.
   const planned: NoticeThreadRef | undefined = kind === 'notice' && filed.taskId ? { taskId: filed.taskId, threadId: newThreadId() } : undefined
 
-  const typed = kind === 'notice' ? `${body}\n${noticeInstruction(planned)}` : body
-  const sent = await deps.prompt(target.id, `${messageHeader(senderId, kind)}\n${typed}`, { from: senderId, kind })
-  if (!sent.ok) {
-    // Three different facts, three different answers: a dialog is open (nothing was typed — retry
-    // after it is answered), the pane is gone (a real end), or the keys went in and the submit could
-    // not be confirmed (the message may have arrived; the sender must look before it resends).
-    // `ended` is never said of a live session.
-    if (sent.failure === 'prompt') return fail('target_blocked')
-    if (sent.failure === 'unconfirmed') return fail('not_confirmed', sent.message)
-    return fail('not_delivered', sent.message)
+  // A notice from anyone but the target's own leader can wait: typed into an IDLE session it would open a
+  // whole turn. It is queued and rides in front of that session's next prompt (`notice-queue.ts`).
+  // A store that fails, or a leadership that cannot be read, falls back to typing it.
+  const queued = kind === 'notice' && await queueIfItCanWait(senderId, target, body, deps)
+  let sentMessage: string | undefined
+  if (!queued) {
+    const typed = kind === 'notice' ? `${body}\n${noticeInstruction(planned)}` : body
+    const sent = await deps.prompt(target.id, `${messageHeader(senderId, kind)}\n${typed}`, { from: senderId, kind })
+    if (!sent.ok) {
+      // Three different facts, three different answers: a dialog is open (nothing was typed — retry
+      // after it is answered), the pane is gone (a real end), or the keys went in and the submit could
+      // not be confirmed (the message may have arrived; the sender must look before it resends).
+      // `ended` is never said of a live session.
+      if (sent.failure === 'prompt') return fail('target_blocked')
+      if (sent.failure === 'unconfirmed') return fail('not_confirmed', sent.message)
+      return fail('not_delivered', sent.message)
+    }
+    sentMessage = sent.message
+    noteMessageTo(target.id, t, { from: senderId, kind })
   }
   lastSent.set(pair, t)
-  noteMessageTo(target.id, t, { from: senderId, kind })
 
-  // Delivered: now record the notice. A board refusal does not undo the delivery.
+  // Delivered or queued: now record the notice. A board refusal does not undo it.
   let noticeThread: NoticeThreadRef | undefined
   if (planned) {
     const res = await deps.comment(planned.taskId, {
@@ -227,7 +254,10 @@ export async function sendSessionMessage(
   if (kind === 'handback' && deps.handbackEvent) void deps.handbackEvent(handbackFlowEvent(senderId, target.id, t, filed, { text: body.slice(0, HANDBACK_TEXT_MAX), ...(eventAwaiting ? { awaiting: eventAwaiting } : {}) })).catch(() => {})
   const note = verdict.source === 'inferred' && verdict.marker ? ` ${intermediateNote(verdict.marker)}` : ''
   const heldNote = held ? ` Handback held: the piece stays where it was — ${held.held}` : ''
-  return { ok: true, to: target.id, kind, delivered: true, message: `${sent.message ?? 'Delivered.'}${note}${heldNote}`, mirrored, ...(noticeThread ? { threadId: noticeThread.threadId } : {}), ...(verdict.intermediate ? { intermediate: true } : {}), ...(held ? { held: { code: held.code, missing: held.missing } } : {}) }
+  const outcome = queued
+    ? { delivered: false, queued: true as const, message: 'Queued: the target is idle, so no turn was opened; it reads this in front of its next prompt.' }
+    : { delivered: true, message: `${sentMessage ?? 'Delivered.'}${note}${heldNote}` }
+  return { ok: true, to: target.id, kind, ...outcome, mirrored,...(noticeThread ? { threadId: noticeThread.threadId } : {}), ...(verdict.intermediate ? { intermediate: true } : {}), ...(held ? { held: { code: held.code, missing: held.missing } } : {}) }
 }
 
 export function messageStatus(out: MessageReply): number {
@@ -294,6 +324,18 @@ export async function defaultMessageDeps(): Promise<MessageDeps> {
       return engine()?.flows?.emit?.(event)
     },
     stampProvenance: async senderId => (await import('../delivery/host')).stampProvenanceOfSession(senderId),
+    leads: async (senderId, target) => {
+      const { readRegistry } = await import('./registry')
+      const { namesParent, currentLeaderId } = await import('./team-links')
+      const registry = await readRegistry()
+      const row = registry.find(m => m.id === target.id)
+      if (!row) return false
+      const sender = registry.find(m => m.id === senderId) ?? { id: senderId }
+      return namesParent(row, sender) || (!!row.parentSessionId && currentLeaderId(registry, row.parentSessionId) === senderId)
+    },
+    queueNotice: async (target, notice) => {
+      if (!await (await import('./registry')).queueSessionNotice(target.id, notice)) throw new Error('no registry row to hold the notice')
+    },
     now: () => Date.now(),
   }
 }

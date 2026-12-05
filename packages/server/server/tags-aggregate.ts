@@ -49,14 +49,15 @@ function topOf(values: (string | undefined | null)[]): string | null {
   return best
 }
 
-export function aggregateSessions(sessions: SessionMeta[]): TagAggregate {
+/** `anonymous` is the hidden historical spend: it counts in every AMOUNT and never as a session, harness or top value. */
+export function aggregateSessions(sessions: SessionMeta[], anonymous: SessionMeta[] = []): TagAggregate {
   let costUSD = 0
   let inputTokens = 0
   let outputTokens = 0
   let tokens: TokenBreakdown = EMPTY_TOKENS
   let unpriced = 0
   const costByHarness: Record<string, number> = {}
-  for (const s of sessions) {
+  for (const s of [...sessions, ...anonymous]) {
     const input = s.input_tokens ?? 0
     const output = s.output_tokens ?? 0
     inputTokens += input

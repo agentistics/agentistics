@@ -26,7 +26,7 @@ export function corsHeadersFor(
 ): Record<string, string> {
   const base: Record<string, string> = {
     'Access-Control-Allow-Methods': 'GET, PUT, POST, PATCH, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Agentistics-Request',
     'Access-Control-Max-Age': '600',
     Vary: 'Origin',
   }

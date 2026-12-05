@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react'
 import { format, parseISO } from 'date-fns'
-import type { HarnessId, Lang, SessionMeta } from '@agentistics/core'
-import { costCellText, fmt, fmtCost, formatModel, formatProjectName, sessionLabel } from '@agentistics/core'
+import type { HarnessId, HistoricalUsage, Lang, SessionMeta } from '@agentistics/core'
+import { anonymousUsageSession, costCellText, fmt, fmtCost, formatModel, formatProjectName, sessionLabel } from '@agentistics/core'
 import {
   hourProfile, lastActiveDay, rankHarnesses, rankModels, rankProjects, rankSessions, rankTools,
   sessionsOnDay, shareOf,
@@ -12,6 +12,8 @@ import { useIsMobile } from '../hooks/useIsMobile'
 
 interface Props {
   sessions: SessionMeta[]
+  /** Hidden historical spend (`derived.historicalUsage`): counted in the projects board's amounts. */
+  historicalUsage?: readonly HistoricalUsage[]
   lang: Lang
   currency: 'USD' | 'BRL'
   brlRate: number
@@ -264,7 +266,7 @@ function HoursCard({ sessions, dayLabel, daySessions, lang, help }: {
  * same scope as the KPI cards above them — including the empty case, where they say the scope is
  * empty rather than rendering six cards of zeroes.
  */
-export function TopBoards({ sessions, lang, currency, brlRate, onSelectSession }: Props) {
+export function TopBoards({ sessions, historicalUsage = [], lang, currency, brlRate, onSelectSession }: Props) {
   const pt = lang === 'pt'
   const l: 'en' | 'pt' = pt ? 'pt' : 'en'
   const isMobile = useIsMobile()
@@ -272,23 +274,28 @@ export function TopBoards({ sessions, lang, currency, brlRate, onSelectSession }
 
   const day = useMemo(() => lastActiveDay(sessions), [sessions])
   const daySessions = useMemo(() => sessionsOnDay(sessions, day), [sessions, day])
+  // Hidden spend on the same local day: amounts only, like the period board.
+  const dayHistorical = useMemo(
+    () => historicalUsage.filter(f => sessionsOnDay([anonymousUsageSession(f)], day).length > 0),
+    [historicalUsage, day],
+  )
   const byId = useMemo(() => new Map(sessions.map(s => [s.session_id, s])), [sessions])
 
   const label = (s: SessionMeta) => sessionLabel(s)
   const boards = useMemo(() => ({
     sessions: rankSessions(sessions, metric, label),
-    models: rankModels(sessions, metric),
+    models: rankModels(sessions, metric, 5, historicalUsage),
     harnesses: rankHarnesses(sessions, metric),
-    projects: rankProjects(sessions, metric),
+    projects: rankProjects(sessions, metric, 5, historicalUsage),
     tools: rankTools(sessions),
-  }), [sessions, metric])
+  }), [sessions, metric, historicalUsage])
   const dayBoards = useMemo(() => ({
     sessions: rankSessions(daySessions, metric, label, 1),
-    models: rankModels(daySessions, metric, 1),
+    models: rankModels(daySessions, metric, 1, dayHistorical),
     harnesses: rankHarnesses(daySessions, metric, 1),
-    projects: rankProjects(daySessions, metric, 1),
+    projects: rankProjects(daySessions, metric, 1, dayHistorical),
     tools: rankTools(daySessions, 1),
-  }), [daySessions, metric])
+  }), [daySessions, metric, dayHistorical])
 
   // An unpriced row prints "not recorded", never a 0; a partly priced one keeps its priced figure + the marker.
   const costCell = (e: Leader): string => costCellText(e.cost, e.unpriced, e.tokens, l, usd => fmtCost(usd, currency, brlRate))

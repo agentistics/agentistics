@@ -34,10 +34,9 @@ import { attachmentRoom, MAX_ATTACHMENTS, planPaste } from '../../lib/pastePlan'
 import { Field, inputStyle } from './formBits'
 import { ModePicker, NoQuestionsWarning } from './ModePicker'
 import { PillPicker } from './PillPicker'
-import { CANONICAL_MODE_TEXT, type CanonicalMode } from '@agentistics/core'
+import { CANONICAL_MODE_TEXT, findModel, type CanonicalMode } from '@agentistics/core'
 import { HarnessPicker, withMissingHarnesses } from './HarnessPicker'
 import { HarnessInstallDialog } from '../HarnessInstallDialog'
-import { HarnessUninstallDialog, UninstallButton } from '../HarnessUninstallDialog'
 import { ModelSelect, ModelId } from './ModelSelect'
 import { EffortPicker } from './EffortPicker'
 import { ProjectPicker } from './ProjectPicker'
@@ -48,6 +47,8 @@ import { CREATE_URL, NATIVE_HARNESS_ID, createBody, filingSentence, messagesUrl,
 import { useIsMobile } from '../../hooks/useIsMobile'
 import { clearWizard, orphanWizard, readWizardSnapshot, saveWizardSnapshot } from '../../lib/newSessionWizardStore'
 import { HarnessMark } from './HarnessMark'
+import { readLastChoice, rememberLastChoice, usableLastChoice } from '../../lib/lastSessionChoice'
+import { offeredDefaultModel, setDefaultModel, useDefaultModels } from '../../lib/defaultModels'
 import { TaskPicker } from '../tasks/TaskPicker'
 import { boardCopy } from '../tasks/copy'
 import { useFleet } from '../../lib/fleet'
@@ -136,6 +137,9 @@ export function NewSessionModal({
   lang, onClose: closeProp, onStarted: startedProp, initialTask, initialTaskId, initialSubtaskId, initialPreset,
 }: NewSessionModalProps) {
   const pt = lang === 'pt'
+  const defaultModels = useDefaultModels()
+  const defaultApplied = useRef('')
+  const modelPicked = useRef(false)
   const planSnap = usePlanLimits()
   // The wizard survives a layout swap (desktop list <-> mobile list) — see `newSessionWizardStore`.
   // Only the plain "+ new" wizard persists; one opened from a preset or a task carries its own seed.
@@ -155,7 +159,7 @@ export function NewSessionModal({
    * provider is its own answer on the first step; see `lib/nativeSession.ts`.
    */
   const { nativeRuntime } = useEngineCaps()
-  const { harnesses: chatHarnesses, reload: reloadChatHarnesses } = useChatHarnesses(true)
+  const { harnesses: chatHarnesses } = useChatHarnesses(true)
   const [nativeProvider, setNativeProvider] = useState(restored?.nativeProvider ?? '')
   const [providerOpen, setProviderOpen] = useState(false)
   const nativeOptions = useNativeProviders(nativeRuntime === true, nativeProvider, lang)
@@ -173,16 +177,29 @@ export function NewSessionModal({
   const [dirty, setDirty] = useState(restored?.dirty ?? false)
   // A harness missing on this machine is listed greyed with Install; this is that flow's target.
   const [installing, setInstalling] = useState<string | null>(null)
-  const [uninstalling, setUninstalling] = useState<{ id: string; label: string } | null>(null)
   const [confirmClose, setConfirmClose] = useState(false)
   // Prefer a PRESET's own harness when this machine can actually start it; otherwise pre-select the
   // only assistant there is — a one-item picker is a question with one answer. Runs whenever the
   // list changes rather than only once, so a slow first fetch still resolves it the moment it lands.
+  // Step 1 only: the LAST session the person created seeds the assistant, provider, model, effort and
+  // mode — once, and only when nothing more specific (a restored wizard, a preset) already chose.
+  // Every other answer, and the title, starts empty. An assistant no longer offered falls through.
+  const lastApplied = useRef(false)
   useEffect(() => {
     if (harnesses === null) return
+    const last = !restored && !initialPreset?.harness && !lastApplied.current
+      ? usableLastChoice(readLastChoice(), harnesses) : null
+    if (last) {
+      lastApplied.current = true
+      if (last.nativeProvider) setNativeProvider(last.nativeProvider)
+      if (last.model && !initialPreset?.model) setModel(last.model)
+      if (last.effort && !initialPreset?.effort) setEffort(last.effort)
+      if (last.mode !== 'default') { setMode(last.mode); setModePicked(true) }
+    }
     setHarness(h => h
       ?? (restored?.harnessId ? harnesses.find(x => x.id === restored.harnessId) ?? null : null)
       ?? (initialPreset?.harness ? harnesses.find(x => x.id === initialPreset.harness) ?? null : null)
+      ?? (last ? harnesses.find(x => x.id === last.harnessId) ?? null : null)
       ?? (harnesses.length === 1 ? harnesses[0]! : null))
   }, [harnesses])
   const [cwd, setCwd] = useState(restored?.cwd ?? '')
@@ -342,11 +359,17 @@ export function NewSessionModal({
   useEffect(() => {
     // The native harness takes a typed id (its provider's list is only what the endpoint publishes),
     // so a typed model survives its list arriving.
-    setModel(m => (wizardHarness && (wizardHarness.models.some(x => x.id === m) || (wizardHarness.id === NATIVE_HARNESS_ID && wizardHarness.modelFreeText))) ? m : '')
+    const offeredStar = wizardHarness ? offeredDefaultModel(defaultModels, wizardHarness.id, wizardHarness.models) : ''
+    const key = wizardHarness ? `${wizardHarness.id}:${isNative ? nativeProvider : ''}:${offeredStar}` : ''
+    const applyDefault = key !== defaultApplied.current && !!wizardHarness?.models.length
+    if (applyDefault) defaultApplied.current = key
+    const starred = wizardHarness && applyDefault && !modelPicked.current && !restored && !initialPreset?.model
+      ? offeredStar : ''
+    setModel(m => starred || ((wizardHarness && (findModel(wizardHarness.models, m) || (wizardHarness.id === NATIVE_HARNESS_ID && wizardHarness.modelFreeText))) ? m : ''))
     setEffort(e => (wizardHarness && wizardHarness.efforts.includes(e)) ? e : '')
     // A mode the NEW assistant cannot start in falls back to its default — never sent to be refused.
     setMode(m => (wizardHarness?.modes?.includes(m) ? m : 'default'))
-  }, [wizardHarness])
+  }, [wizardHarness, nativeProvider, defaultModels])
   /** AUTONOMOUS MODE: the mode this session will start in because autonomous mode is on and none was picked. */
   const modeFromAutonomous = !modePicked && mode === 'default' && (awayOn || awayGlobal.active)
   const effectiveMode: CanonicalMode = modeFromAutonomous && wizardHarness?.modes?.includes('no-questions') ? 'no-questions' : mode
@@ -441,7 +464,7 @@ export function NewSessionModal({
       const body = new FormData()
       body.append('file', file)
       try {
-        const res = await fetch(`/api/fleet/attach?lang=${lang}`, { method: 'POST', body })
+        const res = await fetch(`/api/fleet/attach?lang=${lang}`, { method: 'POST', headers: { 'X-Agentistics-Request': '1' }, body })
         const json = await res.json() as { ok: boolean; path?: string; name?: string; message?: string }
         if (json.ok && json.path && json.name) {
           setAttachments(a => [...a, { name: json.name!, path: json.path! }])
@@ -599,6 +622,15 @@ export function NewSessionModal({
     return created ? { taskId: created.id } : null
   }
 
+  /** The person's create succeeded: remember step 1 for next time (the only writer of that choice). */
+  function remember(): void {
+    if (!harness) return
+    rememberLastChoice({
+      harnessId: harness.id, nativeProvider: isNative ? nativeProvider : '', model, effort,
+      mode: modePicked ? mode : 'default',
+    })
+  }
+
   async function startNative() {
     setBusy(true)
     setNotice(null)
@@ -633,6 +665,7 @@ export function NewSessionModal({
           pushNotification({ type: 'warning', code: 'sessions.native_first_message', meta: { note: body?.sentence ?? refusalSentence(body, res.status, lang) } })
         }
       }
+      remember()
       const unfiled = filingSentence(json.filing, lang)
       if (unfiled) pushNotification({ type: 'warning', code: 'sessions.native_unfiled', meta: { note: unfiled } })
       setBusy(false)
@@ -699,6 +732,7 @@ export function NewSessionModal({
         // Forced through despite the budget — surfaced through the persisted notification store
         // (never silently), the same "already-localized sentence, meta-carried" pattern
         // `hardware.pressure` uses for its own server-computed sentence.
+        remember()
         const note = forcedNote(json)
         if (note) pushNotification({ type: 'success', code: 'sessions.forced_start', meta: { note } })
         // Still `busy` — the button keeps saying it is working, because it is.
@@ -896,25 +930,16 @@ export function NewSessionModal({
               lang={lang}
               harnesses={pickerHarnesses}
               value={harness?.id ?? ''}
-              onChange={id => { setHarness(harnesses?.find(h => h.id === id) ?? null); setDirty(true) }}
+              onChange={id => { modelPicked.current = false; setHarness(harnesses?.find(h => h.id === id) ?? null); setDirty(true) }}
               {...(unavailable ? { notice: unavailable } : {})}
               {...(retryable ? { onRetry: retry } : {})}
               onInstall={id => setInstalling(id)}
               planLimits={planSnap.limits}
               now={planSnap.now}
             />
-            {harness && chatHarnesses.some(h => h.id === harness.id && h.installed && h.canInstall) && (
-              <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 8 }}>
-                <UninstallButton pt={pt} label={chatHarnesses.find(h => h.id === harness.id)?.label ?? harness.label} named onClick={() => setUninstalling({ id: harness.id, label: chatHarnesses.find(h => h.id === harness.id)?.label ?? harness.label })} />
-              </div>
-            )}
+            {/* No uninstall here (owner, 30/11): removing an assistant is not part of starting a
+                session. It lives in Settings → Assistants (`HarnessesSettings.tsx`). */}
           </Field>
-          <HarnessUninstallDialog
-            target={uninstalling}
-            pt={pt}
-            onClose={() => setUninstalling(null)}
-            onDone={() => { setHarness(null); setModel(''); reloadChatHarnesses(); retry() }}
-          />
           <HarnessInstallDialog
             target={installing ? { id: installing, label: chatHarnesses.find(h => h.id === installing)?.label ?? harnesses?.find(h => h.id === installing)?.label ?? installing } : null}
             pt={pt}
@@ -932,7 +957,7 @@ export function NewSessionModal({
                 open={providerOpen}
                 onOpenChange={setProviderOpen}
                 value={nativeProvider}
-                onChange={id => { setNativeProvider(id); setModel(''); setDirty(true) }}
+                onChange={id => { modelPicked.current = false; setNativeProvider(id); setModel(''); setDirty(true) }}
                 ariaLabel={pt ? 'Provedor' : 'Provider'}
                 options={nativeOptions.providers ?? []}
                 unsetLabel={nativeOptions.providers === null ? (pt ? 'Carregando…' : 'Loading…') : (pt ? 'Nenhum' : 'None')}
@@ -968,10 +993,13 @@ export function NewSessionModal({
                 open={modelOpen}
                 onOpenChange={setModelOpen}
                 value={model}
-                onChange={v => { setModel(v); setDirty(true) }}
+                onChange={v => { modelPicked.current = true; setModel(v); setDirty(true) }}
                 options={wizardHarness!.models}
                 unsetLabel={modelUnset}
                 freeText={wizardHarness!.modelFreeText === true}
+                defaultModel={defaultModels[wizardHarness!.id] ?? ''}
+                onDefaultChange={id => setDefaultModel(wizardHarness!.id, id)}
+                assistantLabel={harness!.label}
               />
             </Field>
           )}

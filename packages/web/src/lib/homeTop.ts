@@ -24,8 +24,8 @@
  */
 
 import { format, parseISO } from 'date-fns'
-import type { SurfaceHarnessId, SessionMeta } from '@agentistics/core'
-import { costState as coreCostState, type CostState, canonicalProjectPath, sessionCostUSD, sessionModelUsage, calcCost, unpricedTokens, sessionTokenTotal, totalTokens, usageTokens } from '@agentistics/core'
+import type { SurfaceHarnessId, SessionMeta, HistoricalUsage } from '@agentistics/core'
+import { anonymousUsageSession, costState as coreCostState, type CostState, canonicalProjectPath, sessionCostUSD, sessionModelUsage, calcCost, unpricedTokens, sessionTokenTotal, totalTokens, usageTokens } from '@agentistics/core'
 
 /** What a board is ranked by. The same three `topUsage.ts` offers, and for the same reason. */
 export type TopMetric = 'cost' | 'tokens' | 'sessions'
@@ -147,10 +147,16 @@ export function rankSessions(
  * with its subagent children folded in runs Opus and Gemini Flash) and filing all of it under one
  * label hands the cheap model the expensive one's spend.
  */
-export function rankModels(sessions: readonly SessionMeta[], metric: TopMetric, limit = 5): Board {
+export function rankModels(
+  sessions: readonly SessionMeta[],
+  metric: TopMetric,
+  limit = 5,
+  /** Hidden historical spend: added to its MODEL's amounts, never counted as a session (see `rankProjects`). */
+  historicalUsage: readonly HistoricalUsage[] = [],
+): Board {
   const acc = new Map<string, Leader>()
-  for (const s of sessions) {
-    if (s.tokens_unavailable) continue
+  const add = (s: SessionMeta, countsAsSession: number) => {
+    if (s.tokens_unavailable) return
     for (const [model, usage] of sessionModelUsage(s)) {
       if (!model) continue
       const e = acc.get(model) ?? blank(model)
@@ -158,10 +164,12 @@ export function rankModels(sessions: readonly SessionMeta[], metric: TopMetric, 
       e.tokens += totalTokens(usageTokens(usage))
       e.unpriced += unpricedTokens([[model, usage]])
       // A session that used both models really did touch both, so it counts once for each.
-      e.sessions += 1
+      e.sessions += countsAsSession
       acc.set(model, e)
     }
   }
+  for (const s of sessions) add(s, 1)
+  for (const fact of historicalUsage) add(anonymousUsageSession(fact), 0)
   return finish(acc, metric, limit)
 }
 
@@ -180,19 +188,31 @@ export function rankHarnesses(sessions: readonly SessionMeta[], metric: TopMetri
   return finish(acc, metric, limit)
 }
 
-export function rankProjects(sessions: readonly SessionMeta[], metric: TopMetric, limit = 5): Board {
+export function rankProjects(
+  sessions: readonly SessionMeta[],
+  metric: TopMetric,
+  limit = 5,
+  /**
+   * Hidden historical spend (a disabled harness's rows, removed from the list but not from the
+   * totals). It adds to a PROJECT's amounts and never counts as a session — the same rule as the
+   * /top page's `rankTop`, so the home board and the page agree with the global total.
+   */
+  historicalUsage: readonly HistoricalUsage[] = [],
+): Board {
   const acc = new Map<string, Leader>()
-  for (const s of sessions) {
-    if (s.tokens_unavailable) continue
+  const add = (s: SessionMeta, countsAsSession: number) => {
+    if (s.tokens_unavailable) return
     const key = canonicalProjectPath(s.project_path ?? '')
-    if (!key) continue
+    if (!key) return
     const e = acc.get(key) ?? blank(key)
     e.cost += sessionCostUSD(s) ?? 0
     e.tokens += sessionTokenTotal(s) ?? 0
     e.unpriced += unpricedTokens(s)
-    e.sessions += 1
+    e.sessions += countsAsSession
     acc.set(key, e)
   }
+  for (const s of sessions) add(s, 1)
+  for (const fact of historicalUsage) add(anonymousUsageSession(fact), 0)
   return finish(acc, metric, limit)
 }
 

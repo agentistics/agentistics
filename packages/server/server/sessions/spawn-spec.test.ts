@@ -1,3 +1,4 @@
+import { modelsFor } from '@agentistics/core'
 import { describe, expect, it, test } from 'bun:test'
 import { HARNESS_ORDER, SPAWN_SPECS_MODEL_IDS, type CanonicalMode, type HarnessId } from '@agentistics/core'
 import { harnessSpawnability } from './harness-spawnable'
@@ -32,10 +33,11 @@ describe('SPAWN_SPECS', () => {
     // it. Every list below was read back from that tool on 2026-09-02 (versions and the exact
     // commands are recorded per harness in spawn-spec.ts); the EMPTY ones are the harnesses whose
     // CLI publishes no list at all, and empty is what makes the picker absent instead of wrong.
-    expect(SPAWN_SPECS.claude?.modelSuggestions).toEqual(['fable', 'opus', 'sonnet', 'haiku'])
+    expect(SPAWN_SPECS.claude?.modelSuggestions).toEqual(modelsFor('claude').map(m => m.id))
+    expect(SPAWN_SPECS.codex?.modelSuggestions).toEqual(modelsFor('codex').map(m => m.id))
     expect(SPAWN_SPECS.copilot?.modelSuggestions).toEqual(['auto'])
     expect(SPAWN_SPECS.antigravity?.modelSuggestions).toContain('gemini-3.6-flash-high')
-    for (const id of ['codex', 'gemini', 'kimi'] as const) {
+    for (const id of ['gemini', 'kimi'] as const) {
       expect(SPAWN_SPECS[id]?.modelSuggestions).toEqual([])
     }
   })

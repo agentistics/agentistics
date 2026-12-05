@@ -10,9 +10,10 @@ import { findHarnessBinary, harnessSearchPath } from './sessions/user-path'
 import { AGENTISTICS_DATA_DIR } from './config'
 import { defaultClaudeConfigDir } from './default-claude-root'
 import { SERVICES, type Services } from './runtime-profile'
+import { claudeProbeNote } from './claude-probe'
 
 export type LoginKind = 'paste' | 'device'
-export type LoginError = 'login_unavailable' | 'login_timeout' | 'login_failed' | 'plaintext_refused' | 'invalid_code' | 'keychain_unreadable' | 'login_not_saved' | 'login_unreadable'
+export type LoginError = 'login_unavailable' | 'login_timeout' | 'login_failed' | 'plaintext_refused' | 'invalid_code' | 'keychain_unreadable' | 'login_not_saved' | 'login_unreadable' | 'auth_override'
 export interface LoginInfo { kind: LoginKind; url: string; code?: string; expiresAt: number; error?: 'invalid_code' }
 interface LoginAdapter { argv: string[]; kind: LoginKind; pty: boolean; hosts: readonly string[]; path: RegExp }
 // @harness-adapters-only: login protocols are facts of each vendor CLI, not a preferred assistant.
@@ -34,7 +35,8 @@ export const LOGIN_MESSAGES: Record<LoginError, string> = {
   invalid_code: 'Enter the authorization code shown by the sign-in page.',
   keychain_unreadable: 'macOS did not let agentistics read the Claude login it just saved. Open Keychain Access, find the "Claude Code-credentials" item for this account and allow access, or sign in again and choose "Always Allow" when macOS asks.',
   login_not_saved: 'The sign-in finished, but the login was not saved on this computer. Try again; if it repeats, sign in once in a terminal with `claude auth login`.',
-  login_unreadable: 'Claude signed in, but agentistics could not read the login on this Mac. Verify again; no new code is needed.',
+  auth_override: 'The sign-in finished, but another authentication takes precedence over the account login in Claude’s settings (an apiKeyHelper or an Anthropic key or token). Remove it and sign in again.',
+  login_unreadable: 'Claude signed in, but agentistics could not read the login on this Mac. Verify again; no new code is needed. If it repeats, run `security unlock-keychain` in Terminal first.',
 }
 export class LoginFailure extends Error {
   constructor(readonly reason: LoginError, readonly detail?: string) { super(LOGIN_MESSAGES[reason]) }
@@ -123,6 +125,8 @@ export interface LoginOptions {
    * be known (macOS: is the keychain item there?). `undefined` keeps `login_failed`.
    */
   diagnose?: (req: LoginRequest) => Promise<LoginError | undefined>
+  /** What the last identity probe of this root answered, for the failure's detail. */
+  probeNote?: (root: string) => string | undefined
   /** Where a failed sign-in's (masked) CLI screen is recorded. */
   log?: (line: string) => void
   now?: () => number
@@ -155,8 +159,11 @@ export async function startAccountLogin(req: LoginRequest, onFailure: (reason: L
     if (diagnosable && hasSubmitted) diagnosis = await (opts.diagnose ?? diagnoseLogin)(req).catch(() => undefined)
     if (diagnosis) reason = diagnosis === 'login_not_saved' || diagnosis === 'keychain_unreadable' ? 'login_unreadable' : diagnosis
     if (stopped) return
+    // Only what was observed: the diagnosis sees the ITEM, never whether it can be read; the probe
+    // note is what `claude` itself answered about the login.
+    const observed = diagnosis === 'login_not_saved' ? 'the Claude keychain item was absent' : diagnosis === 'keychain_unreadable' ? 'the Claude keychain item is there' : undefined
     const detail = hasSubmitted
-      ? [diagnosis === 'login_not_saved' ? 'the Claude keychain item was absent' : diagnosis === 'keychain_unreadable' ? 'the Claude keychain item was present but unreadable' : undefined, loginScreenSaid(lastScreen, secrets)].filter(Boolean).join('; ') || undefined
+      ? [observed, observed ? (opts.probeNote ?? claudeProbeNote)(req.root) : undefined, loginScreenSaid(lastScreen, secrets)].filter(Boolean).join('; ') || undefined
       : undefined
     if (hasSubmitted) log(`[account-login] ${req.harness} sign-in ${why ?? reason}; the CLI screen said: ${detail ?? '(nothing)'}`)
     try { await stop(reason); await onFailure(reason, detail) } finally { rejectReady(new LoginFailure(reason, detail)) }
@@ -368,6 +375,11 @@ export async function tmux(args: string[], input?: string, missingOkay = false, 
   return out
 }
 
+/** The Claude config dir a probe reads: the account root, or the default one beside the data dir. */
+function probeConfigDir(root: string | null): string | undefined {
+  return root ?? defaultClaudeConfigDir(process.env, AGENTISTICS_DATA_DIR)
+}
+
 /**
  * Run a non-interactive Claude command in the same clean tmux/socket boundary as login.
  * macOS keychain visibility is tied to that process/session boundary, so a direct child of the
@@ -384,7 +396,7 @@ export async function runClaudeInLoginContext(
   if (!executable) return { stdout: '', code: 127 }
   const name = `account-probe-${randomBytes(6).toString('hex')}`
   const probeRoot = root ?? await mkdtemp(join(tmpdir(), 'agentistics-claude-probe-'))
-  const configDir = root ?? defaultClaudeConfigDir(process.env, AGENTISTICS_DATA_DIR)
+  const configDir = probeConfigDir(root)
   const { bin, env } = await makeLoginEnvironment(probeRoot, configDir ? { CLAUDE_CONFIG_DIR: configDir } : {}, `.${name}-bin`)
   // Keep the pane alive briefly after the command exits. A very fast fake/real CLI can disappear
   // between new-session and set-option; preserving the original exit status keeps diagnosis exact.
@@ -417,11 +429,35 @@ export async function runClaudeInLoginContext(
     if (root === null) await rm(probeRoot, { recursive: true, force: true }).catch(() => {})
   }
 }
-async function runClaudeDirect(executable: string, argv: string[], env: Record<string, string>): Promise<{ stdout: string; code: number }> {
-  return await new Promise(resolve => execFile(executable, argv.slice(1), { env, timeout: 15_000, maxBuffer: 64 * 1024 }, (error, stdout) => {
-    const status = error && typeof error === 'object' && 'status' in error && typeof error.status === 'number' ? error.status : error ? 127 : 0
-    resolve({ stdout, code: status })
-  }))
+/** Probe budget: past it the CLI is killed with SIGKILL (a SIGTERM can be ignored) and the probe answers 124 anyway. */
+export const CLAUDE_PROBE_TIMEOUT_MS = 15_000
+async function runClaudeDirect(executable: string, argv: string[], env: Record<string, string>, timeoutMs = CLAUDE_PROBE_TIMEOUT_MS): Promise<{ stdout: string; code: number }> {
+  return await new Promise(resolve => {
+    let done = false
+    const finish = (r: { stdout: string; code: number }) => { if (!done) { done = true; clearTimeout(hard); resolve(r) } }
+    const child = execFile(executable, argv.slice(1), { env, timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer: 64 * 1024 }, (error, stdout) => {
+      // `execFile` puts the exit status in `code` (a string there means it never ran); a kill is the timeout.
+      const status = !error ? 0 : typeof error.code === 'number' ? error.code : error.killed ? 124 : 127
+      finish({ stdout, code: status })
+    })
+    // Backstop (QA Codex 03/12): even if the kill does not end the wait, the probe never holds its slot past the budget.
+    const hard = setTimeout(() => { try { child.kill('SIGKILL') } catch {} finish({ stdout: '', code: 124 }) }, timeoutMs + 1_000)
+  })
+}
+/**
+ * The same non-interactive Claude command with the same clean environment, as a direct child of this
+ * server — the other side of the process boundary `runClaudeInLoginContext` asks from.
+ */
+export async function runClaudeOutsideTmux(root: string | null, argv: string[], timeoutMs = CLAUDE_PROBE_TIMEOUT_MS): Promise<{ stdout: string; code: number }> {
+  const executable = await resolveExecutable(argv[0]!)
+  if (!executable) return { stdout: '', code: 127 }
+  const probeRoot = root ?? await mkdtemp(join(tmpdir(), 'agentistics-claude-probe-'))
+  const configDir = probeConfigDir(root)
+  const { bin, env } = await makeLoginEnvironment(probeRoot, configDir ? { CLAUDE_CONFIG_DIR: configDir } : {}, `.account-probe-${randomBytes(6).toString('hex')}-bin`)
+  try { return await runClaudeDirect(executable, argv, env, timeoutMs) } finally {
+    await rm(bin, { recursive: true, force: true }).catch(() => {})
+    if (root === null) await rm(probeRoot, { recursive: true, force: true }).catch(() => {})
+  }
 }
 async function resolveExecutable(name: string): Promise<string | undefined> {
   if (name.includes('/')) return await Bun.file(name).exists() ? name : undefined

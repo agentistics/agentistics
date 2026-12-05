@@ -13,6 +13,8 @@
  * **Absent reads as OFF**: with the preference unset or false and no variable, nothing changes.
  */
 
+import { nativeHarnessVisible } from './types'
+
 export interface ExperimentalFeature {
   /** Stable id, used by the CLI and the API. */
   id: string
@@ -250,4 +252,15 @@ export function applyAutonomousFlows(active: boolean, env: Env): boolean {
   else env.AGENTISTICS_FLOWS = prior
   delete env[AUTONOMOUS_FLOWS_PRIOR_ENV]
   return true
+}
+
+/** The feature that IS the native runtime: it exists only while the central native-harness switch is on. */
+export const NATIVE_RUNTIME_FEATURE_ID = 'provider'
+
+/**
+ * The rows a SURFACE may list. While the central native switch is OFF the native runtime is not
+ * announced at all (no row, no variable name, no on/switchable state) — owner, 2026-12-01.
+ */
+export function surfacedExperimental<T extends { id: string }>(rows: readonly T[]): T[] {
+  return nativeHarnessVisible(true) ? [...rows] : rows.filter(r => r.id !== NATIVE_RUNTIME_FEATURE_ID)
 }

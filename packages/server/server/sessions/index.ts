@@ -162,6 +162,7 @@ export async function resolveBackend(): Promise<SessionBackend> {
       },
       // F2.0b — a structured child runs under a relay that outlives this process (`structured-durable.ts`).
       durable: (await import('./structured-durable')).defaultDurableStore(),
+      modelOf: async id => (await import('./model-record')).recordedModelOf(id),
       async conversationOf(id) {
         const row = (await (await import('./registry')).readRegistry()).find(r => r.id === id)
         return row?.conversationId ?? null

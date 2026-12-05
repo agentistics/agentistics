@@ -55,6 +55,41 @@ test('flagged send creates one complete subtask and linked pedido, even after re
   expect(live.deliveries.find(p => p.subtaskId === book.subtasks[0]!.id)).toMatchObject({ stage: 'queue', priority: 'high' })
 })
 
+test('the switch alone ({}): unstated columns get defaults, are flagged for the leader, and a due day always exists', async () => {
+  const x = await world()
+  const bare = { ...request, messageId: 'msg-bare', text: 'Fix the calendar', asTask: {} }
+  const out = await registerComposerTask(bare, 'pt', { ...x.d, estimateDue: () => '2026-11-16' })
+  expect(out.ok).toBe(true)
+  const s = (await x.store.read()).subtasks[0]!
+  expect(s).toMatchObject({ priority: 'medium', dueDate: '2026-11-16', dueEstimated: true, triage: ['priority', 'dueDate'] })
+  if (!out.ok) throw new Error('unreachable')
+  expect(out.note).toContain('Líder')
+  expect(out.note).toContain(`agentistics_task_subtask (id ${s.id}`)
+  // Survives a restart (the store's read whitelist keeps it).
+  expect((await createTaskStore(x.file).read()).subtasks[0]!.triage).toEqual(['priority', 'dueDate'])
+  // The leader settles one column at a time; the list disappears when nothing is left.
+  const { settleTriage } = await import('../sessions/task-model')
+  expect(settleTriage(s.triage, { priority: true, dueDate: false })).toEqual(['dueDate'])
+  expect(settleTriage(['dueDate'], { priority: false, dueDate: true })).toBeUndefined()
+  expect(settleTriage(undefined, { priority: true, dueDate: true })).toBeUndefined()
+})
+
+test('what the message states is kept and leaves nothing to triage; no estimator still dates the piece', async () => {
+  const x = await world()
+  const stated = { ...request, messageId: 'msg-stated', text: 'Urgente: corrigir o login até 12/11', asTask: {} }
+  const out = await registerComposerTask(stated, 'en', x.d)
+  expect(out.ok).toBe(true)
+  const s = (await x.store.read()).subtasks[0]!
+  expect(s.priority).toBe('urgent'); expect(s.dueDate).toBe('2026-11-12')
+  expect(s.triage).toBeUndefined(); expect(s.dueEstimated).toBeUndefined()
+  if (!out.ok) throw new Error('unreachable')
+  expect(out.note).toBe('Registered as task: Urgente: corrigir o login até 12/11')
+  // Priority stated, date silent, no estimator injected: a week out on the BRT calendar, flagged.
+  const y = await world()
+  await registerComposerTask({ ...request, messageId: 'msg-half', text: 'prioridade baixa: limpar logs', asTask: {} }, 'en', y.d)
+  expect((await y.store.read()).subtasks[0]).toMatchObject({ priority: 'low', dueDate: '2026-11-16', dueEstimated: true, triage: ['dueDate'] })
+})
+
 test('concurrent registrations are insert-if-absent under the real board lock', async () => {
   const x = await world()
   await Promise.all(Array.from({ length: 4 }, () => registerComposerTask(request, 'en', x.d)))

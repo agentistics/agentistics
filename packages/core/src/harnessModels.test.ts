@@ -3,10 +3,13 @@ import { HARNESS_MODELS, modelLabel, modelsFor } from './harnessModels'
 import { SPAWN_SPECS_MODEL_IDS } from './harnessModels'
 
 describe('HARNESS_MODELS', () => {
-  it('gives claude the four aliases its CLI accepts, with the names it prints', () => {
-    expect(modelsFor('claude').map(m => m.id)).toEqual(['fable', 'opus', 'sonnet', 'haiku'])
-    expect(modelLabel('claude', 'opus')).toBe('Opus 5')
-    expect(modelLabel('claude', 'haiku')).toBe('Haiku 4.5')
+  it('gives claude the aliases, labelled with their target, and every full id', () => {
+    const ids = modelsFor('claude').map(m => m.id)
+    expect(ids.slice(0, 4)).toEqual(['fable', 'opus', 'sonnet', 'haiku'])
+    expect(ids.filter(i => i.startsWith('claude-'))).toHaveLength(13)
+    expect(modelLabel('claude', 'opus')).toBe('Opus 5.5')
+    expect(modelLabel('claude', 'haiku')).toBe('Haiku 5.5')
+    expect(modelLabel('claude', 'claude-opus-4-8')).toBe('Opus 4.8')
   })
 
   it('carries provenance on every entry — a pair with no source may not exist', () => {
@@ -37,7 +40,6 @@ describe('HARNESS_MODELS', () => {
   it('has no entry for a harness whose CLI publishes no list', () => {
     // Re-measured 2026-09-04 against codex-cli 0.113.0, gemini 0.55.1 and kimi 0.38.0: none of
     // the three names a model anywhere in its own output. See the comments beside each entry.
-    expect(modelsFor('codex')).toEqual([])
     expect(modelsFor('gemini')).toEqual([])
     expect(modelsFor('kimi')).toEqual([])
   })
@@ -48,6 +50,7 @@ describe('HARNESS_MODELS', () => {
   })
 
   it('exports exactly the ids the spawn specs accept, so one list feeds both surfaces', () => {
-    expect(SPAWN_SPECS_MODEL_IDS.claude).toEqual(['fable', 'opus', 'sonnet', 'haiku'])
+    expect(SPAWN_SPECS_MODEL_IDS.claude).toEqual(modelsFor('claude').map(m => m.id))
+    expect(SPAWN_SPECS_MODEL_IDS.codex).toHaveLength(6)
   })
 })

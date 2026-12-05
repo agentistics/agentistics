@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { validComposerTask } from '@agentistics/core'
+import { composerTaskHints, validComposerTask, type ComposerTaskPriority } from '@agentistics/core'
 import type { Subtask } from '../sessions/task-model'
 import { flowContext, unattributedContext } from '../delivery/guard'
 import type { TaskStore } from '../sessions/task-store'
@@ -16,9 +16,11 @@ export interface ComposerTaskDeps {
   pedido?(id: string, taskId: string): Promise<{ id: string; taskId?: string; state: string; linkedSubtaskIds: string[] } | undefined>
   sleep?(ms: number): Promise<void>
   now(): number
+  /** The board's estimated due day (yyyy-MM-dd) for a request whose message named none. */
+  estimateDue?(): string | Promise<string>
 }
 type Request = { id: string; text?: string; messageId?: string; asTask?: unknown; action?: unknown; session?: unknown; callerVerified?: unknown }
-export type ComposerTaskResult = { ok: true; subtask: Subtask; note: string } | { ok: false; message: string }
+export type ComposerTaskResult = { ok: true; subtask: Subtask; note: string; /** The short sentence the PERSON reads (toast); `note` is what the session is told. */ ownerNote: string } | { ok: false; message: string }
 
 // Forecast: none is stored here. buildLive runs resolvePieceForecast over every open piece (a queued one gets the
 // bootstrap/general interval, flagged queueTimeUnknown), so the registered subtask carries its server forecast on read.
@@ -49,7 +51,7 @@ async function serialised<T>(key: string, fn: () => Promise<T>): Promise<T> {
 async function registerOnce(req: Request, lang: 'pt' | 'en', d: ComposerTaskDeps): Promise<ComposerTaskResult> {
   const pt = lang === 'pt'
   if (!isOwnerComposerRequest(req) || !validComposerTask(req.asTask) || typeof req.messageId !== 'string' || !/^[\w-]{1,120}$/.test(req.messageId) || !req.text?.trim()) {
-    return { ok: false, message: pt ? 'Informe a mensagem, sua identificação, prioridade e um prazo válido opcional.' : 'Provide the message, its id, a priority and an optional valid due date.' }
+    return { ok: false, message: pt ? 'Informe a mensagem e sua identificação (prioridade e prazo, se vierem, precisam ser válidos).' : 'Provide the message and its id (a priority or due date, when given, must be valid).' }
   }
   const target = await d.target(req.id)
   if (!target?.taskId) return { ok: false, message: pt ? 'Vincule esta sessão ou seu líder a uma tarefa antes de criar uma subtarefa.' : 'File this session or its leader on a task before creating a subtask.' }
@@ -73,7 +75,7 @@ async function registerLocked(req: Request & { text?: string; messageId?: string
   const existing = (await store.read()).subtasks.find(s => s.ownerRequest?.messageId === request.messageId)
   if (existing) {
     if (existing.ownerRequest?.text !== text) return { ok: false, message: pt ? 'Esta identificação de mensagem já foi usada com outro texto.' : 'This message id was already used with different text.' }
-    return { ok: true, subtask: existing, note: pt ? `Registrado como tarefa: ${existing.title}` : `Registered as task: ${existing.title}` }
+    return { ok: true, subtask: existing, note: composerTaskNote(existing, lang), ownerNote: composerTaskOwnerNote(existing, lang) }
   }
   // H1 is event-only. In particular, never call pedido-do-dono through flows.run: the engine
   // deliberately rejects that operation because it is triggered exclusively by owner.message.
@@ -104,6 +106,7 @@ async function registerLocked(req: Request & { text?: string; messageId?: string
     } })
   } catch { await failAndSweep(); return { ok: false, message: pt ? 'Não foi possível concluir o registro da tarefa. Tente enviar novamente.' : 'Task registration could not finish. Retry sending.' } }
   if (emitted === false) { await failAndSweep(); return { ok: false, message: pt ? 'Não foi possível concluir o registro da tarefa. Tente enviar novamente.' : 'Task registration could not finish. Retry sending.' } }
+  const plan = await planComposerColumns(req.asTask, text, d)
   const placed = await d.pedido?.(request.pedidoId, target.taskId)
   const placedCard = placed?.state === 'linked' && placed.taskId === target.taskId && placed.linkedSubtaskIds.length === 1
     ? (await store.read()).subtasks.find(s => s.id === placed.linkedSubtaskIds[0] && s.taskId === target.taskId && !s.ownerRequest && s.title.includes(request.pedidoId))
@@ -116,8 +119,10 @@ async function registerLocked(req: Request & { text?: string; messageId?: string
     ...(placedCard ?? {}), id: placedCard?.id ?? `s-${hash(req.messageId)}`, taskId: target.taskId, title,
     status: placedCard?.status ?? 'todo', done: placedCard?.done ?? false, createdAt: placedCard?.createdAt ?? at, updatedAt: at,
     // This request has not been dispatched yet: startedAt is stamped by ordinary filing.
-    priority: req.asTask.priority, assignee: placedCard?.assignee ?? 'leader', notes: text,
-    ...(req.asTask.dueDate ? { dueDate: req.asTask.dueDate } : {}),
+    priority: plan.priority, assignee: placedCard?.assignee ?? 'leader', notes: text,
+    dueDate: plan.dueDate,
+    ...(plan.dueEstimated ? { dueEstimated: true } : {}),
+    ...(plan.triage.length > 0 ? { triage: plan.triage } : {}),
     ownerRequest: request,
   }, unattributedContext())
   if (!subtask?.ownerRequest) return { ok: false, message: pt ? 'A tarefa de destino não existe mais.' : 'The destination task no longer exists.' }
@@ -142,12 +147,52 @@ async function registerLocked(req: Request & { text?: string; messageId?: string
     }
   }
   await rollbackEventCards(subtask.id)
-  return { ok: true, subtask, note: pt ? `Registrado como tarefa: ${subtask.title}` : `Registered as task: ${subtask.title}` }
+  return { ok: true, subtask, note: composerTaskNote(subtask, lang), ownerNote: composerTaskOwnerNote(subtask, lang) }
+}
+
+/**
+ * PURE-ish (the estimate is injected): the columns a registration writes. What the request or its text STATES
+ * wins; what nobody stated gets a default (priority `medium`, the board's estimated due day) and is listed in
+ * `triage` for the leader. Every registered request therefore carries a due day (owner rule: 100% dated).
+ */
+export async function planComposerColumns(asTask: { priority?: ComposerTaskPriority; dueDate?: string }, text: string, d: Pick<ComposerTaskDeps, 'now' | 'estimateDue'>): Promise<{
+  priority: ComposerTaskPriority; dueDate: string; dueEstimated: boolean; triage: Array<'priority' | 'dueDate'>
+}> {
+  const hints = composerTaskHints(text, d.now())
+  const priority = asTask.priority ?? hints.priority
+  const stated = asTask.dueDate ?? hints.dueDate
+  const fallbackDay = () => new Date(d.now() + 7 * 86_400_000).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
+  const dueDate = stated ?? (d.estimateDue ? await d.estimateDue() : fallbackDay())
+  return {
+    priority: priority ?? 'medium', dueDate, dueEstimated: stated === undefined,
+    triage: [...(priority ? [] : ['priority' as const]), ...(stated ? [] : ['dueDate' as const])],
+  }
+}
+
+/** The line the session (and so its leader) reads under the message: what was registered and what is left to decide. */
+export function composerTaskNote(s: { id: string; title: string; priority?: string; dueDate?: string; triage?: Array<'priority' | 'dueDate'> }, lang: 'pt' | 'en'): string {
+  const pt = lang === 'pt'
+  const head = pt ? `Registrado como tarefa: ${s.title}` : `Registered as task: ${s.title}`
+  if (!s.triage?.length) return head
+  const fields = s.triage.map(f => f === 'priority' ? (pt ? 'prioridade' : 'priority') : (pt ? 'prazo' : 'due date')).join(pt ? ' e ' : ' and ')
+  return pt
+    ? `${head} (${s.id}). O pedido não disse ${fields}: ficou prioridade ${s.priority ?? 'medium'} e prazo ${s.dueDate ?? '-'} provisórios. Líder: decida pelo texto e pela carga do quadro e grave com agentistics_task_subtask (id ${s.id}, priority e dueDate).`
+    : `${head} (${s.id}). The request did not state its ${fields}: priority ${s.priority ?? 'medium'} and due ${s.dueDate ?? '-'} are provisional. Leader: decide them from the text and the board's load and save with agentistics_task_subtask (id ${s.id}, priority and dueDate).`
+}
+
+/** The person's sentence: plain words, no ids or tool names (users are not technical). */
+export function composerTaskOwnerNote(s: { title: string; triage?: Array<'priority' | 'dueDate'> }, lang: 'pt' | 'en'): string {
+  const pt = lang === 'pt'
+  const head = pt ? `Registrado como tarefa: ${s.title}` : `Registered as task: ${s.title}`
+  if (!s.triage?.length) return head
+  const fields = s.triage.map(f => f === 'priority' ? (pt ? 'a prioridade' : 'the priority') : (pt ? 'o prazo' : 'the due date')).join(pt ? ' e ' : ' and ')
+  return pt ? `${head}. O líder define ${fields}.` : `${head}. The leader sets ${fields}.`
 }
 
 export function defaultComposerTaskDeps(): ComposerTaskDeps {
   return {
     now: Date.now,
+    estimateDue: async () => (await import('../sessions/task-web')).estimatedDueDay(),
     ready: async () => {
       const { loadEngine, engine } = await import('../engine/load')
       await loadEngine()

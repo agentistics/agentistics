@@ -53,18 +53,20 @@ export type RecEvent =
   | { type: 'resume'; at: number }
   | { type: 'send'; at: number }
   | { type: 'discard' }
+  | { type: 'add'; at: number }
   | { type: 'interrupt'; at: number }
 
 /**
  * What the hook must DO after a step.
  * - `start`: open the recorder (the recording began).
  * - `send`: stop and deliver what was recorded.
+ * - `add`: stop and put it in the draft (the "+" button), sending nothing.
  * - `cancel`: stop and throw it away (a slide or the trash).
  * - `too-short`: stop and throw it away, and say it was too short.
  * - `hint`: a tap — say how the button is used.
  * - `pause` / `resume`: the recorder's own pause.
  */
-export type RecEffect = 'none' | 'start' | 'send' | 'cancel' | 'too-short' | 'hint' | 'pause' | 'resume'
+export type RecEffect = 'none' | 'start' | 'send' | 'add' | 'cancel' | 'too-short' | 'hint' | 'pause' | 'resume'
 
 export const IDLE: RecState = { phase: 'idle', startedAt: null, bankedMs: 0, pausedAt: null, origin: null, dx: 0, dy: 0 }
 
@@ -119,6 +121,11 @@ export function reduce(s: RecState, e: RecEvent): { state: RecState; effect: Rec
     case 'send':
       if (s.phase !== 'locked') return same
       return { state: IDLE, effect: stop(s, e.at) }
+    case 'add': {
+      if (s.phase !== 'locked') return same
+      const effect = stop(s, e.at)
+      return { state: IDLE, effect: effect === 'send' ? 'add' : effect }
+    }
     case 'discard':
       if (s.phase === 'idle') return same
       return { state: IDLE, effect: s.phase === 'arming' ? 'none' : 'cancel' }

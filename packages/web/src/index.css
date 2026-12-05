@@ -740,26 +740,49 @@ textarea,
   .ag-mic-pulse { animation: none; opacity: 0.8; }
 }
 
-/* VOICE MESSAGE (CHAT.AUDIO-MENSAGEM, flow A + placement R). The recording dot blinks, the padlock
-   pill nudges up and the cancel hint nudges left — each names the gesture it is waiting for. */
+/* VOICE (VOZ.UNIFICADA, prototype r4 C + S): one microphone, a "Vira: Texto / Áudio" switch while
+   recording, "+" and Send; the audio blocks of the draft; the top strip outside the conversation. */
 @keyframes ag-voice-blink { 50% { opacity: 0.25; } }
-@keyframes ag-voice-nudge-up { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
-@keyframes ag-voice-nudge-left { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(-4px); } }
 .ag-voice-recdot { animation: ag-voice-blink 1s steps(1) infinite; }
-.ag-voice-nudge-left { animation: ag-voice-nudge-left 1.2s ease-in-out infinite; }
-.ag-voice-lock {
-  width: 40px; padding: 8px 0 10px; border-radius: 20px; display: flex; flex-direction: column;
-  align-items: center; gap: 6px; background: var(--bg-card); border: 1px solid var(--border);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28); transition: color 0.1s, border-color 0.1s; pointer-events: none;
+.ag-voice-caret { display: inline-block; width: 2px; height: 1em; margin-left: 2px; vertical-align: -2px; background: var(--anthropic-orange); }
+.ag-voice-note { padding: 2px 6px 4px; font-size: 11px; line-height: 1.45; color: var(--text-tertiary); }
+.ag-voice-seg { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: 10px; min-width: 0; }
+.ag-voice-seg-label { font-size: 11px; color: var(--text-tertiary); padding: 0 6px; }
+.ag-voice-seg-option {
+  display: inline-flex; align-items: center; gap: 5px; min-height: 28px; padding: 0 9px; border: none; border-radius: 8px;
+  background: transparent; color: var(--text-secondary); font: inherit; font-size: 12.5px; cursor: pointer; white-space: nowrap;
 }
-@media (max-width: 767px) { .ag-voice-lock { width: 44px; } }
-.ag-voice-lock-up { display: inline-flex; animation: ag-voice-nudge-up 1.2s ease-in-out infinite; }
+.ag-voice-seg-option[aria-checked="true"] { background: var(--anthropic-orange-dim); color: var(--anthropic-orange); font-weight: 600; }
+/* On a phone the row holds trash, pause, the switch, "+" and Send: the switch keeps its words and drops its icons. */
+.ag-voice-seg { flex-shrink: 0; }
+@media (max-width: 767px) { .ag-voice-seg-option { min-height: 40px; padding: 0 8px; } .ag-voice-seg-option svg { display: none; } }
+.ag-voice-block {
+  display: flex; align-items: flex-start; gap: 8px; padding: 8px 8px 8px 4px; border-radius: 10px;
+  background: var(--bg-base); border: 1px solid var(--border); min-width: 0;
+}
+.ag-voice-block[data-over="true"] { border-color: var(--anthropic-orange); }
+.ag-voice-grip {
+  align-self: center; display: inline-flex; align-items: center; justify-content: center; width: 24px; min-height: 32px;
+  flex-shrink: 0; border-radius: 6px; color: var(--text-tertiary); cursor: grab; touch-action: none; border: none; background: transparent; padding: 0;
+}
+@media (max-width: 767px) { .ag-voice-grip { width: 32px; min-height: 44px; } }
+.ag-voice-strip {
+  display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 4px 12px; box-sizing: border-box; flex-shrink: 0;
+  background: color-mix(in srgb, var(--accent-red) 14%, var(--bg-card));
+  border-bottom: 1px solid color-mix(in srgb, var(--accent-red) 45%, var(--border));
+  color: var(--text-primary); font-size: 12.5px; position: relative; z-index: 500;
+}
+.ag-voice-strip-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 34px; height: 34px; padding: 0 10px;
+  border-radius: 9px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-primary); font: inherit; font-weight: 600; cursor: pointer; flex-shrink: 0;
+}
+@media (max-width: 767px) { .ag-voice-strip { gap: 8px; padding: 4px 8px; } .ag-voice-strip-btn { min-width: 44px; height: 44px; } }
 /* !important: ComposerIconButton paints `transparent` inline, and hover must still read as the orange control. */
 @media (hover: hover) {
-  .ag-voice-button:not(:disabled):not([aria-pressed="true"]):hover { background: var(--anthropic-orange-dim) !important; color: var(--anthropic-orange-light) !important; }
+  .ag-voice-button:not(:disabled):hover { background: var(--anthropic-orange-dim) !important; color: var(--anthropic-orange-light) !important; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ag-voice-recdot, .ag-voice-nudge-left, .ag-voice-lock-up { animation: none; }
+  .ag-voice-recdot { animation: none; }
 }
 /* The tooltip that tells "Ditado" from "Mensagem de voz" — the menu surface, above its button. */
 .ag-composer-tip {
@@ -776,7 +799,6 @@ textarea,
 }
 .ag-composer-tipw:has(> :focus-visible) > .ag-composer-tip,
 .ag-composer-tipw.ag-composer-tip-force > .ag-composer-tip { display: block; }
-.ag-composer-tipw:has(.ag-voice-button[aria-pressed="true"]) > .ag-composer-tip { display: none; }
 
 /* The live marker's dot. It reports something happening NOW, and a static dot beside a static
    line is a label. Opacity only — a scaling dot moves the text beside it. */

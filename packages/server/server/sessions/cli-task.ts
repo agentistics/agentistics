@@ -62,9 +62,11 @@ async function runLs(json: boolean): Promise<number> {
     console.log('No tasks yet. `agentop session batch --task "<name>" --attempt "<config>" …` starts one.')
     return 0
   }
-  const listed = buildTaskList({
+  // Served like every other board reader: no hidden native identity (RE-QA r9, the CLI caller).
+  const { scrubForHiddenNative } = await import('./task-web')
+  const listed = await scrubForHiddenNative(buildTaskList({
     tasks: w.book.tasks, attempts: w.book.attempts, rows: w.rollupRows, metas: w.metas, costOf: w.costOf,
-  })
+  }))
   if (json) {
     console.log(JSON.stringify(listed, null, 2))
     return 0
@@ -84,9 +86,10 @@ async function runShow(ref: string, json: boolean): Promise<number> {
     console.error(`No task matches "${ref}". \`agentop task ls\` lists them.`)
     return 1
   }
-  const detail = buildTaskDetail({
+  const { scrubForHiddenNative } = await import('./task-web')
+  const detail = await scrubForHiddenNative(buildTaskDetail({
     task, attempts: w.book.attempts, rows: w.rollupRows, metas: w.metas, costOf: w.costOf,
-  })
+  }))
   if (json) {
     console.log(JSON.stringify(detail, null, 2))
     return 0
@@ -278,6 +281,11 @@ export async function runCriteria(argv: string[]): Promise<number> {
 }
 
 export async function runTask(argv: string[]): Promise<number> {
+  // HARNESS.AGENTISTICS-OCULTO (RE-QA r13): everything `agentop task …` prints passes the hidden-native scrub.
+  return (await import('./task-web')).withHiddenNativeOutput(() => runTaskGuarded(argv))
+}
+
+async function runTaskGuarded(argv: string[]): Promise<number> {
   try { return await runTaskInner(argv) } catch (e) {
     const info = guardInfoOf(e)
     if (!info) throw e

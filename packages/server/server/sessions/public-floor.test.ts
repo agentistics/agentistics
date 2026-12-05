@@ -45,6 +45,11 @@ const killScript = `
   import { writePreferences } from ${mod('../preferences')}
   import { __setSessionBackendForTest } from ${mod('./index')}
   import { addSession } from ${mod('./registry')}
+  import { __setHoldObserverForTest } from ${mod('./hold-guard')}
+
+  // Same seam as scripts/test-preload.ts: a 'bun -e' child gets no preload, and must never ask the
+  // developer's real server (PORT 47291) whether anything holds 'pred'.
+  __setHoldObserverForTest(async () => ({ state: 'none' }))
 
   const conversationId = '44444444-4444-4444-8444-444444444444'
   const at = new Date(Date.now() - 60_000).toISOString()

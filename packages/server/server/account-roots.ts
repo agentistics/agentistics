@@ -7,6 +7,9 @@
  * it, and later turns the confirmed identity into an account.
  *
  * Rules that must hold:
+ * - **A Claude root never carries what beats its own login** (`claude-auth-override.ts`): a shared
+ *   `settings.json` with `apiKeyHelper` or an Anthropic key/token/base URL becomes a private copy
+ *   without them. The user's own file is never written.
  * - **A credential is never linked or copied.** `ROOT_SHARED` is an allowlist; `looksLikeCredential`
  *   is a second, independent refusal over the same names, and `account-roots.test.ts` greps the table
  *   for the credential file names of `backup-plan.ts`'s `HARNESS_SECRETS`.
@@ -22,20 +25,22 @@
  */
 import { opencodePaths } from './opencode-paths'
 import { randomBytes } from 'node:crypto'
-import { chmod, lstat, mkdir, readdir, rm, stat, symlink } from 'node:fs/promises'
+import { chmod, lstat, mkdir, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { HARNESS_ORDER, featureOn, type HarnessId } from '@agentistics/core'
 import { AGENTISTICS_DATA_DIR, PORT } from './config'
 import { defaultClaudeConfigDir } from './default-claude-root'
-import { claudeCredentialWrittenSince } from './account-credentials'
+import { claudeCredentialWrittenSince, type CredentialWitnessOptions } from './account-credentials'
 import {
   ISOLATION_ENV, IDENTITY_PROBES, bind as bindAccount, byId, forceProbe, readAccounts, retireAccount,
   type AccountIdentity, type HarnessAccount,
 } from './harness-accounts'
 import { agentisticsMcpLaunch, rootMcpRegistration } from './mcp-launch'
 import { reportAuditFailure, writeAudit } from './audit'
-import { claudeKeychainService, launchLoginProcess, loginLog, LOGIN_ADAPTERS, LOGIN_MESSAGES, LoginFailure, startAccountLogin, type LoginError, type LoginHandle, type LoginInfo, type LoginOptions } from './account-login'
+import { claudeProbeNote, OVERRIDE_NOTE } from './claude-probe'
+import { sanitizeAccountRoot, serverAuthOverrides } from './claude-auth-override'
+import { claudeKeychainService,launchLoginProcess, loginLog, LOGIN_ADAPTERS, LOGIN_MESSAGES, LoginFailure, startAccountLogin, type LoginError, type LoginHandle, type LoginInfo, type LoginOptions } from './account-login'
 import { applyAccountToPlan } from './sessions/account-plan'
 
 export { applyAccountToPlan }
@@ -162,6 +167,8 @@ export interface AccountRootsDeps {
   sessionsOfAccount?: (accountId: string) => Promise<string[]>
   registerMcp?: (harness: HarnessId, root: string) => Promise<void>
   probe?: (harness: HarnessId, root: string) => Promise<AccountIdentity>
+  /** What the last identity probe of this root answered, when it identified no one. */
+  probeNote?: (root: string) => string | undefined
   bind?: typeof bindAccount
   retire?: typeof retireAccount
   getAccount?: typeof byId
@@ -169,6 +176,9 @@ export interface AccountRootsDeps {
   audit?: typeof writeAudit
   /** Where the pending-login probe's outcome is recorded (facts only: no output, no token). */
   log?: (line: string) => void
+  /** Pause before the second of the two final checks of a failing sign-in. */
+  finalCheckDelayMs?: number
+  credentialWitnessOptions?: CredentialWitnessOptions
   /** Told when an audit write fails (op + target only, never the sink's diagnostic). */
   onAuditFailure?: (op: unknown, targetId: string | undefined) => void
 }
@@ -254,6 +264,7 @@ export function createAccountRoots(deps: AccountRootsDeps = {}) {
   const starting = new Set<string>()
   const login = deps.login ?? startAccountLogin
   const probe = deps.probe ?? ((h: HarnessId, root: string) => forceProbe(h, root))
+  const probeNote = deps.probeNote ?? claudeProbeNote
   const bind = deps.bind ?? bindAccount
   const retire = deps.retire ?? retireAccount
   const getAccount = deps.getAccount ?? byId
@@ -353,14 +364,45 @@ export function createAccountRoots(deps: AccountRootsDeps = {}) {
     await chmod(root, 0o700)
     if (config !== root) await chmod(config, 0o700)
     const linked = await linkSharedFiles(shared, defaultDir(harness), config)
+    // The user's own settings may point the MAIN Claude at another gateway on purpose: not this account's.
+    if (harness === 'claude') await sanitizeAccountRoot(config, { backup: false })
     await registerMcp(harness, root).catch(() => {})
     auditLater({ action: 'account.update', ip: 'local', targetId: pendingId, meta: { op: 'root_create', harness } })
     return { ok: true, pendingId, root, env: rootEnv(harness, root), linked }
   }
 
+  /**
+   * The LAST word before a sign-in is declared failed. The CLI and the app's waits can give up while
+   * the login is still being written (macOS keychain: "sees no login", then "found the login"), so the
+   * identity is asked again, twice when a code went in.
+   */
+  async function finalIdentity(harness: HarnessId, pendingId: string, root: string): Promise<AccountIdentity | null> {
+    const tries = logins.get(pendingId)?.submitted?.() ? 2 : 1
+    for (let i = 0; i < tries; i++) {
+      if (i) await new Promise(done => setTimeout(done, deps.finalCheckDelayMs ?? 3000))
+      if (!IDENTITY_PROBES[harness] && !(await hasLoginMarker(harness, root))) continue
+      const found = await probe(harness, root).catch(() => null)
+      if (found && found.key !== 'default') return found
+    }
+    return null
+  }
+
   async function discardPendingUnlocked(harness: HarnessId, pendingId: string, root: string, error: LoginError, detail?: string) {
     // A timeout racing a successful bind must never remove a bound account's credentials.
     if ((await listAccounts()).accounts.some(a => a.root && resolve(a.root) === resolve(root))) return
+    // Without a link nobody could have signed in: nothing to check, and the error must not wait.
+    if (error !== 'plaintext_refused' && logins.get(pendingId)?.info()) {
+      const identity = await finalIdentity(harness, pendingId, root)
+      if (identity) {
+        const { account } = await bind(root, { harness, ...identity })
+        await logins.get(pendingId)?.stop().catch(() => {})
+        logins.delete(pendingId)
+        log(`[account-roots] pending ${harness} root ${pendingId}: the final check found the login`)
+        auditLater({ action: 'account.update', ip: 'local', targetId: account.id, meta: { op: 'root_login', harness } })
+        return
+      }
+      if (harness === 'claude' && probeNote(root)?.includes(OVERRIDE_NOTE)) error = 'auth_override'
+    }
     if (error === 'login_unreadable') {
       const retainedUntil = Date.now() + LOGIN_UNREADABLE_RETENTION_MS
       failures.set(pendingId, { harness, pendingId, root, status: 'failed', error, retainedUntil, ...(detail ? { detail } : {}), failedAt: Date.now() })
@@ -425,7 +467,12 @@ export function createAccountRoots(deps: AccountRootsDeps = {}) {
       return { ok: false as const, reason: 'login_timeout', message: LOGIN_MESSAGES.login_timeout }
     }
     const identity = await probe(row.harness, row.root).catch(() => null)
-    if (!identity || identity.key === 'default') return { ok: false as const, reason: 'login_unreadable', message: LOGIN_MESSAGES.login_unreadable }
+    if (!identity || identity.key === 'default') {
+      const detail = row.harness === 'claude' ? probeNote(row.root) : undefined
+      if (detail) row.detail = detail
+      log(`[account-roots] pending ${row.harness} root ${id}: verify again still sees no login${detail ? `: ${detail}` : ''}`)
+      return { ok: false as const, reason: 'login_unreadable', message: LOGIN_MESSAGES.login_unreadable, ...(detail ? { detail } : {}) }
+    }
     const { account } = await bind(row.root, { harness: row.harness, ...identity })
     failures.delete(id)
     auditLater({ action: 'account.update', ip: 'local', targetId: account.id, meta: { op: 'root_login', harness: row.harness } })
@@ -446,7 +493,10 @@ export function createAccountRoots(deps: AccountRootsDeps = {}) {
           const found = await probe(dir.harness, dir.root).catch(() => null)
           if (found && found.key !== 'default') identity = found
           // Only once a code went in: before that "no login" is the expected answer.
-          if (logins.get(dir.pendingId)?.submitted?.()) noteProbe(dir, !found ? 'failed' : identity ? 'found the login' : 'sees no login')
+          if (logins.get(dir.pendingId)?.submitted?.()) {
+            const why = !identity && dir.harness === 'claude' ? probeNote(dir.root) : undefined
+            noteProbe(dir, `${!found ? 'failed' : identity ? 'found the login' : 'sees no login'}${why ? `: ${why}` : ''}`)
+          }
         } else {
           // No probe: only the harness's own marker on disk shows a login, and the fallback key is never an identity.
           if (await hasLoginMarker(dir.harness, dir.root)) {
@@ -549,6 +599,54 @@ export function createAccountRoots(deps: AccountRootsDeps = {}) {
 
   const removeRoot = (id: string, body: { confirm?: unknown } = {}) => serialized(() => removeRootUnlocked(id, body))
 
+  // ── Authentication that beats the account's login ────────────────────────────────────────────
+  const CLEANUP_MARKER = '.auth-override-cleanup-v1'
+
+  /** Once per computer: roots created before the settings were filtered lose the overriding keys. */
+  async function cleanupAuthOverridesUnlocked(): Promise<string[]> {
+    const marker = join(base(), CLEANUP_MARKER)
+    if (await lstat(marker).then(() => true, () => false)) return []
+    // No accounts folder: nothing to clean, and every future root is filtered when it is created.
+    if (!(await lstat(base()).then(i => i.isDirectory(), () => false))) return []
+    const cleaned: string[] = []
+    let failed = false
+    for (const dir of await listDirs()) {
+      if (dir.harness !== 'claude' || await hasSymlinkPart(dir.root)) continue
+      try {
+        const removed = await sanitizeAccountRoot(dir.root)
+        if (!removed.length) continue
+        cleaned.push(dir.root)
+        log(`[account-roots] claude root ${dir.pendingId}: removed ${removed.join(', ')} from its settings (backup kept beside them)`)
+      } catch (error) {
+        failed = true
+        log(`[account-roots] claude root ${dir.pendingId}: could not clean its settings (${(error as NodeJS.ErrnoException).code ?? 'error'})`)
+      }
+    }
+    if (!failed) await writeFile(marker, '', { mode: 0o600 })
+    return cleaned
+  }
+  const cleanupAuthOverrides = () => serialized(cleanupAuthOverridesUnlocked)
+
+  /** The Accounts screen's action: take the overriding keys out of ONE account's own folder. */
+  async function clearAuthOverrideUnlocked(accountId: string): Promise<
+    { ok: true; removed: string[]; server: string[] } | { ok: false; reason: 'disabled' | 'not_found' | 'unsupported' | 'unsafe_path'; message: string }
+  > {
+    if (!flagOn()) return { ok: false, reason: 'disabled', message: say('Multiple accounts are not enabled.') }
+    const account = await getAccount(accountId)
+    if (!account || account.retired) return { ok: false, reason: 'not_found', message: say('No such account.') }
+    const root = reloginRoot(await listAccounts(), account)
+    if (account.harness !== 'claude' || !root) {
+      return { ok: false, reason: 'unsupported', message: say('Only a Claude account with its own folder can be cleaned.') }
+    }
+    if (!isRootPath(root) || await hasSymlinkPart(root)) {
+      return { ok: false, reason: 'unsafe_path', message: say('The account folder is missing or is not an account folder.') }
+    }
+    const removed = await sanitizeAccountRoot(root)
+    if (removed.length) auditLater({ action: 'account.update', ip: 'local', targetId: account.id, meta: { op: 'root_auth_clear', harness: account.harness } })
+    return { ok: true, removed, server: serverAuthOverrides() }
+  }
+  const clearAuthOverride = (accountId: string) => serialized(() => clearAuthOverrideUnlocked(accountId))
+
   // ── Sign in again (HOTFIX.LOGIN-EXPIRADO) ────────────────────────────────────────────────────
   /** How long after a sign-in was declared failed a login that shows up on disk still counts. */
   const LATE_LOGIN_MS = 5 * 60_000
@@ -571,9 +669,8 @@ export function createAccountRoots(deps: AccountRootsDeps = {}) {
   /**
    * Start a sign-in for an EXISTING account, in the folder it already lives in. The new login lands
    * where the old one was, and the bind re-adopts the same id (nickname, plan, history and the agent
-   * switch kept: they are fields of the record, never touched here). Completion is the CLI ending
-   * with status 0 — an identity probe alone cannot tell a fresh token from the expired one, which
-   * still names its owner.
+   * switch kept: they are fields of the record, never touched here). A Claude completion requires a
+   * fresh credential witness: an identity probe alone cannot distinguish the expired old token.
    */
   async function relogin(accountId: string, signal?: AbortSignal): Promise<({ ok: true; pendingId: string } & LoginInfo) | RootRefused | { ok: false; reason: 'not_found' | 'retired'; message: string }> {
     if (!flagOn()) return { ok: false, reason: 'disabled', message: say('Multiple accounts are not enabled.') }
@@ -602,6 +699,8 @@ export function createAccountRoots(deps: AccountRootsDeps = {}) {
       await mkdir(scratch, { recursive: true, mode: 0o700 })
       workdir = scratch
     }
+    // Signing in again over settings that beat the login could never be confirmed.
+    if (root && account.harness === 'claude') await sanitizeAccountRoot(root)
     // A sign-in that died mid-way can leave its private PATH folder behind; the next one recreates it.
     await rm(join(workdir, '.login-bin'), { recursive: true, force: true }).catch(() => {})
     const entry: Relogin = { accountId: account.id, harness: account.harness, root, pendingId, ...(scratch ? { scratch } : {}), state: { status: 'pending', accountId: account.id }, at: Date.now() }
@@ -620,6 +719,8 @@ export function createAccountRoots(deps: AccountRootsDeps = {}) {
       const handle = await login({ harness: account.harness, pendingId, root: workdir, env: root ? rootEnv(account.harness, root) : {} },
         async (reason, detail) => {
           if (relogins.get(account.id) !== entry || entry.state.status !== 'pending') return
+          // Same last word as a new sign-in: a login written after the code is a success, not an error.
+          if (await serialized(() => bindWrittenLogin(account.id, entry))) return
           entry.state = { status: 'failed', accountId: account.id, error: reason, message: LOGIN_MESSAGES[reason], ...(detail ? { detail } : {}) }
           entry.at = Date.now()
           logins.delete(pendingId)
@@ -669,8 +770,8 @@ export function createAccountRoots(deps: AccountRootsDeps = {}) {
   }
 
   /**
-   * One pass over the sign-ins-again. A sign-in is bound when its CLI ended with 0 OR — the case that
-   * used to read as a failure — when a login was WRITTEN to the folder after the code went in: the CLI
+   * One pass over the sign-ins-again. A sign-in is bound when its CLI ended with 0 OR — for Claude —
+   * when a login was WRITTEN after the code went in (file or keychain item date): the CLI
    * may still be alive, may end with an odd status, or the app's own wait may have given up an instant
    * before the file appeared (`failed` entries stay watched for `LATE_LOGIN_MS`). A CLI that merely
    * failed leaves no new credential, so it still never binds.
@@ -683,26 +784,38 @@ export function createAccountRoots(deps: AccountRootsDeps = {}) {
         if (Date.now() - entry.at > 900_000) relogins.delete(accountId)
         continue
       }
-      const wroteLogin = entry.harness === 'claude' && entry.submittedAt !== undefined && claudeCredentialWrittenSince(entry.root, entry.submittedAt)
+      const wroteLogin = entry.harness === 'claude' && entry.submittedAt !== undefined && claudeCredentialWrittenSince(entry.root, entry.submittedAt, deps.credentialWitnessOptions)
+      // The CLI ending with 0 is its own word that the sign-in worked; a fresh witness covers a CLI that
+      // is still alive or ended oddly. Without either, an identity probe alone never binds (old token).
       if (entry.exited !== 0 && !wroteLogin) continue
-      const identity = await probe(entry.harness, entry.root as string).catch(() => null)
-      if (!identity || identity.key === 'default') continue
-      const { account } = await bind(entry.root, { harness: entry.harness, ...identity })
-      entry.state = { status: 'done', accountId, boundId: account.id, same: account.id === accountId }
-      entry.at = Date.now()
-      await logins.get(entry.pendingId)?.stop().catch(() => {})
-      logins.delete(entry.pendingId)
-      await dropScratch(entry)
-      bound.push(account.id)
-      auditLater({ action: 'account.update', ip: 'local', targetId: account.id, meta: { op: 'relogin', harness: entry.harness } })
+      const id = await bindRelogin(accountId, entry)
+      if (id) bound.push(id)
     }
     return bound
+  }
+  /** Probe the folder of a sign-in-again and, when it names someone, bind it and close the attempt. */
+  async function bindRelogin(accountId: string, entry: Relogin, allowBind = true): Promise<string | null> {
+    const identity = await probe(entry.harness, entry.root as string).catch(() => null)
+    if (!allowBind || !identity || identity.key === 'default') return null
+    const { account } = await bind(entry.root, { harness: entry.harness, ...identity })
+    entry.state = { status: 'done', accountId, boundId: account.id, same: account.id === accountId }
+    entry.at = Date.now()
+    await logins.get(entry.pendingId)?.stop().catch(() => {})
+    logins.delete(entry.pendingId)
+    await dropScratch(entry)
+    auditLater({ action: 'account.update', ip: 'local', targetId: account.id, meta: { op: 'relogin', harness: entry.harness } })
+    return account.id
+  }
+  async function bindWrittenLogin(accountId: string, entry: Relogin): Promise<boolean> {
+    if (entry.harness !== 'claude' || entry.submittedAt === undefined) return false
+    const written = claudeCredentialWrittenSince(entry.root, entry.submittedAt, deps.credentialWitnessOptions)
+    return (await bindRelogin(accountId, entry, written)) !== null
   }
   const pollRelogins = () => serialized(pollReloginsUnlocked)
   const reloginPending = () => [...relogins.values()].some(r => r.state.status === 'pending'
     || (r.state.status === 'failed' && r.submittedAt !== undefined && Date.now() - r.at < LATE_LOGIN_MS))
 
-  return { createRoot, startLogin, addRoot, submitCode, verifyPending, list, pollPending, ensurePoller, stopPoller, removeRoot, reregisterMcp, flagOn, relogin, reloginStatus, reloginCode, cancelRelogin, pollRelogins }
+  return { createRoot, startLogin, addRoot, submitCode, verifyPending, list, pollPending, ensurePoller, stopPoller, removeRoot, reregisterMcp, cleanupAuthOverrides, clearAuthOverride, flagOn, relogin, reloginStatus, reloginCode, cancelRelogin, pollRelogins }
 }
 
 export interface McpChild { exited: Promise<number>; kill: (signal?: string) => void }

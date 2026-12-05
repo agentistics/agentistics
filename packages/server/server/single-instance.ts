@@ -1,8 +1,11 @@
-import { open, readFile, unlink, stat } from 'fs/promises'
-import { readFileSync, unlinkSync } from 'fs'
+import { open, readFile, unlink, stat, type FileHandle } from 'fs/promises'
+import { readFileSync, readdirSync, readlinkSync, unlinkSync, statSync, realpathSync } from 'fs'
 import { spawnSync } from 'child_process'
 import { dirname } from 'path'
 import { mkdir } from 'fs/promises'
+import { platform } from 'os'
+import { lsofHasExactFile, parseLsofFiles, provenDarwinIdentity } from './server-signal-identity'
+import { isAgentopServerArgv } from './server-restart-plan'
 
 /**
  * One server per machine, decided BEFORE any work is spent.
@@ -155,14 +158,15 @@ export function isAgentopServerCommand(cmd: HolderCommand): boolean {
  * its spaces. macOS (no /proc): `ps -o comm=` gives the executable's full path, spaces kept, and
  * `ps -o command=` the (unsplittable) command line.
  */
-export function readHolderCommand(pid: number): HolderCommand | undefined {
-  const proc = describeFull(pid)
+export function readHolderCommand(pid: number, field?: string): HolderCommand | undefined {
+  const proc = field ? undefined : describeFull(pid)
   if (proc !== undefined || process.platform === 'linux') return proc
   try {
     const ps = (field: string) => {
       const r = spawnSync('ps', ['-o', `${field}=`, '-p', String(pid)], { encoding: 'utf-8', timeout: 2000 })
       return r.status === 0 ? r.stdout.trim() : ''
     }
+    if (field) return ps(field)
     const exe = ps('comm')
     const command = ps('command')
     if (exe && command) return { exe, args: command }
@@ -170,6 +174,78 @@ export function readHolderCommand(pid: number): HolderCommand | undefined {
   } catch {
     return undefined
   }
+}
+
+/** Reuses the existing bounded ps reader; its text is never split into guessed argv. */
+const psIdentityField = (pid: number, field: string): string => {
+  const value = readHolderCommand(pid, field)
+  return typeof value === 'string' ? value : ''
+}
+
+/** New Mac locks carry the writer's identity. Old pid-only locks remain wait-only. */
+export function darwinLockIdentity(pid: number, file: string): string | undefined {
+  const start = psIdentityField(pid, 'lstart')
+  const uid = process.getuid?.()
+  if (!start || uid === undefined) return undefined
+  return `mac:${Buffer.from(JSON.stringify({ start, uid, dir: realpathSync(dirname(file)) })).toString('base64url')}`
+}
+
+/** The ONLY identity accepted immediately before a signal; waiting uses a separate permissive probe. */
+export function signalIdentity(pid: number, instanceLockPath: string, deps: {
+  platform?: string; binary?: string; ps?: (pid: number, field: string) => string
+  lsof?: (pid: number) => string
+} = {}): string | null {
+  try {
+    if ((deps.platform ?? platform()) === 'darwin') {
+      const ps = deps.ps ?? psIdentityField
+      const binary = deps.binary ?? process.execPath
+      const ownUid = process.getuid?.()
+      if (ownUid === undefined) return null
+      const before = statSync(instanceLockPath)
+      const lockPath = realpathSync(instanceLockPath)
+      let executablePath = binary
+      try { executablePath = realpathSync(binary) } catch { /* lsof may still name the verified original path */ }
+      const lsof = deps.lsof?.(pid) ?? spawnSync(
+        '/usr/sbin/lsof', ['-nP', '-p', String(pid), '-FfDin'],
+        { encoding: 'utf-8', timeout: 2_000 },
+      ).stdout ?? ''
+      const files = parseLsofFiles(lsof)
+      const binaryOpen = files.some(file => file.fd === 'txt' &&
+        [binary, executablePath].some(path => file.name === path || file.name === `${path} (deleted)`))
+      const lockOpen = lsofHasExactFile(lsof, { path: lockPath, dev: before.dev, ino: before.ino })
+      const lockText = readFileSync(instanceLockPath, 'utf8')
+      const after = statSync(instanceLockPath)
+      if (before.dev !== after.dev || before.ino !== after.ino) return null
+      return provenDarwinIdentity({
+        pid, binary, comm: ps(pid, 'comm'), args: ps(pid, 'args'),
+        uid: ps(pid, 'uid'), start: ps(pid, 'lstart'), lockText,
+        lockUid: before.uid, ownUid, dataDir: realpathSync(dirname(instanceLockPath)),
+        binaryOpen, lockOpen, lockDev: before.dev, lockInode: before.ino,
+      })
+    }
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
+    const ticks = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]
+    const [holder, recordedTicks, recordedBoot] = readFileSync(instanceLockPath, 'utf8').trim().split(/\s+/)
+    const lockStat = statSync(instanceLockPath)
+    const lockPath = realpathSync(instanceLockPath)
+    const descriptors = readdirSync(`/proc/${pid}/fd`)
+    const lockOpen = descriptors.some(fd => {
+      try {
+        const descriptor = `/proc/${pid}/fd/${fd}`
+        const target = readlinkSync(descriptor)
+        const opened = statSync(descriptor)
+        return target === lockPath && opened.dev === lockStat.dev && opened.ino === lockStat.ino
+      } catch { return false }
+    })
+    if (statSync(`/proc/${pid}`).uid !== process.getuid?.() ||
+        !isAgentopServerArgv(readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').filter(Boolean)) ||
+        !lockOpen ||
+        Number(holder) !== pid || (recordedTicks && recordedTicks !== ticks) ||
+        (recordedBoot && recordedBoot !== readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim())) return null
+    const currentLock = statSync(instanceLockPath)
+    return ticks && currentLock.dev === lockStat.dev && currentLock.ino === lockStat.ino
+      ? `${pid}:${ticks}:${lockStat.dev}:${lockStat.ino}` : null
+  } catch { return null }
 }
 
 function describeFull(pid: number): HolderCommand | undefined {
@@ -347,6 +423,13 @@ export async function waitForInstanceLock(
   }
 }
 
+/**
+ * Handles of the locks this process holds. A held lock stays open on purpose until release (or exit), and a FileHandle
+ * that becomes unreachable while open is closed by the garbage collector — newer Bun turns that into an error. Keeping a
+ * strong reference here makes "open until release" true instead of "open until the next GC".
+ */
+const HELD_LOCK_HANDLES = new Set<FileHandle>()
+
 export async function claimInstanceLock(
   file: string,
   pid: number = process.pid,
@@ -359,29 +442,47 @@ export async function claimInstanceLock(
       // 'wx' — create, and FAIL if it exists. The atomicity this whole module rests on.
       const handle = await open(file, 'wx')
       try {
-        const ticks = probe.processStartTicks?.(pid)
+        const ticks = probe.processStartTicks?.(pid) ?? (platform() === 'darwin' ? darwinLockIdentity(pid, file) : undefined)
         const boot = probe.bootId?.()
         await handle.writeFile(
           ticks === undefined ? String(pid) : boot === undefined ? `${pid} ${ticks}` : `${pid} ${ticks} ${boot}`,
         )
-      } finally {
+      } catch {
         await handle.close()
+        return { ok: false }
+      }
+      // Reclaim can prove ownership only while this process keeps this exact file open.
+      HELD_LOCK_HANDLES.add(handle)
+      let closed = false
+      const closeHandle = async () => {
+        if (closed) return
+        HELD_LOCK_HANDLES.delete(handle)
+        await handle.close().catch(() => {})
+        closed = true
       }
       return {
         ok: true,
         async release() {
           // Only remove a lock that is still OURS: on a slow shutdown the pid may already have
           // been re-claimed by the next server, and deleting it would let a third one in.
+          let owned = false
           try {
             const held = parseInt((await readFile(file, 'utf-8')).trim(), 10)
-            if (held === pid) await unlink(file)
+            owned = held === pid
           } catch { /* already gone, or unreadable — nothing to release */ }
+          await closeHandle()
+          if (owned) await unlink(file).catch(() => {})
         },
         releaseSync() {
+          let owned = false
           try {
             const held = parseInt(readFileSync(file, 'utf-8').trim(), 10)
-            if (held === pid) unlinkSync(file)
+            owned = held === pid
           } catch { /* already gone, or unreadable — nothing to release */ }
+          // The synchronous release precedes process exit; keep the handle until the OS closes it.
+          if (owned) {
+            try { unlinkSync(file) } catch { /* already gone */ }
+          }
         },
       }
     } catch (err) {

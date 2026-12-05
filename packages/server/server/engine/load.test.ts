@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { AgentisticsEvent } from '@agentistics/core'
+import { NATIVE_HARNESS_ENABLED, type AgentisticsEvent } from '@agentistics/core'
 import type { CreateEngine, EngineHostServices } from '@agentistics/engine-api'
 import { CAPS } from '../exposure'
 import { readJsonLimited } from '../limits'
@@ -152,14 +152,27 @@ describe('the engine verbs at the command line', () => {
   })
 
   it('a community build SAYS the verb is in the official build, in both languages', () => {
-    const en = resolveEngineVerb('code', { present: false, reason: 'community-build' }, [], 'en')
+    const en = resolveEngineVerb('ingest', { present: false, reason: 'community-build' }, [], 'en')
     expect('refuse' in en && en.refuse).toContain('official build')
-    const pt = resolveEngineVerb('code', { present: false, reason: 'community-build' }, [], 'pt')
+    const pt = resolveEngineVerb('ingest', { present: false, reason: 'community-build' }, [], 'pt')
     expect('refuse' in pt && pt.refuse).toContain('build oficial')
     expect(ENGINE_ABSENT_EXIT).toBe(2)
   })
 
-  it('the native harness and providers are experimental: `code` and `provider` refuse with the flag off, `ingest` does not', () => {
+  it('RE-QA r3 R3: a build without the engine never advertises the hidden native harness', () => {
+    for (const reason of ['community-build', 'disabled', 'api-mismatch', 'load-failed'] as const) {
+      for (const verb of ['code', 'provider'] as const) {
+        for (const lang of ['en', 'pt'] as const) {
+          const d = resolveEngineVerb(verb, { present: false, reason }, [], lang)
+          const said = 'refuse' in d ? d.refuse : ''
+          expect(said).toBe(lang === 'pt' ? `\`agentop ${verb}\` não está disponível nesta versão.` : `\`agentop ${verb}\` is not available in this version.`)
+          expect(said).not.toMatch(/native|nativo|harness|official|oficial|http/i)
+        }
+      }
+    }
+  })
+
+  it('the native harness and providers stay unavailable while the central switch is off, `ingest` does not', () => {
     const present = { present: true } as never
     const cmds = [{ verb: 'code', run: async () => 0 }, { verb: 'provider', run: async () => 0 }, { verb: 'ingest', run: async () => 0 }] as never
     for (const verb of ['code', 'provider'] as const) {
@@ -167,7 +180,9 @@ describe('the engine verbs at the command line', () => {
       expect('refuse' in en && en.refuse).toContain('not available in this version')
       const pt = resolveEngineVerb(verb, present, cmds, 'pt', false)
       expect('refuse' in pt && pt.refuse).toContain('não está disponível nesta versão')
-      expect('run' in resolveEngineVerb(verb, present, cmds, 'en', true)).toBe(true)
+      // runtime visible, but the central switch is off: still refused
+      const on = resolveEngineVerb(verb, present, cmds, 'en', true)
+      expect('refuse' in on && on.refuse).toContain('not available in this version')
     }
     expect('run' in resolveEngineVerb('ingest', present, cmds, 'en', false)).toBe(true)
   })
@@ -175,33 +190,36 @@ describe('the engine verbs at the command line', () => {
   it('each absent reason is a different sentence', () => {
     const reasons = ['community-build', 'disabled', 'api-mismatch', 'load-failed'] as const
     const said = reasons.map(reason => {
-      const d = resolveEngineVerb('provider', { present: false, reason }, [], 'en')
+      const d = resolveEngineVerb('ingest', { present: false, reason }, [], 'en')
       return 'refuse' in d ? d.refuse : ''
     })
     expect(new Set(said).size).toBe(reasons.length)
   })
 
-  it('an engine without the verb says so, and one with it runs it', async () => {
+  it('the native verb is refused while the harness is disabled, even when the engine offers it', async () => {
     const e = await fake()(host())
     const st = { present: true as const, manifest: e.manifest }
     const missing = resolveEngineVerb('code', st, e.commands, 'en')
-    expect('refuse' in missing && missing.refuse).toContain('does not provide it')
     const found = resolveEngineVerb('provider', st, e.commands, 'en')
-    expect('run' in found && found.run.verb).toBe('provider')
+    expect(NATIVE_HARNESS_ENABLED).toBe(false)
+    expect('refuse' in missing && missing.refuse).toContain('not available in this version')
+    expect('refuse' in found && found.refuse).toContain('not available in this version')
   })
 
   it('the help lists every engine verb, marking the ones this build lacks', async () => {
     const none = engineHelpLines(null).join('\n')
-    for (const v of ['code', 'provider', 'ingest', 'flow', 'book']) expect(none).toContain(`  ${v}`)
-    expect(none.match(/\(official build\)/g)?.length).toBe(5)
+    for (const v of ['ingest', 'flow', 'book']) expect(none).toContain(`  ${v}`)
+    expect(none).not.toContain('  code')
+    expect(none).not.toContain('  provider')
+    expect(none.match(/\(official build\)/g)?.length).toBe(3)
     const e = await fake()(host())
     const some = engineHelpLines(e.commands).join('\n')
-    expect(some).toContain('fake provider command')
-    expect(some.match(/\(official build\)/g)?.length).toBe(4)
+    expect(some.includes('fake provider command')).toBe(false)
+    expect(some.match(/\(official build\)/g)?.length).toBe(3)
   })
 
-  it('the help leaves the native verbs out while the experimental flag is off (the v2.103 leak)', () => {
-    const off = engineHelpLines(null, false).join('\n')
+  it('the help leaves the native verbs out even when a caller says the runtime is visible', () => {
+    const off = engineHelpLines(null, true).join('\n')
     expect(off).not.toContain('  code')
     expect(off).not.toContain('  provider')
     expect(off).toContain('  ingest')

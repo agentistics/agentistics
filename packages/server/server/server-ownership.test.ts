@@ -4,7 +4,7 @@
  * manager, lock or process: every fact is a value, every action a fake.
  */
 import { describe, expect, test } from 'bun:test'
-import { isInsideUnit, planServerStart, planStrayReclaim, serverManagerFor, serverUnitCommands, serviceOwnsServer, type OwnershipFacts } from './server-ownership'
+import { argvFromPsCommand, isInsideUnit, planServerStart, planStrayReclaim, serverManagerFor, serverUnitCommands, serviceOwnsServer, startedByServiceManager, type OwnershipFacts } from './server-ownership'
 import { reclaimStrayServer, startServerUnit, stopServerUnit } from './server-ownership-io'
 
 const UNIT_CG = '0::/user.slice/user-1000.slice/user@1000.service/app.slice/agentop-server.service\n'
@@ -203,5 +203,42 @@ describe('startServerUnit / stopServerUnit per platform (faked IO)', () => {
     const win = recorder(() => 0)
     expect(await stopServerUnit({ run: win.run, platform: 'win32' })).toBe(false)
     expect(win.calls).toEqual([])
+  })
+})
+
+describe('macOS: the LaunchAgent server and a stray (2026-11-30, "não sobe nem atualiza")', () => {
+  test('a server started by our LaunchAgent counts as started by the service manager', () => {
+    // Before: only INVOCATION_ID counted, so the launchd job exited 75 at once and KeepAlive looped it.
+    expect(startedByServiceManager({ AGENTISTICS_LAUNCHD: '1' })).toBe(true)
+    expect(startedByServiceManager({ INVOCATION_ID: 'abc' })).toBe(true)
+    expect(startedByServiceManager({ INVOCATION_ID: '' })).toBe(false)
+    expect(startedByServiceManager({})).toBe(false)
+  })
+  test('`ps -o command=` text becomes an argv the stray rule can judge', () => {
+    expect(argvFromPsCommand('  /Users/u/.local/bin/agentop server\n', '/Users/u/.local/bin/agentop')).toEqual(['/Users/u/.local/bin/agentop', 'server'])
+    expect(argvFromPsCommand('')).toEqual([])
+  })
+  test('the holder launchd reports for the agent is never a stray (no cgroup on macOS)', () => {
+    const proc = { pid: 900, argv: ['/Users/u/.local/bin/agentop', 'server'], cgroup: '' }
+    expect(planStrayReclaim({ holder: 900, proc, selfPid: 1, managed: { kind: 'pid', pid: 900 } })).toEqual({ kind: 'none' })
+    expect(planStrayReclaim({ holder: 900, proc, selfPid: 1, managed: { kind: 'pid', pid: 777 } })).toEqual({ kind: 'reclaim', pid: 900 })
+    expect(planStrayReclaim({ holder: 900, proc, selfPid: 1, managed: { kind: 'not-running' } })).toEqual({ kind: 'reclaim', pid: 900 })
+    // launchd's answer could not be read: it may be running this very pid — never a reclaim (QA r3).
+    expect(planStrayReclaim({ holder: 900, proc, selfPid: 1, managed: { kind: 'unknown' } }))
+      .toEqual({ kind: 'unproven', pid: 900, reason: 'manager-unknown' })
+  })
+  test('reclaim on a Mac: the agent\'s own server (or its sh child) is left running, a stray is stopped', async () => {
+    const stopped: number[] = []
+    const base = {
+      holder: async () => 900,
+      readProc: (pid: number) => ({ pid, argv: ['/Users/u/.local/bin/agentop', 'server'], cgroup: '' }),
+      stop: async (pid: number) => { stopped.push(pid); return { ok: true } as const },
+      selfPid: 1,
+    }
+    expect(await reclaimStrayServer({ ...base, managedJob: async () => ({ kind: 'pid', pid: 900 }) as const, parentOf: async () => 1 })).toEqual({ kind: 'none' })
+    expect(await reclaimStrayServer({ ...base, managedJob: async () => ({ kind: 'pid', pid: 899 }) as const, parentOf: async () => 899 })).toEqual({ kind: 'none' })
+    expect(stopped).toEqual([])
+    expect(await reclaimStrayServer({ ...base, managedJob: async () => ({ kind: 'pid', pid: 555 }) as const, parentOf: async () => 1 })).toEqual({ kind: 'reclaimed', pid: 900 })
+    expect(stopped).toEqual([900])
   })
 })

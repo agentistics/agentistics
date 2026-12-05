@@ -320,10 +320,10 @@ function launchdPaths(spec: ServiceSpec) {
 }
 
 /** The LaunchAgent of `mode`: its label, plist and log — what the server's start/stop route asks launchctl about. */
-export function launchdAgentOf(mode: AutostartMode): { label: string; plist: string; logFile: string } {
+export function launchdAgentOf(mode: AutostartMode): { label: string; plist: string; logFile: string; errFile: string } {
   const spec = { name: `agentop-${mode}`, description: '', command: '', keepsRunning: true }
   const paths = launchdPaths(spec)
-  return { label: launchdPlistName(spec).replace(/\.plist$/, ''), plist: paths.plist, logFile: paths.stdout }
+  return { label: launchdPlistName(spec).replace(/\.plist$/, ''), plist: paths.plist, logFile: paths.stdout, errFile: paths.stderr }
 }
 
 /** The LaunchAgent path shared by autostart and upgrade restart/rollback. */
@@ -778,7 +778,21 @@ export async function restartAutostart(mode: AutostartMode, deps: RestartDeps = 
       return { pid: parseLaunchdPid(out.stdout), answering: out.code === 0 }
     })
     const verifiable = mode === 'server' || mode === 'watch'
-    const before = verifiable ? await observe(mode) : { pid: null, answering: false }
+    let before: ServingObservation = verifiable ? await observe(mode) : { pid: null, answering: false }
+    // A server OUTSIDE the LaunchAgent holds the data dir: the agent's server can never claim it, and
+    // the kickstart would "succeed" while that stray goes on serving the old version (2026-11-30).
+    // Take it back when it is provably ours (`reclaimStrayServer` — the agent's own pid is never a
+    // stray); anything else is reported, never killed.
+    if (mode === 'server' && before.pid !== null) {
+      const jobPid = parseLaunchdPid(beforePrint.stdout)
+      if (jobPid === null || jobPid !== before.pid) {
+        const reclaim = deps.reclaim ?? (async () => (await import('./server-ownership-io.ts')).reclaimStrayServer())
+        const r = await reclaim()
+        if (r.kind === 'reclaimed') before = { pid: null, answering: false }
+        else if (r.kind === 'failed') return { ok: false, message: `agentop server pid ${r.pid} runs outside ${label} and did not stop: ${r.reason}` }
+        else if (r.kind === 'unproven') return { ok: false, message: `Cannot safely identify process ${r.pid}. Nothing was stopped. Close the server from the terminal that started it, then run agentop doctor --fix.` }
+      }
+    }
     const kick = await exec(['launchctl', 'kickstart', '-k', target])
     if (kick.code !== 0) {
       return { ok: false, message: `launchctl kickstart ${label} failed: ${kick.stderr || `exit ${kick.code}`}` }

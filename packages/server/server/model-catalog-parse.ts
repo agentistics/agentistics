@@ -110,6 +110,28 @@ export function parseClaudeModelCatalog(texts: string[], p: CatalogProvenance): 
 }
 
 /**
+ * The `models` of Claude Code's `initialize` control response: what THIS account is offered, aliases
+ * and full ids. `default` is dropped (the picker has its own "Default"). Each alias is labelled with
+ * the model it points at, and that model's full id is listed too. An answer with no full id of its own
+ * (a signed-out CLI states only the aliases, unversioned) is not a list: `null`.
+ */
+export function parseClaudeInitialize(models: unknown, p: CatalogProvenance): ModelOption[] | null {
+  if (!Array.isArray(models)) return null
+  const rows = models.filter(isRecord).flatMap(m => {
+    const id = typeof m.value === 'string' ? m.value.trim() : ''
+    if (!id || id === 'default') return []
+    const label = typeof m.displayName === 'string' ? m.displayName.trim() : ''
+    const target = typeof m.resolvedModel === 'string' ? m.resolvedModel.trim() : ''
+    return [{ id, label, target }]
+  })
+  if (!rows.some(r => r.id.startsWith('claude-'))) return null
+  const aliases = rows.filter(r => !r.id.startsWith('claude-'))
+  const full = rows.filter(r => r.id.startsWith('claude-'))
+  const targets = aliases.filter(a => a.target.startsWith('claude-')).map(a => ({ id: a.target, label: a.label }))
+  return nonEmpty(uniq([...aliases, ...targets, ...full].map(r => option(r.id, r.label, p))))
+}
+
+/**
  * Codex's `~/.codex/models_cache.json`. Only `visibility: 'list'` is offered: `hide` rows are
  * internal models (`codex-auto-review`, `gpt-reserve`) the CLI's own picker does not show either.
  */

@@ -196,6 +196,15 @@ export function personalCallerRefusal(v: CallerVerdict, lang: 'en' | 'pt' = 'en'
 }
 
 /**
+ * BARRA-SEM-SENHA (owner 01/12: "precisa estar livre pra uso"): the caller the socket PROVES is the person on
+ * this machine (their process tree, or the Windows browser through the WSL relay). A remote peer, a session and
+ * a caller the socket cannot identify are not — those still owe the vault proof for the personal browser.
+ */
+export function callerVerifiedPerson(who: CallerVerdict | null | undefined): boolean {
+  return !!who && who.kind === 'person' && who.via !== 'remote'
+}
+
+/**
  * S4b/S4c: the early door on `POST /api/vault/browser-unlock`. A KNOWN session may not even ASK for the
  * proof — it would raise a Hello / Touch ID dialog on the person's desk. Returns the 403 to send (body
  * cancelled, so nothing is read), or `null` to go on to the vault (the proof still decides for everyone else).

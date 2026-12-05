@@ -153,7 +153,7 @@ export default function AddAccount({ lang, harnesses, catalog = [], onBound, onS
       if (generation.current !== version) return
       if (!res.ok) {
         const body = await res.json().catch(() => null)
-        setErrorCode(refusalCode(body)); setError(addErrorText(body, pt)); if (refusalCode(body) === 'login_timeout') setExpired(true)
+        setErrorCode(refusalCode(body)); setError(failureText({ error: refusalCode(body), detail: body?.detail }, pt)); if (refusalCode(body) === 'login_timeout') setExpired(true)
       } else await refresh()
     } catch { if (generation.current === version) setError(addErrorText(null, pt)) }
     finally { if (generation.current === version) setBusy(false) }

@@ -270,7 +270,8 @@
  * Same minor (D1b, not shipped yet): `EnginePacks.userTurn / activeAll / suggestions`, `EnginePackCatalogEntry.stages`,
  * `EnginePackActive`, and the host's optional `sessionMode(id)` (the engine refuses pack suggestions without it).
  */
-export const ENGINE_API_VERSION = '1.32.0'
+/** 1.33.0 — optional harnessProviders configuration and runtime environment. */
+export const ENGINE_API_VERSION = '1.33.0'
 
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 

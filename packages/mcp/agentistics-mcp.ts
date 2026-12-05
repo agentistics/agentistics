@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { StaleAnswer, toolText, withStaleNote } from "./stale-note";
+import { FEATURE_BY_KEY } from '@agentistics/core';
 import { liveDeliveryQuery } from "./live-delivery-args";
 import { deliveryCalendarQuery } from "./delivery-calendar-args";
 import { flowStatusRunId } from './flow-status'
@@ -30,19 +31,22 @@ import { ancestorSession, sessionProof, withTaskWriteProof } from "./session-pro
 import { evidenceRequestOf } from "./evidence-args.js";
 import { bookTakeoverPayload } from "./book-takeover-payload.js";
 import { apiErrorDetailOf } from "./api-error-detail.js";
-import { HARNESS_CAPABILITIES, HARNESS_LABELS, STATE_FILTER_KINDS, surfaceHarnesses,contextReading, nativeVisibleFrom, parseStateFilter, projectionSurfaceOn, type LineStatusKind, type RouteKind } from "@agentistics/core";
+import { withAgentisticsRequest, HARNESS_CAPABILITIES, HARNESS_LABELS, STATE_FILTER_KINDS, surfaceHarnesses,contextReading, nativeVisibleFrom, parseStateFilter, projectionSurfaceOn, type LineStatusKind, type RouteKind } from "@agentistics/core";
 import { fetchLiveStates, sessionsInState } from "./session-state";
 import { planLimitsTool } from "./plan-limits-tool.js";
 import { benchmarkObservedTool, benchmarkQueryFromArgs } from "./benchmark-tool.js";
 import { harnessesTool } from "./harnesses-tool.js";
 import { holdAnswer } from "./session-hold.js";
 import { deliveryIntegrityOf, vaultStatusTool } from "./vault-tool.js";
+import { compactCatalog, connectBody, customBody, idBody, modelsBody, oauthFinishBody, oauthStartBody, readQuery } from "./harness-providers-tool.js";
 import { browserReply, browserSessionBody, browserStatusTool } from "./browser-tool.js";
 import { HOLDABLE_BROWSER_TOOLS, browserLockBody, progressTokenOf, withProgress } from "./browser-tools.js";
 import { legacyCosts, legacyHarnesses, legacyProjects, legacyRepos, legacySummary } from "./legacy-analytics.js";
 import { PROJECTED_TOOLS, ProjectionUnavailable, type MetricsQueryFn, type ProjectedTool } from "./projected-analytics.js";
 
 const API = process.env.AGENTISTICS_API ?? "http://localhost:47291";
+/** Every call to the agentistics API: a state-changing one carries `X-Agentistics-Request: 1` (S8 body rule). */
+const apiFetch = (url: string, init?: RequestInit): Promise<Response> => fetch(url, withAgentisticsRequest(init));
 
 // Multi-harness helpers
 // agentistics tracks sessions from every registered harness (names: HARNESS_LABELS).
@@ -67,7 +71,7 @@ function contextFields(s: any): Record<string, unknown> {
 /** The server's gate (`GET /api/engine` → `nativeVisibleFrom`). An unreachable server reads as hidden. */
 async function nativeVisibleNow(): Promise<boolean> {
   try {
-    const res = await fetch(`${API}/api/engine`, { signal: AbortSignal.timeout(2000) });
+    const res = await apiFetch(`${API}/api/engine`, { signal: AbortSignal.timeout(2000) });
     return res.ok ? nativeVisibleFrom(await res.json()) : false;
   } catch {
     return false;
@@ -77,7 +81,7 @@ async function nativeVisibleNow(): Promise<boolean> {
 /** Flow tools are offered only when both the official engine and its opt-in flag are visible. */
 async function flowsVisibleNow(): Promise<boolean> {
   try {
-    const res = await fetch(`${API}/api/engine`, { signal: AbortSignal.timeout(2000) });
+    const res = await apiFetch(`${API}/api/engine`, { signal: AbortSignal.timeout(2000) });
     if (!res.ok) return false;
     const body = await res.json() as { flowsExperimental?: unknown; flows?: unknown };
     return body.flowsExperimental === true && body.flows === true;
@@ -125,13 +129,13 @@ const CATALOG = [
 ];
 
 async function apiGetText(path: string) {
-  const res = await fetch(`${API}${path}`);
+  const res = await apiFetch(`${API}${path}`);
   if (!res.ok) throw new Error(`agentistics API ${path} → HTTP ${res.status}${await apiErrorDetail(res)}`);
   return res.text();
 }
 
 async function apiGet(path: string) {
-  const res = await fetch(`${API}${path}`);
+  const res = await apiFetch(`${API}${path}`);
   if (!res.ok) throw new Error(`agentistics API ${path} → HTTP ${res.status}${await apiErrorDetail(res)}`);
   return res.json();
 }
@@ -187,7 +191,7 @@ async function getPrefs() {
 
 async function apiSend(method: string, path: string, body?: unknown) {
   const payload = withTaskWriteProof(method, path, body, sessionProof(process.env));
-  const res = await fetch(`${API}${path}`, {
+  const res = await apiFetch(`${API}${path}`, {
     method,
     ...(payload === undefined ? {} : {
       headers: { "Content-Type": "application/json" },
@@ -204,7 +208,7 @@ async function apiSend(method: string, path: string, body?: unknown) {
 }
 
 async function putPrefs(patch: Record<string, unknown>) {
-  const res = await fetch(`${API}/api/preferences`, {
+  const res = await apiFetch(`${API}/api/preferences`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(patch),
@@ -284,6 +288,11 @@ const server = new Server(
 );
 
 const TOOLS: Tool[] = [
+  { name: 'agentistics_telemetry_usage', description: 'See exactly the closed anonymous daily payloads pending upload. No prompts, paths or session ids.', inputSchema: { type: 'object', properties: {} } },
+  { name: 'agentistics_telemetry_track', description: 'Record closed-catalogue feature counts locally, only after the person has seen the usage notice.', inputSchema: { type: 'object', properties: { events: { type: 'array', maxItems: 100, items: { type: 'object', properties: { name: { type: 'string' }, surface: { enum: ['web','tui','cli','vscode','agente'] }, count: { type: 'integer', minimum: 1, maximum: 10000 } }, required: ['name','surface'] } } }, required: ['events'] } },
+  { name: 'agentistics_telemetry_notice', description: 'Owner-only UI acknowledgement. Never call on behalf of a person who has not actually read the notice.', inputSchema: { type: 'object', properties: {} } },
+  { name: 'agentistics_telemetry_rotate', description: 'Replace the anonymous install id; discards pending counts. Requires owner approval.', inputSchema: { type: 'object', properties: {} } },
+  { name: 'agentistics_telemetry_erase', description: 'Erase this install’s sent anonymous data and rotate its id. Requires owner approval.', inputSchema: { type: 'object', properties: {} } },
   // ---------------------------------------------------------------- the ALM (task board)
   //
   // These let an assistant read and drive the board the way a person does: see what everyone is
@@ -436,6 +445,7 @@ const TOOLS: Tool[] = [
     name: "agentistics_task_subtask",
     description:
       "Joining a staged subtask to a group folds its queued delivery and brief into the group, keeping one queue card and an audit reason. " +
+      "OWNER REQUESTS FROM THE COMPOSER: a subtask carrying `triage` (a list of `priority` / `dueDate`) was registered from the owner's message with those columns filled by DEFAULT (priority medium, an estimated due day flagged `dueEstimated`) because the message did not state them. The task's LEADER decides them: pass `id` with `priority` (urgent | high | medium | low) and/or `dueDate` (yyyy-mm-dd), read from the request text and the board's load; each column set is removed from `triage`. " +
       "Add a subtask, or change one. Pass `title` to add (with `dueDate` yyyy-mm-dd; omit it and the server ESTIMATES one, flags it `dueEstimated` and says so in the reply — pass `dueDate` to fix it); pass `id` with `done`, `status`, `dueDate`, `startDate`, `blockedBy` or `parentGroupId` to edit one. `startedAt`/`deliveredAt` are system-stamped facts (when real work began / when this piece reached `done`) and are never set through this tool — they are read back on the subtask record. A subtask carries the same columns its parent does; its own cost, tokens, rounds and harness are rolled up from the sessions filed under it — the PARENT task's rollup is the sum of all its subtasks' sessions. A subtask CAN be blocked by another subtask of the SAME parent (pass `blockedBy` as the full list of sibling subtask ids that must be `done` first; a sibling outside this task, or the subtask itself, is dropped rather than accepted) — this is separate from agentistics_task_blocked_by, which blocks a whole TASK on other tasks. **`done` REQUIRES the subtask to have at least one session filed under it — or a VERIFIED report on it (agentistics_task_comment with its subtaskId) from a session of the same task, e.g. the leader that closed it; the report must carry `kind: \"handback\"` (a plain comment without a kind does not count)** — and is refused (422, `done_needs_session`) without one — EXCEPT for a group MEMBER (`parentGroupId` set), which can never hold a session of its own (see below) and therefore reaches `done` through this same edit with no session required; a GROUP itself (`isGroup: true`) and an ordinary loose subtask both still need one. **The moment every one of a task's top-level subtasks (loose subtasks and groups — a group's own members never count separately) reaches `done`, the parent task auto-delivers too.** To put a session ON a subtask use agentistics_task_session with `subtaskId` — a subtask holds ANY NUMBER of sessions, so the link lives on the session, not in a field here. **SUBTASK GROUPS are a real hierarchy level, not a label**: pass `isGroup: true` with `title` to create a GROUP — a peer row that CAN hold a session, exactly like a loose subtask. Pass `id` (a subtask) with `parentGroupId` (a group's own subtask id, from the SAME parent task) to make it a MEMBER of that group — join with the group's id, leave with `parentGroupId: ''`. A refused reference (the id names no subtask, names one that is not `isGroup: true`, names a different task, or the subtask being patched is itself a group) is refused as `invalid_group` (422). **Joining a group is ALSO refused (422, `subtask_has_sessions`) when the subtask already has a session filed on it** — a member gets no rollup bucket of its own, so that session's cost would silently drop out of every visible breakdown while the task's own total kept counting it; detach the session first. **A MEMBER can never hold a session of its own** — filing on one is refused by agentistics_task_session with `subtask_in_group` (422); only the group itself accounts for a session, and a member's own status/dates/comments still exist and feed the group's progress percentage.",
     inputSchema: {
       type: "object",
@@ -454,6 +464,11 @@ const TOOLS: Tool[] = [
             "A status id this board currently has — call agentistics_task_statuses for the live list (the vocabulary is editable, so it is NOT fixed here). The four every board starts with are todo | in_progress | blocked | done.",
         },
         dueDate: { type: "string" },
+        priority: {
+          type: "string",
+          enum: ["urgent", "high", "medium", "low"],
+          description: "With `id`: the subtask's priority. Setting it settles `priority` in a composer request's `triage`.",
+        },
         startDate: { type: "string" },
         blockedBy: {
           type: "array",
@@ -833,7 +848,7 @@ const TOOLS: Tool[] = [
   {
     name: "agentistics_session_message",
     description:
-      "Send a message to ANOTHER agentistics session — the standard channel between a session and the one that started it (or the ones it started). `to` is a session reference (managed id, conversation id, exact title or unique id prefix); `kind` is handback (work finished/committed), block (you cannot continue), question (you need a decision) or notice (information only — no reply expected); `body` is the text. Use `notice` for leader hand-overs, role or session-id changes and other FYI messages: it is NOT a delivery, never moves a subtask, never counts as handed back, and the target is told no reply is needed (header `[from session <id> · notice — no reply needed]`). When YOUR session is filed on a task, a notice opens a THREAD there (the reply carries its `threadId`) and the typed text names it. RECEIVING a notice: never answer the user about it and never message the sender back; if you must react, post ONE comment in that thread (agentistics_task_comment ref + threadId) and end your turn with no chat text addressed to the user. It is typed into the target's own conversation through the same path its composer uses, headed `[from session <id> · <kind>]`, and — when YOUR session is filed on a task or subtask — also recorded there as a comment (tagged handback/block for those kinds; a plain note for question and notice). Use it to report to the session that started you instead of asking the user; a parent may message its children the same way. Refused for a session that does not exist, for yourself, from a process that is not a verified agentop session, and more than once per 2 seconds to the same session. INTERMEDIATE handback: a handback is read by the runtime as \"I finished everything\" (the product may close you once you are stopped, clean and saved). If you stop on purpose between phases, waiting for a signal, pass `awaiting` (kind=handback only, one line ≤200 chars, e.g. \"engine merged <sha>\"): the runtime then refuses to close you while that is your newest handback. A later handback WITHOUT `awaiting` counts as final again.",
+      "Send a message to ANOTHER agentistics session — the standard channel between a session and the one that started it (or the ones it started). `to` is a session reference (managed id, conversation id, exact title or unique id prefix); `kind` is handback (work finished/committed), block (you cannot continue), question (you need a decision) or notice (information only — no reply expected); `body` is the text. Use `notice` for leader hand-overs, role or session-id changes and other FYI messages: it is NOT a delivery, never moves a subtask, never counts as handed back, and the target is told no reply is needed (header `[from session <id> · notice — no reply needed]`). When YOUR session is filed on a task, a notice opens a THREAD there (the reply carries its `threadId`) and the typed text names it. A notice is information that can wait for the target's next turn; an order that needs action is NOT a notice (use question). QUEUEING: a notice from anyone but the target's own leader to an IDLE target is not typed (it would open a turn): it is held, the reply says `queued: true`, and the target reads it in one block in front of its next prompt; a busy target gets it typed as usual. RECEIVING a notice: never answer the user about it and never message the sender back; if you must react, post ONE comment in that thread (agentistics_task_comment ref + threadId) and end your turn with no chat text addressed to the user. Unless queued, the message is typed into the target's own conversation through the same path its composer uses, headed `[from session <id> · <kind>]`, and — when YOUR session is filed on a task or subtask — also recorded there as a comment (tagged handback/block for those kinds; a plain note for question and notice). Use it to report to the session that started you instead of asking the user; a parent may message its children the same way. Refused for a session that does not exist, for yourself, from a process that is not a verified agentop session, and more than once per 2 seconds to the same session. INTERMEDIATE handback: a handback is read by the runtime as \"I finished everything\" (the product may close you once you are stopped, clean and saved). If you stop on purpose between phases, waiting for a signal, pass `awaiting` (kind=handback only, one line ≤200 chars, e.g. \"engine merged <sha>\"): the runtime then refuses to close you while that is your newest handback. A later handback WITHOUT `awaiting` counts as final again.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1100,8 +1115,13 @@ const TOOLS: Tool[] = [
     inputSchema: { type: "object", properties: {}, required: [] },
   },
   {
+    name: "agentistics_harness_models",
+    description: "List the models offered by a harness for an optional registered account, with their discovery source.",
+    inputSchema: { type: "object", properties: { harness: HARNESS_PARAM, account: { type: "string", description: "Registered account id. Omit for the account the router would pick for a new session; \"default\" for the harness's own default login." } }, required: ["harness"] },
+  },
+  {
     name: "agentistics_get_preferences",
-    description: "Read the Nay persona preferences (chatResponder, chatWorkingDir, chatLabel and chatMcpEnabled).",
+    description: "Read Nay persona preferences and newSessionDefaultModels (the person's default model per assistant for new sessions).",
     inputSchema: { type: "object", properties: {}, required: [] },
   },
   {
@@ -1255,6 +1275,69 @@ const TOOLS: Tool[] = [
     description:
       "How this machine's vault is protected — never what it holds. Returns the state (open/locked/uninitialized…), the ways to confirm it is you already in use (touchid = Touch ID or the Mac password, hello = Windows Hello, password = the vault's own password, fido2 = a security key), the ways this machine offers (a security key only when its tools are present, marked advanced), whether an old app-code record is still on disk (it is no longer asked; it is deleted once a way to confirm is chosen), whether the 24-word recovery key exists, the auto-lock minutes, and the vault-password rules (the same table the page and the server enforce). Setting up, unlocking and confirming are the person's: on the /vault page or with `agentop vault` — never pass a vault password or recovery words through a tool.",
     inputSchema: { type: "object", properties: {}, required: [] },
+  },
+  // HARNESS.CONFIG-PELA-INTERFACE S8 — the model providers of OpenCode/Hermes (same verbs as Usage → Accounts).
+  {
+    name: "agentistics_harness_providers",
+    description:
+      "Read the model providers OpenCode and Hermes can use on this machine. `what`: `harnesses` (which of the two can be configured here, and why not), `catalog` (EVERY provider the harness itself knows — OpenCode ~320, Hermes ~80 — with how each connects: methods and the fields each needs; `query` narrows by name/id), `models` (one provider's full model list: `providerId`), `connections` (the providers connected, which harnesses use each, the key's storage and last 4 characters only, the models shown/default per harness, and the last connection test). Never returns a key. / Lê os provedores de modelo do OpenCode e do Hermes.",
+    inputSchema: { type: "object", properties: {
+      what: { type: "string", enum: ["harnesses", "catalog", "models", "connections"] },
+      harness: { type: "string", enum: ["opencode", "hermes"], description: "For catalog/models (default opencode)" },
+      query: { type: "string", description: "catalog: filter by provider name or id" },
+      providerId: { type: "string", description: "models: the provider id in that harness's catalog" },
+    }, required: [] },
+  },
+  {
+    name: "agentistics_harness_provider_connect",
+    description:
+      "Connect a model provider for OpenCode/Hermes with a key from the VAULT. Secret fields accept ONLY `vault://name` (a vault item granted to this session) — a raw key is refused, always; to use a key the person has, ask them to save it in the Vault and grant it, or to paste it on the Usage → Accounts screen. Plain fields (an Azure resource name, a GitLab URL) are text. One connection serves every harness that knows the provider (`useIn`, default all). The connection is tested before it is saved (a refused key is not saved; a network failure is 'cannot tell', not 'refused'). Get `providerId`, `methodId` and the field keys from agentistics_harness_providers what=catalog. / Conecta um provedor com uma chave do cofre (só vault://).",
+    inputSchema: { type: "object", properties: {
+      providerId: { type: "string" }, harness: { type: "string", enum: ["opencode", "hermes"], description: "Whose catalog providerId is from (default opencode)" },
+      methodId: { type: "string", description: "The method id from the catalog (default api)" },
+      key: { type: "string", description: "vault://name — the provider key (shorthand for the method's key field)" },
+      fields: { type: "object", description: "Field key → value: vault://name for a secret field, text for a plain one" },
+      secretFields: { type: "array", items: { type: "string" }, description: "Field keys that are secrets (from the catalog's `secret: true`)" },
+      useIn: { type: "array", items: { type: "string", enum: ["opencode", "hermes"] } },
+      test: { type: "boolean", description: "Test before saving (default true)" },
+    }, required: ["providerId"] },
+  },
+  {
+    name: "agentistics_harness_provider_custom",
+    description:
+      "A custom OpenAI-compatible provider (LiteLLM, vLLM, Ollama, a company proxy) for OpenCode/Hermes: `baseUrl` (…/v1), optional `key` as `vault://name` ONLY (a raw key is refused), `models` typed by hand added to the ones its /models lists. `discoverOnly: true` only lists the models the address states, saving nothing. / Provedor personalizado (URL compatível com OpenAI).",
+    inputSchema: { type: "object", properties: {
+      name: { type: "string" }, baseUrl: { type: "string" }, key: { type: "string", description: "vault://name" },
+      models: { type: "array", items: { type: "string" } }, useIn: { type: "array", items: { type: "string", enum: ["opencode", "hermes"] } },
+      id: { type: "string", description: "An existing custom connection id, to edit it" }, discoverOnly: { type: "boolean" },
+    }, required: ["baseUrl"] },
+  },
+  {
+    name: "agentistics_harness_provider_test",
+    description:
+      "Test one provider connection now (lists its models; spends nothing). Providers with no model list (Bedrock, Vertex, Azure, sign-in) answer `untested` unless `allowMessage: true`, which sends ONE short real message through the harness. States: ok / refused (the key is wrong) / no-model-access / unknown (network or provider down — never read as a wrong key). / Testa uma conexão.",
+    inputSchema: { type: "object", properties: { connectionId: { type: "string" }, harness: { type: "string", enum: ["opencode", "hermes"] }, allowMessage: { type: "boolean" } }, required: ["connectionId"] },
+  },
+  {
+    name: "agentistics_harness_provider_models",
+    description:
+      "Choose which models of a connection a harness shows (`enabled`: model ids, or null = all) and its default (`default`: a model id, or null). For OpenCode this is the provider's model list and the session default; for Hermes, the default model of new sessions. / Escolhe modelos e o padrão.",
+    inputSchema: { type: "object", properties: { connectionId: { type: "string" }, harness: { type: "string", enum: ["opencode", "hermes"] }, enabled: { type: ["array", "null"], items: { type: "string" } }, default: { type: ["string", "null"] } }, required: ["connectionId", "harness"] },
+  },
+  {
+    name: "agentistics_harness_provider_remove",
+    description:
+      "Remove a provider connection (its sealed key goes with it; `terminal: true` also removes the plain-text copies it wrote for the terminal). Reconnecting restores it. / Remove uma conexão.",
+    inputSchema: { type: "object", properties: { connectionId: { type: "string" }, terminal: { type: "boolean" } }, required: ["connectionId"] },
+  },
+  {
+    name: "agentistics_harness_provider_oauth",
+    description:
+      "Sign in to a provider with the person's account (OpenAI ChatGPT, GitHub Copilot, GitLab…). `action: start` (providerId, methodId of an oauth method, `inputs` for its plain fields) returns a LINK for the PERSON to open — give it to them; `action: finish` (flowId, plus `code` when the page showed one the person pasted to you) completes it. You never sign in for them. / Login com conta: devolve o link para a pessoa abrir.",
+    inputSchema: { type: "object", properties: {
+      action: { type: "string", enum: ["start", "finish"] }, providerId: { type: "string" }, methodId: { type: "string" },
+      inputs: { type: "object" }, flowId: { type: "string" }, code: { type: "string" },
+    }, required: ["action"] },
   },
   {
     name: "agentistics_clean",
@@ -1471,6 +1554,8 @@ for (const sig of ["SIGINT", "SIGTERM"] as const) {
 
 server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
   const result = await callTool(req, extra);
+  const feature = `mcp.tool.${req.params.name}` as import('@agentistics/core').FeatureName;
+  if (FEATURE_BY_KEY.has(feature)) void apiSend('POST', '/api/telemetry/track', { events: [{ name: feature, surface: 'agente' }] }).catch(() => {});
   const first = result.content?.[0];
   audit.recordCall({
     name: req.params.name,
@@ -1500,6 +1585,11 @@ async function callTool(
     const viaEngine = await engineTools.call(name, args as Record<string, unknown> | undefined, sessionProof(process.env));
     if (viaEngine) return viaEngine;
     switch (name) {
+      case 'agentistics_telemetry_usage': return toolText(await apiGet('/api/telemetry/usage'));
+      case 'agentistics_telemetry_track': return toolText(await apiSend('POST', '/api/telemetry/track', { events: args?.events }));
+      case 'agentistics_telemetry_notice': return toolText({ requiresOwner: true, page: '/settings/preferences', message: 'The usage notice must be displayed to the person. An agent cannot acknowledge it.' });
+      case 'agentistics_telemetry_rotate': return toolText({ requiresOwner: true, page: '/settings/preferences', action: 'Generate new anonymous id' });
+      case 'agentistics_telemetry_erase': return toolText({ requiresOwner: true, page: '/settings/preferences', action: 'Erase my sent data' });
       // ------------------------------------------------------------ the ALM (task board)
       case "agentistics_tasks": {
         const body = await apiGet("/api/tasks");
@@ -1526,7 +1616,7 @@ async function callTool(
       }
       case "agentistics_book_takeover": {
         const a = args as any;
-        const response = await fetch(`${API}/api/book/takeover`, {
+        const response = await apiFetch(`${API}/api/book/takeover`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(bookTakeoverPayload(a, sessionProof(process.env))),
@@ -1613,7 +1703,7 @@ async function callTool(
         // `parentGroupId` is here too (§F.1: joining/leaving a group) — it is typed as a plain
         // string in the tool schema, with `""` meaning "leave", so it matches the same
         // `typeof === "string"` filter as every other column and needs no special casing.
-        const cols = ["status", "dueDate", "startDate", "title", "parentGroupId"] as const;
+        const cols = ["status", "dueDate", "startDate", "title", "parentGroupId", "priority"] as const;
         const named = cols.filter(c => typeof a?.[c] === "string");
         // `blockedBy` is an ARRAY, so it never matches the string-valued `cols` filter above and
         // was silently dropped — a subtask genuinely can be blocked by a sibling (`Subtask.blockedBy`,
@@ -2017,14 +2107,14 @@ async function callTool(
         const harness = (args as any)?.harness as string | undefined;
         return text(await analytics("agentistics_summary", harness, {
           legacy: () => apiGet("/api/data"),
-          metrics: (q) => fetch(`${API}/api/runtime/metrics?${q}`),
+          metrics: (q) => apiFetch(`${API}/api/runtime/metrics?${q}`),
         }));
       }
 
       case "agentistics_harnesses": {
         const [rows, availability] = await Promise.all([analytics("agentistics_harnesses", undefined, {
           legacy: () => apiGet("/api/data"),
-          metrics: (q) => fetch(`${API}/api/runtime/metrics?${q}`),
+          metrics: (q) => apiFetch(`${API}/api/runtime/metrics?${q}`),
         }), apiGet("/api/plan-limits")]);
         return text(rows instanceof StaleAnswer ? new StaleAnswer(harnessesTool(rows.value, availability), rows.note) : harnessesTool(rows, availability));
       }
@@ -2042,7 +2132,7 @@ async function callTool(
         const harness = (args as any)?.harness as string | undefined;
         return text(await analytics("agentistics_projects", harness, {
           legacy: () => apiGet("/api/data"),
-          metrics: (q) => fetch(`${API}/api/runtime/metrics?${q}`),
+          metrics: (q) => apiFetch(`${API}/api/runtime/metrics?${q}`),
         }));
       }
 
@@ -2102,7 +2192,7 @@ async function callTool(
         const harness = (args as any)?.harness as string | undefined;
         return text(await analytics("agentistics_costs", harness, {
           legacy: () => apiGet("/api/data"),
-          metrics: (q) => fetch(`${API}/api/runtime/metrics?${q}`),
+          metrics: (q) => apiFetch(`${API}/api/runtime/metrics?${q}`),
         }));
       }
 
@@ -2139,13 +2229,26 @@ async function callTool(
         };
       }
 
+      case "agentistics_harness_models": {
+        const a = (args ?? {}) as { harness?: string; account?: string };
+        const query = new URLSearchParams({ harness: a.harness ?? '' });
+        if (a.account) query.set('account', a.account);
+        return text(await apiGet(`/api/fleet/harness-models?${query}`));
+      }
+
       case "agentistics_get_preferences": {
         const prefs = await getPrefs();
+        const uiPrefs = await apiGet('/api/user-prefs');
         return text({
           chatResponder: prefs.chatResponder ?? 'analytics',
           chatWorkingDir: prefs.chatWorkingDir ?? null,
           chatLabel: prefs.chatLabel ?? 'Nay',
           chatMcpEnabled: prefs.chatMcpEnabled === true,
+          // Same shape the web reads: { [harness]: modelId } with string values only.
+          newSessionDefaultModels: Object.fromEntries(
+            Object.entries((uiPrefs?.newSessionDefaultModels && typeof uiPrefs.newSessionDefaultModels === 'object' && !Array.isArray(uiPrefs.newSessionDefaultModels)) ? uiPrefs.newSessionDefaultModels : {})
+              .filter(([k, v]) => typeof k === 'string' && typeof v === 'string' && v.length > 0 && v.length <= 200),
+          ),
         });
       }
 
@@ -2351,7 +2454,7 @@ async function callTool(
       case "agentistics_vault_status": {
         // Raw fetch, not apiGet: an open vault whose list owes a proof answers 401 WITH its view, and
         // that view is exactly what this tool reduces. Anything else non-2xx is an error.
-        const res = await fetch(`${API}/api/vault`);
+        const res = await apiFetch(`${API}/api/vault`);
         const body = await res.json().catch(() => ({})) as any;
         if (!res.ok && !(body && typeof body === "object" && body.view)) throw new Error(`GET /api/vault → HTTP ${res.status}`);
         // S0d: the delivery owner-proof mode and the guard files' seal ride along (absent when the server cannot say).
@@ -2368,6 +2471,38 @@ async function callTool(
         const ids = (args as { ids?: unknown }).ids;
         if (!Array.isArray(ids) || ids.length === 0 || ids.some((i) => typeof i !== "string")) throw new Error("ids must be a non-empty array of plan item ids");
         return text(await apiSend("POST", "/api/clean/apply", { ids }));
+      }
+
+      case "agentistics_harness_providers": {
+        const a = args as Record<string, unknown> | undefined;
+        const { kind, query } = readQuery(a);
+        if (kind === "catalog") return text(compactCatalog(await apiGet(`/api/harness-providers/catalog?${query}`)));
+        if (kind === "models") return text(await apiGet(`/api/harness-providers/models?${query}`));
+        if (kind === "connections") return text(await apiGet("/api/harness-providers/connections"));
+        return text(await apiGet("/api/harness-providers"));
+      }
+      case "agentistics_harness_provider_connect":
+        return text(await apiSend("POST", "/api/harness-providers/connect", connectBody(args as Record<string, unknown> | undefined, sessionProof(process.env))));
+      case "agentistics_harness_provider_custom": {
+        const a = args as Record<string, unknown> | undefined;
+        const body = customBody(a, sessionProof(process.env));
+        if (a?.discoverOnly === true) return text(await apiSend("POST", "/api/harness-providers/discover", body));
+        return text(await apiSend("POST", "/api/harness-providers/custom", body));
+      }
+      case "agentistics_harness_provider_test": {
+        const a = args as Record<string, unknown> | undefined;
+        return text(await apiSend("POST", "/api/harness-providers/test", idBody(a, sessionProof(process.env), { ...(a?.harness ? { harness: a.harness } : {}), ...(a?.allowMessage === true ? { allowMessage: true } : {}) })));
+      }
+      case "agentistics_harness_provider_models":
+        return text(await apiSend("POST", "/api/harness-providers/set-models", modelsBody(args as Record<string, unknown> | undefined, sessionProof(process.env))));
+      case "agentistics_harness_provider_remove": {
+        const a = args as Record<string, unknown> | undefined;
+        return text(await apiSend("POST", "/api/harness-providers/remove", idBody(a, sessionProof(process.env), a?.terminal === true ? { terminal: true } : {})));
+      }
+      case "agentistics_harness_provider_oauth": {
+        const a = args as Record<string, unknown> | undefined;
+        if (a?.action === "finish") return text(await apiSend("POST", "/api/harness-providers/oauth/finish", oauthFinishBody(a, sessionProof(process.env))));
+        return text(await apiSend("POST", "/api/harness-providers/oauth/start", oauthStartBody(a, sessionProof(process.env))));
       }
 
       case "agentistics_browser_navigate":
@@ -2457,7 +2592,7 @@ async function callTool(
         const harness = (args as any)?.harness as string | undefined;
         return text(await analytics("agentistics_repos", harness, {
           legacy: () => apiGet("/api/data"),
-          metrics: (q) => fetch(`${API}/api/runtime/metrics?${q}`),
+          metrics: (q) => apiFetch(`${API}/api/runtime/metrics?${q}`),
         }));
       }
 

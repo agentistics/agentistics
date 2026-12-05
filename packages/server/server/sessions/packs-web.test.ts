@@ -74,7 +74,8 @@ const hostile = entry('site-builder', {
 describe('projectPackCard', () => {
   test('keeps only the public keys', () => {
     const card = projectPackCard(hostile)!
-    expect(Object.keys(card).sort()).toEqual(['canDo', 'id', 'oneLiner', 'proofs', 'stages', 'status', 'title'])
+    expect(Object.keys(card).sort()).toEqual(['canDo', 'category', 'id', 'oneLiner', 'proofs', 'stages', 'status', 'title'])
+    expect(card.category).toBe('')
     expect(JSON.stringify(card)).not.toContain(CANARY)
     expect(JSON.stringify(card)).not.toContain('never show this text')
   })
@@ -96,6 +97,10 @@ describe('projectPackCard', () => {
   test('extra keys inside a proof never survive', () => {
     const card = projectPackCard(entry('x2', { proofs: [{ label: 'p', kind: 'image', url: 'https://a.b/c', thumb: 'https://a.b/t.png', body: SKILL }] }))!
     expect(Object.keys(card.proofs[0]!).sort()).toEqual(['kind', 'label', 'thumb', 'url'])
+  })
+  test('an explicit category is public, bounded metadata', () => {
+    expect(projectPackCard(entry('x3', { category: 'Interface design' }))?.category).toBe('Interface design')
+    expect(projectPackCard(entry('x4', { category: ' '.repeat(5) }))?.category).toBe('')
   })
 })
 

@@ -45,7 +45,7 @@ import type {
   AgentKind,
   AgentStatus,
   ArtifactKind,
-  WorkArtifactKind,
+  ArtifactStoreKind,
   BrowserActionKind,
   BrowserImplementation,
   ConversationLink,
@@ -184,6 +184,10 @@ export const EVENT_TYPES = [
   'action.claimed', 'action.settled',
   // J.5 D1b / J.7 §C: an agentistics capability pack running in a session (ids and PUBLIC stage names only, never text)
   'pack.loaded', 'pack.stage', 'pack.done', 'pack.accepted', 'pack.declined',
+  // Local artefacts (group D, S1): a run of a playable artefact, an owner grant/promotion, and the visual companion's
+  // two answers (the owner's proven click vs what the agent relays). Ids, counts, ref NAMES and proof hashes only.
+  'artifact.played', 'artifact.stopped', 'artifact.secret_granted', 'artifact.secret_revoked', 'artifact.promoted',
+  'companion.choice', 'companion.answer',
 ] as const
 
 export type EventType = typeof EVENT_TYPES[number]
@@ -595,10 +599,15 @@ export interface MemoryForgottenData { chainId: string }
 /** ART.2: an artifact came to exist (its first version follows as `artifact.versioned`). No content. */
 export interface ArtifactCreatedData {
   artifactId: string
-  kind: WorkArtifactKind
+  /** The ten ART.2 work kinds, or (group D, S1) one of the four local kinds `site | video | app | companion`. */
+  kind: ArtifactStoreKind
   title: string
   slug: string
-  createdBy: 'agent' | 'person'
+  /** `owner` (S1): a person's "Promover a artefato", executed only behind a fresh vault proof (spec §2.5, §6.0). */
+  createdBy: 'agent' | 'person' | 'owner'
+  /** S1: the session's filing on the board when it was created — read by the server, never passed by the agent. */
+  taskId?: string
+  subtaskId?: string
 }
 
 /** ART.2: an immutable version — its blob by sha256, the event that produced it. No content. */
@@ -619,6 +628,49 @@ export interface ArtifactPinnedData { artifactId: string; n: number; reason: str
 export interface ArtifactUnpinnedData { artifactId: string; n: number }
 /** ART.2: a version's blob was pruned under the disk budget — it reads back as expired, in words. */
 export interface ArtifactExpiredData { artifactId: string; n: number; reason: string }
+
+/** Group D S1: where a play came from — the panel or the agent. Where, not a proof of who. */
+export const ARTIFACT_PLAY_ORIGINS = ['panel', 'agent'] as const
+export type ArtifactPlayOrigin = typeof ARTIFACT_PLAY_ORIGINS[number]
+
+/** Group D S1: why a run of an artefact ended (spec §2.3). */
+export const ARTIFACT_STOP_REASONS = ['panel', 'agent', 'idle', 'memory', 'crash', 'ttl', 'ceiling', 'socket'] as const
+export type ArtifactStopReason = typeof ARTIFACT_STOP_REASONS[number]
+
+/** Group D S1: version `n` of an artefact started playing as run `runId`. */
+export interface ArtifactPlayedData { artifactId: string; n: number; runId: string; by: ArtifactPlayOrigin }
+
+/** Group D S1: run `runId` ended after `ranMs` milliseconds, for `reason`. */
+export interface ArtifactStoppedData { artifactId: string; n: number; runId: string; reason: ArtifactStopReason; ranMs: number }
+
+/**
+ * Group D S1: the owner granted an `app` version its vault refs. `refs` are ref NAMES (`vault://name`), never a
+ * value; `commit` the version's pinned commit; `network` what the grant allowed; `proofId` the hash of the vault
+ * proof that authorised it (§6.0). The grant is bound to exactly this version.
+ */
+export interface ArtifactSecretGrantedData {
+  artifactId: string
+  n: number
+  commit: string
+  refs: string[]
+  network: boolean
+  proofId: string
+}
+
+/** Group D S1: a grant was taken back. Revoking is open to everyone (it only takes power away), so no proof. */
+export interface ArtifactSecretRevokedData { artifactId: string; n: number; by: 'person' | 'agent' }
+
+/** Group D S1: the owner promoted a file the session wrote into an artefact (an owner act; `proofId` as above). */
+export interface ArtifactPromotedData { artifactId: string; path: string; proofId: string }
+
+/** Group D S1: the OWNER chose options on companion screen `n` — appended only by the owner-act route, with its proof. */
+export interface CompanionChoiceData { artifactId: string; n: number; optionIds: string[]; by: 'owner'; proofId: string }
+
+/**
+ * Group D S1: the agent RELAYED what the person typed in chat. Never shown or counted as the owner's click — that
+ * is `companion.choice`, the only one carrying a proof.
+ */
+export interface CompanionAnswerData { artifactId: string; n: number; optionIds: string[]; by: 'agent-reported' }
 
 /** ADAPTER.LIMITES: the kinds of action a caller can key (engine-api 1.21 `IdempotencyKey`). */
 export const ACTION_KINDS = ['submit', 'amend', 'cancel', 'answer', 'set-mode', 'set-model'] as const
@@ -848,6 +900,13 @@ export interface EventData {
   'pack.done': PackDoneData
   'pack.accepted': PackAnswerData
   'pack.declined': PackAnswerData
+  'artifact.played': ArtifactPlayedData
+  'artifact.stopped': ArtifactStoppedData
+  'artifact.secret_granted': ArtifactSecretGrantedData
+  'artifact.secret_revoked': ArtifactSecretRevokedData
+  'artifact.promoted': ArtifactPromotedData
+  'companion.choice': CompanionChoiceData
+  'companion.answer': CompanionAnswerData
 }
 
 /** J.5 D1b: who put the pack to work — the person (chip / [Usar]), the agent itself, or the leader that opened the worker. */

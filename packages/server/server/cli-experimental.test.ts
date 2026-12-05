@@ -3,6 +3,13 @@ import { resolveExperimental } from '@agentistics/core'
 import { runExperimental, statusLines } from './cli-experimental'
 
 describe('agentop experimental status wording', () => {
+  test('never lists the native runtime while the central switch is off, even with AGENTISTICS_PROVIDER=1', () => {
+    const rows = resolveExperimental(true, { AGENTISTICS_PROVIDER: '1' })
+    for (const lang of ['en', 'pt'] as const) {
+      const text = statusLines(true, rows, lang).join('\n')
+      expect(text).not.toMatch(/provider|PROVIDER|Native runtime|Runtime nativo/)
+    }
+  })
   test('says when an explicit variable overrides the preference', () => {
     const rows = resolveExperimental(true, { AGENTISTICS_JOURNAL: '0' })
     const text = statusLines(true, rows, 'en').join('\n')

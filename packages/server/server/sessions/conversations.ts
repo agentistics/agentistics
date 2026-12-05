@@ -11,7 +11,8 @@
  */
 
 import type { HarnessId, SessionMeta } from '@agentistics/core'
-import { resolveContextWindow, sessionCostUSD, sessionLabel } from '@agentistics/core'
+import { resolveContextWindow, sessionCostUSD, sessionLabel, withoutHiddenNative } from '@agentistics/core'
+import { nativeExperimentalOn } from '../native-gate'
 import { loadConsolidated, storeChangeStamp } from '../consolidate'
 import { sessionAtCwd } from '../live-sessions'
 import { SPAWN_SPECS } from './spawn-spec'
@@ -211,7 +212,7 @@ export async function loadConversations(): Promise<Conversation[]> {
   storeReads++
   let list: Conversation[]
   try {
-    list = [...(await loadConsolidated()).values()]
+    list = withoutHiddenNative({ sessions: [...(await loadConsolidated()).values()] }, nativeExperimentalOn()).sessions
       .map(toConversation)
       .filter(c => c.sessionId && c.cwd)
       .sort((a, b) => b.lastActivityMs - a.lastActivityMs)

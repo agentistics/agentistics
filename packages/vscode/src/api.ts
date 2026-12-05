@@ -129,7 +129,8 @@ export class AgentopClient {
     try {
       const res = await fetch(this.url(path), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        // S8 body rule: every state-changing call of a non-browser client carries this header.
+        headers: { 'Content-Type': 'application/json', 'X-Agentistics-Request': '1' },
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(TIMEOUT_MS),
       })
@@ -193,8 +194,8 @@ export class AgentopClient {
     try {
       const res = await fetch(this.url('/api/data'), { signal: AbortSignal.timeout(DATA_TIMEOUT_MS) })
       if (!res.ok) return null
-      const data = await res.json() as { sessions?: SessionMeta[] }
-      return todayTotals(data.sessions ?? [], now)
+      const data = await res.json() as { sessions?: SessionMeta[]; historicalUsage?: import('@agentistics/core').HistoricalUsage[] }
+      return todayTotals(data.sessions ?? [], now, data.historicalUsage)
     } catch {
       return null
     }

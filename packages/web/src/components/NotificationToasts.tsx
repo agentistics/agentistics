@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertCircle, AlertTriangle, Info, CheckCircle2, BellOff, X } from 'lucide-react'
-import { useNotifications, dismissNotification, resolveNotification, type AppNotification, type NotificationType } from '../lib/notifications'
+import { useNotifications, dismissNotification, resolveNotification, pushNotification, type AppNotification, type NotificationType } from '../lib/notifications'
 import { getNotificationSettings, NAY_CARD_CODES } from '../lib/sessionNotifications'
 import { pushLimitAlert } from '../lib/planLimitNotice'
 import { UPDATE_NOTICE_CODE } from '../lib/updateToast'
 import { openWhatsNew } from '../whatsNew/open'
+import { TelemetryPreview, UsageNoticeRendered } from './TelemetryPreview'
 import { setSessionMuted } from '../lib/mutedSessions'
 import { useNotificationPanelOpen } from '../lib/notificationPanel'
 import { NotificationBell } from './NotificationBell'
@@ -31,7 +32,7 @@ const STYLE: Record<NotificationType, { color: string; Icon: typeof AlertCircle 
 }
 
 /** An error caused by something the person just did in THIS window — a direct reply to their click, not a fleet notice. */
-const isLocalAction = (n: AppNotification) => n.meta?.localAction === true
+const isLocalAction = (n: AppNotification) => n.meta?.localAction === true || n.code === 'telemetry.first_use'
 
 /**
  * Quiet = the tab is hidden or autonomous mode is on: everything is backlog (bell + summary). The ONE exception is a
@@ -93,6 +94,18 @@ export function NotificationToasts({ lang }: Props) {
   const initialized = useRef(false)
   const timers = useRef<Record<string, ReturnType<typeof setTimeout>>>({})
   const autoTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({})
+  useEffect(() => {
+    let stopped = false
+    void fetch('/api/preferences').then(r => r.ok ? r.json() : null).then(p => {
+      if (!stopped && p && !p.usageNoticeSeenAt) {
+        pushNotification({ type: 'info', code: 'telemetry.first_use' })
+        // Historical bell rows keep their id; this disclosure must still appear after an
+        // upgrade or when startup modals delayed mounting the toast host.
+        setQueue(q => enqueueToasts(q, [{ id: 'telemetry-usage-disclosure', type: 'info', code: 'telemetry.first_use', ts: Date.now(), read: false }], Date.now(), false))
+      }
+    }).catch(() => {})
+    return () => { stopped = true }
+  }, [])
 
   // Play the exit animation, then remove the toast from the DOM.
   const startLeave = useCallback((id: string) => {
@@ -138,6 +151,7 @@ export function NotificationToasts({ lang }: Props) {
       // quiet. Both stay in the bell; only the popup is skipped.
       // The update's bell entry is the RECORD of the popup the Nay window already showed — never a toast too.
       if (n.code === UPDATE_NOTICE_CODE) continue
+      if (n.code === 'telemetry.first_use') continue // queued only after checking the new disclosure preference
       // A plan-limit notice is Nay's card when the card can take it; otherwise it is a toast.
       if (pushLimitAlert(n)) continue
       if (n.code && (NAY_CARD_CODES.has(n.code) || (n.code.startsWith('session.') && n.code !== SESSION_MUTED_CODE && getNotificationSettings().doNotDisturb))) continue
@@ -171,7 +185,7 @@ export function NotificationToasts({ lang }: Props) {
       }
     }
     for (const n of cards) {
-      if (autoTimers.current[n.id]) continue
+      if (n.code === 'telemetry.first_use' || autoTimers.current[n.id]) continue
       autoTimers.current[n.id] = setTimeout(() => {
         delete autoTimers.current[n.id]
         startLeave(n.id)
@@ -236,6 +250,7 @@ export function NotificationToasts({ lang }: Props) {
                   {message}
                 </div>
               )}
+              {isTelemetry && <><UsageNoticeRendered /><TelemetryPreview pt={lang === 'pt'} /></>}
             </div>
             {isMuted && (
               <button

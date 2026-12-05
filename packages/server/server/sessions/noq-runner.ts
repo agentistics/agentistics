@@ -26,6 +26,7 @@
  */
 import { appendFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { systemTurn } from '@agentistics/core'
 import type { SessionSnapshot } from './sessions-host'
 import { decideNoqAnswer, noqDialogKey, noteAnswerResult, shouldAnswer, type NoqDecision, type NoqMemory } from './noq-policy'
 
@@ -67,6 +68,14 @@ export interface NoqDeps {
 
 const PENDING_MS = 120_000
 
+/** The header every turn this runner types wears, so no reader takes it for the owner's prompt. */
+const HEADER_KIND = 'no-questions'
+
+/** What the session's leader is told: the child waits, answer it there. */
+export function noqParentTurn(text: string): string {
+  return systemTurn(HEADER_KIND, `${text} Do not ask the owner: open that session and answer it yourself.`)
+}
+
 export function createNoqRunner(deps: NoqDeps) {
   const mem: NoqMemory = { lastKey: new Map() }
   const seenMode = new Map<string, string>()
@@ -89,7 +98,7 @@ export function createNoqRunner(deps: NoqDeps) {
           const p = pending.get(v.id)
           if (p) {
             pending.delete(v.id)
-            if (now() - p.atMs < PENDING_MS) await deps.prompt(v.id, p.text).catch(() => undefined)
+            if (now() - p.atMs < PENDING_MS) await deps.prompt(v.id, systemTurn(HEADER_KIND, p.text)).catch(() => undefined)
           }
           continue
         }
@@ -174,7 +183,7 @@ export async function defaultNoqDeps(): Promise<NoqDeps> {
       broadcastNotification({ type: 'warning', title: `Autonomous session ${id.slice(0, 8)} needs you`, message: text })
       // The session's leader hears it too, in its own conversation (the same path a session message takes).
       const parent = (await (await import('./registry')).readRegistry()).find(m => m.id === id)?.parentSessionId
-      if (parent && host.promptSession) await host.promptSession(parent, `[agentistics · no-questions] ${text}`).catch(() => undefined)
+      if (parent && host.promptSession) await host.promptSession(parent, noqParentTurn(text)).catch(() => undefined)
     },
     record: async r => {
       await appendFile(file, JSON.stringify(r) + '\n', { mode: 0o600 })

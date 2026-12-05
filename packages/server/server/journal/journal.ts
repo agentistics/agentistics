@@ -139,6 +139,10 @@ export const RARE_EVENT_TYPES: readonly string[] = [
   'action.claimed', 'action.settled',
   // J.5 D1b / J.7 §C: a capability pack loaded / at a stage / done / answered — a handful per session, read back by session.
   'pack.loaded', 'pack.stage', 'pack.done', 'pack.accepted', 'pack.declined',
+  // Local artefacts (group D, S1, spec §2.3 "additions all rare"): plays, stops, owner grants/promotions and the
+  // companion's answers — a handful per artefact, read back by type with the ART.2 ones.
+  'artifact.played', 'artifact.stopped', 'artifact.secret_granted', 'artifact.secret_revoked', 'artifact.promoted',
+  'companion.choice', 'companion.answer',
 ]
 const RARE_DDL = 'CREATE TABLE IF NOT EXISTS rare_events (rowid INTEGER PRIMARY KEY, type TEXT NOT NULL)'
 

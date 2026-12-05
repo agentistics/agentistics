@@ -43,8 +43,8 @@ export interface RuntimeMetricsDeps {
   /** The journal's first import (`journal/backfill.ts`): while it is pending, no projected answer. */
   backfill?: { pending: boolean; progress: import('./journal/backfill').BackfillProgress | null }
   /**
-   * Whether the native harness may be shown (`native-gate.ts`). `false`: its figures are left out of
-   * every answer, and asking for it by name is a 403 `experimental`. Absent reads as shown (tests).
+   * Whether the native harness may be shown (`native-gate.ts`). `false`: identity rows are hidden,
+   * historical spend stays in totals, and asking for it by name is a 403. Absent reads as shown (tests).
    */
   nativeVisible?: boolean
 }

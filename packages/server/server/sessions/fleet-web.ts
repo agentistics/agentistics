@@ -48,7 +48,7 @@ import { forceRowScreen } from './adapter-state-host'
 import {
   buildFleetFrame, closedPage, compactFleetRows, compactFleetSession, compactGetBody, fleetEventsResponse, type FleetFrame,
 } from './fleet-events'
-import { backgroundBaseline } from './fleet-baseline'
+import { fleetBaseline } from './fleet-baseline'
 import { loadConsolidated } from '../consolidate'
 import { readHarnessSkills, skillsReason, type HarnessSkill } from './harness-skills'
 import { HARNESS_CAPABILITIES, HARNESS_LABELS, HARNESS_ORDER, type ModelOption, type Baseline } from '@agentistics/core'
@@ -57,6 +57,8 @@ import { artifactPathsFromTurns, type AllowedArtifact } from './artifact-file'
 import type { ArtifactResponse } from './artifact-web'
 import { readRegistry, patchSession } from './registry'
 import { loadConversations } from './conversations'
+import { nativeHarnessVisible } from '@agentistics/core'
+import { nativeExperimentalOn } from '../native-gate'
 import { createHandoffQuotaSampler, handoffMetrics, type HandoffQuotaRate } from './handoff-panel'
 import { readAccounts } from '../harness-accounts'
 import { handoffSessionLimit, artifactReplyCounts, readBilledReplies, refreshArtifactReplies, windowQuotaRate, retainedQuotaRate, readQuotaRates, saveQuotaRates, countBilledReplies, replyKey } from './handoff-usage'
@@ -73,6 +75,7 @@ export type { FleetSpawnBody } from './fleet-spawn'
 export type {
   FleetArrangement, FleetGroup, FleetViewRequest, Facet, FacetValue,
 } from './fleet-arrange'
+
 
 export interface FleetPayload {
   historyLoading?: boolean
@@ -347,7 +350,7 @@ export async function readFleet(lang: CliLang, view?: FleetViewRequest): Promise
     const host = await hostFor(lang)
     if (!host.sessions) return { sessions: [], rows: [], attention: 0, tasks: [], finishedTasks: [] }
     const source = await timeFleetPhase('readFleet: host.sessions()', () => host.sessions!())
-    const fleet = { ...source, sessions: [...source.sessions] }
+    const fleet = { ...source, sessions: source.sessions.filter(s => s.harness !== 'agentistics' || nativeHarnessVisible(nativeExperimentalOn())) }
     const forgotten = (await readPreferences()).ui?.forgottenSessionRows
     if (Array.isArray(forgotten)) fleet.sessions = fleet.sessions.filter(r => !forgotten.includes(r.id))
     // Leaders get one low-noise handoff hint. It reads the RAW context numbers off the hub's
@@ -422,10 +425,7 @@ export async function readFleet(lang: CliLang, view?: FleetViewRequest): Promise
     const tasks = host.sessionTasks ? await host.sessionTasks().catch(() => []) : []
     const finishedTasks = fleet.finishedTasks ?? []
     // A failed store read costs freshness, never the fleet: the fleet is what this route is for.
-    const baseline = backgroundBaseline(
-      async () => [...(await loadConsolidated()).values()],
-      Date.now(),
-    )
+    const baseline = await fleetBaseline(true, async () => [...(await loadConsolidated()).values()], () => nativeExperimentalOn())
     return {
       historyLoading: fleet.historyLoading ?? false,
       sessions: fleet.sessions.map(row => fleetRow(row, s)),
@@ -840,12 +840,14 @@ async function runFleetActionOnce(
     case 'prompt': {
       if (!host.promptSession) return { ok: false, message: s.sessionsNoHost }
       let taskNote: string | undefined
+      let ownerNote: string | undefined
       if (req.asTask !== undefined) {
         if (access.localShell === false) return { ok: false, message: 'Task registration requires localShell.' }
         const { registerComposerTask } = await import('../flows/composer-task')
         const registered = await registerComposerTask(req, lang)
         if (!registered.ok) return registered
         taskNote = registered.note
+        ownerNote = registered.ownerNote
       }
       // EXT.OPEN: an EXTERNAL row has no pane to type into. The first write CONTINUES its conversation
       // here (`external-continue.ts`): asked once, then the existing takeover ends the process and the
@@ -921,11 +923,11 @@ async function runFleetActionOnce(
             if (holder?.kind === 'managed') redirectedId = holder.id
           }
         } catch { /* delivery still owns the outcome and reports a late failure above */ }
-        return { ok: true, message: taskNote ?? (lang === 'pt' ? 'Mensagem enviada.' : 'Message sent.'), ...(redirectedId ? { id: redirectedId } : {}) }
+        return { ok: true, message: ownerNote ?? (lang === 'pt' ? 'Mensagem enviada.' : 'Message sent.'), ...(redirectedId ? { id: redirectedId } : {}) }
       }
       const out = raced.value
       if (out.ok) await record()
-      return out.ok && taskNote ? { ...out, message: taskNote } : out
+      return out.ok && ownerNote ? { ...out, message: ownerNote } : out
     }
     case 'cycleMode':
       if (!host.cycleSessionMode) return { ok: false, message: s.sessionsNoHost }
@@ -1383,6 +1385,8 @@ export interface FleetNewOptions {
      * so a client reading an older server still parses; absent reads as `table`.
      */
     modelsSource?: 'cli' | 'table'
+    /** Account selected by the same routing rule as a new session, or null for the default root. */
+    modelsAccount?: string | null
     /** The picker must also accept a typed id — true exactly when the list is the table. */
     modelFreeText?: boolean
     /**
@@ -1438,7 +1442,7 @@ export interface FleetNewOptions {
 /** How long the wizard waits on anything but the harness list itself. */
 const NEW_OPTIONS_BUDGET_MS = 3_000
 
-export async function readNewOptions(lang: CliLang, query: string, disk?: string): Promise<FleetNewOptions> {
+export async function readNewOptions(lang: CliLang, query: string, disk?: string, account?: string, accountHarness?: string): Promise<FleetNewOptions> {
   const s = controlStrings(lang)
   try {
     const host = await hostFor(lang)
@@ -1465,9 +1469,9 @@ export async function readNewOptions(lang: CliLang, query: string, disk?: string
     )))
     // The models each harness offers HERE — its own list where it publishes one, the verified
     // table where it does not. Never waits on a command (`agy models` goes to the network).
-    const { modelCatalog } = await import('../model-catalog')
-    const catalogs = new Map(await Promise.all(harnesses.map(async h =>
-      [h.id, await bounded(modelCatalog(h.id as HarnessId), NEW_OPTIONS_BUDGET_MS, undefined)] as const,
+    const { accountModelCatalog } = await import('../model-catalog')
+    const catalogs = new Map(await Promise.all(HARNESS_ORDER.map(async id =>
+      [id, await bounded(accountModelCatalog(id, id === accountHarness ? account : undefined), NEW_OPTIONS_BUDGET_MS, undefined)] as const,
     )))
     // An EMPTY list with a reason is a fault the wizard must say out loud — see `harnessNotice`.
     const notice = harnesses.length === 0 ? host.harnessNotice?.() : undefined
@@ -1489,7 +1493,8 @@ export async function readNewOptions(lang: CliLang, query: string, disk?: string
         return {
           id: h.id,
           label: h.label,
-          ...catalogFields(h.modelSuggestions, catalogs.get(h.id)),
+          ...catalogFields(h.modelSuggestions, catalogs.get(h.id as HarnessId), { harness: h.id, keep: defaultModel }),
+          ...(catalogs.get(h.id as HarnessId) ? { modelsAccount: catalogs.get(h.id as HarnessId)!.account } : {}),
           ...(defaultModel ? { defaultModel } : {}),
           ...(here.modelStale && !h.defaultModel ? { defaultModelStale: true as const } : {}),
           supportsModel: h.supportsModel,

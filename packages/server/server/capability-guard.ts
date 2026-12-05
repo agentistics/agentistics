@@ -15,6 +15,11 @@ import { CAPS, type Capabilities } from './exposure'
 
 /** Exact path → capability. Detail sub-paths are handled by the prefix table below. */
 const EXACT: ReadonlyMap<string, keyof Capabilities> = new Map<string, keyof Capabilities>([
+  ['/api/telemetry/usage', 'localTranscripts'],
+  ['/api/telemetry/track', 'localTranscripts'],
+  ['/api/telemetry/notice', 'localTranscripts'],
+  ['/api/telemetry/rotate', 'localTranscripts'],
+  ['/api/telemetry/erase', 'localTranscripts'],
   ['/api/exec', 'localShell'],
   // It DOWNLOADS a release binary, EXECUTES it and restarts the service serving this page — the
   // most powerful thing this product does from a browser, so it rides the gate the shell rides.
@@ -113,6 +118,9 @@ const PREFIXES: ReadonlyArray<readonly [string, keyof Capabilities]> = [
   // Installing, updating or uninstalling an assistant CLI runs a package manager on this host: that
   // is administration of the machine, not chat, so it is `localShell`.
   ['/api/harnesses', 'localShell'],
+  // HARNESS.CONFIG-PELA-INTERFACE: OpenCode/Hermes model providers through the engine — seals keys, writes the
+  // harnesses' config and (on request) their plain-text files, starts `opencode serve`. Host power.
+  ['/api/harness-providers', 'localShell'],
   // RES.1 — the process governor: reads every agentop process on the host, kills on request, and
   // registers helper processes. Host power, so the strictest capability.
   ['/api/resources', 'localShell'],

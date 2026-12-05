@@ -42,6 +42,229 @@ export const RELEASES: Record<string, ReleaseNotes> = {
       },
     ],
   },
+  '2.252.0': {
+    features: [],
+    fixes: [{
+      pt: 'Em um computador novo, sem histórico, "Nova sessão" mostra a lista completa e atual de modelos do Claude e do Codex, e não só alguns nomes antigos.',
+      en: 'On a new computer with no history, "New session" shows the complete, current model list for Claude and Codex instead of a few old names.',
+    }, {
+      pt: 'Tocar em Enviar (ou apertar Enter) enquanto grava agora manda tudo junto: o áudio, o texto digitado e os anexos, numa mensagem só.',
+      en: 'Pressing Send (or Enter) while recording now sends everything together: the audio, the typed text and the attachments, in one message.',
+    }, {
+      pt: 'No Mac, entrar de novo numa conta do Claude volta a ser confirmado.',
+      en: 'On a Mac, signing in to a Claude account again is confirmed once more.',
+    }, {
+      pt: 'Contas extras do Claude não copiam mais a chave de gateway do seu Claude principal: ela vencia o login da conta e as mensagens falhavam. O seu Claude principal não muda, e as contas já criadas são limpas uma vez, com cópia de segurança.',
+      en: 'Extra Claude accounts no longer inherit your main Claude’s gateway key: it beat the account’s login and messages failed. Your main Claude is not touched, and existing accounts are cleaned once, keeping a backup.',
+    }, {
+      pt: 'A tela de Contas avisa quando outra autenticação tem precedência sobre o login de uma conta e oferece removê-la da pasta daquela conta.',
+      en: 'The Accounts screen now says when another sign-in takes precedence over an account’s login, and offers to remove it from that account’s folder.',
+    }, {
+      pt: 'Entrar numa conta não mostra mais erro antes de a última conferência do login terminar.',
+      en: 'Signing in to an account no longer shows an error before the last check of the login finishes.',
+    }],
+  },
+  '2.251.0': {
+    features: [{
+      pt: 'Mensagem de voz agora tem um som curto quando a gravação começa e outro quando o áudio é enviado direto; segue a opção de efeitos sonoros e o volume.',
+      en: 'Voice messages now play a short sound when recording starts and another when the audio is sent straight away; it follows the sound effects switch and volume.',
+    }, {
+      pt: 'Na tela de Contas, instalar e desinstalar assistentes agora fica numa seção própria, "Harnesses", junto de "Adicionar conta".',
+      en: 'On the Accounts screen, installing and uninstalling assistants now has its own "Harnesses" section next to "Add account".',
+    }, {
+      pt: 'Provedores de modelo do OpenCode e do Hermes pela tela, em Uso → Contas: OpenRouter, LiteLLM, OmniRoute, os que o OpenCode conhece e provedores personalizados, com escolha dos modelos e do modelo padrão, sem abrir o terminal.',
+      en: 'OpenCode and Hermes model providers from the screen, in Usage → Accounts: OpenRouter, LiteLLM, OmniRoute, the ones OpenCode knows and custom providers, with the choice of models and default model, no terminal needed.',
+    }, {
+      pt: 'Uma chave colada uma vez serve aos dois assistentes, fica criptografada no cofre e cada conexão mostra se está funcionando. Assistentes também podem conectar provedores, usando só uma chave do cofre.',
+      en: 'A key pasted once serves both assistants, stays encrypted in the vault, and every connection shows whether it works. Assistants can connect providers too, using only a key from the vault.',
+    }],
+    fixes: [{
+      pt: 'Avisos de andamento entre sessões não se perdem nem acordam quem está parado: ficam guardados e chegam juntos na próxima mensagem. A reação a um aviso fica dentro do próprio aviso.',
+      en: 'Progress notices between sessions are no longer lost and no longer wake an idle one: they are held and arrive together with its next message. The reaction to a notice sits inside the notice itself.',
+    }, {
+      pt: 'O popup "Uso dos planos" deixou de listar contas de assistentes que não estão instalados.',
+      en: 'The "Plan usage" popup no longer lists accounts of assistants that are not installed.',
+    }, {
+      pt: 'O aviso de que o cofre vai trancar agora é proporcional ao tempo de tranca (com 5 minutos, só no último minuto) e mostra o tempo que falta em contagem regressiva.',
+      en: 'The warning that the vault is about to lock is now proportional to the lock time (with 5 minutes, only in the last minute) and counts down the time left.',
+    }, {
+      pt: 'A contagem anônima de uso ficou mais confiável: registra a tela depois de cerca de 2 segundos (~2 s), mesmo que a página feche logo em seguida, não envia nada com a contagem desligada e não conta tarefas internas.',
+      en: 'Anonymous usage counting is more reliable: it records a screen after about 2 seconds (~2 s), even if the page closes right after, sends nothing while counting is off and ignores internal tasks.',
+    }, {
+      pt: 'Trocar o modelo no meio da conversa agora continua valendo depois de reabrir a sessão, ou quando ela volta sozinha após uma queda.',
+      en: 'A model switched mid-conversation now stays after you reopen the session, or when it comes back by itself after a crash.',
+    }, {
+      pt: 'O seletor de modelo funciona nas sessões do Claude e cada conta mostra a própria lista de modelos.',
+      en: 'The model picker works in Claude sessions, and each account shows its own list of models.',
+    }, {
+      pt: 'Melhorias de segurança e estabilidade no modo servidor.',
+      en: 'Security and stability improvements in server mode.',
+    }],
+  },
+  '2.249.0': {
+    features: [{
+      pt: 'Um servidor publicado no perfil público agora pode manter o chat ligado: depois do seu login, você conversa com os assistentes só pelo chat, e o terminal, os arquivos, os processos e as contas da máquina continuam desligados.',
+      en: 'A server published with the public profile can now keep the chat on: after your sign-in you talk to the assistants through the chat only, while the machine\'s terminal, files, processes and accounts stay off.',
+    }],
+    fixes: [],
+  },
+  '2.250.0': { features: [{ pt: 'Após um aviso, o Agentistics conta anonimamente as telas e comandos usados e os blocos de 5 minutos de atividade. Em Preferências você pode ver o envio, desligar a contagem ou apagar seus dados.', en: 'After a notice, Agentistics anonymously counts screens and commands used and 5-minute activity blocks. In Preferences you can inspect the upload, turn counting off or erase your data.' }], fixes: [] },
+  '2.248.4': {
+    features: [],
+    fixes: [{
+      pt: 'Imagens que o assistente mostra agora aparecem dentro da conversa; quando não dá para mostrar, aparece o nome em texto em vez de um quadro quebrado.',
+      en: 'Images the assistant shows now appear inside the conversation; when one cannot be shown, its name appears as text instead of a broken box.',
+    }, {
+      pt: 'Ditado e mensagem de voz viraram um único botão de microfone; enquanto grava, Enviar manda na hora e "+" junta ao rascunho, e pausar não capta mais o que você fala.',
+      en: 'Dictation and voice messages are now a single microphone button; while recording, Send sends right away and "+" adds to the draft, and pausing no longer picks up what you say.',
+    }],
+  },
+  '2.248.3': {
+    features: [],
+    fixes: [{
+      pt: 'Adicionar a conta do Claude Code no Mac volta a funcionar quando o login fica guardado no Keychain; se o Claude não responder, a verificação termina sozinha em vez de ficar presa.',
+      en: 'Adding a Claude Code account on a Mac works again when the login is kept in the Keychain; if Claude does not answer, the check ends on its own instead of hanging.',
+    }, {
+      pt: 'O indicador de pacote ativo agora acende também quando o assistente carrega o pacote sozinho, numa resposta só com ferramentas.',
+      en: 'The active pack indicator now also lights up when the assistant loads the pack by itself, in a reply that only uses tools.',
+    }, {
+      pt: 'O Hermes passa a ler também o export oficial de sessões e o uso acumulado de cada conversa, para métricas mais completas.',
+      en: 'Hermes now also reads the official sessions export and the cumulative usage of each conversation, for more complete metrics.',
+    }],
+  },
+  '2.248.2': {
+    features: [],
+    fixes: [{
+      pt: 'O harness nativo do Agentistics foi desativado e removido dos seletores; os demais assistentes continuam disponíveis e o histórico foi preservado.',
+      en: 'The native Agentistics harness is disabled and no longer appears in selectors; other assistants remain available and existing history is preserved.',
+    }, {
+      pt: 'A ajuda do Hermes ficou mais precisa: diz o que já foi conferido numa instalação real, como rodá-lo como chat estruturado e o que ainda não é medido.',
+      en: 'The Hermes help is more accurate: it says what was checked against a real install, how to run it as a structured chat, and what is not measured yet.',
+    }],
+  },
+  '2.248.1': {
+    features: [],
+    fixes: [{
+      pt: 'Áudio em gravação não se perde mais ao trocar de tela, recarregar ou se a sessão for encerrada.',
+      en: 'A voice message being recorded is no longer lost when you switch screens, reload, or the session is ended.',
+    }],
+  },
+  '2.248.0': {
+    features: [{
+      pt: 'A janela de habilidades da conversa ficou mais compacta, com três por linha, e ganhou busca e filtro por tipo. As prévias 3D giram quando estão visíveis e param se você prefere menos movimento.',
+      en: 'The skills window in the chat is more compact, three per row, and now has search and a type filter. 3D previews rotate while visible and stop if you prefer reduced motion.',
+    }],
+    fixes: [{
+      pt: 'Avisos automáticos não aparecem mais como se fossem mensagens suas no chat.',
+      en: 'Automatic notices no longer show up as if you had sent them in the chat.',
+    }],
+  },
+  '2.247.0': {
+    features: [{
+      pt: 'Chat: o ícone da prancheta agora só liga e desliga. Ligado, a próxima mensagem vira tarefa no Agentask e ele desliga sozinho. Prazo e prioridade vêm do que você escreveu; se não disser, o líder define.',
+      en: 'Chat: the clipboard icon now just switches on and off. When on, your next message becomes an Agentask task and it turns itself off. Due date and priority come from what you wrote; if you leave them out, the leader decides.',
+    }, {
+      pt: 'Novo `agentop doctor`: explica por que o agentistics não inicia ou não atualiza. Use `--fix` para reparar o que é seguro, sem apagar seus dados.',
+      en: 'New `agentop doctor`: explains why agentistics cannot start or update. Use `--fix` to safely repair the installation without deleting your data.',
+    }],
+    fixes: [{
+      pt: 'No macOS, corrigimos o início e a atualização quando outro servidor ocupa a pasta de dados. O agentistics só fecha um servidor que consegue identificar com segurança; nos demais casos, explica como resolver.',
+      en: 'On macOS, fixed startup and updates when another server occupies the data folder. Agentistics only closes a server it can safely identify; otherwise it explains how to resolve the problem.',
+    }],
+  },
+  '2.246.1': {
+    features: [],
+    fixes: [{
+      pt: 'O navegador da barra lateral abre pronto para usar, sem pedir senha nem o Cofre.',
+      en: 'The browser in the side bar opens ready to use, without asking for a password or the Vault.',
+    }],
+  },
+  '2.246.0': {
+    features: [{
+      pt: 'Nova sessão: marque ★ ao lado do modelo para usá-lo como padrão desse assistente. Clique de novo para remover a escolha.',
+      en: 'New session: mark ★ beside a model to use it by default for that assistant. Click again to clear the choice.',
+    }],
+    fixes: [],
+  },
+  '2.245.1': {
+    features: [],
+    fixes: [{
+      pt: 'A pílula do pacote para de animar e mostra “esperando você” quando aguarda sua resposta, mantendo a etapa alcançada. Ao concluir, sai do rodapé do chat; a entrega continua no histórico e uma nova execução traz a pílula de volta.',
+      en: 'The pack pill stops animating and says “waiting for you” when it needs your answer, keeping the current stage. On completion it leaves the bottom of the chat; delivery stays in the history and a new run brings the pill back.',
+    }],
+  },
+  '2.245.0': {
+    features: [
+      {
+        pt: 'Nova sessão: o primeiro passo já vem com o assistente, o modelo, o esforço e o modo da última sessão que você criou. Os demais passos e o título começam vazios.',
+        en: 'New session: the first step now comes pre-filled with the assistant, model, effort and mode of the last session you created. The other steps and the title start empty.',
+      },
+    ],
+    fixes: [
+      {
+        pt: 'A criação de sessão não mostra mais o botão de desinstalar o harness (ele continua nas Configurações).',
+        en: 'Creating a session no longer shows the button to uninstall the harness (it is still in Settings).',
+      },
+    ],
+  },
+  '2.244.0': {
+    features: [
+      {
+        pt: 'O ambiente isolado usado pelos testes e pelos artefatos agora esconde seus arquivos pessoais e seus segredos.',
+        en: 'The isolated environment used by tests and artefacts now hides your own files and secrets.',
+      },
+    ],
+    fixes: [],
+  },
+  '2.243.2': {
+    features: [
+      {
+        pt: 'O pacote de personagens 3D agora pode começar de um rascunho em imagem feito por outro assistente (o Codex, quando disponível).',
+        en: 'The 3D character pack can now start from an image draft made by another assistant (Codex, when available).',
+      },
+      {
+        pt: 'O catálogo do pacote de sites agora usa os novos nomes das etapas.',
+        en: "The site pack's catalog now uses its new step names.",
+      },
+    ],
+    fixes: [],
+  },
+  '2.243.1': {
+    features: [],
+    fixes: [
+      {
+        pt: 'Mais proteção contra páginas de outros sites: um script antigo que envia arquivo ou pedido sem corpo para a API agora precisa do cabeçalho X-Agentistics-Request: 1 (sem ele, recebe 415 com a explicação). O app, o terminal, o MCP e a extensão do VS Code já mandam essa prova.',
+        en: 'Stronger protection against pages from other sites: an old script that uploads a file or sends a bodiless request to the API now needs the header X-Agentistics-Request: 1 (without it, it gets a 415 that says why). The app, the CLI, the MCP server and the VS Code extension already send it.',
+      },
+    ],
+  },
+  '2.243.0': {
+    features: [
+      {
+        pt: 'Base interna para os artefatos locais: novos tipos (site, vídeo, app, companheiro) e seus eventos no registro, ainda sem tela.',
+        en: 'Internal groundwork for local artefacts: new kinds (site, video, app, companion) and their journal events, no screen yet.',
+      },
+    ],
+    fixes: [],
+  },
+  '2.242.0': {
+    features: [
+      {
+        pt: 'O `agentop run` ganhou a base do modo artefato (`--capabilities`, `--pass-fd`, `--ro-bind`, `--memory-max`), preparando os artefatos locais isolados.',
+        en: '`agentop run` gained the groundwork of artefact mode (`--capabilities`, `--pass-fd`, `--ro-bind`, `--memory-max`), preparing isolated local artefacts.',
+      },
+    ],
+    fixes: [],
+  },
+  '2.241.2': {
+    features: [],
+    fixes: [
+      {
+        pt: 'O indicador de progresso de um pacote (site, vídeo, 3D) agora mostra as etapas que cada pacote realmente segue.',
+        en: 'The progress pill of a pack (site, video, 3D) now shows the steps each pack really follows.',
+      },
+    ],
+  },
   '2.241.1': {
     features: [],
     fixes: [

@@ -209,6 +209,7 @@ export function BillingAccountList(p: BillingAccountListProps) {
                 <span data-billing-subtitle style={{ ...cellText, fontSize: 11.5, lineHeight: 1.4, color: 'var(--text-tertiary)' }}>
                   {HARNESS_LABELS[r.harness] ?? r.harness} · <PlanCell r={r} t={t} />
                   {loginOff(r) && <> · <span data-account-login-state={r.account!.login}><Pill tone="error" nowrap>{r.account!.login === 'expired' ? a.rowExpired : a.rowSignedOut}</Pill></span></>}
+                  {r.account?.authOverride && <> · <span data-account-auth-override><Pill tone="error" nowrap>{a.rowOverridden}</Pill></span></>}
                 </span>
               </span>
             </span>

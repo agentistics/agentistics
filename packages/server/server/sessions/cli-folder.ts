@@ -27,7 +27,7 @@ export interface FolderDeps {
  *  Best effort: no server = nothing to refresh. */
 const pingServer = async (): Promise<void> => {
   await fetch(`http://127.0.0.1:${PORT}/api/session-groups-broadcast`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+    method: 'POST', headers: { 'content-type': 'application/json', 'X-Agentistics-Request': '1' }, body: '{}',
     signal: AbortSignal.timeout(1500),
   }).catch(() => {})
 }

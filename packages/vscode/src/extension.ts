@@ -10,6 +10,7 @@
 
 import * as vscode from 'vscode'
 import { projectionSurfaceOn } from '@agentistics/core'
+import { trackRemote } from '@agentistics/core'
 import { AgentopClient } from './api'
 import { resolveEndpoints, type Endpoints } from './config'
 import { resolveLang, strings, type Lang } from './i18n'
@@ -82,13 +83,15 @@ export function activate(context: vscode.ExtensionContext): void {
     // screen with the dashboard's dark ANSI colours on it.
     vscode.window.onDidChangeActiveColorTheme(() => hub.setTheme(themeKind())),
     vscode.commands.registerCommand('agentistics.openSessions', () => {
+      void trackRemote(endpoints.api, 'vscode.cmd.abrir_frota', 'vscode')
       openFleetPanel(hub, `Agentistics — ${words.title}`)
     }),
-    vscode.commands.registerCommand('agentistics.refresh', () => hub.refresh()),
-    vscode.commands.registerCommand('agentistics.startServer', () => startServerInTerminal(words)),
+    vscode.commands.registerCommand('agentistics.refresh', () => { void trackRemote(endpoints.api, 'vscode.cmd.atualizar', 'vscode'); return hub.refresh() }),
+    vscode.commands.registerCommand('agentistics.startServer', () => { void trackRemote(endpoints.api, 'vscode.cmd.ligar_servidor', 'vscode'); return startServerInTerminal(words) }),
     vscode.commands.registerCommand('agentistics.focusSessions', () =>
       vscode.commands.executeCommand('agentistics.sessions.focus')),
     vscode.commands.registerCommand('agentistics.newSession', async () => {
+      void trackRemote(endpoints.api, 'vscode.cmd.nova_sessao', 'vscode')
       await vscode.commands.executeCommand('agentistics.sessions.focus')
       // "Here" is the open workspace folder — the one directory the editor knows and the server
       // cannot guess. With several folders open there is no single "here", so the wizard opens on
@@ -96,8 +99,8 @@ export function activate(context: vscode.ExtensionContext): void {
       const folders = vscode.workspace.workspaceFolders ?? []
       hub.openWizard(folders.length === 1 ? folders[0]!.uri.fsPath : undefined)
     }),
-    vscode.commands.registerCommand('agentistics.openSession', () => pickSession('open')),
-    vscode.commands.registerCommand('agentistics.attachSession', () => pickSession('attach')),
+    vscode.commands.registerCommand('agentistics.openSession', () => { void trackRemote(endpoints.api, 'vscode.cmd.abrir_sessao', 'vscode'); return pickSession('open') }),
+    vscode.commands.registerCommand('agentistics.attachSession', () => { void trackRemote(endpoints.api, 'vscode.cmd.anexar', 'vscode'); return pickSession('attach') }),
     vscode.workspace.onDidChangeConfiguration(event => {
       if (!event.affectsConfiguration('agentistics')) return
       const next = read()
