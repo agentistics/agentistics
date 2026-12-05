@@ -20,6 +20,13 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.253.0': {
+    features: [],
+    fixes: [{
+      pt: 'Uma sessão do Claude no terminal, trocada de modelo com /model, volta no mesmo modelo ao reabrir, e o topo da conversa mostra o modelo atual.',
+      en: 'A Claude terminal session switched with /model now reopens on that model, and the chat shows the current model.',
+    }],
+  },
   '2.252.0': {
     features: [],
     fixes: [{

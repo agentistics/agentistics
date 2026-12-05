@@ -174,6 +174,8 @@ interface ChatPayload {
   working?: boolean
   /** ADAPTER.ESSENTIALS-B: a question card is being formulated (the structured stream says so). */
   composing?: 'question' | null
+  /** The model the session is on now (server `effective-model.ts`); outranks the metrics' first one. */
+  model?: string
   turns: ChatTurn[]
   unavailable?: string
   /** Already-localized: why the conversation link is slower on this OS (off Linux, codex/kimi). */
@@ -280,6 +282,8 @@ export interface SessionChatProps {
    * (`SessionActions.onOpened`), so the two Reopen buttons on one screen cannot land differently.
    */
   onReopened?: (id: string) => void
+  /** The chat payload's current model, for the page's own context card (the phone's drawer). */
+  onModel?: (sessionId: string, model: string | undefined) => void
   onArtifacts?: (a: {
     artifacts: Artifact[]
     loading: boolean
@@ -350,7 +354,7 @@ const menuItemStyle = (mobile: boolean) => ({
 
 interface Attachment { name: string; path: string }
 
-export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onReopened, onOpenTerminal, metrics, source, focusComposerOnMount }: SessionChatProps) {
+export function SessionChat({ session, row, lang, act: actProp, onModel, onArtifacts,onReopened, onOpenTerminal, metrics, source, focusComposerOnMount }: SessionChatProps) {
   // Every verb goes through the source when there is one (the native runtime's send/stop/answer).
   const act = source?.act ?? actProp
   const pt = lang === 'pt'
@@ -615,7 +619,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
   // pins to an older version) is only the fallback. Owner, 2026-10-30: the card said "Opus 5.5" while
   // the band said "Opus 5", and an adopted session showed a bare "Modelo".
   const startedOrSwitched = currentModelId || row?.model || ''
-  const statusModelText = bandModel(session.harness, statedModelId, metrics?.stats?.model ?? metrics?.meta?.model, startedOrSwitched)
+  const statusModelText = bandModel(session.harness, statedModelId, payload?.model ?? metrics?.stats?.model ?? metrics?.meta?.model, startedOrSwitched)
   const statusModelLabel = !statusModelText
     ? (pt ? 'Modelo' : 'Model')
     : statusModelText === startedOrSwitched ? modelLabel(session.harness, startedOrSwitched) : statusModelText
@@ -1887,6 +1891,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
    * what this session wrote.
    */
   const artifacts = useMemo(() => artifactsFromTurns(turns), [turns])
+  useEffect(() => { onModel?.(session.id, payload?.model) }, [session.id, payload?.model, onModel])
   useEffect(() => {
     onArtifacts?.({
       artifacts,
@@ -4407,6 +4412,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
                         rowId={session.id}
                         {...(session.accountId ? { accountId: session.accountId } : {})}
                         {...(session.model ? { startedModel: session.model } : {})}
+                        {...(payload?.model ? { effectiveModel: payload.model } : {})}
                         {...(session.effort ? { startedEffort: session.effort } : {})}
                       />
                     )}

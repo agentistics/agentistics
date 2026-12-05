@@ -345,6 +345,8 @@ export interface RetireRequest {
 
 /** One session as the PRODUCT sees it. Persisted; the backend knows none of this. */
 export interface ManagedSession {
+  /** When `model` was last stated by a live switch (ISO); absent = at `createdAt`. See `effective-model.ts`. */
+  modelAt?: string
   id: string
   harness: HarnessId
   cwd: string

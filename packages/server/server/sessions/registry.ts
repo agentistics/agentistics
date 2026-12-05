@@ -124,6 +124,8 @@ export interface SessionPatch {
   mode?: import('@agentistics/core').CanonicalMode
   /** The model a live switch was ACCEPTED for (`model-record.ts`): a reopen or relaunch asks for it, not the start model. */
   model?: string
+  /** Written alongside `model` by a live switch — see `ManagedSession.modelAt`. */
+  modelAt?: string
   label?: string
   /** Written alongside `label`, never on its own — see `ManagedSession.labelSince`. */
   labelSince?: number
@@ -229,6 +231,7 @@ function sanitize(raw: unknown): ManagedSession | null {
     ...(s.spawnConfiguration && typeof s.spawnConfiguration === 'object' && typeof (s.spawnConfiguration as Record<string, unknown>).ready === 'boolean' && Array.isArray((s.spawnConfiguration as Record<string, unknown>).applied) && Array.isArray((s.spawnConfiguration as Record<string, unknown>).pending) ? { spawnConfiguration: s.spawnConfiguration as ManagedSession['spawnConfiguration'] } : {}),
     ...(typeof s.mode === 'string' && ['default', 'accept-edits', 'plan', 'no-questions'].includes(s.mode) ? { mode: s.mode as ManagedSession['mode'] } : {}),
     ...(typeof s.model === 'string' ? { model: s.model } : {}),
+    ...(typeof s.modelAt === 'string' ? { modelAt: s.modelAt } : {}),
     ...(typeof s.effort === 'string' ? { effort: s.effort } : {}),
     ...(s.leader === true ? { leader: true } : {}),
     ...(typeof s.handoffHintLevel === 'number' && Number.isInteger(s.handoffHintLevel) && s.handoffHintLevel >= 0
