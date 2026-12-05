@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { modelsFor } from '@agentistics/core'
+import { findModel, foldAliases, modelsFor } from '@agentistics/core'
 import { webHarnesses } from './spawn-web'
 
 const host = {
@@ -18,8 +18,9 @@ const tableCatalog = async (h: string) => ({ models: modelsFor(h), source: 'tabl
 describe('webHarnesses', () => {
   it('carries the labelled models beside the ids, so the picker can print a name', async () => {
     const [claude] = await webHarnesses(host, tableCatalog)
-    expect(claude!.models.map(m => m.id)).toEqual(['fable', 'opus', 'sonnet', 'haiku'])
-    expect(claude!.models.find(m => m.id === 'opus')!.label).toBe('Opus 5')
+    // One row per model: the alias is folded into its full id, and still resolves.
+    expect(claude!.models).toEqual(foldAliases('claude', modelsFor('claude')))
+    expect(findModel(claude!.models, 'opus')!.label).toBe('Opus 5.5')
     expect(claude!.modelFreeText).toBe(true)
   })
 

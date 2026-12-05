@@ -107,7 +107,7 @@ test('Líderes is a compact pill with real counters; the dropdown opens over the
   expect(card.querySelector('[data-live-leader-body]')).toBeNull()
   await act(async () => (card.querySelector('button') as HTMLElement).click())
   const body = card.querySelector('[data-live-leader-body]')!
-  expect(body.textContent).toContain('claude · Opus 5 · high')
+  expect(body.textContent).toContain('claude · Opus 5.5 · high')
   expect(body.textContent).toContain('handback from worker a')
   expect(body.textContent).not.toContain('{"message"')
   // a worker whose card the filters hide says so in the row
@@ -330,7 +330,7 @@ test('MED 8: the card matches the approved preview — one plain grey runtime li
   const pills = card.querySelectorAll('[data-live-pill]')
   expect(pills.length).toBe(1)
   const line = pills[0] as HTMLElement
-  expect(line.textContent).toBe('claude · Opus 5')
+  expect(line.textContent).toBe('claude · Opus 5.5')
   expect(line.textContent).not.toContain('claude-opus')
   expect(line.style.border).toBe('')
   expect(line.style.borderRadius).toBe('')

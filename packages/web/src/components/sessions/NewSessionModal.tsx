@@ -34,7 +34,7 @@ import { attachmentRoom, MAX_ATTACHMENTS, planPaste } from '../../lib/pastePlan'
 import { Field, inputStyle } from './formBits'
 import { ModePicker, NoQuestionsWarning } from './ModePicker'
 import { PillPicker } from './PillPicker'
-import { CANONICAL_MODE_TEXT, type CanonicalMode } from '@agentistics/core'
+import { CANONICAL_MODE_TEXT, findModel, type CanonicalMode } from '@agentistics/core'
 import { HarnessPicker, withMissingHarnesses } from './HarnessPicker'
 import { HarnessInstallDialog } from '../HarnessInstallDialog'
 import { ModelSelect, ModelId } from './ModelSelect'
@@ -365,7 +365,7 @@ export function NewSessionModal({
     if (applyDefault) defaultApplied.current = key
     const starred = wizardHarness && applyDefault && !modelPicked.current && !restored && !initialPreset?.model
       ? offeredStar : ''
-    setModel(m => starred || ((wizardHarness && (wizardHarness.models.some(x => x.id === m) || (wizardHarness.id === NATIVE_HARNESS_ID && wizardHarness.modelFreeText))) ? m : ''))
+    setModel(m => starred || ((wizardHarness && (findModel(wizardHarness.models, m) || (wizardHarness.id === NATIVE_HARNESS_ID && wizardHarness.modelFreeText))) ? m : ''))
     setEffort(e => (wizardHarness && wizardHarness.efforts.includes(e)) ? e : '')
     // A mode the NEW assistant cannot start in falls back to its default — never sent to be refused.
     setMode(m => (wizardHarness?.modes?.includes(m) ? m : 'default'))

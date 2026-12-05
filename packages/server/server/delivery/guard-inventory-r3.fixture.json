@@ -209,7 +209,8 @@
       "bd4c7406bcc1043dbe27bf5f1795aececd9c93a65932684c1a19913d6e37525c"
     ],
     "server/server/model-catalog.ts": [
-      "75068608013044e2720ff264eadf47f349d92f40faa3453ad1b9aeeed04c803a"
+      "75068608013044e2720ff264eadf47f349d92f40faa3453ad1b9aeeed04c803a",
+      "8f559de7e4ae6c83a55f2c61c04114fe760beb6eedd0e2174c93b4af6afc80c6"
     ],
     "server/server/native-bind.ts": [
       "f5eae40270a80054b4b3eadb57345363da3982102f2126f456093ff4d38a46c2"

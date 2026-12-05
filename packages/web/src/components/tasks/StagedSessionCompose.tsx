@@ -43,7 +43,7 @@ import { useEscapeOwner } from '../../lib/overlayStack'
 import { useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, ChevronLeft, ChevronRight, Paperclip, Plus, Trash2, X } from 'lucide-react'
-import { validateStagedSessionDraft, type StagedSessionDraft } from '@agentistics/core'
+import { findModel, validateStagedSessionDraft, type StagedSessionDraft } from '@agentistics/core'
 import { useIsMobile } from '../../hooks/useIsMobile'
 import { useFleetNewOptions } from '../../hooks/useFleetNewOptions'
 import { useDismissOverlay } from '../../lib/dismissOverlay'
@@ -129,7 +129,7 @@ export function StagedSessionCompose(p: StagedSessionComposeProps) {
     const next = harnesses?.find(h => h.id === id) ?? null
     const nextWizard = next ? toWizardHarness(next) : null
     setHarnessId(id)
-    setModel(m => (nextWizard && nextWizard.models.some(x => x.id === m)) ? m : '')
+    setModel(m => (nextWizard && findModel(nextWizard.models, m)) ? m : '')
     setEffort(e => (nextWizard && nextWizard.efforts.includes(e)) ? e : '')
   }
 

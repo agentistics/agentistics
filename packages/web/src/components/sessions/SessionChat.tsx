@@ -97,7 +97,7 @@ import {
   composeQuoted, locateExcerpt,
 } from '../../lib/quoteCards'
 import { ROW_FLASH } from '../../lib/noteFocus'
-import { isNayCwd, modelLabel, pendingEchoes, sessionIdentityKey } from '@agentistics/core'
+import { findModel, isNayCwd, modelLabel, pendingEchoes, sessionIdentityKey } from '@agentistics/core'
 import { personQueuedCount, queuedBubbleActions, sendNowPillOffered, shouldRestoreDraft, strandedCards, visibleQueued, mergeQueued } from '../../lib/queuedCards'
 import { StrandedList } from './StrandedList'
 import { SendNowControl, type SendNowRun } from './SendNowControl'
@@ -562,7 +562,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
    * readers already follow — and the wrong answer here would be an EMPTY picker on a machine whose
    * `/model` works perfectly.
    */
-  const [models, setModels] = useState<{ id: string; label: string }[]>([])
+  const [models, setModels] = useState<{ id: string; label: string; also?: string[] }[]>([])
   /** The list is the server's fallback table, so a typed id is offered too — see `ModelSelect`. */
   const [modelFreeText, setModelFreeText] = useState(false)
   // A SOURCE with its own settings (the native runtime) gives its model list and switch itself.
@@ -590,7 +590,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
         return null
       })
       .then((d: {
-        harnesses?: { id: string; models?: { id: string; label: string }[]; modelSuggestions?: string[]; modelFreeText?: boolean }[]
+        harnesses?: { id: string; models?: { id: string; label: string; also?: string[] }[]; modelSuggestions?: string[]; modelFreeText?: boolean }[]
       } | null) => {
         if (!alive || !d?.harnesses) return
         const h = d.harnesses.find(x => x.id === row.harness)
@@ -604,7 +604,7 @@ export function SessionChat({ session, row, lang, act: actProp, onArtifacts, onR
   const menuFreeText = sourceControls?.model ? sourceControls.model.freeText : (protocolModels ? false : modelFreeText)
   const statedModelId = sourceControls?.model?.current ?? (protocolModels ? row?.model : undefined)
   const currentModelId = statedModelId ?? session.model ?? ''
-  const currentModelLabel = menuModels.find(model => model.id === currentModelId)?.label ?? currentModelId
+  const currentModelLabel = findModel<{ id: string; label: string; also?: string[] }>(menuModels, currentModelId)?.label ?? currentModelId
   /** M3 status band: the model button always names a model — the live control's, else the one the
    *  session was started on — and the effort when one is known. Never a bare "Modelo". */
   // The SAME reading the stats card shows (`modelDisplay`): the model the transcript says answered

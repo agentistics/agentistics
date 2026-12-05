@@ -71,8 +71,13 @@ export interface ReachInventory { base: string; writers: Record<string, string[]
  * sound settings reader from `sessionNotifications` (browser storage module). `web/src/pages/settings/AccountsHarnesses.tsx`
  * writes nothing itself: it draws `HarnessPicker` and the install/uninstall dialogs, which ask the server over HTTP and
  * reach only the browser's event stream.
+ *
+ * CLAUDE MODEL LIST admission (2026-12-04, SESSAO.MODELOS-LISTA-COMPLETA, leader decision, recorded on s-0a40a823d2): one
+ * site, the argv-only `Bun.spawn` of `claude` in `server/model-catalog.ts` that asks the `initialize` control request (no
+ * user turn). It writes no task, delivery or book: its only input is that fixed request on the child's stdin, and the
+ * answer is held in memory. Reach growth: none.
  */
-export const R3_INVENTORY_DIGEST = '8f1cbe2afc7d5091696e69187f3a273c9cf7f436d10f23a9c868596491c2654c'
+export const R3_INVENTORY_DIGEST = 'f01b5a6f2d877518671f4565a54a9722595a2d6659893a669501826e4ae99473'
 export function r3Inventory(): ReachInventory {
   const text = readFileSync(join(import.meta.dir, 'guard-inventory-r3.fixture.json'), 'utf8')
   if (digest(text) !== R3_INVENTORY_DIGEST) throw new Error('Historical guard inventory changed: the S2a r3 ceiling is pinned; a writer or a book reference may disappear, never be added')

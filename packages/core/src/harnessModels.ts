@@ -34,6 +34,8 @@ export interface ModelOption {
   verifiedAt: string
   /** The exact command or output that established it. */
   source: string
+  /** The other ids of the same model folded into this row (`foldAliases`). Still accepted. */
+  also?: string[]
 }
 
 /**
@@ -41,15 +43,36 @@ export interface ModelOption {
  * missing, and CLAUDE.md records five surfaces that silently lost a harness exactly that way.
  */
 export const HARNESS_MODELS: Record<HarnessId, ModelOption[]> = {
+  // What `initialize` announced to a signed-in account: the four aliases (labelled with the model each
+  // points at that day) and the full ids. The account's own answer replaces this (`model-catalog.ts`).
   claude: [
-    { id: 'fable', label: 'Fable 5.1', verifiedAt: '2026-09-04', source: 'claude -p "/model fable" → Set model to `Fable 5.1` (Claude Code 2.1.261)' },
-    { id: 'opus', label: 'Opus 5', verifiedAt: '2026-09-04', source: 'claude -p "/model opus" → Set model to `Opus 5` (Claude Code 2.1.261)' },
-    { id: 'sonnet', label: 'Sonnet 5', verifiedAt: '2026-09-04', source: 'claude -p "/model sonnet" → Set model to `Sonnet 5` (Claude Code 2.1.261)' },
-    { id: 'haiku', label: 'Haiku 4.5', verifiedAt: '2026-09-04', source: 'claude -p "/model haiku" → Set model to `Haiku 4.5` (Claude Code 2.1.261)' },
+    { id: 'fable', label: 'Fable 5.2', verifiedAt: '2026-12-04', source: 'claude `initialize` models (Claude Code 2.1.332)' },
+    { id: 'opus', label: 'Opus 5.5', verifiedAt: '2026-12-04', source: 'claude `initialize` models (Claude Code 2.1.332)' },
+    { id: 'sonnet', label: 'Sonnet 5.5', verifiedAt: '2026-12-04', source: 'claude `initialize` models (Claude Code 2.1.332)' },
+    { id: 'haiku', label: 'Haiku 5.5', verifiedAt: '2026-12-04', source: 'claude `initialize` models (Claude Code 2.1.332)' },
+    { id: 'claude-fable-5-2', label: 'Fable 5.2', verifiedAt: '2026-12-04', source: 'claude `initialize` models (Claude Code 2.1.332)' },
+    { id: 'claude-opus-5-5', label: 'Opus 5.5', verifiedAt: '2026-12-04', source: 'claude `initialize` models (Claude Code 2.1.332)' },
+    { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', verifiedAt: '2026-12-04', source: 'claude `initialize` models (Claude Code 2.1.332)' },
+    { id: 'claude-haiku-5-5', label: 'Haiku 5.5', verifiedAt: '2026-12-04', source: 'claude `initialize` models (Claude Code 2.1.332)' },
+    { id: 'claude-fable-5-1', label: 'Fable 5.1', verifiedAt: '2026-12-04', source: 'claude `initialize` models (Claude Code 2.1.332)' },
+    { id: 'claude-haiku-4-5-20251001', label: 'Haiku 4.5', verifiedAt: '2026-12-04', source: 'claude `initialize` models (Claude Code 2.1.332)' },
+    { id: 'claude-sonnet-5', label: 'Sonnet 5', verifiedAt: '2026-12-04', source: 'claude `initialize` models (Claude Code 2.1.332)' },
+    { id: 'claude-opus-5', label: 'Opus 5', verifiedAt: '2026-12-04', source: 'claude `initialize` models (Claude Code 2.1.332)' },
+    { id: 'claude-fable-5', label: 'Fable 5', verifiedAt: '2026-12-04', source: 'claude `initialize` models (Claude Code 2.1.332)' },
+    { id: 'claude-opus-4-8', label: 'Opus 4.8', verifiedAt: '2026-12-04', source: 'claude `initialize` models (Claude Code 2.1.332)' },
+    { id: 'claude-opus-4-7', label: 'Opus 4.7', verifiedAt: '2026-12-04', source: 'claude `initialize` models (Claude Code 2.1.332)' },
+    { id: 'claude-opus-4-6', label: 'Opus 4.6', verifiedAt: '2026-12-04', source: 'claude `initialize` models (Claude Code 2.1.332)' },
+    { id: 'claude-sonnet-4-6', label: 'Sonnet 4.6', verifiedAt: '2026-12-04', source: 'claude `initialize` models (Claude Code 2.1.332)' },
   ],
-  // `codex --help` (codex-cli 0.113.0) documents `-m, --model <MODEL>` and names no value; there is
-  // no listing subcommand. Nothing to label.
-  codex: [],
+  // `model/list` of codex-cli 0.161.0 (the visible rows). The fallback of `models_cache.json`.
+  codex: [
+    { id: 'gpt-6.1-terra', label: 'GPT-6.1 Terra', verifiedAt: '2026-12-04', source: 'codex app-server model/list (codex-cli 0.161.0)' },
+    { id: 'gpt-6.1-sol', label: 'GPT-6.1-Sol', verifiedAt: '2026-12-04', source: 'codex app-server model/list (codex-cli 0.161.0)' },
+    { id: 'gpt-6-astra', label: 'GPT-6-Astra', verifiedAt: '2026-12-04', source: 'codex app-server model/list (codex-cli 0.161.0)' },
+    { id: 'gpt-6-sol', label: 'GPT-6-Sol', verifiedAt: '2026-12-04', source: 'codex app-server model/list (codex-cli 0.161.0)' },
+    { id: 'gpt-6-luna', label: 'GPT-6-Luna', verifiedAt: '2026-12-04', source: 'codex app-server model/list (codex-cli 0.161.0)' },
+    { id: 'gpt-5.6-luna', label: 'GPT-5.6-Luna', verifiedAt: '2026-12-04', source: 'codex app-server model/list (codex-cli 0.161.0)' },
+  ],
   // `gemini --help` (0.55.1) prints `-m, --model  Model  [string]` and no listing subcommand exists.
   gemini: [],
   copilot: [
@@ -94,6 +117,27 @@ export const SPAWN_SPECS_MODEL_IDS: Record<HarnessId, string[]> = Object.fromEnt
 /** Total: an unknown harness has no models, which is not the same as an error. */
 export function modelsFor(harness: string): ModelOption[] {
   return HARNESS_MODELS[harness as HarnessId] ?? []
+}
+
+/** The row an id names: its own, or the one that folded it in. A saved pick of either still resolves. */
+export function findModel<T extends { id: string; also?: string[] }>(models: readonly T[], id: string): T | undefined {
+  return models.find(m => m.id === id) ?? models.find(m => m.also?.includes(id))
+}
+
+/**
+ * ONE row per model for a picker. Claude lists an alias (`opus`) beside the id it points at, under the
+ * same name, which reads as two identical rows where the id is not drawn (a phone). The row keeps
+ * `keep` (the harness's configured default) when it is one of the two, else the full id. Only what is
+ * DRAWN is folded: validation still reads the whole catalog, so both ids go on being accepted.
+ */
+export function foldAliases(harness: string, models: readonly ModelOption[], keep?: string): ModelOption[] {
+  if (harness !== 'claude') return [...models]
+  const byLabel = new Map<string, ModelOption[]>()
+  for (const m of models) byLabel.set(m.label, [...(byLabel.get(m.label) ?? []), m])
+  return [...byLabel.values()].map(same => {
+    const row = same.find(m => m.id === keep) ?? same.find(m => m.id.startsWith('claude-')) ?? same[0]!
+    return same.length > 1 ? { ...row, also: same.filter(m => m !== row).map(m => m.id) } : row
+  })
 }
 
 /**
