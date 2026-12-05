@@ -107,7 +107,7 @@ export function addUsageHarness(days: UsageDays, sessions: readonly SessionMeta[
   }
 }
 
-/** The exact body of one closed day: what "see what will be sent" shows is what is sent. */
+/** The exact body of one day (closed, or today's partial): what "see what will be sent" shows is what is sent. */
 export function usagePayload(day: string, d: UsageDayState, id: string, version: string, os: string): UsagePayload {
   const result: UsagePayload = {
     v: 1, id, day, version, os: ['linux', 'darwin', 'win32'].includes(os) ? os : 'linux',

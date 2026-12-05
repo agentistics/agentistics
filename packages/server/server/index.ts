@@ -5073,7 +5073,8 @@ void startTelemetrySchedule({
   ping: () => sendTelemetry({ enabled: true, loadSessions: async () => (await buildApiResponse()).sessions }),
   capture: async () => usageTelemetry.captureHarness((await buildApiResponse()).sessions),
   send: () => usageTelemetry.sendClosedDays(),
-  pending: async () => (await usageTelemetry.preview()).length,
+  sendToday: () => usageTelemetry.sendToday(),
+  pending: () => usageTelemetry.pendingClosed(),
   log: line => console.warn(line),
 })
 // Which ports this data dir's server listens on, beside its lock — so a CLI bounce from this data dir
