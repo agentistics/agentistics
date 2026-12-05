@@ -48,5 +48,6 @@ test('send stays at the far right while typing: the acting group is always pushe
 
 test('the band names the model the way the stats card does (observed model first, alias only as fallback)', () => {
   // OPENCODE.RESTO gap 4: a model the protocol STATES now (a menu switch) outranks both — see `bandModel`.
-  expect(source).toContain('bandModel(session.harness, statedModelId, metrics?.stats?.model ?? metrics?.meta?.model, startedOrSwitched)')
+  // MODELO-RESUME: the chat payload's effective model (recorded switch or last answer) comes before the metrics.
+  expect(source).toContain('bandModel(session.harness, statedModelId, payload?.model ?? metrics?.stats?.model ?? metrics?.meta?.model, startedOrSwitched)')
 })

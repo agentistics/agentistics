@@ -45,6 +45,7 @@ import { rulesFor } from './attention-rules'
 import { isRenameNoop, renameInHarness, renameMessage, renameOutcomeRecord } from './rename'
 import { reconcileSessions, resolveSessionRef, type ReconciledSession, type RefCandidate } from './session-ref'
 import { inheritedIdentity, inheritedLaunch } from './reopen-inherit'
+import { withEffectiveModel } from './model-record'
 import { configureSpawn, configurationPendingMessage } from './spawn-configuration'
 import { handoffSpawnDefaults, handoffTitle } from './handoff-inherit'
 import { addSession, newSessionId, patchSession, readRegistry, removeSession, retireFallenSessions, killAndRetireSession } from './registry'
@@ -1168,7 +1169,7 @@ async function openTask(task: string, json: boolean, force: boolean, backend: Se
     await withConversationResumeLock(row.resumeId, async () => {
       const holder = conversationHeldBy(await liveConversationHolders(backend), row.resumeId)
       if (holder) { plan.heldElsewhere.push({ id: row.entry.id, holder }); return }
-      const m = row.entry
+      const m = await withEffectiveModel(row.entry)
       const cwdPlan = await planReopenCwd(m, { liveIds: await liveIdsOf(backend) })
       if (!cwdPlan.ok) { console.error(`${m.id}: ${refusalText(cwdPlan)}`); skipped.push(m.id); return }
       const id = newSessionId()
@@ -1552,7 +1553,7 @@ async function takeOver(ref: string, backend: SessionBackend): Promise<number | 
     // PLAN.ACCOUNTS D3 — a conversation agentop ran before keeps that row's account (and its root);
     // one it never ran has no record and reopens in the default root, as before. Decided BEFORE the
     // holder is closed: a removed account must refuse while the user still has their assistant.
-    const previous = newestRowOfConversation(await readRegistry(), live.sessionId)
+    const previous = await withEffectiveModel(newestRowOfConversation(await readRegistry(), live.sessionId))
     const account = await recordedSpawnAccount(await accountForReopen(previous?.accountId, live.harness, live.cwd, live.sessionId), { agentCaller: await callerHoldsIdentity(callerSessionId()), harness: live.harness })
     if (!account.ok) { console.error(spawnAccountMessage(account.reason, account.detail, 'en', true)); return 1 }
     const planned = planSpawn({ harness: live.harness, cwd: live.cwd, resumeId: live.sessionId, ...(await autonomousLaunch(live.harness, inheritedLaunch(previous, live.harness), previous?.away === true)), ...(logFile ? { logFile } : {}), ...(account.account ? { account: { root: account.account.root } } : {}) }, await spawnCapabilities(live.harness))

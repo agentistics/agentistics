@@ -134,7 +134,8 @@ import { scanProcesses, type HarnessProcess } from './live-sessions'
 import { resolveBackend } from './sessions'
 import { forkLaunch, inheritedIdentity, inheritedLaunch } from './sessions/reopen-inherit'
 import { recordChipMode } from './sessions/chip-mode-record'
-import { recordSwitchedModel } from './sessions/model-record'
+import { recordSwitchedModel, withEffectiveModel } from './sessions/model-record'
+import { modelCommandOf } from './sessions/effective-model'
 import { SessionNotice, sessionActionError } from './sessions/action-error'
 import { SPAWN_SPECS, planSpawn, tuiStartModes } from './sessions/spawn-spec'
 import { spawnCapabilities } from './sessions/codex-capabilities'
@@ -2287,7 +2288,7 @@ export async function spawnManaged(req: {
   // A REOPEN keeps the model and effort the replaced row was started with — `claude --resume <id>`
   // otherwise comes back on the global default, so a Sonnet worker returned as Opus. Anything the
   // request states explicitly wins.
-  const launch = req.resumeId ? inheritedLaunch(req.inherit, req.harness) : {}
+  const launch = req.resumeId ? inheritedLaunch(await withEffectiveModel(req.inherit), req.harness) : {}
   const model = req.model ?? launch.model
   const effort = req.effort ?? launch.effort
   // Minted BEFORE the plan: the agentistics context tells the harness its own session id.
@@ -4262,7 +4263,7 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
       }
       // The fork is a NEW row beside the original: it files under the same task and carries the same
       // name with a suffix, and the original is left exactly as it was.
-      const launch = forkLaunch(row, row.harness, { mode: backend.modeOf?.(id)?.canonical, model: backend.modelsOf?.(id)?.current })
+      const launch = forkLaunch(await withEffectiveModel(row), row.harness,{ mode: backend.modeOf?.(id)?.canonical, model: backend.modelsOf?.(id)?.current })
       const out = await this.spawnSession!({
         localShell: access.localShell,
         harness: row.harness, cwd: row.cwd, attach: false, origin: 'web', forkOf: row.conversationId,
@@ -4798,10 +4799,17 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
       // first real prompt, once — never sent alone, where the assistant would answer it.
       // Notices queued while the session was idle go in front of everything, the held context included.
       const outgoing = managed.pendingContext ? prependContext(managed.pendingContext, body) : body
-      const sent = await deliverWithQueued(noticeStore, managed, outgoing, async out => (managed.harness === 'codex' && backend.sendTextReliable
-        ? backend.sendTextReliable(id, out, managed.harness)
-        : backend.sendText(id, out)))
+      // What actually reached the pane: a `/model` with anything in front of it is not a command.
+      let typed = ''
+      const sent = await deliverWithQueued(noticeStore, managed, outgoing, async out => {
+        typed = out
+        return managed.harness === 'codex' && backend.sendTextReliable
+          ? backend.sendTextReliable(id, out, managed.harness)
+          : backend.sendText(id, out)
+      })
       if (sent) {
+        const switched = modelCommandOf(managed.harness, typed)
+        if (switched) await recordSwitchedModel(id, switched)
         if (managed.pendingContext) await patchSession(id, { pendingContext: null }).catch(() => {})
         return { ok: true, message: s.sessPrompted(id) }
       }

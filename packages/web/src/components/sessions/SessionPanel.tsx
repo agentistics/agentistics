@@ -109,6 +109,8 @@ export interface SessionPanelProps {
   tabStrip?: ReactNode
   /** Passed straight to `SessionChat` — see its own `onArtifacts`. This panel reads none of it. */
   onArtifacts?: SessionChatProps['onArtifacts']
+  /** Passed straight to `SessionChat` — see its own `onModel`. */
+  onModel?: SessionChatProps['onModel']
   /** Passed straight to `SessionChat` — see `SessionComposerMetrics`'s own header. This panel
    *  reads none of it either. */
   metrics?: SessionComposerMetrics
@@ -191,7 +193,7 @@ export interface SessionPanelProps {
 
 export function SessionPanel({
   session, row, lang, theme, act, authorName, onGone, onOpened, view: viewProp, onViewChange, tabStrip,
-  onArtifacts, metrics, shellEnabled, shellCapable, onShellEnabledChange, editorEnabled, onOpenTerminal,
+  onArtifacts, onModel, metrics, shellEnabled, shellCapable, onShellEnabledChange, editorEnabled, onOpenTerminal,
   onOpenShellFullscreen, onStudioBandRef, hardwareOffered, studioSeen = true,
   studioFullscreen, onStudioFullscreenChange,
   bottomTabPane, bottomTabFullscreen, onBottomTabFullscreenChange,
@@ -479,6 +481,7 @@ export function SessionPanel({
             key={session.id}
             session={session} {...(row ? { row } : {})} lang={lang} act={act}
             {...(onArtifacts ? { onArtifacts } : {})}
+            {...(onModel ? { onModel } : {})}
             {...(metrics ? { metrics } : {})}
             {...(onOpened ? { onReopened: onOpened } : {})}
           />
@@ -488,6 +491,7 @@ export function SessionPanel({
             session={session} {...(row ? { row } : {})} lang={lang} act={act}
             {...(onArtifacts ? { onArtifacts } : {})}
             {...(metrics ? { metrics } : {})}
+            {...(onModel ? { onModel } : {})}
             /* THE SAME callback the row's menu gets. There are two Reopen buttons on this
                screen — the menu's verb and the composer's — and they must land in one place. */
             {...(onOpened ? { onReopened: onOpened } : {})}

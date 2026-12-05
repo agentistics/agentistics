@@ -123,6 +123,8 @@ export interface SessionStatsMenuProps {
    * own default is in force, which the card says in words.
    */
   startedModel?: string
+  /** The model the session is on now (chat payload); outranks the record's FIRST observed model. */
+  effectiveModel?: string | undefined
   startedEffort?: string
   /**
    * Size the trigger for a finger, and open the card where a narrow screen can hold it.
@@ -233,7 +235,7 @@ export interface SessionStatsMenuProps {
 export function SessionStatsMenu({
   harness, sessionId, meta, stats, lang, currency, brlRate, startedModel, startedEffort, touch = false,
   variant = 'button', panelMaxWidth, costBasis = 'api', planFactor = null, onOpenFull, task, onOpenTask, onOpenLive, rowId,
-  inline = false, accountId,
+  inline = false, accountId, effectiveModel,
 }: SessionStatsMenuProps) {
   const pt = lang === 'pt'
   // PLAN.LIMITS: this harness's plan windows, when it reported any (none → nothing drawn).
@@ -530,7 +532,7 @@ export function SessionStatsMenu({
           <Block title={pt ? 'Como está rodando' : 'How it is running'}>
             <Line
               k={pt ? 'Modelo' : 'Model'}
-              v={modelDisplay(harness, s.model, startedModel) ?? (pt ? 'padrão do harness' : 'the harness default')}
+              v={modelDisplay(harness, effectiveModel ?? s.model, startedModel) ?? (pt ? 'padrão do harness' : 'the harness default')}
             />
             <Line
               k={pt ? 'Esforço' : 'Effort'}
