@@ -20,6 +20,19 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.253.0': {
+    features: [],
+    fixes: [{
+      pt: 'Quando o OpenCode faz uma pergunta, ela aparece no chat como cartão com as opções para responder, e a sessão mostra "precisa de você" em vez de ficar "trabalhando" sem fim.',
+      en: 'When OpenCode asks a question, it now shows in the chat as a card with the options to answer, and the session says "needs you" instead of staying "working" forever.',
+    }, {
+      pt: 'No modo Sem perguntas, uma pergunta do OpenCode é respondida sozinha (pedindo que ele decida e siga), e ligar o modo com uma pergunta aberta também a responde.',
+      en: 'In No questions mode, an OpenCode question is answered on its own (telling it to decide and carry on), and turning the mode on while a question is open answers it too.',
+    }, {
+      pt: 'Avisos e botões abaixo do campo de mensagem voltaram a aparecer (antes ficava só um vão vazio), e uma resposta escrita a uma pergunta deixa de ficar marcada como "ainda não lida".',
+      en: 'Notices and buttons under the message box are visible again (there was only an empty gap), and a written answer to a question no longer stays marked "not read yet".',
+    }],
+  },
   '2.251.0': {
     features: [{
       pt: 'Mensagem de voz agora tem um som curto quando a gravação começa e outro quando o áudio é enviado direto; segue a opção de efeitos sonoros e o volume.',

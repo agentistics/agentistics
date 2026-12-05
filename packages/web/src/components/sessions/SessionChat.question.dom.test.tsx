@@ -1,0 +1,160 @@
+/**
+ * OPENCODE.PERGUNTA-PRESA r2 — the question card, the composer and what they leave behind, in a real DOM.
+ *  - a free-text answer whose dialog closes BEFORE the server's reply must not stay "not read yet";
+ *  - a "question open" refusal (and its terminal button) goes when a card that can answer shows;
+ *  - on a card that cannot answer, the terminal button is the only way out and stays.
+ */
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
+import { GlobalRegistrator } from '@happy-dom/global-registrator'
+import { act, createElement } from 'react'
+import type { ControlSession } from '@agentistics/tui/control/session-fleet'
+import type { FleetRow } from '../../lib/fleet'
+
+let createRoot: typeof import('react-dom/client').createRoot
+let SessionChat: typeof import('./SessionChat').SessionChat
+let MemoryRouter: typeof import('react-router-dom').MemoryRouter
+let root: import('react-dom/client').Root | undefined
+let host: HTMLDivElement | undefined
+
+const realFetch = globalThis.fetch
+const realEventSource = (globalThis as { EventSource?: unknown }).EventSource
+
+beforeAll(async () => {
+  GlobalRegistrator.register({ width: 1200, height: 800 })
+  ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  window.matchMedia = (() => ({ matches: false, addEventListener() {}, removeEventListener() {} })) as never
+  ;(Element.prototype as unknown as { animate: unknown }).animate = undefined
+  ;(globalThis as { EventSource?: unknown }).EventSource = class { addEventListener() {} removeEventListener() {} close() {} }
+  globalThis.fetch = (async (url: string) => {
+    const body = String(url).startsWith('/api/fleet/chat') ? { turns: [], live: true }
+      : String(url).startsWith('/api/fleet/switch-account') ? { ok: true, supported: false, options: [] } : {}
+    return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
+  }) as unknown as typeof fetch
+  createRoot = (await import('react-dom/client')).createRoot
+  MemoryRouter = (await import('react-router-dom')).MemoryRouter
+  SessionChat = (await import('./SessionChat')).SessionChat
+})
+
+beforeEach(() => { localStorage.clear(); sessionStorage.clear() })
+
+afterEach(async () => {
+  await act(async () => { root?.unmount() })
+  root = undefined
+  host?.remove()
+  host = undefined
+  document.body.innerHTML = ''
+})
+
+afterAll(async () => {
+  await GlobalRegistrator.unregister()
+  globalThis.fetch = realFetch
+  ;(globalThis as { EventSource?: unknown }).EventSource = realEventSource
+})
+
+type Act = (req: { action: string; text?: string; choice?: number }) => Promise<{ ok: boolean; message: string; failure?: 'prompt' }>
+
+let n = 0
+function open(send: Act) {
+  const id = `q${++n}`
+  const session = {
+    id, title: 't', harness: 'opencode', cwd: '/w', project: 'w', state: 'working', stateLabel: 'working', actionable: true, attached: false,
+    searchFields: { name: '', folder: '', harness: '', note: '', task: '', prompt: '' },
+  } as ControlSession
+  const base = {
+    id, title: 't', harness: 'opencode', cwd: '/w', project: 'w', state: 'working', stateLabel: 'working', actionable: true, attachCommand: '', structured: true,
+    verbs: [{ action: 'prompt', label: 'Send a prompt', enabled: true }, { action: 'approve', label: 'Answer', enabled: true }],
+  }
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  root = createRoot(host)
+  /** Draws the chat for the row as the fleet states it now: no `ask` means no dialog on screen. */
+  return async (ask?: { question: string; step?: number; chooseBlind?: string }) => {
+    const row = {
+      ...base,
+      ...(ask ? {
+        state: 'waiting-approval',
+        approvalLines: [ask.question, '', '1. Red', '2. Other'],
+        dialogOptions: [{ number: 1, label: 'Red' }, { number: 2, label: 'Other', freeText: true }],
+        ...(ask.step ? { dialogForm: { position: { at: ask.step, of: 2 } } } : {}),
+        ...(ask.chooseBlind ? { chooseBlind: ask.chooseBlind } : {}),
+      } : {}),
+    } as unknown as FleetRow
+    await act(async () => {
+      root!.render(createElement(MemoryRouter, null, createElement(SessionChat, {
+        session, row, lang: 'en', act: send as never, onOpenTerminal: () => {},
+      })))
+    })
+    await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+  }
+}
+
+const field = () => document.querySelector('textarea')!
+const button = (label: RegExp) => Array.from(document.querySelectorAll('button')).find(b => label.test(b.textContent ?? ''))
+
+async function typeAndSend(text: string) {
+  const el = field()
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(el, text)
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => { el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+  await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+}
+
+const notRead = () => /not read yet|reads this when its turn ends/.test(document.body.textContent ?? '')
+
+describe('a free-text answer typed for the question card', () => {
+  for (const steps of [1, 2]) {
+    test(`${steps}-step question: the dialog closes before the reply arrives, and the bubble does not stay unread`, async () => {
+      let reply: (v: { ok: boolean; message: string }) => void = () => {}
+      const acts: unknown[] = []
+      const draw = open(req => { acts.push(req); return new Promise(resolve => { reply = resolve }) })
+      if (steps === 2) await draw({ question: 'Which color?', step: 1 })
+      await draw({ question: 'Which size?', ...(steps === 2 ? { step: 2 } : {}) })
+      await act(async () => { button(/Other/)!.click() })
+      await typeAndSend('MY_OWN_ANSWER')
+      expect(acts).toContainEqual(expect.objectContaining({ action: 'approve', choice: 2, text: 'MY_OWN_ANSWER' }))
+      expect(notRead()).toBe(true)
+      // The fleet push says the question is gone while the HTTP reply is still on its way.
+      await draw()
+      await act(async () => { reply({ ok: true, message: 'answered' }) })
+      await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+      expect(notRead()).toBe(false)
+    })
+  }
+
+  test('the reply arrives while the card is still drawn: the bubble waits, and goes when the card does', async () => {
+    const draw = open(async () => ({ ok: true, message: 'answered' }))
+    await draw({ question: 'Which size?' })
+    await act(async () => { button(/Other/)!.click() })
+    await typeAndSend('MY_OWN_ANSWER')
+    expect(notRead()).toBe(true)
+    await draw()
+    expect(notRead()).toBe(false)
+  })
+})
+
+describe('a message refused because a question was open', () => {
+  const refuse: Act = async () => ({ ok: false, failure: 'prompt', message: 'REFUSED_QUESTION_OPEN' })
+  const TERMINAL = /Open the question in the terminal/
+
+  test('the card that can answer retires the sentence and the terminal button', async () => {
+    const draw = open(refuse)
+    await draw()
+    await typeAndSend('hello')
+    expect(button(TERMINAL)).toBeDefined()
+    expect(document.body.textContent).toContain('REFUSED_QUESTION_OPEN')
+    await draw({ question: 'Which color?' })
+    expect(button(TERMINAL)).toBeUndefined()
+    expect(document.body.textContent).not.toContain('REFUSED_QUESTION_OPEN')
+  })
+
+  test('a card that cannot answer from here keeps the terminal button, the only way out', async () => {
+    const draw = open(refuse)
+    await draw()
+    await typeAndSend('hello')
+    await draw({ question: 'Which color?', chooseBlind: 'Attach to answer this one.' })
+    expect(button(TERMINAL)).toBeDefined()
+    expect(document.body.textContent).toContain('REFUSED_QUESTION_OPEN')
+  })
+})
