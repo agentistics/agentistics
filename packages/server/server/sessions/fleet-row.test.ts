@@ -6,8 +6,24 @@ import { cliStrings } from '../cli-i18n'
 import { toControlSession } from './control-session'
 import { fleetRow, sessionHandleOf, verbReason } from './fleet-row'
 import type { SessionView } from './session-view'
+import { overlayProvisionFallbacks, rememberProvisionFallback } from './registry'
 
 const S = controlStrings('en')
+
+it('exposes the saved provisioning fallback on the fleet row', () => {
+  const fallback = { reason: 'refused' as const, firstRefusal: 'login', at: '2026-01-01T00:00:00Z', en: 'terminal', pt: 'terminal' }
+  expect(fleetRow(row({ provisionFallback: fallback }), S).provisionFallback).toEqual(fallback)
+})
+
+it('exposes a volatile provisioning fallback when persistence fails', () => {
+  const fallback = { reason: 'refused' as const, firstRefusal: 'login', at: '2026-01-01T00:00:00Z', en: 'terminal', pt: 'terminal' }
+  const managed = { id: 'test-volatile', harness: 'claude' as const, cwd: '/tmp', createdAt: '2026-01-01T00:00:00Z' }
+  rememberProvisionFallback(managed.id, fallback)
+  try {
+    const [overlaid] = overlayProvisionFallbacks([managed])
+    expect(fleetRow(row({ provisionFallback: overlaid!.provisionFallback }), S).provisionFallback).toEqual(fallback)
+  } finally { rememberProvisionFallback(managed.id, null) }
+})
 
 function row(over: Partial<ControlSession> = {}): ControlSession {
   return {

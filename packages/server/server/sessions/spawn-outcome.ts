@@ -144,3 +144,17 @@ export function execFailed(outcome: SpawnOutcome, bin: string): boolean {
  * startup refusals. Resumes keep this shorter window, which `reopenEntries` pays per row.
  */
 export const LAUNCH_SETTLE_MS = 1_000
+
+/**
+ * SESSAO.PROVISIONAMENTO-VISIVEL — how long `spawnManaged` watches a fresh spawn for an early death — PURE.
+ *
+ * The window watches a TMUX pane: `spawnOutcome` reads tmux's own "Pane is dead" line. A session the STRUCTURED
+ * backend hosts has no pane — `capture` answers with the driver's chat screen, which never carries that line — so the
+ * five seconds caught nothing there and were paid, in full, by every new browser session while "Iniciando…" stood
+ * on screen (measured 04/12 on 2.250.0: 8.4 s POST for an OpenCode start whose first reply was already in at 8.4 s).
+ * A structured child that dies is the driver's `onExit` (fallback/relaunch), never this poll. `0` = do not watch.
+ */
+export function settleWindowMs(o: { structured: boolean; resume: boolean }): number {
+  if (o.structured) return 0
+  return o.resume ? LAUNCH_SETTLE_MS : SETTLE_MS
+}

@@ -7,6 +7,9 @@
 import { describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
 import { featureOn } from '@agentistics/core'
+import { controlStrings } from '@agentistics/tui/control/i18n'
+import type { ControlSession } from '@agentistics/tui/control'
+import { fleetRow } from './fleet-row'
 import type {
   EngineAcp, EngineStructured, HarnessChatDelta, HarnessId, StructuredAnswer, StructuredAttention,
   StructuredDeclaration, StructuredExit, StructuredSession, StructuredSpawn,
@@ -14,6 +17,7 @@ import type {
 import { answerFits, structuredRegistry, stubDriver } from '@agentistics/engine-api'
 import { acpAsStructured, recordingSession, structuredSpawnOf, withStructured, type StructuredProvider } from './structured-backend'
 import { SessionNotice, sessionActionError } from './action-error'
+import { withProvisionTrace } from './provision-trace'
 import { isReplayCall } from './structured-replay'
 import { HERMES_STRUCTURED_ONLY_NOTICE, STRUCTURED_ROUTE_OFF, answerStructured, ownerStructuredIntent, reopenOrigin, routableDriver, routeSpawn, spawnOriginOf, structuredIntentOf } from './structured-route'
 import type { BackendSpawn, SessionBackend } from './types'
@@ -112,6 +116,61 @@ const web = (harness: HarnessId, extra: Partial<BackendSpawn> = {}): BackendSpaw
     model: 'm', ctx: { text: 'CTX', block: '<ctx>CTX</ctx>' }, conversationId: 'offered', mcp: { command: 'agentop', args: ['mcp'] },
   }),
   ...extra,
+})
+
+/** The same spawn born with nobody watching (a leader's worker, `--bg`): a refused start may still fall back to tmux. */
+const bg = (harness: HarnessId, extra: Partial<BackendSpawn> = {}): BackendSpawn => {
+  const r = web(harness, extra)
+  return { ...r, structured: { ...r.structured!, origin: 'background' } }
+}
+
+describe('provisioning fallback matrix', () => {
+  // These routes do not call the driver at all, so the first/second driver attempt columns are N/A.
+  for (const reason of ['flag-off', 'engine-absent', 'no-driver', 'route-off', 'mode'] as const) {
+    for (const terminalFails of [false, true]) test(`${reason}: terminal ${terminalFails ? 'fails' : 'opens'}, without a driver attempt`, async () => {
+      const base = fakeBase()
+      const eng = fakeEngine({ harnesses: ['opencode'] })
+      const originalSpawn = base.spawn
+      if (terminalFails) base.spawn = async () => { throw new Error('tmux failure') }
+      const req = web('opencode')
+      if (reason === 'mode') req.structured!.mode = 'plan'
+      const switchMap = STRUCTURED_ROUTE_OFF as Partial<Record<HarnessId, string>>
+      if (reason === 'route-off') switchMap.opencode = 'fixture'
+      const trace: string[] = []
+      const b = withStructured(base, provider(reason === 'engine-absent' || reason === 'no-driver' ? null : eng.reg, {
+        ...(reason === 'no-driver' ? { structured: async () => fakeEngine({ harnesses: ['gemini'] }).reg } : {}),
+        flagOn: () => reason !== 'flag-off', engineAbsent: async () => 'community-build',
+      }))
+      try {
+        const error = await withProvisionTrace({ origin: 'web' }, () => b.spawn(req), () => true, line => trace.push(line)).then(() => null, e => e as Error)
+        expect(eng.started).toHaveLength(0)
+        expect(trace[0]).toContain(`"fallbackReason":"${reason}`)
+        if (terminalFails) expect(error?.message).toContain('tmux failure')
+        else { expect(error).toBeNull(); expect(base.calls.filter(([n]) => n === 'spawn')).toHaveLength(1) }
+      } finally { delete switchMap.opencode; base.spawn = originalSpawn }
+    })
+  }
+
+  test('first structured attempt succeeds without retry or terminal', async () => {
+    const base = fakeBase()
+    const eng = fakeEngine({ harnesses: ['opencode'] })
+    await withStructured(base, provider(eng.reg)).spawn(web('opencode'))
+    expect(eng.started).toHaveLength(1)
+    expect(base.calls.filter(([n]) => n === 'spawn')).toHaveLength(0)
+  })
+
+  test('retry trace contains the first refusal even when the second attempt succeeds', async () => {
+    const base = fakeBase()
+    const eng = fakeEngine({ harnesses: ['opencode'] })
+    const start = eng.reg.start.bind(eng.reg)
+    let count = 0
+    eng.reg.start = async req => ++count === 1 ? { ok: false, reason: 'first refusal fixture' } : start(req)
+    const lines: string[] = []
+    await withProvisionTrace({ origin: 'web' }, () => withStructured(base, provider(eng.reg)).spawn(web('opencode')), () => true, s => lines.push(s))
+    expect(lines[0]).toContain('refused: first refusal fixture')
+    expect(lines[0]).toContain('"step":"retry"')
+    expect(lines[0]).not.toContain('"fallbackReason"')
+  })
 })
 
 describe('public transport policy', () => {
@@ -343,13 +402,16 @@ describe('withStructured — routing', () => {
 
   test('structured Hermes driver refusal propagates and never falls back to tmux', async () => {
     const base = fakeBase()
-    const b = withStructured(base, provider(fakeEngine({ harnesses: ['hermes'], refuse: 'driver refused' }).reg))
+    const eng = fakeEngine({ harnesses: ['hermes'], refuse: 'driver refused' })
+    const b = withStructured(base, provider(eng.reg))
     const req: BackendSpawn = {
       id: 'hermes-refused', cwd: '/w', argv: ['hermes', 'acp'],
       structured: structuredIntentOf({ harness: 'hermes', origin: 'web', prompt: 'hi' }, {}),
     }
     const err = await b.spawn(req).then(() => null, e => e as Error)
-    expect(err?.message).toBe(HERMES_STRUCTURED_ONLY_NOTICE)
+    expect(err?.message).toContain(HERMES_STRUCTURED_ONLY_NOTICE)
+    expect(err?.message).toContain('driver refused')
+    expect(eng.started).toHaveLength(2)
     expect(base.calls).toEqual([])
   })
 
@@ -525,11 +587,11 @@ describe('withStructured — fallback', () => {
     expect((await b.list()).find(s => s.id === 'm-1')?.alive).toBe(false)
   })
 
-  test('a refused structured start goes to tmux with the same request', async () => {
+  test('a refused structured start of a BACKGROUND spawn goes to tmux with the same request', async () => {
     const base = fakeBase()
     const eng = fakeEngine({ refuse: 'login needed' })
     const b = withStructured(base, provider(eng.reg))
-    const req = web('gemini')
+    const req = bg('gemini')
     await b.spawn(req)
     expect(eng.started.length).toBe(1)
     expect(base.calls).toEqual([['spawn', req]])
@@ -553,11 +615,173 @@ describe('withStructured — fallback', () => {
     for (const m of [n.message, n.pt!]) expect(m).not.toMatch(/\b(run|npm|bun|curl|terminal|command|comando)\b/i)
   })
 
-  test('a plain refusal (no `blocked`) still falls back to tmux as before', async () => {
+  test('a plain refusal (no `blocked`) of a BACKGROUND spawn still falls back to tmux as before', async () => {
     const base = fakeBase()
     const eng = fakeEngine({ harnesses: ['opencode'], refuse: 'login needed' })
-    await withStructured(base, provider(eng.reg)).spawn(web('opencode'))
+    await withStructured(base, provider(eng.reg)).spawn(bg('opencode'))
+    expect(eng.started).toHaveLength(1)
     expect(base.calls.map(c => c[0])).toEqual(['spawn'])
+  })
+
+  test('a refused web start is retried once then opens terminal with its reason', async () => {
+    const base = fakeBase()
+    const eng = fakeEngine({ harnesses: ['opencode'], refuse: 'login needed' })
+    const warned: string[] = []
+    const orig = console.warn
+    console.warn = (...a: unknown[]) => { warned.push(a.join(' ')) }
+    const fallbacks: unknown[] = []
+    try { await withStructured(base, provider(eng.reg, { onProvisionFallback: async (_id, f) => { fallbacks.push(f) } })).spawn(web('opencode')) } finally { console.warn = orig }
+    expect(eng.started).toHaveLength(2)
+    expect(fallbacks[0]).toMatchObject({ reason: 'refused', firstRefusal: 'login needed', secondRefusal: 'login needed' })
+    expect(base.calls.filter(([n]) => n === 'spawn')).toHaveLength(1)
+    // and the refusal is always in the log, with its reason
+    expect(warned.some(w => w.includes('refused: login needed'))).toBe(true)
+  })
+
+  test('a web REOPEN that the driver refuses still continues in tmux (a resume is not a new session)', async () => {
+    const base = fakeBase()
+    const eng = fakeEngine({ harnesses: ['opencode'], refuse: 'login needed' })
+    const req = web('opencode')
+    req.structured = { ...req.structured!, resumeId: 'ses_1' }
+    await withStructured(base, provider(eng.reg)).spawn(req)
+    expect(eng.started).toHaveLength(1)
+    expect(base.calls.map(c => c[0])).toEqual(['spawn'])
+  })
+
+  test('redacts driver secrets before log, trace and fallback persistence', async () => {
+    const secrets = ['sk-proj-abcdefghijklmnopqrstuvwxyz0123456789ABCD', 'token=abcdefghijklmnop12345678', 'Bearer abcdefghijklmnopqrstuvwxyz012345']
+    const eng = fakeEngine({ harnesses: ['opencode'], refuse: secrets.join(' ') })
+    const lines: string[] = [], records: unknown[] = []
+    const original = console.warn
+    console.warn = (...args: unknown[]) => { lines.push(args.join(' ')) }
+    try {
+      await withProvisionTrace({ origin: 'web' }, () => withStructured(fakeBase(), provider(eng.reg, { onProvisionFallback: async (_id, f) => { records.push(f) } })).spawn(web('opencode')), () => true, line => lines.push(line))
+    } finally { console.warn = original }
+    const fleet = fleetRow({ id: 'm-1', provisionFallback: records[0] } as ControlSession, controlStrings('en'))
+    for (const output of [lines.join(' '), JSON.stringify(records), JSON.stringify(fleet)]) {
+      for (const secret of secrets) expect(output).not.toContain(secret)
+    }
+  })
+
+  test('a metadata write failure leaves the terminal alive and logs a redacted error', async () => {
+    const base = fakeBase(), lines: string[] = []
+    const original = console.warn
+    console.warn = (...args: unknown[]) => { lines.push(args.join(' ')) }
+    try {
+      await withStructured(base, provider(fakeEngine({ harnesses: ['opencode'], refuse: 'login' }).reg, { onProvisionFallback: async () => { throw new Error('token=abcdefghijklmnop12345678') } })).spawn(web('opencode'))
+    } finally { console.warn = original }
+    expect(base.calls.some(([name]) => name === 'kill')).toBe(false)
+    expect(lines.join(' ')).not.toContain('token=abcdefghijklmnop12345678')
+    expect(lines.join(' ')).toContain('record')
+  })
+
+  test('protocol-only mode preserves refusal', async () => {
+    const e = await withStructured(fakeBase(), provider(fakeEngine({ harnesses: ['opencode'], refuse: 'login needed' }).reg)).spawn(web('opencode', { modeNeedsProtocol: 'default' as never })).then(() => null, e => e as Error)
+    expect(e?.message).toContain('login needed')
+  })
+
+  test('Hermes refusal separates the notice from the reason', async () => {
+    const e = await withStructured(fakeBase(), provider(fakeEngine({ harnesses: ['hermes'], refuse: 'login needed' }).reg)).spawn(web('hermes')).then(() => null, e => e as Error)
+    expect(e?.message).toContain(`${HERMES_STRUCTURED_ONLY_NOTICE} login needed`)
+    expect((e as SessionNotice).pt).toContain('web. login needed')
+  })
+
+  test('missing engine is explained for protocol-only and reopened Hermes', async () => {
+    for (const req of [web('opencode', { modeNeedsProtocol: 'default' as never }), web('hermes')]) {
+      if (req.structured?.harness === 'hermes') req.structured.resumeId = 'old'
+      const e = await withStructured(fakeBase(), provider(null, { engineAbsent: async () => 'load-failed' })).spawn(req).then(() => null, e => e as Error)
+      expect(e?.message).toContain('engine')
+      expect(e?.message).toContain('load-failed')
+    }
+  })
+
+  test('a failed child redacts secrets before the fallback callback', async () => {
+    const eng = fakeEngine()
+    const reasons: string[] = []
+    const b = withStructured(fakeBase(), provider(eng.reg, { onFallback: (_id, o) => reasons.push(o.reason) }))
+    await b.spawn(web('gemini'))
+    eng.sessions[0]!.fail('sk-abcdefghijklmnopqrstuvwxyz123456 Bearer abcdefghijklmnopqrstuvwxyz123456')
+    await new Promise(r => setTimeout(r, 5))
+    expect(reasons).toHaveLength(1)
+    expect(reasons[0]).not.toContain('abcdefghijklmnopqrstuvwxyz123456')
+    expect(reasons[0]).toContain('[REDACTED]')
+  })
+
+  test('a reattach refusal redacts secrets before both recovery callbacks', async () => {
+    const reasons: string[] = []
+    const secret = 'sk-abcdefghijklmnopqrstuvwxyz123456 Bearer abcdefghijklmnopqrstuvwxyz123456'
+    const req = web('gemini')
+    const durable = {
+      dead: () => [], alive: () => ['m-1'], saved: () => ({ harness: 'gemini', backend: { cwd: '/w', structured: req.structured }, spawn: {} }),
+      replay: () => ({}), markEnding: () => {}, terminate: async () => true, remove: () => {},
+    } as unknown as NonNullable<StructuredProvider['durable']>
+    const eng = fakeEngine()
+    eng.reg.start = async () => ({ ok: false, reason: secret })
+    const b = withStructured(fakeBase(), provider(eng.reg, {
+      durable, onFallback: (_id, o) => reasons.push(o.reason), onReattach: (_id, o) => { if (!o.ok) reasons.push(o.reason) },
+    }))
+    await b.reattach()
+    expect(reasons).toHaveLength(2)
+    for (const reason of reasons) { expect(reason).not.toContain('abcdefghijklmnopqrstuvwxyz123456'); expect(reason).toContain('[REDACTED]') }
+  })
+
+  test('an engine that failed to load retries and opens terminal with a record; a community build opens normally', async () => {
+    for (const [reason, refused] of [['load-failed', true], ['api-mismatch', true], ['community-build', false], ['disabled', false], [null, false]] as const) {
+      const base = fakeBase()
+      const fallbacks: unknown[] = []
+      const b = withStructured(base, provider(null, { engineAbsent: async () => reason, onProvisionFallback: async (_id, f) => { fallbacks.push(f) } }))
+      const err = await b.spawn(web('gemini')).then(() => null, e => e as Error)
+      if (refused) {
+        expect(err).toBeNull()
+        expect(fallbacks[0]).toMatchObject({ reason: 'no-engine', firstRefusal: reason })
+        expect(base.calls.filter(([n]) => n === 'spawn')).toHaveLength(1)
+      } else {
+        expect(err).toBeNull()
+        expect(base.calls.map(c => c[0])).toEqual(['spawn'])
+      }
+    }
+  })
+
+  test('second structured attempt can succeed without a terminal or fallback record', async () => {
+    const base = fakeBase()
+    const eng = fakeEngine({ harnesses: ['opencode'] })
+    const start = eng.reg.start.bind(eng.reg)
+    let calls = 0
+    eng.reg.start = async req => ++calls === 1 ? { ok: false, reason: 'first refusal' } : start(req)
+    const records: unknown[] = []
+    await withStructured(base, provider(eng.reg, { onProvisionFallback: async (_id, f) => { records.push(f) } })).spawn(web('opencode'))
+    expect(calls).toBe(2)
+    expect(base.calls.filter(([n]) => n === 'spawn')).toHaveLength(0)
+    expect(records).toHaveLength(0)
+  })
+
+  test('a failed engine load goes directly to terminal without a futile second lookup', async () => {
+    const base = fakeBase()
+    const eng = fakeEngine({ harnesses: ['opencode'] })
+    let calls = 0
+    await withStructured(base, provider(null, { structured: async () => ++calls === 1 ? null : eng.reg, engineAbsent: async () => 'load-failed' })).spawn(web('opencode'))
+    expect(calls).toBe(1)
+    expect(eng.started).toHaveLength(0)
+    expect(base.calls.filter(([n]) => n === 'spawn')).toHaveLength(1)
+  })
+
+  test('terminal failure reports both causes in both languages', async () => {
+    const base = fakeBase()
+    base.spawn = async () => { throw new Error('terminal failed') }
+    const eng = fakeEngine({ harnesses: ['opencode'], refuse: 'login needed' })
+    const e = await withStructured(base, provider(eng.reg)).spawn(web('opencode')).then(() => null, e => e as SessionNotice)
+    expect(e?.message).toContain('login needed')
+    expect(e?.message).toContain('terminal failed')
+    expect(e?.pt).toContain('login needed')
+    expect(e?.pt).toContain('terminal failed')
+  })
+
+  test('failed engine load plus terminal failure returns both causes', async () => {
+    const base = fakeBase()
+    base.spawn = async () => { throw new Error('tmux unavailable') }
+    const e = await withStructured(base, provider(null, { engineAbsent: async () => 'load-failed' })).spawn(web('opencode')).then(() => null, e => e as SessionNotice)
+    expect(e?.message).toContain('load-failed')
+    expect(e?.pt).toContain('tmux unavailable')
   })
 
   test('forkOf reaches the driver, and a fork carries no opening context (it is a conversation that already has one)', () => {
@@ -620,7 +844,7 @@ describe('withStructured — fallback', () => {
     })
     test('a spawn WITHOUT forkOf is untouched: a refusal still falls back to tmux', async () => {
       const base = fakeBase()
-      await withStructured(base, provider(fakeEngine({ harnesses: ['opencode'], fork: true, refuse: 'x' }).reg)).spawn(web('opencode'))
+      await withStructured(base, provider(fakeEngine({ harnesses: ['opencode'], fork: true, refuse: 'x' }).reg)).spawn(bg('opencode'))
       expect(base.calls.map(c => c[0])).toEqual(['spawn'])
     })
   })

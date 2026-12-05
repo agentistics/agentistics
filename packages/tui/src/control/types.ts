@@ -610,6 +610,7 @@ export type SessionState =
  * owns no logic, so it neither decides what a session is doing nor what to call it.
  */
 export interface ControlSession {
+  provisionFallback?: { reason: 'no-engine' | 'refused'; firstRefusal: string; secondRefusal?: string; at: string; en: string; pt: string }
   id: string
   /**
    * Already-localized display name.

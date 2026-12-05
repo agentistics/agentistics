@@ -42,6 +42,7 @@ export function registryCreatedMs(iso: string | undefined): { createdMs?: number
 }
 
 export interface SessionView {
+  provisionFallback?: import('./types').ProvisionFallback
   id: string
   /**
    * ABSENT when it cannot be known.
@@ -744,6 +745,7 @@ export function buildSessionViews(o: {
     const conv = metricsOf(r.managed, own?.sessionId)
     return {
       id: r.id,
+      ...(r.managed?.provisionFallback ? { provisionFallback: r.managed.provisionFallback } : {}),
       ...(harness ? { harness } : {}),
       cwd: r.managed?.cwd ?? '',
       status: finished ? ('exited' as const) : r.status,

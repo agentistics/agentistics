@@ -152,9 +152,11 @@ import { buildSpawnContext, pendingContextFor, parentLinkOf, resolveContextAway,
 import { applyRoleTitle, ensureSpawnRole, markRoleDelivered, rekeyStoredRole, spawnRoleOriginFor, storedRoleFor } from './sessions/session-roles'
 import { availableHarnesses } from './sessions/harness-available'
 import { spawnDeath } from './sessions/spawn-check'
+import { provisionMark, provisionNote } from './sessions/provision-trace'
 import { bornConversationLink } from './sessions/born-link'
 import { recordRewind } from './sessions/rewind-pending'
-import { codexStartupFailure, execFailed, LAUNCH_SETTLE_MS, SETTLE_MS } from './sessions/spawn-outcome'
+import { codexStartupFailure, execFailed, settleWindowMs } from './sessions/spawn-outcome'
+import { noteFreshSpawn } from './sessions/harness-spawnable'
 import { planTakeover } from './sessions/takeover'
 import { findProjects } from './sessions/project-source'
 import { candidatePath } from './sessions/project-search'
@@ -2284,6 +2286,7 @@ export async function spawnManaged(req: {
     }
     admittedWith = admissionOverrideNote(admission, lang)
   }
+  provisionMark('gate', 'spawn gate + memory admission')
 
   // A REOPEN keeps the model and effort the replaced row was started with — `claude --resume <id>`
   // otherwise comes back on the global default, so a Sonnet worker returned as Opus. Anything the
@@ -2293,6 +2296,7 @@ export async function spawnManaged(req: {
   const effort = req.effort ?? launch.effort
   // Minted BEFORE the plan: the agentistics context tells the harness its own session id.
   const id = newSessionId()
+  provisionNote({ id })
   const offeredConversationId = randomUUID()
   const role = gate.role
     ? await ensureSpawnRole([req.resumeId, req.inherit?.id, req.inherit?.conversationId, offeredConversationId, id], gate.role, undefined, await spawnRoleOriginFor(req.parentSessionId, req.parentVerified === true))
@@ -2353,6 +2357,7 @@ export async function spawnManaged(req: {
     ...(accountRoot !== undefined ? { account: { root: accountRoot } } : {}),
   }, await spawnCapabilities(req.harness))
   if (!planned.ok) return { ok: false, message: explainSpawnError(planned.error, s) }
+  provisionMark('plan')
   if (req.account) applyAccountToPlan(planned.plan, req.account)
   const claudeConfigRoot = planned.plan.env?.CLAUDE_CONFIG_DIR
   if (req.harness === 'claude' && claudeConfigRoot && !req.account?.loginArgv) {
@@ -2430,6 +2435,7 @@ export async function spawnManaged(req: {
   }
   // A launch that fails takes its row with it: no row is ever left for a pane that is not there.
   const abandon = () => removeSession(id).catch(() => {})
+  provisionMark('spawn')
   await writeContextFile(planned.plan)
   try {
     if (logFile) await mkdir(dirname(logFile), { recursive: true, mode: 0o700 })
@@ -2467,15 +2473,22 @@ export async function spawnManaged(req: {
   // session". A dead pane is killed and its row removed, so the failure is the answer the caller
   // gets. Fresh sessions use the full startup window to catch slower argument rejections;
   // resumes retain the shorter exec check and do not change fresh-spawn health.
-  const died = await spawnDeath(backend, id, req.resumeId ? LAUNCH_SETTLE_MS : SETTLE_MS, req.resumeId ? undefined : req.harness)
+  // SESSAO.PROVISIONAMENTO-VISIVEL — a structured session has no pane to watch (`settleWindowMs`): no five-second wait.
+  const settleMs = settleWindowMs({ structured: backend.isStructured?.(id) === true, resume: !!req.resumeId })
+  provisionMark('spawned', settleMs === 0 ? 'structured' : 'tmux')
+  // It started: the harness's spawn health is recorded as it would have been at the end of the watch.
+  if (settleMs === 0 && !req.resumeId) noteFreshSpawn(req.harness, undefined, Date.now())
+  const died = settleMs === 0 ? undefined : await spawnDeath(backend, id, settleMs, req.resumeId ? undefined : req.harness)
+  provisionMark('settled', died ? 'died' : 'alive')
   if (died) {
+    const fallback = (await readRegistry().catch(() => [])).find(row => row.id === id)?.provisionFallback
     await backend.kill(id).catch(() => {})
     await abandon()
     const message = bin && execFailed(died, bin)
       ? s.sessNotOnPath(bin, process.env.PATH ?? '')
       : req.harness === 'codex' ? codexStartupFailure(await readHarnessVersion('codex'), died.status)
       : died.message ? s.sessDiedAtSpawn(died.message) : s.sessDiedAtSpawnStatus(died.status)
-    return { ok: false, message }
+    return { ok: false, message: fallback ? `${lang === 'pt' ? 'O início do chat falhou' : 'Chat start failed'} (${fallback.firstRefusal}${fallback.secondRefusal ? `; ${fallback.secondRefusal}` : ''}). ${message}` : message }
   }
   // An owner session is spoken to through the structured protocol and nothing else: a harness that came up as a TUI (no
   // driver, the flag off) is stopped and the start refused — the engine then keeps its private conversation.
@@ -5238,6 +5251,7 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
         ...(req.callerVerified ? { callerVerified: true } : {}),
       }, lang === 'pt' ? 'pt' : 'en')
       if (!chosen.ok) return { ok: false, message: chosen.message, accountRefusal: chosen.reason }
+      provisionMark('account', 'host account')
       // WHERE this session is filed is the one planner's answer (`spawn-filing.ts`), shared with
       // `session start` / `batch`: references resolved on the board, a group member filed on its
       // group, a hand-off inheriting its predecessor's filing, cwd and folder. A refusal spawns nothing.
@@ -5245,6 +5259,7 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
       const { filingRow, refusalText, spawnSessionFilingRequest } = await import('./sessions/spawn-row')
       const filing = await planSpawnFilingSafe(spawnSessionFilingRequest({ ...req, handoffKeepsRole }))
       if (!filing.ok) return { ok: false, message: refusalText(filing) }
+      provisionMark('filing')
       const taskId = filing.taskId
       const subtaskId = filing.subtaskId
       const rowFiling = filingRow(filing, req.task)
