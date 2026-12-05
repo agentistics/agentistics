@@ -2215,9 +2215,8 @@ export async function spawnManaged(req: {
   let accountRoot: string | null | undefined
   if (accountId || req.callerVerified) {
     const { recordedSpawnAccount } = await import('./sessions/spawn-account-io')
-    const { spawnAccountMessage } = await import('./sessions/spawn-account')
     const decided = await recordedSpawnAccount(accountId, { agentCaller: req.callerVerified === true, harness: req.harness })
-    if (!decided.ok) return { ok: false, message: spawnAccountMessage(decided.reason, decided.detail, lang === 'pt' ? 'pt' : 'en', !!req.inherit), accountRefusal: decided.reason }
+    if (!decided.ok) return { ok: false, message: await (await import('./sessions/spawn-account-io')).spawnRefusalText({ reason: decided.reason, detail: decided.detail, lang: lang === 'pt' ? 'pt' : 'en', reopen: !!req.inherit, agentCaller: req.callerVerified === true, harness: req.harness }), accountRefusal: decided.reason }
     accountRoot = decided.account?.root
   }
 
@@ -3171,9 +3170,8 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
     const recordedAccountId = req.switchToAccount ?? await accountForReopen(recorded?.accountId, harness, req.cwd, req.sessionId)
     if (recordedAccountId || req.callerVerified) {
       const { recordedSpawnAccount } = await import('./sessions/spawn-account-io')
-      const { spawnAccountMessage } = await import('./sessions/spawn-account')
       const decided = await recordedSpawnAccount(recordedAccountId, { agentCaller: req.callerVerified === true, harness })
-      if (!decided.ok) return { ok: false, message: spawnAccountMessage(decided.reason, decided.detail, lang === 'pt' ? 'pt' : 'en', true), accountRefusal: decided.reason }
+      if (!decided.ok) return { ok: false, message: await (await import('./sessions/spawn-account-io')).spawnRefusalText({ reason: decided.reason, detail: decided.detail, lang: lang === 'pt' ? 'pt' : 'en', reopen: true, agentCaller: req.callerVerified === true, harness }), accountRefusal: decided.reason }
     }
     if (plan.kind === 'takeover') {
       // ENDING a process of the host is host power. A resume that comes from a server without `localShell` (the

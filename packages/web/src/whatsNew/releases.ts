@@ -20,6 +20,16 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.251.1': {
+    features: [],
+    fixes: [{
+      pt: 'Líderes em OpenCode, Codex, Copilot e Hermes agora recebem as mesmas regras do Claude: escolhem sozinhos uma conta ou assistente com folga e abrem workers visíveis, sem pedir para você ligar contas nem oferecer subagente.',
+      en: 'Leaders on OpenCode, Codex, Copilot and Hermes now get the same rules as on Claude: they pick an account or assistant with room themselves and open visible workers, without asking you to turn accounts on or offering a subagent.',
+    }, {
+      pt: 'Quando uma sessão não pode começar numa conta desligada para agentes, a mensagem já lista as outras opções, com o comando pronto.',
+      en: 'When a session cannot start on an account that is off for agents, the message now lists the other options, with the command ready to run.',
+    }],
+  },
   '2.251.0': {
     features: [{
       pt: 'Mensagem de voz agora tem um som curto quando a gravação começa e outro quando o áudio é enviado direto; segue a opção de efeitos sonoros e o volume.',

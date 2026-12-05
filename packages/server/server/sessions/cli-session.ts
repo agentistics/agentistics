@@ -50,8 +50,8 @@ import { handoffSpawnDefaults, handoffTitle } from './handoff-inherit'
 import { addSession, newSessionId, patchSession, readRegistry, removeSession, retireFallenSessions, killAndRetireSession } from './registry'
 import { callerHoldsIdentity, callerProof, callerSessionFromTree, type CallerProof } from './session-identity'
 import { spawnParentLink } from './team-links'
-import { decideSpawnAccount, spawnAccountMessage } from './spawn-account'
-import { accountForReopen, handoffAccountChoice, newestRowOfConversation, recordedSpawnAccount, spawnAccountContext } from './spawn-account-io'
+import { decideSpawnAccount } from './spawn-account'
+import { accountForReopen, handoffAccountChoice, newestRowOfConversation, recordedSpawnAccount, spawnAccountContext, spawnRefusalText } from './spawn-account-io'
 import { liveIdsOf, planReopenCwd, planSpawnFilingSafe } from './spawn-filing-io'
 import type { FilingPlan } from './spawn-filing'
 import { filingJson, filingRow, refusalText, spawnRole, WARNING_TEXT } from './spawn-row'
@@ -614,7 +614,7 @@ export async function start(
     agentCaller,
     context: await spawnAccountContext(asked ? [] : [cmd.harness]),
   })
-  if (!account.ok) { console.error(spawnAccountMessage(account.reason, account.detail, lang === 'pt' ? 'pt' : 'en')); return 1 }
+  if (!account.ok) { console.error(await spawnRefusalText({ reason: account.reason, detail: account.detail, lang: lang === 'pt' ? 'pt' : 'en', agentCaller, harness: cmd.harness })); return 1 }
   const planned = planSpawn({
     harness: cmd.harness, cwd, prompt: cmd.prompt, model: launch.model, effort: launch.effort, mode: launch.mode,
     ...(logFile ? { logFile } : {}),
@@ -981,7 +981,7 @@ export async function batch(
     const account = decideSpawnAccount({
       harness: spec.harness, ...(spec.account ? { requested: spec.account } : {}), agentCaller, context: accountContext,
     })
-    if (!account.ok) { failed.push({ harness: spec.harness, reason: spawnAccountMessage(account.reason, account.detail, lang === 'pt' ? 'pt' : 'en') }); continue }
+    if (!account.ok) { failed.push({ harness: spec.harness, reason: await spawnRefusalText({ reason: account.reason, detail: account.detail, lang: lang === 'pt' ? 'pt' : 'en', agentCaller, harness: spec.harness }) }); continue }
     const planned = planSpawn({
       harness: spec.harness,
       cwd,
@@ -1175,7 +1175,7 @@ async function openTask(task: string, json: boolean, force: boolean, backend: Se
       const logFile = managedProcessLogPath(m.harness, id, AGENTISTICS_DATA_DIR)
       // PLAN.ACCOUNTS D3 — the row's own account, in its own root; a removed account refuses in words.
       const account = await recordedSpawnAccount(await accountForReopen(m.accountId, m.harness, m.cwd, row.resumeId), { agentCaller, harness: m.harness })
-      if (!account.ok) { console.error(`${m.id}: ${spawnAccountMessage(account.reason, account.detail, 'en', true)}`); skipped.push(m.id); return }
+      if (!account.ok) { console.error(`${m.id}: ${await spawnRefusalText({ reason: account.reason, detail: account.detail, lang: 'en', reopen: true, agentCaller, harness: m.harness })}`); skipped.push(m.id); return }
       const planned = planSpawn({ harness: m.harness, cwd: m.cwd, resumeId: row.resumeId, ...(logFile ? { logFile } : {}), ...(await autonomousLaunch(m.harness, inheritedLaunch(m, m.harness), m.away === true)), ...(account.account ? { account: { root: account.account.root } } : {}) }, await spawnCapabilities(m.harness))
       if (!planned.ok) { skipped.push(m.id); return }
       // DSL.TIPO-SESSAO — the reopen door passes the spawn gate too (journaled; it keeps the role the row had).
@@ -1553,8 +1553,9 @@ async function takeOver(ref: string, backend: SessionBackend): Promise<number | 
     // one it never ran has no record and reopens in the default root, as before. Decided BEFORE the
     // holder is closed: a removed account must refuse while the user still has their assistant.
     const previous = newestRowOfConversation(await readRegistry(), live.sessionId)
-    const account = await recordedSpawnAccount(await accountForReopen(previous?.accountId, live.harness, live.cwd, live.sessionId), { agentCaller: await callerHoldsIdentity(callerSessionId()), harness: live.harness })
-    if (!account.ok) { console.error(spawnAccountMessage(account.reason, account.detail, 'en', true)); return 1 }
+    const holderIsAgent = await callerHoldsIdentity(callerSessionId())
+    const account = await recordedSpawnAccount(await accountForReopen(previous?.accountId, live.harness, live.cwd, live.sessionId), { agentCaller: holderIsAgent, harness: live.harness })
+    if (!account.ok) { console.error(await spawnRefusalText({ reason: account.reason, detail: account.detail, lang: 'en', reopen: true, agentCaller: holderIsAgent, harness: live.harness })); return 1 }
     const planned = planSpawn({ harness: live.harness, cwd: live.cwd, resumeId: live.sessionId, ...(await autonomousLaunch(live.harness, inheritedLaunch(previous, live.harness), previous?.away === true)), ...(logFile ? { logFile } : {}), ...(account.account ? { account: { root: account.account.root } } : {}) }, await spawnCapabilities(live.harness))
     if (planned.ok && planned.plan.modeNeedsProtocol) { console.error(`Cannot reopen ${live.sessionId}: terminal cannot apply ${planned.plan.modeNeedsProtocol} approval mode`); return 1 }
     const plan = planTakeover({

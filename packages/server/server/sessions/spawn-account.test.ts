@@ -143,8 +143,8 @@ describe('decideRecordedAccount — a reopen keeps its account', () => {
     const off = [{ ...a, available: false }]
     expect(decideRecordedAccount('acc_a', off, { agentCaller: true })).toEqual({ ok: false, reason: 'account_unavailable', detail: 'acc_a' })
     expect(decideRecordedAccount('acc_a', off)).toEqual({ ok: true, account: { id: 'acc_a', root: a.root } })
-    expect(spawnAccountMessage('account_unavailable', 'acc_a', 'en', true)).toContain('only the owner can reopen')
-    expect(spawnAccountMessage('account_unavailable', 'acc_a', 'pt', true)).toContain('só o dono pode reabri-la')
+    expect(spawnAccountMessage('account_unavailable', 'acc_a', 'en', true)).toContain('an agent cannot reopen it')
+    expect(spawnAccountMessage('account_unavailable', 'acc_a', 'pt', true)).toContain('um agente não pode reabri-la')
   })
   test('a signed-out recorded account is refused for everyone, never run in the default root', () => {
     const out = [{ ...a, root: null, bound: false }]

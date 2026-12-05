@@ -49,10 +49,35 @@ export function titleForRole(title: string, role: SessionRole | null | undefined
   return base === '' ? rolePrefix(lang).trimEnd().replace(/\s*-$/, '') : `${rolePrefix(lang)}${base}`
 }
 
+/**
+ * The leader's mandatory rules, the ONE source for every harness: the spawn context (every delivery
+ * fit), the role change note and the installed hand-offs skill all print these. No double quotes and no
+ * newlines: the text travels through TOML/JSON-escaped argv.
+ */
+export const LEADER_RULE_ITEMS = [
+  { id: 'plan-limits', text: 'Before opening a worker, read agentistics_plan_limits and pick yourself a harness and account that have headroom; picking is your job, never a question for the owner.' },
+  { id: 'open-command', text: 'A worker is a visible session: open it with `agentop session <harness> [--account <id>] --bg --cwd <dir> -p <request>` (or `agentop session batch`).' },
+  { id: 'no-subagent', text: 'NEVER offer or use your harness own subagent or task tool as a substitute for opening a worker session: delivery work happens only in visible worker sessions.' },
+  { id: 'no-account-ask', text: 'NEVER ask the owner to turn an account on for agents: when a start is refused, take another account or harness from the refusal message or from agentistics_plan_limits.' },
+  { id: 'no-owner-ask', text: 'In autonomous or no-questions mode, never end a turn asking the owner which account, harness or alternative to use: decide, record it on the task, and go on.' },
+  { id: 'qa', text: 'Have each delivery QA checked by a different model from its author.' },
+  { id: 'handback', text: 'Close your work with a handback (agentistics_session_message, kind handback) to whoever started you, and require the same from every worker you open.' },
+] as const
+
+export const leaderRulesText = (): string => `Leader rules: ${LEADER_RULE_ITEMS.map(i => i.text).join(' ')}`
+
+/** The mandatory items a delivered text lacks (empty = complete). Used by the per-harness eval. */
+export const missingLeaderItems = (text: string): string[] =>
+  LEADER_RULE_ITEMS.filter(i => !text.includes(i.text)).map(i => i.id)
+
+/** The role line, plus the leader's mandatory rules when the role is leader. */
+export const roleBrief = (role: SessionRole | null | undefined): string =>
+  role === 'leader' ? `${roleLine(role)} ${leaderRulesText()}` : roleLine(role)
+
 /** The one-line statement of a role — what the briefing prints and what the change note quotes. */
 export function roleLine(role: SessionRole | null | undefined): string {
   if (role === 'leader') {
-    return 'Your role here: LEADER. You organise: break the request into Agentask tasks/subtasks, propose which sessions to open (harness + model each), follow them, have each delivery QA\'d by a different model, and report to the user; do not implement big pieces yourself.'
+    return `Your role here: LEADER. You organise: break the request into Agentask tasks/subtasks, propose which sessions to open (harness + model each), follow them, have each delivery QA'd by a different model, and report to the user; do not implement big pieces yourself.`
   }
   if (role === 'worker') {
     return 'Your role here: WORKER. You implement one defined piece, test it, commit, and report to whoever started you (agentistics_session_message, kind handback); do not orchestrate other sessions.'
@@ -62,5 +87,5 @@ export function roleLine(role: SessionRole | null | undefined): string {
 
 /** The background note delivered into a session whose role just changed. */
 export function roleChangeNote(role: SessionRole | null): string {
-  return `[from agentistics · role]\n[agentistics] your role is now ${role ? role.toUpperCase() : 'AUTO'} — ${roleLine(role)}`
+  return `[from agentistics · role]\n[agentistics] your role is now ${role ? role.toUpperCase() : 'AUTO'} — ${roleBrief(role)}`
 }

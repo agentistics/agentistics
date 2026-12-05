@@ -23,7 +23,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import {
-  isLiveState, isSessionRole, normalizeGitRemote, isSessionRoleRequest, parseRoleOrigin, resolveSessionForGroup, roleChangeNote, roleLine, sessionIdentityKey, stripRolePrefix, titleForRole,
+  isLiveState, isSessionRole, normalizeGitRemote, isSessionRoleRequest, parseRoleOrigin, resolveSessionForGroup, roleChangeNote, roleBrief, roleLine, sessionIdentityKey, stripRolePrefix, titleForRole,
   type HarnessId, type RoleLang, type RoleOrigin, type SessionRole,
 } from '@agentistics/core'
 import type { FleetRowForGroups } from './session-groups-web'
@@ -302,7 +302,7 @@ export function roleOp(senderId: string | null, req: RoleRequest, deps: RoleDeps
       const current = roleOfRow(doc.roles, resolved)
       const base = { key, id: resolved.id, title: resolved.title }
       if (req.role === undefined) {
-        return { kind: 'read' as const, reply: { ok: true, ...base, role: current ?? 'auto', changed: false, renamed: false, notified: false, line: roleLine(current), message: `Role: ${current ?? 'auto'}.` } satisfies RoleReply }
+        return { kind: 'read' as const, reply: { ok: true, ...base, role: current ?? 'auto', changed: false, renamed: false, notified: false, line: roleBrief(current), message: `Role: ${current ?? 'auto'}.` } satisfies RoleReply }
       }
       if (!isSessionRoleRequest(req.role)) return { kind: 'fail' as const, reply: fail('bad_role') }
       const next: SessionRole | null = req.role === 'auto' ? null : req.role
@@ -364,7 +364,7 @@ export function roleOp(senderId: string | null, req: RoleRequest, deps: RoleDeps
     return {
       ...(warning ? { warning } : {}),
       ...(retire ? { retire } : {}),
-      ok: true, ...base, role: next ?? 'auto', changed, renamed, notified, ...(next ? { origin } : {}), line: roleLine(next),
+      ok: true, ...base, role: next ?? 'auto', changed, renamed, notified, ...(next ? { origin } : {}), line: roleBrief(next),
       message: (changed
         ? `Role set to ${next ?? 'auto'}${renamed ? '; the title was updated' : ''}${notified ? '; the session was told' : ''}.`
         : `Role is already ${next ?? 'auto'}${renamed ? '; the title was updated' : ''}.`) + (retire?.ok
