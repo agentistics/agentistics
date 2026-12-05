@@ -25,6 +25,27 @@ export const RELEASES: Record<string, ReleaseNotes> = {
     fixes: [{
       pt: 'Uma sessão do Claude no terminal, trocada de modelo com /model, volta no mesmo modelo ao reabrir, e o topo da conversa mostra o modelo atual.',
       en: 'A Claude terminal session switched with /model now reopens on that model, and the chat shows the current model.',
+    }, {
+      pt: 'Quando o OpenCode faz uma pergunta, ela aparece no chat como cartão com as opções, e a sessão mostra "precisa de você" em vez de ficar "trabalhando" sem fim.',
+      en: 'When OpenCode asks a question, it shows in the chat as a card with the options, and the session says "needs you" instead of staying "working" forever.',
+    }, {
+      pt: 'No modo Sem perguntas, uma pergunta do OpenCode é respondida sozinha (pedindo que ele decida e siga), mesmo que o modo seja ligado com a pergunta já aberta.',
+      en: 'In No questions mode, an OpenCode question is answered on its own (telling it to decide and carry on), even if the mode is turned on while the question is open.',
+    }, {
+      pt: 'Avisos e botões abaixo do campo de mensagem voltaram a aparecer, e uma resposta escrita a uma pergunta deixa de ficar marcada como "ainda não lida".',
+      en: 'Notices and buttons under the message box are visible again, and a written answer to a question no longer stays marked "not read yet".',
+    }, {
+      pt: 'Criar uma sessão de chat ficou cerca de 5 segundos mais rápido. Se o chat não iniciar, o Agentistics tenta de novo e abre pelo terminal quando possível, guardando o motivo.',
+      en: 'Creating a chat session is about 5 seconds faster. If chat does not start, Agentistics retries and opens the terminal when possible, recording the reason.',
+    }, {
+      pt: 'Quando a atualização falha, a tela mostra o motivo e o próximo passo, inclusive depois de recarregar.',
+      en: 'When an update fails, the screen shows the reason and the next step, including after a reload.',
+    }, {
+      pt: 'Líderes em OpenCode, Codex, Copilot e Hermes seguem as mesmas regras do Claude: escolhem uma conta ou assistente com folga, abrem sessões visíveis e, quando uma conta está desligada para agentes, já veem as outras opções.',
+      en: 'Leaders on OpenCode, Codex, Copilot and Hermes follow the same rules as on Claude: they pick an account or assistant with room, open visible sessions and, when an account is off for agents, see the other options.',
+    }, {
+      pt: 'Algumas mensagens de erro ficaram mais claras.',
+      en: 'Some error messages are clearer.',
     }],
   },
   '2.252.0': {
