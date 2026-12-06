@@ -20,6 +20,16 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.253.2': {
+    features: [],
+    fixes: [{
+      pt: 'Motor mais estável: retorno mais rápido nas conversas ao vivo e instalação local mais confiável em mais sistemas.',
+      en: 'Steadier engine: faster feedback in live conversations and a more reliable local install on more systems.',
+    }, {
+      pt: 'O agentistics não trava mais a lista de sessões quando uma sessão demora para reconectar, e uma reconexão abandonada não encerra mais uma sessão que estava viva.',
+      en: 'agentistics no longer freezes the session list when a session is slow to reconnect, and an abandoned reconnect no longer ends a session that was still alive.',
+    }],
+  },
   '2.253.1': {
     features: [],
     fixes: [{
