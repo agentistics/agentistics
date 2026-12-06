@@ -127,6 +127,10 @@ export interface StructuredProvider {
   reattachDeadlineMs?: number
   /** How long `list()` waits for a re-attach in flight before answering without it. Default `REATTACH_LIST_WAIT_MS`. */
   reattachListWaitMs?: number
+  /** INCIDENTE.P4 — how long a structured START (driver prepare, provider env, `reg.start`) may take. Default `START_DEADLINE_MS`. */
+  startDeadlineMs?: number
+  /** INCIDENTE.P4 — how long the driver prepare / provider-env step of a start may take. Default `START_PREPARE_MS`. */
+  startPrepareMs?: number
 }
 
 /**
@@ -138,6 +142,13 @@ export interface StructuredProvider {
  */
 export const REATTACH_DEADLINE_MS = 45_000
 export const REATTACH_LIST_WAIT_MS = 2_000
+/**
+ * INCIDENTE.P4 — a START had no bound at all: `provider.prepare`, `prepareHarnessProviderEnv` and `reg.start` were awaited
+ * bare, so one that never resolved held the spawn (and its id in `starting`) forever. `reg.start` gets MORE than the
+ * engine's own 90 s ACP opening, so the engine's refusal sentence arrives first and wins; this is the backstop.
+ */
+export const START_DEADLINE_MS = 120_000
+export const START_PREPARE_MS = 60_000
 /** After a re-attach is abandoned, the next try waits this long (it is retried, never forgotten). */
 export const REATTACH_RETRY_MS = 60_000
 
@@ -463,7 +474,19 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
     return model && req.structured ? { ...req, structured: { ...req.structured, model } } : req
   }
 
-  const fallBack = async (id: string, req: BackendSpawn, conv: string | null, reason: string): Promise<boolean> => {
+  /**
+   * INCIDENTE.P4 — one fall-back per id at a time. A caller that gave up WAITING (a re-attach window) leaves the work
+   * running; the next window must join it, never open the same conversation a second time.
+   */
+  const fallingBack = new Map<string, Promise<boolean>>()
+  const fallBack = (id: string, req: BackendSpawn, conv: string | null, reason: string): Promise<boolean> => {
+    const running = fallingBack.get(id)
+    if (running) return running
+    const p = fallBackNow(id, req, conv, reason).finally(() => { if (fallingBack.get(id) === p) fallingBack.delete(id) })
+    fallingBack.set(id, p)
+    return p
+  }
+  const fallBackNow = async (id: string, req: BackendSpawn, conv: string | null, reason: string): Promise<boolean> => {
     reason = redactSecrets(reason)
     req = await onRecordedModel(id, req)
     if (durable?.saved(id)?.backend.localShell === false) req = { ...req, localShell: false }
@@ -520,11 +543,24 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
   }
 
   async function startViaNow(req: BackendSpawn, route: Exclude<SpawnRoute, 'tmux'>, harness: HarnessId, reg: EngineStructured, acp: EngineAcp | null): Promise<boolean> {
-    if (route === 'structured') await provider.prepare?.().catch(() => {})
-    if (route === 'structured') provisionMark('driver-prepare')
-    // HARNESS.CONFIG-PELA-INTERFACE: the provider env a relayed OpenCode/Hermes child needs, read before the sync launch.
-    if (route === 'structured') await prepareHarnessProviderEnv(harness, await providerEngine())
-    if (route === 'structured') provisionMark('driver-env')
+    const refuseStart = (reason: string): false => {
+      provisionMark('driver-start', `refused: ${reason}`)
+      refusals.set(req.id, reason)
+      console.warn(`[sessions] structured start of ${req.id} (${harness}, ${route}) refused: ${reason}`)
+      return false
+    }
+    if (route === 'structured') {
+      const prepareMs = provider.startPrepareMs ?? START_PREPARE_MS
+      const prepared = await withinMs((async () => {
+        await provider.prepare?.().catch(() => {})
+        provisionMark('driver-prepare')
+        // HARNESS.CONFIG-PELA-INTERFACE: the provider env a relayed OpenCode/Hermes child needs, read before the sync launch.
+        await prepareHarnessProviderEnv(harness, await providerEngine())
+        provisionMark('driver-env')
+        return 'ready' as const
+      })(), prepareMs)
+      if (prepared === null) return refuseStart(`the ${harness} driver did not get ready within ${Math.round(prepareMs / 1000)} s; nothing was started`)
+    }
     // F2.0b — a structured child is launched through a relay that outlives this process.
     // The asking screen's language wins (QA F2); the server's stored preference is only the fallback.
     const lang = route === 'structured' && !req.structured?.lang && provider.lang ? await provider.lang().catch(() => 'en' as const) : undefined
@@ -532,11 +568,20 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
     const transport: DurableTransport | null = sspawn && durable
       ? durable.create(req.id, savedOf(req, harness, sspawn))
       : null
-    const r: StructuredStart = route === 'structured'
-      ? await reg.start({ ...sspawn!, ...(transport ? { transport } : {}) }).catch((e: unknown) => ({ ok: false as const, reason: e instanceof Error ? e.message : 'start failed' }))
+    const started: Promise<StructuredStart> = route === 'structured'
+      ? reg.start({ ...sspawn!, ...(transport ? { transport } : {}) }).catch((e: unknown) => ({ ok: false as const, reason: e instanceof Error ? e.message : 'start failed' }))
       // A5.4, exactly as before: id, harness, cwd and the initial prompt's text.
-      : await acp!.start({ id: req.id, harness, cwd: req.cwd, ...(req.initialPrompt ? { initialPrompt: req.initialPrompt.text } : {}) })
+      : acp!.start({ id: req.id, harness, cwd: req.cwd, ...(req.initialPrompt ? { initialPrompt: req.initialPrompt.text } : {}) })
         .then(x => (x.ok ? { ok: true as const, session: acpSessionAsStructured(x.session, harness) } : x), () => ({ ok: false as const, reason: 'start failed' }))
+    const startMs = provider.startDeadlineMs ?? START_DEADLINE_MS
+    const timedOut = await withinMs(started, startMs)
+    let r: StructuredStart
+    if (timedOut === null) {
+      // Refuse with a sentence and end ONLY this opening's own relay. A start that resolves later is disposed, never
+      // adopted: it is not in `live`, so it can neither become an orphan session nor reach any other id.
+      void started.then(late => { if (late.ok) try { late.session.dispose() } catch { /* gone */ } })
+      r = { ok: false, reason: `the ${harness} driver did not answer within ${Math.round(startMs / 1000)} s; the start was abandoned` }
+    } else r = timedOut
     if (!r.ok) {
       const reason = redactSecrets(r.reason)
       provisionMark('driver-start', `refused: ${reason}`)
@@ -587,13 +632,18 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
       : { id, cwd: '', argv: [] }
     const giveUp = async (reason: string, s?: StructuredSession) => {
       reason = redactSecrets(reason)
+      // INCIDENTE.P4 — every step is bounded by ONE budget, so `reattachOne` (and `reattaching`) always ends. A step
+      // that overruns is left running: a fall-back in flight is joined by the next window (see `fallBack`), never repeated.
+      const giveUpUntil = Date.now() + (provider.reattachDeadlineMs ?? REATTACH_DEADLINE_MS)
+      const left = () => Math.max(0, giveUpUntil - Date.now())
       durable.markEnding(id, 'reattach-failed')
       s?.dispose()
-      await durable.terminate(id).catch(() => false)
+      await withinMs(durable.terminate(id).catch(() => false), left())
       durable.remove(id)
-      const conv = (await provider.conversationOf?.(id).catch(() => null)) ?? saved?.spawn.resumeId ?? null
-      const resumed = saved ? await fallBack(id, req, conv, reason).catch(() => false) : false
-      provider.onReattach?.(id, { ok: false, reason, resumed })
+      const asked = await withinMs(Promise.resolve(provider.conversationOf?.(id)).catch(() => null), left())
+      const conv = asked ?? saved?.spawn.resumeId ?? null
+      const back = saved ? await withinMs(fallBack(id, req, conv, reason).catch(() => false), left()) : false
+      provider.onReattach?.(id, { ok: false, reason: back === null ? `${reason}; the fall-back is still running and is not repeated` : reason, resumed: back === true })
     }
     // A re-attach that does not finish in time is ABANDONED, never given up on: the child is alive and
     // working, only our replay of its record is slow or stuck — ending it (giveUp terminates the relay)

@@ -1460,3 +1460,142 @@ describe('engine-api 1.31: the structured intent of an owner session', () => {
     expect(JSON.stringify(v)).not.toContain('HOST BRIEFING')
   })
 })
+
+// INCIDENTE.P4 — the START and the give-up path had awaits with no bound. Each test uses a tiny injected deadline and
+// FAILS (hangs) without the fix.
+describe('INCIDENTE.P4 — start and give-up deadlines', () => {
+  const failingTmux = () => { const b = fakeBase(); b.spawn = async () => { throw new Error('tmux failed') }; return b }
+  const refusalOf = (e: unknown) => (e as SessionNotice | null)?.message ?? ''
+
+  test('a driver prepare that never resolves refuses the start with a sentence, and starts nothing', async () => {
+    const eng = fakeEngine()
+    const b = withStructured(failingTmux(), provider(eng.reg, { prepare: () => new Promise<void>(() => {}), startPrepareMs: 40 }))
+    const t0 = Date.now()
+    const e = await b.spawn(web('gemini')).then(() => null, e => e as unknown)
+    expect(Date.now() - t0).toBeLessThan(1500)
+    expect(refusalOf(e)).toContain('did not get ready')
+    expect(eng.started).toEqual([])
+    expect(b.structuredSessions()).toEqual([])
+  })
+
+  test('a provider-env preparation that never resolves refuses the start, and starts nothing', async () => {
+    const eng = fakeEngine({ harnesses: ['opencode'] })
+    __setProviderEnvSource(() => new Promise(() => {}))
+    try {
+      const b = withStructured(failingTmux(), provider(eng.reg, { startPrepareMs: 40 }))
+      const e = await b.spawn(web('opencode')).then(() => null, e => e as unknown)
+      expect(refusalOf(e)).toContain('did not get ready')
+      expect(eng.started).toEqual([])
+    } finally { __setProviderEnvSource(undefined) }
+  })
+
+  function startDurable(log: string[]) {
+    return {
+      dead: () => [], alive: () => [], isAlive: () => false, lastActivityMs: () => 0, saved: () => undefined,
+      create: (id: string) => { log.push(`create:${id}`); return {} },
+      markEnding: (id: string) => { log.push(`markEnding:${id}`) },
+      terminate: async (id: string) => { log.push(`terminate:${id}`); return true },
+      remove: (id: string) => { log.push(`remove:${id}`) },
+    } as unknown as NonNullable<StructuredProvider['durable']>
+  }
+
+  test('a reg.start that never resolves is refused with a sentence and ends only its own relay; the id is free again', async () => {
+    const log: string[] = []
+    const eng = fakeEngine()
+    const start = eng.reg.start.bind(eng.reg)
+    let hang = true
+    eng.reg.start = async r => (hang ? new Promise(() => {}) : start(r))
+    const b = withStructured(failingTmux(), provider(eng.reg, { durable: startDurable(log), startDeadlineMs: 40 }))
+    const t0 = Date.now()
+    const e = await b.spawn(web('gemini')).then(() => null, e => e as unknown)
+    expect(Date.now() - t0).toBeLessThan(1500)
+    expect(refusalOf(e)).toContain('did not answer within')
+    // (a refused web start gets one more driver attempt; each is cleaned up on its own, and only for this id)
+    expect(log.filter(l => !l.endsWith(':m-1'))).toEqual([])
+    expect(log.filter(l => l.startsWith('terminate'))).toHaveLength(2)
+    expect(b.structuredSessions()).toEqual([])
+    // Not stuck in `starting`: a later start of the same id goes through.
+    hang = false
+    await b.spawn(web('gemini'))
+    expect(b.structuredSessions()).toEqual([{ id: 'm-1', route: 'structured', driver: 'acp' }])
+  })
+
+  test('a reg.start that resolves AFTER the deadline is disposed: no orphan session, nothing else is touched', async () => {
+    const log: string[] = []
+    const eng = fakeEngine()
+    const start = eng.reg.start.bind(eng.reg)
+    let release!: () => void
+    const gate = new Promise<void>(r => { release = r })
+    eng.reg.start = async r => { await gate; return start(r) }
+    const b = withStructured(failingTmux(), provider(eng.reg, { durable: startDurable(log), startDeadlineMs: 40 }))
+    const e = await b.spawn(web('gemini')).then(() => null, e => e as unknown)
+    expect(refusalOf(e)).toContain('did not answer within')
+    const afterRefusal = [...log]
+    release()
+    await new Promise(r => setTimeout(r, 30))
+    expect(eng.sessions.length).toBeGreaterThan(0)
+    expect(eng.sessions.every(x => x.disposed)).toBe(true) // every late session is ended, never adopted
+    expect(b.structuredSessions()).toEqual([])
+    expect(log).toEqual(afterRefusal) // no second terminate/remove that could reach another id
+  })
+
+  // ---- reattach(): the give-up path ----
+  function giveUpDurable(log: string[], over: Record<string, unknown> = {}) {
+    const req = web('gemini')
+    return {
+      dead: () => [], alive: () => ['m-1'], isAlive: () => true, lastActivityMs: () => 0,
+      saved: () => ({ harness: 'gemini', backend: { cwd: '/w', structured: req.structured }, spawn: structuredSpawnOf(req, 'gemini') }),
+      replay: () => ({ bind: () => {}, done: Promise.resolve({ ok: false, why: 'replay failed' }), detach: () => {} }),
+      create: () => ({}),
+      markEnding: (id: string) => { log.push(`markEnding:${id}`) },
+      terminate: async (id: string) => { log.push(`terminate:${id}`); return true },
+      remove: (id: string) => { log.push(`remove:${id}`) },
+      ...over,
+    } as unknown as NonNullable<StructuredProvider['durable']>
+  }
+
+  test('a fall-back that never settles does not keep reattach() pending', async () => {
+    const log: string[] = []
+    const outcomes: Array<{ ok: boolean; resumed?: boolean }> = []
+    const eng = fakeEngine({ harnesses: ['gemini'] })
+    const b = withStructured(fakeBase(), provider(eng.reg, {
+      durable: giveUpDurable(log), reattachDeadlineMs: 40, reattachListWaitMs: 20,
+      closed: () => new Promise<boolean>(() => {}), conversationOf: async () => 'conv',
+      onReattach: (_id, o) => outcomes.push(o),
+    }))
+    const t0 = Date.now()
+    await b.reattach!()
+    expect(Date.now() - t0).toBeLessThan(1500)
+    expect(outcomes).toEqual([expect.objectContaining({ ok: false, resumed: false })])
+  })
+
+  test('a conversationOf and a terminate that never settle do not keep reattach() pending either', async () => {
+    const log: string[] = []
+    const eng = fakeEngine({ harnesses: ['gemini'] })
+    const b = withStructured(fakeBase(), provider(eng.reg, {
+      durable: giveUpDurable(log, { terminate: () => new Promise(() => {}) }), reattachDeadlineMs: 40, reattachListWaitMs: 20,
+      conversationOf: () => new Promise<string | null>(() => {}), closed: async () => true,
+    }))
+    const t0 = Date.now()
+    await b.reattach!()
+    expect(Date.now() - t0).toBeLessThan(1500)
+  })
+
+  test('a slow fall-back plus a second window relaunch the conversation exactly once', async () => {
+    const log: string[] = []
+    const eng = fakeEngine({ harnesses: ['gemini'] })
+    let release!: (v: boolean) => void
+    const gate = new Promise<boolean>(r => { release = r })
+    let closedCalls = 0
+    const b = withStructured(fakeBase(), provider(eng.reg, {
+      durable: giveUpDurable(log), reattachDeadlineMs: 40, reattachListWaitMs: 20,
+      closed: () => { closedCalls++; return gate }, conversationOf: async () => 'conv',
+    }))
+    await b.reattach!() // window 1 gives up waiting on the fall-back, which is still running
+    await b.reattach!() // window 2 joins the work in flight instead of opening the conversation again
+    expect(closedCalls).toBe(1)
+    release(false) // not closed: the ONE fall-back relaunches the conversation, once, whatever the number of windows
+    await new Promise(r => setTimeout(r, 30))
+    expect(eng.started.filter(s => s.resumeId === 'conv')).toHaveLength(1)
+  })
+})
