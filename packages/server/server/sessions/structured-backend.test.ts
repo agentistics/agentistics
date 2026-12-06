@@ -18,6 +18,7 @@ import { answerFits, structuredRegistry, stubDriver } from '@agentistics/engine-
 import { acpAsStructured, recordingSession, structuredSpawnOf, withStructured, type StructuredProvider } from './structured-backend'
 import { SessionNotice, sessionActionError } from './action-error'
 import { withProvisionTrace } from './provision-trace'
+import { __setProviderEnvSource } from './harness-provider-env'
 import { isReplayCall } from './structured-replay'
 import { HERMES_STRUCTURED_ONLY_NOTICE, STRUCTURED_ROUTE_OFF, answerStructured, ownerStructuredIntent, reopenOrigin, routableDriver, routeSpawn, spawnOriginOf, structuredIntentOf } from './structured-route'
 import type { BackendSpawn, SessionBackend } from './types'
@@ -800,6 +801,48 @@ describe('withStructured — fallback', () => {
       expect(replays).toBe(2)
       expect(ends).toEqual([]) // a live child is never ended by an abandonment
     } finally { setSystemTime() }
+  })
+
+  // INCIDENTE.SERVER 06/12 (r3, P2) — the provider-env preparation (OpenCode/Hermes read state and open secrets) is part
+  // of the SAME budget: one that never resolves abandons the re-attach inside the deadline, and `reattaching` settles.
+  test('a provider-env preparation that never resolves abandons the re-attach within the deadline, and the retry becomes eligible', async () => {
+    const req = web('opencode')
+    const ends: string[] = []
+    const detached: string[] = []
+    let replays = 0
+    const durable = {
+      dead: () => [], alive: () => ['m-1'], isAlive: () => true, lastActivityMs: () => 0,
+      saved: () => ({ harness: 'opencode', backend: { cwd: '/w', structured: req.structured }, spawn: structuredSpawnOf(req, 'opencode') }),
+      replay: () => { replays++; return { bind: () => {}, done: new Promise(() => {}), detach: () => { detached.push('m-1') } } },
+      markEnding: (id: string) => { ends.push(`markEnding:${id}`) },
+      terminate: async (id: string) => { ends.push(`terminate:${id}`); return true },
+      remove: (id: string) => { ends.push(`remove:${id}`) },
+    } as unknown as NonNullable<StructuredProvider['durable']>
+    const eng = fakeEngine({ harnesses: ['opencode'] })
+    let started = 0
+    const start = eng.reg.start.bind(eng.reg)
+    eng.reg.start = async r => { started++; return start(r) }
+    const outcomes: Array<{ ok: boolean }> = []
+    __setProviderEnvSource(() => new Promise(() => {})) // spawnEnv never answers
+    const real = Date.now()
+    try {
+      const b = withStructured(fakeBase(), provider(eng.reg, { durable, reattachDeadlineMs: 50, reattachListWaitMs: 20, onReattach: (_id, o) => outcomes.push(o) }))
+      const t0 = Date.now()
+      await b.reattach!() // `reattaching` itself must settle
+      expect(Date.now() - t0).toBeLessThan(1500)
+      expect(outcomes).toEqual([expect.objectContaining({ ok: false, resumed: false })])
+      expect(detached).toEqual(['m-1'])
+      expect(started).toBe(0) // the driver was never started behind the stuck preparation
+      expect(ends).toEqual([]) // the live child is never ended
+      expect((await b.list()).find(r => r.id === 'm-1')?.alive).toBe(true)
+      // Fake clock: still waiting its turn at +59 s, eligible again at +61 s.
+      setSystemTime(new Date(real + 59_000))
+      await b.reattach!()
+      expect(replays).toBe(1)
+      setSystemTime(new Date(real + 61_000))
+      await b.reattach!()
+      expect(replays).toBe(2)
+    } finally { setSystemTime(); __setProviderEnvSource(undefined) }
   })
 
   test('an engine that failed to load retries and opens terminal with a record; a community build opens normally', async () => {

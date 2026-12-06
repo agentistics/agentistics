@@ -595,19 +595,26 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
       const resumed = saved ? await fallBack(id, req, conv, reason).catch(() => false) : false
       provider.onReattach?.(id, { ok: false, reason, resumed })
     }
-    if (saved) await prepareHarnessProviderEnv(saved.harness, await providerEngine())
-    if (!saved || !rt || !reg) { await giveUp(!reg ? 'no structured driver in this build' : 'nothing to re-attach to'); return }
     // A re-attach that does not finish in time is ABANDONED, never given up on: the child is alive and
     // working, only our replay of its record is slow or stuck — ending it (giveUp terminates the relay)
     // would kill a live session for a bookkeeping delay. It is detached, left running, listed as alive
-    // (`elsewhere`) and retried after `REATTACH_RETRY_MS`.
+    // (`elsewhere`) and retried after `REATTACH_RETRY_MS`. The budget starts HERE, before the provider-env
+    // preparation (OpenCode/Hermes read state and open secrets there) — it is part of the same 45 s.
     const deadline = Date.now() + (provider.reattachDeadlineMs ?? REATTACH_DEADLINE_MS)
     const abandon = (s?: StructuredSession) => {
-      try { rt.detach() } catch { /* already gone */ }
+      try { rt?.detach() } catch { /* already gone */ }
       try { s?.dispose() } catch { /* already gone */ }
       reattachRetryAt.set(id, Date.now() + REATTACH_RETRY_MS)
       provider.onReattach?.(id, { ok: false, reason: 'the re-attach did not finish in time; the session keeps running and is retried later', resumed: false })
     }
+    if (saved) {
+      const prepared = await withinMs(
+        providerEngine().then(hp => prepareHarnessProviderEnv(saved.harness, hp)).then(() => 'ready' as const, () => 'ready' as const),
+        Math.max(0, deadline - Date.now()),
+      )
+      if (prepared === null) { abandon(); return }
+    }
+    if (!saved || !rt || !reg) { await giveUp(!reg ? 'no structured driver in this build' : 'nothing to re-attach to'); return }
     const started = reg.start({ ...saved.spawn, transport: rt }).catch((e: unknown) => ({ ok: false as const, reason: e instanceof Error ? e.message : 'start failed' }))
     const r = await withinMs(started, Math.max(0, deadline - Date.now()))
     if (r === null) { abandon(); void started.then(late => { if (late.ok) try { late.session.dispose() } catch { /* gone */ } }); return }

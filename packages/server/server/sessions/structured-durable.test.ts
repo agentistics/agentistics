@@ -393,6 +393,127 @@ describe('a structured session survives a server restart', () => {
     expect(prompts(r)).toEqual(['slow-cli-turn'])
   })
 
+  // INCIDENTE.SERVER 06/12 (r3, P1) — ABANDONING a replay settles everything the transport waits on, locally. The driver
+  // stopped consuming a line, so the replay sits in its "wait for the driver to read it" loop; before, that loop spun on
+  // setImmediate forever and `done`/`exited` never settled. Nothing may reach the child while it is settled.
+  async function stuckReplay(r: Rig) {
+    const cli = r.server({ harness: 'gemini' })
+    await cli.b.spawn(webSpawn(r.root, 'slow-cli-turn', 'gemini'))
+    await until(() => prompts(r).length === 1)
+    ;(r.started[0]!.transport as DurableTransport).detach()
+    const rt = r.store.replay('m-1')!
+    const dir = r.store.dirOf('m-1')
+    const spec = JSON.parse(readFileSync(path.join(dir, 'launch.json'), 'utf8')) as { bin: string; args: string[]; cwd: string; env?: Record<string, string> }
+    return { rt, dir, spec }
+  }
+  const settled = async <T>(p: Promise<T>, ms = 1000): Promise<T | 'pending'> => Promise.race([p, sleep(ms).then(() => 'pending' as const)])
+
+  test('an abandoned replay whose driver stopped consuming ends its loop, settles done/exited/source, and leaves no immediate running', async () => {
+    const r = rig()
+    const { rt, dir, spec } = await stuckReplay(r)
+    const pipe = rt.launch(spec.bin, spec.args, spec.cwd, spec.env)
+    rt.bind({ prompt: () => true, answer: () => true, cancel() {}, dispose() {} } as unknown as StructuredSession)
+    const it = pipe.source[Symbol.asyncIterator]()
+    await it.next() // the driver reads ONE line, then never asks for another
+    await sleep(100)
+    expect(await settled(rt.done, 100)).toBe('pending') // the replay is stuck waiting for the driver
+
+    const realImmediate = globalThis.setImmediate
+    let spins = 0
+    globalThis.setImmediate = ((...a: Parameters<typeof setImmediate>) => { spins++; return realImmediate(...a) }) as typeof setImmediate
+    try {
+      rt.detach() // the abandonment
+      expect(await settled(rt.done)).toEqual({ ok: false, why: expect.stringContaining('abandoned') })
+      expect(await settled(pipe.exited)).toBeNull()
+      // The reader is released too: whatever was already buffered drains, then the source ends.
+      const drained = await settled((async () => { for (;;) { const n = await it.next(); if (n.done) return true } })())
+      expect(drained).toBe(true)
+      await sleep(50)
+      const after = spins
+      await sleep(200)
+      expect(spins - after).toBe(0) // no immediate()/timer-driven loop is still scheduling
+    } finally { globalThis.setImmediate = realImmediate }
+    // And the child heard nothing.
+    expect(existsSync(path.join(dir, 'killed'))).toBe(false)
+    expect(r.store.isAlive('m-1')).toBe(true)
+    expect(prompts(r)).toEqual(['slow-cli-turn'])
+  })
+
+  test('an abandoned replay still waiting for its driver session settles at once (no 5 s nap left behind)', async () => {
+    const r = rig()
+    const { rt } = await stuckReplay(r)
+    // No `bind`: the replay waits for the session that will never come.
+    rt.detach()
+    const t0 = Date.now()
+    expect((await settled(rt.done, 1500))).toMatchObject({ ok: false })
+    expect(Date.now() - t0).toBeLessThan(1000)
+  })
+
+  // A pipe obtained BEFORE the detach and killed AFTER it (the driver's own dispose() of a late start) never reaches the child.
+  test('kill on a pipe obtained before detach, called after, does not reach the child (create and replay transports)', async () => {
+    const r = rig()
+    const cli = r.server({ harness: 'gemini' })
+    await cli.b.spawn(webSpawn(r.root, 'slow-cli-turn', 'gemini'))
+    await until(() => prompts(r).length === 1)
+    const dir = r.store.dirOf('m-1')
+    const created = r.started[0]!.transport as DurableTransport
+    created.detach()
+    // The create-side pipe's kill, after the server "went away".
+    const spec = JSON.parse(readFileSync(path.join(dir, 'launch.json'), 'utf8')) as { bin: string; args: string[]; cwd: string; env?: Record<string, string> }
+    const rt = r.store.replay('m-1')!
+    const pipe = rt.launch(spec.bin, spec.args, spec.cwd, spec.env)
+    rt.detach()
+    pipe.kill()
+    await sleep(150)
+    expect(existsSync(path.join(dir, 'killed'))).toBe(false)
+    expect(r.store.isAlive('m-1')).toBe(true)
+
+    // A fresh store transport (a new session in its own directory): detach, then kill the pipe taken before it.
+    const other = r.store.create('m-2', { v: 1, harness: 'gemini', spawn: r.started[0]! as never, backend: { id: 'm-2', cwd: r.root } })
+    const p2 = other.launch('bun', ['run', AGENT], r.root, { AGENT_LOG: r.log })
+    await until(() => existsSync(path.join(r.store.dirOf('m-2'), 'relay.pid')), 5000, 'second relay')
+    other.detach()
+    p2.kill()
+    await sleep(150)
+    expect(existsSync(path.join(r.store.dirOf('m-2'), 'killed'))).toBe(false)
+    expect(r.store.running!('m-2')).toBe(true)
+  })
+
+  // A start that only resolves AFTER the abandonment launches through the abandoned transport and dispose()s: nothing reaches the relay.
+  test('a driver start that resolves only after the backend abandoned the re-attach cannot kill or write to the live child', async () => {
+    const r = rig()
+    const cli = r.server({ harness: 'gemini' })
+    await cli.b.spawn(webSpawn(r.root, 'slow-cli-turn', 'gemini'))
+    await until(() => prompts(r).length === 1)
+    ;(r.started[0]!.transport as DurableTransport).detach()
+    const dir = r.store.dirOf('m-1')
+    let release!: () => void
+    const gate = new Promise<void>(res => { release = res })
+    let disposed = 0
+    const late: StructuredDriver = {
+      id: 'acp', status: 'ready', harnesses: ['gemini'], note: 'late', declares: () => DECL,
+      async start(req) {
+        await gate
+        const pipe = req.transport!.launch('bun', ['run', AGENT], req.cwd, { AGENT_LOG: r.log })
+        pipe.write('late write\n')
+        return { ok: true, session: { dispose() { disposed++; pipe.kill() }, onExit: () => () => {} } as unknown as StructuredSession }
+      },
+    }
+    const outcomes: Array<{ ok: boolean }> = []
+    const server = withStructured(fakeBase(), {
+      structured: async () => structuredRegistry([late]), acp: async () => null, allowed: async () => [], flagOn: () => true, durable: r.store,
+      conversationOf: async () => 'conv-fake-1', reattachDeadlineMs: 100, reattachListWaitMs: 20, onReattach: (_id, o) => outcomes.push(o),
+    })
+    await server.reattach!() // abandoned at the deadline, the start still gated
+    expect(outcomes).toEqual([expect.objectContaining({ ok: false, resumed: false })])
+    release()
+    await until(() => disposed === 1, 3000, 'the late session to be disposed')
+    await sleep(200)
+    expect(existsSync(path.join(dir, 'killed'))).toBe(false)
+    expect(r.store.isAlive('m-1')).toBe(true)
+    expect(prompts(r)).toEqual(['slow-cli-turn'])
+  })
+
   test('pending permission cards survive restart and remain answerable for every structured harness', async () => {
     for (const harness of ['claude', 'codex', 'gemini', 'kimi'] as HarnessId[]) {
       const r = rig()
