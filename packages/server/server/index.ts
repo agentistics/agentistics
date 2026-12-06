@@ -1167,7 +1167,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
 
     if (url.pathname.startsWith('/api/opencode/')) {
       const { handleOpencodeRequest } = await import('./opencode-web')
-      return handleOpencodeRequest(req, CORS_HEADERS)
+      return handleOpencodeRequest(req, CORS_HEADERS, { hp: engine()?.harnessProviders ?? null })
     }
 
     if (url.pathname === '/api/harness-providers' || url.pathname.startsWith('/api/harness-providers/')) {
@@ -4947,7 +4947,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
 
     // Serve embedded frontend assets (binary mode only)
     if (!url.pathname.startsWith('/api')) {
-      const asset = serveStatic(url.pathname, req.headers.get('if-none-match'))
+      const asset = serveStatic(url.pathname, req.headers.get('if-none-match'), req.headers.get('range'))
       if (asset) return asset
       // SPA fallback — any unknown path gets index.html
       const fallback = serveStatic('/index.html')
@@ -5073,7 +5073,8 @@ void startTelemetrySchedule({
   ping: () => sendTelemetry({ enabled: true, loadSessions: async () => (await buildApiResponse()).sessions }),
   capture: async () => usageTelemetry.captureHarness((await buildApiResponse()).sessions),
   send: () => usageTelemetry.sendClosedDays(),
-  pending: async () => (await usageTelemetry.preview()).length,
+  sendToday: () => usageTelemetry.sendToday(),
+  pending: () => usageTelemetry.pendingClosed(),
   log: line => console.warn(line),
 })
 // Which ports this data dir's server listens on, beside its lock — so a CLI bounce from this data dir

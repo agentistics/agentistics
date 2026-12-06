@@ -12,10 +12,11 @@ let host: HTMLDivElement
 let previousAct: unknown
 let reducedMotion = false
 let intersectionVisible = true
+let phone = false
 beforeAll(async () => {
   GlobalRegistrator.register()
   window.matchMedia = ((query: string) => ({
-    matches: query.includes('prefers-reduced-motion') && reducedMotion,
+    matches: (query.includes('prefers-reduced-motion') && reducedMotion) || (query.includes('max-width: 580px') && phone),
     addEventListener() {},
     removeEventListener() {},
   })) as never
@@ -34,6 +35,7 @@ beforeAll(async () => {
   M = await import('./Agentiskills')
 })
 afterEach(async () => {
+  phone = false
   reducedMotion = false
   intersectionVisible = true
   await act(async () => { root?.unmount() })
@@ -48,6 +50,7 @@ const card = (id: string, title: string): PackCard => ({
   proofs: [{ label: 'Real site', kind: id === 'character-3d' ? 'image' : 'site', url: 'https://agentistics.com.br', thumb: '' }, { label: 'Soon', kind: 'video', url: '', thumb: '' }],
   stages: ['Briefing', 'Build', 'Preview'], status: 'ready',
 })
+const UNCOVERED_3D: PackCard = { ...card('other-3d', 'Personagens 3D'), category: '3d' }
 const PACKS = [card('site-builder', 'Sites 3D e animados'), card('video-local', 'Vídeo de produto')]
 const FILTER_PACKS = [
   card('site-builder', 'Interface para café'),
@@ -204,10 +207,10 @@ test('picker explains an empty filtered result and offers an accessible reset', 
 
 test('the 3D preview is still when motion is reduced or its card is outside the viewport', async () => {
   reducedMotion = true
-  await mount(<M.AgentiskillsModal lang="pt" state="ready" packs={[card('character-3d', 'Personagens 3D')]} chosen={[]} onCancel={() => {}} onConfirm={() => {}} />)
+  await mount(<M.AgentiskillsModal lang="pt" state="ready" packs={[UNCOVERED_3D]} chosen={[]} onCancel={() => {}} onConfirm={() => {}} />)
   const preview = document.querySelector<HTMLElement>('[data-3d-preview]')!
   expect(preview.dataset.previewMotion).toBe('paused')
-  await act(async () => { root!.unmount(); root = createRoot(host); reducedMotion = false; intersectionVisible = false; root.render(<M.AgentiskillsModal lang="pt" state="ready" packs={[card('character-3d', 'Personagens 3D')]} chosen={[]} onCancel={() => {}} onConfirm={() => {}} />) })
+  await act(async () => { root!.unmount(); root = createRoot(host); reducedMotion = false; intersectionVisible = false; root.render(<M.AgentiskillsModal lang="pt" state="ready" packs={[UNCOVERED_3D]} chosen={[]} onCancel={() => {}} onConfirm={() => {}} />) })
   expect(document.querySelector<HTMLElement>('[data-3d-preview]')!.dataset.previewMotion).toBe('paused')
 })
 
@@ -238,7 +241,7 @@ test('the 3D preview pauses while the tab is hidden and resumes when it is back'
   let state: DocumentVisibilityState = 'visible'
   Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state })
   try {
-    await mount(<M.AgentiskillsModal lang="pt" state="ready" packs={[card('character-3d', 'Personagens 3D')]} chosen={[]} onCancel={() => {}} onConfirm={() => {}} />)
+    await mount(<M.AgentiskillsModal lang="pt" state="ready" packs={[UNCOVERED_3D]} chosen={[]} onCancel={() => {}} onConfirm={() => {}} />)
     const motion = () => document.querySelector<HTMLElement>('[data-3d-preview]')!.dataset.previewMotion
     expect(motion()).toBe('running')
     await act(async () => { state = 'hidden'; document.dispatchEvent(new Event('visibilitychange')) })
@@ -248,10 +251,11 @@ test('the 3D preview pauses while the tab is hidden and resumes when it is back'
   } finally { delete (document as { visibilityState?: unknown }).visibilityState }
 })
 
-test('card art follows r2-a (site window, video frame, cube in orbit); the picker never crops a real thumb', async () => {
+// A pack with no embedded cover keeps the r2-a CSS art; a real (remote) thumb never goes into the picker.
+test('a pack without a cover keeps the r2-a art (site window, video frame, cube in orbit), never a real thumb', async () => {
   const withThumb = (c: PackCard): PackCard => ({ ...c, proofs: c.proofs.map(p => ({ ...p, thumb: 'https://agentistics.com.br/og.png' })) })
-  const video: PackCard = { ...card('video-local', 'Vídeo'), proofs: [{ label: 'Soon', kind: 'video', url: '', thumb: '' }] }
-  const packs = [withThumb(card('site-builder', 'Site')), video, card('character-3d', 'Personagens 3D')]
+  const video: PackCard = { ...card('other-video', 'Vídeo'), category: 'video', proofs: [{ label: 'Soon', kind: 'video', url: '', thumb: '' }] }
+  const packs = [withThumb(card('other-site', 'Site')), video, UNCOVERED_3D]
   await mount(<M.AgentiskillsModal lang="pt" state="ready" packs={packs} chosen={[]} onCancel={() => {}} onConfirm={() => {}} />)
   const [site, vid, cube] = Array.from(document.querySelectorAll<HTMLElement>('[data-pack-card]'))
   expect(site!.querySelector('.ags-site-copy')!.textContent).toContain('Ideias que\nganham forma')
@@ -263,6 +267,60 @@ test('card art follows r2-a (site window, video frame, cube in orbit); the picke
   expect(cube!.querySelector('.ags-3d-cube')).not.toBeNull()
   expect(Array.from(document.querySelectorAll('.ags-tag')).map(t => t.textContent)).toEqual(['Site', 'Vídeo', '3D'])
   expect(document.querySelector('.ags-tag svg')).toBeNull()
+  expect(document.querySelector('[data-pack-cover]')).toBeNull()
+})
+
+test('a covered pack shows its real cover (image or muted loop video), with tag and check on top', async () => {
+  const withThumb = (c: PackCard): PackCard => ({ ...c, proofs: c.proofs.map(p => ({ ...p, thumb: 'https://agentistics.com.br/og.png' })) })
+  await mount(<M.AgentiskillsModal lang="pt" state="ready" packs={[withThumb(card('site-builder', 'Site')), card('video-local', 'Vídeo'), card('character-3d', 'Personagens 3D')]} chosen={[]} onCancel={() => {}} onConfirm={() => {}} />)
+  const [site, vid, d3] = Array.from(document.querySelectorAll<HTMLElement>('[data-pack-card]'))
+  const siteImg = site!.querySelector<HTMLImageElement>('img[data-pack-cover="site-builder"]')!
+  expect(siteImg.getAttribute('src')).toContain('site-builder-picker-cover.webp')
+  const source = site!.querySelector('picture source')!
+  expect(source.getAttribute('srcset')).toContain('site-builder-picker-cover-mobile.webp')
+  expect(source.getAttribute('media')).toBe('(max-width: 580px)')
+  const video = vid!.querySelector<HTMLVideoElement>('video[data-pack-cover="video-local"]')!
+  expect(video.getAttribute('src')).toContain('video-local-picker-cover.mp4')
+  expect(video.getAttribute('poster')).toContain('video-local-picker-cover.webp')
+  expect(video.muted).toBe(true)
+  for (const attr of ['autoplay', 'loop', 'playsinline']) expect(video.hasAttribute(attr)).toBe(true)
+  expect(d3!.querySelector('img[data-pack-cover="character-3d"]')!.getAttribute('src')).toContain('character-3d-picker-cover.webp')
+  expect(d3!.querySelector('[data-3d-preview]')).toBeNull()
+  expect(document.querySelector('.ags-site-frame, .ags-video-frame, .ags-orbit')).toBeNull()
+  expect(document.body.innerHTML).not.toContain('og.png')
+  for (const c of [site!, vid!, d3!]) {
+    const media = c.querySelector('.ags-media')!
+    expect(media.querySelector('.ags-tag')).not.toBeNull()
+    expect(media.querySelector('.ags-check')).not.toBeNull()
+  }
+})
+
+test('reduced motion: the video cover is only its poster', async () => {
+  reducedMotion = true
+  await mount(<M.AgentiskillsModal lang="pt" state="ready" packs={[card('video-local', 'Vídeo')]} chosen={[]} onCancel={() => {}} onConfirm={() => {}} />)
+  expect(document.querySelector('video')).toBeNull()
+  expect(document.querySelector('img[data-pack-cover="video-local"]')!.getAttribute('src')).toContain('video-local-picker-cover.webp')
+})
+
+test('on the phone the video cover is only its poster (a static picture, like the board)', async () => {
+  phone = true
+  await mount(<M.AgentiskillsModal lang="pt" state="ready" packs={[card('video-local', 'Vídeo')]} chosen={[]} onCancel={() => {}} onConfirm={() => {}} />)
+  expect(document.querySelector('video')).toBeNull()
+  expect(document.querySelector('img[data-pack-cover="video-local"]')!.getAttribute('src')).toContain('video-local-picker-cover.webp')
+})
+
+test('without a published category the pack id says what it is: tag and filter chips', async () => {
+  const bare = (id: string): PackCard => ({ ...card(id, id), category: '', proofs: [{ label: 'x', kind: 'site', url: '', thumb: '' }] })
+  await mount(<M.AgentiskillsModal lang="pt" state="ready" packs={[bare('character-3d'), bare('video-local'), bare('site-builder')]} chosen={[]} onCancel={() => {}} onConfirm={() => {}} />)
+  expect(Array.from(document.querySelectorAll('.ags-tag')).map(t => t.textContent)).toEqual(['3D', 'Vídeo', 'Site'])
+  expect(Array.from(document.querySelectorAll('.ags-category')).map(t => t.textContent)).toEqual(['Todas', 'Modelagem 3D', 'Vídeo', 'Interface'])
+})
+
+test('the phone crop: video at 76%, 3D at 16% (the card is ~104px wide there)', async () => {
+  const css = await Bun.file(new URL('./agentiskills.css', import.meta.url)).text()
+  const phone = css.slice(css.indexOf('@media (max-width: 580px)'), css.indexOf('@media (max-width: 768px)'))
+  expect(phone).toContain('[data-pack-cover="video-local"] { object-position: 76% 50%; }')
+  expect(phone).toContain('[data-pack-cover="character-3d"] { object-position: 16% 50%; }')
 })
 
 test('the popover is outside the grid scope and keeps the real thumb', async () => {

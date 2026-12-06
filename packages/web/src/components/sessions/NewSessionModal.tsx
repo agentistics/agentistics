@@ -43,6 +43,8 @@ import { ProjectPicker } from './ProjectPicker'
 import { HARNESS_LABELS } from '../../lib/harness'
 import { useEngineCaps } from '../../hooks/useEngineCaps'
 import { useNativeProviders } from '../../hooks/useNativeProviders'
+import { useOpencodeAccounts } from '../../hooks/useOpencodeAccounts'
+import { OPENCODE_HARNESS_ID, firstModelOf, opencodeAccounts, withOpencodeAccount } from '../../lib/opencodeAccounts'
 import { CREATE_URL, NATIVE_HARNESS_ID, createBody, filingSentence, messagesUrl, refusalSentence, withNativeHarness } from '../../lib/nativeSession'
 import { useIsMobile } from '../../hooks/useIsMobile'
 import { clearWizard, orphanWizard, readWizardSnapshot, saveWizardSnapshot } from '../../lib/newSessionWizardStore'
@@ -325,11 +327,23 @@ export function NewSessionModal({
   /** The selected assistant in the pure module's shape. One mapping, read by everything below —
    *  see `toWizardHarness`, shared with `StagedSessionCompose`. */
   const isNative = harness?.id === NATIVE_HARNESS_ID
+  // OPENCODE.PROVEDOR-COMO-CONTA: each provider configured in OpenCode is offered like an account;
+  // picking one narrows the model list to that provider (`lib/opencodeAccounts.ts`).
+  const isOpencode = harness?.id === OPENCODE_HARNESS_ID
+  const opencodeConnected = useOpencodeAccounts(isOpencode)
+  const [ocAccount, setOcAccount] = useState('')
+  const [ocAccountOpen, setOcAccountOpen] = useState(false)
+  const ocAccounts = useMemo(
+    () => (isOpencode && harness ? opencodeAccounts(harness.models ?? harness.modelSuggestions.map(id => ({ id, label: id })), opencodeConnected) : []),
+    [isOpencode, harness, opencodeConnected],
+  )
   // The native entry is rebuilt whenever its provider's models arrive; the CURRENT one is read from
   // the list, so a selection made before the models landed still sees them.
   const current = useMemo(
-    () => (isNative ? harnesses?.find(h => h.id === NATIVE_HARNESS_ID) ?? harness : harness),
-    [isNative, harnesses, harness],
+    () => (isNative
+      ? harnesses?.find(h => h.id === NATIVE_HARNESS_ID) ?? harness
+      : isOpencode && harness ? withOpencodeAccount(harness, ocAccount, opencodeConnected) : harness),
+    [isNative, isOpencode, ocAccount, opencodeConnected, harnesses, harness],
   )
   const wizardHarness: WizardHarness | null = useMemo(() => current ? toWizardHarness(current) : null, [current])
 
@@ -397,7 +411,7 @@ export function NewSessionModal({
   // See `unsetText`'s own note, shared with `StagedSessionCompose`.
   // The native harness REQUIRES a model (the engine has no default to fall back on): its unset row is
   // a request, not a description of a default.
-  const modelUnset = isNative ? (pt ? 'Escolha um modelo' : 'Choose a model') : unsetText(harness?.defaultModel, pt, harness?.defaultModelStale)
+  const modelUnset = isNative ? (pt ? 'Escolha um modelo' : 'Choose a model') : unsetText(current?.defaultModel, pt, current?.defaultModelStale)
   const effortUnset = unsetText(harness?.defaultEffort, pt)
 
   const STEP_TITLE: Record<StepId, string> = {
@@ -411,6 +425,7 @@ export function NewSessionModal({
   // it never closes the whole wizard and loses every answer already given.
   useEscapeOwner(true, requestClose)
   useEscapeOwner(providerOpen, () => setProviderOpen(false))
+  useEscapeOwner(ocAccountOpen, () => setOcAccountOpen(false))
   useEscapeOwner(modelOpen, () => setModelOpen(false))
 
   /**
@@ -530,6 +545,7 @@ export function NewSessionModal({
         ) : null
       } />
       {isNative && <ReviewRow label={pt ? 'Provedor' : 'Provider'} value={nativeOptions.providers?.find(p => p.id === nativeProvider)?.label ?? (nativeProvider || null)} />}
+      {isOpencode && ocAccount && <ReviewRow label={pt ? 'Conta (provedor)' : 'Account (provider)'} value={ocAccounts.find(a => a.id === ocAccount)?.label ?? ocAccount} />}
       {visibleQuestions(wizardHarness).model && (() => {
         // The SAME pure rule the picker renders, so the review cannot name the choice differently
         // one step after it was made.
@@ -969,6 +985,28 @@ export function NewSessionModal({
                   <Lock size={13} /> {pt ? 'O cofre está trancado — destrancar para usar as chaves guardadas' : 'The vault is locked — unlock to use the stored keys'}
                 </button>
               )}
+            </Field>
+          )}
+
+          {isOpencode && ocAccounts.length > 1 && (
+            <Field label={pt ? 'Conta (provedor)' : 'Account (provider)'} hint={pt
+              ? 'Cada provedor configurado no OpenCode é uma conta: a sessão usa a chave dele e só os modelos dele.'
+              : "Each provider configured in OpenCode is an account: the session uses its key and only its models."}>
+              <ModelSelect
+                lang={lang}
+                open={ocAccountOpen}
+                onOpenChange={setOcAccountOpen}
+                value={ocAccount}
+                onChange={id => {
+                  modelPicked.current = !!id
+                  setOcAccount(id)
+                  setModel(harness ? firstModelOf(harness, id, opencodeConnected) : '')
+                  setDirty(true)
+                }}
+                ariaLabel={pt ? 'Conta (provedor)' : 'Account (provider)'}
+                options={ocAccounts.map(a => ({ id: a.id, label: a.connected ? a.label : `${a.label} ${pt ? '(sem chave sua)' : '(no key of yours)'}` }))}
+                unsetLabel={pt ? 'Todos os provedores' : 'All providers'}
+              />
             </Field>
           )}
 

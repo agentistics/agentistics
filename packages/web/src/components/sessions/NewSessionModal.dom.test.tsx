@@ -29,6 +29,12 @@ const CLAUDE = {
   efforts: ['low', 'medium', 'high'], modes: ['default', 'plan'],
 }
 const CODEX = { ...CLAUDE, id: 'codex', label: 'Codex', modelSuggestions: ['gpt-6'], models: [{ id: 'gpt-6', label: 'GPT-6' }] }
+// OPENCODE.PROVEDOR-COMO-CONTA: what `opencode models` lists with a (fake) DeepSeek key configured.
+const OC_IDS = ['opencode/big-pickle', 'opencode/deepseek-v4.1-flash-free', 'deepseek/deepseek-flash', 'deepseek/deepseek-v4-pro']
+const OPENCODE = {
+  ...CLAUDE, id: 'opencode', label: 'OpenCode', modelSuggestions: OC_IDS, models: OC_IDS.map(id => ({ id, label: id })),
+  efforts: [], defaultModel: 'opencode/big-pickle',
+}
 
 beforeAll(async () => {
   GlobalRegistrator.register({ width: 1280, height: 900 })
@@ -47,7 +53,8 @@ beforeAll(async () => {
       manifest: { provides: { nativeRuntime: true } },
       nativeExperimental: true,
     })
-    if (url.startsWith('/api/fleet/new')) return Response.json({ harnesses: [CLAUDE, CODEX], projects: [] })
+    if (url.startsWith('/api/fleet/new')) return Response.json({ harnesses: [CLAUDE, CODEX, OPENCODE], projects: [] })
+    if (url === '/api/opencode/auth') return Response.json({ installed: true, connected: [{ id: 'deepseek', label: 'DeepSeek', type: 'api' }], providers: [] })
     if (url.startsWith('/api/chat-harnesses')) return Response.json([
       { id: 'claude', label: 'Claude Code', installed: true, canInstall: true, authReady: true, ready: true, models: [], defaultModel: '', setup: {} },
       { id: 'codex', label: 'Codex', installed: true, canInstall: true, authReady: true, ready: true, models: [], defaultModel: '', setup: {} },
@@ -107,7 +114,7 @@ test('the new-session modal hides the native harness even when the engine report
   expect(NATIVE_HARNESS_ENABLED).toBe(false)
   expect(host.querySelector('[data-harness-card="agentistics"]')).toBeNull()
   expect(Array.from(host.querySelectorAll('[data-harness-card]')).map(card => card.getAttribute('data-harness-card')))
-    .toEqual(['claude', 'codex'])
+    .toEqual(['claude', 'codex', 'opencode'])
   await act(async () => root.unmount())
 })
 
@@ -219,5 +226,25 @@ test('a late preference load beats prefill but preserves an explicit model pick'
   userPrefs = { newSessionDefaultModels: { claude: 'claude-opus-5' } }
   await act(async () => { await (await import('../../lib/sharedPref')).loadSharedPrefs() })
   expect(button('Modelo').textContent).toContain('Sonnet 5.5')
+  await act(async () => root.unmount())
+})
+
+test('OpenCode: a configured provider (DeepSeek) is a selectable account and picking it loads only its models', async () => {
+  const { root } = await open()
+  const oc = Array.from(document.querySelectorAll('button')).find(b => b.textContent?.includes('OpenCode'))!
+  await click(oc)
+  await click(button('Conta (provedor)'))
+  const options = Array.from(document.querySelectorAll('[role="option"]')).map(o => o.textContent ?? '')
+  expect(options.some(t => t.includes('DeepSeek'))).toBe(true)
+  await click(Array.from(document.querySelectorAll('[role="option"]')).find(o => o.textContent?.includes('DeepSeek')) as HTMLElement)
+  expect(button('Conta (provedor)').textContent).toContain('DeepSeek')
+  // The account lands on its own first model — never the default of another provider.
+  expect(button('Modelo').textContent).toContain('deepseek/deepseek-flash')
+  await click(button('Modelo'))
+  // Every row that names a model id (the unset "choose a model" row names none).
+  const models = Array.from(document.querySelectorAll('[role="listbox"][aria-label="Modelo"] [role="option"]')).map(o => o.textContent ?? '').filter(t => t.includes('/'))
+  expect(models.length).toBe(2)
+  expect(models.every(t => t.includes('deepseek/'))).toBe(true)
+  expect(models.some(t => t.includes('opencode/'))).toBe(false)
   await act(async () => root.unmount())
 })

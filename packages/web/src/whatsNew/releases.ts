@@ -20,6 +20,28 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.253.1': {
+    features: [],
+    fixes: [{
+      pt: 'Ao criar uma sessão do OpenCode, cada provedor que você configurou (por exemplo o DeepSeek) aparece como uma conta: escolha-o e a sessão usa a sua chave e só os modelos dele.',
+      en: 'When creating an OpenCode session, each provider you configured (DeepSeek, for example) shows up as an account: pick it and the session uses your key and only its models.',
+    }, {
+      pt: 'O seletor de habilidades ganhou capas de verdade: imagem ou vídeo curto sem som, com imagem parada no celular ou quando o movimento reduzido está ligado.',
+      en: 'The skill picker now has real covers: an image or a short silent video, a still image on phones or when reduced motion is on.',
+    }, {
+      pt: 'A habilidade de vídeo, que já foi publicada, agora aparece no seletor em vez de "em breve".',
+      en: 'The video skill, already published, now shows in the picker instead of "coming soon".',
+    }, {
+      pt: 'O envio de uso anônimo inclui o dia em andamento, atualizado de hora em hora.',
+      en: 'Anonymous usage sharing now includes the current day, updated every hour.',
+    }, {
+      pt: 'OpenCode: conversas longas voltam a carregar o histórico, e quando o provedor recusa por cota o chat mostra o aviso e quando ele tenta de novo, em vez de ficar mudo.',
+      en: 'OpenCode: long conversations load their history again, and when the provider refuses for quota the chat shows it and when it will retry, instead of going silent.',
+    }, {
+      pt: 'Uma chave do DeepSeek configurada no agentistics ou no OpenCode mostra o saldo disponível em Uso e no cartão de limites da sessão, atualizado enquanto você usa.',
+      en: 'A DeepSeek key configured in agentistics or in OpenCode shows its available balance in Usage and in the session limits card, refreshed as you use it.',
+    }],
+  },
   '2.253.0': {
     features: [],
     fixes: [{

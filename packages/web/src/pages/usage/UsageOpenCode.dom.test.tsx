@@ -73,6 +73,23 @@ describe('OpenCode provider login and plan on the Usage screen', () => {
     expect(Array.from(section!.querySelectorAll('button')).some(b => b.textContent?.includes('Conectar provedor'))).toBe(true)
   })
 
+  test('OPENCODE.PROVEDOR-COMO-CONTA: a configured DeepSeek shows its balance on the OpenCode card', async () => {
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/api/accounts') return Response.json({ accounts: [] })
+      if (url === '/api/opencode/auth') return Response.json({ installed: true, connected: [{ id: 'deepseek', label: 'DeepSeek', type: 'api' }], providers: [] })
+      if (url === '/api/opencode/usage') return Response.json({ plan: { id: 'none', label: 'None', priceUsd: null, perMember: false, chosen: false }, usage: null, reason: 'no-go-plan', estimated: true, now: 1 })
+      if (url === '/api/opencode/balance') return Response.json({ balances: [{ provider: 'deepseek', label: 'DeepSeek', available: true, at: 1, amounts: [{ currency: 'USD', total: 110, granted: 10, toppedUp: 100 }] }] })
+      return Response.json({})
+    }) as typeof fetch
+    const el = mount('/usage')
+    await flush()
+    const row = el.querySelector('[data-balance="deepseek"]')
+    expect(row).not.toBeNull()
+    expect(row!.textContent).toContain('DeepSeek')
+    expect(row!.textContent).toContain('$110.00')
+  })
+
   test('the old Settings → Billing route lands on the same panel', async () => {
     const el = mount('/settings/billing')
     await flush()
