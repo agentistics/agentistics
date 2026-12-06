@@ -9,7 +9,7 @@
  */
 import { survivingFixtures } from './fixtures/fixture-guard'
 import { afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import type {
@@ -366,6 +366,32 @@ describe('a structured session survives a server restart', () => {
       expect(prompts(r)).toEqual(['slow-cli-turn', 'follow-up'])
     })
   }
+
+  // INCIDENTE.SERVER 06/12 — an abandoned re-attach leaves the child running. A start that finishes LATE launches
+  // through the detached transport, and the driver's dispose() then kills: that must never reach the live relay.
+  test('a late start after an abandoned re-attach cannot kill or relaunch the live child', async () => {
+    const r = rig()
+    const cli = r.server({ harness: 'gemini' })
+    await cli.b.spawn(webSpawn(r.root, 'slow-cli-turn', 'gemini'))
+    await until(() => prompts(r).length === 1)
+    ;(r.started[0]!.transport as DurableTransport).detach()
+    const rt = r.store.replay('m-1')!
+    const dir = r.store.dirOf('m-1')
+    // Generation 0 lives in the session dir itself, later ones in `g<k>`.
+    const launches = () => ['', ...readdirSync(dir).filter(n => /^g\d+$/.test(n))].filter(n => existsSync(path.join(dir, n, 'launch.json')))
+    const gens = launches()
+    const spec = JSON.parse(readFileSync(path.join(dir, 'launch.json'), 'utf8')) as { bin: string; args: string[]; cwd: string; env?: Record<string, string> }
+    rt.detach() // the abandonment
+    const pipe = rt.launch(spec.bin, spec.args, spec.cwd, spec.env)
+    pipe.write('late write\n')
+    pipe.kill() // what the late driver's dispose() does
+    await sleep(150)
+    expect(existsSync(path.join(dir, 'killed'))).toBe(false)
+    expect(r.store.isAlive('m-1')).toBe(true)
+    // …and nothing more was launched beside it.
+    expect(launches()).toEqual(gens)
+    expect(prompts(r)).toEqual(['slow-cli-turn'])
+  })
 
   test('pending permission cards survive restart and remain answerable for every structured harness', async () => {
     for (const harness of ['claude', 'codex', 'gemini', 'kimi'] as HarnessId[]) {

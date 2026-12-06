@@ -29,7 +29,12 @@ export const isMessageKind = (v: unknown): v is MessageKind => (MESSAGE_KINDS as
 
 /** One message per (sender → target) pair per window. */
 export const MESSAGE_MIN_GAP_MS = 2000
-/** INCIDENTE.SERVER 06/12 — the route answers 504 `fleet_timeout` past this, never a hung request (the MCP client gives up at ~60 s). */
+/**
+ * INCIDENTE.SERVER 06/12 — the route answers 504 `fleet_timeout` past this, never a hung request (the MCP client gives up at ~60 s).
+ * CAVEAT: a 504 does NOT cancel the send. The delivery keeps running after the answer, so the message may still land;
+ * a caller that retries on 504 can deliver it TWICE. There is no idempotent send id yet (not cheap: it needs a
+ * dedupe store keyed by sender+id), so callers should check the target's conversation before repeating.
+ */
 export const SESSION_MESSAGE_DEADLINE_MS = 25_000
 
 export interface MessageRequest {
