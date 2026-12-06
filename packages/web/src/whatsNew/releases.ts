@@ -20,6 +20,13 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.253.2': {
+    features: [],
+    fixes: [{
+      pt: 'Motor mais estável: retorno mais rápido nas conversas ao vivo e instalação local mais confiável em mais sistemas.',
+      en: 'Steadier engine: faster feedback in live conversations and a more reliable local install on more systems.',
+    }],
+  },
   '2.253.1': {
     features: [],
     fixes: [{
