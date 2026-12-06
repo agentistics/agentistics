@@ -2174,11 +2174,19 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
       const body = await req.json().catch(() => ({})) as { to?: unknown; kind?: unknown; body?: unknown; awaiting?: unknown; session?: { id?: unknown; token?: unknown } }
       const { verifySessionIdentity } = await import('./sessions/session-identity')
       const sender = body.session ? await verifySessionIdentity(body.session.id, body.session.token) : null
-      const { sendSessionMessage, defaultMessageDeps, messageStatus } = await import('./sessions/session-message')
-      const out = await sendSessionMessage(sender, {
+      const { sendSessionMessage, defaultMessageDeps, messageStatus, SESSION_MESSAGE_DEADLINE_MS } = await import('./sessions/session-message')
+      // INCIDENTE.SERVER 06/12 — never hang: a fleet that cannot answer costs a 504 in words, not a socket
+      // the caller times out on with nothing said. The send may still land after this answer.
+      let deadlineTimer: ReturnType<typeof setTimeout> | undefined
+      const late = new Promise<null>(r => { deadlineTimer = setTimeout(() => r(null), SESSION_MESSAGE_DEADLINE_MS) })
+      const out = await Promise.race([sendSessionMessage(sender, {
         to: String(body.to ?? ''), kind: String(body.kind ?? ''), body: String(body.body ?? ''),
         ...(body.awaiting !== undefined && body.awaiting !== null ? { awaiting: body.awaiting as string } : {}),
-      }, await defaultMessageDeps())
+      }, await defaultMessageDeps()), late]).finally(() => clearTimeout(deadlineTimer))
+      if (out === null) {
+        console.warn(`[sessions] session message to ${String(body.to ?? '')} did not finish in ${SESSION_MESSAGE_DEADLINE_MS} ms`)
+        return json({ error: 'fleet_timeout', message: `The session fleet did not answer within ${Math.round(SESSION_MESSAGE_DEADLINE_MS / 1000)} s. The message may still be delivered: check the target before sending it again.` }, 504)
+      }
       return json(out, messageStatus(out))
     }
     // LEADER CHECK-INS — agenda state, immediate run, and the MCP report share this server store.

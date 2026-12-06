@@ -29,6 +29,8 @@ export const isMessageKind = (v: unknown): v is MessageKind => (MESSAGE_KINDS as
 
 /** One message per (sender → target) pair per window. */
 export const MESSAGE_MIN_GAP_MS = 2000
+/** INCIDENTE.SERVER 06/12 — the route answers 504 `fleet_timeout` past this, never a hung request (the MCP client gives up at ~60 s). */
+export const SESSION_MESSAGE_DEADLINE_MS = 25_000
 
 export interface MessageRequest {
   /** The target: managed id, conversation id, exact title or unique id prefix. */
