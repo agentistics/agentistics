@@ -18,7 +18,7 @@ import type {
 } from '@agentistics/engine-api'
 import { structuredRegistry } from '@agentistics/engine-api'
 import { withStructured, type StructuredProvider } from './structured-backend'
-import { createNap, durableStore, type DurableStore, type DurableTransport } from './structured-durable'
+import { createNap, driverEnvOf, durableStore, type DurableStore, type DurableTransport } from './structured-durable'
 import { callByKey, callsAt, isReplayCall, parseJsonl, isOutRecord, writeCheck } from './structured-replay'
 import { structuredIntentOf } from './structured-route'
 import type { BackendSpawn, SessionBackend } from './types'
@@ -835,5 +835,21 @@ describe('createNap — the abandonable sleep', () => {
       await n.nap(15)
       expect(spy.live.size).toBe(0)
     } finally { spy.restore() }
+  })
+})
+
+// OPENCODE.READOCAO-TRAVA (06/12) — the recorded launch of an OpenCode/Hermes child carries the provider config the HOST merged into
+// `OPENCODE_CONFIG_CONTENT`; the launch a re-created driver asks for does not. Only that key is left out of the comparison.
+describe('driverEnvOf — the env the driver asked for, without the key the host merges', () => {
+  const env = { AGENTOP_MANAGED_ID: 'm-1', OPENCODE_CONFIG_CONTENT: '{"provider":{}}', OTHER: 'x' }
+  test('opencode and hermes: the host-merged key is left out, every other variable stays', () => {
+    for (const h of ['opencode', 'hermes']) expect(driverEnvOf(env, h)).toEqual({ AGENTOP_MANAGED_ID: 'm-1', OTHER: 'x' })
+  })
+  test('a harness with no provider env keeps its whole env, and an absent env is empty', () => {
+    expect(driverEnvOf(env, 'claude')).toEqual(env)
+    expect(driverEnvOf(undefined, 'opencode')).toEqual({})
+  })
+  test('a different session id still differs', () => {
+    expect(JSON.stringify(driverEnvOf({ ...env, AGENTOP_MANAGED_ID: 'm-2' }, 'opencode'))).not.toBe(JSON.stringify(driverEnvOf(env, 'opencode')))
   })
 })
