@@ -106,14 +106,25 @@ describe('3 · uninstall says goodbye, never blocking', () => {
     expect(await sendByeTelemetry(opts(path, { fetchFn, env: { AGENTISTICS_TELEMETRY_URL: 'https://t.example/v1/ping' } }))).toBe(true)
     expect(calls).toEqual([{ url: 'https://t.example/v1/bye', body: { id: A, reason: 'uninstall' }, method: 'POST' }])
   })
-  test('offline / timeout / refusal: false, never throws', async () => {
+  test('offline / refusal: false, never throws', async () => {
     const d = await dir(), path = join(d, 'id.json'); await writeFile(path, JSON.stringify({ id: A }))
     expect(await sendByeTelemetry(opts(path, { fetchFn: (async () => { throw new Error('offline') }) as unknown as typeof fetch }))).toBe(false)
     expect(await sendByeTelemetry(opts(path, { fetchFn: (async () => new Response('x', { status: 400 })) as unknown as typeof fetch }))).toBe(false)
-    const hang = ((_u: unknown, init: RequestInit) => new Promise((_r, rej) => init.signal!.addEventListener('abort', () => rej(new Error('aborted'))))) as unknown as typeof fetch
-    const t0 = Date.now()
-    expect(await sendByeTelemetry(opts(path, { fetchFn: hang, timeoutMs: 50 }))).toBe(false)
-    expect(Date.now() - t0).toBeLessThan(2000)
+  })
+  test('a receiver that never answers is cut off by the request signal after timeoutMs', async () => {
+    const d = await dir(), path = join(d, 'id.json'); await writeFile(path, JSON.stringify({ id: A }))
+    let signal: AbortSignal | undefined, abortedAtCall: boolean | undefined
+    // Never settles by itself: only the request's own signal can end it.
+    const hang = ((_u: unknown, init: RequestInit) => new Promise((_r, rej) => {
+      signal = init.signal ?? undefined
+      abortedAtCall = signal?.aborted
+      signal?.addEventListener('abort', () => rej(signal!.reason))
+    })) as unknown as typeof fetch
+    const result = await Promise.race([sendByeTelemetry(opts(path, { fetchFn: hang, timeoutMs: 50 })), Bun.sleep(1500).then(() => 'hung')])
+    expect(signal).toBeInstanceOf(AbortSignal)
+    expect(abortedAtCall).toBe(false)
+    expect(signal!.aborted).toBe(true)
+    expect(result).toBe(false)
   })
   test('nothing leaves when disabled, throwaway, or the install never had an id (and no id is minted)', async () => {
     const d = await dir(), path = join(d, 'id.json')

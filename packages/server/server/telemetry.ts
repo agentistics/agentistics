@@ -20,7 +20,7 @@ export const LEGACY_TELEMETRY_STATE_FILE = join(STORE_DIR, 'telemetry.json')
 /**
  * Where the install id lives: OUTSIDE the data dir, so wiping or copying the store does not mint a new id. A relocated
  * data dir (`AGENTISTICS_DIR`: tests, containers, throwaways) keeps it inside, because that setup is isolated on purpose.
- * `AGENTISTICS_ID_DIR` overrides the folder (never inherited by a throwaway run: see `THROWAWAY_ENV_DROP`).
+ * `AGENTISTICS_ID_DIR` overrides the folder (never inherited by a throwaway run: it is not on the `isRunEnvAllowed` allowlist).
  */
 export function telemetryIdPath(input: { env: NodeJS.ProcessEnv; os: string; home: string; dataDir: string; relocated: boolean }): string {
   const { env } = input
