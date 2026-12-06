@@ -37,6 +37,24 @@ export const MESSAGE_MIN_GAP_MS = 2000
  */
 export const SESSION_MESSAGE_DEADLINE_MS = 25_000
 
+/** What the route answers: a status and a JSON body. */
+export interface MessageRouteAnswer { status: number; body: MessageReply | { error: 'fleet_timeout'; message: string } }
+
+/**
+ * INCIDENTE.SERVER 06/12 — runs `send` (deps construction included) under the deadline. Past it the answer is 504
+ * `fleet_timeout` with the sentence that says the message MAY still land; the timer is always cleared. Pure of the
+ * route so the whole contract is testable with a short deadline.
+ */
+export async function answerWithinDeadline(send: () => Promise<MessageReply>, deadlineMs: number = SESSION_MESSAGE_DEADLINE_MS): Promise<MessageRouteAnswer> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<null>(r => { timer = setTimeout(() => r(null), deadlineMs) })
+  const out = await Promise.race([send(), late]).finally(() => clearTimeout(timer))
+  if (out === null) {
+    return { status: 504, body: { error: 'fleet_timeout', message: `The session fleet did not answer within ${Math.round(deadlineMs / 1000)} s. The message may still be delivered: check the target before sending it again.` } }
+  }
+  return { status: messageStatus(out), body: out }
+}
+
 export interface MessageRequest {
   /** The target: managed id, conversation id, exact title or unique id prefix. */
   to: string
