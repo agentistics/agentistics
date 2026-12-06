@@ -845,6 +845,56 @@ describe('withStructured — fallback', () => {
     } finally { setSystemTime(); __setProviderEnvSource(undefined) }
   })
 
+  // INCIDENTE.P3 — `reattach()` bounds its own provider calls: a hung `onEnded` / `structured()` must not keep it pending.
+  function hangDurable(opts: { dead?: string[]; alive?: string[]; log: string[]; replays?: string[] }) {
+    return {
+      dead: () => opts.dead ?? [], endedAt: () => '2026-12-06T00:00:00Z', alive: () => opts.alive ?? [], isAlive: () => true, lastActivityMs: () => 0,
+      saved: (id: string) => ({ harness: 'gemini', backend: { cwd: '/w' }, spawn: { harness: 'gemini', cwd: '/w' }, id }),
+      replay: (id: string) => { opts.replays?.push(id); return { bind: () => {}, done: Promise.resolve({ ok: true }), detach: () => {} } },
+      markEnding: (id: string) => { opts.log.push(`markEnding:${id}`) },
+      terminate: async (id: string) => { opts.log.push(`terminate:${id}`); return true },
+      remove: (id: string) => { opts.log.push(`remove:${id}`) },
+    } as unknown as NonNullable<StructuredProvider['durable']>
+  }
+
+  test('an onEnded that never resolves does not hold reattach(), the other dead ids, or the live re-attaches', async () => {
+    const log: string[] = []
+    const replays: string[] = []
+    const durable = hangDurable({ dead: ['d-stuck', 'd-ok'], alive: ['m-1'], log, replays })
+    const eng = fakeEngine({ harnesses: ['gemini'] })
+    const b = withStructured(fakeBase(), provider(eng.reg, {
+      durable, reattachDeadlineMs: 50, reattachListWaitMs: 20,
+      onEnded: (id: string) => (id === 'd-stuck' ? new Promise(() => {}) : Promise.resolve(true)),
+    } as Partial<StructuredProvider>))
+    const t0 = Date.now()
+    await b.reattach!()
+    expect(Date.now() - t0).toBeLessThan(1500)
+    expect(log).toContain('remove:d-ok') // independent of the stuck one
+    expect(log).not.toContain('remove:d-stuck') // not handed over: kept, tried next window
+    expect(replays).toContain('m-1') // the live re-attach still ran
+    expect(log.filter(l => l.startsWith('terminate') || l.startsWith('markEnding'))).toEqual([])
+  })
+
+  test('a structured() that never resolves ends reattach() on the deadline and touches no child; the next window retries', async () => {
+    const log: string[] = []
+    const replays: string[] = []
+    const durable = hangDurable({ alive: ['m-1', 'm-2'], log, replays })
+    const eng = fakeEngine({ harnesses: ['gemini'] })
+    let hang = true
+    const b = withStructured(fakeBase(), provider(eng.reg, {
+      durable, reattachDeadlineMs: 50, reattachListWaitMs: 20,
+      structured: () => (hang ? new Promise(() => {}) : Promise.resolve(eng.reg)),
+    } as Partial<StructuredProvider>))
+    const t0 = Date.now()
+    await b.reattach!()
+    expect(Date.now() - t0).toBeLessThan(1500)
+    expect(replays).toEqual([]) // nobody was re-attached, nobody given up on
+    expect(log).toEqual([]) // no kill, no terminate, no remove
+    hang = false
+    await b.reattach!()
+    expect(replays.sort()).toEqual(['m-1', 'm-2'])
+  })
+
   test('an engine that failed to load retries and opens terminal with a record; a community build opens normally', async () => {
     for (const [reason, refused] of [['load-failed', true], ['api-mismatch', true], ['community-build', false], ['disabled', false], [null, false]] as const) {
       const base = fakeBase()
