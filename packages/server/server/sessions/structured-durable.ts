@@ -632,6 +632,12 @@ export function durableStore(root: string, relay: RelayCommand = relayCommand())
       // The live generation's connection state (the last one, when its child still runs).
       let pendingWrites = 0
       let afterReplay: () => void = () => {}
+      /**
+       * INCIDENTE.SERVER 06/12 — set by `detach()` and never cleared. An ABANDONED re-attach leaves the child running, so
+       * nothing the late driver does afterwards may reach it: a launch that lands after the detach gets an inert pipe
+       * (no relay connection, never a NEW child), and a `kill` from the driver's own `dispose()` has nowhere to go.
+       */
+      let abandoned = false
 
       const apply = async (c: ReplayCall): Promise<void> => {
         await Promise.race([sessionReady, sleep(5000)])
@@ -767,6 +773,7 @@ export function durableStore(root: string, relay: RelayCommand = relayCommand())
             // A write past the record of a child that is gone reached nobody the first time either.
           },
           kill: () => {
+            if (abandoned) return // detached from a live child: a dispose() after the abandonment must not end it
             gen.killedByDriver = true
             if (!conn) return // that child is gone: the original's kill already ended it
             gen.killed = true
@@ -781,7 +788,7 @@ export function durableStore(root: string, relay: RelayCommand = relayCommand())
       const t: ReplayTransport = {
         delivered: () => launched[launched.length - 1]?.lines.delivered() ?? 0,
         record: recorder(id, () => Math.max(0, launched.length - 1), () => launched[launched.length - 1]?.lines.delivered() ?? 0, () => Date.now()),
-        detach: () => { for (const g of launched) g.detach() },
+        detach: () => { abandoned = true; for (const g of launched) g.detach() },
         bind(s) { session = s; bound() },
         done,
         replaying: () => replaying,
@@ -790,6 +797,12 @@ export function durableStore(root: string, relay: RelayCommand = relayCommand())
         launch(bin, args, cwd, env): StructuredPipe {
           const k = launched.length
           const spec = specOf(bin, args, cwd, env, savedSpawn?.backend?.unsetEnv)
+          if (abandoned) {
+            const lines = pacedLines(callClock)
+            lines.end()
+            launched.push({ lines, killed: false, ended: true, gone: Promise.resolve(), killedByDriver: false, detach() {} })
+            return { source: { [Symbol.asyncIterator]: () => lines.iterate() }, write() {}, kill() {}, exited: Promise.resolve(null), now: () => Date.now() }
+          }
           if (k < n) {
             const { gen, pipe } = replayGeneration(k, spec)
             launched.push(gen)

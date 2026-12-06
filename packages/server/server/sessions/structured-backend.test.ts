@@ -4,7 +4,7 @@
  * mid-life is resumed in tmux by conversation id), answering through the driver (no keystroke), and the
  * session's own chat channel. A5.4's ACP scenarios stay in `acp-backend.test.ts`, run through this module.
  */
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, setSystemTime, test } from 'bun:test'
 import { join } from 'node:path'
 import { featureOn } from '@agentistics/core'
 import { controlStrings } from '@agentistics/tui/control/i18n'
@@ -762,6 +762,44 @@ describe('withStructured — fallback', () => {
     expect(Date.now() - t1).toBeLessThan(200)
     await new Promise(r => setTimeout(r, 30))
     expect(outcomes).toHaveLength(1)
+  })
+
+  // INCIDENTE.SERVER 06/12 (2b) — retry after the abandonment on a FAKE clock, and an act arriving mid-wait.
+  test('an abandoned re-attach is retried only after the retry window, and an act during the short list() does not hang', async () => {
+    const req = web('gemini')
+    const ends: string[] = []
+    let replays = 0
+    const never = new Promise<{ ok: true }>(() => {})
+    const durable = {
+      dead: () => [], alive: () => ['m-1'], isAlive: () => true, lastActivityMs: () => 0,
+      saved: () => ({ harness: 'gemini', backend: { cwd: '/w', structured: req.structured }, spawn: structuredSpawnOf(req, 'gemini') }),
+      replay: () => { replays++; return { bind: () => {}, done: never, detach: () => {} } },
+      markEnding: (id: string) => { ends.push(`markEnding:${id}`) },
+      terminate: async (id: string) => { ends.push(`terminate:${id}`); return true },
+      remove: (id: string) => { ends.push(`remove:${id}`) },
+    } as unknown as NonNullable<StructuredProvider['durable']>
+    const base = fakeBase()
+    const b = withStructured(base, provider(fakeEngine().reg, { durable, reattachDeadlineMs: 40, reattachListWaitMs: 20 }))
+    const real = Date.now()
+    try {
+      const boot = b.reattach!()
+      // An act and a poll that arrive while the replay is stuck answer at once.
+      const t0 = Date.now()
+      const [sent, rows] = await Promise.all([b.sendText('m-1', 'hello'), b.list()])
+      expect(Date.now() - t0).toBeLessThan(1000)
+      expect(sent).toBe(true)
+      expect(rows.find(r => r.id === 'm-1')?.alive).toBe(true)
+      await boot
+      expect(replays).toBe(1)
+      // 59 s later: still waiting its turn. 61 s later: tried again. The clock is faked, never slept.
+      setSystemTime(new Date(real + 59_000))
+      await b.reattach!()
+      expect(replays).toBe(1)
+      setSystemTime(new Date(real + 61_000))
+      await b.reattach!()
+      expect(replays).toBe(2)
+      expect(ends).toEqual([]) // a live child is never ended by an abandonment
+    } finally { setSystemTime() }
   })
 
   test('an engine that failed to load retries and opens terminal with a record; a community build opens normally', async () => {
