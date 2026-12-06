@@ -29,6 +29,31 @@ export const isMessageKind = (v: unknown): v is MessageKind => (MESSAGE_KINDS as
 
 /** One message per (sender → target) pair per window. */
 export const MESSAGE_MIN_GAP_MS = 2000
+/**
+ * INCIDENTE.SERVER 06/12 — the route answers 504 `fleet_timeout` past this, never a hung request (the MCP client gives up at ~60 s).
+ * CAVEAT: a 504 does NOT cancel the send. The delivery keeps running after the answer, so the message may still land;
+ * a caller that retries on 504 can deliver it TWICE. There is no idempotent send id yet (not cheap: it needs a
+ * dedupe store keyed by sender+id), so callers should check the target's conversation before repeating.
+ */
+export const SESSION_MESSAGE_DEADLINE_MS = 25_000
+
+/** What the route answers: a status and a JSON body. */
+export interface MessageRouteAnswer { status: number; body: MessageReply | { error: 'fleet_timeout'; message: string } }
+
+/**
+ * INCIDENTE.SERVER 06/12 — runs `send` (deps construction included) under the deadline. Past it the answer is 504
+ * `fleet_timeout` with the sentence that says the message MAY still land; the timer is always cleared. Pure of the
+ * route so the whole contract is testable with a short deadline.
+ */
+export async function answerWithinDeadline(send: () => Promise<MessageReply>, deadlineMs: number = SESSION_MESSAGE_DEADLINE_MS): Promise<MessageRouteAnswer> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<null>(r => { timer = setTimeout(() => r(null), deadlineMs) })
+  const out = await Promise.race([send(), late]).finally(() => clearTimeout(timer))
+  if (out === null) {
+    return { status: 504, body: { error: 'fleet_timeout', message: `The session fleet did not answer within ${Math.round(deadlineMs / 1000)} s. The message may still be delivered: check the target before sending it again.` } }
+  }
+  return { status: messageStatus(out), body: out }
+}
 
 export interface MessageRequest {
   /** The target: managed id, conversation id, exact title or unique id prefix. */

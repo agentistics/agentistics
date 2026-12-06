@@ -4,7 +4,7 @@
  * mid-life is resumed in tmux by conversation id), answering through the driver (no keystroke), and the
  * session's own chat channel. A5.4's ACP scenarios stay in `acp-backend.test.ts`, run through this module.
  */
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, setSystemTime, test } from 'bun:test'
 import { join } from 'node:path'
 import { featureOn } from '@agentistics/core'
 import { controlStrings } from '@agentistics/tui/control/i18n'
@@ -18,6 +18,7 @@ import { answerFits, structuredRegistry, stubDriver } from '@agentistics/engine-
 import { acpAsStructured, recordingSession, structuredSpawnOf, withStructured, type StructuredProvider } from './structured-backend'
 import { SessionNotice, sessionActionError } from './action-error'
 import { withProvisionTrace } from './provision-trace'
+import { __setProviderEnvSource } from './harness-provider-env'
 import { isReplayCall } from './structured-replay'
 import { HERMES_STRUCTURED_ONLY_NOTICE, STRUCTURED_ROUTE_OFF, answerStructured, ownerStructuredIntent, reopenOrigin, routableDriver, routeSpawn, spawnOriginOf, structuredIntentOf } from './structured-route'
 import type { BackendSpawn, SessionBackend } from './types'
@@ -723,6 +724,125 @@ describe('withStructured — fallback', () => {
     await b.reattach()
     expect(reasons).toHaveLength(2)
     for (const reason of reasons) { expect(reason).not.toContain('abcdefghijklmnopqrstuvwxyz123456'); expect(reason).toContain('[REDACTED]') }
+  })
+
+  // INCIDENTE.SERVER 06/12 — a re-attach whose replay never finishes used to hang EVERY fleet poll for the
+  // life of the server (`list()` awaited it with no bound), and with it /api/fleet, session messages and
+  // `fleet act`. The poll must answer within the list wait, the live child must NOT be ended, and the
+  // stuck id is not retried on the very next poll.
+  test('a re-attach that never finishes neither hangs list() nor ends the live child', async () => {
+    const req = web('gemini')
+    const ends: string[] = []
+    const detached: string[] = []
+    const never = new Promise<{ ok: true }>(() => {})
+    const durable = {
+      dead: () => [], alive: () => ['m-1'], isAlive: () => true, lastActivityMs: () => 0,
+      saved: () => ({ harness: 'gemini', backend: { cwd: '/w', structured: req.structured }, spawn: structuredSpawnOf(req, 'gemini') }),
+      replay: () => ({ bind: () => {}, done: never, detach: () => { detached.push('m-1') } }),
+      markEnding: (id: string) => { ends.push(`markEnding:${id}`) },
+      terminate: async (id: string) => { ends.push(`terminate:${id}`); return true },
+      remove: (id: string) => { ends.push(`remove:${id}`) },
+    } as unknown as NonNullable<StructuredProvider['durable']>
+    const outcomes: Array<{ ok: boolean }> = []
+    const b = withStructured(fakeBase(), provider(fakeEngine().reg, {
+      durable, reattachDeadlineMs: 60, reattachListWaitMs: 20, onReattach: (_id, o) => outcomes.push(o),
+    }))
+    const boot = b.reattach!()
+    const t0 = Date.now()
+    const rows = await b.list()
+    expect(Date.now() - t0).toBeLessThan(1000)
+    // Not adopted yet, but RUNNING: listed alive, never as lost.
+    expect(rows.find(r => r.id === 'm-1')?.alive).toBe(true)
+    await boot
+    expect(outcomes).toEqual([expect.objectContaining({ ok: false, resumed: false })])
+    expect(detached).toEqual(['m-1'])
+    expect(ends).toEqual([]) // never terminated, never marked ending, never removed
+    // The next poll answers at once and does not start the stuck replay again.
+    const t1 = Date.now()
+    expect((await b.list()).find(r => r.id === 'm-1')?.alive).toBe(true)
+    expect(Date.now() - t1).toBeLessThan(200)
+    await new Promise(r => setTimeout(r, 30))
+    expect(outcomes).toHaveLength(1)
+  })
+
+  // INCIDENTE.SERVER 06/12 (2b) — retry after the abandonment on a FAKE clock, and an act arriving mid-wait.
+  test('an abandoned re-attach is retried only after the retry window, and an act during the short list() does not hang', async () => {
+    const req = web('gemini')
+    const ends: string[] = []
+    let replays = 0
+    const never = new Promise<{ ok: true }>(() => {})
+    const durable = {
+      dead: () => [], alive: () => ['m-1'], isAlive: () => true, lastActivityMs: () => 0,
+      saved: () => ({ harness: 'gemini', backend: { cwd: '/w', structured: req.structured }, spawn: structuredSpawnOf(req, 'gemini') }),
+      replay: () => { replays++; return { bind: () => {}, done: never, detach: () => {} } },
+      markEnding: (id: string) => { ends.push(`markEnding:${id}`) },
+      terminate: async (id: string) => { ends.push(`terminate:${id}`); return true },
+      remove: (id: string) => { ends.push(`remove:${id}`) },
+    } as unknown as NonNullable<StructuredProvider['durable']>
+    const base = fakeBase()
+    const b = withStructured(base, provider(fakeEngine().reg, { durable, reattachDeadlineMs: 40, reattachListWaitMs: 20 }))
+    const real = Date.now()
+    try {
+      const boot = b.reattach!()
+      // An act and a poll that arrive while the replay is stuck answer at once.
+      const t0 = Date.now()
+      const [sent, rows] = await Promise.all([b.sendText('m-1', 'hello'), b.list()])
+      expect(Date.now() - t0).toBeLessThan(1000)
+      expect(sent).toBe(true)
+      expect(rows.find(r => r.id === 'm-1')?.alive).toBe(true)
+      await boot
+      expect(replays).toBe(1)
+      // 59 s later: still waiting its turn. 61 s later: tried again. The clock is faked, never slept.
+      setSystemTime(new Date(real + 59_000))
+      await b.reattach!()
+      expect(replays).toBe(1)
+      setSystemTime(new Date(real + 61_000))
+      await b.reattach!()
+      expect(replays).toBe(2)
+      expect(ends).toEqual([]) // a live child is never ended by an abandonment
+    } finally { setSystemTime() }
+  })
+
+  // INCIDENTE.SERVER 06/12 (r3, P2) — the provider-env preparation (OpenCode/Hermes read state and open secrets) is part
+  // of the SAME budget: one that never resolves abandons the re-attach inside the deadline, and `reattaching` settles.
+  test('a provider-env preparation that never resolves abandons the re-attach within the deadline, and the retry becomes eligible', async () => {
+    const req = web('opencode')
+    const ends: string[] = []
+    const detached: string[] = []
+    let replays = 0
+    const durable = {
+      dead: () => [], alive: () => ['m-1'], isAlive: () => true, lastActivityMs: () => 0,
+      saved: () => ({ harness: 'opencode', backend: { cwd: '/w', structured: req.structured }, spawn: structuredSpawnOf(req, 'opencode') }),
+      replay: () => { replays++; return { bind: () => {}, done: new Promise(() => {}), detach: () => { detached.push('m-1') } } },
+      markEnding: (id: string) => { ends.push(`markEnding:${id}`) },
+      terminate: async (id: string) => { ends.push(`terminate:${id}`); return true },
+      remove: (id: string) => { ends.push(`remove:${id}`) },
+    } as unknown as NonNullable<StructuredProvider['durable']>
+    const eng = fakeEngine({ harnesses: ['opencode'] })
+    let started = 0
+    const start = eng.reg.start.bind(eng.reg)
+    eng.reg.start = async r => { started++; return start(r) }
+    const outcomes: Array<{ ok: boolean }> = []
+    __setProviderEnvSource(() => new Promise(() => {})) // spawnEnv never answers
+    const real = Date.now()
+    try {
+      const b = withStructured(fakeBase(), provider(eng.reg, { durable, reattachDeadlineMs: 50, reattachListWaitMs: 20, onReattach: (_id, o) => outcomes.push(o) }))
+      const t0 = Date.now()
+      await b.reattach!() // `reattaching` itself must settle
+      expect(Date.now() - t0).toBeLessThan(1500)
+      expect(outcomes).toEqual([expect.objectContaining({ ok: false, resumed: false })])
+      expect(detached).toEqual(['m-1'])
+      expect(started).toBe(0) // the driver was never started behind the stuck preparation
+      expect(ends).toEqual([]) // the live child is never ended
+      expect((await b.list()).find(r => r.id === 'm-1')?.alive).toBe(true)
+      // Fake clock: still waiting its turn at +59 s, eligible again at +61 s.
+      setSystemTime(new Date(real + 59_000))
+      await b.reattach!()
+      expect(replays).toBe(1)
+      setSystemTime(new Date(real + 61_000))
+      await b.reattach!()
+      expect(replays).toBe(2)
+    } finally { setSystemTime(); __setProviderEnvSource(undefined) }
   })
 
   test('an engine that failed to load retries and opens terminal with a record; a community build opens normally', async () => {

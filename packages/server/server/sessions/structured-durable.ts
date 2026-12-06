@@ -147,7 +147,8 @@ function relayConnection(sockPath: string, from: number, on: {
       if (ok) break
       await sleep(CONNECT_STEP_MS)
     }
-    if (!sock || closed) { if (!closed) finish(null); return }
+    // Detached while the connect was in flight: the socket that landed is dropped, not left holding the relay's client slot.
+    if (!sock || closed) { if (closed) (sock as Socket | null)?.destroy(); if (!closed) finish(null); return }
     const s: Socket = sock
     s.setEncoding('utf8')
     let buf = ''
@@ -440,6 +441,8 @@ export function durableStore(root: string, relay: RelayCommand = relayCommand())
     const gen: Generation = {
       lines, killed: false, ended: false, gone, killedByDriver: false,
       detach() { detached = true; conn?.detach() },
+      // INCIDENTE.SERVER 06/12 — an abandoned replay settles what THIS side waits on, and tells the child nothing.
+      abandon() { detached = true; conn?.detach(); gen.ended = true; lines.end(); exitResolve(null); goneResolve() },
     }
     const end = (c: number | null) => { clearComposing(id); gen.ended = true; lines.end(); exitResolve(c); goneResolve() }
     // The account this session runs on (ManagedSession.accountId): looked up once, and only
@@ -471,6 +474,8 @@ export function durableStore(root: string, relay: RelayCommand = relayCommand())
         kill: () => {
           gen.killed = true
           gen.killedByDriver = true
+          // Detached (a server going away, an abandoned re-attach): this side no longer speaks for the child.
+          if (detached) return
           markKilled(dir)
           if (conn) conn.kill(); else held.push(c => c.kill())
         },
@@ -632,9 +637,26 @@ export function durableStore(root: string, relay: RelayCommand = relayCommand())
       // The live generation's connection state (the last one, when its child still runs).
       let pendingWrites = 0
       let afterReplay: () => void = () => {}
+      /**
+       * INCIDENTE.SERVER 06/12 — set by `detach()` and never cleared. An ABANDONED re-attach leaves the child running, so
+       * nothing the late driver does afterwards may reach it: a launch that lands after the detach gets an inert pipe
+       * (no relay connection, never a NEW child), and a `kill` from the driver's own `dispose()` has nowhere to go.
+       */
+      let abandoned = false
+      /** The replay finished faithfully: from then on a detach is the ordinary "server going away" one. */
+      let completed = false
+      /** Settles when the abandonment cancels the replay, so every wait in it ends at once. */
+      let cancel!: () => void
+      const cancelled = new Promise<void>(r => { cancel = r })
+      /** A sleep the abandonment cuts short (and whose timer it clears): nothing keeps ticking afterwards. */
+      const nap = (ms: number): Promise<void> => new Promise<void>(res => {
+        const timer = setTimeout(res, ms)
+        void cancelled.then(() => { clearTimeout(timer); res() })
+      })
 
       const apply = async (c: ReplayCall): Promise<void> => {
-        await Promise.race([sessionReady, sleep(5000)])
+        await Promise.race([sessionReady, nap(5000)])
+        if (failed) return
         if (!session) { fail('the session was not ready for a recorded call'); return }
         callClock = c.t
         launched[launched.length - 1]?.lines.setClock(c.t)
@@ -661,7 +683,7 @@ export function durableStore(root: string, relay: RelayCommand = relayCommand())
         for (let g = 0; g <= lastG; g++) {
           const mine = calls.filter(c => genOf(c) === g)
           let applied = 0
-          const applyAt = async (k: number) => { for (const c of mine) if (c.at === k) { applied++; await apply(c); await immediate() } }
+          const applyAt = async (k: number) => { for (const c of mine) if (c.at === k && !failed) { applied++; await apply(c); await immediate() } }
           // Generation 0 is running when the replay starts; a later one is launched BY one of the calls
           // made with nothing yet read from it (the prompt after a cancel), so those come first.
           if (g === 0) await immediate()
@@ -678,6 +700,7 @@ export function durableStore(root: string, relay: RelayCommand = relayCommand())
             // Hand the line over and let the driver finish with it before the next call or line.
             await immediate()
             while (gen.lines.delivered() < k + 1 && !gen.lines.closed() && !failed) await immediate()
+            if (failed) return
             await immediate()
             await applyAt(k + 1)
             if (failed) return
@@ -686,11 +709,12 @@ export function durableStore(root: string, relay: RelayCommand = relayCommand())
           // A child that is gone ends here, with its recorded code: the driver sees it as it did first.
           if (!recs[g]!.live) { gen.lines.end(); gen.resolveExit?.(recs[g]!.exit?.code ?? null) }
         }
+        if (failed) return
         await immediate()
         await immediate()
         // A relay acknowledgement is the delivery check for writes beyond our stale snapshot.
         const deadline = Date.now() + 5000
-        while (pendingWrites > 0 && !failed && Date.now() < deadline) await sleep(5)
+        while (pendingWrites > 0 && !failed && Date.now() < deadline) await nap(5)
         if (failed) return
         if (pendingWrites > 0) { fail('the relay did not acknowledge replayed input'); return }
         replaying = false
@@ -700,6 +724,7 @@ export function durableStore(root: string, relay: RelayCommand = relayCommand())
           // The children the original ended on purpose, and only those (a kill is a write too).
           if (r.killed !== (launched[k]?.killedByDriver ?? false) && !(r.live && !r.killed)) { fail(`the re-created driver ${r.killed ? 'did not end' : 'ended'} child ${k + 1} unlike the original`); return }
         }
+        completed = true
         doneResolve({ ok: true })
         afterReplay()
       }
@@ -719,6 +744,8 @@ export function durableStore(root: string, relay: RelayCommand = relayCommand())
         const gen: Generation & { resolveExit?: (c: number | null) => void } = {
           lines, killed: r.killed, ended: !r.live, gone, killedByDriver: false,
           detach() { conn?.detach() },
+          // INCIDENTE.SERVER 06/12 — the abandoned replay's source, exit and gone settle locally; the child hears nothing.
+          abandon() { conn?.detach(); gen.ended = true; lines.end(); exitResolve(null); goneResolve() },
         }
         if (!r.live) {
           goneResolve()
@@ -767,6 +794,7 @@ export function durableStore(root: string, relay: RelayCommand = relayCommand())
             // A write past the record of a child that is gone reached nobody the first time either.
           },
           kill: () => {
+            if (abandoned) return // detached from a live child: a dispose() after the abandonment must not end it
             gen.killedByDriver = true
             if (!conn) return // that child is gone: the original's kill already ended it
             gen.killed = true
@@ -781,7 +809,15 @@ export function durableStore(root: string, relay: RelayCommand = relayCommand())
       const t: ReplayTransport = {
         delivered: () => launched[launched.length - 1]?.lines.delivered() ?? 0,
         record: recorder(id, () => Math.max(0, launched.length - 1), () => launched[launched.length - 1]?.lines.delivered() ?? 0, () => Date.now()),
-        detach: () => { for (const g of launched) g.detach() },
+        detach: () => {
+          abandoned = true
+          if (completed) { for (const g of launched) g.detach(); return }
+          // An ABANDONED replay is cancelled and settled here, on this side only: its loops end, its sources end, its
+          // `done`/`exited`/`gone` resolve — and nothing is sent to the child (no kill, no write, no terminate).
+          fail('the re-attach was abandoned')
+          cancel()
+          for (const g of launched) g.abandon()
+        },
         bind(s) { session = s; bound() },
         done,
         replaying: () => replaying,
@@ -790,6 +826,12 @@ export function durableStore(root: string, relay: RelayCommand = relayCommand())
         launch(bin, args, cwd, env): StructuredPipe {
           const k = launched.length
           const spec = specOf(bin, args, cwd, env, savedSpawn?.backend?.unsetEnv)
+          if (abandoned) {
+            const lines = pacedLines(callClock)
+            lines.end()
+            launched.push({ lines, killed: false, ended: true, gone: Promise.resolve(), killedByDriver: false, detach() {}, abandon() {} })
+            return { source: { [Symbol.asyncIterator]: () => lines.iterate() }, write() {}, kill() {}, exited: Promise.resolve(null), now: () => Date.now() }
+          }
           if (k < n) {
             const { gen, pipe } = replayGeneration(k, spec)
             launched.push(gen)
@@ -821,6 +863,8 @@ interface Generation {
   /** Settles once its child is gone: the next child starts only then. */
   gone: Promise<void>
   detach(): void
+  /** An abandoned replay: detach AND settle `lines`/exit/`gone` locally, without telling the child anything. */
+  abandon(): void
 }
 
 /** The generation a recorded call was made on (calls recorded before generations carry none: 0). */
