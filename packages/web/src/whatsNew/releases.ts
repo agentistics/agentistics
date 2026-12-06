@@ -23,6 +23,9 @@ export const RELEASES: Record<string, ReleaseNotes> = {
   '2.253.1': {
     features: [],
     fixes: [{
+      pt: 'Ao criar uma sessão do OpenCode, cada provedor que você configurou (por exemplo o DeepSeek) aparece como uma conta: escolha-o e a sessão usa a sua chave e só os modelos dele.',
+      en: 'When creating an OpenCode session, each provider you configured (DeepSeek, for example) shows up as an account: pick it and the session uses your key and only its models.',
+    }, {
       pt: 'O seletor de habilidades ganhou capas de verdade: imagem ou vídeo curto sem som, com imagem parada no celular ou quando o movimento reduzido está ligado.',
       en: 'The skill picker now has real covers: an image or a short silent video, a still image on phones or when reduced motion is on.',
     }, {
