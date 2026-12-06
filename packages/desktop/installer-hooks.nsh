@@ -10,5 +10,10 @@
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
+  ; Anonymous goodbye (POST /v1/bye {id, reason:"uninstall"}), best effort: the command has its own 3 s network timeout,
+  ; swallows every failure and prints nothing, and the exit code is ignored, so an offline machine uninstalls normally.
+  ; It must run BEFORE the taskkill below, while the sidecar is still on disk.
+  nsExec::Exec '"$INSTDIR\agentop.exe" telemetry-bye'
+  Pop $0
   nsExec::Exec 'taskkill /F /IM agentop.exe /T'
 !macroend
