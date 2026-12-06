@@ -7,6 +7,8 @@
 import { readJsonLimited } from './limits'
 import { handleOpencodeAuthRequest } from './opencode-auth-web'
 import { opencodeUsage, setOpencodePlan } from './opencode-usage'
+import { opencodeBalances } from './provider-balance'
+import { authDir, readAuth } from './opencode-auth'
 
 export async function handleOpencodeRequest(req: Request, headers: Record<string, string> = {}): Promise<Response> {
   const json = (body: unknown, status = 200) => Response.json(body, { status, headers })
@@ -15,6 +17,13 @@ export async function handleOpencodeRequest(req: Request, headers: Record<string
   if (path === '/api/opencode/usage') {
     if (req.method !== 'GET') return json({ error: 'Method not allowed' }, 405)
     return json(await opencodeUsage())
+  }
+  // The balance a configured provider (DeepSeek) still has, read from the provider with the key OpenCode
+  // holds. Amounts and codes only — the key never leaves `provider-balance.ts`.
+  if (path === '/api/opencode/balance') {
+    if (req.method !== 'GET') return json({ error: 'Method not allowed' }, 405)
+    const fresh = new URL(req.url).searchParams.get('fresh') === '1'
+    return json({ balances: await opencodeBalances(() => readAuth(authDir()), fresh) })
   }
   if (path === '/api/opencode/plan') {
     if (req.method !== 'PUT') return json({ error: 'Method not allowed' }, 405)
