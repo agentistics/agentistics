@@ -125,6 +125,8 @@ export function SessionActions({
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   /** `terminal` on a row that is mid-turn ends that turn, so it asks first (a idle one just switches). */
   const [confirmingTerminal, setConfirmingTerminal] = useState(false)
+  /** `structured` ends the live terminal session before resuming the conversation in the chat, so it asks first. */
+  const [confirmingStructured, setConfirmingStructured] = useState(false)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   /** The memory gate refused a fork: "Iniciar mesmo assim" is offered (behind a confirmation), and the queue entry it filed is cancelled first. */
@@ -139,7 +141,7 @@ export function SessionActions({
 
   // A different row is a different set of answers: an in-flight rename must not carry across.
   useEffect(() => {
-    setOpen(false); setAsking(null); setDraft(''); setConfirming(false); setConfirmingDelete(false); setConfirmingForget(false); setConfirmingTerminal(false); setNotice(null); setForkRefused(null); setConfirmingFork(false); setKillHeld(null)
+    setOpen(false); setAsking(null); setDraft(''); setConfirming(false); setConfirmingDelete(false); setConfirmingForget(false); setConfirmingTerminal(false); setConfirmingStructured(false); setNotice(null); setForkRefused(null); setConfirmingFork(false); setKillHeld(null)
   }, [row.id])
 
   useEffect(() => { if (asking) inputRef.current?.focus() }, [asking])
@@ -159,7 +161,7 @@ export function SessionActions({
     // step aside at once instead of sitting over it — on a phone that is the drawer covering it.
     if (action === 'kill') { setConfirming(false); setOpen(false) }
     const call = () => act({ id: row.id, action, ...(text !== undefined ? { text } : {}), ...(force ? { force: true } : {}) })
-    const out = await (action === 'resume' ? withReopening([row.id], call) : call())
+    const out = await (action === 'resume' || action === 'structured' ? withReopening([row.id], call) : call())
     setBusy(false)
     setNotice(out.message)
     // The switch to a terminal says what happened in the app's own toast — success AND refusal (a
@@ -171,14 +173,14 @@ export function SessionActions({
     if (action === 'kill' && !out.ok && out.held === true) { if (mounted.current && !heldToHost) setKillHeld(out.message); else if (!offerHeldKill({ id: row.id, message: out.message })) { setNotice(out.message); setKillHeld(null) }; return }
     if (action === 'kill' && !out.ok) pushNotification({ type: 'error', title: pt ? 'Encerrar sessão' : 'End session', message: out.message, meta: { notificationKey: `session-kill-refused:${row.id}:${crypto.randomUUID()}` } })
     if (action === 'fork' && !out.ok && out.memoryBudget === true) setForkRefused({ ...(out.queuedId ? { queuedId: out.queuedId } : {}) })
-    if (!out.ok) { setConfirmingTerminal(false); return }
-    setAsking(null); setDraft(''); setConfirming(false); setConfirmingDelete(false); setConfirmingForget(false); setConfirmingTerminal(false); setOpen(false)
+    if (!out.ok) { setConfirmingTerminal(false); setConfirmingStructured(false); return }
+    setAsking(null); setDraft(''); setConfirming(false); setConfirmingDelete(false); setConfirmingForget(false); setConfirmingTerminal(false); setConfirmingStructured(false); setOpen(false)
     // An archived or deleted session leaves the list exactly as an ended one does.
     if (action === 'kill' || action === 'forget' || action === 'archive' || action === 'delete') onGone?.()
     // A REOPEN LANDS SOMEWHERE. It mints a NEW row and retires the one it was asked about, so
     // staying put leaves the reader on a dead session with a success message over it — reported as
     // "the reopen did nothing". The server hands back the new id precisely so this can follow it.
-    if ((action === 'resume' || action === 'fork') && out.id) onOpened?.(out.id)
+    if ((action === 'resume' || action === 'fork' || action === 'structured') && out.id) onOpened?.(out.id)
   }
 
   function pick(v: FleetVerb) {
@@ -196,6 +198,7 @@ export function SessionActions({
     if (v.action === 'forget') { setConfirmingForget(true); return }
     if (v.action === 'delete') { setConfirmingDelete(true); return }
     if (v.action === 'terminal' && terminalNeedsConfirm(row.state)) { setConfirmingTerminal(true); return }
+    if (v.action === 'structured') { setConfirmingStructured(true); return }
     void run(v.action as FleetActionId)
   }
 
@@ -292,11 +295,11 @@ export function SessionActions({
             {/* THE SURFACE'S OWN CONTROLS, first: they are what the bar gave up to make room for the
                 title, and burying them under the row's verbs would make the trade a bad one. A rule
                 separates them because they act on THIS SCREEN while the verbs act on the SESSION. */}
-            {!asking && !confirming && !confirmingDelete && !confirmingTerminal && extraTop && (
+            {!asking && !confirming && !confirmingDelete && !confirmingTerminal && !confirmingStructured && extraTop && (
               <div style={{ padding: '2px 2px 6px' }}>{extraTop(() => setOpen(false))}</div>
             )}
 
-            {!asking && !confirming && !confirmingDelete && !confirmingTerminal && extra.length > 0 && (
+            {!asking && !confirming && !confirmingDelete && !confirmingTerminal && !confirmingStructured && extra.length > 0 && (
               <div style={{
                 display: 'flex', flexDirection: 'column',
                 marginBottom: 4, paddingBottom: 4, borderBottom: '1px solid var(--border-subtle)',
@@ -376,6 +379,22 @@ export function SessionActions({
                   </button>
                   <button type="button" style={{ ...primaryBtn, background: 'var(--accent-red)' }} disabled={busy} onClick={() => { void run('delete') }}>
                     {pt ? 'Apagar' : 'Delete'}
+                  </button>
+                </div>
+              </div>
+            ) : confirmingStructured ? (
+              <div role="alertdialog" aria-label={pt ? 'Voltar ao chat' : 'Back to chat'} style={{ padding: '6px 6px 4px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <span style={{ fontSize: 12.5, lineHeight: 1.45, color: 'var(--text-primary)' }}>
+                  {pt
+                    ? 'A sessão no terminal é encerrada e a conversa continua aqui no chat.'
+                    : 'The terminal session ends and the conversation continues here in the chat.'}
+                </span>
+                <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                  <button type="button" style={ghostBtn} disabled={busy} onClick={() => setConfirmingStructured(false)}>
+                    {pt ? 'Cancelar' : 'Cancel'}
+                  </button>
+                  <button type="button" style={primaryBtn} disabled={busy} onClick={() => { void run('structured') }}>
+                    {pt ? 'Voltar ao chat' : 'Back to chat'}
                   </button>
                 </div>
               </div>

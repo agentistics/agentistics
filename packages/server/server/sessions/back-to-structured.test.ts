@@ -80,6 +80,7 @@ describe('backToStructured', () => {
     try {
       const out = await createControlHost('en', NO_TERMINAL).backToStructured!(m.id)
       expect(out.ok).toBe(true)
+      expect(out.id).toBe(rec.spawned[0]!.id) // the page follows the NEW row
       expect(rec.killed).toEqual([m.id])
       expect(rec.spawned.length).toBe(1)
       expect(rec.spawned[0]!.structured).toMatchObject({ harness: 'claude', origin: 'web', resumeId: m.conversationId })
@@ -101,6 +102,7 @@ describe('backToStructured', () => {
       const out = await createControlHost('en', NO_TERMINAL).backToStructured!(m.id)
       expect(out.ok).toBe(true)
       expect(out.message).toContain('did not start')
+      expect(out.id).toBe(rec.spawned[0]!.id)
       expect(rec.spawned.length).toBe(1)
     } finally {
       for (const r of await readRegistry()) if (r.cwd === dir) await removeSession(r.id)
