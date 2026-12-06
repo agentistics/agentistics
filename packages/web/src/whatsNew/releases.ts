@@ -31,6 +31,9 @@ export const RELEASES: Record<string, ReleaseNotes> = {
     }, {
       pt: 'O envio de uso anônimo inclui o dia em andamento, atualizado de hora em hora.',
       en: 'Anonymous usage sharing now includes the current day, updated every hour.',
+    }, {
+      pt: 'OpenCode: conversas longas voltam a carregar o histórico, e quando o provedor recusa por cota o chat mostra o aviso e quando ele tenta de novo, em vez de ficar mudo.',
+      en: 'OpenCode: long conversations load their history again, and when the provider refuses for quota the chat shows it and when it will retry, instead of going silent.',
     }],
   },
   '2.253.0': {
