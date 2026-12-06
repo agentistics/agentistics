@@ -725,6 +725,45 @@ describe('withStructured — fallback', () => {
     for (const reason of reasons) { expect(reason).not.toContain('abcdefghijklmnopqrstuvwxyz123456'); expect(reason).toContain('[REDACTED]') }
   })
 
+  // INCIDENTE.SERVER 06/12 — a re-attach whose replay never finishes used to hang EVERY fleet poll for the
+  // life of the server (`list()` awaited it with no bound), and with it /api/fleet, session messages and
+  // `fleet act`. The poll must answer within the list wait, the live child must NOT be ended, and the
+  // stuck id is not retried on the very next poll.
+  test('a re-attach that never finishes neither hangs list() nor ends the live child', async () => {
+    const req = web('gemini')
+    const ends: string[] = []
+    const detached: string[] = []
+    const never = new Promise<{ ok: true }>(() => {})
+    const durable = {
+      dead: () => [], alive: () => ['m-1'], isAlive: () => true, lastActivityMs: () => 0,
+      saved: () => ({ harness: 'gemini', backend: { cwd: '/w', structured: req.structured }, spawn: structuredSpawnOf(req, 'gemini') }),
+      replay: () => ({ bind: () => {}, done: never, detach: () => { detached.push('m-1') } }),
+      markEnding: (id: string) => { ends.push(`markEnding:${id}`) },
+      terminate: async (id: string) => { ends.push(`terminate:${id}`); return true },
+      remove: (id: string) => { ends.push(`remove:${id}`) },
+    } as unknown as NonNullable<StructuredProvider['durable']>
+    const outcomes: Array<{ ok: boolean }> = []
+    const b = withStructured(fakeBase(), provider(fakeEngine().reg, {
+      durable, reattachDeadlineMs: 60, reattachListWaitMs: 20, onReattach: (_id, o) => outcomes.push(o),
+    }))
+    const boot = b.reattach!()
+    const t0 = Date.now()
+    const rows = await b.list()
+    expect(Date.now() - t0).toBeLessThan(1000)
+    // Not adopted yet, but RUNNING: listed alive, never as lost.
+    expect(rows.find(r => r.id === 'm-1')?.alive).toBe(true)
+    await boot
+    expect(outcomes).toEqual([expect.objectContaining({ ok: false, resumed: false })])
+    expect(detached).toEqual(['m-1'])
+    expect(ends).toEqual([]) // never terminated, never marked ending, never removed
+    // The next poll answers at once and does not start the stuck replay again.
+    const t1 = Date.now()
+    expect((await b.list()).find(r => r.id === 'm-1')?.alive).toBe(true)
+    expect(Date.now() - t1).toBeLessThan(200)
+    await new Promise(r => setTimeout(r, 30))
+    expect(outcomes).toHaveLength(1)
+  })
+
   test('an engine that failed to load retries and opens terminal with a record; a community build opens normally', async () => {
     for (const [reason, refused] of [['load-failed', true], ['api-mismatch', true], ['community-build', false], ['disabled', false], [null, false]] as const) {
       const base = fakeBase()

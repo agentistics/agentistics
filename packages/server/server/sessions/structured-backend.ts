@@ -120,6 +120,32 @@ export interface StructuredProvider {
   localShell?(): boolean
   /** F2.0b — a session was re-attached after a restart (or could not be), for the log. */
   onReattach?(id: string, outcome: { ok: true } | { ok: false; reason: string; resumed: boolean }): void
+  /**
+   * INCIDENTE.SERVER 06/12 — how long ONE re-attach may take (driver start + replay of the record) before it
+   * is abandoned WITHOUT ending the child. Default `REATTACH_DEADLINE_MS`. Injectable for tests.
+   */
+  reattachDeadlineMs?: number
+  /** How long `list()` waits for a re-attach in flight before answering without it. Default `REATTACH_LIST_WAIT_MS`. */
+  reattachListWaitMs?: number
+}
+
+/**
+ * INCIDENTE.SERVER 06/12 — the fleet must never wait on a re-attach without a bound. `list()` used to
+ * `await reattaching`, and a re-attach's replay (`rt.done`) had no deadline: one relay whose replay never
+ * finished hung EVERY fleet poll for the life of the server, and with it `/api/fleet`, session messages,
+ * `fleet act` and the UI ("last known list, waiting for this machine"). Measured on the incident machine: a
+ * boot whose re-attach took 28 s held the first poll for 28 s; one that never finished held it forever.
+ */
+export const REATTACH_DEADLINE_MS = 45_000
+export const REATTACH_LIST_WAIT_MS = 2_000
+/** After a re-attach is abandoned, the next try waits this long (it is retried, never forgotten). */
+export const REATTACH_RETRY_MS = 60_000
+
+/** Resolves `p`, or `null` once `ms` passed — the loser keeps running, its result is simply not waited for. */
+function withinMs<T>(p: Promise<T>, ms: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<null>(r => { timer = setTimeout(() => r(null), ms) })
+  return Promise.race([p, late]).finally(() => clearTimeout(timer))
 }
 
 /** F2.0b — what `toTerminal` did. */
@@ -540,9 +566,14 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
    */
   let adopting = false
   /** Another LIVE process drives this relay (a CLI still finishing its spawn): not ours to take. */
+  /** INCIDENTE.SERVER 06/12 — ids whose re-attach was abandoned, and when they may be tried again. */
+  const reattachRetryAt = new Map<string, number>()
   const drivenElsewhere = (id: string): boolean => {
     // A fork / reopen this very process is still starting: its relay is alive before its session is `live`.
     if (starting.has(id)) return true
+    // An abandoned re-attach waits its turn: retrying on every poll would re-run a stuck replay every 5 s.
+    const retryAt = reattachRetryAt.get(id)
+    if (retryAt !== undefined && Date.now() < retryAt) return true
     const pid = durable?.saved(id)?.driverPid
     return typeof pid === 'number' && pid !== process.pid && pidAlive(pid)
   }
@@ -566,11 +597,26 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
     }
     if (saved) await prepareHarnessProviderEnv(saved.harness, await providerEngine())
     if (!saved || !rt || !reg) { await giveUp(!reg ? 'no structured driver in this build' : 'nothing to re-attach to'); return }
-    const r = await reg.start({ ...saved.spawn, transport: rt }).catch((e: unknown) => ({ ok: false as const, reason: e instanceof Error ? e.message : 'start failed' }))
+    // A re-attach that does not finish in time is ABANDONED, never given up on: the child is alive and
+    // working, only our replay of its record is slow or stuck — ending it (giveUp terminates the relay)
+    // would kill a live session for a bookkeeping delay. It is detached, left running, listed as alive
+    // (`elsewhere`) and retried after `REATTACH_RETRY_MS`.
+    const deadline = Date.now() + (provider.reattachDeadlineMs ?? REATTACH_DEADLINE_MS)
+    const abandon = (s?: StructuredSession) => {
+      try { rt.detach() } catch { /* already gone */ }
+      try { s?.dispose() } catch { /* already gone */ }
+      reattachRetryAt.set(id, Date.now() + REATTACH_RETRY_MS)
+      provider.onReattach?.(id, { ok: false, reason: 'the re-attach did not finish in time; the session keeps running and is retried later', resumed: false })
+    }
+    const started = reg.start({ ...saved.spawn, transport: rt }).catch((e: unknown) => ({ ok: false as const, reason: e instanceof Error ? e.message : 'start failed' }))
+    const r = await withinMs(started, Math.max(0, deadline - Date.now()))
+    if (r === null) { abandon(); void started.then(late => { if (late.ok) try { late.session.dispose() } catch { /* gone */ } }); return }
     if (!r.ok) { await giveUp(r.reason); return }
     rt.bind(r.session)
-    const outcome = await rt.done
+    const outcome = await withinMs(rt.done, Math.max(0, deadline - Date.now()))
+    if (outcome === null) { abandon(r.session); return }
     if (!outcome.ok) { await giveUp(outcome.why, r.session); return }
+    reattachRetryAt.delete(id)
     const session = recordingSession(r.session, rt)
     const l: Live = { s: session, route: 'structured', createdMs: Date.now(), req, declares: reg.declares(saved.harness), reported: false, off: () => {} }
     live.set(id, l)
@@ -728,7 +774,9 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
       return result
     },
     async list() {
-      if (reattaching) await reattaching
+      // Bounded: a re-attach in flight delays the poll at most this long. What it has not adopted yet is
+      // listed below as `elsewhere` (alive) — a row the next poll completes, never a hung fleet.
+      if (reattaching) await withinMs(reattaching, provider.reattachListWaitMs ?? REATTACH_LIST_WAIT_MS)
       const rows = await base.list()
       const mine: BackendSession[] = [...live].map(([id, l]) => {
         if (l.route === 'structured') report(id, l)
