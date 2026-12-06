@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 import {
-  MESSAGE_MIN_GAP_MS, messageHeader, messageStatus, noticeThreadTitle, resetMessageRateLimit, sendSessionMessage, type MessageDeps,
+  answerWithinDeadline, SESSION_MESSAGE_DEADLINE_MS, MESSAGE_MIN_GAP_MS, messageHeader, messageStatus, noticeThreadTitle, resetMessageRateLimit, sendSessionMessage, type MessageDeps,
 } from './session-message'
 import { NOTICE_INSTRUCTION_MARK, noticeInstruction } from '@agentistics/core'
 
@@ -387,4 +387,33 @@ describe('why a message did not land is told apart, for every harness', () => {
       expect(f.comments).toHaveLength(0)
     })
   }
+})
+
+// INCIDENTE.SERVER 06/12 (r3) — a send that outlives the deadline answers 504 `fleet_timeout`, in words, and never hangs.
+describe('the route deadline', () => {
+  test('the production budget is 25 s', () => { expect(SESSION_MESSAGE_DEADLINE_MS).toBe(25_000) })
+
+  test('a send past the deadline answers 504 fleet_timeout with the "may still be delivered" sentence', async () => {
+    const t0 = Date.now()
+    const a = await answerWithinDeadline(() => new Promise(() => {}), 40)
+    expect(Date.now() - t0).toBeLessThan(1000)
+    expect(a.status).toBe(504)
+    expect(a.body).toMatchObject({ error: 'fleet_timeout' })
+    expect((a.body as { message: string }).message).toContain('may still be delivered')
+    expect((a.body as { message: string }).message).toContain('before sending it again')
+  })
+
+  test('a deps construction that hangs is inside the budget too', async () => {
+    const a = await answerWithinDeadline(async () => { await new Promise(() => {}); return sendSessionMessage(null, { to: 'x', kind: 'notice', body: 'y' }, fake().deps) }, 40)
+    expect(a.status).toBe(504)
+  })
+
+  test('a send inside the deadline keeps its own status (and the timer is cleared)', async () => {
+    const f = fake()
+    const a = await answerWithinDeadline(() => sendSessionMessage('parent-1', { to: 'child-1', kind: 'notice', body: 'hello' }, f.deps), 5_000)
+    expect(a.status).toBe(200)
+    expect(a.body).toMatchObject({ ok: true })
+    const none = await answerWithinDeadline(() => sendSessionMessage(null, { to: 'child-1', kind: 'notice', body: 'hello' }, f.deps), 5_000)
+    expect(none.status).toBe(403)
+  })
 })

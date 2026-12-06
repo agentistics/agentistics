@@ -2201,12 +2201,15 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
       const body = await req.json().catch(() => ({})) as { to?: unknown; kind?: unknown; body?: unknown; awaiting?: unknown; session?: { id?: unknown; token?: unknown } }
       const { verifySessionIdentity } = await import('./sessions/session-identity')
       const sender = body.session ? await verifySessionIdentity(body.session.id, body.session.token) : null
-      const { sendSessionMessage, defaultMessageDeps, messageStatus } = await import('./sessions/session-message')
-      const out = await sendSessionMessage(sender, {
+      const { sendSessionMessage, defaultMessageDeps, answerWithinDeadline, SESSION_MESSAGE_DEADLINE_MS } = await import('./sessions/session-message')
+      // INCIDENTE.SERVER 06/12 — never hang: a fleet that cannot answer costs a 504 in words, not a socket
+      // the caller times out on with nothing said. The send may still land after this answer.
+      const answer = await answerWithinDeadline(async () => sendSessionMessage(sender, {
         to: String(body.to ?? ''), kind: String(body.kind ?? ''), body: String(body.body ?? ''),
         ...(body.awaiting !== undefined && body.awaiting !== null ? { awaiting: body.awaiting as string } : {}),
-      }, await defaultMessageDeps())
-      return json(out, messageStatus(out))
+      }, await defaultMessageDeps()))
+      if (answer.status === 504) console.warn(`[sessions] session message to ${String(body.to ?? '')} did not finish in ${SESSION_MESSAGE_DEADLINE_MS} ms`)
+      return json(answer.body, answer.status)
     }
     // LEADER CHECK-INS — agenda state, immediate run, and the MCP report share this server store.
     if (url.pathname === '/api/checkin/defaults' && req.method === 'GET') {
