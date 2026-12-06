@@ -649,9 +649,13 @@ export function durableStore(root: string, relay: RelayCommand = relayCommand())
       let cancel!: () => void
       const cancelled = new Promise<void>(r => { cancel = r })
       /** A sleep the abandonment cuts short (and whose timer it clears): nothing keeps ticking afterwards. */
+      // ONE handler on `cancelled` (not one per nap — the ack loop sleeps ~1000 times): it flushes the pending sleeps.
+      const napping = new Set<() => void>()
+      void cancelled.then(() => { for (const wake of [...napping]) wake() })
       const nap = (ms: number): Promise<void> => new Promise<void>(res => {
-        const timer = setTimeout(res, ms)
-        void cancelled.then(() => { clearTimeout(timer); res() })
+        const wake = () => { clearTimeout(timer); napping.delete(wake); res() }
+        const timer = setTimeout(wake, ms)
+        if (abandoned) wake(); else napping.add(wake)
       })
 
       const apply = async (c: ReplayCall): Promise<void> => {

@@ -641,16 +641,31 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
       if (!durable) return Promise.resolve()
       adopting = true
       reattaching ??= (async () => {
-        for (const id of durable.dead()) {
+        // Each provider call is bounded: a hung `onEnded` or `structured()` must not keep `reattaching` pending forever.
+        const budget = provider.reattachDeadlineMs ?? REATTACH_DEADLINE_MS
+        // Dead ids are independent: one stuck `onEnded` neither holds the others nor the live re-attaches below.
+        await Promise.all(durable.dead().map(async id => {
           const endedAt = durable.endedAt?.(id)
           if (endedAt) {
-            try { if (await provider.onEnded?.(id, endedAt) === false) continue } catch { continue }
+            // A throw, a `false` or an overrun all mean "not handed over": keep the record, try again next window.
+            try {
+              const handed = await withinMs(Promise.resolve(provider.onEnded?.(id, endedAt)), budget)
+              if (handed === null || handed === false) return
+            } catch { return }
           }
           durable.remove(id)
-        }
+        }))
         const ids = durable.alive().filter(id => !live.has(id) && !drivenElsewhere(id))
         if (ids.length === 0) return
-        const reg = await provider.structured().catch(() => null)
+        // `structured()` overrunning is NOT "no driver in this build" (that would give up — and end — live sessions):
+        // skip this window entirely, touch no child, and retry on the next one.
+        // A rejection keeps its old meaning (no driver → null); only an overrun is skipped.
+        const settled = await withinMs(
+          Promise.resolve(provider.structured()).then(r => ({ reg: r }), () => ({ reg: null as EngineStructured | null })),
+          budget,
+        )
+        if (settled === null) return
+        const reg = settled.reg
         await Promise.all(ids.map(id => reattachOne(id, reg).catch(() => {})))
       })().finally(() => { reattaching = null })
       return reattaching
