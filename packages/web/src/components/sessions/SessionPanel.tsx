@@ -21,6 +21,7 @@
  * branch passes neither prop, and the header below returns.
  */
 
+import { lineStatusWord, rowLineStatusKind } from '../../lib/lineStatus'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { BellOff, ChevronDown, ChevronUp } from 'lucide-react'
 import { mutedTooltip, useSessionMuted } from '../../lib/notifyMenu'
@@ -430,7 +431,7 @@ export function SessionPanel({
             margin: '2px 0 0', fontSize: 11.5, color: 'var(--text-tertiary)',
             overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
           }}>
-            {session.stateLabel}
+            {row ? lineStatusWord(rowLineStatusKind(row), pt, row.waitingOnWorkers ?? 0) : session.stateLabel}
             {session.task ? ` · ${session.task}` : ''}
             {session.project ? ` · ${session.project}` : ''}
           </p>
