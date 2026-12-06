@@ -130,6 +130,8 @@ export interface SessionView {
   modelChoices?: { current: string | null; options: Array<{ id: string; label: string }> }
   /** F2.0b — running over its harness's protocol right now: the web offers "open in terminal". */
   structured?: true
+  /** A TUI row that began over its harness's protocol and was moved to the terminal: the web offers "back to chat". */
+  structuredBorn?: true
   /**
    * The OPTIONS that dialog is offering, when they could be read with confidence.
    *
@@ -782,6 +784,7 @@ export function buildSessionViews(o: {
       ...(o.modeChoices?.get(r.id) ? { modeChoices: o.modeChoices.get(r.id)! } : {}),
       ...(o.modelChoices?.get(r.id) ? { modelChoices: o.modelChoices.get(r.id)! } : {}),
       ...(!finished && r.status === 'running' && o.structured?.has(r.id) ? { structured: true as const } : {}),
+      ...(!finished && r.status === 'running' && !o.structured?.has(r.id) && r.managed?.structuredDriver ? { structuredBorn: true as const } : {}),
       ...(o.fell?.has(r.id) ? { fell: true as const } : {}),
       ...(r.managed?.label ? { label: r.managed.label } : {}),
       ...(r.managed?.labelSince !== undefined ? { labelSince: r.managed.labelSince } : {}),

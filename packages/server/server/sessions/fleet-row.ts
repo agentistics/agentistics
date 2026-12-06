@@ -364,6 +364,10 @@ export function fleetRow(row: ControlSession, s: ControlStrings): FleetRow {
   // key inside an attached pane, so it never needed a listed verb. The browser has no pane.
   verbs.push(interruptVerb(row, s))
   if (row.structured && row.actionable && row.harness !== 'hermes') verbs.push(terminalVerb(s))
+  // The way back: a row that went to the terminal from the chat offers the chat again (same conversation).
+  if (row.structuredBorn && !row.structured && row.actionable && row.conversationId && row.harness !== 'hermes') {
+    verbs.push({ action: 'structured' as SessionAction, label: s.sessionsBackStructured, enabled: true })
+  }
   if (row.structured && row.actionable && row.conversationId && FORK_ACTION_HARNESSES.has(row.harness)) {
     verbs.push({ action: 'fork' as SessionAction, label: s.sessionsFork, enabled: true })
   }

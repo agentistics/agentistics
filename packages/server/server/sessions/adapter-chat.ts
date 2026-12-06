@@ -569,6 +569,16 @@ function withTimeout(signal: AbortSignal | undefined, ms: number): AbortSignal {
   return signal ? AbortSignal.any([signal, t]) : t
 }
 
+/**
+ * PURE. A newest-page history read the engine could not answer (`error`) must not be the final word for a
+ * row that has a host reader: a structured → TUI hand-off answers `error` (the store the protocol wrote is
+ * held by the TUI) and the chat then printed "could not read the history" over a conversation the host's own
+ * reader serves. Paged reads (`before`/`snapshot`) keep the engine's sentence: their cursor is the engine's.
+ */
+export function historyErrorFallsToHost(read: AdapterHistoryRead, page: { before?: string; snapshot?: string }): boolean {
+  return 'payload' in read && read.payload.history?.status === 'error' && !page.before && !page.snapshot
+}
+
 /** What a history read decided: a payload to serve, or the legacy flow (`absent`, or the call threw). */
 export type AdapterHistoryRead = { payload: ChatPayload } | { legacy: 'absent' | 'failed' }
 

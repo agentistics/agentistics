@@ -107,7 +107,7 @@ const TEXT_VERBS = new Set<string>(['rename', 'note'])
 // `archive` / `delete` arrive only on a NATIVE row (the server offers them nowhere else), after `kill`
 // because both need the session ended first.
 // `terminal` (F2.0b) is offered by the server only on a row running over its harness's protocol.
-const MENU_ORDER: string[] = ['rename', 'note', 'task', 'resume', 'terminal', 'fork', 'kill', 'forget', 'archive', 'delete']
+const MENU_ORDER: string[] = ['rename', 'note', 'task', 'resume', 'terminal', 'structured', 'fork', 'kill', 'forget', 'archive', 'delete']
 
 export function SessionActions({
   row, lang, act, onGone, onOpened, extra = [], extraTop, inline = false, heldToHost = false,
