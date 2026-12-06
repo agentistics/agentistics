@@ -20,6 +20,19 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.253.1': {
+    features: [],
+    fixes: [{
+      pt: 'O seletor de habilidades ganhou capas de verdade: imagem ou vídeo curto sem som, com imagem parada no celular ou quando o movimento reduzido está ligado.',
+      en: 'The skill picker now has real covers: an image or a short silent video, a still image on phones or when reduced motion is on.',
+    }, {
+      pt: 'A habilidade de vídeo, que já foi publicada, agora aparece no seletor em vez de "em breve".',
+      en: 'The video skill, already published, now shows in the picker instead of "coming soon".',
+    }, {
+      pt: 'O envio de uso anônimo inclui o dia em andamento, atualizado de hora em hora.',
+      en: 'Anonymous usage sharing now includes the current day, updated every hour.',
+    }],
+  },
   '2.253.0': {
     features: [],
     fixes: [{
