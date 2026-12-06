@@ -18,7 +18,7 @@ import type {
 } from '@agentistics/engine-api'
 import { structuredRegistry } from '@agentistics/engine-api'
 import { withStructured, type StructuredProvider } from './structured-backend'
-import { durableStore, type DurableStore, type DurableTransport } from './structured-durable'
+import { createNap, durableStore, type DurableStore, type DurableTransport } from './structured-durable'
 import { callByKey, callsAt, isReplayCall, parseJsonl, isOutRecord, writeCheck } from './structured-replay'
 import { structuredIntentOf } from './structured-route'
 import type { BackendSpawn, SessionBackend } from './types'
@@ -784,4 +784,56 @@ describe('open in terminal, kill, and the flag', () => {
     await A.b.reattach() // nothing to take back
     expect(A.b.structuredSessions()).toHaveLength(0)
   }, 20000)
+})
+
+// INCIDENTE.P4 — the replay's abandonable sleep. Timers are observed through a spy on setTimeout/clearTimeout, so a
+// sleep that merely RESOLVES but leaves its timer ticking is caught too.
+describe('createNap — the abandonable sleep', () => {
+  // The test's own timers must not pass through the spy.
+  const realSetTimeout = globalThis.setTimeout
+  const later = (ms: number) => new Promise<void>(r => { realSetTimeout(r, ms) })
+  function spyTimers() {
+    const realSet = globalThis.setTimeout
+    const realClear = globalThis.clearTimeout
+    const live = new Set<unknown>()
+    globalThis.setTimeout = ((fn: () => void, ms?: number, ...a: unknown[]) => { const t = realSet(() => { live.delete(t); fn() }, ms, ...a); live.add(t); return t }) as unknown as typeof setTimeout
+    globalThis.clearTimeout = ((t: unknown) => { live.delete(t); realClear(t as ReturnType<typeof setTimeout>) }) as typeof clearTimeout
+    return { live, restore: () => { globalThis.setTimeout = realSet; globalThis.clearTimeout = realClear } }
+  }
+
+  test('a sleep in flight when the abandonment comes ends at once and its timer is cleared (every pending one, from ONE flush)', async () => {
+    const spy = spyTimers()
+    try {
+      const n = createNap()
+      const woke: number[] = []
+      const sleeps = [60_000, 60_000, 5].map((ms, i) => n.nap(ms).then(() => { woke.push(i) }))
+      expect(spy.live.size).toBe(3)
+      n.abandon()
+      await Promise.race([Promise.all(sleeps), later(500)])
+      expect(woke.sort()).toEqual([0, 1, 2])
+      expect(spy.live.size).toBe(0) // no 60 s timer left ticking behind the abandonment
+    } finally { spy.restore() }
+  })
+
+  test('a sleep asked for AFTER the abandonment resolves at once and never starts a timer', async () => {
+    const spy = spyTimers()
+    try {
+      const n = createNap()
+      n.abandon()
+      const t0 = Date.now()
+      const done = await Promise.race([n.nap(60_000).then(() => 'woke' as const), later(300).then(() => 'stuck' as const)])
+      expect(done).toBe('woke')
+      expect(Date.now() - t0).toBeLessThan(250)
+      expect([...spy.live].length).toBeLessThanOrEqual(0)
+    } finally { spy.restore() }
+  })
+
+  test('without an abandonment it sleeps its time and then settles, leaving nothing behind', async () => {
+    const spy = spyTimers()
+    try {
+      const n = createNap()
+      await n.nap(15)
+      expect(spy.live.size).toBe(0)
+    } finally { spy.restore() }
+  })
 })

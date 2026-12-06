@@ -645,18 +645,9 @@ export function durableStore(root: string, relay: RelayCommand = relayCommand())
       let abandoned = false
       /** The replay finished faithfully: from then on a detach is the ordinary "server going away" one. */
       let completed = false
-      /** Settles when the abandonment cancels the replay, so every wait in it ends at once. */
-      let cancel!: () => void
-      const cancelled = new Promise<void>(r => { cancel = r })
       /** A sleep the abandonment cuts short (and whose timer it clears): nothing keeps ticking afterwards. */
-      // ONE handler on `cancelled` (not one per nap — the ack loop sleeps ~1000 times): it flushes the pending sleeps.
-      const napping = new Set<() => void>()
-      void cancelled.then(() => { for (const wake of [...napping]) wake() })
-      const nap = (ms: number): Promise<void> => new Promise<void>(res => {
-        const wake = () => { clearTimeout(timer); napping.delete(wake); res() }
-        const timer = setTimeout(wake, ms)
-        if (abandoned) wake(); else napping.add(wake)
-      })
+      const napper = createNap()
+      const nap = napper.nap
 
       const apply = async (c: ReplayCall): Promise<void> => {
         await Promise.race([sessionReady, nap(5000)])
@@ -819,7 +810,7 @@ export function durableStore(root: string, relay: RelayCommand = relayCommand())
           // An ABANDONED replay is cancelled and settled here, on this side only: its loops end, its sources end, its
           // `done`/`exited`/`gone` resolve — and nothing is sent to the child (no kill, no write, no terminate).
           fail('the re-attach was abandoned')
-          cancel()
+          napper.abandon()
           for (const g of launched) g.abandon()
         },
         bind(s) { session = s; bound() },
@@ -853,6 +844,25 @@ export function durableStore(root: string, relay: RelayCommand = relayCommand())
     },
   }
   return store
+}
+
+/**
+ * INCIDENTE.P4 — the replay's abandonable sleep, on its own so its two guarantees are testable:
+ * a sleep in flight when `abandon()` is called ends at once with its timer cleared, and a sleep asked for AFTER
+ * the abandonment never starts a timer at all. ONE flush for every pending sleep (the ack loop sleeps ~1000 times).
+ */
+export function createNap(): { nap(ms: number): Promise<void>; abandon(): void } {
+  let abandoned = false
+  const napping = new Set<() => void>()
+  return {
+    nap: (ms: number) => new Promise<void>(res => {
+      if (abandoned) { res(); return }
+      const wake = () => { clearTimeout(timer); napping.delete(wake); res() }
+      const timer = setTimeout(wake, ms)
+      napping.add(wake)
+    }),
+    abandon() { abandoned = true; for (const wake of [...napping]) wake() },
+  }
 }
 
 /** One child of a session, as the transport holds it. */
