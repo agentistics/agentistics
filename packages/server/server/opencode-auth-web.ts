@@ -16,6 +16,7 @@ import { join } from 'node:path'
 import { HOME_DIR } from './config'
 import { catalogCliPath } from './model-catalog'
 import { readJsonLimited } from './limits'
+import { readOpencodeConnections, type OpencodeConnectionsEngine } from './opencode-connections'
 import {
   OPENCODE_PROVIDERS, catalogProviders, fixMisfiledGoKey, listConnected, readAuth, removeKey, saveKey,
   type OpencodeProvider,
@@ -34,7 +35,12 @@ const MESSAGES: Record<string, string> = {
   control: 'The pasted text has hidden characters — copy the key again.',
 }
 
-export async function handleOpencodeAuthRequest(req: Request, headers: Record<string, string> = {}): Promise<Response> {
+export interface OpencodeAuthDeps {
+  /** The engine's `harnessProviders` (agentistics' own provider connections), or null (community build). */
+  hp?: OpencodeConnectionsEngine | null
+}
+
+export async function handleOpencodeAuthRequest(req: Request, headers: Record<string, string> = {}, deps: OpencodeAuthDeps = {}): Promise<Response> {
   const json = (body: unknown, status = 200) => Response.json(body, { status, headers })
   const path = new URL(req.url).pathname
   const sub = path.slice('/api/opencode/auth'.length)
@@ -47,6 +53,10 @@ export async function handleOpencodeAuthRequest(req: Request, headers: Record<st
       return json({
         installed: hostWhich('opencode', { PATH: catalogCliPath() }) !== null,
         connected: listConnected(doc, labels),
+        // Providers connected in agentistics itself (HARNESS.CONFIG) and used in OpenCode: the key is sealed there
+        // and injected at spawn, so OpenCode's own file never lists them. Ids, labels and model ids only.
+        // Separate from `connected` on purpose: Settings → OpenCode can delete an `auth.json` entry, not these.
+        agentistics: await readOpencodeConnections(deps.hp ?? null),
         providers: [...OPENCODE_PROVIDERS, ...extra],
       })
     }
