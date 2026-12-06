@@ -23,6 +23,8 @@
  */
 
 import { visibleStatuses } from './statusDefaults'
+import { overdueDays } from '@agentistics/core'
+import { OverdueBadge } from './OverdueBadge'
 import { useEscapeOwner } from '../../lib/overlayStack'
 import React, { useEffect, useMemo, useState } from 'react'
 import {
@@ -191,14 +193,16 @@ function Num({ v, accent }: { v: number | null | undefined; accent?: boolean }) 
  * A CLOSED task never reads as late: the work is finished, and colouring a delivered row red says
  * something false about a thing nobody can act on any more.
  */
-function DueCell({ date, closed, nowMs }: { date: string; closed: boolean; nowMs: number }) {
-  const due = Date.parse(`${date}T23:59:59`)
-  const late = !closed && Number.isFinite(due) && due < nowMs
+function DueCell({ date, status, nowMs, lang }: { date: string; status: string; nowMs: number; lang: 'pt' | 'en' }) {
+  const late = overdueDays({ dueDate: date, status }, nowMs) > 0
   return (
-    <span style={{
-      fontSize: 11.5, fontWeight: late ? 600 : 400,
-      color: late ? 'var(--accent-red)' : 'var(--text-secondary)',
-    }}>{date}</span>
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+      <span style={{
+        fontSize: 11.5, fontWeight: late ? 600 : 400,
+        color: late ? 'var(--accent-red)' : 'var(--text-secondary)',
+      }}>{date}</span>
+      <OverdueBadge dueDate={date} status={status} nowMs={nowMs} lang={lang} />
+    </span>
   )
 }
 
@@ -278,7 +282,7 @@ function cellFor(
       />
     )
     case 'due': return row.task.dueDate
-      ? <DueCell date={row.task.dueDate} closed={row.task.status === 'done' || row.task.status === 'abandoned'} nowMs={nowMs} />
+      ? <DueCell date={row.task.dueDate} status={row.task.status} nowMs={nowMs} lang={lang} />
       : <span style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>—</span>
     case 'claim': return <ClaimCell claim={row.task.claim} nowMs={nowMs} lang={lang} />
     case 'progress': return row.counts.subtasks === 0

@@ -58,6 +58,7 @@ export interface TaskPatch {
   priority?: TaskPriority
   dueDate?: string
   dueEstimated?: boolean
+  overdueNotice?: { day: string }
   startDate?: string
   labels?: string[]
   type?: string
@@ -311,6 +312,7 @@ function sanitizeTask(raw: unknown): Task | null {
     priority: migratePriority(t.priority),
     ...(typeof t.dueDate === 'string' && t.dueDate ? { dueDate: t.dueDate } : {}),
     ...(t.dueEstimated === true && typeof t.dueDate === 'string' && t.dueDate ? { dueEstimated: true } : {}),
+    ...(overdueNoticeOf(t.overdueNotice) ? { overdueNotice: overdueNoticeOf(t.overdueNotice)! } : {}),
     ...(typeof t.startDate === 'string' && t.startDate ? { startDate: t.startDate } : {}),
     ...(Array.isArray(t.labels)
       ? { labels: t.labels.filter((v): v is string => typeof v === 'string' && v !== '') }
@@ -395,6 +397,12 @@ function sanitizeAttempt(raw: unknown): Attempt | null {
 
 function str(v: unknown): string | undefined {
   return typeof v === 'string' && v ? v : undefined
+}
+
+/** OVERDUE.REACAO: the sweep's per-day mark, only when shaped like one (the book is a hand-editable file). */
+function overdueNoticeOf(raw: unknown): { day: string } | undefined {
+  const day = (raw as { day?: unknown } | null | undefined)?.day
+  return typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day) ? { day } : undefined
 }
 
 /** A comment with no body says nothing; one with no task belongs to nothing. Both are dropped. */
@@ -504,6 +512,7 @@ function sanitizeSubtask(raw: unknown): Subtask | null {
     updatedAt: str(t.updatedAt) ?? new Date(0).toISOString(),
     ...(str(t.dueDate) ? { dueDate: str(t.dueDate)! } : {}),
     ...(t.dueEstimated === true && str(t.dueDate) ? { dueEstimated: true } : {}),
+    ...(overdueNoticeOf(t.overdueNotice) ? { overdueNotice: overdueNoticeOf(t.overdueNotice)! } : {}),
     ...(str(t.startDate) ? { startDate: str(t.startDate)! } : {}),
     ...(str(t.startedAt) ? { startedAt: str(t.startedAt)! } : {}),
     ...(str(t.deliveredAt) ? { deliveredAt: str(t.deliveredAt)! } : {}),

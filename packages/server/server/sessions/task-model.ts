@@ -339,6 +339,8 @@ export interface Task {
   dueDate?: string
   /** True when `dueDate` was ESTIMATED by the server (a session filed this without one), not typed. A typed `dueDate` replaces it and clears the flag. */
   dueEstimated?: boolean
+  /** OVERDUE.REACAO: the owner's-clock day (`yyyy-MM-dd`) the overdue sweep last reacted to this item — once per item per day. Written only by the sweep. */
+  overdueNotice?: { day: string }
   startDate?: string
   /** Free-text labels. Filtering and grouping only; they carry no rule. */
   labels?: string[]
@@ -526,6 +528,8 @@ export interface Subtask {
   dueDate?: string
   /** True when `dueDate` was ESTIMATED by the server (a session filed this without one), not typed. A typed `dueDate` replaces it and clears the flag. */
   dueEstimated?: boolean
+  /** OVERDUE.REACAO: the owner's-clock day (`yyyy-MM-dd`) the overdue sweep last reacted to this item — once per item per day. Written only by the sweep. */
+  overdueNotice?: { day: string }
   startDate?: string
   /**
    * When real work actually began on THIS piece, ISO — system-stamped, never user-editable. Stamped
