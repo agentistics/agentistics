@@ -14,8 +14,22 @@ import type { HarnessAnswer } from './wizardSteps'
 
 export const OPENCODE_HARNESS_ID = 'opencode'
 
-/** A provider with a credential, as `GET /api/opencode/auth` lists it (ids and labels only — never a key). */
-export interface OpencodeConnected { id: string; label: string }
+/**
+ * A provider with a credential, as `GET /api/opencode/auth` lists it (ids and labels only — never a key): its
+ * `connected` (OpenCode's `auth.json`) and its `agentistics` (a provider connected in agentistics and injected at
+ * spawn; `models` = what that session can run).
+ */
+export interface OpencodeConnected { id: string; label: string; models?: { id: string; label: string }[] }
+
+/** PURE. `auth.json` providers first, then agentistics connections; one entry per id, models kept from either. */
+export function unionConnected(auth: readonly OpencodeConnected[], agentistics: readonly OpencodeConnected[]): OpencodeConnected[] {
+  const out = auth.map(c => ({ ...c }))
+  for (const a of agentistics) {
+    const hit = out.find(c => c.id === a.id)
+    if (hit) { if (a.models?.length) hit.models = a.models } else out.push({ ...a })
+  }
+  return out
+}
 
 export interface OpencodeAccountOption {
   id: string
@@ -68,16 +82,21 @@ export function opencodeAccounts(
  * ANOTHER provider, leaving the model unset would start the session there — so a model becomes
  * required and the unset row stops naming a default that is not this account's.
  */
-export function withOpencodeAccount(h: HarnessAnswer, provider: string): HarnessAnswer {
+export function withOpencodeAccount(h: HarnessAnswer, provider: string, connected: readonly OpencodeConnected[] | null = null): HarnessAnswer {
   if (h.id !== OPENCODE_HARNESS_ID || !provider) return h
   const prefix = `${provider}/`
-  const models = (h.models ?? h.modelSuggestions.map(id => ({ id, label: id }))).filter(m => m.id.startsWith(prefix))
+  const listed = (h.models ?? h.modelSuggestions.map(id => ({ id, label: id }))).filter(m => m.id.startsWith(prefix))
+  // An agentistics connection's models (its whitelist, as the spawn's injected config carries it) join the list:
+  // OpenCode's own `opencode models` ran without that config and does not know them.
+  const have = new Set(listed.map(m => m.id))
+  const extra = (connected?.find(c => c.id === provider)?.models ?? []).filter(m => m.id.startsWith(prefix) && !have.has(m.id))
+  const models = [...listed, ...extra]
   const defaultHere = !!h.defaultModel && h.defaultModel.startsWith(prefix)
   const { defaultModel: _d, defaultModelStale: _s, ...rest } = h
   return {
     ...rest,
     models,
-    modelSuggestions: h.modelSuggestions.filter(id => id.startsWith(prefix)),
+    modelSuggestions: [...h.modelSuggestions.filter(id => id.startsWith(prefix)), ...extra.map(m => m.id)],
     ...(defaultHere ? { defaultModel: h.defaultModel!, ...(h.defaultModelStale ? { defaultModelStale: true } : {}) } : { modelRequired: true }),
     // No listed model for a provider the person configured: the id is typed (checked on the server).
     ...(models.length === 0 || h.modelFreeText ? { modelFreeText: true } : {}),
@@ -85,8 +104,8 @@ export function withOpencodeAccount(h: HarnessAnswer, provider: string): Harness
 }
 
 /** The model to land on when an account is picked: the default when it is this account's, else its first model. */
-export function firstModelOf(h: HarnessAnswer, provider: string): string {
-  const scoped = withOpencodeAccount(h, provider)
+export function firstModelOf(h: HarnessAnswer, provider: string, connected: readonly OpencodeConnected[] | null = null): string {
+  const scoped = withOpencodeAccount(h, provider, connected)
   if (scoped.defaultModel) return ''
   return scoped.models?.[0]?.id ?? ''
 }

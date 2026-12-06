@@ -342,8 +342,8 @@ export function NewSessionModal({
   const current = useMemo(
     () => (isNative
       ? harnesses?.find(h => h.id === NATIVE_HARNESS_ID) ?? harness
-      : isOpencode && harness ? withOpencodeAccount(harness, ocAccount) : harness),
-    [isNative, isOpencode, ocAccount, harnesses, harness],
+      : isOpencode && harness ? withOpencodeAccount(harness, ocAccount, opencodeConnected) : harness),
+    [isNative, isOpencode, ocAccount, opencodeConnected, harnesses, harness],
   )
   const wizardHarness: WizardHarness | null = useMemo(() => current ? toWizardHarness(current) : null, [current])
 
@@ -1000,7 +1000,7 @@ export function NewSessionModal({
                 onChange={id => {
                   modelPicked.current = !!id
                   setOcAccount(id)
-                  setModel(harness ? firstModelOf(harness, id) : '')
+                  setModel(harness ? firstModelOf(harness, id, opencodeConnected) : '')
                   setDirty(true)
                 }}
                 ariaLabel={pt ? 'Conta (provedor)' : 'Account (provider)'}

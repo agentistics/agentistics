@@ -10,7 +10,7 @@ export interface ProviderBalance {
   available?: boolean
   amounts: BalanceAmount[]
   at: number
-  error?: 'unauthorized' | 'unreachable' | 'bad_reply' | 'no_key'
+  error?: 'unauthorized' | 'unreachable' | 'bad_reply' | 'no_key' | 'key_unavailable'
 }
 
 export const BALANCE_POLL_MS = 60_000
@@ -20,6 +20,7 @@ const ERR = {
   unreachable: { pt: 'Não foi possível consultar o saldo agora.', en: "Couldn't read the balance right now." },
   bad_reply: { pt: 'O provedor respondeu num formato inesperado.', en: 'The provider answered in an unexpected format.' },
   no_key: { pt: 'Este provedor não tem chave de API no OpenCode.', en: 'This provider has no API key in OpenCode.' },
+  key_unavailable: { pt: 'A chave guardada no agentistics não pôde ser aberta agora (o cofre está trancado?).', en: "The key stored in agentistics couldn't be opened right now (is the vault locked?)." },
 } as const
 
 export function fmtMoney(amount: number, currency: string, pt: boolean): string {

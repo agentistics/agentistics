@@ -1167,7 +1167,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
 
     if (url.pathname.startsWith('/api/opencode/')) {
       const { handleOpencodeRequest } = await import('./opencode-web')
-      return handleOpencodeRequest(req, CORS_HEADERS)
+      return handleOpencodeRequest(req, CORS_HEADERS, { hp: engine()?.harnessProviders ?? null })
     }
 
     if (url.pathname === '/api/harness-providers' || url.pathname.startsWith('/api/harness-providers/')) {

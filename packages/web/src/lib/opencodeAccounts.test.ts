@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { firstModelOf, opencodeAccounts, providerOf, withOpencodeAccount } from './opencodeAccounts'
+import { firstModelOf, opencodeAccounts, providerOf, unionConnected, withOpencodeAccount } from './opencodeAccounts'
 import { toWizardHarness, type HarnessAnswer } from './wizardSteps'
 
 // What `opencode models` printed in a throwaway HOME whose auth.json held ONLY a fake DeepSeek key.
@@ -57,5 +57,29 @@ describe('OPENCODE.PROVEDOR-COMO-CONTA', () => {
     expect(opencodeAccounts([], null)).toEqual([])
     expect(providerOf('deepseek/deepseek-flash')).toBe('deepseek')
     expect(providerOf('bare')).toBe('')
+  })
+})
+
+describe('r2: a DeepSeek connected in agentistics (sealed, injected at spawn, no auth.json entry)', () => {
+  // `opencode models` ran without the injected config, so it lists no deepseek/* at all.
+  const NO_DS = IDS.filter(id => !id.startsWith('deepseek/'))
+  const bare = () => opencode({ modelSuggestions: NO_DS, models: NO_DS.map(id => ({ id, label: id })) })
+  const fromAgentistics = [{ id: 'deepseek', label: 'DeepSeek', models: [{ id: 'deepseek/deepseek-chat', label: 'DeepSeek Chat' }] }]
+
+  test('it is an account, and picking it offers the models its spawn will run', () => {
+    const connected = unionConnected([], fromAgentistics)
+    expect(opencodeAccounts(bare().models!, connected)[0]).toEqual({ id: 'deepseek', label: 'DeepSeek', connected: true })
+    const w = toWizardHarness(withOpencodeAccount(bare(), 'deepseek', connected))
+    expect(w.models.map(m => m.id)).toEqual(['deepseek/deepseek-chat'])
+    expect(firstModelOf(bare(), 'deepseek', connected)).toBe('deepseek/deepseek-chat')
+  })
+
+  test('the union keeps one entry per provider, auth.json first, and takes the connection\'s models', () => {
+    const u = unionConnected([{ id: 'deepseek', label: 'DeepSeek' }, { id: 'openai', label: 'OpenAI' }], fromAgentistics)
+    expect(u.map(c => c.id)).toEqual(['deepseek', 'openai'])
+    expect(u[0]!.models).toEqual(fromAgentistics[0]!.models)
+    // A model the catalogue already lists is not doubled.
+    const w = withOpencodeAccount(opencode(), 'deepseek', [{ id: 'deepseek', label: 'DeepSeek', models: [{ id: 'deepseek/deepseek-flash', label: 'x' }] }])
+    expect(w.models!.map(m => m.id)).toEqual(['deepseek/deepseek-flash', 'deepseek/deepseek-v4-pro'])
   })
 })

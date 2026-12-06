@@ -7,7 +7,9 @@
  * `{is_available, balance_infos:[{currency,total_balance,granted_balance,topped_up_balance}]}`).
  * A provider with no adapter has no balance row — never a confident zero.
  *
- * SECRETS: the key is read at call time from OpenCode's `auth.json`, sent ONLY to that provider's own
+ * SECRETS: the key is read at call time — first from the agentistics provider connection (HARNESS.CONFIG, sealed;
+ * opened through the same engine seam a spawn uses, `opencode-connections.ts`), then from OpenCode's `auth.json` —
+ * sent ONLY to that provider's own
  * endpoint, and never logged, cached, returned or written anywhere. Every error is a CODE; a reply
  * body or an exception message never reaches the caller, and `redactKey` scrubs the key out of any
  * text that might be kept, in case an upstream ever echoes it.
@@ -34,7 +36,8 @@ export interface BalanceAmount {
   toppedUp: number
 }
 
-export type BalanceError = 'unauthorized' | 'unreachable' | 'bad_reply' | 'no_key'
+/** `key_unavailable`: a sealed connection exists but its key could not be opened now (e.g. a locked vault). */
+export type BalanceError = 'unauthorized' | 'unreachable' | 'bad_reply' | 'no_key' | 'key_unavailable'
 
 export interface ProviderBalance {
   provider: string
@@ -137,19 +140,39 @@ export const BALANCE_TTL_MS = 60_000
 let memo: { at: number; value: ProviderBalance[] } | null = null
 let inflight: Promise<ProviderBalance[]> | null = null
 
-/** The connected providers that have an adapter, each with its balance. `doc` is injectable for tests. */
-export async function balancesOf(doc: AuthDoc, opts: Parameters<typeof fetchBalance>[3] = {}): Promise<ProviderBalance[]> {
-  const rows = BALANCE_ADAPTERS.filter(a => Object.prototype.hasOwnProperty.call(doc, a.provider) && doc[a.provider] && typeof doc[a.provider] === 'object')
-  return Promise.all(rows.map(a => fetchBalance(a, keyOf(doc, a.provider), a.label, opts)))
+/**
+ * The providers that have an adapter and a credential here, each with its balance. `sealed` is the agentistics
+ * connections' opened keys (`null` = a connection whose key could not be opened now); it wins over `auth.json`.
+ * A sealed key that cannot be opened and no `auth.json` key is `key_unavailable` — a sentence, never a zero.
+ */
+export async function balancesOf(doc: AuthDoc, opts: Parameters<typeof fetchBalance>[3] = {}, sealed: ReadonlyMap<string, string | null> = new Map()): Promise<ProviderBalance[]> {
+  const inAuth = (p: string) => Object.prototype.hasOwnProperty.call(doc, p) && !!doc[p] && typeof doc[p] === 'object'
+  const rows = BALANCE_ADAPTERS.filter(a => sealed.has(a.provider) || inAuth(a.provider))
+  return Promise.all(rows.map(a => {
+    const key = sealed.get(a.provider) || keyOf(doc, a.provider)
+    if (!key && sealed.has(a.provider)) return { provider: a.provider, label: a.label, amounts: [], at: (opts.now ?? Date.now)(), error: 'key_unavailable' as const }
+    return fetchBalance(a, key, a.label, opts)
+  }))
 }
 
-/** Cached for a minute (the page and the session meter poll it); `fresh` skips the cache. */
-export async function opencodeBalances(readDoc: () => Promise<AuthDoc>, fresh = false): Promise<ProviderBalance[]> {
+/** The adapters' provider ids (what `sealedKeys` is asked for). */
+export const BALANCE_PROVIDERS: readonly string[] = BALANCE_ADAPTERS.map(a => a.provider)
+
+/**
+ * Cached for a minute (the page and the session meter poll it); `fresh` skips the cache. Only the RESULT is cached
+ * (amounts and codes) — never a key. `sealedKeys` opens the agentistics connections' keys for this call only.
+ */
+export async function opencodeBalances(
+  readDoc: () => Promise<AuthDoc>,
+  fresh = false,
+  sealedKeys: (providers: readonly string[]) => Promise<ReadonlyMap<string, string | null>> = async () => new Map(),
+): Promise<ProviderBalance[]> {
   if (!fresh && memo && Date.now() - memo.at < BALANCE_TTL_MS) return memo.value
   if (inflight) return inflight
   inflight = (async () => {
     try {
-      const value = await balancesOf(await readDoc().catch(() => ({})))
+      const sealed = await sealedKeys(BALANCE_PROVIDERS).catch(() => new Map<string, string | null>())
+      const value = await balancesOf(await readDoc().catch(() => ({})), {}, sealed)
       memo = { at: Date.now(), value }
       return value
     } finally { inflight = null }
