@@ -871,7 +871,7 @@ function NayList({ lang, isMobile, sections, windows, starting, notice, unsuppor
     void onAct({ id, action: action as FleetActionId }).then(out => {
       onNotice(out.ok && action !== 'resume' ? null : out.message)
       // A reopen mints a new id; open THAT one, or the row it came from vanishes on the next poll.
-      if (out.ok && action === 'resume' && out.id) onOpen(out.id)
+      if (out.ok && (action === 'resume' || action === 'structured') && out.id) onOpen(out.id)
     })
   }
   const empty = NAY_SECTION_ORDER.every(id => sections[id].length === 0)

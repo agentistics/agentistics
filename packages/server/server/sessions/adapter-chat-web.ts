@@ -17,7 +17,7 @@ import { featureOn } from '@agentistics/core'
 import { engine } from '../engine/load'
 import { pendingRewindFor } from './rewind-pending'
 import {
-  adapterChatResponse, historyOf, pickAdapterChat, readAdapterChat, readAdapterHistory, refuseAdapter,
+  adapterChatResponse, historyErrorFallsToHost, historyOf, pickAdapterChat, readAdapterChat, readAdapterHistory, refuseAdapter,
   sameAdapterSource, searchAdapterHistory,
   type AdapterChatRow, type AdapterSearchAnswer, type AdapterSourceKind,
 } from './adapter-chat'
@@ -179,6 +179,8 @@ export async function readAdapterChatPayload(
       ...(page.snapshot ? { snapshot: page.snapshot } : {}),
       ...(page.signal ? { signal: page.signal } : {}),
     })
+    // The engine could not read it: the host's own reader answers (never the bare sentence, never refused for 5 min).
+    if (historyErrorFallsToHost(read, page)) return null
     if ('payload' in read) return read.payload
     if (read.legacy === 'failed') { refuseAdapter(row.harness ?? '', conversationId); return null }
   }
