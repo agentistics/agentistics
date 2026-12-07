@@ -7,14 +7,14 @@ import { ActionNotice } from './ActionNotice'
  * a pin is `lib/pinnedSessions.ts` (never a second store); how a state looks is `STATE_COLOR`.
  * Every status mark carries its word (`aria-label` + `title`) — colour is never the only signal.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type Ref } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import { RoleIcon } from '../nav/RoleIcon'
-import { ChevronDown, List, Moon, Pin, Plus, X } from 'lucide-react'
+import { ChevronDown, List, Pin, Plus, X } from 'lucide-react'
 import { sessionIdentityKey } from '@agentistics/core'
 import type { ControlSession } from '@agentistics/tui/control/session-fleet'
 import { STATE_COLOR } from '../../lib/sessionCardStyle'
 import { needsAttention } from '../nav/AttentionDot'
-import { getSessionRole, useSessionRole } from '../../lib/sessionRoles'
+import { useSessionRole } from '../../lib/sessionRoles'
 import { tabStripEdgeFade, tabStripFadeMask } from '../../lib/tabStripEdge'
 import { reorderByDrag, setDragPayload, readDragPayload } from '../../lib/dragReorder'
 import {
@@ -44,8 +44,6 @@ export interface SessionTabStripProps {
   active: ControlSession
   /** Go to a session (the same path the aside takes). */
   onGo: (id: string) => void
-  /** Reuse the fleet list's resume action, then follow the reopened row in this pane. */
-  onReopen: (row: ControlSession) => Promise<{ ok: boolean; message: string }>
   /** Nothing left open: leave for the overview. */
   onNone: () => void
 }
@@ -239,7 +237,7 @@ export interface TabStripViewProps {
   /** How many leading items are pinned: a hairline separates them from the rest. */
   pinnedCount?: number
   /** The list button at the start: its label, the count it shows, what else it carries. */
-  list?: { label: string; count: number; extra?: ReactNode; expanded: boolean; onToggle: (el: HTMLButtonElement) => void; buttonRef?: Ref<HTMLButtonElement> }
+  list?: { label: string; count: number; extra?: ReactNode; expanded: boolean; onToggle: (el: HTMLButtonElement) => void }
   /** A "+" after the tabs (a browser's new tab). Absent = none. */
   plus?: { label: string; onClick: () => void; disabled?: boolean }
   /** Phone tab width (see `TabProps.mobileWidth`). */
@@ -298,7 +296,6 @@ export function TabStripView({ items, activeKey, pt, stripAttr = 'data-session-t
     <div {...{ [stripAttr]: '' }} style={{ position: 'relative', flexShrink: 0, minWidth: 0, boxSizing: 'border-box', ...(mobile ? { borderBottom: '1px solid var(--border-subtle)' } : { height: TAB_STRIP_H, background: 'var(--bg-base)' }) }}>
     <div style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0, padding: 0, ...(mobile ? null : { height: TAB_STRIP_H }) }}>
       {list && <button
-        ref={list.buttonRef}
         type="button" aria-haspopup="menu" aria-expanded={list.expanded} aria-label={list.label}
         onClick={e => list.onToggle(e.currentTarget)}
         style={listBtn}
@@ -359,7 +356,7 @@ export function TabStripView({ items, activeKey, pt, stripAttr = 'data-session-t
   )
 }
 
-export function SessionTabStrip({ lang, rows, fleetReady, active, onGo, onReopen, onNone, onNoticeChange }: SessionTabStripProps) {
+export function SessionTabStrip({ lang, rows, fleetReady, active, onGo, onNone, onNoticeChange }: SessionTabStripProps) {
   const pt = lang === 'pt'
   const pane = usePaneId()
   const open = useOpenTabs()
@@ -378,14 +375,14 @@ export function SessionTabStrip({ lang, rows, fleetReady, active, onGo, onReopen
     for (const r of rows) { m.set(keyOf(r), r); if (!m.has(r.id)) m.set(r.id, r) }
     return m
   }, [rows])
-  const { drawn: order, sleeping } = useMemo(
+  const { drawn: order } = useMemo(
     () => splitSleepingTabs(stripOrder(open, pins), pins, k => byKey.get(k)?.state),
     [open, pins, byKey],
   )
   const drawnPins = pins.filter(k => order.includes(k))
   const [notice, setNotice] = useState<string | null>(null)
   useEffect(() => { onNoticeChange?.(notice) }, [notice, onNoticeChange])
-  const [menu, setMenu] = useState<{ x: number; y: number; entries: MenuEntry[]; below?: boolean; pick: (a: string) => void } | null>(null)
+  const [menu, setMenu] = useState<{ x: number; y: number; entries: MenuEntry[]; pick: (a: string) => void } | null>(null)
 
   useEffect(() => {
     if (notice === null) return
@@ -465,17 +462,19 @@ export function SessionTabStrip({ lang, rows, fleetReady, active, onGo, onReopen
     return () => window.removeEventListener('keydown', onKey)
   }, [order, activeKey, goTo])
 
-  // The scroll, the edge fade and the active tab kept on screen live in `TabStripView`.
-  const listMenuButtonRef = useRef<HTMLButtonElement>(null)
-
-  // ── menus ─────────────────────────────────────────────────────────────────────────────────────
+  // ── menu ──────────────────────────────────────────────────────────────────────────────────────
+  // The tab's own menu is the only one (owner 07/12 removed the list button at the start of the strip).
+  // A sleeping pin is reopened from the sessions list's "Dormindo" band.
   const tabMenu = (key: string, x: number, y: number) => {
     const pinned = pins.includes(key)
+    const isEnded = (k: string) => { const row = byKey.get(k); return row ? ENDED.has(row.state) : false }
     const entries: MenuEntry[] = [
       { action: 'pin', label: pinned ? (pt ? 'Desafixar' : 'Unpin') : (pt ? 'Fixar' : 'Pin'), enabled: true },
       { action: 'close', label: pt ? 'Fechar' : 'Close', enabled: !pinned, ...(pinned ? { reason: pt ? 'Desafixe para fechar.' : 'Unpin to close.' } : {}) },
       { action: 'others', label: pt ? 'Fechar outras' : 'Close others', enabled: true },
       { action: 'right', label: pt ? 'Fechar à direita' : 'Close to the right', enabled: true },
+      { action: 'ended', label: pt ? 'Fechar encerradas' : 'Close ended', enabled: open.some(isEnded) },
+      { action: 'all', label: pt ? 'Fechar todas' : 'Close all', enabled: open.length > 0 },
     ]
     setMenu({
       x, y, entries,
@@ -484,37 +483,6 @@ export function SessionTabStrip({ lang, rows, fleetReady, active, onGo, onReopen
         else if (a === 'close') close(key)
         else if (a === 'others') closeKeys(closeOthers(open, key))
         else if (a === 'right') closeKeys(closeToRight(order, key, pins).filter(k => !pins.includes(k)))
-      },
-    })
-  }
-  const listMenu = (el: HTMLElement) => {
-    const r = el.getBoundingClientRect()
-    const rowEntries: MenuEntry[] = order.map(k => {
-      const row = byKey.get(k)
-      const t = sessionDisplayTitle(row?.title ?? k.slice(0, 8))
-      return { action: `go:${k}`, label: t, detail: row?.stateLabel, leader: getSessionRole(k) === 'leader' || (row ? hasLeaderTitle(row.title) : false), leaderLabel: pt ? 'Líder' : 'Leader', enabled: true, ...(pins.includes(k) ? { pinned: true } : {}), checked: k === activeKey, ...(row ? { color: STATE_COLOR[row.state] } : {}) }
-    })
-    const isEnded = (k: string) => { const row = byKey.get(k); return row ? ENDED.has(row.state) : false }
-    setMenu({
-      x: r.left, y: r.bottom + 4, below: true,
-      entries: [
-        ...rowEntries,
-        ...(sleeping.length > 0 ? [
-          { action: 'sleeping', label: pt ? 'Dormindo' : 'Sleeping', enabled: false, separatorBefore: true },
-          ...sleeping.map(k => ({ action: `reopen:${k}`, label: sessionDisplayTitle(byKey.get(k)?.title ?? k), detail: pt ? 'Reabrir' : 'Reopen', leader: getSessionRole(k) === 'leader' || hasLeaderTitle(byKey.get(k)?.title ?? ''), leaderLabel: pt ? 'Líder' : 'Leader', enabled: true, pinned: true })),
-        ] : []),
-        { action: 'others', label: pt ? 'Fechar outras' : 'Close others', enabled: true, separatorBefore: true },
-        { action: 'ended', label: pt ? 'Fechar encerradas' : 'Close ended', enabled: open.some(isEnded) },
-        { action: 'all', label: pt ? 'Fechar todas' : 'Close all', enabled: open.length > 0 },
-      ],
-      pick: a => {
-        if (a.startsWith('go:')) goTo(a.slice(3))
-        else if (a.startsWith('reopen:')) {
-          const row = byKey.get(a.slice(7))
-          if (row) void onReopen(row).then(out => { if (!out.ok) setNotice(out.message) })
-            .catch(error => setNotice(String(error)))
-        }
-        else if (a === 'others') closeKeys(closeOthers(open, activeKey))
         else if (a === 'ended') closeKeys(closeEnded(open, isEnded))
         else if (a === 'all') closeKeys([])
       },
@@ -540,11 +508,6 @@ export function SessionTabStrip({ lang, rows, fleetReady, active, onGo, onReopen
     <TabStripView
       items={items} activeKey={activeKey} pt={pt} pinnedCount={drawnPins.length}
       tablistLabel={pt ? 'Sessões abertas' : 'Open sessions'}
-      list={{
-        label: pt ? 'Abas abertas e dormindo' : 'Open and sleeping tabs', count: order.length, expanded: Boolean(menu?.below), buttonRef: listMenuButtonRef,
-        extra: sleeping.length > 0 ? <Moon size={10} fill="currentColor" aria-hidden style={{ color: 'var(--text-tertiary)' }} /> : null,
-        onToggle: el => { if (menu?.below) setMenu(null); else listMenu(el) },
-      }}
       onPick={goTo}
       onClose={close}
       onUnpin={togglePin}
@@ -553,7 +516,7 @@ export function SessionTabStrip({ lang, rows, fleetReady, active, onGo, onReopen
       after={notice !== null && !onNoticeChange ? <ActionNotice message={notice} lang={lang} onDismiss={() => setNotice(null)} /> : null}
     >
       {menu !== null && (
-        <SessionRowMenu triggerRef={menu.below ? listMenuButtonRef : undefined} sessionList={menu.below} below={menu.below} x={menu.x} y={menu.y} entries={menu.entries} onPick={menu.pick} onClose={() => setMenu(null)} />
+        <SessionRowMenu x={menu.x} y={menu.y} entries={menu.entries} onPick={menu.pick} onClose={() => setMenu(null)} />
       )}
     </TabStripView>
   )

@@ -7,9 +7,9 @@ const src = readFileSync(new URL('./SessionTabStrip.tsx', import.meta.url), 'utf
 
 beforeEach(() => resetOpenTabsCache())
 
-test('the tabs list marks pins with the lucide Pin, not an emoji', () => {
+test('a pinned tab is marked with the lucide Pin, not an emoji', () => {
   expect(src).not.toContain('📌')
-  expect(src).toContain('pinned: true')
+  expect(src).toContain('<Pin size={12}')
 })
 
 test('a strip remount keeps the anchor while another strip lives (split pane remounts per navigation)', () => {

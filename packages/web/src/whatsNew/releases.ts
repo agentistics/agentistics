@@ -28,6 +28,9 @@ export const RELEASES: Record<string, ReleaseNotes> = {
     }, {
       pt: 'Uso dos planos: o quadro abre colado em cima do botão, sem cobrir a conversa.',
       en: 'Plan usage: the panel opens right above its button, without covering the conversation.',
+    }, {
+      pt: 'Abas de sessão: saiu o botão de lista no começo da faixa; fechar as outras, as encerradas ou todas fica no clique direito da aba.',
+      en: 'Session tabs: the list button at the start of the strip is gone; closing the others, the ended ones or all of them is on the tab’s right-click.',
     }],
   },
   '2.254.1': {

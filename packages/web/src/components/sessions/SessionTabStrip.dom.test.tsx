@@ -58,8 +58,8 @@ const rows = [mk('a'), mk('b', 'codex'), mk('c', 'gemini')]
 let host: HTMLDivElement
 let root: Root
 let went: string[]
-const render = (shown = rows, onReopen = async (_row: ControlSession) => ({ ok: true, message: '' })) => act(() => {
-  root.render(createElement(SessionTabStrip, { lang: 'en', rows: shown, fleetReady: true, active: shown[0]!, onReopen, onGo: id => { went.push(id) }, onNone: () => {} }))
+const render = (shown = rows) => act(() => {
+  root.render(createElement(SessionTabStrip, { lang: 'en', rows: shown, fleetReady: true, active: shown[0]!, onGo: id => { went.push(id) }, onNone: () => {} }))
 })
 const tab = (id: string) => host.querySelector(`[data-session-tab="${id}"]`) as HTMLElement
 const close = (id: string) => tab(id).querySelector('[aria-label="Close tab"]') as HTMLElement | null
@@ -214,60 +214,51 @@ describe('keyboard and coarse pointer', () => {
 })
 
 
-describe('sleeping tabs', () => {
-  test.each([1200, 390])('menu stays first and outside the track, and counts only drawn tabs (%spx)', width => {
+const menu = () => document.querySelector<HTMLElement>('[role="menu"]')
+const openMenu = (id: string) => act(() => { tab(id).dispatchEvent(new window.MouseEvent('contextmenu', { bubbles: true, clientX: 100, clientY: 100 })) })
+const entry = (label: string) => Array.from(menu()!.querySelectorAll('button')).find(e => e.querySelector('[data-menu-title]')?.textContent === label) as HTMLButtonElement
+
+describe('no list button (owner 07/12)', () => {
+  test.each([1200, 390])('the strip starts at the tabs: no list button, sleeping pins or not (%spx)', width => {
     ;(window as unknown as { happyDOM: { setViewport(v: { width: number; height: number }): void } }).happyDOM.setViewport({ width, height: 800 })
     act(() => { pins.togglePinnedSession('b') })
-    const shown = rows.map(r => r.id === 'b' ? { ...r, state: 'closed' as const, title: '[ LEADER ] - Sleeping conversation' } : r)
-    render(shown)
-    expect(tab('b')).toBeNull()
+    render(rows.map(r => r.id === 'b' ? { ...r, state: 'closed' as const } : r))
+    expect(tab('b')).toBeNull() // a sleeping pin is reopened from the sessions list
     expect(pins.getPinnedIds()).toContain('b')
-    const button = host.querySelector('[aria-label="Open and sleeping tabs"]') as HTMLButtonElement
-    const track = host.querySelector('[role="tablist"]')!
-    expect(button.nextElementSibling).toBe(track)
-    expect(track.contains(button)).toBe(false)
-    expect(button.textContent).toBe('2')
-    expect(button.querySelector('.lucide-moon')).not.toBeNull()
-    expect(button.style.flexShrink).toBe('0')
-    expect(button.style.height).toBe(width === 390 ? '44px' : '30px')
-    button.getBoundingClientRect = () => ({ left: 12, right: 88, bottom: 70 } as DOMRect)
-    act(() => button.click())
-    const menu = document.querySelector('[role="menu"]') as HTMLElement
-    expect(menu.style.left).toBe(width === 390 ? '8px' : '12px')
-    expect(menu.style.top).toBe('74px')
-    expect(menu.style.width).toBe(width === 390 ? '374px' : '380px')
-    const entries = Array.from(menu.querySelectorAll('button'))
-    const header = entries.find(e => e.textContent === 'Sleeping')!
-    expect(header.disabled).toBe(true)
-    expect(entries.find(e => e.querySelector('[data-menu-title]')?.textContent === 'Sleeping conversation')).toBeDefined()
-    expect(menu.querySelector('[role="separator"]')).not.toBeNull()
+    expect(host.querySelector('[aria-haspopup="menu"]')).toBeNull()
+    expect(host.querySelector('.lucide-moon')).toBeNull()
+    expect(host.querySelector('[role="tablist"]')!.previousElementSibling).toBeNull()
   })
 
-  test('picking a sleeping entry invokes reopen; a live update restores its pinned tab', async () => {
-    act(() => { pins.togglePinnedSession('b') })
-    const shown = rows.map(r => r.id === 'b' ? { ...r, state: 'exited' as const } : r)
-    const reopened: string[] = []
-    render(shown, async row => { reopened.push(row.id); return { ok: true, message: '' } })
-    act(() => (host.querySelector('[aria-label="Open and sleeping tabs"]') as HTMLButtonElement).click())
-    await act(async () => {
-      const entry = Array.from(document.querySelectorAll('[role="menu"] button')).find(e => e.querySelector('[data-menu-title]')?.textContent === 'Title b') as HTMLButtonElement
-      entry.click()
-    })
-    expect(reopened).toEqual(['b'])
-    expect(went).toEqual([])
+  test('the tab menu carries every close action the list had', () => {
     render()
-    expect(tab('b')).not.toBeNull()
-    expect(tab('b').querySelector('[aria-label="Unpin"]')).not.toBeNull()
-    expect(host.querySelector('[aria-label="Open and sleeping tabs"] .lucide-moon')).toBeNull()
+    openMenu('b')
+    const labels = Array.from(menu()!.querySelectorAll('[data-menu-title]')).map(e => e.textContent)
+    expect(labels).toEqual(['Pin', 'Close', 'Close others', 'Close to the right', 'Close ended', 'Close all'])
+    expect(entry('Close ended').disabled).toBe(true)
   })
 
-  test('an unpinned ended tab is still drawn and no moon is shown', () => {
+  test('Close ended drops only the ended tabs', () => {
+    render(rows.map(r => r.id === 'c' ? { ...r, state: 'exited' as const } : r))
+    openMenu('b')
+    act(() => entry('Close ended').click())
+    expect(store.getOpenTabs('main')).toEqual(['a', 'b'])
+  })
+
+  test('Close all keeps the pins', () => {
+    act(() => { pins.togglePinnedSession('b') })
+    render()
+    openMenu('a')
+    act(() => entry('Close all').click())
+    expect(store.getOpenTabs('main')).not.toContain('c')
+    expect(pins.getPinnedIds()).toContain('b')
+  })
+
+  test('an unpinned ended tab is still drawn', () => {
     render(rows.map(r => r.id === 'b' ? { ...r, state: 'exited' as const } : r))
     expect(tab('b')).not.toBeNull()
-    expect(host.querySelector('[aria-label="Open and sleeping tabs"] .lucide-moon')).toBeNull()
   })
 })
-
 
 test('opening the check-in modal closes the session info popover', async () => {
   const { SessionLinkInfo } = await import('./SessionLinkInfo')
@@ -305,7 +296,7 @@ for (const width of [1280, 390]) {
     expect(tab('b').tabIndex).toBe(-1)
   })
 
-  test(`full titles wrap in the scrolling strip and menu; sleeping leaders keep their badge (${width}px)`, () => {
+  test(`full titles wrap in the scrolling strip (${width}px)`, () => {
     (window as unknown as { happyDOM: { setViewport(v: { width: number; height: number }): void } }).happyDOM.setViewport({ width, height: 800 })
     act(() => pins.togglePinnedSession('b'))
     const title = 'Agentistics Side Tasks — all the work ready for review'
@@ -318,53 +309,11 @@ for (const width of [1280, 390]) {
     expect(tab('a').style.scrollSnapAlign).toBe('center')
     expect(tab('a').style.width).toBe(width === 390 ? '100%' : 'max-content')
     for (const el of Array.from(tab('a').querySelectorAll<HTMLElement>('*'))) expect(el.style.textOverflow).not.toBe('ellipsis')
-    act(() => host.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')!.click())
-    const menu = document.querySelector<HTMLElement>('[role="menu"]')!
-    expect(parseFloat(menu.style.width)).toBeLessThanOrEqual(width - 16)
-    const sleeping = Array.from(menu.querySelectorAll('button')).find(el => el.textContent?.includes('Reopen'))!
-    expect(sleeping.querySelector('[data-menu-title]')?.textContent).toBe(title)
-    expect(sleeping.textContent).toContain('Leader')
-    expect(sleeping.textContent).not.toContain('[ LÍDER ]')
-    expect(sleeping.querySelector('[data-menu-title]')?.parentElement?.style.whiteSpace).toBe('normal')
   })
 }
 
-
-describe('session menu toggle and frosted surface', () => {
-  const trigger = () => host.querySelector<HTMLButtonElement>('[aria-label="Open and sleeping tabs"]')!
-  const menu = () => document.querySelector<HTMLElement>('[role="menu"]')
-
-  test.each([1200, 390])('trigger toggles across press and click events (%spx)', width => {
-    ;(window as unknown as { happyDOM: { setViewport(v: { width: number; height: number }): void } }).happyDOM.setViewport({ width, height: 800 })
-    render()
-    const button = trigger()
-    const press = () => {
-      act(() => { button.dispatchEvent(new window.PointerEvent('pointerdown', { bubbles: true, pointerType: width === 390 ? 'touch' : 'mouse' })) })
-      // Include compatibility mouse events produced by a tap, with React flushing between phases.
-      act(() => { button.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true })) })
-      act(() => button.click())
-    }
-    expect(button.getAttribute('aria-expanded')).toBe('false')
-    press()
-    expect(menu()).not.toBeNull()
-    expect(button.getAttribute('aria-expanded')).toBe('true')
-    press()
-    expect(menu()).toBeNull()
-    expect(button.getAttribute('aria-expanded')).toBe('false')
-    press()
-    expect(menu()).not.toBeNull()
-    act(() => { document.body.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true })) })
-    expect(menu()).toBeNull()
-    expect(button.getAttribute('aria-expanded')).toBe('false')
-    // Keyboard activation dispatches click without a preceding pointer event.
-    act(() => button.click())
-    expect(menu()).not.toBeNull()
-    act(() => { document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
-    expect(menu()).toBeNull()
-    expect(button.getAttribute('aria-expanded')).toBe('false')
-  })
-
-  test.each(['standard', 'webkit', 'no-blur', 'no-tint'] as const)('both menus preserve the card color with %s support', support => {
+describe('tab menu frosted surface', () => {
+  test.each(['standard', 'webkit', 'no-blur', 'no-tint'] as const)('the menu preserves the card color with %s support', support => {
     const cssPrototype = Object.getPrototypeOf(window.CSS)
     const originalSupports = cssPrototype.supports
     cssPrototype.supports = ((property: string) => property === 'background' ? support !== 'no-tint'
@@ -372,19 +321,13 @@ describe('session menu toggle and frosted surface', () => {
       : property === '-webkit-backdrop-filter' ? support === 'webkit' : false) as typeof CSS.supports
     try {
       render()
-      act(() => trigger().click())
-      for (const context of [false, true]) {
-        if (context) act(() => { tab('a').dispatchEvent(new window.MouseEvent('contextmenu', { bubbles: true, clientX: 100, clientY: 100 })) })
-        const surface = menu()!
-        const glass = support === 'standard' || support === 'webkit'
-        expect(surface.style.width).toBe(context ? '210px' : '380px')
-        // happy-dom does not parse color-mix; verify the blur branch here and the opaque
-        // background when unsupported. Real-browser visual QA covers the supported tint.
-        if (!glass) expect(surface.style.background).toBe('var(--bg-card)')
-        expect(surface.style.backdropFilter).toBe(glass ? 'blur(16px) saturate(140%)' : '')
-        expect(surface.style.borderColor).toBe('var(--border)')
-        if (context) expect(trigger().getAttribute('aria-expanded')).toBe('false')
-      }
+      openMenu('a')
+      const surface = menu()!
+      const glass = support === 'standard' || support === 'webkit'
+      expect(surface.style.width).toBe('210px')
+      if (!glass) expect(surface.style.background).toBe('var(--bg-card)')
+      expect(surface.style.backdropFilter).toBe(glass ? 'blur(16px) saturate(140%)' : '')
+      expect(surface.style.borderColor).toBe('var(--border)')
     } finally { cssPrototype.supports = originalSupports }
   })
 })
