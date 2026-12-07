@@ -25,6 +25,9 @@ export const RELEASES: Record<string, ReleaseNotes> = {
     fixes: [{
       pt: 'Atualização: a versão baixada não é mais recusada por demorar a responder; se algo falhar, a tela diz o que houve.',
       en: 'Updating: a downloaded version is no longer refused for answering slowly; if something fails, the screen says what happened.',
+    }, {
+      pt: 'Uso dos planos: o quadro abre colado em cima do botão, sem cobrir a conversa.',
+      en: 'Plan usage: the panel opens right above its button, without covering the conversation.',
     }],
   },
   '2.254.1': {

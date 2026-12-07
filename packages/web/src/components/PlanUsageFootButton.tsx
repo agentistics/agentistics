@@ -14,21 +14,36 @@ import type { HarnessId } from '@agentistics/core'
 import { useNotInstalledHarnesses } from '../lib/notInstalledHarnesses'
 
 const POP_W = 344
-const CARET = 10
+const GAP = 6
 const GRACE_MS = 100
 const EDGE = 8
+/** Below this inner width the sidebar is a rail: the popover cannot live inside it. */
+const FITS_ASIDE = 260
+const PHONE_EDGE = 12
 
 /**
- * PURE. Where the popover sits for the footer button at `btn` (CONTAS.AGENDA-SALVAR): BESIDE the
- * button — to its right, past the sidebar — and centred vertically on the screen by the caller
- * (`top: 50%` + `translateY(-50%)`). On a phone (<= 600px) there is no sidebar beside anything: it is
- * a centred sheet 12px from each edge. `maxHeight` keeps it inside the screen; its list scrolls.
+ * PURE. Where the popover sits for the footer button at `btn` (USO.PLANOS-POPOVER, owner 07/12): right
+ * ABOVE the button and inside the sidebar's width, so it never covers the conversation. `originX` is the
+ * button's centre in the popover's own coordinates — where the entry animation grows from. A collapsed
+ * sidebar is narrower than any readable popover, so there it starts at the button's left edge and runs
+ * past the rail. A narrow window (<= 600px) gets a full-width sheet above the button.
  */
-export function anchorBeside(btn: { right: number }, viewportW: number, viewportH: number): { left: number; width: number; maxHeight: number; sheet: boolean } {
-  const maxHeight = popMaxHeight(viewportH)
-  if (viewportW <= 600) return { left: 12, width: Math.max(0, viewportW - 24), maxHeight, sheet: true }
-  const left = Math.min(btn.right + CARET + 4, Math.max(EDGE, viewportW - EDGE - 120))
-  return { left, width: Math.max(0, Math.min(POP_W + 20, viewportW - EDGE - left)), maxHeight, sheet: false }
+export function anchorAbove(
+  btn: { left: number; right: number; top: number },
+  aside: { left: number; right: number } | null,
+  viewportW: number,
+  viewportH: number,
+): { left: number; width: number; bottom: number; maxHeight: number; originX: number } {
+  const bottom = Math.round(viewportH - btn.top + GAP)
+  const maxHeight = popMaxHeight(btn.top - GAP)
+  const place = (left: number, width: number) => ({ left, width, bottom, maxHeight, originX: Math.round((btn.left + btn.right) / 2 - left) })
+  if (viewportW <= 600) return place(PHONE_EDGE, Math.max(0, viewportW - PHONE_EDGE * 2))
+  const inner = aside ? aside.right - aside.left - EDGE * 2 : 0
+  const inside = aside !== null && inner >= FITS_ASIDE
+  const width = Math.max(0, Math.min(POP_W + 20, inside ? inner : viewportW - EDGE * 2))
+  const min = inside ? aside.left + EDGE : EDGE
+  const max = (inside ? aside.right : viewportW) - EDGE - width
+  return place(Math.round(Math.max(min, Math.min(btn.left, max))), Math.round(width))
 }
 
 /** PURE. The popup never outgrows the room above its anchor (nor 560px): the list inside scrolls. */
@@ -59,7 +74,14 @@ export function PlanUsageFootButton({ lang, collapsed, footBtn }: { lang: 'pt' |
   const label = worst && level !== 'ok'
     ? `${base} — ${limitLevelWord(level, lang)}: ${HARNESS_LABELS[worst.l.harness]}, ${windowLabel(worst.w.kind, lang, worst.w.scope)} ${pt ? 'em' : 'at'} ${Math.round(worst.pct)}%`
     : base
-  const open = useCallback(() => { if (timer.current) clearTimeout(timer.current); const r = btnRef.current?.getBoundingClientRect(); if (r) setRect(r) }, [])
+  const asideBox = useRef<DOMRect | null>(null)
+  const open = useCallback(() => {
+    if (timer.current) clearTimeout(timer.current)
+    const r = btnRef.current?.getBoundingClientRect()
+    if (!r) return
+    asideBox.current = btnRef.current?.closest('[data-app-aside]')?.getBoundingClientRect() ?? null
+    setRect(r)
+  }, [])
   const close = useCallback(() => { if (timer.current) clearTimeout(timer.current); setRect(null) }, [])
   const closeSoon = useCallback(() => { if (timer.current) clearTimeout(timer.current); timer.current = setTimeout(() => setRect(null), GRACE_MS) }, [])
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current) }, [])
@@ -127,13 +149,12 @@ export function PlanUsageFootButton({ lang, collapsed, footBtn }: { lang: 'pt' |
   let pop: React.ReactNode = null
   if (rect) {
     const common: CSSProperties = { display: 'flex', flexDirection: 'column', position: 'fixed', zIndex: 600, background: 'var(--bg-card)', border: '1px solid var(--ag-tint-4)', borderRadius: 12, boxShadow: 'var(--ag-shadow-menu)' }
-    // CONTAS.AGENDA-SALVAR: the popup opens BESIDE its button (the sidebar's footer) and is centred
-    // vertically on the SCREEN — never pinned to the top, never hugging the footer. On a phone it is a
-    // centred sheet. No caret: it is not pointing at one spot of the button any more.
-    const { left: popLeft, width: popW, maxHeight } = anchorBeside(rect, window.innerWidth, window.innerHeight)
-    const style: CSSProperties = { ...common, left: popLeft, width: popW, top: '50%', transform: 'translateY(-50%)', maxHeight }
+    // USO.PLANOS-POPOVER: the popup is born FROM its button — anchored right above it, inside the
+    // sidebar, growing upward (`.ag-plan-pop`, index.css; still under prefers-reduced-motion).
+    const { left, width, bottom, maxHeight, originX } = anchorAbove(rect, asideBox.current, window.innerWidth, window.innerHeight)
+    const style: CSSProperties = { ...common, left, width, bottom, maxHeight, transformOrigin: `${originX}px bottom` }
     pop = createPortal(
-      <div ref={popRef} role="dialog" aria-labelledby="plan-usage-summary-title" data-plan-usage-popover data-plan-usage-placement="beside-centered" style={style} onMouseEnter={open} onMouseLeave={closeSoon} onFocus={open} onBlur={closeSoon} onKeyDown={onPopKey}>
+      <div ref={popRef} className="ag-plan-pop" role="dialog" aria-labelledby="plan-usage-summary-title" data-plan-usage-popover data-plan-usage-placement="above-button" style={style}onMouseEnter={open} onMouseLeave={closeSoon} onFocus={open} onBlur={closeSoon} onKeyDown={onPopKey}>
         <PlanUsageSummary hiddenHarnesses={notInstalled} onOpen={openModal} agentUse={agentUse} onRelogin={r => { close(); setRelogin(r) }} limits={snap.limits} registered={snap.registered} accountLabels={snap.accountLabels} now={snap.now} lang={lang} />
       </div>,
       document.body,
@@ -176,8 +197,8 @@ export function PlanUsageFootButton({ lang, collapsed, footBtn }: { lang: 'pt' |
 /**
  * The phone's way into the same popup (CONTAS.AGENDA-SALVAR U1): there is no sidebar footer button on
  * a phone, so the "Go to" sheet's "Uso dos planos" row opens THIS — the very `PlanUsageSummary` as a
- * centred sheet (`anchorBeside` answers `sheet: true` at <= 600px) over a scrim. A press outside, Esc or
- * "Abrir contas ›" closes it.
+ * full-width sheet growing from the bottom edge, where that row was pressed, over a scrim. A press
+ * outside, Esc or "Abrir contas ›" closes it.
  */
 export function PlanUsagePhoneSheet({ lang }: { lang: 'pt' | 'en' }) {
   const [open, setOpen] = useState(false)
@@ -188,12 +209,12 @@ export function PlanUsagePhoneSheet({ lang }: { lang: 'pt' | 'en' }) {
   const close = useCallback(() => setOpen(false), [])
   useEffect(() => subscribePlanUsagePopup(() => setOpen(true)), [])
   useEscapeOwner(open, close)
-  const { left, width, maxHeight } = anchorBeside({ right: 0 }, typeof window === 'undefined' ? 390 : window.innerWidth, typeof window === 'undefined' ? 800 : window.innerHeight)
+  const maxHeight = popMaxHeight((typeof window === 'undefined' ? 800 : window.innerHeight) - PHONE_EDGE)
   return <>
     {open && createPortal(
       <div data-plan-usage-scrim onClick={close} style={{ position: 'fixed', inset: 0, zIndex: 599, background: 'var(--ag-scrim, rgba(0,0,0,0.55))' }}>
-        <div role="dialog" aria-modal="true" aria-labelledby="plan-usage-summary-title" data-plan-usage-popover data-plan-usage-placement="phone-sheet" onClick={e => e.stopPropagation()}
-          style={{ display: 'flex', flexDirection: 'column', position: 'fixed', zIndex: 600, background: 'var(--bg-card)', border: '1px solid var(--ag-tint-4)', borderRadius: 12, boxShadow: 'var(--ag-shadow-menu)', left, width, top: '50%', transform: 'translateY(-50%)', maxHeight }}>
+        <div role="dialog" aria-modal="true" aria-labelledby="plan-usage-summary-title" data-plan-usage-popover data-plan-usage-placement="phone-sheet" onClick={e => e.stopPropagation()} className="ag-plan-pop"
+          style={{ display: 'flex', flexDirection: 'column', position: 'fixed', zIndex: 600, background: 'var(--bg-card)', border: '1px solid var(--ag-tint-4)', borderRadius: 12, boxShadow: 'var(--ag-shadow-menu)', left: PHONE_EDGE, right: PHONE_EDGE, bottom: `calc(${PHONE_EDGE}px + env(safe-area-inset-bottom, 0px))`, transformOrigin: '50% bottom', maxHeight }}>
           <PlanUsageSummary hiddenHarnesses={notInstalled} onOpen={() => { close(); requestUsagePage() }} agentUse={agentUse} onRelogin={r => { close(); setRelogin(r) }} limits={snap.limits} registered={snap.registered} accountLabels={snap.accountLabels} now={snap.now} lang={lang} />
         </div>
       </div>,
