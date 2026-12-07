@@ -65,6 +65,9 @@ import {
   orphanTimelines, unknownPeriod, upcomingPeriod, withScopePeriods, withoutOrphan, type BillingAccount, type BillingRow, type OrphanTimeline, type SaveError,
 } from './accountBilling'
 import { createAccountMutator } from './accountMutations'
+import { useOpencodeAccounts } from '../../hooks/useOpencodeAccounts'
+import { useProviderBalanceAnswer } from '../../hooks/useProviderBalances'
+import { opencodeProviderRows } from './opencodeProviderRows'
 import AddAccount from './AddAccount'
 import { AccountsHarnesses } from './AccountsHarnesses'
 import type { HarnessChatStatus } from '../../hooks/useChatHarnesses'
@@ -103,6 +106,9 @@ export default function BillingSettings() {
 /** The anchor `/usage#contas` (and every old "adjust limits" / "manage plans" link) lands on. */
 export const ACCOUNTS_ANCHOR = 'contas'
 
+/** What `GET /api/accounts` answers. */
+interface AccountsBody { accounts?: BillingAccount[]; notInstalled?: string[] }
+
 export function BillingAccountsPanel({ catalog, onCatalogChanged }: { catalog?: readonly HarnessChatStatus[]; /** Given, the "Harnesses" section (install / uninstall) is drawn beside "Add account". */ onCatalogChanged?: () => void } = {}) {
   const ctx = useOutletContext<AppContext>()
   const pt = ctx.lang === 'pt'
@@ -120,9 +126,11 @@ export function BillingAccountsPanel({ catalog, onCatalogChanged }: { catalog?: 
 
   const { limits: planLimits, now: limitsNow, accountLabels, budgets } = usePlanLimits()
   // An answer the Usage entry's intent already brought in is drawn in the FIRST commit (no second pass for the rings).
-  const seeded = useRef<{ accounts?: BillingAccount[] } | null | undefined>(undefined)
-  if (seeded.current === undefined) seeded.current = (takeWarmAccountsBody() as { accounts?: BillingAccount[] } | null | undefined) ?? null
+  const seeded = useRef<AccountsBody | null | undefined>(undefined)
+  if (seeded.current === undefined) seeded.current = (takeWarmAccountsBody() as AccountsBody | null | undefined) ?? null
   const [accounts, setAccounts] = useState<BillingAccount[]>(seeded.current?.accounts ?? [])
+  // Assistants with no CLI on this machine: their accounts are kept, but not shown as live ones.
+  const [notInstalled, setNotInstalled] = useState<readonly string[]>(seeded.current?.notInstalled ?? [])
   // The list arrived (a failed fetch never counts): only then may stale `failed` answers be pruned.
   const [accountsLoaded, setAccountsLoaded] = useState(!!seeded.current?.accounts)
   // The first answer arrived, ok or not: the list has its final height, so `#contas` may be scrolled to.
@@ -156,9 +164,10 @@ export function BillingAccountsPanel({ catalog, onCatalogChanged }: { catalog?: 
     const warm = accountsReload === 0 ? takeWarmAccounts() : null
     ;(warm ?? fetch('/api/accounts', { signal: AbortSignal.timeout(15_000) }))
       .then(r => (r.ok ? r.json() : null))
-      .then((b: { accounts?: BillingAccount[] } | null) => {
+      .then((b: AccountsBody | null) => {
         if (cancelled) return
         setAccounts(b?.accounts ?? [])
+        setNotInstalled(b?.notInstalled ?? [])
         if (b) setAccountsLoaded(true)
         setAccountsFailed(!b)
       })
@@ -197,7 +206,8 @@ export function BillingAccountsPanel({ catalog, onCatalogChanged }: { catalog?: 
     return HARNESS_ORDER.filter(h => present.has(h)) // @harness-adapters-only: plans are a per-adapter fact
   }, [ctx.data.harnesses, accounts])
 
-  const needPlan = useMemo(() => accountsNeedingPlan(accounts, ctx.billing, harnesses), [accounts, ctx.billing, harnesses])
+  const installedHarnesses = useMemo(() => harnesses.filter(h => !notInstalled.includes(h)), [harnesses, notInstalled])
+  const needPlan = useMemo(() => accountsNeedingPlan(accounts, ctx.billing, installedHarnesses), [accounts, ctx.billing, installedHarnesses])
   const noticeState = useNoticeSaveState()
   useEffect(() => {
     if (accountsLoaded) billingNotices.prune(new Set(needPlan.map(a => accountLabelKey(a.harness, a.id))))
@@ -212,7 +222,7 @@ export function BillingAccountsPanel({ catalog, onCatalogChanged }: { catalog?: 
 
   // Until /api/accounts answered there is no account to list: billingRows would fall back to ONE generic
   // row per assistant, which reads as the real accounts and is not. Nothing is listed until they arrive.
-  const rows: BillingRowView[] = useMemo(() => !accountsSettled ? [] : billingRows(accounts, ctx.billing, harnesses, h => HARNESS_LABELS[h] ?? h, pt, accountLabels).map(r => {
+  const allRows: BillingRowView[] = useMemo(() => !accountsSettled ? [] : billingRows(accounts, ctx.billing, harnesses, h => HARNESS_LABELS[h] ?? h, pt, accountLabels).map(r => {
     const periods = scopePeriods(ctx.billing, r.scope)
     const cur = splitTimeline(sortPeriods(periods), today()).current
     const next = cur ? null : upcomingPeriod(periods, today())
@@ -226,7 +236,18 @@ export function BillingAccountsPanel({ catalog, onCatalogChanged }: { catalog?: 
     }
   }), [accountsSettled, accounts, ctx.billing, harnesses, pt, planLimits, accountLabels, detectedName])
 
-  const orphans = useMemo(() => orphanTimelines(ctx.billing, rows), [ctx.billing, rows])
+  const rows = useMemo(() => allRows.filter(r => !notInstalled.includes(r.harness)), [allRows, notInstalled])
+  // Every row, the hidden ones included: an uninstalled assistant's plan is not a stray one to delete.
+  const orphans = useMemo(() => orphanTimelines(ctx.billing, allRows), [ctx.billing, allRows])
+
+  // Each provider configured for OpenCode is an account here too.
+  const opencodeListed = accountsSettled && installedHarnesses.includes('opencode')
+  const opencodeConnected = useOpencodeAccounts(opencodeListed, accountsReload)
+  const opencodeBalances = useProviderBalanceAnswer(opencodeListed, accountsReload)
+  const providerRows = useMemo(
+    () => opencodeListed ? opencodeProviderRows(opencodeConnected ?? [], opencodeBalances, pt, rows.some(r => r.harness === 'opencode' && !r.signedOut)) : [],
+    [opencodeListed, opencodeConnected, opencodeBalances, pt, rows],
+  )
   /** An orphan in words: whose it was, and the plan it holds (in force, else the latest). */
   const orphanText = (o: OrphanTimeline): string => {
     const sorted = sortPeriods(o.periods)
@@ -461,7 +482,7 @@ export function BillingAccountsPanel({ catalog, onCatalogChanged }: { catalog?: 
       )}
       {accountsSettled && !accountsFailed && <BillingAccountList lang={ctx.lang} rows={rows} now={limitsNow} pendingIds={pendingIds} failedIds={failedIds} limitsReady={planLimits !== null}
         selectedKey={editKey} onToggle={a => { void toggleAccount(a) }} onEdit={openRow}
-        onSignIn={signIn} signingIn={null} signInError={signInError}
+        onSignIn={signIn} signingIn={null} signInError={signInError} providers={providerRows}
         hiddenSignedOut={hiddenSignedOut} onHideSignedOut={hideSignedOut}
         onRelogin={r => { if (r.account) setRelogin({ id: r.account.id, harness: r.harness, who: r.title }) }} />}
       {relogin && (

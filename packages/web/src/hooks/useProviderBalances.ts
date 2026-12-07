@@ -6,8 +6,15 @@
 import { useEffect, useState } from 'react'
 import { BALANCE_POLL_MS, balancesFrom, type ProviderBalance } from '../lib/providerBalance'
 
+const NONE: ProviderBalance[] = []
+
 export function useProviderBalances(enabled: boolean, refreshKey: unknown = 0): ProviderBalance[] {
-  const [rows, setRows] = useState<ProviderBalance[]>([])
+  return useProviderBalanceAnswer(enabled, refreshKey) ?? NONE
+}
+
+/** The same read, `null` until the first answer: a row must not say "no reading" before anybody was asked. */
+export function useProviderBalanceAnswer(enabled: boolean, refreshKey: unknown = 0): ProviderBalance[] | null {
+  const [rows, setRows] = useState<ProviderBalance[] | null>(null)
   useEffect(() => {
     if (!enabled) return
     let live = true
@@ -15,7 +22,7 @@ export function useProviderBalances(enabled: boolean, refreshKey: unknown = 0): 
       fetch('/api/opencode/balance')
         .then(r => (r.ok ? r.json() : null))
         .then(b => { if (live) setRows(balancesFrom(b)) })
-        .catch(() => { /* offline: keep what was shown */ })
+        .catch(() => { if (live) setRows(r => r ?? NONE) })
     }
     load()
     const t = setInterval(load, BALANCE_POLL_MS)

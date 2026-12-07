@@ -63,6 +63,16 @@ export function availableHarnesses(now: number = Date.now()): { ids: HarnessId[]
   return { ids: cached, narrowed: cached.length !== startableHarnessIds().length, blind }
 }
 
+/**
+ * The assistants whose CLI is NOT on this machine — the same detection the catalog's `installed` flag
+ * reads, so the Usage accounts, `plan_limits` and the install chips can never disagree. A `blind`
+ * detection (nothing resolved at all: a broken PATH) knows nothing, so it names nothing.
+ */
+export function uninstalledHarnesses(now: number = Date.now()): HarnessId[] {
+  const { ids, blind } = availableHarnesses(now)
+  return blind ? [] : startableHarnessIds().filter(h => !ids.includes(h))
+}
+
 /** Test seam — the memo is per process, and a test that changes PATH must be able to clear it. */
 export function resetHarnessAvailability(): void {
   cached = null

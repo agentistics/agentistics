@@ -7,6 +7,9 @@ import { createHarnessAccounts, probeAccountIdentity, __setHarnessAccountsForTes
 import { planLimitsTool } from '../../mcp/plan-limits-tool'
 import { HARNESS_ORDER, routeRecommendation } from '@agentistics/core'
 import { noteFreshSpawn, resetHarnessSpawnability } from './sessions/harness-spawnable'
+import { resetHarnessAvailability, startableHarnessIds } from './sessions/harness-available'
+import { resetHostWhich } from './host-which'
+import { SPAWN_SPECS } from './sessions/spawn-spec'
 import { spawnOutcome } from './sessions/spawn-outcome'
 import { lockFile } from './sessions/file-lock'
 import {
@@ -21,6 +24,9 @@ let dir = ''
 let savedPath: string | undefined
 let savedHome: string | undefined
 let savedClaudeConfigDir: string | undefined
+const allBins = (): string[] => startableHarnessIds().map(h => SPAWN_SPECS[h]!.bin)
+const forgetPath = (): void => { resetHostWhich(); resetHarnessAvailability() }
+const uninstall = (...bins: string[]): void => { for (const bin of bins) unlinkSync(join(dir, bin)); forgetPath() }
 beforeEach(() => {
   __resetPlanLimitsForTest()
   resetHarnessSpawnability()
@@ -38,10 +44,12 @@ beforeEach(() => {
   // never the owner's login, and the same answer on every machine.
   savedClaudeConfigDir = process.env.CLAUDE_CONFIG_DIR
   process.env.CLAUDE_CONFIG_DIR = join(dir, 'claude-default-absent')
-  for (const bin of ['claude', 'codex']) {
+  // Every assistant is installed unless a test takes it away: an uninstalled one has no plan row.
+  for (const bin of allBins()) {
     writeFileSync(join(dir, bin), '#!/bin/sh\nexit 0\n')
     chmodSync(join(dir, bin), 0o755)
   }
+  forgetPath()
   __setHarnessAccountsForTest(createHarnessAccounts({ file: join(dir, 'accounts.json'), probe: async () => ({ key: 'default', label: 'Conta padrão' }) }))
 })
 afterEach(() => {
@@ -49,6 +57,7 @@ afterEach(() => {
   process.env.HOME = savedHome
   if (savedClaudeConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR
   else process.env.CLAUDE_CONFIG_DIR = savedClaudeConfigDir
+  forgetPath()
   resetHarnessSpawnability()
   setPlanLimitsSink(null)
   __setManagedLookupForTest(null)
@@ -78,14 +87,13 @@ test('legacy Go cost estimates expose neither invented quota nor routing capacit
   expect(routeRecommendation(body.budgets, 'qa', 'claude').harness).not.toBe('opencode')
 })
 
-test('missing binary keeps usage but removes slots and routing eligibility', async () => {
-  unlinkSync(join(dir, 'codex'))
+test('missing binary removes the plan row, its slots and routing eligibility', async () => {
+  uninstall('codex')
   const body = await spawnabilityBudget(Date.now())
-  expect(body.budgets.find(b => b.harness === 'codex')).toMatchObject({
-    spawnable: false, freeSlots: 0, suggestedParallel: 0, fiveHourPct: 11,
-  })
+  expect(body.budgets.map(b => b.harness)).toEqual(['claude'])
+  expect(body.limits.map(l => l.harness)).toEqual(['claude'])
   expect(body.harnesses.codex?.unavailableReason).toContain('PATH')
-  expect(body.freeSlotsByHarness.codex).toBe(0)
+  expect(body.freeSlotsByHarness.codex).toBeUndefined()
   expect(body.freeSlots).toBeUndefined() // nothing measured: no top-level number
   const rec = routeRecommendation(body.budgets, 'spec-impl')
   expect(rec.harness).toBe('claude')
@@ -107,8 +115,7 @@ test('startup failure blocks workers; a later success restores slots and recomme
 })
 
 test('when every binary is missing there are no aggregate slots or recommended workers', async () => {
-  unlinkSync(join(dir, 'codex'))
-  unlinkSync(join(dir, 'claude'))
+  uninstall(...allBins())
   const body = await spawnabilityBudget(Date.now())
   expect(body.freeSlots).toBeUndefined()
   expect(body.freeSlotsByHarness).toEqual({ claude: 0, codex: 0 })
@@ -578,8 +585,10 @@ test('a hidden harness is absent from the harnesses map while a visible non-spaw
   expect(Object.keys(body.harnesses)).not.toContain('claude')
   expect(JSON.stringify(planLimitsTool({ kind: 'spec-impl' }, body))).not.toContain('claude')
   // gemini has no binary on this PATH: visible to agents, not spawnable, reason kept.
-  expect(body.harnesses.gemini?.spawnable).toBe(false)
-  expect(body.harnesses.gemini?.unavailableReason).toBeTruthy()
+  uninstall('gemini')
+  const without = await planLimitsPayload(undefined, now, [])
+  expect(without.harnesses.gemini?.spawnable).toBe(false)
+  expect(without.harnesses.gemini?.unavailableReason).toBeTruthy()
 })
 
 test('an all-OFF harness with no meter, no live session and no Billing profile is still not named', async () => {

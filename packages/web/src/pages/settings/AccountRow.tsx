@@ -20,6 +20,7 @@ import { usageColors, USAGE_NO_READING_COLOR } from '../../lib/usageColors'
 import { Toggle } from './primitives'
 import { AUTH_COPY } from '../../lib/accountRelogin'
 import { planCoverageText, REPORTS_LIMITS, type BillingAccount, type BillingRow } from './accountBilling'
+import type { OpencodeProviderRow } from './opencodeProviderRows'
 
 type Lang = 'pt' | 'en'
 
@@ -38,6 +39,9 @@ const T = (pt: boolean) => ({
   problem: pt ? 'Períodos com problema' : 'Periods need fixing',
   noMeter: pt ? 'Não informado' : 'Not reported',
   noQuotaOpencode: pt ? 'Sem cota de plano no OpenCode' : 'No plan quota for OpenCode',
+  provider: pt ? 'provedor' : 'provider',
+  balance: pt ? 'de saldo' : 'balance',
+  noBalance: pt ? 'Sem leitura de saldo' : 'No balance reading',
   noMeterYet: pt ? 'Sem leitura ainda' : 'No reading yet',
   signedOut: pt ? 'Não conectado' : 'Not connected',
   signIn: pt ? 'Entre no assistente neste computador ou use “Adicionar conta” abaixo.' : 'Sign in to the assistant on this computer, or use “Add account” below.',
@@ -84,6 +88,8 @@ export interface BillingAccountListProps {
   onHideSignedOut?: (harness: BillingRowView['harness']) => void
   /** HOTFIX.LOGIN-EXPIRADO: "Sign in again" on a row whose account's login expired or is signed out. */
   onRelogin?: (row: BillingRowView) => void
+  /** The providers configured for OpenCode, each listed after its rows with its balance. */
+  providers?: readonly OpencodeProviderRow[]
 }
 
 const cellText: React.CSSProperties = { display: 'block', whiteSpace: 'normal', overflowWrap: 'break-word' }
@@ -163,6 +169,33 @@ export function BillingAccountList(p: BillingAccountListProps) {
   // A harness with no login here is not an account: a closable notice, outside the list and its count.
   const accountRows = p.rows.filter(r => !r.signedOut)
   const notices = p.rows.filter(r => r.signedOut && !p.hiddenSignedOut?.has(r.harness))
+  const providers = p.providers ?? []
+  // The provider rows follow OpenCode's own row, or close the list when it has none.
+  const lastOpencode = accountRows.reduce((at, r, i) => r.harness === 'opencode' ? i : at, -1)
+  const providersAt = lastOpencode >= 0 ? lastOpencode : accountRows.length - 1
+  const rowStyle = (first: boolean): React.CSSProperties => ({
+    display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 14, rowGap: 8, padding: isMobile ? '10px 12px' : '8px 14px',
+    borderTop: first ? undefined : '1px solid var(--border)',
+  })
+  const providerRows = (first: boolean) => providers.map((x, i) => (
+    <div role="listitem" key={`opencode-provider:${x.id}`} data-opencode-provider-row={x.id} style={rowStyle(first && i === 0)}>
+      <span style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: '1 1 220px' }}>
+        <span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: '50%', flexShrink: 0, background: USAGE_NO_READING_COLOR }} />
+        <HarnessMark harness="opencode" size={22} />
+        <span style={{ minWidth: 0 }}>
+          <b style={{ ...cellText, fontSize: 13, color: 'var(--text-primary)' }}>{x.label}</b>
+          <span data-billing-subtitle style={{ ...cellText, fontSize: 11.5, lineHeight: 1.4, color: 'var(--text-tertiary)' }}>
+            {HARNESS_LABELS.opencode} · {t.provider}
+          </span>
+        </span>
+      </span>
+      <span data-provider-balance style={{ marginLeft: 'auto', textAlign: 'right', fontSize: 11.5, color: x.balance?.empty ? 'var(--accent-red)' : 'var(--text-tertiary)', maxWidth: 260 }}>
+        {x.balance?.amount
+          ? <><b style={{ fontSize: 13, color: x.balance.empty ? 'var(--accent-red)' : 'var(--text-primary)', fontVariantNumeric: 'tabular-nums' }}>{x.balance.amount}</b><span style={{ display: 'block' }}>{x.balance.empty ? x.balance.detail : t.balance}</span></>
+          : x.balance?.detail ?? (x.waiting ? '…' : t.noBalance)}
+      </span>
+    </div>
+  ))
   return (
     <div>
       {notices.map(r => {
@@ -189,14 +222,13 @@ export function BillingAccountList(p: BillingAccountListProps) {
           </div>
         )
       })}
-      {accountRows.length > 0 && <>
-      <div style={{ fontSize: 12, color: 'var(--text-tertiary)', margin: '0 0 10px' }}>{planCoverageText(accountRows, p.lang)}</div>
+      {(accountRows.length > 0 || providers.length > 0) && <>
+      {accountRows.length > 0 && <div style={{ fontSize: 12, color: 'var(--text-tertiary)', margin: '0 0 10px' }}>{planCoverageText(accountRows, p.lang)}</div>}
       <div role="list" style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-lg)', background: 'var(--bg-card)', overflow: 'hidden', marginBottom: 14 }}>
+        {accountRows.length === 0 && providerRows(true)}
         {accountRows.map((r, i) => (
-          <div role="listitem" key={r.key} data-billing-row={r.key} style={{
-            display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 14, rowGap: 8, padding: isMobile ? '10px 12px' : '8px 14px',
-            borderTop: i ? '1px solid var(--border)' : undefined, background: p.selectedKey === r.key ? 'var(--bg-elevated)' : undefined,
-          }}>
+          <React.Fragment key={r.key}>
+          <div role="listitem" data-billing-row={r.key} style={{ ...rowStyle(i === 0), background: p.selectedKey === r.key ? 'var(--bg-elevated)' : undefined }}>
             <span style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: '1 1 220px' }}>
               <span aria-hidden="true" data-account-color={`${r.harness}:${r.account?.id || 'default'}`} style={{
                 width: 7, height: 7, borderRadius: '50%', flexShrink: 0,
@@ -232,6 +264,8 @@ export function BillingAccountList(p: BillingAccountListProps) {
               <p role="alert" style={{ flexBasis: '100%', margin: 0, fontSize: 12, color: 'var(--accent-red)' }}>{t.saveFailed(r.title)}</p>
             )}
           </div>
+          {i === providersAt && providerRows(false)}
+          </React.Fragment>
         ))}
       </div>
       </>}

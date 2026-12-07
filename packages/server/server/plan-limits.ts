@@ -33,6 +33,7 @@ import { agentUseView, type AgentUseView } from './agent-schedule-host'
 import { defaultHomeAccount, resolveSessionAccount } from './sessions/session-account'
 import { readTailBytes, windowLines } from './sessions/transcript-window'
 import { harnessSpawnabilities, type HarnessSpawnability } from './sessions/harness-spawnable'
+import { uninstalledHarnesses } from './sessions/harness-available'
 import { writeFileSynced, renameSynced } from './durable-file'
 
 let filePath: string | null = null
@@ -858,16 +859,19 @@ export async function planLimitsPayload(
     const starts = [segmentStarts.get(account), registrySegments[account]].filter((v): v is number => v !== undefined)
     return starts.length ? Math.max(...starts) : undefined
   }
+  // An uninstalled assistant has no plan to show or route to. Only the ANSWER omits it: its meters,
+  // history, accounts and billing periods stay stored, so a reinstall brings them back.
+  const gone = new Set<HarnessId>(uninstalledHarnesses())
   const profileHarnesses = [...new Set([
     ...Object.keys(billing?.profiles ?? {}).filter(isHarnessId),
     ...Object.keys(billing?.accountProfiles ?? {}).flatMap(key => registry.accounts.filter(a => key === a.id || key === accountProfileKey(a.harness, a.id)).map(a => a.harness)),
-  ])]
+  ])].filter(h => !gone.has(h))
   // The stored meters are read BEFORE the registry await: an answer never mixes a meter stored
   // while the accounts were being resolved with accounts resolved before it existed.
-  const stored = Object.values(state.limits)
+  const stored = Object.values(state.limits).filter(l => !gone.has(l.harness))
   const harnesses = [...new Set<HarnessId>([
     ...stored.map(l => l.harness),
-    ...liveSessions.flatMap(s => s.harness ? [s.harness] : []),
+    ...liveSessions.flatMap(s => s.harness && !gone.has(s.harness) ? [s.harness] : []),
     ...profileHarnesses,
   ])]
   const accounts = harnesses.length ? await listHarnessAccounts(harnesses) : []
@@ -1025,14 +1029,14 @@ export async function planLimitsPayload(
     const mine = history.get(key)?.at(-1) ?? state.limits[key]
     if (mine?.source === 'opencode-cost-estimate') continue
     const [harness, ...rest] = key.split(':')
-    if (!pts.length || !harness || !isHarnessId(harness)) continue
+    if (!pts.length || !harness || !isHarnessId(harness) || gone.has(mine?.harness ?? harness)) continue
     seen.add(key)
     readings.push({ account: mine?.account ?? rest.join(':'), harness: mine?.harness ?? harness, points: pts })
   }
   for (const [key, list] of history) {
     const last = list.at(-1)
     if (last?.source === 'opencode-cost-estimate') continue
-    if (!last || seen.has(key)) continue
+    if (!last || seen.has(key) || gone.has(last.harness)) continue
     readings.push({
       account: last.account, harness: last.harness,
       points: [...list].sort((a, b) => a.updatedAt - b.updatedAt).map(l => ({

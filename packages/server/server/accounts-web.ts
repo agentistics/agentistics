@@ -3,6 +3,7 @@ import { installedLoginHarnesses } from './account-login'
 import { accountRoots, reloginRoot, reloginSupported, type AccountRootsDeps } from './account-roots'
 import { accountLoginState, listHarnessAccounts, readAccounts, setAccountAvailable, type HarnessAccount } from './harness-accounts'
 import { spawnRowsOf } from './sessions/spawn-account-io'
+import { uninstalledHarnesses } from './sessions/harness-available'
 import { accountCredentialBroken } from './account-credentials'
 import { overridesInDir, serverAuthOverrides } from './claude-auth-override'
 import { parseAgentSchedule, type AgentSchedule, type PlanLimits } from '@agentistics/core'
@@ -105,7 +106,10 @@ export async function handleAccountsRequest(
     const limits = await agentLimits()
     const now = new Date()
     const file = await readAccounts().catch(() => null)
-    return json({ accounts: withAuthOverride(withLoginState(await listHarnessAccounts(harnesses), file), file).map(a => withAgentUse(a, limits, now)) })
+    const notInstalled = uninstalledHarnesses()
+    const accounts = withAuthOverride(withLoginState(await listHarnessAccounts(harnesses), file), file).map(a => withAgentUse(a, limits, now))
+    // Still listed (nothing saved is dropped), but marked: no screen offers them as live accounts.
+    return json({ accounts: accounts.map(a => notInstalled.includes(a.harness) ? { ...a, installed: false as const } : a), notInstalled })
   }
   const idMatch = /^\/api\/accounts\/([^/]+)$/.exec(path)
   if (idMatch) {

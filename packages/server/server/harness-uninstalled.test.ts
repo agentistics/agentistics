@@ -1,0 +1,97 @@
+/**
+ * USO.HARNESS-DESINSTALADO — an assistant with no CLI on this machine, but with a saved account, a
+ * stored meter and a registered plan: absent from `plan_limits` (REST and MCP), marked in
+ * `/api/accounts`, and all of it back the moment the CLI is installed again.
+ */
+import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { chmodSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { BillingSettings } from '@agentistics/core'
+import { planLimitsTool } from '../../mcp/plan-limits-tool'
+import { handleAccountsRequest } from './accounts-web'
+import { createHarnessAccounts, __setHarnessAccountsForTest } from './harness-accounts'
+import { __resetPlanLimitsForTest, __setLiveTranscriptPathForTest, __setManagedLookupForTest, ingestPlanLimits, planLimitsPayload } from './plan-limits'
+import { resetHarnessAvailability } from './sessions/harness-available'
+import { resetHarnessSpawnability } from './sessions/harness-spawnable'
+import { resetHostWhich } from './host-which'
+
+let dir = ''
+const saved = { PATH: process.env.PATH, HOME: process.env.HOME, CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR }
+
+const install = (bin: string): void => {
+  writeFileSync(join(dir, bin), '#!/bin/sh\nexit 0\n')
+  chmodSync(join(dir, bin), 0o755)
+  forgetPath()
+}
+// The server notices an install within 15s; a test cannot wait, so it forgets what it looked up.
+const forgetPath = (): void => { resetHostWhich(); resetHarnessAvailability() }
+
+beforeEach(() => {
+  __resetPlanLimitsForTest()
+  resetHarnessSpawnability()
+  __setManagedLookupForTest(async () => [])
+  __setLiveTranscriptPathForTest(async () => null)
+  dir = mkdtempSync(join(tmpdir(), 'gone-test-'))
+  process.env.PATH = dir
+  process.env.HOME = dir
+  process.env.CLAUDE_CONFIG_DIR = join(dir, 'claude-default-absent')
+  __setHarnessAccountsForTest(createHarnessAccounts({ file: join(dir, 'accounts.json'), probe: async () => ({ key: 'kimi-login', label: 'Kimi login' }) }))
+  install('claude')
+})
+
+afterEach(() => {
+  for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v
+  forgetPath()
+  resetHarnessSpawnability()
+  __setManagedLookupForTest(null)
+  __setLiveTranscriptPathForTest(null)
+  if (dir.includes('gone-test-')) rmSync(dir, { recursive: true, force: true })
+})
+
+const billing: BillingSettings = { profiles: { kimi: { periods: [
+  { id: 'bp_k', mode: 'subscription', planId: 'other', label: 'Kimi Pro', from: '2020-01-01', price: { amount: 20, currency: 'USD' } },
+] } } }
+
+const accounts = async () => {
+  const res = await handleAccountsRequest(new Request('http://localhost/api/accounts'), ['claude', 'kimi'])
+  return await res.json() as { accounts: { harness: string; installed?: boolean; available: boolean }[]; notInstalled: string[] }
+}
+
+test('an uninstalled assistant is in no plan row, is marked in /api/accounts, and comes back on reinstall', async () => {
+  const now = Date.now()
+  for (const harness of ['claude', 'kimi'] as const) await ingestPlanLimits({
+    harness, account: 'default', plan: 'Pro', updatedAt: now, source: 'claude-stream',
+    windows: [{ kind: '5h', usedPct: 11, resetsAt: now + 3_600_000 }],
+  })
+
+  const gone = await planLimitsPayload(billing, now)
+  for (const part of [gone.limits, gone.budgets, gone.hiddenFromAgents, gone.registered, gone.readings, gone.unmeasured ?? []]) {
+    expect(part.map(r => r.harness)).not.toContain('kimi')
+  }
+  expect(gone.budgets.map(b => b.harness)).toEqual(['claude'])
+  const tool = planLimitsTool({ kind: 'spec-impl' }, gone)
+  expect(tool.budgets.map(b => b.harness)).toEqual(['claude'])
+  expect(tool.freeSlotsByHarness).not.toHaveProperty('kimi')
+  expect(tool.harnesses.kimi?.spawnable).toBe(false)
+
+  const marked = await accounts()
+  expect(marked.notInstalled).toContain('kimi')
+  expect(marked.notInstalled).not.toContain('claude')
+  expect(marked.accounts.find(a => a.harness === 'kimi')).toMatchObject({ installed: false, available: true })
+  expect(marked.accounts.find(a => a.harness === 'claude')).not.toHaveProperty('installed')
+
+  install('kimi')
+  const back = await planLimitsPayload(billing, now)
+  expect(back.budgets.map(b => b.harness).sort()).toEqual(['claude', 'kimi'])
+  expect((await accounts()).accounts.find(a => a.harness === 'kimi')).not.toHaveProperty('installed')
+})
+
+test('a PATH where nothing resolves knows nothing: no account is hidden on a guess', async () => {
+  const now = Date.now()
+  unlinkSync(join(dir, 'claude'))
+  forgetPath()
+  await ingestPlanLimits({ harness: 'kimi', account: 'default', updatedAt: now, source: 'claude-stream', windows: [{ kind: '5h', usedPct: 1, resetsAt: now + 3_600_000 }] })
+  expect((await planLimitsPayload(undefined, now)).limits.map(l => l.harness)).toEqual(['kimi'])
+  expect((await accounts()).notInstalled).toEqual([])
+})
