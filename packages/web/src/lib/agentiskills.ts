@@ -167,9 +167,17 @@ const LEGACY_CATEGORY_KEYS: Record<PackProof['kind'], 'agentiskills.category.int
   image: 'agentiskills.category.3d',
 }
 
-export function packCategoryOf(pack: Pick<PackCard, 'category' | 'proofs'>): string {
-  // TODO: remove the proof-kind fallback once every engine pack publishes its own category.
-  return pack.category?.trim() || pack.proofs[0]?.kind || 'other'
+/** What a known pack is when its catalog entry publishes no category. */
+const PACK_ID_CATEGORY: Record<string, '3d' | 'video' | 'site'> = { 'character-3d': '3d', 'video-local': 'video', 'site-builder': 'site' }
+
+/** The category of a known pack that published none — the id's word, ahead of the proofs' kind. */
+export function packIdCategory(pack: { id?: string; category?: string }): '3d' | 'video' | 'site' | undefined {
+  return !pack.category?.trim() && pack.id && Object.hasOwn(PACK_ID_CATEGORY, pack.id) ? PACK_ID_CATEGORY[pack.id] : undefined
+}
+
+export function packCategoryOf(pack: Pick<PackCard, 'category' | 'proofs'> & { id?: string }): string {
+  // TODO: remove the id and proof-kind fallbacks once every engine pack publishes its own category.
+  return pack.category?.trim() || packIdCategory(pack) || pack.proofs[0]?.kind || 'other'
 }
 
 export function packCategoryLabel(category: string, lang: SkillLang): string {

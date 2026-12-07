@@ -41,7 +41,7 @@ import path, { join } from 'node:path'
 import type { HarnessId, StructuredPipe, StructuredSession, StructuredSpawn, StructuredTransport } from '@agentistics/engine-api'
 import { AGENTISTICS_DATA_DIR } from '../config'
 import { RELAY_FILES, type RelayLaunchSpec } from './structured-relay'
-import { harnessProviderEnvSync, providerSecretsForBin, withPlainProviderEnv } from './harness-provider-env'
+import { harnessProviderEnvSync, isProviderEnvHarness, providerSecretsForBin, withPlainProviderEnv } from './harness-provider-env'
 import { SPAWN_SPECS } from './spawn-spec'
 import { REDACT_KEYS_VAR } from './relay-redact'
 import {
@@ -51,6 +51,17 @@ import {
 
 /** The spawn specs' binaries of the provider-env harnesses (harness-provider-env.ts is pure and is handed them). */
 const PROVIDER_BINS = { opencode: SPAWN_SPECS.opencode?.bin, hermes: SPAWN_SPECS.hermes?.bin }
+
+/**
+ * PURE. A launch env as the DRIVER asked for it. For an OpenCode/Hermes child the host merges the provider connections' config into
+ * `OPENCODE_CONFIG_CONTENT` before the relay starts (`startRelay`), so the recorded launch and the one a re-created driver asks
+ * for differ in that key alone — the connections may even have changed since. It is the host's key, not the driver's.
+ * Accepted limit: the WHOLE variable is ignored for these two harnesses, so a difference in it unrelated to providers is ignored too.
+ */
+export function driverEnvOf(env: Readonly<Record<string, string>> | undefined, harness: string): Record<string, string> {
+  const { OPENCODE_CONFIG_CONTENT: _host, ...rest } = env ?? {}
+  return isProviderEnvHarness(harness) ? rest : { ...(env ?? {}) }
+}
 
 /** What re-attach needs to start the same driver again. JSON, no secret. */
 export interface SavedSpawn {
@@ -626,7 +637,19 @@ export function durableStore(root: string, relay: RelayCommand = relayCommand())
       let doneResolve!: (v: { ok: true } | { ok: false; why: string }) => void
       const done = new Promise<{ ok: true } | { ok: false; why: string }>(r => { doneResolve = r })
       let failed = false
-      const fail = (why: string) => { if (failed) return; failed = true; doneResolve({ ok: false, why }) }
+      /**
+       * OPENCODE.READOCAO-TRAVA (06/12) — a replay that cannot go on (a different launch, a write the original did not make, a
+       * relay that cannot verify) used to resolve `done` and stop feeding the driver, which then waited on its source for ever:
+       * `start()` never returned, the host saw only "did not finish in time" and the real reason was lost. Failing now also
+       * settles the abandoned replay (see `detach`): the sources end, the driver sees its child gone at once, and nothing is
+       * sent to the child.
+       */
+      const fail = (why: string) => {
+        if (failed) return
+        failed = true
+        doneResolve({ ok: false, why })
+        settleAbandoned()
+      }
       let replaying = true
       /** E7 — the keyed call being applied right now (its member runs synchronously inside `apply`). */
       let replayingCall: ReplayCall | null = null
@@ -648,6 +671,13 @@ export function durableStore(root: string, relay: RelayCommand = relayCommand())
       /** A sleep the abandonment cuts short (and whose timer it clears): nothing keeps ticking afterwards. */
       const napper = createNap()
       const nap = napper.nap
+      /** Cancels the replay on this side only: its loops end, its sources end, its exits settle — the child hears nothing. */
+      const settleAbandoned = (): void => {
+        if (completed) return
+        abandoned = true
+        napper.abandon()
+        for (const g of launched) g.abandon()
+      }
 
       const apply = async (c: ReplayCall): Promise<void> => {
         await Promise.race([sessionReady, nap(5000)])
@@ -726,8 +756,11 @@ export function durableStore(root: string, relay: RelayCommand = relayCommand())
 
       const replayGeneration = (k: number, spec: RelayLaunchSpec): { gen: Generation & { resolveExit?: (c: number | null) => void }; pipe: StructuredPipe } => {
         const r = recs[k]!
+        // OPENCODE.READOCAO-TRAVA — the recorded launch carries what the HOST added to the driver's env (`startRelay` merges the
+        // provider connections' config into `OPENCODE_CONFIG_CONTENT`); the re-created driver's own spec does not. That merged
+        // key is the host's, not the driver's: it never says which child this is, so it is left out of both sides.
         const same = r.launch && r.launch.bin === spec.bin && r.launch.cwd === spec.cwd && JSON.stringify(r.launch.args) === JSON.stringify(spec.args)
-          && JSON.stringify(r.launch.env ?? {}) === JSON.stringify(spec.env ?? {})
+          && JSON.stringify(driverEnvOf(r.launch.env, harness)) === JSON.stringify(driverEnvOf(spec.env, harness))
         // The same child, or the replay is not of this session.
         if (!same) fail(`the re-created driver launched a different command${n > 1 ? ` for child ${k + 1}` : ''}`)
         const lines = pacedLines(callClock)
@@ -810,8 +843,7 @@ export function durableStore(root: string, relay: RelayCommand = relayCommand())
           // An ABANDONED replay is cancelled and settled here, on this side only: its loops end, its sources end, its
           // `done`/`exited`/`gone` resolve — and nothing is sent to the child (no kill, no write, no terminate).
           fail('the re-attach was abandoned')
-          napper.abandon()
-          for (const g of launched) g.abandon()
+          settleAbandoned()
         },
         bind(s) { session = s; bound() },
         done,
@@ -830,6 +862,8 @@ export function durableStore(root: string, relay: RelayCommand = relayCommand())
           if (k < n) {
             const { gen, pipe } = replayGeneration(k, spec)
             launched.push(gen)
+            // The replay failed before this child's pipe existed (a different launch): its source ends now, not never.
+            if (failed) gen.abandon()
             return pipe
           }
           // Past the record: a NEW child (the session was between children, or the server died after

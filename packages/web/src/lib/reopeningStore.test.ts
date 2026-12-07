@@ -29,9 +29,10 @@ describe('every reopen surface shows the in-progress state', () => {
     expect(await read('../components/RecentSessions.tsx')).toContain("primary.kind === 'resume' && !!busy")
   })
   it('both resume dispatchers go through withReopening', async () => {
-    for (const f of ['../components/SessionActions.tsx', '../components/sessions/SessionActions.tsx']) {
-      expect(await read(f)).toContain("action === 'resume' ? withReopening([row.id], call)")
-    }
+    expect(await read('../components/SessionActions.tsx')).toContain("action === 'resume' ? withReopening([row.id], call)")
+    // The workspace dispatcher also reopens on "back to chat", which mints a new row the same way.
+    expect(await read('../components/sessions/SessionActions.tsx'))
+      .toContain("action === 'resume' || action === 'structured' ? withReopening([row.id], call)")
   })
 })
 

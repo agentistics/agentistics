@@ -43,7 +43,7 @@ test('five-minute bitmaps, human union and agent separation across UTC midnight'
   await s.store.track('web.rota.inicio', 'web'); await s.store.track('web.rota.inicio', 'web')
   await s.store.track('cli.verbo.start', 'cli'); await s.store.track('cli.verbo.run', 'agente')
   await s.store.track('mcp.tool.agentistics_task_status', 'agente')
-  expect(await s.store.preview()).toEqual([]); expect(await s.store.sendClosedDays()).toBe(0)
+  expect(await s.store.pendingClosed()).toBe(0); expect(await s.store.sendClosedDays()).toBe(0)
   s.now('2026-11-29T00:00:00Z'); await s.store.track('web.rota.tarefas', 'web')
   const [p] = await s.store.preview()
   expect(p!.day).toBe('2026-11-28'); expect(p!.slotsHumanos).toBe(1)
@@ -53,7 +53,47 @@ test('five-minute bitmaps, human union and agent separation across UTC midnight'
   expect(JSON.stringify(s.sent[0])).toBe(preview); expect(await s.store.sendClosedDays()).toBe(0)
   expect((await stat(s.store.path)).mode & 0o777).toBe(0o600)
 })
-test('only seven closed days retained, current day never sent', async () => {
+test('today is posted as a partial day, replaced on each resend, then sent once as final', async () => {
+  const s = await setup()
+  s.prefs({ usageNoticeSeenAt: '2026-11-27T00:00:00Z' })
+  await s.store.track('web.rota.inicio', 'web')
+  const [shown] = await s.store.preview()
+  expect(shown!.day).toBe('2026-11-28')
+  expect(await s.store.sendToday()).toBe(true)
+  expect(s.sent[0]).toEqual(shown)
+  await s.store.track('web.rota.inicio', 'web')
+  expect(await s.store.sendToday()).toBe(true)
+  expect(s.sent[1].features['web.rota.inicio']).toBe(2)
+  expect(JSON.parse(await readFile(s.store.path, 'utf8')).days['2026-11-28'].sent).toBeUndefined()
+  expect(await s.store.pendingClosed()).toBe(0)
+  s.now('2026-11-29T00:10:00Z')
+  expect(await s.store.sendClosedDays()).toBe(1)
+  expect(s.sent[2].day).toBe('2026-11-28')
+  expect(await s.store.sendClosedDays()).toBe(0)
+  expect(await s.store.sendToday()).toBe(false)
+  expect(s.sent).toHaveLength(3)
+})
+test('today is not posted on the notice day, with telemetry off, or by an environment switch', async () => {
+  const s = await setup()
+  await s.store.track('web.rota.inicio', 'web')
+  expect(await s.store.sendToday()).toBe(false)
+  s.prefs({ telemetryEnabled: false, usageNoticeSeenAt: '2026-11-27' })
+  expect(await s.store.sendToday()).toBe(false)
+  const env: NodeJS.ProcessEnv = {}
+  const t = await setup({ env }); t.prefs({ usageNoticeSeenAt: '2026-11-27' })
+  await t.store.track('web.rota.inicio', 'web'); env.DO_NOT_TRACK = '1'
+  expect(await t.store.sendToday()).toBe(false)
+  expect([...s.sent, ...t.sent]).toEqual([])
+})
+test('a failed partial send logs the status only', async () => {
+  const lines: string[] = []
+  const s = await setup({ log: line => lines.push(line), fetchFn: (async () => new Response('', { status: 503 })) as unknown as typeof fetch })
+  s.prefs({ usageNoticeSeenAt: '2026-11-27' })
+  await s.store.track('web.rota.inicio', 'web')
+  expect(await s.store.sendToday()).toBe(false)
+  expect(lines).toEqual(['[telemetry] usage partial send failed: http 503'])
+})
+test('only seven closed days retained, current day never sent as final', async () => {
   const s = await setup()
   s.prefs({ usageNoticeSeenAt: '2026-10-01' })
   for (let day = 1; day <= 12; day++) { s.now(`2026-11-${String(day).padStart(2,'0')}T12:00:00Z`); await s.store.track('web.rota.inicio','web') }

@@ -220,6 +220,21 @@ describe('fleetRow — conversationLinkVia is a flat field, not only link.reason
   })
 })
 
+describe('fleetRow — back to chat (opencode terminal hand-off)', () => {
+  const back = (r: ReturnType<typeof fleetRow>) => r.verbs.find(v => (v.action as string) === 'structured')
+  it('is offered on a terminal row that began structured, with the row\'s language', () => {
+    const r = row({ harness: 'opencode', structuredBorn: true, conversationId: 'ses_a' })
+    expect(back(fleetRow(r, S))?.label).toBe('Back to chat')
+    expect(back(fleetRow(r, controlStrings('pt')))?.label).toBe('Voltar ao chat')
+  })
+  it('is absent on a structured row, a terminal-born row, without a conversation, or not hosted', () => {
+    expect(back(fleetRow(row({ harness: 'opencode', structuredBorn: true, structured: true, conversationId: 'ses_a' }), S))).toBeUndefined()
+    expect(back(fleetRow(row({ harness: 'opencode', conversationId: 'ses_a' }), S))).toBeUndefined()
+    expect(back(fleetRow(row({ harness: 'opencode', structuredBorn: true }), S))).toBeUndefined()
+    expect(back(fleetRow(row({ harness: 'opencode', structuredBorn: true, conversationId: 'ses_a', actionable: false, state: 'unknown' }), S))).toBeUndefined()
+  })
+})
+
 describe('fleetRow — fork (V-OPENCODE.2)', () => {
   const has = (r: ReturnType<typeof fleetRow>) => r.verbs.some(v => (v.action as string) === 'fork')
   it('is offered on a structured, linked opencode row, in the row\'s language', () => {
