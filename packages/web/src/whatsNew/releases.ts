@@ -20,6 +20,13 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.254.1': {
+    features: [],
+    fixes: [{
+      pt: 'Os avisos de tarefa atrasada foram desligados: a 2.254.0 mandava um por tarefa, para as sessões e para o sino. O quadro e o Calendário continuam mostrando o que está atrasado.',
+      en: 'Late-task notices are turned off: 2.254.0 sent one per task, to the sessions and to the bell. The board and the Calendar still show what is late.',
+    }],
+  },
   '2.254.0': {
     features: [{
       pt: 'Calendário: quando uma tarefa passa do prazo, o líder é avisado e reage; para mudar uma data atrasada é preciso dizer o motivo.',
