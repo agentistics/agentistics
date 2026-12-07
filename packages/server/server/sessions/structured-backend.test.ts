@@ -726,6 +726,25 @@ describe('withStructured — fallback', () => {
     for (const reason of reasons) { expect(reason).not.toContain('abcdefghijklmnopqrstuvwxyz123456'); expect(reason).toContain('[REDACTED]') }
   })
 
+  // OPENCODE.READOCAO-TRAVA — the driver's start over a failed replay only says its source ended; the replay's own sentence (why it
+  // diverged) is the one the fallback and the log must carry.
+  test('a refused start over a failed replay carries the replay\'s own reason to both recovery callbacks', async () => {
+    const reasons: string[] = []
+    const req = web('gemini')
+    const why = 'the re-created driver launched a different command'
+    const durable = {
+      dead: () => [], alive: () => ['m-1'], saved: () => ({ harness: 'gemini', backend: { cwd: '/w', structured: req.structured }, spawn: {} }),
+      replay: () => ({ bind: () => {}, detach: () => {}, done: Promise.resolve({ ok: false as const, why }) }), markEnding: () => {}, terminate: async () => true, remove: () => {},
+    } as unknown as NonNullable<StructuredProvider['durable']>
+    const eng = fakeEngine()
+    eng.reg.start = async () => ({ ok: false, reason: 'the agent did not open an ACP session (stdout ended)' })
+    const b = withStructured(fakeBase(), provider(eng.reg, {
+      durable, onFallback: (_id, o) => reasons.push(o.reason), onReattach: (_id, o) => { if (!o.ok) reasons.push(o.reason) },
+    }))
+    await b.reattach()
+    expect(reasons).toEqual([why, why])
+  })
+
   // INCIDENTE.SERVER 06/12 — a re-attach whose replay never finishes used to hang EVERY fleet poll for the
   // life of the server (`list()` awaited it with no bound), and with it /api/fleet, session messages and
   // `fleet act`. The poll must answer within the list wait, the live child must NOT be ended, and the

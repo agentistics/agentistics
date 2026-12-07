@@ -668,7 +668,8 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
     const started = reg.start({ ...saved.spawn, transport: rt }).catch((e: unknown) => ({ ok: false as const, reason: e instanceof Error ? e.message : 'start failed' }))
     const r = await withinMs(started, Math.max(0, deadline - Date.now()))
     if (r === null) { abandon(); void started.then(late => { if (late.ok) try { late.session.dispose() } catch { /* gone */ } }); return }
-    if (!r.ok) { await giveUp(r.reason); return }
+    // OPENCODE.READOCAO-TRAVA — a refused start over a replay that already failed says the replay's own sentence (why it diverged), not the driver's "no session".
+    if (!r.ok) { const d = await Promise.race([rt.done, Promise.resolve(null)]); await giveUp(d && !d.ok ? d.why : r.reason); return }
     rt.bind(r.session)
     const outcome = await withinMs(rt.done, Math.max(0, deadline - Date.now()))
     if (outcome === null) { abandon(r.session); return }

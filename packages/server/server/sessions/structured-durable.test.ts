@@ -18,7 +18,7 @@ import type {
 } from '@agentistics/engine-api'
 import { structuredRegistry } from '@agentistics/engine-api'
 import { withStructured, type StructuredProvider } from './structured-backend'
-import { createNap, durableStore, type DurableStore, type DurableTransport } from './structured-durable'
+import { createNap, driverEnvOf, durableStore, type DurableStore, type DurableTransport } from './structured-durable'
 import { callByKey, callsAt, isReplayCall, parseJsonl, isOutRecord, writeCheck } from './structured-replay'
 import { structuredIntentOf } from './structured-route'
 import type { BackendSpawn, SessionBackend } from './types'
@@ -439,6 +439,30 @@ describe('a structured session survives a server restart', () => {
     expect(prompts(r)).toEqual(['slow-cli-turn'])
   })
 
+  // OPENCODE.READOCAO-TRAVA — the other way into the same settlement: the replay FAILS by itself (here a write the original did
+  // not make, on a generation already connected to the live relay). No `detach()`: `fail()` alone must settle the driver's side.
+  test('a divergence on a connected replay settles exited and source, and no later write or kill reaches the child', async () => {
+    const r = rig()
+    const { rt, dir, spec } = await stuckReplay(r)
+    const pipe = rt.launch(spec.bin, spec.args, spec.cwd, spec.env)
+    rt.bind({ prompt: () => true, answer: () => true, cancel() {}, dispose() {} } as unknown as StructuredSession)
+    const it = pipe.source[Symbol.asyncIterator]()
+    await it.next()
+    await sleep(100) // the relay connection is up
+    const prompt = (text: string) => `${JSON.stringify({ id: 99, method: 'prompt', text })}\n`
+    pipe.write(prompt('diverged'))
+    expect(await settled(rt.done)).toEqual({ ok: false, why: expect.stringContaining('wrote something the original did not') })
+    expect(await settled(pipe.exited)).toBeNull()
+    const drained = await settled((async () => { for (;;) { const n = await it.next(); if (n.done) return true } })())
+    expect(drained).toBe(true)
+    pipe.write(prompt('after-divergence'))
+    pipe.kill() // what the refused driver's dispose() does
+    await sleep(200)
+    expect(existsSync(path.join(dir, 'killed'))).toBe(false)
+    expect(r.store.isAlive('m-1')).toBe(true)
+    expect(prompts(r)).toEqual(['slow-cli-turn'])
+  })
+
   test('an abandoned replay still waiting for its driver session settles at once (no 5 s nap left behind)', async () => {
     const r = rig()
     const { rt } = await stuckReplay(r)
@@ -835,5 +859,21 @@ describe('createNap — the abandonable sleep', () => {
       await n.nap(15)
       expect(spy.live.size).toBe(0)
     } finally { spy.restore() }
+  })
+})
+
+// OPENCODE.READOCAO-TRAVA (06/12) — the recorded launch of an OpenCode/Hermes child carries the provider config the HOST merged into
+// `OPENCODE_CONFIG_CONTENT`; the launch a re-created driver asks for does not. Only that key is left out of the comparison.
+describe('driverEnvOf — the env the driver asked for, without the key the host merges', () => {
+  const env = { AGENTOP_MANAGED_ID: 'm-1', OPENCODE_CONFIG_CONTENT: '{"provider":{}}', OTHER: 'x' }
+  test('opencode and hermes: the host-merged key is left out, every other variable stays', () => {
+    for (const h of ['opencode', 'hermes']) expect(driverEnvOf(env, h)).toEqual({ AGENTOP_MANAGED_ID: 'm-1', OTHER: 'x' })
+  })
+  test('a harness with no provider env keeps its whole env, and an absent env is empty', () => {
+    expect(driverEnvOf(env, 'claude')).toEqual(env)
+    expect(driverEnvOf(undefined, 'opencode')).toEqual({})
+  })
+  test('a different session id still differs', () => {
+    expect(JSON.stringify(driverEnvOf({ ...env, AGENTOP_MANAGED_ID: 'm-2' }, 'opencode'))).not.toBe(JSON.stringify(driverEnvOf(env, 'opencode')))
   })
 })
