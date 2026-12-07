@@ -205,6 +205,10 @@ export function planFleetSpawn(
 ): FleetSpawnDecision {
   const harness = text(body.harness)
   const spec = harnesses.find(h => h.id === harness)
+  // A named account of a missing assistant says "install it", not "unknown harness".
+  if (harness && !spec && typeof body.account === 'string' && body.account.trim() && accounts.notInstalled?.includes(harness as HarnessId)) {
+    return { ok: false, reason: 'harness_not_installed', detail: harness }
+  }
   if (!harness || !spec) return { ok: false, reason: 'unknown_harness', ...(harness ? { detail: harness } : {}) }
 
   const cwd = text(body.cwd)

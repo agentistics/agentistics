@@ -99,6 +99,7 @@ export { applyFleetWire, historicalWireRow, expandFleetView, readCompactFleetRes
 export { applyDataPatch, planDataPatch, dataSessionKey, type DataPatch } from './dataPatch'
 export * from './planLimits'
 export * from './opencodeGo'
+export * from './opencodeConnected'
 export * from './awayMode'
 export * from './newProject'
 export * from './injectedHeader'

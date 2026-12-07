@@ -3,7 +3,8 @@ import { installedLoginHarnesses } from './account-login'
 import { accountRoots, reloginRoot, reloginSupported, type AccountRootsDeps } from './account-roots'
 import { accountLoginState, listHarnessAccounts, readAccounts, setAccountAvailable, type HarnessAccount } from './harness-accounts'
 import { spawnRowsOf } from './sessions/spawn-account-io'
-import { uninstalledHarnesses } from './sessions/harness-available'
+import { harnessInstallation, uninstalledHarnesses, unverifiedHarnesses } from './sessions/harness-available'
+import { harnessNotInstalledMessage } from './sessions/spawn-account'
 import { accountCredentialBroken } from './account-credentials'
 import { overridesInDir, serverAuthOverrides } from './claude-auth-override'
 import { parseAgentSchedule, type AgentSchedule, type PlanLimits } from '@agentistics/core'
@@ -16,6 +17,12 @@ function withAgentUse<T extends HarnessAccount>(a: T, limits: readonly PlanLimit
   if (!a.id) return a
   const view = agentUseView(a, limits, now)
   return view ? { ...a, agentUse: view } : a
+}
+
+/** What "Add account" may offer: a login recipe AND a CLI the catalog's own detection calls installed. */
+function signInHere(): HarnessId[] {
+  const state = harnessInstallation()
+  return state.known ? installedLoginHarnesses(() => 'listed').filter(h => state.installed.includes(h)) : []
 }
 
 /** Mounted after the same capability, CSRF and auth gates as billing detection. */
@@ -56,13 +63,16 @@ export async function handleAccountsRequest(
       return json({ error: out.reason, message: out.message }, status)
     }
     if (path === '/api/accounts/roots') {
-      if (req.method === 'GET') { roots.ensurePoller(); return json({ roots: await roots.list(), installed: (rootsDeps?.installed ?? installedLoginHarnesses)() }) }
+      if (req.method === 'GET') { roots.ensurePoller(); return json({ roots: await roots.list(), installed: (rootsDeps?.installed ?? signInHere)() }) }
       if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405)
       if (!(req.headers.get('content-type') ?? '').toLowerCase().startsWith('application/json')) return json({ error: 'Expected application/json' }, 415)
       let body: { harness?: unknown } | null
       try { body = await req.json() } catch { return json({ error: 'Invalid request' }, 400) }
       const harness = body && typeof body.harness === 'string' ? body.harness as HarnessId : null
       if (!harness || !HARNESS_ORDER.includes(harness)) return json({ error: 'Expected a harness' }, 400)
+      // No sign-in for an assistant that is not here, whatever history or saved account names it.
+      const gone = rootsDeps ? !!rootsDeps.installed && !rootsDeps.installed().includes(harness) : uninstalledHarnesses().includes(harness)
+      if (gone) return json({ error: 'harness_not_installed', message: harnessNotInstalledMessage(harness, 'en') }, 409)
       const out = await roots.addRoot(harness, req.signal)
       return out.ok ? json(out) : json({ error: out.reason, message: out.message }, out.reason === 'unsupported' || out.reason === 'unsafe_path' ? 422 : out.reason === 'disabled' ? 404 : 502)
     }
@@ -108,8 +118,13 @@ export async function handleAccountsRequest(
     const file = await readAccounts().catch(() => null)
     const notInstalled = uninstalledHarnesses()
     const accounts = withAuthOverride(withLoginState(await listHarnessAccounts(harnesses), file), file).map(a => withAgentUse(a, limits, now))
+    const unverified = unverifiedHarnesses()
     // Still listed (nothing saved is dropped), but marked: no screen offers them as live accounts.
-    return json({ accounts: accounts.map(a => notInstalled.includes(a.harness) ? { ...a, installed: false as const } : a), notInstalled })
+    return json({
+      accounts: accounts.map(a => notInstalled.includes(a.harness) ? { ...a, installed: false as const }
+        : unverified.includes(a.harness) ? { ...a, installUnverified: true as const } : a),
+      notInstalled, unverified,
+    })
   }
   const idMatch = /^\/api\/accounts\/([^/]+)$/.exec(path)
   if (idMatch) {

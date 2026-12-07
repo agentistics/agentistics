@@ -107,7 +107,7 @@ export default function BillingSettings() {
 export const ACCOUNTS_ANCHOR = 'contas'
 
 /** What `GET /api/accounts` answers. */
-interface AccountsBody { accounts?: BillingAccount[]; notInstalled?: string[] }
+interface AccountsBody { accounts?: BillingAccount[]; notInstalled?: string[]; unverified?: string[] }
 
 export function BillingAccountsPanel({ catalog, onCatalogChanged }: { catalog?: readonly HarnessChatStatus[]; /** Given, the "Harnesses" section (install / uninstall) is drawn beside "Add account". */ onCatalogChanged?: () => void } = {}) {
   const ctx = useOutletContext<AppContext>()
@@ -131,6 +131,8 @@ export function BillingAccountsPanel({ catalog, onCatalogChanged }: { catalog?: 
   const [accounts, setAccounts] = useState<BillingAccount[]>(seeded.current?.accounts ?? [])
   // Assistants with no CLI on this machine: their accounts are kept, but not shown as live ones.
   const [notInstalled, setNotInstalled] = useState<readonly string[]>(seeded.current?.notInstalled ?? [])
+  // Assistants the server could not check for: listed, with a note saying so.
+  const [unverified, setUnverified] = useState<readonly string[]>(seeded.current?.unverified ?? [])
   // The list arrived (a failed fetch never counts): only then may stale `failed` answers be pruned.
   const [accountsLoaded, setAccountsLoaded] = useState(!!seeded.current?.accounts)
   // The first answer arrived, ok or not: the list has its final height, so `#contas` may be scrolled to.
@@ -168,6 +170,7 @@ export function BillingAccountsPanel({ catalog, onCatalogChanged }: { catalog?: 
         if (cancelled) return
         setAccounts(b?.accounts ?? [])
         setNotInstalled(b?.notInstalled ?? [])
+        setUnverified(b?.unverified ?? [])
         if (b) setAccountsLoaded(true)
         setAccountsFailed(!b)
       })
@@ -236,7 +239,8 @@ export function BillingAccountsPanel({ catalog, onCatalogChanged }: { catalog?: 
     }
   }), [accountsSettled, accounts, ctx.billing, harnesses, pt, planLimits, accountLabels, detectedName])
 
-  const rows = useMemo(() => allRows.filter(r => !notInstalled.includes(r.harness)), [allRows, notInstalled])
+  const rows = useMemo(() => allRows.filter(r => !notInstalled.includes(r.harness))
+    .map(r => unverified.includes(r.harness) ? { ...r, installUnverified: true } : r), [allRows, notInstalled, unverified])
   // Every row, the hidden ones included: an uninstalled assistant's plan is not a stray one to delete.
   const orphans = useMemo(() => orphanTimelines(ctx.billing, allRows), [ctx.billing, allRows])
 
@@ -245,8 +249,9 @@ export function BillingAccountsPanel({ catalog, onCatalogChanged }: { catalog?: 
   const opencodeConnected = useOpencodeAccounts(opencodeListed, accountsReload)
   const opencodeBalances = useProviderBalanceAnswer(opencodeListed, accountsReload)
   const providerRows = useMemo(
-    () => opencodeListed ? opencodeProviderRows(opencodeConnected ?? [], opencodeBalances, pt, rows.some(r => r.harness === 'opencode' && !r.signedOut)) : [],
-    [opencodeListed, opencodeConnected, opencodeBalances, pt, rows],
+    () => opencodeListed ? opencodeProviderRows(opencodeConnected ?? [], opencodeBalances, pt, rows.some(r => r.harness === 'opencode' && !r.signedOut))
+      .map(r => unverified.includes('opencode') ? { ...r, installUnverified: true as const } : r) : [],
+    [opencodeListed, opencodeConnected, opencodeBalances, pt, rows, unverified],
   )
   /** An orphan in words: whose it was, and the plan it holds (in force, else the latest). */
   const orphanText = (o: OrphanTimeline): string => {

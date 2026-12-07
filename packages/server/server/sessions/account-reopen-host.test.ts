@@ -22,12 +22,14 @@ import { __setSpawnBudgetForTest } from './memory-probe'
 import { exactLinksOnDisk } from './reopen-link'
 import { __setHarnessAgentsReaderForTest } from './harness-agents-io'
 import { resetHarnessAvailability } from './harness-available'
+import { fakeClis } from './fake-clis.testing'
 import { spawnAccountStatus } from './spawn-account'
 import type { ManagedSession, SessionBackend } from './types'
 
 let dir = ''
 let savedFlag: string | undefined
 const spawned: string[] = []
+let restoreClis = () => {}
 const spawnReqs: string[] = []
 
 const backend = {
@@ -50,6 +52,7 @@ const row = (extra: Partial<ManagedSession>): ManagedSession =>
   ({ id: `m-${Math.random().toString(16).slice(2, 10)}`, harness: 'claude', cwd: dir, createdAt: new Date().toISOString(), ...extra }) as ManagedSession
 
 beforeAll(() => {
+  restoreClis = fakeClis('claude')
   dir = mkdtempSync(join(tmpdir(), 'acct-d3-fix2-'))
   savedFlag = process.env.AGENTISTICS_MULTI_ACCOUNT
   process.env.AGENTISTICS_MULTI_ACCOUNT = '1'
@@ -59,6 +62,7 @@ beforeAll(() => {
 })
 afterEach(() => { spawned.length = 0; spawnReqs.length = 0 })
 afterAll(() => {
+  restoreClis()
   __setSessionBackendForTest(null)
   __setHarnessAgentsReaderForTest(null)
   __setFleetHostForTest('en', null)

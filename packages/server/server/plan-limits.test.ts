@@ -118,8 +118,8 @@ test('when every binary is missing there are no aggregate slots or recommended w
   uninstall(...allBins())
   const body = await spawnabilityBudget(Date.now())
   expect(body.freeSlots).toBeUndefined()
-  expect(body.freeSlotsByHarness).toEqual({ claude: 0, codex: 0 })
-  expect(body.limits).toHaveLength(2)
+  expect(body.freeSlotsByHarness).toEqual({})
+  expect(body.limits).toEqual([]) // the detection ran and found nothing: every assistant is uninstalled
   expect(routeRecommendation(body.budgets, 'spec-impl')).toMatchObject({
     harness: null, alternatives: [], cadence: { parallel: 0 },
   })

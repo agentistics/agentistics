@@ -33,7 +33,7 @@ import { agentUseView, type AgentUseView } from './agent-schedule-host'
 import { defaultHomeAccount, resolveSessionAccount } from './sessions/session-account'
 import { readTailBytes, windowLines } from './sessions/transcript-window'
 import { harnessSpawnabilities, type HarnessSpawnability } from './sessions/harness-spawnable'
-import { uninstalledHarnesses } from './sessions/harness-available'
+import { uninstalledHarnesses, unverifiedHarnesses } from './sessions/harness-available'
 import { writeFileSynced, renameSynced } from './durable-file'
 
 let filePath: string | null = null
@@ -799,7 +799,7 @@ export async function fleetLiveSessions(
   return out
 }
 
-export type AccountBudgetRow = ReturnType<typeof planBudget> & ReturnType<typeof planPace> & HarnessSpawnability & { account: string; accountLabel: string; yieldsTo?: string; unassignedLive: number; agentUse?: AgentUseView; /** CONTAS.AVISO-LIDER: since when (epoch ms) the account is available for agents, while it is. */ availableSince?: number }
+export type AccountBudgetRow = ReturnType<typeof planBudget> & ReturnType<typeof planPace> & HarnessSpawnability & { account: string; accountLabel: string; yieldsTo?: string; unassignedLive: number; agentUse?: AgentUseView; /** CONTAS.AVISO-LIDER: since when (epoch ms) the account is available for agents, while it is. */ availableSince?: number; /** The install detection could not run: visible, never routed to. */ installUnverified?: true }
 
 export interface PlanLimitsPayload {
   /** Which harnesses can be spawned here; a harness hidden from agents is absent. */
@@ -807,7 +807,7 @@ export interface PlanLimitsPayload {
   /** Owner surfaces: every account observed, with the owner-only login `label`. */
   limits: PlanLimits[]
   /** Plans registered in Billing for an account that has reported no window yet. */
-  registered: { harness: HarnessId; account: string; plan: string; accountLabel?: string }[]
+  registered: { harness: HarnessId; account: string; plan: string; accountLabel?: string; installUnverified?: true }[]
   budgets: AccountBudgetRow[]
   /** Visible plans with no provider measurement; held out of routing, never represented as 0%. */
   unmeasured?: { harness: HarnessId; account: string; status: 'hold'; reason: string }[]
@@ -916,6 +916,10 @@ export async function planLimitsPayload(
     .map(l => { const label = acct(l.harness, l.account)?.label; if (!label) return l; const next = { ...l, label }; const k = meterKey.get(l); if (k) meterKey.set(next, k); return next })
     .sort((a, b) => a.harness.localeCompare(b.harness) || a.account.localeCompare(b.account))
   const spawnability = harnessSpawnabilities(nowMs)
+  // Detection that could not run: rows stay visible and marked, and nothing routes to them.
+  const unverified = new Set<HarnessId>(unverifiedHarnesses(nowMs))
+  for (const h of unverified) spawnability[h] = { spawnable: false, unavailableReason: `could not check whether ${h} is installed on this computer` }
+  const mark = (h: HarnessId) => unverified.has(h) ? { installUnverified: true as const } : {}
   const resolvedSessions = liveSessions.map(s => {
     if (s.account || !s.harness) return s
     const account = defaultHomeAccount(s.harness, registry)
@@ -966,7 +970,7 @@ export async function planLimitsPayload(
     const pace = planPace(l, nowMs, past, planSessions, segmentOf(l.account))
     const capped = { ...pace, liveSessions: mineLive as typeof pace.liveSessions,
       freeSlots: Math.min(pace.freeSlots, Math.max(0, pace.suggestedParallel - mineLive.length)) }
-    return { ...budget, ...capped, ...availability,
+    return { ...budget, ...capped, ...availability, ...mark(l.harness),
       ...(!availability.spawnable ? { freeSlots: 0, suggestedParallel: 0 } : {}),
       ...(scopes ? { scopes } : {}),
       account: l.account, accountLabel: labelOf(l.harness, l.account), unassignedLive: unassigned.length,
@@ -1060,7 +1064,7 @@ export async function planLimitsPayload(
       // A login that already reports a meter (under its own id, an alias, or a same-login twin) is
       // not "waiting for a reading" — that row would be the same plan twice.
       if (!a.available || limits.some(l => l.harness === h && (l.account === account || (a.id && sameAccount(l.account, a.id)) || (!a.id && !acct(h, l.account))))) continue
-      registered.push({ harness: h, account, plan, accountLabel: labelOf(h, account) })
+      registered.push({ harness: h, account, plan, accountLabel: labelOf(h, account), ...mark(h) })
     }
   }
   const { total: freeSlots, measured: freeSlotsMeasured, byHarness: freeSlotsByHarness, byAccount: freeSlotsByAccount } = freeSlotTotals(budgets)

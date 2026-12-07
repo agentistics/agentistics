@@ -90,11 +90,43 @@ test('an uninstalled assistant is in no plan row, is marked in /api/accounts, an
   expect((await accounts()).accounts.find(a => a.harness === 'kimi')).not.toHaveProperty('installed')
 })
 
-test('a PATH where nothing resolves knows nothing: no account is hidden on a guess', async () => {
+const meter = (now: number) => ingestPlanLimits({ harness: 'kimi', account: 'default', updatedAt: now, source: 'claude-stream', windows: [{ kind: '5h', usedPct: 1, resetsAt: now + 3_600_000 }] })
+
+test('a detection that RAN and found no CLI at all means every assistant is uninstalled', async () => {
   const now = Date.now()
   unlinkSync(join(dir, 'claude'))
   forgetPath()
-  await ingestPlanLimits({ harness: 'kimi', account: 'default', updatedAt: now, source: 'claude-stream', windows: [{ kind: '5h', usedPct: 1, resetsAt: now + 3_600_000 }] })
-  expect((await planLimitsPayload(undefined, now)).limits.map(l => l.harness)).toEqual(['kimi'])
-  expect((await accounts()).notInstalled).toEqual([])
+  await meter(now)
+  const payload = await planLimitsPayload(billing, now)
+  expect(payload.limits).toEqual([])
+  expect(payload.budgets).toEqual([])
+  expect(payload.registered).toEqual([])
+  expect((await accounts()).notInstalled).toEqual(expect.arrayContaining(['claude', 'kimi']))
+})
+
+test('a detection that could NOT run hides nothing, says so, and routes to none of them', async () => {
+  const now = Date.now()
+  await meter(now)
+  process.env.PATH = join(dir, 'no-such-bin')
+  process.env.HOME = join(dir, 'no-such-home')
+  forgetPath()
+  const payload = await planLimitsPayload(billing, now)
+  expect(payload.limits.map(l => l.harness)).toEqual(['kimi'])
+  expect(payload.budgets.length).toBeGreaterThan(0)
+  for (const row of [...payload.budgets, ...payload.registered]) expect(row.installUnverified).toBe(true)
+  const tool = planLimitsTool({ kind: 'spec-impl' }, payload)
+  expect(tool.harnesses.kimi?.spawnable).toBe(false)
+  expect(tool.freeSlotsByHarness.kimi ?? 0).toBe(0)
+  const listed = await accounts()
+  expect(listed.notInstalled).toEqual([])
+  expect(listed.accounts.find(a => a.harness === 'kimi')).toMatchObject({ installUnverified: true })
+  expect(listed.accounts.find(a => a.harness === 'kimi')).not.toHaveProperty('installed')
+})
+
+test('the sign-in path refuses an assistant that is not installed, before any account folder is made', async () => {
+  const res = await handleAccountsRequest(new Request('http://localhost/api/accounts/roots', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ harness: 'kimi' }),
+  }), ['claude', 'kimi'])
+  expect(res.status).toBe(409)
+  expect(await res.json()).toMatchObject({ error: 'harness_not_installed' })
 })

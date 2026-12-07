@@ -56,7 +56,7 @@ beforeEach(() => {
       rows = [{ harness: 'gemini', root: '/fake/root', status: 'pending', pendingId: 'r_fake', login: { ...first } }]
       return json({ ok: true, pendingId: 'r_fake', ...first })
     }
-    return json({ roots: rows })
+    return json({ roots: rows, installed: ['gemini'] })
   }) as typeof fetch
   host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host)
 })
@@ -103,6 +103,18 @@ for (const width of [390, 1440]) for (const lang of ['pt', 'en'] as const) {
       const link = line.querySelector('a')!
       expect(link.getAttribute('href')).toBe('/settings/harnesses')
       expect(link.textContent).toBe(lang === 'pt' ? 'Ajustes → Assistentes de IA' : 'Settings → AI assistants')
+    })
+    test('an uninstalled assistant with a saved account gets the install line, never a login button', async () => {
+      await act(async () => {
+        resize(width)
+        root.render(<PageRouteFrame compact={width < 768} scrollRef={null} maxWidth={1400}>
+          <AddAccount lang={lang} harnesses={['gemini', 'kimi']} catalog={CATALOG} onBound={() => {}} />
+        </PageRouteFrame>)
+      })
+      expect(host.querySelector(`[aria-label="${t.addTo('Gemini CLI')}"]`)).not.toBeNull()
+      expect(host.querySelector(`[aria-label="${t.addTo('Kimi')}"]`)).toBeNull()
+      expect(host.querySelector('[data-add-account] [data-not-installed]')!.textContent).toContain('Kimi')
+      expect(host.querySelector('[data-add-account] [data-not-installed] a')!.getAttribute('href')).toBe('/settings/harnesses')
     })
     test('active pending card has only status; Cancel closes before slow deletion and never expires', async () => {
       await render(width, lang); await open(lang)

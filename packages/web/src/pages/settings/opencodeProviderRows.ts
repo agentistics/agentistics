@@ -12,6 +12,8 @@ export interface OpencodeProviderRow {
   label: string
   /** The provider's balance in words; null when nothing reports one for it. */
   balance: BalanceView | null
+  /** The server could not check whether OpenCode is installed. */
+  installUnverified?: true
   /** The balances have not answered yet: nothing to say about this one either way. */
   waiting?: true
 }

@@ -23,7 +23,7 @@
  */
 
 import { hostWhich } from '../host-which'
-import { adoptUserBinOnPath, userSearchPath } from './user-path'
+import { adoptUserBinOnPath, searchPathHasAnyDir, userSearchPath } from './user-path'
 import { HARNESS_ORDER, type HarnessId } from '@agentistics/core'
 import { SPAWN_SPECS } from './spawn-spec'
 
@@ -64,13 +64,37 @@ export function availableHarnesses(now: number = Date.now()): { ids: HarnessId[]
 }
 
 /**
- * The assistants whose CLI is NOT on this machine — the same detection the catalog's `installed` flag
- * reads, so the Usage accounts, `plan_limits` and the install chips can never disagree. A `blind`
- * detection (nothing resolved at all: a broken PATH) knows nothing, so it names nothing.
+ * What is installed here, in THREE states: a detection that RAN names what it found (finding nothing
+ * means every assistant is uninstalled), and one that could NOT run (no directory of the search path
+ * exists, or the walk threw) is `known: false` — nothing may be called installed or uninstalled.
  */
+export type HarnessInstallation =
+  | { known: true; installed: HarnessId[]; missing: HarnessId[] }
+  | { known: false }
+
+/**
+ * The ONE reading the catalog's `installed` flag, the Usage accounts, `plan_limits`, the sign-in offer
+ * and the spawn refusal share (an install is seen within `AVAILABILITY_TTL_MS`).
+ */
+export function harnessInstallation(now: number = Date.now()): HarnessInstallation {
+  let found: ReturnType<typeof availableHarnesses>
+  try {
+    found = availableHarnesses(now)
+    if (found.blind && !searchPathHasAnyDir()) return { known: false }
+  } catch { return { known: false } }
+  const installed = found.blind ? [] : found.ids
+  return { known: true, installed, missing: startableHarnessIds().filter(h => !installed.includes(h)) }
+}
+
+/** The assistants KNOWN to have no CLI on this machine. Empty when the detection could not run. */
 export function uninstalledHarnesses(now: number = Date.now()): HarnessId[] {
-  const { ids, blind } = availableHarnesses(now)
-  return blind ? [] : startableHarnessIds().filter(h => !ids.includes(h))
+  const state = harnessInstallation(now)
+  return state.known ? state.missing : []
+}
+
+/** The assistants nothing could be said about: every startable one when the detection could not run. */
+export function unverifiedHarnesses(now: number = Date.now()): HarnessId[] {
+  return harnessInstallation(now).known ? [] : startableHarnessIds()
 }
 
 /** Test seam — the memo is per process, and a test that changes PATH must be able to clear it. */

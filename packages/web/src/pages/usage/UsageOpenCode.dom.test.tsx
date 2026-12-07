@@ -7,6 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { act, createElement as h } from 'react'
 import type { Root } from 'react-dom/client'
+import { formatPrice } from '../settings/billingForm'
 
 let createRoot: typeof import('react-dom/client').createRoot
 let Router: typeof import('react-router-dom')
@@ -96,6 +97,24 @@ describe('OpenCode provider login and plan on the Usage screen', () => {
     const deepseek = el.querySelector('[data-opencode-provider-row="deepseek"]')!
     expect(deepseek.textContent).toContain('110,00')
     expect(deepseek.querySelector('button')).toBeNull()
+  })
+
+  test('USO.OPENCODE-PROVEDORES: a registered Go plan reads on the OpenCode row, and a provider keeps its balance composition', async () => {
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/api/accounts') return Response.json({ accounts: [], notInstalled: [] })
+      if (url === '/api/opencode/auth') return Response.json({ installed: true, providers: [], connected: [{ id: 'opencode-go', label: 'OpenCode Go', type: 'api' }, { id: 'deepseek', label: 'DeepSeek', type: 'api' }] })
+      if (url === '/api/opencode/balance') return Response.json({ balances: [{ provider: 'deepseek', label: 'DeepSeek', available: true, at: 1, amounts: [{ currency: 'USD', total: 110, granted: 10, toppedUp: 100 }] }] })
+      return Response.json({})
+    }) as typeof fetch
+    const el = mount('/usage', 'pt', { profiles: { opencode: { periods: [{ id: 'bp_go', mode: 'subscription', planId: 'other', label: 'Go', from: '2020-01-01', price: { amount: 10, currency: 'USD' } }] } } })
+    await flush()
+    const subtitle = el.querySelector('[data-billing-row="harness:opencode"] [data-billing-subtitle]')!.textContent!
+    expect(subtitle).toBe(`OpenCode · Go · ${formatPrice(10, 'USD')}/mês`)
+    const balance = el.querySelector('[data-opencode-provider-row="deepseek"] [data-provider-balance]')!.textContent!
+    expect(balance).toContain('110,00')
+    expect(balance).toContain('100,00') // topped up
+    expect(balance).toContain('10,00') // bonus
   })
 
   test('USO.HARNESS-DESINSTALADO: an uninstalled assistant has no account row, and its saved plan is not offered for deletion', async () => {

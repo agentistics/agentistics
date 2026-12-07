@@ -32,6 +32,8 @@ export interface HarnessChatStatus {
   label: string
   /** CLI binary is found on PATH. */
   installed: boolean
+  /** The server's install detection could not run: `installed: false` is not a claim. */
+  installUnverified?: true
   /** Has an integrated installer; otherwise setup.docUrl provides official guidance. */
   canInstall?: boolean
   /** Auth/config file is present (best-effort). */

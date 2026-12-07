@@ -38,7 +38,7 @@ import { benchmarkObservedTool, benchmarkQueryFromArgs } from "./benchmark-tool.
 import { harnessesTool } from "./harnesses-tool.js";
 import { holdAnswer } from "./session-hold.js";
 import { deliveryIntegrityOf, vaultStatusTool } from "./vault-tool.js";
-import { compactCatalog, connectBody, customBody, idBody, modelsBody, oauthFinishBody, oauthStartBody, readQuery } from "./harness-providers-tool.js";
+import { compactCatalog, connectBody, customBody, idBody, modelsBody, oauthFinishBody, oauthStartBody, opencodeProviderAccounts, readQuery } from "./harness-providers-tool.js";
 import { browserReply, browserSessionBody, browserStatusTool } from "./browser-tool.js";
 import { HOLDABLE_BROWSER_TOOLS, browserLockBody, progressTokenOf, withProgress } from "./browser-tools.js";
 import { legacyCosts, legacyHarnesses, legacyProjects, legacyRepos, legacySummary } from "./legacy-analytics.js";
@@ -1280,9 +1280,9 @@ const TOOLS: Tool[] = [
   {
     name: "agentistics_harness_providers",
     description:
-      "Read the model providers OpenCode and Hermes can use on this machine. `what`: `harnesses` (which of the two can be configured here, and why not), `catalog` (EVERY provider the harness itself knows — OpenCode ~320, Hermes ~80 — with how each connects: methods and the fields each needs; `query` narrows by name/id), `models` (one provider's full model list: `providerId`), `connections` (the providers connected, which harnesses use each, the key's storage and last 4 characters only, the models shown/default per harness, and the last connection test). Never returns a key. / Lê os provedores de modelo do OpenCode e do Hermes.",
+      "Read the model providers OpenCode and Hermes can use on this machine. `what`: `harnesses` (which of the two can be configured here, and why not), `catalog` (EVERY provider the harness itself knows — OpenCode ~320, Hermes ~80 — with how each connects: methods and the fields each needs; `query` narrows by name/id), `models` (one provider's full model list: `providerId`), `connections` (the providers connected, which harnesses use each, the key's storage and last 4 characters only, the models shown/default per harness, and the last connection test), `opencode` (the providers configured in OpenCode — its own auth file plus the ones connected here, the same list Usage → Accounts shows — each with the balance the provider reports: amounts and currency, or a status code; `balance: null` = no reading). Never returns a key. / Lê os provedores de modelo do OpenCode e do Hermes.",
     inputSchema: { type: "object", properties: {
-      what: { type: "string", enum: ["harnesses", "catalog", "models", "connections"] },
+      what: { type: "string", enum: ["harnesses", "catalog", "models", "connections", "opencode"] },
       harness: { type: "string", enum: ["opencode", "hermes"], description: "For catalog/models (default opencode)" },
       query: { type: "string", description: "catalog: filter by provider name or id" },
       providerId: { type: "string", description: "models: the provider id in that harness's catalog" },
@@ -2456,6 +2456,7 @@ async function callTool(
         if (kind === "catalog") return text(compactCatalog(await apiGet(`/api/harness-providers/catalog?${query}`)));
         if (kind === "models") return text(await apiGet(`/api/harness-providers/models?${query}`));
         if (kind === "connections") return text(await apiGet("/api/harness-providers/connections"));
+        if (kind === "opencode") return text(opencodeProviderAccounts(await apiGet("/api/opencode/auth"), await apiGet("/api/opencode/balance")));
         return text(await apiGet("/api/harness-providers"));
       }
       case "agentistics_harness_provider_connect":

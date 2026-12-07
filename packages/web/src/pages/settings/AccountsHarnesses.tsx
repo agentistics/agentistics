@@ -11,6 +11,7 @@ import { useState } from 'react'
 import { HarnessPicker } from '../../components/sessions/HarnessPicker'
 import { HarnessInstallDialog } from '../../components/HarnessInstallDialog'
 import { HarnessUninstallDialog } from '../../components/HarnessUninstallDialog'
+import { MetricNote } from '../../components/MetricNote'
 import { harnessRowActions } from '../../lib/harnessRowActions'
 import type { HarnessChatStatus } from '../../hooks/useChatHarnesses'
 
@@ -33,6 +34,9 @@ export function AccountsHarnesses({ lang, catalog, onChanged }: {
     <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>Harnesses</div>
     <HarnessPicker lang={lang} harnesses={options} value="" onChange={() => undefined}
       onInstall={id => setInstalling(named(id))} onUninstall={id => setRemoving(named(id))} />
+    {catalog.some(h => h.installUnverified) && <MetricNote><span data-install-unverified>{pt
+      ? 'Não foi possível verificar o que está instalado neste computador.'
+      : 'Could not check what is installed on this computer.'}</span></MetricNote>}
     <HarnessInstallDialog target={installing} pt={pt} onClose={() => setInstalling(null)} onDone={onChanged} />
     <HarnessUninstallDialog target={removing} pt={pt} onClose={() => setRemoving(null)} onDone={onChanged} />
   </div>
