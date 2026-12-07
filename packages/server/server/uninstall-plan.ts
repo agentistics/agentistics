@@ -40,14 +40,14 @@ export const DATA_WARNING =
   'This deletes your metrics history, preferences, task board and the VAULT. After this the vault and ' +
   'its 24 recovery words are your problem: without them its secrets cannot be recovered, by you or by anyone.'
 
-export type UninstallStepId = 'services' | 'update-hook' | 'windows-entry' | 'binary' | 'data'
+export type UninstallStepId = 'telemetry-bye' | 'services' | 'update-hook' | 'windows-entry' | 'binary' | 'data'
 
 export function planUninstall(f: {
   wsl: boolean
   installedBinary: boolean
   deleteData: boolean
 }): UninstallStepId[] {
-  const steps: UninstallStepId[] = ['services', 'update-hook']
+  const steps: UninstallStepId[] = ['telemetry-bye', 'services', 'update-hook']
   if (f.wsl) steps.push('windows-entry')
   if (f.installedBinary) steps.push('binary')
   if (f.deleteData) steps.push('data')

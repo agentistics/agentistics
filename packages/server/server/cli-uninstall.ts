@@ -8,6 +8,7 @@
 import { rm, unlink } from 'fs/promises'
 import { existsSync } from 'fs'
 import { AGENTISTICS_DATA_DIR, HOME_DIR } from './config'
+import { readPreferences } from './preferences'
 import { isWSL } from './wsl-ports-io'
 import { isInstalledBinary } from './upgrade'
 import {
@@ -50,7 +51,11 @@ export async function runUninstall(args: string[]): Promise<number> {
   let ok = true
   for (const step of planUninstall({ wsl, installedBinary: installed, deleteData })) {
     try {
-      if (step === 'services') {
+      if (step === 'telemetry-bye') {
+        // Best effort and silent: offline, disabled or never-pinged installs just skip it. It can never fail the uninstall.
+        const { sendByeTelemetry } = await import('./telemetry')
+        if (await sendByeTelemetry({ enabled: (await readPreferences().catch(() => ({} as { telemetryEnabled?: boolean }))).telemetryEnabled !== false })) out('Told the telemetry receiver this install is gone (anonymous; turn it off in Preferences).')
+      } else if (step === 'services') {
         const a = await import('./autostart')
         for (const mode of ['server', 'watch', 'machine'] as const) {
           if (await a.unitInstalled(mode)) out((await a.disableAutostart(mode, { stop: true })).message.split('\n').pop() ?? '')
