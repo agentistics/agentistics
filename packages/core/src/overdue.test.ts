@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { OVERDUE_NEEDS_REASON_MESSAGE, dueChangeNeedsReason, isOverdue, overdueDays } from './overdue'
+import { buildCalendar } from './deliveryCalendar'
+import { OVERDUE_NEEDS_REASON_TEXT, dueChangeNeedsReason, isOverdue, overdueDays, overdueStateOf } from './overdue'
 
 // 2026-12-05 23:00 in São Paulo (UTC-3) is already 2026-12-06 02:00Z; midnight there is 03:00Z.
 const BRT_2300_DEC5 = Date.parse('2026-12-06T02:00:00Z')
@@ -53,7 +54,53 @@ describe('dueChangeNeedsReason — a late date moves only with a written reason'
     expect(dueChangeNeedsReason({ dueDate: '2026-12-20', status: 'todo' }, { dueDate: '2026-12-25' }, BRT_0000_DEC6)).toBe(false)
     expect(dueChangeNeedsReason({ dueDate: '2026-12-01', status: 'done' }, { dueDate: '2026-12-25' }, BRT_0000_DEC6)).toBe(false)
   })
-  test('the refusal sentence names the parameter to send', () => {
-    expect(OVERDUE_NEEDS_REASON_MESSAGE).toContain('`reason`')
+  test('the refusal sentence names the parameter to send, in both languages', () => {
+    expect(OVERDUE_NEEDS_REASON_TEXT.en).toContain('`reason`')
+    expect(OVERDUE_NEEDS_REASON_TEXT.pt).toContain('`reason`')
+    expect(OVERDUE_NEEDS_REASON_TEXT.pt).not.toBe(OVERDUE_NEEDS_REASON_TEXT.en)
   })
+})
+
+describe('overdueStateOf — a typed day is late, an estimated one only passed', () => {
+  test('kind follows dueEstimated; a closed or parked parent silences both', () => {
+    expect(overdueStateOf({ dueDate: '2026-12-04', status: 'todo' }, BRT_0000_DEC6)).toEqual({ kind: 'late', days: 2 })
+    expect(overdueStateOf({ dueDate: '2026-12-04', status: 'todo', dueEstimated: true }, BRT_0000_DEC6)).toEqual({ kind: 'estimated', days: 2 })
+    for (const parentStatus of ['done', 'abandoned', 'ideias_adiado']) {
+      expect(overdueStateOf({ dueDate: '2026-12-04', status: 'todo', parentStatus }, BRT_0000_DEC6)).toBeNull()
+    }
+  })
+})
+
+describe('the calendar and the board read the same rule', () => {
+  const cases = [
+    { name: 'typed day', status: 'in_progress', dueEstimated: false },
+    { name: 'estimated day', status: 'in_progress', dueEstimated: true },
+    { name: 'done', status: 'done', dueEstimated: false },
+    { name: 'abandoned', status: 'abandoned', dueEstimated: false },
+    { name: 'parked', status: 'ideias_adiado', dueEstimated: false },
+    { name: 'parent closed', status: 'in_progress', dueEstimated: false, taskStatus: 'done' },
+  ]
+  for (const c of cases) {
+    for (const source of ['live', 'record'] as const) {
+      // A record of a done/abandoned subtask is not drawn at all, which the board agrees with (no badge).
+      test(`${c.name} (${source})`, () => {
+        const date = { dueDate: '2026-12-04', ...(c.dueEstimated ? { dueEstimated: true } : {}) }
+        const reply = buildCalendar({
+          nowMs: BRT_0000_DEC6, resets: [],
+          tasks: [{ id: 't', title: 'T', status: c.taskStatus ?? 'in_progress' }],
+          subtasks: [{ id: 's', taskId: 't', title: 'S', status: c.status, ...date }],
+          records: source === 'record' ? [{ subtaskId: 's', taskId: 't', phase: 'executando' }] : [],
+          lives: source === 'live' ? [{
+            key: 't/s', taskId: 't', taskTitle: 'T', subtaskId: 's', title: 'S', stage: 'running',
+            startedAtMs: BRT_0000_DEC6 - 3600_000, stageSinceMs: BRT_0000_DEC6 - 3600_000, harnesses: [], models: [],
+            eta: { kind: 'none' }, stageEta: { kind: 'none' }, publishEta: { kind: 'none' }, deliveredAtMs: null,
+          }] : [],
+        })
+        const board = overdueStateOf({ status: c.status, parentStatus: c.taskStatus ?? 'in_progress', ...date }, BRT_0000_DEC6)
+        const piece = reply.pieces.find(p => p.key === 't/s')
+        const kind = piece?.late ? 'late' : piece?.overdueKind === 'estimated' ? 'estimated' : null
+        expect(kind).toBe(board?.kind ?? null)
+      })
+    }
+  }
 })

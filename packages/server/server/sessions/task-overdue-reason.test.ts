@@ -122,6 +122,113 @@ test('a late SUBTASK is refused without a reason (clear message code) and accept
   expect(out.comment).toContain('QA found a regression')
 })
 
+/** Start a write while the day is in the future, move the day to the past under the store's lock, then let the write in. */
+const race = (write: string, row: string) => `
+  const { readFileSync, writeFileSync } = await import('node:fs')
+  const { withFileLock } = await import(${JSON.stringify(join(SESSIONS_DIR, 'file-lock.ts'))})
+  let pending
+  await withFileLock(cfg.TASKS_FILE, async () => {
+    pending = ${write}
+    await Bun.sleep(400)
+    const book = JSON.parse(readFileSync(cfg.TASKS_FILE, 'utf8'))
+    ${row}.dueDate = '2020-01-01'
+    writeFileSync(cfg.TASKS_FILE, JSON.stringify(book))
+  })
+`
+
+test('the rule is judged on the CURRENT task: a day that became late before the write refuses it', async () => {
+  const out = await run(`
+    ${task('t1', "dueDate: '2099-01-01',")}
+    const report = {}
+    ${race("web.editTask('t1', { dueDate: '2099-02-02' }, report)", 'book.tasks[0]')}
+    const ok = await pending
+    console.log(JSON.stringify({ ok, why: report.refused ?? null, due: (await store.read()).tasks[0].dueDate }))
+  `)
+  expect(out).toEqual({ ok: false, why: 'overdue_needs_reason', due: '2020-01-01' })
+})
+
+test('the same for a SUBTASK moved under the writer', async () => {
+  const out = await run(`
+    ${task('t1')}
+    ${subtask('s1', 't1', "dueDate: '2099-01-01', status: 'in_progress',")}
+    ${race(`web.patchSubtask('s1', { dueDate: '2099-02-02' }, ${G})`, 'book.subtasks[0]')}
+    const result = await pending
+    console.log(JSON.stringify({ result, due: (await store.read()).subtasks[0].dueDate }))
+  `)
+  expect(out).toEqual({ result: { ok: false, message: 'overdue_needs_reason' }, due: '2020-01-01' })
+})
+
+test('recording a reaction twice, or finishing a half-written one, never doubles the entry or the comment', async () => {
+  const out = await run(`
+    ${task('t1', "dueDate: '2020-01-01', status: 'in_progress',")}
+    ${subtask('s1', 't1', "dueDate: '2020-02-02', status: 'in_progress',")}
+    const reaction = await import(${JSON.stringify(join(SESSIONS_DIR, 'overdue-reaction.ts'))})
+    const now = Date.parse('2026-12-06T12:00:00Z')
+    const plan = reaction.planOverdue({ items: await web.overdueItems(), now })
+    const [t, s] = [plan.find(r => r.id === 't1'), plan.find(r => r.id === 's1')]
+    await web.recordOverdueReaction(t, 'lead1')
+    await web.recordOverdueReaction(t, 'lead1')
+    // The half-written case: the entry landed, the comment did not.
+    await web.recordOverdueReaction(s, 'owner')
+    const { readFileSync, writeFileSync } = await import('node:fs')
+    const raw = JSON.parse(readFileSync(cfg.TASKS_FILE, 'utf8'))
+    raw.comments = raw.comments.filter(c => c.subtaskId !== 's1')
+    writeFileSync(cfg.TASKS_FILE, JSON.stringify(raw))
+    await web.recordOverdueReaction(s, 'owner')
+    const book = await store.read()
+    const count = (list, sub) => list.filter(x => (x.subtaskId ?? '') === sub).length
+    const events = book.events.filter(e => e.kind === 'overdue')
+    const comments = book.comments.filter(c => c.author === 'agentistics')
+    console.log(JSON.stringify({
+      events: [count(events, ''), count(events, 's1')], comments: [count(comments, ''), count(comments, 's1')],
+      told: [await web.overdueDeliveredTo(t), await web.overdueDeliveredTo(s)],
+    }))
+  `)
+  expect(out).toEqual({ events: [1, 1], comments: [1, 1], told: ['lead1', 'owner'] })
+})
+
+/** Runs the REAL wiring (`attachRetireRunner`) over a fake hub and a fake send door. */
+const wired = (before: string) => `
+  const { appendFileSync, mkdirSync } = await import('node:fs')
+  const runner = await import(${JSON.stringify(join(SESSIONS_DIR, 'retire-runner.ts'))})
+  ${task('t1', "dueDate: '2020-01-01', status: 'in_progress',")}
+  ${before}
+  const observers = []
+  const sent = []
+  await runner.attachRetireRunner(() => {}, {
+    hub: { subscribe: () => () => {}, observe: o => { observers.push(o); return () => {} }, refresh: async () => ({ sessions: [] }) },
+    fleetAction: async (lang, body) => { sent.push(body); return { ok: true, message: 'sent' } },
+  })
+  for (const o of observers) o({ sessions: [{ id: 'lead1', status: 'running' }] })
+  const marked = async () => (await store.read()).tasks[0].overdueNotice?.day ?? null
+`
+
+test("the server wiring: the hub's poll reaches the sweep, which prompts the task's live leader and marks the item", async () => {
+  const out = await run(`
+    ${wired(session('lead1', "leader: true, taskId: 't1',"))}
+    for (let i = 0; i < 100 && !(await marked()); i++) await Bun.sleep(50)
+    console.log(JSON.stringify({ sent, marked: await marked() }))
+    process.exit(0)
+  `) as { sent: Array<{ action: string; id: string; text: string }>; marked: string | null }
+  expect(out.sent.map(b => [b.action, b.id])).toEqual([['prompt', 'lead1']])
+  expect(out.sent[0]!.text).toContain('agentistics_task_edit')
+  expect(out.marked).not.toBeNull()
+})
+
+test("the owner's bell is awaited: a notification that could not be stored leaves no mark; a stored one marks", async () => {
+  for (const broken of [true, false]) {
+    const out = await run(`
+      const { NOTIFICATIONS_FILE } = await import(${JSON.stringify(join(SESSIONS_DIR, '..', 'notifications-store.ts'))})
+      ${wired(broken ? "mkdirSync(NOTIFICATIONS_FILE, { recursive: true })" : '')}
+      for (let i = 0; i < ${broken ? 30 : 100} && !(await marked()); i++) await Bun.sleep(50)
+      const book = await store.read()
+      console.log(JSON.stringify({ marked: (await marked()) !== null, events: book.events.filter(e => e.kind === 'overdue').length }))
+      process.exit(0)
+    `)
+    expect(out).toEqual(broken ? { marked: false, events: 0 } : { marked: true, events: 1 })
+  }
+})
+
 test('the sweep helpers: list the late items, record the reaction, mark it once per day', async () => {
   const out = await run(`
     ${task('t1', "dueDate: '2020-01-01', status: 'in_progress',")}

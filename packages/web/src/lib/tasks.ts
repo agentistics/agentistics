@@ -77,6 +77,8 @@ export interface TaskRecord {
   type?: string
   /** SUPERSEDED by `startedAt`/`deliveredAt` — kept only so old records round-trip; no UI sets it. */
   dueDate?: string
+  /** True when `dueDate` was ESTIMATED by the server, not typed. */
+  dueEstimated?: boolean
   startDate?: string
   labels?: string[]
   /** Manual order, a fractional-index string. Absent = never dragged. */

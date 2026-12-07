@@ -11,6 +11,7 @@ import { brtDay, type CalMark, type CalPiece, type CalVersion } from '@agentisti
 import { clock, stamp } from '../../lib/calendarModel'
 import { dialogButtonStyle } from '../../pages/settings/primitives'
 import { HarnessBadges } from '../tasks/HarnessBadges'
+import { OverduePill } from '../tasks/OverdueBadge'
 import { CONFIDENCE_LABEL, NO_ESTIMATE_REASON, TEXT, pick } from './calendarText'
 import { DETAIL_MAX_H, placeDetail } from './placeDetail'
 import { Confidence, PriorityFlag, StageChip, VersionTag } from './calendarUi'
@@ -79,7 +80,7 @@ export function CalendarDetail({ selection, anchor, pieces, versions, marks, now
       <>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
           <StageChip stage={p.stage} pt={pt} />{p.version && <VersionTag version={p.version} />}<PriorityFlag priority={p.priority} pt={pt} />
-          {p.late && <span style={{ fontSize: 10.5, color: 'var(--accent-red)', fontWeight: 600 }}>{pick(TEXT.late, pt)}</span>}
+          {(p.late || p.overdueKind === 'estimated') && <OverduePill kind={p.late ? 'late' : 'estimated'} lang={pt ? 'pt' : 'en'} />}
         </div>
         <Kv rows={[
           [pick(TEXT.eta, pt), etaRows(p, pt)],

@@ -427,6 +427,12 @@ const _wsHandlers = {
   },
 }
 
+/** OVERDUE.REACAO: the "this needs a reason" refusal in the person's language, for both task doors. */
+async function overdueRefusalSentence(): Promise<string> {
+  const [{ OVERDUE_NEEDS_REASON_TEXT }, { vaultLang }] = await Promise.all([import('@agentistics/core'), import('./vault/service')])
+  return OVERDUE_NEEDS_REASON_TEXT[vaultLang() === 'pt' ? 'pt' : 'en']
+}
+
 /**
  * Outer handler: runs the router, then stamps the OWASP baseline security headers on whatever
  * it produced. Doing it here (rather than at ~60 individual call sites) means a newly added
@@ -3071,7 +3077,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
           }, guardCtx)
           return json(
             // OVERDUE.REACAO: the refusal code travels with the sentence that says what to send.
-            !result.ok && result.message === 'overdue_needs_reason' ? { ...result, detail: (await import('@agentistics/core')).OVERDUE_NEEDS_REASON_MESSAGE } : result,
+            !result.ok && result.message === 'overdue_needs_reason' ? { ...result, code: result.message, sentence: await overdueRefusalSentence() } : result,
             result.ok
               ? 200
               // ENTREGA.GARANTIDA S2a: the store's guard refused (or could not take its locks) — its own status (422 / 409).
@@ -3169,7 +3175,10 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
         }, estimateReport)
         const { estimatedDueNotice } = await import('./sessions/task-estimated-due')
         // OVERDUE.REACAO: an overdue task's due day moves only with a written `reason` — a sentence, 422, never the bare 404.
-        if (estimateReport.refused) return json({ ok: false, error: estimateReport.refused, message: (await import('@agentistics/core')).OVERDUE_NEEDS_REASON_MESSAGE }, 422)
+        if (estimateReport.refused) {
+          const sentence = await overdueRefusalSentence()
+          return json({ ok: false, error: estimateReport.refused, code: estimateReport.refused, sentence, message: sentence }, 422)
+        }
         return json({ ok, ...(estimateReport.estimatedDue ? estimatedDueNotice(estimateReport.estimatedDue) : {}) }, ok ? 200 : 404)
       }
       // Blockers ALONE. With a `status` beside them the two belong to one move — "this is blocked,

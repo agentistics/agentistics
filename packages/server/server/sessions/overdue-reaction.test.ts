@@ -54,6 +54,8 @@ function harness(over: Partial<OverdueSweepDeps> & { items: OverdueItem[]; now: 
     notifyOwner: async r => { log.owner.push(r.id) },
     record: async (r: OverdueReaction, to) => { log.recorded.push([r.id, to]) },
     mark: async r => { log.marked.push(r.id) },
+    deliveredTo: async () => undefined,
+    pending: new Map(),
     ...over,
   }
   return { deps, log }
@@ -95,5 +97,57 @@ describe('sweepOverdue — wakes the leader, else the owner, records, then marks
     const { deps, log } = harness({ items: [], now: DEC6_0000_BRT })
     expect(await sweepOverdue({ ...deps, items: null })).toBeNull()
     expect(log.told).toEqual([])
+  })
+})
+
+describe('sweepOverdue — a failed step leaves no mark and the retry repeats nothing', () => {
+  test('the record failing: not marked; the retry records and marks without a second message', async () => {
+    let fail = true
+    const h = harness({ items: [item()], now: DEC6_0000_BRT, record: async () => { if (fail) throw new Error('disk') } })
+    expect(await sweepOverdue(h.deps)).toEqual([])
+    expect(h.log.marked).toEqual([])
+    fail = false
+    expect((await sweepOverdue(h.deps))?.map(d => d.to)).toEqual(['leader-1'])
+    expect(h.log.told).toHaveLength(1)
+    expect(h.log.marked).toEqual(['s-1'])
+  })
+  test('the mark failing: the retry marks, and the leader was still told once', async () => {
+    let fail = true
+    const marked: string[] = []
+    const h = harness({ items: [item()], now: DEC6_0000_BRT, mark: async r => { if (fail) throw new Error('disk'); marked.push(r.id) } })
+    expect(await sweepOverdue(h.deps)).toEqual([])
+    expect(h.deps.pending.size).toBe(1)
+    fail = false
+    await sweepOverdue(h.deps)
+    expect(h.log.told).toHaveLength(1)
+    expect(marked).toEqual(['s-1'])
+    expect(h.deps.pending.size).toBe(0)
+  })
+  test('the bell not stored: nothing recorded or marked; the next sweep rings again', async () => {
+    let fail = true
+    const rung: string[] = []
+    const h = harness({
+      items: [item()], now: DEC6_0000_BRT, leaderOf: async () => undefined,
+      notifyOwner: async r => { if (fail) throw new Error('not stored'); rung.push(r.id) },
+    })
+    expect(await sweepOverdue(h.deps)).toEqual([])
+    expect(h.log.recorded).toEqual([])
+    expect(h.log.marked).toEqual([])
+    fail = false
+    await sweepOverdue(h.deps)
+    expect(rung).toEqual(['s-1'])
+    expect(h.log.marked).toEqual(['s-1'])
+  })
+  test('after a restart the board\'s own entry says who was told: record and mark, no new delivery', async () => {
+    const h = harness({ items: [item()], now: DEC6_0000_BRT, deliveredTo: async () => 'leader-0' })
+    expect((await sweepOverdue(h.deps))?.map(d => d.to)).toEqual(['leader-0'])
+    expect(h.log.told).toEqual([])
+    expect(h.log.owner).toEqual([])
+  })
+  test('an estimated day is worded as an estimate', () => {
+    const r = planOverdue({ items: [item({ dueEstimated: true })], now: DEC6_0000_BRT })[0]!
+    expect(r.overdueKind).toBe('estimated')
+    expect(leaderOverdueText(r)).toContain('ESTIMATE')
+    expect(overdueListing([item({ dueEstimated: true })], DEC6_0000_BRT)[0]!.overdueKind).toBe('estimated')
   })
 })

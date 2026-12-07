@@ -303,7 +303,7 @@ const TOOLS: Tool[] = [
     name: "agentistics_tasks",
     description:
       "List every task on the ALM board with its rollup (cost, rounds, sessions used, tokens) plus a board-wide overview: tasks in flight, delivered, average cost per task and per task, top models and harnesses. START HERE to see what work exists and what the other assistants are on.",
-    inputSchema: { type: "object", properties: { overdue: { type: "boolean", description: "true = only the tasks that are OVERDUE (past their due day and not done/in_review) or hold an overdue subtask, plus an `overdue` list naming every late task/subtask with its days late." } }, required: [] },
+    inputSchema: { type: "object", properties: { overdue: { type: "boolean", description: "true = only the tasks that are OVERDUE (past their due day and not done/in_review) or hold an overdue subtask, plus an `overdue` list naming every late task/subtask with its days late and `overdueKind` (`late` = a committed date, `estimated` = an estimate that passed)." } }, required: [] },
   },
   {
     name: "agentistics_task",

@@ -8,10 +8,10 @@
  * Neither computes anything: every figure arrives already decided from `/api/tasks`.
  */
 
-import { OverdueBadge } from './OverdueBadge'
+import { OverduePill, overdueTitleOf, overdueTone } from './OverdueBadge'
 import { useEffect, useMemo, useState } from 'react'
 import { Activity, Bot, CalendarClock, CircleCheck, ListChecks, MessageSquare, Paperclip, Terminal } from 'lucide-react'
-import { canReorderBy, DEFAULT_SORT, isLiveState, overdueDays, sortRows, taskProgress, type SortSpec, type TaskStatusDef } from '@agentistics/core'
+import { canReorderBy, DEFAULT_SORT, isLiveState, overdueStateOf, sortRows, taskProgress, type SortSpec, type TaskStatusDef } from '@agentistics/core'
 import {
   PRIORITY, priorityLabel, cardStyle, claimLeft, fmtInt, fmtTokens, liveStatusOrder, microLabel,
   numeric, pill, statusStyle, surface, type BoardStatus,
@@ -49,8 +49,7 @@ function Card({ row, onOpen, live, nowMs, statuses, lang = 'en' }: {
   const priority = row.task.priority && row.task.priority !== 'none'
     ? PRIORITY[row.task.priority]
     : undefined
-  const lateDays = overdueDays({ dueDate: row.task.dueDate, status: row.task.status }, nowMs)
-  const late = lateDays > 0
+  const overdue = overdueStateOf({ dueDate: row.task.dueDate, status: row.task.status, dueEstimated: row.task.dueEstimated }, nowMs)
   const fmt = useMoney()
   const r = row.rollup
   const cost = formatTaskCost(fmt, r.costUSD, r.credits, r.costByHarness)
@@ -81,13 +80,13 @@ function Card({ row, onOpen, live, nowMs, statuses, lang = 'en' }: {
                 style={{
                   ...microLabel, textTransform: 'none', letterSpacing: 0, fontSize: 10.5,
                   display: 'inline-flex', alignItems: 'center', gap: 3,
-                  color: late ? 'var(--accent-red)' : 'var(--text-tertiary)',
-                  fontWeight: late ? 700 : 400,
+                  color: overdue ? overdueTone(overdue.kind) : 'var(--text-tertiary)',
+                  fontWeight: overdue ? 700 : 400,
                 }}
-                title={lang === 'pt' ? (late ? 'passou do prazo' : 'prazo') : (late ? 'past its due date' : 'due')}
+                title={overdue ? overdueTitleOf(overdue.kind, lang) : (lang === 'pt' ? 'prazo' : 'due')}
               ><CalendarClock size={10} /> {row.task.dueDate}</span>
             )}
-            {late && <OverdueBadge dueDate={row.task.dueDate} status={row.task.status} nowMs={nowMs} lang={lang} />}
+            {overdue && <OverduePill kind={overdue.kind} days={overdue.days} lang={lang} />}
           </div>
         )}
         <div style={{ fontSize: 13.5, fontWeight: 600, lineHeight: 1.35 }}>{row.task.title}</div>
