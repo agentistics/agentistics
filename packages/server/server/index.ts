@@ -1177,10 +1177,11 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     }
 
     if (url.pathname === '/api/harness-providers' || url.pathname.startsWith('/api/harness-providers/')) {
-      const [{ handleHarnessProvidersRequest }, { verifySessionIdentity }, { useRef }] = await Promise.all([
-        import('./harness-providers-web'), import('./sessions/session-identity'), import('./vault/grants'),
+      const [{ handleHarnessProvidersRequest }, { verifySessionIdentity }, { useRef }, { adoptUserBinOnPath }] = await Promise.all([
+        import('./harness-providers-web'), import('./sessions/session-identity'), import('./vault/grants'), import('./sessions/user-path'),
       ])
       return handleHarnessProvidersRequest(req, {
+        adoptPath: adoptUserBinOnPath,
         hp: engine()?.harnessProviders ?? null,
         verifySession: verifySessionIdentity,
         resolveRef: (sessionId, ref) => useRef(sessionId, ref, { command: null, harness: 'harness-providers' }),

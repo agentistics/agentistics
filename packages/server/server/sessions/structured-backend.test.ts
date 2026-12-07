@@ -410,8 +410,7 @@ describe('withStructured — routing', () => {
       structured: structuredIntentOf({ harness: 'hermes', origin: 'web', prompt: 'hi' }, {}),
     }
     const err = await b.spawn(req).then(() => null, e => e as Error)
-    expect(err?.message).toContain(HERMES_STRUCTURED_ONLY_NOTICE)
-    expect(err?.message).toContain('driver refused')
+    expect(err?.message).toBe('Hermes could not start: driver refused')
     expect(eng.started).toHaveLength(2)
     expect(base.calls).toEqual([])
   })
@@ -681,10 +680,22 @@ describe('withStructured — fallback', () => {
     expect(e?.message).toContain('login needed')
   })
 
-  test('Hermes refusal separates the notice from the reason', async () => {
+  test('Hermes refusal says the real reason, once, and not "structured chat only"', async () => {
     const e = await withStructured(fakeBase(), provider(fakeEngine({ harnesses: ['hermes'], refuse: 'login needed' }).reg)).spawn(web('hermes')).then(() => null, e => e as Error)
-    expect(e?.message).toContain(`${HERMES_STRUCTURED_ONLY_NOTICE} login needed`)
-    expect((e as SessionNotice).pt).toContain('web. login needed')
+    expect(e?.message).toBe('Hermes could not start: login needed')
+    expect((e as SessionNotice).pt).toBe('O Hermes não conseguiu iniciar: login needed')
+  })
+
+  test('D1: Hermes with no provider says so (en/pt), offers to connect one, and does not retry', async () => {
+    // Hermes 2026.9.24's own refusal, as the engine's ACP driver hands it over.
+    const refuse = 'the agent did not open an ACP session (Internal error: Hermes is not connected to any AI provider yet. Run `hermes model` to pick one) — a login may be needed in that harness'
+    const base = fakeBase(), eng = fakeEngine({ harnesses: ['hermes'], refuse })
+    const e = await withStructured(base, provider(eng.reg)).spawn(web('hermes')).then(() => null, e => e as SessionNotice)
+    expect(e?.message).toBe('Hermes is not connected to any AI provider yet. Connect one in Usage → Accounts, then start the session again.')
+    expect(e?.pt).toBe('O Hermes ainda não está conectado a nenhum provedor de IA. Conecte um em Uso → Contas e inicie a sessão de novo.')
+    expect(e?.action).toEqual({ kind: 'connect-provider', harness: 'hermes' })
+    expect(eng.started).toHaveLength(1)
+    expect(base.calls).toEqual([])
   })
 
   test('missing engine is explained for protocol-only and reopened Hermes', async () => {

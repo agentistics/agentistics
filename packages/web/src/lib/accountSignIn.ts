@@ -25,12 +25,26 @@ export const accountSignInStore = {
 /** Where the dialog lives. */
 export const ACCOUNTS_LOCATION = { pathname: '/usage', hash: '#contas' } as const
 
+/**
+ * OpenCode and Hermes have no account to sign in to (and no second one to keep apart): what they are missing is a
+ * MODEL PROVIDER, so "sign in" for them is the provider wizard on that same screen (`HarnessProvidersSection`).
+ */
+export const isProviderHarness = (harness: string): boolean => harness === 'opencode' || harness === 'hermes'
+
+let provider: AccountSignInRequest | null = null
+export const providerConnectStore = {
+  get: (): AccountSignInRequest | null => provider,
+  subscribe(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn) } },
+  request(harness: string) { provider = { harness, nonce: ++nonce }; for (const fn of listeners) fn() },
+  take(n: number) { if (provider?.nonce === n) { provider = null; for (const fn of listeners) fn() } },
+}
+
 /** Ask for the sign-in dialog and go to the accounts list, which opens it. Never a session. */
 export function useOpenAccountSignIn(): (harness: string) => void {
   // Constant per mount: a component is either inside the router or not, never both.
   const navigate = useInRouterContext() ? useNavigate() : null // eslint-disable-line react-hooks/rules-of-hooks
   return useCallback((harness: string) => {
-    accountSignInStore.request(harness)
+    ;(isProviderHarness(harness) ? providerConnectStore : accountSignInStore).request(harness)
     navigate?.(ACCOUNTS_LOCATION)
   }, [navigate])
 }
