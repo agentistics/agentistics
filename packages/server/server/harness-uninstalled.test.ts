@@ -11,7 +11,7 @@ import type { BillingSettings } from '@agentistics/core'
 import { planLimitsTool } from '../../mcp/plan-limits-tool'
 import { handleAccountsRequest } from './accounts-web'
 import { createHarnessAccounts, __setHarnessAccountsForTest } from './harness-accounts'
-import { __resetPlanLimitsForTest, __setLiveTranscriptPathForTest, __setManagedLookupForTest, ingestPlanLimits, planLimitsPayload } from './plan-limits'
+import { __resetPlanLimitsForTest, __setLiveTranscriptPathForTest, __setManagedLookupForTest, __settlePersistForTest, ingestPlanLimits, planLimitsPayload } from './plan-limits'
 import { resetHarnessAvailability } from './sessions/harness-available'
 import { resetHarnessSpawnability } from './sessions/harness-spawnable'
 import { resetHostWhich } from './host-which'
@@ -28,11 +28,12 @@ const install = (bin: string): void => {
 const forgetPath = (): void => { resetHostWhich(); resetHarnessAvailability() }
 
 beforeEach(() => {
-  __resetPlanLimitsForTest()
   resetHarnessSpawnability()
   __setManagedLookupForTest(async () => [])
   __setLiveTranscriptPathForTest(async () => null)
   dir = mkdtempSync(join(tmpdir(), 'gone-test-'))
+  // Its meters are written in its own folder: the shared default file would hand them to the next test file.
+  __resetPlanLimitsForTest(join(dir, 'plan-limits.json'))
   process.env.PATH = dir
   process.env.HOME = dir
   process.env.CLAUDE_CONFIG_DIR = join(dir, 'claude-default-absent')
@@ -40,7 +41,9 @@ beforeEach(() => {
   install('claude')
 })
 
-afterEach(() => {
+afterEach(async () => {
+  await __settlePersistForTest()
+  __resetPlanLimitsForTest()
   for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v
   forgetPath()
   resetHarnessSpawnability()
