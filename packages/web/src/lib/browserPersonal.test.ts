@@ -81,10 +81,10 @@ describe('personalAct — the owner grant (S10 r3)', () => {
     const body = { ok: false, error: 'personal_proof_required', sentence: 'English.' }
     const pt = await personalAct('navigate', { url: 'https://a.b' }, true, async () => ({ status: 403, body }))
     expect(pt).toMatchObject({ ok: false, needsUnlock: true })
-    expect((pt as { sentence: string }).sentence).toMatch(/Cofre/)
+    expect((pt as { sentence: string }).sentence).toMatch(/rede Tailscale/)
     expect(getPersonalGrant()).toBeNull()
     const en = await personalAct('navigate', { url: 'https://a.b' }, false, async () => ({ status: 403, body }))
-    expect((en as { sentence: string }).sentence).toMatch(/Vault/)
+    expect((en as { sentence: string }).sentence).toMatch(/Tailscale network/)
   })
   test('the default post sends the grant as a header and nowhere else', async () => {
     setPersonalGrant('tok-123', Date.now() + 60_000)

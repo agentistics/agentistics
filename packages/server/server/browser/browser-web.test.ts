@@ -95,13 +95,14 @@ describe('browserRoute', () => {
     expect(f.ran).toEqual([])
   })
 
-  test('r3: the owner grant is THE proof — no grant is refused with the vault action, whatever the socket says', async () => {
+  test('no grant is refused without offering the Vault, whatever the socket says', async () => {
     const person = { kind: 'person' as const, via: 'process' as const, pid: 1 }
     for (const caller of [person, { kind: 'person' as const, via: 'wsl-relay' as const }, { kind: 'unknown' as const, reason: 'no-proc' as const }]) {
       const f = fakeDeps({ caller: () => caller, personalGrant: () => false })
       for (const action of ['navigate', 'snapshot', 'screenshot', 'tabs', 'tab_new']) {
         const r = await browserRoute('POST', `/api/browser/personal/${action}`, { url: 'http://a/' }, f.deps)
-        expect(r).toMatchObject({ status: 403, body: { ok: false, error: 'personal_proof_required', action: { kind: 'open-vault' } } })
+        expect(r).toMatchObject({ status: 403, body: { ok: false, error: 'personal_proof_required' } })
+        expect((r!.body as any).action).toBeUndefined()
         expect(typeof (r!.body as any).sentence).toBe('string')
       }
       expect(f.started).toEqual([])
@@ -117,6 +118,9 @@ describe('browserRoute', () => {
     const f3 = fakeDeps({ personalGrant: () => true, caller: () => ({ kind: 'person', via: 'process', pid: 1 }) })
     expect((await browserRoute('POST', '/api/browser/personal/navigate', { url: 'http://a/' }, f3.deps))?.status).toBe(200)
     expect(f3.ran.map(x => x.key)).toEqual(['personal'])
+    const remote = fakeDeps({ personalGrant: () => true, caller: () => ({ kind: 'person', via: 'remote' }) })
+    expect(await browserRoute('POST', '/api/browser/personal/navigate', { url: 'http://a/' }, remote.deps)).toMatchObject({ status: 200 })
+    expect(remote.ran.map(x => x.key)).toEqual(['personal'])
   })
 
   test('r3 F2b: the status omits the personal browser (tabs, urls, last action) without the grant, and shows it with', async () => {

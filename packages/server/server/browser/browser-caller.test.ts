@@ -4,7 +4,7 @@
  * refused (fail-closed); the person's browser keeps working.
  */
 import { describe, expect, test } from 'bun:test'
-import { classifyCaller, callerRefusal, personalCallerRefusal, browserUnlockEarlyRefusal, parseProcNetTcp, type CallerInput, type ProcLink } from './browser-caller'
+import { classifyCaller, callerRefusal, personalCallerRefusal, callerVerifiedPerson, callerNeedsVaultFallback, isTailnetAddress,browserUnlockEarlyRefusal, parseProcNetTcp, type CallerInput, type ProcLink } from './browser-caller'
 
 // /proc/net/tcp lines as the kernel prints them (127.0.0.1:41000 → 127.0.0.1:47291, uid 1000, inode 777).
 const TCP = [
@@ -128,12 +128,49 @@ describe('classifyCaller', () => {
   })
 
   test('a peer that is not an address of this machine is another machine (the auth gate already ran)', () => {
-    expect(classifyCaller(machine({ peer: { address: '100.64.0.9', port: 5555 } }))).toEqual({ kind: 'person', via: 'remote' })
+    expect(classifyCaller(machine({ peer: { address: '192.168.1.20', port: 5555 } }))).toEqual({ kind: 'person', via: 'remote' })
+  })
+
+  test('another device on the owner\'s tailnet is marked as such, from the socket address alone', () => {
+    for (const address of ['100.64.0.9', '::ffff:100.64.0.9', 'fd7a:115c:a1e0::1']) {
+      expect(classifyCaller(machine({ peer: { address, port: 5555 } }))).toEqual({ kind: 'person', via: 'remote', tailnet: true })
+    }
+  })
+
+  test('a SESSION calling this machine\'s own tailnet address is still a session', () => {
+    const rows = 'sl local rem\n   0: 27F76D64:A028 27F76D64:B8BB 01 00000000:00000000 00:00000000 00000000  1000        0 777 1 0 20 4 30 10 -1'
+    const who = classifyCaller(machine({ peer: { address: '100.109.247.39', port: 41000 }, localAddresses: ['100.109.247.39'], sockets: () => parseProcNetTcp(rows, false) }))
+    expect(who.kind).toBe('session')
+    expect(callerVerifiedPerson(who)).toBe(false)
   })
 
   test('this machine\'s LAN address is local (a session cannot dodge by calling it)', () => {
     const rows = 'sl local rem\n   0: A5FF17AC:A028 A5FF17AC:B8BB 01 00000000:00000000 00:00000000 00000000  1000        0 777 1 0 20 4 30 10 -1'
     expect(classifyCaller(machine({ peer: { address: '172.23.255.165', port: 41000 }, sockets: () => parseProcNetTcp(rows, false) })).kind).toBe('session')
+  })
+})
+
+describe('isTailnetAddress — Tailscale ranges only', () => {
+  test('100.64.0.0/10 and fd7a:115c:a1e0::/48, IPv4-mapped included', () => {
+    for (const a of ['100.64.0.1', '100.64.0.0', '100.127.255.254', '100.109.247.39', '::ffff:100.64.0.5', '::FFFF:100.64.0.5', 'fd7a:115c:a1e0::1', 'FD7A:115C:A1E0:ab12::7']) {
+      expect(isTailnetAddress(a), a).toBe(true)
+    }
+  })
+  test('everything else is refused', () => {
+    for (const a of ['100.63.255.255', '100.128.0.0', '192.168.1.5', '10.0.0.7', '172.23.255.165', '8.8.8.8', '203.0.113.9', '127.0.0.1', '::1', '::ffff:192.168.1.5',
+      'fd7a:115c:a1e1::1', 'fd7a:115c::1', 'fe80::1', '100.64.0', '100.64.0.1.2', '100.64.0.1, 8.8.8.8', '', 'localhost']) {
+      expect(isTailnetAddress(a), a).toBe(false)
+    }
+  })
+})
+
+describe('the Vault fallback is only for a platform whose socket cannot name the caller', () => {
+  test('callerNeedsVaultFallback: no /proc, nothing else', () => {
+    expect(callerNeedsVaultFallback({ kind: 'unknown', reason: 'no-proc' })).toBe(true)
+    for (const who of [
+      { kind: 'unknown', reason: 'no-peer' }, { kind: 'unknown', reason: 'foreign-uid' }, { kind: 'unknown', reason: 'wsl-relay-ambiguous' },
+      { kind: 'person', via: 'process', pid: 1 }, { kind: 'person', via: 'remote' }, { kind: 'session', pid: 1, managedId: null },
+    ] as const) expect(callerNeedsVaultFallback(who), JSON.stringify(who)).toBe(false)
   })
 })
 

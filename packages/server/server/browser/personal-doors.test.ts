@@ -22,8 +22,9 @@ describe('the stream door', () => {
   test('personal without a grant is refused, whatever the socket says', async () => {
     __resetPersonalGrantsForTests()
     const r = await streamDoor({ owner: { kind: 'personal' }, req: req({}), session: S, caller: () => person, lang: 'pt' })
-    expect(r).toMatchObject({ status: 403, body: { error: 'personal_proof_required', action: { kind: 'open-vault' } } })
-    expect(r!.body.sentence).toMatch(/Cofre/)
+    expect(r).toMatchObject({ status: 403, body: { error: 'personal_proof_required' } })
+    expect(r?.body).not.toHaveProperty('action')
+    expect(r!.body.sentence).toMatch(/rede Tailscale/)
   })
   test('personal with a grant passes; with a grant but a session socket it is refused', async () => {
     __resetPersonalGrantsForTests()
