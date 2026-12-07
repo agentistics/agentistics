@@ -22,7 +22,7 @@
  * broken wizard; a full list whose every entry fails is.
  */
 
-import { hostWhich } from '../host-which'
+import { hostWhich, resetHostWhich } from '../host-which'
 import { adoptUserBinOnPath, searchPathHasAnyDir, userSearchPath } from './user-path'
 import { HARNESS_ORDER, type HarnessId } from '@agentistics/core'
 import { SPAWN_SPECS } from './spawn-spec'
@@ -97,8 +97,12 @@ export function unverifiedHarnesses(now: number = Date.now()): HarnessId[] {
   return harnessInstallation(now).known ? [] : startableHarnessIds()
 }
 
-/** Test seam — the memo is per process, and a test that changes PATH must be able to clear it. */
+/**
+ * Forget what is installed — after an install or uninstall, and in tests that change PATH. The `which`
+ * memo goes too: a "not found" answered while the install was running would otherwise outlive it.
+ */
 export function resetHarnessAvailability(): void {
+  resetHostWhich()
   cached = null
   cachedAt = 0
   blind = false
