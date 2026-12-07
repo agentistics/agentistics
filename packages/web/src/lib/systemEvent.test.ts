@@ -241,6 +241,15 @@ describe('notice → thread (owner, 27/11)', () => {
     expect([...noticeReactions(turns)]).toEqual([[2, [3, 4]]])
   })
 
+  test('a run of notices with several reaction steps leaves no loose assistant line', () => {
+    const turns = [
+      { role: 'user' as const, text: notice }, { role: 'user' as const, text: notice }, { role: 'user' as const, text: notice },
+      ...Array.from({ length: 6 }, (_, i) => ({ role: 'assistant' as const, text: `step ${i}` })),
+    ]
+    const folded = noticeReactions(turns)
+    expect([...folded.values()].flat().sort()).toEqual([3, 4, 5, 6, 7, 8])
+  })
+
   test('older kinds keep their replies in the conversation', () => {
     for (const kind of ['handback', 'block', 'question']) {
       const turns = [{ role: 'user' as const, text: `[from session ab · ${kind}]\nx` }, { role: 'assistant' as const, text: 'answer' }]

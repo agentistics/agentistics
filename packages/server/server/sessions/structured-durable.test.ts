@@ -18,7 +18,7 @@ import type {
 } from '@agentistics/engine-api'
 import { structuredRegistry } from '@agentistics/engine-api'
 import { withStructured, type StructuredProvider } from './structured-backend'
-import { durableStore, type DurableStore, type DurableTransport } from './structured-durable'
+import { createNap, driverEnvOf, durableStore, type DurableStore, type DurableTransport } from './structured-durable'
 import { callByKey, callsAt, isReplayCall, parseJsonl, isOutRecord, writeCheck } from './structured-replay'
 import { structuredIntentOf } from './structured-route'
 import type { BackendSpawn, SessionBackend } from './types'
@@ -439,6 +439,30 @@ describe('a structured session survives a server restart', () => {
     expect(prompts(r)).toEqual(['slow-cli-turn'])
   })
 
+  // OPENCODE.READOCAO-TRAVA — the other way into the same settlement: the replay FAILS by itself (here a write the original did
+  // not make, on a generation already connected to the live relay). No `detach()`: `fail()` alone must settle the driver's side.
+  test('a divergence on a connected replay settles exited and source, and no later write or kill reaches the child', async () => {
+    const r = rig()
+    const { rt, dir, spec } = await stuckReplay(r)
+    const pipe = rt.launch(spec.bin, spec.args, spec.cwd, spec.env)
+    rt.bind({ prompt: () => true, answer: () => true, cancel() {}, dispose() {} } as unknown as StructuredSession)
+    const it = pipe.source[Symbol.asyncIterator]()
+    await it.next()
+    await sleep(100) // the relay connection is up
+    const prompt = (text: string) => `${JSON.stringify({ id: 99, method: 'prompt', text })}\n`
+    pipe.write(prompt('diverged'))
+    expect(await settled(rt.done)).toEqual({ ok: false, why: expect.stringContaining('wrote something the original did not') })
+    expect(await settled(pipe.exited)).toBeNull()
+    const drained = await settled((async () => { for (;;) { const n = await it.next(); if (n.done) return true } })())
+    expect(drained).toBe(true)
+    pipe.write(prompt('after-divergence'))
+    pipe.kill() // what the refused driver's dispose() does
+    await sleep(200)
+    expect(existsSync(path.join(dir, 'killed'))).toBe(false)
+    expect(r.store.isAlive('m-1')).toBe(true)
+    expect(prompts(r)).toEqual(['slow-cli-turn'])
+  })
+
   test('an abandoned replay still waiting for its driver session settles at once (no 5 s nap left behind)', async () => {
     const r = rig()
     const { rt } = await stuckReplay(r)
@@ -784,4 +808,72 @@ describe('open in terminal, kill, and the flag', () => {
     await A.b.reattach() // nothing to take back
     expect(A.b.structuredSessions()).toHaveLength(0)
   }, 20000)
+})
+
+// INCIDENTE.P4 — the replay's abandonable sleep. Timers are observed through a spy on setTimeout/clearTimeout, so a
+// sleep that merely RESOLVES but leaves its timer ticking is caught too.
+describe('createNap — the abandonable sleep', () => {
+  // The test's own timers must not pass through the spy.
+  const realSetTimeout = globalThis.setTimeout
+  const later = (ms: number) => new Promise<void>(r => { realSetTimeout(r, ms) })
+  function spyTimers() {
+    const realSet = globalThis.setTimeout
+    const realClear = globalThis.clearTimeout
+    const live = new Set<unknown>()
+    globalThis.setTimeout = ((fn: () => void, ms?: number, ...a: unknown[]) => { const t = realSet(() => { live.delete(t); fn() }, ms, ...a); live.add(t); return t }) as unknown as typeof setTimeout
+    globalThis.clearTimeout = ((t: unknown) => { live.delete(t); realClear(t as ReturnType<typeof setTimeout>) }) as typeof clearTimeout
+    return { live, restore: () => { globalThis.setTimeout = realSet; globalThis.clearTimeout = realClear } }
+  }
+
+  test('a sleep in flight when the abandonment comes ends at once and its timer is cleared (every pending one, from ONE flush)', async () => {
+    const spy = spyTimers()
+    try {
+      const n = createNap()
+      const woke: number[] = []
+      const sleeps = [60_000, 60_000, 5].map((ms, i) => n.nap(ms).then(() => { woke.push(i) }))
+      expect(spy.live.size).toBe(3)
+      n.abandon()
+      await Promise.race([Promise.all(sleeps), later(500)])
+      expect(woke.sort()).toEqual([0, 1, 2])
+      expect(spy.live.size).toBe(0) // no 60 s timer left ticking behind the abandonment
+    } finally { spy.restore() }
+  })
+
+  test('a sleep asked for AFTER the abandonment resolves at once and never starts a timer', async () => {
+    const spy = spyTimers()
+    try {
+      const n = createNap()
+      n.abandon()
+      const t0 = Date.now()
+      const done = await Promise.race([n.nap(60_000).then(() => 'woke' as const), later(300).then(() => 'stuck' as const)])
+      expect(done).toBe('woke')
+      expect(Date.now() - t0).toBeLessThan(250)
+      expect([...spy.live].length).toBeLessThanOrEqual(0)
+    } finally { spy.restore() }
+  })
+
+  test('without an abandonment it sleeps its time and then settles, leaving nothing behind', async () => {
+    const spy = spyTimers()
+    try {
+      const n = createNap()
+      await n.nap(15)
+      expect(spy.live.size).toBe(0)
+    } finally { spy.restore() }
+  })
+})
+
+// OPENCODE.READOCAO-TRAVA (06/12) — the recorded launch of an OpenCode/Hermes child carries the provider config the HOST merged into
+// `OPENCODE_CONFIG_CONTENT`; the launch a re-created driver asks for does not. Only that key is left out of the comparison.
+describe('driverEnvOf — the env the driver asked for, without the key the host merges', () => {
+  const env = { AGENTOP_MANAGED_ID: 'm-1', OPENCODE_CONFIG_CONTENT: '{"provider":{}}', OTHER: 'x' }
+  test('opencode and hermes: the host-merged key is left out, every other variable stays', () => {
+    for (const h of ['opencode', 'hermes']) expect(driverEnvOf(env, h)).toEqual({ AGENTOP_MANAGED_ID: 'm-1', OTHER: 'x' })
+  })
+  test('a harness with no provider env keeps its whole env, and an absent env is empty', () => {
+    expect(driverEnvOf(env, 'claude')).toEqual(env)
+    expect(driverEnvOf(undefined, 'opencode')).toEqual({})
+  })
+  test('a different session id still differs', () => {
+    expect(JSON.stringify(driverEnvOf({ ...env, AGENTOP_MANAGED_ID: 'm-2' }, 'opencode'))).not.toBe(JSON.stringify(driverEnvOf(env, 'opencode')))
+  })
 })

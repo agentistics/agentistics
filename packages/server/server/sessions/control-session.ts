@@ -172,6 +172,7 @@ export function toControlSession(
     ...(v.modeChoices ? { modeChoices: v.modeChoices } : {}),
     ...(v.modelChoices ? { modelChoices: v.modelChoices } : {}),
     ...(v.structured ? { structured: true as const } : {}),
+    ...(v.structuredBorn ? { structuredBorn: true as const } : {}),
     ...(v.note ? { note: v.note } : {}),
     state,
     // The mark rides ON the state word rather than in a cell of its own, so it reaches every

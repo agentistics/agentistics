@@ -20,6 +20,31 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.253.3': {
+    features: [],
+    fixes: [{
+      pt: 'Uma sessão do OpenCode que não abre em 90 segundos agora para e diz em qual passo travou.',
+      en: 'An OpenCode session that does not open within 90 seconds now stops and says which step it was stuck on.',
+    }, {
+      pt: 'Depois de levar uma sessão do OpenCode para o terminal, há o botão "Voltar ao chat" e o histórico continua legível.',
+      en: 'After moving an OpenCode session to the terminal, there is a "Back to chat" button and the history stays readable.',
+    }, {
+      pt: 'Uma sessão do OpenCode iniciada pela linha de comando volta a ser assumida pelo app: no modo "Sem perguntas" ela não fica mais parada esperando permissão.',
+      en: 'An OpenCode session started from the command line is picked up by the app again: in "No questions" mode it no longer sits waiting for permission.',
+    }, {
+      pt: 'Ao conectar um provedor, a mensagem agora diz se o problema é o formato da chave ou uma falha ao salvar.',
+      en: 'When connecting a provider, the message now says whether the problem is the key format or a failure to save.',
+    }, {
+      pt: 'A lista de sessões ficou mais resistente a travamentos quando uma sessão não responde.',
+      en: 'The session list is more resistant to freezing when a session does not respond.',
+    }, {
+      pt: 'A sessão líder não é mais acordada a cada aviso de progresso dos workers: os avisos ficam numa fila e são lidos juntos.',
+      en: 'A leader session is no longer woken by every progress notice from its workers: notices wait in a queue and are read together.',
+    }, {
+      pt: 'Pacotes atualizados, agora organizados por categoria.',
+      en: 'Updated packs, now organised by category.',
+    }],
+  },
   '2.253.2': {
     features: [],
     fixes: [{

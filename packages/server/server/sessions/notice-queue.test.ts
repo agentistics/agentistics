@@ -50,7 +50,7 @@ describe('notice queue', () => {
 
   test('an unknown row is refused, and the queue is bounded', async () => {
     expect(await registry.queueNotice('nope', note('x'))).toBe(false)
-    for (let i = 0; i < QUEUE_MAX_PER_SESSION + 3; i++) await registry.queueNotice('row-1', note(String(i)))
+    for (let i = 0; i < QUEUE_MAX_PER_SESSION + 3; i++) await registry.queueNotice('row-1', { header: `[from session s${i} · notice — no reply needed]`, body: String(i) })
     const queue = queuedFor(await registry.read(), target)
     expect(queue).toHaveLength(QUEUE_MAX_PER_SESSION)
     expect(queue.at(-1)!.body).toBe(String(QUEUE_MAX_PER_SESSION + 2))

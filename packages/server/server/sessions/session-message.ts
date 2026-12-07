@@ -108,6 +108,8 @@ export interface MessageDeps {
   stampProvenance?: (senderId: string) => Promise<void>
   /** Is the sender the leader of the target (the session whose team it is in)? Absent = nothing is queued. */
   leads?: (senderId: string, target: FleetRowForGroups) => Promise<boolean>
+  /** Is the target the session that STARTED the sender (its parent / leader)? Such a notice never opens a turn. */
+  startedBy?: (senderId: string, target: FleetRowForGroups) => Promise<boolean>
   /** Hold a notice for the target's next prompt. Absent = nothing is queued. */
   queueNotice?: (target: FleetRowForGroups, notice: { header: string; body: string }) => Promise<void>
   now: () => number
@@ -117,9 +119,13 @@ export interface MessageDeps {
 const IDLE_STATES: ReadonlySet<string> = new Set(['waiting', 'idle', 'waiting-approval'])
 
 async function queueIfItCanWait(senderId: string, target: FleetRowForGroups, body: string, deps: MessageDeps): Promise<boolean> {
-  if (!deps.leads || !deps.queueNotice || !IDLE_STATES.has(target.state ?? '')) return false
+  if (!deps.leads || !deps.queueNotice) return false
+  const state = target.state ?? ''
   try {
-    if (await deps.leads(senderId, target)) return false
+    // A worker's notice to the session that started it waits even mid-turn: a typed line there still costs a reaction.
+    const toParent = (IDLE_STATES.has(state) || state === 'working') && !!deps.startedBy && await deps.startedBy(senderId, target)
+    if (!toParent && !IDLE_STATES.has(state)) return false
+    if (!toParent && await deps.leads(senderId, target)) return false
     // No instruction line here: it says "no reply to the user", and it would ride beside the user's prompt.
     await deps.queueNotice(target, { header: messageHeader(senderId, 'notice'), body })
     return true
@@ -280,7 +286,7 @@ export async function sendSessionMessage(
   const note = verdict.source === 'inferred' && verdict.marker ? ` ${intermediateNote(verdict.marker)}` : ''
   const heldNote = held ? ` Handback held: the piece stays where it was — ${held.held}` : ''
   const outcome = queued
-    ? { delivered: false, queued: true as const, message: 'Queued: the target is idle, so no turn was opened; it reads this in front of its next prompt.' }
+    ? { delivered: false, queued: true as const, message: 'Queued: the target is idle, so no turn was opened; it reads this in front of its next prompt, grouped with the other notices (at most 5 per sender are kept).' }
     : { delivered: true, message: `${sentMessage ?? 'Delivered.'}${note}${heldNote}` }
   return { ok: true, to: target.id, kind, ...outcome, mirrored,...(noticeThread ? { threadId: noticeThread.threadId } : {}), ...(verdict.intermediate ? { intermediate: true } : {}), ...(held ? { held: { code: held.code, missing: held.missing } } : {}) }
 }
@@ -357,6 +363,14 @@ export async function defaultMessageDeps(): Promise<MessageDeps> {
       if (!row) return false
       const sender = registry.find(m => m.id === senderId) ?? { id: senderId }
       return namesParent(row, sender) || (!!row.parentSessionId && currentLeaderId(registry, row.parentSessionId) === senderId)
+    },
+    startedBy: async (senderId, target) => {
+      const { readRegistry } = await import('./registry')
+      const { namesParent } = await import('./team-links')
+      const registry = await readRegistry()
+      const sender = registry.find(m => m.id === senderId)
+      const row = registry.find(m => m.id === target.id)
+      return !!sender && !!row && namesParent(sender, row)
     },
     queueNotice: async (target, notice) => {
       if (!await (await import('./registry')).queueSessionNotice(target.id, notice)) throw new Error('no registry row to hold the notice')

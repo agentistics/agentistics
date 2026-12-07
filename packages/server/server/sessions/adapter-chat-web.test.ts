@@ -54,6 +54,12 @@ describe('chat-history-engine — its OWN opt-in, the engine history()/search() 
   test('the history-first branch is gated on it', () => {
     expect(src).toContain("featureOn('chat-history-engine') && historyOf(chat)")
   })
+  test('the history error falls to the host reader: the route returns null, never the engine error payload', () => {
+    const at = src.indexOf('historyErrorFallsToHost(read, page)')
+    expect(at).toBeGreaterThan(0)
+    expect(src.slice(at, at + 80)).toContain('return null')
+    expect(at).toBeLessThan(src.indexOf("'payload' in read"))
+  })
   test('with it OFF the engine search is never asked (null before any hub or engine call)', async () => {
     const prev = process.env.AGENTISTICS_CHAT_HISTORY_ENGINE
     delete process.env.AGENTISTICS_CHAT_HISTORY_ENGINE
