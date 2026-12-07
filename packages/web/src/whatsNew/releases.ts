@@ -20,6 +20,25 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.254.0': {
+    features: [{
+      pt: 'Calendário: quando uma tarefa passa do prazo, o líder é avisado e reage; para mudar uma data atrasada é preciso dizer o motivo.',
+      en: 'Calendar: when a task passes its due date, its leader is told and reacts; moving a late date now needs a reason.',
+    }],
+    fixes: [{
+      pt: 'Calendário: estimativa vencida aparece como aviso (não como atraso), o cronograma mostra o prazo de cada peça e, no celular, a folha fica acima da barra inferior.',
+      en: 'Calendar: a passed estimate shows as a warning (not as late), the schedule shows each piece\'s due day and, on a phone, the sheet sits above the bottom bar.',
+    }, {
+      pt: 'Aba Uso: assistentes desinstalados não aparecem mais, e cada provedor configurado no OpenCode aparece como uma conta com seu saldo.',
+      en: 'Usage tab: uninstalled assistants no longer show up, and each provider configured in OpenCode shows as an account with its balance.',
+    }, {
+      pt: 'O navegador pessoal abre livre, sem pedir o Cofre, também no celular pela sua rede privada; sessões de agente continuam sem acesso a ele.',
+      en: 'The personal browser opens freely, without asking for the Vault, also on your phone over your private network; agent sessions still cannot use it.',
+    }, {
+      pt: 'Telemetria: execuções de teste ficam em silêncio e, ao desinstalar, o agentistics se despede e para de enviar.',
+      en: 'Telemetry: test runs stay silent and, on uninstall, agentistics says goodbye and stops sending.',
+    }],
+  },
   '2.253.3': {
     features: [],
     fixes: [{
