@@ -8,6 +8,9 @@ const row = (over: Partial<HarnessChatStatus>): HarnessChatStatus => ({
 })
 
 describe('harnessRowActions', () => {
+  test('unknown installation offers no install, login, update or uninstall action', () => {
+    expect(harnessRowActions(row({ installUnverified: true }))).toEqual({ primary: null, signIn: false, uninstall: false })
+  })
   test('not installed: install when agentistics can, otherwise the official link', () => {
     expect(harnessRowActions(row({}))).toEqual({ primary: 'install', signIn: false, uninstall: false })
     expect(harnessRowActions(row({ canInstall: false }))).toEqual({ primary: 'link', signIn: false, uninstall: false })

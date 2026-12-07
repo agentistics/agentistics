@@ -26,7 +26,7 @@ export function AccountsHarnesses({ lang, catalog, onChanged }: {
   const [removing, setRemoving] = useState<{ id: string; label: string } | null>(null)
   if (catalog.length === 0) return null
   const options = [...catalog.filter(h => h.installed), ...catalog.filter(h => !h.installed)].map(h => ({
-    id: h.id, label: h.label, installed: h.installed,
+    id: h.id, label: h.label, installed: h.installed, installUnverified: h.installUnverified,
     ...(h.installed ? { canUninstall: harnessRowActions(h).uninstall } : { canInstall: h.canInstall, ...(h.setup?.docUrl ? { docUrl: h.setup.docUrl } : {}) }),
   }))
   const named = (id: string) => ({ id, label: catalog.find(h => h.id === id)?.label ?? id })

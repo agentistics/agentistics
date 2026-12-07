@@ -71,8 +71,11 @@ export async function handleAccountsRequest(
       const harness = body && typeof body.harness === 'string' ? body.harness as HarnessId : null
       if (!harness || !HARNESS_ORDER.includes(harness)) return json({ error: 'Expected a harness' }, 400)
       // No sign-in for an assistant that is not here, whatever history or saved account names it.
-      const gone = rootsDeps ? !!rootsDeps.installed && !rootsDeps.installed().includes(harness) : uninstalledHarnesses().includes(harness)
-      if (gone) return json({ error: 'harness_not_installed', message: harnessNotInstalledMessage(harness, 'en') }, 409)
+      const installation = rootsDeps?.installed ? { known: true, installed: rootsDeps.installed() } : harnessInstallation()
+      if (!installation.known) return json({ error: 'harness_install_unverified', message: req.headers.get('accept-language')?.startsWith('pt')
+        ? `${harness}: instalação não verificada. Tente verificar novamente antes de entrar na conta.`
+        : `${harness}: install not verified. Check the installation again before signing in.` }, 409)
+      if (!installation.installed.includes(harness)) return json({ error: 'harness_not_installed', message: harnessNotInstalledMessage(harness, 'en') }, 409)
       const out = await roots.addRoot(harness, req.signal)
       return out.ok ? json(out) : json({ error: out.reason, message: out.message }, out.reason === 'unsupported' || out.reason === 'unsafe_path' ? 422 : out.reason === 'disabled' ? 404 : 502)
     }

@@ -4,7 +4,7 @@
  * `/api/accounts`, and all of it back the moment the CLI is installed again.
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { chmodSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BillingSettings } from '@agentistics/core'
@@ -129,4 +129,19 @@ test('the sign-in path refuses an assistant that is not installed, before any ac
   }), ['claude', 'kimi'])
   expect(res.status).toBe(409)
   expect(await res.json()).toMatchObject({ error: 'harness_not_installed' })
+})
+
+for (const lang of ['pt', 'en']) test(`unknown installation refuses sign-in before creating a root (${lang})`, async () => {
+  process.env.PATH = join(dir, 'no-such-bin')
+  process.env.HOME = join(dir, 'no-such-home')
+  forgetPath()
+  const base = join(dir, 'roots-must-not-exist')
+  let launched = false
+  const res = await handleAccountsRequest(new Request('http://localhost/api/accounts/roots', {
+    method: 'POST', headers: { 'content-type': 'application/json', 'accept-language': lang }, body: JSON.stringify({ harness: 'kimi' }),
+  }), ['kimi'], {}, { base, flagOn: () => true, login: async () => { launched = true; throw new Error('must not launch') } })
+  expect(res.status).toBe(409)
+  expect(await res.json()).toEqual({ error: 'harness_install_unverified', message: expect.stringContaining(lang === 'pt' ? 'instalação não verificada' : 'install not verified') })
+  expect(existsSync(base)).toBe(false)
+  expect(launched).toBe(false)
 })

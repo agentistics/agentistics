@@ -17,3 +17,5 @@ Usage → Accounts lists each provider configured in OpenCode (its own auth file
 ## Assistants that are not installed
 
 An assistant whose CLI is not on this computer has no account row, no plan or limit row for agents, no sign-in button, and a spawn naming one of its accounts is refused. Saved accounts and plans are kept and return on reinstall. When the check itself cannot run (no directory of the search path exists), rows stay, marked "install not checked", and agents are routed to none of them.
+
+The catalog preserves that third state as “install not verified” (“instalação não verificada”): it offers no install, sign-in or uninstall action until detection succeeds. Creating an account requires a positively verified installation, just like the sign-in offer; an unknown installation returns 409 before any account directory or login process is created.

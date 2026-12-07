@@ -20,6 +20,7 @@ export interface HarnessPickerOption {
   id: string
   label: string
   installed?: boolean
+  installUnverified?: boolean
   /** A missing harness with no integrated installer: `docUrl` is the official page, shown as "Como instalar". */
   canInstall?: boolean
   docUrl?: string
@@ -33,13 +34,13 @@ export interface HarnessPickerOption {
  */
 export function withMissingHarnesses(
   startable: readonly HarnessPickerOption[] | null,
-  catalog: readonly { id: string; label: string; installed: boolean; canInstall?: boolean; setup?: { docUrl?: string } }[],
+  catalog: readonly { id: string; label: string; installed: boolean; installUnverified?: boolean; canInstall?: boolean; setup?: { docUrl?: string } }[],
 ): HarnessPickerOption[] | null {
   if (startable === null) return null
   const have = new Set(startable.map(h => h.id))
   const missing: HarnessPickerOption[] = catalog
     .filter(h => !h.installed && !have.has(h.id))
-    .map(h => ({ id: h.id, label: h.label, installed: false, ...(h.canInstall !== undefined ? { canInstall: h.canInstall } : {}), ...(h.setup?.docUrl ? { docUrl: h.setup.docUrl } : {}) }))
+    .map(h => ({ id: h.id, label: h.label, installed: false, installUnverified: h.installUnverified, ...(h.canInstall !== undefined ? { canInstall: h.canInstall } : {}), ...(h.setup?.docUrl ? { docUrl: h.setup.docUrl } : {}) }))
   const ok = startable.filter(h => h.installed !== false)
   const gone = startable.filter(h => h.installed === false)
   return [...ok, ...gone, ...missing]
@@ -104,8 +105,9 @@ export function HarnessPicker({ lang, harnesses, value, onChange, notice, onRetr
         const on = value === h.id
         const color = (HARNESS_COLORS as Record<string, string>)[h.id] ?? 'var(--text-secondary)'
         const name = (HARNESS_LABELS as Record<string, string>)[h.id] ?? h.label
-        const missing = h.installed === false
-        const limits = missing ? undefined : shown.find(l => l.harness === h.id)
+        const unverified = h.installUnverified === true
+        const missing = !unverified && h.installed === false
+        const limits = missing || unverified ? undefined : shown.find(l => l.harness === h.id)
         // The limits open on HOVER (owner, 2026-10-09: bars inside every chip were too much). A
         // phone has no hover, so there they are read on the wizard's last step instead.
         const peek = (e: React.SyntheticEvent<HTMLElement>) => {
@@ -125,7 +127,8 @@ export function HarnessPicker({ lang, harnesses, value, onChange, notice, onRetr
             {...(tagProps as object)}
             key={h.id}
             type="button"
-            title={missing ? (pt ? `${name} não está instalado — clique para instalar` : `${name} is not installed — click to install`) : undefined}
+            disabled={unverified}
+            title={unverified ? (pt ? `${name}: instalação não verificada` : `${name}: install not verified`) : missing ? (pt ? `${name} não está instalado — clique para instalar` : `${name} is not installed — click to install`) : undefined}
             onClick={howTo ? undefined : () => (missing ? onInstall?.(h.id) : h.canUninstall && onUninstall ? onUninstall(h.id) : onChange(h.id))}
             onMouseEnter={peek} onFocus={peek}
             onMouseLeave={() => setHover(null)} onBlur={() => setHover(null)}
@@ -146,6 +149,7 @@ export function HarnessPicker({ lang, harnesses, value, onChange, notice, onRetr
           >
             <HarnessMark harness={h.id} size={18} />
             <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textAlign: 'left' }}>{name}</span>
+            {unverified && <span data-install-unverified style={{ fontSize: 11 }}>{pt ? 'instalação não verificada' : 'install not verified'}</span>}
             {limits && roomiest === h.id && (
               <span data-most-room style={{
                 flexShrink: 0, fontSize: 10, fontWeight: 650, padding: '0 6px', borderRadius: 999, lineHeight: '16px',
@@ -159,7 +163,7 @@ export function HarnessPicker({ lang, harnesses, value, onChange, notice, onRetr
                 {howTo ? (pt ? 'Como instalar' : 'How to install') : (pt ? 'Instalar' : 'Install')}
               </span>
             )}
-            {!missing && h.canUninstall && onUninstall && (
+            {!missing && !unverified && h.canUninstall && onUninstall && (
               <span data-harness-uninstall style={{ fontSize: 11, fontWeight: 600, color: 'var(--accent-red)', marginLeft: 2 }}>
                 {pt ? 'Desinstalar' : 'Uninstall'}
               </span>
