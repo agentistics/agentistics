@@ -807,6 +807,18 @@ export function SessionsAside({
       setCleanupAsk({ id, action }); setMenu(null); return
     }
     if (action === 'resume') { void reopenRow(id); return }
+    if (action === 'structured') {
+      // Ends the live terminal and mints a NEW row for the same conversation: follow it, or the page lands on the overview.
+      void withReopening([id], () => act({ id, action })).then(out => {
+        setNotice(out.message)
+        if (out.ok && out.id) {
+          const from = rows.find(r => r.id === id)
+          const r = reopenedSessionRoute(out.id, from ? { id, harness: from.harness, title: from.title } : { id })
+          navigate(r.path, r.options)
+        }
+      })
+      return
+    }
     void act({ id, action }).then(out => {
       // A held refusal is a question for the page-level host ("End anyway?"), not a dead-end toast.
       if (action === 'kill' && !out.ok && (out as { held?: boolean }).held === true && offerHeldKill({ id, message: out.message })) return

@@ -8,7 +8,7 @@ import type {
 } from '@agentistics/engine-api'
 import type { ChatTurn } from '@agentistics/core'
 import {
-  historyOf, historySentence, hostHitOf, readAdapterHistory, searchAdapterHistory, type AdapterChatRow,
+  historyErrorFallsToHost, historyOf, historySentence, hostHitOf, readAdapterHistory, searchAdapterHistory, type AdapterChatRow,
 } from './adapter-chat'
 import { searchSessionChat, type EngineSearch } from './chat-search-web'
 
@@ -114,6 +114,16 @@ describe('pending / error are never rendered as an empty conversation', () => {
     expect(out.payload.unavailable).not.toContain('/secret/path')
     expect(out.payload.transcript?.state).toBe('unreadable')
     expect(out.payload.history).toMatchObject({ status: 'error', code: 'unreadable', retryable: true })
+  })
+  test('structured → TUI hand-off: an engine error on the newest page falls to the host reader, a paged one keeps the sentence', async () => {
+    const { chat } = histChat(() => ({ status: 'error', code: 'unreadable', reason: 'locked', retryable: true }))
+    const out = await readAdapterHistory(base(chat))
+    expect(historyErrorFallsToHost(out, {})).toBe(true)
+    expect(historyErrorFallsToHost(out, { before: 'x' })).toBe(false)
+    expect(historyErrorFallsToHost(out, { snapshot: 's' })).toBe(false)
+    expect(historyErrorFallsToHost({ legacy: 'absent' }, {})).toBe(false)
+    const ok = await readAdapterHistory(base(histChat(() => ({ status: 'ready', turns: [t('hi')], start: 0, total: 1, before: null, snapshot: 's', sourceEpoch: 'e' }) as ChatHistoryPage).chat))
+    expect(historyErrorFallsToHost(ok, {})).toBe(false)
   })
   test('a history() that THROWS (breaks the contract) is handed back to the caller as failed, not as empty', async () => {
     const { chat } = histChat(() => { throw new Error('boom') })

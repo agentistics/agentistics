@@ -4271,8 +4271,8 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
       if (!out.ok) return { ok: false, message: out.message }
       const nowStructured = out.id ? backend.isStructured?.(out.id) === true : false
       return nowStructured
-        ? { ok: true, message: pt ? 'Sessão de volta ao modo novo (a mesma conversa, retomada).' : 'Session back in the new mode (the same conversation, resumed).' }
-        : { ok: true, message: pt ? 'A conversa foi retomada, mas o modo novo não subiu; ela segue no terminal.' : 'The conversation was resumed, but the new mode did not start; it continues in the terminal.' }
+        ? { ok: true, ...(out.id ? { id: out.id } : {}), message: pt ? 'Sessão de volta ao modo novo (a mesma conversa, retomada).' : 'Session back in the new mode (the same conversation, resumed).' }
+        : { ok: true, ...(out.id ? { id: out.id } : {}), message: pt ? 'A conversa foi retomada, mas o modo novo não subiu; ela segue no terminal.' : 'The conversation was resumed, but the new mode did not start; it continues in the terminal.' }
     },
 
     async forkSession(id: string, callerVerified = false, force = false, access: { localShell?: boolean } = {}): Promise<ActionResult> {

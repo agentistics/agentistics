@@ -907,6 +907,8 @@ export interface ControlSession {
   modelChoices?: { current: string | null; options: Array<{ id: string; label: string }> }
   /** F2.0b — running over its harness's protocol right now (not a pane): the web offers "open in terminal". */
   structured?: true
+  /** A terminal row that began over the harness's protocol (moved by "open in terminal"): the web offers "back to chat". */
+  structuredBorn?: true
   /**
    * Whether this row can be acted on at all.
    *

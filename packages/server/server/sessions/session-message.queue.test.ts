@@ -26,6 +26,27 @@ beforeEach(resetMessageRateLimit)
 const send = (f: ReturnType<typeof fake>, from: string, to: string, kind: string) =>
   sendSessionMessage(from, { to, kind, body: 'progress' }, f.deps)
 
+describe('a worker notice to the session that started it never opens a turn', () => {
+  test('queued even while the parent is mid-turn; any other sender to a busy target is still typed', async () => {
+    const f = fake('working', { startedBy: async (sender, target) => sender === 'child-1' && target.id === 'parent-1' })
+    expect(await send(f, 'child-1', 'parent-1', 'notice')).toMatchObject({ ok: true, queued: true, delivered: false })
+    expect(f.prompts).toEqual([])
+    expect(f.queued).toHaveLength(1)
+    resetMessageRateLimit()
+    const g = fake('working', { startedBy: async () => false })
+    expect(await send(g, 'child-1', 'parent-1', 'notice')).toMatchObject({ ok: true, delivered: true })
+  })
+  test('handback, block and question from the worker still reach the parent', async () => {
+    for (const kind of ['handback', 'block', 'question']) {
+      resetMessageRateLimit()
+      const f = fake('working', { startedBy: async () => true })
+      await send(f, 'child-1', 'parent-1', kind)
+      expect(f.prompts).toHaveLength(1)
+      expect(f.queued).toEqual([])
+    }
+  })
+})
+
 describe('a worker notice to an idle session does not open a turn', () => {
   test('queued, not typed; the task record is written at once', async () => {
     for (const state of ['waiting', 'idle', 'waiting-approval']) {

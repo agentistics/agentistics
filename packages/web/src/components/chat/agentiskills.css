@@ -100,6 +100,7 @@
 .ags-grid .ags-media { position: relative; height: 128px; flex: none; border-radius: var(--radius-lg) var(--radius-lg) 0 0; overflow: hidden; background: var(--ags-media); border-bottom: 1px solid var(--border); }
 .ags-card.flat .ags-media { position: relative; height: 118px; margin: 6px 6px 0; border-radius: 13px; overflow: hidden; background: var(--ags-media); border: 0; }
 .ags-art { position: absolute; inset: 0; background-size: cover; background-position: center; }
+.ags-cover { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 50% 50%; }
 /* the card art of the approved prototype r2-a — dark in both themes, like a poster */
 .ags-art.site { background: radial-gradient(ellipse at 76% 10%, rgba(217,119,6,.34), transparent 38%), linear-gradient(120deg, #17121b, #29201f 55%, #111118); }
 .ags-site-frame { position: absolute; left: 8%; top: 16%; width: 61%; height: 104%; padding: 8px 10px; border: 1px solid rgba(255,255,255,.18); border-radius: 8px 8px 0 0; background: linear-gradient(145deg, rgba(30,30,46,.96), rgba(17,17,24,.98)); box-shadow: 12px 12px 26px rgba(0,0,0,.35); transform: perspective(400px) rotateY(8deg) rotateX(3deg); }
@@ -274,6 +275,9 @@ a.ags-proof:focus-visible { outline: 2px solid var(--ags-acc); outline-offset: 2
   .ags-orbit { width: 94px; height: 42px; }
   .ags-grid .ags-3d-preview { transform: scale(.85); transform-origin: 50% 50%; }
   .ags-3d-shadow { width: 90px; }
+  /* the phone card is ~104px wide: keep the subject of each cover in frame */
+  .ags-cover[data-pack-cover="video-local"] { object-position: 76% 50%; }
+  .ags-cover[data-pack-cover="character-3d"] { object-position: 16% 50%; }
   .ags-grid .ags-body { padding: 9px 10px 8px; }
   .ags-grid .ags-body h3 { padding-right: 21px; font-size: 16px; line-height: 1.24; }
   .ags-grid .ags-body .one { margin: 4px 0 6px; font-size: 10.5px; }
