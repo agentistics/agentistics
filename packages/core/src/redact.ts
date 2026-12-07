@@ -65,7 +65,7 @@ const STRONG: RegExp[] = [
  * Keeps the scheme, the username and the host: those make the text still say WHICH system the
  * session was about, which is the entire value of a session label. Only the password dies.
  */
-const URI_CREDENTIAL = /\b([a-z][a-z0-9+.\-]*:\/\/[^\s:/@"']+:)([^\s@"']+)@/gi
+const URI_CREDENTIAL = /\b([a-z][a-z0-9+.\-]{0,30}:\/\/[^\s:/@"']{1,256}:)([^\s@"']{1,512})@/gi
 
 /**
  * `KEY=value` / `key: value` for names that mean "this is a secret".
@@ -73,8 +73,12 @@ const URI_CREDENTIAL = /\b([a-z][a-z0-9+.\-]*:\/\/[^\s:/@"']+:)([^\s@"']+)@/gi
  * The leading `[A-Za-z0-9_]*[_-]` is load-bearing: `\b` does NOT match between `AWS_` and
  * `SECRET`, because `_` is a word character — so an anchored version silently missed
  * `AWS_SECRET_ACCESS_KEY`, the single most famous secret env var there is.
+ *
+ * The prefix repeat and the URI parts are BOUNDED: unbounded, `a-a-a-…` or `a://a://…` made every
+ * start rescan the whole run, and 100 KB of either took tens of seconds (quadratic). No real
+ * variable name has more than 16 segments, nor a URI credential more than a few hundred characters.
  */
-const ASSIGNMENT = /(^|[^A-Za-z0-9_])((?:[A-Za-z0-9]+[_-])*(?:pass(?:word|wd)?|pwd|secret|token|auth|credentials?|api[_-]?key|access[_-]?key|private[_-]?key)[a-z0-9_-]*\s*[:=]\s*)(["']?[^\s"',;]+["']?)/gi
+const ASSIGNMENT = /(^|[^A-Za-z0-9_])((?:[A-Za-z0-9]+[_-]){0,16}(?:pass(?:word|wd)?|pwd|secret|token|auth|credentials?|api[_-]?key|access[_-]?key|private[_-]?key)[a-z0-9_-]*\s*[:=]\s*)(["']?[^\s"',;]+["']?)/gi
 
 /** `Authorization: Bearer <token>` and bare `Bearer <token>`. */
 const BEARER = /\b(Bearer\s+)([A-Za-z0-9\-._~+/]{12,}=*)/g
