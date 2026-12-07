@@ -38,7 +38,7 @@ import { benchmarkObservedTool, benchmarkQueryFromArgs } from "./benchmark-tool.
 import { harnessesTool } from "./harnesses-tool.js";
 import { holdAnswer } from "./session-hold.js";
 import { deliveryIntegrityOf, vaultStatusTool } from "./vault-tool.js";
-import { compactCatalog, connectBody, customBody, idBody, modelsBody, oauthFinishBody, oauthStartBody, readQuery } from "./harness-providers-tool.js";
+import { compactCatalog, connectBody, customBody, idBody, modelsBody, oauthFinishBody, oauthStartBody, opencodeProviderAccounts, readQuery } from "./harness-providers-tool.js";
 import { browserReply, browserSessionBody, browserStatusTool } from "./browser-tool.js";
 import { HOLDABLE_BROWSER_TOOLS, browserLockBody, progressTokenOf, withProgress } from "./browser-tools.js";
 import { legacyCosts, legacyHarnesses, legacyProjects, legacyRepos, legacySummary } from "./legacy-analytics.js";
@@ -303,7 +303,7 @@ const TOOLS: Tool[] = [
     name: "agentistics_tasks",
     description:
       "List every task on the ALM board with its rollup (cost, rounds, sessions used, tokens) plus a board-wide overview: tasks in flight, delivered, average cost per task and per task, top models and harnesses. START HERE to see what work exists and what the other assistants are on.",
-    inputSchema: { type: "object", properties: {}, required: [] },
+    inputSchema: { type: "object", properties: { overdue: { type: "boolean", description: "true = only the tasks that are OVERDUE (past their due day and not done/in_review) or hold an overdue subtask, plus an `overdue` list naming every late task/subtask with its days late and `overdueKind` (`late` = a committed date, `estimated` = an estimate that passed)." } }, required: [] },
   },
   {
     name: "agentistics_task",
@@ -464,6 +464,7 @@ const TOOLS: Tool[] = [
             "A status id this board currently has — call agentistics_task_statuses for the live list (the vocabulary is editable, so it is NOT fixed here). The four every board starts with are todo | in_progress | blocked | done.",
         },
         dueDate: { type: "string" },
+        reason: { type: "string", description: "REQUIRED to move or clear the dueDate of a subtask that is OVERDUE (past its due day, not done/in_review): why the new date. Refused with `overdue_needs_reason` without it. Recorded as a comment and an `overdue` history entry." },
         priority: {
           type: "string",
           enum: ["urgent", "high", "medium", "low"],
@@ -593,6 +594,7 @@ const TOOLS: Tool[] = [
         priority: { type: "string", enum: ["urgent", "high", "medium", "low"] },
         type: { type: "string", description: "A task type id (see agentistics_task_types); empty string clears it." },
         dueDate: { type: "string" },
+        reason: { type: "string", description: "REQUIRED to move or clear the dueDate of a task that is OVERDUE (past its due day, not done/in_review): why the new date. Refused with `overdue_needs_reason` without it. Recorded as a comment and an `overdue` history entry." },
         startDate: { type: "string" },
         labels: { type: "array", items: { type: "string" } },
         repo: { type: "string", description: "owner/name, host/owner/name or a git URL; empty string clears it." },
@@ -1280,9 +1282,9 @@ const TOOLS: Tool[] = [
   {
     name: "agentistics_harness_providers",
     description:
-      "Read the model providers OpenCode and Hermes can use on this machine. `what`: `harnesses` (which of the two can be configured here, and why not), `catalog` (EVERY provider the harness itself knows — OpenCode ~320, Hermes ~80 — with how each connects: methods and the fields each needs; `query` narrows by name/id), `models` (one provider's full model list: `providerId`), `connections` (the providers connected, which harnesses use each, the key's storage and last 4 characters only, the models shown/default per harness, and the last connection test). Never returns a key. / Lê os provedores de modelo do OpenCode e do Hermes.",
+      "Read the model providers OpenCode and Hermes can use on this machine. `what`: `harnesses` (which of the two can be configured here, and why not), `catalog` (EVERY provider the harness itself knows — OpenCode ~320, Hermes ~80 — with how each connects: methods and the fields each needs; `query` narrows by name/id), `models` (one provider's full model list: `providerId`), `connections` (the providers connected, which harnesses use each, the key's storage and last 4 characters only, the models shown/default per harness, and the last connection test), `opencode` (the providers configured in OpenCode — its own auth file plus the ones connected here, the same list Usage → Accounts shows — each with the balance the provider reports: amounts and currency, or a status code; `balance: null` = no reading). Never returns a key. / Lê os provedores de modelo do OpenCode e do Hermes.",
     inputSchema: { type: "object", properties: {
-      what: { type: "string", enum: ["harnesses", "catalog", "models", "connections"] },
+      what: { type: "string", enum: ["harnesses", "catalog", "models", "connections", "opencode"] },
       harness: { type: "string", enum: ["opencode", "hermes"], description: "For catalog/models (default opencode)" },
       query: { type: "string", description: "catalog: filter by provider name or id" },
       providerId: { type: "string", description: "models: the provider id in that harness's catalog" },
@@ -1580,7 +1582,7 @@ async function callTool(
       case 'agentistics_telemetry_erase': return toolText({ requiresOwner: true, page: '/settings/preferences', action: 'Erase my sent data' });
       // ------------------------------------------------------------ the ALM (task board)
       case "agentistics_tasks": {
-        const body = await apiGet("/api/tasks");
+        const body = await apiGet((args as any)?.overdue === true ? "/api/tasks?overdue=1" : "/api/tasks");
         return { content: [{ type: "text", text: JSON.stringify(body, null, 2) }] };
       }
       case "agentistics_task": {
@@ -1716,6 +1718,7 @@ async function callTool(
           id: a.id,
           ...Object.fromEntries(named.filter(c => !omit.includes(c) && (c !== "status" || withStatus)).map(c => [c, a[c]])),
           ...(withStatus && doneStatus !== undefined && typeof a?.status !== "string" ? { status: doneStatus } : {}),
+          ...(typeof a?.reason === "string" ? { reason: a.reason } : {}),
           ...blockedBy,
         });
         const joining = a?.id !== undefined && doneStatus !== undefined && typeof a?.parentGroupId === "string" && a.parentGroupId !== "";
@@ -1789,7 +1792,7 @@ async function callTool(
         const a = args as any;
         const ref = encodeURIComponent(String(a?.ref ?? ""));
         const patch: Record<string, unknown> = {};
-        for (const f of ["title", "detail", "priority", "type", "dueDate", "startDate", "repo", "actor"]) {
+        for (const f of ["title", "detail", "priority", "type", "dueDate", "reason", "startDate", "repo", "actor"]) {
           if (typeof a?.[f] === "string") patch[f] = a[f];
         }
         if (Array.isArray(a?.labels)) patch.labels = a.labels;
@@ -2456,6 +2459,7 @@ async function callTool(
         if (kind === "catalog") return text(compactCatalog(await apiGet(`/api/harness-providers/catalog?${query}`)));
         if (kind === "models") return text(await apiGet(`/api/harness-providers/models?${query}`));
         if (kind === "connections") return text(await apiGet("/api/harness-providers/connections"));
+        if (kind === "opencode") return text(opencodeProviderAccounts(await apiGet("/api/opencode/auth"), await apiGet("/api/opencode/balance")));
         return text(await apiGet("/api/harness-providers"));
       }
       case "agentistics_harness_provider_connect":

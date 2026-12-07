@@ -21,6 +21,23 @@ in `packages/web/src/pages/settings/BrowserSettings.tsx` (pure sentences in `lib
 The model's tools reach **only the browser of its own session** — the MCP proves which session is
 calling, and your own browser is not a target of any tool. A session cannot open, read or unlock it.
 
+Your own browser asks for its in-memory access grant silently: no Vault, no password, no gesture. The app has no
+login, so the trusted ingress is this computer and your own tailnet. `POST /api/vault/personal-browser` grants it
+when the **socket** identifies the person and the request passes `personalIngress` (`vault/http.ts`):
+
+- a page on this computer (loopback peer, localhost Host and Origin, no proxy header);
+- a peer address in Tailscale's ranges (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`, IPv4-mapped included);
+- `tailscale serve`: a local-person socket, a `.ts.net` Host, `Tailscale-User-Login` present and no
+  `Tailscale-Funnel-Request`.
+
+Headers only narrow: `X-Forwarded-For` and friends never grant anything. Every other remote address, Funnel and
+other tunnels are refused with a sentence that does not mention the Vault. Agent sessions are always refused.
+
+**The one Vault case:** on a platform with no `/proc` (macOS, native Windows) the socket cannot name a local caller,
+so the panel offers "Unlock with the Vault" there, and only there. Limits: off WSL, a Linux `tailscale serve`
+request arrives on a root-owned socket the server cannot attribute, so it is refused (a direct tailnet address
+works); on WSL the same relay is refused while a session is running a Windows program.
+
 ## What a session is told
 
 A session's agentistics context carries one `Browser:` rule: for any page the user asks to open, check, test,

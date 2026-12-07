@@ -77,6 +77,7 @@ const REFUSALS: Record<string, { en: string; pt: string }> = {
   subtask_has_sessions: { en: 'That subtask already has a session filed under it — unfile it before grouping.', pt: 'Essa subtarefa já tem uma sessão filiada — desfilie antes de agrupar.' },
   group_field_conflict: { en: 'Conflicts with a legacy grouping already on this subtask.', pt: 'Conflito com um agrupamento antigo desta subtarefa.' },
   json_required: { en: 'This change was sent in a format the board does not accept. Nothing was changed.', pt: 'Esta alteração foi enviada num formato que o quadro não aceita. Nada foi alterado.' },
+  overdue_needs_reason: { en: 'The due date has passed: to move or clear it, say why. Nothing was changed.', pt: 'O prazo já passou: para mudar ou apagar a data, diga o motivo. Nada foi alterado.' },
 }
 
 /** The localized sentence for a refusal code, or `null` when this module does not know the code. */

@@ -17,6 +17,7 @@ import * as gate from './gate'
 import { readVaultView, lockVaultNow } from './inventory'
 import { FRESH_BINDING, acceptVaultHeartbeatToken, armVaultHeartbeatToken, extendAutoLock, rotateVaultHeartbeatToken, unlockWithGesture, vaultIsOpen, vaultLang, vaultStatus } from './service'
 import { isLoopbackAddress } from '../native-bind'
+import { isTailnetAddress } from '../browser/browser-caller'
 import { opInit } from './ops'
 import { uiReply } from './ui-sentence'
 import { handlePersonalHttp } from './personal-http'
@@ -33,8 +34,10 @@ export interface VaultHttpEnv {
   origins?: { allowlist: string[]; dev: boolean }
   /** v2.98.1: the TCP peer's address (`server.requestIP`). Absent = unknown = never loopback. */
   peer?: string | null
-  /** BARRA-SEM-SENHA: the socket PROVED this request comes from the person on this computer (`callerVerifiedPerson`). */
+  /** BARRA-SEM-SENHA: the SOCKET identified the person — local or on the tailnet (`callerVerifiedPerson`). */
   verifiedPerson?: boolean
+  /** No /proc to identify a local caller with (`callerNeedsVaultFallback`): the Vault proof stays the way in. */
+  vaultFallback?: boolean
 }
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
@@ -62,6 +65,23 @@ export function loopbackRequest(req: { headers: Headers }, peer: string | null |
   if (origin === null) return !opts.requireOrigin
   const o = hostOf(origin)
   return o !== null && LOOPBACK_HOSTS.has(o)
+}
+
+/**
+ * PURE. May the person the socket identified (`verifiedPerson`) get the personal browser through THIS request?
+ * These checks only ever NARROW that verdict — no header grants anything to a socket that was not the person:
+ *  - a page on this computer (`loopbackRequest`);
+ *  - a socket whose own address is on the tailnet;
+ *  - `tailscale serve`, which arrives on a loopback socket: the Host is a `.ts.net` name, tailscaled named the
+ *    tailnet user (`Tailscale-User-Login`) and it did not mark the request as coming from Funnel (the internet).
+ * Any other proxy or tunnel is refused.
+ */
+export function personalIngress(req: { headers: Headers }, peer: string | null | undefined): boolean {
+  if (!peer || req.headers.has('tailscale-funnel-request')) return false
+  if (loopbackRequest(req, peer, { requireOrigin: true }) || isTailnetAddress(peer)) return true
+  return isLoopbackAddress(peer)
+    && (hostOf(req.headers.get('host') ?? '')?.endsWith('.ts.net') ?? false)
+    && !!req.headers.get('tailscale-user-login')?.trim()
 }
 
 /**
@@ -296,7 +316,11 @@ async function handleVaultHttpInner(req: Request, url: URL, env: VaultHttpEnv): 
       personalGrants().revoke(b.grant)
       return reply({ ok: true })
     }
-    const r = await gate.mintPersonalBrowserGrant({ session, loopback }, { verifiedPerson: env.verifiedPerson === true, silent: b.silent === true })
+    const r = await gate.mintPersonalBrowserGrant({ session, loopback }, {
+      verifiedPerson: env.verifiedPerson === true && personalIngress(req, env.peer),
+      vaultFallback: env.vaultFallback === true,
+      silent: b.silent === true,
+    })
     return reply(r.ok ? { ok: true, personalGrant: r.grant, expiresAt: r.expiresAt } : r)
   }
   if (path === '/api/vault/delivery-owner-mode' && req.method === 'POST') {

@@ -10,26 +10,13 @@
  * never touches the person's credit. The provider is the first token of the id, so choosing one is
  * filtering the list; the id sent at spawn is unchanged (`provider/model`).
  */
+import { unionConnected, type OpencodeConnected } from '@agentistics/core'
 import type { HarnessAnswer } from './wizardSteps'
 
 export const OPENCODE_HARNESS_ID = 'opencode'
 
-/**
- * A provider with a credential, as `GET /api/opencode/auth` lists it (ids and labels only — never a key): its
- * `connected` (OpenCode's `auth.json`) and its `agentistics` (a provider connected in agentistics and injected at
- * spawn; `models` = what that session can run).
- */
-export interface OpencodeConnected { id: string; label: string; models?: { id: string; label: string }[] }
-
-/** PURE. `auth.json` providers first, then agentistics connections; one entry per id, models kept from either. */
-export function unionConnected(auth: readonly OpencodeConnected[], agentistics: readonly OpencodeConnected[]): OpencodeConnected[] {
-  const out = auth.map(c => ({ ...c }))
-  for (const a of agentistics) {
-    const hit = out.find(c => c.id === a.id)
-    if (hit) { if (a.models?.length) hit.models = a.models } else out.push({ ...a })
-  }
-  return out
-}
+// The union lives in core: the MCP answers from the same one.
+export { unionConnected, type OpencodeConnected }
 
 export interface OpencodeAccountOption {
   id: string

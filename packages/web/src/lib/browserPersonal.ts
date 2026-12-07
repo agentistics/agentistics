@@ -5,7 +5,7 @@
  * the person's, so its screen takes their input from the first frame (`lock: 'none'`).
  */
 import type { StatusLiveRow } from './browserCard'
-import { clearPersonalGrant, personalGrantHeaders, unlockSentence } from './personalGrant'
+import { clearPersonalGrant, personalGrantHeaders, accessRefusedSentence } from './personalGrant'
 
 /** The personal browser's live row in a `/api/browser/status` answer, or null. Malformed input reads as none. */
 export function personalBrowserOf(status: unknown): StatusLiveRow | null {
@@ -56,7 +56,7 @@ function ptSentenceFor(error: unknown, reason: unknown): string | null {
         : reason === 'agentistics-port' ? 'Recusado: esse endereço aponta para a porta do próprio agentistics. As outras portas de localhost (o seu servidor de desenvolvimento) são permitidas.'
         : reason === 'debug-port' ? 'Recusado: esse endereço aponta para a porta de depuração de outro navegador. As outras portas de localhost (o seu servidor de desenvolvimento) são permitidas.'
         : 'Recusado: esse endereço não é válido.'
-    case 'personal_proof_required': return unlockSentence(true)
+    case 'personal_proof_required': return accessRefusedSentence(true)
     case 'session_cannot_drive_personal': return 'Uma sessão não pode usar o navegador da pessoa; as ferramentas dela alcançam só o navegador da própria sessão.'
     case 'caller_unidentified': return 'Não foi possível confirmar que o pedido vem da pessoa (e não de uma sessão). Use a tela do agentistics.'
     case 'browser_disabled': return 'O navegador está desligado nesta máquina (Ajustes).'
@@ -71,7 +71,7 @@ export function personalFailure(status: number, body: unknown, pt: boolean): str
     const known = ptSentenceFor(b.error, b.reason)
     if (known) return known
   }
-  if (b.error === 'personal_proof_required') return unlockSentence(pt)
+  if (b.error === 'personal_proof_required') return accessRefusedSentence(pt)
   if (typeof b.sentence === 'string' && b.sentence.trim()) return b.sentence
   if (status === 403 || status === 404) return pt ? 'O navegador não está disponível neste perfil ou foi desligado.' : 'The browser is not available in this profile or was turned off.'
   return pt ? 'Não foi possível usar o navegador agora.' : 'Could not use the browser right now.'

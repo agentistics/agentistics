@@ -160,3 +160,48 @@ describe('behavior', () => {
     expect(containsSecret(redactSecrets(dirty))).toBe(false)
   })
 })
+
+describe('forms an API response or a terminal carries', () => {
+  // assembled at run time: no secret-shaped literal in the repository
+  const S = 'Zx9qW7vT3mK8pL2r'
+  const t = (...parts: string[]): string => parts.join('')
+
+  test.each([
+    ['double-quoted JSON key', `{"password":"${S}"}`],
+    ['camel-case JSON key', `{"apiKey": "${S}"}`],
+    ['single-quoted key', `{'secret': '${S}'}`],
+    ['escaped JSON', `{\\"token\\":\\"${S}\\"}`],
+    ['lower-case bearer', `authorization: bearer ${S}`],
+    ['basic auth', 'Authorization: Basic dXNlcjpwYXNzd29yZDEyMw=='],
+    ['session cookie', `Cookie: session=${S}`],
+    ['command flag', `--password ${S}`],
+    ['storage account key', `DefaultEndpointsProtocol=https;AccountKey=${S}==`],
+    ['key cut before END', t('-----BEGIN RSA PRIVATE ', 'KEY-----\nMIIEabc123def456')],
+  ])('%s', (_label, text) => {
+    expect(redactSecrets(text)).toContain(REDACTION)
+    expect(redactSecrets(text)).not.toContain(S)
+    expect(redactSecrets(redactSecrets(text))).toBe(redactSecrets(text))
+  })
+
+  test.each([
+    t('gs', 'k_A1b2C3d4E5f6G7h8I9j0K1l2'), t('glp', 'at-A1b2C3d4E5f6G7h8I9j0'), t('np', 'm_', 'A1b2'.repeat(9)),
+    t('h', 'f_', 'A1b2'.repeat(8)), t('sk_', 'live_', 'A1b2'.repeat(6)), t('ya', '29.', 'A1b2'.repeat(6)),
+  ])('provider token %#', token => {
+    expect(redactSecrets(`value ${token} here`)).toBe(`value ${REDACTION} here`)
+  })
+
+  test.each([
+    [t('gh', 'p_A1b2C3d4E5'), 'f6G7h8I9j0K1l2M3n4O5p6'],
+    [t('AKI', 'AIOSFOD'), 'NN7EXAMPLE'],
+    [t('sk-', 'ant-api03-AbCd'), 'EfGh1234567890abcdef'],
+  ])('a known token broken by one line break (%#)', (head, tail) => {
+    expect(redactSecrets(`${head}\n${tail}`)).toBe(REDACTION)
+  })
+
+  test.each([
+    '"tokens": 42', 'Basic Authentication', 'bearer tokens-based', '--token-limit 100000', 'hf_hub_download',
+    'npm_config_registry', 'Cookie: theme=dark', '"token_type": "bearer"', 'AccountKey=getAccountKey()',
+  ])('leaves %s alone', text => {
+    expect(redactSecrets(text)).toBe(text)
+  })
+})

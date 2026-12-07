@@ -7,6 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { act, createElement as h } from 'react'
 import type { Root } from 'react-dom/client'
+import { formatPrice } from '../settings/billingForm'
 
 let createRoot: typeof import('react-dom/client').createRoot
 let Router: typeof import('react-router-dom')
@@ -42,9 +43,9 @@ afterEach(() => { act(() => root?.unmount()); root = undefined; document.body.in
 
 const flush = async () => { for (let i = 0; i < 6; i++) await act(async () => { await new Promise(r => setTimeout(r, 0)) }) }
 
-function mount(at: string, lang: 'en' | 'pt' = 'en') {
+function mount(at: string, lang: 'en' | 'pt' = 'en', billing: unknown = { profiles: {} }) {
   const { MemoryRouter, Routes, Route, Outlet } = Router
-  const ctx = { lang, billing: { profiles: {} }, data: { harnesses: ['claude', 'opencode'] }, saveBilling: async () => {} }
+  const ctx = { lang, billing, data: { harnesses: ['claude', 'opencode'] }, saveBilling: async () => {} }
   const el = document.createElement('div'); document.body.append(el)
   root = createRoot(el)
   act(() => root!.render(h(MemoryRouter, { initialEntries: [at] },
@@ -73,7 +74,68 @@ describe('OpenCode provider login and plan on the Usage screen', () => {
     expect(Array.from(section!.querySelectorAll('button')).some(b => b.textContent?.includes('Conectar provedor'))).toBe(true)
   })
 
-  test('OPENCODE.PROVEDOR-COMO-CONTA: a configured DeepSeek shows its balance on the OpenCode card', async () => {
+  test('USO.OPENCODE-PROVEDORES: two auth.json providers and one agentistics connection are three account rows', async () => {
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/api/accounts') return Response.json({ accounts: [], notInstalled: [] })
+      if (url === '/api/opencode/auth') {
+        return Response.json({
+          installed: true, providers: [],
+          connected: [{ id: 'opencode-go', label: 'OpenCode Go', type: 'api' }, { id: 'openrouter', label: 'OpenRouter', type: 'api' }],
+          agentistics: [{ id: 'deepseek', label: 'DeepSeek', models: [] }],
+        })
+      }
+      if (url === '/api/opencode/balance') return Response.json({ balances: [{ provider: 'deepseek', label: 'DeepSeek', available: true, at: 1, amounts: [{ currency: 'USD', total: 110, granted: 10, toppedUp: 100 }] }] })
+      return Response.json({})
+    }) as typeof fetch
+    const el = mount('/usage', 'pt')
+    await flush()
+    // The OpenCode account row (Go) plus one row for each other provider.
+    expect(el.querySelectorAll('[data-billing-row="harness:opencode"], [data-opencode-provider-row]')).toHaveLength(3)
+    expect(el.querySelector('[data-opencode-provider-row="opencode-go"]')).toBeNull()
+    expect(el.querySelector('[data-opencode-provider-row="openrouter"]')!.textContent).toContain('Sem leitura de saldo')
+    const deepseek = el.querySelector('[data-opencode-provider-row="deepseek"]')!
+    expect(deepseek.textContent).toContain('110,00')
+    expect(deepseek.querySelector('button')).toBeNull()
+  })
+
+  test('USO.OPENCODE-PROVEDORES: a registered Go plan reads on the OpenCode row, and a provider keeps its balance composition', async () => {
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/api/accounts') return Response.json({ accounts: [], notInstalled: [] })
+      if (url === '/api/opencode/auth') return Response.json({ installed: true, providers: [], connected: [{ id: 'opencode-go', label: 'OpenCode Go', type: 'api' }, { id: 'deepseek', label: 'DeepSeek', type: 'api' }] })
+      if (url === '/api/opencode/balance') return Response.json({ balances: [{ provider: 'deepseek', label: 'DeepSeek', available: true, at: 1, amounts: [{ currency: 'USD', total: 110, granted: 10, toppedUp: 100 }] }] })
+      return Response.json({})
+    }) as typeof fetch
+    const el = mount('/usage', 'pt', { profiles: { opencode: { periods: [{ id: 'bp_go', mode: 'subscription', planId: 'other', label: 'Go', from: '2020-01-01', price: { amount: 10, currency: 'USD' } }] } } })
+    await flush()
+    const subtitle = el.querySelector('[data-billing-row="harness:opencode"] [data-billing-subtitle]')!.textContent!
+    expect(subtitle).toBe(`OpenCode · Go · ${formatPrice(10, 'USD')}/mês`)
+    const balance = el.querySelector('[data-opencode-provider-row="deepseek"] [data-provider-balance]')!.textContent!
+    expect(balance).toContain('110,00')
+    expect(balance).toContain('100,00') // topped up
+    expect(balance).toContain('10,00') // bonus
+  })
+
+  test('USO.HARNESS-DESINSTALADO: an uninstalled assistant has no account row, and its saved plan is not offered for deletion', async () => {
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      if (String(input) === '/api/accounts') {
+        return Response.json({
+          accounts: [{ id: 'acc_k', harness: 'kimi', key: 'k', label: 'Kimi account', root: null, available: true, installed: false }],
+          notInstalled: ['kimi', 'opencode'],
+        })
+      }
+      return Response.json({})
+    }) as typeof fetch
+    const el = mount('/usage', 'en', { profiles: { kimi: { periods: [{ id: 'bp_k', mode: 'unknown', from: '2026-01-01' }] } } })
+    await flush()
+    expect(el.querySelector('[data-billing-row="harness:claude"]')).not.toBeNull()
+    expect(el.querySelector('[data-billing-row*="kimi"]')).toBeNull()
+    expect(el.querySelector('[data-billing-row="harness:opencode"]')).toBeNull()
+    expect(el.querySelector('[data-orphan-plans]')).toBeNull()
+  })
+
+  test('OPENCODE.PROVEDOR-COMO-CONTA: a configured DeepSeek shows its balance on its account row', async () => {
     globalThis.fetch = (async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url === '/api/accounts') return Response.json({ accounts: [] })
@@ -84,7 +146,7 @@ describe('OpenCode provider login and plan on the Usage screen', () => {
     }) as typeof fetch
     const el = mount('/usage')
     await flush()
-    const row = el.querySelector('[data-balance="deepseek"]')
+    const row = el.querySelector('[data-opencode-provider-row="deepseek"]')
     expect(row).not.toBeNull()
     expect(row!.textContent).toContain('DeepSeek')
     expect(row!.textContent).toContain('$110.00')

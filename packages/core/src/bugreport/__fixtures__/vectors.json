@@ -1,0 +1,40 @@
+{
+  "note": "Shared test vectors. The telemetry Worker mirror must reproduce every output byte for byte. Inputs are synthetic.",
+  "canonicalJson": [
+    { "name": "key order", "input": { "b": 1, "a": 2 }, "output": "{\"a\":2,\"b\":1}" },
+    { "name": "nested and arrays", "input": { "z": [3, { "y": null, "x": true }], "a": "é" }, "output": "{\"a\":\"é\",\"z\":[3,{\"x\":true,\"y\":null}]}" },
+    { "name": "numbers", "input": [1, 1.5, 0, 100, 1e-7], "output": "[1,1.5,0,100,1e-7]" },
+    { "name": "escapes", "input": { "s": "a\"b\n" }, "output": "{\"s\":\"a\\\"b\\n\"}" }
+  ],
+  "signature": [
+    { "name": "enoent", "evidence": "boot\nError: ENOENT, open \"/home/x/a.json\"", "signature": "error: enoent, open S", "generic": false },
+    { "name": "route", "evidence": "POST /api/tasks/42/comments failed: status 500 internal server error", "signature": "post /api/tasks/:id/comments failed: status N internal server error", "generic": false },
+    { "name": "no signal", "evidence": "nothing happened when I clicked", "signature": "nothing happened when i clicked", "generic": true },
+    { "name": "empty", "evidence": "", "signature": "", "generic": true },
+    { "name": "apostrophes are not quotes", "evidence": "Error: can't open the vault, it isn't ready", "signature": "error: can't open the vault, it isn't ready", "generic": false },
+    { "name": "timestamp and colour", "evidence": "[10:11:12] \u001b[31mERROR stream closed early\u001b[0m", "signature": "error stream closed early", "generic": false },
+    { "name": "tally skipped", "evidence": "0 errors found\nTypeError: boom happened here", "signature": "typeerror: boom happened here", "generic": false },
+    { "name": "path without extension", "evidence": "Error: ENOENT: open /Users/Ana Maria/b", "signature": "error: enoent: open P", "generic": false }
+  ],
+  "redactPersonal": [
+    { "name": "email", "input": "mail ana@example.com", "output": "mail [EMAIL]" },
+    { "name": "ipv4", "input": "to 203.0.113.7", "output": "to [IP]" },
+    { "name": "ipv6", "input": "peer 2001:db8::1", "output": "peer [IP]" },
+    { "name": "url credential and query", "input": "https://a:b@example.com/p?q=1", "output": "https://example.com/p" },
+    { "name": "internal host", "input": "ssh nas.local", "output": "ssh [HOST]" },
+    { "name": "posix path", "input": "at /home/ana/x/main.ts:1:2", "output": "at [CAMINHO]/main.ts:1:2" },
+    { "name": "windows path", "input": "C:\\Users\\Ana\\a.txt", "output": "[CAMINHO]/a.txt" },
+    { "name": "route kept", "input": "GET /api/x/1", "output": "GET /api/x/1" }
+  ],
+  "redactReport": [
+    { "name": "full-width at sign", "input": "ana＠example.com", "output": "[EMAIL]" },
+    { "name": "home folder and path", "input": "open /Users/ana/proj/a.ts", "output": "open [CAMINHO]/a.ts" },
+    { "name": "folders with spaces", "input": "open /Users/Ana Maria Souza/Clientes/Acme Ltda/contrato.pdf", "output": "open [CAMINHO]/contrato.pdf" },
+    { "name": "public url kept", "input": "https://example.com/home/ana/x", "output": "https://example.com/home/ana/x" },
+    { "name": "relative route query", "input": "GET /cb?code=abc&state=1", "output": "GET /cb" },
+    { "name": "secret in a JSON body", "input": "{\"apiKey\": \"Zx9qW7vT3mK8pL2r\"}", "output": "{\"apiKey\": \"[REDACTED]\"}" },
+    { "name": "short password", "input": "login failed, password=Ab12cd34;", "output": "login failed, password=[REDACTED];" },
+    { "name": "user:password on a command line", "input": "curl -u ana:Ab12cd34 https://api.example.com/v1", "output": "curl -u ana:[REDACTED] https://api.example.com/v1" },
+    { "name": "words about a secret are kept", "input": "password: required, token: expired", "output": "password: required, token: expired" }
+  ]
+}

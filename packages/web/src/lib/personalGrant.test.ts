@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import {
   PERSONAL_GRANT_HEADER, PERSONAL_GRANT_PROTOCOL, clearPersonalGrant, getPersonalGrant, personalGrantHeaders, personalInputProtocols,
-  requestPersonalGrant, setPersonalGrant, subscribePersonalGrant, unlockSentence,
+  accessRefusedSentence, requestPersonalGrant, requestPersonalGrantSilently, setPersonalGrant, subscribePersonalGrant, unlockSentence,
 } from './personalGrant'
+import { setVaultPasswordPrompt } from './vaultApi'
 
 afterEach(() => clearPersonalGrant())
 
@@ -45,12 +46,37 @@ describe('the personal-browser grant (held in memory only)', () => {
 })
 
 describe('requestPersonalGrant', () => {
+  test('the silent ask never raises the Vault password prompt, even when the server answers password-required', async () => {
+    const originalFetch = globalThis.fetch
+    let prompts = 0
+    const calls: Array<{ path: string; body: unknown }> = []
+    setVaultPasswordPrompt(async () => { prompts++; return null })
+    globalThis.fetch = (async (path: string, init?: RequestInit) => {
+      calls.push({ path, body: JSON.parse(String(init?.body)) })
+      return new Response(JSON.stringify({ ok: false, code: 'password-required', sentence: 'Open the Vault.' }), { status: 403 })
+    }) as typeof fetch
+    try {
+      expect(await requestPersonalGrantSilently()).toBe('refused')
+      expect(prompts).toBe(0)
+      expect(calls).toEqual([{ path: '/api/vault/personal-browser', body: { silent: true } }])
+    } finally {
+      globalThis.fetch = originalFetch
+      setVaultPasswordPrompt(null)
+    }
+  })
+  test('the silent ask says which of the three it is', async () => {
+    const no = (code: string) => async () => ({ ok: false as const, code, sentence: '' })
+    expect(await requestPersonalGrantSilently(no('personal-proof-required'))).toBe('refused')
+    expect(await requestPersonalGrantSilently(no('vault-proof-fallback'))).toBe('vault')
+    expect(await requestPersonalGrantSilently(async () => ({ ok: true, personalGrant: 'tok3', expiresAt: Date.now() + 60_000 }))).toBe('granted')
+    expect(getPersonalGrant()).toBe('tok3')
+  })
   test('a granted proof stores the grant and says ok', async () => {
     const r = await requestPersonalGrant(async () => ({ ok: true, personalGrant: 'tok2', expiresAt: Date.now() + 60_000 }), false)
     expect(r).toEqual({ ok: true })
     expect(getPersonalGrant()).toBe('tok2')
   })
-  test('the vault unavailable: the Vault sentence in pt and the open-vault action; nothing stored', async () => {
+  test('the fallback proof with a vault that cannot ask a person: the Vault sentence and the open-vault action', async () => {
     const r = await requestPersonalGrant(async () => ({ ok: false, code: 'owner-proof-unavailable', sentence: 'x' }), true)
     expect(r).toMatchObject({ ok: false, openVault: true })
     expect((r as { sentence: string }).sentence).toMatch(/Cofre/)
@@ -63,7 +89,10 @@ describe('requestPersonalGrant', () => {
   })
 })
 
-test('unlockSentence speaks both languages', () => {
+test('the two sentences speak both languages; the access refusal never names the Vault', () => {
   expect(unlockSentence(true)).toMatch(/Cofre/)
   expect(unlockSentence(false)).toMatch(/Vault/)
+  expect(accessRefusedSentence(true)).toMatch(/rede Tailscale/)
+  expect(accessRefusedSentence(false)).toMatch(/Tailscale network/)
+  expect(accessRefusedSentence(true) + accessRefusedSentence(false)).not.toMatch(/Cofre|Vault/)
 })

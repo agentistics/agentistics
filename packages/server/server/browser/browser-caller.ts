@@ -28,6 +28,8 @@
  * peer. Both need a deliberate escape, not an omitted field.
  */
 
+import { isIPv4, isIPv6 } from 'node:net'
+
 export interface SockRow { localAddr: string; localPort: number; remAddr: string; remPort: number; uid: number; inode: number }
 
 /** One process in the chain from the caller up. */
@@ -41,7 +43,9 @@ export interface ProcLink {
 
 export type CallerVerdict =
   | { kind: 'person'; via: 'process'; pid: number }
-  | { kind: 'person'; via: 'remote' | 'wsl-relay' }
+  | { kind: 'person'; via: 'wsl-relay' }
+  /** Another machine; `tailnet` = its SOCKET address is in Tailscale's ranges (the owner's own network). */
+  | { kind: 'person'; via: 'remote'; tailnet?: true }
   | { kind: 'session'; pid: number; managedId: string | null }
   | { kind: 'unknown'; reason: 'no-peer' | 'no-proc' | 'socket-not-found' | 'ambiguous-socket' | 'pid-not-found' | 'tree-unreadable' | 'foreign-uid' | 'wsl-relay-ambiguous' }
 
@@ -71,6 +75,20 @@ export function normalizeIp(a: string): string {
   const s = a.trim().toLowerCase()
   const m = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(s)
   return m ? m[1]! : s
+}
+
+/**
+ * PURE. Is this SOCKET address a Tailscale one — 100.64.0.0/10 or fd7a:115c:a1e0::/48, IPv4-mapped included?
+ * Never fed from a header: X-Forwarded-For and friends are the sender's own statement.
+ */
+export function isTailnetAddress(address: string): boolean {
+  const a = normalizeIp(address)
+  if (isIPv4(a)) {
+    const [first, second] = a.split('.').map(Number)
+    return first === 100 && second! >= 64 && second! <= 127
+  }
+  // `::` stands for zero groups, so it can never hide a non-zero third group: the textual prefix is exact.
+  return isIPv6(a) && a.startsWith('fd7a:115c:a1e0:')
 }
 
 function isLoopback(a: string): boolean {
@@ -131,7 +149,7 @@ export function classifyCaller(i: CallerInput): CallerVerdict {
   if (!i.peer || !i.peer.address || !Number.isInteger(i.peer.port)) return { kind: 'unknown', reason: 'no-peer' }
   const peer = normalizeIp(i.peer.address)
   const local = isLoopback(peer) || i.localAddresses.some(a => normalizeIp(a) === peer)
-  if (!local) return { kind: 'person', via: 'remote' }
+  if (!local) return isTailnetAddress(peer) ? { kind: 'person', via: 'remote', tailnet: true } : { kind: 'person', via: 'remote' }
 
   const sockets = i.sockets()
   if (sockets === null) return { kind: 'unknown', reason: 'no-proc' }
@@ -196,12 +214,22 @@ export function personalCallerRefusal(v: CallerVerdict, lang: 'en' | 'pt' = 'en'
 }
 
 /**
- * BARRA-SEM-SENHA (owner 01/12: "precisa estar livre pra uso"): the caller the socket PROVES is the person on
- * this machine (their process tree, or the Windows browser through the WSL relay). A remote peer, a session and
- * a caller the socket cannot identify are not — those still owe the vault proof for the personal browser.
+ * BARRA-SEM-SENHA (owner 01/12, 07/12: "ele deve ser livre"): the caller the socket identifies as the person —
+ * on this machine (their process tree, or the root localhost relay), or on the owner's tailnet. The app has no
+ * login, so the tailnet IS the trusted ingress. Any other remote address, a session and a caller the socket
+ * cannot identify are not. The request itself must also pass `personalIngress` (`vault/http.ts`).
  */
 export function callerVerifiedPerson(who: CallerVerdict | null | undefined): boolean {
-  return !!who && who.kind === 'person' && who.via !== 'remote'
+  return !!who && who.kind === 'person' && (who.via !== 'remote' || who.tailnet === true)
+}
+
+/**
+ * macOS and native Windows have no /proc, so a local caller there cannot be named at all. ONLY there the
+ * personal browser keeps the Vault proof as its way in (otherwise it could never open). An identified person,
+ * a session, a remote peer and every other kind of unknown never reach the Vault.
+ */
+export function callerNeedsVaultFallback(who: CallerVerdict | null | undefined): boolean {
+  return !!who && who.kind === 'unknown' && who.reason === 'no-proc'
 }
 
 /**

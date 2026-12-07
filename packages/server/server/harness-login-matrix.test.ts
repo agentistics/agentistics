@@ -12,6 +12,7 @@ import { HARNESS_ORDER, type HarnessId } from '@agentistics/core'
 import { installedLoginHarnesses, launchLoginProcess, LOGIN_ADAPTERS, startAccountLogin } from './account-login'
 import { SHELL_SOCKET } from './sessions/tmux-cli'
 import { handleAccountsRequest } from './accounts-web'
+import { resetHarnessAvailability } from './sessions/harness-available'
 import { findHarnessBinary, harnessSearchPath } from './sessions/user-path'
 
 /** Where each assistant's own installer puts its binary, relative to HOME (see user-path.ts). */
@@ -74,7 +75,12 @@ describe('detection looks where the installers put the binary', () => {
   })
   test('GET /api/accounts/roots reports the installed list fresh, with no sessions or accounts', async () => {
     const deps = { base: join(home, 'accounts'), flagOn: () => true, listAccounts: async () => ({ version: 2 as const, accounts: [], bindings: {}, segments: {} }) }
+    // The route reads the catalog's install detection, which adds the user's bin dirs to PATH: put it back.
+    const path = process.env.PATH
+    resetHarnessAvailability()
     const res = await handleAccountsRequest(new Request('http://x/api/accounts/roots'), [], {}, deps as never)
+    process.env.PATH = path
+    resetHarnessAvailability()
     const body = await res.json() as { roots: unknown[]; installed: HarnessId[] }
     expect(body.installed).toContain('codex')
     expect(body.installed.sort()).toEqual(installedLoginHarnesses().sort())

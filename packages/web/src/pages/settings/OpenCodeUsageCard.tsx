@@ -3,16 +3,12 @@ import React, { useCallback, useEffect, useState } from 'react'
 import { useIsMobile } from '../../hooks/useIsMobile'
 import { MetricNote } from '../../components/MetricNote'
 import { PlanUsageRing } from '../../components/PlanLimitMeter'
-import { useProviderBalances } from '../../hooks/useProviderBalances'
-import { balanceView } from '../../lib/providerBalance'
 import { OC_PLAN_CHOICES, OC_USAGE_COPY, ocUsageView, type OcUsageReply } from './opencodeGoView'
 
 export default function OpenCodeUsageCard({ lang, refreshKey }: { lang: 'pt' | 'en'; refreshKey: number }) {
   const pt = lang === 'pt', t = OC_USAGE_COPY(pt), mobile = useIsMobile()
   const [data, setData] = useState<OcUsageReply | null>(null)
   const [saving, setSaving] = useState(false)
-  // OPENCODE.PROVEDOR-COMO-CONTA: what a configured provider (DeepSeek) still has, from the provider itself.
-  const balances = useProviderBalances(true, refreshKey)
 
   const load = useCallback(async () => {
     try {
@@ -64,17 +60,6 @@ export default function OpenCodeUsageCard({ lang, refreshKey }: { lang: 'pt' | '
           {m.trains && <span style={{ marginLeft: 8, fontSize: 11, color: 'var(--accent-red)' }}>{t.trains}</span>}
         </div>
         <div style={{ fontVariantNumeric: 'tabular-nums', textAlign: 'right' }}>{m.amount}</div>
-      </div>)}
-    </div>}
-
-    {balances.length > 0 && <div data-opencode-balances style={{ margin: '4px 0 10px' }}>
-      <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 4 }}>{pt ? 'Saldo dos provedores' : 'Provider balance'}</div>
-      {balances.map(b => balanceView(b, pt)).map(b => <div key={b.provider} data-balance={b.provider} style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', gap: '0 10px', padding: '6px 0', borderTop: '1px solid var(--border)', fontSize: 13 }}>
-        <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
-          <div style={{ fontWeight: 600 }}>{b.label}</div>
-          <div style={{ fontSize: 11.5, color: b.empty ? 'var(--accent-red)' : 'var(--text-secondary)' }}>{b.detail}</div>
-        </div>
-        <div style={{ fontVariantNumeric: 'tabular-nums', textAlign: 'right', fontWeight: 600 }}>{b.amount ?? '—'}</div>
       </div>)}
     </div>}
 

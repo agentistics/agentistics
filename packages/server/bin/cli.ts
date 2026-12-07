@@ -705,6 +705,14 @@ if (command === 'check-update') {
   process.exit(0)
 }
 
+// Hidden: the desktop (Windows) uninstaller's goodbye. Same function and switches as `agentop uninstall`; never fails, prints nothing.
+if (command === 'telemetry-bye') {
+  const { sendByeTelemetry } = await import('../server/telemetry.ts')
+  const { readPreferences } = await import('../server/preferences.ts')
+  await sendByeTelemetry({ enabled: (await readPreferences().catch(() => ({} as { telemetryEnabled?: boolean }))).telemetryEnabled !== false })
+  process.exit(0)
+}
+
 if (command === 'uninstall') {
   const { runUninstall } = await import('../server/cli-uninstall.ts')
   process.exit(await runUninstall(process.argv.slice(3)))

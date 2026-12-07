@@ -16,9 +16,10 @@ export interface HarnessRowActions {
   uninstall: boolean
 }
 
-type Row = Pick<HarnessChatStatus, 'installed' | 'canInstall' | 'authReady' | 'ready' | 'updateAvailable' | 'installKind' | 'authKnown'>
+type Row = Pick<HarnessChatStatus, 'installed' | 'installUnverified' | 'canInstall' | 'authReady' | 'ready' | 'updateAvailable' | 'installKind' | 'authKnown'>
 
 export function harnessRowActions(h: Row): HarnessRowActions {
+  if (h.installUnverified) return { primary: null, signIn: false, uninstall: false }
   const uninstall = h.installed && h.canInstall === true
   if (!h.installed) {
     const installable = h.canInstall === true && h.installKind !== 'link'

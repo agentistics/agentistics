@@ -10,10 +10,10 @@ describe('uninstall plan', () => {
     expect(parseUninstallArgs(['--wipe'])).toEqual({ kind: 'unknown', arg: '--wipe' })
   })
   test('steps: data only when asked, windows only on WSL, binary only when installed', () => {
-    expect(planUninstall({ wsl: false, installedBinary: true, deleteData: false })).toEqual(['services', 'update-hook', 'binary'])
+    expect(planUninstall({ wsl: false, installedBinary: true, deleteData: false })).toEqual(['telemetry-bye', 'services', 'update-hook', 'binary'])
     expect(planUninstall({ wsl: true, installedBinary: true, deleteData: true }))
-      .toEqual(['services', 'update-hook', 'windows-entry', 'binary', 'data'])
-    expect(planUninstall({ wsl: false, installedBinary: false, deleteData: false })).toEqual(['services', 'update-hook'])
+      .toEqual(['telemetry-bye', 'services', 'update-hook', 'windows-entry', 'binary', 'data'])
+    expect(planUninstall({ wsl: false, installedBinary: false, deleteData: false })).toEqual(['telemetry-bye', 'services', 'update-hook'])
   })
   test('the data warning names the vault and the 24 words', () => {
     expect(DATA_WARNING).toContain('VAULT')

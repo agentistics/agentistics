@@ -34,6 +34,11 @@ export function userSearchPath(
   return extra.length ? `${base}:${extra.join(':')}` : base
 }
 
+/** False when no directory of the search path exists at all: a lookup there could not have found anything. */
+export function searchPathHasAnyDir(path: string = userSearchPath()): boolean {
+  return path.split(':').some(d => !!d && existsSync(d))
+}
+
 /**
  * Makes `process.env.PATH` carry `~/.local/bin`, idempotently. Called before anything that looks a
  * harness up OR hands a PATH to a child (the tmux pane is given this process's PATH), so a binary

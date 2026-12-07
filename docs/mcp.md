@@ -108,6 +108,39 @@ plus what is withheld and why) → `agentistics_task_claim` → work → `agenti
 the session so the task is measured) → `agentistics_task_status`. Marked **beta**: the shapes may move
 between releases. See CLAUDE.md § "The task board (ALM)".
 
+#### Overdue tasks and subtasks
+
+**The rule.** An item is past its date when its `dueDate` day (BRT) is over and its status is not
+`done`, `in_review`, `abandoned` or `ideias_adiado` (a subtask also follows its task's closed
+status). A date somebody committed to reads **overdue**; a date marked `dueEstimated` reads
+**estimate passed**. The board, the table, the task header, the calendar and the server read this
+one rule (`packages/core/src/overdue.ts`).
+
+**The reaction.** The server checks the board while it runs. Once per item per BRT day it wakes the
+task's live leader session with a message asking for a new date with a reason, or for the work to be
+resumed. With no leader to reach, the owner gets a bell notification instead (`task.overdue` or
+`task.estimate_passed`). Each reaction is written to the item as an `overdue` history entry and a
+comment. Right after a delivery the item is stamped as sent, and the day is marked as handled only
+after both records are stored; a failed step is retried on a later check, restarts included, without
+sending the same message again. One exception is accepted: if the sent stamp itself cannot be written
+and the server restarts before the records land, that message may arrive again. That is at most one
+extra notice per such failure episode (stamp write failing, then a restart), not a limit across
+repeated episodes. The marker stays on screen until the work moves on or gets a new date.
+
+**Moving a late date needs a reason.** Changing or clearing the `dueDate` of an item that is past its
+date requires `reason` (`agentistics_task_edit`, `agentistics_task_subtask`, and the same field in
+the REST body). Without it the write is refused with `overdue_needs_reason`: REST answers 422 with
+`code` and `sentence` (the explanation in the machine's language), and the MCP returns both. The
+rule is judged on the stored record at the moment of the write. The reason is saved on the item
+(`dueReason`) in the same write as the new date, then copied to a comment and a history entry; if one
+of those copies fails, sending the same request again with the same reason completes it. When a
+session clears a late date the server stores an estimated one, and a retry may send either the empty
+date or that estimate. A change that closes the item in the same call needs none.
+
+**Listing what is late.** `agentistics_tasks` with `overdue: true` (REST `GET /api/tasks?overdue=1`)
+returns only the tasks that are late or hold a late subtask, plus an `overdue` list with every late
+item, its days late and `overdueKind` (`late` or `estimated`).
+
 ---
 
 ### `agentistics_summary`
