@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ConfirmModal } from '../pages/settings/primitives'
 import { fetchHarnessStatus, installHarness } from '../hooks/useChatHarnesses'
-import { useOpenAccountSignIn } from '../lib/accountSignIn'
+import { isProviderHarness, useOpenAccountSignIn } from '../lib/accountSignIn'
 import { HARNESS_CATALOG, type HarnessId } from '@agentistics/core'
 
 export interface HarnessInstallTarget {
@@ -103,7 +103,10 @@ export function HarnessInstallDialog({ target, pt, onClose, onDone, onSignIn }: 
     }
     if (phase === 'failed') return failure
     if (phase === 'login-offer') {
-      const base = pt ? `${name} foi ${update ? 'atualizado' : 'instalado'}, mas ainda falta entrar na sua conta. Quer entrar agora?` : `${name} was ${update ? 'updated' : 'installed'}, but you still need to sign in. Sign in now?`
+      // OpenCode / Hermes have no account of their own to enter: what is missing is an AI provider.
+      const base = isProviderHarness(target.id)
+        ? (pt ? `${name} foi ${update ? 'atualizado' : 'instalado'}, mas ainda falta conectar um provedor de IA. Quer conectar agora?` : `${name} was ${update ? 'updated' : 'installed'}, but it still needs an AI provider. Connect one now?`)
+        : pt ? `${name} foi ${update ? 'atualizado' : 'instalado'}, mas ainda falta entrar na sua conta. Quer entrar agora?` : `${name} was ${update ? 'updated' : 'installed'}, but you still need to sign in. Sign in now?`
       return loginError ? `${base}\n${loginError}` : base
     }
     if (phase === 'success') return pt ? `Pronto! O ${name} está disponível para usar.` : `Done! ${name} is ready to use.`
@@ -123,7 +126,7 @@ export function HarnessInstallDialog({ target, pt, onClose, onDone, onSignIn }: 
   })()
 
   const confirmLabel =
-    phase === 'login-offer' ? (signingIn ? (pt ? 'Abrindo…' : 'Opening…') : (pt ? 'Entrar agora' : 'Sign in now'))
+    phase === 'login-offer' ? (signingIn ? (pt ? 'Abrindo…' : 'Opening…') : isProviderHarness(target?.id ?? '') ? (pt ? 'Conectar provedor' : 'Connect a provider') : (pt ? 'Entrar agora' : 'Sign in now'))
     : phase === 'success' ? (pt ? 'Fechar' : 'Close')
     : phase === 'running' ? (pt ? 'Instalando…' : 'Installing…')
     : phase === 'failed' ? (pt ? 'Tentar de novo' : 'Try again')

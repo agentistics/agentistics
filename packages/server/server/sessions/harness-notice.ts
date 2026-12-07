@@ -20,6 +20,22 @@ export function harnessBlockedNotice(harness: HarnessId, b: StructuredBlocked): 
   return new SessionNotice(en, pt, { kind: 'update-harness', harness, need: b.need })
 }
 
+/** PURE. Hermes' own words when it has nothing to answer with (measured, 2026.9.24: `session/new` fails with them). */
+export const lacksProvider = (reason: string): boolean => /not connected to any AI provider/i.test(reason)
+
+/**
+ * The harness has no AI provider yet. Its own refusal names terminal commands, so it is replaced by what to do
+ * HERE; the `action` lets a surface offer the provider wizard, and the sentence names the screen for one that cannot.
+ */
+export function providerMissingNotice(harness: HarnessId): SessionNotice {
+  const name = nameOf(harness)
+  return new SessionNotice(
+    `${name} is not connected to any AI provider yet. Connect one in Usage → Accounts, then start the session again.`,
+    `O ${name} ainda não está conectado a nenhum provedor de IA. Conecte um em Uso → Contas e inicie a sessão de novo.`,
+    { kind: 'connect-provider', harness },
+  )
+}
+
 /**
  * A fork was asked for and cannot be done here: the harness's driver offers no fork, the spawn does not run
  * structured (a TUI cannot fork by itself), the engine is older than the fork contract, or the driver refused.

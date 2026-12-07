@@ -37,6 +37,9 @@ import { PillPicker } from './PillPicker'
 import { CANONICAL_MODE_TEXT, findModel, type CanonicalMode } from '@agentistics/core'
 import { HarnessPicker, withMissingHarnesses } from './HarnessPicker'
 import { HarnessInstallDialog } from '../HarnessInstallDialog'
+import { isProviderHarness } from '../../lib/accountSignIn'
+import ConnectProviderFor from '../../pages/settings/harnessProviders/ConnectProviderFor'
+import type { HpHarness } from '../../pages/settings/harnessProviders/hpModel'
 import { ModelSelect, ModelId } from './ModelSelect'
 import { EffortPicker } from './EffortPicker'
 import { ProjectPicker } from './ProjectPicker'
@@ -302,6 +305,9 @@ export function NewSessionModal({
   /** A start refused by the harness's OWN version (opencode < 1.18.0 on its free tier): the update it offers, in one click. */
   const [updateOffer, setUpdateOffer] = useState<string | null>(null)
   const [updating, setUpdating] = useState(false)
+  /** A start refused for lack of an AI provider: the wizard that connects one, opened over this window. */
+  const [providerOffer, setProviderOffer] = useState<HpHarness | null>(null)
+  const [connecting, setConnecting] = useState(false)
 
   /** Which question is on screen. The ORDER and the gating are `wizardSteps.ts`'s, not this file's. */
   const [step, setStep] = useState<StepId>(restored?.step ?? 'assistant')
@@ -427,6 +433,7 @@ export function NewSessionModal({
   useEscapeOwner(providerOpen, () => setProviderOpen(false))
   useEscapeOwner(ocAccountOpen, () => setOcAccountOpen(false))
   useEscapeOwner(modelOpen, () => setModelOpen(false))
+  useEscapeOwner(connecting, () => setConnecting(false))
 
   /**
    * Wait for the row to exist before handing the caller its id.
@@ -744,6 +751,7 @@ export function NewSessionModal({
       })
       const json = await res.json() as { ok: boolean; message: string; id?: string; queued?: { id: string; position: number }; action?: { kind: string; harness: string } }
       setUpdateOffer(!json.ok && json.action?.kind === 'update-harness' ? json.action.harness : null)
+      setProviderOffer(!json.ok && json.action?.kind === 'connect-provider' && isProviderHarness(json.action.harness) ? json.action.harness as HpHarness : null)
       if (json.ok) {
         // Forced through despite the budget — surfaced through the persisted notification store
         // (never silently), the same "already-localized sentence, meta-carried" pattern
@@ -1361,6 +1369,31 @@ export function NewSessionModal({
               onClose={() => setUpdating(false)}
               onDone={() => { setUpdateOffer(null); setNotice(pt ? 'Atualizado. Agora é só iniciar a sessão.' : 'Updated. You can start the session now.'); retry() }}
             />
+            {providerOffer && providerOffer === harness?.id && (
+              <button
+                type="button"
+                data-connect-provider
+                onClick={() => setConnecting(true)}
+                disabled={busy}
+                style={{
+                  display: 'flex', alignItems: 'center', gap: 6,
+                  padding: '9px 14px', borderRadius: 9, cursor: busy ? 'default' : 'pointer',
+                  minHeight: isMobile ? 44 : undefined, boxSizing: 'border-box',
+                  border: '1px solid var(--anthropic-orange)', background: 'transparent',
+                  color: 'var(--anthropic-orange)', fontFamily: 'inherit', fontSize: 13,
+                }}
+              >
+                {pt ? 'Conectar provedor' : 'Connect a provider'}
+              </button>
+            )}
+            {connecting && providerOffer && (
+              <ConnectProviderFor
+                harness={providerOffer}
+                lang={lang}
+                onClose={() => setConnecting(false)}
+                onSaved={() => { setProviderOffer(null); setNotice(pt ? 'Provedor conectado. Agora é só iniciar a sessão.' : 'Provider connected. You can start the session now.') }}
+              />
+            )}
             {forceable && (
               <button
                 data-start-anyway
