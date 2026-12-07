@@ -22,7 +22,7 @@
  *  - a mutation that changes nothing (`remove` of an id that was never there) does not write at all.
  */
 
-import { QUEUE_MAX_PER_SESSION, sanitizeQueuedNotices } from './notice-queue'
+import { appendNotice, QUEUE_MAX_PER_SESSION, sanitizeQueuedNotices } from './notice-queue'
 import { mkdir, readFile, rename, stat } from 'node:fs/promises'
 import { alertQuarantined, durableWrite, emptiesExistingLedger, readLastGood, recoverVanished, refreshLastGood, sweepStaleDurableTmps } from '../durable-file'
 import { dirname } from 'node:path'
@@ -558,7 +558,7 @@ export function createSessionRegistry(file: string, deps: { lock?: typeof withFi
         const list = await read()
         const row = list.find(s => s.id === id)
         if (!row) return false
-        row.queuedNotices = [...(row.queuedNotices ?? []), { qid: crypto.randomUUID(), at: Date.now(), header: notice.header, body: notice.body }].slice(-QUEUE_MAX_PER_SESSION)
+        row.queuedNotices = appendNotice(row.queuedNotices ?? [], { qid: crypto.randomUUID(), at: Date.now(), header: notice.header, body: notice.body }).slice(-QUEUE_MAX_PER_SESSION)
         await write(list)
         return true
       })
