@@ -77,6 +77,8 @@ export interface TaskRecord {
   type?: string
   /** SUPERSEDED by `startedAt`/`deliveredAt` — kept only so old records round-trip; no UI sets it. */
   dueDate?: string
+  /** True when `dueDate` was ESTIMATED by the server, not typed. */
+  dueEstimated?: boolean
   startDate?: string
   labels?: string[]
   /** Manual order, a fractional-index string. Absent = never dragged. */
@@ -699,6 +701,8 @@ export interface TaskFieldPatch {
   /** A type id; an empty string clears it. */
   type?: string
   dueDate?: string
+  /** Why the due day moves — REQUIRED by the server to move the date of a task that is overdue now. */
+  reason?: string
   startDate?: string
   labels?: string[]
   /** Who is making the change — it goes into the activity log. */

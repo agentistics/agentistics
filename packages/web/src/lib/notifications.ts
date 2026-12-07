@@ -60,6 +60,16 @@ export const NOTIFICATION_TEXT: Record<string, { pt: Localized; en: Localized }>
     pt: { title: 'Worker sem líder', message: '"{title}" ficou sem líder desde {since}: a sessão que o iniciou terminou e nenhum líder vivo acompanha a tarefa. Abra a sessão para decidir o que fazer com ela.' },
     en: { title: 'Worker with no leader', message: '"{title}" has had no leader since {since}: the session that started it ended and no live leader follows its task. Open the session to decide what to do with it.' },
   },
+  // A task or subtask is past its due day and no live leader holds the task (sessions/overdue-reaction.ts).
+  'task.overdue': {
+    pt: { title: 'Entrega atrasada', message: '"{title}" venceu em {dueDate} ({daysLate} dia(s) de atraso) e nenhum líder vivo acompanha a tarefa. Ação: definir uma nova data com justificativa, ou retomar o trabalho.' },
+    en: { title: 'Delivery overdue', message: '"{title}" was due {dueDate} ({daysLate} day(s) late) and no live leader follows the task. Action: set a new date with a reason, or resume the work.' },
+  },
+  // The same sweep for a day the server only ESTIMATED: nobody typed it, so it is not called late.
+  'task.estimate_passed': {
+    pt: { title: 'Estimativa vencida', message: '"{title}" passou da data estimada ({dueDate}, há {daysLate} dia(s)) e nenhum líder vivo acompanha a tarefa. Ação: estimar de novo com justificativa, ou retomar o trabalho.' },
+    en: { title: 'Estimate passed', message: '"{title}" passed its estimated date ({dueDate}, {daysLate} day(s) ago) and no live leader follows the task. Action: re-estimate with a reason, or resume the work.' },
+  },
   // Spawn-filing refusals (spawn-filing-io.ts): shown when a session could not be started.
   'subtask_refused': {
     pt: { title: 'Sessão não iniciada', message: 'A subtarefa escolhida não pode receber uma sessão.' },

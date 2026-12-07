@@ -15,7 +15,8 @@
 
 import { useState } from 'react'
 import { Link2, MoreHorizontal, Pencil, Plus, Trash2, XCircle } from 'lucide-react'
-import { PRIORITY_ORDER, sortTaskTypes, type TaskPriorityId, type TaskStatusDef } from '@agentistics/core'
+import { OverdueBadge } from './OverdueBadge'
+import { PRIORITY_ORDER, dueChangeNeedsReason, sortTaskTypes, type TaskPriorityId, type TaskStatusDef } from '@agentistics/core'
 import { useIsMobile } from '../../hooks/useIsMobile'
 import { Select, ConfirmModal } from '../../pages/settings/primitives'
 import { DatePicker } from '../DatePicker'
@@ -324,7 +325,12 @@ export function TaskChips({ id, detail, lang, statuses, reload, onFileSession, c
         <span style={{ ...pillStyle(), padding: 0 }}>
           <DatePicker
             value={task.dueDate ?? ''}
-            onChange={d => void run(() => editTask(id, { dueDate: d }))}
+            onChange={d => void run(async () => {
+              // OVERDUE.REACAO: moving (or clearing) the day of a late task needs a written reason — the server refuses without one.
+              if (!dueChangeNeedsReason(task, { dueDate: d }, Date.now())) return editTask(id, { dueDate: d })
+              const why = window.prompt(lang === 'pt' ? 'O prazo desta tarefa já passou. Por que a nova data?' : 'This task\'s due date has passed. Why the new date?')?.trim()
+              return why ? editTask(id, { dueDate: d, reason: why }) : undefined
+            })}
             label={lang === 'pt' ? 'Prazo' : 'Due'}
             placeholder="—"
             max="2100-12-31"
@@ -333,6 +339,7 @@ export function TaskChips({ id, detail, lang, statuses, reload, onFileSession, c
             labelStyle={{ textTransform: 'none', letterSpacing: 0, fontSize: 12, fontWeight: 600, opacity: 1 }}
           />
         </span>
+        <OverdueBadge dueDate={task.dueDate} status={task.status} dueEstimated={task.dueEstimated} nowMs={now} lang={lang} />
         {completedAt && (
           <span title={fmtStamp(completedAt, lang)} style={pillStyle()}>
             {h.done.replace('{date}', fmtDateTime(completedAt, lang, now))}

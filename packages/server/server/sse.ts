@@ -60,7 +60,9 @@ export function broadcastNotification(n: {
   // no dashboard is open (or only a phone that is asleep) still belongs in the history. Clients
   // that receive the SSE event below just refetch — they never write it themselves, so the id is
   // the server's and every device dismisses the same row.
-  addStoredNotification(n).catch(err => console.error('[notifications] failed to persist', err))
+  // The returned promise says whether it was STORED, for a caller that must not mark a thing as told before it is
+  // (`overdue-reaction.ts`). It never rejects, so every caller that ignores it is unaffected.
+  const stored = addStoredNotification(n).then(() => true, err => { console.error('[notifications] failed to persist', err); return false })
   // The SSE FRAME carries NOTHING about the notification itself — it is a refresh signal only.
   // Every listener (`useNotificationStream.ts`) just re-fetches `/api/notifications` on this
   // event; it never reads the payload.
@@ -72,6 +74,7 @@ export function broadcastNotification(n: {
       sseClients.delete(ctrl)
     }
   }
+  return stored
 }
 
 // PERF.1: a change REBUILDS the data, and clients hear `change` only once the new data exists — not

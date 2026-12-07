@@ -20,6 +20,7 @@ import path from 'node:path'
 import type { HarnessId } from '@agentistics/core'
 import type { EngineHolds } from '@agentistics/engine-api'
 import type { SessionSnapshot } from './sessions-host'
+import type { SessionHub } from './session-hub'
 import type { SessionView } from './session-view'
 import type { ManagedSession, RetireRequest } from './types'
 import type { SessionPatch } from './registry'
@@ -28,7 +29,8 @@ import {
   type HoldObservation, type QuietStreak, type RetireDecision,
 } from './retire-plan'
 import type { HarnessTranscript } from './harness-transcript'
-import { ORPHAN_WORKER_SWEEP_EVERY_MS, clockOf, sweepOrphanWorkers, type OrphanRow } from './orphan-worker-notice'
+import { ORPHAN_WORKER_SWEEP_EVERY_MS, clockOf, sweepOrphanWorkers, taskLeaderOf, type OrphanRow } from './orphan-worker-notice'
+import { OVERDUE_SWEEP_EVERY_MS, overdueLabel, sweepOverdue } from './overdue-reaction'
 import { WORK_CHILDREN_TRUSTED, type WorkChildrenResult } from './work-children'
 
 export interface RetireRunnerDeps {
@@ -340,7 +342,13 @@ export async function startRetireRunner(log: (line: string) => void = console.lo
   return { stop() { stopped = true; clearTimeout(t); off?.() } }
 }
 
-async function attachRetireRunner(log: (line: string) => void): Promise<(() => void) | null> {
+/** What a test may stand in for: the server's hub and the fleet's send door (the overdue reaction's two outside edges). */
+export interface AttachOverrides {
+  hub?: Pick<SessionHub, 'subscribe' | 'observe' | 'refresh'>
+  fleetAction?: typeof import('./fleet-web').runFleetAction
+}
+
+export async function attachRetireRunner(log: (line: string) => void, over: AttachOverrides = {}): Promise<(() => void) | null> {
   try {
     const [{ ensureSessionHub }, reg, { resolveBackend }, { fileInFolder, finishedFolderFor },{ readProcTree, workChildren }, { exeName }, { HARNESS_TRANSCRIPTS }, { broadcastNotification }, { kickFleet }] =
       await Promise.all([
@@ -349,7 +357,7 @@ async function attachRetireRunner(log: (line: string) => void): Promise<(() => v
         import('../sse'), import('./fleet-web'),
       ])
     const backend = await resolveBackend()
-    const hub = await ensureSessionHub()
+    const hub = over.hub ?? await ensureSessionHub()
     const runner = createRetireRunner({
       readRegistry: reg.readRegistry,
       patch: reg.patchSession,
@@ -386,7 +394,9 @@ async function attachRetireRunner(log: (line: string) => void): Promise<(() => v
     // CUSTODIA.WORKER-ORFAO: a live worker whose leader ended with no successor is told once — a passive observer of the same
     // poll (no demand of its own), independent of custody rule C.
     const offOrphans = hub.observe(orphanWorkerObserver(log))
-    return () => { off(); offOrphans() }
+    // OVERDUE.REACAO: a task/subtask past its due day wakes its leader (or the owner's bell), once per item per day.
+    const offOverdue = hub.observe(overdueObserver(log, over.fleetAction))
+    return () => { off(); offOrphans(); offOverdue() }
   } catch (e) {
     log(`[retire] not started: ${e instanceof Error ? e.message : String(e)}`)
     return null
@@ -452,6 +462,52 @@ function orphanWorkerObserver(log: (line: string) => void): (snap: SessionSnapsh
         notifyOwner: async n => broadcastNotification({ type: 'info', code: 'session.orphan_worker', meta: { sessionId: n.workerId, title: n.title, since: clockOf(n.since) } }),
       })
       for (const n of plan?.notices ?? []) log(`[orphan-worker] ${n.workerId} has had no leader since ${clockOf(n.since)} — told ${plan?.ledger[n.workerId]?.to ?? 'nobody yet (retried next sweep)'}`)
+    })().catch(() => {})
+  }
+}
+
+/** The door the overdue reaction prompts a leader through: the fleet's own `runFleetAction`, unless a test stands in. */
+export async function overdueSender(over?: AttachOverrides['fleetAction']): Promise<NonNullable<AttachOverrides['fleetAction']>> {
+  return over ?? (await import('./fleet-web')).runFleetAction
+}
+
+/**
+ * OVERDUE.REACAO — the wiring around the pure `overdue-reaction.ts`. A passive observer of the server's one fleet poller, at
+ * most every `OVERDUE_SWEEP_EVERY_MS`. A snapshot that carries `unavailable` or an unreadable registry decides NOTHING (an
+ * unreadable fleet must never read as "no leader"); the board's own writes live in `task-web.ts` (`delivery/doors.lint`).
+ */
+function overdueObserver(log: (line: string) => void, fleetAction?: AttachOverrides['fleetAction']): (snap: SessionSnapshot) => void {
+  let lastMs = -Infinity
+  /** Deliveries whose durable stamp could not be written: this process still never sends them twice. */
+  const unstamped = new Map<string, string>()
+  return snap => {
+    const now = Date.now()
+    if (now - lastMs < OVERDUE_SWEEP_EVERY_MS) return
+    lastMs = now
+    void (async () => {
+      const rows = await orphanRowsOf(snap).catch(() => null)
+      if (rows === null) return
+      const [{ overdueItems, overdueDeliveredTo, stampOverdueSent, recordOverdueReaction, markOverdueReaction }, { broadcastNotification }, send] =
+        await Promise.all([import('./task-web'), import('../sse'), overdueSender(fleetAction)])
+      const done = await sweepOverdue({
+        now,
+        items: await overdueItems().catch(() => null),
+        leaderOf: async taskId => taskLeaderOf({ id: '', alive: true, leader: false, taskId }, rows),
+        messageLeader: async (id, text) => (await send('en', { action: 'prompt', id, text })).ok,
+        notifyOwner: async r => {
+          const meta = { taskId: r.taskId, itemId: r.id, title: overdueLabel(r), dueDate: r.dueDate, daysLate: r.daysLate }
+          const stored = await broadcastNotification(r.overdueKind === 'estimated'
+            ? { type: 'warning', code: 'task.estimate_passed', meta }
+            : { type: 'warning', code: 'task.overdue', meta })
+          if (!stored) throw new Error('the bell notice was not stored')
+        },
+        deliveredTo: overdueDeliveredTo,
+        stampSent: stampOverdueSent,
+        unstamped,
+        record: recordOverdueReaction,
+        mark: markOverdueReaction,
+      })
+      for (const d of done ?? []) log(`[overdue] ${d.reaction.kind} ${d.reaction.id} is ${d.reaction.daysLate}d late — told ${d.to}`)
     })().catch(() => {})
   }
 }

@@ -303,7 +303,7 @@ const TOOLS: Tool[] = [
     name: "agentistics_tasks",
     description:
       "List every task on the ALM board with its rollup (cost, rounds, sessions used, tokens) plus a board-wide overview: tasks in flight, delivered, average cost per task and per task, top models and harnesses. START HERE to see what work exists and what the other assistants are on.",
-    inputSchema: { type: "object", properties: {}, required: [] },
+    inputSchema: { type: "object", properties: { overdue: { type: "boolean", description: "true = only the tasks that are OVERDUE (past their due day and not done/in_review) or hold an overdue subtask, plus an `overdue` list naming every late task/subtask with its days late and `overdueKind` (`late` = a committed date, `estimated` = an estimate that passed)." } }, required: [] },
   },
   {
     name: "agentistics_task",
@@ -464,6 +464,7 @@ const TOOLS: Tool[] = [
             "A status id this board currently has — call agentistics_task_statuses for the live list (the vocabulary is editable, so it is NOT fixed here). The four every board starts with are todo | in_progress | blocked | done.",
         },
         dueDate: { type: "string" },
+        reason: { type: "string", description: "REQUIRED to move or clear the dueDate of a subtask that is OVERDUE (past its due day, not done/in_review): why the new date. Refused with `overdue_needs_reason` without it. Recorded as a comment and an `overdue` history entry." },
         priority: {
           type: "string",
           enum: ["urgent", "high", "medium", "low"],
@@ -593,6 +594,7 @@ const TOOLS: Tool[] = [
         priority: { type: "string", enum: ["urgent", "high", "medium", "low"] },
         type: { type: "string", description: "A task type id (see agentistics_task_types); empty string clears it." },
         dueDate: { type: "string" },
+        reason: { type: "string", description: "REQUIRED to move or clear the dueDate of a task that is OVERDUE (past its due day, not done/in_review): why the new date. Refused with `overdue_needs_reason` without it. Recorded as a comment and an `overdue` history entry." },
         startDate: { type: "string" },
         labels: { type: "array", items: { type: "string" } },
         repo: { type: "string", description: "owner/name, host/owner/name or a git URL; empty string clears it." },
@@ -1580,7 +1582,7 @@ async function callTool(
       case 'agentistics_telemetry_erase': return toolText({ requiresOwner: true, page: '/settings/preferences', action: 'Erase my sent data' });
       // ------------------------------------------------------------ the ALM (task board)
       case "agentistics_tasks": {
-        const body = await apiGet("/api/tasks");
+        const body = await apiGet((args as any)?.overdue === true ? "/api/tasks?overdue=1" : "/api/tasks");
         return { content: [{ type: "text", text: JSON.stringify(body, null, 2) }] };
       }
       case "agentistics_task": {
@@ -1716,6 +1718,7 @@ async function callTool(
           id: a.id,
           ...Object.fromEntries(named.filter(c => !omit.includes(c) && (c !== "status" || withStatus)).map(c => [c, a[c]])),
           ...(withStatus && doneStatus !== undefined && typeof a?.status !== "string" ? { status: doneStatus } : {}),
+          ...(typeof a?.reason === "string" ? { reason: a.reason } : {}),
           ...blockedBy,
         });
         const joining = a?.id !== undefined && doneStatus !== undefined && typeof a?.parentGroupId === "string" && a.parentGroupId !== "";
@@ -1789,7 +1792,7 @@ async function callTool(
         const a = args as any;
         const ref = encodeURIComponent(String(a?.ref ?? ""));
         const patch: Record<string, unknown> = {};
-        for (const f of ["title", "detail", "priority", "type", "dueDate", "startDate", "repo", "actor"]) {
+        for (const f of ["title", "detail", "priority", "type", "dueDate", "reason", "startDate", "repo", "actor"]) {
           if (typeof a?.[f] === "string") patch[f] = a[f];
         }
         if (Array.isArray(a?.labels)) patch.labels = a.labels;
