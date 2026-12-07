@@ -15,7 +15,11 @@ beforeAll(async () => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   // The board's push stream: silent here, nothing in this test depends on it.
   class SilentStream { readyState = 0; addEventListener() {} removeEventListener() {} close() {} }
-  Object.assign(globalThis, { EventSource: SilentStream, WebSocket: SilentStream })
+  for (const key of ['EventSource', 'WebSocket'] as const) {
+    const before = Object.getOwnPropertyDescriptor(globalThis, key)
+    restore.push(() => { if (before) Object.defineProperty(globalThis, key, before); else delete (globalThis as Record<string, unknown>)[key] })
+    Object.defineProperty(globalThis, key, { value: SilentStream, configurable: true, writable: true })
+  }
   realFetch = globalThis.fetch
   globalThis.fetch = (async (input: unknown, init?: { method?: string; body?: unknown }) => {
     if (init?.method === 'POST') posts.push({ url: String(input), body: JSON.parse(String(init.body)) as Record<string, unknown> })
@@ -25,7 +29,8 @@ beforeAll(async () => {
   Chips = (await import('./TaskChips')).TaskChips
 })
 afterEach(async () => { await act(async () => root?.unmount()); root = undefined; document.body.innerHTML = ''; posts.length = 0 })
-afterAll(async () => { globalThis.fetch = realFetch; await GlobalRegistrator.unregister() })
+const restore: Array<() => void> = []
+afterAll(async () => { globalThis.fetch = realFetch; for (const undo of restore) undo(); await GlobalRegistrator.unregister() })
 
 async function pickDay(dueDate: string, day: string, answer: string | null) {
   const asked: string[] = []
