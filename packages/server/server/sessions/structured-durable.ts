@@ -56,6 +56,7 @@ const PROVIDER_BINS = { opencode: SPAWN_SPECS.opencode?.bin, hermes: SPAWN_SPECS
  * PURE. A launch env as the DRIVER asked for it. For an OpenCode/Hermes child the host merges the provider connections' config into
  * `OPENCODE_CONFIG_CONTENT` before the relay starts (`startRelay`), so the recorded launch and the one a re-created driver asks
  * for differ in that key alone — the connections may even have changed since. It is the host's key, not the driver's.
+ * Accepted limit: the WHOLE variable is ignored for these two harnesses, so a difference in it unrelated to providers is ignored too.
  */
 export function driverEnvOf(env: Readonly<Record<string, string>> | undefined, harness: string): Record<string, string> {
   const { OPENCODE_CONFIG_CONTENT: _host, ...rest } = env ?? {}
