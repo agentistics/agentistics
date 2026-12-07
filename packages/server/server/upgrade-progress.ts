@@ -115,3 +115,44 @@ export function shouldWriteDownload(last: { received: number; at: number } | nul
   if (total && total > 0) return (received - last.received) / total >= 0.02
   return false
 }
+
+// ── The check of a downloaded binary (`probeBinary` in upgrade.ts runs it) ──────────────────────
+//
+// It used to be one 20 s run with stderr thrown away behind an empty `catch`, so every way of
+// failing produced one sentence and a good download was refused (2026-12-07, Linux and macOS).
+// Measured cause: `--version` loaded the engine, which read 49.303 stored flow runs — 4,5 to 11,5 s
+// on a quiet machine, past 20 s on a busy one. `cli.ts` no longer loads it for this question.
+
+/** The first run is the slow one (a cold file, macOS's first-launch scan), so it gets the most time.
+ *  The whole schedule stays inside the page's own wait (`UPGRADE_WAIT_MS`, 4 min). */
+export const PROBE_LIMITS_MS: readonly number[] = [90_000, 30_000, 30_000]
+export const PROBE_WAITS_MS: readonly number[] = [1_000, 4_000]
+
+export type ProbeFailureKind = 'spawn' | 'timeout' | 'signal' | 'exit' | 'silent' | 'version'
+
+export interface ProbeFailure {
+  kind: ProbeFailureKind
+  /** One line for the log: the error code, exit code or signal, and the last stderr line. */
+  detail: string
+  ms: number
+}
+
+export type ProbeResult =
+  | { ok: true; found: string; attempts: number }
+  | { ok: false; found: string | null; attempts: number; failure: ProbeFailure }
+
+/** The last thing the binary said on stderr — never the whole stream, never the environment. */
+export function lastLine(text: string): string {
+  const lines = text.replace(/\x1b\[[0-9;]*m/g, '').split('\n').map(l => l.trim()).filter(Boolean)
+  return (lines.at(-1) ?? '').slice(0, 200)
+}
+
+/**
+ * The failure as recorded. The `[kind]` tag is what the page words in the reader's language
+ * (`UpgradeOverlay.tsx`), and no word here may read as a download or network failure.
+ */
+export function probeFailureReason(result: Extract<ProbeResult, { ok: false }>, expected: string): string {
+  const { failure, attempts } = result
+  const detail = failure.kind === 'version' ? `${failure.detail}, expected v${expected}` : failure.detail
+  return `new version check failed [${failure.kind}]: ${detail}${attempts > 1 ? ` (${attempts} attempts)` : ''}`
+}

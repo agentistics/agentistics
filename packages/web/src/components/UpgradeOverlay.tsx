@@ -26,6 +26,9 @@ const sentence = (text: string) => /[.!?…]$/.test(text.trim()) ? text.trim() :
 export function failureReason(lang: Lang, reason: string | null, source: 'updater' | 'local' = 'updater'): string {
   if (!reason) return ut(lang, 'loader.reason_unknown')
   if (source === 'local') return sentence(reason)
+  // The downloaded file did not pass its check: say that in words; the codes stay in the update log.
+  const check = checkKind(reason)
+  if (check) return ut(lang, `loader.check_${check}`)
   if (lang !== 'pt') return sentence(`The updater reported an error: ${reason}`)
   const r = reason.toLowerCase()
   const label = /permission|eacces|eperm/.test(r) ? 'Permissão negada'
@@ -52,9 +55,17 @@ function failureText(lang: Lang, flow: { phase: string; message: string | null; 
 
 export function failureAction(lang: Lang, reason: string | null): string {
   const r = reason?.toLowerCase() ?? ''
-  return ut(lang, /permission|eacces|eperm/.test(r) ? 'loader.action_permission'
-    : /download|version check/.test(r) ? 'loader.action_network'
+  // The internet is blamed only when fetching itself failed — never for a file that already arrived.
+  return ut(lang, checkKind(r) ? 'loader.failure_action'
+    : /permission|eacces|eperm/.test(r) ? 'loader.action_permission'
+    : /download (failed|interrupted)|downloaded file|version check failed/.test(r) ? 'loader.action_network'
     : /unsupported platform/.test(r) ? 'loader.action_platform' : 'loader.failure_action')
+}
+
+/** `new version check failed [kind]: …`, written by `upgrade-progress.ts`. */
+function checkKind(reason: string) {
+  const m = /new version check failed \[(timeout|spawn|signal|exit|silent|version)\]/i.exec(reason)
+  return (m?.[1]?.toLowerCase() ?? null) as 'timeout' | 'spawn' | 'signal' | 'exit' | 'silent' | 'version' | null
 }
 
 export function UpgradeOverlay({ lang, isMobile }: { lang: Lang; isMobile: boolean }) {

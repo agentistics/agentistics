@@ -9,7 +9,10 @@ import { launchdPlistPath, restartAutostart } from './autostart.ts'
 import { AGENTISTICS_DATA_DIR, PORT } from './config.ts'
 import { cliStrings, type CliLang, type CliStrings } from './cli-i18n.ts'
 import { PRIMARY_REPO, fetchFirstOk, releaseAssetUrls } from './release-source.ts'
-import { parseUpgradeProgress, sanitizeUpgradeText, shouldWriteDownload, type UpgradeProgress } from './upgrade-progress.ts'
+import {
+  PROBE_LIMITS_MS, PROBE_WAITS_MS, lastLine, parseUpgradeProgress, probeFailureReason, sanitizeUpgradeText,
+  shouldWriteDownload, type ProbeFailure, type ProbeFailureKind, type ProbeResult, type UpgradeProgress,
+} from './upgrade-progress.ts'
 
 /** Where a running upgrade narrates itself for the page that started it (`upgrade-progress.ts`). */
 export const UPGRADE_PROGRESS_FILE = join(AGENTISTICS_DATA_DIR, 'upgrade-progress.json')
@@ -371,27 +374,80 @@ async function dockerRunning(filter: string): Promise<boolean> {
   return r.out.split(/\s+/).filter(Boolean).length > 0
 }
 
-/**
- * Runs `<bin> --version` and returns its stdout ('' when it can't run). Killed after
- * `timeoutMs` so a hung/incompatible binary can't wedge the upgrade.
- *
- * AGENTISTICS_NO_UPDATE_CHECK=1 keeps the probe offline: `agentop --version` otherwise does a
- * GitHub round-trip, which would make every install wait on the network.
- */
-async function probeBinaryVersion(bin: string, timeoutMs = 20_000): Promise<string> {
+export interface ProbeOptions {
+  limitsMs?: readonly number[]
+  waitsMs?: readonly number[]
+  /** One line per failed attempt. */
+  log?: (line: string) => void
+  sleep?: (ms: number) => Promise<unknown>
+}
+
+type VersionCheck = (stdout: string) => { ok: boolean; found: string | null }
+
+/** Keeps the END of a stream; `stop` releases a pipe a grandchild may still be holding open. */
+function collectTail(stream: ReadableStream<Uint8Array>) {
+  const reader = stream.getReader()
+  const decoder = new TextDecoder()
+  let text = ''
+  const done = (async () => {
+    try {
+      for (;;) {
+        const chunk = await reader.read()
+        if (chunk.done) break
+        text = (text + decoder.decode(chunk.value, { stream: true })).slice(-4096)
+      }
+    } catch { /* cancelled */ }
+  })()
+  return { done, text: () => text, stop: () => { void reader.cancel().catch(() => {}) } }
+}
+
+/** One run of `<bin> --version`, with WHY it did not identify itself. Never throws. */
+async function probeOnce(bin: string, limitMs: number, check: VersionCheck): Promise<{ found: string | null; failure: ProbeFailure | null }> {
+  const started = Date.now()
+  const failed = (kind: ProbeFailureKind, detail: string, found: string | null = null) =>
+    ({ found, failure: { kind, detail, ms: Date.now() - started } })
   try {
     const p = Bun.spawn([bin, '--version'], {
-      stdout: 'pipe',
-      stderr: 'ignore',
+      stdin: 'ignore', stdout: 'pipe', stderr: 'pipe',
+      // Keeps the check offline, and tells the new binary the version is all that is asked.
       env: { ...process.env, AGENTISTICS_NO_UPDATE_CHECK: '1' },
     })
-    const timer = setTimeout(() => { try { p.kill() } catch { /* already gone */ } }, timeoutMs)
-    const out = await new Response(p.stdout).text()
+    let timedOut = false
+    const timer = setTimeout(() => { timedOut = true; try { p.kill('SIGKILL') } catch { /* already gone */ } }, limitMs)
+    const out = collectTail(p.stdout)
+    const err = collectTail(p.stderr)
     const code = await p.exited
     clearTimeout(timer)
-    return code === 0 ? out : ''
-  } catch {
-    return ''
+    await Promise.race([Promise.all([out.done, err.done]), Bun.sleep(1_000)])
+    out.stop(); err.stop()
+    const said = lastLine(err.text())
+    const withSaid = (text: string) => said ? `${text}; last error line: ${said}` : text
+    if (timedOut) return failed('timeout', withSaid(`no answer within ${Math.round(limitMs / 100) / 10} s`))
+    if (p.signalCode) return failed('signal', withSaid(`stopped by ${p.signalCode}`))
+    if (code !== 0) return failed('exit', withSaid(`exit code ${code}`))
+    const seen = check(out.text())
+    if (seen.ok) return { found: seen.found, failure: null }
+    if (seen.found) return failed('version', `it reports v${seen.found}`, seen.found)
+    return failed('silent', withSaid('exit code 0 without a version line'))
+  } catch (err: any) {
+    return failed('spawn', `could not start (${err?.code ?? err?.message ?? 'unknown error'})`)
+  }
+}
+
+/**
+ * Asks the SAME file again before giving up — never a new download. A wrong version is the one
+ * answer that is not asked twice: it cannot change.
+ */
+export async function probeBinary(bin: string, check: VersionCheck, opts: ProbeOptions = {}): Promise<ProbeResult> {
+  const limits = opts.limitsMs ?? PROBE_LIMITS_MS
+  const waits = opts.waitsMs ?? PROBE_WAITS_MS
+  const sleep = opts.sleep ?? (ms => Bun.sleep(ms))
+  for (let i = 0; ; i++) {
+    const { found, failure } = await probeOnce(bin, limits[i]!, check)
+    if (!failure) return { ok: true, found: found!, attempts: i + 1 }
+    opts.log?.(`version check ${i + 1}/${limits.length} failed after ${failure.ms} ms: ${failure.detail}`)
+    if (failure.kind === 'version' || i + 1 >= limits.length) return { ok: false, found, attempts: i + 1, failure }
+    await sleep(waits[Math.min(i, waits.length - 1)] ?? 0)
   }
 }
 
@@ -1070,12 +1126,19 @@ interface InstallOutcome {
  * file we have already RUN successfully, and the file it replaces is kept so any failure
  * (including one only visible after the swap) can be undone.
  */
-async function installDownloadedBinary(
+export async function installDownloadedBinary(
   bytes: Uint8Array,
   currentBin: string,
   expected: string,
   s: CliStrings,
+  probeOptions: ProbeOptions = {},
 ): Promise<InstallOutcome> {
+  // Each failed run of the check says why in the update log: a code, a signal or one stderr line.
+  const probing: ProbeOptions = {
+    log: line => process.stderr.write(`  ${sanitizeUpgradeText(line)}\n`),
+    ...probeOptions,
+  }
+  const identify = (bin: string) => probeBinary(bin, out => checkBinaryVersionOutput(out, expected), probing)
   // 1) Bytes must look like an executable for THIS platform before they touch the disk.
   const verified = verifyDownload(bytes, process.platform)
   if (!verified.ok) return { ok: false, reason: verified.reason }
@@ -1092,15 +1155,10 @@ async function installDownloadedBinary(
 
   // 3) The strongest cheap check there is: run it and make it identify itself.
   process.stdout.write(`${s.upgradeVerifying}\n`)
-  const probe = checkBinaryVersionOutput(await probeBinaryVersion(tmpPath), expected)
+  const probe = await identify(tmpPath)
   if (!probe.ok) {
     await unlink(tmpPath).catch(() => {})
-    return {
-      ok: false,
-      reason: probe.found
-        ? `downloaded binary reports v${probe.found}, expected v${expected}`
-        : 'downloaded binary did not run (`--version` produced nothing usable)',
-    }
+    return { ok: false, reason: probeFailureReason(probe, expected) }
   }
 
   writeProgress({ stage: 'swapping', version: expected })
@@ -1131,11 +1189,11 @@ async function installDownloadedBinary(
 
   // 6) Post-install check at the FINAL path (permissions/ACLs/noexec can differ from the temp
   //    name). If the installed binary can't identify itself, put the old one back.
-  const after = checkBinaryVersionOutput(await probeBinaryVersion(currentBin), expected)
+  const after = await identify(currentBin)
   if (!after.ok) {
     await rm(currentBin, { force: true }).catch(() => {})
     await rename(backup, currentBin).catch(() => {})
-    return { ok: false, reason: 'the installed binary failed its post-install check', rolledBack: true }
+    return { ok: false, reason: `${probeFailureReason(after, expected)} — after the swap, previous version restored`, rolledBack: true }
   }
 
   return { ok: true, backup }
