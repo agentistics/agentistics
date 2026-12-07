@@ -20,6 +20,13 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.255.0': {
+    features: [{
+      pt: 'Experimental, desligado por padrão: com o Docker escolhido, cada comando de um agente roda numa caixa Docker descartável, sem rede e sem ver os seus arquivos fora do projeto nem as suas chaves.',
+      en: 'Experimental, off by default: with Docker chosen, each command an agent runs goes into a disposable Docker box, with no network and no view of your files outside the project or of your keys.',
+    }],
+    fixes: [],
+  },
   '2.254.2': {
     features: [],
     fixes: [{
