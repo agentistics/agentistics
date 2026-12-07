@@ -3,6 +3,7 @@ import { HARNESS_ORDER, type HarnessId } from '@agentistics/core'
 import { SPAWN_SPECS } from './spawn-spec'
 import type { SpawnOutcome } from './spawn-outcome'
 import { userSearchPath } from './user-path'
+import { resetHarnessAvailability } from './harness-available'
 
 export interface HarnessSpawnability {
   spawnable: boolean
@@ -41,5 +42,12 @@ export function harnessSpawnabilities(now = Date.now()): Partial<Record<HarnessI
   return Object.fromEntries(HARNESS_ORDER.map(h => [h, harnessSpawnability(h, now)]))
 }
 
-/** Tests only; startup health is deliberately held in server memory. */
-export function resetHarnessSpawnability(): void { outcomes.clear() }
+/**
+ * Tests only; startup health is deliberately held in server memory. It also clears the install
+ * detection memo (`harness-available.ts`, 15 s): a test that rewrites PATH would otherwise read the
+ * installed set an earlier test in the same process cached, and plan rows vanish as "uninstalled".
+ */
+export function resetHarnessSpawnability(): void {
+  outcomes.clear()
+  resetHarnessAvailability()
+}
