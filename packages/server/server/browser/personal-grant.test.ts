@@ -72,9 +72,9 @@ describe('personalDoorRefusal — the one decision every personal door shares', 
     const pt = personalDoorRefusal({ grantOk: false, caller: person, lang: 'pt' })!
     expect(en.status).toBe(403)
     expect(en.error).toBe('personal_proof_required')
-    expect(en.sentence).toMatch(/vault/i)
-    expect(pt.sentence).toMatch(/Cofre/)
-    expect(en.action).toEqual({ kind: 'open-vault', path: '/vault' })
+    expect(en.sentence).toMatch(/Tailscale network/)
+    expect(pt.sentence).toMatch(/rede Tailscale/)
+    expect(en).not.toHaveProperty('action')
   })
   test('a grant with a person (or an unidentifiable) socket proceeds', () => {
     expect(personalDoorRefusal({ grantOk: true, caller: person, lang: 'en' })).toBeNull()
