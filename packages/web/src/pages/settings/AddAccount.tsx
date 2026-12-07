@@ -9,7 +9,7 @@ import { dialogButtonStyle } from './primitives'
 import { AccountLoginModal, PendingLoginCard } from './AccountLoginModal'
 import { accountSignInStore } from '../../lib/accountSignIn'
 import { Link, useInRouterContext } from 'react-router-dom'
-import { ADD_COPY, INSTALL_SETTINGS_PATH, MANUAL_SIGN_IN, addAccountView, notInstalledHere, withoutSecondAccount, offeredHarnesses, signInOutcome, addErrorText, alreadyGone, failureText, anyResolved, attemptIsOver, pendingRoots, refusalCode, type Lang, type LoginInfoView, type RootRowView } from './addAccountLogic'
+import { ADD_COPY, INSTALL_SETTINGS_PATH, MANUAL_SIGN_IN, addAccountView, notInstalledHere, withoutSecondAccount, NO_SECOND_ACCOUNT, offeredHarnesses, signInOutcome, addErrorText, alreadyGone, failureText, anyResolved, attemptIsOver, pendingRoots, refusalCode, type Lang, type LoginInfoView, type RootRowView } from './addAccountLogic'
 
 interface ActiveLogin { harness: HarnessId; pendingId?: string; login?: LoginInfoView; bound?: RootRowView; errorCode?: string }
 /** In-app navigation to Settings → AI assistants; a plain link where no router is mounted (isolated renders). */
@@ -23,7 +23,7 @@ function InstallSettingsLink({ children }: { children: React.ReactNode }) {
 export default function AddAccount({ lang, harnesses, catalog = [], onBound, onSignInUnavailable }: {
   lang: Lang; harnesses: readonly HarnessId[]; onBound: () => void
   /** The install catalog the page already read (`/api/chat-harnesses?all=1`). */
-  catalog?: readonly { id: string; installed: boolean }[]
+  catalog?: readonly { id: string; installed: boolean; installUnverified?: true }[]
   /** An "Entrar" this dialog cannot serve (multiple accounts off, or the assistant keeps one login). */
   onSignInUnavailable?: (harness: string, message: string) => void
 }) {
@@ -195,9 +195,9 @@ export default function AddAccount({ lang, harnesses, catalog = [], onBound, onS
       : reason === 'no-recipe' ? (MANUAL_SIGN_IN[h]?.[pt ? 'pt' : 'en'] ?? t.noSecond([HARNESS_LABELS[h] ?? h]))
       : t.notFound(HARNESS_LABELS[h] ?? h)
   const requestSignIn = async (h: HarnessId, known: HarnessId[] | null) => {
-    let outcome = signInOutcome(flagOn === true, h, harnesses, known ?? [])
+    let outcome = signInOutcome(flagOn === true, h, known ?? [])
     // Not offered yet: the CLI may have been installed a moment ago, so look again before saying no.
-    if (outcome.kind === 'notice' && outcome.reason === 'not-found') outcome = signInOutcome(true, h, harnesses, await rescan())
+    if (outcome.kind === 'notice' && outcome.reason === 'not-found') outcome = signInOutcome(true, h, await rescan())
     if (outcome.kind === 'begin') { setNotice(null); if (!activeRef.current) void begin(h); return }
     const message = noticeText(h, outcome.reason)
     setNotice({ harness: h, reason: outcome.reason, message })
@@ -209,9 +209,10 @@ export default function AddAccount({ lang, harnesses, catalog = [], onBound, onS
     void requestSignIn(signInRequest.harness as HarnessId, installed)
   }, [signInRequest, flagOn, harnesses])
   if (flagOn === null) return null
-  const offered = offeredHarnesses(harnesses, installed ?? [])
-  const view = addAccountView(flagOn, offered)
   const missing = notInstalledHere(catalog)
+  // The catalog calling one missing wins over an older roots answer: no login button for it.
+  const offered = offeredHarnesses(harnesses, installed ?? []).filter(h => NO_SECOND_ACCOUNT.has(h) || !missing.includes(h))
+  const view = addAccountView(flagOn, offered)
   const noticeEl = notice && <div role="alert" data-sign-in-notice={notice.harness} style={{ margin: '0 0 10px', fontSize: 13, color: 'var(--accent-red)' }}>
     {notice.message}
     {notice.reason === 'not-found' && <button type="button" style={{ ...dialogButtonStyle('secondary', mobile), marginLeft: 10 }} onClick={() => { void requestSignIn(notice.harness, null) }}>{t.rescan}</button>}

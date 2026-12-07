@@ -26,7 +26,7 @@
  *   says now, and is never moved to another one. An AGENT reopening a row whose account is now off
  *   for agents is refused in words; the owner may still reopen it.
  */
-import { accountHasHeadroom, pickAccount, pickWithHeadroom, type AccountBudget, type HarnessId } from '@agentistics/core'
+import { HARNESS_LABELS, accountHasHeadroom, pickAccount,pickWithHeadroom, type AccountBudget, type HarnessId } from '@agentistics/core'
 import type { AccountRefusalCode } from '@agentistics/tui/control'
 
 /** What a spawn needs to know about one registered account — a structural subset of `HarnessAccount`. */
@@ -55,6 +55,15 @@ export interface SpawnAccount { id: string; root: string | null }
 
 export type SpawnAccountRefusal =
   | 'accounts_disabled' | 'unknown_account' | 'account_unavailable' | 'account_retired' | 'account_signed_out'
+  | 'harness_not_installed'
+
+/** The one sentence for an assistant that is not on this machine (spawn and sign-in doors). */
+export function harnessNotInstalledMessage(harness: string, lang: 'en' | 'pt'): string {
+  const name = (HARNESS_LABELS as Record<string, string>)[harness] ?? harness
+  return lang === 'pt'
+    ? `${name} não está instalado neste computador, então nada foi iniciado. Instale em Ajustes → Assistentes de IA e tente de novo.`
+    : `${name} is not installed on this computer, so nothing was started. Install it in Settings → AI assistants and try again.`
+}
 
 export type SpawnAccountDecision =
   | { ok: true; account?: SpawnAccount }
@@ -66,10 +75,13 @@ export interface SpawnAccountContext {
   accounts: readonly SpawnAccountRow[]
   /** The router's account per harness (agent-visible budgets only), see `routerPicks`. */
   picks?: Partial<Record<HarnessId, string>>
+  /** Assistants KNOWN to have no CLI here: naming an account of one is refused before anything launches. */
+  notInstalled?: readonly HarnessId[]
 }
 
 const REFUSALS: readonly string[] = [
   'accounts_disabled', 'unknown_account', 'account_unavailable', 'account_retired', 'account_signed_out',
+  'harness_not_installed',
 ] satisfies SpawnAccountRefusal[]
 // The tui's structural copy (`AccountRefusalCode`) must stay the same set, in both directions.
 const _sameRefusals: [SpawnAccountRefusal, AccountRefusalCode] = [] as unknown as [AccountRefusalCode, SpawnAccountRefusal]
@@ -110,6 +122,7 @@ export function decideSpawnAccount(input: {
 }): SpawnAccountDecision {
   const { harness, requested, agentCaller, context } = input
   const mine = context.accounts.filter(a => a.harness === harness)
+  if (requested && context.notInstalled?.includes(harness)) return { ok: false, reason: 'harness_not_installed', detail: harness }
   if (!context.enabled) {
     return requested ? { ok: false, reason: 'accounts_disabled', detail: requested } : defaultRootCheck(mine, agentCaller)
   }
@@ -204,7 +217,7 @@ export function routerFallbacks(budgets: readonly AccountBudget[]): string[] {
 
 /** HTTP status of a refusal: an agent kept off an account is 403, the rest are the caller's input. */
 export function spawnAccountStatus(reason: SpawnAccountRefusal): 403 | 409 | 422 {
-  return reason === 'account_unavailable' ? 403 : reason === 'account_retired' || reason === 'account_signed_out' ? 409 : 422
+  return reason === 'account_unavailable' ? 403 : reason === 'account_retired' || reason === 'account_signed_out' || reason === 'harness_not_installed' ? 409 : 422
 }
 
 /** One start an agent may still make, with the command ready to run. */
@@ -295,6 +308,8 @@ export function spawnAccountMessage(reason: SpawnAccountRefusal, detail: string,
 function refusalReason(reason: SpawnAccountRefusal, detail: string, lang: 'en' | 'pt', reopen: boolean): string {
   const pt = lang === 'pt'
   switch (reason) {
+    case 'harness_not_installed':
+      return harnessNotInstalledMessage(detail, lang)
     case 'accounts_disabled':
       return pt ? `Várias contas não estão ativadas nesta máquina, então a conta "${detail}" não pode ser escolhida.`
         : `Multiple accounts are not enabled on this machine, so account "${detail}" cannot be chosen.`

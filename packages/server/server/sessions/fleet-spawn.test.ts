@@ -13,6 +13,13 @@ const HARNESSES: SpawnHarness[] = [
 ]
 
 describe('planFleetSpawn', () => {
+  it('REST/MCP: a named account of an assistant that is not installed is refused as such', () => {
+    // `gemini` is not offered (no CLI), and the request names one of its accounts.
+    const out = planFleetSpawn({ harness: 'gemini', cwd: '/srv/work', account: 'acc_1' }, HARNESSES,
+      { enabled: true, accounts: [], notInstalled: ['gemini'] })
+    expect(out).toMatchObject({ ok: false, reason: 'harness_not_installed' })
+  })
+
   it('accepts the ordinary request and never asks to attach', () => {
     const out = planFleetSpawn({ harness: 'claude', cwd: '/home/me/repo' }, HARNESSES)
     expect(out).toEqual({
