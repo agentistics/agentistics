@@ -105,4 +105,26 @@ describe('@agentistics/contract', () => {
     }
     expect(problems).toEqual([])
   })
+
+  test('MachineAccount: capabilities and recoveryPendingUntil are optional; an older answer without them still reads', () => {
+    const schema = { $ref: '#/components/schemas/MachineAccount' } as Schema
+    const base = {
+      email: 'owner@example.com',
+      emailMasked: 'o***@example.com',
+      plan: 'account',
+      usage: null,
+      signInMethods: ['google'],
+    }
+    const fresh: C.MachineAccount = { ...base, capabilities: ['account', 'bugreport'], recoveryPendingUntil: null }
+    const older: C.MachineAccount = base
+    // The spec copy here predates the two fields (and is closed), so only the older answer is checked against it.
+    expect(validate(spec, schema, older, 'older')).toEqual([])
+    expect(fresh.capabilities).toEqual(['account', 'bugreport'])
+    expect(older.capabilities).toBeUndefined()
+    // How a client reads them: absence is today's behaviour, never "nothing is offered".
+    const offers = (a: C.MachineAccount, name: string) => a.capabilities === undefined || a.capabilities.includes(name)
+    expect(offers(older, 'bugreport')).toBe(true)
+    expect(offers(fresh, 'backup')).toBe(false)
+    expect(((a: C.MachineAccount) => a.recoveryPendingUntil ?? null)(older)).toBeNull()
+  })
 })
