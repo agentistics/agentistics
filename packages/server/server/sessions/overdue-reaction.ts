@@ -12,8 +12,10 @@
  *
  * The mark (`overdueNotice.day`) lives on the item itself, written through the board's own door, and is the LAST step: a
  * failed delivery or a failed record leaves no mark and is retried next sweep. A retry repeats nothing that already
- * happened — the delivery is remembered (the day's `overdue` entry, and `pending` while this process lives) and each
+ * happened: right after a delivery the item is stamped (`sentDay`/`sentTo`, durable, so a restart reads it) and each
  * record is written only when the day does not hold it yet.
+ * ACCEPTED LIMIT: when that stamp itself cannot be written, only this process remembers the delivery (`unstamped`), so a
+ * restart before the record lands may send it ONCE more.
  *
  * This module does no IO: the planner is pure and `sweepOverdue` acts through what it is handed (wiring: `retire-runner.ts`).
  */
@@ -112,8 +114,10 @@ export interface OverdueSweepDeps {
   notifyOwner(r: OverdueReaction): Promise<unknown>
   /** Who this day's reaction already reached, as the board records it. */
   deliveredTo(r: OverdueReaction): Promise<string | undefined>
-  /** The same, for deliveries this process made and has not finished recording. */
-  pending: Map<string, string>
+  /** Stamp the delivery on the item, durably, before anything else is written; throws on failure. */
+  stampSent(r: OverdueReaction, to: string): Promise<unknown>
+  /** Deliveries whose stamp could NOT be written: this process still does not repeat them. */
+  unstamped: Map<string, string>
   /** Leave the comment and the `overdue` activity entry on the item — idempotent per item and day; throws on failure. */
   record(r: OverdueReaction, to: string): Promise<unknown>
   /** Stamp the item's per-day mark; throws on failure. */
@@ -131,16 +135,16 @@ export async function sweepOverdue(d: OverdueSweepDeps): Promise<Array<{ reactio
     for (const r of planOverdue({ items: d.items, now: d.now })) {
       try {
         const key = `${r.kind}:${r.id}:${r.day}`
-        let to = d.pending.get(key) ?? await d.deliveredTo(r)
+        let to = await d.deliveredTo(r) ?? d.unstamped.get(key)
         if (!to) {
           const leader = await d.leaderOf(r.taskId).catch(() => undefined)
           if (leader && await d.messageLeader(leader, leaderOverdueText(r)).catch(() => false)) to = leader
           else { await d.notifyOwner(r); to = 'owner' }
-          d.pending.set(key, to)
+          try { await d.stampSent(r, to) } catch { d.unstamped.set(key, to) }
         }
         await d.record(r, to)
         await d.mark(r)
-        d.pending.delete(key)
+        d.unstamped.delete(key)
         done.push({ reaction: r, to })
       } catch { /* not marked: retried next sweep; one item never stops the rest */ }
     }

@@ -466,6 +466,11 @@ function orphanWorkerObserver(log: (line: string) => void): (snap: SessionSnapsh
   }
 }
 
+/** The door the overdue reaction prompts a leader through: the fleet's own `runFleetAction`, unless a test stands in. */
+export async function overdueSender(over?: AttachOverrides['fleetAction']): Promise<NonNullable<AttachOverrides['fleetAction']>> {
+  return over ?? (await import('./fleet-web')).runFleetAction
+}
+
 /**
  * OVERDUE.REACAO — the wiring around the pure `overdue-reaction.ts`. A passive observer of the server's one fleet poller, at
  * most every `OVERDUE_SWEEP_EVERY_MS`. A snapshot that carries `unavailable` or an unreadable registry decides NOTHING (an
@@ -473,8 +478,8 @@ function orphanWorkerObserver(log: (line: string) => void): (snap: SessionSnapsh
  */
 function overdueObserver(log: (line: string) => void, fleetAction?: AttachOverrides['fleetAction']): (snap: SessionSnapshot) => void {
   let lastMs = -Infinity
-  /** Deliveries made and not yet recorded: a retry never sends them twice. */
-  const pending = new Map<string, string>()
+  /** Deliveries whose durable stamp could not be written: this process still never sends them twice. */
+  const unstamped = new Map<string, string>()
   return snap => {
     const now = Date.now()
     if (now - lastMs < OVERDUE_SWEEP_EVERY_MS) return
@@ -482,9 +487,8 @@ function overdueObserver(log: (line: string) => void, fleetAction?: AttachOverri
     void (async () => {
       const rows = await orphanRowsOf(snap).catch(() => null)
       if (rows === null) return
-      const [{ overdueItems, overdueDeliveredTo, recordOverdueReaction, markOverdueReaction }, { broadcastNotification }, { runFleetAction }] =
-        await Promise.all([import('./task-web'), import('../sse'), import('./fleet-web')])
-      const send = fleetAction ?? runFleetAction
+      const [{ overdueItems, overdueDeliveredTo, stampOverdueSent, recordOverdueReaction, markOverdueReaction }, { broadcastNotification }, send] =
+        await Promise.all([import('./task-web'), import('../sse'), overdueSender(fleetAction)])
       const done = await sweepOverdue({
         now,
         items: await overdueItems().catch(() => null),
@@ -498,7 +502,8 @@ function overdueObserver(log: (line: string) => void, fleetAction?: AttachOverri
           if (!stored) throw new Error('the bell notice was not stored')
         },
         deliveredTo: overdueDeliveredTo,
-        pending,
+        stampSent: stampOverdueSent,
+        unstamped,
         record: recordOverdueReaction,
         mark: markOverdueReaction,
       })

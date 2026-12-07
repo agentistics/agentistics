@@ -339,8 +339,10 @@ export interface Task {
   dueDate?: string
   /** True when `dueDate` was ESTIMATED by the server (a session filed this without one), not typed. A typed `dueDate` replaces it and clears the flag. */
   dueEstimated?: boolean
-  /** OVERDUE.REACAO: the owner's-clock day (`yyyy-MM-dd`) the overdue sweep last reacted to this item — once per item per day. Written only by the sweep. */
-  overdueNotice?: { day: string }
+  /** OVERDUE.REACAO: the sweep's per-day marks on this item. Written only by the sweep. */
+  overdueNotice?: OverdueNotice
+  /** OVERDUE.REACAO: why a LATE due day last moved, saved in the same write as the new day. */
+  dueReason?: DueReason
   startDate?: string
   /** Free-text labels. Filtering and grouping only; they carry no rule. */
   labels?: string[]
@@ -414,6 +416,25 @@ export interface Attempt {
   startedAt: string
   updatedAt: string
   deliveredAt?: string
+}
+
+/**
+ * `day` = the owner's-clock day (`yyyy-MM-dd`) whose reaction is COMPLETE. `sentDay`/`sentTo` = a delivery made and not yet
+ * recorded (stamped right after the send, so a restart completes the record instead of sending again).
+ */
+export interface OverdueNotice {
+  day?: string
+  sentDay?: string
+  sentTo?: string
+}
+
+/** The justification of one late due day's move. The comment and the `overdue` entry are composed from it. */
+export interface DueReason {
+  at: string
+  reason: string
+  from: string
+  to: string
+  by?: string
 }
 
 /**
@@ -528,8 +549,10 @@ export interface Subtask {
   dueDate?: string
   /** True when `dueDate` was ESTIMATED by the server (a session filed this without one), not typed. A typed `dueDate` replaces it and clears the flag. */
   dueEstimated?: boolean
-  /** OVERDUE.REACAO: the owner's-clock day (`yyyy-MM-dd`) the overdue sweep last reacted to this item — once per item per day. Written only by the sweep. */
-  overdueNotice?: { day: string }
+  /** OVERDUE.REACAO: the sweep's per-day marks on this item. Written only by the sweep. */
+  overdueNotice?: OverdueNotice
+  /** OVERDUE.REACAO: why a LATE due day last moved, saved in the same write as the new day. */
+  dueReason?: DueReason
   startDate?: string
   /**
    * When real work actually began on THIS piece, ISO — system-stamped, never user-editable. Stamped

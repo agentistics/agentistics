@@ -48,14 +48,17 @@ describe('planOverdue — the right items, once per item per day', () => {
 
 function harness(over: Partial<OverdueSweepDeps> & { items: OverdueItem[]; now: number }) {
   const log = { told: [] as Array<[string, string]>, owner: [] as string[], recorded: [] as Array<[string, string]>, marked: [] as string[] }
+  /** The board's sent stamps, as the real one keeps them. */
+  const stamps = new Map<string, string>()
   const deps: OverdueSweepDeps = {
     leaderOf: async () => 'leader-1',
     messageLeader: async (id, text) => { log.told.push([id, text]); return true },
     notifyOwner: async r => { log.owner.push(r.id) },
     record: async (r: OverdueReaction, to) => { log.recorded.push([r.id, to]) },
     mark: async r => { log.marked.push(r.id) },
-    deliveredTo: async () => undefined,
-    pending: new Map(),
+    deliveredTo: async r => stamps.get(`${r.id}:${r.day}`),
+    stampSent: async (r, to) => { stamps.set(`${r.id}:${r.day}`, to) },
+    unstamped: new Map(),
     ...over,
   }
   return { deps, log }
@@ -116,12 +119,39 @@ describe('sweepOverdue — a failed step leaves no mark and the retry repeats no
     const marked: string[] = []
     const h = harness({ items: [item()], now: DEC6_0000_BRT, mark: async r => { if (fail) throw new Error('disk'); marked.push(r.id) } })
     expect(await sweepOverdue(h.deps)).toEqual([])
-    expect(h.deps.pending.size).toBe(1)
     fail = false
     await sweepOverdue(h.deps)
     expect(h.log.told).toHaveLength(1)
     expect(marked).toEqual(['s-1'])
-    expect(h.deps.pending.size).toBe(0)
+  })
+  test('the sent stamp is written right after the delivery, before the record; a restart reads it and does not resend', async () => {
+    const stamps = new Map<string, string>()
+    const order: string[] = []
+    const durable = {
+      stampSent: async (r: OverdueReaction, to: string) => { order.push('stamp'); stamps.set(r.id, to) },
+      deliveredTo: async (r: OverdueReaction) => stamps.get(r.id),
+    }
+    const first = harness({ items: [item()], now: DEC6_0000_BRT, ...durable, record: async () => { order.push('record'); throw new Error('disk') } })
+    expect(await sweepOverdue(first.deps)).toEqual([])
+    expect(order).toEqual(['stamp', 'record'])
+    expect(first.log.told).toHaveLength(1)
+    const restarted = harness({ items: [item()], now: DEC6_0000_BRT, ...durable })
+    expect((await sweepOverdue(restarted.deps))?.map(d => d.to)).toEqual(['leader-1'])
+    expect(restarted.log.told).toEqual([])
+    expect(restarted.log.owner).toEqual([])
+    expect(restarted.log.recorded).toEqual([['s-1', 'leader-1']])
+    expect(restarted.log.marked).toEqual(['s-1'])
+  })
+  test('the stamp itself failing: this process does not resend; a restart sends at most once more', async () => {
+    const broken = { stampSent: async () => { throw new Error('disk') }, record: async () => { throw new Error('disk') } }
+    const first = harness({ items: [item()], now: DEC6_0000_BRT, ...broken })
+    await sweepOverdue(first.deps)
+    await sweepOverdue(first.deps)
+    expect(first.log.told).toHaveLength(1)
+    const restarted = harness({ items: [item()], now: DEC6_0000_BRT })
+    await sweepOverdue(restarted.deps)
+    expect(restarted.log.told).toHaveLength(1)
+    expect(restarted.log.marked).toEqual(['s-1'])
   })
   test('the bell not stored: nothing recorded or marked; the next sweep rings again', async () => {
     let fail = true

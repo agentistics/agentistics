@@ -58,7 +58,8 @@ export interface TaskPatch {
   priority?: TaskPriority
   dueDate?: string
   dueEstimated?: boolean
-  overdueNotice?: { day: string }
+  overdueNotice?: import('./task-model').OverdueNotice
+  dueReason?: import('./task-model').DueReason
   startDate?: string
   labels?: string[]
   type?: string
@@ -313,6 +314,7 @@ function sanitizeTask(raw: unknown): Task | null {
     ...(typeof t.dueDate === 'string' && t.dueDate ? { dueDate: t.dueDate } : {}),
     ...(t.dueEstimated === true && typeof t.dueDate === 'string' && t.dueDate ? { dueEstimated: true } : {}),
     ...(overdueNoticeOf(t.overdueNotice) ? { overdueNotice: overdueNoticeOf(t.overdueNotice)! } : {}),
+    ...(dueReasonOf(t.dueReason) ? { dueReason: dueReasonOf(t.dueReason)! } : {}),
     ...(typeof t.startDate === 'string' && t.startDate ? { startDate: t.startDate } : {}),
     ...(Array.isArray(t.labels)
       ? { labels: t.labels.filter((v): v is string => typeof v === 'string' && v !== '') }
@@ -399,10 +401,23 @@ function str(v: unknown): string | undefined {
   return typeof v === 'string' && v ? v : undefined
 }
 
-/** OVERDUE.REACAO: the sweep's per-day mark, only when shaped like one (the book is a hand-editable file). */
-function overdueNoticeOf(raw: unknown): { day: string } | undefined {
-  const day = (raw as { day?: unknown } | null | undefined)?.day
-  return typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day) ? { day } : undefined
+/** OVERDUE.REACAO: the sweep's per-day marks, only when shaped like one (the book is a hand-editable file). */
+function overdueNoticeOf(raw: unknown): import('./task-model').OverdueNotice | undefined {
+  const r = raw as { day?: unknown; sentDay?: unknown; sentTo?: unknown } | null | undefined
+  const isDay = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
+  const out = {
+    ...(isDay(r?.day) ? { day: r.day } : {}),
+    ...(isDay(r?.sentDay) && typeof r.sentTo === 'string' && r.sentTo ? { sentDay: r.sentDay, sentTo: r.sentTo } : {}),
+  }
+  return Object.keys(out).length ? out : undefined
+}
+
+/** OVERDUE.REACAO: a late day's justification, only when every part is there. */
+function dueReasonOf(raw: unknown): import('./task-model').DueReason | undefined {
+  const r = raw as Partial<Record<'at' | 'reason' | 'from' | 'to' | 'by', unknown>> | null | undefined
+  if (typeof r?.at !== 'string' || !r.at || typeof r.reason !== 'string' || !r.reason) return undefined
+  if (typeof r.from !== 'string' || typeof r.to !== 'string') return undefined
+  return { at: r.at, reason: r.reason, from: r.from, to: r.to, ...(typeof r.by === 'string' && r.by ? { by: r.by } : {}) }
 }
 
 /** A comment with no body says nothing; one with no task belongs to nothing. Both are dropped. */
@@ -513,6 +528,7 @@ function sanitizeSubtask(raw: unknown): Subtask | null {
     ...(str(t.dueDate) ? { dueDate: str(t.dueDate)! } : {}),
     ...(t.dueEstimated === true && str(t.dueDate) ? { dueEstimated: true } : {}),
     ...(overdueNoticeOf(t.overdueNotice) ? { overdueNotice: overdueNoticeOf(t.overdueNotice)! } : {}),
+    ...(dueReasonOf(t.dueReason) ? { dueReason: dueReasonOf(t.dueReason)! } : {}),
     ...(str(t.startDate) ? { startDate: str(t.startDate)! } : {}),
     ...(str(t.startedAt) ? { startedAt: str(t.startedAt)! } : {}),
     ...(str(t.deliveredAt) ? { deliveredAt: str(t.deliveredAt)! } : {}),

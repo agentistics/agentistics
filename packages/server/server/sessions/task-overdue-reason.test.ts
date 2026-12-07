@@ -229,6 +229,96 @@ test("the owner's bell is awaited: a notification that could not be stored leave
   }
 })
 
+test('the entry failing to be written, then a restart: no second send, and the next sweep completes the record', async () => {
+  const out = await run(`
+    ${task('t1', "dueDate: '2020-01-01', status: 'in_progress',")}
+    ${subtask('s1', 't1', "dueDate: '2020-02-02', status: 'in_progress',")}
+    const reaction = await import(${JSON.stringify(join(SESSIONS_DIR, 'overdue-reaction.ts'))})
+    const now = Date.parse('2026-12-06T12:00:00Z')
+    const sent = []
+    /** A server's dependencies, built anew: everything it remembers comes from the board. */
+    const sweep = async () => reaction.sweepOverdue({
+      now, items: await web.overdueItems(),
+      leaderOf: async () => 'lead1',
+      messageLeader: async id => { sent.push(id); return true },
+      notifyOwner: async () => {},
+      deliveredTo: web.overdueDeliveredTo, stampSent: web.stampOverdueSent, unstamped: new Map(),
+      record: web.recordOverdueReaction, mark: web.markOverdueReaction,
+    })
+    const real = web.overdueRecordWriters.event
+    web.overdueRecordWriters.event = async () => { throw new Error('disk') }
+    const first = (await sweep()).length
+    const between = (await store.read()).subtasks[0].overdueNotice
+    web.overdueRecordWriters.event = real
+    const second = (await sweep()).map(d => d.to)
+    const third = (await sweep()).length
+    const book = await store.read()
+    console.log(JSON.stringify({
+      first, between, second, third, sent: sent.length,
+      events: book.events.filter(e => e.kind === 'overdue').length,
+      comments: book.comments.filter(c => c.author === 'agentistics').length,
+      marked: [book.tasks[0].overdueNotice, book.subtasks[0].overdueNotice],
+    }))
+  `)
+  expect(out).toEqual({
+    first: 0, between: { sentDay: '2026-12-06', sentTo: 'lead1' }, second: ['lead1', 'lead1'], third: 0, sent: 2,
+    events: 2, comments: 2, marked: [{ day: '2026-12-06' }, { day: '2026-12-06' }],
+  })
+})
+
+for (const kind of ['task', 'subtask'] as const) {
+  for (const broken of [['comment'], ['event'], ['event', 'comment']]) {
+    test(`a late ${kind}'s day moves WITH its reason even when the ${broken.join(' and ')} write fails; retrying completes the record once`, async () => {
+      const move = kind === 'task'
+        ? `await web.editTask('t1', { dueDate: '2030-01-01', reason: 'vendor slipped' }, {})`
+        : `(await web.patchSubtask('s1', { dueDate: '2030-01-01', reason: 'vendor slipped' }, ${G})).ok`
+      const out = await run(`
+        ${task('t1', kind === 'task' ? "dueDate: '2020-01-01'," : '')}
+        ${kind === 'subtask' ? subtask('s1', 't1', "dueDate: '2020-01-01', status: 'in_progress',") : ''}
+        const writers = web.overdueRecordWriters
+        const real = { ...writers }
+        for (const name of ${JSON.stringify(broken)}) writers[name] = async () => { throw new Error('disk') }
+        const ok = ${move}
+        const snapshot = async () => {
+          const book = await store.read()
+          const row = ${kind === 'task' ? 'book.tasks[0]' : 'book.subtasks[0]'}
+          return {
+            due: row.dueDate, why: row.dueReason && [row.dueReason.from, row.dueReason.to, row.dueReason.reason],
+            events: book.events.filter(e => e.kind === 'overdue').length,
+            comments: book.comments.filter(c => c.body.includes('vendor slipped')).length,
+          }
+        }
+        const after = await snapshot()
+        Object.assign(writers, real)
+        const retried = ${move};
+        ;${move}
+        console.log(JSON.stringify({ ok, after, retried, done: await snapshot() }))
+      `)
+      const stored = { due: '2030-01-01', why: ['2020-01-01', '2030-01-01', 'vendor slipped'] }
+      expect(out).toEqual({
+        ok: true,
+        after: { ...stored, events: broken.includes('event') ? 0 : 1, comments: broken.includes('comment') ? 0 : 1 },
+        retried: true,
+        done: { ...stored, events: 1, comments: 1 },
+      })
+    })
+  }
+}
+
+test('without a fleet-door override the overdue reaction sends through the REAL runFleetAction', async () => {
+  const out = await run(`
+    const runner = await import(${JSON.stringify(join(SESSIONS_DIR, 'retire-runner.ts'))})
+    const fleet = await import(${JSON.stringify(join(SESSIONS_DIR, 'fleet-web.ts'))})
+    const stand = async () => ({ ok: true })
+    console.log(JSON.stringify({
+      production: (await runner.overdueSender()) === fleet.runFleetAction,
+      overridden: (await runner.overdueSender(stand)) === stand,
+    }))
+    process.exit(0)
+  `)
+  expect(out).toEqual({ production: true, overridden: true })
+})
+
 test('the sweep helpers: list the late items, record the reaction, mark it once per day', async () => {
   const out = await run(`
     ${task('t1', "dueDate: '2020-01-01', status: 'in_progress',")}
