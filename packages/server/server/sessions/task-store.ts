@@ -414,10 +414,14 @@ function overdueNoticeOf(raw: unknown): import('./task-model').OverdueNotice | u
 
 /** OVERDUE.REACAO: a late day's justification, only when every part is there. */
 function dueReasonOf(raw: unknown): import('./task-model').DueReason | undefined {
-  const r = raw as Partial<Record<'at' | 'reason' | 'from' | 'to' | 'by', unknown>> | null | undefined
+  const r = raw as Partial<Record<'at' | 'reason' | 'from' | 'to' | 'requested' | 'by', unknown>> | null | undefined
   if (typeof r?.at !== 'string' || !r.at || typeof r.reason !== 'string' || !r.reason) return undefined
   if (typeof r.from !== 'string' || typeof r.to !== 'string') return undefined
-  return { at: r.at, reason: r.reason, from: r.from, to: r.to, ...(typeof r.by === 'string' && r.by ? { by: r.by } : {}) }
+  return {
+    at: r.at, reason: r.reason, from: r.from, to: r.to,
+    ...(typeof r.requested === 'string' ? { requested: r.requested } : {}),
+    ...(typeof r.by === 'string' && r.by ? { by: r.by } : {}),
+  }
 }
 
 /** A comment with no body says nothing; one with no task belongs to nothing. Both are dropped. */

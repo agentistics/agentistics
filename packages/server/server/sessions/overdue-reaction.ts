@@ -15,7 +15,8 @@
  * happened: right after a delivery the item is stamped (`sentDay`/`sentTo`, durable, so a restart reads it) and each
  * record is written only when the day does not hold it yet.
  * ACCEPTED LIMIT: when that stamp itself cannot be written, only this process remembers the delivery (`unstamped`), so a
- * restart before the record lands may send it ONCE more.
+ * restart before the record lands may send it again: at most one extra notice per such failure episode (stamp write
+ * failing, then a restart), not a cap over repeated episodes.
  *
  * This module does no IO: the planner is pure and `sweepOverdue` acts through what it is handed (wiring: `retire-runner.ts`).
  */

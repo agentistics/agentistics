@@ -305,6 +305,50 @@ for (const kind of ['task', 'subtask'] as const) {
   }
 }
 
+for (const kind of ['task', 'subtask'] as const) {
+  for (const broken of ['comment', 'event']) {
+    for (const retry of ['the same clear', 'the estimated day']) {
+      test(`a session clears a late ${kind}'s day, the ${broken} write fails, and retrying ${retry} records it once`, async () => {
+        const row = kind === 'task' ? 'book.tasks[0]' : 'book.subtasks[0]'
+        const out = await run(`
+          ${task('t1', kind === 'task' ? "dueDate: '2020-01-01'," : '')}
+          ${kind === 'subtask' ? subtask('s1', 't1', "dueDate: '2020-01-01', status: 'in_progress',") : ''}
+          const move = async dueDate => {
+            const patch = { dueDate, reason: 'vendor slipped', bySession: true }
+            return ${kind === 'task' ? "await web.editTask('t1', patch, {})" : `(await web.patchSubtask('s1', patch, ${G})).ok`}
+          }
+          const writers = web.overdueRecordWriters
+          const real = { ...writers }
+          writers['${broken}'] = async () => { throw new Error('disk') }
+          const ok = await move('')
+          const snapshot = async () => {
+            const book = await store.read()
+            return {
+              due: ${row}.dueDate, to: ${row}.dueReason?.to, requested: ${row}.dueReason?.requested,
+              events: book.events.filter(e => e.kind === 'overdue').length,
+              comments: book.comments.filter(c => c.body.includes('vendor slipped')).length,
+            }
+          }
+          const after = await snapshot()
+          Object.assign(writers, real)
+          const again = ${retry === 'the same clear' ? "''" : 'after.due'}
+          const retried = await move(again)
+          await move(again)
+          console.log(JSON.stringify({ ok, after, retried, done: await snapshot() }))
+        `) as { ok: boolean; retried: boolean; after: Record<string, unknown>; done: Record<string, unknown> }
+        expect(out.ok).toBe(true)
+        expect(out.retried).toBe(true)
+        expect(out.after).toMatchObject({
+          to: out.after.due, requested: '',
+          events: broken === 'event' ? 0 : 1, comments: broken === 'comment' ? 0 : 1,
+        })
+        expect(out.after.due).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+        expect(out.done).toMatchObject({ to: out.after.due, events: 1, comments: 1 })
+      })
+    }
+  }
+}
+
 test('without a fleet-door override the overdue reaction sends through the REAL runFleetAction', async () => {
   const out = await run(`
     const runner = await import(${JSON.stringify(join(SESSIONS_DIR, 'retire-runner.ts'))})

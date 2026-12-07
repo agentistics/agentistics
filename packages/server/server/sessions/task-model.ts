@@ -433,7 +433,10 @@ export interface DueReason {
   at: string
   reason: string
   from: string
+  /** The day actually STORED (the server's estimate when a session cleared the date). */
   to: string
+  /** The day the caller asked for (`''` = clear), so a retry of the same request is recognised. */
+  requested?: string
   by?: string
 }
 

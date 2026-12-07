@@ -603,7 +603,7 @@ export async function editTask(
       before = current
       needsReason = dueChangeNeedsReason(current, { dueDate: patch.dueDate, reason: patch.reason }, Date.now())
       // The store applies `columns` after this gate: the reason lands in the SAME write as the new day.
-      moved = dueReasonFor(current, patch, patch.actor?.trim() || 'you')
+      moved = dueReasonFor(current, patch, columns.dueDate, patch.actor?.trim() || 'you')
       if (moved) columns.dueReason = moved
       return needsReason
     },
@@ -636,19 +636,26 @@ export const overdueRecordWriters = {
   },
 }
 
-/** What this write must keep about a LATE day it moves (or clears); `undefined` when it moves none. */
-function dueReasonFor(current: { dueDate?: string; status: string; dueEstimated?: boolean }, patch: { dueDate?: string; reason?: string }, by: string): DueReason | undefined {
+/**
+ * What this write must keep about a LATE day it moves (or clears); `undefined` when it moves none. `stored` is the day
+ * this write actually saves, which differs from the asked one when the server estimates it.
+ */
+function dueReasonFor(current: { dueDate?: string; status: string; dueEstimated?: boolean }, patch: { dueDate?: string; reason?: string }, stored: string | undefined, by: string): DueReason | undefined {
   const why = patch.reason?.trim()
-  const to = patch.dueDate?.trim()
-  if (!why || to === undefined || to === (current.dueDate ?? '') || !isOverdue(current, Date.now())) return undefined
-  return { at: new Date().toISOString(), reason: why, from: current.dueDate ?? '', to, by }
+  const requested = patch.dueDate?.trim()
+  if (!why || requested === undefined || requested === (current.dueDate ?? '') || !isOverdue(current, Date.now())) return undefined
+  return { at: new Date().toISOString(), reason: why, from: current.dueDate ?? '', to: stored?.trim() ?? requested, requested, by }
 }
 
-/** A RETRY of an already-applied move (same day, with a reason): the stored justification, to complete its record from. */
-function unrecordedDueMove(before: { dueDate?: string; dueReason?: DueReason }, patch: { dueDate?: string; reason?: string }): DueReason | undefined {
-  const to = patch.dueDate?.trim()
-  if (!patch.reason?.trim() || to === undefined || to !== (before.dueDate ?? '')) return undefined
-  return before.dueReason?.to === to ? before.dueReason : undefined
+/**
+ * A RETRY of an already-applied move (the same request, or the day it stored, with the same reason): the stored
+ * justification, to complete its record from.
+ */
+function unrecordedDueMove(before: { dueReason?: DueReason }, patch: { dueDate?: string; reason?: string }): DueReason | undefined {
+  const last = before.dueReason
+  const asked = patch.dueDate?.trim()
+  if (!last || asked === undefined || patch.reason?.trim() !== last.reason) return undefined
+  return asked === last.to || asked === last.requested ? last : undefined
 }
 
 /**
@@ -1653,7 +1660,7 @@ async function patchSubtaskInner(subtaskId: string, guard: GuardContext, patch: 
     const standingDue = patch.dueDate !== undefined ? patch.dueDate.trim() : current.dueDate
     const estimated = needsEstimate({ bySession: patch.bySession === true, dueDate: standingDue || undefined, closed: isClosedStatus(status) }) ? estimatedDue() : undefined
     applied = { prior: current, status, startsNow, ...(estimated ? { estimated } : {}) }
-    moved = dueReasonFor(current, patch, 'you')
+    moved = dueReasonFor(current, patch, estimated ?? patch.dueDate, 'you')
     const triage = settleTriage(current.triage, { priority: patch.priority !== undefined, dueDate: patch.dueDate !== undefined && !!patch.dueDate.trim() })
     return {
       ...current,
