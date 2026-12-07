@@ -27,7 +27,8 @@ export const CRONO_TEXT = {
   dayHeadOther: { pt: 'Dia · tarefa e subtarefas', en: 'Day · task and subtasks' },
   noDate: { pt: 'sem data · fica na fila', en: 'no date · stays in queue' },
   expected: { pt: 'previsto', en: 'expected' },
-  footWeek: { pt: 'Barras = datas reais de início e entrega. Subtarefa sem data não vira barra: fica marcada na coluna de hoje como “sem data”.', en: 'Bars = real start and delivery dates. A subtask with no date gets no bar: it is marked on today’s column as “no date”.' },
+  dueChip: { pt: (day: string, estimated: boolean) => `prazo ${day}${estimated ? ' · estimado' : ''}`, en: (day: string, estimated: boolean) => `due ${day}${estimated ? ' · estimated' : ''}` },
+  footWeek: { pt: 'Barras = datas reais de início e entrega. Subtarefa sem início não vira barra: fica marcada na coluna de hoje com o prazo, ou como “sem data”.', en: 'Bars = real start and delivery dates. A subtask with no start gets no bar: it is marked on today’s column with its due day, or as “no date”.' },
   footDay: { pt: 'Cada linha é uma peça com atividade hoje. Sem horário real, aparece só o chip “sem horário” — nunca um bloco de dia inteiro.', en: 'Each row is a piece with activity today. With no real time only the “no time” chip shows — never a whole-day block.' },
   footDayOther: { pt: 'Cada linha é uma peça com atividade neste dia. Sem horário real, aparece só o chip “sem horário” — nunca um bloco de dia inteiro.', en: 'Each row is a piece with activity that day. With no real time only the “no time” chip shows — never a whole-day block.' },
   leftOut: { pt: (n: number, today: boolean) => `${n} ${n === 1 ? 'peça sem atividade' : 'peças sem atividade'} ${today ? 'hoje' : 'neste dia'} ${n === 1 ? 'fica fora' : 'ficam fora'}.`, en: (n: number, today: boolean) => `${n} ${n === 1 ? 'piece' : 'pieces'} with no activity ${today ? 'today' : 'that day'} left out.` },
@@ -46,6 +47,13 @@ interface Props {
 }
 
 const calc = (units: number, extra = '') => `calc(var(--DW) * ${units}${extra})`
+
+/** What the week says for a piece with no bar: its due day (a start is what it lacks, not a date), else "no date". */
+function weekChip(p: CalPiece, pt: boolean): { kind: 'due' | 'no-date'; text: string } {
+  if (!p.dueDate) return { kind: 'no-date', text: pick(CRONO_TEXT.noDate, pt) }
+  const day = p.dueDate.includes('T') ? brtDay(Date.parse(p.dueDate)) : p.dueDate
+  return { kind: 'due', text: (pt ? CRONO_TEXT.dueChip.pt : CRONO_TEXT.dueChip.en)(`${day.slice(8, 10)}/${day.slice(5, 7)}`, p.dueEstimated === true) }
+}
 
 export function CronogramaTree({ mode, anchor, nowMs, pieces, pt, selected, onOpenPiece }: Props) {
   const [collapsed, toggle] = useCronogramaCollapsed()
@@ -164,6 +172,7 @@ function Row({ r, axis, nowMs, pt, folded, onFold, selected, onOpenPiece, todayI
     guides.push(<span key={i} className="crono-g" data-g={i < d - 1 ? (r.guides[i] === 'line' ? 'line' : 'none') : r.last ? 'elb' : 'tee'} />)
   }
   const openable = n.kind === 'sub' && p
+  const chip = !span && n.kind === 'sub' && p && !done ? (W ? weekChip(p, pt) : { kind: 'no-date', text: pick(TEXT.noTime, pt) }) : null
   return (
     <div className="crono-row" data-cal-row={n.id} data-kind={n.kind} data-done={done ? '' : undefined} data-cal-piece-row={p?.key}>
       <div className="crono-lc">
@@ -175,8 +184,8 @@ function Row({ r, axis, nowMs, pt, folded, onFold, selected, onOpenPiece, todayI
       <div className="crono-track" style={{ width: calc(axis.units) }}>
         {weekend.map(i => <div key={i} className="crono-wk" style={{ left: calc(i), width: calc(1) }} />)}
         {span ? <BarFor r={r} span={span} axis={axis} nowMs={nowMs} pt={pt} prog={prog} selected={selected} onOpenPiece={onOpenPiece} />
-          : n.kind === 'sub' && p && !isDelivered(p) ? (
-            <span className="crono-semw" data-cal-semw><span className="crono-sem" data-cal-chip="no-date" style={{ marginLeft: W ? (todayIn ? calc(todayUnits, ' + 6px') : '6px') : '8px' }}>{pick(W ? CRONO_TEXT.noDate : TEXT.noTime, pt)}</span></span>
+          : chip ? (
+            <span className="crono-semw" data-cal-semw><span className="crono-sem" data-cal-chip={chip.kind} style={{ marginLeft: W ? (todayIn ? calc(todayUnits, ' + 6px') : '6px') : '8px' }}>{chip.text}</span></span>
           ) : null}
       </div>
     </div>
