@@ -64,8 +64,14 @@ Still behind `docker-env`, and only when `decideEnvBackend` answers `docker` (a 
   root pid (tmux pane, or `structured/<id>/relay.pid`); otherwise the run gets throwaway volumes, removed after.
 - **Volumes** are proven ours (`volume-identity.ts`): no such name before, our labels + fresh `CreatedAt` after, a
   marker at the root read back. A pre-existing name ⇒ `volume_preexistente`; foreign labels ⇒ `volume_nao_nosso`.
-- **Kill**: `docker kill --signal TERM`, 10 s, `docker kill`. The TTL is also applied inside (`timeout`), so a dead
-  launcher still ends the command. A disk watchdog (15 s) stops a command over its ceiling and says the overshoot.
+- **Credential files of the worktree** (`masks.ts`): untracked and ignored ones are hidden (a file reads as empty,
+  `.ssh/` and `.aws/` as empty folders). A committed key stays visible inside the container: it is repo content, the
+  same anyone who clones the repo gets.
+- **Kill**: `docker kill --signal TERM`, 8 s, `docker kill`, then `docker rm -f`. SIGTERM, SIGINT and SIGHUP are
+  caught before the first container exists (`signal-latch.ts`), so one created and never started is removed too, and
+  `agentop heavy --term-grace` lets the launcher finish that cleanup. The TTL is also applied inside (`timeout`), so
+  a launcher killed with SIGKILL still ends the command. A disk watchdog (15 s) stops a command over its ceiling and
+  says the overshoot.
 - **`agentop env install`** (`env-install.ts`): download with `--ignore-scripts` through the egress proxy
   (`egress-proxy.ts`, CONNECT :443 to allowed registries, every resolved address public and not the host's), worktree
   read-only, then the lifecycle scripts offline. Ledger: `<dataDir>/docker/ledger.json`.

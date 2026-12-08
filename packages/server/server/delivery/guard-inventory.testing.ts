@@ -109,8 +109,12 @@ export interface ReachInventory { base: string; writers: Record<string, string[]
  * Capability-bearing modules added (fs / child_process): docker-cli, docker-run, egress-proxy, env-install, ledger,
  * session-proof (reads /proc only), staging; helper importers: docker-run, env-install. Fixtures, fakes and live proofs
  * are `*.testing.ts` and stay outside the inventory. The ceiling stays shrink-only from here.
+ *
+ * DOCKER S2 signal-cleanup (2026-12-08, same task): REPLACED digests, no new site (one fewer). `cli-run.ts` — the
+ * `agentop heavy` re-entry spawn now passes `--term-grace`. `docker-env/docker-run.ts` — the env-file, exec-dir and
+ * run calls moved inside the functions that remove the container on every exit path. Reach growth: none.
  */
-export const R3_INVENTORY_DIGEST = 'cc039e9cb764b49faa1e8ba62d9ee9a607931e8746d3549505ce19df3fd8e094'
+export const R3_INVENTORY_DIGEST = 'fbc367aa0c57f8721d9ff40d48c090c306230c9d697a133fa6947178ebe6d93d'
 export function r3Inventory(): ReachInventory {
   const text = readFileSync(join(import.meta.dir, 'guard-inventory-r3.fixture.json'), 'utf8')
   if (digest(text) !== R3_INVENTORY_DIGEST) throw new Error('Historical guard inventory changed: the S2a r3 ceiling is pinned; a writer or a book reference may disappear, never be added')
