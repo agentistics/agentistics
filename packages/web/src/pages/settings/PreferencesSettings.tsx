@@ -32,6 +32,7 @@ function seedDraft(ctx: AppContext): PrefsDraft {
   return {
     lang: ctx.lang,
     theme: ctx.theme,
+    cursors: ctx.cursors,
     currency: ctx.currency,
     cardOrder: [...ctx.cardOrder],
     cardPrecision: { ...ctx.cardPrecision },
@@ -148,6 +149,22 @@ export default function PreferencesSettings() {
               value={draft.lang}
               onChange={v => set('lang', v)}
             />
+          </div>
+        </div>
+        <div>
+          <div style={{ fontSize: 11, color: 'var(--text-tertiary)', fontWeight: 600, marginBottom: 5, letterSpacing: '0.04em', textTransform: 'uppercase' }}>{pt ? 'Cursor do mouse' : 'Mouse cursor'}</div>
+          <TabSelect
+            options={[
+              { value: 'on', label: 'agentistics' },
+              { value: 'off', label: pt ? 'Do sistema' : 'System' },
+            ]}
+            value={draft.cursors ? 'on' : 'off'}
+            onChange={v => set('cursors', v === 'on')}
+          />
+          <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 5 }}>
+            {pt
+              ? 'A seta e a mãozinha laranja do agentistics, ou os cursores do seu próprio sistema. Vale só neste painel; o app do terminal não tem cursor.'
+              : 'The agentistics orange arrow and hand, or your own system’s cursors. This dashboard only; the terminal app has no cursor.'}
           </div>
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
