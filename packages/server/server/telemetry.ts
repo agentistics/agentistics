@@ -158,7 +158,7 @@ export async function sendByeTelemetry(options: ByeOptions = {}): Promise<boolea
 
 export interface UsageOptions {
   dataDir?: string; tmpDir?: string; env?: NodeJS.ProcessEnv; isCompiled?: boolean
-  preferences?: () => Promise<{ telemetryEnabled?: boolean; usageNoticeSeenAt?: string }>
+  preferences?: () => Promise<{ telemetryEnabled?: boolean; usageApprovedAt?: string }>
   now?: () => Date; fetchFn?: typeof fetch; version?: string; log?: (line: string) => void; statePath?: string
 }
 export interface UsageTelemetry extends UsageControls {
@@ -201,7 +201,8 @@ export function createUsageTelemetry(options: UsageOptions = {}): UsageTelemetry
   }
   async function enabled() {
     const p = await prefs()
-    const on = p.telemetryEnabled !== false && typeof p.usageNoticeSeenAt === 'string' && Number.isFinite(Date.parse(p.usageNoticeSeenAt)) && Date.parse(p.usageNoticeSeenAt) <= clock().getTime()
+    // OFF until the person said yes in the consent modal: a notice merely painted by an older version is not an approval.
+    const on = p.telemetryEnabled !== false && typeof p.usageApprovedAt === 'string' && Number.isFinite(Date.parse(p.usageApprovedAt)) && Date.parse(p.usageApprovedAt) <= clock().getTime()
       && shouldSendTelemetry({ env, isCompiled: options.isCompiled ?? runningCompiledBinary(), dataDir: dir, tmpDir: options.tmpDir ?? tmpdir() })
     if (!on) await discard()
     return on
@@ -211,8 +212,8 @@ export function createUsageTelemetry(options: UsageOptions = {}): UsageTelemetry
   // A closed day already sent can become pending again: a late harness capture drops `sent` (`addUsageHarness`), and
   // it is resent on purpose, since the receiver replaces `(day, id)` and the newer figures correct the day.
   const pendingDays =(days: UsageDays) => Object.keys(days).filter(d => d < utcDay(clock()) && !days[d]!.sent).sort()
-  /** Nothing leaves on the day the notice was seen, closed or partial. */
-  const mayUpload = async () => await enabled() && utcDay(new Date((await prefs()).usageNoticeSeenAt!)) < utcDay(clock())
+  /** Nothing leaves on the day of the approval, closed or partial. */
+  const mayUpload = async () => await enabled() && utcDay(new Date((await prefs()).usageApprovedAt!)) < utcDay(clock())
   /** `null` when the receiver accepted it, else a fixed category: never the body, the id, a URL or the error's own words. */
   const post = async (body: UsagePayload): Promise<string | null> => {
     try {
@@ -227,7 +228,7 @@ export function createUsageTelemetry(options: UsageOptions = {}): UsageTelemetry
       return serial(async () => {
         if (!await enabled()) return
         const days = await load()
-        addUsageHarness(days, sessions, Date.parse((await prefs()).usageNoticeSeenAt!), clock().getTime(), s => createHash('sha256').update(s).digest('hex'))
+        addUsageHarness(days, sessions, Date.parse((await prefs()).usageApprovedAt!), clock().getTime(), s => createHash('sha256').update(s).digest('hex'))
         if (Object.keys(days).length) await save(days)
       })
     },

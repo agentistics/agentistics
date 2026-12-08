@@ -4,7 +4,7 @@ import type { FeatureName, UsageControls, UsageSurface } from '@agentistics/core
 
 export interface TelemetryRoutePreferences {
   read(): Promise<{ telemetryEnabled?: boolean }>
-  update(mutate: (p: { usageNoticeSeenAt?: string }) => { usageNoticeSeenAt: string } | undefined): Promise<unknown>
+  update(mutate: (p: { usageApprovedAt?: string }) => { usageApprovedAt: string } | undefined): Promise<unknown>
 }
 
 export function createTelemetryUsageRoute(store: UsageControls, preferences: TelemetryRoutePreferences) {
@@ -13,8 +13,9 @@ export function createTelemetryUsageRoute(store: UsageControls, preferences: Tel
     const json = (value: unknown, status = 200) => Response.json(value, { status, headers: { 'cache-control': 'no-store' } })
     try {
       if (path === '/api/telemetry/usage' && req.method === 'GET') return json({ pending: await store.preview(), preferences: { telemetryEnabled: (await preferences.read()).telemetryEnabled !== false } })
-      if (path === '/api/telemetry/notice' && req.method === 'POST') {
-        await preferences.update(p => p.usageNoticeSeenAt ? undefined : { usageNoticeSeenAt: new Date().toISOString() })
+      // The person's explicit "yes". A new path on purpose: an older cached bundle still posts `/notice` on paint.
+      if (path === '/api/telemetry/approve' && req.method === 'POST') {
+        await preferences.update(p => p.usageApprovedAt ? undefined : { usageApprovedAt: new Date().toISOString() })
         return json({ ok: true })
       }
       if (path === '/api/telemetry/rotate' && req.method === 'POST') { await store.rotate(); return json({ ok: true }) }

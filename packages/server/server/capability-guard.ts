@@ -17,7 +17,7 @@ import { CAPS, type Capabilities } from './exposure'
 const EXACT: ReadonlyMap<string, keyof Capabilities> = new Map<string, keyof Capabilities>([
   ['/api/telemetry/usage', 'localTranscripts'],
   ['/api/telemetry/track', 'localTranscripts'],
-  ['/api/telemetry/notice', 'localTranscripts'],
+  ['/api/telemetry/approve', 'localTranscripts'],
   ['/api/telemetry/rotate', 'localTranscripts'],
   ['/api/telemetry/erase', 'localTranscripts'],
   ['/api/exec', 'localShell'],

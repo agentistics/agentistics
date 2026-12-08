@@ -42,6 +42,13 @@ export const RELEASES: Record<string, ReleaseNotes> = {
       },
     ],
   },
+  '2.256.1': {
+    features: [],
+    fixes: [{
+      pt: 'O aviso de telemetria não é mais um pop-up no canto: uma única janela pergunta uma vez, e nada a mais é enviado até você dizer sim.',
+      en: 'The telemetry notice is no longer a corner pop-up: a single window asks once, and nothing extra is sent until you say yes.',
+    }],
+  },
   '2.256.0': {
     features: [{
       pt: 'Hermes funciona de primeira pela tela: instalar, conectar um provedor de IA e começar a conversar.',

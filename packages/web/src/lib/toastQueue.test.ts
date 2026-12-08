@@ -1,13 +1,20 @@
 import { expect, test } from 'bun:test'
 import { emptyToastQueue, enqueueToasts, removeToast, SUMMARY_ID } from './toastQueue'
-import type { AppNotification } from './notifications'
+import { NOTIFICATION_TEXT, readNotifications, refreshNotifications, type AppNotification } from './notifications'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 const note = (id: number, type: AppNotification['type'] = 'info'): AppNotification => ({ id: String(id), type, title: `News ${id}`, ts: id, read: false })
-test('the privacy disclosure stays visible through bursts and autonomous backlog', () => {
-  const notice = { ...note(99), code: 'telemetry.first_use' }
-  for (const away of [false, true]) {
-    const q = enqueueToasts(emptyToastQueue(), [notice, ...Array.from({ length: 20 }, (_, i) => note(i))], 100, away)
-    expect(q.items.some(n => n.id === notice.id)).toBe(true)
-  }
+// The usage notice is a modal now: a row an older version left in the history reaches neither the bell nor a toast.
+test('the retired telemetry notice never reaches the bell or the toasts', async () => {
+  const real = globalThis.fetch
+  globalThis.fetch = (async () => Response.json([{ ...note(99), code: 'telemetry.first_use' }, note(1)])) as unknown as typeof fetch
+  try {
+    await refreshNotifications()
+    expect(readNotifications().map(n => n.id)).toEqual(['1'])
+  } finally { globalThis.fetch = real }
+  expect(NOTIFICATION_TEXT['telemetry.first_use']).toBeUndefined()
+  for (const file of ['./toastQueue.ts', '../components/NotificationToasts.tsx'])
+    expect(readFileSync(join(import.meta.dir, file), 'utf8').toLowerCase()).not.toContain('telemetry')
 })
 test('one new notification keeps the normal toast', () => {
   const q = enqueueToasts(emptyToastQueue(), [note(1)], 100, false)
