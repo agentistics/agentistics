@@ -68,7 +68,7 @@ import { MagnifierLayer } from './components/a11y/MagnifierLayer'
 import { HideLensesButton } from './components/a11y/HideLensesButton'
 import { MagnifierButton } from './components/a11y/MagnifierButton'
 import { NotificationBell } from './components/NotificationBell'
-import { CloudAsideBlock, CloudChip } from './components/cloud/CloudChrome'
+import { CloudChip } from './components/cloud/CloudChrome'
 import { Cloud as CloudIcon } from 'lucide-react'
 import { CloudBanners } from './components/cloud/CloudBanners'
 import { CloudHost } from './components/cloud/CloudDialogs'
@@ -112,6 +112,8 @@ import { UsageConsent } from './components/UsageConsentModal'
 import { resolveArchiveChoice } from './lib/archive'
 import { useEngineCaps } from './hooks/useEngineCaps'
 import { visibleSettingsSections } from './lib/settingsSections'
+import { cloudCopy, filterExtraWidth, isPlainChrome as hostPlainChrome, keepFoot } from './lib/cloudSlot'
+import { AsideFootBlock } from './components/CloudSlotParts'
 import { AreaTree } from './components/nav/AreaTree'
 import { isSessionsWorkspace } from './lib/appAreas'
 import { AREA_RAIL_W, AreaRail } from './components/nav/AreaRail'
@@ -626,7 +628,7 @@ function SideNav({
   const footer = (
     <div style={{ paddingTop: 10, marginTop: 6, borderTop: '1px solid var(--border)' }}>
       {/* The labelled "Uso dos planos" pill (CONTAS.AGENDA-SALVAR r4 · N1) sits above the icon row; collapsed, it is the row's last icon. */}
-      {!collapsed && <div style={{ marginBottom: 8 }}><PlanUsageFootButton lang={pt ? 'pt' : 'en'} collapsed={false} footBtn={footBtn} /></div>}
+      {!collapsed && keepFoot('plan-usage') && <div style={{ marginBottom: 8 }}><PlanUsageFootButton lang={pt ? 'pt' : 'en'} collapsed={false} footBtn={footBtn} /></div>}
       {/* Row B — config actions (theme · language · export · usage), evenly spaced. Settings lives in the area tree. */}
       <div style={{ display: 'flex', flexDirection: collapsed ? 'column' : 'row', alignItems: 'center', gap: 6 }}>
         <CollapsedTip label={pt ? 'Tema' : 'Theme'} show={collapsed}>
@@ -643,15 +645,16 @@ function SideNav({
             <Globe size={14} />{!collapsed && (pt ? 'PT' : 'EN')}
           </button>
         </CollapsedTip>
-        <CollapsedTip label={pt ? 'Exportar' : 'Export'} show={collapsed}>
+        {keepFoot('pdf') && <CollapsedTip label={pt ? 'Exportar' : 'Export'} show={collapsed}>
           <button onClick={onExport} aria-label={pt ? 'Exportar relatório PDF' : 'Export PDF report'} title={collapsed ? undefined : (pt ? 'Exportar relatório PDF' : 'Export PDF report')}
             style={{ ...footBtn, width: collapsed ? 34 : 'auto', flex: collapsed ? undefined : 1, borderColor: 'var(--anthropic-orange)50', color: 'var(--anthropic-orange)', background: 'var(--anthropic-orange-dim)' }}>
             <FileDown size={15} />{!collapsed && <span style={{ fontSize: 11, marginLeft: 4 }}>PDF</span>}
           </button>
-        </CollapsedTip>
-        {collapsed && <PlanUsageFootButton lang={pt ? 'pt' : 'en'} collapsed footBtn={footBtn} />}
+        </CollapsedTip>}
+        {collapsed && keepFoot('plan-usage') && <PlanUsageFootButton lang={pt ? 'pt' : 'en'} collapsed footBtn={footBtn} />}
       </div>
-      <CloudAsideBlock lang={pt ? 'pt' : 'en'} collapsed={collapsed} />
+      {/* An optional host slot may own this block (lib/cloudSlot.ts); the app's own otherwise. */}
+      <AsideFootBlock lang={pt ? 'pt' : 'en'} collapsed={collapsed} />
     </div>
   )
   return (
@@ -878,6 +881,8 @@ export default function AppLayout() {
   }, [location.pathname])
   // Pages that render their OWN filter bar(s) and must not get the header's as well. `/custom`
   // embeds one; `/compare?mode=filter` owns two, and three bars on one screen is not a page.
+  // A page an optional host slot adds where the metric filters and totals act on nothing: no filter strip. Never locally.
+  const isPlainChrome = hostPlainChrome(location.pathname)
   const isCustomPage =
     location.pathname === '/custom'
     || (location.pathname === '/compare' && new URLSearchParams(location.search).get('mode') === 'filter')
@@ -2383,7 +2388,7 @@ export default function AppLayout() {
    * and on a machine with no billing set up, and reserving room for a control that is not on screen
    * compacts a bar that would have fitted.
    */
-  const stripExtra = (billingReady.ready && planBasis.basis !== null) ? COST_BASIS_W : 0
+  const stripExtra = ((billingReady.ready && planBasis.basis !== null) ? COST_BASIS_W : 0) + filterExtraWidth()
   // The SESSIONS strip mounts no inline `FiltersBar` of its own to centre or squeeze any more (see
   // `sessionTopBar`'s Filtros tab), so `filterSlotEl` is never set there and `filterSlotW` is
   // already 0 on that route — `stripPadding(0, …)` answers 0 on its own, which is what makes a
@@ -3370,7 +3375,7 @@ export default function AppLayout() {
     )
   })()
 
-  const dashboardTopBar = (!inSessionsWorkspace && !isMobile && !isCustomPage) ? (
+  const dashboardTopBar = (!inSessionsWorkspace && !isMobile && !isCustomPage && !isPlainChrome) ? (
     <div style={{
       // Full width, for the reason the sessions strip records: a bar centred in the body's box
       // leaves dead chrome at both ends and pulls the action cluster off the edge it belongs to.
@@ -3480,6 +3485,8 @@ export default function AppLayout() {
           "Connected · last sync" in the aside. */}
       {/* Guarded by this row's own condition — see `dashboardTopBar`. */}
       {!location.pathname.startsWith('/settings') && (() => {
+        // A host page the metric filters do not act on (lib/cloudSlot.ts) gets no totals tab. Never locally.
+        if (isPlainChrome) return null
         return (
           // It hangs from the PAGE PANEL's top edge now, not from the strip: the panel sits
           // `OUTER_GAP` below the strip with a 1px border, and the tab starts right inside that
@@ -3554,9 +3561,9 @@ export default function AppLayout() {
             {/* Description + stats + version — middle */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14, flex: '1 1 200px' }}>
               <p style={{ fontSize: '0.875rem', color: 'var(--text-secondary)', lineHeight: 1.7, margin: 0 }}>
-                {lang === 'pt'
+                {cloudCopy('footer.history', lang === 'pt' ? 'pt' : 'en') ?? (lang === 'pt'
                   ? 'Seu histórico de trabalho fica nesta máquina. Você pode desligar o uso anônimo nas Preferências.'
-                  : 'Your work history stays on this machine. You can turn off anonymous usage in Preferences.'}
+                  : 'Your work history stays on this machine. You can turn off anonymous usage in Preferences.')}
               </p>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 {/* Live stats pill */}
@@ -3940,7 +3947,7 @@ export default function AppLayout() {
             (a slim summary row) so it doesn't eat the viewport while scrolling;
             the harness chips sit on their own row above the date/projects/models
             controls. Desktop always shows the full bar. */}
-        {data && !isCustomPage && !isDeliveryCalendarRoute && !inSessionsWorkspace && isMobile && (
+        {data && !isCustomPage && !isPlainChrome && !isDeliveryCalendarRoute && !inSessionsWorkspace && isMobile && (
           <div style={{ borderTop: '1px solid var(--border)', width: '100%', boxSizing: 'border-box' }}>
             {/* Collapsed slim row — visible only when minimized; tap to expand. */}
             {filtersCollapsed && (

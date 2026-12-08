@@ -4,6 +4,7 @@ import { legacyVaultTarget } from './pages/vault/vaultTabs'
 import AppLayout from './App'
 import { CenteredLoader } from './components/CenteredLoader'
 import { bootReleased, useBootHold } from './lib/bootSplash'
+import { gated, hostRoutes, hostSettingsRoutes, routerProps } from './components/CloudSlotParts'
 
 const HomePage = lazy(() => import('./pages/HomePage'))
 const UsageNowPage = lazy(() => import('./pages/usage/UsageNowPage'))
@@ -69,9 +70,10 @@ function PageFallback() {
 
 export default function AppRouter() {
   return (
-    <BrowserRouter>
+    <BrowserRouter {...routerProps()}>
       <Routes>
-        <Route element={<AppLayout />}>
+        {/* `routerProps`/`gated`/`hostRoutes`: an optional host slot's reads (lib/cloudSlot.ts); empty locally. */}
+        <Route element={gated(<AppLayout />)}>
           <Route index element={<Suspense fallback={<PageFallback />}><HomePage /></Suspense>} />
           <Route path="usage" element={<Suspense fallback={<PageFallback />}><UsageNowPage /></Suspense>} />
           <Route path="usage/plan" element={<Suspense fallback={<PageFallback />}><UsagePlanPage /></Suspense>} />
@@ -124,10 +126,12 @@ export default function AppRouter() {
           <Route path="benchmark" element={<Suspense fallback={<PageFallback />}><BenchmarkPage /></Suspense>} />
           <Route path="benchmark/como-funciona" element={<Suspense fallback={<PageFallback />}><BenchmarkHowItWorksPage /></Suspense>} />
           <Route path="export" element={<Suspense fallback={<PageFallback />}><ExportPage /></Suspense>} />
+          {hostRoutes()}
           {/* An engine surface announced for the `rail` placement, mounted as a page (engine-api 1.18). */}
           <Route path="x/:surfaceId" element={<Suspense fallback={<PageFallback />}><EngineSurfacePageRoute /></Suspense>} />
           <Route path="settings" element={<Suspense fallback={<PageFallback />}><SettingsPage /></Suspense>}>
             <Route index element={<Navigate to="preferences" replace />} />
+            {hostSettingsRoutes()}
             <Route path="preferences" element={<Suspense fallback={<PageFallback />}><PreferencesSettings /></Suspense>} />
             <Route path="accessibility" element={<Suspense fallback={<PageFallback />}><AccessibilitySettings /></Suspense>} />
             <Route path="notifications" element={<Suspense fallback={<PageFallback />}><NotificationsSettings /></Suspense>} />
