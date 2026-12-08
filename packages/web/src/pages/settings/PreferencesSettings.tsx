@@ -7,6 +7,7 @@ import { SectionHeader, Divider, TabSelect, PrefRow, Toggle, Checkbox } from './
 import { DEFAULT_CARD_ORDER, type CardId } from '../../lib/cardOrder'
 import ProjectDisksSection from './ProjectDisksSection'
 import { TelemetryPreview } from '../../components/TelemetryPreview'
+import { answerUsageConsent } from '../../lib/usageConsent'
 import { chatActivityStore, sessionTabsStore } from '../../lib/appFlags'
 
 /** One label per `CardId`. Typed as the Record so the build fails if a card is added and this is
@@ -44,7 +45,7 @@ export default function PreferencesSettings() {
   useEffect(() => sessionTabsStore.subscribe(() => setSessionTabsOn(sessionTabsStore.get())), [])
   const [chatActivityOn, setChatActivityOn] = useState(() => chatActivityStore.get())
   useEffect(() => chatActivityStore.subscribe(() => setChatActivityOn(chatActivityStore.get())), [])
-  const [telemetryEnabled, setTelemetryEnabled] = useState(true)
+  const [telemetryEnabled, setTelemetryEnabled] = useState(false)
   const [savingTelemetry, setSavingTelemetry] = useState(false)
   const [privacyResult, setPrivacyResult] = useState('')
   const privacyButton: React.CSSProperties = { padding: '7px 12px', borderRadius: 7, border: '1px solid var(--border)', background: 'transparent', color: 'var(--text-secondary)', font: 'inherit', fontSize: 12, cursor: savingTelemetry ? 'wait' : 'pointer' }
@@ -56,10 +57,11 @@ export default function PreferencesSettings() {
       setPrivacyResult(pt ? (action === 'erase' ? 'Dados enviados apagados. Novo id gerado.' : 'Novo id anônimo gerado.') : (action === 'erase' ? 'Sent data erased. New id generated.' : 'New anonymous id generated.'))
     } catch { setPrivacyResult(pt ? 'Não foi possível concluir. Seu id foi mantido para tentar novamente.' : 'Could not complete. Your id was kept for retry.') } finally { setSavingTelemetry(false) }
   }
-  useEffect(() => { void fetch('/api/preferences').then(r => r.ok ? r.json() : null).then(p => { if (p) setTelemetryEnabled(p.telemetryEnabled !== false) }).catch(() => {}) }, [])
+  // Ticked only when the person actually said yes; ticking it here is that same yes.
+  useEffect(() => { void fetch('/api/preferences').then(r => r.ok ? r.json() : null).then(p => { if (p) setTelemetryEnabled(p.telemetryEnabled !== false && !!p.usageApprovedAt) }).catch(() => {}) }, [])
   async function toggleTelemetry(value: boolean) {
     setSavingTelemetry(true); setTelemetryEnabled(value)
-    try { const r = await fetch('/api/preferences', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ telemetryEnabled: value, telemetryNoticeDismissed: true }) }); if (!r.ok) throw new Error() } catch { setTelemetryEnabled(!value) } finally { setSavingTelemetry(false) }
+    try { if (!await answerUsageConsent(value)) setTelemetryEnabled(!value) } finally { setSavingTelemetry(false) }
   }
   const [draft, setDraft] = useState<PrefsDraft>(() => seedDraft(ctx))
   const pt = draft.lang === 'pt'

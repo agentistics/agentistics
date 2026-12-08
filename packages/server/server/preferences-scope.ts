@@ -31,7 +31,7 @@ export const PREFERENCE_SCOPE = {
   scanRoots: 'host', // filesystem roots the wizard walks
   telemetryEnabled: 'host',
   telemetryNoticeDismissed: 'host',
-  usageNoticeSeenAt: 'host', // set only by the notice route; it switches usage telemetry on
+  usageApprovedAt: 'host', // set only by the approve route; it switches usage telemetry on
   delegation: 'host', // which harnesses a native session may start
   acpHarnesses: 'host', // how the fleet starts sessions
   chatWorkingDir: 'host', // a directory a session runs in

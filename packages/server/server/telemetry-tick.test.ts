@@ -15,7 +15,7 @@ async function setup(answer: () => Response | Promise<Response>) {
   const lines: string[] = [], posts: string[] = []
   const store = createUsageTelemetry({
     dataDir: dir, tmpDir: '/not-this-test-temp', env: {}, isCompiled: true, now: () => now, log: line => lines.push(line),
-    preferences: async () => ({ usageNoticeSeenAt: '2026-12-04T11:00:00Z' }),
+    preferences: async () => ({ usageApprovedAt: '2026-12-04T11:00:00Z' }),
     fetchFn: (async (_url: unknown, init: RequestInit) => { posts.push(String(init.body)); return answer() }) as typeof fetch,
   })
   await store.track('web.rota.inicio', 'web')

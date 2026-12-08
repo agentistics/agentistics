@@ -12,7 +12,7 @@ test('TUI keys in the next five-minute window extend active time without adding 
   const realFetch=globalThis.fetch
   const size={columns:process.stdout.columns,rows:process.stdout.rows}
   let now=new Date('2026-12-01T11:00:00Z')
-  const store=createUsageTelemetry({dataDir:dir,tmpDir:'/not-test-temp',env:{},isCompiled:true,now:()=>now,preferences:async()=>({usageNoticeSeenAt:'2026-12-01T00:00:00Z'})})
+  const store=createUsageTelemetry({dataDir:dir,tmpDir:'/not-test-temp',env:{},isCompiled:true,now:()=>now,preferences:async()=>({usageApprovedAt:'2026-12-01T00:00:00Z'})})
   const pending:Promise<unknown>[]=[]
   const done=async()=>({ok:true,message:''})
   const status={mode:'solo',modeLabel:'solo',version:'1.0.0',sessionView:{grouping:'repo',showClosed:false,showExited:false,showUnfiled:true,showDone:false,onlyActive:true,layout:'list'},services:[{id:'agentistics',label:'agentistics',state:'up',runtimes:[],running:['native'],active:{id:'native',kind:'native',state:'up',available:true,apiUrl:'http://telemetry.invalid:1'},startOptions:[],restartOptions:[],bootOptions:[],stopOptions:[]}]}
