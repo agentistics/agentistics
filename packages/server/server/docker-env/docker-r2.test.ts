@@ -89,6 +89,20 @@ describe('r4 #1 — a host node_modules with content is never hidden by a mount 
 
 describe('r4 #2 — the download never mounts the worktree', () => {
   const slots = nmSlots(['packages/core'])
+  // QA r3 M-C: both doors refuse an `install-download` with no staging — the planner and the runner.
+  test('containerPlan refuses install-download without stagingDir', () => {
+    expect(() => containerPlan({
+      kind: 'install-download', name: 'n', image: BUN.ref, uid: 1000, gid: 1000, memoryBytes: GIB, root: repo, cwd: repo,
+      envFile: join(dir, 'env'), labels: {}, volumes: { scratch: 'sc', nm: 'nm', cache: 'c' }, nm: slots, masks: [],
+      optDir: join(dir, 'opt'), saidaDir: join(dir, 'saida'), ttlSec: 60, argv: ['true'],
+    })).toThrow(/host-generated staging directory/)
+  })
+  test('runInDocker refuses install-download without stagingDir: no container is created', async () => {
+    const r = await runInDocker({ command: ['true'], cwd: repo, ttlSec: 60, dataDir: data, env: env(), kind: 'install-download', memAvailable: () => 10 * GIB, memTotal: () => 12 * GIB, log: () => {} })
+    expect(r).toMatchObject({ ran: false, fallback: false, code: 4 })
+    expect((r as any).reason).toMatch(/install_exige_arquivo_do_repo/)
+    expect(calls().some(a => a[0] === 'create' && a.some(x => /-install-download-/.test(x) || x.includes(repo)))).toBe(false)
+  })
   test('staging holds ONLY the positive list + one generated .npmrc + empty node_modules mount points', () => {
     writeFileSync(join(repo, 'bun.lock'), '{"lockfileVersion":1}')
     for (const f of ['.pnpmfile.cjs', '.npmrc', '.yarnrc.yml', '.pnp.cjs', 'bunfig.toml', '.env']) writeFileSync(join(repo, f), 'SENTINELA-REPO-FILE')
@@ -185,6 +199,45 @@ describe('r4 #4 — a failed ls-files is a refusal, never an empty mask list', (
         expect(r).toMatchObject({ ran: false, fallback: false })
         expect((r as any).reason).toMatch(/credential masks cannot be computed/)
         expect(calls().some(a => a[0] === 'create' && a.some(x => /-cmd-/.test(x) || x.includes(repo)))).toBe(false)
+      } finally { process.env.PATH = path }
+    })
+  }
+
+  /**
+   * `--stage` failing ALONE (QA r3 mutant M-B): it is the only listing that names a submodule, so an ignored failure
+   * would mount the submodule's `.env` unmasked while every `--others` check still passed.
+   */
+  const stageFailures: Array<[string, string]> = [
+    ['non-zero exit', 'exit 128'],
+    ['timeout', 'exec sleep 60'],
+  ]
+  const submoduleWithEnv = () => {
+    git(repo, 'add', 'package.json'); git(repo, 'commit', '-q', '-m', 'x')
+    mkdirSync(join(repo, 'sub')); writeFileSync(join(repo, 'sub', '.env'), 'T=SENTINELA')
+    git(repo, 'update-index', '--add', '--cacheinfo', `160000,${git(repo, 'rev-parse', 'HEAD').trim()},sub`)
+  }
+  const commandContainers = () => calls().filter(a => a[0] === 'create' && a.some(x => /-cmd-/.test(x) || x.includes(repo)))
+  test('control: with a healthy git the command container hides the submodule behind a tmpfs', async () => {
+    submoduleWithEnv()
+    await run()
+    expect(commandContainers().some(a => a.some(x => x.startsWith('type=tmpfs,') && x.includes(`${repo}/sub`)))).toBe(true)
+  })
+  for (const [what, body] of stageFailures) {
+    test(`only \`ls-files --stage\` fails (${what}): refused, nothing mounted, the submodule's .env never reaches a container`, async () => {
+      submoduleWithEnv()
+      const real = Bun.which('git')!
+      const bin = join(dir, 'shim'); mkdirSync(bin)
+      const hit = join(dir, 'shim.hit')
+      writeFileSync(join(bin, 'git'), `#!/bin/sh\nfor a in "$@"; do if [ "$a" = "--stage" ]; then : > '${hit}'; ${body}; fi; done\nexec '${real}' "$@"\n`, { mode: 0o755 })
+      const path = process.env.PATH
+      process.env.PATH = `${bin}:${path}`
+      try {
+        expect(() => worktreeEntries(repo)).toThrow(MaskListingError)
+        expect(existsSync(hit)).toBe(true)
+        const r = await run()
+        expect(r).toMatchObject({ ran: false, fallback: false })
+        expect((r as any).reason).toMatch(/credential masks cannot be computed/)
+        expect(commandContainers()).toEqual([])
       } finally { process.env.PATH = path }
     })
   }
