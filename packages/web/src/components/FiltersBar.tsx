@@ -1,4 +1,5 @@
 import { useEscapeOwner } from '../lib/overlayStack'
+import { cloudSlot } from '../lib/cloudSlot'
 import React, { useState, useRef, useEffect, useLayoutEffect, useMemo } from 'react'
 import type { Filters, DateRange, Project, Lang, SurfaceHarnessId } from '@agentistics/core'
 import { formatModel, formatProjectName, repoShortName } from '@agentistics/core'
@@ -678,6 +679,8 @@ export function FiltersBar({ only, filters, onChange, projects, sessionCountByPr
       }}>
 
         {!hideDateRange && (dateCompact ? compactDate : dateBlock)}
+        {/* An optional host slot's extra control (lib/cloudSlot.ts); nothing on a local install. */}
+        {cloudSlot.FilterExtra && <cloudSlot.FilterExtra lang={lang} compact={dateCompact} />}
 
         {/* "Create tag with these filters" — only rendered when the caller has already decided the
             current filters map to a usable tag draft (see canCreateTagFromFilters). FiltersBar
@@ -1211,7 +1214,7 @@ function AnimatedRow({ show, children }: { show: boolean; children: React.ReactN
 }
 
 /** One labeled row of active-filter chips (e.g. "Projetos: [a] [b]"). */
-function ChipRow({ label, children }: { label: string; children: React.ReactNode }) {
+export function ChipRow({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
       <span style={{ fontSize: 10, color: 'var(--text-tertiary)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.4, paddingTop: 4, minWidth: 62, flexShrink: 0 }}>{label}</span>
@@ -1221,7 +1224,7 @@ function ChipRow({ label, children }: { label: string; children: React.ReactNode
 }
 
 /** A removable orange filter chip (members, projects, models). */
-function FilterChip({ title, onRemove, removeTitle, children }: { title?: string; onRemove: () => void; removeTitle: string; children: React.ReactNode }) {
+export function FilterChip({ title, onRemove, removeTitle, children }: { title?: string; onRemove: () => void; removeTitle: string; children: React.ReactNode }) {
   return (
     <span title={title} style={{
       display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, fontWeight: 600,
@@ -1241,7 +1244,7 @@ function FilterChip({ title, onRemove, removeTitle, children }: { title?: string
 }
 
 /** A row in the "+ Filter" dimension menu — icon + label + a subtle dot marker when active. */
-function MenuItem({ icon, label, active, onClick }: { icon: React.ReactNode; label: string; active: boolean; onClick: () => void }) {
+export function MenuItem({ icon, label, active, onClick }: { icon: React.ReactNode; label: string; active: boolean; onClick: () => void }) {
   const isMobile = useIsMobile()
   return (
     <button
@@ -1267,7 +1270,7 @@ function MenuItem({ icon, label, active, onClick }: { icon: React.ReactNode; lab
 
 /** One selectable row inside a dimension value picker (checkbox-style; also used for the
  *  single-select picker, where "selected" just highlights the current choice). */
-function PickerRow({ selected, onClick, icon, label, count, disabled, tag, dotColor }: {
+export function PickerRow({ selected, onClick, icon, label, count, disabled, tag, dotColor }: {
   selected: boolean
   onClick: () => void
   icon?: React.ReactNode
@@ -1308,7 +1311,7 @@ function PickerRow({ selected, onClick, icon, label, count, disabled, tag, dotCo
 }
 
 /** Footer "Clear" action shown at the bottom of a multi-select picker when it has a selection. */
-function ClearFooter({ onClick, label }: { onClick: () => void; label: string }) {
+export function ClearFooter({ onClick, label }: { onClick: () => void; label: string }) {
   return (
     <>
       <div style={{ height: 1, background: 'var(--border)', margin: '4px 0' }} />

@@ -1,7 +1,11 @@
 /** Which settings sections a viewer can see. UX-only gate — the server enforces real authz. */
+import { cloudSlot, onCloudSlotFill } from './cloudSlot'
+
 export type SettingsSectionId =
   | 'preferences' | 'accessibility' | 'sessions' | 'data-sources' | 'harnesses' | 'pricing' | 'install' | 'whatsnew'
   | 'chat' | 'browser' | 'providers' | 'memory' | 'notifications' | 'backup' | 'cloud'
+  /** A section an optional host-provided slot adds (`cloudSlot.ts`), namespaced so it never shadows the app's own. */
+  | `x-${string}`
 
 export type SettingsGroup = 'personal'
 
@@ -21,7 +25,7 @@ export interface SettingsViewer {
 
 // No `billing` section: plans are registered on each account's pencil in Usage → Accounts. The old
 // `/settings/billing` route stays only as a redirect there, so bookmarks still land.
-export const SETTINGS_SECTIONS: SettingsSection[] = [
+const BASE_SECTIONS: readonly SettingsSection[] = [
   { id: 'preferences', labelEn: 'Preferences', labelPt: 'Preferências', group: 'personal' },
   // Visible in BOTH modes: the magnifiers are stored per account and per machine
   // otherwise, so there is no mode in which this screen has nothing to configure.
@@ -43,8 +47,19 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { id: 'memory', labelEn: 'Memory', labelPt: 'Memória', group: 'personal' },
 ]
 
+/** PURE. A host slot's sections go FIRST (its own, e.g. an account page); one whose id is already taken is dropped. */
+export function composeSettingsSections(base: readonly SettingsSection[], slot: Pick<typeof cloudSlot, 'settings'>): SettingsSection[] {
+  const extra = (slot.settings ?? []).map(x => x.section).filter(s => !base.some(b => b.id === s.id))
+  return [...extra, ...base]
+}
+
+/** Every settings section, in order. Filled in place, so it is the same array before and after a host slot is adopted. */
+export const SETTINGS_SECTIONS: SettingsSection[] = composeSettingsSections(BASE_SECTIONS, cloudSlot)
+onCloudSlotFill(() => { SETTINGS_SECTIONS.splice(0, SETTINGS_SECTIONS.length, ...composeSettingsSections(BASE_SECTIONS, cloudSlot)) })
+
 export function visibleSettingsSections(v: SettingsViewer): SettingsSection[] {
   return SETTINGS_SECTIONS.filter(s => {
+    if (cloudSlot.keepSettings && !cloudSlot.keepSettings(s.id)) return false
     switch (s.id) {
       case 'chat': return v.localChat !== false
       // The Cloud pairing is this machine's own (`/api/cloud`, `localShell`).

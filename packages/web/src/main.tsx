@@ -6,6 +6,8 @@ import { RootErrorBoundary } from './components/RootErrorBoundary'
 import { installHistoryPopGuard } from './lib/historyPopGuard'
 import { applyTextScale, readLocalTextScale } from './lib/textScale'
 import { applyGlass } from './lib/glass'
+import { bootWithHostSlot } from './lib/cloudSlotBoot'
+import { surfaceLoader } from './lib/engineSurfaces'
 import { isLivePath, startBootLivePrefetch } from './lib/liveBootPrefetch'
 import './index.css'
 import './styles/cursors.css'
@@ -85,11 +87,19 @@ window.addEventListener('load', () => {
  */
 installHistoryPopGuard()
 
-ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
-    <RootErrorBoundary>
-      <AppRouter />
-      <FinaleHost />
-    </RootErrorBoundary>
-  </React.StrictMode>
-)
+/**
+ * An optional host slot (`lib/cloudSlotBoot.ts`): with nothing stored this mounts RIGHT NOW,
+ * synchronously, with no `import()` and no request — the app as it always was. Only a stored host
+ * module path makes the first render wait for it, and never past 1.5 s.
+ */
+const localStore = (() => { try { return window.localStorage } catch { return null } })()
+bootWithHostSlot(() => {
+  ReactDOM.createRoot(document.getElementById('root')!).render(
+    <React.StrictMode>
+      <RootErrorBoundary>
+        <AppRouter />
+        <FinaleHost />
+      </RootErrorBoundary>
+    </React.StrictMode>
+  )
+}, localStore, { loader: surfaceLoader })
