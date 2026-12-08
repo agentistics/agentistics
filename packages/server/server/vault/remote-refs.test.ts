@@ -89,7 +89,7 @@ describe('remote keys from the machine\'s workspace', () => {
   test('the Cloud unreadable: the remote grant is refused in its own words, the old grant untouched', async () => {
     const a = (await createItem({ kind: 'api-key', name: 'A', fields: { value: 'sk-MARKER-4' } })).meta
     await grantSession('s1', [a.id], [])
-    fakeCloud({ ok: false, code: 'unavailable' })
+    fakeCloud({ ok: false, code: 'names-unavailable' })
     expect(await grantSession('s1', [a.id], [], ['vk_example_org'])).toEqual({ ok: false, code: 'remote-unavailable' })
     expect(grantOf('s1')?.refs.map(x => x.ref)).toEqual(['vault://a'])
   })
@@ -170,6 +170,6 @@ describe('GET /v1/vault/names outcomes', () => {
   test('a 401 is an empty list, not an error; a 200 is parsed strictly; anything else is unavailable', () => {
     expect(namesFromResponse(401, null)).toEqual({ ok: true, state: 'no-access', keys: [] })
     expect(namesFromResponse(200, { keys: [{ ...ORG, envKey: 'VAULT_ORG__STRIPE_PROD' }] })).toEqual({ ok: true, state: 'cloud', keys: [ORG] })
-    for (const [s, b] of [[500, null], [429, null], [403, {}], [200, null], [200, { nope: 1 }], [200, 'x']] as const) expect(namesFromResponse(s, b)).toEqual({ ok: false, code: 'unavailable' })
+    for (const [s, b] of [[500, null], [429, null], [403, {}], [200, null], [200, { nope: 1 }], [200, 'x']] as const) expect(namesFromResponse(s, b)).toEqual({ ok: false, code: 'names-unavailable' })
   })
 })

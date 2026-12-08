@@ -420,7 +420,7 @@ export const VAULT_NAMES_PATH = '/v1/vault/names'
 
 export type VaultNamesResult =
   | { ok: true; state: 'cloud' | 'unpaired' | 'no-access'; keys: RemoteVaultName[] }
-  | { ok: false; code: 'unavailable' }
+  | { ok: false; code: 'names-unavailable' }
 
 export interface VaultCloudClient {
   names(): Promise<VaultNamesResult>
@@ -429,7 +429,7 @@ export interface VaultCloudClient {
 /** The answer of one `GET /v1/vault/names` → the result. Pure: the status rules are tested without a network. */
 export function namesFromResponse(status: number, body: unknown): VaultNamesResult {
   if (status === 401) return { ok: true, state: 'no-access', keys: [] }
-  if (status !== 200 || !body || typeof body !== 'object' || !Array.isArray((body as { keys?: unknown }).keys)) return { ok: false, code: 'unavailable' }
+  if (status !== 200 || !body || typeof body !== 'object' || !Array.isArray((body as { keys?: unknown }).keys)) return { ok: false, code: 'names-unavailable' }
   return { ok: true, state: 'cloud', keys: parseVaultNames(body) }
 }
 
@@ -442,7 +442,7 @@ export function machineVaultCloud(deps: { fetch?: (req: Request) => Promise<Resp
       ])
       const store = cloudSealedStore()
       let credential
-      try { credential = await loadCredential(store) } catch { return { ok: false, code: 'unavailable' } }
+      try { credential = await loadCredential(store) } catch { return { ok: false, code: 'names-unavailable' } }
       if (!credential) return { ok: true, state: 'unpaired', keys: [] }
       const client = new MachineClient({ cloudUrl: credential.cloudUrl, store, ...(deps.fetch ? { fetch: deps.fetch } : {}) })
       try {
@@ -452,7 +452,7 @@ export function machineVaultCloud(deps: { fetch?: (req: Request) => Promise<Resp
       } catch (e) {
         // The refresh token itself was refused: the person no longer has this machine's use — nothing to offer.
         if (e instanceof PairingRequiredError) return { ok: true, state: 'no-access', keys: [] }
-        return { ok: false, code: 'unavailable' }
+        return { ok: false, code: 'names-unavailable' }
       }
     },
   }

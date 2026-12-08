@@ -558,7 +558,7 @@ describe('CLOUD.COFRE M.1 — reserved prefixes and remote keys over REST', () =
     expect((await http('GET', '/api/vault/personal/remote-names')).json).toMatchObject({ ok: true, state: 'unpaired', keys: [] })
     rn.__setVaultCloudForTests({ async names() { return rn.namesFromResponse(401, null) } })
     expect((await http('GET', '/api/vault/personal/remote-names')).json).toMatchObject({ ok: true, state: 'no-access', keys: [] })
-    rn.__setVaultCloudForTests({ async names() { return { ok: false, code: 'unavailable' } } })
+    rn.__setVaultCloudForTests({ async names() { return { ok: false, code: 'names-unavailable' } } })
     expect((await http('GET', '/api/vault/personal/remote-names')).json).toMatchObject({ ok: true, state: 'unavailable', keys: [] })
     rn.__setVaultCloudForTests({ async names() { return rn.namesFromResponse(200, { keys: [{ id: 'vk_o', place: 'org', name: 'Stripe', ref: 'vault://org.stripe', envKey: 'VAULT_ORG__STRIPE', kind: 'api-key' }] }) } })
     expect((await http('GET', '/api/vault/personal/remote-names')).json).toMatchObject({ ok: true, state: 'cloud', keys: [{ id: 'vk_o', place: 'org', name: 'Stripe', ref: 'vault://org.stripe', kind: 'api-key' }] })
