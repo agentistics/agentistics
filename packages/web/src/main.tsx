@@ -7,6 +7,7 @@ import { installHistoryPopGuard } from './lib/historyPopGuard'
 import { applyTextScale, readLocalTextScale } from './lib/textScale'
 import { applyGlass } from './lib/glass'
 import { bootWithHostSlot } from './lib/cloudSlotBoot'
+import { surfaceLoader } from './lib/engineSurfaces'
 import { isLivePath, startBootLivePrefetch } from './lib/liveBootPrefetch'
 import './index.css'
 import './styles/cursors.css'
@@ -101,4 +102,4 @@ bootWithHostSlot(() => {
       </RootErrorBoundary>
     </React.StrictMode>
   )
-}, localStore)
+}, localStore, { loader: surfaceLoader })
