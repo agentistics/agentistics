@@ -7,10 +7,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ExternalLink, X } from 'lucide-react'
-import { brtDay, type CalMark, type CalPiece, type CalVersion } from '@agentistics/core'
+import { brtDay, type CalMark, type CalPiece, type CalVersion, type OverdueKind } from '@agentistics/core'
 import { clock, stamp } from '../../lib/calendarModel'
+import { DIALOG_FLOOR_Z } from '../../lib/zLayers'
 import { dialogButtonStyle } from '../../pages/settings/primitives'
 import { HarnessBadges } from '../tasks/HarnessBadges'
+import { OverduePill, overdueTone } from '../tasks/OverdueBadge'
 import { CONFIDENCE_LABEL, NO_ESTIMATE_REASON, TEXT, pick } from './calendarText'
 import { DETAIL_MAX_H, placeDetail } from './placeDetail'
 import { Confidence, PriorityFlag, StageChip, VersionTag } from './calendarUi'
@@ -22,10 +24,12 @@ export type CalSelection =
 
 export interface Anchor { x: number; y: number }
 
-function Kv({ rows }: { rows: [string, React.ReactNode][] }) {
+type KvRow = [label: string, value: React.ReactNode, tone?: string]
+
+function Kv({ rows }: { rows: KvRow[] }) {
   return (
     <dl style={{ display: 'grid', gridTemplateColumns: '92px 1fr', gap: '6px 10px', margin: 0, fontSize: 12 }}>
-      {rows.map(([k, v]) => <div key={k} style={{ display: 'contents' }}><dt style={{ color: 'var(--text-tertiary)' }}>{k}</dt><dd style={{ margin: 0, minWidth: 0, overflowWrap: 'anywhere' }}>{v}</dd></div>)}
+      {rows.map(([k, v, tone]) => <div key={k} style={{ display: 'contents' }}><dt style={{ color: tone ?? 'var(--text-tertiary)' }}>{k}</dt><dd style={{ margin: 0, minWidth: 0, overflowWrap: 'anywhere', color: tone }}>{v}</dd></div>)}
     </dl>
   )
 }
@@ -72,6 +76,9 @@ export function CalendarDetail({ selection, anchor, pieces, versions, marks, now
   if (selection.kind === 'piece') {
     const p = pieces.find(x => x.key === selection.key)
     if (!p) return null
+    // Core's verdict, one for the pill and the line under it: a passed ESTIMATE is never called late, and a piece that
+    // only waits on its review is neither.
+    const overdue: OverdueKind | null = p.late ? 'late' : p.overdueKind === 'estimated' ? 'estimated' : null
     taskId = p.taskId; title = p.title
     sub = <>{p.kind === 'owner-request' && <span style={{ marginRight: 6, color: 'var(--text-tertiary)', fontSize: 10 }}>{pt ? 'Pedido do dono' : "Owner's request"}</span>}{pick(TEXT.taskWord, pt)} · {p.taskTitle}</>
     if (p.leaderAvailabilityReasonCode) sub = <>{sub}<span data-cal-leader-reason style={{ display: 'block', color: 'var(--text-tertiary)', marginTop: 4 }}>{pt ? 'Sem líder · nenhum líder vivo nesta tarefa' : 'No leader · no live leader is filed on this task'}</span></>
@@ -79,11 +86,13 @@ export function CalendarDetail({ selection, anchor, pieces, versions, marks, now
       <>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
           <StageChip stage={p.stage} pt={pt} />{p.version && <VersionTag version={p.version} />}<PriorityFlag priority={p.priority} pt={pt} />
-          {p.late && <span style={{ fontSize: 10.5, color: 'var(--accent-red)', fontWeight: 600 }}>{pick(TEXT.late, pt)}</span>}
+          {overdue && <OverduePill kind={overdue} lang={pt ? 'pt' : 'en'} />}
         </div>
         <Kv rows={[
           [pick(TEXT.eta, pt), etaRows(p, pt)],
-          ...(p.overdueSinceMs != null ? [[pick(TEXT.overdueSince, pt), stamp(p.overdueSinceMs, pt)] as [string, React.ReactNode]] : []),
+          ...(overdue && p.overdueSinceMs != null ? [overdue === 'estimated'
+            ? [pick(TEXT.estimatePassedSince, pt), stamp(p.overdueSinceMs, pt), overdueTone(overdue)] as KvRow
+            : [pick(TEXT.overdueSince, pt), stamp(p.overdueSinceMs, pt)] as KvRow] : []),
           [pick(TEXT.started, pt), p.startedAtMs !== null ? stamp(p.startedAtMs, pt) : '—'],
           [pick(TEXT.versionWord, pt), p.version ?? '—'],
           [pick(TEXT.model, pt), p.harness ? <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}><HarnessBadges harnesses={[p.harness]} max={1} />{p.model}</span> : '—'],
@@ -129,7 +138,8 @@ export function CalendarDetail({ selection, anchor, pieces, versions, marks, now
 
   const W = 330
   const pos: React.CSSProperties = isMobile
-    ? { left: 0, right: 0, bottom: 0, borderRadius: 'var(--radius-xl) var(--radius-xl) 0 0', maxHeight: 'calc(70dvh / var(--ui-zoom, 1))', paddingBottom: 'calc(14px + env(safe-area-inset-bottom))' }
+    // A sheet on the screen's floor: above the bottom bar and its button (like `BottomSheet`), owning the home indicator.
+    ? { left: 0, right: 0, bottom: 0, zIndex: DIALOG_FLOOR_Z, borderRadius: 'var(--radius-xl) var(--radius-xl) 0 0', maxHeight: 'calc(70dvh / var(--ui-zoom, 1))', paddingBottom: 'calc(14px + var(--mobile-nav-inset))' }
     : (() => {
       const vw = typeof window !== 'undefined' ? window.innerWidth : 1280, vh = typeof window !== 'undefined' ? window.innerHeight : 800
       // The MEASURED height (a first paint assumes the 560 cap) — see `placeDetail`.

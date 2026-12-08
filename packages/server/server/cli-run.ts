@@ -382,7 +382,7 @@ export function installThrowawayFetchGuard(env: Record<string, string | undefine
 }
 
 /** Names `buildThrowawayEnv` always sets itself: keeping one would be printed and then overwritten. */
-const THROWAWAY_OVERWRITTEN = /^(HOME|USERPROFILE|PORT|WEB_PORT|SERVE_STATIC|TMPDIR|TMUX_TMPDIR|XDG_.+|AGENTISTICS_DIR|AGENTISTICS_EXPERIMENTAL|AGENTISTICS_SERVER_FOREGROUND|AGENTISTICS_THROWAWAY(_.*)?)$/i
+const THROWAWAY_OVERWRITTEN = /^(HOME|USERPROFILE|PORT|WEB_PORT|SERVE_STATIC|TMPDIR|TMUX_TMPDIR|XDG_.+|AGENTISTICS_DIR|AGENTISTICS_EXPERIMENTAL|AGENTISTICS_TELEMETRY|AGENTISTICS_SERVER_FOREGROUND|AGENTISTICS_THROWAWAY(_.*)?)$/i
 /** Names that move or point at the store, a config or a home (agentistics' own `*_DIR/_HOME/_PATH/_FILE`, and the drop list's harness homes). */
 const THROWAWAY_MOVES_STORE = (name: string): boolean =>
   /^AGENTISTICS_(DIR|HOME)$/i.test(name) || /^AGENTISTICS_.*(_DIR|_HOME|_PATH|_FILE)$/i.test(name) || (THROWAWAY_ENV_DROP.includes(name) && !isGitLeak(name)) || /^KIMI_.*HOME$/.test(name)
@@ -418,6 +418,8 @@ export function buildThrowawayEnv(home: string, name: string, apiPort: number, w
     // `--keep-env AGENTISTICS_FLOWS` (in `inherited`) still wins on purpose.
     AGENTISTICS_FLOWS: '0',
     ...inherited,
+    // A throwaway is a test/QA server: it never reports telemetry (they were ~96% of the ids the panel saw). After `inherited`, so nothing re-enables it.
+    AGENTISTICS_TELEMETRY: '0',
     XDG_CONFIG_HOME: join(home, '.config'), XDG_DATA_HOME: join(home, '.local', 'share'),
     XDG_STATE_HOME: join(home, '.local', 'state'), XDG_CACHE_HOME: join(home, '.cache'),
     // a PRIVATE bun cache: the shared one is the source of hardlinks into every worktree's node_modules (RUN.ISOLAMENTO-PERSISTENCIA r2)

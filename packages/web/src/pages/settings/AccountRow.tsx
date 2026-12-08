@@ -20,6 +20,7 @@ import { usageColors, USAGE_NO_READING_COLOR } from '../../lib/usageColors'
 import { Toggle } from './primitives'
 import { AUTH_COPY } from '../../lib/accountRelogin'
 import { planCoverageText, REPORTS_LIMITS, type BillingAccount, type BillingRow } from './accountBilling'
+import type { OpencodeProviderRow } from './opencodeProviderRows'
 
 type Lang = 'pt' | 'en'
 
@@ -38,6 +39,9 @@ const T = (pt: boolean) => ({
   problem: pt ? 'Períodos com problema' : 'Periods need fixing',
   noMeter: pt ? 'Não informado' : 'Not reported',
   noQuotaOpencode: pt ? 'Sem cota de plano no OpenCode' : 'No plan quota for OpenCode',
+  provider: pt ? 'provedor' : 'provider',
+  unverified: pt ? 'instalação não verificada' : 'install not checked',
+  noBalance: pt ? 'Sem leitura de saldo' : 'No balance reading',
   noMeterYet: pt ? 'Sem leitura ainda' : 'No reading yet',
   signedOut: pt ? 'Não conectado' : 'Not connected',
   signIn: pt ? 'Entre no assistente neste computador ou use “Adicionar conta” abaixo.' : 'Sign in to the assistant on this computer, or use “Add account” below.',
@@ -59,6 +63,8 @@ export interface BillingRowView extends BillingRow {
   /** Its timeline has overlapping or broken periods: it cannot be priced until they are fixed. */
   problem: boolean
   limits: PlanLimits | null
+  /** The server could not check whether this assistant is installed. */
+  installUnverified?: boolean
 }
 
 export interface BillingAccountListProps {
@@ -84,9 +90,38 @@ export interface BillingAccountListProps {
   onHideSignedOut?: (harness: BillingRowView['harness']) => void
   /** HOTFIX.LOGIN-EXPIRADO: "Sign in again" on a row whose account's login expired or is signed out. */
   onRelogin?: (row: BillingRowView) => void
+  /** The providers configured for OpenCode, each listed after its rows with its balance. */
+  providers?: readonly OpencodeProviderRow[]
 }
 
 const cellText: React.CSSProperties = { display: 'block', whiteSpace: 'normal', overflowWrap: 'break-word' }
+
+/** The ONE row of the list — an account and an OpenCode provider are drawn by it: who, then what follows. */
+function AccountLine({ data, mobile, first, selected, harness, title, hint, subtitle, dotColor, colorKey, children }: {
+  data: Record<`data-${string}`, string>; mobile: boolean; first: boolean; selected?: boolean
+  harness: BillingRowView['harness']; title: string; hint?: string; subtitle: React.ReactNode
+  dotColor: string; colorKey?: string; children: React.ReactNode
+}) {
+  return (
+    <div role="listitem" {...data} style={{
+      display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 14, rowGap: 8, padding: mobile ? '10px 12px' : '8px 14px',
+      borderTop: first ? undefined : '1px solid var(--border)', background: selected ? 'var(--bg-elevated)' : undefined,
+    }}>
+      <span style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: '1 1 220px' }}>
+        <span aria-hidden="true" data-account-color={colorKey} style={{ width: 7, height: 7, borderRadius: '50%', flexShrink: 0, background: dotColor }} />
+        <HarnessMark harness={harness} size={22} />
+        <span style={{ minWidth: 0 }} title={hint}>
+          <b style={{ ...cellText, fontSize: 13, color: 'var(--text-primary)' }}>{title}</b>
+          <span data-billing-subtitle style={{ ...cellText, fontSize: 11.5, lineHeight: 1.4, color: 'var(--text-tertiary)' }}>{subtitle}</span>
+        </span>
+      </span>
+      {children}
+    </div>
+  )
+}
+
+/** The short note on a row whose assistant the server could not check for. */
+const Unverified = ({ t }: { t: ReturnType<typeof T> }) => <> · <span data-install-unverified>{t.unverified}</span></>
 
 /** The plan half of the muted line: the plan's name, or the state that stands in for one. */
 function PlanCell({ r, t }: { r: BillingRowView; t: ReturnType<typeof T> }) {
@@ -163,6 +198,23 @@ export function BillingAccountList(p: BillingAccountListProps) {
   // A harness with no login here is not an account: a closable notice, outside the list and its count.
   const accountRows = p.rows.filter(r => !r.signedOut)
   const notices = p.rows.filter(r => r.signedOut && !p.hiddenSignedOut?.has(r.harness))
+  const providers = p.providers ?? []
+  // The provider rows follow OpenCode's own row, or close the list when it has none.
+  const lastOpencode = accountRows.reduce((at, r, i) => r.harness === 'opencode' ? i : at, -1)
+  const providersAt = lastOpencode >= 0 ? lastOpencode : accountRows.length - 1
+  // Provider rows are INFORMATIVE: no agent switch of their own until routing exists per provider —
+  // the OpenCode account row keeps the one switch that is real.
+  const providerRows = (first: boolean) => providers.map((x, i) => (
+    <AccountLine key={`opencode-provider:${x.id}`} data={{ 'data-opencode-provider-row': x.id }} mobile={isMobile}
+      first={first && i === 0} harness="opencode" title={x.label} dotColor={USAGE_NO_READING_COLOR}
+      subtitle={<>{HARNESS_LABELS.opencode} · {t.provider}{x.installUnverified && <Unverified t={t} />}</>}>
+      <span data-provider-balance style={{ marginLeft: 'auto', textAlign: 'right', fontSize: 11.5, color: x.balance?.empty ? 'var(--accent-red)' : 'var(--text-tertiary)', maxWidth: 260 }}>
+        {x.balance?.amount
+          ? <><b style={{ display: 'block', fontSize: 13, color: x.balance.empty ? 'var(--accent-red)' : 'var(--text-primary)', fontVariantNumeric: 'tabular-nums' }}>{x.balance.amount}</b>{x.balance.detail}</>
+          : x.balance?.detail ?? (x.waiting ? '…' : t.noBalance)}
+      </span>
+    </AccountLine>
+  ))
   return (
     <div>
       {notices.map(r => {
@@ -189,30 +241,23 @@ export function BillingAccountList(p: BillingAccountListProps) {
           </div>
         )
       })}
-      {accountRows.length > 0 && <>
-      <div style={{ fontSize: 12, color: 'var(--text-tertiary)', margin: '0 0 10px' }}>{planCoverageText(accountRows, p.lang)}</div>
+      {(accountRows.length > 0 || providers.length > 0) && <>
+      {accountRows.length > 0 && <div style={{ fontSize: 12, color: 'var(--text-tertiary)', margin: '0 0 10px' }}>{planCoverageText(accountRows, p.lang)}</div>}
       <div role="list" style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-lg)', background: 'var(--bg-card)', overflow: 'hidden', marginBottom: 14 }}>
+        {accountRows.length === 0 && providerRows(true)}
         {accountRows.map((r, i) => (
-          <div role="listitem" key={r.key} data-billing-row={r.key} style={{
-            display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 14, rowGap: 8, padding: isMobile ? '10px 12px' : '8px 14px',
-            borderTop: i ? '1px solid var(--border)' : undefined, background: p.selectedKey === r.key ? 'var(--bg-elevated)' : undefined,
-          }}>
-            <span style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: '1 1 220px' }}>
-              <span aria-hidden="true" data-account-color={`${r.harness}:${r.account?.id || 'default'}`} style={{
-                width: 7, height: 7, borderRadius: '50%', flexShrink: 0,
-                background: readings.some(a => a.harness === r.harness && a.account === (r.account?.id || 'default') && a.points.some(p => p.fiveHourPct != null || p.weekPct != null))
-                  ? colors.get(`${r.harness}:${r.account?.id || 'default'}`) ?? USAGE_NO_READING_COLOR : USAGE_NO_READING_COLOR,
-              }} />
-              <HarnessMark harness={r.harness} size={22} />
-              <span style={{ minWidth: 0 }} title={r.sub.replaceAll(' · ', '\n')}>
-                <b style={{ ...cellText, fontSize: 13, color: 'var(--text-primary)' }}>{r.title}</b>
-                <span data-billing-subtitle style={{ ...cellText, fontSize: 11.5, lineHeight: 1.4, color: 'var(--text-tertiary)' }}>
-                  {HARNESS_LABELS[r.harness] ?? r.harness} · <PlanCell r={r} t={t} />
-                  {loginOff(r) && <> · <span data-account-login-state={r.account!.login}><Pill tone="error" nowrap>{r.account!.login === 'expired' ? a.rowExpired : a.rowSignedOut}</Pill></span></>}
-                  {r.account?.authOverride && <> · <span data-account-auth-override><Pill tone="error" nowrap>{a.rowOverridden}</Pill></span></>}
-                </span>
-              </span>
-            </span>
+          <React.Fragment key={r.key}>
+          <AccountLine data={{ 'data-billing-row': r.key }} mobile={isMobile} first={i === 0} selected={p.selectedKey === r.key}
+            harness={r.harness} title={r.title} hint={r.sub.replaceAll(' · ', '\n')}
+            colorKey={`${r.harness}:${r.account?.id || 'default'}`}
+            dotColor={readings.some(a => a.harness === r.harness && a.account === (r.account?.id || 'default') && a.points.some(p => p.fiveHourPct != null || p.weekPct != null))
+              ? colors.get(`${r.harness}:${r.account?.id || 'default'}`) ?? USAGE_NO_READING_COLOR : USAGE_NO_READING_COLOR}
+            subtitle={<>
+              {HARNESS_LABELS[r.harness] ?? r.harness} · <PlanCell r={r} t={t} />
+              {loginOff(r) && <> · <span data-account-login-state={r.account!.login}><Pill tone="error" nowrap>{r.account!.login === 'expired' ? a.rowExpired : a.rowSignedOut}</Pill></span></>}
+              {r.account?.authOverride && <> · <span data-account-auth-override><Pill tone="error" nowrap>{a.rowOverridden}</Pill></span></>}
+              {r.installUnverified && <Unverified t={t} />}
+            </>}>
             {loginOff(r) && r.account!.relogin && p.onRelogin && (
               <button type="button" data-account-row-relogin onClick={() => p.onRelogin?.(r)} style={{
                 display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, order: isMobile ? 3 : undefined, flexBasis: isMobile ? '100%' : undefined, minHeight: target, padding: '0 12px', borderRadius: 'var(--radius-md, 8px)',
@@ -231,7 +276,9 @@ export function BillingAccountList(p: BillingAccountListProps) {
             {r.account && p.failedIds.has(r.key) && (
               <p role="alert" style={{ flexBasis: '100%', margin: 0, fontSize: 12, color: 'var(--accent-red)' }}>{t.saveFailed(r.title)}</p>
             )}
-          </div>
+          </AccountLine>
+          {i === providersAt && providerRows(false)}
+          </React.Fragment>
         ))}
       </div>
       </>}

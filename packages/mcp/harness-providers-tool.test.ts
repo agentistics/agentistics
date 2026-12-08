@@ -1,8 +1,38 @@
 import { describe, expect, it } from "bun:test";
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { HpToolRefusal, compactCatalog, connectBody, connectFields, customBody, idBody, looksLikeKey, modelsBody, oauthFinishBody, readQuery, vaultOnly } from "./harness-providers-tool";
 
 const proof = { id: "sess1", token: "t" };
 const KEY = "sk-ant-api03-ABCDEFGH12345678abcdefgh";
+
+it('real MCP handler selects opencode through readQuery and reads both REST doors', async () => {
+  const auth = { installed: true, connected: [{ id: 'deepseek', label: 'DeepSeek' }], agentistics: [{ id: 'deepseek', label: 'DeepSeek' }, { id: 'openrouter', label: 'OpenRouter' }] };
+  const balance = { balances: [{ provider: 'deepseek', amounts: [{ currency: 'USD', total: 110, granted: 10, toppedUp: 100 }], at: 42, available: true }, { provider: 'openrouter', amounts: [], at: 42, error: 'key_unavailable' }] };
+  const paths: string[] = [];
+  const api = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch(req) {
+    const path = new URL(req.url).pathname;
+    paths.push(path);
+    if (path === '/api/opencode/auth') return Response.json(auth);
+    if (path === '/api/opencode/balance') return Response.json(balance);
+    return Response.json({ tools: [] });
+  } });
+  const transport = new StdioClientTransport({ command: process.execPath, args: [`${import.meta.dir}/agentistics-mcp.ts`],
+    env: { ...process.env, AGENTISTICS_API: `http://127.0.0.1:${api.port}` } as Record<string, string>, stderr: 'pipe' });
+  const client = new Client({ name: 'opencode-provider-door', version: '1' });
+  try {
+    await client.connect(transport);
+    const result = await client.callTool({ name: 'agentistics_harness_providers', arguments: { what: 'opencode' } });
+    expect(result.isError).not.toBe(true);
+    const body = JSON.parse((result.content as { text: string }[])[0]!.text);
+    expect(body).toEqual({ installed: true, providers: [
+      { id: 'deepseek', label: 'DeepSeek', balance: { amounts: balance.balances[0]!.amounts, at: 42, available: true } },
+      { id: 'openrouter', label: 'OpenRouter', balance: { amounts: [], at: 42, status: 'key_unavailable' } },
+    ] });
+    expect(paths.filter(p => p.startsWith('/api/opencode/'))).toEqual(['/api/opencode/auth', '/api/opencode/balance']);
+    expect(paths).not.toContain('/api/harness-providers');
+  } finally { await client.close(); api.stop(true); }
+}, 20000);
 
 describe("harness provider MCP tools — vault:// only", () => {
   it("r5 refuses embedded prefixes, AWS ids and UUID tokens", () => {

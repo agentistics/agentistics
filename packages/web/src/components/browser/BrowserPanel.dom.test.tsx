@@ -374,7 +374,6 @@ describe('F3 — the phone\'s close button is a 44px target', () => {
 
 describe('r3 — the owner\'s proof', () => {
   const ask = (answer: Awaited<ReturnType<NonNullable<Parameters<typeof grantStore.requestPersonalGrant>[0]>>>) => async () => answer
-  const quietNo = async (o?: { silent?: boolean }) => o?.silent ? { ok: false as const, code: 'personal-proof-required', sentence: '' } : { ok: false as const, code: 'presence-cancelled', sentence: '' }
   test('BARRA-SEM-SENHA: the person opens the panel and it is simply usable — no lock, no password, no button pressed', async () => {
     grantStore.clearPersonalGrant()
     const asks: Array<boolean | undefined> = []
@@ -401,51 +400,58 @@ describe('r3 — the owner\'s proof', () => {
     expect(n).toBe(before + 1)
     expect(q('[data-browser-locked]')).toBeNull()
   })
-  test('no grant and a caller the server cannot verify: a clear "Desbloquear com o Cofre" state — no address bar, no tabs, no stream, no socket, no status poll, no dead control', async () => {
+  for (const [lang, expected] of [['pt', 'rede Tailscale'], ['en', 'Tailscale network']] as const) {
+    test(`a connection that is not the owner's shows why, never the Vault, and no dead controls (${lang})`, async () => {
+      grantStore.clearPersonalGrant()
+      let proofs = 0
+      const askGrant = async (o?: { silent?: boolean }) => { if (!o?.silent) proofs++; return { ok: false as const, code: 'personal-proof-required', sentence: '' } }
+      act(() => { root.render(createElement(Panel, { lang, onClose: () => {}, openStream, liveOverride: true, post: post(), askGrant })) })
+      await act(async () => {})
+      expect(q('[data-browser-access-refused][role="alert"]')?.textContent).toContain(expected)
+      expect(q('[data-browser-locked]')).toBeNull()
+      expect(q('[data-browser-unlock]')).toBeNull()
+      expect(q('[data-browser-open-vault]')).toBeNull()
+      expect(host.textContent).not.toMatch(/Cofre|Vault/)
+      expect(proofs).toBe(0)
+      expect(q('[data-browser-address]')).toBeNull()
+      expect(q('[data-browser-tabs]')).toBeNull()
+      expect(q('[data-browser-empty]')).toBeNull()
+      expect(FakeStream.all.length).toBe(0)
+      expect(FakeWs.all.length).toBe(0)
+    })
+    test(`the identified person never sees the Vault: the browser is simply there (${lang})`, async () => {
+      grantStore.clearPersonalGrant()
+      act(() => { root.render(createElement(Panel, { lang, onClose: () => {}, openStream, liveOverride: true, post: post(), askGrant: ask({ ok: true, personalGrant: 'person-eeeeeeeeeeeeeeeeeeeeee', expiresAt: Date.now() + 60_000 }) })) })
+      await act(async () => {})
+      expect(q('[data-browser-address]')).not.toBeNull()
+      expect(q('[data-browser-locked]')).toBeNull()
+      expect(q('[data-browser-access-refused]')).toBeNull()
+      expect(host.textContent).not.toMatch(/Cofre|Vault/)
+    })
+  }
+  // macOS / native Windows: no /proc, so the server cannot name a local caller. ONLY there the Vault stays as the way in.
+  const fallback = (proof: Awaited<ReturnType<NonNullable<Parameters<typeof grantStore.requestPersonalGrant>[0]>>>) =>
+    async (o?: { silent?: boolean }) => o?.silent ? { ok: false as const, code: 'vault-proof-fallback', sentence: '' } : proof
+  test('the no-/proc fallback offers the Vault, and with the proof the panel opens', async () => {
     grantStore.clearPersonalGrant()
-    act(() => { root.render(createElement(Panel, { lang: 'pt', onClose: () => {}, openStream, liveOverride: true, post: post(), askGrant: quietNo })) })
+    const askGrant = fallback({ ok: true, personalGrant: 'granted-bbbbbbbbbbbbbbbbbbbbbb', expiresAt: Date.now() + 60_000 })
+    act(() => { root.render(createElement(Panel, { lang: 'pt', onClose: () => {}, openStream, liveOverride: true, post: post(), askGrant })) })
     await act(async () => {})
     expect(q('[data-browser-locked]')?.textContent).toContain('Cofre')
-    expect((q('[data-browser-unlock]') as HTMLButtonElement).textContent).toContain('Desbloquear com o Cofre')
     expect(q('[data-browser-address]')).toBeNull()
-    expect(q('[data-browser-tabs]')).toBeNull()
-    expect(q('[data-browser-empty]')).toBeNull()
-    expect(FakeStream.all.length).toBe(0)
-    expect(FakeWs.all.length).toBe(0)
-  })
-  test('the unlock button asks the vault; with the proof the panel opens at once', async () => {
-    grantStore.clearPersonalGrant()
-    let asked = 0
-    const askGrant = async (o?: { silent?: boolean }) => { if (o?.silent) return { ok: false as const, code: 'personal-proof-required', sentence: '' }; asked++; return { ok: true as const, personalGrant: 'granted-bbbbbbbbbbbbbbbbbbbbbb', expiresAt: Date.now() + 60_000 } }
-    act(() => { root.render(createElement(Panel, { lang: 'pt', onClose: () => {}, openStream, liveOverride: true, post: post(), askGrant })) })
-    await act(async () => {})
     await act(async () => { (q('[data-browser-unlock]') as HTMLButtonElement).click() })
-    expect(asked).toBe(1)
     expect(q('[data-browser-locked]')).toBeNull()
     expect(q('[data-browser-address]')).not.toBeNull()
-    act(() => { stream().emit('state', state()); stream().emit('frame', frame) })
-    expect(stream().grant).toBe('granted-bbbbbbbbbbbbbbbbbbbbbb')
   })
-  test('a vault that cannot ask a person says so in words and offers the Vault', async () => {
+  test('the no-/proc fallback with a vault that cannot ask a person offers to open the Vault', async () => {
     grantStore.clearPersonalGrant()
     let opened = 0
-    const askGrant = ask({ ok: false, code: 'owner-proof-unavailable', sentence: 'x' })
-    act(() => { root.render(createElement(Panel, { lang: 'pt', onClose: () => {}, openStream, liveOverride: true, post: post(), askGrant, onOpenVault: () => { opened++ } })) })
+    act(() => { root.render(createElement(Panel, { lang: 'pt', onClose: () => {}, openStream, liveOverride: true, post: post(), askGrant: fallback({ ok: false, code: 'owner-proof-unavailable', sentence: 'x' }), onOpenVault: () => { opened++ } })) })
     await act(async () => {})
     await act(async () => { (q('[data-browser-unlock]') as HTMLButtonElement).click() })
-    expect(q('[data-browser-locked] [role="alert"]')?.textContent).toContain('Abrir o Cofre')
+    expect(q('[data-browser-locked] [role="alert"]')?.textContent).toContain('Abra o Cofre')
     await act(async () => { (q('[data-browser-open-vault]') as HTMLButtonElement).click() })
     expect(opened).toBe(1)
-    expect(q('[data-browser-locked]')).not.toBeNull()
-  })
-  test('a cancelled gesture leaves the panel locked, with no Vault button', async () => {
-    grantStore.clearPersonalGrant()
-    const askGrant = ask({ ok: false, code: 'presence-cancelled', sentence: '' })
-    act(() => { root.render(createElement(Panel, { lang: 'pt', onClose: () => {}, openStream, liveOverride: true, post: post(), askGrant })) })
-    await act(async () => {})
-    await act(async () => { (q('[data-browser-unlock]') as HTMLButtonElement).click() })
-    expect(q('[data-browser-locked] [role="alert"]')).not.toBeNull()
-    expect(q('[data-browser-open-vault]')).toBeNull()
   })
   test('the status poll sends the grant in a header, and `personalAccess: false` (a restart) clears it', async () => {
     const seen: Array<Record<string, string>> = []
@@ -457,14 +463,14 @@ describe('r3 — the owner\'s proof', () => {
     await act(async () => { await new Promise(r => setTimeout(r, 30)) })
     expect(seen[0]).toEqual({ 'X-Agentop-Personal-Grant': 'grant-aaaaaaaaaaaaaaaaaaaaaaaa' })
     expect(grantStore.getPersonalGrant()).toBeNull()
-    expect(q('[data-browser-locked]')).not.toBeNull()
+    expect(q('[data-browser-access-refused]')).not.toBeNull()
   })
   test('a verb the server refuses for want of the grant sends the panel back to the unlock state (a restart forgets every grant)', async () => {
     render({ live: false, post: post({ status: 403, body: { ok: false, error: 'personal_proof_required', sentence: 'x' } }) })
     type(q('[data-browser-url-input]') as HTMLInputElement, 'exemplo.com')
     await act(async () => { submit() })
     expect(grantStore.getPersonalGrant()).toBeNull()
-    expect(q('[data-browser-locked]')).not.toBeNull()
+    expect(q('[data-browser-access-refused]')).not.toBeNull()
   })
 })
 

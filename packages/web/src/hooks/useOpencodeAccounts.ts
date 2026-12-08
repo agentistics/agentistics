@@ -20,7 +20,7 @@ function parseList(v: unknown): OpencodeConnected[] {
   })
 }
 
-export function useOpencodeAccounts(enabled: boolean): OpencodeConnected[] | null {
+export function useOpencodeAccounts(enabled: boolean, refreshKey: unknown = 0): OpencodeConnected[] | null {
   const [connected, setConnected] = useState<OpencodeConnected[] | null>(null)
   useEffect(() => {
     if (!enabled) return
@@ -33,6 +33,6 @@ export function useOpencodeAccounts(enabled: boolean): OpencodeConnected[] | nul
       })
       .catch(() => { if (live) setConnected([]) })
     return () => { live = false }
-  }, [enabled])
+  }, [enabled, refreshKey])
   return connected
 }

@@ -255,6 +255,26 @@ describe('F1 — the padlock is the PERSON\'s, decided by the socket, never by t
   })
 })
 
+describe('personal browser access never offers the Vault', () => {
+  test('an unauthenticated remote caller cannot start or drive the personal browser', async () => {
+    const f = fixture({ caller: () => ({ kind: 'person', via: 'remote' }), personalGrant: () => false })
+    for (const action of ['open', 'navigate', 'snapshot', 'click', 'close']) {
+      const answer = await browserRoute('POST', `/api/browser/personal/${action}`, { url: 'http://x/', ref: 'e1' }, f.deps)
+      expect(answer).toMatchObject({ status: 403, body: { error: 'personal_proof_required' } })
+      expect((answer!.body as { action?: unknown }).action).toBeUndefined()
+    }
+    expect(f.live.size).toBe(0)
+  })
+  test('verified and unverified session identities still cannot use personal access', async () => {
+    const f = fixture({ caller: () => ({ kind: 'person', via: 'process', pid: 1 }), personalGrant: () => true })
+    for (const session of [proof('aaa'), { id: 'aaa', token: 'forged' }, {}]) {
+      expect(await browserRoute('POST', '/api/browser/personal/navigate', { session, url: 'http://x/' }, f.deps))
+        .toMatchObject({ status: 403, body: { error: 'session_cannot_drive_personal' } })
+    }
+    expect(f.live.size).toBe(0)
+  })
+})
+
 describe('NAV.SEM-COFRE — the model\'s browser needs no vault proof from a verified person', () => {
   const body = { owner: 'aaa', lock: 'unlocked' }
   const refuse = async () => { throw new Error('the vault proof must not be asked of a verified person') }

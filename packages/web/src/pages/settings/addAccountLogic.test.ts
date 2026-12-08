@@ -115,19 +115,19 @@ describe('HARNESS.LOGIN.TODOS: an installed assistant is always offered, and "En
   const ALL = ['claude', 'codex', 'gemini', 'copilot', 'kimi', 'antigravity'] as const
   test('every installed assistant is offered even with no sessions and no account', () => {
     for (const h of ALL) expect(offeredHarnesses([], [h])).toContain(h)
-    expect(offeredHarnesses(['claude'], ['codex'])).toEqual(['claude', 'codex'])
+    // history alone (sessions, a saved account) offers no login button; a single-login one keeps its sentence
+    expect(offeredHarnesses(['claude'], ['codex'])).toEqual(['codex'])
+    expect(offeredHarnesses(['claude', 'antigravity'], [])).toEqual(['antigravity'])
     expect(offeredHarnesses([], [])).toEqual([])
   })
   test('the matrix: what "Entrar" does for each assistant', () => {
     // installed here, nothing else known about it
-    for (const h of ALL.filter(x => x !== 'antigravity')) expect(signInOutcome(true, h, [], [h])).toEqual({ kind: 'begin' })
-    // listed (has sessions) counts too
-    expect(signInOutcome(true, 'codex', ['codex'], [])).toEqual({ kind: 'begin' })
-    // not found anywhere → a notice that offers "look again", never nothing
-    for (const h of ALL.filter(x => x !== 'antigravity')) expect(signInOutcome(true, h, [], [])).toEqual({ kind: 'notice', reason: 'not-found' })
+    for (const h of ALL.filter(x => x !== 'antigravity')) expect(signInOutcome(true, h, [h])).toEqual({ kind: 'begin' })
+    // not installed → a notice that offers "look again", never nothing and never a login
+    for (const h of ALL.filter(x => x !== 'antigravity')) expect(signInOutcome(true, h, [])).toEqual({ kind: 'notice', reason: 'not-found' })
     // no recipe → says how to sign in by hand; the flag off wins over everything
-    expect(signInOutcome(true, 'antigravity', ['antigravity'], ['antigravity'])).toEqual({ kind: 'notice', reason: 'no-recipe' })
-    for (const h of ALL) expect(signInOutcome(false, h, [h], [h])).toEqual({ kind: 'notice', reason: 'flag-off' })
+    expect(signInOutcome(true, 'antigravity', ['antigravity'])).toEqual({ kind: 'notice', reason: 'no-recipe' })
+    for (const h of ALL) expect(signInOutcome(false, h, [h])).toEqual({ kind: 'notice', reason: 'flag-off' })
   })
   test('antigravity explains how to sign in, in both languages; not-found names the assistant and an action', () => {
     expect(MANUAL_SIGN_IN.antigravity!.pt).toContain('agy')

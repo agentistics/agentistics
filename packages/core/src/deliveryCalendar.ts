@@ -19,8 +19,11 @@
  *    the reader's machine is in: a delivery planned for "Sat 07" is Sat 07 for everybody on the team.
  */
 
+import { BRT_OFFSET_MS, brtDay } from './brtDay'
+import { dueDayPassed, overdueStateOf } from './overdue'
+
+export { BRT_OFFSET_MS, brtDay }
 export const CAL_TZ = 'America/Sao_Paulo'
-export const BRT_OFFSET_MS = -3 * 3600_000
 
 export const CAL_STAGES = ['queue', 'blocked', 'running', 'qa', 'adjust', 'leader', 'merge', 'ci', 'published'] as const
 export type CalStage = (typeof CAL_STAGES)[number]
@@ -182,14 +185,21 @@ export interface CalResetInput { harness: string; account: string; label: string
 const toPriority = (p: string | undefined): CalPriority | null => (p === 'urgent' || p === 'high' || p === 'medium' || p === 'low' ? p : null)
 const pickVersion = (v: string | undefined): string | null => (v && v !== 'next' && /^\d+\.\d+\.\d+/.test(v) ? v : null)
 const parseMs = (iso: string | undefined): number | null => { const n = iso ? Date.parse(iso) : NaN; return Number.isFinite(n) ? n : null }
-/** Calendar-only deadlines expire after their day; explicit local times expire at that clock reading. */
-const deadlinePassed = (due: string | null, nowMs: number, today: string) =>
-  due !== null && (due.includes('T') ? Date.parse(due) < nowMs : due < today)
+/**
+ * What a passed due day means for one piece, from the SAME rule the board's badge and the server's sweep read
+ * (`overdue.ts`): null = nothing passed, or the piece (or its task) is closed or parked. A piece in the leader's review,
+ * by stage or by the board's `in_review`, only waits on a person.
+ */
+const passedKind = (o: { stage: CalStage; board: string; parentStatus?: string | undefined; dueDate: string | null; dueEstimated: boolean; nowMs: number }): CalOverdueKind | null => {
+  if (!dueDayPassed(o.dueDate, o.nowMs)) return null
+  if (o.board === 'abandoned' || o.board === 'ideias_adiado') return null
+  if (o.stage === 'leader' || o.board === 'in_review') return 'awaiting-validation'
+  const state = overdueStateOf({ dueDate: o.dueDate!, status: o.board, dueEstimated: o.dueEstimated, parentStatus: o.parentStatus }, o.nowMs)
+  return state ? overdueKindOf(o.stage, state.kind === 'estimated') : null
+}
 const eta = (e: { kind: string; atMs?: number; reason?: string }, confidence: CalConfidence | null): CalEta =>
   e.kind === 'estimate' && typeof e.atMs === 'number' ? { kind: 'estimate', atMs: e.atMs, confidence } : { kind: 'none', reason: e.reason ?? null }
 
-/** `yyyy-MM-dd` of an instant on the BRT clock. */
-export function brtDay(ms: number): string { return new Date(ms + BRT_OFFSET_MS).toISOString().slice(0, 10) }
 /** The BRT clock reading of an instant: day, hour, minute. */
 export function brtParts(ms: number): { day: string; hour: number; minute: number } {
   const d = new Date(ms + BRT_OFFSET_MS)
@@ -228,7 +238,6 @@ export function buildCalendar(o: {
   const taskById = new Map(o.tasks.map(t => [t.id, t]))
   const subById = new Map(o.subtasks.map(s => [s.id, s]))
   const recBySub = new Map(o.records.map(r => [r.subtaskId, r]))
-  const today = brtDay(o.nowMs)
 
   // Which versions really went out, and when: the repository's releases, then a delivery record's own tagged release.
   const releasePublishedAt = new Map<string, number>()
@@ -297,10 +306,12 @@ export function buildCalendar(o: {
     const ownEtaPast = !published && dueEta === null && !shipped && l.publishEta.kind === 'estimate' && typeof l.publishEta.atMs === 'number' && l.publishEta.atMs < o.nowMs
     const review = !published && dueEta === null && !shipped && (l.overdueSinceMs != null || ownEtaPast)
     const parked = INACTIVE_STATUSES.has((l.subtaskId ? sub?.status : task?.status) ?? '')
-    // A parked/abandoned piece is never overdue, whatever filter shows it.
-    const overdueSinceMs = !parked && dueEta !== null && deadlinePassed(dueDate, o.nowMs, today) ? dueEta.atMs : null
+    // A parked/abandoned/closed piece is never overdue, whatever filter shows it.
+    const overdueKind = published || dueEta === null ? null : passedKind({
+      stage, board: (l.subtaskId ? sub?.status : task?.status) ?? '', parentStatus: l.subtaskId ? task?.status : undefined, dueDate, dueEstimated, nowMs: o.nowMs,
+    })
+    const overdueSinceMs = overdueKind && dueEta ? dueEta.atMs : null
     // A ceiling forecast already in the past is not a forecast: the piece gets no date (flagged for review), never a past day.
-    const overdueKind = !published && overdueSinceMs !== null ? overdueKindOf(stage, dueEstimated) : null
     const ceilingFuture = l.ceilingEtaMs != null && l.ceilingEtaMs >= o.nowMs
     const publishEta: CalEta = stage === 'published' ? { kind: 'none', reason: 'final' }
       : dueEta ?? (review ? (ceilingFuture ? { kind: 'estimate', atMs: l.ceilingEtaMs as number, confidence: 'low' } : { kind: 'none', reason: 'review' }) : eta(l.publishEta, confidence))
@@ -314,8 +325,8 @@ export function buildCalendar(o: {
       stageEta: published ? { kind: 'none', reason: 'final' } : eta(l.stageEta, confidence),
       publishEta, overdueSinceMs, ...(review ? { review: true } : {}), publishedAtMs, dueDate, ...(dueEstimated ? { dueEstimated: true } : {}), ...(parentDueDate ? { parentDueDate } : {}),
       confirmed: published || (publishEta.kind === 'estimate' && publishEta.confidence !== null && RANK[publishEta.confidence] >= RANK.medium),
-      late: !parked && overdueKind === 'late',
-      ...(overdueKind && !parked ? { overdueKind } : {}),
+      late: overdueKind === 'late',
+      ...(overdueKind ? { overdueKind } : {}),
     })
     seen.add(l.key)
   }
@@ -366,7 +377,7 @@ export function buildCalendar(o: {
       const plannedEstimated = dueDate !== null && sub?.dueEstimated === true
       const planned = plannedEta(dueDate, plannedEstimated)
       const parked = INACTIVE_STATUSES.has(sub?.status ?? task?.status ?? '')
-      const gone = !parked && planned !== null && deadlinePassed(dueDate, o.nowMs, today)
+      const kind = planned === null ? null : passedKind({ stage, board: sub?.status ?? '', parentStatus: task?.status, dueDate, dueEstimated: plannedEstimated, nowMs: o.nowMs })
       const noDate: CalEta = { kind: 'none', reason: 'not-started' }
       pieces.push({
         key, taskId: r.taskId, taskTitle: task?.title ?? r.taskId, subtaskId: r.subtaskId,
@@ -374,9 +385,9 @@ export function buildCalendar(o: {
         harness: null, model: null, priority: toPriority(sub?.priority ?? task?.priority), active: task?.status === 'in_progress' && !parked,
         startedAtMs: parseMs(r.firstAt), stageSinceMs: parseMs(r.lastAt), trail: [],
         stageEta: noDate, publishEta: planned ?? noDate,
-        publishedAtMs: null, dueDate, ...(plannedEstimated ? { dueEstimated: true } : {}), ...(parentDueDate ? { parentDueDate } : {}), confirmed: planned !== null && !plannedEstimated, overdueSinceMs: gone ? planned.atMs : null,
-        late: gone && overdueKindOf(stage, plannedEstimated) === 'late',
-        ...(gone ? { overdueKind: overdueKindOf(stage, plannedEstimated) } : {}),
+        publishedAtMs: null, dueDate, ...(plannedEstimated ? { dueEstimated: true } : {}), ...(parentDueDate ? { parentDueDate } : {}), confirmed: planned !== null && !plannedEstimated, overdueSinceMs: kind && planned ? planned.atMs : null,
+        late: kind === 'late',
+        ...(kind ? { overdueKind: kind } : {}),
       })
       continue
     }

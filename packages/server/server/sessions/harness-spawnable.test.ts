@@ -1,4 +1,8 @@
 import { beforeEach, expect, test } from 'bun:test'
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { uninstalledHarnesses } from './harness-available'
 import { harnessSpawnability, noteFreshSpawn, resetHarnessSpawnability, STARTUP_FAILURE_TTL_MS } from './harness-spawnable'
 import { spawnDeath } from './spawn-check'
 import { spawnOutcome } from './spawn-outcome'
@@ -75,4 +79,32 @@ test('hermes is omitted from terminal spawnability even when its binary is on PA
   const missing = harnessSpawnability('hermes', 0, () => null)
   expect(missing).toEqual({ spawnable: false, unavailableReason: 'Hermes runs only as a structured chat (ACP)' })
   expect(JSON.stringify(missing)).not.toContain('no session launcher')
+})
+
+// FLAKE.CI-1658: plan-limits.scope.test.ts lost its agy row in CI because an earlier test in the same
+// process had memoised the installed set (15 s) under a PATH without agy. The test seam must clear it.
+test('resetHarnessSpawnability also clears the install-detection memo', () => {
+  const savedPath = process.env.PATH
+  const savedHome = process.env.HOME
+  const without = mkdtempSync(join(tmpdir(), 'hs-memo-a-'))
+  const withAgy = mkdtempSync(join(tmpdir(), 'hs-memo-b-'))
+  try {
+    for (const [dir, bins] of [[without, ['claude']], [withAgy, ['claude', 'agy']]] as const) {
+      for (const bin of bins) { writeFileSync(join(dir, bin), '#!/bin/sh\nexit 0\n'); chmodSync(join(dir, bin), 0o755) }
+    }
+    process.env.PATH = without
+    process.env.HOME = without
+    expect(uninstalledHarnesses()).toContain('antigravity')
+    process.env.PATH = withAgy
+    process.env.HOME = withAgy
+    expect(uninstalledHarnesses()).toContain('antigravity') // the memo still answers for the old PATH
+    resetHarnessSpawnability()
+    expect(uninstalledHarnesses()).not.toContain('antigravity')
+  } finally {
+    process.env.PATH = savedPath
+    process.env.HOME = savedHome
+    resetHarnessSpawnability()
+    rmSync(without, { recursive: true, force: true })
+    rmSync(withAgy, { recursive: true, force: true })
+  }
 })

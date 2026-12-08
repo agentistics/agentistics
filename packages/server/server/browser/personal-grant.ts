@@ -1,15 +1,10 @@
 /**
- * NAVEGADOR S10 r3 — the owner's proof for the person's OWN browser.
+ * Personal-browser access granted by the host after it establishes the person (the Vault is only the fallback
+ * where the socket cannot name the caller — `vault/gate.ts`).
+ * The UI sends the grant on every personal door: headers on POSTs and status, the mux subscription's
+ * own field on the stream and a sub-protocol on the input socket. Never a URL or a cookie.
  *
- * The socket (`browser-caller.ts`) can never prove "this is the person": a detached child with a clean
- * environment, a `--network host` container and `systemd-run` all look like them. The personal browser holds
- * their real logins, so it asks for what a session does not have: a short-lived grant the VAULT's fresh owner
- * proof minted (`POST /api/vault/personal-browser`, the same proof the padlock unlock uses), held by the
- * person's UI and sent on every personal door — a header on the POSTs and the status, the mux subscription's
- * own field on the stream, a sub-protocol on the input socket. Never a URL, never a cookie (a cookie rides to
- * every localhost port the person's browser visits, including a dev server a session started).
- *
- * Server side the grant is random, in MEMORY ONLY (a restart revokes everything — the person proves again),
+ * Server side the grant is random, in MEMORY ONLY (a restart revokes everything — the UI requests access again),
  * stored as a digest, bound to the HTTP session that asked, ≤ 12 h and revocable. Nothing here logs a token.
  */
 import { createHash, randomBytes } from 'node:crypto'
@@ -65,12 +60,18 @@ export function personalGrantFromProtocols(header: string | null | undefined): s
 
 export type PersonalDoorRefusal = Omit<PersonalRefusal, 'error'> & {
   error: 'personal_proof_required' | PersonalRefusal['error']
-  action?: { kind: 'open-vault'; path: '/vault' }
+}
+
+/** Why the personal browser does not open here (the web's `accessRefusedSentence` says the same). */
+export function personalAccessSentence(lang: 'en' | 'pt'): string {
+  return lang === 'pt'
+    ? 'O navegador pessoal só abre neste computador ou pela sua rede Tailscale. Abra o app por um desses dois caminhos.'
+    : 'The personal browser opens only on this computer or over your Tailscale network. Open the app one of those two ways.'
 }
 
 /** The JSON body a door answers a refusal with (the same shape on every door). */
-export function personalRefusalBody(r: PersonalDoorRefusal): { ok: false; error: string; sentence: string; action?: { kind: 'open-vault'; path: '/vault' }; why?: string } {
-  return { ok: false, error: r.error, sentence: r.sentence, ...(r.action ? { action: r.action } : {}), ...(r.why ? { why: r.why } : {}) }
+export function personalRefusalBody(r: PersonalDoorRefusal): { ok: false; error: string; sentence: string; why?: string } {
+  return { ok: false, error: r.error, sentence: r.sentence, ...(r.why ? { why: r.why } : {}) }
 }
 
 /**
@@ -80,14 +81,7 @@ export function personalRefusalBody(r: PersonalDoorRefusal): { ok: false; error:
  */
 export function personalDoorRefusal(i: { grantOk: boolean; caller: CallerVerdict; lang?: 'en' | 'pt' }): PersonalDoorRefusal | null {
   const pt = i.lang === 'pt'
-  if (!i.grantOk) {
-    return {
-      status: 403, error: 'personal_proof_required', action: { kind: 'open-vault', path: '/vault' },
-      sentence: pt
-        ? 'Para usar o navegador pessoal, confirme que é você com o Cofre (senha, Windows Hello ou Touch ID).'
-        : 'To use your own browser, confirm it is you with the Vault (password, Windows Hello or Touch ID).',
-    }
-  }
+  if (!i.grantOk) return { status: 403, error: 'personal_proof_required', sentence: personalAccessSentence(pt ? 'pt' : 'en') }
   if (i.caller.kind === 'session') return personalCallerRefusal(i.caller, i.lang ?? 'en')
   return null
 }

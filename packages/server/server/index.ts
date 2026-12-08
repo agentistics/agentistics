@@ -431,6 +431,12 @@ const _wsHandlers = {
   },
 }
 
+/** OVERDUE.REACAO: the "this needs a reason" refusal in the person's language, for both task doors. */
+async function overdueRefusalSentence(): Promise<string> {
+  const [{ OVERDUE_NEEDS_REASON_TEXT }, { vaultLang }] = await Promise.all([import('@agentistics/core'), import('./vault/service')])
+  return OVERDUE_NEEDS_REASON_TEXT[vaultLang() === 'pt' ? 'pt' : 'en']
+}
+
 /**
  * Outer handler: runs the router, then stamps the OWASP baseline security headers on whatever
  * it produced. Doing it here (rather than at ~60 individual call sites) means a newly added
@@ -1408,6 +1414,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
       try {
         const { handleVaultHttp } = await import('./vault/http')
         let verifiedPerson = false
+        let vaultFallback = false
         // NAVEGADOR S4b: a KNOWN session may not even ASK for the browser-unlock proof — it would raise a
         // Hello / Touch ID dialog on the person's desk. Same socket hint as the padlock route; the proof
         // itself is still what decides for everyone else (an unidentified caller goes on to the vault).
@@ -1415,20 +1422,24 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
           const [{ identifyCaller }, { processSessionHub }, { browserUnlockEarlyRefusal }] = await Promise.all([
             import('./browser/browser-caller-proc'), import('./sessions/session-hub'), import('./browser/browser-caller'),
           ])
-          const { callerVerifiedPerson } = await import('./browser/browser-caller')
+          const { callerVerifiedPerson, callerNeedsVaultFallback } = await import('./browser/browser-caller')
           const sessionPids = new Set<number>()
           for (const r of processSessionHub()?.last()?.sessions ?? []) if (typeof r.pid === 'number') sessionPids.add(r.pid)
           const ip = server.requestIP(req)
           const who = identifyCaller({ peer: ip ? { address: ip.address, port: ip.port } : null, serverPorts: [PORT, WEB_PORT], sessionPids })
           const early = await browserUnlockEarlyRefusal(req, who, json, url.pathname === '/api/vault/browser-profiles' ? 'profiles' : 'padlock')
           if (early) return early
-          // BARRA-SEM-SENHA (owner 01/12): the person the socket PROVES opens their own browser with no password.
-          if (url.pathname === '/api/vault/personal-browser') verifiedPerson = callerVerifiedPerson(who)
+          // BARRA-SEM-SENHA: the person the socket identifies (this machine or the tailnet) opens their own browser
+          // with no password; only where there is no /proc to identify anyone does the Vault stay the way in.
+          if (url.pathname === '/api/vault/personal-browser') {
+            verifiedPerson = callerVerifiedPerson(who)
+            vaultFallback = callerNeedsVaultFallback(who)
+          }
         }
         // SECRETS.4 §2.4: a 'read' grant is bound to THIS session (the session cookie; a local profile
         // with no sign-in has one session) and travels in a header, never a cookie, so it cannot ride
         // along on a forged request.
-        const res = await handleVaultHttp(req, url, { cors: CORS_HEADERS, session: 'local', origins: { allowlist: ALLOWED_ORIGINS, dev: !SERVE_STATIC }, peer: server.requestIP(req)?.address ?? null, verifiedPerson })
+        const res = await handleVaultHttp(req, url, { cors: CORS_HEADERS, session: 'local', origins: { allowlist: ALLOWED_ORIGINS, dev: !SERVE_STATIC }, peer: server.requestIP(req)?.address ?? null, verifiedPerson, vaultFallback })
         return res ?? new Response('Not found', { status: 404, headers: CORS_HEADERS })
       } catch (err) {
         const safe = safeError(err, { verbose: PROFILE === 'local' })
@@ -2425,7 +2436,15 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
       // rest. Descriptions are cut to a card's worth ONLY for the caller that asks (`clip=1`, the web
       // list): the CLI and the MCP tools read the board to learn what to DO, and a brief cut at 400
       // characters is a brief half read. `full=1` still wins over `clip=1`.
-      return json(await listTasks(taskFilterOf(url), listOptionsOf(url.searchParams)))
+      const listed = await listTasks(taskFilterOf(url), listOptionsOf(url.searchParams))
+      // OVERDUE.REACAO: `?overdue=1` keeps the tasks that are late (or hold a late piece) and names every late item.
+      if (url.searchParams.get('overdue') === '1') {
+        const [{ overdueItems }, { overdueListing }] = await Promise.all([import('./sessions/task-web'), import('./sessions/overdue-reaction')])
+        const late = overdueListing(await overdueItems(), Date.now())
+        const ids = new Set(late.map(l => l.taskId))
+        return json({ ...listed, tasks: listed.tasks.filter(r => ids.has(r.task.id)), overdue: late })
+      }
+      return json(listed)
     }
     // The LIVE DELIVERY line (`task-live.ts`). Matched before the generic `<ref>` GET, like `next`.
     if (url.pathname === '/api/tasks/live' && req.method === 'GET') {
@@ -3063,6 +3082,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
             ...(typeof body.title === 'string' ? { title: body.title } : {}),
             ...(typeof body.status === 'string' ? { status: body.status as never } : {}),
             ...(typeof body.dueDate === 'string' ? { dueDate: body.dueDate } : {}),
+            ...(typeof body.reason === 'string' ? { reason: body.reason } : {}),
             // CHAT.TAREFA-ALTERNAR: settling a composer request's priority. An unknown word is ignored, never coerced.
             ...(['urgent', 'high', 'medium', 'low'].includes(body.priority as string) ? { priority: body.priority as 'urgent' | 'high' | 'medium' | 'low' } : {}),
             ...(sessionClaim && typeof sessionClaim === 'object' && typeof sessionClaim.id === 'string' ? { bySession: true } : {}),
@@ -3088,7 +3108,8 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
             ...(stagedSessionPatch !== undefined ? { stagedSession: stagedSessionPatch } : {}),
           }, guardCtx)
           return json(
-            result,
+            // OVERDUE.REACAO: the refusal code travels with the sentence that says what to send.
+            !result.ok && result.message === 'overdue_needs_reason' ? { ...result, code: result.message, sentence: await overdueRefusalSentence() } : result,
             result.ok
               ? 200
               // ENTREGA.GARANTIDA S2a: the store's guard refused (or could not take its locks) — its own status (422 / 409).
@@ -3101,7 +3122,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
               : (result.message === 'done_needs_session' || result.message === 'invalid_group'
                   || result.message === 'subtask_has_sessions'
                   || result.message === 'group_field_conflict'
-                  || result.message === 'subtask_in_group'
+                  || result.message === 'subtask_in_group' || result.message === 'overdue_needs_reason'
                   || result.message === 'criteria_open' || result.message === 'criteria_unverified'
                 ? 422
                 : 404),
@@ -3174,9 +3195,10 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
           })
           if (refused) return json(refused.body, refused.status)
         }
-        const estimateReport: { estimatedDue?: string } = {}
+        const estimateReport: { estimatedDue?: string; refused?: 'overdue_needs_reason' } = {}
         const ok = await mod.editTask(ref, {
           ...Object.fromEntries(FIELDS.filter(f => typeof body[f] === 'string').map(f => [f, body[f] as string])),
+          ...(typeof body.reason === 'string' ? { reason: body.reason } : {}),
           ...(Array.isArray(body.labels)
             ? { labels: body.labels.filter((v): v is string => typeof v === 'string') }
             : {}),
@@ -3184,6 +3206,11 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
           ...(sessionClaim && typeof sessionClaim === 'object' && typeof sessionClaim.id === 'string' ? { bySession: true } : {}),
         }, estimateReport)
         const { estimatedDueNotice } = await import('./sessions/task-estimated-due')
+        // OVERDUE.REACAO: an overdue task's due day moves only with a written `reason` — a sentence, 422, never the bare 404.
+        if (estimateReport.refused) {
+          const sentence = await overdueRefusalSentence()
+          return json({ ok: false, error: estimateReport.refused, code: estimateReport.refused, sentence, message: sentence }, 422)
+        }
         return json({ ok, ...(estimateReport.estimatedDue ? estimatedDueNotice(estimateReport.estimatedDue) : {}) }, ok ? 200 : 404)
       }
       // Blockers ALONE. With a `status` beside them the two belong to one move — "this is blocked,

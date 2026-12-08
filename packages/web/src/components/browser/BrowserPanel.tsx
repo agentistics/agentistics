@@ -22,7 +22,7 @@ import { useBrowserScreen, type OpenStream, type ViewerSize } from '../../hooks/
 import { usePersonalActions, usePersonalBrowserLive, type PersonalTabFact } from '../../hooks/usePersonalBrowser'
 import { usePersonalInput } from '../../hooks/usePersonalInput'
 import { openEventStream } from '../../lib/streamMux'
-import { requestPersonalGrant, requestPersonalGrantSilently, unlockSentence, usePersonalGrant, type AskGrant } from '../../lib/personalGrant'
+import { accessRefusedSentence, requestPersonalGrant, requestPersonalGrantSilently, unlockSentence, usePersonalGrant, type AskGrant } from '../../lib/personalGrant'
 import { useIsMobile } from '../../hooks/useIsMobile'
 import { browserWatching } from '../../lib/browserStream'
 import { closePersonalBrowser, minimizePersonalBrowser, normalizeAddress, restoredSentence, type PostFn } from '../../lib/browserPersonal'
@@ -34,7 +34,7 @@ export interface BrowserPanelProps {
   hideCloseButton?: boolean
   /** The panel's own full-screen / minimize / gear, folded into this header's row (`panelFixedControlsFor`). */
   controls?: ReactNode
-  /** Open the Vault (`owner_proof_unavailable`: this machine's vault cannot ask a person yet). */
+  /** Only for the no-/proc fallback screen: this machine's vault cannot ask a person yet. */
   onOpenVault?: () => void
   /** Injected in tests. The grant is the owner's proof; a real stream carries it in the mux `sub` frame. */
   openStream?: (url: string, grant?: string) => ReturnType<OpenStream>
@@ -43,7 +43,7 @@ export interface BrowserPanelProps {
   liveOverride?: boolean
   /** Injected in tests: the tabs the status poll would report, and when that poll STARTED. */
   tabsOverride?: { tabs: PersonalTabFact[]; asOf: number }
-  /** Injected in tests: the vault's proof. */
+  /** Injected in tests: the access request (silent), and the fallback's Vault proof. */
   askGrant?: AskGrant
   /** S11: "Flutuar" in the header (the app-level window). Absent = no button. */
   onFloat?: () => void
@@ -139,8 +139,7 @@ function BrowserPanelLive({ lang, onClose, onMinimize, autoOpen, hideCloseButton
   const pt = lang === 'pt'
   const mobile = useIsMobile()
   const visible = useDocumentVisible()
-  // S10 r3: the person's own browser answers to the OWNER'S proof (the vault), held in memory by the page. Without
-  // it nothing below is drawn that could not work: no address bar, no tabs, no screen — one clear way to prove it.
+  // The app grants the person's own browser silently. Until it does nothing below is drawn that could not work.
   const grant = usePersonalGrant()
   const unlocked = grant !== null
   const polled = usePersonalBrowserLive(liveOverride === undefined && unlocked)
@@ -162,16 +161,16 @@ function BrowserPanelLive({ lang, onClose, onMinimize, autoOpen, hideCloseButton
   const [refusal, setRefusal] = useState<string | null>(null)
   const [unlockRefusal, setUnlockRefusal] = useState<{ sentence: string; openVault: boolean } | null>(null)
   const [proving, setProving] = useState(false)
-  // BARRA-SEM-SENHA: no grant yet -> ask SILENTLY (no password, no dialog) before drawing any lock. Once per locked
-  // episode, so a grant cleared later (a server restart) is fetched again the same quiet way.
-  const [quietAsk, setQuietAsk] = useState<'asking' | 'refused' | null>(unlocked ? null : 'asking')
+  // BARRA-SEM-SENHA: no grant yet -> ask SILENTLY. Once per missing-grant episode, so a grant cleared later (a server
+  // restart) is fetched again the same quiet way. `vault` = the server has no /proc to identify anyone with.
+  const [quietAsk, setQuietAsk] = useState<'asking' | 'refused' | 'vault' | null>(unlocked ? null : 'asking')
   const askRef = useRef(askGrant)
   askRef.current = askGrant
   useEffect(() => {
     if (unlocked) { setQuietAsk(null); return }
     let alive = true
     setQuietAsk('asking')
-    void requestPersonalGrantSilently(askRef.current).then(ok => { if (alive && !ok) setQuietAsk('refused') })
+    void requestPersonalGrantSilently(askRef.current).then(o => { if (alive && o !== 'granted') setQuietAsk(o) })
     return () => { alive = false }
   }, [unlocked])
   const [listOpen, setListOpen] = useState(false)
@@ -268,9 +267,13 @@ function BrowserPanelLive({ lang, onClose, onMinimize, autoOpen, hideCloseButton
   return (
     <div data-browser-panel style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, minWidth: 0, background: 'var(--bg-card)' }}>
       {!headless && <PanelHeader pt={pt} onClose={onClose} onMinimize={onMinimize} post={post} hideCloseButton={hideCloseButton} controls={controls} onFloat={onFloat} />}
-      {!unlocked && quietAsk !== 'refused' ? (
+      {!unlocked && quietAsk !== 'refused' && quietAsk !== 'vault' ? (
         <div data-browser-opening style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24, fontSize: 12, color: 'var(--text-tertiary)' }}>
           {pt ? 'Abrindo o navegador…' : 'Opening the browser…'}
+        </div>
+      ) : !unlocked && quietAsk === 'refused' ? (
+        <div role="alert" data-browser-access-refused style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24, textAlign: 'center', fontSize: 12, lineHeight: 1.5, color: 'var(--text-secondary)' }}>
+          <span style={{ maxWidth: 300 }}>{accessRefusedSentence(pt)}</span>
         </div>
       ) : !unlocked ? (
         <div data-browser-locked style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 10, padding: 24, textAlign: 'center', color: 'var(--text-secondary)' }}>
