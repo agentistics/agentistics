@@ -123,10 +123,23 @@ export function shouldWriteDownload(last: { received: number; at: number } | nul
 // Measured cause: `--version` loaded the engine, which read 49.303 stored flow runs — 4,5 to 11,5 s
 // on a quiet machine, past 20 s on a busy one. `cli.ts` no longer loads it for this question.
 
-/** The first run is the slow one (a cold file, macOS's first-launch scan), so it gets the most time.
- *  The whole schedule stays inside the page's own wait (`UPGRADE_WAIT_MS`, 4 min). */
-export const PROBE_LIMITS_MS: readonly number[] = [90_000, 30_000, 30_000]
+/** The check runs twice (the staged file, then the installed one) and BOTH rounds together stay under
+ *  `PROBE_TOTAL_MAX_MS`, well inside the page's own wait (`UPGRADE_WAIT_MS`, 4 min) with the download
+ *  and the restart still to fit. The very first run is the slow one (a cold file, macOS's first-launch
+ *  scan), so it gets the most time. */
+export const PROBE_TOTAL_MAX_MS = 150_000
+export const PROBE_LIMITS_MS: readonly number[] = [60_000, 20_000, 20_000]
 export const PROBE_WAITS_MS: readonly number[] = [1_000, 4_000]
+/** After the swap the same bytes already ran once: shorter, and the rollback still has time. */
+export const PROBE_AFTER_SWAP_LIMITS_MS: readonly number[] = [20_000, 10_000]
+export const PROBE_AFTER_SWAP_WAITS_MS: readonly number[] = [1_000]
+/** How long each run's output may still be drained after the process ended. */
+export const PROBE_DRAIN_MS = 1_000
+
+/** PURE. The longest one round can take. */
+export function probeWorstCaseMs(limits: readonly number[], waits: readonly number[]): number {
+  return [...limits, ...waits].reduce((a, b) => a + b, limits.length * PROBE_DRAIN_MS)
+}
 
 export type ProbeFailureKind = 'spawn' | 'timeout' | 'signal' | 'exit' | 'silent' | 'version'
 

@@ -2,7 +2,11 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { chmodSync, closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { PROBE_LIMITS_MS, PROBE_WAITS_MS, probeFailureReason } from './upgrade-progress'
+import { UPGRADE_WAIT_MS } from '../../web/src/lib/appReload'
+import {
+  PROBE_AFTER_SWAP_LIMITS_MS, PROBE_AFTER_SWAP_WAITS_MS, PROBE_LIMITS_MS, PROBE_TOTAL_MAX_MS, PROBE_WAITS_MS,
+  probeFailureReason, probeWorstCaseMs,
+} from './upgrade-progress'
 import { MIN_BINARY_BYTES, checkBinaryVersionOutput, installDownloadedBinary, probeBinary, type ProbeOptions } from './upgrade'
 import { cliStrings } from './cli-i18n'
 
@@ -100,17 +104,26 @@ describe.skipIf(process.platform === 'win32')('probeBinary', () => {
     }
   })
 
-  test('the first run gets the longest limit and the whole schedule fits the page wait', () => {
-    expect(PROBE_LIMITS_MS[0]).toBeGreaterThan(Math.max(...PROBE_LIMITS_MS.slice(1)))
-    const total = [...PROBE_LIMITS_MS, ...PROBE_WAITS_MS].reduce((a, b) => a + b, 0)
-    expect(total).toBeLessThan(4 * 60_000)
+  test('the first run gets the longest limit and BOTH rounds together fit the total bound', () => {
+    expect(PROBE_LIMITS_MS[0]).toBeGreaterThan(Math.max(...PROBE_LIMITS_MS.slice(1), ...PROBE_AFTER_SWAP_LIMITS_MS))
+    const total = probeWorstCaseMs(PROBE_LIMITS_MS, PROBE_WAITS_MS)
+      + probeWorstCaseMs(PROBE_AFTER_SWAP_LIMITS_MS, PROBE_AFTER_SWAP_WAITS_MS)
+    expect(total).toBeLessThanOrEqual(PROBE_TOTAL_MAX_MS)
+    expect(PROBE_TOTAL_MAX_MS).toBeLessThanOrEqual(150_000)
+    expect(PROBE_TOTAL_MAX_MS).toBeLessThan(UPGRADE_WAIT_MS)
+  })
+
+  test('the installer gives the check after the swap its own, shorter schedule', () => {
+    const src = readFileSync(join(import.meta.dir, 'upgrade.ts'), 'utf8')
+    expect(src).toContain('identify(currentBin, { limitsMs: PROBE_AFTER_SWAP_LIMITS_MS, waitsMs: PROBE_AFTER_SWAP_WAITS_MS })')
+    expect(src).toContain('identify(tmpPath)')
   })
 })
 
 describe('agentop --version', () => {
   const cli = join(import.meta.dir, '..', 'bin', 'cli.ts')
-  const version = async (env: Record<string, string>) => {
-    const p = Bun.spawn([process.execPath, cli, '--version'], {
+  const version = async (env: Record<string, string>, ...flags: string[]) => {
+    const p = Bun.spawn([process.execPath, cli, '--version', ...flags], {
       stdout: 'pipe', stderr: 'ignore', env: { ...process.env, ...env },
     })
     const out = await new Response(p.stdout).text()
@@ -123,6 +136,12 @@ describe('agentop --version', () => {
     expect(lines).toHaveLength(1)
     expect(lines[0]).toMatch(/^agentop v\d+\.\d+\.\d+$/)
   }, 30_000)
+
+  test('--engine asks for the engine line even offline and piped', async () => {
+    const lines = await version({ AGENTISTICS_NO_UPDATE_CHECK: '1' }, '--engine')
+    expect(lines).toHaveLength(2)
+    expect(lines[1]).toMatch(/^engine[ :]/)
+  }, 60_000)
 })
 
 describe.skipIf(process.platform !== 'linux')('installDownloadedBinary', () => {

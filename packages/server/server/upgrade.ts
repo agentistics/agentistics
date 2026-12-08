@@ -10,8 +10,8 @@ import { AGENTISTICS_DATA_DIR, PORT } from './config.ts'
 import { cliStrings, type CliLang, type CliStrings } from './cli-i18n.ts'
 import { PRIMARY_REPO, fetchFirstOk, releaseAssetUrls } from './release-source.ts'
 import {
-  PROBE_LIMITS_MS, PROBE_WAITS_MS, lastLine, parseUpgradeProgress, probeFailureReason, sanitizeUpgradeText,
-  shouldWriteDownload, type ProbeFailure, type ProbeFailureKind, type ProbeResult, type UpgradeProgress,
+  PROBE_AFTER_SWAP_LIMITS_MS, PROBE_AFTER_SWAP_WAITS_MS, PROBE_DRAIN_MS, PROBE_LIMITS_MS, PROBE_WAITS_MS,
+  lastLine, parseUpgradeProgress, probeFailureReason, sanitizeUpgradeText, shouldWriteDownload,type ProbeFailure, type ProbeFailureKind, type ProbeResult, type UpgradeProgress,
 } from './upgrade-progress.ts'
 
 /** Where a running upgrade narrates itself for the page that started it (`upgrade-progress.ts`). */
@@ -418,7 +418,7 @@ async function probeOnce(bin: string, limitMs: number, check: VersionCheck): Pro
     const err = collectTail(p.stderr)
     const code = await p.exited
     clearTimeout(timer)
-    await Promise.race([Promise.all([out.done, err.done]), Bun.sleep(1_000)])
+    await Promise.race([Promise.all([out.done, err.done]), Bun.sleep(PROBE_DRAIN_MS)])
     out.stop(); err.stop()
     const said = lastLine(err.text())
     const withSaid = (text: string) => said ? `${text}; last error line: ${said}` : text
@@ -1138,7 +1138,8 @@ export async function installDownloadedBinary(
     log: line => process.stderr.write(`  ${sanitizeUpgradeText(line)}\n`),
     ...probeOptions,
   }
-  const identify = (bin: string) => probeBinary(bin, out => checkBinaryVersionOutput(out, expected), probing)
+  const identify = (bin: string, schedule: ProbeOptions = {}) =>
+    probeBinary(bin, out => checkBinaryVersionOutput(out, expected), { ...schedule, ...probing })
   // 1) Bytes must look like an executable for THIS platform before they touch the disk.
   const verified = verifyDownload(bytes, process.platform)
   if (!verified.ok) return { ok: false, reason: verified.reason }
@@ -1189,7 +1190,7 @@ export async function installDownloadedBinary(
 
   // 6) Post-install check at the FINAL path (permissions/ACLs/noexec can differ from the temp
   //    name). If the installed binary can't identify itself, put the old one back.
-  const after = await identify(currentBin)
+  const after = await identify(currentBin, { limitsMs: PROBE_AFTER_SWAP_LIMITS_MS, waitsMs: PROBE_AFTER_SWAP_WAITS_MS })
   if (!after.ok) {
     await rm(currentBin, { force: true }).catch(() => {})
     await rename(backup, currentBin).catch(() => {})

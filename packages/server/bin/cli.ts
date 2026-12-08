@@ -591,7 +591,8 @@ if (command === '--version' || command === '-v') {
   // The upgrade's check (`probeBinary` in upgrade.ts, and every older updater: offline flag + a pipe) asks for
   // the version and nothing else, under a time limit. Loading the engine read the machine's whole
   // history of flow runs, and a good download was refused for answering late (2026-12-07).
-  if (updateChecksDisabled() && !process.stdout.isTTY) process.exit(0)
+  // A script that needs the engine line asks for it with `--engine` (older binaries ignore the flag and print it).
+  if (updateChecksDisabled() && !process.stdout.isTTY && !args.includes('--engine')) process.exit(0)
   {
     // Which engine this binary carries — the line a release's smoke test can read.
     const { loadEngine } = await import('../server/engine/load.ts')
