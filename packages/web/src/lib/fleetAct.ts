@@ -29,7 +29,7 @@ export interface FleetActResult {
   confirm?: boolean
   failure?: 'prompt' | 'ended' | 'unconfirmed'
   /** 1.20 — the update the harness's own version asks for, when that is why it refused. */
-  action?: { kind: 'update-harness'; harness: string; need: string }
+  action?: { kind: 'update-harness'; harness: string; need: string } | { kind: 'connect-provider'; harness: string }
   /** A `resume` the memory gate refused: the surface may offer "reopen anyway" (re-sent with `force: true`). */
   memoryBudget?: true
   /** A `kill` refused because the session is in use right now: ask "end anyway?", re-send with `force: true`. */
@@ -61,7 +61,9 @@ export function parseActResult(json: unknown, lang: 'pt' | 'en'): FleetActResult
   const act = typeof o.action === 'object' && o.action !== null ? o.action as Record<string, unknown> : null
   const action = act && act.kind === 'update-harness' && typeof act.harness === 'string' && typeof act.need === 'string'
     ? { kind: 'update-harness' as const, harness: act.harness, need: act.need }
-    : undefined
+    : act && act.kind === 'connect-provider' && typeof act.harness === 'string'
+      ? { kind: 'connect-provider' as const, harness: act.harness }
+      : undefined
   return {
     ok: o.ok === true, message, ...(id ? { id } : {}), ...(o.confirm === true ? { confirm: true } : {}), ...(failure ? { failure } : {}), ...(action ? { action } : {}),
     ...(o.ok !== true && o.memoryBudget === true ? { memoryBudget: true as const } : {}),

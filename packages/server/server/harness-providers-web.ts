@@ -54,6 +54,8 @@ export interface HpDeps {
   audit(input: HpAuditInput): void
   ip: string
   headers?: Record<string, string>
+  /** Puts the installers' bin folders on this process's PATH (`adoptUserBinOnPath`, injected by index.ts). */
+  adoptPath(): void
   /** Logo download (injected for tests). */
   fetchLogo?: (id: string) => Promise<Uint8Array | null>
   log?: (line: string) => void
@@ -245,6 +247,9 @@ export async function handleHarnessProvidersRequest(req: Request, deps: HpDeps):
   }
 
   const hp = deps.hp
+  // The engine runs `hermes` / `opencode` by NAME on this process's PATH: a harness installed a minute ago (Hermes
+  // lands in a folder agentistics owns) must be there without a restart, or its configuration is "not accepted".
+  deps.adoptPath()
   if (sub === '/' && req.method === 'GET') {
     if (!hp) return json({ engine: false, harnesses: [] })
     return json({ engine: true, harnesses: await hp.harnesses() })

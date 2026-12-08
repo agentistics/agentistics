@@ -31,6 +31,12 @@ export interface ConnectStart {
   /** Edit an existing custom connection. */
   customOf?: HpConnection
   terminal?: boolean
+  /**
+   * The assistant has nothing to answer with yet (Hermes right after installing, or a refused start): the first
+   * model is pre-marked as default, in view and changeable — a Hermes connection with no default model is a Hermes
+   * still "not connected to any AI provider".
+   */
+  needsDefault?: boolean
 }
 
 type Flow = 'provider' | 'custom'
@@ -65,6 +71,14 @@ export default function ConnectProviderModal({ lang, start, onClose, onSaved, av
   const [addingModel, setAddingModel] = useState(false)
   const alive = useRef(true)
   useEffect(() => () => { alive.current = false }, [])
+  /** The default this window marked by itself (`needsDefault`): applied to THIS assistant only. */
+  const autoDefault = useRef<string | null>(null)
+  const firstModel = flow === 'custom' ? found?.[0] ?? extra[0] : models?.[0]?.id
+  useEffect(() => {
+    if (!start.needsDefault || defaultModel || !firstModel) return
+    autoDefault.current = firstModel
+    setDefaultModel(firstModel)
+  }, [start.needsDefault, defaultModel, firstModel])
 
   // The whole catalogue, once (the engine caches it; the first read may start the harness's own server).
   useEffect(() => {
@@ -110,15 +124,18 @@ export default function ConnectProviderModal({ lang, start, onClose, onSaved, av
     return out
   }
 
-  const applyModels = async (c: HpConnection) => {
-    if (enabled.size === 0 && !defaultModel) return c
-    let last = c
+  /** A write the assistant refused is SAID (`failed`), never swallowed under a "working" result. */
+  const applyModels = async (c: HpConnection): Promise<{ conn: HpConnection; failed: string | null }> => {
+    let last = c, failed: string | null = null
+    if (enabled.size === 0 && !defaultModel) return { conn: last, failed }
     for (const h of HP_HARNESSES) {
       if (!c.useIn[h] || h !== harness && flow !== 'custom') continue
-      const r = await hpPost<HpConnection>('/set-models', { connectionId: c.id, harness: h, enabled: enabled.size ? [...enabled] : null, default: defaultModel })
+      const def = h !== harness && defaultModel === autoDefault.current ? c.models[h]?.default ?? null : defaultModel
+      const r = await hpPost<HpConnection>('/set-models', { connectionId: c.id, harness: h, enabled: enabled.size ? [...enabled] : null, default: def })
       if (r.ok) last = r.value
+      else failed = sentenceOf(r.sentence, lang, t.failed)
     }
-    return last
+    return { conn: last, failed }
   }
 
   /** Step 4: save with a test. A refused key is not saved; "cannot tell" is saved and said so. */
@@ -133,8 +150,8 @@ export default function ConnectProviderModal({ lang, start, onClose, onSaved, av
       else setError(sentenceOf(r.sentence, lang, t.failed))
       return
     }
-    const c = await applyModels(r.value)
-    setConn(c); setConnUseIn(chosenUseIn.join(',')); setResult(c.lastTest)
+    const { conn: c, failed } = await applyModels(r.value)
+    setConn(c); setConnUseIn(chosenUseIn.join(',')); setResult(failed ? null : c.lastTest); setError(failed)
   }
 
   const testExisting = async (allowMessage = false) => {
@@ -191,10 +208,12 @@ export default function ConnectProviderModal({ lang, start, onClose, onSaved, av
       ...(cKey.trim() ? { key: { value: cKey.trim() } } : {}), models: extra, useIn: chosenUseIn, terminal,
     })
     if (!alive.current) return
-    if (!r.ok) { setTesting(false); setError(sentenceOf(r.sentence, lang, t.failed)); return }
-    const c = await applyModels(r.value)
+    // Nothing was handed over: the "working" the discovery found must not stay on screen beside the refusal.
+    if (!r.ok) { setTesting(false); setResult(null); setError(sentenceOf(r.sentence, lang, t.failed)); return }
+    const { conn: c, failed } = await applyModels(r.value)
     setTesting(false)
     setConn(c); setConnUseIn(chosenUseIn.join(','))
+    if (failed) { setResult(null); setError(failed); return }
     if (c.lastTest) setResult(c.lastTest)
     else { const tr = await hpPost<HpTestResult>('/test', { connectionId: c.id }); if (tr.ok) setResult(tr.value) }
   }
@@ -398,7 +417,7 @@ export default function ConnectProviderModal({ lang, start, onClose, onSaved, av
     }
     if (step === 3) {
       setStep(4)
-      if (conn && method?.type === 'oauth') { const c = await applyModels(conn); setConn(c); if (!c.lastTest) void testExisting() }
+      if (conn && method?.type === 'oauth') { const { conn: c, failed } = await applyModels(conn); setConn(c); if (failed) setError(failed); else if (!c.lastTest) void testExisting() }
       return
     }
     // step 4

@@ -7,7 +7,8 @@
  * With no engine (community build, or an engine older than 1.33) the host answers `engine: false` and the previous
  * OpenCode key form (`fallback`) is drawn instead, unchanged.
  */
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import { providerConnectStore } from '../../../lib/accountSignIn'
 import { ChevronDown, ChevronUp, Plus } from 'lucide-react'
 import { useIsMobile } from '../../../hooks/useIsMobile'
 import { HarnessMark } from '../../../components/sessions/HarnessMark'
@@ -52,6 +53,17 @@ export default function HarnessProvidersSection({ lang, fallback }: { lang: Lang
     setNow(Date.now())
   }, [])
   useEffect(() => { void load() }, [load])
+
+  // "Connect a provider" asked from elsewhere (the install dialog's last step): open the wizard here, once.
+  const asked = useSyncExternalStore(providerConnectStore.subscribe, providerConnectStore.get, providerConnectStore.get)
+  useEffect(() => {
+    if (!asked || status === null) return
+    providerConnectStore.take(asked.nonce)
+    if (status === 'none') return
+    setNote(null)
+    setConnect({ harness: asked.harness as HpHarness, needsDefault: asked.harness === 'hermes' })
+    void load() // it may have been installed a moment ago
+  }, [asked, status, load])
 
   // Model counts for the subtitles, from the catalogue (read in the background; the list never waits for it).
   useEffect(() => {

@@ -20,6 +20,25 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.256.0': {
+    features: [{
+      pt: 'Hermes funciona de primeira pela tela: instalar, conectar um provedor de IA e começar a conversar.',
+      en: 'Hermes now works on first run from the screen: install it, connect an AI provider and start chatting.',
+    }, {
+      pt: 'Pacote de personagem 3D: a renderização ficou mais estável e ele informa quanto tempo cada render levou.',
+      en: '3D character pack: a more stable render route, and it reports how long renders take.',
+    }],
+    fixes: [{
+      pt: 'Hermes sem provedor agora diz o motivo e oferece "Conectar provedor".',
+      en: 'Hermes with no provider now says so and offers "Connect a provider".',
+    }, {
+      pt: 'Um assistente recém-instalado aparece na hora.',
+      en: 'A newly installed assistant shows up at once.',
+    }, {
+      pt: 'Quando o Hermes não aceita um provedor personalizado, a tela avisa em vez de dizer que conectou.',
+      en: 'When Hermes does not accept a custom provider, the screen says so instead of showing it as connected.',
+    }],
+  },
   '2.255.1': {
     features: [],
     fixes: [{
