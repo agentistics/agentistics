@@ -14,7 +14,7 @@
  */
 
 import { useEscapeOwner } from '../../lib/overlayStack'
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Archive, Bell, ChevronLeft, Columns2, Crown, Folder, Pencil, Pin, Power, RotateCcw, Square, SquareCheck, Trash2 } from 'lucide-react'
 import { isInsidePortalledMenu, menuMaxHeight, type MenuEntry } from '../../lib/rowMenu'
@@ -31,9 +31,6 @@ export interface SessionRowMenuProps {
   onClose: () => void
   /** Dropdowns stay below their trigger and scroll in the available space. */
   below?: boolean
-  sessionList?: boolean
-  /** The dropdown trigger handles its own toggle, rather than counting as an outside press. */
-  triggerRef?: RefObject<HTMLElement | null>
 }
 
 const ICONS: Record<string, typeof Pencil> = {
@@ -89,7 +86,7 @@ function moveFocus(e: KeyboardEvent<HTMLElement>, dir: 1 | -1 | 'first' | 'last'
   e.preventDefault()
 }
 
-export function SessionRowMenu({ x, y, entries, onPick, onClose, below = false, sessionList = false, triggerRef }: SessionRowMenuProps) {
+export function SessionRowMenu({ x, y, entries, onPick, onClose, below = false }: SessionRowMenuProps) {
   const ref = useRef<HTMLDivElement>(null)
   const subRef = useRef<HTMLDivElement>(null)
   const rowRefs = useRef<Array<HTMLButtonElement | null>>([])
@@ -113,20 +110,20 @@ export function SessionRowMenu({ x, y, entries, onPick, onClose, below = false, 
     if (i !== null) rowRefs.current[i]?.focus()
   })
   useEffect(() => {
-    const away = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node) && !triggerRef?.current?.contains(e.target as Node) && !isInsidePortalledMenu(e.target)) onClose() }
+    const away = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node) && !isInsidePortalledMenu(e.target)) onClose() }
     document.addEventListener('mousedown', away)
     return () => {
       document.removeEventListener('mousedown', away)
       if (closeTimer.current) clearTimeout(closeTimer.current)
     }
-  }, [onClose, triggerRef])
+  }, [onClose])
 
   const list = drill ? (drill.children ?? []) : entries
   const open = openIdx !== null && !isMobile ? entries[openIdx] : undefined
 
   // Flipped rather than clamped: a menu pinned to the viewport edge covers the row it belongs to.
   // 236 for the cascade (the approved prototype's width); the flat menus keep their 210.
-  const w = Math.min(sessionList ? 380 : entries.some(e => e.children) ? 236 : 210, window.innerWidth - 16)
+  const w = Math.min(entries.some(e => e.children) ? 236 : 210, window.innerWidth - 16)
   const left = Math.max(8, Math.min(x, window.innerWidth - w - 8))
   // Capped to the viewport and scrollable: a long list (the tab strip's "all tabs") must never put
   // its last entries past the screen edge.
@@ -215,8 +212,8 @@ export function SessionRowMenu({ x, y, entries, onPick, onClose, below = false, 
             if (!inSub && !isMobile && cascades) scheduleClose()
           }}
         >
-          {(sessionList || e.pinned) && <span aria-hidden style={{ width: 11, flexShrink: 0 }}>{e.pinned && <Pin size={11} style={{ color: 'var(--anthropic-orange)' }} />}</span>}
-          {(sessionList || e.color) && <span aria-hidden style={{ flexShrink: 0, width: 8, height: 8, borderRadius: '50%', background: e.color ?? 'transparent' }} />}
+          {e.pinned && <span aria-hidden style={{ width: 11, flexShrink: 0 }}><Pin size={11} style={{ color: 'var(--anthropic-orange)' }} /></span>}
+          {e.color && <span aria-hidden style={{ flexShrink: 0, width: 8, height: 8, borderRadius: '50%', background: e.color ?? 'transparent' }} />}
           {hasIcons && (
             <span aria-hidden style={{ width: 14, height: 14, flexShrink: 0, display: 'inline-flex', color: e.danger ? 'var(--accent-red)' : 'var(--text-secondary)' }}>
               {Icon && <Icon size={14} />}

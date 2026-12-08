@@ -588,14 +588,18 @@ if (command === 'resources') {
 if (command === '--version' || command === '-v') {
   const { CURRENT_VERSION, getVersionInfo } = await import('../server/version.ts')
   process.stdout.write(`agentop v${CURRENT_VERSION}\n`)
+  // The upgrade's check (`probeBinary` in upgrade.ts, and every older updater: offline flag + a pipe) asks for
+  // the version and nothing else, under a time limit. Loading the engine read the machine's whole
+  // history of flow runs, and a good download was refused for answering late (2026-12-07).
+  // A script that needs the engine line asks for it with `--engine` (older binaries ignore the flag and print it).
+  if (updateChecksDisabled() && !process.stdout.isTTY && !args.includes('--engine')) process.exit(0)
   {
     // Which engine this binary carries — the line a release's smoke test can read.
     const { loadEngine } = await import('../server/engine/load.ts')
     const { cliStrings } = await import('../server/cli-i18n.ts')
     process.stdout.write(`${cliStrings('en').engineVersionLine(await loadEngine({ log: () => {} }))}\n`)
   }
-  // The upgrade's verification probe runs exactly this command on the downloaded binary and
-  // must not wait on GitHub (nor recurse into an update check mid-install).
+  // Opted out of update checks: no GitHub round-trip (nor a check recursing into itself mid-install).
   if (updateChecksDisabled()) process.exit(0)
   const info = await getVersionInfo()
   if (info.hasUpdate) {

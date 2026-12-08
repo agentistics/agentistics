@@ -20,6 +20,19 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.254.2': {
+    features: [],
+    fixes: [{
+      pt: 'Atualização: a versão baixada não é mais recusada por demorar a responder; se algo falhar, a tela diz o que houve.',
+      en: 'Updating: a downloaded version is no longer refused for answering slowly; if something fails, the screen says what happened.',
+    }, {
+      pt: 'Uso dos planos: o quadro abre colado em cima do botão, sem cobrir a conversa.',
+      en: 'Plan usage: the panel opens right above its button, without covering the conversation.',
+    }, {
+      pt: 'Abas de sessão: saiu o botão de lista no começo da faixa; fechar as outras, as encerradas ou todas fica no clique direito da aba.',
+      en: 'Session tabs: the list button at the start of the strip is gone; closing the others, the ended ones or all of them is on the tab’s right-click.',
+    }],
+  },
   '2.254.1': {
     features: [],
     fixes: [{

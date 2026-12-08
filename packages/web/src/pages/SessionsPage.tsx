@@ -74,7 +74,6 @@ import { MENTION_ADDED_TOAST } from '../lib/mentionInsert'
 import type { HarnessId } from '@agentistics/core'
 import { freedBytes, fmt } from '@agentistics/core'
 import type { AppContext } from '../lib/app-context'
-import { reopenSession } from '../lib/reopeningStore'
 import { loadClosedFleet, useFleet, useFleetIndex, type FleetActionId } from '../lib/fleet'
 import { useIsMobile } from '../hooks/useIsMobile'
 import { MOBILE_SESSIONS_HOME_EVENT } from '../lib/mobileAreaTabs'
@@ -2122,11 +2121,6 @@ function SessionsPageBody({ pane, sessionId, splitRoute, publishesRightEdge }: S
       fleetReady={!loading && !pollUnsupported}
       active={selected}
       onGo={goToTab}
-      onReopen={async row => {
-        const out = await reopenSession(row.id, act)
-        if (out.ok && out.id) goToReopened(out.id, row)
-        return out
-      }}
       onNone={closeThisPane}
     />
   ) : null

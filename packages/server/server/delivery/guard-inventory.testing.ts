@@ -83,8 +83,12 @@ export interface ReachInventory { base: string; writers: Record<string, string[]
  * the rm of a leftover temp (module capabilities: fs, fs/promises). It reaches no book (reach growth: none).
  * The macOS relogin witness adds one argv-only `security find-generic-password` process in
  * `account-credentials.ts`, reading only metadata; it does not request a password or reach a book.
+ *
+ * UPDATE CHECK admission (2026-12-07, UPDATE.VERIFICACAO-FALHA, s-9bcd41d475): one REPLACED digest, no new site — the
+ * argv-only `Bun.spawn` of the downloaded binary's `--version` in `server/upgrade.ts` now also pipes stderr, so the
+ * reason of a failed check is kept. It reaches no book (reach growth: none).
  */
-export const R3_INVENTORY_DIGEST = '5526f23d342b4c0f70b342f87dd6460435765dda41381fd7ee4e1db038aacdfb'
+export const R3_INVENTORY_DIGEST = 'e246cd2929ecd7cf22b06f1f45ce5188dc2dfcb03e756187277e4e0854409722'
 export function r3Inventory(): ReachInventory {
   const text = readFileSync(join(import.meta.dir, 'guard-inventory-r3.fixture.json'), 'utf8')
   if (digest(text) !== R3_INVENTORY_DIGEST) throw new Error('Historical guard inventory changed: the S2a r3 ceiling is pinned; a writer or a book reference may disappear, never be added')

@@ -312,15 +312,14 @@ describe('tabs reuse the session tab strip', () => {
     expect(host.querySelectorAll('[data-browser-tab] [data-tab-close]').length).toBe(0)
   })
 
-  test('identical markup: the browser\'s active/idle tab, tablist and list button wear the session tabs\' exact styles', () => {
+  test('identical markup: the browser\'s active/idle tab, tablist wear the session tabs\' exact styles', () => {
     const mk = (id: string) => ({ id, title: `T ${id}`, harness: 'claude', cwd: '/x', project: 'x', state: 'idle', stateLabel: 'x', actionable: true, attachCommand: '', verbs: [] }) as unknown as ControlSession
     const rows = [mk('a'), mk('b')]
     store.resetOpenTabsCache()
     act(() => { store.setOpenTabs('main', ['a', 'b']) })
-    act(() => { root.render(createElement(SessionTabStrip, { lang: 'pt', rows, fleetReady: true, active: rows[0]!, onReopen: async () => ({ ok: true, message: '' }), onGo: () => {}, onNone: () => {} })) })
+    act(() => { root.render(createElement(SessionTabStrip, { lang: 'pt', rows, fleetReady: true, active: rows[0]!, onGo: () => {}, onNone: () => {} })) })
     const sActive = (q('[data-session-tab="a"]') as HTMLElement).style.cssText
     const sIdle = (q('[data-session-tab="b"]') as HTMLElement).style.cssText
-    const sList = (q('[data-session-tabs] button[aria-haspopup="menu"]') as HTMLElement).style.cssText
     const sTrack = (q('[data-session-tabs] [role="tablist"]') as HTMLElement).style.cssText
     act(() => {
       root.render(createElement(TabStripView, {
@@ -331,7 +330,6 @@ describe('tabs reuse the session tab strip', () => {
     })
     expect((q('[data-browser-tab="T1"]') as HTMLElement).style.cssText).toBe(sActive)
     expect((q('[data-browser-tab="T2"]') as HTMLElement).style.cssText).toBe(sIdle)
-    expect((q('[data-browser-tabs] button[aria-haspopup="menu"]') as HTMLElement).style.cssText).toBe(sList)
     expect((q('[data-browser-tabs] [role="tablist"]') as HTMLElement).style.cssText).toBe(sTrack)
     expect(sActive).toContain('border-radius: 10px 10px 0px 0px')
     expect(sActive).toContain('background: var(--bg-card)')
