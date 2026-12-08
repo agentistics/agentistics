@@ -188,7 +188,7 @@ test('recording a reaction twice, or finishing a half-written one, never doubles
 })
 
 /** Runs the REAL wiring (`attachRetireRunner`) over a fake hub and a fake send door. */
-const wired = (before: string) => `
+const wired = (before: string, notices = true) => `
   const { appendFileSync, mkdirSync } = await import('node:fs')
   const runner = await import(${JSON.stringify(join(SESSIONS_DIR, 'retire-runner.ts'))})
   ${task('t1', "dueDate: '2020-01-01', status: 'in_progress',")}
@@ -198,10 +198,22 @@ const wired = (before: string) => `
   await runner.attachRetireRunner(() => {}, {
     hub: { subscribe: () => () => {}, observe: o => { observers.push(o); return () => {} }, refresh: async () => ({ sessions: [] }) },
     fleetAction: async (lang, body) => { sent.push(body); return { ok: true, message: 'sent' } },
+    ${notices ? 'overdueNotices: true,' : ''}
   })
   for (const o of observers) o({ sessions: [{ id: 'lead1', status: 'running' }] })
   const marked = async () => (await store.read()).tasks[0].overdueNotice?.day ?? null
 `
+
+test('production wiring (no override): a late item sends no prompt, rings no bell and writes nothing', async () => {
+  const out = await run(`
+    ${wired(session('lead1', "leader: true, taskId: 't1',"), false)}
+    await Bun.sleep(1500)
+    const book = await store.read()
+    console.log(JSON.stringify({ sent: sent.length, marked: await marked(), events: book.events.filter(e => e.kind === 'overdue').length, comments: book.comments.length }))
+    process.exit(0)
+  `)
+  expect(out).toEqual({ sent: 0, marked: null, events: 0, comments: 0 })
+})
 
 test("the server wiring: the hub's poll reaches the sweep, which prompts the task's live leader and marks the item", async () => {
   const out = await run(`

@@ -378,7 +378,7 @@ jobs:
             chmod +x /tmp/agentop-musl &&
             /tmp/agentop-musl --help >/dev/null &&
             if [ "$OFFICIAL" = "true" ]; then
-              /tmp/agentop-musl --version | grep -Eq "^engine [0-9]" || { echo "::error::the musl binary carries no engine"; exit 1; }
+              /tmp/agentop-musl --version --engine | grep -Eq "^engine [0-9]" || { echo "::error::the musl binary carries no engine"; exit 1; }
             fi
           '
 

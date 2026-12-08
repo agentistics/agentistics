@@ -345,6 +345,8 @@ export async function startRetireRunner(log: (line: string) => void = console.lo
 
 /** What a test may stand in for: the server's hub and the fleet's send door (the overdue reaction's two outside edges). */
 export interface AttachOverrides {
+  /** The overdue notices (one prompt or bell PER late item) are OFF in production since 2.254.1: 400 late items sent 400 notices. Tests turn them on. */
+  overdueNotices?: boolean
   hub?: Pick<SessionHub, 'subscribe' | 'observe' | 'refresh'>
   fleetAction?: typeof import('./fleet-web').runFleetAction
 }
@@ -395,8 +397,9 @@ export async function attachRetireRunner(log: (line: string) => void, over: Atta
     // CUSTODIA.WORKER-ORFAO: a live worker whose leader ended with no successor is told once — a passive observer of the same
     // poll (no demand of its own), independent of custody rule C.
     const offOrphans = hub.observe(orphanWorkerObserver(log))
-    // OVERDUE.REACAO: a task/subtask past its due day wakes its leader (or the owner's bell), once per item per day.
-    const offOverdue = hub.observe(overdueObserver(log, over.fleetAction))
+    // OVERDUE.REACAO is OFF unless a caller asks for it: one notice per item flooded every leader and the bell. The board and
+    // the calendar still show what is late. It comes back as one digest per day.
+    const offOverdue = over.overdueNotices === true ? hub.observe(overdueObserver(log, over.fleetAction)) : () => {}
     return () => { off(); offOrphans(); offOverdue() }
   } catch (e) {
     log(`[retire] not started: ${e instanceof Error ? e.message : String(e)}`)

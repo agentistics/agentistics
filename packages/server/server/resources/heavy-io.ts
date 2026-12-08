@@ -22,6 +22,8 @@ import { pidAlive, readProcTable, type ProcStatRow } from './proc-read'
 import { parseMeminfo } from '../sessions/memory-budget'
 
 export const HEAVY_DIR = join(AGENTISTICS_DATA_DIR, 'heavy')
+/** How long a `--term-grace` job has to clean up after TERM before the group is killed. */
+export const TERM_GRACE_MS = 30_000
 
 // Exec keeps flock's PID (and therefore queue accounting). The detached group also contains this
 // watchdog and the wrapped command. Reparenting means the owner died without running its handlers; the
@@ -205,7 +207,14 @@ export async function runHeavy(argv: string[], say: (line: string) => void, dir 
   // `--pass-fd n` (4-9): descriptors `agentop run --pass-fd` wants the command to inherit; a spawn drops every one it does not name.
   let rest = argv
   const passFds: number[] = []
-  while (rest[0] === '--pass-fd' && /^[4-9]$/.test(rest[1] ?? '')) { passFds.push(Number(rest[1])); rest = rest.slice(2) }
+  // `--term-grace`: a signal reaches the job as TERM and it gets this long to clean up before the KILL. For a job
+  // that owns something outside its own process tree (the Docker launcher and its container).
+  let termGrace = false
+  for (;;) {
+    if (rest[0] === '--pass-fd' && /^[4-9]$/.test(rest[1] ?? '')) { passFds.push(Number(rest[1])); rest = rest.slice(2) }
+    else if (rest[0] === '--term-grace') { termGrace = true; rest = rest.slice(1) }
+    else break
+  }
   const job = rest[0] === '--' ? rest.slice(1) : rest
   if (job.length === 0) { say('usage: agentop heavy -- <command> [args…]'); return 2 }
   const stdio: ('inherit' | 'ignore' | number)[] = ['inherit', 'inherit', 'inherit']
@@ -232,11 +241,23 @@ export async function runHeavy(argv: string[], say: (line: string) => void, dir 
     }
     return Promise.all([unlink(waitFile).catch(() => {}), unlink(runFile).catch(() => {})])
   }
+  let drained: Promise<void> = Promise.resolve()
+  /** TERM the job's process group and wait for EVERY member to leave, up to the grace. */
+  const drainGroup = async (pid: number) => {
+    const signal = (sig: NodeJS.Signals | 0) => { try { process.kill(-pid, sig); return true } catch { return false } }
+    if (!signal('SIGTERM')) return
+    for (const end = Date.now() + TERM_GRACE_MS; signal(0) && Date.now() < end;) await Bun.sleep(100)
+  }
   const cancel = (code: number) => {
     if (signalExit !== undefined) return
     signalExit = code
+    const child = activeChild
+    if (termGrace && child) {
+      if (slotted) drained = drainGroup(child.pid)
+      else child.kill('SIGTERM')
+    }
     // Reap our direct flock child and drop the queue files before exiting.
-    void Promise.all([cleanup(), Promise.resolve(activeChild?.exited)]).then(() => process.exit(code))
+    void drained.then(() => Promise.all([cleanup(), Promise.resolve(child?.exited)])).then(() => process.exit(code))
   }
   const onTerm = () => cancel(143)
   const onInt = () => cancel(130)
@@ -283,6 +304,7 @@ export async function runHeavy(argv: string[], say: (line: string) => void, dir 
           await unlink(waitFile).catch(() => {})
         }
         const code = await child.exited
+        await drained // a `--term-grace` cancel: flock is gone, the job may still be cleaning up
         // Stop the watchdog even when flock already exited; wrapped descendants share this group.
         try { process.kill(-child.pid, 'SIGKILL') } catch { /* group already gone */ }
         activeChild = undefined

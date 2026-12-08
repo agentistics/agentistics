@@ -85,8 +85,40 @@ export interface ReachInventory { base: string; writers: Record<string, string[]
  * `account-credentials.ts`, reading only metadata; it does not request a password or reach a book.
  * SYNC.DEV 2.252.0 (main into dev): the r3 and module ceilings are the three-way union of what dev and main
  * each admitted (a removal on either side stays removed); their digests were recomputed from that union only.
+ *
+ * UPDATE CHECK admission (2026-12-07, UPDATE.VERIFICACAO-FALHA, s-9bcd41d475): one REPLACED digest, no new site — the
+ * argv-only `Bun.spawn` of the downloaded binary's `--version` in `server/upgrade.ts` now also pipes stderr, so the
+ * reason of a failed check is kept. It reaches no book (reach growth: none).
+ *
+ * DOCKER.AMBIENTES S2 admission (2026-11-27, re-landed 2026-12-07, t-e1dea7cd6f / s-072b26eace, leader decision
+ * recorded on the subtask): the per-command Docker backend needs IO the shrink-only ceiling did not have. ONLY sites of
+ * `server/server/docker-env/` plus ONE site of `cli-run.ts` are added; no existing site changes class. Each, and why:
+ *   cli-run.ts             spawn: re-enter `agentop heavy -- agentop run …` so the LAUNCHER holds the heavy lock
+ *   docker-env/docker-cli  spawnSync / spawn of the `docker` client — the ONE door, every argv through argvRefusal
+ *   docker-env/docker-run  spawnSync git (worktree root and the listing the credential masks depend on), tmux
+ *     (list-panes: the session's root pid, identity by ancestry), du / df (the disk watchdog); writes agentop's own
+ *     exec-wrap / fwd.mjs under <dataDir>/docker/opt; writes and removes the containers' env-files (0600) and removes
+ *     the exec's run dir
+ *   docker-env/egress-proxy  the egress journal (host/port/decision only) and the removal of the old unix socket
+ *   docker-env/env-install   removes the per-install staging dir, the helper env-file and the egress socket dir
+ *   docker-env/ledger        the ledger's atomic write (0600 + fsync + rename) and its lock, published with link(2) from
+ *     a private pid file (synchronous on purpose: decided inside the cross-process lock; `durableWrite` is async)
+ *   docker-env/staging       the host-generated staging the download container mounts INSTEAD of the worktree (copies
+ *     of package.json / lockfile / workspace file + one generated .npmrc, under <dataDir>/docker/run)
+ * No task, delivery or other book is written. Book-reach texts added (neither is agentop's data dir):
+ * docker-env/env-profile.ts = the REPO's `.agentistics/env.yml` (worktree-relative), docker-env/plans.ts =
+ * `/v/.agentistics-volume`, a path INSIDE a container's view of a volume root.
+ * Capability-bearing modules added (fs / child_process): docker-cli, docker-run, egress-proxy, env-install, ledger,
+ * session-proof (reads /proc only), staging; helper importers: docker-run, env-install. Fixtures, fakes and live proofs
+ * are `*.testing.ts` and stay outside the inventory. The ceiling stays shrink-only from here.
+ *
+ * DOCKER S2 signal-cleanup (2026-12-08, same task): REPLACED digests, no new site (one fewer). `cli-run.ts` — the
+ * `agentop heavy` re-entry spawn now passes `--term-grace`. `docker-env/docker-run.ts` — the env-file, exec-dir and
+ * run calls moved inside the functions that remove the container on every exit path. Reach growth: none.
+ *
+ * SYNC.DEV 2.255.1 (main into dev): both fixtures are again the union of dev and main; digests recomputed.
  */
-export const R3_INVENTORY_DIGEST = 'dd0f825dee62f0052d3c8fbbf406edacfb3801a100527ae24c6ab9f64a364600'
+export const R3_INVENTORY_DIGEST = 'eb46212aa74fbbc7aa1f1ac30f48b703e3a3c659f2e2f4cc5bc83344cf1071c1'
 export function r3Inventory(): ReachInventory {
   const text = readFileSync(join(import.meta.dir, 'guard-inventory-r3.fixture.json'), 'utf8')
   if (digest(text) !== R3_INVENTORY_DIGEST) throw new Error('Historical guard inventory changed: the S2a r3 ceiling is pinned; a writer or a book reference may disappear, never be added')
@@ -116,7 +148,7 @@ export function liveInventory(pkgs: string): { writers: Record<string, string[]>
 /** Independently pinned r3 source ceiling. Capability-bearing modules may disappear, never grow (one admission: VOICE TRANSCRIPTION, above). */
 export function moduleCeiling(): Record<string, string[]> {
   const text = readFileSync(join(import.meta.dir, 'guard-modules.fixture.json'), 'utf8')
-  if (digest(text) !== '84de511493d42a1707112516d75cd59733082be972228ca1b23c9534d48b6971') throw new Error('Historical module capability inventory changed: shrink only')
+  if (digest(text) !== 'c141ee21d9e17559edafb30b64e83d049623cdc861a24a0d0f2e6c597474baa7') throw new Error('Historical module capability inventory changed: shrink only')
   return JSON.parse(text).modules
 }
 
@@ -147,6 +179,6 @@ export function helperInventory(sources: Readonly<Record<string, string>>, base 
 /** r5 pins existing helper reuse independently; new importers must never be added to this ceiling (one admission: VOICE TRANSCRIPTION, above). */
 export function helperCeiling(): Record<string, string[]> {
   const text = readFileSync(join(import.meta.dir, 'guard-helpers.fixture.json'), 'utf8')
-  if (digest(text) !== 'd0836c1775027e2b0fdc1f7b7eab82c80d1bc50413ba50f8b9ab3cbb9b9e0838') throw new Error('Historical raw-writer helper inventory changed: shrink only')
+  if (digest(text) !== 'df5023533f8e7539bcb1fdaca69e094c92c95bef1d19b907050f76baf6c03497') throw new Error('Historical raw-writer helper inventory changed: shrink only')
   return JSON.parse(text)
 }
