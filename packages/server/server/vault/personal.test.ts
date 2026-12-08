@@ -3,7 +3,7 @@
  * import, and THE LINT: a value never leaves except through `reveal`. Fake protectors and a fake clock;
  * nothing is spawned and nothing under ~/.agentistics is touched.
  */
-import { afterAll, beforeEach, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { readdirSync, readFileSync, renameSync } from 'node:fs'
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -522,5 +522,64 @@ describe('"Só uso" — write-only secrets (VAULT.UX-R2 item 11, owner-approved 
     const m = (await http('POST', '/api/vault/personal', { item: key, code: codeAt() })).json.meta
     expect((await http('POST', '/api/vault/personal/reveal', { id: m.id, field: 'value' })).json.ok).toBe(true)
     expect((await http('POST', '/api/vault/personal', { item: { ...key, useOnly: 'yes' }, code: codeAt() })).json.ok).toBe(false)
+  })
+})
+
+describe('CLOUD.COFRE M.1 — reserved prefixes and remote keys over REST', () => {
+  const key = { kind: 'api-key', name: 'Plain', fields: { value: 'sk-MARKER-rest-1' } }
+  afterEach(async () => { (await import('./grants')).__setVaultCloudForTests(null) })
+
+  test('create and rename into `org.`/`ws.`/`me.` are refused with the sentence — create before any gesture', async () => {
+    await presenceOn()
+    const g0 = hello.gestures
+    for (const name of ['org.stripe', 'WS.db', 'me.x']) {
+      const r = await http('POST', '/api/vault/personal', { item: { ...key, name }, code: codeAt() })
+      expect(r.json).toMatchObject({ ok: false, code: 'reserved-name', field: 'name' })
+      expect(r.json.sentence).toContain('"org."')
+    }
+    expect(hello.gestures - g0).toBe(0)
+    const m = (await http('POST', '/api/vault/personal', { item: key, code: codeAt() })).json.meta
+    next()
+    const e = await http('POST', '/api/vault/personal/edit', { id: m.id, expectedVersion: 1, item: { ...key, name: 'ws.plain' }, code: codeAt() })
+    expect(e.json).toMatchObject({ ok: false, code: 'reserved-name' })
+  })
+
+  test('the import says which names it refused', async () => {
+    const prev = await http('POST', '/api/vault/personal/import/preview', { text: 'org.A=1\nB=2' })
+    expect(prev.json.keys).toEqual([{ key: 'org.A', clash: null, empty: false, reserved: true }, { key: 'B', clash: null, empty: false }])
+    const r = await http('POST', '/api/vault/personal/import/commit', { token: prev.json.token, groupId: null, choices: [{ key: 'org.A', action: 'import' }, { key: 'B', action: 'import' }] })
+    expect(r.json).toMatchObject({ ok: true, created: 1, skipped: 1, reserved: ['org.A'] })
+    expect(r.json.sentence).toContain('reserved')
+  })
+
+  test('remote names: none without a Cloud, the workspace keys with one, nothing (not an error) on a 401', async () => {
+    const rn = await import('./grants')
+    rn.__setVaultCloudForTests({ async names() { return { ok: true, state: 'unpaired', keys: [] } } })
+    expect((await http('GET', '/api/vault/personal/remote-names')).json).toMatchObject({ ok: true, state: 'unpaired', keys: [] })
+    rn.__setVaultCloudForTests({ async names() { return rn.namesFromResponse(401, null) } })
+    expect((await http('GET', '/api/vault/personal/remote-names')).json).toMatchObject({ ok: true, state: 'no-access', keys: [] })
+    rn.__setVaultCloudForTests({ async names() { return { ok: false, code: 'unavailable' } } })
+    expect((await http('GET', '/api/vault/personal/remote-names')).json).toMatchObject({ ok: true, state: 'unavailable', keys: [] })
+    rn.__setVaultCloudForTests({ async names() { return rn.namesFromResponse(200, { keys: [{ id: 'vk_o', place: 'org', name: 'Stripe', ref: 'vault://org.stripe', envKey: 'VAULT_ORG__STRIPE', kind: 'api-key' }] }) } })
+    expect((await http('GET', '/api/vault/personal/remote-names')).json).toMatchObject({ ok: true, state: 'cloud', keys: [{ id: 'vk_o', place: 'org', name: 'Stripe', ref: 'vault://org.stripe', kind: 'api-key' }] })
+  })
+
+  test('a grant with remote keys answers their references and variables; a clash is refused naming both', async () => {
+    await presenceOn()
+    const rn = await import('./grants')
+    rn.__setVaultCloudForTests({ async names() { return { ok: true, state: 'cloud', keys: [
+      { id: 'vk_a', place: 'org', name: 'A dot', ref: 'vault://org.a.b', kind: 'env' },
+      { id: 'vk_b', place: 'org', name: 'A under', ref: 'vault://org.a_b', kind: 'env' },
+    ] } } })
+    const m = (await http('POST', '/api/vault/personal', { item: key, code: codeAt() })).json.meta
+    next()
+    const ok = await http('POST', '/api/vault/personal/grants', { sessionId: 'abc123', itemIds: [m.id], remoteKeyIds: ['vk_a'] })
+    expect(ok.json).toMatchObject({ ok: true, refs: [{ ref: 'vault://plain', env: 'VAULT_PLAIN' }], remote: [{ ref: 'vault://org.a.b', env: 'VAULT_ORG__A_B', place: 'org', keyId: 'vk_a' }] })
+    expect(JSON.stringify(ok.json)).not.toContain('MARKER')
+    next()
+    const clash = await http('POST', '/api/vault/personal/grants', { sessionId: 'abc123', remoteKeyIds: ['vk_a', 'vk_b'] })
+    expect(clash.json).toMatchObject({ ok: false, code: 'grant-env-clash', env: 'VAULT_ORG__A_B', names: ['A dot', 'A under'] })
+    const listed = await http('GET', '/api/vault/personal/grants')
+    expect(listed.json.grants[0].remote).toEqual([{ ref: 'vault://org.a.b', env: 'VAULT_ORG__A_B', name: 'A dot', place: 'org', keyId: 'vk_a' }])
   })
 })

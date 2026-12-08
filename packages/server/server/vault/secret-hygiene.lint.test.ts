@@ -83,6 +83,7 @@ const ALLOWED: Record<string, Record<string, string>> = {
     _requestSeq: 'monotonic request id counter',
     _useTtlMs: 'how long a use request waits (a duration); a test seam',
     _revokeListeners: 'engine lifecycle callbacks; session ids only, never secret material',
+    _vaultCloud: 'the Cloud client seam (CLOUD.COFRE M.1): it asks for key NAMES only; it holds no token, value or key',
   },
   'server/server/vault/mobile.ts': {
     _now: 'a clock',
