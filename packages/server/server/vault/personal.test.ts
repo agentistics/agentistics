@@ -564,6 +564,25 @@ describe('CLOUD.COFRE M.1 — reserved prefixes and remote keys over REST', () =
     expect((await http('GET', '/api/vault/personal/remote-names')).json).toMatchObject({ ok: true, state: 'cloud', keys: [{ id: 'vk_o', place: 'org', name: 'Stripe', ref: 'vault://org.stripe', kind: 'api-key' }] })
   })
 
+  test('a remote key makes the grant ask the gesture fresh, even when every chosen secret has "confirm" OFF', async () => {
+    await presenceOn()
+    const rn = await import('./grants')
+    rn.__setVaultCloudForTests({ async names() { return { ok: true, state: 'cloud', keys: [{ id: 'vk_a', place: 'org', name: 'A', ref: 'vault://org.a', kind: 'env' }] } } })
+    const m = (await http('POST', '/api/vault/personal', { item: key, code: codeAt() })).json.meta
+    next()
+    expect((await http('POST', '/api/vault/personal/edit', { id: m.id, expectedVersion: 1, item: { ...key, confirmEach: false } })).json.ok).toBe(true)
+    for (const body of [{ sessionId: 'abc123', itemIds: [m.id], remoteKeyIds: ['vk_a'] }, { sessionId: 'abc123', remoteKeyIds: ['vk_a'] }]) {
+      hello.deny = true
+      expect((await http('POST', '/api/vault/personal/grants', body)).json.ok).toBe(false)
+      expect(rn.grantOf('abc123')).toBeNull()
+      hello.deny = false
+      const g0 = hello.gestures
+      expect((await http('POST', '/api/vault/personal/grants', body)).json.ok).toBe(true)
+      expect(hello.gestures - g0).toBe(1)
+      rn.revokeGrant('abc123')
+    }
+  })
+
   test('a grant with remote keys answers their references and variables; a clash is refused naming both', async () => {
     await presenceOn()
     const rn = await import('./grants')

@@ -644,7 +644,11 @@ workspace — only by the full name, never a short one. `vault://<name>` keeps m
 `vault://me.<name>` names the same personal item explicitly. `org.`, `ws.` and `me.` are reserved on the
 normalised key: the store (`createItem`/`editItem`/`importCommit`, so every door — the routes, the `.env`/JSON
 import, anything later) refuses a personal name that takes one; an item that had one before M.1 keeps it while it
-is not renamed and is reachable only as `vault://me.<key>`. Environment variables are deterministic: a personal
+is not renamed and is reachable only as `vault://me.<key>`. Once renamed, restoring an older version restores its
+content under the current name, never the reserved one. While an old item literally named `me.x` exists, a grant
+gives item `x` no `vault://me.x` alias (that reference used to mean the old item): it answers `not-granted`, `x`
+stays `vault://x` and the old item is `vault://me.me.x`. A vault lock or a revoke of the session while a grant is
+still being made (the Cloud is asked for the names) refuses that grant (`grant-interrupted`). Environment variables are deterministic: a personal
 reference is `VAULT_<KEY>[_<FIELD>]` (upper-cased, every run of other characters and `_` collapsed to ONE `_`, so
 it never holds `__`), an organization or workspace key is `VAULT_ORG__<REST>` / `VAULT_WS__<REST>` (the place,
 a DOUBLE underscore, the rest normalised the same way) — so `vault://org.x` and a personal `org-x` can never land

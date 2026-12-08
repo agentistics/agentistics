@@ -78,6 +78,7 @@ const ALLOWED: Record<string, Record<string, string>> = {
     _scrubbers: 'a compiled scrubber per granted session: holds the granted values\' FORMS so served copies can be scrubbed; dropped with the grant and on lock (the service holds the DEK anyway)',
     _confirmEachUseOverride: 'test-only feature flag override; production reads the persisted vault setting',
     _epoch: 'the in-memory lock generation; never secret material',
+    _revocations: 'a count of revokes per session id, read by a grant still being made; no secret material',
     _requests: 'pending use requests and their metadata; values never enter the request',
     _approvals: 'session/reference approval deadlines; no secret material',
     _requestSeq: 'monotonic request id counter',

@@ -31,7 +31,8 @@ export type StoreFail = { ok: false; code: 'not-found' | 'version-conflict' | 'l
  * explicit-personal references. The STORE refuses a personal name that would take one — every door that writes
  * an item (the REST routes, the import, anything later) comes through `createItem`/`editItem`/`importCommit`.
  * An item that already had such a name before M.1 keeps it while it is not renamed (refusing every edit of it
- * would break what works today); renaming it to another reserved name is refused.
+ * would break what works today); renaming it to another reserved name is refused. Once renamed, restoring an
+ * older version brings back that version's content under the CURRENT name, never the reserved one (`rewriteMeta`).
  */
 export function refusesName(name: string, current?: string): boolean {
   if (!isReservedName(name)) return false
@@ -172,6 +173,8 @@ async function rewriteMeta(id: string, expectedVersion: number, change: (m: Pers
   const value = await readValue(id, srcV)
   if (!value) return { ok: false, code: 'record-unreadable' }
   const meta: PersonalMeta = { ...src, ...change(src), id, version: m.version + 1, createdAt: m.createdAt, updatedAt: iso() }
+  // A version from before the item was renamed out of a reserved prefix keeps the current name.
+  if (refusesName(meta.name, m.name)) meta.name = m.name
   // Restoring a version from BEFORE the seal must not unseal: "só uso" follows the newest record.
   if (isUseOnly(m)) meta.useOnly = true
   await writeVersion(meta, value)

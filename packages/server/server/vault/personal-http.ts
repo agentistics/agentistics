@@ -346,6 +346,7 @@ export async function handlePersonalHttp(c: PersonalHttpCtx): Promise<Response |
     const r = await grants.grantSession(sid, ids, gids, rids)
     if (!r.ok) {
       if (r.code === 'grant-env-clash') return reply({ ...fail('grant-env-clash', `"${r.names[0]}" and "${r.names[1]}" would both become ${r.env} in the session. Grant one of them.`, `"${r.names[0]}" e "${r.names[1]}" virariam a mesma variável ${r.env} na sessão. Libere só uma delas.`), env: r.env, names: r.names })
+      if (r.code === 'grant-interrupted') return reply(fail('grant-interrupted', 'The vault was locked or this session\'s access was revoked while the grant was being made. Nothing was granted.', 'O cofre foi trancado ou o acesso desta sessão foi revogado enquanto a liberação era feita. Nada foi liberado.'))
       if (r.code === 'remote-unavailable') return reply(fail('remote-unavailable', 'The organization keys could not be read right now. Nothing was granted; try again.', 'Não foi possível ler as chaves da organização agora. Nada foi liberado; tente de novo.'))
       return reply(fail(r.code === 'grant-empty' ? 'grant-empty' : 'not-found', 'Nothing to grant: the chosen secrets no longer exist.', 'Nada a liberar: os segredos escolhidos não existem mais.'))
     }

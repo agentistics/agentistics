@@ -8,9 +8,10 @@ import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { memoryProtector, type RemoteVaultName } from '@agentistics/vault'
-import { __resetVaultForTests, ensureVaultOpen, sealToFile } from './service'
-import { __createLegacyItemForTests, __resetPersonalForTests, createItem, editItem, importCommit, importPreview, ReservedNameError } from './personal'
-import { __resetGrantsForTests, __setGrantMarkerDirForTests, __setVaultCloudForTests, authorizeUse, grantOf, grantSession, grantedRef, namesFromResponse, nativeVaultRefs, type VaultNamesResult } from './grants'
+import { __resetVaultForTests, becomeVaultHolder, ensureVaultOpen, lockVault, sealToFile } from './service'
+import { __createLegacyItemForTests, __resetPersonalForTests, createItem, editItem, importCommit, importPreview, ReservedNameError, restoreVersion, revealField } from './personal'
+import { __resetGrantsForTests, __setGrantMarkerDirForTests, __setVaultCloudForTests, authorizeUse, grantOf, grantSession, grantedRef, namesFromResponse, nativeVaultRefs, revokeGrant, type VaultNamesResult } from './grants'
+import { handleVaultOp } from './ops'
 import { rewriteVaultRefs } from './hook-rewrite'
 
 const ORG: RemoteVaultName = { id: 'vk_example_org', place: 'org', name: 'Stripe Prod', ref: 'vault://org.stripe-prod', kind: 'api-key' }
@@ -163,6 +164,95 @@ describe('reserved prefixes in the personal vault', () => {
     expect(r).toEqual({ ok: true, created: 1, replaced: 0, skipped: 2, reserved: ['org.TOKEN', 'ws.x'] })
     const json = await importPreview('{"ws.KEY": "v"}', 'sess')
     expect(json.ok && json.keys[0]!.reserved).toBe(true)
+  })
+})
+
+/** A Cloud whose answer waits until the test says so — what happens "during the call" is what is tested. */
+function slowCloud(keys: RemoteVaultName[]): { asked: Promise<void>; answer: () => void } {
+  let asked!: () => void, answer!: () => void
+  const a = new Promise<void>(r => { asked = r }), b = new Promise<void>(r => { answer = r })
+  __setVaultCloudForTests({ async names() { asked(); await b; return { ok: true, state: 'cloud', keys } } })
+  return { asked: a, answer }
+}
+
+describe('a lock or a revoke while the Cloud is being asked wins', () => {
+  test('lock during the call: refused, nothing stored, and reopening the vault finds no grant', async () => {
+    const p = (await createItem({ kind: 'api-key', name: 'Mine', fields: { value: 'sk-MARKER-8' } })).meta
+    const cloud = slowCloud([ORG])
+    const pending = grantSession('s1', [p.id], [], ['vk_example_org'])
+    await cloud.asked
+    lockVault('user')
+    cloud.answer()
+    expect(await pending).toEqual({ ok: false, code: 'grant-interrupted' })
+    expect(await ensureVaultOpen()).not.toBeNull()
+    expect(grantOf('s1')).toBeNull()
+    expect(await authorizeUse('s1', 'vault://mine', ctx)).toEqual({ ok: false, code: 'not-granted' })
+  })
+  test('revoke during the call: the earlier grant does not come back, even on a first grant', async () => {
+    const p = (await createItem({ kind: 'api-key', name: 'Mine', fields: { value: 'sk-MARKER-9' } })).meta
+    for (const earlier of [true, false]) {
+      if (earlier) await grantSession('s1', [p.id], [])
+      const cloud = slowCloud([ORG])
+      const pending = grantSession('s1', [p.id], [], ['vk_example_org'])
+      await cloud.asked
+      expect(revokeGrant('s1')).toBe(earlier)
+      cloud.answer()
+      expect(await pending).toEqual({ ok: false, code: 'grant-interrupted' })
+      expect(grantOf('s1')).toBeNull()
+    }
+  })
+  test('revoking ANOTHER session does not interrupt, and a grant made after a revoke works', async () => {
+    revokeGrant('s1')
+    const cloud = slowCloud([ORG])
+    const pending = grantSession('s1', [], [], ['vk_example_org'])
+    await cloud.asked
+    revokeGrant('s2')
+    cloud.answer()
+    expect((await pending).ok).toBe(true)
+  })
+})
+
+describe('what the hook is told', () => {
+  test('`personal-refs` lists personal references only — never a granted org/ws one', async () => {
+    becomeVaultHolder()
+    fakeCloud({ ok: true, state: 'cloud', keys: [ORG, WS] })
+    const p = (await createItem({ kind: 'api-key', name: 'Mine', fields: { value: 'sk-MARKER-10' } })).meta
+    expect((await grantSession('s1', [p.id], [], ['vk_example_org', 'vk_example_ws'])).ok).toBe(true)
+    const r = await handleVaultOp({ header: { op: 'personal-refs', managedId: 's1' } as never, body: null, emit() {}, closed: new Promise(() => {}) })
+    expect(r.reply).toEqual({ ok: true, refs: ['vault://mine', 'vault://me.mine'] })
+  })
+})
+
+describe('a legacy item named `me.x` beside an item `x`', () => {
+  test('`vault://me.x` names neither: x keeps `vault://x`, the old item is `vault://me.me.x`', async () => {
+    const x = (await createItem({ kind: 'api-key', name: 'x', fields: { value: 'sk-MARKER-new' } })).meta
+    const old = (await __createLegacyItemForTests({ kind: 'api-key', name: 'me.x', fields: { value: 'sk-MARKER-old' } })).meta
+    // Whether or not the old item is in the grant.
+    for (const ids of [[x.id], [x.id, old.id]]) {
+      expect((await grantSession('s1', ids, [])).ok).toBe(true)
+      expect(await authorizeUse('s1', 'vault://me.x', ctx)).toEqual({ ok: false, code: 'not-granted' })
+      expect(await authorizeUse('s1', 'vault://x', ctx)).toEqual({ ok: true, value: 'sk-MARKER-new' })
+    }
+    expect(await authorizeUse('s1', 'vault://me.me.x', ctx)).toEqual({ ok: true, value: 'sk-MARKER-old' })
+  })
+  test('an item reachable only as `me.` takes `-2` rather than the old item\'s reference', async () => {
+    const org = (await __createLegacyItemForTests({ kind: 'api-key', name: 'org.y', fields: { value: 'sk-MARKER-orgy' } })).meta
+    await __createLegacyItemForTests({ kind: 'api-key', name: 'me.org.y', fields: { value: 'sk-MARKER-meorgy' } })
+    const r = await grantSession('s1', [org.id], [])
+    expect(r.ok && r.grant.refs.map(x => x.ref)).toEqual(['vault://me.org.y-2'])
+    expect(await authorizeUse('s1', 'vault://me.org.y', ctx)).toEqual({ ok: false, code: 'not-granted' })
+  })
+})
+
+describe('restoring a version of an item renamed out of a reserved prefix', () => {
+  test('brings back the content under the current name; an item still reserved restores as before', async () => {
+    const legacy = (await __createLegacyItemForTests({ kind: 'api-key', name: 'org.z', fields: { value: 'sk-MARKER-v1' } })).meta
+    // Still under its reserved name: restoring is exactly today's.
+    expect((await editItem(legacy.id, 1, { kind: 'api-key', name: 'org.z', fields: { value: 'sk-MARKER-v2' } })).ok).toBe(true)
+    expect(await restoreVersion(legacy.id, 1, 2)).toMatchObject({ ok: true, meta: { name: 'org.z', version: 3 } })
+    expect((await editItem(legacy.id, 3, { kind: 'api-key', name: 'plain', fields: { value: 'sk-MARKER-v4' } })).ok).toBe(true)
+    expect(await restoreVersion(legacy.id, 1, 4)).toMatchObject({ ok: true, meta: { name: 'plain', version: 5 } })
+    expect(await revealField(legacy.id, 'value')).toMatchObject({ ok: true, value: 'sk-MARKER-v1' })
   })
 })
 

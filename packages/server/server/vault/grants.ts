@@ -8,7 +8,7 @@
  * values are opened at the moment of use (`resolveGrant`) and handed to exactly two consumers — the env
  * of a process being spawned, and the scrubber that watches that session's output.
  */
-import { envNameFor, KIND_FIELDS, makeScrubber, needsConfirm, parseVaultNames, personalRefs, refKey, remoteEnvOf, type PersonalMeta, type RemotePlace, type RemoteVaultName } from '@agentistics/vault'
+import { envNameFor, KIND_FIELDS, makeScrubber, needsConfirm, parseVaultNames, personalRefs, refKey, remoteEnvOf, reservedPlaceOf, type PersonalMeta, type RemotePlace, type RemoteVaultName } from '@agentistics/vault'
 import { broadcastNotification } from '../sse'
 import { readRegistry } from '../sessions/registry'
 import { onVaultLock, runDir, vaultAudit, vaultConfirmEachUse } from './service'
@@ -27,7 +27,7 @@ export interface GrantRef { itemId: string; field: string; ref: string; env: str
 export interface RemoteGrantRef { place: RemotePlace; keyId: string; ref: string; env: string; name: string; kind: string; grantId: string | null }
 export interface Grant { sessionId: string; refs: GrantRef[]; remote: RemoteGrantRef[]; groups: string[]; createdAt: string }
 export type GrantFail =
-  | { ok: false; code: 'grant-empty' | 'not-found' | 'remote-unavailable' }
+  | { ok: false; code: 'grant-empty' | 'not-found' | 'remote-unavailable' | 'grant-interrupted' }
   | { ok: false; code: 'grant-env-clash'; env: string; names: [string, string] }
 /** Does `ref` (as typed) name this personal grant ref — its short form or its `me.` alias? */
 const namesRef = (r: GrantRef, ref: string): boolean => r.ref === ref || (r.alias !== undefined && r.alias === ref)
@@ -39,6 +39,8 @@ let _scrubbers = new Map<string, ReturnType<typeof makeScrubber>>()
 // Test seam only; production reads the persisted vault.json setting through vaultConfirmEachUse().
 let _confirmEachUseOverride: boolean | undefined
 let _epoch = 0
+/** How many times each session was told to forget its grant — a grant still being made reads it to know it was revoked. */
+const _revocations = new Map<string, number>()
 // Test seam only: where grant markers go (production: the run dir, which the hook reads).
 let _markerDir: string | null = null
 export function __setGrantMarkerDirForTests(dir: string | null): void { _markerDir = dir }
@@ -79,13 +81,16 @@ onVaultLock(() => {
 /** A reference key from a name: `Banco Itaú` → `banco-itau` (what `vault://` carries; unique per grant). Lives in `@agentistics/vault` (refs.ts). */
 export { refKey }
 
-function refsFor(m: PersonalMeta, taken: Set<string>): GrantRef[] {
+function refsFor(m: PersonalMeta, taken: Set<string>, legacyMe: ReadonlySet<string>): GrantRef[] {
   let key = refKey(m.name)
   for (let i = 2; taken.has(key); i++) key = `${refKey(m.name)}-${i}`
   taken.add(key)
   // A key that is itself reserved (`org.x`, an item from before M.1) is reachable only as `vault://me.org.x`:
   // `vault://org.x` always names the organization (CLOUD.COFRE §4).
-  const { ref, alias } = personalRefs(key)
+  const { ref, alias: meAlias } = personalRefs(key)
+  // A live item from before M.1 literally named `me.<key>`: `vault://me.<key>` used to mean THAT item, so it
+  // is not quietly handed to this one — the alias is dropped and the reference answers `not-granted`.
+  const alias = legacyMe.has(`me.${key}`) ? null : meAlias
   const fields = m.fields.length ? m.fields : [...KIND_FIELDS[m.kind]]
   return fields.map(f => {
     const single = fields.length === 1
@@ -116,8 +121,12 @@ export function envClash(refs: readonly GrantRef[], remote: readonly RemoteGrant
  * groups, plus organization/workspace keys by Cloud id (`remoteKeyIds`, checked against what
  * `GET /v1/vault/names` offers for the machine's workspace right now). No Cloud pairing → remote ids are
  * simply unknown (`not-found`); the personal half is exactly today's.
+ *
+ * The reads and the Cloud call are awaited (the latter can take a minute), so a vault lock or a revoke of this
+ * session that happens meanwhile WINS: the grant is refused (`grant-interrupted`) and nothing is stored.
  */
 export async function grantSession(sessionId: string, itemIds: readonly string[], groupIds: readonly string[], remoteKeyIds: readonly string[] = []): Promise<{ ok: true; grant: Grant } | GrantFail> {
+  const epoch = _epoch, revoked = _revocations.get(sessionId) ?? 0
   const live = (await listItems()).filter(m => !m.deletedAt)
   const chosen = live.filter(m => itemIds.includes(m.id) || (m.groupId !== null && groupIds.includes(m.groupId)))
   if (itemIds.some(id => !live.find(m => m.id === id))) return { ok: false, code: 'not-found' }
@@ -132,9 +141,13 @@ export async function grantSession(sessionId: string, itemIds: readonly string[]
     }
     remote.sort((a, b) => (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0)) // ordinal: the same order in every locale
   }
+  // No await between this check and `_grants.set`: nothing can slip in after it.
+  if (_epoch !== epoch || (_revocations.get(sessionId) ?? 0) !== revoked) return { ok: false, code: 'grant-interrupted' }
   if (chosen.length === 0 && remote.length === 0) return { ok: false, code: 'grant-empty' }
-  const taken = new Set<string>()
-  const refs = chosen.sort((a, b) => a.name.localeCompare(b.name)).flatMap(m => refsFor(m, taken))
+  const legacyMe = new Set(live.map(m => refKey(m.name)).filter(k => k.startsWith('me.')))
+  // Same rule for an item whose ONLY reference is the `me.` form (`org.y` beside a legacy `me.org.y`): it takes `-2`.
+  const taken = new Set([...legacyMe].map(k => k.slice('me.'.length)).filter(k => reservedPlaceOf(k) !== null))
+  const refs = chosen.sort((a, b) => a.name.localeCompare(b.name)).flatMap(m => refsFor(m, taken, legacyMe))
   const clash = envClash(refs, remote)
   if (clash) return { ok: false, code: 'grant-env-clash', ...clash }
   const g: Grant = { sessionId, refs, remote, groups: [...groupIds], createdAt: new Date(_now()).toISOString() }
@@ -153,6 +166,7 @@ export async function grantSession(sessionId: string, itemIds: readonly string[]
 export function grantOf(sessionId: string): Grant | null { return _grants.get(sessionId) ?? null }
 export function listGrants(): Grant[] { return [..._grants.values()] }
 export function revokeGrant(sessionId: string): boolean {
+  _revocations.set(sessionId, (_revocations.get(sessionId) ?? 0) + 1)
   for (const r of _requests.values()) if (r.sessionId === sessionId && r.state === 'pending') { r.state = 'cancelled'; for (const w of r.waiters) w(false); r.waiters.clear() }
   for (const k of _approvals.keys()) if (k.startsWith(`${sessionId}\0`)) _approvals.delete(k)
   _scrubbers.delete(sessionId)
@@ -303,7 +317,7 @@ export function grantBriefing(g: Grant, lang: 'en' | 'pt' = 'en'): string {
     : `Vault secrets granted to this session (you do NOT see the values):\n${lines.join('\n')}\n${VAULT_REF_INSTRUCTION}\nAny value that shows up in an output is replaced by «vault:NAME». Never ask for a secret to be pasted.`
 }
 
-export function __resetGrantsForTests(now?: () => number): void { _grants = new Map(); _scrubbers = new Map(); _requests = new Map(); _approvals = new Map(); _epoch = 0; _requestSeq = 0; _useTtlMs = 90_000; _confirmEachUseOverride = undefined; _scrubCalls.clear(); _now = now ?? (() => Date.now()) }
+export function __resetGrantsForTests(now?: () => number): void { _grants = new Map(); _scrubbers = new Map(); _requests = new Map(); _approvals = new Map(); _epoch = 0; _requestSeq = 0; _useTtlMs = 90_000; _confirmEachUseOverride = undefined; _scrubCalls.clear(); _revocations.clear(); _now =now ?? (() => Date.now()) }
 
 /** A reference as typed (`vault://key` or `vault://key/field`) → the granted ref it names, or null. */
 export function grantedRef(sessionId: string, ref: string): GrantRef | null {
