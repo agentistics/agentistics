@@ -9,6 +9,7 @@ let oldAct: boolean | undefined
 let authReady = false
 let loginCalls: string[] = []
 let accountSignInStore: typeof import('../lib/accountSignIn').accountSignInStore
+let providerConnectStore: typeof import('../lib/accountSignIn').providerConnectStore
 
 beforeAll(async () => {
   GlobalRegistrator.register({ width: 1280, height: 900 })
@@ -16,7 +17,7 @@ beforeAll(async () => {
   ;(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true
   createRoot = (await import('react-dom/client')).createRoot
   HarnessInstallDialog = (await import('./HarnessInstallDialog')).HarnessInstallDialog
-  accountSignInStore = (await import('../lib/accountSignIn')).accountSignInStore
+  ;({ accountSignInStore, providerConnectStore } = await import('../lib/accountSignIn'))
 })
 afterAll(async () => { await new Promise(r => setTimeout(r, 50)); globalThis.fetch = realFetch; (globalThis as any).IS_REACT_ACT_ENVIRONMENT = oldAct; await GlobalRegistrator.unregister() })
 beforeEach(() => {
@@ -50,6 +51,26 @@ for (const lang of ['pt', 'en'] as const) {
     expect(signed).toEqual(['sign-in']); expect(closed).toHaveLength(1)
     accountSignInStore.take(accountSignInStore.get()!.nonce)
     await cleanup()
+  })
+  test(`D4: after installing Hermes the offer opens the PROVIDER wizard, never the second-account login (${lang})`, async () => {
+    const before = globalThis.fetch
+    globalThis.fetch = (async (url: string) => url.includes('/install')
+      ? new Response('data: {"type":"done","version":"1.0"}\n\n')
+      : Response.json([{ id: 'hermes', label: 'Hermes', installed: true, authReady: false, ready: false, models: [], defaultModel: '', setup: {} }])) as unknown as typeof fetch
+    const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host)
+    await act(async () => { root.render(<HarnessInstallDialog target={{ id: 'hermes', label: 'Hermes' }} pt={lang === 'pt'} onClose={() => {}} onDone={() => {}} />) })
+    const button = (label: string) => Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === label)
+    await act(async () => button(lang === 'pt' ? 'Instalar' : 'Install')!.click())
+    await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+    expect(host.textContent).toContain(lang === 'pt'
+      ? 'Hermes foi instalado, mas ainda falta conectar um provedor de IA. Quer conectar agora?'
+      : 'Hermes was installed, but it still needs an AI provider. Connect one now?')
+    await act(async () => button(lang === 'pt' ? 'Conectar provedor' : 'Connect a provider')!.click())
+    expect(providerConnectStore.get()?.harness).toBe('hermes')
+    expect(accountSignInStore.get()).toBeNull()
+    providerConnectStore.take(providerConnectStore.get()!.nonce)
+    globalThis.fetch = before
+    await act(async () => root.unmount()); host.remove()
   })
   test(`installed with login keeps the plain done state (${lang})`, async () => {
     authReady = true

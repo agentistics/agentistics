@@ -35,7 +35,7 @@ import { answerFits, limitsOf, TUI_LIMITS } from '@agentistics/engine-api'
 import { SPAWN_SPECS } from './spawn-spec'
 import { prepareHarnessProviderEnv, type ProviderEnvEngine } from './harness-provider-env'
 import { ensureClaudeProjectTrusted } from './claude-trust'
-import { forkUnavailableNotice, harnessBlockedNotice } from './harness-notice'
+import { forkUnavailableNotice, harnessBlockedNotice, lacksProvider, providerMissingNotice } from './harness-notice'
 import { provisionMark, provisionNote } from './provision-trace'
 import { SessionNotice } from './action-error'
 import type { DurableStore, DurableTransport, SavedSpawn } from './structured-durable'
@@ -813,6 +813,8 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
         const detail = refusals.get(req.id)
         refusals.delete(req.id)
         noted('refused', 'tmux', detail)
+        // No provider is not a hiccup a retry mends, and Hermes has no terminal to fall back to: say it, offer the fix.
+        if (harness === 'hermes' && detail && lacksProvider(detail)) throw providerMissingNotice(harness)
         if (origin === 'web' && fresh) {
           provisionMark('retry', `refused: ${detail ?? 'unknown'}`)
           if (await startVia(req, route, harness, reg ?? acpAsStructured(acp!), acp)) { refusals.delete(req.id); provisionNote({ route, fallbackReason: undefined }); return {} }
@@ -822,8 +824,10 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
           noted('refused', 'tmux', second)
         }
         if (harness === 'hermes') {
-          const reason = fallback ? [fallback.firstRefusal, fallback.secondRefusal].filter(Boolean).join('; ') : detail ?? 'start failed'
-          throw new SessionNotice(`${HERMES_STRUCTURED_ONLY_NOTICE} ${reason}`, `O Hermes funciona apenas como chat estruturado (ACP); abra e responda pela página de sessões do aplicativo web. ${reason}`)
+          // The person is on the Sessions page already: the reason, never "runs only as a structured chat".
+          const reason = fallback ? [...new Set([fallback.firstRefusal, fallback.secondRefusal].filter(Boolean))].join('; ') : detail ?? 'start failed'
+          if (lacksProvider(reason)) throw providerMissingNotice(harness)
+          throw new SessionNotice(`Hermes could not start: ${reason}`, `O Hermes não conseguiu iniciar: ${reason}`)
         }
         if (req.modeNeedsProtocol) throw new Error(`${modeNeedsProtocolSentence(harness, req.modeNeedsProtocol)} ${fallback ? [fallback.firstRefusal, fallback.secondRefusal].filter(Boolean).join('; ') : detail ?? 'start failed'}`)
       }

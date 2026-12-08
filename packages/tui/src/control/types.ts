@@ -1308,7 +1308,7 @@ export interface ActionResult {
   /** Already-localized one-line outcome, shown in the status line. */
   message: string
   /** What the surface can OFFER next (1.19: update the harness whose own version refused this). Data, never a command. */
-  action?: { kind: 'update-harness'; harness: string; need: string }
+  action?: { kind: 'update-harness'; harness: string; need: string } | { kind: 'connect-provider'; harness: string }
   /** The action is a question and must be explicitly confirmed before it can proceed. */
   confirm?: boolean
   /** `kill` refused because something live is using the session: ask once more ("end anyway?"), then re-send with `force`. */
@@ -2166,7 +2166,7 @@ export interface SpawnSessionResult {
   /** Already-localized outcome for the status line. */
   message: string
   /** 1.20 — what the surface can OFFER next (the harness's own version refused the start: update it). */
-  action?: { kind: 'update-harness'; harness: string; need: string }
+  action?: { kind: 'update-harness'; harness: string; need: string } | { kind: 'connect-provider'; harness: string }
   /**
    * RES.1 — refused by the memory gate and QUEUED instead: it starts by itself when room frees
    * (`spawn-queue.ts`). `ok` stays false — nothing has started yet — and `message` says so.

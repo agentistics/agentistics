@@ -74,6 +74,30 @@ describe('availableHarnesses — what the session wizard may offer', () => {
     }
   })
 
+  test('D4: right after an install the reset also forgets the "not found" answered during it', () => {
+    const saved = process.env.PATH
+    const savedHome = process.env.HOME
+    const emptyHome = mkdtempSync(join(tmpdir(), 'agentop-home-'))
+    const dir = mkdtempSync(join(tmpdir(), 'agentop-which-'))
+    const install = (bin: string) => { const f = join(dir, bin); writeFileSync(f, '#!/bin/sh\n'); chmodSync(f, 0o755) }
+    try {
+      process.env.HOME = emptyHome
+      process.env.PATH = dir // the folder is already there while the install runs; the CLI is not yet
+      resetHarnessAvailability()
+      install(SPAWN_SPECS.claude!.bin)
+      expect(availableHarnesses().ids).toEqual(['claude'])
+      install(SPAWN_SPECS.hermes!.bin)
+      resetHarnessAvailability() // what the install job does when it finishes
+      expect(availableHarnesses().ids).toContain('hermes')
+    } finally {
+      process.env.PATH = saved
+      process.env.HOME = savedHome
+      rmSync(emptyHome, { recursive: true, force: true })
+      rmSync(dir, { recursive: true, force: true })
+      resetHarnessAvailability()
+    }
+  })
+
   test('a CLI installed AFTER the first ask appears once the TTL passes — no restart', () => {
     const saved = process.env.PATH
     const savedHome = process.env.HOME

@@ -277,7 +277,7 @@ export interface FleetState {
     packs?: string[]
     /** J.7 0.2 §B: a suggestion card's [Usar] (accepted) / [Agora não] click, sent as this prompt. */
     packAnswer?: { packId: string; accepted: boolean }
-  }) => Promise<{ ok: boolean; message: string; id?: string; confirm?: boolean; failure?: 'prompt' | 'ended' | 'unconfirmed'; action?: { kind: 'update-harness'; harness: string; need: string }; memoryBudget?: true; held?: true; queuedId?: string }>
+  }) => Promise<{ ok: boolean; message: string; id?: string; confirm?: boolean; failure?: 'prompt' | 'ended' | 'unconfirmed'; action?: { kind: 'update-harness'; harness: string; need: string } | { kind: 'connect-provider'; harness: string }; memoryBudget?: true; held?: true; queuedId?: string }>
 }
 
 /**
