@@ -313,10 +313,6 @@ export const NOTIFICATION_TEXT: Record<string, { pt: Localized; en: Localized }>
     pt: { title: 'Uso do plano caiu de repente', message: 'O uso caiu bruscamente — contando do zero para esta conta.' },
     en: { title: 'Plan usage dropped sharply', message: 'Usage dropped sharply — counting from zero for this account.' },
   },
-  'telemetry.first_use': {
-    pt: { title: 'Ajude a melhorar o Agentistics', message: 'Além do sinal diário, enviaremos uma vez por dia contagens anônimas de telas e comandos, blocos de 5 minutos de uso e assistentes. Nunca enviamos textos, prompts, nomes de arquivos, projetos ou sessões. Você pode desligar aqui ou nas Preferências.' },
-    en: { title: 'Help improve Agentistics', message: 'Alongside the daily signal, we will send anonymous daily counts of screens and commands, 5-minute activity blocks and assistants. We never send text, prompts, file names, projects or sessions. Turn this off here or in Preferences.' },
-  },
   'backup.started': {
     pt: { title: 'Backup em andamento', message: 'Salvando {layers}. Você pode continuar usando a máquina.' },
     en: { title: 'Backup running', message: 'Saving {layers}. You can keep using the machine.' },
@@ -753,12 +749,16 @@ export function setMutedCategories(ids: readonly string[]): void {
   emit()
 }
 
+/** Rows an older version left in the history that no surface shows any more (the usage notice is a modal now). */
+const RETIRED_CODES: ReadonlySet<string> = new Set(['telemetry.first_use'])
+
 /** Replace the cache with the server's list. Every endpoint answers with the full list, so one
  *  code path covers add / read / dismiss / clear and two devices converge on the same state. */
 function apply(next: unknown): void {
   if (!Array.isArray(next)) return
   const valid = next.filter((x): x is AppNotification =>
     !!x && typeof x === 'object'
+    && !RETIRED_CODES.has((x as AppNotification).code ?? '')
     && typeof (x as AppNotification).id === 'string'
     && typeof (x as AppNotification).ts === 'number'
     && typeof (x as AppNotification).type === 'string')

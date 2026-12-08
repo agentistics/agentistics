@@ -497,7 +497,7 @@ const WRITES = ['POST', 'PUT', 'PATCH', 'DELETE'] as const
  * this list by a spec decision, never by a drive-by.
  */
 export const NEVER_ROUTES: readonly NeverRoute[] = [
-  { prefix: '/api/telemetry/notice', reason: 'only a rendered owner notice can acknowledge disclosure', capability: 'localTranscripts' },
+  { prefix: '/api/telemetry/approve', reason: 'only the owner can consent to usage counts', capability: 'localTranscripts' },
   { prefix: '/api/telemetry/rotate', reason: 'owner privacy control until destructive intents exist', capability: 'localTranscripts' },
   { prefix: '/api/telemetry/erase', reason: 'owner privacy control until destructive intents exist', capability: 'localTranscripts' },
   { prefix: '/api/exec', reason: 'arbitrary process on the host' },

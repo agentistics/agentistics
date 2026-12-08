@@ -1,4 +1,5 @@
 import { IconButton } from '../sessions/RepoSearchView'
+import { placeLabel } from '../../lib/cloudSlot'
 import { VoiceRowMark } from '../chat/VoiceMessage'
 import { scratchKey } from '../../lib/sessionScratch'
 import { ActionNotice } from '../sessions/ActionNotice'
@@ -2833,7 +2834,7 @@ function EmptyReason({
                 : `Nothing is running right now. ${withheld} ${withheld === 1 ? 'conversation is' : 'conversations are'} hidden by "Active only".`)
             : searching
               ? (pt ? 'Nenhuma sessão corresponde à busca.' : 'No session matches that search.')
-              : (pt ? 'Nenhuma sessão nesta máquina ainda.' : 'No sessions on this machine yet.')
+              : (pt ? `Nenhuma sessão ${placeLabel('pt')} ainda.` : `No sessions ${placeLabel('en')} yet.`)
 
   return (
     <div style={{

@@ -2,9 +2,12 @@
 
 The existing daily install ping and detailed usage share the telemetry switch. Set
 `AGENTISTICS_TELEMETRY=0`, `DO_NOT_TRACK=1`, or turn off **Send anonymous usage signal**
-in Preferences. Detailed usage cannot write or send until the new disclosure has actually
-painted in a visible web tab (`usageNoticeSeenAt`). The older ping notice does not qualify.
-CLI-only installations therefore do not collect detailed usage until the web notice is shown.
+in Preferences. Detailed usage is OFF until the person says yes (`usageApprovedAt`, written only by
+`POST /api/telemetry/approve`): the web app asks once, in a modal that waits for any other dialog to
+close. "Not now", Escape or × record the refusal (`usageDeclinedAt`): the counts stay off and the daily
+ping is unchanged, since only the Preferences switch turns it off. A notice an
+older version merely painted does not qualify. CLI-only installations therefore do not collect
+detailed usage until the question is answered in the web app.
 The first upload is on a later UTC day. CI, test mode, throwaways, source builds and temporary
 data directories never collect detailed usage.
 
@@ -37,7 +40,7 @@ The current UTC day is also sent, as a partial day: at every tick and, between t
 already counted; no history rebuild, so harness counts are as of the last six-hour capture). The
 receiver replaces `(day, id)` on every resend. One hourly timer drives both (every sixth firing is the
 full tick), and a firing that finds a run in progress is skipped. A partial send never marks the day
-sent, has no short retry (the retry offers closed days only), and obeys the same gates (including nothing on the notice day). Once the day closes it is sent
+sent, has no short retry (the retry offers closed days only), and obeys the same gates (including nothing on the day of the approval). Once the day closes it is sent
 once as final.
 
 Preferences offers the exact payload preview (pending closed days and today), identity rotation, and deletion of sent
@@ -64,11 +67,11 @@ code path counts is marked `measured: false` and the panel shows it as "não med
 used. `usageActions.test.ts` fails when an entry is neither counted nor so marked; the receiver's catalogue mirrors the set.
 
 Local API: `GET /api/telemetry/usage`, `POST /api/telemetry/track`,
-`POST /api/telemetry/notice`, `POST /api/telemetry/rotate`, `DELETE /api/telemetry/erase`.
-All require `localTranscripts`. MCP exposes preview and tracking. Notice acknowledgement,
+`POST /api/telemetry/approve`, `POST /api/telemetry/rotate`, `DELETE /api/telemetry/erase`.
+All require `localTranscripts`. MCP exposes preview and tracking. Notice,
 rotation and erasure MCP tools direct the owner to Preferences: they are class D, and this
-public baseline has no destructive intent implementation. Agents cannot fabricate notice
-acknowledgement or directly erase the owner's sent data. The owner-only routes are in
+public baseline has no destructive intent implementation. Agents cannot consent for the owner
+or directly erase the owner's sent data. The owner-only routes are in
 `NEVER_ROUTES`; implementing approved destructive intents is a separate dependency.
 
 Focused tests cover privacy fuzz, UTC rollover, seven-day expiry, switches with no file,

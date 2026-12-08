@@ -6,6 +6,7 @@ import { CATALOG, AREAS, type FeatureName } from '@agentistics/core'
 import { createUsageTelemetry, type UsageOptions } from './telemetry'
 import type { SessionMeta } from '@agentistics/core'
 import { ensureTelemetryId, sendTelemetry } from './telemetry'
+import { answerUsageConsent } from '../../web/src/lib/usageConsent'
 
 const dirs: string[] = []
 /** Discarding keeps the file and drops every day: "no data" is an empty `days`. */
@@ -14,7 +15,7 @@ afterEach(async () => { for (const dir of dirs.splice(0)) await rm(dir, { recurs
 async function setup(extra: UsageOptions = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'usage-client-')); dirs.push(dir)
   let now = new Date('2026-11-28T23:59:00Z')
-  let prefs: { telemetryEnabled?: boolean; usageNoticeSeenAt?: string } = { usageNoticeSeenAt: '2026-11-28T00:00:00Z' }
+  let prefs: { telemetryEnabled?: boolean; usageApprovedAt?: string } = { usageApprovedAt: '2026-11-28T00:00:00Z' }
   const sent: any[] = []
   const store = createUsageTelemetry({ dataDir: dir, tmpDir: '/not-this-test-temp', env: {}, isCompiled: true, now: () => now, preferences: async () => prefs, fetchFn: (async (_url: unknown, init: RequestInit) => { sent.push(JSON.parse(String(init.body ?? '{}'))); return Response.json({ ok: true }) }) as typeof fetch, ...extra })
   return { store, sent, dir, now: (value: string) => { now = new Date(value) }, prefs: (value: typeof prefs) => { prefs = value } }
@@ -24,7 +25,7 @@ test('catalogue matches r2: 233 unique keys, 19 areas', () => {
 })
 test('no notice, old notice, disabled preference and every environment switch write nothing', async () => {
   const s = await setup()
-  for (const p of [{}, { usageNoticeSeenAt: '2027-01-01' }, { telemetryEnabled: false, usageNoticeSeenAt: '2026-11-27' }]) {
+  for (const p of [{}, { usageApprovedAt: '2027-01-01' }, { telemetryEnabled: false, usageApprovedAt: '2026-11-27' }]) {
     s.prefs(p); expect(await s.store.track('web.rota.inicio', 'web')).toBe(false)
     expect(await s.store.sendClosedDays()).toBe(0); expect(await s.store.preview()).toEqual([])
     expect(await stat(s.store.path).catch(() => null)).toBeNull()
@@ -37,6 +38,18 @@ test('no notice, old notice, disabled preference and every environment switch wr
     const s = await setup(extra); expect(await s.store.track('web.rota.inicio', 'web')).toBe(false)
     expect(await stat(s.store.path).catch(() => null)).toBeNull()
   }
+})
+// The consent modal: a notice merely painted by an older build is not a "yes".
+test('nothing is counted or sent before an explicit approval, and passive leftovers are discarded', async () => {
+  const s = await setup()
+  await s.store.track('web.rota.inicio', 'web')
+  s.prefs({ usageNoticeSeenAt: '2026-11-27T00:00:00Z', telemetryNoticeDismissed: true } as never)
+  s.now('2026-11-29T00:10:00Z')
+  expect(await s.store.track('web.rota.inicio', 'web')).toBe(false)
+  expect(await s.store.sendToday()).toBe(false)
+  expect(await s.store.sendClosedDays()).toBe(0)
+  expect(s.sent).toEqual([])
+  expect(await pending(s.store.path)).toEqual([])
 })
 test('five-minute bitmaps, human union and agent separation across UTC midnight', async () => {
   const s = await setup()
@@ -55,7 +68,7 @@ test('five-minute bitmaps, human union and agent separation across UTC midnight'
 })
 test('today is posted as a partial day, replaced on each resend, then sent once as final', async () => {
   const s = await setup()
-  s.prefs({ usageNoticeSeenAt: '2026-11-27T00:00:00Z' })
+  s.prefs({ usageApprovedAt: '2026-11-27T00:00:00Z' })
   await s.store.track('web.rota.inicio', 'web')
   const [shown] = await s.store.preview()
   expect(shown!.day).toBe('2026-11-28')
@@ -77,10 +90,10 @@ test('today is not posted on the notice day, with telemetry off, or by an enviro
   const s = await setup()
   await s.store.track('web.rota.inicio', 'web')
   expect(await s.store.sendToday()).toBe(false)
-  s.prefs({ telemetryEnabled: false, usageNoticeSeenAt: '2026-11-27' })
+  s.prefs({ telemetryEnabled: false, usageApprovedAt: '2026-11-27' })
   expect(await s.store.sendToday()).toBe(false)
   const env: NodeJS.ProcessEnv = {}
-  const t = await setup({ env }); t.prefs({ usageNoticeSeenAt: '2026-11-27' })
+  const t = await setup({ env }); t.prefs({ usageApprovedAt: '2026-11-27' })
   await t.store.track('web.rota.inicio', 'web'); env.DO_NOT_TRACK = '1'
   expect(await t.store.sendToday()).toBe(false)
   expect([...s.sent, ...t.sent]).toEqual([])
@@ -88,16 +101,16 @@ test('today is not posted on the notice day, with telemetry off, or by an enviro
 test('a failed partial send logs the status only', async () => {
   const lines: string[] = []
   const s = await setup({ log: line => lines.push(line), fetchFn: (async () => new Response('', { status: 503 })) as unknown as typeof fetch })
-  s.prefs({ usageNoticeSeenAt: '2026-11-27' })
+  s.prefs({ usageApprovedAt: '2026-11-27' })
   await s.store.track('web.rota.inicio', 'web')
   expect(await s.store.sendToday()).toBe(false)
   expect(lines).toEqual(['[telemetry] usage partial send failed: http 503'])
 })
 test('only seven closed days retained, current day never sent as final', async () => {
   const s = await setup()
-  s.prefs({ usageNoticeSeenAt: '2026-10-01' })
+  s.prefs({ usageApprovedAt: '2026-10-01' })
   for (let day = 1; day <= 12; day++) { s.now(`2026-11-${String(day).padStart(2,'0')}T12:00:00Z`); await s.store.track('web.rota.inicio','web') }
-  s.prefs({ usageNoticeSeenAt: '2026-10-01' })
+  s.prefs({ usageApprovedAt: '2026-10-01' })
   expect(await s.store.sendClosedDays()).toBe(7)
   expect(s.sent.map(p => p.day)).toEqual(['2026-11-05','2026-11-06','2026-11-07','2026-11-08','2026-11-09','2026-11-10','2026-11-11'])
 })
@@ -190,4 +203,17 @@ test('late harness capture after midnight preserves human counts when the closed
   expect(s.sent[1].features['web.rota.inicio']).toBe(1)
   expect(s.sent[1].harness.codex.sessoes).toBe(1)
   await s.store.captureHarness([session]); expect(await s.store.sendClosedDays()).toBe(0)
+})
+test('after "Not now" the daily ping still goes out and the usage counts stay off', async () => {
+  const s = await setup()
+  const prefs: { telemetryEnabled?: boolean; usageDeclinedAt?: string } = {}
+  await answerUsageConsent(false, (async (_url: unknown, init: RequestInit) => { Object.assign(prefs, JSON.parse(String(init.body))); return Response.json({}) }) as typeof fetch)
+  expect(prefs.usageDeclinedAt).toBeDefined()
+  s.prefs(prefs)
+  let pings = 0
+  // `enabled` is the expression the server's scheduler uses for the daily signal.
+  expect(await sendTelemetry({ enabled: prefs.telemetryEnabled !== false, env: {}, dataDir: s.dir, tmpDir: '/not-this-temp', statePath: join(s.dir, 'telemetry.json'), isCompiled: true, fetchFn: (async () => { pings++; return Response.json({}) }) as unknown as typeof fetch })).toBe(true)
+  expect(pings).toBe(1)
+  expect(await s.store.track('web.rota.inicio', 'web')).toBe(false)
+  expect(s.sent).toEqual([])
 })

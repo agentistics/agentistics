@@ -167,6 +167,15 @@ export function asSurfaceModule(m: unknown): SurfaceModule | null {
 export interface SurfaceHandle { unmount(): Promise<void> }
 
 /**
+ * The app's ONE computed `import()` and the rule a path must pass before reaching it. Shared with
+ * the host-slot boot (`main.tsx` hands it to `lib/cloudSlotBoot.ts`) so there is no second site.
+ */
+export const surfaceLoader = {
+  pathOk: surfaceModulePathOk,
+  load: (path: string): Promise<unknown> => import(/* @vite-ignore */ path),
+}
+
+/**
  * Loads `info.module` and mounts it into `el`. Throws a sentence-bearing Error when the path is not
  * allowed or the module has no `mount`. `load` is injectable for tests.
  */
@@ -174,7 +183,7 @@ export async function mountSurface(
   info: Pick<EngineSurfaceInfo, 'module'>,
   el: HTMLElement,
   ctx: SurfaceMountContext,
-  load: (path: string) => Promise<unknown> = path => import(/* @vite-ignore */ path),
+  load: (path: string) => Promise<unknown> = surfaceLoader.load,
 ): Promise<SurfaceHandle> {
   if (!surfaceModulePathOk(info.module)) throw new Error('surface-module-refused')
   const mod = asSurfaceModule(await load(info.module))

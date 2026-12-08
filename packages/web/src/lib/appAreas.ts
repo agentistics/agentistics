@@ -9,11 +9,15 @@
  * Sessions area.
  */
 import { SETTINGS_SECTIONS } from './settingsSections'
+import { cloudSlot, onCloudSlotFill } from './cloudSlot'
 
-export type AreaId = 'sessions' | 'tasks' | 'usage' | 'metrics' | 'repositories' | 'vault' | 'settings'
+/** An area an optional host-provided slot adds (`cloudSlot.ts`): its id is namespaced so it can never shadow the app's own. */
+export type HostAreaId = `x-${string}`
 
-/** lucide-react icon names; the components map them, so this module stays React-free. */
-export type AreaIcon = 'terminal' | 'clipboard' | 'gauge' | 'chart' | 'git' | 'lock' | 'settings'
+export type AreaId = 'sessions' | 'tasks' | 'usage' | 'metrics' | 'repositories' | 'vault' | 'settings' | HostAreaId
+
+/** lucide-react icon names; the components map them, so this module stays React-free. `building` is for a host area. */
+export type AreaIcon = 'terminal' | 'clipboard' | 'gauge' | 'chart' | 'git' | 'lock' | 'settings' | 'building'
 
 export interface AreaPage {
   id: string
@@ -40,7 +44,7 @@ export interface Area {
   beta?: boolean
 }
 
-export const APP_AREAS: readonly Area[] = [
+const BASE_AREAS: readonly Area[] = [
   { id: 'metrics', icon: 'chart', labelPt: 'Métricas', labelEn: 'Metrics', pages: [
     { id: 'overview', path: '/', labelPt: 'Visão geral', labelEn: 'Overview' },
     { id: 'costs', path: '/costs', labelPt: 'Custos', labelEn: 'Costs' },
@@ -76,9 +80,36 @@ export const APP_AREAS: readonly Area[] = [
   { id: 'vault', icon: 'lock', labelPt: 'Cofre', labelEn: 'Vault', pages: [], root: '/vault' },
   // Amendment A1: the settings sections ARE the tree's Ajustes subpages. Listed here unfiltered so
   // routing/search know every path; the tree hides the ones `visibleSettingsSections(viewer)` hides.
-  { id: 'settings', icon: 'settings', labelPt: 'Ajustes', labelEn: 'Settings', root: '/settings',
-    pages: SETTINGS_SECTIONS.map(x => ({ id: x.id, path: '/settings/' + x.id, labelPt: x.labelPt, labelEn: x.labelEn, group: x.group })) },
+  { id: 'settings', icon: 'settings', labelPt: 'Ajustes', labelEn: 'Settings', root: '/settings', pages: [] },
 ]
+
+/**
+ * PURE. The app's areas plus what a host slot adds, in order: each host area goes before the area
+ * named by `before` (at the end when absent or unknown), then `keepArea` filters. With no slot this
+ * is `base` with the settings pages filled in — the exact list the app always had.
+ */
+export function composeAreas(
+  base: readonly Area[],
+  settings: readonly { id: string; labelPt: string; labelEn: string; group: 'personal' }[],
+  slot: Pick<typeof cloudSlot, 'areas' | 'keepArea'>,
+): Area[] {
+  const out: Area[] = base.map(a => a.id === 'settings'
+    ? { ...a, pages: settings.map(x => ({ id: x.id, path: '/settings/' + x.id, labelPt: x.labelPt, labelEn: x.labelEn, group: x.group })) }
+    : a)
+  for (const x of slot.areas ?? []) {
+    if (out.some(a => a.id === x.area.id)) continue
+    const at = x.before ? out.findIndex(a => a.id === x.before) : -1
+    if (at < 0) out.push(x.area); else out.splice(at, 0, x.area)
+  }
+  return slot.keepArea ? out.filter(a => slot.keepArea!(a.id)) : out
+}
+
+const areas: Area[] = composeAreas(BASE_AREAS, SETTINGS_SECTIONS, cloudSlot)
+// `settingsSections.ts` registered its own refill first (it is imported above), so it is current here.
+onCloudSlotFill(() => { areas.splice(0, areas.length, ...composeAreas(BASE_AREAS, SETTINGS_SECTIONS, cloudSlot)) })
+
+/** Every area of the app, in menu order. Filled in place, so it is the same array before and after a host slot is adopted. */
+export const APP_AREAS: readonly Area[] = areas
 
 /** Routes that are deliberately in no area: redirects, the footer's settings, export. */
 export const UNLISTED_ROUTES: readonly string[] = ['projects', 'hardware', 'export', 'x/:surfaceId']

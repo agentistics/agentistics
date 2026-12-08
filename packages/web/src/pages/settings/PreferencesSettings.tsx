@@ -7,6 +7,7 @@ import { SectionHeader, Divider, TabSelect, PrefRow, Toggle, Checkbox } from './
 import { DEFAULT_CARD_ORDER, type CardId } from '../../lib/cardOrder'
 import ProjectDisksSection from './ProjectDisksSection'
 import { TelemetryPreview } from '../../components/TelemetryPreview'
+import { setUsageSignal } from '../../lib/usageConsent'
 import { chatActivityStore, sessionTabsStore } from '../../lib/appFlags'
 
 /** One label per `CardId`. Typed as the Record so the build fails if a card is added and this is
@@ -44,7 +45,7 @@ export default function PreferencesSettings() {
   useEffect(() => sessionTabsStore.subscribe(() => setSessionTabsOn(sessionTabsStore.get())), [])
   const [chatActivityOn, setChatActivityOn] = useState(() => chatActivityStore.get())
   useEffect(() => chatActivityStore.subscribe(() => setChatActivityOn(chatActivityStore.get())), [])
-  const [telemetryEnabled, setTelemetryEnabled] = useState(true)
+  const [telemetryEnabled, setTelemetryEnabled] = useState(false)
   const [savingTelemetry, setSavingTelemetry] = useState(false)
   const [privacyResult, setPrivacyResult] = useState('')
   const privacyButton: React.CSSProperties = { padding: '7px 12px', borderRadius: 7, border: '1px solid var(--border)', background: 'transparent', color: 'var(--text-secondary)', font: 'inherit', fontSize: 12, cursor: savingTelemetry ? 'wait' : 'pointer' }
@@ -56,10 +57,15 @@ export default function PreferencesSettings() {
       setPrivacyResult(pt ? (action === 'erase' ? 'Dados enviados apagados. Novo id gerado.' : 'Novo id anônimo gerado.') : (action === 'erase' ? 'Sent data erased. New id generated.' : 'New anonymous id generated.'))
     } catch { setPrivacyResult(pt ? 'Não foi possível concluir. Seu id foi mantido para tentar novamente.' : 'Could not complete. Your id was kept for retry.') } finally { setSavingTelemetry(false) }
   }
-  useEffect(() => { void fetch('/api/preferences').then(r => r.ok ? r.json() : null).then(p => { if (p) setTelemetryEnabled(p.telemetryEnabled !== false) }).catch(() => {}) }, [])
+  // The box is the daily signal's switch; the counts on top of it need a yes, which ticking it here also is.
+  const [countsApproved, setCountsApproved] = useState(true)
+  useEffect(() => { void fetch('/api/preferences').then(r => r.ok ? r.json() : null).then(p => { if (p) { setTelemetryEnabled(p.telemetryEnabled !== false); setCountsApproved(!!p.usageApprovedAt) } }).catch(() => {}) }, [])
   async function toggleTelemetry(value: boolean) {
     setSavingTelemetry(true); setTelemetryEnabled(value)
-    try { const r = await fetch('/api/preferences', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ telemetryEnabled: value, telemetryNoticeDismissed: true }) }); if (!r.ok) throw new Error() } catch { setTelemetryEnabled(!value) } finally { setSavingTelemetry(false) }
+    try {
+      if (!await setUsageSignal(value)) setTelemetryEnabled(!value)
+      else if (value) setCountsApproved(true)
+    } finally { setSavingTelemetry(false) }
   }
   const [draft, setDraft] = useState<PrefsDraft>(() => seedDraft(ctx))
   const pt = draft.lang === 'pt'
@@ -119,7 +125,9 @@ export default function PreferencesSettings() {
       <SectionHeader label={pt ? 'Privacidade' : 'Privacy'} />
       <PrefRow
         label={pt ? 'Enviar um sinal anônimo de uso' : 'Send an anonymous usage signal'}
-        sub={pt ? 'Uma vez por dia, contagens anônimas de telas e comandos, blocos de 5 minutos de uso e assistentes. Nunca enviamos textos, prompts, arquivos, projetos ou sessões. Desligar também apaga o lote local pendente.' : 'Once a day, anonymous counts of screens and commands, 5-minute activity blocks and assistants. We never send text, prompts, files, projects or sessions. Turning off also clears the pending local batch.'}
+        sub={telemetryEnabled && !countsApproved
+          ? (pt ? 'O sinal diário anônimo está ligado. As contagens de telas, comandos, blocos de 5 minutos e assistentes estão desligadas: para ligá-las, desmarque e marque de novo. Nunca enviamos textos, prompts, arquivos, projetos ou sessões.' : 'The anonymous daily signal is on. Counts of screens, commands, 5-minute blocks and assistants are off: to turn them on, untick and tick again. We never send text, prompts, files, projects or sessions.')
+          : (pt ? 'Uma vez por dia, contagens anônimas de telas e comandos, blocos de 5 minutos de uso e assistentes. Nunca enviamos textos, prompts, arquivos, projetos ou sessões. Desligar também apaga o lote local pendente.' : 'Once a day, anonymous counts of screens and commands, 5-minute activity blocks and assistants. We never send text, prompts, files, projects or sessions. Turning off also clears the pending local batch.')}
       >
         <span style={{ opacity: savingTelemetry ? 0.6 : 1 }}><Checkbox checked={telemetryEnabled} onChange={toggleTelemetry} label={pt ? 'Enviar sinal anônimo' : 'Send anonymous signal'} disabled={savingTelemetry} /></span>
       </PrefRow>

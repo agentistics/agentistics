@@ -92,9 +92,11 @@ export interface Preferences {
   scanRoots?: string[]
   /** Anonymous daily usage signal. Absent means on by default. */
   telemetryEnabled?: boolean
-  /** New usage disclosure was actually rendered (the older ping notice does not qualify). */
-  usageNoticeSeenAt?: string
-  /** The first-use notice was dismissed in this server-owned preference store. */
+  /** When the person said yes to the usage counts (consent modal / Preferences). Absent: they are not collected. */
+  usageApprovedAt?: string
+  /** When the person said "not now" to the usage counts: not asked again. Never touches the daily signal. */
+  usageDeclinedAt?: string
+  /** The usage question was answered in this server-owned preference store. */
   telemetryNoticeDismissed?: boolean
   /**
    * B6.2 (engine-api 1.7): the harnesses a native session's agents may start as sessions of their

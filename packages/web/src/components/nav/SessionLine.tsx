@@ -39,6 +39,7 @@ import { AgentisticsLoader } from '../AgentisticsLoader'
 import { IconButton } from '../sessions/RepoSearchView'
 import { PackBadge } from '../chat/Agentiskills'
 import { fleetPacksOf } from '../../lib/fleet'
+import { cloudSlot } from '../../lib/cloudSlot'
 
 /**
  * How a row reaches `onGoToSession` without threading it through every list between the aside and
@@ -94,6 +95,9 @@ export function SessionLine({
   verbs, onOpenMenu, onReopen, reopenVerb, lang,
 }: SessionLineProps) {
   const pt = lang !== 'en'
+  // Where the row runs, when an optional host slot says (several machines in one list); never on a local install.
+  const where = cloudSlot.sessionWhere?.(session, pt ? 'pt' : 'en') ?? null
+  const shownFacts: ReactNode = where ? <>{facts}{facts ? <span aria-hidden>·</span> : null}<span data-session-where>{where}</span></> : facts
   const roleKey = sessionIdentityKey(session)
   const storedRole = useSessionRole(roleKey)
   const role: RoleIconKind = storedRole ?? (hasLeaderTitle(session.title) ? 'leader' : 'auto')
@@ -185,8 +189,8 @@ export function SessionLine({
           {summary && (
             <span data-team-summary style={{ flexBasis: '100%', minWidth: 0, fontSize: 11, lineHeight: 1.35, color: 'var(--text-tertiary)', whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{summary}</span>
           )}
-          {facts && (
-            <span data-session-facts style={{ flexBasis: '100%', minWidth: 0, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginTop: 2, fontSize: 11, lineHeight: 1.35, color: 'var(--text-tertiary)' }}>{facts}</span>
+          {shownFacts && (
+            <span data-session-facts style={{ flexBasis: '100%', minWidth: 0, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginTop: 2, fontSize: 11, lineHeight: 1.35, color: 'var(--text-tertiary)' }}>{shownFacts}</span>
           )}
         </span>
         </span>

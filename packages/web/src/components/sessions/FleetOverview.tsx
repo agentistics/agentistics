@@ -12,6 +12,7 @@
  */
 
 import { useMemo } from 'react'
+import { placeLabel } from '../../lib/cloudSlot'
 import { useIsMobile } from '../../hooks/useIsMobile'
 import { Activity, Bell, FolderGit2, Power } from 'lucide-react'
 import type { Baseline } from '@agentistics/core'
@@ -148,11 +149,11 @@ export function FleetOverview({
       <p style={{ margin: '0 0 14px', fontSize: 13, color: 'var(--text-tertiary)', lineHeight: 1.55 }}>
         {isMobile
           ? (pt
-            ? 'O que está rodando nesta máquina agora. Abra a aba Sessões para escolher uma.'
-            : 'What is running on this machine right now. Open the Sessions tab to pick one.')
+            ? `O que está rodando ${placeLabel('pt')} agora. Abra a aba Sessões para escolher uma.`
+            : `What is running ${placeLabel('en')} right now. Open the Sessions tab to pick one.`)
           : (pt
-            ? 'O que está rodando nesta máquina agora. Escolha uma sessão na lateral para abri-la.'
-            : 'What is running on this machine right now. Pick a session on the left to open it.')}
+            ? `O que está rodando ${placeLabel('pt')} agora. Escolha uma sessão na lateral para abri-la.`
+            : `What is running ${placeLabel('en')} right now. Pick a session on the left to open it.`)}
       </p>
 
       <SectionNote text={pt

@@ -10,7 +10,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import type { LucideIcon } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { NavLink, useNavigate } from 'react-router-dom'
-import { BarChart3, ChevronRight, ClipboardList, Gauge, GitBranch, Lock, SlidersHorizontal, Terminal } from 'lucide-react'
+import { BarChart3, Building2, ChevronRight, ClipboardList, Gauge, GitBranch, Lock, SlidersHorizontal, Terminal } from 'lucide-react'
 import {
   APP_AREAS, areaOfPath, areaHeaderPath, firstPath, pageLabel, searchAreas, type Area, type AreaIcon, type AreaId,
 } from '../../lib/appAreas'
@@ -31,6 +31,7 @@ export const AREA_LUCIDE: Record<AreaIcon, LucideIcon> = {
   git: GitBranch,
   lock: Lock,
   settings: SlidersHorizontal,
+  building: Building2,
 }
 
 export const AREA_ICON: Record<AreaIcon, (size: number) => React.ReactNode> = Object.fromEntries(
