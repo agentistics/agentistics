@@ -6,6 +6,7 @@ import { CATALOG, AREAS, type FeatureName } from '@agentistics/core'
 import { createUsageTelemetry, type UsageOptions } from './telemetry'
 import type { SessionMeta } from '@agentistics/core'
 import { ensureTelemetryId, sendTelemetry } from './telemetry'
+import { answerUsageConsent } from '../../web/src/lib/usageConsent'
 
 const dirs: string[] = []
 /** Discarding keeps the file and drops every day: "no data" is an empty `days`. */
@@ -202,4 +203,17 @@ test('late harness capture after midnight preserves human counts when the closed
   expect(s.sent[1].features['web.rota.inicio']).toBe(1)
   expect(s.sent[1].harness.codex.sessoes).toBe(1)
   await s.store.captureHarness([session]); expect(await s.store.sendClosedDays()).toBe(0)
+})
+test('after "Not now" the daily ping still goes out and the usage counts stay off', async () => {
+  const s = await setup()
+  const prefs: { telemetryEnabled?: boolean; usageDeclinedAt?: string } = {}
+  await answerUsageConsent(false, (async (_url: unknown, init: RequestInit) => { Object.assign(prefs, JSON.parse(String(init.body))); return Response.json({}) }) as typeof fetch)
+  expect(prefs.usageDeclinedAt).toBeDefined()
+  s.prefs(prefs)
+  let pings = 0
+  // `enabled` is the expression the server's scheduler uses for the daily signal.
+  expect(await sendTelemetry({ enabled: prefs.telemetryEnabled !== false, env: {}, dataDir: s.dir, tmpDir: '/not-this-temp', statePath: join(s.dir, 'telemetry.json'), isCompiled: true, fetchFn: (async () => { pings++; return Response.json({}) }) as unknown as typeof fetch })).toBe(true)
+  expect(pings).toBe(1)
+  expect(await s.store.track('web.rota.inicio', 'web')).toBe(false)
+  expect(s.sent).toEqual([])
 })

@@ -4,7 +4,8 @@ The existing daily install ping and detailed usage share the telemetry switch. S
 `AGENTISTICS_TELEMETRY=0`, `DO_NOT_TRACK=1`, or turn off **Send anonymous usage signal**
 in Preferences. Detailed usage is OFF until the person says yes (`usageApprovedAt`, written only by
 `POST /api/telemetry/approve`): the web app asks once, in a modal that waits for any other dialog to
-close. "Not now", Escape or × turn the telemetry switch off (the daily ping included). A notice an
+close. "Not now", Escape or × record the refusal (`usageDeclinedAt`): the counts stay off and the daily
+ping is unchanged, since only the Preferences switch turns it off. A notice an
 older version merely painted does not qualify. CLI-only installations therefore do not collect
 detailed usage until the question is answered in the web app.
 The first upload is on a later UTC day. CI, test mode, throwaways, source builds and temporary

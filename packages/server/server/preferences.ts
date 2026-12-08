@@ -94,6 +94,8 @@ export interface Preferences {
   telemetryEnabled?: boolean
   /** When the person said yes to the usage counts (consent modal / Preferences). Absent: they are not collected. */
   usageApprovedAt?: string
+  /** When the person said "not now" to the usage counts: not asked again. Never touches the daily signal. */
+  usageDeclinedAt?: string
   /** The usage question was answered in this server-owned preference store. */
   telemetryNoticeDismissed?: boolean
   /**

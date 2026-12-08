@@ -32,6 +32,7 @@ export const PREFERENCE_SCOPE = {
   telemetryEnabled: 'host',
   telemetryNoticeDismissed: 'host',
   usageApprovedAt: 'host', // set only by the approve route; it switches usage telemetry on
+  usageDeclinedAt: 'host',
   delegation: 'host', // which harnesses a native session may start
   acpHarnesses: 'host', // how the fleet starts sessions
   chatWorkingDir: 'host', // a directory a session runs in

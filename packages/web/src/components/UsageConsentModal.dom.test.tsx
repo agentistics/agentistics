@@ -3,6 +3,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { act } from 'react'
 import type { Root } from 'react-dom/client'
 import { UsageConsent } from './UsageConsentModal'
+import { setUsageSignal, shouldAskUsageConsent } from '../lib/usageConsent'
 
 let createRoot: typeof import('react-dom/client').createRoot
 let root: Root | undefined
@@ -47,7 +48,7 @@ const YES = [
   { method: 'PUT', url: '/api/preferences', body: { telemetryEnabled: true, telemetryNoticeDismissed: true } },
   { method: 'POST', url: '/api/telemetry/approve', body: undefined },
 ]
-const NO = [{ method: 'PUT', url: '/api/preferences', body: { telemetryEnabled: false, telemetryNoticeDismissed: true } }]
+const NO = [{ method: 'PUT', url: '/api/preferences', body: { telemetryNoticeDismissed: true, usageDeclinedAt: expect.any(String) } }]
 
 test('a person who never answered is asked; nothing is written just by showing it', async () => {
   await mount()
@@ -89,8 +90,33 @@ test('Escape is "Not now"', async () => {
   expect(dialog()).toBeNull()
 })
 
+// The question is only about the counts ON TOP of the daily signal: declining never writes its switch.
+test.each(['Not now', 'Close', 'Escape'])('the daily signal is unchanged after %s, and it is not asked again', async how => {
+  for (const before of [{}, { telemetryEnabled: true }]) {
+    prefs = before; writes = []
+    await mount()
+    if (how === 'Escape') await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+    else await act(async () => { button(how).click() })
+    await settle()
+    const after: Record<string, unknown> = Object.assign({}, before, ...writes.map(w => w.body))
+    expect(after.telemetryEnabled).toBe((before as { telemetryEnabled?: boolean }).telemetryEnabled)
+    expect(after.usageApprovedAt).toBeUndefined()
+    expect(shouldAskUsageConsent(after)).toBe(false)
+    await act(async () => { root?.unmount() }); root = undefined; document.body.innerHTML = ''
+  }
+})
+
+test('the Preferences switch still turns the whole signal off, and on is also the yes', async () => {
+  expect(await setUsageSignal(false)).toBe(true)
+  expect(writes).toEqual([{ method: 'PUT', url: '/api/preferences', body: { telemetryEnabled: false, telemetryNoticeDismissed: true } }])
+  writes = []
+  expect(await setUsageSignal(true)).toBe(true)
+  expect(writes).toEqual(YES)
+})
+
 test.each([
   ['approved', { usageApprovedAt: '2026-12-08T00:00:00Z' }],
+  ['declined', { usageDeclinedAt: '2026-12-08T00:00:00Z', telemetryNoticeDismissed: true }],
   ['turned off', { telemetryEnabled: false }],
   ['answered with the old buttons', { telemetryEnabled: true, telemetryNoticeDismissed: true }],
 ])('no modal once answered (%s)', async (_name, answered) => {
