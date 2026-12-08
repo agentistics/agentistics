@@ -279,6 +279,28 @@ describe('connect window (4 steps)', () => {
     expect($('[data-hp-connect]')).toBeNull()
   })
 
+  for (const lang of ['en', 'pt'] as const) test(`asked from outside for Hermes: the window opens on it, a default is pre-marked, and a refused write is said (${lang})`, async () => {
+    const { providerConnectStore } = await import('../../../lib/accountSignIn')
+    const refusal = { en: 'Hermes did not accept the model setting.', pt: 'O Hermes não aceitou a configuração do modelo.' }
+    const before = globalThis.fetch
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/set-models')) { posts.push({ path: '/set-models', body: JSON.parse(String(init!.body)) }); return Response.json({ ok: false, code: 'write-failed', sentence: refusal }, { status: 422 }) }
+      return before(input, init)
+    }) as typeof fetch
+    providerConnectStore.request('hermes')
+    await mount(lang)
+    expect(providerConnectStore.get()).toBeNull() // taken once
+    await click($('[data-hp-row="deepseek"]'))
+    await click($('[data-hp-primary]'))
+    await type($('[data-hp-connect] input[data-masked]')! as HTMLInputElement, KEY)
+    await click($('[data-hp-primary]'))
+    expect($('[data-hp-row="model-claude-sonnet-5"] [data-hp-default-badge]')).not.toBeNull()
+    await click($('[data-hp-primary]'))
+    expect(posts.find(p => p.path === '/set-models')!.body).toMatchObject({ harness: 'hermes', default: 'claude-sonnet-5', enabled: null })
+    expect($('[data-hp-error]')!.textContent).toBe(refusal[lang])
+    expect($('[data-hp-test="ok"]')).toBeNull()
+  })
+
   test('a refused key: the screen says so and asks for another one', async () => {
     connectAnswer = () => Response.json({ ok: false, code: 'test-refused', sentence: { en: 'refused', pt: 'recusada' } }, { status: 422 })
     await mount('pt')

@@ -45,6 +45,7 @@ function setup(over: Partial<HpDeps> = {}, connectResult?: Parameters<typeof fak
     audit: a => { audits.push(a) },
     ip: '127.0.0.1',
     log: l => { logs.push(l) },
+    adoptPath: () => {},
     ...over,
   }
   const call = (path: string, body?: unknown) => handleHarnessProvidersRequest(new Request(`http://localhost/api/harness-providers${path}`, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }), deps)

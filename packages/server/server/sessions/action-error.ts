@@ -7,7 +7,9 @@ export class SessionNotice extends Error {
 }
 
 /** What a notice can offer the person to do about it — data only; a surface turns it into a button it already has. */
-export type SessionNoticeAction = { kind: 'update-harness'; harness: string; need: string }
+export type SessionNoticeAction =
+  | { kind: 'update-harness'; harness: string; need: string }
+  | { kind: 'connect-provider'; harness: string }
 
 /** Keep internal failures in the diagnostics; every surface gets the same localized sentence. */
 export function sessionActionError(lang: CliLang, action: string, id: string, error: unknown): { ok: false; message: string; action?: SessionNoticeAction } {

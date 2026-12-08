@@ -1543,7 +1543,7 @@ export interface FleetSpawnResponse {
   /** Already localized, and always present. */
   message: string
   /** 1.20 — the update the harness's own version asks for, when that is why the start was refused. */
-  action?: { kind: 'update-harness'; harness: string; need: string }
+  action?: { kind: 'update-harness'; harness: string; need: string } | { kind: 'connect-provider'; harness: string }
   /** RES.1 — refused by the memory gate and queued; it starts by itself when room frees. */
   queued?: { id: string; position: number }
   /** The id of the session that was started, so the caller can attach to the very one it created. */
