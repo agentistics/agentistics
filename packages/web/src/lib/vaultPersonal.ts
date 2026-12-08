@@ -171,10 +171,22 @@ export function copyWithAutoClear(text: string, clip: Pick<Clipboard, 'writeText
 export const wipeBackupHistory = (code?: string) => vaultPost<{ deleted: number; failed: number }>(`${P}/backup/wipe-history`, withCode({}, code))
 
 export interface GrantRef { ref: string; env: string; name: string; field: string }
-export interface GrantRecord { sessionId: string; createdAt: string; refs: GrantRef[] }
-export interface GrantAnswer { refs: GrantRef[]; briefing: string }
-/** Grant a session the chosen items/groups (gate `personal-grant`: the gesture, fresh). The answer: references + briefing, never a value. */
-export const grantSession = (sessionId: string, itemIds: string[], groupIds: string[], code?: string, gestureToken?: string) =>
-  vaultPost<GrantAnswer>(`${P}/grants`, withCode({ sessionId, itemIds, groupIds, ...tok(gestureToken) }, code))
+/** An organization (`vault://org.x`) or workspace (`vault://ws.x`) key granted to a session — names and ids only. */
+export interface RemoteGrantRef { ref: string; env: string; name: string; place: 'org' | 'ws'; keyId: string }
+export interface GrantRecord { sessionId: string; createdAt: string; refs: GrantRef[]; remote?: RemoteGrantRef[] }
+export interface GrantAnswer { refs: GrantRef[]; remote?: RemoteGrantRef[]; briefing: string }
+/**
+ * Grant a session the chosen items/groups (gate `personal-grant`: the gesture, fresh), plus organization/workspace
+ * keys by Cloud id (`remoteKeyIds`, from `listRemoteNames`). The answer: references + briefing, never a value.
+ */
+export const grantSession = (sessionId: string, itemIds: string[], groupIds: string[], code?: string, gestureToken?: string, remoteKeyIds: string[] = []) =>
+  vaultPost<GrantAnswer>(`${P}/grants`, withCode({ sessionId, itemIds, groupIds, ...(remoteKeyIds.length ? { remoteKeyIds } : {}), ...tok(gestureToken) }, code))
+/** One key the machine's workspace offers (CLOUD.COFRE §6). */
+export interface RemoteName { id: string; place: 'org' | 'ws'; name: string; ref: string; kind: string }
+/**
+ * The remote half of the grant picker. `unpaired` (no Cloud) and `no-access` (the person lost use) are an empty
+ * list, not an error; `unavailable` says the Cloud could not be read (the personal half still works).
+ */
+export const listRemoteNames = () => vaultGet<{ state: 'cloud' | 'unpaired' | 'no-access' | 'unavailable'; keys: RemoteName[]; sentence?: string }>(`${P}/remote-names`)
 /** Metadata only: current in-memory grants, never credential values. */
 export const listGrantRecords = () => vaultGet<{ grants: GrantRecord[] }>(`${P}/grants`)

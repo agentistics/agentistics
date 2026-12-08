@@ -638,6 +638,27 @@ memory only, dies when the vault locks or the person revokes it, and holds ids a
 - **Every copy agentop serves** of a granted session — chat turns, pending prompts, terminal frames, the
   fleet's tails — has the value and its base64 / url / hex forms replaced by `«vault:NAME»`.
 
+**Three places a reference can name** (CLOUD.COFRE §4, slice M.1; `packages/vault/src/refs.ts`).
+`vault://org.<name>` is always the organization's key and `vault://ws.<name>` always the key of the machine's
+workspace — only by the full name, never a short one. `vault://<name>` keeps meaning the personal vault, and
+`vault://me.<name>` names the same personal item explicitly. `org.`, `ws.` and `me.` are reserved on the
+normalised key: the store (`createItem`/`editItem`/`importCommit`, so every door — the routes, the `.env`/JSON
+import, anything later) refuses a personal name that takes one; an item that had one before M.1 keeps it while it
+is not renamed and is reachable only as `vault://me.<key>`. Once renamed, restoring an older version restores its
+content under the current name, never the reserved one. While an old item literally named `me.x` exists, a grant
+gives item `x` no `vault://me.x` alias (that reference used to mean the old item): it answers `not-granted`, `x`
+stays `vault://x` and the old item is `vault://me.me.x`. A vault lock or a revoke of the session while a grant is
+still being made (the Cloud is asked for the names) refuses that grant (`grant-interrupted`). Environment variables are deterministic: a personal
+reference is `VAULT_<KEY>[_<FIELD>]` (upper-cased, every run of other characters and `_` collapsed to ONE `_`, so
+it never holds `__`), an organization or workspace key is `VAULT_ORG__<REST>` / `VAULT_WS__<REST>` (the place,
+a DOUBLE underscore, the rest normalised the same way) — so `vault://org.x` and a personal `org-x` can never land
+on one variable, and a grant in which a remote key still meets another variable is refused (`grant-env-clash`,
+naming both). The grant picker adds what `GET /v1/vault/names` offers for the machine's workspace (names and ids,
+never a value; not paired or a 401 = nothing remote, not an error). A grant keeps only the remote key's name, id
+and Cloud `grantId`. Fetching a remote value (`POST /v1/vault/use`, HPKE, leases) is M.2: until then a granted
+remote reference answers `use-unsupported`, and the Claude Code hook does not rewrite it — an ungranted
+`vault://org.x` gets nothing.
+
 **What scrubbing is NOT:** containment. A process that holds the value can print it in pieces, encode
 it twice, hash it, or send it over the network; scrubbing stops the accidental exposure (a program
 printing its config, `env`, `curl -v`, an error that echoes a key), not a determined exfiltration. A

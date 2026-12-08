@@ -364,7 +364,9 @@ const sessionIdOf = (h: Record<string, unknown>) => (typeof h.managedId === 'str
 async function opPersonalRefs(h: Record<string, unknown>): Promise<OpResult> {
   const sid = sessionIdOf(h)
   const g = sid ? grantOf(sid) : null
-  return { reply: { ok: true, refs: g ? g.refs.map(r => r.ref) : [] } }
+  // The hook rewrites exactly these: each personal ref and its `vault://me.` alias. Org/workspace refs are not
+  // here until their value can be fetched (M.2): an ungranted or not-yet-usable `vault://org.x` is left as typed.
+  return { reply: { ok: true, refs: g ? g.refs.flatMap(r => r.alias ? [r.ref, r.alias] : [r.ref]) : [] } }
 }
 async function opPersonalRef(h: Record<string, unknown>): Promise<OpResult> {
   const sid = sessionIdOf(h)

@@ -78,11 +78,13 @@ const ALLOWED: Record<string, Record<string, string>> = {
     _scrubbers: 'a compiled scrubber per granted session: holds the granted values\' FORMS so served copies can be scrubbed; dropped with the grant and on lock (the service holds the DEK anyway)',
     _confirmEachUseOverride: 'test-only feature flag override; production reads the persisted vault setting',
     _epoch: 'the in-memory lock generation; never secret material',
+    _revocations: 'a count of revokes per session id, read by a grant still being made; no secret material',
     _requests: 'pending use requests and their metadata; values never enter the request',
     _approvals: 'session/reference approval deadlines; no secret material',
     _requestSeq: 'monotonic request id counter',
     _useTtlMs: 'how long a use request waits (a duration); a test seam',
     _revokeListeners: 'engine lifecycle callbacks; session ids only, never secret material',
+    _vaultCloud: 'the Cloud client seam (CLOUD.COFRE M.1): it asks for key NAMES only; it holds no token, value or key',
   },
   'server/server/vault/mobile.ts': {
     _now: 'a clock',
