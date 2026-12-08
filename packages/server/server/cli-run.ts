@@ -1298,7 +1298,7 @@ async function maybeDockerRun(options: RunOptions, args: string[], deps: RunDeps
   const script = process.argv[1]
   const launcher = script?.endsWith('.ts') || script?.endsWith('.js') ? [process.execPath, script] : [process.execPath]
   if (shouldWrapHeavy({ hasCommand: true, linux: process.platform === 'linux', hasFlock: !!hostWhich('flock'), inside: insideHeavyLock(process.env, (deps.ancestorCmdlines ?? ancestorCmdlines)()) })) {
-    const child = spawn(process.execPath, [...launcher.slice(1), 'heavy', '--', ...launcher, 'run', ...args], { stdio: 'inherit' })
+    const child = spawn(process.execPath, [...launcher.slice(1), 'heavy', '--term-grace', '--', ...launcher, 'run', ...args], { stdio: 'inherit' })
     const forward = (sig: NodeJS.Signals) => { try { child.kill(sig) } catch {} }
     for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, forward)
     return await new Promise<number>(resolve => { child.once('exit', (code, sig) => resolve(code ?? (sig ? 128 + 15 : 1))); child.once('error', () => resolve(1)) })

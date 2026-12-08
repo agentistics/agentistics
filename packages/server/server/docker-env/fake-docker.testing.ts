@@ -19,7 +19,18 @@ const out = (s: string) => process.stdout.write(s + '\n')
 const fail = (msg: string, code = 1): never => { process.stderr.write(msg + '\n'); save(); process.exit(code) }
 
 const [sub, a1] = argv
-if (sub === 'version') { out('29.3.0'); process.exit(0) }
+/**
+ * `signalAt: {stage, kind, signal}` — the daemon call of that stage, for a container of that kind, signals the
+ * LAUNCHER (this process's parent) while the launcher is still waiting on it.
+ */
+const signalAt = (stage: string, name: string | undefined): boolean => {
+  const s = st.signalAt
+  if (!s || s.stage !== stage || !name?.includes(`-${s.kind ?? 'cmd'}-`)) return false
+  process.kill(process.ppid, s.signal ?? 'SIGTERM')
+  return true
+}
+const nameOf = (c: any): string => c.argv[c.argv.indexOf('--name') + 1]
+if (sub === 'version'){ out('29.3.0'); process.exit(0) }
 if (sub === 'image' && a1 === 'inspect') {
   const ref = argv[2]!
   const img = st.images[ref]
@@ -78,9 +89,10 @@ if (sub === 'create') {
   if (t.anonVolume) c.Mounts.push({ Type: 'volume', Name: 'anon123', Destination: '/data', RW: true })
   const id = (Object.keys(st.containers).length + 1).toString(16).padStart(12, '0') + 'abcdef'.repeat(2)
   st.containers[id] = c
+  signalAt('create', nameOf(c))
   out(id); save(); process.exit(0)
 }
-if (sub === 'inspect') { const c = st.containers[argv[1]!]; if (!c) fail('no such container'); out(JSON.stringify([c])); process.exit(0) }
+if (sub === 'inspect') { const c = st.containers[argv[1]!]; if (!c) fail('no such container'); signalAt('inspect', nameOf(c)); out(JSON.stringify([c])); process.exit(0) }
 if (sub === 'start') {
   const id = argv[argv.length - 1]!
   const c = st.containers[id]
@@ -93,6 +105,13 @@ if (sub === 'start') {
     if (st.volumes[vol]) st.volumes[vol].marker = m?.[1] ?? null
     save(); process.exit(0)
   }
+  // `start -a` that never begins the command: the signal arrives and the client just sits until it is stopped.
+  if (signalAt('start', nameOf(c))) {
+    // With `notRunning`, `kill` refuses (nothing runs yet), so only the removal lets the client go.
+    const stopped = () => readFileSync(logPath, 'utf8').includes(JSON.stringify(st.notRunning ? ['rm', '-f', id] : ['kill', '--signal', 'TERM', id]))
+    for (const end = Date.now() + 20_000; !stopped() && Date.now() < end;) await Bun.sleep(25)
+    save(); process.exit(stopped() ? 143 : 0)
+  }
   out(`FAKE-RUN ${cmd.join(' ')}`)
   if (st.sleepMs) await Bun.sleep(st.sleepMs)
   // A command that only ends when something kills it: wait on that CONDITION, never on a duration (the cap only
@@ -104,5 +123,6 @@ if (sub === 'start') {
   }
   save(); process.exit(st.exitCode ?? 0)
 }
-if (sub === 'kill' || sub === 'rm' || sub === 'ps' || sub === 'wait' || sub === 'logs') { process.exit(0) }
+if (sub === 'kill' && st.notRunning) fail(`Error response from daemon: cannot kill container: ${argv.at(-1)}: container is not running`)
+if (sub === 'kill' || sub === 'rm'|| sub === 'ps' || sub === 'wait' || sub === 'logs') { process.exit(0) }
 fail(`fake docker: unsupported ${argv.join(' ')}`, 2)

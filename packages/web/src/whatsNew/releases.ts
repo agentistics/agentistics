@@ -20,6 +20,13 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.255.1': {
+    features: [],
+    fixes: [{
+      pt: 'Só vale com a opção experimental do Docker ligada: interromper um comando agora remove a caixa Docker dele, em vez de deixá-la para trás.',
+      en: 'Only matters with the experimental Docker option on: interrupting a command now removes its Docker box instead of leaving it behind.',
+    }],
+  },
   '2.255.0': {
     features: [{
       pt: 'Experimental, desligado por padrão: com o Docker escolhido, cada comando de um agente roda numa caixa Docker descartável, sem rede e sem ver os seus arquivos fora do projeto nem as suas chaves.',

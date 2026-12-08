@@ -10,6 +10,9 @@
  * `docker kill --signal TERM <id>`, 10 s, `docker kill <id>`: everything in the container dies (a `setsid` child
  * included — it is in the container's cgroup and pid namespace), and another command is another container. A dead
  * launcher is covered by the TTL that `exec-wrap` applies INSIDE.
+ *
+ * Signals are caught from before the first container is created (`signal-latch.ts`), and every path out removes
+ * the command container with `docker rm -f` — one created and never started included.
  */
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
@@ -26,11 +29,13 @@ import { admissionRefusal, dockerDir, emptySession, installId, newAttemptId, rea
 import { maskMounts, MASK_TEXT_LIMIT, type WorktreeEntry } from './masks'
 import { containerPlan, initPlan, nmSlots, nmSubdirs, readMarkerPlan, scratchSubdirs, type NmSlot, type SessionVolumes } from './plans'
 import { EXEC_WRAP_SH, FWD_MJS, exitWords } from './scripts'
+import { signalExitCode, signalLatch, type LatchSignal, type SignalLatch } from './signal-latch'
 import { proposedSessionId, procReader, proveAncestry, structuredRoots, tmuxRoots, type ProcReader } from './session-proof'
 import { afterCreate, beforeCreate, markerMatches } from './volume-identity'
 import { DISK_WATCH_EVERY_MS, diskVerdict, SESSION_DISK_MAX_BYTES, DOCKER_FREE_FLOOR_BYTES, volumeSizes } from './disk-watch'
 
 export const GIB = 1024 ** 3
+export const STOP_GRACE_MS = 8_000
 
 export interface DockerRunInput {
   command: string[]
@@ -55,6 +60,8 @@ export interface DockerRunInput {
   nmOverride?: string
   /** Lower the admitted memory (live proofs force an OOM with a small cap). Never raises it. */
   memoryBytes?: number
+  /** The signals already being caught by the caller; absent, the run catches its own. */
+  latch?: SignalLatch
   log?: (line: string) => void
 }
 
@@ -231,19 +238,26 @@ export interface Ctx { prefix: string; inst: string; inst8: string; dataDir: str
 const labelsFor = (c: Ctx, sid: string, kind: string, attempt: string): Record<string, string> =>
   ({ 'agentistics.install': c.inst, 'agentistics.session': sid, 'agentistics.kind': kind, 'agentistics.attempt': attempt })
 
+/** `docker rm -f` by id (or our own name). Already gone is success; anything else is said. */
+function removeContainer(c: Ctx, ref: string) {
+  const r = docker(['rm', '-f', ref], { env: c.env })
+  if (r.code !== 0 && !/no such container|already in progress/i.test(r.stderr)) c.log(`agentop run: could not remove container ${ref}: ${r.stderr.trim().slice(0, 160)}`)
+}
+
 /** create → inspect → (start) a container from a plan. Refuses (and removes by id) when the inspect differs. */
 function createChecked(c: Ctx, plan: ContainerPlan, sid: string): { id: string } | { error: string } {
   const nm = nmWritableRefusal(plan, `${c.prefix}-${c.inst8}-nm-`)
   if (nm) return { error: nm }
   const r = docker(buildCreateArgv(plan), { env: c.env })
-  if (r.code !== 0) return { error: `docker create failed: ${r.stderr.trim().slice(0, 300)}` }
+  // A client that died mid-create may still have left the container behind: it is removed by our own unique name.
+  if (r.code !== 0) { removeContainer(c, plan.name); return { error: `docker create failed: ${r.stderr.trim().slice(0, 300)}` } }
   const id = r.stdout.trim().split('\n').pop()!.trim()
-  if (!/^[0-9a-f]{12,64}$/.test(id)) return { error: 'docker create returned no container id' }
+  if (!/^[0-9a-f]{12,64}$/.test(id)) { removeContainer(c, plan.name); return { error: 'docker create returned no container id' } }
   withLedger(c.dataDir, l => { const s = l.sessions[sid]; const rec = s?.containers.find(x => x.name === plan.name); if (rec) rec.id = id })
   const ins = docker(['inspect', id], { env: c.env })
   const problems = containerProblems(parseJson<any[]>(ins.stdout)?.[0] ?? null, plan)
   if (problems.length) {
-    docker(['rm', '-f', id], { env: c.env })
+    removeContainer(c, id)
     return { error: `the container did not match its plan, removed: ${problems.join('; ')}` }
   }
   return { id }
@@ -261,6 +275,7 @@ function runHelper(c: Ctx, sid: string, plan: ContainerPlan, attempt: string): {
   const made = createChecked(c, plan, sid)
   if ('error' in made) return { code: 1, stdout: '', error: made.error }
   const r = docker(['start', '-a', made.id], { env: c.env, timeoutMs: 120_000 })
+  if (r.code !== 0) removeContainer(c, made.id) // `--rm` only covers a container that actually started
   return { code: r.code, stdout: r.stdout, error: r.code === 0 ? undefined : r.stderr.trim().slice(0, 300) }
 }
 
@@ -382,8 +397,16 @@ export function makeCtx(dataDir: string, env: Record<string, string | undefined>
   return { prefix: prefixOf(env), inst, inst8: inst.slice(0, 8), dataDir, env, image, uid: process.getuid?.() ?? 1000, gid: process.getgid?.() ?? 1000, optDir: ensureOpt(dataDir), scratchEnvFile, log }
 }
 
+/** A signal arrived before the command could start: nothing runs, and never the namespace fallback either. */
+const interrupted = (sig: LatchSignal): DockerRunOutcome => ({ ran: false, fallback: false, code: signalExitCode(sig), reason: `interrupted by ${sig}: the command did not start` })
+
 /** The whole §3.3 path. */
 export async function runInDocker(i: DockerRunInput): Promise<DockerRunOutcome> {
+  const latch = i.latch ?? signalLatch()
+  try { return await runLatched({ ...i, latch }, latch) } finally { if (!i.latch) latch.release() }
+}
+
+async function runLatched(i: DockerRunInput, latch: SignalLatch): Promise<DockerRunOutcome> {
   const log = i.log ?? ((s: string) => console.error(s))
   const wt = worktreeOf(i.cwd)
   if (!wt) return { ran: false, fallback: true, reason: 'this folder is not inside a git worktree: Docker would have to mount it with no credential masks. This run uses the isolated namespace.' }
@@ -403,10 +426,15 @@ export async function runInDocker(i: DockerRunInput): Promise<DockerRunOutcome> 
     const slots = workspaceSlots(root)
     const nmRefusal = admitWorktree(i.dataDir, who.sid, who.perRun, root, slots)
     if (nmRefusal) return { ran: false, fallback: true, reason: nmRefusal }
-    const vols = ensureVolumes(c, who.sid, who.perRun, slots)
-    if (!vols.ok) return { ran: false, fallback: false, code: 4, reason: `${vols.code}: ${vols.reason}` }
-    const volumes = i.nmOverride ? { ...vols.volumes, nm: i.nmOverride } : vols.volumes
+    const early = await latch.check()
+    if (early) return interrupted(early)
+    // The per-run cleanup covers the volume creation too: a signal there must not leave volumes behind.
     try {
+      const vols = ensureVolumes(c, who.sid, who.perRun, slots)
+      const sig = await latch.check()
+      if (sig) return interrupted(sig)
+      if (!vols.ok) return { ran: false, fallback: false, code: 4, reason: `${vols.code}: ${vols.reason}` }
+      const volumes = i.nmOverride ? { ...vols.volumes, nm: i.nmOverride } : vols.volumes
       return await runCommand(c, i, who, root, gitDirInTree, slots, volumes, i.memoryBytes ? Math.min(i.memoryBytes, mem.bytes) : mem.bytes, prof.profile.env)
     } finally {
       if (who.perRun) {
@@ -432,6 +460,11 @@ function launcherAlive(e: { launcherPid: number; launcherStart: number | null })
 }
 
 export async function runCommand(c: Ctx, i: DockerRunInput, who: { sid: string; perRun: boolean }, root: string, gitDirInTree: boolean, slots: readonly NmSlot[], volumes: SessionVolumes, memoryBytes: number, profileEnv: Record<string, string>): Promise<DockerRunOutcome> {
+  const latch = i.latch ?? signalLatch()
+  try { return await commandContainer(latch, c, i, who, root, gitDirInTree, slots, volumes, memoryBytes, profileEnv) } finally { if (!i.latch) latch.release() }
+}
+
+async function commandContainer(latch: SignalLatch, c: Ctx, i: DockerRunInput, who: { sid: string; perRun: boolean }, root: string, gitDirInTree: boolean, slots: readonly NmSlot[], volumes: SessionVolumes, memoryBytes: number, profileEnv: Record<string, string>): Promise<DockerRunOutcome> {
   const kind = i.kind ?? 'cmd'
   // The download container never sees the worktree (r4 #2): only the host-generated staging, so no repo file is read there.
   const download = kind === 'install-download'
@@ -470,25 +503,37 @@ export async function runCommand(c: Ctx, i: DockerRunInput, who: { sid: string; 
     s.execs[execId] = { execId, kind, launcherPid: process.pid, launcherStart: self?.start ?? null, containerAttempt: attempt, startedAt: new Date().toISOString(), ttlSec: i.ttlSec, memoryBytes }
   })
   recordContainer(c, who.sid, plan, attempt)
+  const dropExec = () => withLedger(c.dataDir, l => { delete l.sessions[who.sid]?.execs[execId] })
+  const discard = () => { dropExec(); rmSync(execDir, { recursive: true, force: true }) }
+  const before = await latch.check()
+  if (before) { discard(); return interrupted(before) }
   let made: { id: string } | { error: string }
   try { made = createChecked(c, plan, who.sid) } finally { rmSync(envFile, { force: true }) }
-  const dropExec = () => withLedger(c.dataDir, l => { delete l.sessions[who.sid]?.execs[execId] })
-  if ('error' in made) { dropExec(); rmSync(execDir, { recursive: true, force: true }); return { ran: false, fallback: false, code: 4, reason: made.error } }
+  // The window between create and start: a container that exists and will never start is removed here.
+  const between = await latch.check()
+  if (between) { if (!('error' in made)) removeContainer(c, made.id); discard(); return interrupted(between) }
+  if ('error' in made) { discard(); return { ran: false, fallback: false, code: 4, reason: made.error } }
   const id = made.id
+  // From here on, every way out (a throw included) removes the container.
+  try {
   withLedger(c.dataDir, l => { const e = l.sessions[who.sid]?.execs[execId]; if (e) e.containerId = id })
 
   let watchdog: string | null = null
   let stopping = false
+  let neverRan = false
+  let killTimer: ReturnType<typeof setTimeout> | undefined
   const stop = () => {
     if (stopping) return
     stopping = true
-    docker(['kill', '--signal', 'TERM', id], { env: c.env })
-    const t = setTimeout(() => { docker(['kill', id], { env: c.env }) }, 10_000)
-    t.unref?.()
+    const term = docker(['kill', '--signal', 'TERM', id], { env: c.env })
+    // Not running yet (`start -a` has not begun it): there is nothing to wait for, so it goes now.
+    if (term.code !== 0 && /is not running/i.test(term.stderr)) { neverRan = true; removeContainer(c, id) }
+    // Under 10 s, so a command that ignores TERM is gone within 10 s of the signal.
+    killTimer = setTimeout(() => { docker(['kill', id], { env: c.env }) }, STOP_GRACE_MS)
+    killTimer.unref?.()
   }
   const run = dockerAttached(['start', '-a', id], { env: c.env })
-  const onSig = () => stop()
-  process.on('SIGINT', onSig); process.on('SIGTERM', onSig); process.on('SIGHUP', onSig)
+  const unsubscribe = latch.onSignal(stop)
   const ttlTimer = setTimeout(stop, (i.ttlSec + 15) * 1000)
   const every = i.diskEveryMs ?? DISK_WATCH_EVERY_MS
   const limits = { sessionMax: i.diskLimits?.sessionMax ?? SESSION_DISK_MAX_BYTES, freeFloor: i.diskLimits?.freeFloor ?? DOCKER_FREE_FLOOR_BYTES, everyMs: every }
@@ -498,14 +543,17 @@ export async function runCommand(c: Ctx, i: DockerRunInput, who: { sid: string; 
     if (v.kill) { watchdog = v.message; stop() }
   }, every)
   disk.unref?.()
-  const code = await run.done
-  clearTimeout(ttlTimer); clearInterval(disk)
-  process.off('SIGINT', onSig); process.off('SIGTERM', onSig); process.off('SIGHUP', onSig)
-  // --rm removes it; if the daemon did not (it was never started, or the daemon went away), remove by id.
-  docker(['rm', '-f', id], { env: c.env })
-  dropExec()
-  rmSync(execDir, { recursive: true, force: true })
+  const exit = await run.done
+  clearTimeout(ttlTimer); clearTimeout(killTimer); clearInterval(disk); unsubscribe()
+  // A command removed before it ran reports the signal, not the client's complaint about the missing container.
+  const sig = neverRan ? await latch.check() : null
+  const code = sig ? signalExitCode(sig) : exit
   const words = exitWords(code, { ttlSec: i.ttlSec, memoryBytes, watchdog })
   if (words) c.log(words)
   return { ran: true, code, sessionId: who.sid, perRun: who.perRun, containerId: id }
+  } finally {
+    // --rm removes it; if the daemon did not (never started, client gone, daemon away), remove by id.
+    removeContainer(c, id)
+    discard()
+  }
 }
