@@ -3,9 +3,11 @@
  * handlers: the registry row carries the account and the pane's env carries its root.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { resetHostWhich } from '../host-which'
+import { resetHarnessAvailability } from './harness-available'
 import { __setHarnessAccountsForTest, createHarnessAccounts } from '../harness-accounts'
 import { batch, start } from './cli-session'
 import { readRegistry } from './registry'
@@ -25,8 +27,18 @@ let homeId = ''
 let secondId = ''
 const secondRoot = () => join(dir, 'accounts', 'claude', 'r_2')
 
+const savedPath = { PATH: process.env.PATH, HOME: process.env.HOME }
+const onPath = (bins: string[]): void => {
+  const bin = mkdtempSync(join(dir, 'bin-'))
+  for (const name of bins) { writeFileSync(join(bin, name), '#!/bin/sh\nexit 0\n'); chmodSync(join(bin, name), 0o755) }
+  process.env.PATH = `${bin}:/usr/bin:/bin`
+  process.env.HOME = dir
+  resetHostWhich(); resetHarnessAvailability()
+}
+
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), 'acct-d3-'))
+  onPath(['claude']) // an explicit account needs the CLI here (a CI runner has none)
   savedFlag = process.env.AGENTISTICS_MULTI_ACCOUNT
   savedCaller = process.env.AGENTOP_MANAGED_ID
   process.env.AGENTISTICS_MULTI_ACCOUNT = '1'
@@ -42,6 +54,8 @@ afterAll(() => {
   if (savedFlag === undefined) delete process.env.AGENTISTICS_MULTI_ACCOUNT
   else process.env.AGENTISTICS_MULTI_ACCOUNT = savedFlag
   if (savedCaller !== undefined) process.env.AGENTOP_MANAGED_ID = savedCaller
+  for (const [k, v] of Object.entries(savedPath)) if (v === undefined) delete process.env[k]; else process.env[k] = v
+  resetHostWhich(); resetHarnessAvailability()
   rmSync(dir, { recursive: true, force: true })
 })
 
@@ -97,6 +111,43 @@ describe('session start --account', () => {
       expect(seen[0]!.row?.accountId).toBeUndefined()
       expect(seen[0]!.env?.CLAUDE_CONFIG_DIR).toBeUndefined()
     } finally { process.env.AGENTISTICS_MULTI_ACCOUNT = '1' }
+  })
+})
+
+describe('an explicit account of an assistant that is not installed launches nothing', () => {
+  test('session start --account', async () => {
+    onPath([])
+    try {
+      const { seen, backend } = recorder()
+      const said: string[] = []
+      const err = console.error, log = console.log
+      console.error = (m?: unknown) => { said.push(String(m)) }; console.log = () => {}
+      let code: number
+      try { code = await start({ kind: 'start', harness: 'claude', background: true, prompt: 'x', cwd: process.cwd(), force: true, sharedCwd: true, account: homeId } as Parameters<typeof start>[0], backend) }
+      finally { console.error = err; console.log = log }
+      expect(code).toBe(1)
+      expect(seen).toEqual([])
+      expect(said.join('\n')).toContain('Claude Code is not installed on this computer')
+    } finally { onPath(['claude']) }
+  })
+  test('session batch', async () => {
+    onPath([])
+    try {
+      const { seen, backend } = recorder()
+      await quiet(() => batch({ kind: 'batch', task: 'acct-d3 gone', json: true, force: true, sharedCwd: true,
+        specs: [{ harness: 'claude', prompt: 'x', cwd: process.cwd(), account: secondId }] } as Parameters<typeof batch>[0], backend))
+      expect(seen).toEqual([])
+    } finally { onPath(['claude']) }
+  })
+  test('the host (spawnManaged) and a reopen on a recorded account refuse in pt too', async () => {
+    onPath([])
+    try {
+      const { hostSpawnAccount, recordedSpawnAccount } = await import('./spawn-account-io')
+      const host = await hostSpawnAccount({ harness: 'claude', accountId: homeId }, 'pt')
+      expect(host.ok).toBe(false)
+      if (!host.ok) expect(host.message).toContain('Claude Code não está instalado neste computador')
+      expect(await recordedSpawnAccount(homeId, { harness: 'claude' })).toMatchObject({ ok: false, reason: 'harness_not_installed' })
+    } finally { onPath(['claude']) }
   })
 })
 

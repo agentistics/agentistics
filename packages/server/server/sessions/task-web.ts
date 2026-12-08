@@ -38,7 +38,7 @@ import {
   isGroupMember, legacyTaskId, marksStart, migratePriority, newCommentId, newEventId, newFileId,
   newLinkId, newSubtaskId, newTaskId, statusAfterAllSubtasksDone, statusAfterAttach, statusAfterHandback,
   repoInheritancePatch, settleTriage, statusAfterSubtaskProgress, subtaskDone,
-  type Subtask, type Task, type TaskEvent, type TaskPriority, type TaskStatus,
+  type DueReason, type Subtask, type Task, type TaskEvent, type TaskPriority, type TaskStatus,
 } from './task-model'
 import { boardProgress, DEFAULT_LEASE_MS, planNext } from './task-next'
 import { LEADER_ONLY_MESSAGE, checkParentGroup, directFilingAllowed, planAttach, sanitizeSubtaskBlockedBy } from './task-attach'
@@ -47,12 +47,12 @@ import { resolveAttachmentRead } from './attachment-web'
 import { commentTargetPhrase, planCommentTarget, type CommentTargetRefusal } from './task-comment'
 import { noteThreadComment, openThread } from './task-threads'
 import type { CommentKind, ThreadKind } from '@agentistics/core'
-import { chatAttachmentRef, compareBy, repoShortName, sanitizeCommentAttachments, sessionLabel, type ChatAttachmentRef } from '@agentistics/core'
+import { OVERDUE_EXEMPT_STATUSES, OVERDUE_NEEDS_REASON, chatAttachmentRef, compareBy, dueChangeNeedsReason, isOverdue, repoShortName, sanitizeCommentAttachments, sessionLabel, type ChatAttachmentRef } from '@agentistics/core'
 import { criteriaScope, needsHead, openCriteria, unverifiedKeys, type CriteriaPiece, type CriteriaSubtask, type OpenCriterion, type ScopedCriterion } from '@agentistics/core'
 import { deleteTaskFile, deleteTaskFiles, readTaskFile, writeTaskFile } from './task-files'
 import { withEvidenceDeletion } from '../delivery/evidence-delete'
 import type { TaskDetail, TaskListRow } from './task-report'
-import { onBookWrite } from './task-store'
+import { onBookWrite, type TaskPatch } from './task-store'
 import { GuardRefused, unattributedContext, type GuardContext } from '../delivery/guard'
 import { GuardBusy } from '../delivery/guard-locks'
 import { JOURNAL_STAMPS_PATH, MANAGED_SESSIONS_FILE, TASKS_FILE } from '../config'
@@ -541,6 +541,8 @@ export async function editTask(
     /** A type id from the vocabulary; `''` clears it. */
     type?: string
     dueDate?: string
+    /** OVERDUE.REACAO: why the due day moves. REQUIRED to change the due day of an item that is overdue now. */
+    reason?: string
     startDate?: string
     labels?: string[]
     /** The task's repository (`owner/name` or a git URL); `''` clears it. An unusable one refuses the whole edit. */
@@ -550,7 +552,7 @@ export async function editTask(
     bySession?: boolean
   },
   /** Filled with the estimated due day when the server estimated one, so the door can tell the session. */
-  report?: { estimatedDue?: string },
+  report?: { estimatedDue?: string; refused?: typeof OVERDUE_NEEDS_REASON },
 ): Promise<boolean> {
   const w = await loadTaskWorld()
   const task = findTask(ref, w.book.tasks)
@@ -572,7 +574,12 @@ export async function editTask(
   if (estimate && report) report.estimatedDue = estimatedDue()
   const dueColumns = estimate ? { dueDate: report?.estimatedDue ?? estimatedDue(), dueEstimated: true }
     : typedDue !== undefined ? { dueDate: typedDue, dueEstimated: false } : {}
-  const ok = await w.store.patchTask(task.id, {
+  // OVERDUE.REACAO: an overdue task's due day cannot be moved (or cleared) without saying why. Judged INSIDE the store's
+  // lock against the CURRENT record: a day moved to the past since this door read the board is judged as it is now.
+  let before: Task = task
+  let needsReason = false
+  let moved: DueReason | undefined
+  const columns: TaskPatch = {
     ...(nextType !== undefined ? { type: nextType } : {}),
     ...(patch.title?.trim() ? { title: patch.title.trim() } : {}),
     // An EMPTY description is a deliberate clearing, which is why it is not filtered out the way an
@@ -589,7 +596,19 @@ export async function editTask(
       ? { labels: patch.labels.map(l => l.trim()).filter(Boolean) }
       : {}),
     updatedAt: now,
-  }, { guard: unattributedContext() })
+  }
+  const ok = await w.store.patchTask(task.id, columns, {
+    guard: unattributedContext(),
+    gate: current => {
+      before = current
+      needsReason = dueChangeNeedsReason(current, { dueDate: patch.dueDate, reason: patch.reason }, Date.now())
+      // The store applies `columns` after this gate: the reason lands in the SAME write as the new day.
+      moved = dueReasonFor(current, patch, columns.dueDate, patch.actor?.trim() || 'you')
+      if (moved) columns.dueReason = moved
+      return needsReason
+    },
+  })
+  if (needsReason && report) report.refused = OVERDUE_NEEDS_REASON
   if (!ok) return false
   const changes: TaskEvent[] = []
   const actor = patch.actor?.trim() || 'you'
@@ -603,7 +622,59 @@ export async function editTask(
     changes.push(event(task.id, actor, 'repo', { from: task.repo ?? '', to: nextRepo }))
   }
   await w.store.logEvents(changes)
+  const toRecord = moved ?? unrecordedDueMove(before, patch)
+  if (toRecord) await recordDueMove(task.id, undefined, toRecord)
   return true
+}
+
+/** The writers of the overdue paths' records, named so a test can make one fail. */
+export const overdueRecordWriters = {
+  event: (store: import('./task-store').TaskStore, e: TaskEvent): Promise<unknown> => store.logEvents([e]),
+  comment: async (taskId: string, o: { author: string; body: string; subtaskId?: string }): Promise<void> => {
+    const out = await addComment(taskId, o)
+    if (!out.ok) throw new Error(`overdue comment refused: ${out.reason}`)
+  },
+}
+
+/**
+ * What this write must keep about a LATE day it moves (or clears); `undefined` when it moves none. `stored` is the day
+ * this write actually saves, which differs from the asked one when the server estimates it.
+ */
+function dueReasonFor(current: { dueDate?: string; status: string; dueEstimated?: boolean }, patch: { dueDate?: string; reason?: string }, stored: string | undefined, by: string): DueReason | undefined {
+  const why = patch.reason?.trim()
+  const requested = patch.dueDate?.trim()
+  if (!why || requested === undefined || requested === (current.dueDate ?? '') || !isOverdue(current, Date.now())) return undefined
+  return { at: new Date().toISOString(), reason: why, from: current.dueDate ?? '', to: stored?.trim() ?? requested, requested, by }
+}
+
+/**
+ * A RETRY of an already-applied move (the same request, or the day it stored, with the same reason): the stored
+ * justification, to complete its record from.
+ */
+function unrecordedDueMove(before: { dueReason?: DueReason }, patch: { dueDate?: string; reason?: string }): DueReason | undefined {
+  const last = before.dueReason
+  const asked = patch.dueDate?.trim()
+  if (!last || asked === undefined || patch.reason?.trim() !== last.reason) return undefined
+  return asked === last.to || asked === last.requested ? last : undefined
+}
+
+/**
+ * The comment and the `overdue` entry of a late day's move, composed from the item's `dueReason`. Best effort (the reason is
+ * already saved with the day) and idempotent: each is written only when the item does not hold it yet.
+ */
+async function recordDueMove(taskId: string, subtaskId: string | undefined, m: DueReason): Promise<void> {
+  const w = await loadTaskWorld()
+  const mine = (x: { taskId: string; subtaskId?: string | undefined }) => x.taskId === taskId && (x.subtaskId ?? '') === (subtaskId ?? '')
+  const on = subtaskId ? { subtaskId } : {}
+  const author = m.by ?? 'you'
+  const body = `Due day moved ${m.from || '(none)'} → ${m.to || '(none)'}: ${m.reason}`
+  if (!w.book.events.some(e => mine(e) && e.kind === 'overdue' && e.at === m.at)) {
+    const entry = event(taskId, author, 'overdue', { from: m.from, to: m.to, detail: `due day moved: ${m.reason}` })
+    await overdueRecordWriters.event(w.store, { ...entry, at: m.at, ...on }).catch(() => undefined)
+  }
+  if (!w.book.comments.some(c => mine(c) && c.body === body && c.createdAt >= m.at)) {
+    await overdueRecordWriters.comment(taskId, { author, body, ...on }).catch(() => undefined)
+  }
 }
 
 /** One log line. The store caps the log; this only ever writes what happened. */
@@ -1409,6 +1480,8 @@ async function patchSubtaskInner(subtaskId: string, guard: GuardContext, patch: 
   title?: string
   status?: TaskStatus
   dueDate?: string
+  /** OVERDUE.REACAO: why the due day moves. REQUIRED to change the due day of a piece that is overdue now. */
+  reason?: string
   /** CHAT.TAREFA-ALTERNAR: how a leader settles a composer request's priority (clears it from `triage`). */
   priority?: TaskPriority
   startDate?: string
@@ -1444,7 +1517,7 @@ async function patchSubtaskInner(subtaskId: string, guard: GuardContext, patch: 
     ok: false
     message:
       | 'no_such_subtask' | 'done_needs_session' | 'invalid_group' | 'subtask_has_sessions'
-      | 'group_field_conflict' | 'subtask_in_group' | 'unknown_status'
+      | 'group_field_conflict' | 'subtask_in_group' | 'unknown_status' | 'overdue_needs_reason'
   } | CriteriaRefusal
 > {
   const w = await loadTaskWorld()
@@ -1560,9 +1633,16 @@ async function patchSubtaskInner(subtaskId: string, guard: GuardContext, patch: 
     ...(hintGroup ? headKeysOf(criteriaScope({ kind: 'subtask', id: hintGroup.id }, { subtasks: hintView }), found.taskId) : []),
   ]
   let applied: { prior: Subtask; status: TaskStatus; startsNow: boolean; estimated?: string } | null = null
+  let needsReason = false
+  let moved: DueReason | undefined
   const move = await gatedMove(hint, judge => w.store.updateSubtask(found.id, (current, book) => {
     applied = null
     const status = patch.status ?? current.status
+    // OVERDUE.REACAO: an overdue piece's due day cannot be moved (or cleared) without saying why — unless the same write
+    // closes or parks it (an exempt status is not late any more). Judged here, on the CURRENT record under the lock.
+    needsReason = !(patch.status !== undefined && OVERDUE_EXEMPT_STATUSES.has(patch.status))
+      && dueChangeNeedsReason(current, { dueDate: patch.dueDate, reason: patch.reason }, Date.now())
+    if (needsReason) return null
     const nextParent = patch.parentGroupId !== undefined ? nextParentGroupId : current.parentGroupId
     const view = book.subtasks.filter(s => s.taskId === current.taskId).map(s => (s.id === current.id ? { ...s, status, parentGroupId: nextParent } : s))
     if (status !== current.status && (status === 'done' || status === 'in_review')) {
@@ -1580,6 +1660,7 @@ async function patchSubtaskInner(subtaskId: string, guard: GuardContext, patch: 
     const standingDue = patch.dueDate !== undefined ? patch.dueDate.trim() : current.dueDate
     const estimated = needsEstimate({ bySession: patch.bySession === true, dueDate: standingDue || undefined, closed: isClosedStatus(status) }) ? estimatedDue() : undefined
     applied = { prior: current, status, startsNow, ...(estimated ? { estimated } : {}) }
+    moved = dueReasonFor(current, patch, estimated ?? patch.dueDate, 'you')
     const triage = settleTriage(current.triage, { priority: patch.priority !== undefined, dueDate: patch.dueDate !== undefined && !!patch.dueDate.trim() })
     return {
       ...current,
@@ -1594,6 +1675,7 @@ async function patchSubtaskInner(subtaskId: string, guard: GuardContext, patch: 
       // the caller (there is no field for either above) — only ever stamped here, by the system.
       ...(estimated ? { dueDate: estimated, dueEstimated: true }
         : patch.dueDate !== undefined ? { dueDate: patch.dueDate, dueEstimated: undefined } : {}),
+      ...(moved ? { dueReason: moved } : {}),
       ...(patch.startDate !== undefined ? { startDate: patch.startDate } : {}),
       ...(startsNow ? { startedAt: now } : {}),
       ...(finishesNow ? { deliveredAt: now } : {}),
@@ -1623,8 +1705,12 @@ async function patchSubtaskInner(subtaskId: string, guard: GuardContext, patch: 
   }, guard))
   if ('refused' in move) return move.refused
   if (!move.value) return { ok: false, message: 'no_such_subtask' }
+  if (needsReason) return { ok: false, message: OVERDUE_NEEDS_REASON }
   const done = applied as { prior: Subtask; status: TaskStatus; startsNow: boolean; estimated?: string } | null
   if (!done) return { ok: true }
+  // OVERDUE.REACAO: the reason a late piece's day moved is part of its history (an `overdue` entry and a comment).
+  const toRecord = (moved as DueReason | undefined) ?? unrecordedDueMove(done.prior, patch)
+  if (toRecord) await recordDueMove(found.taskId, found.id, toRecord)
   const startsNow = done.startsNow
   const subtaskDue = { estimated: done.estimated }
   // The rest of this door (parent bubbling) judges the transition that was actually WRITTEN, not the snapshot's.
@@ -1765,7 +1851,7 @@ export async function setSubtaskDone(subtaskId: string, done: boolean, guard: Gu
     ok: false
     message:
       | 'no_such_subtask' | 'done_needs_session' | 'invalid_group' | 'subtask_has_sessions'
-      | 'group_field_conflict' | 'subtask_in_group' | 'unknown_status'
+      | 'group_field_conflict' | 'subtask_in_group' | 'unknown_status' | 'overdue_needs_reason'
   } | CriteriaRefusal | GuardReply
 > {
   // Only ever passes `status`, so `group_field_conflict`/`subtask_in_group` cannot actually fire
@@ -2742,4 +2828,81 @@ export async function scrubForHiddenNative<T>(value: T): Promise<T> {
   if (nativeExperimentalOn()) return value
   const w = await loadTaskWorld()
   return scrubNativeDeep(value, hiddenNativeNamesEver(w.rollupRows, w.book.nativeSessions, w.book.events))
+}
+
+/**
+ * OVERDUE.REACAO — the board half of the overdue sweep (`overdue-reaction.ts`, wired in `retire-runner.ts`): every task and
+ * subtask the sweep may judge, the record it leaves on an item and the per-day mark. It lives here because only this module
+ * may hold the board's writers (`delivery/doors.lint`).
+ */
+export async function overdueItems(): Promise<import('./overdue-reaction').OverdueItem[]> {
+  const w = await loadTaskWorld()
+  const taskById = new Map(w.book.tasks.map(t => [t.id, t]))
+  const out: import('./overdue-reaction').OverdueItem[] = []
+  for (const t of w.book.tasks) {
+    if (!t.dueDate) continue
+    out.push({ kind: 'task', id: t.id, taskId: t.id, title: t.title, taskTitle: t.title, dueDate: t.dueDate, dueEstimated: t.dueEstimated, status: t.status, taskStatus: t.status, noticeDay: t.overdueNotice?.day })
+  }
+  for (const s of w.book.subtasks) {
+    const parent = taskById.get(s.taskId)
+    if (!s.dueDate || !parent) continue
+    out.push({ kind: 'subtask', id: s.id, taskId: s.taskId, title: s.title, taskTitle: parent.title, dueDate: s.dueDate, dueEstimated: s.dueEstimated, status: s.status, taskStatus: parent.status, noticeDay: s.overdueNotice?.day })
+  }
+  return out
+}
+
+/** The records of ONE item: the task's own (no `subtaskId`), or that subtask's. */
+const ofItem = (r: import('./overdue-reaction').OverdueReaction) => (x: { taskId: string; subtaskId?: string | undefined }) =>
+  x.taskId === r.taskId && (x.subtaskId ?? '') === (r.kind === 'subtask' ? r.id : '')
+
+/** The day's `overdue` entry names who was told. */
+async function overdueEntryTold(r: import('./overdue-reaction').OverdueReaction): Promise<string | undefined> {
+  const w = await loadTaskWorld()
+  const entry = w.book.events.filter(ofItem(r)).find(e => e.kind === 'overdue' && e.actor === 'agentistics' && e.to === r.day)
+  return entry?.detail?.split('· told ')[1]
+}
+
+/** Who this day's reaction on the item already reached: the item's sent stamp, else the day's `overdue` entry. */
+export async function overdueDeliveredTo(r: import('./overdue-reaction').OverdueReaction): Promise<string | undefined> {
+  const w = await loadTaskWorld()
+  const item: { overdueNotice?: import('./task-model').OverdueNotice } | undefined = r.kind === 'task'
+    ? w.book.tasks.find(t => t.id === r.id)
+    : w.book.subtasks.find(s => s.id === r.id)
+  const stamp = item?.overdueNotice
+  return stamp?.sentDay === r.day ? stamp.sentTo : overdueEntryTold(r)
+}
+
+/** Write the item's `overdueNotice` through the guarded door. Throws when nothing was written. */
+async function writeOverdueNotice(r: import('./overdue-reaction').OverdueReaction, overdueNotice: import('./task-model').OverdueNotice): Promise<void> {
+  const w = await loadTaskWorld()
+  const written = r.kind === 'task'
+    ? await w.store.patchTask(r.id, { overdueNotice }, { guard: unattributedContext() })
+    : await w.store.updateSubtask(r.id, cur => ({ ...cur, overdueNotice }), unattributedContext())
+  if (!written) throw new Error(`overdue mark refused for ${r.id}`)
+}
+
+/** Stamp a delivery BEFORE it is recorded, so a restart completes the record instead of sending again. */
+export async function stampOverdueSent(r: import('./overdue-reaction').OverdueReaction, to: string): Promise<void> {
+  await writeOverdueNotice(r, { sentDay: r.day, sentTo: to })
+}
+
+/**
+ * The comment and the `overdue` activity entry a reaction leaves on its item. Each is written only when the item does not
+ * hold the day's one yet, so a retry after a failure completes the record instead of doubling it. Throws on failure.
+ */
+export async function recordOverdueReaction(r: import('./overdue-reaction').OverdueReaction, to: string): Promise<void> {
+  const { overdueCommentText, overdueCommentHeads } = await import('./overdue-reaction')
+  const w = await loadTaskWorld()
+  const on = r.kind === 'subtask' ? { subtaskId: r.id } : {}
+  if (!(await overdueEntryTold(r))) {
+    await overdueRecordWriters.event(w.store, { ...event(r.taskId, 'agentistics', 'overdue', { from: r.dueDate, to: r.day, detail: `${r.daysLate}d late · told ${to}` }), ...on })
+  }
+  const heads = overdueCommentHeads(r.day)
+  if (w.book.comments.filter(ofItem(r)).some(c => c.author === 'agentistics' && heads.some(h => c.body.startsWith(h)))) return
+  await overdueRecordWriters.comment(r.taskId, { author: 'agentistics', body: overdueCommentText(r, to), ...on })
+}
+
+/** Stamp the item's per-day mark (the sweep's only write on the item itself). Throws when nothing was marked. */
+export async function markOverdueReaction(r: import('./overdue-reaction').OverdueReaction): Promise<void> {
+  await writeOverdueNotice(r, { day: r.day })
 }

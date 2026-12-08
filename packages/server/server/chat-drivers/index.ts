@@ -7,7 +7,7 @@ import { copilotDriver } from './copilot'
 import { modelCatalog } from '../model-catalog'
 import { readHarnessDefaults } from '../sessions/harness-defaults'
 import { readHarnessVersion } from '../sessions/harness-version'
-import { availableHarnesses } from '../sessions/harness-available'
+import { harnessInstallation } from '../sessions/harness-available'
 import { hostLibc } from '../sessions/harness-install'
 import { HARNESS_INSTALLERS, hermesManagedDir } from '../sessions/harness-install-plan'
 
@@ -38,8 +38,10 @@ function shownModels(harness: HarnessId, models: ModelOption[], keep: string): {
  */
 export async function chatHarnessStatus(all = false): Promise<HarnessChatStatus[]> {
   const byId = new Map(ALL_DRIVERS.map(d => [d.id, d]))
-  const detected = all ? availableHarnesses() : null
-  const installedIds = new Set(detected && !detected.blind ? detected.ids : [])
+  const detected = all ? harnessInstallation() : null
+  const installedIds = new Set(detected?.known ? detected.installed : [])
+  // A detection that could not run is not "not installed": the row says so and no screen claims either.
+  const unverified = detected && !detected.known ? { installUnverified: true as const } : {}
   const ids = all ? HARNESS_ORDER : ALL_DRIVERS.map(d => d.id)
   const libc = await hostLibc()
   return Promise.all(ids.map(async id => {
@@ -52,6 +54,7 @@ export async function chatHarnessStatus(all = false): Promise<HarnessChatStatus[
         id,
         label: HARNESS_LABELS[id],
         installed,
+        ...unverified,
         canInstall: Object.hasOwn(HARNESS_INSTALLERS, id),
         installKind: harnessInstallKind(id, process.platform, libc),
         // Only a MANAGED install has a folder of agentistics' own to name; the web cannot compose it.
@@ -77,6 +80,7 @@ export async function chatHarnessStatus(all = false): Promise<HarnessChatStatus[
       id,
       label: HARNESS_LABELS[id],
       installed,
+      ...unverified,
       canInstall: Object.hasOwn(HARNESS_INSTALLERS, id),
       authReady,
       ready: installed && authReady,

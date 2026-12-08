@@ -7,9 +7,10 @@
 import { featureOn, type AccountBudget, type HarnessId } from '@agentistics/core'
 import { readAccounts, type AccountsFile } from '../harness-accounts'
 import { resolveChatTranscriptPath } from './chat-tail'
+import { uninstalledHarnesses } from './harness-available'
 import { storeDirOf, transcriptMtimeMs } from './account-transcript-roots'
 import {
-  decideRecordedAccount, decideSpawnAccount, routerFallbacks, routerPicks, spawnAccountMessage, spawnAlternatives, type SpawnAccountContext, type SpawnAccountDecision, type SpawnAccountRefusal, type SpawnAccountRow, type SpawnHold,
+  decideRecordedAccount, decideSpawnAccount, harnessNotInstalledMessage, routerFallbacks, routerPicks, spawnAccountMessage, spawnAlternatives, type SpawnAccountContext, type SpawnAccountDecision, type SpawnAccountRefusal, type SpawnAccountRow, type SpawnHold,
 } from './spawn-account'
 
 /**
@@ -62,16 +63,17 @@ export async function spawnAccountContext(
 ): Promise<SpawnAccountContext> {
   // Read with the flag off too: the hidden-account rule for an agent's default-root spawn is not a flag.
   const accounts = await spawnAccountRows()
-  if (!featureOn('multi-account')) return { enabled: false, accounts }
+  const notInstalled = uninstalledHarnesses()
+  if (!featureOn('multi-account')) return { enabled: false, accounts, notInstalled }
   const several = needPicksFor.filter(h => accounts.filter(a => a.harness === h && !a.retired).length > 1)
-  if (!several.length) return { enabled: true, accounts }
+  if (!several.length) return { enabled: true, accounts, notInstalled }
   try {
     const [{ planLimitsPayload }, { readPreferences }] = await Promise.all([import('../plan-limits'), import('../preferences')])
     const payload = await planLimitsPayload((await readPreferences()).billing)
     for (const why of routerFallbacks(payload.budgets.filter(b => several.includes(b.harness)))) console.warn(`[spawn-account] ${why}`)
-    return { enabled: true, accounts, picks: routerPicks(payload.budgets) }
+    return { enabled: true, accounts, notInstalled, picks: routerPicks(payload.budgets) }
   } catch {
-    return { enabled: true, accounts }
+    return { enabled: true, accounts, notInstalled }
   }
 }
 
@@ -118,6 +120,11 @@ export async function accountForReopen(
   return recorded ?? await accountOfConversation(harness, cwd, conversationId, deps)
 }
 
+/** The common refusal for an account of an assistant KNOWN to be missing here. */
+function notInstalledRefusal(harness: HarnessId): { ok: false; reason: 'harness_not_installed'; detail: string } | undefined {
+  return uninstalledHarnesses().includes(harness) ? { ok: false, reason: 'harness_not_installed', detail: harness } : undefined
+}
+
 /**
  * A reopen's account: the record's own. No record and no agent caller → the default root, with no
  * registry read. `agentCaller` is true only for a VERIFIED session identity.
@@ -127,6 +134,8 @@ export async function recordedSpawnAccount(
   caller: { agentCaller?: boolean; harness?: HarnessId } = {},
 ): Promise<SpawnAccountDecision> {
   if (!accountId && !caller.agentCaller) return { ok: true }
+  const gone = accountId && caller.harness ? notInstalledRefusal(caller.harness) : undefined
+  if (gone) return gone
   return decideRecordedAccount(accountId, await spawnAccountRows(), caller)
 }
 
@@ -185,6 +194,9 @@ export async function hostSpawnAccount(req: {
   login?: boolean
   callerVerified?: boolean
 }, lang: 'en' | 'pt'): Promise<{ ok: true; accountId?: string } | { ok: false; message: string; reason: SpawnAccountRefusal }> {
+  // A named account of an assistant that is not here starts nothing, decided elsewhere or not.
+  const gone = req.accountId && !req.login ? notInstalledRefusal(req.harness) : undefined
+  if (gone) return { ok: false, message: harnessNotInstalledMessage(req.harness, lang), reason: gone.reason }
   if (req.login || req.accountDecided || req.accountId !== undefined) {
     return { ok: true, ...(req.accountId ? { accountId: req.accountId } : {}) }
   }

@@ -59,6 +59,7 @@ export const TEXT = {
   late: t('atrasada', 'late'),
   overdue: t('atrasadas', 'overdue'),
   overdueSince: t('atrasada desde', 'overdue since'),
+  estimatePassedSince: t('estimativa vencida desde', 'estimate passed since'),
   legendPublished: t('publicada', 'published'),
   legendPublishedPiece: t('publicado', 'published'),
   legendDone: t('feito', 'done'),

@@ -280,6 +280,7 @@ describe('routes', () => {
   test('POST creates and DELETE needs confirm for the directory', async () => {
     const deps = {
       base: join(tmp, 'accounts'), flagOn: () => true, defaultDir: (h: HarnessId) => defaults[h]!,
+      installed: () => [...HARNESS_ORDER],
       login: async () => {
         const info: LoginInfo = { kind: 'device', url: 'https://www.kimi.com/device', code: 'ABCD-EFGH', expiresAt: Date.now() + 900000 }
         return { ready: Promise.resolve(info), info: () => info, submit: async () => {}, stop: async () => {} }

@@ -16,6 +16,7 @@ import { Pill } from '../../components/Pill'
 export { Pill }
 
 export function HarnessStatusBadge({ h, pt = false }: { h: HarnessChatStatus; pt?: boolean }) {
+  if (h.installUnverified) return <Pill tone="muted">{pt ? 'instalação não verificada' : 'install not verified'}</Pill>
   if (h.updateAvailable) {
     return <Pill tone="warn">{pt ? 'Atualização disponível' : 'Update available'}</Pill>
   }

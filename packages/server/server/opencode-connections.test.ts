@@ -11,6 +11,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { HpConnection } from '@agentistics/engine-api'
 import { handleOpencodeRequest } from './opencode-web'
+import { unionConnected } from '@agentistics/core'
+import { opencodeProviderAccounts } from '../../mcp/harness-providers-tool'
 import { connectionModels, sealedKeyOf, sealedOpencodeKeys, type OpencodeConnectionsEngine } from './opencode-connections'
 import { balancesOf, resetBalanceCacheForTests } from './provider-balance'
 
@@ -99,6 +101,26 @@ describe('an agentistics-connected DeepSeek (no auth.json) is an OpenCode accoun
   test('with no whitelist the provider\'s whole catalogue is offered', () => {
     const models = connectionModels(conn({ models: { opencode: { enabled: null, default: null } } }), [{ id: 'a', name: 'A' }, { id: 'b', name: '' }])
     expect(models).toEqual([{ id: 'deepseek/a', label: 'A' }, { id: 'deepseek/b', label: 'b' }])
+  })
+})
+
+describe('MCP parity: `what: opencode` answers from the two REST routes', () => {
+  test('same providers, same balance, never a key', async () => {
+    const hp = fakeEngine([conn()])
+    const get = async (path: string) => await (await handleOpencodeRequest(new Request(`http://localhost${path}`), {}, { hp })).json()
+    const auth = await get('/api/opencode/auth') as { installed: boolean; connected: { id: string; label: string }[]; agentistics: { id: string; label: string }[] }
+    const balance = await get('/api/opencode/balance') as { balances: { provider: string; amounts: unknown[]; at: number; available?: boolean }[] }
+    const tool = opencodeProviderAccounts(auth, balance) as { installed: boolean; providers: { id: string; label: string; balance: unknown }[] }
+    expect(tool.installed).toBe(auth.installed)
+    expect(tool.providers.map(p => ({ id: p.id, label: p.label }))).toEqual(unionConnected(auth.connected, auth.agentistics).map(p => ({ id: p.id, label: p.label })))
+    const rest = balance.balances.find(b => b.provider === 'deepseek')!
+    expect(tool.providers[0]!.balance).toEqual({ amounts: rest.amounts, at: rest.at, available: rest.available })
+    expect(JSON.stringify(tool)).not.toContain(SEALED_KEY)
+  })
+  test('a field neither route promises never travels', () => {
+    const out = opencodeProviderAccounts({ connected: [{ id: 'x', label: 'X', key: AUTH_KEY }] }, { balances: [{ provider: 'x', amounts: [{ currency: 'USD', total: 1, secret: AUTH_KEY }], at: 1, key: AUTH_KEY, error: 'unauthorized' }] })
+    expect(JSON.stringify(out)).not.toContain(AUTH_KEY)
+    expect(out).toMatchObject({ providers: [{ id: 'x', balance: { status: 'unauthorized' } }] })
   })
 })
 

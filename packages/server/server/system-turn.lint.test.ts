@@ -46,7 +46,7 @@ const SINKS: Record<string, { count: number; why: string }> = {
   'sessions/fleet-row.ts': { count: 1, why: 'the verb list; types nothing' },
   'sessions/fleet-web.ts': { count: 2, why: 'system: hand-off hint [from agentistics · question]; person: the composer case' },
   'sessions/noq-runner.ts': { count: 2, why: 'system: systemTurn(no-questions)' },
-  'sessions/retire-runner.ts': { count: 1, why: 'system: orphan notice [from agentistics · custody …]' },
+  'sessions/retire-runner.ts': { count: 2, why: 'system: orphan notice [from agentistics · custody …]; overdue notice [from agentistics · overdue …]' },
   'sessions/session-message.ts': { count: 1, why: 'system: [from session …] header' },
   'sessions/session-roles.ts': { count: 1, why: 'system: roleChangeNote [from agentistics · role]' },
   'sessions/task-threads.ts': { count: 1, why: 'person: the explicit thread send' },

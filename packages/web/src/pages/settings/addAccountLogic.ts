@@ -20,8 +20,8 @@ export const INSTALL_SETTINGS_PATH = '/settings/harnesses'
  * "Install" row above the accounts reads. Whether it can hold a second account is a separate question
  * (`withoutSecondAccount`). No catalog answer yet names nobody: unknown is not "not installed".
  */
-export function notInstalledHere(catalog: readonly { id: string; installed: boolean }[]): HarnessId[] {
-  return HARNESS_ORDER.filter(h => catalog.some(row => row.id === h && !row.installed)) // @harness-adapters-only: login recipes are per adapter
+export function notInstalledHere(catalog: readonly { id: string; installed: boolean; installUnverified?: true }[]): HarnessId[] {
+  return HARNESS_ORDER.filter(h => catalog.some(row => row.id === h && !row.installed && !row.installUnverified)) // @harness-adapters-only: login recipes are per adapter
 }
 
 /** PURE. Of the assistants this area names (offered or not installed), those with no second account here. */
@@ -68,20 +68,22 @@ export type SignInOutcome =
   | { kind: 'notice'; reason: 'flag-off' | 'no-recipe' | 'not-found' }
 
 /**
- * PURE. What an "Entrar" for `harness` does. `listed` are the assistants with sessions or accounts;
- * `installed` the CLIs the server found on its search path RIGHT NOW. Either one makes an assistant
- * addable, so a CLI installed a minute ago (no sessions, no account yet) opens the dialog. Anything
- * else ends in a notice, never in silence.
+ * PURE. What an "Entrar" for `harness` does. `installed` are the CLIs the server found RIGHT NOW —
+ * the only thing that opens the dialog: saved history or an old account never does. Anything else
+ * ends in a notice, never in silence.
  */
-export function signInOutcome(flagOn: boolean, harness: HarnessId, listed: readonly HarnessId[], installed: readonly HarnessId[]): SignInOutcome {
+export function signInOutcome(flagOn: boolean, harness: HarnessId, installed: readonly HarnessId[]): SignInOutcome {
   if (!flagOn) return { kind: 'notice', reason: 'flag-off' }
   if (NO_SECOND_ACCOUNT.has(harness)) return { kind: 'notice', reason: 'no-recipe' }
-  return [...listed, ...installed].includes(harness) ? { kind: 'begin' } : { kind: 'notice', reason: 'not-found' }
+  return installed.includes(harness) ? { kind: 'begin' } : { kind: 'notice', reason: 'not-found' }
 }
 
-/** The assistants "Add account" offers: the ones with data plus every installed CLI, in the app's order. */
+/**
+ * The assistants this area names, in the app's order: every installed CLI (a login button) plus the
+ * listed ones that keep a single login (a sentence, never a button).
+ */
 export function offeredHarnesses(listed: readonly HarnessId[], installed: readonly HarnessId[]): HarnessId[] {
-  const all = new Set<HarnessId>([...listed, ...installed])
+  const all = new Set<HarnessId>([...listed.filter(h => NO_SECOND_ACCOUNT.has(h)), ...installed])
   return HARNESS_ORDER.filter(h => all.has(h)) // @harness-adapters-only: login recipes are per adapter
 }
 

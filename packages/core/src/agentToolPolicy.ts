@@ -361,8 +361,8 @@ export const AGENT_TOOL_POLICY: Record<AgentToolName, AgentToolPolicy> = {
   },
   // ------------------------------------------------------------------ Harness providers (HARNESS.CONFIG-PELA-INTERFACE S8)
   agentistics_harness_providers: {
-    ...TASKS, risk: 'R', routes: ['GET /api/harness-providers', 'GET /api/harness-providers/catalog', 'GET /api/harness-providers/models', 'GET /api/harness-providers/connections'],
-    reason: 'reads the OpenCode/Hermes provider catalog and the connections (storage and last 4 characters of a key at most); never a key',
+    ...TASKS, risk: 'R', routes: ['GET /api/harness-providers', 'GET /api/harness-providers/catalog', 'GET /api/harness-providers/models', 'GET /api/harness-providers/connections', 'GET /api/opencode/auth', 'GET /api/opencode/balance'],
+    reason: 'reads the OpenCode/Hermes provider catalog and the connections (storage and last 4 characters of a key at most), the providers configured in OpenCode and their balance (ids, labels, amounts, codes); never a key',
   },
   agentistics_harness_provider_connect: {
     ...TASKS, risk: 'W', routes: ['POST /api/harness-providers/connect'],

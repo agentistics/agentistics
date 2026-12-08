@@ -8,7 +8,7 @@
  * secret either — at most a key's last four characters, as the engine states it.
  */
 import { hpIsVaultRef } from "@agentistics/engine-api";
-import { harnessProviderTextIsKey } from "@agentistics/core";
+import { harnessProviderTextIsKey, unionConnected } from "@agentistics/core";
 
 export type Proof = { id: string; token: string } | undefined;
 type Args = Record<string, unknown> | undefined;
@@ -121,9 +121,38 @@ export function oauthFinishBody(a: Args, proof: Proof): Record<string, unknown> 
   return { flowId: str(a?.flowId, "flowId"), ...(typeof a?.code === "string" && a.code ? { code: a.code } : {}), origin: "mcp", ...(proof ? { session: proof } : {}) };
 }
 
+const named = (v: unknown): { id: string; label: string }[] => (Array.isArray(v) ? v : [])
+  .flatMap((x) => {
+    const r = x as { id?: unknown; label?: unknown } | null;
+    return typeof r?.id === "string" ? [{ id: r.id, label: typeof r.label === "string" ? r.label : r.id }] : [];
+  });
+
+/**
+ * PURE. `what: opencode` — the providers configured in OpenCode and what each still has, from the SAME two
+ * routes Usage → Accounts reads and the same union. Fields are picked one by one: ids, labels, amounts,
+ * currencies and codes; nothing else of either body travels.
+ */
+export function opencodeProviderAccounts(auth: unknown, balance: unknown): unknown {
+  const a = auth as { installed?: unknown; connected?: unknown; agentistics?: unknown } | null;
+  const rows = ((balance as { balances?: unknown } | null)?.balances ?? []) as Record<string, unknown>[];
+  return {
+    installed: a?.installed === true,
+    providers: unionConnected(named(a?.connected), named(a?.agentistics)).map(({ id, label }) => {
+      const b = Array.isArray(rows) ? rows.find((x) => x?.provider === id) : undefined;
+      if (!b) return { id, label, balance: null };
+      const amounts = (Array.isArray(b.amounts) ? (b.amounts as Record<string, unknown>[]) : [])
+        .map((m) => ({ currency: m.currency, total: m.total, granted: m.granted, toppedUp: m.toppedUp }));
+      return {
+        id, label,
+        balance: { amounts, at: b.at, ...(typeof b.available === "boolean" ? { available: b.available } : {}), ...(typeof b.error === "string" ? { status: b.error } : {}) },
+      };
+    }),
+  };
+}
+
 /** PURE. A query string for a GET (the catalogue / one provider's models). */
-export function readQuery(a: Args): { kind: "harnesses" | "connections" | "catalog" | "models"; query: string } {
-  const kind = a?.what === "catalog" || a?.what === "models" || a?.what === "connections" ? a.what : "harnesses";
+export function readQuery(a: Args): { kind: "harnesses" | "connections" | "catalog" | "models" | "opencode"; query: string } {
+  const kind = a?.what === "catalog" || a?.what === "models" || a?.what === "connections" || a?.what === "opencode" ? a.what : "harnesses";
   const q = new URLSearchParams();
   if (kind === "catalog" || kind === "models") q.set("harness", harnessArg(a?.harness ?? "opencode"));
   if (kind === "catalog" && typeof a?.query === "string" && a.query.trim()) q.set("query", a.query.trim());

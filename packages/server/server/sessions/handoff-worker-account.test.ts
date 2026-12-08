@@ -10,6 +10,7 @@ import { addSession, readRegistry } from './registry'
 import { __setHarnessAgentsReaderForTest } from './harness-agents-io'
 import { ensureSpawnRole } from './session-roles'
 import { isolateAgentEnv } from './agent-env.testing'
+import { fakeClis } from './fake-clis.testing'
 import type { ManagedSession, SessionBackend } from './types'
 
 isolateAgentEnv()
@@ -24,7 +25,9 @@ mock.module('../plan-limits', () => ({ ...realPlanLimits, planLimitsPayload: asy
 
 let dir = ''; let home = ''; let second = ''; let savedFlag: string | undefined
 const saved = process.env.AGENTOP_MANAGED_ID
+let restoreClis = () => {}
 beforeAll(async () => {
+  restoreClis = fakeClis('claude')
   __setHarnessAgentsReaderForTest(async () => [])
   dir = mkdtempSync(join(tmpdir(), 'handoff-worker-acct-'))
   savedFlag = process.env.AGENTISTICS_MULTI_ACCOUNT
@@ -35,6 +38,7 @@ beforeAll(async () => {
   second = (await store.bind(join(dir, 'r2'), { harness: 'claude', key: 'org:two', label: 'two' })).account.id
 })
 afterAll(() => {
+  restoreClis()
   __setHarnessAgentsReaderForTest(null)
   mock.module('../plan-limits', () => realPlanLimits)
   if (savedFlag === undefined) delete process.env.AGENTISTICS_MULTI_ACCOUNT; else process.env.AGENTISTICS_MULTI_ACCOUNT = savedFlag
