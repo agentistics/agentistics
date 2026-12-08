@@ -14,11 +14,16 @@
  * `vite.config.ts` and injected as `__BRAND_TAGS__`), so the URL changes exactly when the artwork
  * does. Where no tag is known (a unit test, an unlisted file) the path is returned untouched.
  */
+import { cloudSlot } from './cloudSlot'
+
 declare const __BRAND_TAGS__: Record<string, string> | undefined
 export function versionedAsset(path: string): string {
   const tags = typeof __BRAND_TAGS__ === 'undefined' ? undefined : __BRAND_TAGS__
   const tag = tags?.[path]
-  return tag ? `${path}?v=${tag}` : path
+  // Served under a folder (an optional host slot's `basename`): the file lives there too, not at the
+  // origin's root. Empty on a local install, so the path is exactly what it always was.
+  const base = path.startsWith('/') ? (cloudSlot.basename ?? '') : ''
+  return tag ? `${base}${path}?v=${tag}` : `${base}${path}`
 }
 
 /** The in-app marks. */
