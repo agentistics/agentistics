@@ -172,12 +172,12 @@ describe('docker backend orchestration (fake docker)', () => {
   })
 
   test('the disk watchdog kills the command and says the overshoot', async () => {
-    setState({ sleepMs: 3000 })
+    // every volume reports 5 GB; the command ends only when it is killed. The ceiling is far above anything `du`
+    // can say about the empty bind dir (whose size differs between coreutils versions: 4096 or 0).
+    setState({ untilKilled: true, sizeAll: '5GB' })
     const lines: string[] = []
-    // every volume reports 5 GB
-    const orig = st(); writeFileSync(state, JSON.stringify({ ...orig, sizeAll: true }))
-    const r = await run({ diskEveryMs: 300, diskLimits: { sessionMax: 1, freeFloor: 0 }, log: s => lines.push(s) })
-    expect(r).toMatchObject({ ran: true })
+    const r = await run({ diskEveryMs: 300, diskLimits: { sessionMax: GIB, freeFloor: 0 }, log: s => lines.push(s) })
+    expect(r).toMatchObject({ ran: true, code: 143 })
     const c = calls()
     expect(c.some(a => a[0] === 'kill' && a[1] === '--signal' && a[2] === 'TERM')).toBe(true)
     expect(lines.join('\n')).toMatch(/ceiling; the command was stopped.*overshoot/s)

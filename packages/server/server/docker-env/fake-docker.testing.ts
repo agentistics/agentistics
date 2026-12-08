@@ -44,7 +44,7 @@ if (sub === 'volume') {
   if (a1 === 'rm') { delete st.volumes[name]; save(); process.exit(0) }
   if (a1 === 'ls') { out(''); process.exit(0) }
 }
-if (sub === 'system') { out(JSON.stringify({ Volumes: Object.entries(st.volumes).map(([n, v]: any) => ({ Name: n, Size: v.size ?? '0B' })) })); process.exit(0) }
+if (sub === 'system') { out(JSON.stringify({ Volumes: Object.entries(st.volumes).map(([n, v]: any) => ({ Name: n, Size: st.sizeAll ?? v.size ?? '0B' })) })); process.exit(0) }
 if (sub === 'create') {
   const c: any = { Path: '', Config: { User: '', Labels: {} }, HostConfig: { NetworkMode: 'default', ReadonlyRootfs: false, CapDrop: null, CapAdd: null, Memory: 0, MemorySwap: 0, SecurityOpt: null, PortBindings: {}, Mounts: [] }, Mounts: [], argv }
   let i = 1
@@ -95,6 +95,13 @@ if (sub === 'start') {
   }
   out(`FAKE-RUN ${cmd.join(' ')}`)
   if (st.sleepMs) await Bun.sleep(st.sleepMs)
+  // A command that only ends when something kills it: wait on that CONDITION, never on a duration (the cap only
+  // keeps a launcher that never kills from hanging the suite).
+  if (st.untilKilled) {
+    const killed = () => readFileSync(logPath, 'utf8').includes(JSON.stringify(['kill', '--signal', 'TERM', id]))
+    for (const end = Date.now() + 30_000; !killed() && Date.now() < end;) await Bun.sleep(25)
+    save(); process.exit(killed() ? 143 : 0)
+  }
   save(); process.exit(st.exitCode ?? 0)
 }
 if (sub === 'kill' || sub === 'rm' || sub === 'ps' || sub === 'wait' || sub === 'logs') { process.exit(0) }
