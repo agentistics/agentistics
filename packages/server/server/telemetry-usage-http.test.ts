@@ -19,8 +19,11 @@ for (const enabled of [true, false]) test(`HTTP tracking of three routes; flag $
   try {
     expect((await send()).accepted).toBe(0)
     expect(await stat(store.path).catch(() => null)).toBeNull()
-    expect((await fetch(`${base}/api/telemetry/notice`,{ method: 'POST' })).ok).toBe(true)
-    expect(prefs.usageNoticeSeenAt).toBeDefined()
+    // The retired passive acknowledgement (an older cached bundle may still call it) approves nothing.
+    expect((await fetch(`${base}/api/telemetry/notice`,{ method: 'POST' })).status).toBe(405)
+    expect((await send()).accepted).toBe(0)
+    expect((await fetch(`${base}/api/telemetry/approve`,{ method: 'POST' })).ok).toBe(true)
+    expect(prefs.usageApprovedAt).toBeDefined()
     expect((await send()).accepted).toBe(enabled ? 3 : 0)
     if (enabled) {
       const text = await readFile(store.path,'utf8')

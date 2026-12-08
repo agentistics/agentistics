@@ -1152,8 +1152,8 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     if (url.pathname === '/api/preferences' && req.method === 'PUT') {
       try {
         const body = await req.json() as Record<string, unknown>
-        // A generic settings write cannot claim that the new disclosure was rendered.
-        delete body.usageNoticeSeenAt
+        // A generic settings write cannot claim the person approved the usage counts.
+        delete body.usageApprovedAt
         // A visitor of a server without `localShell` (the `public` profile) may change how the interface
         // looks, never the host's own configuration (preferences-scope.ts holds the classification).
         return await handlePreferencesPut(body, CORS_HEADERS, {

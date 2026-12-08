@@ -108,6 +108,7 @@ import { settleWhatsNew, autoOpenStore } from './whatsNew/seen'
 import { InstallModal } from './components/InstallModal'
 import { isNoticeSnoozed, snoozeNotice } from './lib/noticeSnooze'
 import { ArchiveConsentModal, type ArchiveMode } from './components/ArchiveConsentModal'
+import { UsageConsent } from './components/UsageConsentModal'
 import { resolveArchiveChoice } from './lib/archive'
 import { useEngineCaps } from './hooks/useEngineCaps'
 import { visibleSettingsSections } from './lib/settingsSections'
@@ -4346,6 +4347,15 @@ export default function AppLayout() {
       {retryImportModal}
       {/* Global notification toasts (auto-dismiss with an exit animation; history in the bell) */}
       <NotificationToasts lang={lang} />
+      {/* The one question about usage counts. It waits for every other dialog; a visitor without host power is not asked. */}
+      {hostSession?.capabilities?.localShell !== false && (
+        <UsageConsent
+          lang={lang === 'pt' ? 'pt' : 'en'}
+          onLangChange={setLang}
+          blocked={!data || loading || showInstallModal || showBillingIntro || billingSetupOpen || showUpdateModal
+            || !!whatsNew || infoModalIndex !== null || upgradeFlow.phase !== 'idle'}
+        />
+      )}
       <VoiceRecoveryHost lang={lang === 'pt' ? 'pt' : 'en'} />
       <VoiceStrip lang={lang === 'pt' ? 'pt' : 'en'} />
       <CloudHost lang={lang === 'pt' ? 'pt' : 'en'} />
