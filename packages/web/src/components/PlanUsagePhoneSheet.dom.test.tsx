@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Root } from 'react-dom/client'
 
-// CONTAS.AGENDA-SALVAR r2 · U1 (a trigger for the popup at 390px, opening it as a centred sheet),
+// CONTAS.AGENDA-SALVAR r2 · U1 (a trigger for the popup at 390px, opening it as a sheet),
 // U2 (footer "Dias e horários: na conta" + "Abrir contas ›"), U3 (header "Uso dos planos" + "muda na hora").
 let createRoot: typeof import('react-dom/client').createRoot
 let PlanUsagePhoneSheet: typeof import('./PlanUsageFootButton').PlanUsagePhoneSheet
@@ -40,7 +40,7 @@ async function mount(node: React.ReactNode) {
   await act(async () => { root.render(createElement(Router, null, node)) })
 }
 
-test('U1: the phone\'s "Go to" sheet has a "Uso dos planos" row that opens the popup as a centred sheet', async () => {
+test('U1: the phone\'s "Go to" sheet has a "Uso dos planos" row that opens the popup as a sheet at the bottom edge', async () => {
   await mount(createElement('div', null,
     createElement(PlanUsagePhoneSheet, { lang: 'pt' }),
     createElement(MobileAreaBar, { lang: 'pt', pathname: '/usage', onNavigate: () => {}, actions: [
@@ -55,8 +55,10 @@ test('U1: the phone\'s "Go to" sheet has a "Uso dos planos" row that opens the p
   const pop = document.querySelector('[data-plan-usage-popover]') as HTMLElement
   expect(pop).not.toBeNull()
   expect(pop.getAttribute('data-plan-usage-placement')).toBe('phone-sheet')
-  expect(pop.style.top).toBe('50%')
-  expect(pop.style.width).toBe('366px') // 390 − 12 − 12
+  expect(pop.style.top).toBe('')
+  expect(pop.style.left).toBe('12px')
+  expect(pop.style.right).toBe('12px')
+  expect(pop.className).toBe('ag-plan-pop')
   // U3 + U2 inside the same popup
   expect(pop.querySelector('[data-plan-usage-head]')?.textContent).toBe('Uso dos planosmuda na hora')
   expect(pop.querySelector('[data-plan-usage-foot]')?.textContent).toBe('Dias e horários: na contaAbrir contas ›')

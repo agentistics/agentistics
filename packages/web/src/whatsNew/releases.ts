@@ -42,6 +42,40 @@ export const RELEASES: Record<string, ReleaseNotes> = {
       },
     ],
   },
+  '2.255.1': {
+    features: [],
+    fixes: [{
+      pt: 'Só vale com a opção experimental do Docker ligada: interromper um comando agora remove a caixa Docker dele, em vez de deixá-la para trás.',
+      en: 'Only matters with the experimental Docker option on: interrupting a command now removes its Docker box instead of leaving it behind.',
+    }],
+  },
+  '2.255.0': {
+    features: [{
+      pt: 'Experimental, desligado por padrão: com o Docker escolhido, cada comando de um agente roda numa caixa Docker descartável, sem rede e sem ver os seus arquivos fora do projeto nem as suas chaves.',
+      en: 'Experimental, off by default: with Docker chosen, each command an agent runs goes into a disposable Docker box, with no network and no view of your files outside the project or of your keys.',
+    }],
+    fixes: [],
+  },
+  '2.254.2': {
+    features: [],
+    fixes: [{
+      pt: 'Atualização: a versão baixada não é mais recusada por demorar a responder; se algo falhar, a tela diz o que houve.',
+      en: 'Updating: a downloaded version is no longer refused for answering slowly; if something fails, the screen says what happened.',
+    }, {
+      pt: 'Uso dos planos: o quadro abre colado em cima do botão, sem cobrir a conversa.',
+      en: 'Plan usage: the panel opens right above its button, without covering the conversation.',
+    }, {
+      pt: 'Abas de sessão: saiu o botão de lista no começo da faixa; fechar as outras, as encerradas ou todas fica no clique direito da aba.',
+      en: 'Session tabs: the list button at the start of the strip is gone; closing the others, the ended ones or all of them is on the tab’s right-click.',
+    }],
+  },
+  '2.254.1': {
+    features: [],
+    fixes: [{
+      pt: 'Os avisos de tarefa atrasada foram desligados: a 2.254.0 mandava um por tarefa, para as sessões e para o sino. O quadro e o Calendário continuam mostrando o que está atrasado.',
+      en: 'Late-task notices are turned off: 2.254.0 sent one per task, to the sessions and to the bell. The board and the Calendar still show what is late.',
+    }],
+  },
   '2.254.0': {
     features: [{
       pt: 'Calendário: quando uma tarefa passa do prazo, o líder é avisado e reage; para mudar uma data atrasada é preciso dizer o motivo.',

@@ -55,7 +55,8 @@ function sandbox(fakes: Record<string, string>, engineCheck?: string) {
   }
   return { run, engineDir: join(d, 'engine') }
 }
-const OFFICIAL_VERSION = 'if [ "$1" = --version ]; then echo "agentop v9.9.9"; echo "engine 1.0.0 (api 1.32.0)"; exit 0; fi'
+/** Behaves as the real binary: offline and piped, the engine line comes only with `--engine`. */
+const OFFICIAL_VERSION = 'if [ "$1" = --version ]; then echo "agentop v9.9.9"; { [ "${AGENTISTICS_NO_UPDATE_CHECK:-}" != 1 ] || [ "${2:-}" = --engine ]; } && echo "engine 1.0.0 (api 1.32.0)"; exit 0; fi'
 
 describe('scripts/pack-text-check.sh — never silent on an official build', () => {
   it('community build, no engine anywhere: exit 0 with a note', () => {
@@ -74,6 +75,18 @@ describe('scripts/pack-text-check.sh — never silent on an official build', () 
     const r = sandbox({ agentop: `${OFFICIAL_VERSION}\necho "Unknown command: $1" >&2; exit 1` }).run()
     expect(r.rc).toBe(3)
   })
+
+  it('the command the script runs, given to the REAL cli, still prints the engine line', () => {
+    const asked = readFileSync(SCRIPT, 'utf8').match(/(AGENTISTICS_NO_UPDATE_CHECK=1) agentop (--version[^|]*?) 2>\/dev\/null \|/)
+    expect(asked).not.toBeNull()
+    const cli = join(repoRoot, 'packages/server/bin/cli.ts')
+    const r = spawnSync(process.execPath, [cli, ...asked![2]!.split(' ')], {
+      encoding: 'utf8', env: { ...process.env, AGENTISTICS_NO_UPDATE_CHECK: '1' },
+    })
+    expect(r.status).toBe(0)
+    // A community checkout says `engine: none …`; either way the line is there for the script to read.
+    expect(r.stdout).toMatch(/^engine[ :]/m)
+  }, 60_000)
 
   it('an agentop that offers the verb: its verdict is the hook\'s (1 = trace, 0 = clean, other = refused)', () => {
     const verb = (rc: number) => `${OFFICIAL_VERSION}\n[ "$1" = pack ] && [ "$2" = catalog ] && exit 0\n[ "$1" = pack ] && [ "$2" = check ] && exit ${rc}\nexit 1`

@@ -24,7 +24,8 @@ done
 official=0
 [ "${AGENTISTICS_OFFICIAL:-}" = 1 ] && official=1
 if command -v agentop >/dev/null 2>&1; then
-  AGENTISTICS_NO_UPDATE_CHECK=1 agentop --version 2>/dev/null | grep -Eq '^engine [0-9]' && official=1
+  # `--engine`: offline and piped, `--version` alone prints only the version.
+  AGENTISTICS_NO_UPDATE_CHECK=1 agentop --version --engine 2>/dev/null | grep -Eq '^engine [0-9]' && official=1
   if agentop pack catalog >/dev/null 2>&1; then
     agentop pack check "$mode"; rc=$?
     [ "$rc" -eq 0 ] && exit 0

@@ -16,6 +16,9 @@ agentop --help       # full usage
 agentop --version    # print version (and a notice if an update exists)
 ```
 
+A script that needs the `engine …` line asks with `agentop --version --engine`: with
+`AGENTISTICS_NO_UPDATE_CHECK=1` and a piped output, plain `--version` prints the version alone.
+
 > **Ports:** an instance serves the **web dashboard on 47292** (the URL you open) and
 > the **api + mcp on 47291** (in dev, Vite serves the web on 47292 and the api runs on 47291 — same split).
 

@@ -23,6 +23,9 @@ const PLAN_CODES = new Set([
   'not_own', 'not_leader_target', 'different_task', 'not_live', 'no_task', 'self', 'no_such_session', 'not_wired', 'dirty_worktrees',
   // DSL.TIPO-SESSAO spawn-gate refusals: returned to the spawning door in plain words, never notified.
   'gate_failed', 'gate_refused',
+  // DOCKER.AMBIENTES S2 verdicts: printed on stderr by `agentop run` / `agentop env install`, never notified.
+  'disco_cheio', 'disco_sessao', 'install_exige_arquivo_do_repo', 'nm_host_nao_vazio', 'volume_create_failed', 'volume_init_failed',
+  'volume_nao_nosso', 'volume_preexistente',
 ])
 
 // 'owner_proof_required' / 'reserved_actor' / 'so_o_dono' are HTTP refusal codes of the request principal (delivery/principal.ts), not notifications.
