@@ -40,6 +40,8 @@ export interface CloudSlot {
   settings?: readonly { section: SettingsSection; element: ReactNode }[]
   /** Replaces the aside's account block at the very bottom of the foot. */
   AsideFoot?: ComponentType<{ lang: Lang; collapsed: boolean }>
+  /** A standing notice at the top of every page's panel, the sessions workspace included (the machine cannot be reached…). */
+  PageBanner?: ComponentType<{ lang: Lang; pathname: string }>
   /** One more control in the filters bar, right after the date block. */
   FilterExtra?: ComponentType<{ lang: Lang; compact: boolean }>
   /** The widest `FilterExtra` gets, in px: the header budgets it before compacting the app's own filters. */
@@ -71,7 +73,7 @@ declare global {
 }
 
 const FIELDS: readonly (keyof CloudSlot)[] = [
-  'basename', 'areas', 'routes', 'settings', 'AsideFoot', 'FilterExtra', 'filterExtraWidth', 'plainChrome',
+  'basename', 'areas', 'routes', 'settings', 'AsideFoot', 'PageBanner', 'FilterExtra','filterExtraWidth', 'plainChrome',
   'sessionWhere', 'placeLabel', 'keepArea', 'keepSettings', 'redirect', 'keepFoot', 'copy',
 ]
 
@@ -89,7 +91,7 @@ export function sanitizeCloudSlot(raw: unknown): CloudSlot {
     const ok = k === 'basename' ? typeof v === 'string' && /^\/[^?#\s]*[^/?#\s]$/.test(v)
       : k === 'filterExtraWidth' ? typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1000
       : k === 'areas' || k === 'routes' || k === 'settings' ? Array.isArray(v)
-      : typeof v === 'function' || (typeof v === 'object' && (k === 'AsideFoot' || k === 'FilterExtra'))
+      : typeof v === 'function' || (typeof v === 'object' && (k === 'AsideFoot' || k === 'PageBanner' || k === 'FilterExtra'))
     if (ok) out[k] = v
   }
   return out as CloudSlot
