@@ -16,6 +16,8 @@ import { rewriteVaultRefs } from './hook-rewrite'
 
 const ORG: RemoteVaultName = { id: 'vk_example_org', place: 'org', name: 'Stripe Prod', ref: 'vault://org.stripe-prod', kind: 'api-key' }
 const WS: RemoteVaultName = { id: 'vk_example_ws', place: 'ws', name: 'db', ref: 'vault://ws.db', kind: 'env' }
+/** The grant the Cloud created for this session (`POST /v1/vault/grants`, browser + step-up): the machine only records it. */
+const GID = `vgr_${'a'.repeat(32)}`
 let cloudCalls = 0
 const fakeCloud = (r: VaultNamesResult) => __setVaultCloudForTests({ async names() { cloudCalls++; return r } })
 const ctx = { command: null, harness: 'test' }
@@ -55,7 +57,7 @@ describe('no Cloud: the personal vault is exactly today', () => {
     expect(await nativeVaultRefs.use('n1', ['vault://me.openai'], { command: 'c', callId: '1' })).toEqual({ env: { VAULT_OPENAI: 'sk-MARKER-2' }, refused: [] })
   })
   test('a remote id with no Cloud pairing is simply unknown', async () => {
-    expect(await grantSession('s1', [], [], ['vk_example_org'])).toEqual({ ok: false, code: 'not-found' })
+    expect(await grantSession('s1', [], [], ['vk_example_org'], GID)).toEqual({ ok: false, code: 'not-found' })
   })
 })
 
@@ -63,35 +65,43 @@ describe('remote keys from the machine\'s workspace', () => {
   test('granted by id: the grant holds name, id and grantId only — never a value', async () => {
     fakeCloud({ ok: true, state: 'cloud', keys: [ORG, WS] })
     const p = (await createItem({ kind: 'api-key', name: 'Mine', fields: { value: 'sk-MARKER-3' } })).meta
-    const r = await grantSession('s1', [p.id], [], ['vk_example_ws', 'vk_example_org'])
+    const r = await grantSession('s1', [p.id], [], ['vk_example_ws', 'vk_example_org'], GID)
     expect(r.ok).toBe(true)
     if (!r.ok) return
     expect(r.grant.remote).toEqual([
-      { place: 'org', keyId: 'vk_example_org', ref: 'vault://org.stripe-prod', env: 'VAULT_ORG__STRIPE_PROD', name: 'Stripe Prod', kind: 'api-key', grantId: null },
-      { place: 'ws', keyId: 'vk_example_ws', ref: 'vault://ws.db', env: 'VAULT_WS__DB', name: 'db', kind: 'env', grantId: null },
+      { place: 'org', keyId: 'vk_example_org', ref: 'vault://org.stripe-prod', env: 'VAULT_ORG__STRIPE_PROD', name: 'Stripe Prod', kind: 'api-key', grantId: GID },
+      { place: 'ws', keyId: 'vk_example_ws', ref: 'vault://ws.db', env: 'VAULT_WS__DB', name: 'db', kind: 'env', grantId: GID },
     ])
     expect(Object.keys(r.grant.remote[0]!).sort()).toEqual(['env', 'grantId', 'keyId', 'kind', 'name', 'place', 'ref'])
-    // Fetching the value is M.2: said, never faked.
-    expect(await authorizeUse('s1', 'vault://org.stripe-prod', ctx)).toEqual({ ok: false, code: 'use-unsupported' })
+    // A Cloud client that cannot fetch (no `use`): unavailable, said — never faked.
+    expect(await authorizeUse('s1', 'vault://org.stripe-prod', ctx)).toEqual({ ok: false, code: 'remote-unavailable' })
     // The personal half still works in the same grant.
     expect(await authorizeUse('s1', 'vault://mine', ctx)).toEqual({ ok: true, value: 'sk-MARKER-3' })
   })
+  test('remote ids without the Cloud\'s grantId record nothing (only the Cloud creates a remote grant)', async () => {
+    fakeCloud({ ok: true, state: 'cloud', keys: [WS] })
+    for (const g of [undefined, null, 'vgr_short', `vgr_${'A'.repeat(32)}`]) {
+      expect(await grantSession('s1', [], [], ['vk_example_ws'], g)).toEqual({ ok: false, code: 'remote-grant-required' })
+    }
+    expect(cloudCalls).toBe(0)
+    expect(grantOf('s1')).toBeNull()
+  })
   test('a remote-only grant is a grant', async () => {
     fakeCloud({ ok: true, state: 'cloud', keys: [WS] })
-    const r = await grantSession('s1', [], [], ['vk_example_ws'])
+    const r = await grantSession('s1', [], [], ['vk_example_ws'], GID)
     expect(r.ok).toBe(true)
     expect(grantOf('s1')?.remote.map(x => x.ref)).toEqual(['vault://ws.db'])
   })
   test('an id the Cloud does not offer here is refused, nothing granted', async () => {
     fakeCloud({ ok: true, state: 'cloud', keys: [ORG] })
-    expect(await grantSession('s1', [], [], ['vk_other'])).toEqual({ ok: false, code: 'not-found' })
+    expect(await grantSession('s1', [], [], ['vk_other'], GID)).toEqual({ ok: false, code: 'not-found' })
     expect(grantOf('s1')).toBeNull()
   })
   test('the Cloud unreadable: the remote grant is refused in its own words, the old grant untouched', async () => {
     const a = (await createItem({ kind: 'api-key', name: 'A', fields: { value: 'sk-MARKER-4' } })).meta
     await grantSession('s1', [a.id], [])
     fakeCloud({ ok: false, code: 'names-unavailable' })
-    expect(await grantSession('s1', [a.id], [], ['vk_example_org'])).toEqual({ ok: false, code: 'remote-unavailable' })
+    expect(await grantSession('s1', [a.id], [], ['vk_example_org'], GID)).toEqual({ ok: false, code: 'remote-unavailable' })
     expect(grantOf('s1')?.refs.map(x => x.ref)).toEqual(['vault://a'])
   })
   test('an UNGRANTED `vault://org.x` gets nothing: not authorised, not rewritten by the hook', async () => {
@@ -108,7 +118,7 @@ describe('the variable rule inside a grant', () => {
   test('personal `org-x` and the org\'s `org.x` get different variables and both are granted', async () => {
     fakeCloud({ ok: true, state: 'cloud', keys: [{ id: 'vk_x', place: 'org', name: 'x', ref: 'vault://org.x', kind: 'env' }] })
     const p = (await createItem({ kind: 'api-key', name: 'org-x', fields: { value: 'sk-MARKER-6' } })).meta
-    const r = await grantSession('s1', [p.id], [], ['vk_x'])
+    const r = await grantSession('s1', [p.id], [], ['vk_x'], GID)
     expect(r.ok).toBe(true)
     if (!r.ok) return
     expect(r.grant.refs[0]!.env).toBe('VAULT_ORG_X')
@@ -119,7 +129,7 @@ describe('the variable rule inside a grant', () => {
       { id: 'vk_1', place: 'org', name: 'Stripe dot', ref: 'vault://org.stripe.prod', kind: 'env' },
       { id: 'vk_2', place: 'org', name: 'Stripe under', ref: 'vault://org.stripe_prod', kind: 'env' },
     ] })
-    const r = await grantSession('s1', [], [], ['vk_1', 'vk_2'])
+    const r = await grantSession('s1', [], [], ['vk_1', 'vk_2'], GID)
     expect(r).toEqual({ ok: false, code: 'grant-env-clash', env: 'VAULT_ORG__STRIPE_PROD', names: ['Stripe dot', 'Stripe under'] })
     expect(grantOf('s1')).toBeNull()
   })
@@ -128,7 +138,7 @@ describe('the variable rule inside a grant', () => {
       { id: 'vk_o', place: 'org', name: 'db', ref: 'vault://org.db', kind: 'env' },
       { id: 'vk_w', place: 'ws', name: 'db', ref: 'vault://ws.db', kind: 'env' },
     ] })
-    const r = await grantSession('s1', [], [], ['vk_o', 'vk_w'])
+    const r = await grantSession('s1', [], [], ['vk_o', 'vk_w'], GID)
     expect(r.ok && r.grant.remote.map(x => x.env)).toEqual(['VAULT_ORG__DB', 'VAULT_WS__DB'])
   })
 })
@@ -179,7 +189,7 @@ describe('a lock or a revoke while the Cloud is being asked wins', () => {
   test('lock during the call: refused, nothing stored, and reopening the vault finds no grant', async () => {
     const p = (await createItem({ kind: 'api-key', name: 'Mine', fields: { value: 'sk-MARKER-8' } })).meta
     const cloud = slowCloud([ORG])
-    const pending = grantSession('s1', [p.id], [], ['vk_example_org'])
+    const pending = grantSession('s1', [p.id], [], ['vk_example_org'], GID)
     await cloud.asked
     lockVault('user')
     cloud.answer()
@@ -193,7 +203,7 @@ describe('a lock or a revoke while the Cloud is being asked wins', () => {
     for (const earlier of [true, false]) {
       if (earlier) await grantSession('s1', [p.id], [])
       const cloud = slowCloud([ORG])
-      const pending = grantSession('s1', [p.id], [], ['vk_example_org'])
+      const pending = grantSession('s1', [p.id], [], ['vk_example_org'], GID)
       await cloud.asked
       expect(revokeGrant('s1')).toBe(earlier)
       cloud.answer()
@@ -204,7 +214,7 @@ describe('a lock or a revoke while the Cloud is being asked wins', () => {
   test('revoking ANOTHER session does not interrupt, and a grant made after a revoke works', async () => {
     revokeGrant('s1')
     const cloud = slowCloud([ORG])
-    const pending = grantSession('s1', [], [], ['vk_example_org'])
+    const pending = grantSession('s1', [], [], ['vk_example_org'], GID)
     await cloud.asked
     revokeGrant('s2')
     cloud.answer()
@@ -213,13 +223,13 @@ describe('a lock or a revoke while the Cloud is being asked wins', () => {
 })
 
 describe('what the hook is told', () => {
-  test('`personal-refs` lists personal references only — never a granted org/ws one', async () => {
+  test('`personal-refs` lists the personal references and, since M.2, the granted org/ws ones', async () => {
     becomeVaultHolder()
     fakeCloud({ ok: true, state: 'cloud', keys: [ORG, WS] })
     const p = (await createItem({ kind: 'api-key', name: 'Mine', fields: { value: 'sk-MARKER-10' } })).meta
-    expect((await grantSession('s1', [p.id], [], ['vk_example_org', 'vk_example_ws'])).ok).toBe(true)
+    expect((await grantSession('s1', [p.id], [], ['vk_example_org', 'vk_example_ws'], GID)).ok).toBe(true)
     const r = await handleVaultOp({ header: { op: 'personal-refs', managedId: 's1' } as never, body: null, emit() {}, closed: new Promise(() => {}) })
-    expect(r.reply).toEqual({ ok: true, refs: ['vault://mine', 'vault://me.mine'] })
+    expect(r.reply).toEqual({ ok: true, refs: ['vault://mine', 'vault://me.mine', 'vault://org.stripe-prod', 'vault://ws.db'] })
   })
 })
 

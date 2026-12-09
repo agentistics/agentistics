@@ -337,14 +337,21 @@ export async function handlePersonalHttp(c: PersonalHttpCtx): Promise<Response |
     const gids = Array.isArray(b.groupIds) ? b.groupIds.filter((x): x is string => typeof x === 'string' && GROUP_ID.test(x)).slice(0, 50) : []
     // CLOUD.COFRE §6: organization/workspace keys by Cloud id (`vk_…`), checked against `GET /v1/vault/names`.
     const rids = Array.isArray(b.remoteKeyIds) ? b.remoteKeyIds.filter((x): x is string => typeof x === 'string' && /^vk_[A-Za-z0-9_-]{1,64}$/.test(x)).slice(0, 100) : []
+    // M.2 (§6): the remote half is the grant the person made IN THE CLOUD, under the account's step-up
+    // (`POST /v1/vault/grants`); this route only records its id. No id → nothing remote is granted.
+    const cloudGrantId = typeof b.remoteGrantId === 'string' && grants.CLOUD_GRANT_ID.test(b.remoteGrantId) ? b.remoteGrantId : null
     if (!sid || (ids.length === 0 && gids.length === 0 && rids.length === 0)) return reply(bad())
+    if (rids.length > 0 && !cloudGrantId) return reply(fail('remote-grant-required', 'Organization and workspace keys are granted in Agentistics Cloud, with your account confirmation. Nothing was granted.', 'Chaves da organização e do workspace são liberadas na Agentistics Cloud, com a confirmação da sua conta. Nada foi liberado.'))
     // Per secret: any chosen secret with "Sempre confirmar" ON (the default) asks Hello/biometrics. A remote key
-    // always asks it here (M.1): the Cloud's own step-up for the grant arrives with M.2.
+    // asks nothing more here: the Cloud's step-up made its grant, and a grant id opens only what the Cloud
+    // bound to this machine and this session.
     const chosen = (await store.listItems()).filter(m => !m.deletedAt && (ids.includes(m.id) || (m.groupId !== null && gids.includes(m.groupId))))
-    const g = await step(chosen.some(needsConfirm) || rids.length > 0 ? 'personal-grant' : 'personal-grant-open', b, sid)
+    const g = await step(chosen.some(needsConfirm) ? 'personal-grant' : 'personal-grant-open', b, sid)
     if (!g.ok) return reply(g)
-    const r = await grants.grantSession(sid, ids, gids, rids)
+    const r = await grants.grantSession(sid, ids, gids, rids, cloudGrantId)
     if (!r.ok) {
+      if (r.code === 'remote-grant-required') return reply(fail('remote-grant-required', 'Organization and workspace keys are granted in Agentistics Cloud, with your account confirmation. Nothing was granted.', 'Chaves da organização e do workspace são liberadas na Agentistics Cloud, com a confirmação da sua conta. Nada foi liberado.'))
+      if (r.code === 'grant-superseded') return reply(fail('grant-superseded', 'A newer grant for this session was started meanwhile; that one counts. Nothing was changed by this one.', 'Uma liberação mais nova para esta sessão começou enquanto isso; vale a mais nova. Esta não mudou nada.'))
       if (r.code === 'grant-env-clash') return reply({ ...fail('grant-env-clash', `"${r.names[0]}" and "${r.names[1]}" would both become ${r.env} in the session. Grant one of them.`, `"${r.names[0]}" e "${r.names[1]}" virariam a mesma variável ${r.env} na sessão. Libere só uma delas.`), env: r.env, names: r.names })
       if (r.code === 'grant-interrupted') return reply(fail('grant-interrupted', 'The vault was locked or this session\'s access was revoked while the grant was being made. Nothing was granted.', 'O cofre foi trancado ou o acesso desta sessão foi revogado enquanto a liberação era feita. Nada foi liberado.'))
       if (r.code === 'remote-unavailable') return reply(fail('remote-unavailable', 'The organization keys could not be read right now. Nothing was granted; try again.', 'Não foi possível ler as chaves da organização agora. Nada foi liberado; tente de novo.'))

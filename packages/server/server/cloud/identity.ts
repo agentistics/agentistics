@@ -147,8 +147,23 @@ export function publicIdentity(identity: MachineIdentity) {
   }
 }
 
+/**
+ * (CLOUD.COFRE §6) Who must hear that the pairing CHANGED — signed out, removed, or replaced by another one.
+ * The vault's organization/workspace leases listen: signing out of the Cloud cuts them (a personal vault
+ * lock does not). Called after the file is written or removed; a listener that throws is ignored.
+ */
+const credentialListeners = new Set<(change: 'saved' | 'removed') => void>()
+export function onCredentialChange(cb: (change: 'saved' | 'removed') => void): () => void {
+  credentialListeners.add(cb)
+  return () => { credentialListeners.delete(cb) }
+}
+function credentialChanged(change: 'saved' | 'removed'): void {
+  for (const cb of [...credentialListeners]) { try { cb(change) } catch { /* a listener never stops the pairing */ } }
+}
+
 export async function saveCredential(store: SealedStore, credential: Omit<StoredCredential, 'version'>): Promise<void> {
   await writeSealed(store, CREDENTIAL_FILE, CREDENTIAL_PURPOSE, { version: 1, ...credential })
+  credentialChanged('saved')
 }
 
 /** `null` = not paired. A file that exists and cannot be opened THROWS: it is never read as "not paired". */
@@ -163,5 +178,5 @@ export async function loadCredential(store: SealedStore): Promise<StoredCredenti
 
 /** Removes the credential (the identity keys stay, per the contract). Needs no key; idempotent. */
 export async function removeCredential(store: SealedStore): Promise<void> {
-  await store.remove(CREDENTIAL_FILE)
+  try { await store.remove(CREDENTIAL_FILE) } finally { credentialChanged('removed') }
 }
