@@ -53,6 +53,13 @@ describe('sanitize', () => {
     expect(sanitizeCloudSlot({ basename: 'app' })).toEqual({})
     expect(sanitizeCloudSlot({ basename: '/app/' })).toEqual({})
   })
+  test('an array is never a component or a function', () => {
+    const arr = [() => null]
+    expect(sanitizeCloudSlot({ PageBanner: arr, AsideFoot: arr, FilterExtra: arr, keepArea: arr })).toEqual({})
+    const comp = { $$typeof: Symbol.for('react.memo'), type: () => null }
+    expect(Object.keys(sanitizeCloudSlot({ PageBanner: comp, AsideFoot: comp, FilterExtra: comp })).sort())
+      .toEqual(['AsideFoot', 'FilterExtra', 'PageBanner'])
+  })
 })
 
 describe('areas', () => {

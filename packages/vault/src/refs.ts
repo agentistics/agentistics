@@ -67,6 +67,13 @@ const REMOTE_ID = /^vk_[A-Za-z0-9_-]{1,64}$/
 const REMOTE_REF = /^vault:\/\/(org|ws)\.([a-z0-9_.-]{1,100})$/
 
 /**
+ * A Cloud-written label reaches the model's briefing and the confirmation prompt: line breaks, other
+ * control characters, zero-width marks and bidi overrides/isolates become ONE space (never a new line).
+ */
+const UNSAFE_TEXT = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]+/g
+const plainText = (s: string): string => s.replace(UNSAFE_TEXT, ' ').replace(/ {2,}/g, ' ').trim()
+
+/**
  * The Cloud's answer → the entries this machine will offer. Total and strict: an entry whose id, place or
  * reference does not have the contract's shape, or whose reference names another place than `place`, is
  * DROPPED (never repaired); a repeated id keeps the first. Anything that is not the contract's object → [].
@@ -83,9 +90,9 @@ export function parseVaultNames(raw: unknown): RemoteVaultName[] {
     if (o.place !== 'org' && o.place !== 'ws') continue
     const m = typeof o.ref === 'string' ? REMOTE_REF.exec(o.ref) : null
     if (!m || m[1] !== o.place) continue
-    const name = typeof o.name === 'string' && o.name.trim() ? o.name.trim().slice(0, 120) : m[2]!
+    const name = (typeof o.name === 'string' ? plainText(o.name).slice(0, 120).trim() : '') || m[2]!
     seen.add(o.id)
-    out.push({ id: o.id, place: o.place, name, ref: o.ref as string, kind: typeof o.kind === 'string' ? o.kind.slice(0, 40) : 'env' })
+    out.push({ id: o.id, place: o.place, name, ref: o.ref as string, kind: typeof o.kind === 'string' ? plainText(o.kind).slice(0, 40).trim() || 'env' : 'env' })
   }
   return out
 }

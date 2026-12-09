@@ -91,7 +91,7 @@ export function sanitizeCloudSlot(raw: unknown): CloudSlot {
     const ok = k === 'basename' ? typeof v === 'string' && /^\/[^?#\s]*[^/?#\s]$/.test(v)
       : k === 'filterExtraWidth' ? typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1000
       : k === 'areas' || k === 'routes' || k === 'settings' ? Array.isArray(v)
-      : typeof v === 'function' || (typeof v === 'object' && (k === 'AsideFoot' || k === 'PageBanner' || k === 'FilterExtra'))
+      : typeof v === 'function' || (typeof v === 'object' && !Array.isArray(v) && (k === 'AsideFoot' || k === 'PageBanner' || k === 'FilterExtra'))
     if (ok) out[k] = v
   }
   return out as CloudSlot

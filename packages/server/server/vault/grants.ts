@@ -551,6 +551,8 @@ async function endCloudGrantOnce(grantId: string): Promise<void> {
   if (r === 'failed') return
   if (grantInUse(grantId)) return
   _pendingEnd.delete(grantId)
+  // Said once: the id leaves the retry set, so the sweep never asks again.
+  if (r === 'rejected') console.error('[vault] the Cloud refused to end a grant (final 4xx); it will not be retried')
   vaultAudit({ type: 'vault.remote-grant-end', name: grantId, purpose: r })
 }
 
@@ -892,9 +894,15 @@ export interface VaultCloudClient {
   names(): Promise<VaultNamesResult>
   /** `POST /v1/vault/use` for a session's grant (absent on a client that cannot: the use is `unavailable`). */
   use?(ask: { sessionId: string; grantId: string; keyId: string }): Promise<VaultUseResult>
-  /** `POST /v1/vault/grants/:id/end`: `ended` (204), `not-found` (404, already gone), `failed` (try again later). */
-  end?(grantId: string): Promise<'ended' | 'not-found' | 'failed'>
+  /**
+   * `POST /v1/vault/grants/:id/end`: `ended` (204), `not-found` (404, already gone), `rejected` (a final 4xx: the
+   * request itself is wrong, so asking again changes nothing), `failed` (try again later).
+   */
+  end?(grantId: string): Promise<'ended' | 'not-found' | 'rejected' | 'failed'>
 }
+
+/** A 4xx the Cloud will answer the same way every time (401 re-pairs, 408/425/429 are transient). */
+export const endIsFinal = (status: number): boolean => status >= 400 && status < 500 && ![401, 408, 425, 429].includes(status)
 
 /** The answer of one `GET /v1/vault/names` → the result. Pure: the status rules are tested without a network. */
 export function namesFromResponse(status: number, body: unknown): VaultNamesResult {
@@ -972,7 +980,7 @@ export function machineVaultCloud(deps: { fetch?: (req: Request) => Promise<Resp
       if (!p) return 'not-found'
       try {
         const res = await p.client.request(vaultGrantEndPath(grantId), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ reason: 'session_ended' }) })
-        return res.status === 204 ? 'ended' : res.status === 404 ? 'not-found' : 'failed'
+        return res.status === 204 ? 'ended' : res.status === 404 ? 'not-found' : endIsFinal(res.status) ? 'rejected' : 'failed'
       } catch (e) {
         return (await isPairingRequired(e)) ? 'not-found' : 'failed'
       }

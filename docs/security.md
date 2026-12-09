@@ -659,6 +659,12 @@ and Cloud `grantId`. Fetching a remote value (`POST /v1/vault/use`, HPKE, leases
 remote reference answers `use-unsupported`, and the Claude Code hook does not rewrite it — an ungranted
 `vault://org.x` gets nothing.
 
+A remote key's NAME and kind are written by whoever administers the organization or workspace, and they reach the
+model's briefing and the confirmation prompt. `parseVaultNames` therefore CLEANS them (it does not refuse the
+entry): line breaks, other control characters, zero-width marks and bidi overrides/isolates become one space, the
+result is trimmed, and a name left empty falls back to the key from the reference. One key is one briefing line.
+A grant's `/end` answered with a final 4xx (not 401/408/425/429) is settled and logged once, never retried.
+
 **What scrubbing is NOT:** containment. A process that holds the value can print it in pieces, encode
 it twice, hash it, or send it over the network; scrubbing stops the accidental exposure (a program
 printing its config, `env`, `curl -v`, an error that echoes a key), not a determined exfiltration. A

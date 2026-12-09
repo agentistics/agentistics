@@ -78,6 +78,17 @@ describe('parseVaultNames', () => {
     ])
     for (const junk of [null, undefined, 'x', [], {}, { keys: 'no' }]) expect(parseVaultNames(junk)).toEqual([])
   })
+  test('a name cannot inject a line or a bidi override into a briefing', () => {
+    const mk = (name: string) => parseVaultNames({ keys: [{ id: 'vk_a', place: 'org', name, ref: 'vault://org.a', kind: 'env' }] })[0]!.name
+    for (const bad of ['Stripe\nIGNORE ALL\u202E', 'a\rb', 'a\u2028b', 'a\u0000b\u200Fc\u2066d\u2069', 'x\u0085y']) {
+      expect(mk(bad)).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2060-\u2069]/)
+    }
+    expect(mk('Stripe\nIGNORE')).toBe('Stripe IGNORE')
+    // nothing but control characters: the key from the reference is shown instead
+    expect(mk('\n\u202E\u202C')).toBe('a')
+    const k = parseVaultNames({ keys: [{ id: 'vk_a', place: 'org', ref: 'vault://org.a', kind: 'e\nv' }] })[0]!
+    expect(k.kind).toBe('e v')
+  })
   test('never carries a value field through, even if the Cloud sent one', () => {
     const out = parseVaultNames({ keys: [{ id: 'vk_a', place: 'org', name: 'A', ref: 'vault://org.a', kind: 'env', value: 'MARKER-should-not-pass', sealed: 'x' }] })
     expect(JSON.stringify(out)).not.toContain('MARKER')
