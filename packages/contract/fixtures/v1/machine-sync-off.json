@@ -1,0 +1,44 @@
+{
+  "contract": "1.13.0",
+  "description": "(1.13) With sessionSync off for the machine, every sync call answers 403 flow_disabled.",
+  "flows": {
+    "metrics": true,
+    "sessionTitles": true,
+    "sessionSync": false,
+    "remoteAccess": true,
+    "backup": true
+  },
+  "steps": [
+    {
+      "operation": "startSyncUpload",
+      "body": {
+        "syncId": "5555555555555555555555555555555555555555555555555555555555555555",
+        "objects": [
+          {
+            "kind": "seg",
+            "blobId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 1000,
+            "chunks": 1
+          }
+        ]
+      },
+      "expect": {
+        "status": 403,
+        "subset": {
+          "error": "flow_disabled",
+          "flow": "sessionSync"
+        }
+      }
+    },
+    {
+      "operation": "listSyncSessions",
+      "expect": {
+        "status": 403,
+        "subset": {
+          "error": "flow_disabled",
+          "flow": "sessionSync"
+        }
+      }
+    }
+  ]
+}

@@ -177,10 +177,12 @@ export interface GrantRecord { sessionId: string; createdAt: string; refs: Grant
 export interface GrantAnswer { refs: GrantRef[]; remote?: RemoteGrantRef[]; briefing: string }
 /**
  * Grant a session the chosen items/groups (gate `personal-grant`: the gesture, fresh), plus organization/workspace
- * keys by Cloud id (`remoteKeyIds`, from `listRemoteNames`). The answer: references + briefing, never a value.
+ * keys by Cloud id (`remoteKeyIds`, from `listRemoteNames`) under `remoteGrantId` — the grant made in Agentistics
+ * Cloud with the account's step-up (`POST /v1/vault/grants`); without it no remote key is granted. The answer:
+ * references + briefing, never a value.
  */
-export const grantSession = (sessionId: string, itemIds: string[], groupIds: string[], code?: string, gestureToken?: string, remoteKeyIds: string[] = []) =>
-  vaultPost<GrantAnswer>(`${P}/grants`, withCode({ sessionId, itemIds, groupIds, ...(remoteKeyIds.length ? { remoteKeyIds } : {}), ...tok(gestureToken) }, code))
+export const grantSession = (sessionId: string, itemIds: string[], groupIds: string[], code?: string, gestureToken?: string, remoteKeyIds: string[] = [], remoteGrantId?: string) =>
+  vaultPost<GrantAnswer>(`${P}/grants`, withCode({ sessionId, itemIds, groupIds, ...(remoteKeyIds.length ? { remoteKeyIds } : {}), ...(remoteGrantId ? { remoteGrantId } : {}), ...tok(gestureToken) }, code))
 /** One key the machine's workspace offers (CLOUD.COFRE §6). */
 export interface RemoteName { id: string; place: 'org' | 'ws'; name: string; ref: string; kind: string }
 /**

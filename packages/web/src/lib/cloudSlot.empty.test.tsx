@@ -13,6 +13,7 @@ import { versionedAsset } from './brand'
 import { AreaTree } from '../components/nav/AreaTree'
 import { FiltersBar } from '../components/FiltersBar'
 import { SessionLine } from '../components/nav/SessionLine'
+import { hostPageBanner } from '../components/CloudSlotParts'
 
 const root = globalThis as unknown as { window?: unknown }
 const had = root.window
@@ -34,6 +35,12 @@ describe('no host slot: the app is unchanged', () => {
     expect(JSON.stringify(SETTINGS_SECTIONS)).toMatchSnapshot()
     const viewers = [{}, { localChat: false, localShell: false }, { nativeRuntime: true }, { localChat: true, localShell: true, nativeRuntime: false }]
     expect(JSON.stringify(viewers.map(v => visibleSettingsSections(v).map(s => s.id)))).toMatchSnapshot()
+  })
+  test('no page banner: the panel above the page frame gets nothing', () => {
+    for (const p of ['/', '/sessions', '/vault', '/settings/preferences']) {
+      expect(hostPageBanner('pt', p)).toBeNull()
+      expect(renderToStaticMarkup(<main>{hostPageBanner('en', p)}<div /></main>)).toBe('<main><div></div></main>')
+    }
   })
   test('asset paths', () => {
     expect(['/logo.png', '/icons/icon-192.png', 'relative.png'].map(versionedAsset)).toMatchSnapshot()

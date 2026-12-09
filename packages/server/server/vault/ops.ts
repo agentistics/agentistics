@@ -24,7 +24,7 @@ import { join } from 'node:path'
 import { HARNESS_ORDER, type HarnessId } from '@agentistics/core'
 import type { SealedStore } from '../cloud/identity'
 import { noteFreshSpawn } from '../sessions/harness-spawnable'
-import { grantOf, grantedRef, scrubFor, scrubWithinLimit, useRef } from './grants'
+import { grantedRef, hookRefs, scrubFor, scrubWithinLimit, scrubsSession, useRef } from './grants'
 import { buildVaultBundle, stageBundleRestore } from './bundle-io'
 import {
   VaultRefusalError, addPassphraseWrapper, destroyVault, initSentence, rekeyVault, scopeOfPurpose, scrubFile, setupCodeCommand, setupCodeTtyRefusal, type ProtectorId,
@@ -363,17 +363,16 @@ const sessionIdOf = (h: Record<string, unknown>) => (typeof h.managedId === 'str
 
 async function opPersonalRefs(h: Record<string, unknown>): Promise<OpResult> {
   const sid = sessionIdOf(h)
-  const g = sid ? grantOf(sid) : null
-  // The hook rewrites exactly these: each personal ref and its `vault://me.` alias. Org/workspace refs are not
-  // here until their value can be fetched (M.2): an ungranted or not-yet-usable `vault://org.x` is left as typed.
-  return { reply: { ok: true, refs: g ? g.refs.flatMap(r => r.alias ? [r.ref, r.alias] : [r.ref]) : [] } }
+  // The hook rewrites exactly these: each personal ref and its `vault://me.` alias, and each organization/workspace
+  // ref granted with a Cloud grant (CLOUD.COFRE §6). An ungranted or refused `vault://org.x` is left as typed.
+  return { reply: { ok: true, refs: sid ? hookRefs(sid) : [] } }
 }
 async function opPersonalRef(h: Record<string, unknown>): Promise<OpResult> {
   const sid = sessionIdOf(h)
   if (!sid || typeof h.ref !== 'string') return bad()
-  const r = await useRef(sid, h.ref, { command: typeof h.command === 'string' ? h.command : null, harness: typeof h.harness === 'string' ? h.harness : 'unknown', callId: typeof h.callId === 'string' ? h.callId : undefined })
+  const r = await useRef(sid, h.ref, { command: typeof h.command === 'string' ? h.command : null, harness: typeof h.harness === 'string' ? h.harness : 'unknown', callId: typeof h.callId === 'string' ? h.callId : undefined, sink: 'process' })
   if (!r.ok) {
-    const sentences: Record<string, [string, string]> = { 'not-granted': ['Este segredo não foi liberado para esta sessão.', 'This secret was not granted to this session.'], 'secret-gone': ['Este segredo não existe mais no cofre.', 'This secret no longer exists in the vault.'], 'use-pending': ['A confirmação do uso ainda está pendente.', 'Use confirmation is still pending.'], 'use-busy': ['Há confirmações demais pendentes.', 'Too many use confirmations are pending.'], 'use-denied': ['O uso foi negado.', 'Use was denied.'], 'vault-locked': ['O cofre está trancado.', 'The vault is locked.'] }
+    const sentences: Record<string, [string, string]> = { 'not-granted': ['Este segredo não foi liberado para esta sessão.', 'This secret was not granted to this session.'], 'secret-gone': ['Este segredo não existe mais no cofre.', 'This secret no longer exists in the vault.'], 'use-pending': ['A confirmação do uso ainda está pendente.', 'Use confirmation is still pending.'], 'use-busy': ['Há confirmações demais pendentes.', 'Too many use confirmations are pending.'], 'use-denied': ['O uso foi negado.', 'Use was denied.'], 'vault-locked': ['O cofre está trancado.', 'The vault is locked.'], 'use-unsupported': ['Esta chave ainda não pode ser usada nesta máquina.', 'This key cannot be used on this machine yet.'], 'remote-revoked': ['O acesso a esta chave foi retirado. Peça uma nova liberação.', 'Access to this key was taken back. Ask for a new grant.'], 'remote-unavailable': ['Não foi possível buscar esta chave na Cloud agora. Tente de novo.', 'This key could not be fetched from the Cloud right now. Try again.'] }
     const s = sentences[r.code] ?? sentences['use-pending']!
     return { reply: refused(r.code, vaultLang() === 'pt' ? s[0] : s[1]) }
   }
@@ -383,7 +382,7 @@ async function opPersonalScrub(h: Record<string, unknown>): Promise<OpResult> {
   const sid = sessionIdOf(h)
   if (!sid || typeof h.text !== 'string' || h.text.length > 4 * 1024 * 1024) return bad()
   // Only a session with a grant is counted or limited: one that never had a secret has nothing to hold back (§3.11-B exception).
-  if (grantOf(sid) && !scrubWithinLimit(sid)) {
+  if (scrubsSession(sid) && !scrubWithinLimit(sid)) {
     // §3.6: over the limit the WHOLE output is replaced by the sentence — an answer that is ok, never an error (a hook treats an error as "pass the output through").
     vaultAudit({ type: 'vault.personal-reveal-refused', purpose: 'scrub-limit' })
     return { reply: { ok: true, changed: true, text: JSON.stringify(vaultLang() === 'pt' ? '«saída retida pelo cofre: limite»' : '«output held back by the vault: limit»') } }

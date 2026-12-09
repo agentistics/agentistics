@@ -13,7 +13,8 @@ import {
 import { APP_AREAS, areaOfPath, composeAreas, type Area } from './appAreas'
 import { SETTINGS_SECTIONS, visibleSettingsSections } from './settingsSections'
 import { versionedAsset } from './brand'
-import { AsideFootBlock, gated, hostRoutes, hostSettingsRoutes, routerProps } from '../components/CloudSlotParts'
+import { AsideFootBlock, gated, hostPageBanner, hostRoutes, hostSettingsRoutes, routerProps } from '../components/CloudSlotParts'
+import { Banner } from '../components/cloud/CloudBanners'
 import { FiltersBar } from '../components/FiltersBar'
 import { SessionLine } from '../components/nav/SessionLine'
 import { AreaTree } from '../components/nav/AreaTree'
@@ -188,6 +189,34 @@ describe('chrome', () => {
     expect(local).not.toContain('data-host-foot')
     fillCloudSlot(fake())
     expect(renderToStaticMarkup(<AsideFootBlock lang="en" collapsed />)).toBe('<div data-host-foot="true">en:true</div>')
+  })
+})
+
+describe('page banner', () => {
+  const PageBanner: NonNullable<CloudSlot['PageBanner']> = ({ lang, pathname }) => <div data-host-banner>{lang}:{pathname}</div>
+
+  test('the sanitizer keeps a component and drops anything else', () => {
+    expect(sanitizeCloudSlot({ PageBanner }).PageBanner).toBe(PageBanner)
+    expect(sanitizeCloudSlot({ PageBanner: 'text' })).toEqual({})
+  })
+  test('a filled slot draws it with the language and the path', () => {
+    expect(fillCloudSlot(fake({ PageBanner }))).toBe(true)
+    expect(renderToStaticMarkup(<>{hostPageBanner('en', '/costs')}</>)).toBe('<div data-host-banner="true">en:/costs</div>')
+    resetCloudSlotForTests()
+    expect(hostPageBanner('en', '/costs')).toBeNull()
+  })
+  test('the layout asks for it right above the page frame, sessions workspace included', async () => {
+    const app = await Bun.file(new URL('../App.tsx', import.meta.url)).text()
+    expect(app).toMatch(/\n\s*\{hostPageBanner\(lang === 'pt' \? 'pt' : 'en', location\.pathname\)\}\n\s*<PageRouteFrame /)
+  })
+  test('the app\'s own Cloud banner is there for the host, with the machine kind', () => {
+    const prev = (globalThis as unknown as { window?: unknown }).window
+    ;(globalThis as unknown as { window?: unknown }).window = { innerWidth: 1440, matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }), addEventListener() {}, removeEventListener() {} }
+    try {
+      const html = renderToStaticMarkup(<Banner kind="machine" tone="#f59e0b" icon={null} title="T." text="body" actions={[]} />)
+      expect(html).toContain('data-cloud-banner="machine"')
+      expect(html).toContain('body')
+    } finally { (globalThis as unknown as { window?: unknown }).window = prev }
   })
 })
 

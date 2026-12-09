@@ -8,7 +8,17 @@
 # key's rotation; 1.5 adds login = pairing — a pushed authorization request with PKCE whose code is
 # redirected to the machine's loopback listener, the `authorization_code` grant, `os`, the plan in the
 # machine's record and the "new computer connected" notice; 1.6 lets a machine read its owner's account
-# and computers and read and switch its OWN consent switches; 1.7 marks a test of a recovery passkey). Browser routes (sign-in, `/authorize`, the
+# and computers and read and switch its OWN consent switches; 1.7 marks a test of a recovery passkey; 1.8
+# adds the plan's term to the account and the plan warnings to the feed;
+# 1.9 adds the machine leg of the tunnel, `GET /v1/machine/tunnel`; 1.10 adds the plan catalog — `max`, `plus`,
+# `enterprise` in the open plan set, each plan's terms in `x-agentistics-constants.plans` and the storage add-on; 1.11 moves the
+# tunnel to 1.1 — the capacity directory's fields on `capacity` and the content-free `audit` frame, `x-agentistics-constants.tunnel.capacity`
+# / `.audit` — for the runner through the relay, 04-runner.md 0.2; 1.12 adds `POST /v1/machine/attention`, "a session needs you",
+# which the Cloud turns into a content-free Web Push to the owner's browsers, 02-tunnel.md T5; 1.13 adds the synced session
+# history, `/v1/machine/sync/*`, 03-session-sync.md 0.2; 1.14 adds its retention: the grouped warnings `history_recovery` /
+# `history_deletion` in the feed and `402 upgrade_required` on writing a session past the Free window; 1.15 describes `402 budget_exceeded`,
+# a budget of the organization refusing a backup or a synced object, with its figures only for who may read that level; 1.16 adds two OPTIONAL fields to `MachineAccount`, `capabilities` and `recoveryPendingUntil`, absent = an older server = today's behaviour; 1.17 adds the shared vault's delivery, `POST /v1/vault/use`:
+# `{grantId, keyId}` → the value sealed (HPKE) to the machine's envelope key, and the tunnel frame `vault.revoked`; 1.18 adds `GET /v1/vault/names`, what the machine's person may grant in its workspace, by id and name, never a value; 1.19 adds `POST /v1/vault/grants/{grantId}/end`, the machine saying that a granted session is over, and `403 grant_ended` on `use` after it). Browser routes (sign-in, `/authorize`, the
 # pairing approval screen, the consent switches of another computer, removing a computer, API tokens, approving a recovery passkey) are the Cloud's
 # own product surface and are NOT part of this contract; the loopback redirect's SHAPE is (fixture
 # `pairing-callback.json`), because the machine's listener checks it. The relay (`/v1/prf-relay/*`) is: the static keys page calls it, with no credentials.
@@ -27,7 +37,7 @@
 openapi: 3.1.0
 info:
   title: Agentistics machine contract
-  version: 1.7.0
+  version: 1.19.0
   description: |
     Machine ↔ Agentistics Cloud. All paths are relative to the Cloud's public URL (the `cloudUrl`
     the machine was paired against). A DPoP proof's `htu` is that public URL plus the path, without
@@ -39,7 +49,94 @@ info:
   license:
     name: Same licence as the public agentistics repository
 x-agentistics-constants:
-  contractVersion: 1.7.0
+  contractVersion: 1.19.0
+  # 1.17 (CV.4, docs/plans/2026-12-07-cofre-org-workspaces.md §6): the organization and workspace vault. A grant is
+  # made by the person in the browser under step-up; the machine learns its `grantId` and asks by ids, never by name.
+  # The value comes back sealed with HPKE (RFC 9180, base mode) to the X25519 `envelope_key` of the pairing:
+  # `info` = the string below; `aad` = the UTF-8 JSON array of the fields in `aadFields`, in that order, as
+  # `[workspaceId, machineId, sessionId, grantId, keyId, version, expiresAt]`. The machine keeps the value in memory
+  # until `expiresAt` at the latest, and drops it at once on the tunnel frame `vault.revoked {grantId, keyId, reason}`.
+  vault:
+    usePath: /v1/vault/use
+    namesPath: /v1/vault/names
+    endPath: /v1/vault/grants/{grantId}/end
+    leaseS: 3600
+    hpke: { kem: 32, kdf: 1, aead: 1, info: agentistics-vault-use-v1 }
+    aadFields: [workspaceId, machineId, sessionId, grantId, keyId, version, expiresAt]
+    revokeReasons: [grant_revoked, access_lost, machine_gone, not_released, key_deleted, release_changed, value_changed]
+  # 1.13 (03-session-sync.md 0.2.0): the synced session history. Every route needs the `sessionSync` switch.
+  # Sizes are PLAINTEXT; an object of `size` bytes has max(1, ceil(size / chunkBytes)) chunks, each stored as
+  # its plaintext plus tagBytes. One quota with the backup (`plans.*.backupQuotaBytes`). Ids are lower-case hex.
+  sync:
+    idPattern: ^[0-9a-f]{64}$
+    objectKinds: [seg, blob, manifest, card]
+    maxObjectBytes: { seg: 1048576, blob: 67108864, manifest: 8388608, card: 8192 }
+    chunkBytes: 4194304
+    tagBytes: 16
+    maxWrapBytes: 4096
+    maxUploadObjects: 256
+    maxDownloadObjects: 256
+    maxHeadObjects: 20000
+    pageSize: 200
+    maxPageSize: 500
+    maxVersions: 1000
+    maxBodyBytes: { dek: 8192, uploads: 65536, head: 2097152, downloads: 32768 }
+    urlExpiresInS: 900
+    pendingUploadExpiresInH: 6
+    purgeWithinDays: 30
+    rateLimits: { headPerMinute: 60, uploadsPerMinute: 600, readPer15Min: 600, deletePerHour: 120 }
+  # 1.12 (V1V.9, 02-tunnel.md T5): "a session needs you". The machine sends an opaque session reference it
+  # chose (never a title, a text or a path) and optionally why; the Cloud sends its owner's browsers a Web Push
+  # (RFC 8291 aes128gcm, VAPID) whose decrypted payload is `{v, t, m, s, r?}`: `t` = `kind`, `m` the machine's
+  # id, `s` the reference, `r` the reason. The browser asks the machine for the rest through the tunnel.
+  # Every plan, Go included. The same (machine, session) within `dedupS` is answered `deduplicated` and not sent.
+  push:
+    attentionPath: /v1/machine/attention
+    sessionPattern: ^[A-Za-z0-9_-]{8,64}$
+    reasons: [question, approval, done]
+    dedupS: 60
+    ttlS: 600
+    payloadVersion: 1
+    kind: attention
+  # 1.9: the machine leg of the tunnel (02-tunnel.md 1.0.0; the frames themselves are that document's).
+  # 1.11: tunnel 1.1 (02-tunnel.md §3.1b, §3.3; 04-runner.md 0.2). A machine sends the 1.1 fields and frames
+  # only when `welcome.contract` is 1.1.0 or newer: a 1.0 Cloud refuses an unknown field (4400).
+  tunnel:
+    path: /v1/machine/tunnel
+    versionHeader: agentistics-tunnel
+    contract: 1.1.0
+    min: 1.0.0
+    maxFrameBytes: 262144
+    heartbeatS: 20
+    drainAtS: 3300
+    drainGraceS: 300
+    helloTimeoutS: 10
+    presenceGraceS: 8
+    idleChannelS: 900
+    flowWindow: 64
+    maxChannelsPerViewer: 8
+    maxChannelsPerMachine: 32
+    maxOpensPerMinute: 30
+    chPattern: ^[A-Za-z0-9_-]{22}$
+    maxHandshakeBytes: 16384
+    maxPlaintextBytes: 192512
+    closeCodes: { protocolError: 4400, unauthorized: 4401, notAllowed: 4403, idle: 4408, upgradeRequired: 4426, rateLimited: 4429, draining: 4503, internal: 4500 }
+    refuseCodes: [not_approved, consent_required, busy, remote_access_off, upgrade_required]
+    cloudRefuseCodes: [machine_unavailable, remote_access_off, busy, rate_limited]
+    closeChannelCodes: [bye, integrity, idle, rekey, revoked]
+    # (1.11) Optional on `capacity`: installed harness ids, known projects as base64url HMAC-SHA256 under the
+    # person's project salt (never a name or a path), and the machine's "Accept sessions requested from afar".
+    capacity:
+      harnessPattern: ^[a-z0-9][a-z0-9-]{0,31}$
+      maxHarnesses: 16
+      projectHashPattern: ^[A-Za-z0-9_-]{43}$
+      maxProjects: 512
+    # (1.11) `audit {ch, event, outcome, code?, harness?}`, machine → Cloud, never relayed. `code` iff refused.
+    audit:
+      events: [session.open]
+      outcomes: [opened, refused]
+      sessionOpenRefuseCodes: [remote_sessions_off, unknown_project, harness_missing, busy, invalid, not_allowed]
+      maxPerMinute: 30
   clientId: agentop
   deviceCodeGrant: urn:ietf:params:oauth:grant-type:device_code
   # 1.5: login = pairing (docs/plans/2026-11-28-pv9-entrar-pelo-app.md §2–§3). The client opens
@@ -63,9 +160,19 @@ x-agentistics-constants:
   osValues: [linux, macos, windows, wsl, other]
   pairingModes: [device, loopback]
   # 1.5: what a plan keeps (the copy promises "up to N days or the quota, whichever comes first").
+  # 1.10: the whole catalog (services/cloud/src/billing/catalog.ts). `name` is what the screen says (`free`
+  # is "Go"). On a `perSeat` plan `backupQuotaBytes` and `runnerSlots` are per person, from `minSeats`, and
+  # the runner slots are one pool for the team (a person takes at most half). Paid plans keep backups while
+  # active, with `backupDaily` + `backupMonthly` versions. `runnerSlots` are simultaneous sessions: there is
+  # no hour limit. The add-on adds `storageAddonBytes` to the quota per unit. A machine reads its own
+  # workspace's quota in `usage.quotaBytes`; these are for the copy.
   plans:
-    free: { backupQuotaBytes: 2147483648, backupActiveDays: 15, backupRecoverableDays: 15 }
-    pro: { backupQuotaBytes: 21474836480, backupDaily: 30, backupMonthly: 12 }
+    free: { name: Go, perSeat: false, minSeats: 1, backupQuotaBytes: 2147483648, backupActiveDays: 15, backupRecoverableDays: 15, runnerSlots: 0, storageAddon: false }
+    pro: { name: Pro, perSeat: false, minSeats: 1, backupQuotaBytes: 21474836480, backupDaily: 30, backupMonthly: 12, runnerSlots: 2, storageAddon: true }
+    max: { name: Max, perSeat: false, minSeats: 1, backupQuotaBytes: 107374182400, backupDaily: 30, backupMonthly: 12, runnerSlots: 6, storageAddon: true }
+    plus: { name: Plus, perSeat: true, minSeats: 3, backupQuotaBytes: 21474836480, backupDaily: 30, backupMonthly: 12, runnerSlots: 2, storageAddon: true }
+    enterprise: { name: Enterprise, perSeat: true, minSeats: 1, backupQuotaBytes: 21474836480, backupDaily: 30, backupMonthly: 12, runnerSlots: 2, storageAddon: true }
+  storageAddonBytes: 53687091200
   dpop:
     header: DPoP
     typ: dpop+jwt
@@ -181,6 +288,52 @@ components:
       schema: { type: string }
 
   schemas:
+    VaultNames:
+      type: object
+      additionalProperties: false
+      required: [keys]
+      properties:
+        keys:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, place, name, ref, envKey, kind]
+            properties:
+              id: { description: 'What a grant and `use` name the key by.', type: string, pattern: '^vk_[A-Za-z0-9_-]{1,64}$' }
+              place: { type: string, enum: [org, ws] }
+              name: { type: string }
+              ref: { description: 'How a session names it. Never the key: a grant holds the id.', type: string, pattern: '^vault://(org|ws)\.[a-z0-9_.-]{1,100}$' }
+              envKey: { type: string, pattern: '^VAULT_(ORG|WS)__[A-Z0-9_]*$' }
+              kind: { description: 'Open set.', type: string }
+    VaultUseRequest:
+      type: object
+      required: [grantId, keyId]
+      properties:
+        grantId: { type: string, pattern: '^vgr_[0-9a-f]{32}$' }
+        keyId: { type: string, pattern: '^vk_[A-Za-z0-9_-]{1,64}$' }
+    VaultEndRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, const: session_ended }
+    VaultDelivery:
+      type: object
+      additionalProperties: false
+      required: [grantId, keyId, version, expiresAt, sealed]
+      properties:
+        grantId: { type: string }
+        keyId: { type: string }
+        version: { type: integer, minimum: 1 }
+        expiresAt: { $ref: '#/components/schemas/IsoOut' }
+        sealed:
+          type: object
+          additionalProperties: false
+          required: [enc, ct]
+          properties:
+            enc: { description: 'The ephemeral public key, base64 of 32 raw bytes.', type: string, pattern: '^[A-Za-z0-9+/]{43}=$' }
+            ct: { description: 'Ciphertext followed by the 16-byte tag, base64.', type: string, pattern: '^[A-Za-z0-9+/]+={0,2}$' }
+
     # ── shared ────────────────────────────────────────────────────────────────────────────
     Iso:
       type: string
@@ -208,7 +361,7 @@ components:
       type: string
       enum: [linux, macos, windows, wsl, other]
     MachinePlan:
-      description: '(1.5) The workspace''s plan. `id` is an OPEN set (`free`, `pro`, …): show an unknown one by name. `backup` is null where the Cloud serves no backup.'
+      description: '(1.5) The workspace''s plan. `id` is an OPEN set (`free`, `pro`, `max`, `plus`, `enterprise`, …): show an unknown one by name. `backup` is null where the Cloud serves no backup.'
       type: object
       required: [id, backup]
       additionalProperties: false
@@ -266,18 +419,26 @@ components:
       additionalProperties: false
       properties:
         error: { type: string, pattern: '^[a-z_]+$' }
-        field: { type: string, description: 'invalid_body / invalid_query / invalid_session / content_not_accepted: the offending key' }
+        field: { type: string, description: 'invalid_body (1.12: also announceAttention) / invalid_query / invalid_session / content_not_accepted: the offending key' }
         index: { type: integer, minimum: 0, description: 'invalid_session / content_not_accepted: the session index' }
         maxBatch: { type: integer, minimum: 1, description: batch_too_large }
         flow: { type: string, description: 'flow_disabled, browser_required (1.6): the switch' }
         manageUrl: { type: string, pattern: '^https?://[^ ]+$', description: 'browser_required (1.6): the browser page; open it as given' }
-        reason: { type: string, description: 'flow_disabled, quota_exceeded, upgrade_required: a sentence to show the person' }
+        reason: { type: string, description: 'flow_disabled, quota_exceeded, upgrade_required, budget_exceeded (1.15): a sentence to show the person' }
+        min: { type: string, pattern: '^[0-9]+\.[0-9]+\.[0-9]+$', description: 'upgrade_required (1.9): the lowest contract the Cloud accepts' }
         requestId: { type: string, description: internal }
-        missing: { type: array, items: { type: string }, description: 'missing_parts: parts not uploaded (the first 100)' }
+        missing: { type: array, items: { type: string }, description: 'missing_parts: parts not uploaded; missing_objects / object_not_found (1.13): object ids (the first 100)' }
         quotaBytes: { type: integer, minimum: 0, description: quota_exceeded }
         usedBytes: { type: integer, minimum: 0, description: quota_exceeded }
+        unit: { type: string, description: 'budget_exceeded (1.15): what is limited (`storage.bytes`); open set' }
+        level: { type: string, description: 'budget_exceeded (1.15): the level that is full, `person`, `workspace` or `org` (whom to ask); open set' }
+        by: { type: string, description: 'budget_exceeded (1.15): who set the number, a level or `plan`; open set' }
+        limit: { type: integer, minimum: 0, description: 'budget_exceeded (1.15): the number of that level; absent when the machine''s owner may not read the level' }
+        used: { type: integer, minimum: 0, description: 'budget_exceeded (1.15): what that level holds; absent with `limit`' }
         fingerprint: { $ref: '#/components/schemas/Fingerprint', description: 'already_set, key_moved, backup_key_changed (1.4): the key the person has now' }
         wrapVersion: { type: integer, minimum: 1, description: 'already_set / wrap_moved / key_moved: the current version' }
+        generation: { type: integer, minimum: 0, description: 'head_moved (1.13): the generation the session is at now' }
+        blobId: { $ref: '#/components/schemas/SyncId', description: 'too_large / object_mismatch (1.13): the object' }
 
     # ── pairing ───────────────────────────────────────────────────────────────────────────
     DeviceAuthorizationForm:
@@ -430,7 +591,7 @@ components:
     MachineAccount:
       description: The account of this machine's OWNER; never anyone else's.
       type: object
-      required: [email, emailMasked, plan, usage, signInMethods]
+      required: [email, emailMasked, plan, planDetail, usage, signInMethods]
       additionalProperties: false
       properties:
         email:
@@ -443,7 +604,8 @@ components:
           oneOf:
             - { type: 'null' }
             - { type: string, minLength: 3, maxLength: 320 }
-        plan: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$', description: 'OPEN set (`free`, `pro`, …).' }
+        plan: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$', description: 'OPEN set (`free`, `pro`, `max`, `plus`, `enterprise`, …). The effective plan; equals `planDetail.id`.' }
+        planDetail: { $ref: '#/components/schemas/PlanDetail' }
         usage:
           description: The workspace's backup storage (as in `plan.backup` of `GET /v1/machine`); null where the Cloud serves no backup.
           oneOf:
@@ -458,6 +620,44 @@ components:
           description: 'OPEN set (`github`, `google`, `email`, …).'
           type: array
           items: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$' }
+        capabilities:
+          description: |
+            (1.16) OPEN set of what the server this machine is paired with offers (`account`, `bugreport`, …).
+            OPTIONAL: ABSENT means a server that predates 1.16 — the client behaves exactly as it did before
+            (a client treats absence as "everything of 1.15 works", never as "nothing is offered"). A client
+            MUST ignore a value it does not know and MUST NOT infer a capability from the plan or the version.
+          type: array
+          items: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$' }
+          maxItems: 32
+        recoveryPendingUntil:
+          description: |
+            (1.16) When the account's recovery wait ends (ISO 8601, UTC), set while someone has asked to recover
+            this account and the wait is running; the client may warn its user. Null: no recovery pending.
+            OPTIONAL: ABSENT is the same as null (a server that predates 1.16, or that has no recovery).
+          oneOf:
+            - { type: 'null' }
+            - { $ref: '#/components/schemas/IsoOut' }
+    PlanDetail:
+      description: '(1.8) The effective plan with its term. `status` is an OPEN set (`active`, `grace` — Pro goes on until `graceUntil` after a failed payment —, `ended`); null when the account never had a paid plan.'
+      type: object
+      required: [id, status, validUntil, graceUntil]
+      additionalProperties: false
+      properties:
+        id: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$' }
+        status:
+          oneOf:
+            - { type: 'null' }
+            - { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$' }
+        validUntil:
+          description: Null when there is no end date.
+          oneOf:
+            - { type: 'null' }
+            - { $ref: '#/components/schemas/IsoOut' }
+        graceUntil:
+          description: Set while `status` is `grace`.
+          oneOf:
+            - { type: 'null' }
+            - { $ref: '#/components/schemas/IsoOut' }
     MachineComputer:
       type: object
       required: [id, name, os, lastSeenAt, lastBackupAt, thisMachine]
@@ -526,6 +726,25 @@ components:
           properties:
             titles: { type: integer, minimum: 0 }
             samples: { type: integer, minimum: 0 }
+
+    # ── web push (1.12) ───────────────────────────────────────────────────────────────────
+    AttentionRequest:
+      description: |
+        (1.12) Only these keys: any other is refused (400 `invalid_body` with its `field`), so a title, a text or
+        a project has nowhere to go. `session` is opaque to the Cloud: a random id or a keyed hash, never a name.
+      type: object
+      required: [session]
+      additionalProperties: false
+      properties:
+        session: { type: string, pattern: '^[A-Za-z0-9_-]{8,64}$' }
+        reason: { type: string, enum: [question, approval, done], description: 'What the session waits for. May grow in a MINOR.' }
+    AttentionAccepted:
+      type: object
+      required: [sent, deduplicated]
+      additionalProperties: false
+      properties:
+        sent: { type: integer, minimum: 0, description: 'Browsers the push service took it for (0: none subscribed, or every one failed).' }
+        deduplicated: { type: boolean, description: 'The same session was announced within `push.dedupS`: nothing was sent.' }
 
     # ── metrics ingest ────────────────────────────────────────────────────────────────────
     Count: { type: integer, minimum: 0 }
@@ -1172,6 +1391,33 @@ components:
             - { type: 'null' }
             - { $ref: '#/components/schemas/MachineOs' }
         mode: { type: string, enum: [device, loopback] }
+    PlanNotice:
+      description: '(1.8, only with `include=plan_grace` / `include=plan_free`) A change of the account''s plan, one per change. `plan_grace`: Pro goes on until `dueAt` after a failed payment. `plan_free`: the account is back on Free since `dueAt`; nothing is deleted at once (the recovery window applies).'
+      type: object
+      required: [id, snapshotId, machineId, step, daysBefore, dueAt, createdAt]
+      additionalProperties: false
+      properties:
+        id: { type: string, pattern: '^[0-9a-f]{64}$' }
+        snapshotId: { type: 'null' }
+        machineId: { type: 'null' }
+        step: { type: string, enum: [plan_grace, plan_free] }
+        daysBefore: { type: 'null' }
+        dueAt: { $ref: '#/components/schemas/IsoOut' }
+        createdAt: { $ref: '#/components/schemas/IsoOut' }
+    HistoryNotice:
+      description: '(1.14, only with `include=history_recovery` / `include=history_deletion`) Synced sessions about to leave the Free active window (`history_recovery`) or be destroyed (`history_deletion`): ONE notice per person, step, threshold and due day, never one per session. `dueAt` is the earliest of that day.'
+      type: object
+      required: [id, snapshotId, machineId, step, daysBefore, dueAt, createdAt, sessions]
+      additionalProperties: false
+      properties:
+        id: { type: string, pattern: '^[0-9a-f]{64}$' }
+        snapshotId: { type: 'null' }
+        machineId: { type: 'null' }
+        step: { type: string, enum: [history_recovery, history_deletion] }
+        daysBefore: { type: integer, minimum: 1 }
+        dueAt: { $ref: '#/components/schemas/IsoOut' }
+        createdAt: { $ref: '#/components/schemas/IsoOut' }
+        sessions: { description: How many sessions are due that day (counted when the warning was made)., type: integer, minimum: 1 }
     BackupNotices:
       type: object
       required: [notices, nextCursor]
@@ -1185,6 +1431,8 @@ components:
               - { $ref: '#/components/schemas/BackupNotice' }
               - { $ref: '#/components/schemas/PrfUnlockNotice' }
               - { $ref: '#/components/schemas/MachinePairedNotice' }
+              - { $ref: '#/components/schemas/PlanNotice' }
+              - { $ref: '#/components/schemas/HistoryNotice' }
         nextCursor:
           description: Send it back as `cursor` for the next page; null on the last one.
           oneOf:
@@ -1212,6 +1460,160 @@ components:
         dekWrap: { $ref: '#/components/schemas/DekWrap' }
         chunkDigests: { type: array, items: { $ref: '#/components/schemas/Digest' } }
         download: { type: array, items: { $ref: '#/components/schemas/SignedPart' } }
+
+    # ── synced session history (1.13) ─────────────────────────────────────────────────────
+    # Everything is sealed on the device. The Cloud sees opaque ids, sizes, counts and times.
+    SyncId:
+      description: A syncId or blobId, chosen by the device (HMAC-SHA256, lower-case hex).
+      type: string
+      pattern: '^[0-9a-f]{64}$'
+    SyncKind:
+      type: string
+      enum: [seg, blob, manifest, card]
+    SyncObject:
+      type: object
+      required: [kind, blobId, size, chunks]
+      additionalProperties: true
+      properties:
+        kind: { $ref: '#/components/schemas/SyncKind' }
+        blobId: { $ref: '#/components/schemas/SyncId' }
+        size: { description: 'PLAINTEXT bytes.', type: integer, minimum: 0, maximum: 67108864 }
+        chunks: { type: integer, minimum: 1, maximum: 16 }
+    SyncUploadsRequest:
+      type: object
+      required: [syncId, objects]
+      additionalProperties: true
+      properties:
+        syncId: { $ref: '#/components/schemas/SyncId' }
+        objects: { type: array, maxItems: 256, items: { $ref: '#/components/schemas/SyncObject' } }
+    SyncPartUrl:
+      type: object
+      required: [blobId, part, url, headers, expiresIn]
+      additionalProperties: false
+      properties:
+        blobId: { $ref: '#/components/schemas/SyncId' }
+        part: { description: Chunk index., type: integer, minimum: 0, maximum: 15 }
+        url: { type: string, pattern: '^https?://' }
+        headers: { description: 'Send these with the request, exactly.', type: object, additionalProperties: { type: string } }
+        expiresIn: { const: 900 }
+    SyncUploads:
+      type: object
+      required: [upload, present]
+      additionalProperties: false
+      properties:
+        upload: { type: array, items: { $ref: '#/components/schemas/SyncPartUrl' } }
+        present: { description: 'Objects already there: nothing to upload.', type: array, items: { $ref: '#/components/schemas/SyncId' } }
+    SyncDekRequest:
+      type: object
+      required: [wrap]
+      additionalProperties: true
+      properties:
+        wrap: { $ref: '#/components/schemas/DekWrap' }
+    SyncDekStored:
+      type: object
+      required: [syncId]
+      additionalProperties: false
+      properties:
+        syncId: { $ref: '#/components/schemas/SyncId' }
+    SyncUpTo:
+      type: object
+      required: [turns, events]
+      additionalProperties: false
+      properties:
+        turns: { type: integer, minimum: 0 }
+        events: { type: integer, minimum: 0 }
+    SyncHeadRequest:
+      type: object
+      required: [generation, epoch, upTo, manifestBlobId, cardBlobId, objects, lastActivityAt]
+      additionalProperties: true
+      properties:
+        generation: { description: 'The generation last seen (0 for the first head); the answer is the next one.', type: integer, minimum: 0 }
+        epoch: { type: integer, minimum: 0 }
+        upTo: { $ref: '#/components/schemas/SyncUpTo' }
+        manifestBlobId: { $ref: '#/components/schemas/SyncId' }
+        cardBlobId: { $ref: '#/components/schemas/SyncId' }
+        objects: { type: array, maxItems: 20000, items: { $ref: '#/components/schemas/SyncId' } }
+        lastActivityAt: { $ref: '#/components/schemas/Iso' }
+    SyncHeadCommitted:
+      type: object
+      required: [generation]
+      additionalProperties: false
+      properties:
+        generation: { type: integer, minimum: 1 }
+    SyncSessionItem:
+      type: object
+      required: [syncId, generation, epoch, upTo, updatedAt, lastActivityAt, totalBytes, writer, state]
+      additionalProperties: false
+      properties:
+        syncId: { $ref: '#/components/schemas/SyncId' }
+        generation: { type: integer, minimum: 1 }
+        epoch: { type: integer, minimum: 0 }
+        upTo: { $ref: '#/components/schemas/SyncUpTo' }
+        updatedAt: { $ref: '#/components/schemas/IsoOut' }
+        lastActivityAt: { $ref: '#/components/schemas/IsoOut' }
+        totalBytes: { type: integer, minimum: 0 }
+        writer: { description: The machine of the last head., type: string }
+        state: { type: string, enum: [active, recoverable] }
+    SyncSessionList:
+      type: object
+      required: [sessions, cursor]
+      additionalProperties: false
+      properties:
+        sessions: { description: 'Oldest change first.', type: array, items: { $ref: '#/components/schemas/SyncSessionItem' } }
+        cursor: { description: 'Pass as `since` next time; null only when nothing was ever listed.', oneOf: [{ type: string }, { type: 'null' }] }
+    SyncSessionDetail:
+      type: object
+      required: [syncId, generation, epoch, upTo, updatedAt, lastActivityAt, totalBytes, writer, state, manifestBlobId, cardBlobId, wrap, download]
+      additionalProperties: false
+      properties:
+        syncId: { $ref: '#/components/schemas/SyncId' }
+        generation: { type: integer, minimum: 1 }
+        epoch: { type: integer, minimum: 0 }
+        upTo: { $ref: '#/components/schemas/SyncUpTo' }
+        updatedAt: { $ref: '#/components/schemas/IsoOut' }
+        lastActivityAt: { $ref: '#/components/schemas/IsoOut' }
+        totalBytes: { type: integer, minimum: 0 }
+        writer: { type: string }
+        state: { type: string, enum: [active, recoverable] }
+        manifestBlobId: { $ref: '#/components/schemas/SyncId' }
+        cardBlobId: { $ref: '#/components/schemas/SyncId' }
+        wrap: { $ref: '#/components/schemas/DekWrap' }
+        download: { description: 'The manifest and the card.', type: array, items: { $ref: '#/components/schemas/SyncPartUrl' } }
+    SyncDownloadsRequest:
+      type: object
+      required: [blobIds]
+      additionalProperties: true
+      properties:
+        blobIds: { type: array, maxItems: 256, items: { $ref: '#/components/schemas/SyncId' } }
+    SyncDownloads:
+      type: object
+      required: [download]
+      additionalProperties: false
+      properties:
+        download: { type: array, items: { $ref: '#/components/schemas/SyncPartUrl' } }
+    SyncVersions:
+      type: object
+      required: [versions]
+      additionalProperties: false
+      properties:
+        versions:
+          description: 'Newest first. Free: only the current one.'
+          type: array
+          items:
+            type: object
+            required: [generation, epoch, committedAt, manifestBlobId]
+            additionalProperties: false
+            properties:
+              generation: { type: integer, minimum: 1 }
+              epoch: { type: integer, minimum: 0 }
+              committedAt: { $ref: '#/components/schemas/IsoOut' }
+              manifestBlobId: { $ref: '#/components/schemas/SyncId' }
+    SyncMachineDeleted:
+      type: object
+      required: [sessions]
+      additionalProperties: false
+      properties:
+        sessions: { type: integer, minimum: 0 }
 
   responses:
     OAuthError:
@@ -1342,7 +1744,7 @@ paths:
   /v1/machine/account:
     get:
       operationId: getAccount
-      summary: '(1.6) The account of this machine''s owner: e-mail, plan, storage and ways of signing in.'
+      summary: '(1.6) The account of this machine''s owner: e-mail, plan, storage and ways of signing in (1.8 adds the plan''s term).'
       description: Limited per person, shared by their machines and with /v1/machine/computers and GET /v1/machine/consent.
       security: [{ dpop: [] }]
       parameters: [{ $ref: '#/components/parameters/DPoPProof' }]
@@ -1431,6 +1833,160 @@ paths:
       responses:
         '204': { description: Revoked. Delete the local credential; keep the identity keys (re-pairing may reuse them). }
         '401': { $ref: '#/components/responses/MachineUnauthorized' }
+
+  /v1/machine/tunnel:
+    get:
+      operationId: openTunnel
+      summary: '(1.9) Opens the machine leg of the tunnel (WebSocket upgrade; frames in 02-tunnel.md).'
+      description: |
+        Authenticated like every v1 call: `Authorization: DPoP <access_token>` and a proof with
+        `htm: GET`, `htu` the https form of the public URL plus this path, and `ath`. Open it only while
+        the machine's `remoteAccess` switch is on; switching it off, or revoking the machine, closes the
+        socket at once. The optional request header `Agentistics-Tunnel: <semver>` names the tunnel
+        contract the machine speaks; below `min` it is refused before the upgrade (the first `hello`
+        is checked too).
+      security: [{ dpop: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/DPoPProof' }
+        - { name: Agentistics-Tunnel, in: header, required: false, schema: { type: string, pattern: '^[0-9]+\.[0-9]+\.[0-9]+$' } }
+      responses:
+        '101': { description: Switching Protocols. The socket now speaks 02-tunnel.md. }
+        '400':
+          description: '`websocket_required`: the request was not a WebSocket upgrade.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '403':
+          description: '`flow_disabled` with `flow: remoteAccess` and a `reason` sentence: the switch is off for this machine.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '426':
+          description: '`upgrade_required` with `min` and a `reason` sentence: update agentistics.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/machine/attention:
+    post:
+      operationId: announceAttention
+      summary: '(1.12) A session on this machine needs its owner: a content-free Web Push to their browsers.'
+      description: |
+        Sent to the machine OWNER's own browsers that subscribed (never a teammate's), in this machine's
+        workspace, on every plan. The push holds the machine's id, the opaque `session` and the `reason` only;
+        the browser fetches anything else from the machine through the tunnel, so the switch `remoteAccess`
+        must be on (403 `flow_disabled` otherwise). Limited per person across their machines and per machine;
+        the same (machine, session) within `push.dedupS` answers 202 with `deduplicated: true`. Audited with
+        counts only. 503 `push_unavailable`: this Cloud has no Web Push configured; do not retry soon.
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AttentionRequest' }
+      responses:
+        '202':
+          description: Taken (or deduplicated).
+          content: { application/json: { schema: { $ref: '#/components/schemas/AttentionAccepted' } } }
+        '400':
+          description: invalid_json, or invalid_body with the offending `field` (an unknown key, a malformed `session`, an unknown `reason`).
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '403':
+          description: '`flow_disabled` with `flow: remoteAccess` and a `reason` sentence.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '413':
+          description: body_too_large (over 16 KiB).
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '415':
+          description: json_required.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503':
+          description: push_unavailable.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+
+  /v1/vault/names:
+    get:
+      operationId: listVaultNames
+      summary: '(1.18) What this machine’s person may grant a session here: ids and names, never a value.'
+      description: |
+        The workspace is the pairing's. The keys are the workspace's own and the ones the organization released to it.
+        A person who may use none there, or a personal organization, gets an empty list. Listing grants nothing:
+        a key is fetched only with a grant the person made in the browser.
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }]
+      responses:
+        '200':
+          description: The keys, possibly none.
+          content: { application/json: { schema: { $ref: '#/components/schemas/VaultNames' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/vault/grants/{grantId}/end:
+    post:
+      operationId: endVaultGrant
+      summary: '(1.19) The session a grant was made for is over: end the grant and what is held under it.'
+      description: |
+        Only the machine that holds the grant, with no step-up: it only reduces. Idempotent: a grant already ended or
+        taken back answers 204. The machine drops what it holds; no `vault.revoked` is sent and nothing is listed to
+        rotate. A later `use` of the grant answers 403 `grant_ended`.
+      security: [{ dpop: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/DPoPProof' }
+        - { name: grantId, in: path, required: true, schema: { type: string, pattern: '^vgr_[0-9a-f]{32}$' } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VaultEndRequest' }
+      responses:
+        '204': { description: The grant is over. }
+        '400':
+          description: invalid_request (not JSON, or `reason` is not `session_ended`).
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '404':
+          description: grant_not_found (unknown, or another machine's).
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/vault/use:
+    post:
+      operationId: useVaultKey
+      summary: '(1.17) Fetch one granted key of the organization or workspace vault, sealed to this machine.'
+      description: |
+        The workspace is the pairing's, never the request's. Delivered only when the grant is this machine's and live,
+        holds `keyId`, its person may still use shared keys there, and the key is the workspace's or released to it.
+        A key that stops being usable is dropped from the grant for good: the person grants again.
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VaultUseRequest' }
+      responses:
+        '200':
+          description: The sealed value and how long it may be kept.
+          content: { application/json: { schema: { $ref: '#/components/schemas/VaultDelivery' } } }
+        '400':
+          description: invalid_request (not JSON, or the two ids are missing or malformed).
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '403':
+          description: 'vault_not_released (not released to this workspace, or not one of the grant''s keys), or (1.19) grant_ended (the machine ended this grant; drop what is held).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '404':
+          description: grant_not_found (unknown, or another machine's).
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '409':
+          description: 'vault_version_refused: the stored version is older than one already delivered. Not retried.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '410':
+          description: vault_revoked (the grant or its access is gone). Drop what is held and do not retry.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503':
+          description: vault_unavailable.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
 
   /v1/machine/metrics:
     post:
@@ -1899,6 +2455,9 @@ paths:
         '403':
           description: '`flow_disabled` with `flow: backup` and a `reason` sentence: the switch is off for this machine.'
           content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '402':
+          description: '(1.15) `budget_exceeded` with `unit`, `level`, `by` and a `reason` sentence: a budget the organization set is full (`limit` and `used` only when the owner of the machine may read that level). Nothing was taken or deleted; do not retry unchanged.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
         '409':
           description: 'snapshot_exists: that id is committed, deleted, or declared differently. (1.4) `backup_key_changed` with the current `fingerprint` (absent when there is no key): `keyFingerprint` is not the person''s key any more.'
           content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
@@ -1933,7 +2492,7 @@ paths:
         - { $ref: '#/components/parameters/DPoPProof' }
         - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100 } }
         - { name: cursor, in: query, required: false, schema: { type: string } }
-        - { name: include, in: query, required: false, description: '(1.4) `prf_unlock`: also list passkey unlock warnings (`PrfUnlockNotice`). (1.5) `machine_paired`: also list "new computer connected" notices (`MachinePairedNotice`). Both: `prf_unlock,machine_paired`.', schema: { type: string, pattern: '^(prf_unlock|machine_paired)(,(prf_unlock|machine_paired))?$' } }
+        - { name: include, in: query, required: false, description: '(1.4) `prf_unlock`: also list passkey unlock warnings (`PrfUnlockNotice`). (1.5) `machine_paired`: also list "new computer connected" notices (`MachinePairedNotice`). (1.8) `plan_grace`, `plan_free`: also list plan changes (`PlanNotice`). Several as a comma-separated list, each once. (1.14) `history_recovery`, `history_deletion`: also list the synced history''s warnings (`HistoryNotice`).', schema: { type: string, pattern: '^(prf_unlock|machine_paired|plan_grace|plan_free|history_recovery|history_deletion)(,(prf_unlock|machine_paired|plan_grace|plan_free|history_recovery|history_deletion)){0,5}$' } }
       responses:
         '200':
           description: 'A page.'
@@ -2039,5 +2598,273 @@ paths:
           content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
         '404':
           description: 'backup_not_found.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/machine/sync/uploads:
+    post:
+      operationId: startSyncUpload
+      summary: '(1.13) Reserve quota for objects of a session and get one create-only upload URL per missing chunk.'
+      description: |
+        PUT each chunk to its `url` with its `headers`; an existing object is never overwritten (412). A pending object
+        (not yet referenced by a head) expires after 6 hours and gives its quota back. A `blobId` always means the same object.
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SyncUploadsRequest' }
+      responses:
+        '200':
+          description: 'URLs for what is missing; `present` for what is there.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/SyncUploads' } } }
+        '400':
+          description: 'invalid_json, invalid_encoding, invalid_body (with `field`).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '402':
+          description: '(1.14) `upgrade_required` with a `reason` sentence: the session is in the Free recovery window; it takes nothing until the plan is upgraded. (1.15) Or `budget_exceeded` with `unit`, `level`, `by` and a `reason` sentence: a budget the organization set is full (`limit` and `used` only when the owner of the machine may read that level). Nothing was taken or deleted; do not retry unchanged.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '403':
+          description: '`flow_disabled` with `flow: sessionSync` and a `reason` sentence: the switch is off for this machine.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '409':
+          description: 'object_mismatch (with `blobId`): that id exists with another kind or size.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '410':
+          description: 'session_deleted: this syncId was deleted and is not accepted again.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '413':
+          description: '`quota_exceeded` with a `reason` sentence, `quotaBytes`, `usedBytes` (stop syncing new sessions and warn; never delete history to make room); or body_too_large.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '415':
+          description: 'unsupported_media_type, unsupported_encoding.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '422':
+          description: 'too_large (with `blobId`): above the ceiling of its kind.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/machine/sync/sessions:
+    get:
+      operationId: listSyncSessions
+      summary: '(1.13) The person''s synced sessions, oldest change first, from any of their machines.'
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }, { name: since, in: query, required: false, schema: { type: string } }, { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 500 } }]
+      responses:
+        '200':
+          description: 'A page.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/SyncSessionList' } } }
+        '400':
+          description: 'invalid_query with `field` (`since`, `limit`).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '403':
+          description: '`flow_disabled` with `flow: sessionSync` and a `reason` sentence: the switch is off for this machine.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/machine/sync/sessions/{syncId}:
+    get:
+      operationId: getSyncSession
+      summary: '(1.13) The current head, the wrapped session key and download URLs of the manifest and the card.'
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }, { name: syncId, in: path, required: true, schema: { $ref: '#/components/schemas/SyncId' } }]
+      responses:
+        '200':
+          description: 'The session.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/SyncSessionDetail' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '402':
+          description: '`upgrade_required` with a `reason` sentence: the session is in the Free recovery window.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '403':
+          description: '`flow_disabled` with `flow: sessionSync` and a `reason` sentence: the switch is off for this machine.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '404':
+          description: 'session_not_found.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    delete:
+      operationId: deleteSyncSession
+      summary: '(1.13) Crypto-shred: the wrapped key is destroyed at once, the objects within 30 days; the syncId is not taken again.'
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }, { name: syncId, in: path, required: true, schema: { $ref: '#/components/schemas/SyncId' } }]
+      responses:
+        '204': { description: Deleted. }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '403':
+          description: '`flow_disabled` with `flow: sessionSync` and a `reason` sentence: the switch is off for this machine.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '404':
+          description: 'session_not_found.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/machine/sync/sessions/{syncId}/dek:
+    put:
+      operationId: putSyncDek
+      summary: '(1.13) Store the session key wrapped to the backup key, once per session (after the first `uploads`).'
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }, { name: syncId, in: path, required: true, schema: { $ref: '#/components/schemas/SyncId' } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SyncDekRequest' }
+      responses:
+        '201':
+          description: 'Stored (or the same wrap again).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/SyncDekStored' } } }
+        '400':
+          description: 'invalid_json, invalid_encoding, invalid_body (with `field`).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '403':
+          description: '`flow_disabled` with `flow: sessionSync` and a `reason` sentence: the switch is off for this machine.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '404':
+          description: 'session_not_found.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '409':
+          description: 'exists: another wrap is stored.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '410':
+          description: 'session_deleted: this syncId was deleted and is not accepted again.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '413':
+          description: 'body_too_large.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '415':
+          description: 'unsupported_media_type, unsupported_encoding.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/machine/sync/sessions/{syncId}/head:
+    put:
+      operationId: putSyncHead
+      summary: '(1.13) The commit point: compare-and-set on `generation`; every referenced object must exist.'
+      description: |
+        Needs the wrap. Retrying the same values answers the same 200. On `head_moved`, re-read; if another device ran
+        the session, fork it (a new syncId) instead of overwriting. `epoch` never goes back.
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }, { name: syncId, in: path, required: true, schema: { $ref: '#/components/schemas/SyncId' } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SyncHeadRequest' }
+      responses:
+        '200':
+          description: 'Committed.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/SyncHeadCommitted' } } }
+        '400':
+          description: 'invalid_json, invalid_encoding, invalid_body (with `field`).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '402':
+          description: '(1.14) `upgrade_required` with a `reason` sentence: the session is in the Free recovery window; it takes nothing until the plan is upgraded.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '403':
+          description: '`flow_disabled` with `flow: sessionSync` and a `reason` sentence: the switch is off for this machine.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '404':
+          description: 'session_not_found.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '409':
+          description: 'head_moved with the current `generation`.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '410':
+          description: 'session_deleted: this syncId was deleted and is not accepted again.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '412':
+          description: 'missing_dek; or missing_objects with `missing`.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '413':
+          description: 'body_too_large.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '415':
+          description: 'unsupported_media_type, unsupported_encoding.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '422':
+          description: 'too_large: more objects than a session holds.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/machine/sync/sessions/{syncId}/downloads:
+    post:
+      operationId: getSyncDownloads
+      summary: '(1.13) Download URLs of objects a head references (or referenced, while kept).'
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }, { name: syncId, in: path, required: true, schema: { $ref: '#/components/schemas/SyncId' } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SyncDownloadsRequest' }
+      responses:
+        '200':
+          description: 'One URL per chunk.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/SyncDownloads' } } }
+        '400':
+          description: 'invalid_json, invalid_encoding, invalid_body (with `field`).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '402':
+          description: '`upgrade_required` with a `reason` sentence: the session is in the Free recovery window.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '403':
+          description: '`flow_disabled` with `flow: sessionSync` and a `reason` sentence: the switch is off for this machine.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '404':
+          description: 'session_not_found; or object_not_found with `missing`.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '413':
+          description: 'body_too_large.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '415':
+          description: 'unsupported_media_type, unsupported_encoding.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/machine/sync/sessions/{syncId}/versions:
+    get:
+      operationId: listSyncVersions
+      summary: '(1.13) The committed generations kept: paid plans all of them, Free the current one.'
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }, { name: syncId, in: path, required: true, schema: { $ref: '#/components/schemas/SyncId' } }]
+      responses:
+        '200':
+          description: 'Newest first.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/SyncVersions' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '402':
+          description: '`upgrade_required` with a `reason` sentence: the session is in the Free recovery window.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '403':
+          description: '`flow_disabled` with `flow: sessionSync` and a `reason` sentence: the switch is off for this machine.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '404':
+          description: 'session_not_found.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/machine/sync/machines/{machineId}:
+    delete:
+      operationId: deleteSyncedByMachine
+      summary: '(1.13) Crypto-shred every session whose last head came from one of the person''s machines (also this one).'
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }, { name: machineId, in: path, required: true, schema: { type: string } }]
+      responses:
+        '202':
+          description: 'How many sessions were deleted.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/SyncMachineDeleted' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '403':
+          description: '`flow_disabled` with `flow: sessionSync` and a `reason` sentence: the switch is off for this machine.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '404':
+          description: 'machine_not_found: not a machine id.'
           content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
         '429': { $ref: '#/components/responses/RateLimited' }

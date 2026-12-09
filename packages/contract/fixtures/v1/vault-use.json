@@ -1,0 +1,36 @@
+{
+  "contract": "1.19.0",
+  "kind": "vault-use",
+  "description": "One delivery of POST /v1/vault/use as the machine opens it (HPKE, RFC 9180), and the vault.revoked frame. Every key here is SHA-256 of \"agentistics/test-vectors/vault-use/<label>\": test vectors, not secrets.",
+  "recipient": {
+    "publicKey": "MCowBQYDK2VuAyEAAB9dIteZJSFc+BCP3VffK6OE87NYIjmJ8ziJ333RTws=",
+    "privateKey": "MC4CAQAwBQYDK2VuBCIEILi40kVWrFOt7wcxB0aouL81ilks3xhFFhltbq4wRjfI"
+  },
+  "binding": {
+    "workspaceId": "ws-example",
+    "machineId": "machine-example",
+    "sessionId": "session-example",
+    "grantId": "vgr_11111111111111111111111111111111",
+    "keyId": "vk_example",
+    "version": 2,
+    "expiresAt": "2026-12-08T13:00:00.000Z"
+  },
+  "aad": "[\"ws-example\",\"machine-example\",\"session-example\",\"vgr_11111111111111111111111111111111\",\"vk_example\",2,\"2026-12-08T13:00:00.000Z\"]",
+  "value": "example-value-not-a-secret",
+  "response": {
+    "grantId": "vgr_11111111111111111111111111111111",
+    "keyId": "vk_example",
+    "version": 2,
+    "expiresAt": "2026-12-08T13:00:00.000Z",
+    "sealed": {
+      "enc": "KRZ3/xJ/L65B9WOha1w+MCqs38tSt3/KbSq9lBhdEmY=",
+      "ct": "Qg5ix5kRsbvpVsrT9UxspqHLW2l0TKocgYWmTxK+00zadkVCuw7tS1eJ"
+    }
+  },
+  "revoked": {
+    "t": "vault.revoked",
+    "grantId": "vgr_11111111111111111111111111111111",
+    "keyId": "vk_example",
+    "reason": "value_changed"
+  }
+}
