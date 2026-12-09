@@ -13,7 +13,7 @@ key), the machine's own record, metrics ingest (computed metrics only — never 
 | `src/index.ts` | typed mirror (constants, request/response types) for agentop's cloud client |
 | `src/json-schema.ts` | the dependency-free checker for the schema subset the spec uses |
 
-**Version 1.3.0.** Semver per surface: a new optional field or operation is MINOR; removing,
+**Version 1.19.0** (copied byte for byte from the Cloud's `docs/specs/contract/` at `d4c8ec8`). Semver per surface: a new optional field or operation is MINOR; removing,
 renaming or tightening anything is MAJOR; a MINOR is safe because clients ignore unknown response
 fields and the Cloud drops (and counts) unknown request fields. Never send content: a field named
 like content (`CONTENT_FIELDS`) makes the Cloud refuse the whole push.

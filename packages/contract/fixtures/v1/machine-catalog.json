@@ -1,0 +1,12 @@
+{
+  "contract": "1.10.0",
+  "kind": "machine-catalog",
+  "description": "(1.10) The plan catalog as a machine sees it: GET /v1/machine/account carries the effective plan (an open set: `max`, `plus`, `enterprise` join `free` and `pro`) and `usage.quotaBytes` counts the plan's quota per seat on a per-person plan (from its minimum) plus each storage add-on; GET /v1/machine says the same in `plan.backup.quotaBytes`. Each case grants that plan with those terms.",
+  "cases": [
+    { "plan": "max", "seats": null, "storageAddons": 0, "expect": { "status": 200, "subset": { "plan": "max", "planDetail": { "id": "max", "status": "active" }, "usage": { "quotaBytes": 107374182400 } } } },
+    { "plan": "pro", "seats": null, "storageAddons": 2, "expect": { "status": 200, "subset": { "plan": "pro", "planDetail": { "id": "pro", "status": "active" }, "usage": { "quotaBytes": 128849018880 } } } },
+    { "plan": "plus", "seats": null, "storageAddons": 0, "expect": { "status": 200, "subset": { "plan": "plus", "planDetail": { "id": "plus", "status": "active" }, "usage": { "quotaBytes": 64424509440 } } } },
+    { "plan": "plus", "seats": 5, "storageAddons": 1, "expect": { "status": 200, "subset": { "plan": "plus", "planDetail": { "id": "plus", "status": "active" }, "usage": { "quotaBytes": 161061273600 } } } },
+    { "plan": "enterprise", "seats": 10, "storageAddons": 0, "expect": { "status": 200, "subset": { "plan": "enterprise", "planDetail": { "id": "enterprise", "status": "active" }, "usage": { "quotaBytes": 214748364800 } } } }
+  ]
+}

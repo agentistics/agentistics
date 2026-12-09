@@ -6,7 +6,7 @@
  * `personal.test.ts` seals a marker and drives every route to prove it.
  */
 import { readJsonLimited } from '../limits'
-import { GROUP_ID, ITEM_ID, KIND_FIELDS, PERSONAL_KINDS, TYPE_ID, isUseOnly, originMatchesRp, needsConfirm, validGroupName, validateInput, type PersonalKind } from '@agentistics/vault'
+import { GROUP_ID, ITEM_ID, KIND_FIELDS, PERSONAL_KINDS, RESERVED_NAME_SENTENCE, TYPE_ID, isUseOnly, originMatchesRp, needsConfirm, validGroupName, validateInput, type PersonalKind } from '@agentistics/vault'
 import * as gate from './gate'
 import * as store from './personal'
 import * as mobile from './mobile'
@@ -39,10 +39,13 @@ export function batchBinding(ids: readonly string[]): string {
 const pt = () => vaultLang() === 'pt'
 const fail = (code: string, en: string, ptText: string) => ({ ok: false as const, code, sentence: pt() ? ptText : en })
 const bad = () => fail('bad-request', 'Bad request.', 'Requisição inválida.')
+/** CLOUD.COFRE §4: a personal name may not take `org.`, `ws.` or `me.` (the store refuses it too). */
+const reservedName = () => ({ ...fail('reserved-name', RESERVED_NAME_SENTENCE.en, RESERVED_NAME_SENTENCE.pt), field: 'name' })
 function storeFail(r: store.StoreFail) {
   switch (r.code) {
     case 'version-conflict': return { ...fail('version-conflict', 'This secret was changed somewhere else since you opened it. Reload and try again.', 'Este segredo foi alterado em outro lugar desde que você o abriu. Recarregue e tente de novo.'), version: r.version }
     case 'not-found': return fail('not-found', 'That secret no longer exists.', 'Esse segredo não existe mais.')
+    case 'reserved-name': return reservedName()
     case 'no-import': return fail('no-import', 'That import expired (10 minutes) or belongs to another window. Choose the file again.', 'Essa importação expirou (10 minutos) ou é de outra janela. Escolha o arquivo de novo.')
     case 'import-format':
       return r.reason === 'json-nested'
@@ -53,6 +56,8 @@ function storeFail(r: store.StoreFail) {
     default: return fail('record-unreadable', 'That secret could not be opened on this machine.', 'Esse segredo não pôde ser aberto nesta máquina.')
   }
 }
+/** A remote grant entry as a reply carries it: names, ids and the variable — never a value. */
+const remoteView = (rs: readonly grants.RemoteGrantRef[]) => rs.map(r => ({ ref: r.ref, env: r.env, name: r.name, place: r.place, keyId: r.keyId }))
 const invalid = (field: string) => fail('invalid', `Check the field "${field}".`, `Confira o campo "${field}".`)
 
 export async function handlePersonalHttp(c: PersonalHttpCtx): Promise<Response | null> {
@@ -92,7 +97,17 @@ export async function handlePersonalHttp(c: PersonalHttpCtx): Promise<Response |
   if (path === '/api/vault/personal/grants' && req.method === 'GET') {
     const g = await step('personal-list', {})
     if (!g.ok) return reply(g)
-    return reply({ ok: true, grants: grants.listGrants().map(x => ({ sessionId: x.sessionId, createdAt: x.createdAt, refs: x.refs.map(r => ({ ref: r.ref, env: r.env, name: r.name, field: r.field })) })), ...withGrant(g) })
+    return reply({ ok: true, grants: grants.listGrants().map(x => ({ sessionId: x.sessionId, createdAt: x.createdAt, refs: x.refs.map(r => ({ ref: r.ref, env: r.env, name: r.name, field: r.field })), remote: remoteView(x.remote) })), ...withGrant(g) })
+  }
+  // CLOUD.COFRE §6: the remote half of the grant picker — what `GET /v1/vault/names` offers for this machine's
+  // workspace. Names and ids only. Not paired → `unpaired` and nothing; a 401 → `no-access` and nothing.
+  if (path === '/api/vault/personal/remote-names' && req.method === 'GET') {
+    const g = await step('personal-list', {})
+    if (!g.ok) return reply(g)
+    const r = await grants.vaultCloud().names()
+    return reply(r.ok
+      ? { ok: true, state: r.state, keys: r.keys.map(k => ({ id: k.id, place: k.place, name: k.name, ref: k.ref, kind: k.kind })), ...withGrant(g) }
+      : { ok: true, state: 'unavailable', keys: [], sentence: pt() ? 'Não foi possível ler as chaves da organização agora. As suas continuam disponíveis.' : 'The organization keys could not be read right now. Your own are still available.', ...withGrant(g) })
   }
   if (path === '/api/vault/personal/use-requests' && req.method === 'GET') {
     const g = await step('personal-list', {})
@@ -131,6 +146,8 @@ export async function handlePersonalHttp(c: PersonalHttpCtx): Promise<Response |
   if (path === '/api/vault/personal') {
     const v = validateInput(b.item, { requireFields: true })
     if (!v.ok) return reply(invalid(v.field))
+    // Refused BEFORE any gesture is asked: a name that can never be stored must not cost a Hello.
+    if (store.refusesName(v.value.name)) return reply(reservedName())
     const g = await step('personal-create', b)
     if (!g.ok) return reply(g)
     // Review M2: a secret born with "Sempre confirmar" OFF is the same act as turning it off later — it
@@ -310,7 +327,7 @@ export async function handlePersonalHttp(c: PersonalHttpCtx): Promise<Response |
     const r = await store.importCommit(token, session, choices, groupId, tags)
     if (!r.ok) return reply(storeFail(r))
     vaultAudit({ type: 'vault.personal-import' })
-    return reply({ ok: true, created: r.created, replaced: r.replaced, skipped: r.skipped, ...withGrant(g) })
+    return reply({ ok: true, created: r.created, replaced: r.replaced, skipped: r.skipped, ...(r.reserved.length ? { reserved: r.reserved, sentence: pt() ? RESERVED_NAME_SENTENCE.pt : RESERVED_NAME_SENTENCE.en } : {}), ...withGrant(g) })
   }
 
   // ── §8 grants: which secrets a session's agent may USE (never see) ──
@@ -318,15 +335,31 @@ export async function handlePersonalHttp(c: PersonalHttpCtx): Promise<Response |
     const sid = typeof b.sessionId === 'string' && /^[A-Za-z0-9_:-]{1,80}$/.test(b.sessionId) ? b.sessionId : ''
     const ids = Array.isArray(b.itemIds) ? b.itemIds.filter((x): x is string => typeof x === 'string' && ITEM_ID.test(x)).slice(0, 100) : []
     const gids = Array.isArray(b.groupIds) ? b.groupIds.filter((x): x is string => typeof x === 'string' && GROUP_ID.test(x)).slice(0, 50) : []
-    if (!sid || (ids.length === 0 && gids.length === 0)) return reply(bad())
-    // Per secret: any chosen secret with "Sempre confirmar" ON (the default) asks Hello/biometrics.
+    // CLOUD.COFRE §6: organization/workspace keys by Cloud id (`vk_…`), checked against `GET /v1/vault/names`.
+    const rids = Array.isArray(b.remoteKeyIds) ? b.remoteKeyIds.filter((x): x is string => typeof x === 'string' && /^vk_[A-Za-z0-9_-]{1,64}$/.test(x)).slice(0, 100) : []
+    // M.2 (§6): the remote half is the grant the person made IN THE CLOUD, under the account's step-up
+    // (`POST /v1/vault/grants`); this route only records its id. No id → nothing remote is granted.
+    const cloudGrantId = typeof b.remoteGrantId === 'string' && grants.CLOUD_GRANT_ID.test(b.remoteGrantId) ? b.remoteGrantId : null
+    if (!sid || (ids.length === 0 && gids.length === 0 && rids.length === 0)) return reply(bad())
+    if (rids.length > 0 && !cloudGrantId) return reply(fail('remote-grant-required', 'Organization and workspace keys are granted in Agentistics Cloud, with your account confirmation. Nothing was granted.', 'Chaves da organização e do workspace são liberadas na Agentistics Cloud, com a confirmação da sua conta. Nada foi liberado.'))
+    // Per secret: any chosen secret with "Sempre confirmar" ON (the default) asks Hello/biometrics. A remote key
+    // asks nothing more here: the Cloud's step-up made its grant, and a grant id opens only what the Cloud
+    // bound to this machine and this session.
     const chosen = (await store.listItems()).filter(m => !m.deletedAt && (ids.includes(m.id) || (m.groupId !== null && gids.includes(m.groupId))))
     const g = await step(chosen.some(needsConfirm) ? 'personal-grant' : 'personal-grant-open', b, sid)
     if (!g.ok) return reply(g)
-    const r = await grants.grantSession(sid, ids, gids)
-    if (!r.ok) return reply(fail(r.code === 'grant-empty' ? 'grant-empty' : 'not-found', 'Nothing to grant: the chosen secrets no longer exist.', 'Nada a liberar: os segredos escolhidos não existem mais.'))
+    const r = await grants.grantSession(sid, ids, gids, rids, cloudGrantId)
+    if (!r.ok) {
+      if (r.code === 'remote-grant-required') return reply(fail('remote-grant-required', 'Organization and workspace keys are granted in Agentistics Cloud, with your account confirmation. Nothing was granted.', 'Chaves da organização e do workspace são liberadas na Agentistics Cloud, com a confirmação da sua conta. Nada foi liberado.'))
+      if (r.code === 'grant-superseded') return reply(fail('grant-superseded', 'A newer grant for this session was started meanwhile; that one counts. Nothing was changed by this one.', 'Uma liberação mais nova para esta sessão começou enquanto isso; vale a mais nova. Esta não mudou nada.'))
+      if (r.code === 'grant-env-clash') return reply({ ...fail('grant-env-clash', `"${r.names[0]}" and "${r.names[1]}" would both become ${r.env} in the session. Grant one of them.`, `"${r.names[0]}" e "${r.names[1]}" virariam a mesma variável ${r.env} na sessão. Libere só uma delas.`), env: r.env, names: r.names })
+      if (r.code === 'grant-interrupted') return reply(fail('grant-interrupted', 'The vault was locked or this session\'s access was revoked while the grant was being made. Nothing was granted.', 'O cofre foi trancado ou o acesso desta sessão foi revogado enquanto a liberação era feita. Nada foi liberado.'))
+      if (r.code === 'remote-unavailable') return reply(fail('remote-unavailable', 'The organization keys could not be read right now. Nothing was granted; try again.', 'Não foi possível ler as chaves da organização agora. Nada foi liberado; tente de novo.'))
+      return reply(fail(r.code === 'grant-empty' ? 'grant-empty' : 'not-found', 'Nothing to grant: the chosen secrets no longer exist.', 'Nada a liberar: os segredos escolhidos não existem mais.'))
+    }
     for (const id of new Set(r.grant.refs.map(x => x.itemId))) vaultAudit({ type: 'vault.personal-grant', name: id })
-    return reply({ ok: true, refs: r.grant.refs.map(x => ({ ref: x.ref, env: x.env, name: x.name, field: x.field })), briefing: grants.grantBriefing(r.grant, pt() ? 'pt' : 'en'), ...withGrant(g) })
+    for (const k of r.grant.remote) vaultAudit({ type: 'vault.remote-grant', name: k.keyId, purpose: k.place })
+    return reply({ ok: true, refs: r.grant.refs.map(x => ({ ref: x.ref, env: x.env, name: x.name, field: x.field })), remote: remoteView(r.grant.remote), briefing: grants.grantBriefing(r.grant, pt() ? 'pt' : 'en'), ...withGrant(g) })
   }
   if (path === '/api/vault/personal/grants/revoke') {
     const sid = typeof b.sessionId === 'string' ? b.sessionId : ''

@@ -14,6 +14,12 @@ export function AsideFootBlock({ lang, collapsed }: { lang: 'pt' | 'en'; collaps
   return Foot ? <Foot lang={lang} collapsed={collapsed} /> : <CloudAsideBlock lang={lang} collapsed={collapsed} />
 }
 
+/** The host's standing notice above the page frame; nothing on a local install. */
+export function hostPageBanner(lang: 'pt' | 'en', pathname: string): ReactNode {
+  const PageBanner = cloudSlot.PageBanner
+  return PageBanner ? <PageBanner lang={lang} pathname={pathname} /> : null
+}
+
 /** An address this person has no page for goes where the host says; otherwise the children render. */
 export function CloudGate({ children }: { children: ReactNode }) {
   const location = useLocation()

@@ -1,0 +1,38 @@
+{
+  "contract": "1.16.0",
+  "kind": "account-worker",
+  "description": "(1.16) What a server that offers only the account answers: plan `account`, no backup usage, every flow off, `capabilities` and `recoveryPendingUntil` present. The same machine against a server older than 1.16 has neither field, and the client behaves as before.",
+  "account": {
+    "email": "owner@example.com",
+    "emailMasked": "o***@example.com",
+    "plan": "account",
+    "planDetail": {
+      "id": "account",
+      "status": null,
+      "validUntil": null,
+      "graceUntil": null
+    },
+    "usage": null,
+    "signInMethods": [
+      "google"
+    ],
+    "capabilities": [
+      "account",
+      "bugreport"
+    ],
+    "recoveryPendingUntil": null
+  },
+  "accountRecoveryPending": {
+    "recoveryPendingUntil": "2026-12-10T12:00:00.000Z"
+  },
+  "consent": {
+    "machineId": "6f1b8c0e-2d4a-4e8b-9a3c-1f2e3d4c5b6a",
+    "flows": {
+      "metrics": false,
+      "sessionTitles": false,
+      "sessionSync": false,
+      "remoteAccess": false,
+      "backup": false
+    }
+  }
+}

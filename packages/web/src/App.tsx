@@ -113,7 +113,7 @@ import { resolveArchiveChoice } from './lib/archive'
 import { useEngineCaps } from './hooks/useEngineCaps'
 import { visibleSettingsSections } from './lib/settingsSections'
 import { cloudCopy, filterExtraWidth, isPlainChrome as hostPlainChrome, keepFoot } from './lib/cloudSlot'
-import { AsideFootBlock } from './components/CloudSlotParts'
+import { AsideFootBlock, hostPageBanner } from './components/CloudSlotParts'
 import { AreaTree } from './components/nav/AreaTree'
 import { isSessionsWorkspace } from './lib/appAreas'
 import { AREA_RAIL_W, AreaRail } from './components/nav/AreaRail'
@@ -4139,6 +4139,7 @@ export default function AppLayout() {
               gap: isMobile ? 14 : 20,
             }
       }>
+        {hostPageBanner(lang === 'pt' ? 'pt' : 'en', location.pathname)}
         <PageRouteFrame compact={inSessionsWorkspace || isMobile} scrollRef={pageScrollRef}
           maxWidth={pageMaxWidth(location.pathname)} footer={pageFooter}
           before={<>
