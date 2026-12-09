@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { createPublicKey, generateKeyPairSync } from 'node:crypto'
-import fixture from './__fixtures__/vault-use-1.18.0.json'
+import fixture from '../../contract/fixtures/v1/vault-use.json'
 import {
   VAULT_LEASE_MS, VAULT_USE_INFO, hpkeOpen, hpkeSeal, openVaultDelivery, parseVaultRevoked, vaultDeliveryAad, vaultRevokeIsFinal,
   x25519PrivateFromPkcs8, x25519PrivateFromRaw, type VaultDeliveryBinding,
@@ -40,7 +40,7 @@ describe('HPKE base mode (RFC 9180)', () => {
   })
 })
 
-describe('the contract delivery fixture (1.18.0)', () => {
+describe('the contract delivery fixture', () => {
   const key = x25519PrivateFromPkcs8(fixture.recipient.privateKey)
   const b = fixture.binding
   const ask = { workspaceId: b.workspaceId, machineId: b.machineId, sessionId: b.sessionId, grantId: b.grantId, keyId: b.keyId }

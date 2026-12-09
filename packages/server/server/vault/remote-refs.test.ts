@@ -20,7 +20,7 @@ const WS: RemoteVaultName = { id: 'vk_example_ws', place: 'ws', name: 'db', ref:
 const GID = `vgr_${'a'.repeat(32)}`
 let cloudCalls = 0
 const fakeCloud = (r: VaultNamesResult) => __setVaultCloudForTests({ async names() { cloudCalls++; return r } })
-const ctx = { command: null, harness: 'test' }
+const ctx = { command: null, harness: 'test', sink: 'process' as const }
 
 beforeEach(async () => {
   const dir = await mkdtemp(join(tmpdir(), 'agentistics-remote-refs-'))

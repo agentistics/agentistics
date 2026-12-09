@@ -20,6 +20,10 @@
  *   - a PERSONAL VAULT LOCK DOES NOT CUT IT (`onVaultLock` touches neither `_remote` nor `_leases`); signing
  *     out of the Cloud does (`onCredentialChange`), and so does `vault.revoked`, a refusal from the Cloud, a
  *     local revoke and the end of the session.
+ *   - a remote value only ever goes to a PROCESS being run (`UseContext.sink`): a door that would STORE it (a
+ *     provider connection, a file) is refused `remote-not-storable` — a stored copy would outlive every cut.
+ *   - a Cloud grant is closed only by something final: the session's end, a revoke, a replacement. A grant
+ *     request that failed for now keeps the id (`_held`) so the retry works, and closes it with the session.
  *   - the SCRUBBER keeps every delivered remote value (`_masks`) until the SESSION ENDS, through every cut:
  *     a process that received the value keeps it, so its output must stay masked.
  *   - at the end of the session the grant is closed in the Cloud: `POST /v1/vault/grants/:id/end`
@@ -29,6 +33,7 @@ import {
   envNameFor, KIND_FIELDS, makeScrubber, needsConfirm, openVaultDelivery, parseVaultNames, parseVaultRevoked, personalRefs, refKey,
   remoteEnvOf, reservedPlaceOf, vaultRevokeIsFinal, x25519PrivateFromPkcs8, type PersonalMeta, type RemotePlace, type RemoteVaultName,
 } from '@agentistics/vault'
+import { PATHS } from '@agentistics/contract'
 import { broadcastNotification } from '../sse'
 import { readRegistry } from '../sessions/registry'
 import { onCredentialChange } from '../cloud/identity'
@@ -88,6 +93,12 @@ let _masks = new Map<string, Map<string, { name: string; value: string }>>()
 let _maskScrubbers = new Map<string, ReturnType<typeof makeScrubber>>()
 /** `grantId\0keyId` the Cloud said is over for good (`vault.revoked` with a final reason, 403/404/410). */
 let _refusedRemote = new Set<string>()
+/** Whole Cloud grants that are over (410, `grant_not_found`, `grant_ended`): none of their keys is served again. */
+let _refusedGrants = new Set<string>()
+/** Cloud grants a session asked for that never came into use (a failure that may pass): closed with the session. */
+let _held = new Map<string, Set<string>>()
+/** The Cloud grant id of each session's last grant request: asking again for the same one discards nothing. */
+const _latestGrantId = new Map<string, string | null>()
 /** Bumped on every cut of a session's remote half: a fetch that started before a cut never stores. */
 let _remoteGen = new Map<string, number>()
 let _remoteGenAll = 0
@@ -98,9 +109,14 @@ const _endInFlight = new Map<string, Promise<void>>()
 const genOf = (sid: string) => `${_remoteGenAll}:${_remoteGen.get(sid) ?? 0}`
 const bumpGen = (sid: string) => { _remoteGen.set(sid, (_remoteGen.get(sid) ?? 0) + 1) }
 const refusedKey = (grantId: string, keyId: string) => `${grantId}\0${keyId}`
+const isRefused = (grantId: string, keyId: string) => _refusedGrants.has(grantId) || _refusedRemote.has(refusedKey(grantId, keyId))
 
-export type UseCode = 'not-granted' | 'secret-gone' | 'use-denied' | 'use-pending' | 'use-busy' | 'vault-locked' | 'use-unsupported' | 'remote-revoked' | 'remote-unavailable'
-export interface UseContext { command: string | null; harness: string; callId?: string }
+export type UseCode = 'not-granted' | 'secret-gone' | 'use-denied' | 'use-pending' | 'use-busy' | 'vault-locked' | 'use-unsupported' | 'remote-revoked' | 'remote-unavailable' | 'remote-not-storable'
+/**
+ * `sink: 'process'` — the caller hands the value to a process it is running and keeps no copy. Required for an
+ * organization/workspace key: a caller that does not say so (one that may write the value down) is refused.
+ */
+export interface UseContext { command: string | null; harness: string; callId?: string; sink?: 'process' }
 export interface UseRequest {
   id: string; epoch: number; sessionId: string; itemId: string; field: string; ref: string; name: string
   sessionTitle: string; harness: string; command: string | null; flags: ('persists' | 'background' | 'network')[]
@@ -192,11 +208,14 @@ const grantInUse = (grantId: string): boolean => (_inflight.get(grantId) ?? 0) >
  * lock or a revoke has already dropped. A Cloud grant this machine will not use is closed (`/end`).
  */
 export async function grantSession(sessionId: string, itemIds: readonly string[], groupIds: readonly string[], remoteKeyIds: readonly string[] = [], cloudGrantId: string | null = null): Promise<{ ok: true; grant: Grant } | GrantFail> {
-  const seq = (_grantSeq.get(sessionId) ?? 0) + 1
-  _grantSeq.set(sessionId, seq)
   const wanted = remoteKeyIds.length > 0
+  // Refused before it counts: a request that is no request must not supersede a good one in flight.
   if (wanted && (cloudGrantId === null || !CLOUD_GRANT_ID.test(cloudGrantId))) return { ok: false, code: 'remote-grant-required' }
   const grantId = wanted ? cloudGrantId : null
+  const seq = (_grantSeq.get(sessionId) ?? 0) + 1
+  _grantSeq.set(sessionId, seq)
+  _latestGrantId.set(sessionId, grantId)
+  const revokedBefore = _revocations.get(sessionId) ?? 0, signedBefore = _remoteGenAll
   if (grantId) _inflight.set(grantId, (_inflight.get(grantId) ?? 0) + 1)
   let out: Awaited<ReturnType<typeof grantSessionIn>> | null = null
   try {
@@ -214,14 +233,19 @@ export async function grantSession(sessionId: string, itemIds: readonly string[]
     if (grantId) {
       const n = (_inflight.get(grantId) ?? 1) - 1
       if (n > 0) _inflight.set(grantId, n); else _inflight.delete(grantId)
-      // Refused, interrupted or superseded: the Cloud grant this answer leaves unused is closed.
-      if (!out?.ok && !grantInUse(grantId)) void endCloudGrant(grantId)
+      // Not stored. Closed in the Cloud only when that is final (revoked, or replaced by another grant); after a
+      // failure that may pass the person asks again with the SAME id, so it is only held. Signed out: nothing to do.
+      if (!out?.ok && !grantInUse(grantId) && _remoteGenAll === signedBefore) {
+        const replaced = out?.ok === false && out.code === 'grant-superseded' && _latestGrantId.get(sessionId) !== grantId
+        if (replaced || (_revocations.get(sessionId) ?? 0) !== revokedBefore) void endCloudGrant(grantId)
+        else holdGrant(sessionId, grantId)
+      }
     }
   }
 }
 
 async function grantSessionIn(sessionId: string, seq: number, itemIds: readonly string[], groupIds: readonly string[], remoteKeyIds: readonly string[], grantId: string | null, markGrant: () => void): Promise<{ ok: true; grant: Grant } | GrantFail> {
-  const epoch = _epoch, revoked = _revocations.get(sessionId) ?? 0
+  const epoch = _epoch, revoked = _revocations.get(sessionId) ?? 0, signIn = _remoteGenAll
   const wanted = grantId !== null
   const refuse = <F extends GrantFail>(f: F): F => f
   const live = (await listItems()).filter(m => !m.deletedAt)
@@ -239,7 +263,7 @@ async function grantSessionIn(sessionId: string, seq: number, itemIds: readonly 
     remote.sort((a, b) => (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0)) // ordinal: the same order in every locale
   }
   const superseded = () => _grantSeq.get(sessionId) !== seq
-  const interrupted = () => (chosen.length > 0 && _epoch !== epoch) || (_revocations.get(sessionId) ?? 0) !== revoked
+  const interrupted = () => (chosen.length > 0 && _epoch !== epoch) || (_revocations.get(sessionId) ?? 0) !== revoked || (wanted && _remoteGenAll !== signIn)
   if (superseded()) return refuse({ ok: false, code: 'grant-superseded' })
   if (interrupted()) return refuse({ ok: false, code: 'grant-interrupted' })
   if (chosen.length === 0 && remote.length === 0) return refuse({ ok: false, code: 'grant-empty' })
@@ -275,12 +299,25 @@ function replaceRemote(sid: string, next: RemoteSession | null): void {
   if (before === next) return
   if (next) _remote.set(sid, next); else _remote.delete(sid)
   bumpGen(sid)
+  for (const id of grantIdsOf(next ?? undefined)) for (const [s, ids] of _held) { ids.delete(id); if (ids.size === 0) _held.delete(s) }
   const keep = new Set((next?.refs ?? []).map(r => `${r.grantId}\0${r.keyId}`))
   const leases = _leases.get(sid)
   if (leases) for (const [k, l] of leases) if (!keep.has(`${l.grantId}\0${l.keyId}`)) { l.value = ''; leases.delete(k) }
   if (leases && leases.size === 0) _leases.delete(sid)
   for (const id of grantIdsOf(before)) if (!grantInUse(id)) void endCloudGrant(id)
   ensureSweep()
+}
+
+function holdGrant(sid: string, grantId: string): void {
+  const ids = _held.get(sid) ?? new Set<string>()
+  ids.add(grantId); _held.set(sid, ids)
+  ensureSweep()
+}
+/** The session's access is over: the Cloud grants it only held are closed too. */
+function closeHeld(sid: string): void {
+  const ids = _held.get(sid)
+  _held.delete(sid)
+  for (const id of ids ?? []) if (!grantInUse(id)) void endCloudGrant(id)
 }
 
 /** The session's grant as one view: the personal half (if the vault is open) and the remote half. */
@@ -301,6 +338,7 @@ export function revokeGrant(sessionId: string): boolean {
   _scrubbers.delete(sessionId)
   const hadRemote = _remote.has(sessionId)
   replaceRemote(sessionId, null)
+  closeHeld(sessionId)
   const revoked = _grants.delete(sessionId) || hadRemote
   if (revoked) for (const listener of _revokeListeners) { try { listener(sessionId.startsWith('native:') ? sessionId.slice('native:'.length) : sessionId) } catch { /* notification is best effort */ } }
   return revoked
@@ -315,7 +353,8 @@ export function endSession(sessionId: string): void {
   dropMasks(sessionId)
 }
 
-export function confirmEachUseEnabled(): boolean { return _confirmEachUseOverride ?? vaultConfirmEachUse() }
+/** The person's setting. It holds while the personal vault is locked: remote keys outlive a lock, and so does it. */
+export async function confirmEachUseEnabled(): Promise<boolean> { return _confirmEachUseOverride ?? await vaultConfirmEachUse() }
 export function __setConfirmEachUseForTests(enabled: boolean): void { _confirmEachUseOverride = enabled }
 export function __setUseTtlForTests(ms: number): void { _useTtlMs = ms }
 export function pendingUseRequests(): UseRequest[] { return [..._requests.values()].filter(r => r.state === 'pending').map(r => ({ ...r, waiters: new Set() })) }
@@ -366,9 +405,10 @@ export async function authorizeUse(sessionId: string, ref: string, ctx: UseConte
   const g = _grants.get(sessionId), r = g?.refs.find(x => namesRef(x, ref))
   if (!r) {
     const rr = _remote.get(sessionId)?.refs.find(x => x.ref === ref)
-    return rr ? authorizeRemote(sessionId, rr, ctx) : failUse('not-granted')
+    if (!rr) return failUse('not-granted')
+    return ctx.sink === 'process' ? authorizeRemote(sessionId, rr, ctx) : failUse('remote-not-storable')
   }
-  if (!confirmEachUseEnabled()) return openAuthorized(r)
+  if (!await confirmEachUseEnabled()) return openAuthorized(r)
   const meta = (await listItems()).find(x => x.id === r.itemId)
   if (!meta || meta.deletedAt) return failUse('secret-gone')
   if (!needsConfirm(meta)) return openAuthorized(r)
@@ -386,8 +426,8 @@ const remoteItemId = (keyId: string) => `remote:${keyId}`
  */
 async function authorizeRemote(sessionId: string, rr: RemoteGrantRef, ctx: UseContext): Promise<{ ok: true; value: string } | { ok: false; code: UseCode }> {
   if (!rr.grantId) return failUse('use-unsupported')
-  if (_refusedRemote.has(refusedKey(rr.grantId, rr.keyId))) return failUse('remote-revoked')
-  if (confirmEachUseEnabled()) {
+  if (isRefused(rr.grantId, rr.keyId)) return failUse('remote-revoked')
+  if (await confirmEachUseEnabled()) {
     const granted = () => _remote.get(sessionId)?.refs.some(x => x.keyId === rr.keyId && x.grantId === rr.grantId) === true
     const refused = await confirmUse(sessionId, { itemId: remoteItemId(rr.keyId), field: 'value', ref: rr.ref, name: rr.name }, ctx, granted)
     if (refused) return failUse(refused)
@@ -405,17 +445,16 @@ async function leasedValue(sessionId: string, rr: RemoteGrantRef): Promise<{ ok:
     return { ok: true, value: held.value }
   }
   const gen = genOf(sessionId)
-  const stillOurs = () => genOf(sessionId) === gen && !_refusedRemote.has(refusedKey(grantId, rr.keyId))
+  const stillOurs = () => genOf(sessionId) === gen && !isRefused(grantId, rr.keyId)
     && _remote.get(sessionId)?.refs.some(x => x.keyId === rr.keyId && x.grantId === grantId) === true
   const cloud = vaultCloud()
   const got: VaultUseResult = cloud.use ? await cloud.use({ sessionId, grantId, keyId: rr.keyId }) : useFail('unavailable')
   if (!got.ok) {
     vaultAudit({ type: 'vault.remote-use-refused', name: rr.keyId, purpose: got.code })
     if (got.code === 'signed-out') { cutAllRemote('signed-out'); return failUse('remote-unavailable') }
-    if (got.code === 'revoked' || got.code === 'not-found' || got.code === 'not-released') {
-      refuseRemote(grantId, rr.keyId)
-      return failUse('remote-revoked')
-    }
+    // The GRANT is over (410, `grant_not_found`, `grant_ended`): drop all it delivered. Otherwise only this key.
+    if (got.code === 'revoked' || got.code === 'not-found' || got.code === 'grant-ended') { refuseGrant(grantId); return failUse('remote-revoked') }
+    if (got.code === 'not-released' || got.code === 'version-refused') { refuseRemote(grantId, rr.keyId); return failUse('remote-revoked') }
     return failUse('remote-unavailable')
   }
   // Every await on the network re-checks before storing: a cut that landed while the Cloud answered wins.
@@ -433,6 +472,15 @@ async function leasedValue(sessionId: string, rr: RemoteGrantRef): Promise<{ ok:
 function refuseRemote(grantId: string, keyId: string): void {
   _refusedRemote.add(refusedKey(grantId, keyId))
   dropLeasesOf(grantId, keyId)
+}
+/** The Cloud said the whole grant is over: every lease of it goes, whichever key or session holds it. */
+function refuseGrant(grantId: string): void {
+  _refusedGrants.add(grantId)
+  for (const [sid, leases] of _leases) {
+    for (const [k, l] of leases) if (l.grantId === grantId) { l.value = ''; leases.delete(k) }
+    if (leases.size === 0) _leases.delete(sid)
+  }
+  for (const [sid, rs] of _remote) if (rs.refs.some(r => r.grantId === grantId)) bumpGen(sid)
 }
 function dropLeasesOf(grantId: string, keyId: string): void {
   for (const [sid, leases] of _leases) {
@@ -458,8 +506,10 @@ export function handleVaultRevoked(frame: unknown): boolean {
 
 /** Signed out of the Cloud (or paired again): every organization/workspace grant and lease is cut; masks stay. */
 function cutAllRemote(why: 'signed-out'): void {
-  if (_remote.size === 0 && _leases.size === 0 && _pendingEnd.size === 0) return
-  _remoteGenAll++
+  _remoteGenAll++ // always: a grant still being made must see the sign-out, even with nothing stored yet
+  const held = _held.size > 0
+  _held = new Map()
+  if (_remote.size === 0 && _leases.size === 0 && _pendingEnd.size === 0 && !held) return
   for (const leases of _leases.values()) for (const l of leases.values()) l.value = ''
   _remote = new Map(); _leases = new Map()
   // Without a credential nothing can be closed in the Cloud any more: the Cloud ends them with the machine.
@@ -517,10 +567,11 @@ let _sessionLive: SessionLive = defaultSessionLive
 let _sweepTimer: ReturnType<typeof setInterval> | null = null
 const SWEEP_MS = 60_000
 function ensureSweep(): void {
-  if (_sweepTimer || (_remote.size === 0 && _leases.size === 0 && _masks.size === 0 && _pendingEnd.size === 0)) return
+  if (_sweepTimer || sweepIdle()) return
   _sweepTimer = setInterval(() => { void sweepRemote() }, SWEEP_MS)
   ;(_sweepTimer as { unref?: () => void }).unref?.()
 }
+const sweepIdle = () => _remote.size === 0 && _leases.size === 0 && _masks.size === 0 && _pendingEnd.size === 0 && _held.size === 0
 let _sweeping = false
 /** One pass. Exposed for tests (`__sweepRemoteForTests`). */
 async function sweepRemote(): Promise<void> {
@@ -528,14 +579,14 @@ async function sweepRemote(): Promise<void> {
   _sweeping = true
   try {
     dropExpiredLeases()
-    for (const sid of new Set([..._remote.keys(), ..._masks.keys()])) {
+    for (const sid of new Set([..._remote.keys(), ..._masks.keys(), ..._held.keys()])) {
       const live = await Promise.resolve(_sessionLive(sid)).catch(() => undefined)
       if (live === false) endSession(sid)
     }
     for (const id of [..._pendingEnd]) if (!grantInUse(id)) await endCloudGrant(id)
   } finally {
     _sweeping = false
-    if (_sweepTimer && _remote.size === 0 && _leases.size === 0 && _masks.size === 0 && _pendingEnd.size === 0) { clearInterval(_sweepTimer); _sweepTimer = null }
+    if (_sweepTimer && sweepIdle()) { clearInterval(_sweepTimer); _sweepTimer = null }
   }
 }
 export async function __sweepRemoteForTests(): Promise<void> { await sweepRemote() }
@@ -545,7 +596,7 @@ export function remoteState(): { sessions: { sessionId: string; grantIds: string
   const sids = [...new Set([..._remote.keys(), ..._leases.keys(), ..._masks.keys()])].sort()
   return {
     sessions: sids.map(s => ({ sessionId: s, grantIds: [...grantIdsOf(_remote.get(s))], leases: [...(_leases.get(s)?.values() ?? [])].map(l => ({ keyId: l.keyId, version: l.version, leaseUntilMs: l.leaseUntilMs })), masks: _masks.get(s)?.size ?? 0 })),
-    refused: _refusedRemote.size,
+    refused: _refusedRemote.size + _refusedGrants.size,
     pendingEnd: [..._pendingEnd].sort(),
   }
 }
@@ -558,11 +609,25 @@ export function decideUse(id: string, approve: boolean, windowMin = 10): { ok: t
   if (approve) { _approvals.set(requestKey(r.sessionId, r.itemId, r.field), _now() + Math.max(0, Math.min(60, windowMin)) * 60_000); vaultAudit({ type: 'vault.personal-use-approved', name: r.itemId }) } else { revokeRef(r.sessionId, r.itemId, r.field); vaultAudit({ type: 'vault.personal-use-denied', name: r.itemId }) }
   for (const w of r.waiters) w(approve); r.waiters.clear(); return { ok: true }
 }
+/** A remote key leaves the grant in place; with none left the session's remote half is closed. */
+function revokeRemoteRef(sessionId: string, keyId: string): boolean {
+  const rs = _remote.get(sessionId)
+  if (!rs?.refs.some(r => r.keyId === keyId)) return false
+  rs.refs = rs.refs.filter(r => r.keyId !== keyId)
+  const lease = _leases.get(sessionId)?.get(keyId)
+  if (lease) { lease.value = ''; _leases.get(sessionId)!.delete(keyId) }
+  if (rs.refs.length === 0) replaceRemote(sessionId, null)
+  return true
+}
 function revokeRef(sessionId: string, itemId: string, field: string): void {
-  const g = _grants.get(sessionId)
-  if (!g) return
-  const hadRef = g.refs.some(r => r.itemId === itemId && r.field === field)
-  g.refs = g.refs.filter(r => !(r.itemId === itemId && r.field === field))
+  let hadRef: boolean
+  if (itemId.startsWith('remote:')) hadRef = revokeRemoteRef(sessionId, itemId.slice('remote:'.length))
+  else {
+    const g = _grants.get(sessionId)
+    if (!g) return
+    hadRef = g.refs.some(r => r.itemId === itemId && r.field === field)
+    g.refs = g.refs.filter(r => !(r.itemId === itemId && r.field === field))
+  }
   if (hadRef) for (const listener of _revokeListeners) {
     try { listener(sessionId.startsWith('native:') ? sessionId.slice('native:'.length) : sessionId) } catch { /* notification is best effort */ }
   }
@@ -627,25 +692,31 @@ async function resolveGrant(sessionId: string): Promise<{ ref: GrantRef; value: 
  * a confirmable secret with the setting ON (fails closed). Do not touch engine-api/runtime from here.
  */
 async function legacyNativeEnv(sessionId: string): Promise<Record<string, string>> {
-  const env: Record<string, string> = {}
-  const g = _grants.get(sessionId)
+  const personal: Record<string, string> = {}, remote: Record<string, string> = {}
+  const revoked = _revocations.get(sessionId) ?? 0
+  const g = _grants.get(sessionId), rs = _remote.get(sessionId)
   if (g) {
     const metas = await listItems()
     for (const r of g.refs) {
       const meta = metas.find(x => x.id === r.itemId)
       if (!meta || meta.deletedAt || needsConfirm(meta)) continue
       const v = await revealField(r.itemId, r.field)
-      if (v.ok && !v.meta.deletedAt) env[r.env] = v.value
+      if (v.ok && !v.meta.deletedAt) personal[r.env] = v.value
     }
   }
-  if (!confirmEachUseEnabled()) {
-    for (const rr of _remote.get(sessionId)?.refs ?? []) {
-      if (!rr.grantId || _refusedRemote.has(refusedKey(rr.grantId, rr.keyId))) continue
+  const delivered: RemoteGrantRef[] = []
+  if (rs && !await confirmEachUseEnabled()) {
+    for (const rr of rs.refs) {
+      if (!rr.grantId || isRefused(rr.grantId, rr.keyId)) continue
       const v = await leasedValue(sessionId, rr)
-      if (v.ok) env[rr.env] = v.value
+      if (v.ok) { remote[rr.env] = v.value; delivered.push(rr) }
     }
   }
-  return env
+  // Every value was read across an await: what was cut meanwhile is not handed out. A revoke takes all of it,
+  // a lock the personal half, a cut of the remote half (sign-out, replacement, a refusal) the remote one.
+  if ((_revocations.get(sessionId) ?? 0) !== revoked) return {}
+  for (const rr of delivered) if (_remote.get(sessionId) !== rs || isRefused(rr.grantId!, rr.keyId)) delete remote[rr.env]
+  return { ...(_grants.get(sessionId) === g ? personal : {}), ...remote }
 }
 
 /** The one execution instruction shared by non-hook harnesses. It contains no value or phantom env var. */
@@ -662,7 +733,7 @@ export function grantBriefing(g: Grant, lang: 'en' | 'pt' = 'en'): string {
 
 export function __resetGrantsForTests(now?: () => number): void {
   _grants = new Map(); _scrubbers = new Map(); _requests = new Map(); _approvals = new Map(); _epoch = 0; _requestSeq = 0; _useTtlMs = 90_000; _confirmEachUseOverride = undefined; _scrubCalls.clear(); _revocations.clear(); _grantSeq.clear(); _now = now ?? (() => Date.now())
-  _remote = new Map(); _leases = new Map(); _masks = new Map(); _maskScrubbers = new Map(); _refusedRemote = new Set(); _remoteGen = new Map(); _remoteGenAll = 0; _pendingEnd = new Set(); _endInFlight.clear(); _sessionLive = defaultSessionLive; _inflight.clear()
+  _remote = new Map(); _leases = new Map(); _masks = new Map(); _maskScrubbers = new Map(); _refusedRemote = new Set(); _remoteGen = new Map(); _remoteGenAll = 0; _pendingEnd = new Set(); _endInFlight.clear(); _sessionLive = defaultSessionLive; _inflight.clear(); _refusedGrants = new Set(); _held = new Map(); _latestGrantId.clear()
   if (_sweepTimer) { clearInterval(_sweepTimer); _sweepTimer = null }
 }
 
@@ -680,7 +751,7 @@ export function grantedRef(sessionId: string, ref: string): GrantRef | null {
  */
 export function hookRefs(sessionId: string): string[] {
   const p = _grants.get(sessionId)?.refs.flatMap(r => r.alias ? [r.ref, r.alias] : [r.ref]) ?? []
-  const rm = (_remote.get(sessionId)?.refs ?? []).filter(r => r.grantId && !_refusedRemote.has(refusedKey(r.grantId, r.keyId))).map(r => r.ref)
+  const rm = (_remote.get(sessionId)?.refs ?? []).filter(r => r.grantId && !isRefused(r.grantId, r.keyId)).map(r => r.ref)
   return [...p, ...rm]
 }
 
@@ -756,7 +827,7 @@ export const nativeVaultRefs = {
     }
     const refusal = (ref: string, code: string) => ({ ref, code, sentence: `Não rodei: ${displayName(ref)} foi recusado.` })
     const decided = await Promise.all(refs.map(async ref => {
-      const result = await authorizeUse(nativeSession, ref, { command: ctx.command, harness: 'native', callId: ctx.callId })
+      const result = await authorizeUse(nativeSession, ref, { command: ctx.command, harness: 'native', callId: ctx.callId, sink: 'process' })
       return { ref, result }
     }))
     const refused: { ref: string; code: string; sentence: string }[] = []
@@ -795,26 +866,26 @@ export const nativeVaultRefs = {
 // in the browser. It lives in this module (not a file of its own) because the guard inventory admits no new
 // importer of the vault's writers.
 
-/** Contract 1.18.0 `x-agentistics-constants.vault.namesPath` (`@agentistics/contract` changes only by the Cloud's patch). */
-export const VAULT_NAMES_PATH = '/v1/vault/names'
-/** Contract 1.17 `vault.usePath`. */
-export const VAULT_USE_PATH = '/v1/vault/use'
+/** The paths are the contract's (`@agentistics/contract`, 1.19.0). */
+export const VAULT_NAMES_PATH = PATHS.vaultNames
+export const VAULT_USE_PATH = PATHS.vaultUse
 /** Contract 1.19 (CV.4c): the machine closes a grant of one of its sessions. Never `DELETE /v1/vault/grants/:id`. */
-export const vaultGrantEndPath = (grantId: string) => `/v1/vault/grants/${grantId}/end`
+export const vaultGrantEndPath = (grantId: string) => PATHS.vaultGrantEnd.replace('{grantId}', grantId)
 
 export type VaultNamesResult =
   | { ok: true; state: 'cloud' | 'unpaired' | 'no-access'; keys: RemoteVaultName[] }
   | { ok: false; code: 'names-unavailable' }
 /**
- * One `POST /v1/vault/use`, opened. `revoked` (410), `not-found` (404) and `not-released` (403) are the Cloud
- * saying this key is over under this grant; `signed-out` is a machine the Cloud no longer accepts;
- * `unavailable` is anything that may work later (429, 503, 409, a delivery that did not open, the network).
+ * One `POST /v1/vault/use`, opened. `revoked` (410), `not-found` (404) and `grant-ended` (403 `grant_ended`) are
+ * about the whole GRANT; `not-released` (403) and `version-refused` (409 `vault_version_refused`, "not retried")
+ * about this key under it; `signed-out` is a machine the Cloud no longer accepts; `unavailable` is anything that
+ * may work later (429, 503, a delivery that did not open, the network).
  */
 export type VaultUseResult =
   | { ok: true; value: string; version: number; leaseUntilMs: number }
   | { ok: false; code: VaultUseRefusal }
 /** Why a use did not deliver. Not notification codes: they never reach a person as such. */
-export type VaultUseRefusal = 'revoked' | 'not-found' | 'not-released' | 'signed-out' | 'unavailable'
+export type VaultUseRefusal = 'revoked' | 'not-found' | 'grant-ended' | 'not-released' | 'version-refused' | 'signed-out' | 'unavailable'
 const useFail = (refusal: VaultUseRefusal): VaultUseResult => ({ ok: false, code: refusal })
 
 export interface VaultCloudClient {
@@ -833,10 +904,11 @@ export function namesFromResponse(status: number, body: unknown): VaultNamesResu
 }
 
 /** The status of one `POST /v1/vault/use` that did not deliver → what it means here. Pure. */
-export function useRefusalOf(status: number): VaultUseRefusal {
+export function useRefusalOf(status: number, error?: unknown): VaultUseRefusal {
   if (status === 410) return 'revoked'
   if (status === 404) return 'not-found'
-  if (status === 403) return 'not-released'
+  if (status === 403) return error === 'grant_ended' ? 'grant-ended' : 'not-released'
+  if (status === 409 && error === 'vault_version_refused') return 'version-refused'
   if (status === 401) return 'signed-out'
   return 'unavailable'
 }
@@ -879,7 +951,10 @@ export function machineVaultCloud(deps: { fetch?: (req: Request) => Promise<Resp
       if (!p) return { ok: false, code: 'signed-out' }
       try {
         const res = await p.client.request(VAULT_USE_PATH, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ grantId: ask.grantId, keyId: ask.keyId }) })
-        if (res.status !== 200) return { ok: false, code: useRefusalOf(res.status) }
+        if (res.status !== 200) {
+          const refusal = await res.json().catch(() => null) as { error?: unknown } | null
+          return { ok: false, code: useRefusalOf(res.status, refusal?.error) }
+        }
         const body: unknown = await res.json().catch(() => null)
         const identity = await p.identity()
         // The binding is REBUILT: the workspace and machine are the pairing's, the session and ids are what was asked.

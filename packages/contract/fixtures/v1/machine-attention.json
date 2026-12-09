@@ -1,0 +1,95 @@
+{
+  "contract": "1.12.0",
+  "description": "(1.12) A session needs you: an opaque session reference (and optionally why) is taken on every plan; the same one within a minute is deduplicated; a title, a text or a project is refused; with remote access off the notice is refused.",
+  "flows": {
+    "metrics": true,
+    "sessionTitles": true,
+    "sessionSync": false,
+    "remoteAccess": true,
+    "backup": false
+  },
+  "steps": [
+    {
+      "operation": "announceAttention",
+      "body": {
+        "session": "c2Vzc2lvbi0wMDAx"
+      },
+      "expect": {
+        "status": 202,
+        "subset": {
+          "sent": 0,
+          "deduplicated": false
+        }
+      }
+    },
+    {
+      "operation": "announceAttention",
+      "body": {
+        "session": "c2Vzc2lvbi0wMDAx"
+      },
+      "expect": {
+        "status": 202,
+        "subset": {
+          "sent": 0,
+          "deduplicated": true
+        }
+      }
+    },
+    {
+      "operation": "announceAttention",
+      "body": {
+        "session": "c2Vzc2lvbi0wMDAy",
+        "reason": "approval"
+      },
+      "expect": {
+        "status": 202,
+        "subset": {
+          "deduplicated": false
+        }
+      }
+    },
+    {
+      "operation": "announceAttention",
+      "body": {
+        "session": "c2Vzc2lvbi0wMDAz",
+        "title": "Fix the login page"
+      },
+      "expect": {
+        "status": 400,
+        "subset": {
+          "error": "invalid_body",
+          "field": "title"
+        }
+      }
+    },
+    {
+      "operation": "setConsent",
+      "body": {
+        "flows": {
+          "remoteAccess": false
+        }
+      },
+      "expect": {
+        "status": 200,
+        "subset": {
+          "changed": [
+            "remoteAccess"
+          ]
+        }
+      }
+    },
+    {
+      "operation": "announceAttention",
+      "body": {
+        "session": "c2Vzc2lvbi0wMDA0"
+      },
+      "expect": {
+        "status": 403,
+        "subset": {
+          "error": "flow_disabled",
+          "flow": "remoteAccess"
+        }
+      }
+    }
+  ]
+}

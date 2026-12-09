@@ -50,8 +50,8 @@ describe('the variable rule', () => {
     expect(envNameFor('org-x', null)).toBe('VAULT_ORG_X')
     expect(remoteEnvOf({ place: 'org', ref: 'vault://org.x' })).toBe('VAULT_ORG__X')
   })
-  test('matches the Cloud contract fixture (1.18.0) for every key it lists', () => {
-    const fixture = JSON.parse(readFileSync(join(import.meta.dir, '__fixtures__', 'vault-names-1.18.0.json'), 'utf8')) as { response: { keys: { id: string; envKey: string }[] } }
+  test('matches the Cloud contract fixture for every key it lists', () => {
+    const fixture = JSON.parse(readFileSync(join(import.meta.dir, '../../contract/fixtures/v1/vault-names.json'), 'utf8')) as { response: { keys: { id: string; envKey: string }[] } }
     const parsed = parseVaultNames(fixture.response)
     expect(parsed.map(k => k.id)).toEqual(fixture.response.keys.map(k => k.id))
     for (const k of parsed) expect(remoteEnvOf(k)).toBe(fixture.response.keys.find(x => x.id === k.id)!.envKey)

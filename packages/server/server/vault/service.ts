@@ -409,6 +409,8 @@ export function protectorLabel(id: ProtectorId | null): string | null {
 interface Opened { kid: string; dek: Uint8Array; vault: VaultJson; via: ProtectorId }
 
 let _opened: Opened | null = null
+/** "Confirmar a cada uso" as the vault held it when it was last locked (see `vaultConfirmEachUse`). */
+let _confirmSeenAtLock = false
 let _last: OpenState | null = null
 let _lastAttemptMs = 0
 let _inflight: Promise<Opened | null> | null = null
@@ -1010,7 +1012,7 @@ export function onVaultLock(fn: () => void): void { _lockHooks.push(fn) }
 export function lockVault(reason: LockedBy = 'user'): void {
   for (const h of _lockHooks) { try { h() } catch { /* a hook never keeps the vault open */ } }
   const was = _opened !== null
-  if (_opened) _opened.dek.fill(0)
+  if (_opened) { _confirmSeenAtLock = _opened.vault.confirmEachUse === true; _opened.dek.fill(0) }
   _opened = null
   _fresh = null
   invalidateVaultHeartbeatToken()
@@ -1265,8 +1267,22 @@ export function vaultDerivedMac(info: string, message: string, kid?: string): { 
   const key = Buffer.from(hkdfSync('sha256', o.dek, Buffer.from(o.kid), Buffer.from(info), 32))
   try { return { kid: o.kid, mac: createHmac('sha256', key).update(message).digest('base64url') } } finally { key.fill(0) }
 }
-/** V4 product setting. Missing/locked values are deliberately OFF. */
-export function vaultConfirmEachUse(): boolean { return _opened?.vault.confirmEachUse === true }
+/**
+ * V4 product setting, "Confirmar a cada uso" — readable while the vault is LOCKED, because organization and
+ * workspace keys stay usable through a personal lock and must keep asking (CLOUD.COFRE §6).
+ * Open: the vault in memory. Locked: ON if this process last saw it ON (so editing vault.json under a locked
+ * vault turns nothing off), else what vault.json says. No vault.json = never turned on; one that cannot be
+ * parsed = ON (fail closed).
+ */
+export async function vaultConfirmEachUse(): Promise<boolean> {
+  if (_opened) return _opened.vault.confirmEachUse === true
+  if (_confirmSeenAtLock) return true
+  let raw: Uint8Array | null
+  try { raw = await io().readFile(join(vaultDir(), 'vault.json')) } catch { return true }
+  if (_opened) return (_opened as Opened).vault.confirmEachUse === true
+  if (!raw) return false
+  try { return (JSON.parse(new TextDecoder().decode(raw)) as { confirmEachUse?: unknown }).confirmEachUse === true } catch { return true }
+}
 
 // ── the runner scope (SECRETS.4 §1.1, §6) ──────────────────────────────────────────────────────
 //
@@ -1361,6 +1377,7 @@ export function __resetVaultForTests(opts: {
 } = {}): void {
   _pw = { wrong: 0, pausedUntil: 0 } // the password back-off is process state: one test's pause must not leak into the next file
   lockVault()
+  _confirmSeenAtLock = false // a fresh service process has seen nothing
   _soonForTests = opts.presenceSoon ?? []
   _unlockWindowAnchorMs = null // a fresh service process: the window comes back only from its MACed file
   _windowIo = Promise.resolve()

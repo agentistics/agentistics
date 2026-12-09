@@ -144,6 +144,7 @@ function vaultSentence(code: string) {
     case 'use-denied': return S('The use of that vault item was denied.', 'O uso desse item do cofre foi negado.')
     case 'use-pending': return S('The use of that vault item is waiting for approval on the screen.', 'O uso desse item do cofre está esperando aprovação na tela.')
     case 'secret-gone': return S('That vault item no longer exists.', 'Esse item do cofre não existe mais.')
+    case 'remote-not-storable': return S('An organization or workspace key is never saved on this computer, so it cannot be used to connect a provider. It only works inside the commands the session runs.', 'Uma chave da organização ou do workspace nunca é salva neste computador, então não serve para conectar um provedor. Ela só funciona dentro dos comandos que a sessão executa.')
     default: return S('The vault could not hand that item over.', 'O cofre não conseguiu entregar esse item.')
   }
 }

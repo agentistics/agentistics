@@ -9,7 +9,7 @@
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { createPublicKey, randomBytes, randomUUID, verify } from 'node:crypto'
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -22,15 +22,16 @@ import { __resetPersonalForTests, createItem } from './personal'
 import {
   __resetGrantsForTests, __setConfirmEachUseForTests, __setGrantMarkerDirForTests, __setSessionLiveForTests, __setVaultCloudForTests,
   __sweepRemoteForTests, authorizeUse, decideUse, endSession, grantBriefing, grantOf, grantSession, handleVaultRevoked, hookRefs,
-  machineVaultCloud, pendingUseRequests, remoteState, revokeGrant, scrubFor, vaultCloud,
+  machineVaultCloud, pendingUseRequests, remoteState, revokeGrant, scrubFor, vaultCloud, __setUseTtlForTests, nativeVaultRefs, useRef,
 } from './grants'
+import { handleHarnessProvidersRequest } from '../harness-providers-web'
 
 const CLOUD = 'https://cloud.example.test'
 const ORG: RemoteVaultName = { id: 'vk_example_org', place: 'org', name: 'Stripe Prod', ref: 'vault://org.stripe-prod', kind: 'api-key' }
 const WS: RemoteVaultName = { id: 'vk_example_ws', place: 'ws', name: 'db', ref: 'vault://ws.db', kind: 'env' }
 const ORG_VALUE = 'sk-ORG-MARKER-7f3a9c'
 const WS_VALUE = 'pg-WS-MARKER-0b81d2'
-const ctx = { command: 'echo', harness: 'test' }
+const ctx = { command: 'echo', harness: 'test', sink: 'process' as const }
 const MIN = 60_000
 const decode = (part: string) => JSON.parse(Buffer.from(part, 'base64url').toString('utf8')) as Record<string, any>
 const enc = (s: string) => new TextEncoder().encode(s)
@@ -66,6 +67,8 @@ class FakeVaultCloud {
   expiresInMs = 2 * 3600_000
   namesStatus = 200
   useStatus: number | null = null
+  /** The `error` of a forced use answer (the contract's own words, e.g. `grant_ended`). */
+  useError = 'forced'
   endStatus: number | null = null
   /** Seal the next delivery for ANOTHER session (a Cloud bug or a replay): the machine must not open it. */
   sealForSession: string | null = null
@@ -138,7 +141,7 @@ class FakeVaultCloud {
       const b = JSON.parse(body ?? '{}') as { grantId: string; keyId: string }
       // The workspace comes from the pairing, the session from the grant: the body names the grant and key only.
       expect(Object.keys(b).sort()).toEqual(['grantId', 'keyId'])
-      if (this.useStatus) return this.json(this.useStatus, { error: 'forced' })
+      if (this.useStatus) return this.json(this.useStatus, { error: this.useError })
       const g = this.grants.get(b.grantId)
       if (!g || g.ended) return this.json(404, { error: 'grant_not_found' })
       if (g.revoked.has(b.keyId)) return this.json(410, { error: 'vault_revoked' })
@@ -474,6 +477,10 @@ describe('races: every network await re-checks before storing', () => {
     const r = await duringWarmUp(() => lockVault('user'), () => grantSession('s1', [p.id], [], [ORG.id], gid))
     expect(r).toEqual({ ok: false, code: 'grant-interrupted' })
     expect(grantOf('s1')).toBeNull()
+    // A lock is not final: the person may unlock and ask again with the same grant. The session's end closes it.
+    await new Promise(res => setTimeout(res, 30))
+    expect(cloud.grants.get(gid)!.ended).toBe(false)
+    endSession('s1')
     await until(() => cloud.grants.get(gid)!.ended, 'the unused Cloud grant closed')
   })
   test('BAIXA-A: a revoke during the warm-up of a remote-only grant answers `grant-interrupted`', async () => {
@@ -531,5 +538,255 @@ describe('the session is told (BAIXA-4) and nothing reaches a disk', () => {
     }
     // The pairing's sealed files are the memory store's, and hold no delivered value either.
     for (const b of store.files.values()) for (const n of needles) expect(Buffer.from(b).toString('latin1').includes(n)).toBe(false)
+  })
+})
+
+// ── QA r2 (leader/qa/qa-cofre-m2.md): each test states the SAFE behaviour ─────────────────────────
+
+const vaultJsonPath = () => join(root, 'vault', 'vault.json')
+/** Write "Confirmar a cada uso" into vault.json, as `setConfirmEachUse` does. */
+function persistConfirm(on: boolean): void {
+  const v = JSON.parse(readFileSync(vaultJsonPath(), 'utf8')) as Record<string, unknown>
+  delete v.confirmEachUse
+  writeFileSync(vaultJsonPath(), JSON.stringify({ ...v, v: 2, ...(on ? { confirmEachUse: true } : {}) }))
+}
+/** What `setConfirmEachUse` does to the OPEN vault: persists, then updates the copy in memory. */
+async function turnConfirmOn(): Promise<void> {
+  const o = (await ensureVaultOpen())!
+  persistConfirm(true)
+  o.vault = { ...o.vault, v: 2, confirmEachUse: true }
+}
+async function granted(sid: string, keys: RemoteVaultName[] = [ORG]): Promise<string> {
+  const gid = cloud.mintGrant(sid, keys.map(k => k.id))
+  expect((await grantSession(sid, [], [], keys.map(k => k.id), gid)).ok).toBe(true)
+  return gid
+}
+const settle = () => new Promise(r => setTimeout(r, 30))
+
+describe('r2 · ALTA-1: a locked personal vault does not switch "Confirmar a cada uso" off', () => {
+  /** The real setting, not the test override. */
+  beforeEach(() => { __resetGrantsForTests(() => cloud.now); __setGrantMarkerDirForTests(join(root, 'run')); __setSessionLiveForTests(() => true); __setUseTtlForTests(40) })
+
+  test('persisted ON, vault locked: the use asks, nothing is fetched', async () => {
+    await turnConfirmOn()
+    await granted('s1')
+    lockVault('auto-lock')
+    expect(await authorizeUse('s1', ORG.ref, ctx)).toEqual({ ok: false, code: 'use-pending' })
+    expect(cloud.useCalls).toBe(0)
+  })
+  test('after a restart (never opened in this process) the setting is read from vault.json', async () => {
+    persistConfirm(true)
+    __resetVaultForTests({ dir: join(root, 'vault'), lang: 'en' })
+    await granted('s1')
+    expect(await authorizeUse('s1', ORG.ref, ctx)).toEqual({ ok: false, code: 'use-pending' })
+    expect(cloud.useCalls).toBe(0)
+  })
+  test('editing vault.json while locked does not switch off a setting this process saw ON', async () => {
+    await turnConfirmOn()
+    await granted('s1')
+    lockVault('user')
+    persistConfirm(false)
+    expect(await authorizeUse('s1', ORG.ref, ctx)).toEqual({ ok: false, code: 'use-pending' })
+    expect(cloud.useCalls).toBe(0)
+  })
+  test('a vault.json that cannot be read fails closed', async () => {
+    __resetVaultForTests({ dir: join(root, 'vault'), lang: 'en' })
+    writeFileSync(vaultJsonPath(), '{ not json')
+    await granted('s1')
+    expect(await authorizeUse('s1', ORG.ref, ctx)).toEqual({ ok: false, code: 'use-pending' })
+    expect(cloud.useCalls).toBe(0)
+  })
+  test('persisted OFF, vault locked: delivered as before', async () => {
+    await granted('s1')
+    lockVault('user')
+    expect(await authorizeUse('s1', ORG.ref, ctx)).toEqual({ ok: true, value: ORG_VALUE })
+  })
+  test('the native env carries no organization key while the setting is ON, locked or not', async () => {
+    await turnConfirmOn()
+    await granted('native:n1')
+    expect(await nativeVaultRefs.env('n1')).toEqual({})
+    lockVault('user')
+    expect(await nativeVaultRefs.env('n1')).toEqual({})
+    expect(cloud.useCalls).toBe(0)
+  })
+})
+
+describe('r2 · ALTA-2: a remote key never reaches a door that stores it', () => {
+  for (const [route, extra] of [
+    ['connect', { harness: 'opencode', providerId: 'p', methodId: 'api', fields: { apiKey: 'vault://org.stripe-prod' } }],
+    ['custom', { name: 'x', baseUrl: 'https://example.test/v1', key: 'vault://org.stripe-prod' }],
+    ['discover', { baseUrl: 'https://example.test/v1', key: 'vault://org.stripe-prod' }],
+  ] as const) {
+    test(`harness-providers /${route}: refused with the reason, nothing fetched, the engine not called`, async () => {
+      await granted('s1')
+      const got: unknown[] = []
+      const take = async (x: unknown) => { got.push(x); return { ok: true, value: { id: 'c1' } } }
+      const hp = { custom: take, connect: take, discover: take, catalog: async () => ({ ok: true, value: { providers: [{ id: 'p', methods: [{ id: 'api', fields: [{ key: 'apiKey', secret: true }] }] }] } }) }
+      const res = await handleHarnessProvidersRequest(new Request(`http://localhost/api/harness-providers/${route}`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ origin: 'mcp', session: { id: 's1', token: 't' }, ...extra }),
+      }), { hp: hp as never, verifySession: async () => 's1', resolveRef: (sid, ref) => useRef(sid, ref, { command: null, harness: 'harness-providers' }), audit: () => {}, ip: '127.0.0.1', adoptPath: () => {} })
+      expect(res!.status).toBe(422)
+      expect((await res!.json() as { code: string }).code).toBe('vault-remote-not-storable')
+      expect(got).toEqual([])
+      expect(cloud.useCalls).toBe(0)
+    })
+  }
+  test('a caller that does not say it runs a process gets nothing, leased or not', async () => {
+    await granted('s1')
+    expect(await authorizeUse('s1', ORG.ref, ctx)).toEqual({ ok: true, value: ORG_VALUE })
+    expect(await useRef('s1', ORG.ref)).toEqual({ ok: false, code: 'remote-not-storable' })
+  })
+})
+
+describe('r2 · MÉDIA-1: a transient failure while granting does not end the Cloud grant', () => {
+  test('names unavailable: the retry with the same grant works', async () => {
+    const gid = cloud.mintGrant('s1', [ORG.id])
+    cloud.namesStatus = 503
+    expect(await grantSession('s1', [], [], [ORG.id], gid)).toEqual({ ok: false, code: 'remote-unavailable' })
+    await settle()
+    cloud.namesStatus = 200
+    expect((await grantSession('s1', [], [], [ORG.id], gid)).ok).toBe(true)
+    expect(cloud.grants.get(gid)!.ended).toBe(false)
+    expect(await authorizeUse('s1', ORG.ref, ctx)).toEqual({ ok: true, value: ORG_VALUE })
+  })
+  test('a grant never retried is closed when the session ends', async () => {
+    const gid = cloud.mintGrant('s1', [ORG.id])
+    cloud.namesStatus = 503
+    await grantSession('s1', [], [], [ORG.id], gid)
+    await settle()
+    expect(cloud.grants.get(gid)!.ended).toBe(false)
+    __setSessionLiveForTests(() => false)
+    await __sweepRemoteForTests()
+    await until(() => cloud.grants.get(gid)!.ended, 'closed with the session')
+  })
+  test('an unknown key id is not final either', async () => {
+    const gid = cloud.mintGrant('s1', [ORG.id])
+    expect(await grantSession('s1', [], [], ['vk_nope'], gid)).toEqual({ ok: false, code: 'not-found' })
+    await settle()
+    expect(cloud.grants.get(gid)!.ended).toBe(false)
+  })
+  test('the same grant asked twice, the second failing: the first being superseded does not end it', async () => {
+    const gid = cloud.mintGrant('s1', [ORG.id])
+    const h = hold()
+    cloud.namesHold = h.gate
+    const first = grantSession('s1', [], [], [ORG.id], gid)
+    await until(() => cloud.calls('GET', '/v1/vault/names') === 1, 'names asked')
+    cloud.namesStatus = 503
+    expect(await grantSession('s1', [], [], [ORG.id], gid)).toEqual({ ok: false, code: 'remote-unavailable' })
+    cloud.namesStatus = 200
+    h.release()
+    expect(await first).toEqual({ ok: false, code: 'grant-superseded' })
+    await settle()
+    expect(cloud.grants.get(gid)!.ended).toBe(false)
+  })
+  test('a revoke while granting IS final: closed', async () => {
+    const gid = cloud.mintGrant('s1', [ORG.id])
+    const h = hold()
+    cloud.namesHold = h.gate
+    const pending = grantSession('s1', [], [], [ORG.id], gid)
+    await until(() => cloud.calls('GET', '/v1/vault/names') === 1, 'names asked')
+    revokeGrant('s1')
+    h.release()
+    expect(await pending).toEqual({ ok: false, code: 'grant-interrupted' })
+    await until(() => cloud.grants.get(gid)!.ended, 'closed')
+  })
+  test('a grant two sessions hold is closed only when the last one lets go', async () => {
+    const gid = cloud.mintGrant('s1', [ORG.id])
+    for (const sid of ['s1', 's2']) expect((await grantSession(sid, [], [], [ORG.id], gid)).ok).toBe(true)
+    endSession('s1')
+    await settle()
+    expect(cloud.calls('POST', `/v1/vault/grants/${gid}/end`)).toBe(0)
+    endSession('s2')
+    await until(() => cloud.grants.get(gid)!.ended, 'closed')
+  })
+})
+
+describe('r2 · MÉDIA-2: a final answer about the GRANT drops every lease of it', () => {
+  for (const [status, error] of [[410, 'vault_revoked'], [403, 'grant_ended'], [404, 'grant_not_found']] as const) {
+    test(`${status} ${error}: the other key's lease is gone and not asked again`, async () => {
+      const gid = await granted('s1', [ORG, WS])
+      expect((await authorizeUse('s1', WS.ref, ctx)).ok).toBe(true)
+      cloud.useStatus = status; cloud.useError = error
+      expect(await authorizeUse('s1', ORG.ref, ctx)).toEqual({ ok: false, code: 'remote-revoked' })
+      cloud.useStatus = null
+      expect(await authorizeUse('s1', WS.ref, ctx)).toEqual({ ok: false, code: 'remote-revoked' })
+      expect(remoteState().sessions.flatMap(s => s.leases)).toEqual([])
+      expect(cloud.useCalls).toBe(2)
+      expect(hookRefs('s1')).toEqual([])
+      expect(await scrubFor('s1', WS_VALUE)).toBe('«vault:db»') // the mask stays
+      expect(gid).toBeTruthy()
+    })
+  }
+  test('403 vault_not_released is about one key only', async () => {
+    await granted('s1', [ORG, WS])
+    expect((await authorizeUse('s1', WS.ref, ctx)).ok).toBe(true)
+    cloud.useStatus = 403; cloud.useError = 'vault_not_released'
+    expect(await authorizeUse('s1', ORG.ref, ctx)).toEqual({ ok: false, code: 'remote-revoked' })
+    expect(await authorizeUse('s1', WS.ref, ctx)).toEqual({ ok: true, value: WS_VALUE })
+  })
+})
+
+describe('r2 · BAIXAS', () => {
+  test('B1: a Cloud sign-out while the grant is being made leaves no remote grant', async () => {
+    const gid = cloud.mintGrant('s1', [ORG.id])
+    const h = hold()
+    cloud.namesHold = h.gate
+    const pending = grantSession('s1', [], [], [ORG.id], gid)
+    await until(() => cloud.calls('GET', '/v1/vault/names') === 1, 'names asked')
+    await removeCredential(store)
+    h.release()
+    expect((await pending).ok).toBe(false)
+    expect(grantOf('s1')).toBeNull()
+  })
+  test('B2: native env, a revoke while the second key is fetched: no value at all', async () => {
+    await granted('native:n1', [ORG, WS])
+    expect((await authorizeUse('native:n1', ORG.ref, ctx)).ok).toBe(true)
+    const h = hold()
+    cloud.useHold = h.gate
+    const pending = nativeVaultRefs.env('n1')
+    await until(() => cloud.useCalls === 2, 'second use on the wire')
+    revokeGrant('native:n1')
+    h.release()
+    expect(await pending).toEqual({})
+  })
+  test('B3: native env, a lock while a remote key is fetched drops the personal values only', async () => {
+    const p = (await createItem({ kind: 'api-key', name: 'Mine', fields: { value: 'sk-PERSONAL-MARKER' }, confirmEach: false })).meta
+    const gid = cloud.mintGrant('native:n1', [ORG.id])
+    expect((await grantSession('native:n1', [p.id], [], [ORG.id], gid)).ok).toBe(true)
+    const h = hold()
+    cloud.useHold = h.gate
+    const pending = nativeVaultRefs.env('n1')
+    await until(() => cloud.useCalls === 1, 'use on the wire')
+    lockVault('user')
+    h.release()
+    expect(Object.values(await pending)).toEqual([ORG_VALUE])
+  })
+  test('B4: a refused request (no grant id) does not supersede a good grant in flight', async () => {
+    const gid = cloud.mintGrant('s1', [ORG.id])
+    const h = hold()
+    cloud.namesHold = h.gate
+    const first = grantSession('s1', [], [], [ORG.id], gid)
+    await until(() => cloud.calls('GET', '/v1/vault/names') === 1, 'names asked')
+    expect(await grantSession('s1', [], [], [ORG.id], null)).toEqual({ ok: false, code: 'remote-grant-required' })
+    h.release()
+    expect((await first).ok).toBe(true)
+  })
+  test('B5: 409 vault_version_refused is not retried', async () => {
+    await granted('s1')
+    cloud.useStatus = 409; cloud.useError = 'vault_version_refused'
+    expect(await authorizeUse('s1', ORG.ref, ctx)).toEqual({ ok: false, code: 'remote-revoked' })
+    cloud.useStatus = null
+    expect(await authorizeUse('s1', ORG.ref, ctx)).toEqual({ ok: false, code: 'remote-revoked' })
+    expect(cloud.useCalls).toBe(1)
+  })
+  test('B6: denying the confirmation of a remote key takes it out of the grant', async () => {
+    __setConfirmEachUseForTests(true)
+    await granted('s1', [ORG, WS])
+    const pending = authorizeUse('s1', ORG.ref, ctx)
+    await until(() => pendingUseRequests().length === 1, 'the request')
+    decideUse(pendingUseRequests()[0]!.id, false)
+    expect(await pending).toEqual({ ok: false, code: 'use-denied' })
+    expect(grantOf('s1')?.remote.map(r => r.ref)).toEqual([WS.ref])
+    expect(await authorizeUse('s1', ORG.ref, ctx)).toEqual({ ok: false, code: 'not-granted' })
   })
 })
