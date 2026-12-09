@@ -1,0 +1,23 @@
+{
+  "contract": "1.8.0",
+  "kind": "machine-entitlement",
+  "description": "(1.8) GET /v1/machine/account carries `planDetail`: the effective plan, its status and its term. `plan` stays as in 1.6 and equals `planDetail.id`. `state` is what the account is in when the machine reads it.",
+  "cases": [
+    {
+      "state": "never",
+      "expect": { "status": 200, "subset": { "plan": "free", "planDetail": { "id": "free", "status": null, "validUntil": null, "graceUntil": null }, "usage": { "quotaBytes": 2147483648 } } }
+    },
+    {
+      "state": "active",
+      "expect": { "status": 200, "subset": { "plan": "pro", "planDetail": { "id": "pro", "status": "active", "graceUntil": null }, "usage": { "quotaBytes": 21474836480 } } }
+    },
+    {
+      "state": "grace",
+      "expect": { "status": 200, "subset": { "plan": "pro", "planDetail": { "id": "pro", "status": "grace" }, "usage": { "quotaBytes": 21474836480 } } }
+    },
+    {
+      "state": "ended",
+      "expect": { "status": 200, "subset": { "plan": "free", "planDetail": { "id": "free", "status": "ended", "graceUntil": null }, "usage": { "quotaBytes": 2147483648 } } }
+    }
+  ]
+}

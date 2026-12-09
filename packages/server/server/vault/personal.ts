@@ -14,7 +14,7 @@
 import { readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
-  GROUP_ID, ITEM_ID, KIND_FIELDS, PERSONAL_DIR, USE_ONLY_DEFAULT, PERSONAL_PURPOSE, isUseOnly, newPersonalId, parseImportText, parseVersionFile, recordName,
+  GROUP_ID, ITEM_ID, KIND_FIELDS, PERSONAL_DIR, USE_ONLY_DEFAULT, PERSONAL_PURPOSE, isReservedName, isUseOnly, newPersonalId, refKey, parseImportText, parseVersionFile, recordName,
   trashExpired, versionTag, versionsToPrune,
   type PersonalGroup, type PersonalKind, type PersonalInput, type PersonalMeta, type PersonalValue,
 } from '@agentistics/vault'
@@ -24,7 +24,20 @@ let _now: () => number = () => Date.now()
 const iso = () => new Date(_now()).toISOString()
 const enc = (o: unknown) => new TextEncoder().encode(JSON.stringify(o))
 
-export type StoreFail = { ok: false; code: 'not-found' | 'version-conflict' | 'locked' | 'record-unreadable' | 'clash' | 'no-import' | 'import-format'; version?: number; reason?: string }
+export type StoreFail = { ok: false; code: 'not-found' | 'version-conflict' | 'locked' | 'record-unreadable' | 'clash' | 'no-import' | 'import-format' | 'reserved-name'; version?: number; reason?: string }
+
+/**
+ * CLOUD.COFRE §4: `org.`, `ws.` and `me.` (on the normalised key) belong to the organization, workspace and
+ * explicit-personal references. The STORE refuses a personal name that would take one — every door that writes
+ * an item (the REST routes, the import, anything later) comes through `createItem`/`editItem`/`importCommit`.
+ * An item that already had such a name before M.1 keeps it while it is not renamed (refusing every edit of it
+ * would break what works today); renaming it to another reserved name is refused. Once renamed, restoring an
+ * older version brings back that version's content under the CURRENT name, never the reserved one (`rewriteMeta`).
+ */
+export function refusesName(name: string, current?: string): boolean {
+  if (!isReservedName(name)) return false
+  return current === undefined || refKey(current) !== refKey(name)
+}
 export function personalRoot(): string { return join(vaultDir(), PERSONAL_DIR) }
 const itemDir = (id: string) => join(personalRoot(), 'items', id)
 const groupDir = (id: string) => join(personalRoot(), 'groups', id)
@@ -107,7 +120,18 @@ function metaFrom(input: PersonalInput, base: { id: string; version: number; cre
 }
 const presentFields = (kind: PersonalMeta['kind'], f: Record<string, string>) => KIND_FIELDS[kind].filter(k => typeof f[k] === 'string' && f[k] !== '')
 
+/** Thrown by `createItem` for a reserved name: a caller that forgot to check can never store one. */
+export class ReservedNameError extends Error {
+  constructor() { super('reserved-name') }
+}
+
 export async function createItem(input: PersonalInput): Promise<{ ok: true; meta: PersonalMeta }> {
+  if (refusesName(input.name)) throw new ReservedNameError()
+  return writeNewItem(input)
+}
+/** Test seam: an item as a version before M.1 could have stored it (a reserved name included). */
+export const __createLegacyItemForTests = (input: PersonalInput) => writeNewItem(input)
+async function writeNewItem(input: PersonalInput): Promise<{ ok: true; meta: PersonalMeta }> {
   const id = newPersonalId('it')
   const fields = input.fields ?? {}
   const meta = metaFrom(input, { id, version: 1, createdAt: iso() }, presentFields(input.kind, fields))
@@ -127,6 +151,7 @@ async function current(id: string, expectedVersion: number): Promise<PersonalMet
 export async function editItem(id: string, expectedVersion: number, input: PersonalInput): Promise<{ ok: true; meta: PersonalMeta } | StoreFail> {
   const m = await current(id, expectedVersion)
   if ('ok' in m) return m
+  if (refusesName(input.name, m.name)) return { ok: false, code: 'reserved-name' }
   const prev = await readValue(id, m.version)
   if (!prev) return { ok: false, code: 'record-unreadable' }
   const fields: Record<string, string> = {}
@@ -148,6 +173,8 @@ async function rewriteMeta(id: string, expectedVersion: number, change: (m: Pers
   const value = await readValue(id, srcV)
   if (!value) return { ok: false, code: 'record-unreadable' }
   const meta: PersonalMeta = { ...src, ...change(src), id, version: m.version + 1, createdAt: m.createdAt, updatedAt: iso() }
+  // A version from before the item was renamed out of a reserved prefix keeps the current name.
+  if (refusesName(meta.name, m.name)) meta.name = m.name
   // Restoring a version from BEFORE the seal must not unseal: "só uso" follows the newest record.
   if (isUseOnly(m)) meta.useOnly = true
   await writeVersion(meta, value)
@@ -229,7 +256,8 @@ const IMPORT_TTL_MS = 10 * 60_000
 let _imports = new Map<string, { session: string; until: number; pairs: { key: string; value: string }[] }>()
 function dropExpiredImports(): void { for (const [k, v] of _imports) if (_now() >= v.until) { v.pairs.forEach(p => { p.value = '' }); _imports.delete(k) } }
 
-export interface ImportPreviewKey { key: string; clash: { id: string; version: number; kind: PersonalKind; typeId?: string } | null; empty: boolean }
+/** `reserved`: the key would take a reserved prefix — importing it under that name is refused (rename it). */
+export interface ImportPreviewKey { key: string; clash: { id: string; version: number; kind: PersonalKind; typeId?: string } | null; empty: boolean; reserved?: true }
 
 /**
  * Parse the file text and hold the pairs in memory under a token for THIS session; answer the KEYS
@@ -243,7 +271,7 @@ export async function importPreview(text: string, session: string): Promise<{ ok
   const live = (await listItems()).filter(m => !m.deletedAt)
   const keys = parsed.pairs.map(p => {
     const c = live.find(m => m.name === p.key)
-    return { key: p.key, clash: c ? { id: c.id, version: c.version, kind: c.kind, ...(c.typeId ? { typeId: c.typeId } : {}) } : null, empty: p.value === '' }
+    return { key: p.key, clash: c ? { id: c.id, version: c.version, kind: c.kind, ...(c.typeId ? { typeId: c.typeId } : {}) } : null, empty: p.value === '', ...(refusesName(p.key, c?.name) ? { reserved: true as const } : {}) }
   })
   const token = newPersonalId('it').slice(3)
   _imports.set(token, { session, until: _now() + IMPORT_TTL_MS, pairs: parsed.pairs })
@@ -256,12 +284,13 @@ export type ImportChoice = { key: string; action: 'import' | 'skip' | 'replace' 
 export const importField = (kind: PersonalKind): string => (kind === 'password' || kind === 'login' ? 'password' : 'value')
 
 export async function importCommit(token: string, session: string, choices: ImportChoice[], groupId: string | null, tags: string[]):
-  Promise<{ ok: true; created: number; replaced: number; skipped: number } | StoreFail> {
+  Promise<{ ok: true; created: number; replaced: number; skipped: number; reserved: string[] } | StoreFail> {
   dropExpiredImports()
   const held = _imports.get(token)
   if (!held || held.session !== session) return { ok: false, code: 'no-import' }
   _imports.delete(token)
   let created = 0, replaced = 0, skipped = 0
+  const reserved: string[] = []
   try {
     const live = (await listItems()).filter(m => !m.deletedAt)
     for (const p of held.pairs) {
@@ -277,11 +306,13 @@ export async function importCommit(token: string, session: string, choices: Impo
       const name = c.action === 'rename' && c.name ? c.name : p.key
       if (c.action === 'import' && clash) { skipped++; continue } // a clash must be decided, never overwritten by default
       const kind = c.kind ?? 'env'
+      // A reserved name (`org.`, `ws.`, `me.`) is refused like everywhere else, and COUNTED so the reply says so.
+      if (refusesName(name)) { skipped++; reserved.push(name); continue }
       await createItem({ kind, name, groupId, tags, notes: '', url: '', fields: { [importField(kind)]: p.value }, ...(USE_ONLY_DEFAULT[kind] ? { useOnly: true } : {}), ...(c.typeId ? { typeId: c.typeId } : {}) })
       created++
     }
   } finally { held.pairs.forEach(p => { p.value = '' }) }
-  return { ok: true, created, replaced, skipped }
+  return { ok: true, created, replaced, skipped, reserved }
 }
 
 export function __resetPersonalForTests(now?: () => number): void {

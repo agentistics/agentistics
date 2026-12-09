@@ -116,7 +116,7 @@ describe('the vault.sock ops a hook calls (§8.3)', () => {
     const b = (await createItem({ kind: 'api-key', name: 'OpenAI', fields: { value: 'sk-MARKER-777777' } })).meta
     await grantSession('s1', [b.id], [])
     const op = (header: Record<string, unknown>) => handleVaultOp({ header: header as never, body: null, emit() {}, closed: new Promise(() => {}) })
-    expect((await op({ op: 'personal-refs', managedId: 's1' })).reply).toMatchObject({ ok: true, refs: ['vault://openai'] })
+    expect((await op({ op: 'personal-refs', managedId: 's1' })).reply).toMatchObject({ ok: true, refs: ['vault://openai', 'vault://me.openai'] })
     expect((await op({ op: 'personal-ref', managedId: 's1', ref: 'vault://openai' })).reply).toMatchObject({ ok: true, value: 'sk-MARKER-777777' })
     expect((await op({ op: 'personal-ref', managedId: 's2', ref: 'vault://openai' })).reply).toMatchObject({ ok: false, code: 'not-granted' })
     expect((await op({ op: 'personal-scrub', managedId: 's1', text: 'k=sk-MARKER-777777' })).reply).toMatchObject({ ok: true, changed: true, text: 'k=«vault:OpenAI»' })
