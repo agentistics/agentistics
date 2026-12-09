@@ -1,0 +1,122 @@
+{
+  "contract": "1.13.0",
+  "description": "(1.13) Synced history, first calls: an upload gets one URL per missing chunk and asking again signs the same ones; a blobId always means the same object; a ceiling by kind is 422; a title or any other kind is refused; nothing is listed before a head.",
+  "flows": {
+    "metrics": true,
+    "sessionTitles": true,
+    "sessionSync": true,
+    "remoteAccess": true,
+    "backup": true
+  },
+  "steps": [
+    {
+      "operation": "startSyncUpload",
+      "body": {
+        "syncId": "5555555555555555555555555555555555555555555555555555555555555555",
+        "objects": [
+          {
+            "kind": "seg",
+            "blobId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 1000,
+            "chunks": 1
+          }
+        ]
+      },
+      "expect": {
+        "status": 200,
+        "subset": {
+          "present": []
+        }
+      }
+    },
+    {
+      "operation": "startSyncUpload",
+      "body": {
+        "syncId": "5555555555555555555555555555555555555555555555555555555555555555",
+        "objects": [
+          {
+            "kind": "seg",
+            "blobId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 1000,
+            "chunks": 1
+          }
+        ]
+      },
+      "expect": {
+        "status": 200,
+        "subset": {
+          "present": []
+        }
+      }
+    },
+    {
+      "operation": "startSyncUpload",
+      "body": {
+        "syncId": "5555555555555555555555555555555555555555555555555555555555555555",
+        "objects": [
+          {
+            "kind": "seg",
+            "blobId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 1001,
+            "chunks": 1
+          }
+        ]
+      },
+      "expect": {
+        "status": 409,
+        "subset": {
+          "error": "object_mismatch",
+          "blobId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    },
+    {
+      "operation": "startSyncUpload",
+      "body": {
+        "syncId": "5555555555555555555555555555555555555555555555555555555555555555",
+        "objects": [
+          {
+            "kind": "card",
+            "blobId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "size": 8193,
+            "chunks": 1
+          }
+        ]
+      },
+      "expect": {
+        "status": 422,
+        "subset": {
+          "error": "too_large",
+          "blobId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      }
+    },
+    {
+      "operation": "startSyncUpload",
+      "body": {
+        "syncId": "5555555555555555555555555555555555555555555555555555555555555555",
+        "objects": [
+          {
+            "kind": "title",
+            "blobId": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "size": 10,
+            "chunks": 1
+          }
+        ]
+      },
+      "expect": {
+        "status": 400,
+        "subset": {
+          "error": "invalid_body",
+          "field": "objects"
+        }
+      }
+    },
+    {
+      "operation": "listSyncSessions",
+      "expect": {
+        "status": 200
+      }
+    }
+  ]
+}

@@ -1,0 +1,462 @@
+{
+  "contract": "1.11.0",
+  "kind": "tunnel-frames",
+  "description": "(1.9) Tunnel relay frames (02-tunnel.md \u00a73). (1.11) Tunnel 1.1: `capacity` may carry `harnesses`, `projects` (opaque salted hashes) and `remoteSessions`; `audit` (machine only) says what a channel did, without content. `from` is the side that sends. `accept`: the relay takes it; `ignore`: unknown type, dropped, never relayed; `reject`: closes the socket with 4400.",
+  "accept": [
+    {
+      "from": "machine",
+      "frame": {
+        "t": "hello",
+        "contract": "1.0.0",
+        "agent": "agentop/1.2.3",
+        "caps": [
+          "http/1"
+        ]
+      }
+    },
+    {
+      "from": "viewer",
+      "frame": {
+        "t": "hello",
+        "contract": "1.0.0",
+        "agent": "web/1.2.3",
+        "caps": [
+          "http/1",
+          "events/1"
+        ],
+        "viewerId": "5f1d2c3b-aaaa-bbbb-cccc-0123456789ab"
+      }
+    },
+    {
+      "from": "viewer",
+      "frame": {
+        "t": "open",
+        "ch": "AAAAAAAAAAAAAAAAAAAAAA",
+        "machineId": "5f1d2c3b-aaaa-bbbb-cccc-0123456789ab",
+        "hs": {
+          "v": 2,
+          "ciphertext": "c2VhbGVk"
+        }
+      }
+    },
+    {
+      "from": "machine",
+      "frame": {
+        "t": "accept",
+        "ch": "AAAAAAAAAAAAAAAAAAAAAA",
+        "hs": {
+          "v": 2,
+          "ciphertext": "cmVwbHk="
+        }
+      }
+    },
+    {
+      "from": "machine",
+      "frame": {
+        "t": "refuse",
+        "ch": "AAAAAAAAAAAAAAAAAAAAAA",
+        "code": "not_approved"
+      }
+    },
+    {
+      "from": "machine",
+      "frame": {
+        "t": "refuse",
+        "ch": "AAAAAAAAAAAAAAAAAAAAAA",
+        "code": "consent_required"
+      }
+    },
+    {
+      "from": "viewer",
+      "frame": {
+        "t": "data",
+        "ch": "AAAAAAAAAAAAAAAAAAAAAA",
+        "n": 0,
+        "box": "c2VhbGVkLWJ5dGVz"
+      }
+    },
+    {
+      "from": "machine",
+      "frame": {
+        "t": "data",
+        "ch": "AAAAAAAAAAAAAAAAAAAAAA",
+        "n": 7,
+        "box": "c2VhbGVk"
+      }
+    },
+    {
+      "from": "viewer",
+      "frame": {
+        "t": "ack",
+        "ch": "AAAAAAAAAAAAAAAAAAAAAA",
+        "n": 0
+      }
+    },
+    {
+      "from": "viewer",
+      "frame": {
+        "t": "close",
+        "ch": "AAAAAAAAAAAAAAAAAAAAAA",
+        "code": "bye"
+      }
+    },
+    {
+      "from": "machine",
+      "frame": {
+        "t": "close",
+        "ch": "AAAAAAAAAAAAAAAAAAAAAA",
+        "code": "rekey"
+      }
+    },
+    {
+      "from": "machine",
+      "frame": {
+        "t": "capacity",
+        "slotsTotal": 8,
+        "slotsUsed": 3,
+        "queueDepth": 0,
+        "oldestWaitS": 0,
+        "basis": "ram",
+        "measuredAt": "2026-11-30T12:00:00Z"
+      }
+    },
+    {
+      "from": "machine",
+      "frame": {
+        "t": "capacity",
+        "slotsTotal": 4,
+        "slotsUsed": 1,
+        "queueDepth": 0,
+        "oldestWaitS": 0,
+        "basis": "ram",
+        "measuredAt": "2026-12-01T12:00:00Z",
+        "harnesses": [
+          "claude",
+          "codex"
+        ],
+        "projects": [
+          "kq3VtR8yM1o0pL2nX9wZ4cB6dE7fG5hJ0aSiUjYvQrT"
+        ],
+        "remoteSessions": true
+      }
+    },
+    {
+      "from": "machine",
+      "frame": {
+        "t": "capacity",
+        "slotsTotal": 4,
+        "slotsUsed": 1,
+        "queueDepth": 0,
+        "oldestWaitS": 0,
+        "basis": "ram",
+        "measuredAt": "2026-12-01T12:00:00Z",
+        "harnesses": [],
+        "projects": [],
+        "remoteSessions": false
+      }
+    },
+    {
+      "from": "machine",
+      "frame": {
+        "t": "audit",
+        "ch": "AAAAAAAAAAAAAAAAAAAAAA",
+        "event": "session.open",
+        "outcome": "opened",
+        "harness": "claude"
+      }
+    },
+    {
+      "from": "machine",
+      "frame": {
+        "t": "audit",
+        "ch": "AAAAAAAAAAAAAAAAAAAAAA",
+        "event": "session.open",
+        "outcome": "refused",
+        "code": "unknown_project"
+      }
+    }
+  ],
+  "ignore": [
+    {
+      "from": "viewer",
+      "frame": {
+        "t": "telemetry",
+        "anything": true
+      }
+    },
+    {
+      "from": "machine",
+      "frame": {
+        "t": "placed",
+        "ch": "AAAAAAAAAAAAAAAAAAAAAA"
+      }
+    }
+  ],
+  "reject": [
+    {
+      "from": "viewer",
+      "why": "not JSON",
+      "raw": "hello"
+    },
+    {
+      "from": "viewer",
+      "why": "not an object",
+      "raw": "[1]"
+    },
+    {
+      "from": "viewer",
+      "why": "no type",
+      "raw": "{}"
+    },
+    {
+      "from": "viewer",
+      "why": "extra field",
+      "frame": {
+        "t": "close",
+        "ch": "AAAAAAAAAAAAAAAAAAAAAA",
+        "code": "bye",
+        "note": "x"
+      }
+    },
+    {
+      "from": "viewer",
+      "why": "missing field",
+      "frame": {
+        "t": "data",
+        "ch": "AAAAAAAAAAAAAAAAAAAAAA",
+        "n": 0
+      }
+    },
+    {
+      "from": "viewer",
+      "why": "negative n",
+      "frame": {
+        "t": "ack",
+        "ch": "AAAAAAAAAAAAAAAAAAAAAA",
+        "n": -1
+      }
+    },
+    {
+      "from": "viewer",
+      "why": "ch of the wrong size",
+      "frame": {
+        "t": "ack",
+        "ch": "abc",
+        "n": 0
+      }
+    },
+    {
+      "from": "viewer",
+      "why": "box is not base64",
+      "frame": {
+        "t": "data",
+        "ch": "AAAAAAAAAAAAAAAAAAAAAA",
+        "n": 0,
+        "box": "!!!!"
+      }
+    },
+    {
+      "from": "viewer",
+      "why": "base64url box",
+      "frame": {
+        "t": "data",
+        "ch": "AAAAAAAAAAAAAAAAAAAAAA",
+        "n": 0,
+        "box": "ab-_"
+      }
+    },
+    {
+      "from": "viewer",
+      "why": "hs is not an object",
+      "frame": {
+        "t": "open",
+        "ch": "AAAAAAAAAAAAAAAAAAAAAA",
+        "machineId": "m",
+        "hs": "c2VhbGVk"
+      }
+    },
+    {
+      "from": "viewer",
+      "why": "accept from a viewer",
+      "frame": {
+        "t": "accept",
+        "ch": "AAAAAAAAAAAAAAAAAAAAAA",
+        "hs": {}
+      }
+    },
+    {
+      "from": "machine",
+      "why": "open from a machine",
+      "frame": {
+        "t": "open",
+        "ch": "AAAAAAAAAAAAAAAAAAAAAA",
+        "machineId": "m",
+        "hs": {}
+      }
+    },
+    {
+      "from": "machine",
+      "why": "viewerId from a machine",
+      "frame": {
+        "t": "hello",
+        "contract": "1.0.0",
+        "agent": "a",
+        "caps": [],
+        "viewerId": "v"
+      }
+    },
+    {
+      "from": "viewer",
+      "why": "viewer hello without viewerId",
+      "frame": {
+        "t": "hello",
+        "contract": "1.0.0",
+        "agent": "a",
+        "caps": []
+      }
+    },
+    {
+      "from": "machine",
+      "why": "not a semver",
+      "frame": {
+        "t": "hello",
+        "contract": "1.0",
+        "agent": "a",
+        "caps": []
+      }
+    },
+    {
+      "from": "viewer",
+      "why": "unknown close code",
+      "frame": {
+        "t": "close",
+        "ch": "AAAAAAAAAAAAAAAAAAAAAA",
+        "code": "gone"
+      }
+    },
+    {
+      "from": "machine",
+      "why": "unknown refuse code",
+      "frame": {
+        "t": "refuse",
+        "ch": "AAAAAAAAAAAAAAAAAAAAAA",
+        "code": "nope"
+      }
+    },
+    {
+      "from": "machine",
+      "why": "a project in clear",
+      "frame": {
+        "t": "capacity",
+        "slotsTotal": 4,
+        "slotsUsed": 1,
+        "queueDepth": 0,
+        "oldestWaitS": 0,
+        "basis": "ram",
+        "measuredAt": "2026-12-01T12:00:00Z",
+        "projects": [
+          "github.com/acme/app"
+        ]
+      }
+    },
+    {
+      "from": "machine",
+      "why": "a path for a harness",
+      "frame": {
+        "t": "capacity",
+        "slotsTotal": 4,
+        "slotsUsed": 1,
+        "queueDepth": 0,
+        "oldestWaitS": 0,
+        "basis": "ram",
+        "measuredAt": "2026-12-01T12:00:00Z",
+        "harnesses": [
+          "/usr/bin/claude"
+        ]
+      }
+    },
+    {
+      "from": "machine",
+      "why": "a harness twice",
+      "frame": {
+        "t": "capacity",
+        "slotsTotal": 4,
+        "slotsUsed": 1,
+        "queueDepth": 0,
+        "oldestWaitS": 0,
+        "basis": "ram",
+        "measuredAt": "2026-12-01T12:00:00Z",
+        "harnesses": [
+          "claude",
+          "claude"
+        ]
+      }
+    },
+    {
+      "from": "machine",
+      "why": "remoteSessions not a boolean",
+      "frame": {
+        "t": "capacity",
+        "slotsTotal": 4,
+        "slotsUsed": 1,
+        "queueDepth": 0,
+        "oldestWaitS": 0,
+        "basis": "ram",
+        "measuredAt": "2026-12-01T12:00:00Z",
+        "remoteSessions": "yes"
+      }
+    },
+    {
+      "from": "viewer",
+      "why": "audit from a viewer",
+      "frame": {
+        "t": "audit",
+        "ch": "AAAAAAAAAAAAAAAAAAAAAA",
+        "event": "session.open",
+        "outcome": "opened"
+      }
+    },
+    {
+      "from": "machine",
+      "why": "a refusal without its code",
+      "frame": {
+        "t": "audit",
+        "ch": "AAAAAAAAAAAAAAAAAAAAAA",
+        "event": "session.open",
+        "outcome": "refused"
+      }
+    },
+    {
+      "from": "machine",
+      "why": "an opened session with a code",
+      "frame": {
+        "t": "audit",
+        "ch": "AAAAAAAAAAAAAAAAAAAAAA",
+        "event": "session.open",
+        "outcome": "opened",
+        "code": "busy"
+      }
+    },
+    {
+      "from": "machine",
+      "why": "an unknown audit event",
+      "frame": {
+        "t": "audit",
+        "ch": "AAAAAAAAAAAAAAAAAAAAAA",
+        "event": "command.run",
+        "outcome": "opened"
+      }
+    },
+    {
+      "from": "machine",
+      "why": "content in an audit",
+      "frame": {
+        "t": "audit",
+        "ch": "AAAAAAAAAAAAAAAAAAAAAA",
+        "event": "session.open",
+        "outcome": "opened",
+        "prompt": "fix the bug"
+      }
+    }
+  ]
+}

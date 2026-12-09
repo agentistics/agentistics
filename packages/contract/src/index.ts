@@ -11,7 +11,7 @@
  * status class. Response types below list what v1.5.0 sends; a MINOR may add fields.
  */
 
-export const CONTRACT_VERSION = '1.7.0'
+export const CONTRACT_VERSION = '1.19.0'
 
 // ── pairing and tokens ──────────────────────────────────────────────────────────────────────
 
@@ -44,8 +44,11 @@ export type PairingMode = (typeof PAIRING_MODES)[number]
 
 /** (1.5) What a plan keeps; the copy promises "up to N days or the quota, whichever comes first". */
 export const PLANS = {
-  free: { backupQuotaBytes: 2147483648, backupActiveDays: 15, backupRecoverableDays: 15 },
-  pro: { backupQuotaBytes: 21474836480, backupDaily: 30, backupMonthly: 12 },
+  free: { name: 'Go', perSeat: false, minSeats: 1, runnerSlots: 0, storageAddon: false, backupQuotaBytes: 2147483648, backupActiveDays: 15, backupRecoverableDays: 15 },
+  pro: { name: 'Pro', perSeat: false, minSeats: 1, runnerSlots: 2, storageAddon: true, backupQuotaBytes: 21474836480, backupDaily: 30, backupMonthly: 12 },
+  max: { name: 'Max', perSeat: false, minSeats: 1, runnerSlots: 6, storageAddon: true, backupQuotaBytes: 107374182400, backupDaily: 30, backupMonthly: 12 },
+  plus: { name: 'Plus', perSeat: true, minSeats: 3, runnerSlots: 2, storageAddon: true, backupQuotaBytes: 21474836480, backupDaily: 30, backupMonthly: 12 },
+  enterprise: { name: 'Enterprise', perSeat: true, minSeats: 1, runnerSlots: 2, storageAddon: true, backupQuotaBytes: 21474836480, backupDaily: 30, backupMonthly: 12 },
 } as const
 
 /** RFC 9449 proofs signed with the machine's Ed25519 key. `htu` = the Cloud's public URL + path. */
@@ -83,6 +86,34 @@ export const PATHS = {
   backupCommit: '/v1/machine/backups/{snapshotId}/commit',
   backupNotices: '/v1/machine/backups/notices',
   backupNoticeRead: '/v1/machine/backups/notices/{noticeId}/read',
+  /** (1.9) The machine leg of the tunnel. */
+  tunnel: '/v1/machine/tunnel',
+  /** (1.12) */
+  attention: '/v1/machine/attention',
+  /** (1.13) The synced session history. */
+  syncUploads: '/v1/machine/sync/uploads',
+  syncSessions: '/v1/machine/sync/sessions',
+  syncSession: '/v1/machine/sync/sessions/{syncId}',
+  syncSessionDek: '/v1/machine/sync/sessions/{syncId}/dek',
+  syncSessionHead: '/v1/machine/sync/sessions/{syncId}/head',
+  syncSessionDownloads: '/v1/machine/sync/sessions/{syncId}/downloads',
+  syncSessionVersions: '/v1/machine/sync/sessions/{syncId}/versions',
+  syncMachine: '/v1/machine/sync/machines/{machineId}',
+  /** (1.17 – 1.19) The shared vault. */
+  vaultUse: '/v1/vault/use',
+  vaultNames: '/v1/vault/names',
+  vaultGrantEnd: '/v1/vault/grants/{grantId}/end',
+} as const
+
+/** (1.17 – 1.19) The shared vault's constants; the HPKE and AAD code is `@agentistics/vault` hpke.ts. */
+export const VAULT = {
+  usePath: PATHS.vaultUse,
+  namesPath: PATHS.vaultNames,
+  endPath: PATHS.vaultGrantEnd,
+  leaseS: 3600,
+  hpke: { kem: 32, kdf: 1, aead: 1, info: 'agentistics-vault-use-v1' },
+  aadFields: ['workspaceId', 'machineId', 'sessionId', 'grantId', 'keyId', 'version', 'expiresAt'],
+  revokeReasons: ['grant_revoked', 'access_lost', 'machine_gone', 'not_released', 'key_deleted', 'release_changed', 'value_changed'],
 } as const
 
 export const PAIRING = {
