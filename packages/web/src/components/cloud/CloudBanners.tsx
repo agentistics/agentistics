@@ -10,8 +10,9 @@ import { useIsMobile } from '../../hooks/useIsMobile'
 import { cloudNoticesStore, openCloudDialog, startSignIn, useCloud, useCloudNotices } from '../../lib/cloudStore'
 import { banners, bytesText, newComputers, OS_LABEL, planName, retentionText, type CloudBannerKind } from '../../lib/cloudView'
 
-function Banner({ kind, tone, icon, title, text, actions }: {
-  kind: CloudBannerKind; tone: string; icon: ReactNode; title: string; text: string
+export function Banner({ kind, tone, icon, title, text, actions }: {
+  /** `machine`: the hosted Cloud's own state of the person's machine (cloudSlot.PageBanner). */
+  kind: CloudBannerKind | 'machine'; tone: string; icon: ReactNode; title: string; text: string
   actions: { label: string; onClick?: () => void; href?: string; primary?: boolean }[]
 }) {
   const isMobile = useIsMobile()
