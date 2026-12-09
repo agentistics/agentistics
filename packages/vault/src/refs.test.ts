@@ -89,6 +89,14 @@ describe('parseVaultNames', () => {
     const k = parseVaultNames({ keys: [{ id: 'vk_a', place: 'org', ref: 'vault://org.a', kind: 'e\nv' }] })[0]!
     expect(k.kind).toBe('e v')
   })
+  test('invisible text carriers are cleaned (R-A) and the cut keeps surrogates whole (R-B)', () => {
+    const mk = (name: string) => parseVaultNames({ keys: [{ id: 'vk_a', place: 'org', name, ref: 'vault://org.a', kind: 'env' }] })[0]!.name
+    const tags = String.fromCodePoint(0xe0049, 0xe0067, 0xe007f)
+    for (const bad of ['a\u061Cb', 'a\u180Eb', 'a\u00ADb', 'a\u034Fb', 'a\uFE0Fb', 'a\uFE00b', `a${tags}b`]) expect(mk(bad)).toBe('a b')
+    const cut = mk('x'.repeat(119) + '😀tail')
+    expect(cut.isWellFormed()).toBe(true)
+    expect(Array.from(cut).length).toBe(120)
+  })
   test('never carries a value field through, even if the Cloud sent one', () => {
     const out = parseVaultNames({ keys: [{ id: 'vk_a', place: 'org', name: 'A', ref: 'vault://org.a', kind: 'env', value: 'MARKER-should-not-pass', sealed: 'x' }] })
     expect(JSON.stringify(out)).not.toContain('MARKER')

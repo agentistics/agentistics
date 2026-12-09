@@ -549,7 +549,8 @@ async function endCloudGrantOnce(grantId: string): Promise<void> {
   ensureSweep()
   const r = await vaultCloud().end?.(grantId).catch(() => 'failed' as const) ?? 'failed'
   if (r === 'failed') return
-  if (grantInUse(grantId)) return
+  // A final 4xx settles the id even when the grant is in use again: it is never sent a second time.
+  if (r !== 'rejected' && grantInUse(grantId)) return
   _pendingEnd.delete(grantId)
   // Said once: the id leaves the retry set, so the sweep never asks again.
   if (r === 'rejected') console.error('[vault] the Cloud refused to end a grant (final 4xx); it will not be retried')
