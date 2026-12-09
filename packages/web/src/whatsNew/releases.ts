@@ -20,6 +20,13 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.257.0': {
+    features: [{
+      pt: 'Base do cofre da organização e do workspace: as sessões já entendem referências org., ws. e me., e os nomes que começam assim ficam reservados no cofre pessoal.',
+      en: 'Groundwork for organization and workspace vaults: sessions understand org., ws. and me. references, and personal vault names starting with them are reserved.',
+    }],
+    fixes: [],
+  },
   '2.256.1': {
     features: [],
     fixes: [{
