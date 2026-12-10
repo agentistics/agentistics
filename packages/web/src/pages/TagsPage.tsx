@@ -15,6 +15,7 @@ import { DatePicker } from '../components/DatePicker'
 // session rows behind a tag, so everything rendered here is a number the server already computed.
 import { OFFERED_TAG_SOURCE_TYPES, type TagSourceType } from '../lib/tagSourceTypes'
 import { createSharedPref } from '../lib/sharedPref'
+import { cloudCopy } from '../lib/cloudSlot'
 
 /** SHARED: how a person reads their tags is about the work, not about the screen. */
 const tagsLayoutStore = createSharedPref<'grid' | 'list'>({
@@ -455,9 +456,9 @@ export default function TagsPage() {
         <div style={{ minWidth: 0 }}>
           <h1 style={{ fontSize: 22, fontWeight: 700, color: 'var(--text-primary)', margin: 0 }}>Tags</h1>
           <div style={{ fontSize: 12, color: 'var(--text-tertiary)', marginTop: 4 }}>
-            {pt
+            {cloudCopy('tags.lead', pt ? 'pt' : 'en') ?? (pt
               ? 'Agrupamentos salvos de repositórios e projetos desta máquina.'
-              : 'Saved groupings of this machine’s repositories and projects.'}
+              : 'Saved groupings of this machine’s repositories and projects.')}
           </div>
         </div>
         {/* Full width on a phone, so it keeps 44px of PAINT — `.ag-tap` is for controls whose
