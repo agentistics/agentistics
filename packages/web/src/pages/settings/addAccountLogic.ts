@@ -4,6 +4,7 @@
  */
 // @harness-adapters-only: login recipes are per adapter, so "Add account" walks the adapter list
 import { HARNESS_ORDER, type HarnessId } from '@agentistics/core'
+import { cloudCopy } from '../../lib/cloudSlot'
 
 export type Lang = 'pt' | 'en'
 
@@ -211,9 +212,9 @@ export const ADD_COPY = (pt: boolean) => ({
   notFound: (label: string) => pt
     ? `${label} não foi encontrado neste computador. Se você acabou de instalar, procure de novo; senão instale em Ajustes → Assistentes de IA.`
     : `${label} was not found on this computer. If you just installed it, look again; otherwise install it in Settings → AI assistants.`,
-  notInstalled: (labels: readonly string[]) => pt
+  notInstalled: (labels: readonly string[]) => (cloudCopy('usage.notInstalled', pt ? 'pt' : 'en')?.replace('{labels}', labels.join(', ')) ?? (pt
     ? `${labels.join(', ')} ${labels.length === 1 ? 'não está instalado' : 'não estão instalados'} neste computador. Instale em`
-    : `${labels.join(', ')} ${labels.length === 1 ? 'is' : 'are'} not installed on this computer. Install in`,
+    : `${labels.join(', ')} ${labels.length === 1 ? 'is' : 'are'} not installed on this computer. Install in`)),
   installSettings: pt ? 'Ajustes → Assistentes de IA' : 'Settings → AI assistants',
   rescan: pt ? 'Procurar de novo' : 'Look again',
   flagOff: pt

@@ -26,6 +26,7 @@ import {
   unlockWithPasskey, type PhoneFacts, type PhoneRequest,
 } from '../../lib/phoneVault'
 import { VaultPasswordInput } from './VaultPassword'
+import { cloudCopy } from '../../lib/cloudSlot'
 
 type Lang = 'en' | 'pt'
 
@@ -181,6 +182,10 @@ function CreateVaultControl({ lang, isMobile, center, btn, onCreated, onBusy }: 
     if (r.ok) { setPass(''); onCreated(); return }
     if (r.code === 'no-protector') { setNeedsPass(true); return }
     setError(r.sentence || vt('network', lang))
+  }
+  // A host where the vault is created elsewhere (the person's computer): the hint says so, nothing to submit.
+  if (cloudCopy('vault.noCreate', lang)) {
+    return <div data-vault-create style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.55, maxWidth: 360, textAlign: isMobile ? 'left' : center ? 'center' : 'right' }}>{vt('createVaultHint', lang)}</div>
   }
   return (
     <form onSubmit={e => { e.preventDefault(); void create() }} data-vault-create
