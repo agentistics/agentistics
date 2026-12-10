@@ -18,6 +18,10 @@ import { Banner } from '../components/cloud/CloudBanners'
 import { FiltersBar } from '../components/FiltersBar'
 import { SessionLine } from '../components/nav/SessionLine'
 import { AreaTree } from '../components/nav/AreaTree'
+import { BillingIntroModal } from '../components/BillingIntroModal'
+import { UnlockControl } from '../components/vault/VaultUnlock'
+import { ADD_COPY } from '../pages/settings/addAccountLogic'
+import { vt } from './vaultText'
 
 afterEach(() => resetCloudSlotForTests())
 
@@ -52,6 +56,42 @@ describe('sanitize', () => {
     expect(sanitizeCloudSlot({ basename: '/' })).toEqual({})
     expect(sanitizeCloudSlot({ basename: 'app' })).toEqual({})
     expect(sanitizeCloudSlot({ basename: '/app/' })).toEqual({})
+  })
+  test('a component or a function slot never takes an array or a plain value', () => {
+    for (const k of ['AsideFoot', 'PageBanner', 'FilterExtra', 'plainChrome', 'sessionWhere', 'placeLabel', 'keepArea', 'keepSettings', 'redirect', 'keepFoot', 'copy']) {
+      for (const bad of [[], [() => null], 'x', 1, true]) expect(sanitizeCloudSlot({ [k]: bad })).toEqual({})
+    }
+    // A memo / forwardRef component is an object, and stays accepted.
+    const memo = { $$typeof: Symbol.for('react.memo') }
+    expect(sanitizeCloudSlot({ AsideFoot: memo }).AsideFoot as unknown).toBe(memo)
+  })
+})
+
+describe('host words', () => {
+  const copy: NonNullable<CloudSlot['copy']> = (id, lang) => (id === 'usage.notInstalled' ? `host ${lang}: {labels}.` : `host:${id}:${lang}`)
+  const billing = () => renderToStaticMarkup(<MemoryRouter><BillingIntroModal open mode="intro" gaps={[]} lang="en" onClose={() => {}} /></MemoryRouter>)
+  const unlock = () => renderToStaticMarkup(
+    <UnlockControl view={{ state: 'uninitialized', wrappers: [] } as never} lang="en" onOpened={() => {}} btn={{}} isMobile={false} />,
+  )
+
+  test('each sentence follows the host', () => {
+    fillCloudSlot({ copy })
+    expect(vt('title', 'pt')).toBe('host:vault.title:pt')
+    expect(billing()).toContain('host:usage.stays:en')
+    expect(ADD_COPY(false).notInstalled(['Codex', 'Kimi'])).toBe('host en: Codex, Kimi.')
+  })
+  test('vault.noCreate leaves the hint and no form', () => {
+    fillCloudSlot(fake({ copy: id => (id === 'vault.noCreate' ? 'yes' : null) }))
+    const html = unlock()
+    expect(html).toContain('data-vault-create')
+    expect(html).not.toContain('<form')
+    expect(html).not.toContain('<button')
+    resetCloudSlotForTests()
+    expect(unlock()).toContain('<form')
+  })
+  test('the tags page asks for its lead line', async () => {
+    const src = await Bun.file(new URL('../pages/TagsPage.tsx', import.meta.url)).text()
+    expect(src).toContain("cloudCopy('tags.lead', pt ? 'pt' : 'en') ?? (pt")
   })
 })
 

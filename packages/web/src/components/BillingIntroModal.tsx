@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { Receipt, X } from 'lucide-react'
 import type { BillingGap, HarnessId, Lang } from '@agentistics/core'
 import { HARNESS_LABELS } from '../lib/harness'
+import { cloudCopy } from '../lib/cloudSlot'
 
 /**
  * The billing setup prompt — ONE component serving both entrances.
@@ -93,9 +94,9 @@ export function BillingIntroModal({ open, mode, gaps, lang, onClose, onNeverShow
         )}
 
         <p style={{ fontSize: 11.5, color: 'var(--text-tertiary)', lineHeight: 1.55, margin: '0 0 14px' }}>
-          {pt
+          {cloudCopy('usage.stays', pt ? 'pt' : 'en') ?? (pt
             ? 'Tudo fica nesta máquina. Nada disso sai dela.'
-            : 'It all stays on this machine. None of it leaves it.'}
+            : 'It all stays on this machine. None of it leaves it.')}
         </p>
 
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
