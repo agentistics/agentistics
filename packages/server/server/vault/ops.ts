@@ -24,7 +24,7 @@ import { join } from 'node:path'
 import { HARNESS_ORDER, type HarnessId } from '@agentistics/core'
 import type { SealedStore } from '../cloud/identity'
 import { noteFreshSpawn } from '../sessions/harness-spawnable'
-import { grantedRef, hookRefs, scrubFor, scrubWithinLimit, scrubsSession, useRef } from './grants'
+import { grantedRef, hookRefs, noteHookRefs, scrubFor, scrubWithinLimit, scrubsSession, useRef } from './grants'
 import { buildVaultBundle, stageBundleRestore } from './bundle-io'
 import {
   VaultRefusalError, addPassphraseWrapper, destroyVault, initSentence, rekeyVault, scopeOfPurpose, scrubFile, setupCodeCommand, setupCodeTtyRefusal, type ProtectorId,
@@ -365,6 +365,8 @@ async function opPersonalRefs(h: Record<string, unknown>): Promise<OpResult> {
   const sid = sessionIdOf(h)
   // The hook rewrites exactly these: each personal ref and its `vault://me.` alias, and each organization/workspace
   // ref granted with a Cloud grant (CLOUD.COFRE §6). An ungranted or refused `vault://org.x` is left as typed.
+  // `used` = the org/ws refs the command names: an ungranted one is queued for the Cloud's audit (CLOUD.U13b).
+  if (sid && Array.isArray(h.used)) noteHookRefs(sid, h.used.filter((r): r is string => str(r, 200)).slice(0, 50))
   return { reply: { ok: true, refs: sid ? hookRefs(sid) : [] } }
 }
 async function opPersonalRef(h: Record<string, unknown>): Promise<OpResult> {

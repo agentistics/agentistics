@@ -1,0 +1,52 @@
+{
+  "contract": "06-machine-audit 0.1.0 (closed for construction)",
+  "exchanges": [
+    {
+      "name": "two refusals, one for a key this workspace no longer has",
+      "request": {
+        "v": 1,
+        "batchId": "b_9f2c41d07a6e4c1b8d35",
+        "sentAt": "2026-12-09T14:05:00.000Z",
+        "events": [
+          { "eventId": "e_1a2b3c4d5e6f7a8b9c0d", "type": "vault.use_denied", "at": "2026-12-09T14:04:12.000Z", "sessionId": "session-example", "keyId": "vk_example", "reason": "not_granted" },
+          { "eventId": "e_0d9c8b7a6f5e4d3c2b1a", "type": "vault.use_denied", "at": "2026-12-09T14:04:40.000Z", "sessionId": "session-example", "keyId": "vk_gone", "reason": "confirm_refused" }
+        ]
+      },
+      "status": 200,
+      "response": {
+        "results": [
+          { "eventId": "e_1a2b3c4d5e6f7a8b9c0d", "status": "recorded" },
+          { "eventId": "e_0d9c8b7a6f5e4d3c2b1a", "status": "refused", "reason": "unknown_key" }
+        ],
+        "cadence": { "minIntervalS": 60, "maxBatch": 100 }
+      }
+    },
+    {
+      "name": "the same event again, after an offline spell: duplicate; a field that must never travel: refused",
+      "request": {
+        "v": 1,
+        "batchId": "b_77aa31c9e0124f5d9a02",
+        "sentAt": "2026-12-09T18:00:00.000Z",
+        "dropped": 3,
+        "events": [
+          { "eventId": "e_1a2b3c4d5e6f7a8b9c0d", "type": "vault.use_denied", "at": "2026-12-09T14:04:12.000Z", "sessionId": "session-example", "keyId": "vk_example", "reason": "not_granted" },
+          { "eventId": "e_5555aaaa6666bbbb7777", "type": "vault.use_denied", "at": "2026-12-09T15:10:00.000Z", "sessionId": "session-example", "keyId": "vk_example", "reason": "offline", "name": "example" }
+        ]
+      },
+      "status": 200,
+      "response": {
+        "results": [
+          { "eventId": "e_1a2b3c4d5e6f7a8b9c0d", "status": "duplicate" },
+          { "eventId": "e_5555aaaa6666bbbb7777", "status": "refused", "reason": "invalid", "field": "name" }
+        ],
+        "cadence": { "minIntervalS": 60, "maxBatch": 100 }
+      }
+    },
+    {
+      "name": "too many events",
+      "request": "101 events",
+      "status": 413,
+      "response": { "error": "body_too_large", "maxEvents": 100, "maxBodyBytes": 65536 }
+    }
+  ]
+}

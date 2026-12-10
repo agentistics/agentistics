@@ -53,6 +53,14 @@ export function rewriteVaultRefs(command: string, granted: readonly string[], in
   return changed ? out : null
 }
 
+/**
+ * The organization/workspace references a command names — all the hook tells the service about what it ran
+ * (CLOUD.U13b: an ungranted one is a refusal the Cloud's audit should see). A personal reference never leaves.
+ */
+export function remoteRefsIn(command: string): string[] {
+  return [...new Set(findVaultRefs(command).map(r => r.raw).filter(r => /^vault:\/\/(org|ws)\./.test(r)))].slice(0, 50)
+}
+
 /** The PostToolUse answer, or null when nothing was scrubbed (the hook then prints nothing at all). */
 export function postToolAnswer(original: unknown, scrubbedJson: string, changed: boolean): string | null {
   if (!changed) return null
