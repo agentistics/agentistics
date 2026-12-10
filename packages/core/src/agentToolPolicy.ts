@@ -353,8 +353,8 @@ export const AGENT_TOOL_POLICY: Record<AgentToolName, AgentToolPolicy> = {
     reason: 'reads the OpenCode/Hermes provider catalog and the connections (storage and last 4 characters of a key at most), the providers configured in OpenCode and their balance (ids, labels, amounts, codes); never a key',
   },
   agentistics_harness_provider_connect: {
-    ...TASKS, risk: 'W', routes: ['POST /api/harness-providers/connect'],
-    reason: 'connects a provider with a key the person put in the vault and granted to the session (vault:// only, a raw key is refused twice); removable with one call, audited without values',
+    ...TASKS, risk: 'W', routes: ['POST /api/harness-providers/connect', 'POST /api/harness-providers/extend'],
+    reason: 'connects a provider with a key the person put in the vault and granted to the session (vault:// only, a raw key is refused twice), or adds the other assistant to a connection reusing its sealed key; removable with one call, audited without values',
   },
   agentistics_harness_provider_custom: {
     ...TASKS, risk: 'W', routes: ['POST /api/harness-providers/discover', 'POST /api/harness-providers/custom'],

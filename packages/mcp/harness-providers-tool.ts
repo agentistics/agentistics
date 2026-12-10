@@ -80,6 +80,18 @@ export function connectBody(a: Args, proof: Proof): Record<string, unknown> {
   };
 }
 
+/**
+ * PURE. Which route `agentistics_harness_provider_connect` calls. `connectionId` means "give this existing connection to
+ * another assistant" (the key already sealed is reused): it takes the assistant and nothing else, so a key passed along
+ * is a mistake worth saying rather than one silently dropped. Otherwise it is a new connection.
+ */
+export function connectCall(a: Args, proof: Proof): { path: string; body: Record<string, unknown> } {
+  if (a?.connectionId === undefined || a.connectionId === null || a.connectionId === "") return { path: "/api/harness-providers/connect", body: connectBody(a, proof) };
+  const given = ["key", "fields", "secretFields", "providerId", "methodId", "useIn", "test"].filter((k) => a[k] !== undefined);
+  if (given.length) throw new HpToolRefusal(`With connectionId only \`harness\` is taken (the key already saved is reused); remove: ${given.join(", ")}.`);
+  return { path: "/api/harness-providers/extend", body: idBody(a, proof, { harness: harnessArg(a.harness) }) };
+}
+
 /** PURE. The custom-provider body (discover first when `discoverOnly`). */
 export function customBody(a: Args, proof: Proof): Record<string, unknown> {
   const baseUrl = str(a?.baseUrl, "baseUrl");

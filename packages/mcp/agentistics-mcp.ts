@@ -38,7 +38,7 @@ import { benchmarkObservedTool, benchmarkQueryFromArgs } from "./benchmark-tool.
 import { harnessesTool } from "./harnesses-tool.js";
 import { holdAnswer } from "./session-hold.js";
 import { deliveryIntegrityOf, vaultStatusTool } from "./vault-tool.js";
-import { compactCatalog, connectBody, customBody, idBody, modelsBody, oauthFinishBody, oauthStartBody, opencodeProviderAccounts, readQuery } from "./harness-providers-tool.js";
+import { compactCatalog, connectCall, customBody,idBody, modelsBody, oauthFinishBody, oauthStartBody, opencodeProviderAccounts, readQuery } from "./harness-providers-tool.js";
 import { browserReply, browserSessionBody, browserStatusTool } from "./browser-tool.js";
 import { HOLDABLE_BROWSER_TOOLS, browserLockBody, progressTokenOf, withProgress } from "./browser-tools.js";
 import { legacyCosts, legacyHarnesses, legacyProjects, legacyRepos, legacySummary } from "./legacy-analytics.js";
@@ -1293,7 +1293,7 @@ const TOOLS: Tool[] = [
   {
     name: "agentistics_harness_provider_connect",
     description:
-      "Connect a model provider for OpenCode/Hermes with a key from the VAULT. Secret fields accept ONLY `vault://name` (a vault item granted to this session) — a raw key is refused, always; to use a key the person has, ask them to save it in the Vault and grant it, or to paste it on the Usage → Accounts screen. Plain fields (an Azure resource name, a GitLab URL) are text. One connection serves every harness that knows the provider (`useIn`, default all). The connection is tested before it is saved (a refused key is not saved; a network failure is 'cannot tell', not 'refused'). Get `providerId`, `methodId` and the field keys from agentistics_harness_providers what=catalog. / Conecta um provedor com uma chave do cofre (só vault://).",
+      "Connect a model provider for OpenCode/Hermes with a key from the VAULT. Secret fields accept ONLY `vault://name` (a vault item granted to this session) — a raw key is refused, always; to use a key the person has, ask them to save it in the Vault and grant it, or to paste it on the Usage → Accounts screen. Plain fields (an Azure resource name, a GitLab URL) are text. One connection serves every harness that knows the provider (`useIn`, default all). The connection is tested before it is saved (a refused key is not saved; a network failure is 'cannot tell', not 'refused'). Get `providerId`, `methodId` and the field keys from agentistics_harness_providers what=catalog. To give an EXISTING connection to another assistant, pass only `connectionId` and `harness`: the key already saved is reused, nothing is asked again. / Conecta um provedor com uma chave do cofre (só vault://); com `connectionId` + `harness`, leva uma conexão pronta a outro assistente.",
     inputSchema: { type: "object", properties: {
       providerId: { type: "string" }, harness: { type: "string", enum: ["opencode", "hermes"], description: "Whose catalog providerId is from (default opencode)" },
       methodId: { type: "string", description: "The method id from the catalog (default api)" },
@@ -1302,7 +1302,8 @@ const TOOLS: Tool[] = [
       secretFields: { type: "array", items: { type: "string" }, description: "Field keys that are secrets (from the catalog's `secret: true`)" },
       useIn: { type: "array", items: { type: "string", enum: ["opencode", "hermes"] } },
       test: { type: "boolean", description: "Test before saving (default true)" },
-    }, required: ["providerId"] },
+      connectionId: { type: "string", description: "An existing connection to give to another assistant (with `harness`, and nothing else)" },
+    } },
   },
   {
     name: "agentistics_harness_provider_custom",
@@ -2462,8 +2463,12 @@ async function callTool(
         if (kind === "opencode") return text(opencodeProviderAccounts(await apiGet("/api/opencode/auth"), await apiGet("/api/opencode/balance")));
         return text(await apiGet("/api/harness-providers"));
       }
-      case "agentistics_harness_provider_connect":
-        return text(await apiSend("POST", "/api/harness-providers/connect", connectBody(args as Record<string, unknown> | undefined, sessionProof(process.env))));
+      case "agentistics_harness_provider_connect": {
+        const call = connectCall(args as Record<string, unknown> | undefined, sessionProof(process.env));
+        // Both paths are written out: the policy lint reads a handler's routes off its literals.
+        if (call.path === "/api/harness-providers/extend") return text(await apiSend("POST", "/api/harness-providers/extend", call.body));
+        return text(await apiSend("POST", "/api/harness-providers/connect", call.body));
+      }
       case "agentistics_harness_provider_custom": {
         const a = args as Record<string, unknown> | undefined;
         const body = customBody(a, sessionProof(process.env));

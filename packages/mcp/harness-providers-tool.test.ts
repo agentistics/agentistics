@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { HpToolRefusal, compactCatalog, connectBody, connectFields, customBody, idBody, looksLikeKey, modelsBody, oauthFinishBody, readQuery, vaultOnly } from "./harness-providers-tool";
+import { HpToolRefusal, compactCatalog, connectBody, connectCall,connectFields, customBody, idBody, looksLikeKey, modelsBody, oauthFinishBody, readQuery, vaultOnly } from "./harness-providers-tool";
 
 const proof = { id: "sess1", token: "t" };
 const KEY = "sk-ant-api03-ABCDEFGH12345678abcdefgh";
@@ -98,6 +98,18 @@ describe("harness provider MCP tools — vault:// only", () => {
     expect(readQuery({ what: "catalog", harness: "hermes", query: "deep" })).toEqual({ kind: "catalog", query: "harness=hermes&query=deep" });
     expect(readQuery({})).toEqual({ kind: "harnesses", query: "" });
     expect(() => readQuery({ what: "models" })).toThrow(HpToolRefusal);
+  });
+
+  it("connectionId extends an existing connection and takes only the assistant", () => {
+    expect(connectCall({ connectionId: "openrouter", harness: "hermes" }, proof)).toEqual({
+      path: "/api/harness-providers/extend",
+      body: { connectionId: "openrouter", harness: "hermes", origin: "mcp", session: proof },
+    });
+    expect(connectCall({ providerId: "azure", key: "vault://azure" }, proof).path).toBe("/api/harness-providers/connect");
+    expect(() => connectCall({ connectionId: "openrouter" }, proof)).toThrow(HpToolRefusal);
+    for (const extra of [{ key: "vault://openrouter" }, { fields: {} }, { providerId: "openrouter" }]) {
+      expect(() => connectCall({ connectionId: "openrouter", harness: "hermes", ...extra }, proof)).toThrow(HpToolRefusal);
+    }
   });
 
   it("compacts the catalog but keeps the real total", () => {

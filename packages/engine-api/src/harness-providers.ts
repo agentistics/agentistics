@@ -254,6 +254,12 @@ export interface EngineHarnessProviders {
   custom(req: HpCustomRequest): Promise<HpResult<HpConnection>>
   /** Before saving a custom provider: the models its `GET {baseUrl}/models` lists (the key is used for the call only). */
   discover(req: { baseUrl: string; key?: HpSecretInput; origin: HpOrigin }): Promise<HpResult<{ models: string[]; test: HpTestResult }>>
+  /**
+   * Give ANOTHER assistant the key a connection already holds sealed (D10): same vault entry, nothing pasted again and
+   * no plain-text copy written. Optional, so an engine that predates it still satisfies the port and the host says it
+   * cannot do that yet.
+   */
+  extend?(req: { connectionId: string; harness: HpHarness; origin: HpOrigin }): Promise<HpResult<HpConnection>>
   setModels(req: HpModelsRequest): Promise<HpResult<HpConnection>>
   test(connectionId: string, opts?: { harness?: HpHarness; allowMessage?: boolean }): Promise<HpResult<HpTestResult>>
   /** Remove the connection; `terminal` also removes the plain-text copies it wrote. */
