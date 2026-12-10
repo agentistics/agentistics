@@ -73,8 +73,13 @@ describe('waitForHostSlot', () => {
 
 describe('where the app reads and signs out', () => {
   const g = globalThis as unknown as { window?: unknown; fetch: unknown }
-  const had = { window: g.window, fetch: g.fetch }
-  afterEach(() => { g.window = had.window; g.fetch = had.fetch })
+  const had = { hasWindow: 'window' in g, window: g.window, fetch: g.fetch }
+  // Remove, never assign undefined: other files test `'window' in globalThis` before installing their own.
+  afterEach(() => {
+    if (had.hasWindow) g.window = had.window
+    else delete g.window
+    g.fetch = had.fetch
+  })
 
   test('the shared engine read keeps the key, with one request', async () => {
     const s = store()
