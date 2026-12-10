@@ -1250,6 +1250,20 @@ describe('machine audit: refusals this machine made reach the Cloud Audit', () =
     expect(outbox.state().events).toHaveLength(3)
   })
 
+  test('two refusals in flight whose clock was read in turn are one event', async () => {
+    let calls = 0
+    const outbox = outboxOn(async () => {
+      if (calls++ === 0) await new Promise(resolve => setTimeout(resolve, 30))
+      return store
+    })
+    const record = () => outbox.record({ sessionId: 's1', ref: ORG.ref, reason: 'not_granted', keyId: ORG.id })
+    const first = record()
+    cloud.now += 5
+    await record() // read later, stored first
+    await first
+    expect(outbox.state().events).toHaveLength(1)
+  })
+
   test('a Retry-After given as an HTTP date is waited, within 60 s and one day', async () => {
     await authorizeUse('s1', ORG.ref, ctx)
     cloud.auditStatus = 429; cloud.auditRetryAfter = new Date(cloud.now + 10 * MIN).toUTCString()

@@ -147,8 +147,9 @@ export class AuditOutbox {
         const doc = await this.load(seam, machineId)
         if (!doc) return
         const key = `${r.sessionId}\0${keyId}\0${r.reason}`
-        // A clock that went back leaves entries dated after `at`: they are expired too.
-        for (const [k, t] of Object.entries(doc.seen)) if (at < t || at - t >= HOUR_MS) delete doc.seen[k]
+        // Expired by distance: a clock that went back an hour or more expires too, while a refusal in flight that
+        // was read a few milliseconds before the one already stored does not.
+        for (const [k, t] of Object.entries(doc.seen)) if (Math.abs(at - t) >= HOUR_MS) delete doc.seen[k]
         if (doc.seen[key] !== undefined) return
         doc.seen[key] = at
         doc.events.push({ eventId: token('e'), type: 'vault.use_denied', at: new Date(at).toISOString(), sessionId: r.sessionId, keyId, reason: r.reason })
