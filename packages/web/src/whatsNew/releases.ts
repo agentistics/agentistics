@@ -20,6 +20,13 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.258.0': {
+    features: [{
+      pt: 'Abas de sessão: saiu o botão de lista acima das abas. "Fechar encerradas" e "Fechar todas" estão no clique direito da aba; as sessões adormecidas continuam na lista lateral.',
+      en: 'Session tabs: the list button above the tabs is gone. "Close ended" and "Close all" are in the tab\'s right-click menu; sleeping sessions stay in the side list.',
+    }],
+    fixes: [],
+  },
   // Cloud-only hardening (org/workspace vault names, the grant's /end, the host slot): announces nothing.
   '2.257.1': { features: [], fixes: [], internal: true },
   '2.257.0': {

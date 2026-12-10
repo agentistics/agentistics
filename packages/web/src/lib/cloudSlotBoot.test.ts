@@ -46,16 +46,18 @@ describe('boot', () => {
   })
 
   test('flag + module resolves: the slot is filled BEFORE mount', async () => {
-    let seenAtMount: string | undefined = 'unset'
+    let seenAtMount: string | null | undefined = 'unset'
     let asked = ''
-    const g = { basename: '/app' }
-    const out = await bootWithHostSlot(() => { seenAtMount = cloudSlot.basename }, store(PATH), {
+    // A stored module is filtered (`localHostSlot`): the sentence it may re-word, never a basename.
+    const g = { basename: '/app', copy: () => 'host words' }
+    const out = await bootWithHostSlot(() => { seenAtMount = cloudSlot.copy?.('footer.history', 'en') }, store(PATH), {
       loader: loader(async p => { asked = p }),
       readGlobal: () => g,
     })
     expect(asked).toBe(PATH)
     expect(out).toBe('filled')
-    expect(seenAtMount).toBe('/app')
+    expect(seenAtMount).toBe('host words')
+    expect(cloudSlot.basename).toBeUndefined()
   })
 
   test('flag + module hangs: mounts at the cap without the slot, and a late arrival is ignored', async () => {

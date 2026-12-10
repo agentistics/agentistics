@@ -18,7 +18,9 @@ import {
 } from '../../lib/cloudView'
 import { UsageBar } from '../../components/cloud/CloudChrome'
 import { dialogButtonStyle, SectionHeader } from './primitives'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { cloudSlot } from '../../lib/cloudSlot'
+import { waitForHostSlot } from '../../lib/hostSlotSync'
 
 export function Card({ title, aside, children, testId }: { title: string; aside?: ReactNode; children: ReactNode; testId?: string }) {
   return (
@@ -184,6 +186,8 @@ export default function CloudSettings() {
   const pt = lang === 'pt'
   const { status, absent } = useCloud()
   const state = cloudState(status)
+  const hostPagesReady = useHostSlotAfterSignIn(status?.connected)
+  const isMobile = useIsMobile()
 
   if (absent || (status && !status.configured)) {
     return (
@@ -195,5 +199,34 @@ export default function CloudSettings() {
     )
   }
   if (!status || state === 'hidden') return <p style={sub}>{pt ? 'Carregando…' : 'Loading…'}</p>
-  return status.connected ? <SignedIn s={status} lang={lang} /> : <SignedOut s={status} lang={lang} />
+  if (!status.connected) return <SignedOut s={status} lang={lang} />
+  return <>
+    {hostPagesReady && (
+      <Card title="Agentistics Cloud" testId="host-pages">
+        <Row first title={pt ? 'Recarregar para ver a Organização' : 'Reload to see your Organization'}
+          line={pt ? 'As telas da conta chegaram a este computador.' : 'The account screens have arrived on this computer.'}
+          control={<button type="button" onClick={() => window.location.reload()} style={{ ...dialogButtonStyle('primary', isMobile), flexShrink: 0 }}>{pt ? 'Recarregar' : 'Reload'}</button>} />
+      </Card>
+    )}
+    <SignedIn s={status} lang={lang} />
+  </>
+}
+
+/**
+ * Right after a sign-in made on this page, the host may announce its pages: wait for that (ten tries),
+ * store the module path and offer a reload — never reload under the person.
+ */
+function useHostSlotAfterSignIn(connected: boolean | undefined): boolean {
+  const before = useRef(connected)
+  const [ready, setReady] = useState(false)
+  useEffect(() => {
+    const was = before.current
+    before.current = connected
+    if (!connected) { setReady(false); return }
+    if (was !== false || cloudSlot.areas) return
+    let stop = false
+    void waitForHostSlot({ cancelled: () => stop }).then(ok => { if (ok && !stop) setReady(true) })
+    return () => { stop = true }
+  }, [connected])
+  return ready
 }

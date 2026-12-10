@@ -14,7 +14,7 @@ import type { EngineHostServices, PersonAsker } from './host'
 import { apiCompatible } from './version'
 import { mcpToolRefusals, type EngineMcpTool, type McpToolRefusalReason } from './mcp-tools'
 import type { EngineHarnessProviders } from './harness-providers'
-import { surfaceRefusals, type EngineSurface, type EngineSocketHandlers, type SurfaceRefusalReason } from './surfaces'
+import { surfaceModuleOk, surfaceRefusals, type EngineSurface, type EngineSocketHandlers, type SurfaceRefusalReason } from './surfaces'
 
 export interface EngineManifest {
   name: 'agentistics-engine'
@@ -301,6 +301,18 @@ export interface Engine<E extends EngineEvent = EngineEvent> {
    * Absent: the host keeps its community `auth.json` flow.
    */
   harnessProviders?: EngineHarnessProviders
+  /**
+   * 1.34 (optional) — the module the local web app loads before it mounts, to fill its host slot: a STABLE
+   * path under `/api/engine/x/` (the host judges it like a surface's), or null while there is nothing to
+   * load. Read on every `GET /api/engine`, so it must be cheap and never touch the network.
+   */
+  hostSlot?(): { module: string } | null
+  /**
+   * 1.34 (optional) — which calls the host's `/api/cloud/proxy/v1/*` may repeat at the Cloud as the machine's
+   * owner: `method` upper case, `path` starting `/v1/`. `'download'` allows it and lets the answer be an
+   * attachment of the larger size. Absent: none (404).
+   */
+  cloudProxyAllows?(method: string, path: string): boolean | 'download'
   /** Health checks the engine contributes. */
   health?: () => Promise<EngineHealthIssue[]>
   dispose(): Promise<void>
@@ -330,6 +342,8 @@ export type EngineRefusal =
   | { kind: 'surface-no-route' }
   | { kind: 'mcp-tool'; name: string; reason: McpToolRefusalReason }
   | { kind: 'mcp-tool-no-route' }
+  | { kind: 'host-slot'; module: string }
+  | { kind: 'host-slot-no-route' }
 
 /**
  * PURE. The host's load-time judgement of an engine: the contract version, and every route and
@@ -338,7 +352,7 @@ export type EngineRefusal =
  * An empty list means the engine may be loaded.
  */
 export function checkEngine(
-  engine: Pick<Engine<EngineEvent>, 'manifest' | 'routes' | 'commands'>,
+  engine: Pick<Engine<EngineEvent>, 'manifest' | 'routes' | 'commands' | 'hostSlot'>,
   hostApiVersion: string,
   capabilityFor: (prefix: string) => CapabilityName | null,
 ): EngineRefusal[] {
@@ -363,6 +377,13 @@ export function checkEngine(
   for (const f of mcpToolRefusals(engine.manifest.mcpTools)) refusals.push({ kind: 'mcp-tool', ...f })
   if ((engine.manifest.mcpTools?.length ?? 0) > 0 && !engine.routes.some(r => r.prefix === '/api/engine/x')) {
     refusals.push({ kind: 'mcp-tool-no-route' })
+  }
+  if (engine.hostSlot) {
+    if (!engine.routes.some(r => r.prefix === '/api/engine/x')) refusals.push({ kind: 'host-slot-no-route' })
+    let module: unknown = null
+    let broke = false
+    try { module = engine.hostSlot()?.module ?? null } catch { broke = true }
+    if (broke || (module !== null && !surfaceModuleOk(module))) refusals.push({ kind: 'host-slot', module: typeof module === 'string' ? module : '' })
   }
   const seen = new Set<string>()
   for (const c of engine.commands) {

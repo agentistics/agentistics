@@ -71,6 +71,7 @@ const ALLOWED: Record<string, Record<string, string>> = {
   'server/server/vault/machine-secrets-host.ts': { cached: 'the one machine-secrets instance for the current vault directory; it holds the wrapping machine key in memory (zeroed on dispose), never a sealed value' },
   'server/server/vault/http.ts': { LOOPBACK_HOSTS: 'host names that mean "this computer"' },
   'server/server/vault/grants.ts': {
+    _auditJobs: 'pending promises of the Cloud audit queue (CLOUD.U13b); they resolve to nothing and hold no value',
     _grants: 'per-session grants (VAULT.PERSONAL §8): item ids and reference names, NEVER a value; memory only, dropped on lock',
     _now: 'a clock',
     _markerDir: 'test-only override of the directory for grant markers; a path, no value',

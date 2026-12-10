@@ -605,8 +605,8 @@ async function cmdPreTool(): Promise<number> {
   const command = typeof input.tool_input?.command === 'string' ? input.tool_input.command : null
   if (input.tool_name !== 'Bash' || !command) return 0
   const { askVault } = await import('./vault/socket')
-  const refs = ((await askVault({ op: 'personal-refs', managedId: managedId() }))?.reply as { refs?: string[] } | undefined)?.refs ?? []
-  const { rewriteVaultRefs, preToolAnswer } = await import('./vault/hook-rewrite')
+  const { rewriteVaultRefs, preToolAnswer, remoteRefsIn } = await import('./vault/hook-rewrite')
+  const refs = ((await askVault({ op: 'personal-refs', managedId: managedId(), used: remoteRefsIn(command) }))?.reply as { refs?: string[] } | undefined)?.refs ?? []
   const { hookInvocation } = await import('./claude-hooks')
   const out = rewriteVaultRefs(command, refs, hookInvocation({ onPath: false, execPath: process.execPath, script: process.argv[1] }))
   if (out) process.stdout.write(preToolAnswer(input.tool_input!, out))
