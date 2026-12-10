@@ -839,6 +839,16 @@ off `local`. Measured in Chromium: the same origin renders the PDF, a foreign or
 `frame-ancestors` violation. `applyBaselineHeaders` (`response-policy.ts`) is the one function that
 composes this and `index.ts` calls it; `response-policy.test.ts` tests that function, not a copy.
 
+## 8c. The Cloud proxy — `/api/cloud/proxy`
+
+The local page asks the Cloud through this server and never holds a token: the service that holds the
+vault signs each call with the machine credential. The route is host power (`localShell`) and the build's
+engine must list the exact method and path, so a community build answers 404 to everything. Writes need a
+JSON content type from a same-origin page. The outgoing request is built from scratch (no cookie and no
+incoming `Authorization`), redirects are refused, request and response sizes and the call rate are capped,
+and only `Content-Type`, `Cache-Control`, `ETag` and `Retry-After` (plus a forced attachment for a
+download) come back. It does not protect against a process already running as the same user.
+
 ## Keeping engine code off the public repository
 
 The engine (`agentistics/agentistics-engine`) is the source of truth for the paths in

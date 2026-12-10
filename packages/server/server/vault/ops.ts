@@ -473,6 +473,12 @@ export async function handleVaultOp(ctx: OpContext, deps: { fetch?: typeof fetch
       const fetchImpl = deps.fetch
       return { reply: await handleCloudOp(h.op, h, { store: cloudSealedStore(), ...(fetchImpl ? { fetch: (req: Request) => fetchImpl(req) } : {}) }) }
     }
+    case 'cloud-proxy': {
+      // The answer's body is raw bytes in the frame: it does not fit a header.
+      const [{ handleProxyOp }, { engineProxyAllows }] = await Promise.all([import('../cloud/proxy-op'), import('../engine/load')])
+      const fetchImpl = deps.fetch
+      return handleProxyOp(h, ctx.body ?? null, { store: cloudSealedStore(), allows: engineProxyAllows, ...(fetchImpl ? { fetch: (req: Request) => fetchImpl(req) } : {}) })
+    }
     case 'cloud-keys-status':
     case 'cloud-keys-setup-begin':
     case 'cloud-keys-setup-commit':
@@ -525,7 +531,7 @@ export async function handleVaultOp(ctx: OpContext, deps: { fetch?: typeof fetch
 export const VAULT_OPS = [
   'fresh-spawn', 'status', 'lock', 'unlock', 'unlock-code', 'recover', 'authenticator-begin', 'authenticator-confirm',
   'recovery-begin', 'recovery-confirm', 'setup-code', 'presence-enroll', 'set-auto-lock', 'activity', 'seal', 'github-config', 'github-fetch',
-  'cloud-login-start', 'cloud-login-par', 'cloud-login-exchange', 'cloud-login-poll', 'cloud-status', 'cloud-logout', 'cloud-account', 'cloud-consent-set',
+  'cloud-login-start', 'cloud-login-par', 'cloud-login-exchange', 'cloud-login-poll', 'cloud-status', 'cloud-logout', 'cloud-account', 'cloud-consent-set', 'cloud-proxy',
   'cloud-keys-status', 'cloud-keys-setup-begin', 'cloud-keys-setup-commit', 'cloud-keys-recover',
   'cloud-backup-confirm', 'cloud-backup-upload', 'cloud-backup-list', 'cloud-backup-download', 'cloud-backup-notices',
   'cloud-keys-auto', 'cloud-keys-words-begin', 'cloud-keys-words-confirm', 'cloud-keys-words-toasted',
