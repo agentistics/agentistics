@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ComponentType, type CSSPropertie
 import { BarChart3, ChevronRight, ClipboardList, Ellipsis, Gauge, MessageSquare, type LucideIcon } from 'lucide-react'
 import { areaOfPath, APP_AREAS, type AreaId } from '../../lib/appAreas'
 import { mobileAreaSlot, previousPage, rememberPreviousPage } from '../../lib/mobileAreaTabs'
+import { cloudSlot } from '../../lib/cloudSlot'
 import { BottomSheet } from '../BottomSheet'
 import { AREA_LUCIDE, AreaTree, areaRowStyle, areaTrailingStyle } from './AreaTree'
 import { MobilePillBar } from './MobilePillBar'
@@ -92,6 +93,8 @@ export function MobileAreaBar({ lang, pathname, badges, attention, onNavigate, a
       />
       <BottomSheet open={open} onClose={closeSheet} title={pt ? 'Ir para' : 'Go to'} lang={lang}>
         <div style={{ padding: '0 12px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {/* The host's aside foot (its workspace and account): on a phone the aside is this sheet. */}
+          {cloudSlot.AsideFoot && <cloudSlot.AsideFoot lang={lang} collapsed={false} />}
           <AreaTree lang={lang} pathname={pathname} variant="sheet" badges={badges} onNavigate={go} visibleSettings={visibleSettings} />
           <div style={{ display: 'flex', flexDirection: 'column', gap: 3, borderTop: '1px solid var(--border)', paddingTop: 12 }}>
             {actions.map(action => <MobileActionRow key={action.key} action={{ ...action, onClick: () => { if (!action.keepOpen) closeSheet(); action.onClick() } }} />)}

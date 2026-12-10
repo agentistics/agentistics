@@ -20,6 +20,8 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  // Cloud-only hardening (org/workspace vault names, the grant's /end, the host slot): announces nothing.
+  '2.257.1': { features: [], fixes: [], internal: true },
   '2.257.0': {
     features: [{
       pt: 'Base do cofre da organização e do workspace: as sessões já entendem referências org., ws. e me., e os nomes que começam assim ficam reservados no cofre pessoal.',

@@ -3,6 +3,8 @@
  * One table, so a key cannot exist in one language only (`vaultText.test.ts` walks every entry).
  * The "how it works" copy says what docs/security.md §7a says, in plain words.
  */
+import { cloudCopy } from './cloudSlot'
+
 export type Lang = 'en' | 'pt'
 type Pair = { en: string; pt: string }
 
@@ -454,7 +456,7 @@ export const VAULT_TEXT = {
 export type VaultKey = keyof typeof VAULT_TEXT
 
 export function vt(key: VaultKey, lang: Lang): string {
-  return VAULT_TEXT[key][lang]
+  return cloudCopy(`vault.${key}`, lang) ?? VAULT_TEXT[key][lang]
 }
 
 /** `vt` with `{name}` placeholders filled — the only interpolation the table uses. */

@@ -23,6 +23,7 @@
 import type { ComponentType, ReactNode } from 'react'
 import type { Area } from './appAreas'
 import type { SettingsSection } from './settingsSections'
+import type { VaultKey } from './vaultText'
 
 type Lang = 'pt' | 'en'
 
@@ -38,7 +39,7 @@ export interface CloudSlot {
   routes?: readonly { path: string; element: ReactNode }[]
   /** Settings sections added at the TOP of Settings, each with the page its route mounts. */
   settings?: readonly { section: SettingsSection; element: ReactNode }[]
-  /** Replaces the aside's account block at the very bottom of the foot. */
+  /** Replaces the aside's account block at the very bottom of the foot; on a phone it opens the "More" sheet. */
   AsideFoot?: ComponentType<{ lang: Lang; collapsed: boolean }>
   /** A standing notice at the top of every page's panel, the sessions workspace included (the machine cannot be reached…). */
   PageBanner?: ComponentType<{ lang: Lang; pathname: string }>
@@ -65,7 +66,18 @@ export interface CloudSlot {
 }
 
 /** Sentences a host may re-word. A closed list, so a typo is a compile error rather than a silent no-op. */
-export type CopyId = 'footer.history'
+export type CopyId =
+  | 'footer.history'
+  /** The billing prompt's "it all stays on this machine". */
+  | 'usage.stays'
+  /** The "Add account" list of assistants not installed; `{labels}` in the answer is replaced by their names. */
+  | 'usage.notInstalled'
+  /** The line under the Tags title. */
+  | 'tags.lead'
+  /** Any answer removes the "create a vault here" form, leaving only the hint (`vault.createVaultHint`). */
+  | 'vault.noCreate'
+  /** Every word of the vault's table. */
+  | `vault.${VaultKey}`
 
 declare global {
   // eslint-disable-next-line no-var
@@ -91,7 +103,8 @@ export function sanitizeCloudSlot(raw: unknown): CloudSlot {
     const ok = k === 'basename' ? typeof v === 'string' && /^\/[^?#\s]*[^/?#\s]$/.test(v)
       : k === 'filterExtraWidth' ? typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1000
       : k === 'areas' || k === 'routes' || k === 'settings' ? Array.isArray(v)
-      : typeof v === 'function' || (typeof v === 'object' && (k === 'AsideFoot' || k === 'PageBanner' || k === 'FilterExtra'))
+      : typeof v === 'function'
+        || (typeof v === 'object' && !Array.isArray(v) && (k === 'AsideFoot' || k === 'PageBanner' || k === 'FilterExtra'))
     if (ok) out[k] = v
   }
   return out as CloudSlot
