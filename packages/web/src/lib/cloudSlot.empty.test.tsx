@@ -14,6 +14,10 @@ import { AreaTree } from '../components/nav/AreaTree'
 import { FiltersBar } from '../components/FiltersBar'
 import { SessionLine } from '../components/nav/SessionLine'
 import { hostPageBanner } from '../components/CloudSlotParts'
+import { BillingIntroModal } from '../components/BillingIntroModal'
+import { ADD_COPY } from '../pages/settings/addAccountLogic'
+import { cloudCopy, isPlainChrome } from './cloudSlot'
+import { VAULT_TEXT, vt } from './vaultText'
 
 const root = globalThis as unknown as { window?: unknown }
 const had = root.window
@@ -41,6 +45,17 @@ describe('no host slot: the app is unchanged', () => {
       expect(hostPageBanner('pt', p)).toBeNull()
       expect(renderToStaticMarkup(<main>{hostPageBanner('en', p)}<div /></main>)).toBe('<main><div></div></main>')
     }
+  })
+  test('every page keeps the filter strip and totals, and every sentence is the app\'s own', () => {
+    for (const p of ['/', '/costs', '/org', '/vault', '/settings/preferences']) expect(isPlainChrome(p)).toBe(false)
+    for (const [k, pair] of Object.entries(VAULT_TEXT)) {
+      expect([vt(k as keyof typeof VAULT_TEXT, 'pt'), vt(k as keyof typeof VAULT_TEXT, 'en')]).toEqual([pair.pt, pair.en])
+    }
+    expect(cloudCopy('vault.noCreate', 'pt')).toBeNull()
+    expect(ADD_COPY(true).notInstalled(['Codex'])).toBe('Codex não está instalado neste computador. Instale em')
+    expect(ADD_COPY(false).notInstalled(['Codex', 'Kimi'])).toBe('Codex, Kimi are not installed on this computer. Install in')
+    const billing = renderToStaticMarkup(<MemoryRouter><BillingIntroModal open mode="intro" gaps={[]} lang="pt" onClose={() => {}} /></MemoryRouter>)
+    expect(billing).toContain('Tudo fica nesta máquina. Nada disso sai dela.')
   })
   test('asset paths', () => {
     expect(['/logo.png', '/icons/icon-192.png', 'relative.png'].map(versionedAsset)).toMatchSnapshot()
