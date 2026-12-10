@@ -679,7 +679,8 @@ path; a reference that resolves to no key id (`GET /v1/vault/names`, last answer
 one event per session, key and reason per hour. The backlog is sealed on disk (`cloud-audit.sealed`, excluded
 from backups): at most 500 events and 7 days, the oldest discarded and counted in `dropped`; any answer for an
 event removes it; a retry keeps its batch and event ids; at most one batch per 60 s; signing out or pairing again
-deletes it.
+deletes it. A damaged or tampered backlog file is discarded (one log line) and starts again; a vault that cannot
+answer right now is retried and the file is left as it is.
 
 **What scrubbing is NOT:** containment. A process that holds the value can print it in pieces, encode
 it twice, hash it, or send it over the network; scrubbing stops the accidental exposure (a program

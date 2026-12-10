@@ -76,6 +76,14 @@ interface Doc {
 const FILE = cloudSealedName('audit')
 const PURPOSE = cloudPurpose('audit')
 const REMOTE_REF = /^vault:\/\/(org|ws)\./
+/** `vault://org.x/value` and `vault://org.x` name the same key. */
+export const bareRef = (ref: string): string => ref.replace(/\/(login|password|value)$/, '')
+/** Sealed bytes that will never open (not a locked or unavailable vault, which a later try can answer). */
+const isDamaged = (e: unknown): boolean => {
+  const r = e as { name?: unknown; code?: unknown } | null
+  // By shape: importing the vault package here would give this module its writers (doors.lint).
+  return r?.name === 'VaultRefusalError' && (r.code === 'tampered' || r.code === 'wrong-machine')
+}
 const SESSION_ID = /^[A-Za-z0-9_.:-]{1,128}$/
 const KEY_ID = /^vk_[A-Za-z0-9_-]{1,64}$/
 const HOUR_MS = 3600_000
@@ -87,7 +95,15 @@ const NAMES_RETRY_MS = 60_000
 const osName = () => process.platform === 'darwin' ? 'macOS' : process.platform === 'win32' ? 'Windows' : 'Linux'
 export const AUDIT_USER_AGENT = `agentop/${version} (${osName()})`
 
-const emptyDoc = (machineId: string): Doc => ({ v: 1, machineId, events: [], dropped: 0, seen: {}, names: {}, batch: null, notBefore: 0, failures: 0, limit: MACHINE_AUDIT.maxBatch })
+/** `Retry-After`: seconds, or an HTTP date; 0 when neither (the caller applies the floor and ceiling). */
+function retryAfterSeconds(header: string | null, now: number): number {
+  const n = Number(header)
+  if (!Number.isNaN(n)) return n
+  const at = Date.parse(header ?? '')
+  return Number.isNaN(at) ? 0 : Math.ceil((at - now) / 1000)
+}
+
+const emptyDoc =(machineId: string): Doc => ({ v: 1, machineId, events: [], dropped: 0, seen: {}, names: {}, batch: null, notBefore: 0, failures: 0, limit: MACHINE_AUDIT.maxBatch })
 const token = (prefix: string) => `${prefix}_${randomBytes(18).toString('base64url')}`
 
 function parseDoc(raw: unknown): Doc | null {
@@ -124,14 +140,15 @@ export class AuditOutbox {
       if (!seam) return
       const machineId = await this.machineId(seam)
       if (!machineId) return
-      const keyId = r.keyId ?? await this.keyIdOf(seam, machineId, r.ref)
+      const keyId = r.keyId ?? await this.keyIdOf(seam, machineId, bareRef(r.ref))
       if (!keyId || !KEY_ID.test(keyId)) return
       await this.lock(async () => {
         if (gen !== this.gen) return
         const doc = await this.load(seam, machineId)
         if (!doc) return
         const key = `${r.sessionId}\0${keyId}\0${r.reason}`
-        for (const [k, t] of Object.entries(doc.seen)) if (at - t >= HOUR_MS) delete doc.seen[k]
+        // A clock that went back leaves entries dated after `at`: they are expired too.
+        for (const [k, t] of Object.entries(doc.seen)) if (at < t || at - t >= HOUR_MS) delete doc.seen[k]
         if (doc.seen[key] !== undefined) return
         doc.seen[key] = at
         doc.events.push({ eventId: token('e'), type: 'vault.use_denied', at: new Date(at).toISOString(), sessionId: r.sessionId, keyId, reason: r.reason })
@@ -209,13 +226,30 @@ export class AuditOutbox {
     try { return (await seam.peer())?.machineId ?? null } catch { return this.doc?.machineId ?? null }
   }
 
-  /** Reads the sealed backlog once. null = it cannot be read right now (and must not be overwritten). */
+  /**
+   * Reads the sealed backlog once. null = it cannot be read right now (and must not be overwritten).
+   * A DAMAGED or tampered file is discarded: the backlog is losable by contract (7-day expiry), while keeping
+   * the file would switch the audit off for good.
+   */
   private async load(seam: AuditSeam, machineId: string): Promise<Doc | null> {
     if (!this.doc) {
-      const bytes = await seam.store.read(FILE, PURPOSE).catch(() => undefined)
-      if (bytes === undefined) return null
+      let bytes: Uint8Array | null
+      let damaged = false
+      try { bytes = await seam.store.read(FILE, PURPOSE) }
+      catch (e) {
+        if (!isDamaged(e)) return null
+        bytes = null
+        damaged = true
+      }
       let parsed: Doc | null = null
-      if (bytes !== null) { try { parsed = parseDoc(JSON.parse(new TextDecoder().decode(bytes))) } catch { /* damaged: start again */ } }
+      if (bytes !== null) {
+        try { parsed = parseDoc(JSON.parse(new TextDecoder().decode(bytes))) } catch { /* not JSON: damaged */ }
+        damaged = !parsed
+      }
+      if (damaged) {
+        console.error('[vault] the Cloud audit backlog is damaged; it is discarded and starts again')
+        await seam.store.remove(FILE).catch(() => {})
+      }
       this.doc = parsed ?? emptyDoc(machineId)
     }
     // Another pairing: its events are never sent under this one.
@@ -353,7 +387,7 @@ export class AuditOutbox {
       case 403: return wait(HOUR_MS)
       case 404: return wait(DAY_MS)
       case 429: {
-        const after = Number(res.headers.get('retry-after'))
+        const after = retryAfterSeconds(res.headers.get('retry-after'), now)
         return wait(1000 * (after > MACHINE_AUDIT.minIntervalS ? Math.min(after, 86_400) : MACHINE_AUDIT.minIntervalS))
       }
       default: return backoff()

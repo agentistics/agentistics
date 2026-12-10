@@ -37,7 +37,7 @@ import { PATHS } from '@agentistics/contract'
 import { broadcastNotification } from '../sse'
 import { readRegistry } from '../sessions/registry'
 import { onCredentialChange } from '../cloud/identity'
-import { AuditOutbox, type AuditSeam, type Refusal } from '../cloud/audit-outbox'
+import { AuditOutbox, bareRef, type AuditSeam, type Refusal } from '../cloud/audit-outbox'
 import { onVaultLock, runDir, vaultAudit, vaultConfirmEachUse } from './service'
 import { grantMarkerName } from './hook-rewrite'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -153,7 +153,7 @@ function noteRefusal(r: Refusal): void {
 }
 /** The references a hooked command named: one this session holds no grant for was refused by the machine itself. */
 export function noteHookRefs(sessionId: string, refs: readonly string[]): void {
-  for (const ref of new Set(refs)) if (!_remote.get(sessionId)?.refs.some(r => r.ref === ref)) noteRefusal({ sessionId, ref, reason: 'not_granted' })
+  for (const ref of new Set(refs.map(bareRef))) if (!_remote.get(sessionId)?.refs.some(r => bareRef(r.ref) === ref)) noteRefusal({ sessionId, ref, reason: 'not_granted' })
 }
 /** At service start (the backlog survives a restart) and from the sender's own timer. */
 export const flushMachineAudit = (): Promise<void> => audit.flush()
