@@ -261,6 +261,10 @@ export interface MachineAccount {
   usage: { bytes: number; quotaBytes: number } | null
   /** Open set (`github`, `google`, `email`, …). */
   signInMethods: string[]
+  /** Optional, open set of what the server offers. Absent = an older server: behave as before. */
+  capabilities?: string[]
+  /** Optional ISO time a pending account-recovery wait ends. Absent or null = none pending. */
+  recoveryPendingUntil?: string | null
 }
 
 /** (1.6) GET /v1/machine/computers. Read-only: a computer is removed in the browser at `manageUrl`. */
