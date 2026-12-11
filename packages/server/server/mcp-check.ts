@@ -167,16 +167,34 @@ export async function checkStdio(
 
   try {
     proc.stdin.write(initializeFrame())
-    proc.stdin.end()
+    // NOT closed yet: a server may take EOF on stdin as "my client left" and quit before replying
+    // (the agentistics MCP does), which read as a server that never answers.
+    await proc.stdin.flush()
   } catch {
     // It died before it could be written to — the same fact as exiting without answering.
   }
 
   let timedOut = false
-  const out = await Promise.race([
-    new Response(proc.stdout).text().catch(() => ''),
-    new Promise<string>(r => setTimeout(() => { timedOut = true; r('') }, CHECK_TIMEOUT_MS)),
+  let out = ''
+  const reader = proc.stdout.getReader()
+  const untilAnswer = (async () => {
+    const decoder = new TextDecoder()
+    for (;;) {
+      const { value, done } = await reader.read()
+      if (done) return
+      out += decoder.decode(value, { stream: true })
+      if (readInitialize(out)) return
+    }
+  })().catch(() => {})
+  let timer: ReturnType<typeof setTimeout> | undefined
+  await Promise.race([
+    untilAnswer,
+    new Promise<void>(r => { timer = setTimeout(() => { timedOut = true; r() }, CHECK_TIMEOUT_MS) }),
   ])
+  clearTimeout(timer)
+  try { proc.stdin.end() } catch { /* already closed */ }
+  // A process that quit is reaped a tick after its stdout ends; "exited" must not be read before that.
+  if (!timedOut && !readInitialize(out)) await Promise.race([proc.exited, new Promise<void>(r => setTimeout(r, 500))])
   const handshake = readInitialize(out)
   // Never left running: this spawns a process the user did not ask to keep.
   try { proc.kill() } catch { /* already gone */ }

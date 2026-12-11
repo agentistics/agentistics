@@ -18,7 +18,7 @@
 # history, `/v1/machine/sync/*`, 03-session-sync.md 0.2; 1.14 adds its retention: the grouped warnings `history_recovery` /
 # `history_deletion` in the feed and `402 upgrade_required` on writing a session past the Free window; 1.15 describes `402 budget_exceeded`,
 # a budget of the organization refusing a backup or a synced object, with its figures only for who may read that level; 1.16 adds two OPTIONAL fields to `MachineAccount`, `capabilities` and `recoveryPendingUntil`, absent = an older server = today's behaviour; 1.17 adds the shared vault's delivery, `POST /v1/vault/use`:
-# `{grantId, keyId}` → the value sealed (HPKE) to the machine's envelope key, and the tunnel frame `vault.revoked`; 1.18 adds `GET /v1/vault/names`, what the machine's person may grant in its workspace, by id and name, never a value; 1.19 adds `POST /v1/vault/grants/{grantId}/end`, the machine saying that a granted session is over, and `403 grant_ended` on `use` after it; 1.20 adds `POST /v1/machine/person-token`, a token of at most 300 s that acts as the machine's owner on the Cloud's own screens, `x-agentistics-constants.personToken`, 07-person-token.md; 1.21 adds `POST /v1/machine/audit`, 06-machine-audit.md 0.1.0: the shared keys the machine refused itself, for the organization's Audit). Browser routes (sign-in, `/authorize`, the
+# `{grantId, keyId}` → the value sealed (HPKE) to the machine's envelope key, and the tunnel frame `vault.revoked`; 1.18 adds `GET /v1/vault/names`, what the machine's person may grant in its workspace, by id and name, never a value; 1.19 adds `POST /v1/vault/grants/{grantId}/end`, the machine saying that a granted session is over, and `403 grant_ended` on `use` after it; 1.20 adds `POST /v1/machine/person-token`, a token of at most 300 s that acts as the machine's owner on the Cloud's own screens, `x-agentistics-constants.personToken`, 07-person-token.md; 1.21 adds `POST /v1/machine/audit`, 06-machine-audit.md 0.1.0: the shared keys the machine refused itself, for the organization's Audit; 1.22 adds `GET` and `PUT /v1/me/prefs` to the routes of the person token). Browser routes (sign-in, `/authorize`, the
 # pairing approval screen, the consent switches of another computer, removing a computer, API tokens, approving a recovery passkey) are the Cloud's
 # own product surface and are NOT part of this contract; the loopback redirect's SHAPE is (fixture
 # `pairing-callback.json`), because the machine's listener checks it. The relay (`/v1/prf-relay/*`) is: the static keys page calls it, with no credentials.
@@ -37,7 +37,7 @@
 openapi: 3.1.0
 info:
   title: Agentistics machine contract
-  version: 1.21.0
+  version: 1.22.0
   description: |
     Machine ↔ Agentistics Cloud. All paths are relative to the Cloud's public URL (the `cloudUrl`
     the machine was paired against). A DPoP proof's `htu` is that public URL plus the path, without
@@ -49,7 +49,7 @@ info:
   license:
     name: Same licence as the public agentistics repository
 x-agentistics-constants:
-  contractVersion: 1.21.0
+  contractVersion: 1.22.0
   # 1.21 (06-machine-audit.md 0.1.0): what only the machine knows, for the organization's Audit — a shared key it
   # refused itself. Ids only: never a value, a key name or reference, or anything of the personal vault. A batch holds
   # at most `maxBatch` events and `maxBodyBytes` bytes of uncompressed JSON; at most one batch per `minIntervalS`; one
@@ -170,6 +170,8 @@ x-agentistics-constants:
     perHour: 60
     routes:
       - { method: GET, path: '/v1/me' }
+      - { method: GET, path: '/v1/me/prefs' }
+      - { method: PUT, path: '/v1/me/prefs' }
       - { method: GET, path: '/v1/org' }
       - { method: PATCH, path: '/v1/org' }
       - { method: GET, path: '/v1/org/invitations' }

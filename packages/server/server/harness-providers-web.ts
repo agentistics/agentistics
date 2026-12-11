@@ -370,6 +370,14 @@ export async function handleHarnessProvidersRequest(req: Request, deps: HpDeps):
         audit('harness-provider.remove', { connection: body.connectionId, ok: r.ok })
         return answer(r, headers)
       }
+      case '/extend': {
+        // D10: another assistant gets the key already sealed. No secret travels, so a model may ask it too.
+        if (typeof body.connectionId !== 'string' || !isHarness(body.harness)) return json({ error: 'bad_request' }, 400)
+        if (typeof hp.extend !== 'function') return json({ ok: false, code: 'engine-outdated', sentence: S('This version of the engine cannot add an assistant to a connection yet. Update agentistics.', 'Esta versão do motor ainda não adiciona um assistente a uma conexão. Atualize o agentistics.') }, 422)
+        const r = await hp.extend({ connectionId: body.connectionId, harness: body.harness, origin })
+        audit('harness-provider.change', { connection: body.connectionId, harness: body.harness, what: 'extend', ok: r.ok, ...(r.ok ? {} : { code: r.code }) })
+        return answer(r, headers)
+      }
       case '/protect': {
         if (typeof body.connectionId !== 'string') return json({ error: 'bad_request' }, 400)
         const r = await hp.protect(body.connectionId)

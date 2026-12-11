@@ -4,7 +4,7 @@
  * gradient edge — never an underline), the list box and its rows, and the connection-test result block.
  */
 import React, { useState } from 'react'
-import { Check, ChevronRight, Lock } from 'lucide-react'
+import { Check, ChevronRight, Lock, Plus } from 'lucide-react'
 import { HarnessMark } from '../../../components/sessions/HarnessMark'
 import { Pill } from '../../../components/Pill'
 import { hueOf, monogramOf, harnessName, type HpAnswer, type HpCopy, type HpHarness, type HpTestResult, type Lang } from './hpModel'
@@ -70,11 +70,18 @@ export const chipBase: React.CSSProperties = {
   border: '1px solid var(--border)', color: 'var(--text-secondary)', whiteSpace: 'nowrap', background: 'transparent', fontFamily: 'inherit',
 }
 
-/** "OpenCode · Hermes" on a connection: which harnesses use it. Display only. */
-export function HarnessChip({ harness, on }: { harness: HpHarness; on: boolean }) {
-  return <span data-hp-chip={harness} data-on={on ? 'true' : 'false'} style={{ ...chipBase, ...(on ? glassOn : { opacity: 0.75 }) }}>
-    <HarnessMark harness={harness} size={14} />{harnessName(harness)}
-  </span>
+/**
+ * "OpenCode · Hermes" on a connection: which harnesses use it. With `onAdd` the same chip is a button that gives the
+ * harness this connection's key (D10); without it, it only says (`title` explains a harness that cannot be added).
+ */
+export function HarnessChip({ harness, on, onAdd, title, mobile, busy }: { harness: HpHarness; on: boolean; onAdd?: () => void; title?: string; mobile?: boolean; busy?: boolean }) {
+  const style: React.CSSProperties = { ...chipBase, ...(on ? glassOn : { opacity: 0.75 }) }
+  const body = <><HarnessMark harness={harness} size={14} />{harnessName(harness)}</>
+  if (!on && onAdd) {
+    return <button type="button" data-hp-chip={harness} data-on="false" data-hp-add={harness} title={title} aria-label={title} disabled={busy} onClick={onAdd}
+      style={{ ...style, opacity: busy ? 0.5 : 1, cursor: busy ? 'default' : 'pointer', borderStyle: 'dashed', ...(mobile ? { minHeight: 44 } : {}) }}>{body}<Plus size={12} aria-hidden /></button>
+  }
+  return <span data-hp-chip={harness} data-on={on ? 'true' : 'false'} title={title} style={style}>{body}</span>
 }
 
 /** A filter chip (the picker's "Todos / Login com conta / Personalizado"). */

@@ -111,6 +111,8 @@ const TOOL_GROUPS = {
     'agentistics_harness_provider_test', 'agentistics_harness_provider_models', 'agentistics_harness_provider_remove',
     'agentistics_harness_provider_oauth',
   ],
+  // COMPAT F5: the MCP servers of an assistant — the session panel's actions, not listed in the briefing.
+  McpServers: ['agentistics_mcp_servers', 'agentistics_mcp_server_remove', 'agentistics_mcp_server_test'],
   // The built-in browser: not listed tool by tool — `BROWSER_RULE_LINE` names the group, and only where it works.
   Browser: [
     'agentistics_browser_status', 'agentistics_browser_navigate', 'agentistics_browser_back', 'agentistics_browser_forward',

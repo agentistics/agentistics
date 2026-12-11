@@ -146,6 +146,10 @@ export const AGENT_TOOL_NAMES = [
   'agentistics_harness_provider_models',
   'agentistics_harness_provider_remove',
   'agentistics_harness_provider_oauth',
+  // MCP servers of an assistant (3) — COMPAT F5; no add: `/api/mcp/install` is a NEVER route
+  'agentistics_mcp_servers',
+  'agentistics_mcp_server_remove',
+  'agentistics_mcp_server_test',
   // Browser — NAVEGADOR S1 (status) + S2 (the session's own browser; the lock is S3)
   'agentistics_browser_status',
   'agentistics_browser_navigate',
@@ -177,6 +181,7 @@ const TASKS = { capability: 'localShell', host: true, allowance: null } as const
 const GROUPS = TASKS
 const DATA = { host: false, allowance: null } as const
 const PREFS = DATA
+const MCP_ADMIN = { capability: 'mcpAdmin', host: true, allowance: null } as const
 
 export const AGENT_TOOL_POLICY: Record<AgentToolName, AgentToolPolicy> = {
   agentistics_telemetry_usage: { risk: 'R', reason: 'reads the bounded anonymous payload preview', routes: ['GET /api/telemetry/usage'], capability: 'localTranscripts', host: true, allowance: null },
@@ -353,8 +358,8 @@ export const AGENT_TOOL_POLICY: Record<AgentToolName, AgentToolPolicy> = {
     reason: 'reads the OpenCode/Hermes provider catalog and the connections (storage and last 4 characters of a key at most), the providers configured in OpenCode and their balance (ids, labels, amounts, codes); never a key',
   },
   agentistics_harness_provider_connect: {
-    ...TASKS, risk: 'W', routes: ['POST /api/harness-providers/connect'],
-    reason: 'connects a provider with a key the person put in the vault and granted to the session (vault:// only, a raw key is refused twice); removable with one call, audited without values',
+    ...TASKS, risk: 'W', routes: ['POST /api/harness-providers/connect', 'POST /api/harness-providers/extend'],
+    reason: 'connects a provider with a key the person put in the vault and granted to the session (vault:// only, a raw key is refused twice), or adds the other assistant to a connection reusing its sealed key; removable with one call, audited without values',
   },
   agentistics_harness_provider_custom: {
     ...TASKS, risk: 'W', routes: ['POST /api/harness-providers/discover', 'POST /api/harness-providers/custom'],
@@ -375,6 +380,19 @@ export const AGENT_TOOL_POLICY: Record<AgentToolName, AgentToolPolicy> = {
   agentistics_harness_provider_oauth: {
     ...TASKS, risk: 'W', routes: ['POST /api/harness-providers/oauth/start', 'POST /api/harness-providers/oauth/finish'],
     reason: 'starts a sign-in and returns the link for the PERSON to open, then completes it with the code they pasted; the assistant never signs in',
+  },
+  // ------------------------------------------------------------------ MCP servers (COMPAT F5)
+  agentistics_mcp_servers: {
+    ...MCP_ADMIN, risk: 'R', routes: ['GET /api/mcp/servers'],
+    reason: 'lists an assistant’s MCP servers by name, command and variable names; no value, header or config is returned',
+  },
+  agentistics_mcp_server_remove: {
+    ...MCP_ADMIN, risk: 'W', routes: ['POST /api/mcp/remove'],
+    reason: 'removes an MCP server by name and scope; the agentistics server is refused. Adding is a person’s act on the screen',
+  },
+  agentistics_mcp_server_test: {
+    ...TASKS, risk: 'W', routes: ['POST /api/mcp/check'],
+    reason: 'starts one already-configured server to see whether it answers; writes nothing',
   },
   // ------------------------------------------------------------------ Browser (NAVEGADOR S1)
   agentistics_browser_status: {
