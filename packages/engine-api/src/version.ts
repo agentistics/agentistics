@@ -271,7 +271,13 @@
  * `EnginePackActive`, and the host's optional `sessionMode(id)` (the engine refuses pack suggestions without it).
  */
 /** 1.33.0 — optional harnessProviders configuration and runtime environment. */
-export const ENGINE_API_VERSION = '1.33.0'
+/**
+ * 1.34.0 — `Engine.hostSlot` (the module the local web app loads to fill its host slot, judged like a surface
+ * module and needing the `/api/engine/x` route), `Engine.cloudProxyAllows` (which calls `/api/cloud/proxy`
+ * may repeat) and `EngineHostServices.cloud` (signed-in state, no secret). Additive only: a 1.33 engine
+ * declares neither, and on an older host a 1.34 engine finds `host.cloud` absent.
+ */
+export const ENGINE_API_VERSION = '1.34.0'
 
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 

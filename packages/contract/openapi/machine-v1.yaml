@@ -18,7 +18,7 @@
 # history, `/v1/machine/sync/*`, 03-session-sync.md 0.2; 1.14 adds its retention: the grouped warnings `history_recovery` /
 # `history_deletion` in the feed and `402 upgrade_required` on writing a session past the Free window; 1.15 describes `402 budget_exceeded`,
 # a budget of the organization refusing a backup or a synced object, with its figures only for who may read that level; 1.16 adds two OPTIONAL fields to `MachineAccount`, `capabilities` and `recoveryPendingUntil`, absent = an older server = today's behaviour; 1.17 adds the shared vault's delivery, `POST /v1/vault/use`:
-# `{grantId, keyId}` → the value sealed (HPKE) to the machine's envelope key, and the tunnel frame `vault.revoked`; 1.18 adds `GET /v1/vault/names`, what the machine's person may grant in its workspace, by id and name, never a value; 1.19 adds `POST /v1/vault/grants/{grantId}/end`, the machine saying that a granted session is over, and `403 grant_ended` on `use` after it). Browser routes (sign-in, `/authorize`, the
+# `{grantId, keyId}` → the value sealed (HPKE) to the machine's envelope key, and the tunnel frame `vault.revoked`; 1.18 adds `GET /v1/vault/names`, what the machine's person may grant in its workspace, by id and name, never a value; 1.19 adds `POST /v1/vault/grants/{grantId}/end`, the machine saying that a granted session is over, and `403 grant_ended` on `use` after it; 1.20 adds `POST /v1/machine/person-token`, a token of at most 300 s that acts as the machine's owner on the Cloud's own screens, `x-agentistics-constants.personToken`, 07-person-token.md; 1.21 adds `POST /v1/machine/audit`, 06-machine-audit.md 0.1.0: the shared keys the machine refused itself, for the organization's Audit). Browser routes (sign-in, `/authorize`, the
 # pairing approval screen, the consent switches of another computer, removing a computer, API tokens, approving a recovery passkey) are the Cloud's
 # own product surface and are NOT part of this contract; the loopback redirect's SHAPE is (fixture
 # `pairing-callback.json`), because the machine's listener checks it. The relay (`/v1/prf-relay/*`) is: the static keys page calls it, with no credentials.
@@ -37,7 +37,7 @@
 openapi: 3.1.0
 info:
   title: Agentistics machine contract
-  version: 1.19.0
+  version: 1.21.0
   description: |
     Machine ↔ Agentistics Cloud. All paths are relative to the Cloud's public URL (the `cloudUrl`
     the machine was paired against). A DPoP proof's `htu` is that public URL plus the path, without
@@ -49,7 +49,22 @@ info:
   license:
     name: Same licence as the public agentistics repository
 x-agentistics-constants:
-  contractVersion: 1.19.0
+  contractVersion: 1.21.0
+  # 1.21 (06-machine-audit.md 0.1.0): what only the machine knows, for the organization's Audit — a shared key it
+  # refused itself. Ids only: never a value, a key name or reference, or anything of the personal vault. A batch holds
+  # at most `maxBatch` events and `maxBodyBytes` bytes of uncompressed JSON; at most one batch per `minIntervalS`; one
+  # event per (session, key, reason) per `coalesceS`; the machine's backlog keeps `backlogMaxEvents` events for
+  # `backlogMaxAgeDays` days, the age past which an event is `too_old`.
+  audit:
+    path: /v1/machine/audit
+    maxBatch: 100
+    maxBodyBytes: 65536
+    minIntervalS: 60
+    coalesceS: 3600
+    backlogMaxEvents: 500
+    backlogMaxAgeDays: 7
+    eventTypes: [vault.use_denied]
+    denyReasons: [not_granted, confirm_refused, offline]
   # 1.17 (CV.4, docs/plans/2026-12-07-cofre-org-workspaces.md §6): the organization and workspace vault. A grant is
   # made by the person in the browser under step-up; the machine learns its `grantId` and asks by ids, never by name.
   # The value comes back sealed with HPKE (RFC 9180, base mode) to the X25519 `envelope_key` of the pairing:
@@ -142,6 +157,90 @@ x-agentistics-constants:
   # 1.5: login = pairing (docs/plans/2026-11-28-pv9-entrar-pelo-app.md §2–§3). The client opens
   # `authorization_url` as given and never builds or checks its host. A 404 from /oauth/par means the
   # Cloud does not offer it (older, or switched off): use the device grant.
+  # 1.20 (U10.5, 07-person-token.md): a token that acts as the machine's OWNER on the Cloud's own screens. It is asked
+  # for as the machine and signed with the same key (`cnf.jkt`). `routes` is the closed list of what it opens (the routes are the
+  # Cloud's product surface, not operations of this contract); `stepUp.operations` are those of them that always, or `when` said,
+  # answer 401 `stepup_required`, because a person token never has a step-up.
+  personToken:
+    path: /v1/machine/person-token
+    scope: person:owner
+    tokenType: DPoP
+    expiresInS: 300
+    perMinute: 5
+    perHour: 60
+    routes:
+      - { method: GET, path: '/v1/me' }
+      - { method: GET, path: '/v1/org' }
+      - { method: PATCH, path: '/v1/org' }
+      - { method: GET, path: '/v1/org/invitations' }
+      - { method: POST, path: '/v1/org/invitations' }
+      - { method: DELETE, path: '/v1/org/invitations/{invitationId}' }
+      - { method: GET, path: '/v1/org/grants' }
+      - { method: PUT, path: '/v1/org/grants/{kind}/{resourceId}' }
+      - { method: DELETE, path: '/v1/org/grants/{kind}/{resourceId}' }
+      - { method: GET, path: '/v1/org/members' }
+      - { method: PATCH, path: '/v1/org/members/{userId}' }
+      - { method: DELETE, path: '/v1/org/members/{userId}' }
+      - { method: GET, path: '/v1/org/workspaces' }
+      - { method: POST, path: '/v1/org/workspaces' }
+      - { method: PATCH, path: '/v1/org/workspaces/{wsId}' }
+      - { method: GET, path: '/v1/org/workspaces/{wsId}/members' }
+      - { method: PUT, path: '/v1/org/workspaces/{wsId}/members/{userId}' }
+      - { method: DELETE, path: '/v1/org/workspaces/{wsId}/members/{userId}' }
+      - { method: POST, path: '/v1/org/transfer' }
+      - { method: POST, path: '/v1/org/transfer/accept' }
+      - { method: GET, path: '/v1/org/machines' }
+      - { method: GET, path: '/v1/org/history' }
+      - { method: GET, path: '/v1/org/backup' }
+      - { method: GET, path: '/v1/org/audit' }
+      - { method: GET, path: '/v1/org/audit/export' }
+      - { method: GET, path: '/v1/org/audit/stats' }
+      - { method: GET, path: '/v1/org/audit/events' }
+      - { method: GET, path: '/v1/org/audit/events/export' }
+      - { method: GET, path: '/v1/org/audit/events/{eventId}' }
+      - { method: GET, path: '/v1/org/billing' }
+      - { method: GET, path: '/v1/org/budgets' }
+      - { method: GET, path: '/v1/org/budgets/alerts' }
+      - { method: PUT, path: '/v1/org/budgets/{unit}' }
+      - { method: DELETE, path: '/v1/org/budgets/{unit}' }
+      - { method: PUT, path: '/v1/org/budgets/people/{unit}' }
+      - { method: DELETE, path: '/v1/org/budgets/people/{unit}' }
+      - { method: GET, path: '/v1/org/workspaces/{wsId}/budgets' }
+      - { method: PUT, path: '/v1/org/workspaces/{wsId}/budgets/{unit}' }
+      - { method: DELETE, path: '/v1/org/workspaces/{wsId}/budgets/{unit}' }
+      - { method: PUT, path: '/v1/org/workspaces/{wsId}/budgets/people/{userId}/{unit}' }
+      - { method: DELETE, path: '/v1/org/workspaces/{wsId}/budgets/people/{userId}/{unit}' }
+      - { method: GET, path: '/v1/org/domains' }
+      - { method: POST, path: '/v1/org/domains' }
+      - { method: POST, path: '/v1/org/domains/{domainId}/verify' }
+      - { method: DELETE, path: '/v1/org/domains/{domainId}' }
+    excludedPrefixes: [/v1/org/vault, /v1/org/billing/checkout, /v1/org/billing/portal]
+    stepUp:
+      status: 401
+      error: stepup_required
+      operations:
+        - { method: PUT, path: '/v1/org/grants/{kind}/{resourceId}', when: 'always' }
+        - { method: DELETE, path: '/v1/org/grants/{kind}/{resourceId}', when: 'always' }
+        - { method: POST, path: '/v1/org/transfer', when: 'always' }
+        - { method: POST, path: '/v1/org/transfer/accept', when: 'always' }
+        - { method: POST, path: '/v1/org/domains', when: 'always' }
+        - { method: DELETE, path: '/v1/org/domains/{domainId}', when: 'always' }
+        - { method: POST, path: '/v1/org/domains/{domainId}/verify', when: 'the claim is not verified yet' }
+        - { method: GET, path: '/v1/org/audit/export', when: 'always' }
+        - { method: GET, path: '/v1/org/audit/events/export', when: 'always' }
+        - { method: POST, path: '/v1/org/invitations', when: 'the invitation grants an organization or workspace role above Member' }
+        - { method: PATCH, path: '/v1/org/members/{userId}', when: 'the old or the new organization role is above Member' }
+        - { method: DELETE, path: '/v1/org/members/{userId}', when: 'removing someone else, or leaving with a role above Member' }
+        - { method: PUT, path: '/v1/org/workspaces/{wsId}/members/{userId}', when: 'the old or the new workspace role is above Member' }
+        - { method: DELETE, path: '/v1/org/workspaces/{wsId}/members/{userId}', when: 'the role removed is above Member' }
+        - { method: PUT, path: '/v1/org/budgets/{unit}', when: 'the change raises or removes a hard limit' }
+        - { method: DELETE, path: '/v1/org/budgets/{unit}', when: 'removing it raises or removes a hard limit' }
+        - { method: PUT, path: '/v1/org/budgets/people/{unit}', when: 'the change raises or removes a hard limit' }
+        - { method: DELETE, path: '/v1/org/budgets/people/{unit}', when: 'removing it raises or removes a hard limit' }
+        - { method: PUT, path: '/v1/org/workspaces/{wsId}/budgets/{unit}', when: 'the change raises or removes a hard limit' }
+        - { method: DELETE, path: '/v1/org/workspaces/{wsId}/budgets/{unit}', when: 'removing it raises or removes a hard limit' }
+        - { method: PUT, path: '/v1/org/workspaces/{wsId}/budgets/people/{userId}/{unit}', when: 'the change raises or removes a hard limit' }
+        - { method: DELETE, path: '/v1/org/workspaces/{wsId}/budgets/people/{userId}/{unit}', when: 'removing it raises or removes a hard limit' }
   pushedAuthorization:
     requestUriPrefix: 'urn:ietf:params:oauth:request_uri:'
     expiresInS: 600
@@ -288,6 +387,52 @@ components:
       schema: { type: string }
 
   schemas:
+    # ── (1.21) machine audit events (06-machine-audit.md) ───────────────────────────────────
+    MachineAuditRequest:
+      type: object
+      additionalProperties: false
+      required: [v, batchId, sentAt, events]
+      properties:
+        v: { const: 1 }
+        batchId: { type: string, pattern: '^[A-Za-z0-9_-]{16,64}$' }
+        sentAt: { $ref: '#/components/schemas/Iso' }
+        dropped: { type: integer, minimum: 0, maximum: 1000000 }
+        events: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/MachineAuditEvent' } }
+    MachineAuditEvent:
+      description: Validated per event — one that does not fit is `refused`, never the batch. A later type is a further shape (MINOR).
+      type: object
+      additionalProperties: false
+      required: [eventId, type, at, sessionId, keyId, reason]
+      properties:
+        eventId: { type: string, pattern: '^[A-Za-z0-9_-]{16,64}$' }
+        type: { type: string, enum: [vault.use_denied] }
+        at: { $ref: '#/components/schemas/Iso' }
+        sessionId: { type: string, pattern: '^[A-Za-z0-9_.:-]{1,128}$' }
+        keyId: { type: string, pattern: '^vk_[A-Za-z0-9_-]{1,64}$' }
+        reason: { type: string, enum: [not_granted, confirm_refused, offline] }
+    MachineAuditResult:
+      type: object
+      additionalProperties: false
+      required: [results, cadence]
+      properties:
+        results:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [eventId, status]
+            properties:
+              eventId: { type: [string, 'null'], description: 'null when the refused event had no usable id' }
+              status: { type: string, enum: [recorded, duplicate, refused] }
+              reason: { type: string, enum: [invalid, unknown_type, unknown_key, too_old] }
+              field: { type: string }
+        cadence:
+          type: object
+          additionalProperties: false
+          required: [minIntervalS, maxBatch]
+          properties:
+            minIntervalS: { type: integer }
+            maxBatch: { type: integer }
     VaultNames:
       type: object
       additionalProperties: false
@@ -422,6 +567,8 @@ components:
         field: { type: string, description: 'invalid_body (1.12: also announceAttention) / invalid_query / invalid_session / content_not_accepted: the offending key' }
         index: { type: integer, minimum: 0, description: 'invalid_session / content_not_accepted: the session index' }
         maxBatch: { type: integer, minimum: 1, description: batch_too_large }
+        maxEvents: { type: integer, minimum: 1, description: 'body_too_large (1.21): the most events of one batch' }
+        maxBodyBytes: { type: integer, minimum: 1, description: 'body_too_large (1.21): the most bytes of one body' }
         flow: { type: string, description: 'flow_disabled, browser_required (1.6): the switch' }
         manageUrl: { type: string, pattern: '^https?://[^ ]+$', description: 'browser_required (1.6): the browser page; open it as given' }
         reason: { type: string, description: 'flow_disabled, quota_exceeded, upgrade_required, budget_exceeded (1.15): a sentence to show the person' }
@@ -588,6 +735,15 @@ components:
         workspaceId: { $ref: '#/components/schemas/Uuid' }
 
     # ── account, computers, consent (1.6) ─────────────────────────────────────────────────
+    PersonToken:
+      type: object
+      additionalProperties: false
+      required: [access_token, token_type, expires_in, scope]
+      properties:
+        access_token: { type: string, pattern: '^[A-Za-z0-9_-]{16,128}$' }
+        token_type: { type: string, const: DPoP }
+        expires_in: { type: integer, minimum: 1, maximum: 300 }
+        scope: { type: string, const: 'person:owner' }
     MachineAccount:
       description: The account of this machine's OWNER; never anyone else's.
       type: object
@@ -1755,6 +1911,27 @@ paths:
         '401': { $ref: '#/components/responses/MachineUnauthorized' }
         '429': { $ref: '#/components/responses/RateLimited' }
 
+  /v1/machine/person-token:
+    post:
+      operationId: issuePersonToken
+      summary: '(1.20) A short token that acts as this machine''s owner on the Cloud''s own screens.'
+      description: |
+        Asked as the machine (its access token and a proof). The answer is a token of at most 300 seconds bound to the same key
+        (`cnf.jkt`): use it with a fresh proof per request, `Authorization: DPoP <token>`. It opens only the routes of
+        `x-agentistics-constants.personToken.routes` and no machine route; it never has a step-up, so those of `stepUp.operations`
+        answer 401 `stepup_required` and are confirmed by the person in the Cloud. The owner is `ownerUserId` and the workspace the
+        machine's own; nothing in the request changes either. Refused with 401 `invalid_token` when the machine is revoked, its
+        workspace is gone or its owner is no longer an active member, and every later use of an issued token is checked the same
+        way. At most 5 a minute and 60 an hour per machine. See 07-person-token.md.
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }]
+      responses:
+        '200':
+          description: The token.
+          content: { application/json: { schema: { $ref: '#/components/schemas/PersonToken' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
   /v1/machine/computers:
     get:
       operationId: listComputers
@@ -1945,6 +2122,39 @@ paths:
         '401': { $ref: '#/components/responses/MachineUnauthorized' }
         '404':
           description: grant_not_found (unknown, or another machine's).
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/machine/audit:
+    post:
+      operationId: postMachineAudit
+      summary: '(1.21) Report the shared keys this machine refused itself, for the organization''s Audit.'
+      description: |
+        The workspace, the machine and the person come from the pairing. Order of checks: auth, rate limit,
+        `Content-Type`, size (before any other validation), envelope, each event. Idempotent: an event is written once
+        per (machine, `eventId`) and a repeat answers `duplicate`, so a batch is safe to send again after any failure.
+        An event refused is final: drop it.
+      security: [{ dpop: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/DPoPProof' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MachineAuditRequest' }
+      responses:
+        '200':
+          description: One result per event, in order.
+          content: { application/json: { schema: { $ref: '#/components/schemas/MachineAuditResult' } } }
+        '400':
+          description: '`invalid_json` / `invalid_body` (`field`): the envelope only; a bad event is a `refused` result.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '413':
+          description: '`body_too_large`, with `maxEvents` and `maxBodyBytes`: over 65536 bytes or over 100 events.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '415':
+          description: '`unsupported_media_type`: not application/json, or compressed.'
           content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
         '429': { $ref: '#/components/responses/RateLimited' }
 

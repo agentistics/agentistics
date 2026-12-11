@@ -26,6 +26,7 @@ text** ([§7a](#7a-secrets-at-rest--every-secret-is-sealed-never-plain-text-unde
 | Web-push VAPID key | `mobile-push-vapid.sealed` | `mobile-push-vapid` |
 | Agentistics Cloud machine keys (Ed25519 signing, X25519 envelope) | `cloud-identity.sealed` | `cloud-identity` |
 | Agentistics Cloud refresh token, bound to the signing key | `cloud-credential.sealed` | `cloud-credential` |
+| Refusals waiting for the Cloud's audit (ids only, no value or name of a secret sent) | `cloud-audit.sealed` | `cloud-audit` |
 | Provider API keys of the native runtime | `provider-keys/<id>.sealed` (the engine, through engine-api 1.5 `secrets`) | `engine/provider-key` |
 | The person's own secrets (vault) | `vault/` | `vault/personal`, `vault/totp-seed`, `attachment` |
 
@@ -666,6 +667,21 @@ entry): line breaks, other control characters, zero-width marks, bidi overrides/
 result is trimmed, and a name left empty falls back to the key from the reference. One key is one briefing line.
 A grant's `/end` answered with a final 4xx (not 401/408/425/429) is settled and logged once, never retried.
 
+**What the Cloud's audit hears from this machine** (contract 06-machine-audit 0.1.0,
+`packages/contract/drafts/`, `server/cloud/audit-outbox.ts`). The Cloud already records every use it answers. It
+never sees a refusal made here, so the machine reports exactly three, as `vault.use_denied` on
+`POST /v1/machine/audit` (DPoP, like every `/v1/machine/*` route), for `vault://org.*` / `vault://ws.*` only:
+`not_granted` (the session used a reference it holds no grant for, including one the Claude hook left as typed),
+`confirm_refused` ("confirm each use": the person said no or let it time out) and `offline` (a fetch got no
+answer: network, timeout, 429 or 5xx). The **personal vault is never queued**. An event carries an event id, the
+time, the grant's session id, the key id and the reason — never a value, a name, a reference, a command or a
+path; a reference that resolves to no key id (`GET /v1/vault/names`, last answer kept) is dropped. Coalesced to
+one event per session, key and reason per hour. The backlog is sealed on disk (`cloud-audit.sealed`, excluded
+from backups): at most 500 events and 7 days, the oldest discarded and counted in `dropped`; any answer for an
+event removes it; a retry keeps its batch and event ids; at most one batch per 60 s; signing out or pairing again
+deletes it. A damaged or tampered backlog file is discarded (one log line) and starts again; a vault that cannot
+answer right now is retried and the file is left as it is.
+
 **What scrubbing is NOT:** containment. A process that holds the value can print it in pieces, encode
 it twice, hash it, or send it over the network; scrubbing stops the accidental exposure (a program
 printing its config, `env`, `curl -v`, an error that echoes a key), not a determined exfiltration. A
@@ -838,6 +854,16 @@ and, where the profile does not embed, `X-Frame-Options: SAMEORIGIN` — never `
 off `local`. Measured in Chromium: the same origin renders the PDF, a foreign origin is refused with a
 `frame-ancestors` violation. `applyBaselineHeaders` (`response-policy.ts`) is the one function that
 composes this and `index.ts` calls it; `response-policy.test.ts` tests that function, not a copy.
+
+## 8c. The Cloud proxy — `/api/cloud/proxy`
+
+The local page asks the Cloud through this server and never holds a token: the service that holds the
+vault signs each call with the machine credential. The route is host power (`localShell`) and the build's
+engine must list the exact method and path, so a community build answers 404 to everything. Writes need a
+JSON content type from a same-origin page. The outgoing request is built from scratch (no cookie and no
+incoming `Authorization`), redirects are refused, request and response sizes and the call rate are capped,
+and only `Content-Type`, `Cache-Control`, `ETag` and `Retry-After` (plus a forced attachment for a
+download) come back. It does not protect against a process already running as the same user.
 
 ## Keeping engine code off the public repository
 

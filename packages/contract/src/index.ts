@@ -11,7 +11,7 @@
  * status class. Response types below list what v1.5.0 sends; a MINOR may add fields.
  */
 
-export const CONTRACT_VERSION = '1.19.0'
+export const CONTRACT_VERSION = '1.21.0'
 
 // ── pairing and tokens ──────────────────────────────────────────────────────────────────────
 
@@ -103,6 +103,10 @@ export const PATHS = {
   vaultUse: '/v1/vault/use',
   vaultNames: '/v1/vault/names',
   vaultGrantEnd: '/v1/vault/grants/{grantId}/end',
+  /** (1.20) The machine's person token. */
+  personToken: '/v1/machine/person-token',
+  /** (1.21) The shared keys this machine refused itself, for the organization's Audit. */
+  machineAudit: '/v1/machine/audit',
 } as const
 
 /** (1.17 – 1.19) The shared vault's constants; the HPKE and AAD code is `@agentistics/vault` hpke.ts. */
@@ -114,6 +118,116 @@ export const VAULT = {
   hpke: { kem: 32, kdf: 1, aead: 1, info: 'agentistics-vault-use-v1' },
   aadFields: ['workspaceId', 'machineId', 'sessionId', 'grantId', 'keyId', 'version', 'expiresAt'],
   revokeReasons: ['grant_revoked', 'access_lost', 'machine_gone', 'not_released', 'key_deleted', 'release_changed', 'value_changed'],
+} as const
+
+/**
+ * (1.20) A short token that acts as the machine's OWNER on the Cloud's own screens (07-person-token.md): asked for as the
+ * machine (DPoP) and bound to the same key. `routes` is the closed list it opens; `stepUp.operations` answer 401
+ * `stepup_required` (always, or `when` said), because a person token never has a step-up. Only 401 `invalid_token` means the
+ * machine itself was refused; the `excludedPrefixes` answer 401 `unauthenticated` (they never read the token).
+ */
+export const PERSON_TOKEN = {
+  path: PATHS.personToken,
+  scope: 'person:owner',
+  tokenType: 'DPoP',
+  expiresInS: 300,
+  perMinute: 5,
+  perHour: 60,
+  routes: [
+    { method: 'GET', path: '/v1/me' },
+    { method: 'GET', path: '/v1/org' },
+    { method: 'PATCH', path: '/v1/org' },
+    { method: 'GET', path: '/v1/org/invitations' },
+    { method: 'POST', path: '/v1/org/invitations' },
+    { method: 'DELETE', path: '/v1/org/invitations/{invitationId}' },
+    { method: 'GET', path: '/v1/org/grants' },
+    { method: 'PUT', path: '/v1/org/grants/{kind}/{resourceId}' },
+    { method: 'DELETE', path: '/v1/org/grants/{kind}/{resourceId}' },
+    { method: 'GET', path: '/v1/org/members' },
+    { method: 'PATCH', path: '/v1/org/members/{userId}' },
+    { method: 'DELETE', path: '/v1/org/members/{userId}' },
+    { method: 'GET', path: '/v1/org/workspaces' },
+    { method: 'POST', path: '/v1/org/workspaces' },
+    { method: 'PATCH', path: '/v1/org/workspaces/{wsId}' },
+    { method: 'GET', path: '/v1/org/workspaces/{wsId}/members' },
+    { method: 'PUT', path: '/v1/org/workspaces/{wsId}/members/{userId}' },
+    { method: 'DELETE', path: '/v1/org/workspaces/{wsId}/members/{userId}' },
+    { method: 'POST', path: '/v1/org/transfer' },
+    { method: 'POST', path: '/v1/org/transfer/accept' },
+    { method: 'GET', path: '/v1/org/machines' },
+    { method: 'GET', path: '/v1/org/history' },
+    { method: 'GET', path: '/v1/org/backup' },
+    { method: 'GET', path: '/v1/org/audit' },
+    { method: 'GET', path: '/v1/org/audit/export' },
+    { method: 'GET', path: '/v1/org/audit/stats' },
+    { method: 'GET', path: '/v1/org/audit/events' },
+    { method: 'GET', path: '/v1/org/audit/events/export' },
+    { method: 'GET', path: '/v1/org/audit/events/{eventId}' },
+    { method: 'GET', path: '/v1/org/billing' },
+    { method: 'GET', path: '/v1/org/budgets' },
+    { method: 'GET', path: '/v1/org/budgets/alerts' },
+    { method: 'PUT', path: '/v1/org/budgets/{unit}' },
+    { method: 'DELETE', path: '/v1/org/budgets/{unit}' },
+    { method: 'PUT', path: '/v1/org/budgets/people/{unit}' },
+    { method: 'DELETE', path: '/v1/org/budgets/people/{unit}' },
+    { method: 'GET', path: '/v1/org/workspaces/{wsId}/budgets' },
+    { method: 'PUT', path: '/v1/org/workspaces/{wsId}/budgets/{unit}' },
+    { method: 'DELETE', path: '/v1/org/workspaces/{wsId}/budgets/{unit}' },
+    { method: 'PUT', path: '/v1/org/workspaces/{wsId}/budgets/people/{userId}/{unit}' },
+    { method: 'DELETE', path: '/v1/org/workspaces/{wsId}/budgets/people/{userId}/{unit}' },
+    { method: 'GET', path: '/v1/org/domains' },
+    { method: 'POST', path: '/v1/org/domains' },
+    { method: 'POST', path: '/v1/org/domains/{domainId}/verify' },
+    { method: 'DELETE', path: '/v1/org/domains/{domainId}' },
+  ],
+  excludedPrefixes: ['/v1/org/vault', '/v1/org/billing/checkout', '/v1/org/billing/portal'],
+  stepUp: {
+    status: 401,
+    error: 'stepup_required',
+    operations: [
+      { method: 'PUT', path: '/v1/org/grants/{kind}/{resourceId}', when: 'always' },
+      { method: 'DELETE', path: '/v1/org/grants/{kind}/{resourceId}', when: 'always' },
+      { method: 'POST', path: '/v1/org/transfer', when: 'always' },
+      { method: 'POST', path: '/v1/org/transfer/accept', when: 'always' },
+      { method: 'POST', path: '/v1/org/domains', when: 'always' },
+      { method: 'DELETE', path: '/v1/org/domains/{domainId}', when: 'always' },
+      { method: 'POST', path: '/v1/org/domains/{domainId}/verify', when: 'the claim is not verified yet' },
+      { method: 'GET', path: '/v1/org/audit/export', when: 'always' },
+      { method: 'GET', path: '/v1/org/audit/events/export', when: 'always' },
+      { method: 'POST', path: '/v1/org/invitations', when: 'the invitation grants an organization or workspace role above Member' },
+      { method: 'PATCH', path: '/v1/org/members/{userId}', when: 'the old or the new organization role is above Member' },
+      { method: 'DELETE', path: '/v1/org/members/{userId}', when: 'removing someone else, or leaving with a role above Member' },
+      { method: 'PUT', path: '/v1/org/workspaces/{wsId}/members/{userId}', when: 'the old or the new workspace role is above Member' },
+      { method: 'DELETE', path: '/v1/org/workspaces/{wsId}/members/{userId}', when: 'the role removed is above Member' },
+      { method: 'PUT', path: '/v1/org/budgets/{unit}', when: 'the change raises or removes a hard limit' },
+      { method: 'DELETE', path: '/v1/org/budgets/{unit}', when: 'removing it raises or removes a hard limit' },
+      { method: 'PUT', path: '/v1/org/budgets/people/{unit}', when: 'the change raises or removes a hard limit' },
+      { method: 'DELETE', path: '/v1/org/budgets/people/{unit}', when: 'removing it raises or removes a hard limit' },
+      { method: 'PUT', path: '/v1/org/workspaces/{wsId}/budgets/{unit}', when: 'the change raises or removes a hard limit' },
+      { method: 'DELETE', path: '/v1/org/workspaces/{wsId}/budgets/{unit}', when: 'removing it raises or removes a hard limit' },
+      { method: 'PUT', path: '/v1/org/workspaces/{wsId}/budgets/people/{userId}/{unit}', when: 'the change raises or removes a hard limit' },
+      { method: 'DELETE', path: '/v1/org/workspaces/{wsId}/budgets/people/{userId}/{unit}', when: 'removing it raises or removes a hard limit' },
+    ],
+  },
+} as const
+
+/**
+ * (1.21) What only the machine knows, for the organization's Audit (06-machine-audit.md 0.1.0): a shared key
+ * (`vault://org.*` / `vault://ws.*`) it refused itself, without asking the Cloud. Ids only — never a value, a key name or
+ * reference, or anything of the personal vault. A batch holds 1–`maxBatch` events in at most `maxBodyBytes` bytes of
+ * uncompressed JSON, at most one batch per `minIntervalS`; one event per (session, key, reason) per `coalesceS`; the
+ * backlog keeps `backlogMaxEvents` events for `backlogMaxAgeDays` days, the age past which an event is `too_old`.
+ */
+export const AUDIT = {
+  path: PATHS.machineAudit,
+  maxBatch: 100,
+  maxBodyBytes: 65536,
+  minIntervalS: 60,
+  coalesceS: 3600,
+  backlogMaxEvents: 500,
+  backlogMaxAgeDays: 7,
+  eventTypes: ['vault.use_denied'],
+  denyReasons: ['not_granted', 'confirm_refused', 'offline'],
 } as const
 
 export const PAIRING = {

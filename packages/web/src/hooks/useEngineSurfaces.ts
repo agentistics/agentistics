@@ -6,6 +6,7 @@
 import { useEffect, useState } from 'react'
 import { onEngineCapsInvalidated } from '../lib/engineCapsBus'
 import { surfacesFrom, type EngineSurfaceInfo, type SurfacePlacement } from '../lib/engineSurfaces'
+import { syncHostSlot } from '../lib/hostSlotSync'
 
 let cached: Promise<unknown> | null = null
 // Forgotten ONCE per invalidation, before any reader re-asks (registered at module load, so first).
@@ -17,7 +18,8 @@ export function readEngineStatus(): Promise<unknown> { return readStatus() }
 function readStatus(): Promise<unknown> {
   // No fetch at all (a bare test renderer) reads as no engine, never as a crash in every nav.
   cached ??= typeof fetch !== 'function' ? Promise.resolve(null)
-    : fetch('/api/engine', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).catch(() => null)
+    : fetch('/api/engine', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null))
+      .then(s => { syncHostSlot(s); return s }).catch(() => null)
   return cached
 }
 

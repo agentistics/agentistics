@@ -55,6 +55,7 @@ import {
   startEngineSocketSweep, type EngineSocketState,
 } from './engine/engine-sockets'
 import { engineSurfacesFor } from './engine/engine-surfaces'
+import { hostSlotFor } from './engine/engine-host-slot'
 import { engineMcpToolsFor } from './engine/engine-mcp-tools'
 import { hostGate, currentHostAllowlist, startHostAllowlistRefresh, badRequestTarget } from './host-allow'
 
@@ -2187,6 +2188,8 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
         flowsExperimental: flowsExperimentalOn(),
         flows: Boolean(engine()?.flows),
         surfaces: engineSurfacesFor(engine()?.manifest.surfaces, process.env),
+        // 1.34 — absent unless a loaded engine names a safe module right now.
+        hostSlot: hostSlotFor(engine()),
       })
     }
 

@@ -37,6 +37,7 @@ import { PATHS } from '@agentistics/contract'
 import { broadcastNotification } from '../sse'
 import { readRegistry } from '../sessions/registry'
 import { onCredentialChange } from '../cloud/identity'
+import { AuditOutbox, bareRef, type AuditSeam, type Refusal } from '../cloud/audit-outbox'
 import { onVaultLock, runDir, vaultAudit, vaultConfirmEachUse } from './service'
 import { grantMarkerName } from './hook-rewrite'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -138,13 +139,35 @@ function cancelAll(code: UseCode): void {
   for (const r of _requests.values()) if (r.state === 'pending') { r.state = 'cancelled'; for (const w of r.waiters) w(false); r.waiters.clear(); vaultAudit({ type: 'vault.personal-use-cancelled', name: r.itemId, purpose: code }) }
   _requests = new Map(); _approvals = new Map(); _epoch++
 }
+// ── CLOUD.U13b: the refusals only this machine knows about go to the Cloud's audit ───────────────────
+const audit = new AuditOutbox({
+  seam: async () => await vaultCloud().audit?.() ?? null,
+  names: async () => { const n = await vaultCloud().names(); return n.ok ? n.keys : null },
+  now: () => _now(),
+})
+const _auditJobs = new Set<Promise<void>>()
+/** Never awaited by the refusal: the process is refused whatever becomes of the record. */
+function noteRefusal(r: Refusal): void {
+  const job = audit.record(r).finally(() => { _auditJobs.delete(job) })
+  _auditJobs.add(job)
+}
+/** The references a hooked command named: one this session holds no grant for was refused by the machine itself. */
+export function noteHookRefs(sessionId: string, refs: readonly string[]): void {
+  for (const ref of new Set(refs.map(bareRef))) if (!_remote.get(sessionId)?.refs.some(r => bareRef(r.ref) === ref)) noteRefusal({ sessionId, ref, reason: 'not_granted' })
+}
+/** At service start (the backlog survives a restart) and from the sender's own timer. */
+export const flushMachineAudit = (): Promise<void> => audit.flush()
+export async function __auditSettledForTests(): Promise<void> { while (_auditJobs.size > 0) await Promise.all([..._auditJobs]) }
+export const __auditStateForTests = () => audit.state()
+
 // §6: a lock ends the PERSONAL half only. `_remote`, `_leases` and the remote masks outlive it.
 onVaultLock(() => {
   _grants = new Map(); _scrubbers = new Map(); cancelAll('vault-locked')
   for (const listener of _revokeListeners) { try { listener('*') } catch { /* notification is best effort */ } }
 })
 // §6: signing out of the Cloud (or pairing again) cuts every organization/workspace lease.
-onCredentialChange(() => { cutAllRemote('signed-out') })
+// Signed out or paired again: the audit backlog of the old pairing is deleted, never sent under the new one.
+onCredentialChange(() => { cutAllRemote('signed-out'); void audit.wipe() })
 
 /** A reference key from a name: `Banco Itaú` → `banco-itau` (what `vault://` carries; unique per grant). Lives in `@agentistics/vault` (refs.ts). */
 export { refKey }
@@ -396,6 +419,10 @@ async function confirmUse(sessionId: string, target: { itemId: string; field: st
     vaultAudit({ type: 'vault.personal-use-asked', name: target.itemId, purpose: ctx.harness }); broadcastNotification({ type: 'warning', code: 'vault.use-request', meta: { requestId: pending.id, name: target.name } })
   } else pending.count++
   const approved = await waitFor(pending)
+  // The person said no, or let it time out (not: the grant was cut or the vault locked while they were asked).
+  if (target.itemId.startsWith('remote:') && (pending.state === 'denied' || pending.state === 'expired')) {
+    noteRefusal({ sessionId, ref: target.ref, reason: 'confirm_refused', keyId: target.itemId.slice('remote:'.length) })
+  }
   if (!approved || pending.state !== 'approved' || pending.epoch !== _epoch || !stillGranted()) return pending.state === 'denied' ? 'use-denied' : 'use-pending'
   return null
 }
@@ -405,7 +432,7 @@ export async function authorizeUse(sessionId: string, ref: string, ctx: UseConte
   const g = _grants.get(sessionId), r = g?.refs.find(x => namesRef(x, ref))
   if (!r) {
     const rr = _remote.get(sessionId)?.refs.find(x => x.ref === ref)
-    if (!rr) return failUse('not-granted')
+    if (!rr) { noteRefusal({ sessionId, ref, reason: 'not_granted' }); return failUse('not-granted') }
     return ctx.sink === 'process' ? authorizeRemote(sessionId, rr, ctx) : failUse('remote-not-storable')
   }
   if (!await confirmEachUseEnabled()) return openAuthorized(r)
@@ -452,6 +479,8 @@ async function leasedValue(sessionId: string, rr: RemoteGrantRef): Promise<{ ok:
   if (!got.ok) {
     vaultAudit({ type: 'vault.remote-use-refused', name: rr.keyId, purpose: got.code })
     if (got.code === 'signed-out') { cutAllRemote('signed-out'); return failUse('remote-unavailable') }
+    // No answer the Cloud audits (network, timeout, 429, 5xx). Anything it answered, it already recorded.
+    if (got.offline) noteRefusal({ sessionId, ref: rr.ref, reason: 'offline', keyId: rr.keyId })
     // The GRANT is over (410, `grant_not_found`, `grant_ended`): drop all it delivered. Otherwise only this key.
     if (got.code === 'revoked' || got.code === 'not-found' || got.code === 'grant-ended') { refuseGrant(grantId); return failUse('remote-revoked') }
     if (got.code === 'not-released' || got.code === 'version-refused') { refuseRemote(grantId, rr.keyId); return failUse('remote-revoked') }
@@ -738,6 +767,7 @@ export function __resetGrantsForTests(now?: () => number): void {
   _grants = new Map(); _scrubbers = new Map(); _requests = new Map(); _approvals = new Map(); _epoch = 0; _requestSeq = 0; _useTtlMs = 90_000; _confirmEachUseOverride = undefined; _scrubCalls.clear(); _revocations.clear(); _grantSeq.clear(); _now = now ?? (() => Date.now())
   _remote = new Map(); _leases = new Map(); _masks = new Map(); _maskScrubbers = new Map(); _refusedRemote = new Set(); _remoteGen = new Map(); _remoteGenAll = 0; _pendingEnd = new Set(); _endInFlight.clear(); _sessionLive = defaultSessionLive; _inflight.clear(); _refusedGrants = new Set(); _held = new Map(); _latestGrantId.clear()
   if (_sweepTimer) { clearInterval(_sweepTimer); _sweepTimer = null }
+  audit.reset(); _auditJobs.clear()
 }
 
 /** A reference as typed (`vault://key` or `vault://key/field`) → the granted ref it names, or null. */
@@ -886,10 +916,10 @@ export type VaultNamesResult =
  */
 export type VaultUseResult =
   | { ok: true; value: string; version: number; leaseUntilMs: number }
-  | { ok: false; code: VaultUseRefusal }
+  | { ok: false; code: VaultUseRefusal; /** No answer the Cloud audits: network, timeout, 429 or 5xx. */ offline?: boolean }
 /** Why a use did not deliver. Not notification codes: they never reach a person as such. */
 export type VaultUseRefusal = 'revoked' | 'not-found' | 'grant-ended' | 'not-released' | 'version-refused' | 'signed-out' | 'unavailable'
-const useFail = (refusal: VaultUseRefusal): VaultUseResult => ({ ok: false, code: refusal })
+const useFail = (refusal: VaultUseRefusal, offline?: boolean): VaultUseResult => ({ ok: false, code: refusal, ...(offline ? { offline } : {}) })
 
 export interface VaultCloudClient {
   names(): Promise<VaultNamesResult>
@@ -900,6 +930,8 @@ export interface VaultCloudClient {
    * request itself is wrong, so asking again changes nothing), `failed` (try again later).
    */
   end?(grantId: string): Promise<'ended' | 'not-found' | 'rejected' | 'failed'>
+  /** CLOUD.U13b: the sealed store and the paired machine, for the audit outbox (absent: nothing is queued). */
+  audit?(): Promise<AuditSeam>
 }
 
 /** A 4xx the Cloud will answer the same way every time (401 re-pairs, 408/425/429 are transient). */
@@ -948,7 +980,9 @@ export function machineVaultCloud(deps: { fetch?: (req: Request) => Promise<Resp
       try {
         const res = await p.client.request(VAULT_NAMES_PATH)
         const body: unknown = res.status === 200 ? await res.json().catch(() => null) : null
-        return namesFromResponse(res.status, body)
+        const result = namesFromResponse(res.status, body)
+        if (result.ok && result.state === 'cloud') void audit.noteNames(result.keys)
+        return result
       } catch (e) {
         if (await isPairingRequired(e)) return { ok: true, state: 'no-access', keys: [] }
         return { ok: false, code: 'names-unavailable' }
@@ -958,20 +992,39 @@ export function machineVaultCloud(deps: { fetch?: (req: Request) => Promise<Resp
       let p
       try { p = await paired() } catch { return useFail('unavailable') }
       if (!p) return { ok: false, code: 'signed-out' }
+      let res: Response
       try {
-        const res = await p.client.request(VAULT_USE_PATH, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ grantId: ask.grantId, keyId: ask.keyId }) })
+        res = await p.client.request(VAULT_USE_PATH, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ grantId: ask.grantId, keyId: ask.keyId }) })
+      } catch (e) {
+        if (await isPairingRequired(e)) return { ok: false, code: 'signed-out' }
+        // The token refresh got an answer the Cloud audits nothing of either: only 429/5xx count as "no answer".
+        const { CloudError } = await import('../cloud/client')
+        const offline = e instanceof CloudError ? e.status === 429 || e.status >= 500 : true
+        return useFail('unavailable', offline)
+      }
+      try {
         if (res.status !== 200) {
           const refusal = await res.json().catch(() => null) as { error?: unknown } | null
-          return { ok: false, code: useRefusalOf(res.status, refusal?.error) }
+          const code = useRefusalOf(res.status, refusal?.error)
+          return { ok: false, code, ...(res.status === 429 || res.status >= 500 ? { offline: true } : {}) }
         }
         const body: unknown = await res.json().catch(() => null)
         const identity = await p.identity()
         // The binding is REBUILT: the workspace and machine are the pairing's, the session and ids are what was asked.
         const opened = openVaultDelivery(body, { workspaceId: p.credential.workspaceId, machineId: p.credential.machineId, sessionId: ask.sessionId, grantId: ask.grantId, keyId: ask.keyId }, x25519PrivateFromPkcs8(identity.envelope.privateKey), now())
         return opened.ok ? { ok: true, value: opened.value, version: opened.version, leaseUntilMs: opened.leaseUntilMs } : useFail('unavailable')
-      } catch (e) {
-        if (await isPairingRequired(e)) return { ok: false, code: 'signed-out' }
+      } catch {
         return useFail('unavailable')
+      }
+    },
+    async audit() {
+      const { cloudSealedStore } = await import('./ops')
+      return {
+        store: deps.store ?? cloudSealedStore(),
+        peer: async () => {
+          const p = await paired()
+          return p ? { machineId: p.credential.machineId, request: (path: string, init: RequestInit) => p.client.request(path, init) } : null
+        },
       }
     },
     async end(grantId) {
