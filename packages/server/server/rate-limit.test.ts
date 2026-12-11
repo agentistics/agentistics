@@ -8,6 +8,7 @@ import {
   registerFailure,
   MemoryLimiter,
   RULES,
+  rateExempt,
   rateRuleFor,
   tooManyRequests,
   type Bucket,
@@ -218,6 +219,15 @@ describe('rateRuleFor', () => {
   it('every path is governed by the generic API ceiling', () => {
     expect(rateRuleFor('/api/data')).toBe(RULES.api)
     expect(rateRuleFor('/api/tags/abc')).toBe(RULES.api)
+  })
+})
+
+describe('rateExempt', () => {
+  it('exempts only GETs of the provider logos', () => {
+    expect(rateExempt('GET', '/api/harness-providers/logo/anthropic')).toBe(true)
+    expect(rateExempt('POST', '/api/harness-providers/logo/anthropic')).toBe(false)
+    expect(rateExempt('GET', '/api/harness-providers/connect')).toBe(false)
+    expect(rateExempt('GET', '/api/data')).toBe(false)
   })
 })
 

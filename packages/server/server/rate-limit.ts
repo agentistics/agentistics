@@ -51,6 +51,13 @@ export function rateRuleFor(_pathname: string): RateRule {
   return RULES.api
 }
 
+/** Static, in-memory, bounded GETs that must not spend the per-IP budget: opening the provider modal fetches
+ *  one logo per provider, so a few openings alone exhausted 600/min and the next connect/test got a 429
+ *  ("Too many attempts"). They carry no data and touch no host resource beyond a bounded memory cache. */
+export function rateExempt(method: string, pathname: string): boolean {
+  return method === 'GET' && pathname.startsWith('/api/harness-providers/logo/')
+}
+
 function emptyBucket(nowMs: number): Bucket {
   return { count: 0, windowStart: nowMs, strikes: 0, blockedUntil: 0, fails: 0, failWindowStart: nowMs }
 }

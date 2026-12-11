@@ -90,7 +90,7 @@ import { chatAllowed, chatDisabledResponse, fleetActNeedsChat } from './chat-gat
 import { shellAllowedNow } from './sessions/shell-gate'
 import { getShellOverride, setShellOverride } from './sessions/shell-override-store'
 import { editorAllowed } from './sessions/editor-gate'
-import { limiter, RULES, rateRuleFor, tooManyRequests } from './rate-limit'
+import { limiter, RULES, rateExempt, rateRuleFor, tooManyRequests } from './rate-limit'
 import { resolveClientIp } from './client-ip'
 import { corsHeadersFor } from './cors'
 import { AGENTISTICS_REQUEST_HEADER, bodyRefusal, bodyTypeVerdict, csrfVerdict, ownOriginsOf, provenFirstParty, requestHasBody } from './csrf'
@@ -572,7 +572,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     // Rate limiting. Everything else under /api a generous ceiling so a single client cannot scrape the
     // whole dataset in a loop. `unknown` IPs share one bucket on purpose — fail closed.
     // ---------------------------------------------------------------------------
-    if (url.pathname.startsWith('/api/')) {
+    if (url.pathname.startsWith('/api/') && !rateExempt(req.method, url.pathname)) {
       const rule = rateRuleFor(url.pathname)
       const key = `ip:${clientIp}:api`
       const verdict = limiter.check(key, rule)
@@ -3289,8 +3289,9 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
       const { readHandoffPanel, fleetLang } = await import('./sessions/fleet-web')
       const extra = url.searchParams.get('extraPercent')
       const out = await readHandoffPanel(fleetLang(url.searchParams.get('lang')), decodeURIComponent(handoffPanel[1]!), extra !== null && extra.trim() !== '' ? Number(extra) : undefined)
-      return new Response(JSON.stringify(out ?? { error: 'not_found' }), {
-        status: out ? 200 : 404,
+      // A session with no leader has no panel: answer an empty state (200), never a 404 the console logs.
+      return new Response(JSON.stringify(out ?? { absent: true }), {
+        status: 200,
         headers: { ...CORS_HEADERS, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
       })
     }
