@@ -281,7 +281,8 @@
     ],
     "server/server/cli-vault.ts": [
       "module:fs",
-      "module:fs/promises"
+      "module:fs/promises",
+      "global:Bun"
     ],
     "server/server/code-editor.ts": [
       "module:child_process",
@@ -1222,6 +1223,11 @@
     ],
     "server/server/docker-env/staging.ts": [
       "module:fs"
+    ],
+    "server/server/mcp-harness.ts": [
+      "global:Bun",
+      "module:fs",
+      "module:fs/promises"
     ]
   }
 }

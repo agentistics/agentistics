@@ -75,8 +75,8 @@ import {
 } from '../../lib/workflows'
 import { ConfirmModal } from '../../pages/settings/primitives'
 import {
-  cannotWriteText, offerableScopes, runText, runningMcpCount, scopeText,
-  type McpEntry, type McpListPayload, type McpScope,
+  builtinText, cannotWriteText, mcpAssistant, offerableScopes, removalText, replaceText, runText, runningMcpCount, scopeText, vaultHeaderRefusal,
+  type McpAssistant, type McpEntry, type McpListPayload, type McpScope,
 } from '../../lib/mcpPanel'
 import { mcpCheckText } from '../../lib/mcpCheckText'
 import { fmt, fmtCost } from '@agentistics/core'
@@ -297,8 +297,11 @@ export function ArtifactsAside({
   )
   const [openAgent, setOpenAgent] = useState<SubagentRow | null>(null)
   /** The MCP tab's own state — declared here because the tab BAR reads its count. */
+  /** Whose MCP servers the tab is about: OpenCode and Hermes keep their own. */
+  const assistant = mcpAssistant(session?.harness)
+  const mcpKeyPart = assistant === 'claude' ? cwd ?? '' : `${assistant}:${cwd ?? ''}`
   const [mcp, setMcp] = useState<McpListPayload | null>(
-    () => asideCache.read<McpListPayload>(asideKey(sessionId, 'mcps', cwd ?? '')).value ?? null,
+    () => asideCache.read<McpListPayload>(asideKey(sessionId, 'mcps', mcpKeyPart)).value ?? null,
   )
   const [mcpError, setMcpError] = useState<string | null>(null)
   const [mcpNonce, setMcpNonce] = useState(0)
@@ -704,7 +707,7 @@ export function ArtifactsAside({
     setOpenAgent(null)
     setWfState(asideCache.read<WorkflowsState>(asideKey(sessionId, 'workflows')).value ?? null)
     setOpenRun(null)
-    setMcp(asideCache.read<McpListPayload>(asideKey(sessionId, 'mcps', cwd ?? '')).value ?? null)
+    setMcp(asideCache.read<McpListPayload>(asideKey(sessionId, 'mcps', mcpKeyPart)).value ?? null)
     setMcpError(null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId, cwd])
@@ -856,7 +859,7 @@ export function ArtifactsAside({
   useEffect(() => {
     // The DIRECTORY is part of the key: the `local` and `project` scopes are read against it, so
     // two sessions in different repositories have genuinely different answers.
-    const key = asideKey(sessionId, 'mcps', cwd ?? '')
+    const key = asideKey(sessionId, 'mcps', mcpKeyPart)
     const hit = asideCache.read<McpListPayload>(key)
     // Never skipped on a fresh hit alone: a running MCP server can stop between two openings, and
     // `mcpNonce` — bumped by a write — must always re-read. The TTL is what bounds it.
@@ -864,8 +867,10 @@ export function ArtifactsAside({
     let alive = true
     const read = async () => {
       try {
-        const q = cwd ? `?projectPath=${encodeURIComponent(cwd)}` : ''
-        const res = await fetch(`/api/mcp/servers${q}`)
+        const q = new URLSearchParams({
+          ...(cwd ? { projectPath: cwd } : {}), ...(assistant !== 'claude' ? { harness: assistant } : {}),
+        }).toString()
+        const res = await fetch(`/api/mcp/servers${q ? `?${q}` : ''}`)
         if (!alive) return
         if (!res.ok) {
           // 403 is the exposure profile refusing host power, and it is a different fact from a
@@ -886,13 +891,14 @@ export function ArtifactsAside({
     }
     void read()
     return () => { alive = false }
-  }, [sessionId, cwd, pt, mcpNonce])
+  }, [sessionId, cwd, assistant, mcpKeyPart, pt, mcpNonce])
 
   const mcpBody = (): React.ReactNode => (
     <McpTab
       lang={lang}
       list={mcp}
       error={mcpError}
+      assistant={assistant}
       {...(cwd ? { cwd } : {})}
       onChanged={() => setMcpNonce(n => n + 1)}
     />
@@ -2318,15 +2324,17 @@ function SubagentActivity({ sessionId, row, pt, now, state, listed, onBack }: {
  * failing (`offerableScopes`), and a removal names the scope it is removing from, because that is
  * the exact inverse of the install and nothing else is.
  */
-function McpTab({ lang, list, error, cwd, onChanged }: {
+function McpTab({ lang, list, error, assistant, cwd, onChanged }: {
   lang: 'pt' | 'en'
   list: McpListPayload | null
   error: string | null
+  assistant: McpAssistant
   cwd?: string
   onChanged: () => void
 }) {
   const pt = lang === 'pt'
   const isMobile = useIsMobile()
+  const harnessBody = assistant === 'claude' ? {} : { harness: assistant }
   const [adding, setAdding] = useState(false)
   const [paste, setPaste] = useState('')
   const [name, setName] = useState('')
@@ -2345,7 +2353,8 @@ function McpTab({ lang, list, error, cwd, onChanged }: {
   const [working, setWorking] = useState<string | null>(null)
   /** The row being edited, and the JSON as it is being typed. */
   const [editing, setEditing] = useState<McpEntry | null>(null)
-  const scopes = offerableScopes(cwd)
+  const scopes = offerableScopes(cwd, assistant)
+  const pasteRefusal = adding ? vaultHeaderRefusal(assistant, paste, pt) : null
 
   /**
    * DOES IT ANSWER? — per server, on a press.
@@ -2371,7 +2380,7 @@ function McpTab({ lang, list, error, cwd, onChanged }: {
       const res = await fetch('/api/mcp/check', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: m.name, scope: m.scope, ...(cwd ? { projectPath: cwd } : {}) }),
+        body: JSON.stringify({ name: m.name, scope: m.scope, ...harnessBody, ...(cwd ? { projectPath: cwd } : {}) }),
       })
       const out = await res.json() as { ok?: boolean; outcome?: string; handshake?: { serverName?: string }; exitCode?: number }
       setChecks(c => ({
@@ -2399,11 +2408,11 @@ function McpTab({ lang, list, error, cwd, onChanged }: {
       const res = await fetch(path, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...body, lang, ...(cwd ? { projectPath: cwd } : {}) }),
+        body: JSON.stringify({ ...body, ...harnessBody, lang, ...(cwd ? { projectPath: cwd } : {}) }),
       })
-      const out = await res.json() as { ok: boolean; names?: string[]; message?: string }
+      const out = await res.json() as { ok: boolean; names?: string[]; message?: string; note?: string }
       if (out.ok) {
-        setSaid({ tone: 'ok', text: (out.names ?? []).join(', ') })
+        setSaid({ tone: 'ok', text: [(out.names ?? []).join(', '), out.note].filter(Boolean).join(' — ') })
         setPaste(''); setName(''); setAdding(false); setEditing(null)
         onChanged()
         /**
@@ -2444,7 +2453,7 @@ function McpTab({ lang, list, error, cwd, onChanged }: {
         <p style={{
           margin: '0 2px 8px', fontSize: 10.5, lineHeight: 1.5, color: 'var(--text-tertiary)',
           border: '1px solid var(--border-subtle)', borderRadius: 7, padding: '6px 8px',
-        }}>{cannotWriteText(pt)}</p>
+        }}>{cannotWriteText(pt, assistant)}</p>
       )}
 
       {list.servers.length === 0 && (
@@ -2457,6 +2466,7 @@ function McpTab({ lang, list, error, cwd, onChanged }: {
         <McpRow
           key={`${s.scope}:${s.name}`} entry={s} pt={pt} canWrite={list.canWrite} busy={busy}
           working={working === `${s.scope}:${s.name}`}
+          assistant={assistant}
           check={checks[`${s.scope}:${s.name}`] ?? null}
           onCheck={() => void check(s)}
           onRemove={() => setRemoving(s)}
@@ -2471,8 +2481,8 @@ function McpTab({ lang, list, error, cwd, onChanged }: {
         open={removing !== null}
         title={pt ? 'Remover este servidor MCP?' : 'Remove this MCP server?'}
         message={removing === null ? '' : (pt
-          ? `"${removing.name}" sai de: ${scopeText(removing.scope, pt).label} — ${scopeText(removing.scope, pt).reach}. Isso roda \`claude mcp remove\` e altera a configuração de verdade.`
-          : `"${removing.name}" leaves: ${scopeText(removing.scope, pt).label} — ${scopeText(removing.scope, pt).reach}. This runs \`claude mcp remove\` and changes the real configuration.`)}
+          ? `"${removing.name}" sai de: ${scopeText(removing.scope, pt, assistant).label} — ${scopeText(removing.scope, pt, assistant).reach}. ${removalText(assistant, pt)}`
+          : `"${removing.name}" leaves: ${scopeText(removing.scope, pt, assistant).label} — ${scopeText(removing.scope, pt, assistant).reach}. ${removalText(assistant, pt)}`)}
         confirmLabel={pt ? 'Remover' : 'Remove'}
         cancelLabel={pt ? 'Cancelar' : 'Cancel'}
         onCancel={() => setRemoving(null)}
@@ -2492,6 +2502,7 @@ function McpTab({ lang, list, error, cwd, onChanged }: {
       {editing && (
         <McpEditor
           entry={editing}
+          assistant={assistant}
           pt={pt}
           busy={busy}
           onCancel={() => setEditing(null)}
@@ -2519,7 +2530,7 @@ function McpTab({ lang, list, error, cwd, onChanged }: {
 
       {adding && (
         <form
-          onSubmit={e => { e.preventDefault(); void write('/api/mcp/install', { paste, scope, ...(name ? { name } : {}) }) }}
+          onSubmit={e => { e.preventDefault(); if (!pasteRefusal) void write('/api/mcp/install', { paste, scope, ...(name ? { name } : {}) }) }}
           style={{
             marginTop: 8, padding: 8, borderRadius: 8, display: 'flex', flexDirection: 'column', gap: 7,
             border: '1px solid var(--border-subtle)',
@@ -2556,6 +2567,13 @@ function McpTab({ lang, list, error, cwd, onChanged }: {
               </div>
             ))}
           </div>
+          {assistant !== 'claude' && (
+            <p style={{ margin: 0, fontSize: 10.5, lineHeight: 1.5, color: 'var(--text-tertiary)' }}>
+              {pt
+                ? 'Segredo em variável de ambiente? Use vault://nome: o valor não fica no arquivo e só existe dentro de uma sessão com ele liberado.'
+                : 'A secret in an environment variable? Use vault://name: the value stays out of the file and only exists inside a session it is granted to.'}
+            </p>
+          )}
           <textarea
             value={paste}
             onChange={e => setPaste(e.target.value)}
@@ -2581,7 +2599,7 @@ function McpTab({ lang, list, error, cwd, onChanged }: {
           {/* THE SCOPE, with what it MEANS beside it. A scope that cannot work here is absent. */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
             {scopes.map(sc => {
-              const t = scopeText(sc, pt)
+              const t = scopeText(sc, pt, assistant)
               const on = scope === sc
               return (
                 <label
@@ -2614,13 +2632,13 @@ function McpTab({ lang, list, error, cwd, onChanged }: {
           <div style={{ display: 'flex', gap: 6 }}>
             <button className="ag-tap"
               type="submit"
-              disabled={busy || paste.trim() === ''}
+              disabled={busy || paste.trim() === '' || pasteRefusal !== null}
               style={{
                 display: 'inline-flex', alignItems: 'center', gap: 5, borderRadius: 7,
                 padding: isMobile ? '6px 14px' : '5px 11px',
                 fontFamily: 'inherit', fontSize: 11.5, fontWeight: 600,
-                cursor: busy || paste.trim() === '' ? 'default' : 'pointer',
-                opacity: busy || paste.trim() === '' ? 0.5 : 1,
+                cursor: busy || paste.trim() === '' || pasteRefusal ? 'default' : 'pointer',
+                opacity: busy || paste.trim() === '' || pasteRefusal ? 0.5 : 1,
                 border: '1px solid var(--anthropic-orange)', background: 'var(--anthropic-orange)', color: '#fff',
               }}
             >
@@ -2640,17 +2658,20 @@ function McpTab({ lang, list, error, cwd, onChanged }: {
         </form>
       )}
 
-      {said && (
-        <p role="status" style={{
-          margin: '8px 2px 0', fontSize: 10.5, lineHeight: 1.5,
-          color: said.tone === 'ok' ? '#22c55e' : '#ef4444',
-        }}>
-          {said.tone === 'ok'
-            ? (pt ? `Pronto: ${said.text}` : `Done: ${said.text}`)
-            : said.text}
-        </p>
+      {pasteRefusal ? <McpSaid tone="bad" text={pasteRefusal} /> : said && (
+        <McpSaid tone={said.tone} text={said.tone === 'ok' ? (pt ? `Pronto: ${said.text}` : `Done: ${said.text}`) : said.text} />
       )}
     </div>
+  )
+}
+
+/** What the tab says about a write: the server's sentence, or the refusal said before sending one. */
+function McpSaid({ tone, text }: { tone: 'ok' | 'bad'; text: string }) {
+  return (
+    <p role="status" style={{
+      margin: '8px 2px 0', fontSize: 10.5, lineHeight: 1.5,
+      color: tone === 'ok' ? '#22c55e' : '#ef4444',
+    }}>{text}</p>
   )
 }
 
@@ -2663,15 +2684,16 @@ function McpTab({ lang, list, error, cwd, onChanged }: {
  * keeps the keys, so what is on screen shows which variables exist without putting a credential on
  * it. Leaving a key empty sends it empty; that is a real edit, and it is the person's to make.
  */
-function McpEditor({ entry, pt, busy, onCancel, onApply }: {
-  entry: McpEntry; pt: boolean; busy: boolean; onCancel: () => void; onApply: (json: string) => void
+function McpEditor({ entry, assistant, pt, busy, onCancel, onApply }: {
+  entry: McpEntry; assistant: McpAssistant; pt: boolean; busy: boolean; onCancel: () => void; onApply: (json: string) => void
 }) {
   const isMobile = useIsMobile()
   const [draft, setDraft] = useState(entry.config)
   // A different row is a different document; the draft must not follow the reader to it.
   useEffect(() => { setDraft(entry.config) }, [entry.scope, entry.name, entry.config])
   const changed = draft.trim() !== entry.config.trim()
-  const sc = scopeText(entry.scope, pt)
+  const refusal = vaultHeaderRefusal(assistant, draft, pt)
+  const sc = scopeText(entry.scope, pt, assistant)
   return (
     <div style={{
       marginTop: 8, padding: 8, borderRadius: 8, display: 'flex', flexDirection: 'column', gap: 7,
@@ -2684,9 +2706,13 @@ function McpEditor({ entry, pt, busy, onCancel, onApply }: {
         </span>
       </div>
       <p style={{ margin: 0, fontSize: 10.5, lineHeight: 1.5, color: 'var(--text-tertiary)' }}>
-        {pt
-          ? 'Os valores das variáveis de ambiente não aparecem aqui — só os nomes. Deixar um vazio grava vazio.'
-          : 'Environment variable VALUES are not shown here — only their names. Leaving one empty writes it empty.'}
+        {assistant === 'claude'
+          ? (pt
+            ? 'Os valores das variáveis de ambiente não aparecem aqui — só os nomes. Deixar um vazio grava vazio.'
+            : 'Environment variable VALUES are not shown here — only their names. Leaving one empty writes it empty.')
+          : (pt
+            ? 'Os valores de variáveis e cabeçalhos não aparecem aqui — só os nomes. Deixar um vazio mantém o que está gravado.'
+            : 'Variable and header VALUES are not shown here — only their names. Leaving one empty keeps what is saved.')}
       </p>
       <textarea
         value={draft}
@@ -2703,19 +2729,17 @@ function McpEditor({ entry, pt, busy, onCancel, onApply }: {
       />
       {/* What applying actually DOES, said before it is pressed — it is not an in-place edit. */}
       <p style={{ margin: 0, fontSize: 10, lineHeight: 1.5, color: 'var(--text-tertiary)' }}>
-        {pt
-          ? 'Salvar remove e adiciona de novo, porque é assim que o `claude mcp` altera um servidor. Se a segunda etapa falhar, a versão atual é restaurada.'
-          : 'Saving removes and re-adds, because that is how `claude mcp` changes a server. If the second step fails, the current version is restored.'}
+        {replaceText(assistant, pt)}
       </p>
       <div style={{ display: 'flex', gap: 6 }}>
         <button className="ag-tap"
           onClick={() => onApply(draft)}
-          disabled={busy || !changed || draft.trim() === ''}
+          disabled={busy || !changed || draft.trim() === '' || refusal !== null}
           style={{
             display: 'inline-flex', alignItems: 'center', gap: 5, borderRadius: 7,
             minHeight: 30, padding: isMobile ? '6px 14px' : '0 12px',
             fontFamily: 'inherit', fontSize: 11.5, fontWeight: 700,
-            cursor: busy || !changed ? 'default' : 'pointer', opacity: busy || !changed ? 0.5 : 1,
+            cursor: busy || !changed || refusal ? 'default' : 'pointer', opacity: busy || !changed || refusal ? 0.5 : 1,
             border: '1px solid var(--anthropic-orange)', background: 'var(--anthropic-orange)', color: '#fff',
           }}
         >
@@ -2737,8 +2761,8 @@ function McpEditor({ entry, pt, busy, onCancel, onApply }: {
 }
 
 /** One configured server: what it is, where it is configured, and what it is doing right now. */
-function McpRow({ entry, pt, canWrite, busy, working, check, onCheck, onRemove, onEdit }: {
-  entry: McpEntry; pt: boolean; canWrite: boolean; busy: boolean
+function McpRow({ entry, assistant, pt, canWrite, busy, working, check, onCheck, onRemove, onEdit }: {
+  entry: McpEntry; assistant: McpAssistant; pt: boolean; canWrite: boolean; busy: boolean
   /** This row is mid-write. A removal takes a second or two and must not look inert. */
   working: boolean
   /** The last check's verdict, `'running'` while one is in flight, `null` if never asked. */
@@ -2749,7 +2773,7 @@ function McpRow({ entry, pt, canWrite, busy, working, check, onCheck, onRemove, 
 }) {
   const isMobile = useIsMobile()
   const run = runText(entry.run, pt)
-  const sc = scopeText(entry.scope, pt)
+  const sc = scopeText(entry.scope, pt, assistant)
   return (
     <div style={{
       border: '1px solid var(--border-subtle)', borderRadius: 8, padding: '7px 9px', marginBottom: 6,
@@ -2764,8 +2788,11 @@ function McpRow({ entry, pt, canWrite, busy, working, check, onCheck, onRemove, 
           fontSize: 12, fontWeight: 600, color: 'var(--text-primary)', minWidth: 0,
           overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
         }}>{entry.name}</span>
-        <span style={{ marginLeft: 'auto', flexShrink: 0, fontSize: 10, color: 'var(--text-tertiary)' }}>{sc.label}</span>
-        {canWrite && (
+        {/* The built-in row has no scope to report: its note below says who provides it. */}
+        {!entry.builtin && (
+          <span style={{ marginLeft: 'auto', flexShrink: 0, fontSize: 10, color: 'var(--text-tertiary)' }}>{sc.label}</span>
+        )}
+        {canWrite && !entry.builtin && (
           <>
             <button
               onClick={onEdit}
@@ -2833,6 +2860,14 @@ function McpRow({ entry, pt, canWrite, busy, working, check, onCheck, onRemove, 
           )
         })()}
       </div>
+      {entry.builtin && (
+        <div style={{ marginTop: 3, fontSize: 10.5, lineHeight: 1.5, color: 'var(--text-tertiary)' }}>{builtinText(pt)}</div>
+      )}
+      {entry.enabled === false && (
+        <div style={{ marginTop: 3, fontSize: 10.5, lineHeight: 1.5, color: '#f59e0b' }}>
+          {pt ? 'Desativado na configuração.' : 'Disabled in the configuration.'}
+        </div>
+      )}
       {/* WHY the status says what it says — the sentence, never a colour alone. */}
       {run.detail && (
         <div style={{ marginTop: 3, fontSize: 10.5, lineHeight: 1.5, color: 'var(--text-tertiary)' }}>{run.detail}</div>

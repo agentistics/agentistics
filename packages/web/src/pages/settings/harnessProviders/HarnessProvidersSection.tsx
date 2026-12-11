@@ -32,6 +32,9 @@ export default function HarnessProvidersSection({ lang, fallback }: { lang: Lang
   const [status, setStatus] = useState<Status | null | 'none'>(null)
   const [conns, setConns] = useState<HpConnection[]>([])
   const [counts, setCounts] = useState<Record<string, number>>({})
+  /** `<harness>:<shared connection id>` for every provider each assistant's catalogue knows. */
+  const [known, setKnown] = useState<ReadonlySet<string>>(new Set())
+  const [adding, setAdding] = useState<string | null>(null)
   const [open, setOpen] = useState<string | null>(null)
   const [connect, setConnect] = useState<ConnectStart | null>(null)
   const [defaultOf, setDefaultOf] = useState<HpHarness | null>(null)
@@ -74,6 +77,7 @@ export default function HarnessProvidersSection({ lang, fallback }: { lang: Lang
       void hpGet<HpCatalog>(`/catalog?harness=${h}`).then(r => {
         if (gone || !r.ok) return
         setCounts(c => { const n = { ...c }; for (const p of r.value.providers) n[`${h}:${p.id}`] = p.modelCount; return n })
+        setKnown(s => new Set([...s, ...r.value.providers.map(p => `${h}:${p.sharedId ?? p.id}`)]))
       })
     }
     return () => { gone = true }
@@ -106,6 +110,28 @@ export default function HarnessProvidersSection({ lang, fallback }: { lang: Lang
     setNote(r.ok ? null : sentenceOf(r.sentence, lang, t.failed))
     await load()
   }
+  /** D10: may `h` be given this connection's sealed key from its chip? A sentence says why not. */
+  const chipOf = (c: HpConnection, h: HpHarness): { add: boolean; title?: string } => {
+    if (c.useIn[h]) return { add: false }
+    const name = harnessName(h)
+    if (!available.includes(h)) return { add: false, title: t.notInstalled(name) }
+    if (c.storage === 'oauth') return { add: false, title: t.oauthOnly(name) }
+    if (c.storage !== 'sealed') return { add: false, title: t.protectFirst(name) }
+    const singleKey = h !== 'hermes' || c.fields.some(f => f.key === 'key' && f.set)
+    if (!c.custom && !(singleKey && (c.harnessIds[h] || known.has(`${h}:${c.id}`)))) return { add: false, title: t.notKnown(name) }
+    return { add: true, title: t.addTo(name, c.name) }
+  }
+  const addTo = async (c: HpConnection, h: HpHarness) => {
+    setAdding(`${c.id}:${h}`)
+    const r = await hpPost<HpConnection>('/extend', { connectionId: c.id, harness: h })
+    setAdding(null)
+    setNote(r.ok ? t.added(harnessName(h), c.name) : sentenceOf(r.sentence, lang, t.failed))
+    await load()
+    if (!r.ok) return
+    setOpen(c.id)
+    // Hermes with no default model anywhere reads as "not connected to any provider": ask for one now.
+    if (h === 'hermes' && !harnessDefault(conns, 'hermes')) setModelsOf({ c: r.value, h })
+  }
   const providerOf = (c: HpConnection): HpCatalogProvider | undefined => {
     const h = HP_HARNESSES.find(x => c.harnessIds[x])
     if (!h) return undefined
@@ -137,7 +163,7 @@ export default function HarnessProvidersSection({ lang, fallback }: { lang: Lang
           <div style={{ fontSize: 12, color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: mobile ? 'normal' : 'nowrap' }}>{connectionMeta(c, total, pt)}</div>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', ...(mobile ? { width: '100%', paddingLeft: 38 } : {}) }}>
-          {HP_HARNESSES.map(h => <HarnessChip key={h} harness={h} on={Boolean(c.useIn[h])} />)}
+          {HP_HARNESSES.map(h => { const chip = chipOf(c, h); return <HarnessChip key={h} harness={h} on={Boolean(c.useIn[h])} mobile={mobile} title={chip.title} busy={adding === `${c.id}:${h}`} {...(chip.add ? { onAdd: () => { void addTo(c, h) } } : {})} /> })}
           <span data-hp-state={c.lastTest?.state ?? 'none'}><Pill tone={pill.tone} nowrap>{pill.text}</Pill></span>
           <button type="button" aria-expanded={isOpen} aria-label={isOpen ? t.collapse(c.name) : t.expand(c.name)} onClick={() => setOpen(isOpen ? null : c.id)}
             style={{ ...small('secondary'), width: mobile ? 44 : 32, height: mobile ? 44 : 32, padding: 0, marginLeft: mobile ? 'auto' : 0 }}>{isOpen ? <ChevronUp size={15} /> : <ChevronDown size={15} />}</button>
