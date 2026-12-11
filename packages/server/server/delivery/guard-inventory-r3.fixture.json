@@ -447,6 +447,15 @@
     "server/server/docker-env/staging.ts": [
       "185c6b8fa231d71a1fa639fd6124175f37340f71576e26820194909e8729b0ef",
       "a4197a80bc422d2a55e913b90f7060ac9b8e06604b3398193073e716523cc958"
+    ],
+    "server/server/cli-vault.ts": [
+      "4775192c3bba0a47d635c9424f3f9927b77c9ed9173332d076e70aede3f6f877"
+    ],
+    "server/server/mcp-harness.ts": [
+      "ba7a43b08dace87a146a6a01a3bcd318bb07984fb1ab918712fe8893f716760f",
+      "9a54224ac72e1ca3042848541001bb47d20f845bdb2c1d4fb8607d3a4bccdbba",
+      "0be8d55082373bad65b3f4cc1f240b6a45746ca462f41468b320d682ab675f8b",
+      "3301f14b47959f516264273ceb821fc9f20fb0065158175468879889ee996c60"
     ]
   },
   "reach": {

@@ -51,6 +51,10 @@ export interface McpServer {
   url?: string
   /** The directory a `local` or `project` server belongs to. */
   projectPath?: string
+  /** The `agentistics` server, which agentistics hands to every session: never edited or removed from the panel. */
+  builtin?: boolean
+  /** `false` = the assistant keeps the entry but does not start it (absent = enabled). */
+  enabled?: boolean
   /**
    * The server's own configuration, as JSON, WITH EVERY ENV VALUE REMOVED.
    *

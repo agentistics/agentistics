@@ -38,6 +38,7 @@ import { benchmarkObservedTool, benchmarkQueryFromArgs } from "./benchmark-tool.
 import { harnessesTool } from "./harnesses-tool.js";
 import { holdAnswer } from "./session-hold.js";
 import { deliveryIntegrityOf, vaultStatusTool } from "./vault-tool.js";
+import { listQuery, listView, MCP_SERVER_ASSISTANTS, removeBody, testBody } from "./mcp-servers-tool";
 import { compactCatalog, connectBody, customBody, idBody, modelsBody, oauthFinishBody, oauthStartBody, opencodeProviderAccounts, readQuery } from "./harness-providers-tool.js";
 import { browserReply, browserSessionBody, browserStatusTool } from "./browser-tool.js";
 import { HOLDABLE_BROWSER_TOOLS, browserLockBody, progressTokenOf, withProgress } from "./browser-tools.js";
@@ -1341,6 +1342,34 @@ const TOOLS: Tool[] = [
       inputs: { type: "object" }, flowId: { type: "string" }, code: { type: "string" },
     }, required: ["action"] },
   },
+  // COMPAT F5 — the MCP servers of an assistant (the session MCP panel's list/add/remove/test).
+  {
+    name: "agentistics_mcp_servers",
+    description:
+      "List the MCP servers configured for one assistant on this machine (`harness`: claude, opencode or hermes): name, scope, transport, command/URL, variable NAMES (never values) and, for the `agentistics` server, `builtin: true`. Adding a server is not available here (it installs code): the person adds it on the session's MCP panel. / Lista os servidores MCP de um assistente (adicionar é só na tela).",
+    inputSchema: { type: "object", properties: {
+      harness: { type: "string", enum: [...MCP_SERVER_ASSISTANTS] },
+      projectPath: { type: "string", description: "Directory whose project/local servers to include (default: this session's)" },
+    }, required: ["harness"] },
+  },
+  {
+    name: "agentistics_mcp_server_remove",
+    description:
+      "Remove an MCP server from an assistant (the same name and scope it was added in). The `agentistics` server cannot be removed, and adding is only on the person's screen. / Remove um servidor MCP (adicionar é só na tela; o do agentistics não sai).",
+    inputSchema: { type: "object", properties: {
+      harness: { type: "string", enum: [...MCP_SERVER_ASSISTANTS] }, name: { type: "string" },
+      scope: { type: "string", enum: ["user", "project", "local"] }, projectPath: { type: "string" },
+    }, required: ["harness", "name"] },
+  },
+  {
+    name: "agentistics_mcp_server_test",
+    description:
+      "Test one configured MCP server now, with the assistant's own check where it has one (`hermes mcp test`, `opencode mcp list`). It starts the server's command. / Testa um servidor MCP.",
+    inputSchema: { type: "object", properties: {
+      harness: { type: "string", enum: [...MCP_SERVER_ASSISTANTS] }, name: { type: "string" },
+      scope: { type: "string", enum: ["user", "project", "local"] }, projectPath: { type: "string" },
+    }, required: ["harness", "name"] },
+  },
   {
     name: "agentistics_browser_status",
     description:
@@ -2485,6 +2514,13 @@ async function callTool(
         if (a?.action === "finish") return text(await apiSend("POST", "/api/harness-providers/oauth/finish", oauthFinishBody(a, sessionProof(process.env))));
         return text(await apiSend("POST", "/api/harness-providers/oauth/start", oauthStartBody(a, sessionProof(process.env))));
       }
+
+      case "agentistics_mcp_servers":
+        return text(listView(await apiGet(`/api/mcp/servers?${listQuery(args as Record<string, unknown> | undefined, process.cwd())}`)));
+      case "agentistics_mcp_server_remove":
+        return text(await apiSend("POST", "/api/mcp/remove", removeBody(args as Record<string, unknown> | undefined, process.cwd())));
+      case "agentistics_mcp_server_test":
+        return text(await apiSend("POST", "/api/mcp/check", testBody(args as Record<string, unknown> | undefined, process.cwd())));
 
       case "agentistics_browser_navigate":
         return browserReply(await held(apiSend("POST", "/api/browser/session/navigate", browserSessionBody(args, sessionProof(process.env)))));

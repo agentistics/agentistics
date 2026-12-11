@@ -1863,6 +1863,16 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     // `claude` rewrites that file, so our bytes would vanish or clobber theirs — the same reason
     // `rename-spec.ts` types `/rename` instead of writing the session file.
     if (url.pathname === '/api/mcp/servers' && req.method === 'GET') {
+      // OpenCode and Hermes keep their servers elsewhere (`mcp-harness-web.ts`); `null` = the Claude panel below.
+      const { handleManagedMcp } = await import('./mcp-harness-web')
+      const managed = await handleManagedMcp('servers', {
+        harness: url.searchParams.get('harness'), projectPath: url.searchParams.get('projectPath') ?? undefined,
+      })
+      if (managed) {
+        return new Response(JSON.stringify(managed.body), {
+          status: managed.status, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+        })
+      }
       const { listMcp } = await import('./mcp-admin')
       const payload = await listMcp(url.searchParams.get('projectPath'))
       return new Response(JSON.stringify(payload), {
@@ -1887,7 +1897,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
      */
     if (url.pathname === '/api/mcp/check' && req.method === 'POST') {
       const read = await readJsonLimited<{
-        name?: string; scope?: string; projectPath?: string
+        name?: string; scope?: string; projectPath?: string; harness?: string
       }>(req, LIMITS.bodyBytes)
       if (!read.ok) {
         return new Response(JSON.stringify({ ok: false, message: read.error }), {
@@ -1896,6 +1906,13 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
         })
       }
       try {
+        const { handleManagedMcp } = await import('./mcp-harness-web')
+        const managed = await handleManagedMcp('check', read.value)
+        if (managed) {
+          return new Response(JSON.stringify(managed.body), {
+            status: managed.status, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+          })
+        }
         const { listMcp } = await import('./mcp-admin')
         const { checkStdio, checkUrl } = await import('./mcp-check')
         // The server is looked up in the CONFIGURATION, never taken from the request: a body that
@@ -1973,7 +1990,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
       try {
         const read = await readJsonLimited<{
           paste?: string; name?: string; scope?: string; projectPath?: string; lang?: string
-          original?: string
+          original?: string; harness?: string
         }>(req, LIMITS.bodyBytes)
         if (!read.ok) {
           return new Response(JSON.stringify({ ok: false, message: read.error }), {
@@ -1982,6 +1999,13 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
           })
         }
         const body = read.value
+        const { handleManagedMcp } = await import('./mcp-harness-web')
+        const managed = await handleManagedMcp(url.pathname.slice('/api/mcp/'.length) as 'install' | 'remove' | 'replace', body)
+        if (managed) {
+          return new Response(JSON.stringify(managed.body), {
+            status: managed.status, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+          })
+        }
         const lang = body.lang === 'pt' ? 'pt' : 'en'
         // The scope is the USER'S CHOICE and is never inferred: `user` reaches every project on this
         // machine and `project` is written into a repository other people pull.
