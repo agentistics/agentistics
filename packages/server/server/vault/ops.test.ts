@@ -53,6 +53,8 @@ describe('every vault.sock op, with marker secrets in the vault', () => {
     'cloud-consent-set': { req: { op: 'cloud-consent-set', flow: 'metrics', on: false } },
     'cloud-status': { req: { op: 'cloud-status' } },
     'cloud-logout': { req: { op: 'cloud-logout' } },
+    // No engine in this build: refused (`not_proxied`) before any credential is read.
+    'cloud-proxy': { req: { op: 'cloud-proxy', method: 'GET', path: '/v1/me', search: '' } },
     // Not paired in this test: every Cloud backup op answers `not_paired` without a network call, and says no secret.
     'cloud-keys-status': { req: { op: 'cloud-keys-status' } },
     'cloud-keys-setup-begin': { req: { op: 'cloud-keys-setup-begin' } },

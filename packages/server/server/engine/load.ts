@@ -78,6 +78,8 @@ export function refusalLine(r: EngineRefusal): string {
     case 'surface-no-route': return `the engine announced surfaces but serves no route under /api/engine/x`
     case 'mcp-tool': return `the engine declared an MCP tool (${r.name || 'no name'}) the host cannot expose: ${r.reason}`
     case 'mcp-tool-no-route': return `the engine declared MCP tools but serves no route under /api/engine/x`
+    case 'host-slot': return `the engine named a host-slot module the host will not load (${r.module || 'no module'})`
+    case 'host-slot-no-route': return `the engine offers a host slot but serves no route under /api/engine/x`
   }
 }
 
@@ -249,6 +251,36 @@ export function engineSpawnBudget(read: SpawnBudget | null): EngineSpawnBudget {
   return {
     budget: { max: b.max, used: b.used, left, percent: b.percent, ...(alarm ? { alarm } : {}) },
     unmeasured: false,
+  }
+}
+
+/** The wiring of `host.cloud`: heavy modules load only when the engine asks. */
+async function hostCloudPort() {
+  const [{ createHostCloud }, { onCredentialChange }, { forgetCloudStatus, readCloudStatus }, { version }] = await Promise.all([
+    import('./host-cloud'),
+    import('../cloud/identity'),
+    import('../cloud-routes'),
+    import('../../../../package.json'),
+  ])
+  return createHostCloud({
+    readStatus: async () => {
+      const { cloudRouteDeps } = await import('../backup-routes')
+      return readCloudStatus(await cloudRouteDeps(), false)
+    },
+    version,
+    forget: forgetCloudStatus,
+    subscribe: (cb) => onCredentialChange(() => cb()),
+  })
+}
+
+/** The engine's `cloudProxyAllows` (1.34); no engine, or one that fails, allows nothing. */
+export async function engineProxyAllows(method: string, path: string): Promise<boolean | 'download'> {
+  try {
+    await loadEngine()
+    const answer = engine()?.cloudProxyAllows?.(method, path)
+    return answer === 'download' ? 'download' : answer === true
+  } catch {
+    return false
   }
 }
 
@@ -429,6 +461,8 @@ export async function hostServices(): Promise<EngineHostServices<AgentisticsEven
     // `SERVE_STATIC` is `sse.ts`'s own reading of the same variable; importing `sse` here would load
     // the embedded dashboard for every engine load.
     originPolicy: () => ({ allowedOrigins: [...config.ALLOWED_ORIGINS], dev: process.env.SERVE_STATIC !== '1' }),
+    // 1.34 — signed in to the Cloud or not (engine/host-cloud.ts). No token or key crosses.
+    cloud: await hostCloudPort(),
     // 1.5 — the vault, restricted to `engine/…` purposes (vault/engine-secrets.ts).
     secrets: engineSecrets(),
     // 1.23 — secrets sealed to this machine, usable with the vault locked (vault/machine-secrets.ts).

@@ -20,6 +20,9 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  // Cloud UI groundwork (inert until the Cloud launches) and the machine audit: announces nothing.
+  // The tab list button left in 2.254.1 (4a177d274), so it is not announced again here.
+  '2.258.0': { features: [], fixes: [], internal: true },
   // Cloud-only hardening (org/workspace vault names, the grant's /end, the host slot): announces nothing.
   '2.257.1': { features: [], fixes: [], internal: true },
   '2.257.0': {

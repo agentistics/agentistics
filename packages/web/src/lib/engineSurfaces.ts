@@ -7,6 +7,9 @@
  * it ever reaches `import()`: same-origin, under `/api/engine/x/`, no dot-segments. A community build
  * answers no `surfaces`, so there is no button at all.
  */
+import { surfaceModulePathOk } from './surfaceModulePath'
+
+export { surfaceModulePathOk }
 export type SurfacePlacement = 'session-header' | 'nay-dock' | 'app-bar' | 'composer' | 'rail' | 'nay-sessions'
 export type SurfaceIcon = 'phone' | 'phone-off' | 'sparkles' | 'panel'
 export type SurfaceActiveTone = 'accent' | 'danger'
@@ -105,15 +108,7 @@ export interface SurfaceModule {
   unmount?(el: HTMLElement): void | Promise<void>
 }
 
-const PREFIX = '/api/engine/x/'
 
-/** PURE. May this path be handed to `import()`? */
-export function surfaceModulePathOk(p: unknown): p is string {
-  if (typeof p !== 'string' || !p.startsWith(PREFIX) || p.length > 256 || /[\\?#%\s]/.test(p) || p.includes('//')) return false
-  const rest = p.slice(PREFIX.length)
-  if (rest.split('/').some(s => s === '' || s === '.' || s === '..')) return false
-  return /\.m?js$/.test(rest)
-}
 
 /** PURE. The surfaces of `placement` in a `/api/engine` answer; anything malformed is left out. */
 export function surfacesFrom(status: unknown, placement: SurfacePlacement): EngineSurfaceInfo[] {

@@ -2,8 +2,8 @@
  * cloudSlotBoot — the ONE place the app may wait for an optional host slot (`cloudSlot.ts`) before
  * its first render.
  *
- * NO FLAG, NO WAIT. Only when a host module path is stored under `HOST_SLOT_KEY` (written by the
- * host module itself when a person signs in, removed when they sign out) does `main.tsx` `import()`
+ * NO FLAG, NO WAIT. Only when a host module path is stored under `HOST_SLOT_KEY` (kept by
+ * `hostSlotSync.ts` from what `/api/engine` announces, removed on sign-out) does `main.tsx` `import()`
  * it before mounting — and never for longer than `HOST_SLOT_CAP_MS`. With nothing stored there is no
  * `import()`, no request and no await: `main.tsx` mounts synchronously, exactly as before.
  *
@@ -16,12 +16,15 @@
  * the one computed `import()` stay there, and this module imports nothing that can load code.
  *
  * THE CONTRACT is the global `__agxCloudSlot`: importing the module sets it, and the boot adopts it
- * (`fillCloudSlot`). A module that does not arrive within the cap is ignored for this page's life —
+ * (`fillCloudSlot`), through `localHostSlot` (`cloudSlotIslands.tsx`): islands, and only what such a
+ * module may add. A module that does not arrive within the cap is ignored for this page's life —
  * the app mounts without it and picks it up on the next reload; the slot is sealed at mount.
  */
 import { fillCloudSlot, sealCloudSlot } from './cloudSlot'
+import { localHostSlot } from './cloudSlotIslands'
+import { HOST_SLOT_KEY } from './hostSlotSync'
 
-export const HOST_SLOT_KEY = 'agentistics.hostSlot'
+export { HOST_SLOT_KEY }
 export const HOST_SLOT_CAP_MS = 1500
 
 export interface HostModuleLoader {
@@ -51,7 +54,7 @@ export interface HostSlotDeps {
  */
 export function awaitHostSlot(path: string, deps: HostSlotDeps): Promise<HostSlotOutcome> {
   const readGlobal = deps.readGlobal ?? (() => globalThis.__agxCloudSlot)
-  const fill = deps.fill ?? fillCloudSlot
+  const fill = deps.fill ?? ((raw: unknown) => fillCloudSlot(localHostSlot(raw)))
   const capMs = deps.capMs ?? HOST_SLOT_CAP_MS
   return new Promise(resolve => {
     let done = false

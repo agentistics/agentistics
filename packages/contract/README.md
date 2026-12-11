@@ -27,6 +27,9 @@ envelope sealed by the original node-only module. A browser without X25519 gets
 `X25519UnsupportedError` and the page shows `X25519_UNSUPPORTED_MESSAGE`. This is package source, not a
 locked contract file.
 
+`drafts/machine-audit-0.1.*` is the Cloud's machine-audit contract (06-machine-audit 0.1.0, `5a7650e`), copied byte
+for byte until it is merged into `openapi/machine-v1.yaml` with the server; it is not part of the lock.
+
 **Do not edit `openapi/`, `fixtures/` or `CONTRACT.lock` here.** They are byte-identical copies of the
 Cloud's contract and arrive as a patch from the Cloud side; `bun test` fails if they drift from the
 locked digest.

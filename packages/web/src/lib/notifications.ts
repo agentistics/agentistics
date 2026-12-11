@@ -200,6 +200,23 @@ export const NOTIFICATION_TEXT: Record<string, { pt: Localized; en: Localized }>
     pt: { title: 'Só o líder declara', message: 'Apenas o líder da tarefa (ou o dono) pode dizer onde está o checkout de uma peça.' },
     en: { title: 'Leader only', message: 'Only the task leader (or the owner) can say where a piece\'s checkout is.' },
   },
+  // The local Cloud proxy (/api/cloud/proxy).
+  not_proxied: {
+    pt: { title: 'Indisponível nesta instalação', message: 'Esta versão não oferece essa ação da nuvem. Atualize o agentistics.' },
+    en: { title: 'Not available here', message: 'This version does not offer that Cloud action. Update agentistics.' },
+  },
+  pair_again: {
+    pt: { title: 'Conecte esta máquina de novo', message: 'A nuvem não reconhece mais esta máquina. Entre novamente em Ajustes → Cloud.' },
+    en: { title: 'Connect this machine again', message: 'The Cloud no longer recognises this machine. Sign in again in Settings → Cloud.' },
+  },
+  vault_locked: {
+    pt: { title: 'Cofre fechado', message: 'Destrave o cofre para falar com a nuvem.' },
+    en: { title: 'Vault locked', message: 'Unlock the vault to reach the Cloud.' },
+  },
+  cloud_unreachable: {
+    pt: { title: 'Nuvem fora de alcance', message: 'Não foi possível falar com a nuvem agora. Confira sua conexão e tente de novo.' },
+    en: { title: 'Cloud unreachable', message: 'The Cloud could not be reached just now. Check your connection and try again.' },
+  },
   // ENTREGA.GARANTIDA S1c — the evidence doors.
   evidence_too_large: {
     pt: { title: 'Arquivo grande demais', message: 'Um anexo de evidência pode ter no máximo 8 MB.' },

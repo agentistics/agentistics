@@ -637,8 +637,20 @@ async function buildCloudDeps(): Promise<CloudRoutesDeps> {
     },
   })
 
+  const [proxyOp, proxyRules, { engineProxyAllows }] = await Promise.all([import('./cloud/proxy-op'), import('./cloud/proxy'), import('./engine/load')])
+  const proxy: CloudRoutesDeps['proxy'] = {
+    allows: engineProxyAllows,
+    take: proxyRules.createRateLimit(proxyRules.PROXY_RATE),
+    forward: async (req) => {
+      if (service.vaultRole() === 'holder') return proxyOp.forwardProxy(req, { store: await sealedStore(), allows: engineProxyAllows })
+      const r = await socket.askVault(proxyOp.proxyOpHeader(req), { timeoutMs: 45_000, ...(req.body ? { body: req.body } : {}) })
+      return proxyOp.readProxyReply(r)
+    },
+  }
+
   return {
     ask,
+    proxy,
     login,
     openUrl: async (url) => env.openBrowser(url, env.readLoginEnv(), procs.runAsync),
     lang: () => (service.vaultLang() === 'pt' ? 'pt' : 'en'),
