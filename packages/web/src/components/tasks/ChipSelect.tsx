@@ -23,6 +23,7 @@ import { createPortal } from 'react-dom'
 import { ChevronDown, Loader } from 'lucide-react'
 import { useIsMobile } from '../../hooks/useIsMobile'
 import { scrollIsOutside } from '../../lib/popoverScroll'
+import { PORTALLED_POPOVER_Z } from '../../lib/zLayers'
 import { surface } from './board'
 
 export interface ChipOption {
@@ -136,10 +137,10 @@ export function ChipSelect({
         <>
           <div
             onClick={e => { e.stopPropagation(); setOpen(false) }}
-            style={{ position: 'fixed', inset: 0, zIndex: 1199 }}
+            style={{ position: 'fixed', inset: 0, zIndex: PORTALLED_POPOVER_Z - 1 }}
           />
           <div ref={panel} data-chip-select-panel data-composer-menu style={{
-            position: 'fixed', left: at.left, width: at.width, zIndex: 1200,
+            position: 'fixed', left: at.left, width: at.width, zIndex: PORTALLED_POPOVER_Z,
             ...(at.bottom !== undefined ? { bottom: at.bottom } : { top: at.top }),
             ...surface, background: 'var(--bg-elevated)', padding: 4, display: 'grid', gap: 2,
             boxShadow: 'var(--shadow-elevated)', maxHeight: PANEL_MAX, overflowY: 'auto',

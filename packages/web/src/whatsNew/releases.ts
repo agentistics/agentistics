@@ -20,6 +20,16 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.259.1': {
+    features: [],
+    fixes: [{
+      pt: 'Em "Criar uma tarefa", os menus de Tipo e Status agora abrem na frente do diálogo e podem ser escolhidos.',
+      en: 'In "Create a task", the Type and Status menus now open in front of the dialog and can be picked.',
+    }, {
+      pt: 'O editor de descrição da tarefa funciona também em instalações com política de segurança estrita.',
+      en: 'The task description editor now also works on installations with a strict security policy.',
+    }],
+  },
   '2.259.0': {
     features: [{
       pt: 'Uma conexão de provedor pode ser adicionada a outro assistente (como OpenCode ou Hermes) com um clique, sem colar a chave de novo.',
