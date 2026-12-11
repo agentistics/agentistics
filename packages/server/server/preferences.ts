@@ -371,6 +371,10 @@ export interface Preferences {
    *  Absent = on, which is the default the control center assumes. Turned off with `m` in the app
    *  by anyone who would rather keep their terminal's own click-drag text selection. */
   mouse?: boolean
+  /** Whether the WEB dashboard draws the agentistics cursor set (`styles/cursors.css`) instead of
+   *  the system's own cursors. Absent = on, the product's look since 2026-09-27. Nothing to do with
+   *  `mouse` above: that one is the terminal app's mouse reporting. */
+  cursors?: boolean
   /** ST-04: the control center's palette. Absent = `dark` (the web dashboard's dark mode). */
   tuiTheme?: 'dark' | 'light' | 'contrast'
   /** ST-05: the control center's rebound shell keys, action → key (`ctrl+p`, `,`…). Absent = defaults. */

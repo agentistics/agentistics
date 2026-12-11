@@ -56,6 +56,7 @@ export const PREFERENCE_SCOPE = {
   sessionPresets: 'host', // a cwd + prompt that starts a session
   // ---- ui: how a person reads the product ----
   customLayout: 'ui',
+  cursors: 'ui', // how a person's pointer looks in the dashboard
   monthlyBudgetUSD: 'ui',
   cardOrder: 'ui',
   lang: 'ui',

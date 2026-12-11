@@ -7,6 +7,7 @@ import { installHistoryPopGuard } from './lib/historyPopGuard'
 import { applyTextScale, readLocalTextScale } from './lib/textScale'
 import { applyGlass } from './lib/glass'
 import { bootWithHostSlot } from './lib/cloudSlotBoot'
+import { applyCursors, readLocalCursors } from './lib/cursors'
 import { surfaceLoader } from './lib/engineSurfaces'
 import { isLivePath, startBootLivePrefetch } from './lib/liveBootPrefetch'
 import './index.css'
@@ -15,6 +16,8 @@ import './styles/cursors.css'
 // The text size zooms the whole UI; applied before the first render so a reload never paints at
 // 100% and then jumps. App re-applies it once the personal preference arrives.
 applyTextScale(document.documentElement, readLocalTextScale())
+// Before the first paint, like the text scale: `cursors.css` matches nothing until this is written.
+applyCursors(readLocalCursors())
 applyGlass()
 // Opening /tasks/live is itself the Live request: start it before React runs (LIVE.12S).
 try { startBootLivePrefetch(location.pathname, localStorage) } catch { /* storage blocked: the screen asks for itself */ }

@@ -136,6 +136,7 @@ import { AsideHeader } from './components/nav/AsideHeader'
 import { getPinnedIds } from './lib/pinnedSessions'
 import { loadSharedPrefs, loadPersonalPrefs, putPersonal, migrateLocalOnce } from './lib/sharedPref'
 import { applyTextScale, clampTextScale, readLocalTextScale, writeLocalTextScale } from './lib/textScale'
+import { applyCursors, readLocalCursors } from './lib/cursors'
 import { journalBackfillPollMs } from './lib/journalBackfill'
 import { initialLang } from './lib/lang'
 import { fleetOpenStore, sessionsFiltersOpenStore, sessionTabsStore, studioSeenStore } from './lib/appFlags'
@@ -970,6 +971,8 @@ export default function AppLayout() {
     try { return localStorage.getItem('agentistics-theme') === 'light' ? 'light' : 'dark' } catch { return 'dark' }
   })
   const [currency, setCurrencyState] = useState<'USD' | 'BRL'>('USD')
+  // The local mirror decides the first paint (main.tsx already wrote it); the preference corrects it.
+  const [cursors, setCursorsState] = useState(readLocalCursors)
   // The local mirror decides the first paint, like the theme; the personal preference corrects it.
   const [textScale, setTextScaleState] = useState(readLocalTextScale)
   const setTextScale = useCallback((scale: number) => {
@@ -1998,11 +2001,13 @@ export default function AppLayout() {
     setLangState(draft.lang)
     setThemeState(draft.theme)
     setCurrencyState(draft.currency)
+    setCursorsState(draft.cursors)
     setCardOrder(draft.cardOrder as CardId[])
     setCardPrecisionState(draft.cardPrecision)
     putPersonal({
       lang: draft.lang,
       theme: draft.theme,
+      cursors: draft.cursors,
       currency: draft.currency,
       cardOrder: draft.cardOrder,
       cardPrecision: draft.cardPrecision,
@@ -2021,7 +2026,7 @@ export default function AppLayout() {
     // only a real 200 response with no archiveMode may set it. On failure we retry with
     // backoff and leave state at `undefined` (neutral loading bg) so nothing false-gates.
     let cancelled = false
-    const apply = (prefs: { cardPrecision?: Record<string, boolean>; lang?: Lang; theme?: Theme; currency?: 'USD' | 'BRL'; textScale?: number; cardOrder?: string[]; monthlyBudgetUSD?: number | null; chatModel?: string; chatSoundEnabled?: boolean; editorAutosave?: boolean; archiveMode?: ArchiveMode; archiveSessions?: boolean; installDismissed?: boolean; telemetryEnabled?: boolean; telemetryNoticeDismissed?: boolean; billing?: unknown }) => {
+    const apply = (prefs: { cardPrecision?: Record<string, boolean>; lang?: Lang; theme?: Theme; cursors?: boolean; currency?: 'USD' | 'BRL'; textScale?: number; cardOrder?: string[]; monthlyBudgetUSD?: number | null; chatModel?: string; chatSoundEnabled?: boolean; editorAutosave?: boolean; archiveMode?: ArchiveMode; archiveSessions?: boolean; installDismissed?: boolean; telemetryEnabled?: boolean; telemetryNoticeDismissed?: boolean; billing?: unknown }) => {
       if (prefs.cardPrecision) setCardPrecisionState(prefs.cardPrecision)
       // Total and never throws: a hand-edited preferences.json must not blank the dashboard.
       const nextBilling = normalizeBillingSettings(prefs.billing)
@@ -2035,6 +2040,7 @@ export default function AppLayout() {
         try { localStorage.setItem('agentistics-theme', prefs.theme) } catch { /* private mode */ }
       }
       if (prefs.currency) setCurrencyState(prefs.currency)
+      if (prefs.cursors !== undefined) setCursorsState(prefs.cursors !== false)
       if (prefs.textScale !== undefined) setTextScaleState(clampTextScale(prefs.textScale))
       if (prefs.cardOrder) setCardOrder(migrateCardOrder(prefs.cardOrder))
       if ('monthlyBudgetUSD' in prefs) {
@@ -2209,6 +2215,8 @@ export default function AppLayout() {
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme)
   }, [theme])
+
+  useEffect(() => { applyCursors(cursors) }, [cursors])
 
   useEffect(() => {
     let rafId: number | null = null
@@ -2969,7 +2977,7 @@ export default function AppLayout() {
     sessionsFilters, sessionsActiveOnly,
     setSessionsFilters: setListFilters, setSessionsActiveOnly: setListActiveOnly,
     availableProjects, availableHarnesses,
-    lang, theme, currency, setCurrency, textScale, setTextScale, brlRate,
+    lang, theme, cursors, currency, setCurrency, textScale, setTextScale, brlRate,
     billing, saveBilling, costBasis, setCostBasis, planBasis, billingReady, openBillingSetup,
     comparisons, saveComparisons,
     tags: tagsList, monthCommitment,
