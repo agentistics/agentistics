@@ -9,12 +9,12 @@
  */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { createPublicKey, randomBytes, randomUUID, verify } from 'node:crypto'
-import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DPOP, PATHS } from '@agentistics/contract'
-import { hpkeSeal, memoryProtector, vaultDeliveryAad, VAULT_USE_INFO, type RemoteVaultName } from '@agentistics/vault'
+import { hpkeSeal, memoryProtector, vaultDeliveryAad, VaultRefusalError, VAULT_USE_INFO, type RemoteVaultName } from '@agentistics/vault'
 import { accessTokenHash } from '../cloud/dpop'
 import { loadOrCreateIdentity, removeCredential, saveCredential, type SealedStore } from '../cloud/identity'
 import { __resetVaultForTests, ensureVaultOpen, lockVault, sealToFile } from './service'
@@ -23,7 +23,12 @@ import {
   __resetGrantsForTests, __setConfirmEachUseForTests, __setGrantMarkerDirForTests, __setSessionLiveForTests, __setVaultCloudForTests,
   __sweepRemoteForTests, authorizeUse, decideUse, endSession, grantBriefing, grantOf, grantSession, handleVaultRevoked, hookRefs,
   machineVaultCloud, pendingUseRequests, remoteState, revokeGrant, scrubFor, vaultCloud, __setUseTtlForTests, nativeVaultRefs, useRef,
+  __auditSettledForTests, __auditStateForTests, flushMachineAudit, noteHookRefs,
 } from './grants'
+import { AuditOutbox, MACHINE_AUDIT } from '../cloud/audit-outbox'
+import { cloudPurpose, cloudSealedName } from '../data-dir'
+import { cloudSealedStore, handleVaultOp } from './ops'
+import { remoteRefsIn } from './hook-rewrite'
 import { handleHarnessProvidersRequest } from '../harness-providers-web'
 
 const CLOUD = 'https://cloud.example.test'
@@ -113,8 +118,17 @@ class FakeVaultCloud {
   /** A failed check inside the fake would only reach the machine as a network error: kept and asserted empty. */
   readonly errors: string[] = []
   readonly fetch = async (req: Request): Promise<Response> => {
+    // No network at all: the request never reaches the Cloud (not a failed check of the fake's).
+    if (this.offline) throw new TypeError('fetch failed')
     try { return await this.serve(req) } catch (e) { this.errors.push(String(e)); throw e }
   }
+  offline = false
+  /** U13b `POST /v1/machine/audit`: forced status, the bodies that arrived and the events kept (idempotent). */
+  auditStatus: number | null = null
+  auditRetryAfter: string | null = null
+  readonly auditBodies: string[] = []
+  readonly auditUserAgents: string[] = []
+  readonly auditStored = new Set<string>()
   private async serve(req: Request): Promise<Response> {
     const url = new URL(req.url)
     expect(url.origin).toBe(CLOUD)
@@ -135,6 +149,21 @@ class FakeVaultCloud {
     if (bearer !== `DPoP ${this.issued.at(-1)}`) return this.json(401, { error: 'invalid_token' })
     if (req.method === 'DELETE') return this.json(405, { error: 'method_not_allowed' })
 
+    if (path === '/v1/machine/audit' && req.method === 'POST') {
+      expect(req.headers.get('content-type')).toBe('application/json')
+      this.auditBodies.push(body ?? '')
+      this.auditUserAgents.push(req.headers.get('user-agent') ?? '')
+      if (this.auditStatus) {
+        return new Response(JSON.stringify({ error: 'forced' }), { status: this.auditStatus, headers: this.auditRetryAfter ? { 'retry-after': this.auditRetryAfter } : {} })
+      }
+      const b = JSON.parse(body ?? '{}') as { events: { eventId: string }[] }
+      const results = b.events.map(e => {
+        const status = this.auditStored.has(e.eventId) ? 'duplicate' : 'recorded'
+        this.auditStored.add(e.eventId)
+        return { eventId: e.eventId, status }
+      })
+      return this.json(200, { results, cadence: { minIntervalS: 60, maxBatch: 100 } })
+    }
     if (path === '/v1/vault/names' && req.method === 'GET') {
       if (this.namesHold) { const h = this.namesHold; this.namesHold = null; await h }
       if (this.namesStatus !== 200) return this.json(this.namesStatus, { error: 'no_access' })
@@ -881,5 +910,401 @@ describe('races and the AAD (QA r2: R1–R3), and a final /end answer', () => {
     expect(b.split('\n').filter(l => l.includes('IGNORE')).length).toBe(1)
     expect(b.split('\n').filter(l => l.startsWith('- ')).length).toBe(1)
     expect(b).not.toContain('\u202E')
+  })
+})
+
+// \u2500\u2500 CLOUD.U13b-m\u00E1quina: local refusals of organization/workspace keys \u2192 `POST /v1/machine/audit` \u2500\u2500\u2500\u2500\u2500
+// Contract 06-machine-audit 0.1.0 (packages/contract/drafts/machine-audit-0.1.yaml).
+describe('machine audit: refusals this machine made reach the Cloud Audit', () => {
+  type Sent = { v: number; batchId: string; sentAt: string; dropped: number; events: Record<string, string>[] }
+  const sent = (): Sent[] => cloud.auditBodies.map(b => JSON.parse(b) as Sent)
+  const eventsSent = () => sent().flatMap(b => b.events)
+  /** Lets the refusals settle, then runs one sender pass (the timer is not waited for). */
+  const flush = async () => { await __auditSettledForTests(); await flushMachineAudit() }
+  const queued = async () => { await __auditSettledForTests(); return __auditStateForTests() }
+  /** Past any cadence or backoff the sender may be holding. */
+  const later = (ms = 61 * MIN) => { cloud.now += ms }
+
+  test('the constants are the contract\'s', () => {
+    const yaml = readFileSync(join(import.meta.dir, '../../../contract/drafts/machine-audit-0.1.yaml'), 'utf8')
+    for (const line of [`path: ${MACHINE_AUDIT.path}`, `maxBatch: ${MACHINE_AUDIT.maxBatch}`, `maxBodyBytes: ${MACHINE_AUDIT.maxBodyBytes}`,
+      `minIntervalS: ${MACHINE_AUDIT.minIntervalS}`, `coalesceS: ${MACHINE_AUDIT.coalesceS}`,
+      `backlogMaxEvents: ${MACHINE_AUDIT.backlogMaxEvents}`, `backlogMaxAgeDays: ${MACHINE_AUDIT.backlogMaxAgeDays}`]) expect(yaml).toContain(line)
+  })
+
+  test('a reference the session holds no grant for \u2192 one `not_granted`, exactly the contract\'s fields', async () => {
+    expect(await authorizeUse('s1', ORG.ref, { command: 'curl -H secret-prompt-marker', harness: 'test', sink: 'process' })).toEqual({ ok: false, code: 'not-granted' })
+    await flush()
+    const [b] = sent()
+    expect(sent()).toHaveLength(1)
+    expect(Object.keys(b!).sort()).toEqual(['batchId', 'dropped', 'events', 'sentAt', 'v'])
+    expect(b).toMatchObject({ v: 1, dropped: 0, sentAt: new Date(cloud.now).toISOString() })
+    expect(b!.batchId).toMatch(/^[A-Za-z0-9_-]{16,64}$/)
+    expect(Object.keys(b!.events[0]!).sort()).toEqual(['at', 'eventId', 'keyId', 'reason', 'sessionId', 'type'])
+    expect(b!.events[0]).toMatchObject({ type: 'vault.use_denied', reason: 'not_granted', keyId: ORG.id, sessionId: 's1', at: new Date(cloud.now).toISOString() })
+    expect(b!.events[0]!.eventId).toMatch(/^[A-Za-z0-9_-]{16,64}$/)
+    // Nothing secret, no name, no reference, no command text.
+    for (const word of [ORG_VALUE, WS_VALUE, 'Stripe', 'stripe', 'vault://', 'curl', 'secret-prompt-marker']) expect(cloud.auditBodies[0]).not.toContain(word)
+    expect(cloud.auditUserAgents[0]).toMatch(/^agentop\/\d+\.\d+\.\d+ \((Linux|macOS|Windows)\)$/)
+    // Delivered: it leaves the backlog and is not sent again.
+    expect((await queued()).events).toEqual([])
+    later(); await flush()
+    expect(sent()).toHaveLength(1)
+  })
+
+  test('the session id is the grant\'s, native sessions included', async () => {
+    await authorizeUse('native:abc-1', WS.ref, ctx)
+    await flush()
+    expect(eventsSent().map(e => [e.sessionId, e.keyId])).toEqual([['native:abc-1', WS.id]])
+  })
+
+  test('the personal vault is never queued, and neither is a name the Cloud does not offer', async () => {
+    await createItem({ name: 'x', kind: 'api-key', groupId: null, fields: { value: 'personal-MARKER' } })
+    for (const ref of ['vault://x', 'vault://me.x', 'vault://me.org.x', 'vault://org.not-a-key']) await authorizeUse('s1', ref, ctx)
+    noteHookRefs('s1', ['vault://x', 'vault://me.x'])
+    expect((await queued()).events).toEqual([])
+    await flush()
+    expect(cloud.auditBodies).toEqual([])
+    expect(JSON.stringify([...store.files].map(([, b]) => new TextDecoder().decode(b)))).not.toContain('vault://x')
+  })
+
+  test('offline: queued while the Cloud is unreachable, delivered ONCE when it is back', async () => {
+    const gid = cloud.mintGrant('s1', [ORG.id])
+    expect((await grantSession('s1', [], [], [ORG.id], gid)).ok).toBe(true)
+    cloud.offline = true
+    expect(await authorizeUse('s1', ORG.ref, ctx)).toEqual({ ok: false, code: 'remote-unavailable' })
+    await flush()
+    expect(cloud.auditBodies).toEqual([])
+    expect((await queued()).events.map(e => e.reason)).toEqual(['offline'])
+    cloud.offline = false
+    later(2 * MIN); await flush()
+    later(); await flush()
+    expect(eventsSent().map(e => [e.reason, e.keyId, e.sessionId])).toEqual([['offline', ORG.id, 's1']])
+    expect(sent()).toHaveLength(1)
+  })
+
+  test.each([[429], [500], [503]])('a use answered %d is `offline`', async (status) => {
+    const gid = cloud.mintGrant('s1', [ORG.id])
+    await grantSession('s1', [], [], [ORG.id], gid)
+    cloud.useStatus = status
+    await authorizeUse('s1', ORG.ref, ctx)
+    expect((await queued()).events.map(e => e.reason)).toEqual(['offline'])
+  })
+
+  test.each([[400], [403], [404], [409], [410]])('a use answered %d is the Cloud\'s own record: nothing is queued', async (status) => {
+    const gid = cloud.mintGrant('s1', [ORG.id])
+    await grantSession('s1', [], [], [ORG.id], gid)
+    cloud.useStatus = status
+    await authorizeUse('s1', ORG.ref, ctx)
+    // \u2026nor for the next use of a key the Cloud refused for good.
+    await authorizeUse('s1', ORG.ref, ctx)
+    expect((await queued()).events.filter(e => e.reason !== 'offline')).toEqual([])
+    expect((await queued()).events).toEqual([])
+  })
+
+  test('after `vault.revoked` the use is refused and not reported', async () => {
+    const gid = cloud.mintGrant('s1', [ORG.id])
+    await grantSession('s1', [], [], [ORG.id], gid)
+    handleVaultRevoked({ t: 'vault.revoked', grantId: gid, keyId: ORG.id, reason: 'grant_revoked' })
+    await authorizeUse('s1', ORG.ref, ctx)
+    noteHookRefs('s1', [ORG.ref])
+    expect((await queued()).events).toEqual([])
+  })
+
+  test.each([['the person says no'], ['it times out']])('confirm each use: %s \u2192 `confirm_refused`', async (how) => {
+    const gid = cloud.mintGrant('s1', [ORG.id])
+    await grantSession('s1', [], [], [ORG.id], gid)
+    __setConfirmEachUseForTests(true)
+    if (how === 'it times out') __setUseTtlForTests(20)
+    const use = authorizeUse('s1', ORG.ref, ctx)
+    if (how !== 'it times out') {
+      await until(() => pendingUseRequests().length === 1, 'the request')
+      decideUse(pendingUseRequests()[0]!.id, false)
+    }
+    expect((await use).ok).toBe(false)
+    expect((await queued()).events.map(e => [e.reason, e.keyId, e.sessionId])).toEqual([['confirm_refused', ORG.id, 's1']])
+  })
+
+  test('confirm approved, or the grant revoked while waiting: nothing is reported', async () => {
+    const gid = cloud.mintGrant('s1', [ORG.id])
+    await grantSession('s1', [], [], [ORG.id], gid)
+    __setConfirmEachUseForTests(true)
+    const cut = authorizeUse('s1', ORG.ref, ctx)
+    await until(() => pendingUseRequests().length === 1, 'the request')
+    revokeGrant('s1')
+    expect((await cut).ok).toBe(false)
+    const gid2 = cloud.mintGrant('s2', [ORG.id])
+    await grantSession('s2', [], [], [ORG.id], gid2)
+    const ok = authorizeUse('s2', ORG.ref, ctx)
+    await until(() => pendingUseRequests().length === 1, 'the request')
+    decideUse(pendingUseRequests()[0]!.id, true)
+    expect((await ok).ok).toBe(true)
+    expect((await queued()).events).toEqual([])
+  })
+
+  test('the hook\'s refs: only the org/ws ones this session holds no grant for', async () => {
+    const gid = cloud.mintGrant('s1', [ORG.id])
+    await grantSession('s1', [], [], [ORG.id], gid)
+    const command = `a ${ORG.ref} b "${WS.ref}" vault://personal vault://me.x`
+    expect(remoteRefsIn(command)).toEqual([ORG.ref, WS.ref])
+    await handleVaultOp({ header: { op: 'personal-refs', managedId: 's1', used: remoteRefsIn(command) }, body: null, emit: () => {}, closed: new Promise(() => {}) })
+    expect((await queued()).events.map(e => [e.keyId, e.reason])).toEqual([[WS.id, 'not_granted']])
+  })
+
+  test('at most one event per (session, key, reason) per hour', async () => {
+    for (let i = 0; i < 5; i++) await authorizeUse('s1', ORG.ref, ctx)
+    expect((await queued()).events).toHaveLength(1)
+    await authorizeUse('s2', ORG.ref, ctx)
+    expect((await queued()).events).toHaveLength(2)
+    cloud.now += 61 * MIN
+    await authorizeUse('s1', ORG.ref, ctx)
+    expect((await queued()).events).toHaveLength(3)
+  })
+
+  test('a 5xx is retried with the SAME batch and event ids, after the backoff; then never again', async () => {
+    await authorizeUse('s1', ORG.ref, ctx)
+    cloud.auditStatus = 502
+    await flush()
+    cloud.now += 30_000; await flush()
+    expect(sent()).toHaveLength(1) // not before the backoff
+    cloud.now += 31_000; await flush()
+    expect(sent()).toHaveLength(2)
+    cloud.auditStatus = null
+    later(); await flush()
+    expect(sent()).toHaveLength(3)
+    expect(new Set(sent().map(b => b.batchId)).size).toBe(1)
+    expect(new Set(eventsSent().map(e => e.eventId)).size).toBe(1)
+    expect(new Set(sent().map(b => b.sentAt)).size).toBe(3) // the client clock of EACH attempt
+    later(); await flush()
+    expect(sent()).toHaveLength(3)
+  })
+
+  test('the backlog survives a restart and resends under the same ids', async () => {
+    await authorizeUse('s1', ORG.ref, ctx)
+    cloud.auditStatus = 500
+    await flush()
+    __resetGrantsForTests(() => cloud.now)
+    cloud.auditStatus = null
+    later(); await flush()
+    expect(sent()).toHaveLength(2)
+    expect(sent()[1]!.batchId).toBe(sent()[0]!.batchId)
+    expect(sent()[1]!.events).toEqual(sent()[0]!.events)
+  })
+
+  test('a duplicate answer removes the event too', async () => {
+    await authorizeUse('s1', ORG.ref, ctx)
+    await __auditSettledForTests()
+    cloud.auditStored.add(__auditStateForTests().events[0]!.eventId)
+    await flush()
+    expect((await queued()).events).toEqual([])
+  })
+
+  test('a 429 waits its Retry-After; a 404 (older server) waits a day', async () => {
+    await authorizeUse('s1', ORG.ref, ctx)
+    cloud.auditStatus = 429; cloud.auditRetryAfter = '600'
+    await flush()
+    later(5 * MIN); await flush()
+    expect(sent()).toHaveLength(1)
+    cloud.auditStatus = 404; cloud.auditRetryAfter = null
+    later(6 * MIN); await flush()
+    expect(sent()).toHaveLength(2)
+    later(23 * 60 * MIN); await flush()
+    expect(sent()).toHaveLength(2)
+    expect((await queued()).events).toHaveLength(1)
+  })
+
+  test('a 400 drops the batch (a bug here, never a retry loop)', async () => {
+    await authorizeUse('s1', ORG.ref, ctx)
+    cloud.auditStatus = 400
+    const log = spyOn(console, 'error').mockImplementation(() => {})
+    try { await flush() } finally { log.mockRestore() }
+    expect((await queued()).events).toEqual([])
+  })
+
+  test('at most one batch per 60 s', async () => {
+    await authorizeUse('s1', ORG.ref, ctx)
+    await flush()
+    await authorizeUse('s2', ORG.ref, ctx)
+    cloud.now += 30_000; await flush()
+    expect(sent()).toHaveLength(1)
+    cloud.now += 31_000; await flush()
+    expect(sent()).toHaveLength(2)
+  })
+
+  test('past 500 events the oldest are discarded and reported in `dropped`, in batches of 100', async () => {
+    await authorizeUse('first', ORG.ref, ctx)
+    await __auditSettledForTests()
+    for (let i = 0; i < MACHINE_AUDIT.backlogMaxEvents + 1; i++) noteHookRefs(`s${i}`, [ORG.ref])
+    const state = await queued()
+    expect(state.events).toHaveLength(MACHINE_AUDIT.backlogMaxEvents)
+    expect(state.dropped).toBe(2)
+    expect(state.events.some(e => e.sessionId === 'first' || e.sessionId === 's0')).toBe(false)
+    await flush()
+    expect(sent()[0]!.events).toHaveLength(100)
+    expect(sent()[0]!.dropped).toBe(2)
+    cloud.now += 61_000; await flush()
+    expect(sent()[1]!.dropped).toBe(0)
+  }, 60_000)
+
+  test('past 7 days an event is discarded and counted in `dropped`', async () => {
+    await authorizeUse('old', ORG.ref, ctx)
+    expect((await queued()).events).toHaveLength(1)
+    cloud.offline = true
+    await flush()
+    cloud.offline = false
+    cloud.now += 7 * 24 * 60 * MIN + MIN
+    await authorizeUse('new', ORG.ref, ctx)
+    await flush()
+    expect(sent()).toHaveLength(1)
+    expect(sent()[0]!.dropped).toBe(1)
+    expect(sent()[0]!.events.map(e => e.sessionId)).toEqual(['new'])
+  })
+
+  test('signing out deletes the backlog: nothing of one pairing is sent under another', async () => {
+    await authorizeUse('s1', ORG.ref, ctx)
+    await __auditSettledForTests()
+    await removeCredential(store)
+    await __auditSettledForTests()
+    await saveCredential(store, { cloudUrl: CLOUD, machineId: randomUUID(), workspaceId: cloud.workspaceId, refreshToken: cloud.refreshToken })
+    await flush()
+    expect(cloud.auditBodies).toEqual([])
+    expect(__auditStateForTests().events).toEqual([])
+  })
+
+  test('refusals that keep coming never push the send back', async () => {
+    const timers: { ms: number; live: boolean }[] = []
+    const outbox = new AuditOutbox({
+      seam: async () => await vaultCloud().audit!(),
+      names: async () => [ORG],
+      now: () => cloud.now,
+      setTimer: ms => { const t = { ms, live: true }; timers.push(t); return () => { t.live = false } },
+    })
+    for (let i = 0; i < 4; i++) { await outbox.record({ sessionId: `s${i}`, ref: ORG.ref, reason: 'not_granted' }); cloud.now += 2000 }
+    expect(timers).toHaveLength(1)
+    expect(timers[0]!.live).toBe(true)
+    expect(timers[0]!.ms).toBeLessThanOrEqual(60_000)
+  })
+
+  /** An outbox of its own (the module's one has already read the store). */
+  const outboxOn = (over: () => Promise<import('../cloud/identity').SealedStore> | import('../cloud/identity').SealedStore) => new AuditOutbox({
+    seam: async () => ({ ...(await vaultCloud().audit!()), store: await over() }),
+    names: async () => [ORG],
+    now: () => cloud.now,
+    setTimer: () => () => {},
+  })
+  const refuse = (o: AuditOutbox, sessionId: string) => o.record({ sessionId, ref: ORG.ref, reason: 'not_granted' })
+
+  test('a damaged sealed backlog is discarded (one log line) and the audit goes on', async () => {
+    const dir = join(root, 'outbox')
+    mkdirSync(dir, { recursive: true })
+    const file = join(dir, cloudSealedName('audit'))
+    writeFileSync(file, 'garbage, not a sealed record', { mode: 0o600 })
+    const sealed = cloudSealedStore(dir)
+    const outbox = outboxOn(() => sealed)
+    const log = spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      await refuse(outbox, 's1')
+      await refuse(outbox, 's2')
+      expect(log).toHaveBeenCalledTimes(1)
+    } finally { log.mockRestore() }
+    expect(outbox.state().events.map(e => e.sessionId)).toEqual(['s1', 's2'])
+    // The replacement is a good file: a restart reads it back.
+    const again = outboxOn(() => sealed)
+    await refuse(again, 's3')
+    expect(again.state().events.map(e => e.sessionId)).toEqual(['s1', 's2', 's3'])
+  })
+
+  test('content that is not the backlog inside a good seal is discarded too', async () => {
+    const outbox = outboxOn(() => store)
+    await store.write(cloudSealedName('audit'), cloudPurpose('audit'), enc('{"v":2}'))
+    const log = spyOn(console, 'error').mockImplementation(() => {})
+    try { await refuse(outbox, 's1') } finally { log.mockRestore() }
+    expect(outbox.state().events.map(e => e.sessionId)).toEqual(['s1'])
+  })
+
+  test('a vault that cannot answer right now keeps the backlog and retries', async () => {
+    await refuse(outboxOn(() => store), 'before')
+    let locked = true
+    let removed = 0
+    const flaky: import('../cloud/identity').SealedStore = {
+      ...store,
+      read: async (f, p) => { if (locked && f === cloudSealedName('audit')) throw new VaultRefusalError('locked', 'locked'); return store.read(f, p) },
+      remove: async f => { removed++; await store.remove(f) },
+    }
+    const outbox = outboxOn(() => flaky)
+    await refuse(outbox, 'while-locked')
+    expect(outbox.state().events).toEqual([])
+    expect(removed).toBe(0)
+    locked = false
+    await refuse(outbox, 'after')
+    expect(outbox.state().events.map(e => e.sessionId)).toEqual(['before', 'after'])
+  })
+
+  test('a clock that went back does not stretch the hourly coalescing', async () => {
+    const outbox = outboxOn(() => store)
+    await refuse(outbox, 's1')
+    cloud.now -= 24 * 60 * MIN
+    await refuse(outbox, 's1')
+    cloud.now += 120 * MIN
+    await refuse(outbox, 's1')
+    expect(outbox.state().events).toHaveLength(3)
+  })
+
+  test('two refusals in flight whose clock was read in turn are one event', async () => {
+    let calls = 0
+    const outbox = outboxOn(async () => {
+      if (calls++ === 0) await new Promise(resolve => setTimeout(resolve, 30))
+      return store
+    })
+    const record = () => outbox.record({ sessionId: 's1', ref: ORG.ref, reason: 'not_granted', keyId: ORG.id })
+    const first = record()
+    cloud.now += 5
+    await record() // read later, stored first
+    await first
+    expect(outbox.state().events).toHaveLength(1)
+  })
+
+  test('a Retry-After given as an HTTP date is waited, within 60 s and one day', async () => {
+    await authorizeUse('s1', ORG.ref, ctx)
+    cloud.auditStatus = 429; cloud.auditRetryAfter = new Date(cloud.now + 10 * MIN).toUTCString()
+    await flush()
+    later(5 * MIN); await flush()
+    expect(sent()).toHaveLength(1)
+    cloud.auditRetryAfter = new Date(cloud.now + 30 * 24 * 60 * MIN).toUTCString()
+    later(6 * MIN); await flush()
+    expect(sent()).toHaveLength(2)
+    later(23 * 60 * MIN); await flush()
+    expect(sent()).toHaveLength(2)
+    cloud.auditRetryAfter = new Date(cloud.now - MIN).toUTCString()
+    later(2 * 60 * MIN); await flush()
+    expect(sent()).toHaveLength(3)
+    later(30_000); await flush()
+    expect(sent()).toHaveLength(3)
+    later(31_000); await flush()
+    expect(sent()).toHaveLength(4)
+  })
+
+  test('a personal reference is not queued even when a key id comes with it', async () => {
+    const outbox = outboxOn(() => store)
+    for (const ref of ['vault://x', 'vault://me.x', 'vault://me.org.x']) await outbox.record({ sessionId: 's1', ref, reason: 'not_granted', keyId: ORG.id })
+    expect(outbox.state().events).toEqual([])
+  })
+
+  test('a reference written with a field suffix is the same key', async () => {
+    noteHookRefs('s1', [`${ORG.ref}/value`])
+    await authorizeUse('s2', `${ORG.ref}/value`, ctx)
+    await flush()
+    expect(eventsSent().map(e => [e.sessionId, e.keyId, e.reason])).toEqual([['s1', ORG.id, 'not_granted'], ['s2', ORG.id, 'not_granted']])
+    for (const word of ['vault://', 'stripe', '/value']) expect(cloud.auditBodies[0]).not.toContain(word)
+    const gid = cloud.mintGrant('s3', [ORG.id])
+    await grantSession('s3', [], [], [ORG.id], gid)
+    noteHookRefs('s3', [`${ORG.ref}/value`])
+    expect((await queued()).events).toEqual([])
+  })
+
+  test('a machine that is not paired queues nothing', async () => {
+    await removeCredential(store)
+    await authorizeUse('s1', ORG.ref, ctx)
+    expect((await queued()).events).toEqual([])
   })
 })

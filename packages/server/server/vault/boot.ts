@@ -19,6 +19,7 @@ import {
   vaultStatus,
 } from './service'
 import { installVaultOps } from './ops'
+import { flushMachineAudit } from './grants'
 import { hardeningLines } from './hardening'
 import { GITHUB_BACKUP_SEALED_FILE } from '../backup/github-store'
 
@@ -82,6 +83,8 @@ export async function bootVault(say: Say = (l) => process.stderr.write(`agentop:
   } catch {
     say('the vault could not be checked at start; secrets stay as they are and nothing is written in plain text.')
   }
+  // CLOUD.U13b: refusals queued before a restart are still owed to the Cloud's audit.
+  void flushMachineAudit()
 }
 
 export { displayPath }

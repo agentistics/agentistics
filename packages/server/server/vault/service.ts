@@ -66,6 +66,7 @@ const RESTORE_ROW: Record<string, string> = {
   [cloudPurpose('identity')]: cloudBackupPrefix('identity'),
   [cloudPurpose('credential')]: cloudBackupPrefix('credential'),
   [cloudPurpose('backup')]: cloudBackupPrefix('backup'),
+  [cloudPurpose('audit')]: cloudBackupPrefix('audit'),
 }
 
 /**

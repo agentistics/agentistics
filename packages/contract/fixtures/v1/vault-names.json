@@ -1,5 +1,5 @@
 {
-  "contract": "1.19.0",
+  "contract": "1.21.0",
   "kind": "vault-names",
   "description": "GET /v1/vault/names for a machine whose workspace has one key of its own and one released by the organization. No value, ever.",
   "response": {

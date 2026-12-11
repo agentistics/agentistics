@@ -766,6 +766,18 @@ export interface EngineHostServices<E extends EngineEvent = EngineEvent> {
    * an engine NEVER reads a named account's history from the default roots.
    */
   chatAccounts?: EngineChatAccounts
+  /**
+   * 1.34 (optional) — whether this machine is signed in to the Cloud, for an engine that serves what the Cloud
+   * publishes. Read-only: no token, key or e-mail crosses. Absent on an older host.
+   */
+  cloud?: EngineCloud
+}
+
+/** 1.34 — see `EngineHostServices.cloud`. */
+export interface EngineCloud {
+  status(): Promise<{ connected: boolean; cloudUrl?: string; appVersion: string }>
+  /** A sign-in or sign-out happened (a pairing was written or removed). Returns the unsubscribe. */
+  onChange(fn: () => void): () => void
 }
 
 /** 1.22 — see `EngineHostServices.chatAccounts`. */

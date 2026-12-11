@@ -50,7 +50,7 @@ export function setVaultOpHandler(h: OpHandler): void { _handler = h }
 
 let _server: { stop(): void } | null = null
 
-interface ConnState { reader: FrameReader; handled: boolean; hangup: () => void; closed: Promise<void> }
+interface ConnState { reader: FrameReader; handled: boolean; hangup: () => void; closed: Promise<void>; pending?: Uint8Array }
 
 /**
  * Start listening. Idempotent; a failure is returned, not thrown. A socket file that ANSWERS belongs
@@ -76,6 +76,7 @@ export async function startVaultSocket(path = vaultSocketPath()): Promise<{ ok: 
           s.data = { reader: new FrameReader(), handled: false, hangup, closed }
         },
         close(s) { s.data.reader.wipe(); s.data.hangup() },
+        drain(s) { flushThenEnd(s) },
         error(s) { s.data.reader.wipe(); s.data.hangup() },
         async data(s, chunk) {
           if (s.data.handled) return
@@ -110,7 +111,24 @@ async function serve(s: { write(b: Uint8Array): number; end(): void; data: ConnS
     // The request body may be a caller's plaintext (a value to seal): zero it whatever happened.
     frame.body?.fill(0)
   }
-  try { s.write(encodeFrame({ final: true, ...out.reply }, out.body ?? null)) } catch { /* gone */ }
+  try { writeThenEnd(s, encodeFrame({ final: true, ...out.reply }, out.body ?? null)) } catch { s.end() }
+}
+
+/** What a socket still owes its peer. */
+export interface Backlog { write(b: Uint8Array): number; end(): void; data: { pending?: Uint8Array } }
+
+/** Writes all of `bytes`, then closes: Bun's `write` takes what fits the kernel buffer, the rest goes on `drain`. */
+export function writeThenEnd(s: Backlog, bytes: Uint8Array): void {
+  s.data.pending = bytes
+  flushThenEnd(s)
+}
+
+export function flushThenEnd(s: Backlog): void {
+  const rest = s.data.pending
+  if (!rest) return
+  const n = s.write(rest)
+  if (n >= 0 && n < rest.length) { s.data.pending = rest.subarray(n); return }
+  s.data.pending = undefined
   s.end()
 }
 
