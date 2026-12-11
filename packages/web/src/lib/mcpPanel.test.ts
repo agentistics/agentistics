@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { cannotWriteText, offerableScopes, runText, runningMcpCount, scopeText, type McpEntry } from './mcpPanel'
+import { cannotWriteText, offerableScopes, runText, runningMcpCount, scopeText, vaultHeaderRefusal, type McpEntry } from './mcpPanel'
 
 const entry = (run: McpEntry['run']): McpEntry => ({ name: 'x', scope: 'user', transport: 'stdio', config: '{}', run })
 
@@ -71,5 +71,23 @@ describe('the rest', () => {
 
   it('names what does work when the CLI is missing', () => {
     expect(cannotWriteText(false)).toContain('show it, not change it')
+  })
+})
+
+describe('vaultHeaderRefusal — said before the write is sent', () => {
+  const block = (headers: Record<string, string>) => JSON.stringify({ mcpServers: { r: { url: 'http://x', headers } } })
+
+  it('refuses a vault reference in a header, in either language and any of the paste shapes', () => {
+    expect(vaultHeaderRefusal('opencode', block({ Authorization: 'Bearer vault://t' }), true))
+      .toBe('Servidores remotos não aceitam referência do cofre no cabeçalho; use um servidor local com a variável vault://')
+    expect(vaultHeaderRefusal('hermes', JSON.stringify({ url: 'http://x', headers: { A: 'vault://t' } }), false))
+      .toBe('Remote servers do not accept a vault reference in a header; use a local server with a vault:// variable')
+  })
+
+  it('says nothing about env references, plain headers, unfinished JSON or Claude', () => {
+    expect(vaultHeaderRefusal('opencode', JSON.stringify({ command: 'a', env: { K: 'vault://k' } }), true)).toBeNull()
+    expect(vaultHeaderRefusal('opencode', block({ A: 'x' }), true)).toBeNull()
+    expect(vaultHeaderRefusal('opencode', '{"url":', true)).toBeNull()
+    expect(vaultHeaderRefusal('claude', block({ A: 'vault://t' }), true)).toBeNull()
   })
 })

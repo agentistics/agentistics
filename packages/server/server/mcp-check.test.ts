@@ -1,5 +1,5 @@
-import { test, expect } from 'bun:test'
-import { initializeFrame, readInitialize, stdioOutcome } from './mcp-check'
+import { describe, test, expect } from 'bun:test'
+import { initializeFrame, readInitialize, stdioOutcome, checkStdio } from './mcp-check'
 
 test('the handshake is one line of JSON-RPC, named and versioned', () => {
   const f = initializeFrame()
@@ -82,4 +82,17 @@ test('alive and silent is a timeout, and so is observing nothing at all', () => 
   // Nothing observed: a verdict would be invented, so it says the honest thing — no answer came.
   expect(stdioOutcome({ spawnFailed: false, handshake: null, exited: false, timedOut: false }))
     .toEqual({ outcome: 'timeout' })
+})
+
+describe('checkStdio', () => {
+  test('a server that quits when stdin closes still gets to answer', async () => {
+    // Replies on a later tick and exits on EOF: closing stdin right after the frame lost the answer.
+    const script = `process.stdin.on('data', () => setTimeout(() => console.log(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { serverInfo: { name: 'eof' } } })), 100)); process.stdin.on('end', () => process.exit(0))`
+    const r = await checkStdio(process.execPath, ['-e', script])
+    expect(r.outcome).toBe('answers')
+  })
+
+  test('a server that quits without answering is `exited`', async () => {
+    expect((await checkStdio(process.execPath, ['-e', 'process.exit(3)'])).outcome).toBe('exited')
+  })
 })

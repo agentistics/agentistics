@@ -42,7 +42,7 @@ async function readJson(file: string): Promise<unknown> {
  * harness. The unavailability reason is shared, though, so an unreadable `/proc` says the same
  * thing here as it does on the live-sessions panel.
  */
-async function readProcArgv(): Promise<{ procs: ProcArgv[]; unavailable: LiveUnavailableReason | null }> {
+export async function readProcArgv(): Promise<{ procs: ProcArgv[]; unavailable: LiveUnavailableReason | null }> {
   if (!CAPS.localProcesses) return { procs: [], unavailable: 'capability-off' }
   if (process.platform !== 'linux') {
     // Only Linux is implemented HERE — unlike `live-sessions.ts`, which also reads macOS via
@@ -77,6 +77,8 @@ export interface McpListPayload {
   projectPath?: string
   /** True when `claude mcp` can be run here at all. False makes every write refuse, in words. */
   canWrite: boolean
+  /** Set for the assistants whose servers are not Claude's (`mcp-harness.ts`). */
+  harness?: 'opencode' | 'hermes'
 }
 
 /** Is the harness's own CLI on this machine? Cached: it does not appear mid-process. */
@@ -109,7 +111,7 @@ export async function listMcp(projectPath?: string | null): Promise<McpListPaylo
 }
 
 export type McpWriteResult =
-  | { ok: true; names: string[] }
+  | { ok: true; names: string[]; /** Something true the person should know about what was written. */ note?: string }
   | { ok: false; message: string }
 
 /** The sentence for a machine with no `claude` CLI — it names what does work. */

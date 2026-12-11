@@ -74,6 +74,21 @@ describe('/api/harness-providers — routes', () => {
     expect(audits).toEqual([])
   })
 
+  it('extend: forwards the connection and assistant (a model may ask), audits it, and says so when the engine has none', async () => {
+    const asked: unknown[] = []
+    const { call, audits, deps } = setup()
+    deps.hp!.extend = async req => { asked.push(req); return { ok: true, value: conn() } }
+    expect((await call('/extend', { connectionId: 'anthropic', harness: 'hermes' })).status).toBe(200)
+    expect((await call('/extend', { connectionId: 'anthropic', harness: 'hermes', session: { id: 'sess1', token: 'good' } })).status).toBe(200)
+    expect(asked).toEqual([{ connectionId: 'anthropic', harness: 'hermes', origin: 'ui' }, { connectionId: 'anthropic', harness: 'hermes', origin: 'mcp' }])
+    expect(audits[0]!.meta).toMatchObject({ what: 'extend', connection: 'anthropic', harness: 'hermes', ok: true })
+    expect((await call('/extend', { connectionId: 'anthropic', harness: 'codex' })).status).toBe(400)
+    delete deps.hp!.extend
+    const old = await call('/extend', { connectionId: 'anthropic', harness: 'hermes' })
+    expect(old.status).toBe(422)
+    expect((await old.json()).code).toBe('engine-outdated')
+  })
+
   it('allows a person to request terminal access', async () => {
     const { call, calls } = setup()
     expect((await call('/connect', { providerId: 'anthropic', harness: 'opencode', methodId: 'api', fields: { key: { value: SECRET } }, terminal: true })).status).toBe(200)

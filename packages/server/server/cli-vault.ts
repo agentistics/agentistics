@@ -550,6 +550,7 @@ export async function runVault(args: string[]): Promise<number> {
   // VAULT.PERSONAL §8.3 — the three verbs a granted session calls from INSIDE its commands and hooks.
   // They come before the vault consumers load: a hook runs on every tool call and must cost nothing.
   if (cmd === 'ref') return cmdRef(rest[0])
+  if (cmd === 'exec') return cmdExec(rest)
   if (cmd === 'pretool') return cmdPreTool()
   if (cmd === 'posttool') return cmdPostTool()
   await loadVaultConsumers()
@@ -593,6 +594,65 @@ async function cmdRef(ref: string | undefined): Promise<number> {
   if (!rep?.ok || typeof rep.value !== 'string') { process.stderr.write(`agentop: ${rep?.sentence ?? t('the vault service did not answer.', 'o serviço do cofre não respondeu.')}\n`); return 1 }
   process.stdout.write(rep.value)
   return 0
+}
+
+/**
+ * `agentop vault exec --env NAME=vault://key … -- <command> <args…>` — starts a command with granted references in its
+ * environment, so an assistant's MCP config can name a secret instead of holding it (mcp-harness-config.ts). It grants
+ * nothing `vault ref` does not: only a reference this session was given resolves.
+ */
+export function parseVaultExec(args: string[]): { env: Array<[string, string]>; command: string; args: string[] } | null {
+  const sep = args.indexOf('--')
+  if (sep < 0 || sep + 1 >= args.length || sep % 2 !== 0) return null
+  const env: Array<[string, string]> = []
+  for (let i = 0; i < sep; i += 2) {
+    const m = args[i] === '--env' ? /^([A-Za-z_][A-Za-z0-9_]*)=(vault:\/\/.+)$/.exec(args[i + 1] ?? '') : null
+    if (!m) return null
+    env.push([m[1]!, m[2]!])
+  }
+  const [command, ...rest] = args.slice(sep + 1)
+  return { env, command: command!, args: rest }
+}
+
+export interface VaultExecIo {
+  /** The SAME gate `vault ref` uses: only a reference granted to this session answers with a value. */
+  resolve: (ref: string) => Promise<{ ok: boolean; value?: string; sentence?: string }>
+  spawn: (argv: string[], env: Record<string, string | undefined>) => Promise<number>
+  error: (line: string) => void
+  env: Record<string, string | undefined>
+}
+
+/** The value goes into the child's environment and nowhere else: never argv, never a message, never a file. */
+export async function execWithVaultRefs(plan: NonNullable<ReturnType<typeof parseVaultExec>>, io: VaultExecIo): Promise<number> {
+  const env = { ...io.env }
+  for (const [name, ref] of plan.env) {
+    const r = await io.resolve(ref)
+    if (!r.ok || typeof r.value !== 'string') {
+      io.error(`agentop: ${ref}: ${r.sentence ?? t('available only inside a session agentop started, with this secret granted to it.', 'só funciona dentro de uma sessão iniciada pelo agentop, com este segredo liberado para ela.')}\n`)
+      return 1
+    }
+    env[name] = r.value
+  }
+  return io.spawn([plan.command, ...plan.args], env)
+}
+
+async function cmdExec(argv: string[]): Promise<number> {
+  const plan = parseVaultExec(argv)
+  if (!plan) { process.stderr.write(t('agentop vault exec --env NAME=vault://key -- <command> [args…]\n', 'agentop vault exec --env NOME=vault://chave -- <comando> [args…]\n')); return 2 }
+  const { askVault } = await import('./vault/socket')
+  return execWithVaultRefs(plan, {
+    env: process.env,
+    error: line => { process.stderr.write(line) },
+    resolve: async ref => {
+      const r = managedId() ? await askVault({ op: 'personal-ref', managedId: managedId(), ref }) : undefined
+      return (r?.reply as { ok: boolean; value?: string; sentence?: string } | undefined) ?? { ok: false }
+    },
+    spawn: async (cmd, env) => {
+      const child = Bun.spawn(cmd, { env, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })
+      for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) process.on(sig, () => child.kill(sig))
+      return child.exited
+    },
+  })
 }
 
 /** Claude Code PreToolUse (Bash): rewrite granted references; print nothing otherwise. */

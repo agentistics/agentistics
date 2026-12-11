@@ -42,6 +42,19 @@ export const RELEASES: Record<string, ReleaseNotes> = {
       },
     ],
   },
+  '2.259.0': {
+    features: [{
+      pt: 'Uma conexão de provedor pode ser adicionada a outro assistente (como OpenCode ou Hermes) com um clique, sem colar a chave de novo.',
+      en: 'A provider connection can be added to another assistant (such as OpenCode or Hermes) in one click, without pasting the key again.',
+    }, {
+      pt: 'O painel MCP da sessão agora funciona também em sessões OpenCode e Hermes: listar, adicionar, editar, remover e testar os servidores de cada uma. O valor de uma referência do cofre não é gravado nos arquivos.',
+      en: 'The session MCP panel now works for OpenCode and Hermes sessions too: list, add, edit, remove and test each one\'s servers. The value behind a vault reference is not written to their files.',
+    }],
+    fixes: [{
+      pt: 'Com o uso no terminal ligado, o OpenCode fora do agentistics passa a reconhecer o provedor personalizado.',
+      en: 'With terminal use turned on, OpenCode outside agentistics now recognizes your custom provider.',
+    }],
+  },
   // Cloud UI groundwork (inert until the Cloud launches) and the machine audit: announces nothing.
   // The tab list button left in 2.254.1 (4a177d274), so it is not announced again here.
   '2.258.0': { features: [], fixes: [], internal: true },

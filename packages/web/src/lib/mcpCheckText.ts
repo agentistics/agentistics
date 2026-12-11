@@ -59,6 +59,20 @@ export function mcpCheckText(
         color: bad,
         text: pt ? 'O endereço não respondeu.' : 'The address did not respond.',
       }
+    case 'disabled':
+      return {
+        color: warn,
+        text: pt
+          ? 'Está desativado na configuração — o assistente não o inicia.'
+          : 'It is disabled in the configuration — the assistant does not start it.',
+      }
+    case 'needs-session':
+      return {
+        color: dim,
+        text: pt
+          ? 'Usa um segredo do cofre: só dá para testar dentro de uma sessão com ele liberado.'
+          : 'It uses a vault secret: it can only be tested inside a session that has it granted.',
+      }
     case 'uncheckable':
       return {
         color: dim,
