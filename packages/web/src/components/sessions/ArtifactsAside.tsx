@@ -75,7 +75,7 @@ import {
 } from '../../lib/workflows'
 import { ConfirmModal } from '../../pages/settings/primitives'
 import {
-  builtinText, cannotWriteText, mcpAssistant, offerableScopes, removalText, replaceText, runText, runningMcpCount, scopeText,
+  builtinText, cannotWriteText, mcpAssistant, offerableScopes, removalText, replaceText, runText, runningMcpCount, scopeText, vaultHeaderRefusal,
   type McpAssistant, type McpEntry, type McpListPayload, type McpScope,
 } from '../../lib/mcpPanel'
 import { mcpCheckText } from '../../lib/mcpCheckText'
@@ -2354,6 +2354,7 @@ function McpTab({ lang, list, error, assistant, cwd, onChanged }: {
   /** The row being edited, and the JSON as it is being typed. */
   const [editing, setEditing] = useState<McpEntry | null>(null)
   const scopes = offerableScopes(cwd, assistant)
+  const pasteRefusal = adding ? vaultHeaderRefusal(assistant, paste, pt) : null
 
   /**
    * DOES IT ANSWER? — per server, on a press.
@@ -2529,7 +2530,7 @@ function McpTab({ lang, list, error, assistant, cwd, onChanged }: {
 
       {adding && (
         <form
-          onSubmit={e => { e.preventDefault(); void write('/api/mcp/install', { paste, scope, ...(name ? { name } : {}) }) }}
+          onSubmit={e => { e.preventDefault(); if (!pasteRefusal) void write('/api/mcp/install', { paste, scope, ...(name ? { name } : {}) }) }}
           style={{
             marginTop: 8, padding: 8, borderRadius: 8, display: 'flex', flexDirection: 'column', gap: 7,
             border: '1px solid var(--border-subtle)',
@@ -2631,13 +2632,13 @@ function McpTab({ lang, list, error, assistant, cwd, onChanged }: {
           <div style={{ display: 'flex', gap: 6 }}>
             <button className="ag-tap"
               type="submit"
-              disabled={busy || paste.trim() === ''}
+              disabled={busy || paste.trim() === '' || pasteRefusal !== null}
               style={{
                 display: 'inline-flex', alignItems: 'center', gap: 5, borderRadius: 7,
                 padding: isMobile ? '6px 14px' : '5px 11px',
                 fontFamily: 'inherit', fontSize: 11.5, fontWeight: 600,
-                cursor: busy || paste.trim() === '' ? 'default' : 'pointer',
-                opacity: busy || paste.trim() === '' ? 0.5 : 1,
+                cursor: busy || paste.trim() === '' || pasteRefusal ? 'default' : 'pointer',
+                opacity: busy || paste.trim() === '' || pasteRefusal ? 0.5 : 1,
                 border: '1px solid var(--anthropic-orange)', background: 'var(--anthropic-orange)', color: '#fff',
               }}
             >
@@ -2657,17 +2658,20 @@ function McpTab({ lang, list, error, assistant, cwd, onChanged }: {
         </form>
       )}
 
-      {said && (
-        <p role="status" style={{
-          margin: '8px 2px 0', fontSize: 10.5, lineHeight: 1.5,
-          color: said.tone === 'ok' ? '#22c55e' : '#ef4444',
-        }}>
-          {said.tone === 'ok'
-            ? (pt ? `Pronto: ${said.text}` : `Done: ${said.text}`)
-            : said.text}
-        </p>
+      {pasteRefusal ? <McpSaid tone="bad" text={pasteRefusal} /> : said && (
+        <McpSaid tone={said.tone} text={said.tone === 'ok' ? (pt ? `Pronto: ${said.text}` : `Done: ${said.text}`) : said.text} />
       )}
     </div>
+  )
+}
+
+/** What the tab says about a write: the server's sentence, or the refusal said before sending one. */
+function McpSaid({ tone, text }: { tone: 'ok' | 'bad'; text: string }) {
+  return (
+    <p role="status" style={{
+      margin: '8px 2px 0', fontSize: 10.5, lineHeight: 1.5,
+      color: tone === 'ok' ? '#22c55e' : '#ef4444',
+    }}>{text}</p>
   )
 }
 
@@ -2688,6 +2692,7 @@ function McpEditor({ entry, assistant, pt, busy, onCancel, onApply }: {
   // A different row is a different document; the draft must not follow the reader to it.
   useEffect(() => { setDraft(entry.config) }, [entry.scope, entry.name, entry.config])
   const changed = draft.trim() !== entry.config.trim()
+  const refusal = vaultHeaderRefusal(assistant, draft, pt)
   const sc = scopeText(entry.scope, pt, assistant)
   return (
     <div style={{
@@ -2729,12 +2734,12 @@ function McpEditor({ entry, assistant, pt, busy, onCancel, onApply }: {
       <div style={{ display: 'flex', gap: 6 }}>
         <button className="ag-tap"
           onClick={() => onApply(draft)}
-          disabled={busy || !changed || draft.trim() === ''}
+          disabled={busy || !changed || draft.trim() === '' || refusal !== null}
           style={{
             display: 'inline-flex', alignItems: 'center', gap: 5, borderRadius: 7,
             minHeight: 30, padding: isMobile ? '6px 14px' : '0 12px',
             fontFamily: 'inherit', fontSize: 11.5, fontWeight: 700,
-            cursor: busy || !changed ? 'default' : 'pointer', opacity: busy || !changed ? 0.5 : 1,
+            cursor: busy || !changed || refusal ? 'default' : 'pointer', opacity: busy || !changed || refusal ? 0.5 : 1,
             border: '1px solid var(--anthropic-orange)', background: 'var(--anthropic-orange)', color: '#fff',
           }}
         >

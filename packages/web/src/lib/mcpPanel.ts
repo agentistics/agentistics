@@ -15,7 +15,7 @@
  * consequences would be a picker people choose from at random.
  */
 
-import { HARNESS_LABELS } from '@agentistics/core'
+import { HARNESS_LABELS, hasVaultHeader, vaultHeaderRefusalText } from '@agentistics/core'
 
 export type McpScope = 'user' | 'local' | 'project'
 export type McpTransport = 'stdio' | 'http' | 'sse' | 'ws'
@@ -197,6 +197,19 @@ export function cannotWriteText(pt: boolean, assistant: McpAssistant = 'claude')
   return pt
     ? 'O comando `claude` não está nesta máquina, e é ele que grava a configuração de MCP — aqui dá para ver, não para mudar.'
     : 'The `claude` command is not on this machine, and it is what writes the MCP configuration — this panel can show it, not change it.'
+}
+
+/**
+ * The refusal the server would give, said while the person is still typing. `null` for Claude's panel, for JSON that
+ * does not read yet, and for anything but a `vault://` inside a `headers` object.
+ */
+export function vaultHeaderRefusal(assistant: McpAssistant, paste: string, pt: boolean): string | null {
+  if (assistant === 'claude') return null
+  let doc: unknown
+  try { doc = JSON.parse(paste) } catch { return null }
+  const found = (v: unknown): boolean => typeof v === 'object' && v !== null
+    && Object.entries(v).some(([k, x]) => k === 'headers' ? hasVaultHeader(x) : found(x))
+  return found(doc) ? vaultHeaderRefusalText(pt ? 'pt' : 'en') : null
 }
 
 /** How many are running right now. The reason to look, and the dot on the tab. */

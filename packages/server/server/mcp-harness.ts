@@ -10,7 +10,7 @@ import { existsSync } from 'node:fs'
 import { chmod, mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { applyEdits, modify, parse, type ParseError } from 'jsonc-parser/lib/esm/main.js'
-import { HARNESS_LABELS } from '@agentistics/core'
+import { HARNESS_LABELS, hasVaultHeader, vaultHeaderRefusalText } from '@agentistics/core'
 import { HERMES_DIR } from './config'
 import { agentisticsMcpLaunch, CANONICAL_MCP_NAME } from './mcp-launch'
 import { opencodeConfigDir, stripJsonc } from './opencode-mcp'
@@ -270,7 +270,9 @@ export async function installManagedMcp(io: McpHarnessIo, o: Target & { paste: s
     if (s.name.toLowerCase() === CANONICAL_MCP_NAME) return BUILTIN_REFUSAL(o.lang)
     if (!validManagedName(s.name)) return BAD_NAME(o.lang)
     if (existing.some(e => e.name === s.name && e.scope === o.scope)) return say(o.lang, `"${s.name}" já existe no ${LABEL[o.harness]}: edite-o na lista.`, `"${s.name}" already exists in ${LABEL[o.harness]}: edit it in the list.`)
-    specs.push([s.name, specFromConfig(JSON.parse(s.json) as Record<string, unknown>)])
+    const spec = specFromConfig(JSON.parse(s.json) as Record<string, unknown>)
+    if (hasVaultHeader(spec.headers)) return { ok: false, message: vaultHeaderRefusalText(o.lang) }
+    specs.push([s.name, spec])
   }
   const done: string[] = []
   const notes: string[] = []
@@ -348,6 +350,7 @@ export async function replaceManagedMcp(io: McpHarnessIo, o: Target & { name: st
   if (!old) return say(o.lang, `"${o.name}" não está configurado — nada foi alterado.`, `"${o.name}" is not configured — nothing was changed.`)
   const asked = specFromConfig(JSON.parse(parsed.servers[0]!.json) as Record<string, unknown>)
   const next: ServerSpec = { ...asked, env: keepBlank(asked.env, old.env), headers: keepBlank(asked.headers, old.headers) }
+  if (hasVaultHeader(next.headers)) return { ok: false, message: vaultHeaderRefusalText(o.lang) }
   const restore = await snapshot(io, o)
   const removed = await removeOne(io, o, o.name)
   if (!removed.ok) return removed

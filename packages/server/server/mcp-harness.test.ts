@@ -264,6 +264,41 @@ describe('`agentop vault exec`', () => {
   })
 })
 
+describe('a vault reference in a remote server header', () => {
+  const remote = (headers: Record<string, string>) => paste('r1', { url: 'http://x/mcp', headers })
+  const REFUSAL = {
+    pt: 'Servidores remotos não aceitam referência do cofre no cabeçalho; use um servidor local com a variável vault://',
+    en: 'Remote servers do not accept a vault reference in a header; use a local server with a vault:// variable',
+  }
+
+  for (const harness of ['opencode', 'hermes'] as const) {
+    test(`${harness}: refused in words, nothing is written`, async () => {
+      for (const value of ['vault://tok', 'Bearer vault://tok']) {
+        const r = await installManagedMcp(io, { harness, scope: 'user', lang: 'pt', paste: remote({ Authorization: value }) })
+        expect(r).toEqual({ ok: false, message: REFUSAL.pt })
+      }
+      expect(calls).toEqual([])
+      expect((await listManagedMcp(io, harness)).servers.map(s => s.name)).toEqual(['agentistics'])
+    })
+
+    test(`${harness}: one bad server stops the whole paste, and an edit leaves the saved one`, async () => {
+      const both = JSON.stringify({ mcpServers: { ok1: { command: 'a' }, r1: { url: 'http://x', headers: { A: 'vault://t' } } } })
+      expect((await installManagedMcp(io, { harness, scope: 'user', lang: 'en', paste: both })).ok).toBe(false)
+      expect(calls).toEqual([])
+      await installManagedMcp(io, { harness, scope: 'user', lang: 'en', paste: remote({ A: 'plain' }) })
+      const before = (await listManagedMcp(io, harness)).servers
+      const r = await replaceManagedMcp(io, { harness, scope: 'user', lang: 'en', name: 'r1', paste: remote({ A: 'vault://t' }) })
+      expect(r).toEqual({ ok: false, message: REFUSAL.en })
+      expect((await listManagedMcp(io, harness)).servers).toEqual(before)
+    })
+
+    test(`${harness}: the route answers the same refusal`, async () => {
+      const r = await handleManagedMcp('install', { harness, scope: 'user', lang: 'pt', paste: remote({ A: 'vault://t' }) }, io)
+      expect(r!.body).toEqual({ ok: false, message: REFUSAL.pt })
+    })
+  }
+})
+
 describe('the route', () => {
   test('absent or claude is the Claude panel; an unknown assistant is refused', async () => {
     expect(await handleManagedMcp('servers', {}, io)).toBeNull()
