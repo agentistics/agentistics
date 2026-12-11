@@ -188,6 +188,48 @@ describe('provider list (option C)', () => {
     expect(posts.find(p => p.path === '/test')?.body).toEqual({ connectionId: 'openrouter' })
   })
 
+  /** `/connections` answers with `rows`; `/extend` answers with the first one extended to Hermes. */
+  const withConnections = (rows: Record<string, unknown>[]) => {
+    const base = globalThis.fetch
+    let current = rows
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/harness-providers/connections') return Response.json({ ok: true, value: current })
+      if (String(input).endsWith('/extend')) {
+        posts.push({ path: '/extend', body: JSON.parse(String(init!.body)) })
+        current = [{ ...current[0]!, useIn: { opencode: true, hermes: true } }]
+        return Response.json({ ok: true, value: current[0] })
+      }
+      return base(input, init)
+    }) as typeof fetch
+  }
+  const onlyOpencode = (over: Record<string, unknown> = {}) => connection({ useIn: { opencode: true }, harnessIds: { opencode: 'openrouter' }, models: {}, ...over })
+
+  test('D10: the other assistant\'s chip gives it the saved key — no wizard, no secret, nothing re-pasted', async () => {
+    withConnections([onlyOpencode()])
+    await mount('pt')
+    const chip = $('[data-hp-add="hermes"]')!
+    expect(chip.getAttribute('aria-label')).toBe('Usar OpenRouter também no Hermes, com a mesma chave')
+    await click(chip)
+    expect(posts).toEqual([{ path: '/extend', body: { connectionId: 'openrouter', harness: 'hermes' } }])
+    expect($('[data-hp-connect]')).toBeNull()
+    expect($('[data-hp-chip="hermes"]')!.dataset.on).toBe('true')
+    expect($('[data-hp-add]')).toBeNull()
+    expect($('[data-hp-detail]')).not.toBeNull()
+    // Hermes had no default model anywhere: it is asked for now
+    expect(document.body.textContent).toContain('OpenRouter · Hermes')
+  })
+
+  for (const [what, over, why] of [
+    ['a sign-in', { storage: 'oauth', methodId: 'oauth:0', fields: [] }, 'Account sign-in stays in OpenCode'],
+    ['a key still in plain text', { storage: 'harness-file', protectable: true }, 'Protect the key first'],
+    ['a provider Hermes does not know', { id: 'azure', name: 'Azure', harnessIds: { opencode: 'azure' } }, 'Hermes does not know this provider'],
+  ] as const) test(`D10: ${what} has no add button and says why`, async () => {
+    withConnections([onlyOpencode(over)])
+    await mount()
+    expect($('[data-hp-add]')).toBeNull()
+    expect($('[data-hp-chip="hermes"]')!.getAttribute('title')).toContain(why)
+  })
+
   test('with no engine the previous OpenCode form is drawn instead', async () => {
     engine = false
     await mount()
@@ -441,6 +483,31 @@ describe('connect window (4 steps)', () => {
         act(() => root?.unmount()); root = undefined; document.body.innerHTML = ''
       }
     } finally { window.open = realOpen }
+  })
+
+  test('a sign-in provider ticks OpenCode only in "Use in", and says why for Hermes', async () => {
+    const original = globalThis.fetch
+    const signIn = { id: 'openrouter', name: 'OpenRouter', harness: 'opencode', sharedId: 'openrouter', env: [], family: 'openrouter', methods: [{ id: 'oauth:0', type: 'oauth', label: 'Sign in', fields: [] }], modelCount: 3, models: [], popular: 1, connected: false }
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.startsWith('/api/harness-providers/catalog?harness=opencode')) return Response.json({ ok: true, value: { harness: 'opencode', source: 'serve', generatedAt: 'x', providers: [signIn] } })
+      if (url.endsWith('/oauth/start')) return Response.json({ ok: true, value: { flowId: 'f1', url: 'https://example.com/signin', mode: 'code', instructions: '' } })
+      if (url.endsWith('/oauth/finish')) return Response.json({ ok: true, value: connection({ storage: 'oauth', methodId: 'oauth:0', useIn: { opencode: true }, fields: [] }) })
+      return original(input, init)
+    }) as typeof fetch
+    await mount()
+    await click($('[data-hp-connect-open]'))
+    await click($('[data-hp-row="openrouter"]'))
+    await click($('[data-hp-primary]'))
+    await click($('[data-hp-oauth-start]'))
+    await type($('[data-hp-connect] input') as HTMLInputElement, 'code-123')
+    for (let i = 0; i < 3 && !$('[data-hp-row="usein-hermes"]'); i++) await click($('[data-hp-primary]'))
+    expect($('[data-hp-row="usein-opencode"] [role="checkbox"]')!.getAttribute('aria-checked')).toBe('true')
+    const hermes = $('[data-hp-row="usein-hermes"] [role="checkbox"]')!
+    expect(hermes.getAttribute('aria-checked')).toBe('false')
+    await click(hermes)
+    expect(hermes.getAttribute('aria-checked')).toBe('false')
+    expect($('[data-hp-row="usein-hermes"]')!.textContent).toContain('Account sign-in stays in OpenCode')
   })
 
   for (const lang of ['pt', 'en'] as const) test(`429 tells the person to wait (${lang})`, async () => {

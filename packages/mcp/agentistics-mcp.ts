@@ -38,7 +38,8 @@ import { benchmarkObservedTool, benchmarkQueryFromArgs } from "./benchmark-tool.
 import { harnessesTool } from "./harnesses-tool.js";
 import { holdAnswer } from "./session-hold.js";
 import { deliveryIntegrityOf, vaultStatusTool } from "./vault-tool.js";
-import { compactCatalog, connectBody, customBody, idBody, modelsBody, oauthFinishBody, oauthStartBody, opencodeProviderAccounts, readQuery } from "./harness-providers-tool.js";
+import { listQuery, listView, MCP_SERVER_ASSISTANTS, removeBody, testBody } from "./mcp-servers-tool";
+import { compactCatalog, connectCall, customBody, idBody, modelsBody, oauthFinishBody, oauthStartBody, opencodeProviderAccounts, readQuery } from "./harness-providers-tool.js";
 import { browserReply, browserSessionBody, browserStatusTool } from "./browser-tool.js";
 import { HOLDABLE_BROWSER_TOOLS, browserLockBody, progressTokenOf, withProgress } from "./browser-tools.js";
 import { legacyCosts, legacyHarnesses, legacyProjects, legacyRepos, legacySummary } from "./legacy-analytics.js";
@@ -1293,7 +1294,7 @@ const TOOLS: Tool[] = [
   {
     name: "agentistics_harness_provider_connect",
     description:
-      "Connect a model provider for OpenCode/Hermes with a key from the VAULT. Secret fields accept ONLY `vault://name` (a vault item granted to this session) — a raw key is refused, always; to use a key the person has, ask them to save it in the Vault and grant it, or to paste it on the Usage → Accounts screen. Plain fields (an Azure resource name, a GitLab URL) are text. One connection serves every harness that knows the provider (`useIn`, default all). The connection is tested before it is saved (a refused key is not saved; a network failure is 'cannot tell', not 'refused'). Get `providerId`, `methodId` and the field keys from agentistics_harness_providers what=catalog. / Conecta um provedor com uma chave do cofre (só vault://).",
+      "Connect a model provider for OpenCode/Hermes with a key from the VAULT. Secret fields accept ONLY `vault://name` (a vault item granted to this session) — a raw key is refused, always; to use a key the person has, ask them to save it in the Vault and grant it, or to paste it on the Usage → Accounts screen. Plain fields (an Azure resource name, a GitLab URL) are text. One connection serves every harness that knows the provider (`useIn`, default all). The connection is tested before it is saved (a refused key is not saved; a network failure is 'cannot tell', not 'refused'). Get `providerId`, `methodId` and the field keys from agentistics_harness_providers what=catalog. To give an EXISTING connection to another assistant, pass only `connectionId` and `harness`: the key already saved is reused, nothing is asked again. / Conecta um provedor com uma chave do cofre (só vault://); com `connectionId` + `harness`, leva uma conexão pronta a outro assistente.",
     inputSchema: { type: "object", properties: {
       providerId: { type: "string" }, harness: { type: "string", enum: ["opencode", "hermes"], description: "Whose catalog providerId is from (default opencode)" },
       methodId: { type: "string", description: "The method id from the catalog (default api)" },
@@ -1302,7 +1303,8 @@ const TOOLS: Tool[] = [
       secretFields: { type: "array", items: { type: "string" }, description: "Field keys that are secrets (from the catalog's `secret: true`)" },
       useIn: { type: "array", items: { type: "string", enum: ["opencode", "hermes"] } },
       test: { type: "boolean", description: "Test before saving (default true)" },
-    }, required: ["providerId"] },
+      connectionId: { type: "string", description: "An existing connection to give to another assistant (with `harness`, and nothing else)" },
+    } },
   },
   {
     name: "agentistics_harness_provider_custom",
@@ -1340,6 +1342,34 @@ const TOOLS: Tool[] = [
       action: { type: "string", enum: ["start", "finish"] }, providerId: { type: "string" }, methodId: { type: "string" },
       inputs: { type: "object" }, flowId: { type: "string" }, code: { type: "string" },
     }, required: ["action"] },
+  },
+  // COMPAT F5 — the MCP servers of an assistant (the session MCP panel's list/add/remove/test).
+  {
+    name: "agentistics_mcp_servers",
+    description:
+      "List the MCP servers configured for one assistant on this machine (`harness`: claude, opencode or hermes): name, scope, transport, command/URL, variable NAMES (never values) and, for the `agentistics` server, `builtin: true`. Adding a server is not available here (it installs code): the person adds it on the session's MCP panel. / Lista os servidores MCP de um assistente (adicionar é só na tela).",
+    inputSchema: { type: "object", properties: {
+      harness: { type: "string", enum: [...MCP_SERVER_ASSISTANTS] },
+      projectPath: { type: "string", description: "Directory whose project/local servers to include (default: this session's)" },
+    }, required: ["harness"] },
+  },
+  {
+    name: "agentistics_mcp_server_remove",
+    description:
+      "Remove an MCP server from an assistant (the same name and scope it was added in). The `agentistics` server cannot be removed, and adding is only on the person's screen. / Remove um servidor MCP (adicionar é só na tela; o do agentistics não sai).",
+    inputSchema: { type: "object", properties: {
+      harness: { type: "string", enum: [...MCP_SERVER_ASSISTANTS] }, name: { type: "string" },
+      scope: { type: "string", enum: ["user", "project", "local"] }, projectPath: { type: "string" },
+    }, required: ["harness", "name"] },
+  },
+  {
+    name: "agentistics_mcp_server_test",
+    description:
+      "Test one configured MCP server now, with the assistant's own check where it has one (`hermes mcp test`, `opencode mcp list`). It starts the server's command. / Testa um servidor MCP.",
+    inputSchema: { type: "object", properties: {
+      harness: { type: "string", enum: [...MCP_SERVER_ASSISTANTS] }, name: { type: "string" },
+      scope: { type: "string", enum: ["user", "project", "local"] }, projectPath: { type: "string" },
+    }, required: ["harness", "name"] },
   },
   {
     name: "agentistics_browser_status",
@@ -2462,8 +2492,12 @@ async function callTool(
         if (kind === "opencode") return text(opencodeProviderAccounts(await apiGet("/api/opencode/auth"), await apiGet("/api/opencode/balance")));
         return text(await apiGet("/api/harness-providers"));
       }
-      case "agentistics_harness_provider_connect":
-        return text(await apiSend("POST", "/api/harness-providers/connect", connectBody(args as Record<string, unknown> | undefined, sessionProof(process.env))));
+      case "agentistics_harness_provider_connect": {
+        const call = connectCall(args as Record<string, unknown> | undefined, sessionProof(process.env));
+        // Both paths are written out: the policy lint reads a handler's routes off its literals.
+        if (call.path === "/api/harness-providers/extend") return text(await apiSend("POST", "/api/harness-providers/extend", call.body));
+        return text(await apiSend("POST", "/api/harness-providers/connect", call.body));
+      }
       case "agentistics_harness_provider_custom": {
         const a = args as Record<string, unknown> | undefined;
         const body = customBody(a, sessionProof(process.env));
@@ -2485,6 +2519,13 @@ async function callTool(
         if (a?.action === "finish") return text(await apiSend("POST", "/api/harness-providers/oauth/finish", oauthFinishBody(a, sessionProof(process.env))));
         return text(await apiSend("POST", "/api/harness-providers/oauth/start", oauthStartBody(a, sessionProof(process.env))));
       }
+
+      case "agentistics_mcp_servers":
+        return text(listView(await apiGet(`/api/mcp/servers?${listQuery(args as Record<string, unknown> | undefined, process.cwd())}`)));
+      case "agentistics_mcp_server_remove":
+        return text(await apiSend("POST", "/api/mcp/remove", removeBody(args as Record<string, unknown> | undefined, process.cwd())));
+      case "agentistics_mcp_server_test":
+        return text(await apiSend("POST", "/api/mcp/check", testBody(args as Record<string, unknown> | undefined, process.cwd())));
 
       case "agentistics_browser_navigate":
         return browserReply(await held(apiSend("POST", "/api/browser/session/navigate", browserSessionBody(args, sessionProof(process.env)))));

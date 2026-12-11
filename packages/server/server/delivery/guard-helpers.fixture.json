@@ -2554,5 +2554,11 @@
   ],
   "server/server/docker-env/env-install.ts": [
     "raw-writer-helper"
+  ],
+  "server/server/mcp-harness-web.ts": [
+    "raw-writer-helper"
+  ],
+  "server/server/mcp-harness.ts": [
+    "raw-writer-helper"
   ]
 }

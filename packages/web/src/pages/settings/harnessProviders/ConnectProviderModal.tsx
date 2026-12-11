@@ -363,12 +363,15 @@ export default function ConnectProviderModal({ lang, start, onClose, onSaved, av
         <div style={{ ...label12, margin: '14px 0 6px' }}>{t.useIn}</div>
         <ListBox label={t.useIn}>
           {HP_HARNESSES.map(h => {
-            const known = knownIn(h), on = useIn[h] && known
-            const sub = !available.includes(h) ? t.notInstalled(harnessName(h)) : !known ? t.notKnown(harnessName(h)) : h === harness ? (defaultModel ? `${providerName} · ${models?.find(m => m.id === defaultModel)?.name ?? defaultModel}` : providerName) : t.sameKey(harnessName(h))
+            // An account sign-in is kept by OpenCode alone: it never ticks another assistant, and cannot be unticked.
+            const oauth = method?.type === 'oauth'
+            const known = knownIn(h), usable = known && (!oauth || h === 'opencode'), on = oauth ? usable : useIn[h] && known
+            const toggle = () => { if (usable && !oauth) setUseIn(s => ({ ...s, [h]: !s[h] })) }
+            const sub = !available.includes(h) ? t.notInstalled(harnessName(h)) : !known ? t.notKnown(harnessName(h)) : oauth && !usable ? t.oauthStays : h === harness ? (defaultModel ? `${providerName} · ${models?.find(m => m.id === defaultModel)?.name ?? defaultModel}` : providerName) : t.sameKey(harnessName(h))
             return <ListRow key={h} testId={`usein-${h}`} mobile={mobile}
-              lead={<span role="checkbox" aria-checked={on} aria-disabled={!known || method?.type === 'oauth' || undefined} aria-label={harnessName(h)} tabIndex={known ? 0 : -1} style={{ display: 'inline-flex', gap: 8, alignItems: 'center', cursor: known ? 'pointer' : 'not-allowed', opacity: known ? 1 : 0.5 }}
-                onClick={() => { if (known && method?.type !== 'oauth') setUseIn(s => ({ ...s, [h]: !s[h] })) }}
-                onKeyDown={e => { if ((e.key === ' ' || e.key === 'Enter') && known) { e.preventDefault(); setUseIn(s => ({ ...s, [h]: !s[h] })) } }}><CheckboxBox checked={on} /><HarnessMark harness={h} size={16} /></span>}
+              lead={<span role="checkbox" aria-checked={on} aria-disabled={!usable || oauth || undefined} aria-label={harnessName(h)} tabIndex={usable ? 0 : -1} style={{ display: 'inline-flex', gap: 8, alignItems: 'center', cursor: usable && !oauth ? 'pointer' : 'not-allowed', opacity: usable ? 1 : 0.5 }}
+                onClick={toggle}
+                onKeyDown={e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); toggle() } }}><CheckboxBox checked={on} /><HarnessMark harness={h} size={16} /></span>}
               title={harnessName(h)} sub={sub} trail={<span />} />
           })}
         </ListBox>
