@@ -11,7 +11,7 @@
  * status class. Response types below list what v1.5.0 sends; a MINOR may add fields.
  */
 
-export const CONTRACT_VERSION = '1.21.0'
+export const CONTRACT_VERSION = '1.22.0'
 
 // ── pairing and tokens ──────────────────────────────────────────────────────────────────────
 
@@ -135,6 +135,8 @@ export const PERSON_TOKEN = {
   perHour: 60,
   routes: [
     { method: 'GET', path: '/v1/me' },
+    { method: 'GET', path: '/v1/me/prefs' },
+    { method: 'PUT', path: '/v1/me/prefs' },
     { method: 'GET', path: '/v1/org' },
     { method: 'PATCH', path: '/v1/org' },
     { method: 'GET', path: '/v1/org/invitations' },
