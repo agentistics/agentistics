@@ -6,6 +6,7 @@
  */
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { createSharedPref } from './sharedPref'
+import { forgetHostSlot } from './hostSlotSync'
 import { vaultPost } from './vaultApi'
 import { readCloudNotices, type CloudLogin, type CloudNotices, type CloudStatus, type ToCloud } from './cloudView'
 
@@ -147,6 +148,8 @@ export async function closeSignIn(): Promise<void> {
 
 export async function signOut(): Promise<string | null> {
   const r = await post('/api/cloud/logout')
+  // The host's pages go with the account: forget its module and load the app without it.
+  if (r.ok && forgetHostSlot()) { window.location.reload(); return null }
   await refreshCloud()
   return r.ok ? null : String(r.json.sentence ?? r.json.code ?? '')
 }

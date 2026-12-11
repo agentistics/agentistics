@@ -210,6 +210,12 @@ const CROSS_HARNESS_SECRETS: ExcludeRule[] = [
       + 'A new machine opens the key again with the 24 recovery words and makes a sender key of its own.',
   },
   {
+    pattern: cloudBackupPrefix('audit'), match: 'prefix', reason: 'secret',
+    restoreWith: 'agentop cloud login',
+    why: 'Refusals waiting to reach the Cloud\'s audit (cloud/audit-outbox.ts, sealed by the vault), bound to this '
+      + 'pairing: another machine must never send them under its own.',
+  },
+  {
     // The TRAILING SLASH matters: `.agentistics/accounts.json` (the registry, in ALWAYS) must not match.
     pattern: '.agentistics/accounts/', match: 'prefix', reason: 'secret',
     restoreWith: 'Billing → Add account (sign in again)',

@@ -18,6 +18,10 @@
  * This module only decides (delivery/doors.lint.test.ts: it gains no writer or process of its own).
  */
 import { readJsonLimited } from './limits'
+import {
+  isProxyMethod, proxyPath, proxyResponseHeaders, MAX_PROXY_QUERY, MAX_REQUEST_BYTES, PROXY_PREFIX,
+  type ProxyRequest, type ProxyResult,
+} from './cloud/proxy'
 import { resolveCloudUrl } from './cloud/url'
 import { readToCloud, type ToCloud } from './cloud/backup-mode'
 import type { CloudReply, WebLogin, WebLoginView } from './cloud/web-login'
@@ -100,6 +104,14 @@ export interface CloudRoutesDeps {
   setToCloud: (v: ToCloud) => Promise<void>
   /** `cloudUrl|workspaceId|fingerprint` (backup-ops.ts). */
   destinationOf: (cloudUrl: string, workspaceId: string, fingerprint: string) => string
+  /** `/api/cloud/proxy/v1/*` (cloud/proxy.ts). Absent: nothing is proxied. */
+  proxy?: {
+    /** The engine's list: may this call be repeated at the Cloud? Absent engine: false. */
+    allows: (method: string, path: string) => Promise<boolean | 'download'>
+    /** The service sends it; `null` = the service did not answer. */
+    forward: (req: ProxyRequest) => Promise<ProxyResult | null>
+    take: () => { ok: true } | { ok: false; retryAfter: number }
+  }
 }
 
 /** The restricted opener: only the current sign-in's own URL, `https`, or `http` on this computer. */
@@ -206,6 +218,54 @@ const REMOTE_ONLY = (lang: 'pt' | 'en'): Reply => ({
   sentence: lang === 'pt' ? 'Isto só pode ser feito no próprio computador.' : 'This can only be done on this computer itself.',
 })
 
+/**
+ * One call the web app asks the Cloud for as the machine's owner. The checks, in order, stop at the first
+ * "no" (the capability and the CSRF rules ran before this): path, method, the engine's list, body, rate, and
+ * then the service, which is the only one holding a token.
+ */
+async function proxyCall(req: Request, url: URL, env: CloudRouteEnv, deps: CloudRoutesDeps): Promise<Response> {
+  const json = { ...env.cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }
+  const refuse = async (code: string, status: number, retryAfter?: number): Promise<Response> => {
+    await req.body?.cancel().catch(() => {})
+    return new Response(JSON.stringify({ ok: false, code }), { status, headers: { ...json, ...(retryAfter ? { 'Retry-After': String(retryAfter) } : {}) } })
+  }
+  if (url.search.length > MAX_PROXY_QUERY) return refuse('bad-request', 414)
+  const path = proxyPath(url.pathname)
+  if (!path) return refuse('not_proxied', 404)
+  if (!isProxyMethod(req.method)) return refuse('method_not_allowed', 405)
+  const proxy = deps.proxy
+  const allowed = proxy ? await proxy.allows(req.method, path) : false
+  if (!proxy || !allowed) return refuse('not_proxied', 404)
+
+  let body: Uint8Array | undefined
+  const writes = req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH'
+  if (writes && req.body && req.headers.get('content-length') !== '0') {
+    const r = await readJsonLimited<unknown>(req, MAX_REQUEST_BYTES)
+    if (!r.ok) return refuse(r.error === 'too_large' ? 'too_large' : 'bad-request', r.error === 'too_large' ? 413 : 400)
+    body = new TextEncoder().encode(JSON.stringify(r.value))
+  } else if (!writes && req.body && req.headers.get('content-length') !== '0') {
+    return refuse('bad-request', 400)
+  }
+
+  const rate = proxy.take()
+  if (!rate.ok) return refuse('rate_limited', 429, rate.retryAfter)
+
+  const h = (name: string) => req.headers.get(name) ?? undefined
+  const result = await proxy.forward({
+    method: req.method, path, search: url.search, download: allowed === 'download',
+    ...(h('accept') ? { accept: h('accept') } : {}),    ...(h('accept-language') ? { acceptLanguage: h('accept-language') } : {}),
+    ...(h('if-none-match') ? { ifNoneMatch: h('if-none-match') } : {}),
+    ...(body ? { body } : {}),
+  }).catch(() => null)
+  if (!result) return refuse('service-down', 503)
+  if (!result.ok) return refuse(result.code, result.status, result.retryAfter)
+  const empty = result.status === 204 || result.status === 304 || result.status === 205
+  return new Response(empty ? null : (result.body as unknown as BodyInit), {
+    status: result.status,
+    headers: { ...env.cors, ...proxyResponseHeaders(result.headers, allowed === 'download') },
+  })
+}
+
 export async function handleCloudRoute(req: Request, url: URL, env: CloudRouteEnv, deps: CloudRoutesDeps): Promise<Response | null> {
   const path = url.pathname
   if (path !== '/api/cloud' && !path.startsWith('/api/cloud/')) return null
@@ -223,6 +283,7 @@ export async function handleCloudRoute(req: Request, url: URL, env: CloudRouteEn
     await req.body?.cancel().catch(() => {})
     return send({ ok: false, code: allowed.code }, 403)
   }
+  if (path.startsWith(`${PROXY_PREFIX}/`) || path === PROXY_PREFIX) return proxyCall(req, url, env, deps)
   const here = deps.loopback(req, env.peer, { requireOrigin: req.method !== 'GET' })
   const body = async (): Promise<Record<string, unknown>> => {
     const r = await readJsonLimited<Record<string, unknown>>(req, 4096)
