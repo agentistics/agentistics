@@ -18,7 +18,8 @@
 # history, `/v1/machine/sync/*`, 03-session-sync.md 0.2; 1.14 adds its retention: the grouped warnings `history_recovery` /
 # `history_deletion` in the feed and `402 upgrade_required` on writing a session past the Free window; 1.15 describes `402 budget_exceeded`,
 # a budget of the organization refusing a backup or a synced object, with its figures only for who may read that level; 1.16 adds two OPTIONAL fields to `MachineAccount`, `capabilities` and `recoveryPendingUntil`, absent = an older server = today's behaviour; 1.17 adds the shared vault's delivery, `POST /v1/vault/use`:
-# `{grantId, keyId}` → the value sealed (HPKE) to the machine's envelope key, and the tunnel frame `vault.revoked`; 1.18 adds `GET /v1/vault/names`, what the machine's person may grant in its workspace, by id and name, never a value; 1.19 adds `POST /v1/vault/grants/{grantId}/end`, the machine saying that a granted session is over, and `403 grant_ended` on `use` after it; 1.20 adds `POST /v1/machine/person-token`, a token of at most 300 s that acts as the machine's owner on the Cloud's own screens, `x-agentistics-constants.personToken`, 07-person-token.md; 1.21 adds `POST /v1/machine/audit`, 06-machine-audit.md 0.1.0: the shared keys the machine refused itself, for the organization's Audit; 1.22 adds `GET` and `PUT /v1/me/prefs` to the routes of the person token). Browser routes (sign-in, `/authorize`, the
+# `{grantId, keyId}` → the value sealed (HPKE) to the machine's envelope key, and the tunnel frame `vault.revoked`; 1.18 adds `GET /v1/vault/names`, what the machine's person may grant in its workspace, by id and name, never a value; 1.19 adds `POST /v1/vault/grants/{grantId}/end`, the machine saying that a granted session is over, and `403 grant_ended` on `use` after it; 1.20 adds `POST /v1/machine/person-token`, a token of at most 300 s that acts as the machine's owner on the Cloud's own screens, `x-agentistics-constants.personToken`, 07-person-token.md; 1.21 adds `POST /v1/machine/audit`, 06-machine-audit.md 0.1.0: the shared keys the machine refused itself, for the organization's Audit; 1.22 adds `GET` and `PUT /v1/me/prefs` to the routes of the person token;
+# 1.23 adds the board sync of the workspace, `/v1/machine/board*` (05-board-sync.md), the `boardSync` flow, off by default, and the tunnel 1.2.0 frame `board.changed {rev}`). Browser routes (sign-in, `/authorize`, the
 # pairing approval screen, the consent switches of another computer, removing a computer, API tokens, approving a recovery passkey) are the Cloud's
 # own product surface and are NOT part of this contract; the loopback redirect's SHAPE is (fixture
 # `pairing-callback.json`), because the machine's listener checks it. The relay (`/v1/prf-relay/*`) is: the static keys page calls it, with no credentials.
@@ -37,7 +38,7 @@
 openapi: 3.1.0
 info:
   title: Agentistics machine contract
-  version: 1.22.0
+  version: 1.23.0
   description: |
     Machine ↔ Agentistics Cloud. All paths are relative to the Cloud's public URL (the `cloudUrl`
     the machine was paired against). A DPoP proof's `htu` is that public URL plus the path, without
@@ -49,7 +50,7 @@ info:
   license:
     name: Same licence as the public agentistics repository
 x-agentistics-constants:
-  contractVersion: 1.22.0
+  contractVersion: 1.23.0
   # 1.21 (06-machine-audit.md 0.1.0): what only the machine knows, for the organization's Audit — a shared key it
   # refused itself. Ids only: never a value, a key name or reference, or anything of the personal vault. A batch holds
   # at most `maxBatch` events and `maxBodyBytes` bytes of uncompressed JSON; at most one batch per `minIntervalS`; one
@@ -119,7 +120,7 @@ x-agentistics-constants:
   tunnel:
     path: /v1/machine/tunnel
     versionHeader: agentistics-tunnel
-    contract: 1.1.0
+    contract: 1.2.0
     min: 1.0.0
     maxFrameBytes: 262144
     heartbeatS: 20
@@ -152,6 +153,68 @@ x-agentistics-constants:
       outcomes: [opened, refused]
       sessionOpenRefuseCodes: [remote_sessions_off, unknown_project, harness_missing, busy, invalid, not_allowed]
       maxPerMinute: 30
+  # (1.23) Board sync, 05-board-sync.md.
+  board:
+    flow: boardSync
+    statePath: /v1/machine/board
+    changesPath: /v1/machine/board/changes
+    opsPath: /v1/machine/board/ops
+    idPatterns:
+      entity: '^[a-z]{1,8}-[A-Za-z0-9_-]{4,64}$'
+      status: '^[a-z0-9_]{1,64}$'
+      type: '^[A-Za-z0-9_.-]{1,64}$'
+      sessionLink: '^(reg|hist|native):[A-Za-z0-9_.:-]{1,128}$'
+    batchIdPattern: '^[A-Za-z0-9_-]{16,64}$'
+    kinds: [task, subtask, link, attempt, comment, thread, file, criterion, sessionLink, event, status, type]
+    revivableKinds: [status, type, sessionLink]
+    ops: [create, patch, append, delete, restore, claim, release]
+    resultStatuses: [applied, merged, stale, duplicate, gone, refused]
+    goneReasons: [deleted, unknown, parent_deleted]
+    refusedReasons: [forbidden, others_content, claim_held, unknown_status, invalid_status, invalid_parent, invalid_id, invalid_op, invalid_field, too_large, content_refused, limit_reached, not_restorable, protected, in_use, changed_since]
+    errors: [invalid_json, invalid_body, invalid_cursor, flow_disabled, board_denied, board_read_only, adoption_pending, adoption_required, browser_required, cursor_expired, body_too_large, unsupported_media_type]
+    threadKinds: [topic, handback, block, notice]
+    statusStages: [queue, blocked, running, qa, adjust, leader, merge, ci, completed, published, none]
+    deniedReasons: [seat, role, removed]
+    adoptionModes: [merge, fresh]
+    actorKinds: [person, session, system]
+    textFromValues: [request]
+    contentFields: [ownerRequest, stagedSession, prompt, cwd, path, deliveries, mutedSessions, conversation, turns, overdueNotice, restoredBy, repoFromSession]
+    setFields: [labels, blockedBy]
+    unionFields: [participants]
+    localOnlyFields: [textHeld, dueReason.requested, updatedAt]
+    protectedStatuses: [todo, in_progress, blocked, done]
+    defaultStatuses: [todo, in_progress, in_review, blocked, done]
+    defaultTypes: [core]
+    removedUserId: removed
+    maxOps: 500
+    maxBodyBytes: 1048576
+    maxOpBytes: 131072
+    pageSize: 200
+    maxPageSize: 500
+    maxTitle: 500
+    maxDetailBytes: 65536
+    maxBodyTextBytes: 32768
+    maxLabels: 32
+    maxLabelChars: 64
+    maxBlockedBy: 64
+    maxLinksPerTask: 64
+    maxCriteriaPerTask: 200
+    maxTasks: 50000
+    maxLiveEntities: 500000 # events do not count (05 §13); their ceiling is maxEventsPerTask
+    maxEventsPerTask: 5000
+    maxLeaseMs: 86400000
+    clockToleranceMs: 300000
+    pullIntervalS: 60
+    batchIdempotencyDays: 30
+    restoreDays: 30
+    tombstoneDays: 400
+    conflictKeepDays: 30
+    rateLimits: { opsPerMinute: 60, pullsPerMinute: 120 }
+  tunnelFrames:
+    board.changed: { direction: cloud-to-machine, since: tunnel 1.2.0, body: { rev: integer } }
+  permissions:
+    workspace: { board.read: [viewer, member, admin], board.write: [member, admin], board.manage: [admin] }
+    organization: { board.org.read: [owner, admin] }
   clientId: agentop
   deviceCodeGrant: urn:ietf:params:oauth:grant-type:device_code
   # 1.5: login = pairing (docs/plans/2026-11-28-pv9-entrar-pelo-app.md §2–§3). The client opens
@@ -290,10 +353,10 @@ x-agentistics-constants:
   userCodeAlphabet: BCDFGHJKLMNPQRSTVWXZ
   maxFormBytes: 4096
   machineKinds: [device, server, onprem]
-  flowNames: [metrics, sessionTitles, sessionSync, remoteAccess, backup]
+  flowNames: [metrics, sessionTitles, sessionSync, remoteAccess, backup, boardSync]
   # 1.6: what a machine may switch ON for itself (PUT /v1/machine/consent); off is always allowed.
   machineEnableableFlows: [metrics, sessionTitles, backup]
-  defaultFlows: { metrics: true, sessionTitles: true, sessionSync: true, remoteAccess: true, backup: true }
+  defaultFlows: { metrics: true, sessionTitles: true, sessionSync: true, remoteAccess: true, backup: true, boardSync: false }
   backup:
     maxChunks: 6000
     chunkBytes: 4194304
@@ -526,7 +589,7 @@ components:
     Flows:
       description: The C15 switches chosen at pairing (and changed later by the owner, in the browser or, 1.6, from the machine itself).
       type: object
-      required: [metrics, sessionTitles, sessionSync, remoteAccess, backup]
+      required: [metrics, sessionTitles, sessionSync, remoteAccess, backup, boardSync]
       additionalProperties: false
       properties:
         metrics: { type: boolean }
@@ -534,6 +597,484 @@ components:
         sessionSync: { type: boolean }
         remoteAccess: { type: boolean }
         backup: { type: boolean, description: 'Encrypted backup to the Cloud (1.1). Off on machines paired before it existed.' }
+        boardSync: { type: boolean, description: '(1.23) Board sync (05-board-sync.md §6.1). Off by default and on machines paired before it existed.' }
+
+    # ── board sync (1.23) ─────────────────────────────────────────────────────────────────
+    BoardIso: { type: string, pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$' }
+    Day: { type: string, pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' }
+    EntityId: { type: string, pattern: '^[a-z]{1,8}-[A-Za-z0-9_-]{4,64}$' }
+    StatusId: { type: string, pattern: '^[a-z0-9_]{1,64}$' }
+    TypeId: { type: string, pattern: '^[A-Za-z0-9_.-]{1,64}$' }
+    AnyId:
+      description: 'the id of any kind; checked per kind against x-agentistics-constants.board.idPatterns (a mismatch refuses the op `invalid_id`, never the batch)'
+      type: string
+      minLength: 1
+      maxLength: 136
+    Kind: { type: string, enum: [task, subtask, link, attempt, comment, thread, file, criterion, sessionLink, event, status, type] }
+
+    SessionRef:
+      type: object
+      required: [machineId, ref]
+      additionalProperties: false
+      properties:
+        machineId: { type: string, maxLength: 128 }
+        ref: { type: string, pattern: '^[A-Za-z0-9_:-]{1,64}$' }
+        conversationId: { type: string, maxLength: 128, description: 'the harness session_id the metrics ingest carries' }
+
+    Actor:
+      description: 'Declared by the client per op (05 §2.3). A session''s title never travels: a session is {kind: session, session, harness}. `label` only for person/system.'
+      type: object
+      required: [kind]
+      additionalProperties: false
+      properties:
+        kind: { type: string, enum: [person, session, system] }
+        label: { type: string, maxLength: 64, description: 'person/system only; scrubbed' }
+        session: { $ref: '#/components/schemas/SessionRef' }
+        harness: { type: string, maxLength: 32 }
+
+    Author:
+      description: 'Stamped by the Cloud on every field write: the person and machine that wrote it plus the declared actor. A removed person reads userId "removed".'
+      type: object
+      required: [userId, actor]
+      additionalProperties: false
+      properties:
+        userId: { type: string, maxLength: 128 }
+        machineId: { type: string, maxLength: 128 }
+        actor: { $ref: '#/components/schemas/Actor' }
+
+    FieldValue:
+      type: object
+      required: [v, rev, at, by]
+      additionalProperties: false
+      properties:
+        v: { description: 'the value; null = cleared. For a set field: the present items, as an array.' }
+        rev: { type: integer, minimum: 1 }
+        at: { $ref: '#/components/schemas/BoardIso' }
+        by: { $ref: '#/components/schemas/Author' }
+        items:
+          description: 'set fields only: item → its rev (the rev a `remove` must have seen)'
+          type: object
+          additionalProperties: { type: integer, minimum: 1 }
+
+    Entity:
+      type: object
+      required: [kind, id, rev, createdRev, createdBy, fields]
+      additionalProperties: false
+      properties:
+        kind: { $ref: '#/components/schemas/Kind' }
+        id: { $ref: '#/components/schemas/AnyId' }
+        rev: { type: integer, minimum: 1, description: 'unique on the board: the rev of this entity''s last write (field, tombstone, re-home)' }
+        createdRev: { type: integer, minimum: 1 }
+        createdBy: { $ref: '#/components/schemas/Author' }
+        deleted: { type: boolean, description: 'true = tombstone; `fields` is then empty' }
+        deletedBy: { $ref: '#/components/schemas/Author' }
+        cascadeOf: { type: integer, minimum: 1, description: 'tombstone: the rev of the delete that caused it' }
+        fields: { type: object, additionalProperties: { $ref: '#/components/schemas/FieldValue' } }
+
+    # ── field sets per kind (the `v` of each FieldValue; the `fields` of a create/patch) ───────────────────────────────────────
+    # On write an unknown name is dropped and counted; a name in contentFields refuses the op.
+
+    StatusGroup:
+      type: object
+      required: [status]
+      additionalProperties: false
+      properties:
+        status: { $ref: '#/components/schemas/StatusId' }
+        done: { type: boolean, description: 'subtask only; derived: status == done' }
+        blockedReason: { type: [string, 'null'], maxLength: 2000 }
+        deliveredAt: { type: [string, 'null'] }
+
+    DueReason:
+      description: 'the local `requested` is local only (a retry marker); `by` travels as the field''s Author'
+      type: [object, 'null']
+      required: [at, reason, from, to]
+      additionalProperties: false
+      properties:
+        at: { type: string }
+        reason: { type: string, maxLength: 2000 }
+        from: { type: string, maxLength: 10 }
+        to: { type: string, maxLength: 10 }
+
+    TaskFields:
+      type: object
+      additionalProperties: false
+      properties:
+        title: { type: string, minLength: 1, maxLength: 500, description: 'absent while textFrom = request (05 §2.2)' }
+        detail: { type: [string, 'null'], maxLength: 65536 }
+        textFrom: { type: [string, 'null'], enum: [request, null] }
+        statusGroup: { oneOf: [{ $ref: '#/components/schemas/StatusGroup' }, { type: 'null' }] }
+        startedAt: { type: [string, 'null'], description: 'minimum wins' }
+        priority: { type: [string, 'null'], maxLength: 16 }
+        labels: { type: array, maxItems: 32, items: { type: string, maxLength: 64 }, description: 'set: through `sets` on patch' }
+        type: { oneOf: [{ $ref: '#/components/schemas/TypeId' }, { type: 'null' }] }
+        rank: { type: [string, 'null'], maxLength: 128 }
+        repo: { type: [string, 'null'], maxLength: 512, description: 'normalised git remote' }
+        blockedBy: { type: array, maxItems: 64, items: { $ref: '#/components/schemas/EntityId' }, description: 'set' }
+        createdAt: { type: [string, 'null'] }
+        dueDate: { oneOf: [{ $ref: '#/components/schemas/Day' }, { type: 'null' }] }
+        startDate: { oneOf: [{ $ref: '#/components/schemas/Day' }, { type: 'null' }] }
+        dueEstimated: { type: [boolean, 'null'] }
+        dueReason: { $ref: '#/components/schemas/DueReason' }
+        claim:
+          description: 'READ ONLY (written by claim/release ops)'
+          type: [object, 'null']
+          required: [holder, at, expiresAt]
+          additionalProperties: false
+          properties:
+            holder: { $ref: '#/components/schemas/Author' }
+            at: { type: string }
+            expiresAt: { type: string }
+            note: { type: string, maxLength: 500 }
+
+    SubtaskFields:
+      type: object
+      additionalProperties: false
+      properties:
+        taskId: { $ref: '#/components/schemas/EntityId' }
+        title: { type: string, minLength: 1, maxLength: 500 }
+        notes: { type: [string, 'null'], maxLength: 65536 }
+        textFrom: { type: [string, 'null'], enum: [request, null] }
+        statusGroup: { oneOf: [{ $ref: '#/components/schemas/StatusGroup' }, { type: 'null' }] }
+        startedAt: { type: [string, 'null'] }
+        priority: { type: [string, 'null'], maxLength: 16 }
+        assignee: { type: [string, 'null'], enum: [leader, worker, null] }
+        dueDate: { oneOf: [{ $ref: '#/components/schemas/Day' }, { type: 'null' }] }
+        startDate: { oneOf: [{ $ref: '#/components/schemas/Day' }, { type: 'null' }] }
+        dueEstimated: { type: [boolean, 'null'] }
+        triage: { type: [array, 'null'], maxItems: 2, items: { type: string, enum: [priority, dueDate] } }
+        blockedBy: { type: array, maxItems: 64, items: { $ref: '#/components/schemas/EntityId' }, description: 'set' }
+        groupId: { type: [string, 'null'], maxLength: 74 }
+        isGroup: { type: [boolean, 'null'] }
+        dueReason: { $ref: '#/components/schemas/DueReason' }
+        parentGroupId: { type: [string, 'null'], maxLength: 74 }
+        session: { oneOf: [{ $ref: '#/components/schemas/SessionRef' }, { type: 'null' }] }
+        ci:
+          type: [object, 'null']
+          additionalProperties: false
+          properties:
+            mergedMain: { type: boolean }
+            releaseGreen: { type: boolean }
+            tagPublished: { type: boolean }
+            tag: { type: [string, 'null'], maxLength: 128 }
+            pr: { type: [integer, 'null'] }
+        provenance:
+          type: [object, 'null']
+          additionalProperties: false
+          properties:
+            repos: { type: array, maxItems: 16, items: { type: string, maxLength: 200 } }
+            branches: { type: array, maxItems: 16, items: { type: string, maxLength: 200 } }
+            commits: { type: array, maxItems: 64, items: { type: string, pattern: '^[0-9a-f]{7,64}$' } }
+            at: { type: string }
+        createdAt: { type: [string, 'null'] }
+
+    LinkFields:
+      type: object
+      additionalProperties: false
+      properties:
+        taskId: { $ref: '#/components/schemas/EntityId' }
+        url: { type: [string, 'null'], maxLength: 2048, pattern: '^https?://', description: 'a non-http link is refused invalid_field (the op only)' }
+        label: { type: [string, 'null'], maxLength: 200 }
+        kind: { type: [string, 'null'], maxLength: 32 }
+
+    AttemptFields:
+      type: object
+      additionalProperties: false
+      properties:
+        taskId: { $ref: '#/components/schemas/EntityId' }
+        label: { type: [string, 'null'], maxLength: 200 }
+        config:
+          type: [object, 'null']
+          required: [harness]
+          additionalProperties: false
+          properties:
+            harness: { type: string, maxLength: 32 }
+            model: { type: string, maxLength: 128 }
+            effort: { type: string, maxLength: 32 }
+            method: { type: string, maxLength: 200 }
+        status: { type: [string, 'null'], enum: [running, delivered, abandoned, null] }
+        startedAt: { type: [string, 'null'] }
+        deliveredAt: { type: [string, 'null'] }
+
+    CommentFields:
+      type: object
+      additionalProperties: false
+      properties:
+        taskId: { $ref: '#/components/schemas/EntityId' }
+        subtaskId: { type: [string, 'null'], maxLength: 74 }
+        body: { type: [string, 'null'], maxLength: 32768, description: 'patchable (last writer wins); author or board.manage only' }
+        threadId: { type: [string, 'null'], maxLength: 74 }
+        role: { type: [string, 'null'], enum: [owner, session, null] }
+        session: { oneOf: [{ $ref: '#/components/schemas/SessionRef' }, { type: 'null' }] }
+        kind: { type: [string, 'null'], maxLength: 32 }
+        attachments:
+          type: [array, 'null']
+          maxItems: 10
+          items: { type: object, required: [name], additionalProperties: false, properties: { name: { type: string, maxLength: 255 }, size: { type: integer, minimum: 0 } } }
+        createdAt: { type: [string, 'null'] }
+
+    ThreadFields:
+      type: object
+      additionalProperties: false
+      properties:
+        taskId: { $ref: '#/components/schemas/EntityId' }
+        subtaskId: { type: [string, 'null'], maxLength: 74 }
+        title: { type: [string, 'null'], maxLength: 500 }
+        kind: { type: [string, 'null'], enum: [topic, handback, block, notice, null] }
+        createdAt: { type: [string, 'null'] }
+        resolvedAt: { type: [string, 'null'] }
+        participants:
+          description: 'UNION keyed by (session.machineId, session.ref): a write adds entries, the first joinedAt stays (05 §4.2)'
+          type: [array, 'null']
+          maxItems: 64
+          items:
+            type: object
+            required: [session, joinedAt]
+            additionalProperties: false
+            properties:
+              session: { $ref: '#/components/schemas/SessionRef' }
+              harness: { type: string, maxLength: 32 }
+              joinedAt: { type: string }
+
+    FileFields:
+      type: object
+      additionalProperties: false
+      properties:
+        taskId: { $ref: '#/components/schemas/EntityId' }
+        name: { type: [string, 'null'], maxLength: 255 }
+        size: { type: [integer, 'null'], minimum: 0 }
+        kind: { type: [string, 'null'], maxLength: 64 }
+        createdAt: { type: [string, 'null'] }
+
+    CriterionFields:
+      type: object
+      additionalProperties: false
+      properties:
+        taskId: { $ref: '#/components/schemas/EntityId' }
+        subtaskId: { type: [string, 'null'], maxLength: 74 }
+        key: { type: [string, 'null'], maxLength: 32 }
+        text: { type: [string, 'null'], maxLength: 4000 }
+        verify:
+          type: [object, 'null']
+          required: [kind]
+          additionalProperties: false
+          properties:
+            kind: { type: string, enum: [test, evidence, print, manual] }
+            ref: { type: string, maxLength: 500 }
+        reqKeys: { type: [array, 'null'], maxItems: 32, items: { type: string, maxLength: 32 } }
+        state: { type: [string, 'null'], enum: [open, met, failed, waived, null] }
+        met:
+          type: [object, 'null']
+          additionalProperties: false
+          properties:
+            by: { $ref: '#/components/schemas/Actor' }
+            at: { type: string }
+            evidenceIds: { type: array, maxItems: 32, items: { type: string, maxLength: 74 } }
+            commentId: { type: string, maxLength: 74 }
+            headSha: { type: [string, 'null'], maxLength: 64 }
+            rerunId: { type: string, maxLength: 74 }
+        failed:
+          type: [object, 'null']
+          additionalProperties: false
+          properties:
+            by: { $ref: '#/components/schemas/Actor' }
+            at: { type: string }
+            reason: { type: string, maxLength: 2000 }
+            evidenceIds: { type: array, maxItems: 32, items: { type: string, maxLength: 74 } }
+        waiver:
+          type: [object, 'null']
+          additionalProperties: false
+          properties:
+            by: { $ref: '#/components/schemas/Actor' }
+            role: { type: string, enum: [owner, leader, system] }
+            away: { type: boolean }
+            reason: { type: string, maxLength: 2000 }
+            at: { type: string }
+            commentId: { type: string, maxLength: 74 }
+        textHash: { type: [string, 'null'], maxLength: 128 }
+        specRef:
+          type: [object, 'null']
+          additionalProperties: false
+          properties:
+            specId: { type: string, maxLength: 128 }
+            key: { type: string, maxLength: 32 }
+            version: { type: integer }
+
+    NativeSessionUsage:
+      description: 'engine-api NativeSessionUsage, numbers and the model name only'
+      type: [object, 'null']
+      required: [responses, rounds, updatedAt]
+      additionalProperties: false
+      properties:
+        responses: { type: integer, minimum: 0 }
+        rounds: { type: integer, minimum: 0 }
+        tokens: { type: [integer, 'null'], minimum: 0 }
+        costUSD: { type: [number, 'null'], minimum: 0 }
+        costMeasured: { type: boolean }
+        model: { type: string, maxLength: 128 }
+        byModel:
+          type: object
+          maxProperties: 32
+          additionalProperties:
+            type: object
+            additionalProperties: false
+            properties:
+              responses: { type: integer, minimum: 0 }
+              tokens: { type: [integer, 'null'], minimum: 0 }
+              costUSD: { type: [number, 'null'], minimum: 0 }
+        updatedAt: { type: string }
+
+    SessionLinkFields:
+      type: object
+      additionalProperties: false
+      properties:
+        taskId: { $ref: '#/components/schemas/EntityId' }
+        subtaskId: { type: [string, 'null'], maxLength: 74 }
+        attemptId: { type: [string, 'null'], maxLength: 74 }
+        session: { oneOf: [{ $ref: '#/components/schemas/SessionRef' }, { type: 'null' }] }
+        harness: { type: [string, 'null'], maxLength: 32 }
+        linkedAt: { type: [string, 'null'] }
+        usage: { $ref: '#/components/schemas/NativeSessionUsage' }
+
+    EventFields:
+      type: object
+      required: [taskId, at, kind]
+      additionalProperties: false
+      properties:
+        taskId: { $ref: '#/components/schemas/EntityId' }
+        subtaskId: { type: [string, 'null'], maxLength: 74 }
+        at: { type: string }
+        kind: { type: string, maxLength: 32 }
+        detail: { type: [string, 'null'], maxLength: 500 }
+        from: { type: [string, 'null'], maxLength: 200 }
+        to: { type: [string, 'null'], maxLength: 200 }
+
+    StatusFields:
+      type: object
+      additionalProperties: false
+      properties:
+        label: { type: [string, 'null'], maxLength: 64 }
+        color: { type: [string, 'null'], pattern: '^#[0-9a-fA-F]{6}$' }
+        protected: { type: boolean, description: 'read only: true exactly for protectedStatuses' }
+        order: { type: [integer, 'null'] }
+        stage: { type: [string, 'null'], enum: [queue, blocked, running, qa, adjust, leader, merge, ci, completed, published, none, null], description: 'stored, set by the create, never re-derived from the label (05 §4.2)' }
+
+    TypeFields:
+      type: object
+      additionalProperties: false
+      properties:
+        label: { type: [string, 'null'], maxLength: 64 }
+        color: { type: [string, 'null'], pattern: '^#[0-9a-fA-F]{6}$' }
+        order: { type: [integer, 'null'] }
+
+    # ── calls ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    BoardState:
+      type: object
+      required: [workspaceId, personal, rev, adoption, permissions, limits, people]
+      additionalProperties: false
+      properties:
+        workspaceId: { type: string }
+        personal: { type: boolean }
+        rev: { type: integer, minimum: 0 }
+        forgottenThrough: { type: integer, minimum: 0 }
+        adoption: { type: [string, 'null'], enum: [merge, fresh, null], description: 'null = not chosen yet in the browser: wait' }
+        permissions: { type: array, items: { type: string, enum: [board.read, board.write, board.manage] } }
+        people:
+          description: 'display names of the workspace''s members and of anyone who authored on this board (removed → none)'
+          type: array
+          items: { type: object, required: [userId, name], additionalProperties: false, properties: { userId: { type: string }, name: { type: string, maxLength: 128 } } }
+        limits:
+          type: object
+          additionalProperties: false
+          properties:
+            maxOps: { type: integer }
+            maxBodyBytes: { type: integer }
+            maxOpBytes: { type: integer }
+            maxPageSize: { type: integer }
+            maxLeaseMs: { type: integer }
+            pullIntervalS: { type: integer }
+            restoreDays: { type: integer }
+
+    BoardChanges:
+      type: object
+      required: [cursor, more, entities]
+      additionalProperties: false
+      properties:
+        cursor: { type: integer, minimum: 0, description: 'the rev of the last entity in this page (or the request''s cursor when empty); pass it back' }
+        more: { type: boolean }
+        entities: { type: array, maxItems: 500, items: { $ref: '#/components/schemas/Entity' }, description: 'ascending rev; one entity at most once' }
+
+    SetRemove:
+      type: object
+      required: [item, rev]
+      additionalProperties: false
+      properties:
+        item: { type: string, maxLength: 128 }
+        rev: { type: integer, minimum: 0, description: 'the item rev the client saw; removes only if current item rev <= this' }
+
+    SetDelta:
+      type: object
+      additionalProperties: false
+      properties:
+        add: { type: array, maxItems: 64, items: { type: string, maxLength: 128 } }
+        remove: { type: array, maxItems: 64, items: { $ref: '#/components/schemas/SetRemove' } }
+
+    BoardOp:
+      type: object
+      required: [op, kind, id, at, actor]
+      additionalProperties: false
+      properties:
+        op: { type: string, enum: [create, patch, append, delete, restore, claim, release] }
+        kind: { $ref: '#/components/schemas/Kind' }
+        id: { $ref: '#/components/schemas/AnyId' }
+        at: { type: string, description: 'when the edit was made, client clock (05 §4.1)' }
+        actor: { $ref: '#/components/schemas/Actor' }
+        base: { type: object, additionalProperties: { type: integer, minimum: 0 }, description: 'patch: field → rev seen when the edit was made (0 = never seen)' }
+        seenRev: { type: integer, minimum: 0, description: 'delete (required): the client''s pull cursor when the person deleted; a later write by another machine on the entity or its cascade → refused changed_since (05 §5.4)' }
+        fields: { type: object, description: 'create/patch/append: one of the *Fields shapes for `kind`; claim: {claim: {note}}' }
+        sets:
+          type: object
+          additionalProperties: false
+          properties:
+            labels: { $ref: '#/components/schemas/SetDelta' }
+            blockedBy: { $ref: '#/components/schemas/SetDelta' }
+        leaseMs: { type: integer, minimum: 1, maximum: 86400000, description: 'claim only' }
+        takeover: { type: boolean, description: 'claim only; actor.kind must be person' }
+        force: { type: boolean, description: 'release only; board.manage or the same userId' }
+
+    BoardOpsRequest:
+      type: object
+      required: [v, batchId, clientTime, ops]
+      additionalProperties: false
+      properties:
+        v: { const: 1 }
+        batchId: { type: string, pattern: '^[A-Za-z0-9_-]{16,64}$', description: 'names the ops, not clientTime' }
+        clientTime: { type: string, description: 'the client clock read at THIS send attempt' }
+        ops: { type: array, description: 'at least one (05 §4.3)', maxItems: 500, items: { $ref: '#/components/schemas/BoardOp' } }
+
+    BoardOpResult:
+      type: object
+      required: [index, id, status]
+      additionalProperties: false
+      properties:
+        index: { type: integer, minimum: 0 }
+        id: { type: string }
+        status: { type: string, enum: [applied, merged, stale, duplicate, gone, refused], description: 'CLOSED; every value is durable progress' }
+        reason: { type: string, pattern: '^[a-z_]+$', description: 'gone: goneReasons; refused: open set (refusedReasons today; unknown → forbidden)' }
+        field: { type: string, maxLength: 256, description: 'dotted path, for invalid_field / too_large / content_refused' }
+        lost: { type: array, items: { type: string }, description: 'merged/stale: the fields whose value lost' }
+        entity: { $ref: '#/components/schemas/Entity', description: 'absent on a repeated batchId when something wrote the entity after the batch (05 §13); the pull brings it' }
+
+    BoardOpsResult:
+      type: object
+      required: [rev, results, clockSkewMs]
+      additionalProperties: false
+      properties:
+        rev: { type: integer, minimum: 0 }
+        results: { type: array, items: { $ref: '#/components/schemas/BoardOpResult' } }
+        clockSkewMs: { type: integer }
+        redacted: { type: integer, minimum: 0 }
+        droppedFields: { type: object, additionalProperties: { type: integer, minimum: 1 } }
 
     # ── errors ────────────────────────────────────────────────────────────────────────────
     OAuthError:
@@ -571,9 +1112,12 @@ components:
         maxBatch: { type: integer, minimum: 1, description: batch_too_large }
         maxEvents: { type: integer, minimum: 1, description: 'body_too_large (1.21): the most events of one batch' }
         maxBodyBytes: { type: integer, minimum: 1, description: 'body_too_large (1.21): the most bytes of one body' }
+        maxOps: { type: integer, minimum: 1, description: 'body_too_large (1.23, board ops)' }
+        maxBodyBytes: { type: integer, minimum: 1, description: 'body_too_large (1.23, board ops)' }
+        forgottenThrough: { type: integer, minimum: 0, description: 'cursor_expired (1.23)' }
         flow: { type: string, description: 'flow_disabled, browser_required (1.6): the switch' }
         manageUrl: { type: string, pattern: '^https?://[^ ]+$', description: 'browser_required (1.6): the browser page; open it as given' }
-        reason: { type: string, description: 'flow_disabled, quota_exceeded, upgrade_required, budget_exceeded (1.15): a sentence to show the person' }
+        reason: { type: string, description: 'flow_disabled, quota_exceeded, upgrade_required, budget_exceeded (1.15): a sentence to show the person; board_denied (1.23): seat | role | removed' }
         min: { type: string, pattern: '^[0-9]+\.[0-9]+\.[0-9]+$', description: 'upgrade_required (1.9): the lowest contract the Cloud accepts' }
         requestId: { type: string, description: internal }
         missing: { type: array, items: { type: string }, description: 'missing_parts: parts not uploaded; missing_objects / object_not_found (1.13): object ids (the first 100)' }
@@ -865,6 +1409,7 @@ components:
             sessionSync: { type: boolean }
             remoteAccess: { type: boolean }
             backup: { type: boolean }
+            boardSync: { type: boolean, description: '(1.23) From the machine, off→on only in the personal workspace (05 §6.1).' }
     MachineConsentChange:
       type: object
       required: [machineId, flows, changed, purged]
@@ -875,7 +1420,7 @@ components:
         changed:
           description: The switches whose value this request moved.
           type: array
-          items: { type: string, enum: [metrics, sessionTitles, sessionSync, remoteAccess, backup] }
+          items: { type: string, enum: [metrics, sessionTitles, sessionSync, remoteAccess, backup, boardSync] }
         purged:
           description: What was deleted at once because a switch is off. Backups are never among it.
           type: object
@@ -1977,6 +2522,7 @@ paths:
         `x-agentistics-constants.machineEnableableFlows`. Switching another one on (`sessionSync`,
         `remoteAccess`, or a flow added later) takes the browser: 403 `browser_required`, and the whole
         request changes nothing. Naming one that is already on is not switching it on.
+        (1.23) One exception: `boardSync` may be switched on by the machine in its owner's personal workspace (05 §6.1).
       security: [{ dpop: [] }]
       parameters: [{ $ref: '#/components/parameters/DPoPProof' }]
       requestBody:
@@ -2000,6 +2546,84 @@ paths:
           content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
         '415':
           description: json_required.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/machine/board:
+    get:
+      operationId: getBoard
+      summary: '(1.23) The board of the machine''s workspace: rev, adoption choice, what the machine may do, limits, people.'
+      security: [{ dpop: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/DPoPProof' }
+      responses:
+        '200':
+          description: State.
+          content: { application/json: { schema: { $ref: '#/components/schemas/BoardState' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '403':
+          description: '`flow_disabled` (`flow: boardSync`); `board_denied` with `reason` seat | role | removed.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/machine/board/changes:
+    get:
+      operationId: getBoardChanges
+      summary: '(1.23) Entities with rev > cursor in ascending rev (0 = everything), whole, each field with its rev. Tombstones come as `deleted: true`.'
+      security: [{ dpop: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/DPoPProof' }
+        - { name: cursor, in: query, required: true, schema: { type: integer, minimum: 0 } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 500 } }
+        - { name: full, in: query, required: false, schema: { type: integer, enum: [1] }, description: 'full snapshot page: never answered 410 (sent on EVERY page of the snapshot, 05 §5.4); cursor=0 is never answered 410 either' }
+      responses:
+        '200':
+          description: A page.
+          content: { application/json: { schema: { $ref: '#/components/schemas/BoardChanges' } } }
+        '400':
+          description: 'invalid_cursor (not an integer, or above the board''s rev).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '403':
+          description: 'flow_disabled; board_denied.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '409':
+          description: 'adoption_pending: boardSync is on but the adoption was not chosen yet; wait.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '410':
+          description: 'cursor_expired with `forgottenThrough`: 0 < cursor < the highest forgotten tombstone rev and no `full=1`. Pull from 0 with full=1 on every page to the end and prune (05 §5.4).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/machine/board/ops:
+    post:
+      operationId: postBoardOps
+      summary: '(1.23) A batch of operations, idempotent by batchId for 30 days. Each result is durable progress; only the envelope fails a batch.'
+      security: [{ dpop: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/DPoPProof' }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/BoardOpsRequest' } } }
+      responses:
+        '200':
+          description: Results in op order.
+          content: { application/json: { schema: { $ref: '#/components/schemas/BoardOpsResult' } } }
+        '400':
+          description: 'invalid_json; invalid_body with `field`: the envelope only (v, batchId, clientTime, ops array, op/kind/id strings).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '403':
+          description: 'flow_disabled; board_denied; board_read_only (no board.write).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '409':
+          description: 'adoption_pending.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '413':
+          description: 'body_too_large with `maxOps` and `maxBodyBytes`: split by bytes and count.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '415':
+          description: 'unsupported_media_type.'
           content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
         '429': { $ref: '#/components/responses/RateLimited' }
 

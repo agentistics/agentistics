@@ -32,7 +32,8 @@
       "sessionTitles": false,
       "sessionSync": false,
       "remoteAccess": false,
-      "backup": false
+      "backup": false,
+      "boardSync": false
     }
   }
 }

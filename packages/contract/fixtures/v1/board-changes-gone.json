@@ -1,0 +1,179 @@
+{
+  "contract": "1.23.0",
+  "description": "(1.23) A deleted task: the tombstone in the pull, `gone deleted` on a late patch, `duplicate` on a second delete.",
+  "flows": {
+    "metrics": true,
+    "sessionTitles": true,
+    "sessionSync": true,
+    "remoteAccess": true,
+    "backup": true,
+    "boardSync": true
+  },
+  "steps": [
+    {
+      "operation": "postBoardOps",
+      "body": {
+        "v": 1,
+        "batchId": "fixture-gone-000001",
+        "clientTime": "2026-10-02T12:00:00.000Z",
+        "ops": [
+          {
+            "op": "create",
+            "kind": "task",
+            "id": "t-90e0000001",
+            "at": "2026-10-02T11:00:00.000Z",
+            "actor": {
+              "kind": "person",
+              "label": "Owner"
+            },
+            "fields": {
+              "title": "Short lived",
+              "statusGroup": {
+                "status": "todo",
+                "blockedReason": null,
+                "deliveredAt": null
+              }
+            }
+          }
+        ]
+      },
+      "expect": {
+        "status": 200,
+        "subset": {
+          "results": [
+            {
+              "index": 0,
+              "id": "t-90e0000001",
+              "status": "applied"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "operation": "postBoardOps",
+      "body": {
+        "v": 1,
+        "batchId": "fixture-gone-000002",
+        "clientTime": "2026-10-02T12:00:00.000Z",
+        "ops": [
+          {
+            "op": "delete",
+            "kind": "task",
+            "id": "t-90e0000001",
+            "at": "2026-10-02T11:00:00.000Z",
+            "actor": {
+              "kind": "person",
+              "label": "Owner"
+            },
+            "seenRev": 1000000
+          }
+        ]
+      },
+      "expect": {
+        "status": 200,
+        "subset": {
+          "results": [
+            {
+              "index": 0,
+              "id": "t-90e0000001",
+              "status": "applied"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "operation": "postBoardOps",
+      "body": {
+        "v": 1,
+        "batchId": "fixture-gone-000003",
+        "clientTime": "2026-10-02T12:00:00.000Z",
+        "ops": [
+          {
+            "op": "patch",
+            "kind": "task",
+            "id": "t-90e0000001",
+            "at": "2026-10-02T11:00:00.000Z",
+            "actor": {
+              "kind": "person",
+              "label": "Owner"
+            },
+            "base": {
+              "title": 0
+            },
+            "fields": {
+              "title": "Too late"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "status": 200,
+        "subset": {
+          "results": [
+            {
+              "index": 0,
+              "id": "t-90e0000001",
+              "status": "gone",
+              "reason": "deleted"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "operation": "postBoardOps",
+      "body": {
+        "v": 1,
+        "batchId": "fixture-gone-000004",
+        "clientTime": "2026-10-02T12:00:00.000Z",
+        "ops": [
+          {
+            "op": "delete",
+            "kind": "task",
+            "id": "t-90e0000001",
+            "at": "2026-10-02T11:00:00.000Z",
+            "actor": {
+              "kind": "person",
+              "label": "Owner"
+            },
+            "seenRev": 1000000
+          }
+        ]
+      },
+      "expect": {
+        "status": 200,
+        "subset": {
+          "results": [
+            {
+              "index": 0,
+              "id": "t-90e0000001",
+              "status": "duplicate"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "operation": "getBoardChanges",
+      "query": "cursor=0&full=1",
+      "expect": {
+        "status": 200,
+        "subset": {
+          "more": false
+        }
+      }
+    },
+    {
+      "operation": "getBoardChanges",
+      "query": "cursor=999999999",
+      "expect": {
+        "status": 400,
+        "subset": {
+          "error": "invalid_cursor"
+        }
+      }
+    }
+  ]
+}

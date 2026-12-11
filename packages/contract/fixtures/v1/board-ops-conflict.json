@@ -1,0 +1,178 @@
+{
+  "contract": "1.23.0",
+  "description": "(1.23) Concurrent edits: a field written later by another edit is kept, the older one is lost (merged / stale); a resent batch answers the same.",
+  "flows": {
+    "metrics": true,
+    "sessionTitles": true,
+    "sessionSync": true,
+    "remoteAccess": true,
+    "backup": true,
+    "boardSync": true
+  },
+  "steps": [
+    {
+      "operation": "postBoardOps",
+      "body": {
+        "v": 1,
+        "batchId": "fixture-conflict-0001",
+        "clientTime": "2026-10-02T12:00:00.000Z",
+        "ops": [
+          {
+            "op": "create",
+            "kind": "task",
+            "id": "t-c0f11c7001",
+            "at": "2026-10-02T11:00:00.000Z",
+            "actor": {
+              "kind": "person",
+              "label": "Owner"
+            },
+            "fields": {
+              "title": "Board sync",
+              "statusGroup": {
+                "status": "todo",
+                "blockedReason": null,
+                "deliveredAt": null
+              }
+            }
+          }
+        ]
+      },
+      "expect": {
+        "status": 200,
+        "subset": {
+          "results": [
+            {
+              "index": 0,
+              "id": "t-c0f11c7001",
+              "status": "applied"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "operation": "postBoardOps",
+      "body": {
+        "v": 1,
+        "batchId": "fixture-conflict-0001",
+        "clientTime": "2026-10-02T12:00:00.000Z",
+        "ops": [
+          {
+            "op": "create",
+            "kind": "task",
+            "id": "t-c0f11c7001",
+            "at": "2026-10-02T11:00:00.000Z",
+            "actor": {
+              "kind": "person",
+              "label": "Owner"
+            },
+            "fields": {
+              "title": "Board sync",
+              "statusGroup": {
+                "status": "todo",
+                "blockedReason": null,
+                "deliveredAt": null
+              }
+            }
+          }
+        ]
+      },
+      "expect": {
+        "status": 200,
+        "subset": {
+          "results": [
+            {
+              "index": 0,
+              "id": "t-c0f11c7001",
+              "status": "applied"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "operation": "postBoardOps",
+      "body": {
+        "v": 1,
+        "batchId": "fixture-conflict-0002",
+        "clientTime": "2026-10-02T12:00:00.000Z",
+        "ops": [
+          {
+            "op": "patch",
+            "kind": "task",
+            "id": "t-c0f11c7001",
+            "at": "2026-10-02T10:00:00.000Z",
+            "actor": {
+              "kind": "person",
+              "label": "Owner"
+            },
+            "base": {
+              "title": 0,
+              "priority": 0
+            },
+            "fields": {
+              "title": "Older title",
+              "priority": "high"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "status": 200,
+        "subset": {
+          "results": [
+            {
+              "index": 0,
+              "id": "t-c0f11c7001",
+              "status": "merged",
+              "lost": [
+                "title"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "operation": "postBoardOps",
+      "body": {
+        "v": 1,
+        "batchId": "fixture-conflict-0003",
+        "clientTime": "2026-10-02T12:00:00.000Z",
+        "ops": [
+          {
+            "op": "patch",
+            "kind": "task",
+            "id": "t-c0f11c7001",
+            "at": "2026-10-02T10:00:00.000Z",
+            "actor": {
+              "kind": "person",
+              "label": "Owner"
+            },
+            "base": {
+              "title": 0
+            },
+            "fields": {
+              "title": "Older again"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "status": 200,
+        "subset": {
+          "results": [
+            {
+              "index": 0,
+              "id": "t-c0f11c7001",
+              "status": "stale",
+              "lost": [
+                "title"
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

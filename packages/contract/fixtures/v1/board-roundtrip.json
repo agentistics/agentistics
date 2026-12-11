@@ -1,0 +1,1201 @@
+{
+  "contract": "1.23.0",
+  "kind": "board-roundtrip",
+  "description": "(1.23) Local ⇄ wire examples of 05-board-sync.md §11: ids, people and times are invented. Normative for the public client.",
+  "context": {
+    "workspaceId": "ws_team01",
+    "personal": false,
+    "thisMachine": "mch_ana01",
+    "otherMachine": "mch_bru01",
+    "userId": "usr_ana",
+    "people": [
+      {
+        "userId": "usr_ana",
+        "name": "Ana"
+      },
+      {
+        "userId": "usr_bru",
+        "name": "Bruno"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "composer request subtask: the request's text never travels (§2.2)",
+      "local": {
+        "subtask": {
+          "id": "s-9f2c1a7e30",
+          "taskId": "t-1a2b3c4d5e",
+          "title": "Corrigir o login que trava quando o token do clie",
+          "notes": "Corrigir o login que trava quando o token do cliente expira, e aproveitar para...",
+          "status": "todo",
+          "done": false,
+          "priority": "medium",
+          "assignee": "leader",
+          "dueDate": "2026-12-12",
+          "dueEstimated": true,
+          "triage": [
+            "dueDate"
+          ],
+          "createdAt": "2026-12-09T14:02:00.000Z",
+          "updatedAt": "2026-12-09T14:02:00.000Z",
+          "textFrom": "ownerRequest",
+          "textHeld": [
+            "title",
+            "notes"
+          ],
+          "ownerRequest": {
+            "messageId": "m1",
+            "sessionId": "sess-lead",
+            "conversationId": "conv-1",
+            "at": "2026-12-09T14:02:00.000Z",
+            "text": "…",
+            "pedidoId": "p-77"
+          }
+        },
+        "event": {
+          "id": "e-0a0b0c0d0e",
+          "taskId": "t-1a2b3c4d5e",
+          "subtaskId": "s-9f2c1a7e30",
+          "at": "2026-12-09T14:02:00.000Z",
+          "actor": "Líder do Cloud",
+          "kind": "create",
+          "detail": "Corrigir o login que trava quando o token do clie"
+        }
+      },
+      "wire": {
+        "ops": [
+          {
+            "op": "create",
+            "kind": "subtask",
+            "id": "s-9f2c1a7e30",
+            "at": "2026-12-09T14:02:00.000Z",
+            "actor": {
+              "kind": "session",
+              "session": {
+                "machineId": "mch_ana01",
+                "ref": "sess-lead",
+                "conversationId": "conv-1"
+              },
+              "harness": "claude"
+            },
+            "fields": {
+              "taskId": "t-1a2b3c4d5e",
+              "textFrom": "request",
+              "statusGroup": {
+                "status": "todo",
+                "done": false,
+                "blockedReason": null,
+                "deliveredAt": null
+              },
+              "priority": "medium",
+              "assignee": "leader",
+              "dueDate": "2026-12-12",
+              "dueEstimated": true,
+              "triage": [
+                "dueDate"
+              ],
+              "createdAt": "2026-12-09T14:02:00.000Z"
+            }
+          },
+          {
+            "op": "append",
+            "kind": "event",
+            "id": "e-0a0b0c0d0e",
+            "at": "2026-12-09T14:02:00.000Z",
+            "actor": {
+              "kind": "session",
+              "session": {
+                "machineId": "mch_ana01",
+                "ref": "sess-lead",
+                "conversationId": "conv-1"
+              },
+              "harness": "claude"
+            },
+            "fields": {
+              "taskId": "t-1a2b3c4d5e",
+              "subtaskId": "s-9f2c1a7e30",
+              "at": "2026-12-09T14:02:00.000Z",
+              "kind": "create"
+            }
+          }
+        ],
+        "notes": "no title, notes, ownerRequest; the session label 'Líder do Cloud' is not the actor; the event detail (the title) is omitted"
+      }
+    },
+    {
+      "name": "person renames the request card on the board: only the title is released (§2.2 rule 3)",
+      "local": {
+        "patch": {
+          "subtask": "s-9f2c1a7e30",
+          "title": "Login: token expirado trava a tela",
+          "by": "person"
+        },
+        "after": {
+          "textFrom": "ownerRequest",
+          "textHeld": [
+            "notes"
+          ]
+        }
+      },
+      "wire": {
+        "ops": [
+          {
+            "op": "patch",
+            "kind": "subtask",
+            "id": "s-9f2c1a7e30",
+            "at": "2026-12-09T15:00:00.000Z",
+            "actor": {
+              "kind": "person",
+              "label": "Ana"
+            },
+            "base": {
+              "title": 0,
+              "textFrom": 12
+            },
+            "fields": {
+              "title": "Login: token expirado trava a tela",
+              "textFrom": null
+            }
+          }
+        ],
+        "notes": "textFrom: null because the title left textHeld; the notes stay held and never travel until a person edits them"
+      }
+    },
+    {
+      "name": "handback comment from a session with an attachment",
+      "local": {
+        "comment": {
+          "id": "c-77aa88bb99",
+          "taskId": "t-1a2b3c4d5e",
+          "subtaskId": "s-9f2c1a7e30",
+          "author": "worker U8 r2 (1567e9ed1d)",
+          "body": "Entregue em abc1234.",
+          "attachments": [
+            {
+              "name": "print.png",
+              "path": "/home/ana/.agentistics/attachments/x/print.png"
+            }
+          ],
+          "createdAt": "2026-12-09T16:00:00.000Z",
+          "role": "session",
+          "sessionId": "1567e9ed1d",
+          "kind": "handback",
+          "deliveries": [
+            {
+              "sessionId": "lead",
+              "state": "delivered",
+              "at": "2026-12-09T16:00:01.000Z"
+            }
+          ]
+        }
+      },
+      "wire": {
+        "ops": [
+          {
+            "op": "create",
+            "kind": "comment",
+            "id": "c-77aa88bb99",
+            "at": "2026-12-09T16:00:00.000Z",
+            "actor": {
+              "kind": "session",
+              "session": {
+                "machineId": "mch_ana01",
+                "ref": "1567e9ed1d"
+              },
+              "harness": "claude"
+            },
+            "fields": {
+              "taskId": "t-1a2b3c4d5e",
+              "subtaskId": "s-9f2c1a7e30",
+              "body": "Entregue em abc1234.",
+              "role": "session",
+              "kind": "handback",
+              "session": {
+                "machineId": "mch_ana01",
+                "ref": "1567e9ed1d"
+              },
+              "attachments": [
+                {
+                  "name": "print.png",
+                  "size": 48213
+                }
+              ],
+              "createdAt": "2026-12-09T16:00:00.000Z"
+            }
+          }
+        ],
+        "notes": "author (a session label) → actor session; path → size; deliveries never"
+      }
+    },
+    {
+      "name": "pull: a subtask filed on Bruno's machine lands locally without becoming a local session",
+      "wire": {
+        "entity": {
+          "kind": "subtask",
+          "id": "s-b0b0b0b0b0",
+          "rev": 41,
+          "createdRev": 40,
+          "createdBy": {
+            "userId": "usr_bru",
+            "machineId": "mch_bru01",
+            "actor": {
+              "kind": "person",
+              "label": "Bruno"
+            }
+          },
+          "fields": {
+            "taskId": {
+              "v": "t-1a2b3c4d5e",
+              "rev": 40,
+              "at": "2026-12-09T17:00:00.000Z",
+              "by": {
+                "userId": "usr_bru",
+                "machineId": "mch_bru01",
+                "actor": {
+                  "kind": "person",
+                  "label": "Bruno"
+                }
+              }
+            },
+            "title": {
+              "v": "Revisar a 0.2.0",
+              "rev": 40,
+              "at": "2026-12-09T17:00:00.000Z",
+              "by": {
+                "userId": "usr_bru",
+                "machineId": "mch_bru01",
+                "actor": {
+                  "kind": "person",
+                  "label": "Bruno"
+                }
+              }
+            },
+            "statusGroup": {
+              "v": {
+                "status": "in_progress",
+                "done": false,
+                "blockedReason": null,
+                "deliveredAt": null
+              },
+              "rev": 41,
+              "at": "2026-12-09T17:05:00.000Z",
+              "by": {
+                "userId": "usr_bru",
+                "machineId": "mch_bru01",
+                "actor": {
+                  "kind": "session",
+                  "session": {
+                    "machineId": "mch_bru01",
+                    "ref": "rv-22"
+                  },
+                  "harness": "codex"
+                }
+              }
+            },
+            "session": {
+              "v": {
+                "machineId": "mch_bru01",
+                "ref": "rv-22",
+                "conversationId": "conv-bru-9"
+              },
+              "rev": 41,
+              "at": "2026-12-09T17:05:00.000Z",
+              "by": {
+                "userId": "usr_bru",
+                "machineId": "mch_bru01",
+                "actor": {
+                  "kind": "person",
+                  "label": "Bruno"
+                }
+              }
+            },
+            "blockedBy": {
+              "v": [
+                "s-a1a1a1a1a1"
+              ],
+              "rev": 40,
+              "at": "2026-12-09T17:00:00.000Z",
+              "by": {
+                "userId": "usr_bru",
+                "machineId": "mch_bru01",
+                "actor": {
+                  "kind": "person",
+                  "label": "Bruno"
+                }
+              },
+              "items": {
+                "s-a1a1a1a1a1": 40
+              }
+            }
+          }
+        }
+      },
+      "local": {
+        "subtask": {
+          "id": "s-b0b0b0b0b0",
+          "taskId": "t-1a2b3c4d5e",
+          "title": "Revisar a 0.2.0",
+          "status": "in_progress",
+          "done": false,
+          "blockedBy": [
+            "s-a1a1a1a1a1"
+          ],
+          "createdAt": "2026-12-09T17:00:00.000Z",
+          "updatedAt": "2026-12-09T17:05:00.000Z"
+        },
+        "sidecar": {
+          "fields": {
+            "subtask:s-b0b0b0b0b0": {
+              "taskId": 40,
+              "title": 40,
+              "statusGroup": 41,
+              "session": 41,
+              "blockedBy": 40
+            }
+          },
+          "sets": {
+            "subtask:s-b0b0b0b0b0": {
+              "blockedBy": {
+                "s-a1a1a1a1a1": 40
+              }
+            }
+          },
+          "remote": {
+            "sessionRefs": {
+              "subtask:s-b0b0b0b0b0": {
+                "machineId": "mch_bru01",
+                "ref": "rv-22",
+                "conversationId": "conv-bru-9"
+              }
+            }
+          }
+        },
+        "notes": "no sessionId (the session is on another machine); updatedAt = max field at"
+      }
+    },
+    {
+      "name": "legacy task in a team workspace: per-person wire id (§1.1)",
+      "local": {
+        "task": {
+          "id": "legacy-3f1e2d4c5b",
+          "title": "Refactor"
+        }
+      },
+      "wire": {
+        "id": "legacy-<sha256('usr_ana\\nlegacy-3f1e2d4c5b')[:10]>",
+        "idMap": {
+          "legacy-3f1e2d4c5b": "legacy-<that>"
+        }
+      },
+      "notes": "0.2.1: the wire id is derived from the LOCAL id (legacyTaskId of the original name), never from the title, so a rename before adoption still merges the same person's machines; in the personal workspace the id travels unchanged; local tombstones never travel"
+    },
+    {
+      "name": "native session link with usage (§11.3)",
+      "local": {
+        "nativeSession": {
+          "id": "native:ses_abc123",
+          "sessionId": "ses_abc123",
+          "taskId": "t-1a2b3c4d5e",
+          "linkedAt": "2026-12-09T18:00:00.000Z",
+          "label": "Corrigir login",
+          "cwd": "/home/ana/proj",
+          "usage": {
+            "responses": 12,
+            "rounds": 3,
+            "tokens": 48211,
+            "costUSD": 0.42,
+            "costMeasured": true,
+            "model": "claude-opus-5-5",
+            "byModel": {
+              "claude-opus-5-5": {
+                "responses": 12,
+                "tokens": 48211,
+                "costUSD": 0.42
+              }
+            },
+            "updatedAt": "2026-12-09T18:10:00.000Z"
+          }
+        }
+      },
+      "wire": {
+        "ops": [
+          {
+            "op": "create",
+            "kind": "sessionLink",
+            "id": "native:ses_abc123",
+            "at": "2026-12-09T18:00:00.000Z",
+            "actor": {
+              "kind": "system",
+              "label": "engine"
+            },
+            "fields": {
+              "taskId": "t-1a2b3c4d5e",
+              "session": {
+                "machineId": "mch_ana01",
+                "ref": "ses_abc123"
+              },
+              "harness": "native",
+              "linkedAt": "2026-12-09T18:00:00.000Z",
+              "usage": {
+                "responses": 12,
+                "rounds": 3,
+                "tokens": 48211,
+                "costUSD": 0.42,
+                "costMeasured": true,
+                "model": "claude-opus-5-5",
+                "byModel": {
+                  "claude-opus-5-5": {
+                    "responses": 12,
+                    "tokens": 48211,
+                    "costUSD": 0.42
+                  }
+                },
+                "updatedAt": "2026-12-09T18:10:00.000Z"
+              }
+            }
+          }
+        ],
+        "notes": "label and cwd never"
+      }
+    },
+    {
+      "name": "clamped time (§4.1)",
+      "table": [
+        {
+          "case": "3-day-old outbox, clocks right",
+          "at": "2026-12-06T10:00:00Z",
+          "clientTime": "2026-12-09T10:00:00Z",
+          "serverNow": "2026-12-09T10:00:01Z",
+          "floor": "2026-12-05T09:00:00Z",
+          "atStar": "2026-12-06T10:00:01Z"
+        },
+        {
+          "case": "clock 2 days ahead at the edit, corrected before sending",
+          "at": "2026-12-11T10:00:00Z",
+          "clientTime": "2026-12-09T10:00:00Z",
+          "serverNow": "2026-12-09T10:00:00Z",
+          "floor": "2026-12-08T09:00:00Z",
+          "atStar": "2026-12-08T09:00:00Z"
+        },
+        {
+          "case": "clock 1 h ahead at edit and send",
+          "at": "2026-12-09T11:00:00Z",
+          "clientTime": "2026-12-09T11:00:05Z",
+          "serverNow": "2026-12-09T10:00:05Z",
+          "floor": "2026-12-09T09:00:00Z",
+          "atStar": "2026-12-09T10:00:00Z"
+        },
+        {
+          "case": "ahead, base 0 (no floor)",
+          "at": "2026-12-11T10:00:00Z",
+          "clientTime": "2026-12-09T10:00:00Z",
+          "serverNow": "2026-12-09T10:00:00Z",
+          "floor": null,
+          "atStar": "1970-01-01T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "name": "results the client must handle (§5.3)",
+      "results": [
+        {
+          "index": 0,
+          "id": "t-1a2b3c4d5e",
+          "status": "merged",
+          "lost": [
+            "detail"
+          ]
+        },
+        {
+          "index": 1,
+          "id": "t-dead000001",
+          "status": "gone",
+          "reason": "deleted",
+          "entity": {
+            "kind": "task",
+            "id": "t-dead000001",
+            "rev": 90,
+            "createdRev": 3,
+            "createdBy": {
+              "userId": "usr_bru",
+              "actor": {
+                "kind": "person"
+              }
+            },
+            "deleted": true,
+            "cascadeOf": 90,
+            "fields": {}
+          }
+        },
+        {
+          "index": 2,
+          "id": "c-big0000001",
+          "status": "refused",
+          "reason": "too_large",
+          "field": "fields.body"
+        },
+        {
+          "index": 3,
+          "id": "qa",
+          "status": "applied"
+        },
+        {
+          "index": 4,
+          "id": "done",
+          "status": "refused",
+          "reason": "protected"
+        },
+        {
+          "index": 5,
+          "id": "s-n0tsent01",
+          "status": "refused",
+          "reason": "forbidden"
+        }
+      ],
+      "notes": "index 5 is a refused create: kept locally, listed in not sent, never reverted (§5.3)"
+    },
+    {
+      "name": "existing book at adoption: the mark is derived (§2.2, N1)",
+      "local": {
+        "before": {
+          "subtask": {
+            "id": "s-0ld0000001",
+            "taskId": "t-1a2b3c4d5e",
+            "title": "Pedido do dono · p-3e4f5a6b7c8d",
+            "notes": "texto inteiro do pedido"
+          }
+        },
+        "after": {
+          "subtask": {
+            "id": "s-0ld0000001",
+            "textFrom": "ownerRequest",
+            "textHeld": [
+              "title",
+              "notes"
+            ]
+          }
+        }
+      },
+      "wire": {
+        "ops": [
+          {
+            "op": "create",
+            "kind": "subtask",
+            "id": "s-0ld0000001",
+            "at": "2026-11-20T10:00:00.000Z",
+            "actor": {
+              "kind": "person"
+            },
+            "fields": {
+              "taskId": "t-1a2b3c4d5e",
+              "textFrom": "request",
+              "statusGroup": {
+                "status": "todo",
+                "done": false,
+                "blockedReason": null,
+                "deliveredAt": null
+              },
+              "createdAt": "2026-11-20T10:00:00.000Z"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "product event on the TASK naming a held subtask title (§2.2 rule 2, N2)",
+      "local": {
+        "event": {
+          "id": "e-1b1b1b1b1b",
+          "taskId": "t-1a2b3c4d5e",
+          "at": "2026-12-09T14:05:00.000Z",
+          "actor": "Ana",
+          "kind": "comment",
+          "detail": "on subtask \"Corrigir o login que trava quando o token do clie\""
+        }
+      },
+      "wire": {
+        "ops": [
+          {
+            "op": "append",
+            "kind": "event",
+            "id": "e-1b1b1b1b1b",
+            "at": "2026-12-09T14:05:00.000Z",
+            "actor": {
+              "kind": "person",
+              "label": "Ana"
+            },
+            "fields": {
+              "taskId": "t-1a2b3c4d5e",
+              "at": "2026-12-09T14:05:00.000Z",
+              "kind": "comment",
+              "detail": "on subtask \"subtask:s-9f2c1a7e30\""
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "marked subtask received on Bruno's machine: synthetic local title, never sent (§2.2 rule 4, N8)",
+      "wire": {
+        "entity": {
+          "kind": "subtask",
+          "id": "s-9f2c1a7e30",
+          "rev": 12,
+          "createdRev": 12,
+          "createdBy": {
+            "userId": "usr_ana",
+            "machineId": "mch_ana01",
+            "actor": {
+              "kind": "session",
+              "session": {
+                "machineId": "mch_ana01",
+                "ref": "1567e9ed1d"
+              },
+              "harness": "claude"
+            }
+          },
+          "fields": {
+            "taskId": {
+              "v": "t-1a2b3c4d5e",
+              "rev": 12,
+              "at": "2026-12-09T14:02:00.000Z",
+              "by": {
+                "userId": "usr_ana",
+                "machineId": "mch_ana01",
+                "actor": {
+                  "kind": "session",
+                  "session": {
+                    "machineId": "mch_ana01",
+                    "ref": "1567e9ed1d"
+                  },
+                  "harness": "claude"
+                }
+              }
+            },
+            "textFrom": {
+              "v": "request",
+              "rev": 12,
+              "at": "2026-12-09T14:02:00.000Z",
+              "by": {
+                "userId": "usr_ana",
+                "machineId": "mch_ana01",
+                "actor": {
+                  "kind": "session",
+                  "session": {
+                    "machineId": "mch_ana01",
+                    "ref": "1567e9ed1d"
+                  },
+                  "harness": "claude"
+                }
+              }
+            }
+          }
+        }
+      },
+      "local": {
+        "subtask": {
+          "id": "s-9f2c1a7e30",
+          "taskId": "t-1a2b3c4d5e",
+          "title": "Pedido de Ana · 14:02",
+          "textFrom": "ownerRequest",
+          "textHeld": [
+            "title"
+          ]
+        }
+      },
+      "notes": "on Ana's machine the same pull never clears the local title or notes (absent ≠ null)"
+    },
+    {
+      "name": "task with labels, type, claim (§11.3, §4.5)",
+      "local": {
+        "task": {
+          "id": "t-1a2b3c4d5e",
+          "title": "Sync do quadro",
+          "detail": "U8",
+          "status": "in_progress",
+          "priority": "high",
+          "labels": [
+            "cloud"
+          ],
+          "type": "core",
+          "createdAt": "2026-12-08T09:00:00.000Z",
+          "updatedAt": "2026-12-09T09:00:00.000Z"
+        }
+      },
+      "wire": {
+        "ops": [
+          {
+            "op": "create",
+            "kind": "task",
+            "id": "t-1a2b3c4d5e",
+            "at": "2026-12-08T09:00:00.000Z",
+            "actor": {
+              "kind": "person",
+              "label": "Ana"
+            },
+            "fields": {
+              "title": "Sync do quadro",
+              "detail": "U8",
+              "statusGroup": {
+                "status": "in_progress",
+                "blockedReason": null,
+                "deliveredAt": null
+              },
+              "priority": "high",
+              "labels": [
+                "cloud"
+              ],
+              "type": "core",
+              "createdAt": "2026-12-08T09:00:00.000Z"
+            }
+          },
+          {
+            "op": "claim",
+            "kind": "task",
+            "id": "t-1a2b3c4d5e",
+            "at": "2026-12-09T09:00:00.000Z",
+            "actor": {
+              "kind": "session",
+              "session": {
+                "machineId": "mch_ana01",
+                "ref": "1567e9ed1d"
+              },
+              "harness": "claude"
+            },
+            "leaseMs": 3600000,
+            "fields": {
+              "claim": {
+                "note": "pegando"
+              }
+            }
+          },
+          {
+            "op": "patch",
+            "kind": "task",
+            "id": "t-1a2b3c4d5e",
+            "at": "2026-12-09T09:10:00.000Z",
+            "actor": {
+              "kind": "person",
+              "label": "Ana"
+            },
+            "base": {
+              "labels": 3
+            },
+            "sets": {
+              "labels": {
+                "add": [
+                  "u8"
+                ],
+                "remove": [
+                  {
+                    "item": "cloud",
+                    "rev": 3
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "link, attempt, file",
+      "wire": {
+        "ops": [
+          {
+            "op": "create",
+            "kind": "link",
+            "id": "l-aa11bb22cc",
+            "at": "2026-12-09T10:00:00.000Z",
+            "actor": {
+              "kind": "person",
+              "label": "Ana"
+            },
+            "fields": {
+              "taskId": "t-1a2b3c4d5e",
+              "url": "https://example.com/pr/1",
+              "label": "PR",
+              "kind": "pr"
+            }
+          },
+          {
+            "op": "create",
+            "kind": "attempt",
+            "id": "a-aa11bb22cc",
+            "at": "2026-12-09T10:00:00.000Z",
+            "actor": {
+              "kind": "person",
+              "label": "Ana"
+            },
+            "fields": {
+              "taskId": "t-1a2b3c4d5e",
+              "label": "Opus",
+              "config": {
+                "harness": "claude",
+                "model": "claude-opus-5-5"
+              },
+              "status": "running",
+              "startedAt": "2026-12-09T10:00:00.000Z"
+            }
+          },
+          {
+            "op": "create",
+            "kind": "file",
+            "id": "f-aa11bb22cc",
+            "at": "2026-12-09T10:00:00.000Z",
+            "actor": {
+              "kind": "person",
+              "label": "Ana"
+            },
+            "fields": {
+              "taskId": "t-1a2b3c4d5e",
+              "name": "spec.pdf",
+              "size": 10240,
+              "kind": "pdf",
+              "createdAt": "2026-12-09T10:00:00.000Z"
+            }
+          }
+        ]
+      },
+      "notes": "file: metadata only; the other machine keeps TaskFile.remote {machineId}"
+    },
+    {
+      "name": "criterion met by a session (N4)",
+      "local": {
+        "criterion": {
+          "id": "ac-aa11bb22cc",
+          "key": "AC-1",
+          "text": "wire-v1 verde",
+          "verify": {
+            "kind": "test"
+          },
+          "reqKeys": [],
+          "state": "met",
+          "met": {
+            "by": "worker U8 r3 (6bc1462ebd)",
+            "at": "2026-12-09T19:00:00.000Z",
+            "evidenceIds": [
+              "ev-1"
+            ],
+            "headSha": "30bae5c"
+          },
+          "textHash": "9b1c4e0d2a"
+        }
+      },
+      "wire": {
+        "ops": [
+          {
+            "op": "create",
+            "kind": "criterion",
+            "id": "ac-aa11bb22cc",
+            "at": "2026-12-09T19:00:00.000Z",
+            "actor": {
+              "kind": "session",
+              "session": {
+                "machineId": "mch_ana01",
+                "ref": "1567e9ed1d"
+              },
+              "harness": "claude"
+            },
+            "fields": {
+              "taskId": "t-1a2b3c4d5e",
+              "subtaskId": null,
+              "key": "AC-1",
+              "text": "wire-v1 verde",
+              "verify": {
+                "kind": "test"
+              },
+              "state": "met",
+              "met": {
+                "by": {
+                  "kind": "session",
+                  "session": {
+                    "machineId": "mch_ana01",
+                    "ref": "6bc1462ebd"
+                  },
+                  "harness": "claude"
+                },
+                "at": "2026-12-09T19:00:00.000Z",
+                "evidenceIds": [
+                  "ev-1"
+                ],
+                "headSha": "30bae5c"
+              },
+              "textHash": "9b1c4e0d2a"
+            }
+          }
+        ]
+      },
+      "notes": "on another machine met.by = the neutral session label, so normalizeCriteria keeps met; 0.2.1: the local criterion is the app's full Criterion (verify, reqKeys, textHash are required there); an empty reqKeys is not sent, textHash always is"
+    },
+    {
+      "name": "notice thread with participants (N6, S9)",
+      "wire": {
+        "ops": [
+          {
+            "op": "create",
+            "kind": "thread",
+            "id": "th-aa11bb22cc",
+            "at": "2026-12-09T19:00:00.000Z",
+            "actor": {
+              "kind": "session",
+              "session": {
+                "machineId": "mch_ana01",
+                "ref": "1567e9ed1d"
+              },
+              "harness": "claude"
+            },
+            "fields": {
+              "taskId": "t-1a2b3c4d5e",
+              "title": "Aviso do líder",
+              "kind": "notice",
+              "createdAt": "2026-12-09T19:00:00.000Z",
+              "participants": [
+                {
+                  "session": {
+                    "machineId": "mch_ana01",
+                    "ref": "1567e9ed1d"
+                  },
+                  "harness": "claude",
+                  "joinedAt": "2026-12-09T19:00:00.000Z"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "local": {
+        "onBruno": {
+          "participants": [
+            {
+              "sessionId": "remote:mch_ana01:1567e9ed1d",
+              "joinedAt": "2026-12-09T19:00:00.000Z"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "status with a hand-picked stage, type (N5)",
+      "wire": {
+        "ops": [
+          {
+            "op": "create",
+            "kind": "status",
+            "id": "qa",
+            "at": "2026-12-09T08:00:00.000Z",
+            "actor": {
+              "kind": "person",
+              "label": "Ana"
+            },
+            "fields": {
+              "label": "QA",
+              "color": "#a855f7",
+              "order": 3,
+              "stage": "qa"
+            }
+          },
+          {
+            "op": "create",
+            "kind": "type",
+            "id": "core",
+            "at": "2026-12-09T08:00:00.000Z",
+            "actor": {
+              "kind": "person",
+              "label": "Ana"
+            },
+            "fields": {
+              "label": "Core",
+              "color": "#3b82f6",
+              "order": 0
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "subtask due move with reason (N5)",
+      "local": {
+        "subtask": {
+          "id": "s-9f2c1a7e30",
+          "dueDate": "2026-12-13",
+          "dueReason": {
+            "at": "2026-12-10T09:00:00.000Z",
+            "reason": "revisão r3",
+            "from": "2026-12-12",
+            "to": "2026-12-13",
+            "requested": "2026-12-13",
+            "by": "Ana"
+          }
+        }
+      },
+      "wire": {
+        "ops": [
+          {
+            "op": "patch",
+            "kind": "subtask",
+            "id": "s-9f2c1a7e30",
+            "at": "2026-12-10T09:00:00.000Z",
+            "actor": {
+              "kind": "person",
+              "label": "Ana"
+            },
+            "base": {
+              "dueDate": 12,
+              "dueReason": 0
+            },
+            "fields": {
+              "dueDate": "2026-12-13",
+              "dueReason": {
+                "at": "2026-12-10T09:00:00.000Z",
+                "reason": "revisão r3",
+                "from": "2026-12-12",
+                "to": "2026-12-13"
+              }
+            }
+          }
+        ]
+      },
+      "notes": "requested is local only; by → the field's Author"
+    },
+    {
+      "name": "registry and historical session links (N9, S11)",
+      "local": {
+        "registry": [
+          {
+            "id": "1567e9ed1d",
+            "taskId": "t-1a2b3c4d5e",
+            "subtaskId": "s-9f2c1a7e30",
+            "harness": "claude"
+          },
+          {
+            "id": "old0000001",
+            "task": "Refactor",
+            "harness": "codex"
+          }
+        ],
+        "historical": {
+          "conversationId": "conv-hist-1",
+          "taskId": "t-1a2b3c4d5e",
+          "note": "purgada"
+        }
+      },
+      "wire": {
+        "ops": [
+          {
+            "op": "create",
+            "kind": "sessionLink",
+            "id": "reg:3a9c0e1f2b4d6a8c0e1f",
+            "at": "2026-12-09T16:00:00.000Z",
+            "actor": {
+              "kind": "system",
+              "label": "flow"
+            },
+            "fields": {
+              "taskId": "t-1a2b3c4d5e",
+              "subtaskId": "s-9f2c1a7e30",
+              "session": {
+                "machineId": "mch_ana01",
+                "ref": "1567e9ed1d"
+              },
+              "harness": "claude",
+              "linkedAt": "2026-12-09T16:00:00.000Z"
+            }
+          },
+          {
+            "op": "create",
+            "kind": "sessionLink",
+            "id": "reg:7b7b7b7b7b7b7b7b7b7b",
+            "at": "2026-12-01T10:00:00.000Z",
+            "actor": {
+              "kind": "system",
+              "label": "flow"
+            },
+            "fields": {
+              "taskId": "legacy-9d8c7b6a5f",
+              "session": {
+                "machineId": "mch_ana01",
+                "ref": "old0000001"
+              },
+              "harness": "codex",
+              "linkedAt": "2026-12-01T10:00:00.000Z"
+            }
+          },
+          {
+            "op": "create",
+            "kind": "sessionLink",
+            "id": "hist:conv-hist-1",
+            "at": "2026-12-09T18:00:00.000Z",
+            "actor": {
+              "kind": "person",
+              "label": "Ana"
+            },
+            "fields": {
+              "taskId": "t-1a2b3c4d5e",
+              "session": {
+                "machineId": "mch_ana01",
+                "ref": "conv-hist-1",
+                "conversationId": "conv-hist-1"
+              },
+              "harness": "claude",
+              "linkedAt": "2026-12-09T18:00:00.000Z"
+            }
+          }
+        ]
+      },
+      "notes": "reg: id = sha256(originMachineId+'\\n'+ref)[:20] (illustrative here); the name-only row maps through legacyTaskId('Refactor') → idMap; when agentop purges a row nothing is sent; only an explicit detach sends delete"
+    },
+    {
+      "name": "late delete refused, undone locally (S5, N7)",
+      "wire": {
+        "ops": [
+          {
+            "op": "delete",
+            "kind": "task",
+            "id": "t-1a2b3c4d5e",
+            "at": "2026-12-06T10:00:00.000Z",
+            "actor": {
+              "kind": "person",
+              "label": "Ana"
+            },
+            "seenRev": 30
+          }
+        ],
+        "results": [
+          {
+            "index": 0,
+            "id": "t-1a2b3c4d5e",
+            "status": "refused",
+            "reason": "changed_since"
+          }
+        ]
+      },
+      "local": {
+        "then": "take the local tombstone off, bring the task and its cascade back from the local trash (file bytes were never erased), pull full=1, list in not sent"
+      }
+    },
+    {
+      "name": "410 and the full snapshot (N3)",
+      "table": [
+        {
+          "request": "GET changes?cursor=120",
+          "forgottenThrough": 200,
+          "answer": "410 cursor_expired"
+        },
+        {
+          "request": "GET changes?cursor=0&full=1",
+          "answer": "200, more: true, cursor 180"
+        },
+        {
+          "request": "GET changes?cursor=180&full=1",
+          "answer": "200 (never 410 with full=1), more: false, cursor 260"
+        },
+        {
+          "request": "GET changes?cursor=260",
+          "answer": "200 (260 ≥ forgottenThrough)"
+        }
+      ]
+    }
+  ]
+}

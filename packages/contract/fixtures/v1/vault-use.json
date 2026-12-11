@@ -1,5 +1,5 @@
 {
-  "contract": "1.22.0",
+  "contract": "1.23.0",
   "kind": "vault-use",
   "description": "One delivery of POST /v1/vault/use as the machine opens it (HPKE, RFC 9180), and the vault.revoked frame. Every key here is SHA-256 of \"agentistics/test-vectors/vault-use/<label>\": test vectors, not secrets.",
   "recipient": {

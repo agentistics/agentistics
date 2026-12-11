@@ -11,7 +11,7 @@
  * status class. Response types below list what v1.5.0 sends; a MINOR may add fields.
  */
 
-export const CONTRACT_VERSION = '1.22.0'
+export const CONTRACT_VERSION = '1.23.0'
 
 // ── pairing and tokens ──────────────────────────────────────────────────────────────────────
 
@@ -86,6 +86,10 @@ export const PATHS = {
   backupCommit: '/v1/machine/backups/{snapshotId}/commit',
   backupNotices: '/v1/machine/backups/notices',
   backupNoticeRead: '/v1/machine/backups/notices/{noticeId}/read',
+  /** (1.23) The board sync of the workspace (05-board-sync.md). */
+  board: '/v1/machine/board',
+  boardChanges: '/v1/machine/board/changes',
+  boardOps: '/v1/machine/board/ops',
   /** (1.9) The machine leg of the tunnel. */
   tunnel: '/v1/machine/tunnel',
   /** (1.12) */
@@ -232,6 +236,85 @@ export const AUDIT = {
   denyReasons: ['not_granted', 'confirm_refused', 'offline'],
 } as const
 
+/**
+ * (1.23) The board sync, mirror of `x-agentistics-constants.board`: limits, enums and field lists. The wire shapes are the
+ * spec's schemas (`BoardState`, `BoardChanges`, `BoardOpsRequest`, `BoardOpsResult`); `fixtures/v1/board-*.json` are the
+ * examples a client is held to. From a machine, `boardSync` is switched on only in the personal workspace.
+ */
+export const BOARD = {
+  statePath: PATHS.board,
+  changesPath: PATHS.boardChanges,
+  opsPath: PATHS.boardOps,
+  flow: 'boardSync',
+  idPatterns: {
+    entity: '^[a-z]{1,8}-[A-Za-z0-9_-]{4,64}$',
+    status: '^[a-z0-9_]{1,64}$',
+    type: '^[A-Za-z0-9_.-]{1,64}$',
+    sessionLink: '^(reg|hist|native):[A-Za-z0-9_.:-]{1,128}$',
+  },
+  batchIdPattern: '^[A-Za-z0-9_-]{16,64}$',
+  kinds: ['task', 'subtask', 'link', 'attempt', 'comment', 'thread', 'file', 'criterion', 'sessionLink', 'event', 'status', 'type'],
+  revivableKinds: ['status', 'type', 'sessionLink'],
+  ops: ['create', 'patch', 'append', 'delete', 'restore', 'claim', 'release'],
+  resultStatuses: ['applied', 'merged', 'stale', 'duplicate', 'gone', 'refused'],
+  goneReasons: ['deleted', 'unknown', 'parent_deleted'],
+  refusedReasons: ['forbidden', 'others_content', 'claim_held', 'unknown_status', 'invalid_status', 'invalid_parent', 'invalid_id', 'invalid_op', 'invalid_field', 'too_large', 'content_refused', 'limit_reached', 'not_restorable', 'protected', 'in_use', 'changed_since'],
+  errors: ['invalid_json', 'invalid_body', 'invalid_cursor', 'flow_disabled', 'board_denied', 'board_read_only', 'adoption_pending', 'adoption_required', 'browser_required', 'cursor_expired', 'body_too_large', 'unsupported_media_type'],
+  threadKinds: ['topic', 'handback', 'block', 'notice'],
+  statusStages: ['queue', 'blocked', 'running', 'qa', 'adjust', 'leader', 'merge', 'ci', 'completed', 'published', 'none'],
+  deniedReasons: ['seat', 'role', 'removed'],
+  adoptionModes: ['merge', 'fresh'],
+  actorKinds: ['person', 'session', 'system'],
+  textFromValues: ['request'],
+  contentFields: ['ownerRequest', 'stagedSession', 'prompt', 'cwd', 'path', 'deliveries', 'mutedSessions', 'conversation', 'turns', 'overdueNotice', 'restoredBy', 'repoFromSession'],
+  setFields: ['labels', 'blockedBy'],
+  unionFields: ['participants'],
+  localOnlyFields: ['textHeld', 'dueReason.requested', 'updatedAt'],
+  protectedStatuses: ['todo', 'in_progress', 'blocked', 'done'],
+  defaultStatuses: ['todo', 'in_progress', 'in_review', 'blocked', 'done'],
+  defaultTypes: ['core'],
+  removedUserId: 'removed',
+  maxOps: 500,
+  maxBodyBytes: 1048576,
+  maxOpBytes: 131072,
+  pageSize: 200,
+  maxPageSize: 500,
+  maxTitle: 500,
+  maxDetailBytes: 65536,
+  maxBodyTextBytes: 32768,
+  maxLabels: 32,
+  maxLabelChars: 64,
+  maxBlockedBy: 64,
+  maxLinksPerTask: 64,
+  maxCriteriaPerTask: 200,
+  maxTasks: 50000,
+  maxLiveEntities: 500000,
+  maxEventsPerTask: 5000,
+  maxLeaseMs: 86400000,
+  clockToleranceMs: 300000,
+  pullIntervalS: 60,
+  batchIdempotencyDays: 30,
+  restoreDays: 30,
+  tombstoneDays: 400,
+  conflictKeepDays: 30,
+  rateLimits: { opsPerMinute: 60, pullsPerMinute: 120 },
+} as const
+
+/** (1.23, tunnel 1.2.0) Frames of the tunnel a machine receives beyond the relay's own. */
+export const TUNNEL_FRAMES = {
+  'board.changed': { direction: 'cloud-to-machine', since: 'tunnel 1.2.0', body: { rev: 'integer' } },
+} as const
+
+/** (1.23) Who may read and write the board, by role. */
+export const PERMISSIONS = {
+  workspace: {
+    'board.read': ['viewer', 'member', 'admin'],
+    'board.write': ['member', 'admin'],
+    'board.manage': ['admin'],
+  },
+  organization: { 'board.org.read': ['owner', 'admin'] },
+} as const
+
 export const PAIRING = {
   deviceCodeExpiresInS: 600,
   pollIntervalS: 5,
@@ -248,9 +331,9 @@ export const MACHINE_KINDS = ['device', 'server', 'onprem'] as const
 export type MachineKind = (typeof MACHINE_KINDS)[number]
 
 /** The C15 switches shown at pairing, each its own consent. */
-export const FLOW_NAMES = ['metrics', 'sessionTitles', 'sessionSync', 'remoteAccess', 'backup'] as const
+export const FLOW_NAMES = ['metrics', 'sessionTitles', 'sessionSync', 'remoteAccess', 'backup', 'boardSync'] as const
 export type PairingFlows = Record<(typeof FLOW_NAMES)[number], boolean>
-export const DEFAULT_FLOWS: PairingFlows = { metrics: true, sessionTitles: true, sessionSync: true, remoteAccess: true, backup: true }
+export const DEFAULT_FLOWS: PairingFlows = { metrics: true, sessionTitles: true, sessionSync: true, remoteAccess: true, backup: true, boardSync: false }
 /** (1.6) What a machine may switch ON for itself (`PUT /v1/machine/consent`); switching any flow off is always allowed. */
 export const MACHINE_ENABLEABLE_FLOWS = ['metrics', 'sessionTitles', 'backup'] as const
 
@@ -716,4 +799,9 @@ export interface ContractError {
   usedBytes?: number
   fingerprint?: string
   wrapVersion?: number
+  /** (1.23) `body_too_large` on board ops. */
+  maxOps?: number
+  maxBodyBytes?: number
+  /** (1.23) `cursor_expired` on board changes. */
+  forgottenThrough?: number
 }

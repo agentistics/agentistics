@@ -1,0 +1,218 @@
+{
+  "contract": "1.23.0",
+  "description": "(1.23) Refusals are per operation and never fail the batch; only the envelope does (05 §4.3).",
+  "flows": {
+    "metrics": true,
+    "sessionTitles": true,
+    "sessionSync": true,
+    "remoteAccess": true,
+    "backup": true,
+    "boardSync": true
+  },
+  "steps": [
+    {
+      "operation": "postBoardOps",
+      "body": {
+        "v": 1,
+        "batchId": "fixture-refused-0001",
+        "clientTime": "2026-10-02T12:00:00.000Z",
+        "ops": [
+          {
+            "op": "create",
+            "kind": "task",
+            "id": "t-4ef05ed001",
+            "at": "2026-10-02T11:00:00.000Z",
+            "actor": {
+              "kind": "person",
+              "label": "Owner"
+            },
+            "fields": {
+              "title": "Kept",
+              "statusGroup": {
+                "status": "todo",
+                "blockedReason": null,
+                "deliveredAt": null
+              }
+            }
+          },
+          {
+            "op": "create",
+            "kind": "task",
+            "id": "t-4ef05ed002",
+            "at": "2026-10-02T11:00:00.000Z",
+            "actor": {
+              "kind": "person",
+              "label": "Owner"
+            },
+            "fields": {
+              "title": "x",
+              "statusGroup": {
+                "status": "todo",
+                "blockedReason": null,
+                "deliveredAt": null
+              },
+              "cwd": "/home/someone/project"
+            }
+          },
+          {
+            "op": "create",
+            "kind": "task",
+            "id": "t-4ef05ed003",
+            "at": "2026-10-02T11:00:00.000Z",
+            "actor": {
+              "kind": "person",
+              "label": "Owner"
+            },
+            "fields": {
+              "title": "the request",
+              "textFrom": "request",
+              "statusGroup": {
+                "status": "todo",
+                "blockedReason": null,
+                "deliveredAt": null
+              }
+            }
+          },
+          {
+            "op": "create",
+            "kind": "task",
+            "id": "t-4ef05ed004",
+            "at": "2026-10-02T11:00:00.000Z",
+            "actor": {
+              "kind": "person",
+              "label": "Owner"
+            },
+            "fields": {
+              "statusGroup": {
+                "status": "todo",
+                "blockedReason": null,
+                "deliveredAt": null
+              }
+            }
+          },
+          {
+            "op": "create",
+            "kind": "task",
+            "id": "not an id",
+            "at": "2026-10-02T11:00:00.000Z",
+            "actor": {
+              "kind": "person",
+              "label": "Owner"
+            },
+            "fields": {
+              "title": "x",
+              "statusGroup": {
+                "status": "todo",
+                "blockedReason": null,
+                "deliveredAt": null
+              }
+            }
+          },
+          {
+            "op": "patch",
+            "kind": "task",
+            "id": "t-4ef05ed005",
+            "at": "2026-10-02T11:00:00.000Z",
+            "actor": {
+              "kind": "person",
+              "label": "Owner"
+            },
+            "base": {
+              "title": 0
+            },
+            "fields": {
+              "title": "x"
+            }
+          },
+          {
+            "op": "delete",
+            "kind": "status",
+            "id": "done",
+            "at": "2026-10-02T11:00:00.000Z",
+            "actor": {
+              "kind": "person",
+              "label": "Owner"
+            },
+            "seenRev": 1000000
+          }
+        ]
+      },
+      "expect": {
+        "status": 200,
+        "subset": {
+          "results": [
+            {
+              "index": 0,
+              "id": "t-4ef05ed001",
+              "status": "applied"
+            },
+            {
+              "index": 1,
+              "id": "t-4ef05ed002",
+              "status": "refused",
+              "reason": "content_refused"
+            },
+            {
+              "index": 2,
+              "id": "t-4ef05ed003",
+              "status": "refused",
+              "reason": "content_refused",
+              "field": "fields.title"
+            },
+            {
+              "index": 3,
+              "id": "t-4ef05ed004",
+              "status": "refused",
+              "reason": "invalid_field"
+            },
+            {
+              "index": 4,
+              "id": "not an id",
+              "status": "refused",
+              "reason": "invalid_id"
+            },
+            {
+              "index": 5,
+              "id": "t-4ef05ed005",
+              "status": "gone",
+              "reason": "unknown"
+            },
+            {
+              "index": 6,
+              "id": "done",
+              "status": "refused",
+              "reason": "protected"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "operation": "postBoardOps",
+      "body": {
+        "v": 2,
+        "batchId": "fixture-refused-0002",
+        "clientTime": "2026-10-02T12:00:00.000Z",
+        "ops": [
+          {
+            "op": "create",
+            "kind": "task",
+            "id": "t-4ef05ed001",
+            "at": "2026-10-02T11:00:00.000Z",
+            "actor": {
+              "kind": "person",
+              "label": "Owner"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "status": 400,
+        "subset": {
+          "error": "invalid_body",
+          "field": "v"
+        }
+      }
+    }
+  ]
+}

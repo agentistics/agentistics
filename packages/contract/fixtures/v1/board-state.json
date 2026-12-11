@@ -1,0 +1,48 @@
+{
+  "contract": "1.23.0",
+  "description": "(1.23) The board of a personal workspace with boardSync on: adoption is merge, the owner may read, write and manage.",
+  "flows": {
+    "metrics": true,
+    "sessionTitles": true,
+    "sessionSync": true,
+    "remoteAccess": true,
+    "backup": true,
+    "boardSync": true
+  },
+  "steps": [
+    {
+      "operation": "getBoard",
+      "expect": {
+        "status": 200,
+        "subset": {
+          "personal": true,
+          "adoption": "merge",
+          "permissions": [
+            "board.read",
+            "board.write",
+            "board.manage"
+          ],
+          "limits": {
+            "maxOps": 500,
+            "maxBodyBytes": 1048576,
+            "maxOpBytes": 131072,
+            "maxPageSize": 500,
+            "maxLeaseMs": 86400000,
+            "pullIntervalS": 60,
+            "restoreDays": 30
+          }
+        }
+      }
+    },
+    {
+      "operation": "getBoardChanges",
+      "query": "cursor=0",
+      "expect": {
+        "status": 200,
+        "subset": {
+          "more": false
+        }
+      }
+    }
+  ]
+}
