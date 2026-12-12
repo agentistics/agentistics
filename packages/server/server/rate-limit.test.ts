@@ -9,6 +9,7 @@ import {
   MemoryLimiter,
   RULES,
   rateExempt,
+  gateRate,
   rateRuleFor,
   tooManyRequests,
   type Bucket,
@@ -223,11 +224,33 @@ describe('rateRuleFor', () => {
 })
 
 describe('rateExempt', () => {
-  it('exempts only GETs of the provider logos', () => {
-    expect(rateExempt('GET', '/api/harness-providers/logo/anthropic')).toBe(true)
-    expect(rateExempt('POST', '/api/harness-providers/logo/anthropic')).toBe(false)
-    expect(rateExempt('GET', '/api/harness-providers/connect')).toBe(false)
-    expect(rateExempt('GET', '/api/data')).toBe(false)
+  const cached = (id: string) => id === 'anthropic'
+  it('exempts only GETs of CACHED provider logos', () => {
+    expect(rateExempt('GET', '/api/harness-providers/logo/anthropic', cached)).toBe(true)
+    expect(rateExempt('GET', '/api/harness-providers/logo/unknown-id', cached)).toBe(false)
+    expect(rateExempt('GET', '/api/harness-providers/logo/anthropic')).toBe(false)
+    expect(rateExempt('POST', '/api/harness-providers/logo/anthropic', cached)).toBe(false)
+    expect(rateExempt('GET', '/api/harness-providers/connect', () => true)).toBe(false)
+    expect(rateExempt('GET', '/api/data', () => true)).toBe(false)
+    expect(rateExempt('GET', '/api/harness-providers/logo/a%2Fb', () => true)).toBe(false)
+  })
+})
+
+describe('gateRate (the gate index.ts calls, through the real limiter)', () => {
+  it('cached logo GETs never spend the budget, so connect is not starved', () => {
+    const lim = new MemoryLimiter()
+    for (let i = 0; i < 700; i++) expect(gateRate(lim, 'GET', '/api/harness-providers/logo/anthropic', '1.1.1.1', () => true)).toBeNull()
+    expect(gateRate(lim, 'POST', '/api/harness-providers/connect', '1.1.1.1', () => true)?.allowed).toBe(true)
+  })
+  it('logo MISSES stay under the limiter: unique ids cannot be an unbounded path', () => {
+    const lim = new MemoryLimiter()
+    let blocked = 0
+    for (let i = 0; i < 700; i++) if (gateRate(lim, 'GET', `/api/harness-providers/logo/id${i}`, '2.2.2.2', () => false)?.allowed === false) blocked++
+    expect(blocked).toBe(100)
+  })
+  it('index.ts goes through gateRate (the wiring)', async () => {
+    const src = await Bun.file(new URL('./index.ts', import.meta.url)).text()
+    expect(src).toContain('gateRate(limiter, req.method, url.pathname, clientIp, logoIsCached)')
   })
 })
 

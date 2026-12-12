@@ -29,15 +29,14 @@ import {
   type EngineHarnessProviders, type HpCatalog, type HpHarness, type HpOrigin, type HpResult, type HpSecretInput,
 } from '@agentistics/engine-api'
 import { readJsonLimited } from './limits'
+import { cachedLogo, logoMisses, rememberLogo, rememberLogoMiss } from './logo-cache'
 
 export const HP_PREFIX = '/api/harness-providers'
 const BODY_LIMIT = 64 * 1024
 const LOGO_ID = /^[a-z0-9][a-z0-9._-]{0,80}$/i
 const LOGO_MAX_BYTES = 256 * 1024
 const LOGO_MISS_TTL_MS = 6 * 60 * 60_000
-/** In-memory logo cache bound: at most this many logos and this many bytes in total (oldest dropped first). */
-export const LOGO_CACHE_MAX = 300
-export const LOGO_CACHE_MAX_BYTES = 8 * 1024 * 1024
+export { LOGO_CACHE_MAX, LOGO_CACHE_MAX_BYTES, LOGO_MISS_MAX, __resetLogoCache, cachedLogo, rememberLogo } from './logo-cache'
 
 /** The audit record this route writes — a subset of `audit.ts`'s `AuditInput` (index.ts passes `writeAudit`). */
 export interface HpAuditInput { action: 'config.update'; ip: string; actorId?: string; meta?: Record<string, unknown> }
@@ -175,23 +174,6 @@ export function withLogos(c: HpCatalog): HpCatalog {
   }) }
 }
 
-const logoMisses = new Map<string, number>()
-const logoCache = new Map<string, Uint8Array>()
-let logoCacheBytes = 0
-
-/** Bounded in-memory logo cache (insertion order = age). Exported for tests. */
-export function rememberLogo(id: string, buf: Uint8Array): void {
-  const prev = logoCache.get(id)
-  if (prev) { logoCacheBytes -= prev.byteLength; logoCache.delete(id) }
-  logoCache.set(id, buf)
-  logoCacheBytes += buf.byteLength
-  for (const [k, v] of logoCache) {
-    if (logoCache.size <= LOGO_CACHE_MAX && logoCacheBytes <= LOGO_CACHE_MAX_BYTES) break
-    logoCache.delete(k); logoCacheBytes -= v.byteLength
-  }
-}
-export const cachedLogo = (id: string): Uint8Array | undefined => logoCache.get(id)
-export function __resetLogoCache(): void { logoCache.clear(); logoMisses.clear(); logoCacheBytes = 0 }
 async function defaultFetchLogo(id: string): Promise<Uint8Array | null> {
   try {
     const res = await fetch(`https://models.dev/logos/${encodeURIComponent(id)}.svg`, { signal: AbortSignal.timeout(5000), redirect: 'error' })
@@ -219,12 +201,12 @@ async function serveLogo(id: string, deps: HpDeps): Promise<Response> {
   }
   if (!LOGO_ID.test(id)) return new Response('Not found', { status: 404 })
   const key = id.toLowerCase()
-  const hit = logoCache.get(key)
+  const hit = cachedLogo(key)
   if (hit) return new Response(new Uint8Array(hit), { headers })
   const missAt = logoMisses.get(id)
   if (missAt && Date.now() - missAt < LOGO_MISS_TTL_MS) return new Response('Not found', { status: 404 })
   const buf = await (deps.fetchLogo ?? defaultFetchLogo)(id)
-  if (!buf || !looksLikeSvg(buf)) { logoMisses.set(id, Date.now()); return new Response('Not found', { status: 404 }) }
+  if (!buf || !looksLikeSvg(buf)) { rememberLogoMiss(id); return new Response('Not found', { status: 404 }) }
   rememberLogo(key, buf)
   return new Response(new Uint8Array(buf), { headers })
 }

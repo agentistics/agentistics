@@ -18,6 +18,10 @@ test('an absent panel (no leader) is not polled again and stays empty', async ()
   const { createRoot } = await import('react-dom/client')
   const { useHandoffPanel } = await import('./handoffPanel')
   let calls = 0
+  const intervals: Array<{ fn: () => void; cleared: boolean }> = []
+  const realSet = globalThis.setInterval, realClear = globalThis.clearInterval
+  globalThis.setInterval = ((fn: () => void, ms?: number) => { if (ms === 5_000) { const rec = { fn, cleared: false }; intervals.push(rec); return rec as unknown as ReturnType<typeof setInterval> } return realSet(fn, ms) }) as unknown as typeof setInterval
+  globalThis.clearInterval = ((h: unknown) => { const rec = intervals.find(i => i === h); if (rec) rec.cleared = true; else realClear(h as ReturnType<typeof setInterval>) }) as unknown as typeof clearInterval
   globalThis.fetch = (async () => { calls++; return Response.json({ absent: true }) }) as unknown as typeof fetch
   let seen: unknown = 'unset'
   const Probe = () => { seen = useHandoffPanel('no-leader-session').panel; return null }
@@ -27,5 +31,9 @@ test('an absent panel (no leader) is not polled again and stays empty', async ()
   await act(async () => { await new Promise(r => setTimeout(r, 20)) })
   expect(calls).toBe(1)
   expect(seen).toBeNull()
+  // The poll interval is 5 s: capture it and fire it; an absent panel must have cleared the timer.
+  expect(intervals.filter(i => !i.cleared).length).toBe(0)
+  expect(intervals.length).toBe(1) // it WAS armed (5 s) and then cleared: a live timer would poll again
   await act(async () => { root.unmount() })
+  globalThis.setInterval = realSet; globalThis.clearInterval = realClear
 })
