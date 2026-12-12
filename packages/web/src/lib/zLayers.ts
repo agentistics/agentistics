@@ -51,3 +51,10 @@ export const DIALOG_FLOOR_Z = 350
 
 /** Menus opened from portalled popovers must remain above the popover surface itself. */
 export const SESSION_ROW_MENU_Z = 1300
+
+/**
+ * A portalled popover (a select list, a chip menu) opened from inside a dialog. Dialogs sit at 2000–10000,
+ * so a popover at 1200 opened BEHIND them (the "Create a task" Type/Status menus). Just under the
+ * magnifier layer (2147483200). `pages/settings/primitives.tsx` re-exports it.
+ */
+export const PORTALLED_POPOVER_Z = 2147483100

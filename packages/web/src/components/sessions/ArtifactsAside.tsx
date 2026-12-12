@@ -2324,7 +2324,7 @@ function SubagentActivity({ sessionId, row, pt, now, state, listed, onBack }: {
  * failing (`offerableScopes`), and a removal names the scope it is removing from, because that is
  * the exact inverse of the install and nothing else is.
  */
-function McpTab({ lang, list, error, assistant, cwd, onChanged }: {
+export function McpTab({ lang, list, error, assistant, cwd, onChanged }: {
   lang: 'pt' | 'en'
   list: McpListPayload | null
   error: string | null
@@ -2731,6 +2731,7 @@ function McpEditor({ entry, assistant, pt, busy, onCancel, onApply }: {
       <p style={{ margin: 0, fontSize: 10, lineHeight: 1.5, color: 'var(--text-tertiary)' }}>
         {replaceText(assistant, pt)}
       </p>
+      {refusal && <McpSaid tone="bad" text={refusal} />}
       <div style={{ display: 'flex', gap: 6 }}>
         <button className="ag-tap"
           onClick={() => onApply(draft)}

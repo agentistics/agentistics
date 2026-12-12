@@ -221,7 +221,12 @@ export default function ConnectProviderModal({ lang, start, onClose, onSaved, av
   const finish = async () => {
     if (!conn) return
     // "Use in" changed after the save: say it again, without a second test.
-    if (chosenUseIn.join(',') !== connUseIn && flow === 'provider' && method?.type !== 'oauth') {
+    if (chosenUseIn.join(',') !== connUseIn && flow === 'custom') {
+      const r = await hpPost<HpConnection>('/custom', {
+        name: cName.trim(), baseUrl: cUrl.trim(), id: conn.id, ...(cKey.trim() ? { key: { value: cKey.trim() } } : {}), models: extra, useIn: chosenUseIn, terminal,
+      })
+      if (r.ok) { onSaved(r.value); close(); return }
+    } else if (chosenUseIn.join(',') !== connUseIn && flow === 'provider' && method?.type !== 'oauth') {
       const r = await hpPost<HpConnection>('/connect', { providerId: chosen!.id, harness, methodId: method!.id, fields: fieldsPayload(), useIn: chosenUseIn, terminal, test: false })
       if (r.ok) { onSaved(r.value); close(); return }
     }
