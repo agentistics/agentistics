@@ -28,6 +28,12 @@ it — a restore knows what it is holding rather than inferring it from what it 
 `withMetrics()` before it is stored, so no surface can drop it by sending a list that omits it — a
 backup without it restores nothing.
 
+This layer also carries the task board (`tasks.json`) and every workspace book
+(`tasks.<workspaceId>.json`), its sync sidecar (`tasks.<workspaceId>.sync.json`, including the
+outbox), and copies set aside by a fresh adoption (`tasks.<workspaceId>.local-<date>.json`). These
+files can contain local held text that exists nowhere else. Pairing credentials remain excluded;
+after restoration, task surfaces use `tasks.json` until a matching pairing and adoption are present.
+
 **Sizes are MEASURED, never estimated**, per layer and per harness (`backup-size.ts`). The one
 exception is `repos`, which reports `null` — "known after a backup runs" — because its content
 (bundles, patches) does not exist anywhere on disk until `buildRepoManifest` shells out to git per

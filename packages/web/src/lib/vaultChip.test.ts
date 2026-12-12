@@ -14,6 +14,12 @@ describe(':vault chip', () => {
     expect(vaultChipLabel({ items: [sel.items[0]!], groups: [] }, true)).toBe('OpenAI')
     expect(vaultChipLabel({ items: [sel.items[0]!, sel.items[1]!], groups: [] }, false)).toBe('2 credentials')
   })
+  test('label: COFRE.M3 organization / workspace picks count as credentials; absent = as before', () => {
+    const r = { id: 'k', name: 'Stripe', place: 'org' as const, ref: 'vault://org.stripe' }
+    expect(vaultChipLabel({ items: [], groups: [], remote: [r] }, true)).toBe('Stripe')
+    expect(vaultChipLabel({ items: [sel.items[0]!], groups: [], remote: [r] }, false)).toBe('2 credentials')
+    expect(vaultChipLabel({ ...sel, remote: [] }, true)).toBe(vaultChipLabel(sel, true))
+  })
   test('apply replaces the trigger; choosing again edits the one chip; remove drops it', () => {
     const a = applyVaultChip('deploy with :vault', 18, sel, true)
     expect(a.text).toBe('deploy with 🔐«3 credenciais · grupo pelvie» ')

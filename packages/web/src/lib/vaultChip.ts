@@ -7,7 +7,11 @@
  * (ids) lives in the composer's state. On send the chip becomes the `vault://` REFERENCES the server
  * granted — never a value — and the briefing is appended. One chip per draft: choosing again edits it.
  */
-export interface VaultSelection { items: { id: string; name: string }[]; groups: { id: string; name: string }[] }
+export interface VaultSelection {
+  items: { id: string; name: string }[]; groups: { id: string; name: string }[]
+  /** COFRE.M3: organization / workspace keys (use only), granted through the Cloud. Absent = none (as before). */
+  remote?: { id: string; name: string; place: 'org' | 'ws'; ref: string }[]
+}
 
 export interface VaultGrantMessageRef { name: string; field: string; env: string }
 export interface VaultGrantMessage {
@@ -60,8 +64,9 @@ export const stripVaultTrigger = (q: string): string => q.replace(/:vault/gi, ''
 
 export function vaultChipLabel(sel: VaultSelection, pt: boolean): string {
   const parts: string[] = []
-  const n = sel.items.length
-  if (n === 1 && sel.groups.length === 0) parts.push(sel.items[0]!.name)
+  const remote = sel.remote ?? []
+  const n = sel.items.length + remote.length
+  if (n === 1 && sel.groups.length === 0) parts.push((sel.items[0] ?? remote[0])!.name)
   else if (n > 0) parts.push(pt ? `${n} ${n === 1 ? 'credencial' : 'credenciais'}` : `${n} credential${n === 1 ? '' : 's'}`)
   for (const g of sel.groups) parts.push(`${pt ? 'grupo' : 'group'} ${g.name}`)
   return parts.join(' · ').replace(/[«»\n]/g, ' ').slice(0, 80)

@@ -5,12 +5,25 @@ import { tmpdir } from 'os'
 import { dirname, join } from 'path'
 import { archiverFor, runBackup, walkSources } from './backup'
 import { decodeManifest, MANIFEST_NAME } from './manifest'
+import { planSources } from './backup-plan'
 
 let home = ''
 let dest = ''
 // `recordBackup` defaults to the real `~/.agentistics/backups.jsonl` — every `runBackup` call below
 // passes this instead, so running the suite never appends to the operator's own backup history.
 let records = ''
+
+test('the backup walks workspace books, sidecars and fresh-adoption copies', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'agentistics-workspace-backup-'))
+  try {
+    mkdirSync(join(root, '.agentistics'))
+    const names = ['tasks.ws_a.json', 'tasks.ws_a.sync.json', 'tasks.ws_a.local-2026-12-12.json']
+    for (const name of names) writeFileSync(join(root, '.agentistics', name), JSON.stringify({ marker: name }))
+    writeFileSync(join(root, '.agentistics/credential.sealed'), 'test-only-credential')
+    const walked = await walkSources(root, planSources({ layers: ['metrics'], harnesses: [] }))
+    expect(walked.files.map(f => f.rel).sort()).toEqual(names.map(n => `.agentistics/${n}`).sort())
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
 
 beforeAll(() => {
   home = mkdtempSync(join(tmpdir(), 'agentistics-home-'))

@@ -20,6 +20,19 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.261.0': {
+    features: [{
+      pt: 'A página do Cofre agora mostra as chaves da sua Organização e do seu Workspace (a conta online), ao lado das suas próprias (só uso: sem ver nem copiar o valor).',
+      en: 'The Vault page now shows the keys of your Organization and Workspace (your online account) next to your own (use only: no viewing or copying the value).',
+    }, {
+      pt: 'Você pode liberar essas chaves para uma sessão, e um agente pode pedir uma delas para você aprovar.',
+      en: 'You can release those keys to a session, and an agent can ask you for one to approve.',
+    }, {
+      pt: 'Neste computador, essas chaves precisam do seu cofre pessoal destravado; a página avisa quando for esse o caso.',
+      en: 'On this computer those keys need your personal vault unlocked; the page tells you when that is the case.',
+    }],
+    fixes: [],
+  },
   '2.260.0': {
     features: [],
     fixes: [{
