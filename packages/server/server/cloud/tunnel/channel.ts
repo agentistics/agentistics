@@ -40,6 +40,7 @@ export class ReplaySet {
 export class MachineChannel {
   private sendN = 0
   private lastRecv = -1
+  private opening = false
   private readonly born: number
   constructor(
     readonly ch: string,
@@ -67,14 +68,16 @@ export class MachineChannel {
 
   /** The plaintext, or null when the counter is not exactly the next or the box does not authenticate (→ `integrity`). */
   async open(n: number, box: string): Promise<Uint8Array | null> {
-    if (n !== this.lastRecv + 1) return null
+    // A second open while one is in flight fails closed: the counter cannot be checked twice against one value.
+    if (this.opening || n !== this.lastRecv + 1) return null
     const bytes = fromB64(box)
     if (!bytes || bytes.length < 16) return null
+    this.opening = true
     try {
       const plain = await this.backend.aesGcmDecrypt(this.kV2M, this.iv(n), this.aad('v2m', n), bytes.slice(0, -16), bytes.slice(-16))
       this.lastRecv = n
       return plain
-    } catch { return null }
+    } catch { return null } finally { this.opening = false }
   }
 }
 

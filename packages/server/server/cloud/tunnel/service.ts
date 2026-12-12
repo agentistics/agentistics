@@ -111,7 +111,9 @@ export class TunnelSupervisor {
       let me
       try { me = await mc.getMachine() } catch (err) {
         if (err instanceof PairingRequiredError) { this.halt(); this.last = { paired: true, cloudFlow: null, running: false, why: 'pairing_required' } }
-        return // the Cloud being unreachable keeps what is running; the next tick asks again
+        // The Cloud being unreachable keeps what is running; the next tick asks again. It is still paired.
+        this.last = { ...this.last, paired: true, running: this.client !== null }
+        return
       }
       if (!me.flows.remoteAccess) { this.halt(); this.last = { paired: true, cloudFlow: false, running: false, why: 'flow_off' }; return }
       const key = `${credential.cloudUrl}|${credential.machineId}`

@@ -82,6 +82,8 @@ interface Chan {
   acked: number
   waiting: (() => void)[]
   chain: Promise<void>
+  /** Receive order: frames are opened one after the other, or two arriving together race on the counter (§4.2). */
+  rx: Promise<void>
   idle: unknown
   dead: boolean
   open: Date
@@ -340,7 +342,7 @@ export class TunnelClient {
     } catch { return void this.put(conn, refuse(f.ch, 'not_approved')) }
     if (!r.ok) return void this.put(conn, refuse(f.ch, r.refuse))
     const label = this.d.label?.(r.viewerId) ?? r.viewerId
-    const x: Chan = { ch: f.ch, channel: r.channel, box: null as unknown as Box, viewerId: r.viewerId, sent: 0, acked: 0, waiting: [], chain: Promise.resolve(), idle: null, dead: false, open: new Date(this.now()) }
+    const x: Chan = { ch: f.ch, channel: r.channel, box: null as unknown as Box, viewerId: r.viewerId, sent: 0, acked: 0, waiting: [], chain: Promise.resolve(), rx: Promise.resolve(), idle: null, dead: false, open: new Date(this.now()) }
     const send = (message: Record<string, unknown>) => this.enqueue(conn, x, message)
     x.box = new Box({
       ...this.d.ports,
@@ -362,15 +364,22 @@ export class TunnelClient {
     x.idle = this.timer(() => this.endChannel(conn, x, 'idle', true), this.d.idleChannelMs ?? 15 * 60_000)
   }
 
-  private async onData(conn: Conn, f: { ch: string; n: number; box: string }): Promise<void> {
+  private onData(conn: Conn, f: { ch: string; n: number; box: string }): Promise<void> {
     const x = conn.chans.get(f.ch)
-    if (!x) return
-    const plain = await x.channel.open(f.n, f.box)
-    if (!plain) return this.endChannel(conn, x, 'integrity', true)
-    this.touch(conn, x)
-    this.put(conn, ack(f.ch, f.n))
-    void x.box.handle(plain)
-    if (x.channel.needsRekey) this.endChannel(conn, x, 'rekey', true)
+    if (!x) return Promise.resolve()
+    // One at a time per channel: the counter check and its advance must not interleave with the next frame's,
+    // or two frames arriving together break the channel and a frame replayed at once is acted on twice.
+    x.rx = x.rx.then(async () => {
+      if (x.dead || conn.closed) return
+      const plain = await x.channel.open(f.n, f.box)
+      if (x.dead || conn.closed) return
+      if (!plain) return this.endChannel(conn, x, 'integrity', true)
+      this.touch(conn, x)
+      this.put(conn, ack(f.ch, f.n))
+      void x.box.handle(plain)
+      if (x.channel.needsRekey) this.endChannel(conn, x, 'rekey', true)
+    }).catch(() => {})
+    return x.rx
   }
 
   /** Seal and send one message in order, never more than FLOW_WINDOW unacknowledged. */

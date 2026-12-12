@@ -129,7 +129,7 @@ d('the tunnel client against the real relay', () => {
     expect(Buffer.from(list.body as string, 'base64').toString()).toContain(MARKER)
     expect(m.localCalls).toEqual(['GET /api/fleet'])
 
-    const body = Buffer.from(JSON.stringify({ idempotencyKey: UUID, projectId: 'p1', harness: 'claude', prompt: 'do it' })).toString('base64')
+    const body = Buffer.from(JSON.stringify({ idempotencyKey: UUID, projectId: 'project-marker-7c1e', harness: 'claude', prompt: 'do it' })).toString('base64')
     const opened = await ask(v, ch, 'r2', { t: 'req', method: 'POST', path: SESSION_OPEN_PATH, body })
     expect(opened.status).toBe(201)
 
@@ -142,7 +142,7 @@ d('the tunnel client against the real relay', () => {
 
     // Everything the relay carried to or from the viewer: no plaintext, no path, no marker.
     const wire = v.socket.raw.join('\n')
-    for (const secret of [MARKER, '/api/fleet', 'rows', 'do it', 'p1']) expect(wire).not.toContain(secret)
+    for (const secret of [MARKER, '/api/fleet', '{"rows"', 'do it', 'project-marker-7c1e']) expect(wire).not.toContain(secret)
     expect(wire).toContain('"t":"data"')
     // Channel keys never crossed either (only the two sealed envelopes did).
     expect(wire).not.toContain('"eM"')
@@ -157,7 +157,7 @@ d('the tunnel client against the real relay', () => {
     const { ch, next } = await handshake(v, m.paired.machineId)
     await v.tv.finish(ch, next.hs)
     expect((await ask(v, ch, 'r1', { t: 'req', method: 'GET', path: '/api/fleet' })).status).toBe(200)
-    const body = Buffer.from(JSON.stringify({ idempotencyKey: UUID, projectId: 'p1', harness: 'claude' })).toString('base64')
+    const body = Buffer.from(JSON.stringify({ idempotencyKey: UUID, projectId: 'project-marker-7c1e', harness: 'claude' })).toString('base64')
     expect((await ask(v, ch, 'r2', { t: 'req', method: 'POST', path: SESSION_OPEN_PATH, body })).status).toBe(403)
     expect(m.opened).toHaveLength(0)
     await Bun.sleep(200)

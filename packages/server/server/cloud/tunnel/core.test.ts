@@ -157,6 +157,23 @@ describe('handshake (§4.1)', () => {
     expect(await r.channel.open(b.n, b.box)).not.toBeNull()
     void c
   })
+  test('QA: the same frame opened twice at once is accepted at most once', async () => {
+    const { viewer, deps } = await approved()
+    const r = await acceptHandshake(deps, CH, { viewerId: 'viewer-1', userId: OWNER }, (await viewer.hs1(CH)) as never)
+    if (!r.ok) throw new Error('hs')
+    await viewer.finish(CH, r.hs2)
+    const a = await viewer.seal(CH, { t: 'a' })
+    const got = await Promise.all([r.channel.open(a.n, a.box), r.channel.open(a.n, a.box)])
+    expect(got.filter((x) => x !== null)).toHaveLength(1)
+  })
+  test('QA: the machine and an independent viewer derive the same keys both ways (m2v opens on the viewer)', async () => {
+    const { viewer, deps } = await approved()
+    const r = await acceptHandshake(deps, CH, { viewerId: 'viewer-1', userId: OWNER }, (await viewer.hs1(CH)) as never)
+    if (!r.ok) throw new Error('hs')
+    expect(await viewer.finish(CH, r.hs2)).toBe(true)
+    const out = await r.channel.seal(new TextEncoder().encode(JSON.stringify({ t: 'res', id: 'x' })))
+    expect(await viewer.openBox(CH, out.n, out.box)).toEqual({ t: 'res', id: 'x' })
+  })
   test('the relay sees ciphertext only: the box does not contain the plaintext', async () => {
     const { viewer, deps } = await approved()
     const r = await acceptHandshake(deps, CH, { viewerId: 'viewer-1', userId: OWNER }, (await viewer.hs1(CH)) as never)
