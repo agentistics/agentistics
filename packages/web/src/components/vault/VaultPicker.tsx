@@ -37,6 +37,9 @@ const T = {
   count: { en: '{n} secret(s) in the group', pt: '{n} segredo(s) no grupo' },
   remote: { en: 'Organization and workspace · use only', pt: 'Organização e workspace · só uso' },
   remoteNote: { en: 'Granted with your Agentistics Cloud account confirmation; they do not need this vault unlocked.', pt: 'Liberadas com a confirmação da sua conta Agentistics Cloud; não precisam deste cofre destrancado.' },
+  // COFRE.M3 r2: this machine only reads the names; the grant itself is made in the Cloud (its step-up). Said
+  // BEFORE the pick, in the same words the composer uses if it is tried anyway (`grantInCloud`).
+  remoteNoteMachine: { en: 'Organization and workspace keys are granted in Agentistics Cloud, with your account confirmation. Nothing is granted from this computer.', pt: 'Chaves da organização e do workspace são concedidas na Agentistics Cloud, com a confirmação da sua conta. Nada é concedido deste computador.' },
   place_org: { en: 'Organization', pt: 'Organização' },
   place_ws: { en: 'Workspace', pt: 'Workspace' },
 } as const
@@ -88,7 +91,8 @@ export function VaultPicker({ lang, isMobile, initial, onConfirm, onClear, onClo
   // Empty (no Cloud login) = the picker is exactly as before.
   const [remote, setRemote] = useState<RemoteKey[]>([])
   const [pickR, setPickR] = useState<Set<string>>(() => new Set(initial?.remote?.map(r => r.id) ?? []))
-  useEffect(() => { void vaultPlacesSource().load().then(v => setRemote(v.state === 'ready' ? v.keys : [])).catch(() => setRemote([])) }, [])
+  const [remoteSource, setRemoteSource] = useState<'cloud' | 'machine'>('machine')
+  useEffect(() => { void vaultPlacesSource().load().then(v => { setRemote(v.state === 'ready' ? v.keys : []); setRemoteSource(v.source) }).catch(() => setRemote([])) }, [])
 
   const load = async () => {
     const v = await loadVault()
@@ -152,7 +156,7 @@ export function VaultPicker({ lang, isMobile, initial, onConfirm, onClear, onClo
       {remote.length > 0 && (
         <div data-vault-picker-remote>
           <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.06em', margin: '12px 0 2px' }}>{t('remote', lang)}</div>
-          <div style={{ fontSize: 11.5, color: 'var(--text-tertiary)', lineHeight: 1.5, marginBottom: 2 }}>{t('remoteNote', lang)}</div>
+          <div data-vault-picker-remote-note={remoteSource} style={{ fontSize: 11.5, color: 'var(--text-tertiary)', lineHeight: 1.5, marginBottom: 2 }}>{t(remoteSource === 'machine' ? 'remoteNoteMachine' : 'remoteNote', lang)}</div>
           {remote.filter(r => !q || r.name.toLowerCase().includes(q.toLowerCase())).map(r => (
             <div key={r.id} style={row} onClick={() => toggle(pickR, r.id, setPickR)}>
               <Checkbox checked={pickR.has(r.id)} onChange={() => toggle(pickR, r.id, setPickR)} label="" ariaLabel={r.name} />

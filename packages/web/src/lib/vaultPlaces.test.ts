@@ -1,7 +1,7 @@
 // COFRE.M3 — the organization and workspace places, driven by a FAKE Cloud (the browser routes of the design's §9).
 import { describe, expect, test } from 'bun:test'
 import {
-  NO_PLACES, cloudSource, filterRemote, grantWithPlaces, machineSource, mayCreate, placeOfRef, releasedTo, remoteOffers,
+  NO_PLACES, cloudSource, filterRemote, grantWithPlaces, groupOffer, keysInGroup, machineSource, mayCreate, placeOfRef, releasedTo, remoteOffers,
   type HeldRemote, type PersonalGrant, type RemoteKey, type VaultPlacesSource,
 } from './vaultPlaces'
 
@@ -167,6 +167,60 @@ describe('writes on the cloud source', () => {
   })
 })
 
+describe('organization groups', () => {
+  test('create, rename and delete hit the §9 group routes, with the account step-up raised once', async () => {
+    const fc = fakeCloud({ permissions: OWNER, stepUpFirst: true })
+    let ups = 0
+    const src = cloudSource({ machineId: 'm1', base: 'https://c', fetch: fc.fetchImpl, stepUp: async () => { ups++; return true } })
+    const { withAccountStepUp } = await import('./vaultPlaces')
+    expect((await withAccountStepUp(src, () => src.createGroup('Payments'))).ok).toBe(true)
+    expect((await src.renameGroup('g 1', 'Pay')).ok).toBe(true)
+    expect((await src.deleteGroup('g1')).ok).toBe(true)
+    expect(ups).toBe(1)
+    const writes = fc.calls.filter(c => c.method !== 'GET').map(c => [c.method, c.path, c.body])
+    expect(writes).toEqual([
+      ['POST', '/v1/org/vault/groups', { name: 'Payments' }],
+      ['POST', '/v1/org/vault/groups', { name: 'Payments' }],
+      ['PATCH', '/v1/org/vault/groups/g%201', { name: 'Pay' }],
+      ['DELETE', '/v1/org/vault/groups/g1', undefined],
+    ])
+  })
+  test('release by group sends subject group, one per workspace', async () => {
+    const fc = fakeCloud({ permissions: OWNER })
+    const src = cloudSource({ machineId: 'm1', base: 'https://c', fetch: fc.fetchImpl })
+    expect((await src.release({ subject: { type: 'group', id: 'g1' }, workspaceIds: ['w1', 'w2'], expiresAt: null })).ok).toBe(true)
+    expect(fc.calls.filter(c => c.path === '/v1/org/vault/releases').map(c => c.body.subject)).toEqual([{ type: 'group', id: 'g1' }, { type: 'group', id: 'g1' }])
+  })
+  test('a Cloud 403 on a group write is said as the role, never as done', async () => {
+    const src = cloudSource({ machineId: 'm1', base: 'https://c', fetch: (async () => new Response(JSON.stringify({ error: 'forbidden' }), { status: 403 })) as unknown as typeof fetch })
+    expect(await src.createGroup('x')).toEqual({ ok: false, code: 'forbidden', confirmUrl: null })
+  })
+  test('groupOffer reads the Cloud answer: manage for create/rename/delete, release for release; null offers nothing', () => {
+    const owner = { wsCreate: true, use: true, orgManage: true, orgRelease: true }
+    const admin = { wsCreate: true, use: true, orgManage: false, orgRelease: false }
+    for (const a of ['create', 'rename', 'delete', 'release'] as const) {
+      expect(groupOffer(a, owner, 'cloud').enabled).toBe(true)
+      expect(groupOffer(a, admin, 'cloud')).toMatchObject({ enabled: false, why: 'owner-only' })
+      expect(groupOffer(a, { ...owner, orgManage: null, orgRelease: null }, 'cloud')).toMatchObject({ enabled: false, why: 'in-cloud' })
+      expect(groupOffer(a, owner, 'machine')).toMatchObject({ enabled: false, why: 'in-cloud' })
+    }
+    expect(groupOffer('release', { ...owner, orgRelease: false }, 'cloud').enabled).toBe(false)
+    expect(groupOffer('create', { ...owner, orgRelease: false }, 'cloud').enabled).toBe(true)
+  })
+  test('the machine answers in_cloud for every group write', async () => {
+    const src = machineSource(async () => ({ ok: true, state: 'cloud', cloudUrl: 'https://cloud.test', keys: [] }) as any)
+    await src.load()
+    for (const r of [await src.createGroup('a'), await src.renameGroup('g', 'b'), await src.deleteGroup('g')]) expect(r).toEqual({ ok: false, code: 'in_cloud', confirmUrl: 'https://cloud.test/app/vault' })
+  })
+  test('keysInGroup and releasedTo(group)', async () => {
+    const src = cloudSource({ machineId: 'm1', base: 'https://c', fetch: fakeCloud({ permissions: OWNER }).fetchImpl })
+    const v = await src.load()
+    expect(keysInGroup(v.keys, 'g1')).toBe(1)
+    expect(releasedTo({ groups: [], workspaces: [], releases: [{ id: 'r', subject: { type: 'group', id: 'g1' }, workspaceId: 'w1', expiresAt: null }] }, 'g1', 'group')).toEqual(['w1'])
+    expect(releasedTo({ groups: [], workspaces: [], releases: [{ id: 'r', subject: { type: 'group', id: 'g1' }, workspaceId: 'w1', expiresAt: null }] }, 'g1')).toEqual([])
+  })
+})
+
 describe('machine source', () => {
   test('lists names; every write answers in_cloud with the Cloud vault URL', async () => {
     const src = machineSource(async () => ({ ok: true, state: 'cloud', cloudUrl: 'https://cloud.test/', keys: [{ id: 'k1', place: 'org', name: 'X', ref: 'vault://org.X', kind: 'api-key' }] }) as any)
@@ -226,5 +280,16 @@ describe('grant §6 with B7', () => {
     const out = await grantWithPlaces({ sessionId: 's', remote: [{ id: 'k', name: 'K', place: 'ws', ref: 'vault://ws.K' }], source: src, personal: r.personal, held: async () => null })
     expect(out.ok).toBe(false)
     expect(r.sent).toEqual([])
+  })
+  test('in_cloud is said in words that name Agentistics Cloud (pt and en), never the generic line', async () => {
+    for (const lang of ['en', 'pt'] as const) {
+      const r = recorder()
+      const src: VaultPlacesSource = machineSource(async () => ({ ok: true, state: 'cloud', keys: [] }) as any)
+      await src.load()
+      const out = await grantWithPlaces({ sessionId: 's', lang, remote: [{ id: 'k', name: 'K', place: 'org', ref: 'vault://org.K' }], source: src, personal: r.personal, held: async () => null })
+      expect(out).toMatchObject({ ok: false, code: 'in_cloud', status: 409 })
+      expect((out as { sentence: string }).sentence).toContain('Agentistics Cloud')
+      expect((out as { sentence: string }).sentence).toContain(lang === 'pt' ? 'Nada foi concedido' : 'Nothing was granted')
+    }
   })
 })

@@ -304,6 +304,12 @@ export const PERSONAL_TEXT = {
   createRemoteNote: { en: 'Always use only: sessions use it, nobody sees or copies it.', pt: 'Sempre só uso: as sessões usam, ninguém vê nem copia.' },
   changeValueTitle: { en: 'New value for “{name}”', pt: 'Novo valor para “{name}”' },
   deleteRemoteMsg: { en: 'Sessions stop getting “{name}”. What already went out is listed under Change now.', pt: 'As sessões deixam de receber “{name}”. O que já saiu aparece em Trocar agora.' },
+  orgGroups: { en: 'Organization groups', pt: 'Grupos da organização' },
+  orgGroupsNone: { en: 'No organization groups yet.', pt: 'Nenhum grupo da organização ainda.' },
+  orgGroupKeys: { en: '{n} key(s)', pt: '{n} chave(s)' },
+  orgGroupRelease: { en: 'Release', pt: 'Liberar' },
+  deleteOrgGroupMsg: { en: 'The keys of “{name}” are kept and leave the group. Workspaces that got them through this group stop getting them; what already went out is listed under Change now.', pt: 'As chaves de “{name}” são mantidas e saem do grupo. Os workspaces que as recebiam por este grupo deixam de receber; o que já saiu aparece em Trocar agora.' },
+  grantInCloud: { en: 'Organization and workspace keys are granted in Agentistics Cloud, with your account confirmation. Nothing was granted.', pt: 'Chaves da organização e do workspace são concedidas na Agentistics Cloud, com a confirmação da sua conta. Nada foi concedido.' },
 
 } as const satisfies Record<string, Pair>
 

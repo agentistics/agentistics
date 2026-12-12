@@ -54,7 +54,7 @@ import { VaultFlowHost, useVaultControls } from './vault/useVaultControls'
 import { DevicesArea, MethodsArea, SettingsArea, type Gated } from './vault/VaultAreas'
 import { AreaHead, InfoBlocks, LearnMore, Pill, Rows, Sheet, TextButton, TextField, VaultRow, hotBtn, iconBtn, pageBtn } from './vault/vaultUi'
 import { useEscapeOwner } from '../lib/overlayStack'
-import { LockedPlaces, NewRemoteButton, PlaceFilterField, RemoteRows, RotateNotice, useVaultPlaces, type VaultPlaces } from './vault/VaultPlaces'
+import { LockedPlaces, NewRemoteButton, OrgGroupsLink, PlaceFilterField, RemoteRows, RotateNotice, useVaultPlaces, type VaultPlaces } from './vault/VaultPlaces'
 import { filterRemote, type PlaceFilter } from '../lib/vaultPlaces'
 
 type Lang = 'en' | 'pt'
@@ -393,6 +393,7 @@ export function SecretsArea({ lang, isMobile, personal, pending, onFlash, places
         <span>{t('countLine', { n: mineCount + systemItems.length, s: systemItems.length })}</span>
         <span aria-hidden>·</span>
         <TextButton onClick={() => setGroupsOpen(true)}>{t('manageGroups')}</TextButton>
+        {places && places.view.state === 'ready' && <><span aria-hidden>·</span><OrgGroupsLink lang={lang} isMobile={isMobile} places={places} onFlash={onFlash} /></>}
         <span aria-hidden>·</span>
         <TextButton pressed={filter.trash} onClick={() => setFilter(f => ({ ...f, trash: !f.trash }))}>{t('trash')} ({trashCount})</TextButton>
         <span aria-hidden>·</span>

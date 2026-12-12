@@ -8,17 +8,17 @@
  * With no Cloud login (`places.state === 'none'`) NOTHING here renders: the page is exactly as before.
  */
 import { useCallback, useEffect, useState } from 'react'
-import { Building2, ExternalLink, FolderKanban, KeyRound, Lock, Plus, Replace, Send, Trash2 } from 'lucide-react'
+import { Building2, ExternalLink, FolderKanban, FolderPlus, KeyRound, Lock, Plus, Replace, Send, Trash2 } from 'lucide-react'
 import { BandOverflowMenu, type BandOverflowEntry } from '../../components/sessions/bandControls'
 import { Field, inputStyle } from '../../components/sessions/formBits'
-import { Checkbox, ConfirmModal, DialogActions, Select, dialogButtonStyle } from '../settings/primitives'
+import { Checkbox, ConfirmModal, DialogActions, FieldInput, Select, dialogButtonStyle } from '../settings/primitives'
 import { Err } from '../../components/dialogStyles'
 import { pt_, type PKey } from '../../lib/personalText'
 import {
-  NO_PLACES, REMOTE_KINDS, filterRemote, mayCreate, releasedTo, remoteOffers, vaultPlacesSource, withAccountStepUp,
+  NO_PLACES, REMOTE_KINDS, filterRemote, groupOffer, keysInGroup, mayCreate, releasedTo, remoteOffers, vaultPlacesSource, withAccountStepUp,
   type PlaceAct, type PlaceFilter, type PlacesView, type RemoteAction, type RemoteKey, type RemoteKind, type RemotePlace, type RemoteWhyNot, type RotateItem, type VaultPlacesSource,
 } from '../../lib/vaultPlaces'
-import { Pill, Rows, Sheet, TextField, VaultRow, fieldInput, hotBtn, pageBtn } from './vaultUi'
+import { Pill, Rows, Sheet, TextButton, TextField, VaultRow, fieldInput, hotBtn, pageBtn } from './vaultUi'
 
 type Lang = 'en' | 'pt'
 
@@ -166,17 +166,18 @@ export function RemoteRows({ lang, isMobile, places, filter, onFlash }: {
   return (
     <>
       {rows.map(k => <RemoteKeyRow key={`${k.place}-${k.id}`} k={k} lang={lang} isMobile={isMobile} places={places} onAct={onAct} />)}
-      {acting?.a === 'release' && <ReleaseSheet lang={lang} isMobile={isMobile} k={acting.k} places={places} onClose={() => setActing(null)} onFlash={onFlash} />}
+      {acting?.a === 'release' && <ReleaseSheet lang={lang} isMobile={isMobile} subject={{ type: 'key', id: acting.k.id, name: acting.k.name }} places={places} onClose={() => setActing(null)} onFlash={onFlash} />}
       {acting?.a === 'change' && <ValueSheet lang={lang} isMobile={isMobile} k={acting.k} places={places} onClose={() => setActing(null)} onFlash={onFlash} />}
       {acting?.a === 'delete' && <DeleteRemote lang={lang} k={acting.k} places={places} onClose={() => setActing(null)} onFlash={onFlash} />}
     </>
   )
 }
 
-/** §5: release a key to one or more workspaces, with an optional validity. Only what is ticked is sent. */
-function ReleaseSheet({ lang, isMobile, k, places, onClose, onFlash }: { lang: Lang; isMobile: boolean; k: RemoteKey; places: VaultPlaces; onClose: () => void; onFlash: (s: string) => void }) {
+type ReleaseSubject = { type: 'key' | 'group'; id: string; name: string }
+/** §5: release a key or a group to one or more workspaces, with an optional validity. Only what is ticked is sent. */
+function ReleaseSheet({ lang, isMobile, subject, places, onClose, onFlash }: { lang: Lang; isMobile: boolean; subject: ReleaseSubject; places: VaultPlaces; onClose: () => void; onFlash: (s: string) => void }) {
   const t = (key: PKey, v?: Record<string, string | number>) => pt_(key, lang, v)
-  const already = new Set(releasedTo(places.view.org, k.id))
+  const already = new Set(releasedTo(places.view.org, subject.id, subject.type))
   const [pick, setPick] = useState<Set<string>>(new Set())
   const [until, setUntil] = useState('')
   const [err, setErr] = useState<string | null>(null)
@@ -184,13 +185,13 @@ function ReleaseSheet({ lang, isMobile, k, places, onClose, onFlash }: { lang: L
   const go = async () => {
     setBusy(true)
     const expiresAt = until ? new Date(`${until}T23:59:59`).toISOString() : null
-    const r = await withAccountStepUp(places.source, () => places.source.release({ subject: { type: 'key', id: k.id }, workspaceIds: [...pick], expiresAt }))
+    const r = await withAccountStepUp(places.source, () => places.source.release({ subject: { type: subject.type, id: subject.id }, workspaceIds: [...pick], expiresAt }))
     setBusy(false)
     if (!r.ok) { setErr(actSentence(r, lang)); return }
     onClose(); onFlash(t('releaseDo', { n: pick.size })); void places.reload()
   }
   return (
-    <Sheet closeLabel={t('close')} isMobile={isMobile} title={t('releaseTitle', { name: k.name })} onClose={onClose}
+    <Sheet closeLabel={t('close')} isMobile={isMobile} title={t('releaseTitle', { name: subject.name })} onClose={onClose}
       footer={<DialogActions>
         <button type="button" onClick={onClose} style={dialogButtonStyle('secondary', isMobile)}>{t('cancel')}</button>
         <button type="button" data-vault-release-do disabled={busy || pick.size === 0} onClick={() => { void go() }} style={dialogButtonStyle('primary', isMobile, busy || pick.size === 0)}>{t('releaseDo', { n: pick.size })}</button>
@@ -308,6 +309,96 @@ export function NewRemoteButton({ lang, isMobile, place, places, onFlash, grow }
 }
 
 /**
+ * "Organization groups" — the link beside "Manage groups" in the list's foot. It opens the same kind of sheet the
+ * personal groups use. On the machine, where only names come down, it opens the Cloud's page instead.
+ */
+export function OrgGroupsLink({ lang, isMobile, places, onFlash }: { lang: Lang; isMobile: boolean; places: VaultPlaces; onFlash: (s: string) => void }) {
+  const t = (k: PKey) => pt_(k, lang)
+  const [open, setOpen] = useState(false)
+  if (places.view.state !== 'ready') return null
+  const onClick = () => {
+    if (places.view.source === 'machine' || !places.view.org) { if (places.view.cloudUrl) openCloud(places.view.cloudUrl); else onFlash(t('remoteInCloud')); return }
+    setOpen(true)
+  }
+  return (
+    <>
+      <span data-vault-org-groups-link style={{ display: 'contents' }}><TextButton onClick={onClick}>{t('orgGroups')}</TextButton></span>
+      {open && <OrgGroupsSheet lang={lang} isMobile={isMobile} places={places} onClose={() => setOpen(false)} onFlash={onFlash} />}
+    </>
+  )
+}
+
+/**
+ * §2/§5: create, rename and delete organization groups, and release a group to workspaces. The same shapes as the
+ * personal groups dialog (Sheet, FieldInput, row buttons); every button is the Cloud's answer (`groupOffer`) — an
+ * action the role cannot take stays visible, disabled, with its reason. Deleting asks first (ConfirmModal).
+ */
+export function OrgGroupsSheet({ lang, isMobile, places, onClose, onFlash }: { lang: Lang; isMobile: boolean; places: VaultPlaces; onClose: () => void; onFlash: (s: string) => void }) {
+  const t = (k: PKey, v?: Record<string, string | number>) => pt_(k, lang, v)
+  const [name, setName] = useState('')
+  const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null)
+  const [deleting, setDeleting] = useState<{ id: string; name: string } | null>(null)
+  const [releasing, setReleasing] = useState<{ id: string; name: string } | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const { can, source } = places.view
+  const groups = places.view.org?.groups ?? []
+  const offer = (a: 'create' | 'rename' | 'delete' | 'release') => groupOffer(a, can, source)
+  const run = async (fn: () => Promise<PlaceAct>) => {
+    setError(null)
+    const r = await withAccountStepUp(places.source, fn)
+    if (!r.ok) { setError(actSentence(r, lang)); return false }
+    void places.reload(); return true
+  }
+  const small = (kind: 'secondary' | 'primary' | 'danger', disabled = false): React.CSSProperties => ({ ...dialogButtonStyle(kind, isMobile, disabled), width: undefined, ...(kind === 'danger' ? { background: 'transparent', color: disabled ? undefined : '#ef4444' } : null) })
+  const why = (a: 'create' | 'rename' | 'delete' | 'release') => { const o = offer(a); return o.why ? whyText(o.why, lang) : undefined }
+  const create = offer('create')
+  return (
+    <Sheet closeLabel={t('close')} isMobile={isMobile} title={t('orgGroups')} onClose={onClose}
+      footer={<DialogActions><button type="button" onClick={onClose} style={dialogButtonStyle('secondary', isMobile)}>{t('close')}</button></DialogActions>}>
+      <div data-vault-org-groups>
+        <form onSubmit={e => { e.preventDefault(); if (create.enabled && name.trim()) void run(() => places.source.createGroup(name.trim())).then(ok => { if (ok) { setName(''); onFlash(t('newGroup')) } }) }}
+          style={{ display: 'flex', gap: 8, alignItems: 'flex-end', marginBottom: 6, flexDirection: isMobile ? 'column' : 'row' }}>
+          <div style={{ flex: 1, minWidth: 0, width: isMobile ? '100%' : undefined }}>
+            <FieldInput label={t('groupName')} value={name} onChange={setName} maxLength={120} disabled={!create.enabled} />
+          </div>
+          <button type="submit" data-vault-org-group-create disabled={!create.enabled || !name.trim()} title={why('create')}
+            style={{ ...dialogButtonStyle('primary', isMobile, !create.enabled || !name.trim()), marginBottom: 14 }}>
+            {create.enabled ? <FolderPlus size={14} /> : <Lock size={14} />} {t('newGroup')}
+          </button>
+        </form>
+        {!create.enabled && <div style={{ fontSize: 12, color: 'var(--text-tertiary)', marginBottom: 8 }}>{why('create')}</div>}
+        {groups.length === 0 && <div style={{ fontSize: 13, color: 'var(--text-tertiary)', padding: '10px 0' }}>{t('orgGroupsNone')}</div>}
+        {groups.map(g => (
+          <div key={g.id} data-vault-org-group={g.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 0', borderTop: '1px solid var(--border)', flexWrap: 'wrap' }}>
+            {renaming?.id === g.id
+              ? <div style={{ flex: 1, minWidth: 160 }}><FieldInput label={t('rename')} value={renaming.name} onChange={v => setRenaming({ id: g.id, name: v })} autoFocus /></div>
+              : <span style={{ fontSize: 13, fontWeight: 600, flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{g.name} <span style={{ fontWeight: 400, fontSize: 12, color: 'var(--text-tertiary)' }}>· {t('orgGroupKeys', { n: keysInGroup(places.view.keys, g.id) })}</span></span>}
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {renaming?.id === g.id
+                ? <button type="button" disabled={!renaming.name.trim()} onClick={() => { void run(() => places.source.renameGroup(g.id, renaming.name.trim())).then(ok => { if (ok) setRenaming(null) }) }} style={small('primary', !renaming.name.trim())}>{t('save')}</button>
+                : <button type="button" data-vault-org-group-rename disabled={!offer('rename').enabled} title={why('rename')} onClick={() => setRenaming({ id: g.id, name: g.name })} style={small('secondary', !offer('rename').enabled)}>{t('rename')}</button>}
+              <button type="button" data-vault-org-group-release disabled={!offer('release').enabled} title={why('release')} onClick={() => setReleasing(g)} style={small('secondary', !offer('release').enabled)}>
+                <Send size={13} /> {t('orgGroupRelease')}
+              </button>
+              <button type="button" data-vault-org-group-delete disabled={!offer('delete').enabled} title={why('delete')} onClick={() => setDeleting(g)} style={small('danger', !offer('delete').enabled)}>{t('deleteGroup')}</button>
+            </div>
+          </div>
+        ))}
+        {groups.length > 0 && (!offer('rename').enabled || !offer('release').enabled) && (
+          <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 6 }}>{why('rename') ?? why('release')}</div>
+        )}
+        {error && <Err text={error} />}
+      </div>
+      {deleting && (
+        <ConfirmModal open title={t('deleteGroup')} message={t('deleteOrgGroupMsg', { name: deleting.name })} confirmLabel={t('deleteGroup')} cancelLabel={t('cancel')}
+          onCancel={() => setDeleting(null)} onConfirm={() => { const g = deleting; setDeleting(null); void run(() => places.source.deleteGroup(g.id)).then(ok => { if (ok) onFlash(t('deleteGroup')) }) }} />
+      )}
+      {releasing && <ReleaseSheet lang={lang} isMobile={isMobile} subject={{ type: 'group', id: releasing.id, name: releasing.name }} places={places} onClose={() => setReleasing(null)} onFlash={onFlash} />}
+    </Sheet>
+  )
+}
+
+/**
  * The page while the PERSONAL vault is locked (r3): the safe stays as it is above this, and the organization and
  * workspace keys — which do not need it — are listed below it, with their own filter and "Trocar agora".
  */
@@ -332,6 +423,7 @@ export function LockedPlaces({ lang, isMobile, places, onFlash }: { lang: Lang; 
           </div>
           {rows.length === 0 ? <div style={{ fontSize: 13, color: 'var(--text-tertiary)', padding: '12px 0' }}>{t('remoteNone')}</div>
             : <Rows><RemoteRows lang={lang} isMobile={isMobile} places={places} filter={{ place, q, kind: 'all' }} onFlash={onFlash} /></Rows>}
+          <div style={{ marginTop: 12, fontSize: 12, color: 'var(--text-secondary)' }}><OrgGroupsLink lang={lang} isMobile={isMobile} places={places} onFlash={onFlash} /></div>
         </>
       )}
     </section>

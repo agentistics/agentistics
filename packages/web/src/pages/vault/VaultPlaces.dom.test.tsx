@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { installWindowStub, type WindowStub } from '../../lib/windowStub.testutil'
 import { SecretsArea } from '../VaultPage'
-import { LockedPlaces, RemoteRows, type VaultPlaces } from './VaultPlaces'
+import { LockedPlaces, OrgGroupsLink, OrgGroupsSheet, RemoteRows, type VaultPlaces } from './VaultPlaces'
 import { NO_PLACES, type PlacesView, type RemoteKey, type VaultPlacesSource } from '../../lib/vaultPlaces'
 import { renderSecretsNoLogin } from './secretsNoLogin.testutil'
 
@@ -67,5 +67,44 @@ describe('personal vault locked', () => {
     const html = renderToStaticMarkup(<LockedPlaces lang="en" isMobile={false} places={places} onFlash={() => {}} />)
     expect(html).toContain('data-vault-locked-places')
     expect(html).toContain('KEY_9')
+  })
+})
+
+describe('organization groups', () => {
+  const org = { groups: [{ id: 'g1', name: 'Payments' }], releases: [], workspaces: [{ id: 'w1', name: 'Core', people: 3 }] }
+  const keys = [{ ...key('5', 'org'), groupId: 'g1' }, key('6', 'org')]
+  const sheet = (can: PlacesView['can'], source: 'cloud' | 'machine' = 'cloud') =>
+    renderToStaticMarkup(<OrgGroupsSheet lang="en" isMobile={false} places={placesOf({ keys, org, can, source })} onClose={() => {}} onFlash={() => {}} />)
+  const btn = (html: string, attr: string) => html.match(new RegExp('<button[^>]*' + attr + '[^>]*>'))?.[0] ?? ''
+
+  test('an Owner gets create, rename, release and delete enabled, and the key count', () => {
+    const html = sheet({ wsCreate: true, use: true, orgManage: true, orgRelease: true })
+    expect(html).toContain('Payments')
+    expect(html).toContain('1 key(s)')
+    for (const a of ['data-vault-org-group-rename', 'data-vault-org-group-release', 'data-vault-org-group-delete']) expect(btn(html, a)).not.toContain('disabled')
+  })
+  test('an org Admin sees the groups, every write disabled with the Owners-only reason', () => {
+    const html = sheet({ wsCreate: true, use: true, orgManage: false, orgRelease: false })
+    expect(html).toContain('Payments')
+    for (const a of ['data-vault-org-group-create', 'data-vault-org-group-rename', 'data-vault-org-group-release', 'data-vault-org-group-delete']) {
+      expect(btn(html, a)).toContain('disabled')
+      expect(btn(html, a)).toContain('Only the organization’s Owners do this')
+    }
+  })
+  test('manage without release: rename/delete on, release off', () => {
+    const html = sheet({ wsCreate: true, use: true, orgManage: true, orgRelease: false })
+    expect(btn(html, 'data-vault-org-group-rename')).not.toContain('disabled')
+    expect(btn(html, 'data-vault-org-group-release')).toContain('disabled')
+  })
+  test('an unanswered role offers nothing (no client-side guess)', () => {
+    const html = sheet({ wsCreate: null, use: null, orgManage: null, orgRelease: null })
+    for (const a of ['data-vault-org-group-create', 'data-vault-org-group-rename', 'data-vault-org-group-release', 'data-vault-org-group-delete']) expect(btn(html, a)).toContain('disabled')
+  })
+  test('the link is absent without places and present in the list foot with them', () => {
+    expect(renderToStaticMarkup(<OrgGroupsLink lang="en" isMobile={false} places={{ view: NO_PLACES, reload: async () => {}, source: {} as VaultPlacesSource }} onFlash={() => {}} />)).toBe('')
+    const personal = { items: [], setItems: () => {}, groups: [], setGroups: () => {}, systemItems: [], gated: async () => ({ ok: false }), load: async () => {} } as any
+    const html = renderToStaticMarkup(<SecretsArea lang="pt" isMobile={false} personal={personal} pending={0} onFlash={() => {}} places={placesOf({ keys, org })} />)
+    expect(html).toContain('data-vault-org-groups-link')
+    expect(html).toContain('Grupos da organização')
   })
 })

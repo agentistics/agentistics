@@ -16,6 +16,7 @@
  */
 import { vaultGet, vaultPost, type Reply } from './vaultApi'
 import { grantSession, listGrantRecords, type GrantAnswer } from './vaultPersonal'
+import { pt_ } from './personalText'
 
 export type RemotePlace = 'org' | 'ws'
 export type Place = 'personal' | RemotePlace
@@ -77,6 +78,10 @@ export interface VaultPlacesSource {
   release(input: { subject: { type: 'key' | 'group'; id: string }; workspaceIds: string[]; expiresAt: string | null }): Promise<PlaceAct>
   unrelease(releaseId: string): Promise<PlaceAct>
   dismissRotate(id: string, reason: string): Promise<PlaceAct>
+  /** §2/§9: organization groups (Owners only, step-up). Deleting one asks first and opens "Change now" items. */
+  createGroup(name: string): Promise<PlaceAct>
+  renameGroup(id: string, name: string): Promise<PlaceAct>
+  deleteGroup(id: string): Promise<PlaceAct>
   /** §6: the grant is CREATED in the Cloud, under the account's step-up, for this machine and this local session. */
   createGrant(input: { sessionId: string; keyIds: string[] }): Promise<PlaceAct<{ grantId: string }>>
   /** The account's step-up, when this source can raise it (the Cloud's own page). */
@@ -123,9 +128,23 @@ export function mayCreate(place: RemotePlace, can: PlacesCan, source: 'cloud' | 
   return { action: 'change', enabled: allowed, why: allowed ? null : place === 'org' ? 'owner-only' : 'role' }
 }
 
-/** The workspaces a key is ALREADY released to (directly). */
-export const releasedTo = (org: OrgFacts | null, keyId: string): string[] =>
-  (org?.releases ?? []).filter(r => r.subject.type === 'key' && r.subject.id === keyId).map(r => r.workspaceId)
+/** The workspaces a key or a group is ALREADY released to (directly). */
+export const releasedTo = (org: OrgFacts | null, subjectId: string, type: 'key' | 'group' = 'key'): string[] =>
+  (org?.releases ?? []).filter(r => r.subject.type === type && r.subject.id === subjectId).map(r => r.workspaceId)
+
+export type GroupAction = 'create' | 'rename' | 'delete' | 'release'
+/**
+ * §2 table, organization groups: create/rename/delete are `vault.org.manage` and release is `vault.org.release`
+ * (Owners only, both). Read from the Cloud's answer like every other row; on the machine, or unanswered, "in the Cloud".
+ */
+export function groupOffer(action: GroupAction, can: PlacesCan, source: 'cloud' | 'machine'): RemoteOffer {
+  const allowed = action === 'release' ? can.orgRelease : can.orgManage
+  const as: RemoteAction = action === 'release' ? 'release' : action === 'delete' ? 'delete' : 'change'
+  if (source === 'machine' || allowed === null) return { action: as, enabled: false, why: 'in-cloud' }
+  return { action: as, enabled: allowed, why: allowed ? null : 'owner-only' }
+}
+/** How many organization keys a group holds (as the list shows them). */
+export const keysInGroup = (keys: readonly RemoteKey[], groupId: string): number => keys.filter(k => k.place === 'org' && k.groupId === groupId).length
 
 /** A Cloud failure → the page's one shape. 403 `stepup_required` (browser) and 401 `stepup_required` (person token) alike. */
 export function placeFailOf(status: number, error: unknown, confirmUrl: string | null): PlaceFail {
@@ -157,6 +176,7 @@ export function machineSource(get: (path: string) => Promise<Reply<PlacesWire>> 
       return { ...NO_PLACES, state: 'ready', source: 'machine', keys, cloudUrl: url }
     },
     createKey: inCloud, changeValue: inCloud, deleteKey: inCloud, release: inCloud, unrelease: inCloud, dismissRotate: inCloud,
+    createGroup: inCloud, renameGroup: inCloud, deleteGroup: inCloud,
     createGrant: inCloud,
   }
 }
@@ -239,6 +259,9 @@ export function cloudSource(opts: { base?: string; machineId: string; fetch?: ty
     },
     unrelease: id => done('DELETE', `/v1/org/vault/releases/${encodeURIComponent(id)}`),
     dismissRotate: (id, reason) => done('POST', `/v1/vault/rotate/${encodeURIComponent(id)}/dismiss`, { reason }),
+    createGroup: name => done('POST', '/v1/org/vault/groups', { name }),
+    renameGroup: (id, name) => done('PATCH', `/v1/org/vault/groups/${encodeURIComponent(id)}`, { name }),
+    deleteGroup: id => done('DELETE', `/v1/org/vault/groups/${encodeURIComponent(id)}`),
     createGrant: input => act('POST', '/v1/vault/grants', { sessionId: input.sessionId, machineId: opts.machineId, keyIds: input.keyIds },
       j => (typeof j?.grant?.id === 'string' ? { grantId: j.grant.id as string } : null)),
   }
@@ -285,16 +308,25 @@ const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.l
  * never ends the remote one (the route also carries it, for callers that do not). Picking the very same remote
  * keys again reuses the held grant (no second Cloud grant, no second step-up).
  */
+/**
+ * A failed Cloud grant, said in words for the composer. `in_cloud` (the machine cannot create it) names Agentistics
+ * Cloud and says nothing was granted — the generic "not granted" line left the person no idea where to do it.
+ */
+export function grantFailSentence(code: PlaceFail['code'], lang: 'en' | 'pt'): string {
+  return pt_(code === 'in_cloud' ? 'grantInCloud' : code === 'stepup_required' ? 'remoteStepUp' : code === 'forbidden' ? 'remoteRoleNo' : 'remoteFailed', lang)
+}
+
 export async function grantWithPlaces(args: {
   sessionId: string; remote: readonly RemotePick[]; source: VaultPlacesSource; personal: PersonalGrant
   held?: (sessionId: string) => Promise<HeldRemote | null>
+  lang?: 'en' | 'pt'
 }): Promise<Reply<GrantAnswer> | (PlaceFail & { sentence: string; status: number })> {
   const held = await (args.held ?? heldRemoteOf)(args.sessionId)
   const wanted = args.remote.map(r => r.id)
   if (wanted.length === 0) return held ? args.personal(held.keyIds, held.grantId) : args.personal([])
   if (held && sameSet(held.keyIds, wanted)) return args.personal(wanted, held.grantId)
   const made = await withAccountStepUp(args.source, () => args.source.createGrant({ sessionId: args.sessionId, keyIds: wanted }))
-  if (!made.ok) return { ...made, sentence: '', status: made.code === 'in_cloud' ? 409 : 403 }
+  if (!made.ok) return { ...made, sentence: grantFailSentence(made.code, args.lang ?? 'en'), status: made.code === 'in_cloud' ? 409 : 403 }
   return args.personal(wanted, made.grantId)
 }
 

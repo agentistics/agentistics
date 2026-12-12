@@ -773,9 +773,9 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
     // B7: a pick with no remote key re-sends the remote keys the session already holds, with the same grantId.
     const remote = sel.remote ?? []
     if (ids.length === 0 && gids.length === 0 && remote.length > 0) {
-      return grantWithPlaces({ sessionId: session.id, remote, source: vaultPlacesSource(), personal: personalGrantFor(session.id, [], []) })
+      return grantWithPlaces({ sessionId: session.id, remote, lang: pt ? 'pt' : 'en', source: vaultPlacesSource(), personal: personalGrantFor(session.id, [], []) })
     }
-    const withPlaces = (code?: string, token?: string) => grantWithPlaces({ sessionId: session.id, remote, source: vaultPlacesSource(), personal: personalGrantFor(session.id, ids, gids, code, token) })
+    const withPlaces = (code?: string, token?: string) => grantWithPlaces({ sessionId: session.id, remote, lang: pt ? 'pt' : 'en', source: vaultPlacesSource(), personal: personalGrantFor(session.id, ids, gids, code, token) })
     const ms = await mobileState()
     // VAULT.UI2: open + this computer → no gesture; locked → say why, unlock ONCE, then no more prompts.
     const here = ms.ok && ms.loopback
