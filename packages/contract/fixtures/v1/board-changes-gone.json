@@ -1,5 +1,5 @@
 {
-  "contract": "1.23.0",
+  "contract": "1.23.1",
   "description": "(1.23) A deleted task: the tombstone in the pull, `gone deleted` on a late patch, `duplicate` on a second delete.",
   "flows": {
     "metrics": true,

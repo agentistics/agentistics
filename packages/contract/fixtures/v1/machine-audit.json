@@ -1,5 +1,5 @@
 {
-  "contract": "1.23.0",
+  "contract": "1.23.1",
   "kind": "machine-audit",
   "description": "POST /v1/machine/audit (06-machine-audit.md): a key the workspace no longer has, a resend after an offline spell, a field that must never travel, and too many events. `vk_example` is a key of the organization.",
   "exchanges": [

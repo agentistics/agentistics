@@ -11,7 +11,7 @@
  * status class. Response types below list what v1.5.0 sends; a MINOR may add fields.
  */
 
-export const CONTRACT_VERSION = '1.23.0'
+export const CONTRACT_VERSION = '1.23.1'
 
 // ── pairing and tokens ──────────────────────────────────────────────────────────────────────
 

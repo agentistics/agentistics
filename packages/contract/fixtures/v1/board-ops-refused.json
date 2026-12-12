@@ -1,5 +1,5 @@
 {
-  "contract": "1.23.0",
+  "contract": "1.23.1",
   "description": "(1.23) Refusals are per operation and never fail the batch; only the envelope does (05 §4.3).",
   "flows": {
     "metrics": true,

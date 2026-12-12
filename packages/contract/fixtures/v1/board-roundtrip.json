@@ -1,5 +1,5 @@
 {
-  "contract": "1.23.0",
+  "contract": "1.23.1",
   "kind": "board-roundtrip",
   "description": "(1.23) Local ⇄ wire examples of 05-board-sync.md §11: ids, people and times are invented. Normative for the public client.",
   "context": {
