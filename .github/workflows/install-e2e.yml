@@ -77,7 +77,9 @@ jobs:
             shell: bash
             asset: agentop
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # The optional leg gets room above the sum of its step timeouts (4+8+5+5): a hang then fails a
+    # step (covered by continue-on-error) instead of the job timeout cancelling it (not covered).
+    timeout-minutes: ${{ matrix.optional == true && 30 || 15 }}
     continue-on-error: ${{ matrix.optional == true }}
     env:
       # Below every OS's ephemeral range (macOS 49152-65535, Linux 32768-60999). The old 49191-49193
