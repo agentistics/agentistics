@@ -167,6 +167,35 @@ export function editEntity(
   // §2.2 rule 2 (0.2.1): a text a person released from a held field stays neutralised in product text
   if (held) rememberReleased((state.side.released ??= {}), `${kind}:${lid}`, held as unknown as Marked, rec.data as unknown as Marked)
   if ('updatedAt' in rec.data) rec.data.updatedAt = at
+  return finishEdit(ctx, state, kind, lid, rec, before, by, at)
+}
+
+/**
+ * Local capture (M8): the book was ALREADY changed by another door (the web app, the MCP, the CLI). `before` is what the entity
+ * projected to at the last sync step; the patch is built from that and the entity as it is now, with the base captured now.
+ */
+export function captureEdit(ctx: ClientContext, state: SyncState, kind: BoardKind, lid: string, before: WireFields, by: ActorHint, at: string): BoardOp | null {
+  ensureMarks(ctx, state)
+  const rec = getRecord(state.book, kind, lid)
+  return rec ? finishEdit(ctx, state, kind, lid, rec, before, by, at) : null
+}
+
+/** A local delete another door already performed (the entity is gone from the book): only the `delete` op, `seenRev` = the cursor now. */
+export function queueDeleteGone(ctx: ClientContext, state: SyncState, kind: BoardKind, lid: string, by: ActorHint, at: string): void {
+  const id = wireId(state, lid)
+  const unsent = state.side.outbox.findIndex((p) => p.op.op === 'create' && sameEntity(p.op, kind, id))
+  if (unsent >= 0) {
+    // the Cloud never saw it: the create and everything after it for this entity are simply withdrawn
+    state.side.outbox = state.side.outbox.filter((p) => !sameEntity(p.op, kind, id))
+    return
+  }
+  state.side.outbox = state.side.outbox.filter((p) => !(sameEntity(p.op, kind, id) && p.op.op === 'patch'))
+  push(state, { op: 'delete', kind, id, at, actor: actorOf(ctx, by), seenRev: state.side.cursor })
+}
+
+function finishEdit(
+  ctx: ClientContext, state: SyncState, kind: BoardKind, lid: string, rec: NonNullable<ReturnType<typeof getRecord>>, before: WireFields, by: ActorHint, at: string,
+): BoardOp | null {
   const after = projectRecord(ctx, state, kind, rec)
   const id = wireId(state, lid)
   const actor = actorOf(ctx, by)

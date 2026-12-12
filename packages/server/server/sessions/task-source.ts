@@ -11,12 +11,18 @@ import { MANAGED_SESSIONS_FILE, TASKS_FILE } from '../config'
 import { safeStat } from '../utils'
 import { ensureStatusStages } from './status-stage-sync'
 import { loadConsolidated } from '../consolidate'
-import { readPreferences } from '../preferences'
+import { dirname } from 'node:path'
+import { readPreferences, updatePreferences } from '../preferences'
 import { readRegistry } from './registry'
-import { createTaskStore, onBookWrite, type TaskStore } from './task-store'
+import { createSyncSidecarStore, createTaskStore, EMPTY_BOOK, onBookWrite, type TaskStore } from './task-store'
+import { workspaceBookAside, workspaceBookFile, workspaceSidecarFile } from '../board-sync/paths'
+import type { KnownSession } from '../board-sync/context'
+import type { WorkspacePorts } from '../board-sync/host'
+import type { RegistryRow } from '../board-sync/local'
 import { migrateLegacyTasks, type TaskBook } from './task-model'
 import { historicalRows } from './task-historical'
 import { nativeRows } from './task-native'
+import { remoteRows, type RemoteRow } from './task-remote'
 import { nativeExperimentalOn } from '../native-gate'
 import { withNativeAliases } from './native-id-alias'
 import type { BoardRow, ManagedSession } from './types'
@@ -183,7 +189,7 @@ async function readSeededBook(store: TaskStore, registryRows: readonly ManagedSe
   const passes: Array<(b: TaskBook) => Promise<boolean>> = [
     b => ensureLegacyTasks(store, registryRows, b),
     b => ensureStatusesSeeded(store, b),
-    b => ensureStatusStages(store, b, TASKS_FILE),
+    b => ensureStatusStages(store, b, bookFile()),
     b => ensureInReview(store, b),
     b => ensureTypesSeeded(store, b),
     b => ensureEstimatedDues(store, b),
@@ -193,8 +199,97 @@ async function readSeededBook(store: TaskStore, registryRows: readonly ManagedSe
   }
   return book
 }
+// ── U8 (05-board-sync §6.2): WHICH book is the active one ─────────────────────────────────────────────────────────────────────
+// The machine's own book is `tasks.json`; while paired in a workspace whose board this machine adopted, every surface (the web
+// app, the MCP, the CLI, the engine) reads and writes `tasks.<wsId>.json` instead — also while the flow is off — and `tasks.json`
+// again when logged out, never adopted or after `board_denied`. The answer is cached in memory (this module's callers are
+// synchronous) and set at boot (`refreshActiveBook`) and by the sync host (`activateBoard`); a one-shot CLI process calls
+// `refreshActiveBook()` itself. With nothing adopted it is the machine's own file, exactly as before.
+const PERSONAL_BOOK = TASKS_FILE
+let activeFile: string | null = null
+let activeWorkspace: string | null = null
+/** The file every task surface reads and writes right now. */
+export const bookFile = (): string => activeFile ?? PERSONAL_BOOK
+const dataDir = (): string => dirname(PERSONAL_BOOK)
+
+/** Re-read which book is active from what is on disk (the workspace the machine adopted + the sidecar's `detached` mark). */
+export async function refreshActiveBook(): Promise<string> {
+  activeFile = null
+  activeWorkspace = null
+  try {
+    const ws = (await readPreferences()).cloud?.boardWorkspace
+    if (ws) {
+      const side = await createSyncSidecarStore(workspaceSidecarFile(dataDir(), ws)).read()
+      if (side?.adoption && !side.detached) { activeFile = workspaceBookFile(dataDir(), ws); activeWorkspace = ws }
+    }
+  } catch { /* an unreadable pointer is the machine's own book */ }
+  return bookFile()
+}
+
+/** The sync host's switch (`BoardHostDeps.activate`). */
+export async function activateBoard(workspaceId: string | null, why: 'adopted' | 'denied' | 'reattached' | 'unpaired'): Promise<void> {
+  if (why === 'adopted' && workspaceId) {
+    await updatePreferences(p => ({ cloud: { ...p.cloud, boardWorkspace: workspaceId } }))
+  } else if (why === 'unpaired' && (await readPreferences().catch(() => null))?.cloud?.boardWorkspace) {
+    await updatePreferences(p => { const { boardWorkspace: _gone, ...rest } = p.cloud ?? {}; return { cloud: rest } })
+  }
+  activeFile = workspaceId ? workspaceBookFile(dataDir(), workspaceId) : null
+  activeWorkspace = workspaceId
+}
+
+/** The sessions of other machines the board brought (S12): read rows, built per read from the active workspace sidecar. */
+async function remoteSessionRows(): Promise<RemoteRow[]> {
+  if (!activeWorkspace) return []
+  try {
+    const side = await createSyncSidecarStore(workspaceSidecarFile(dataDir(), activeWorkspace)).read()
+    return remoteRows(side?.remote.sessionRefs ?? {}, side?.adoption?.at ?? new Date(0).toISOString())
+  } catch { return [] }
+}
+
+const registryRow = (r: ManagedSession): RegistryRow => ({
+  id: r.id, harness: r.harness,
+  ...(r.taskId ? { taskId: r.taskId } : {}), ...(r.subtaskId ? { subtaskId: r.subtaskId } : {}), ...(r.attemptId ? { attemptId: r.attemptId } : {}),
+  ...(r.task ? { task: r.task } : {}), ...(r.conversationId ? { conversationId: r.conversationId } : {}), linkedAt: r.createdAt,
+}) as RegistryRow
+
+/** The sessions the sync may name (`ClientContext.sessions`): what the fleet registry holds. */
+export async function knownSessions(): Promise<KnownSession[]> {
+  return (await readRegistry()).map(r => ({ id: r.id, harness: r.harness, ...(r.conversationId ? { conversationId: r.conversationId } : {}), ...(r.label ? { title: r.label } : {}) }))
+}
+
+const hasContent = (b: TaskBook): boolean => b.tasks.length + b.subtasks.length + b.comments.length + b.threads.length + b.files.length > 0
+
+/** One workspace's book, its sidecar and the FILE half of the adoption (§6.2, §6.3) — through the existing store doors only. */
+export function workspacePorts(workspaceId: string): WorkspacePorts {
+  const file = workspaceBookFile(dataDir(), workspaceId)
+  const sidecar = createSyncSidecarStore(workspaceSidecarFile(dataDir(), workspaceId))
+  const book = createTaskStore(file)
+  return {
+    book, side: sidecar, peek: () => sidecar.read(),
+    adoption: {
+      workspaceId,
+      registry: async () => (await readRegistry()).map(registryRow),
+      async prepareBook(mode) {
+        const own = await safeStat(file)
+        if (mode === 'merge') {
+          // 1. the workspace book starts as a copy of the unsynced `tasks.json` (which stays untouched); a resumed one is kept
+          if (!own) await book.adoptBook(await createTaskStore(PERSONAL_BOOK).read())
+          return
+        }
+        // `fresh`: an existing workspace book (a re-pair) is set aside as `tasks.<wsId>.local-<date>.json`, the book starts empty
+        const current = await book.read()
+        if (own && hasContent(current)) {
+          await createTaskStore(workspaceBookAside(dataDir(), workspaceId, new Date().toISOString().slice(0, 10))).adoptBook(current)
+          await book.adoptBook(EMPTY_BOOK())
+        }
+      },
+    },
+  }
+}
+
 /** The board's store at the machine's own tasks file: the ONE place the file name meets the store (also the sweep's way in). */
-export const openTaskStore = (): TaskStore => createTaskStore(TASKS_FILE)
+export { onBookWrite }
+export const openTaskStore = (): TaskStore => createTaskStore(bookFile())
 
 
 /**
@@ -213,7 +308,7 @@ export async function loadTaskBoard(): Promise<{
   const registryRows = await readRegistry()
   const book = await readSeededBook(store, registryRows)
   // No metas here (see this function's note): the rows carry the FILING, which is all these callers read.
-  return { store, book, registryRows, rollupRows: [...registryRows, ...historicalRows(book.historicalSessions)] }
+  return { store, book, registryRows, rollupRows: [...registryRows, ...historicalRows(book.historicalSessions), ...(await remoteSessionRows())] }
 }
 
 /**
@@ -234,7 +329,7 @@ async function fileStamp(path: string): Promise<string> {
   return st ? `${st.ino}:${st.size}:${st.mtimeMs}` : 'absent'
 }
 export async function loadTaskBoardShared(): Promise<TaskBoard> {
-  const [book, registry] = await Promise.all([fileStamp(TASKS_FILE), fileStamp(MANAGED_SESSIONS_FILE)])
+  const [book, registry] = await Promise.all([fileStamp(bookFile()), fileStamp(MANAGED_SESSIONS_FILE)])
   const stamp = `${book}|${registry}`
   if (_boardMemo && _boardMemo.stamp === stamp) return _boardMemo.board
   _boardLoads++
@@ -263,6 +358,6 @@ export async function loadTaskWorld(): Promise<TaskWorld> {
   ])
   return {
     store, book, registryRows, metas, costOf: sessionCostUSD,
-    rollupRows: [...registryRows, ...historicalRows(book.historicalSessions, metas), ...nativeRows(book.nativeSessions, shown)],
+    rollupRows: [...registryRows, ...historicalRows(book.historicalSessions, metas), ...(await remoteSessionRows()), ...nativeRows(book.nativeSessions, shown)],
   }
 }

@@ -44,6 +44,8 @@ export type Incoming =
   | { t: 'data'; ch: string; n: number; box: string }
   | { t: 'ack'; ch: string; n: number }
   | { t: 'close'; ch: string; code: CloseChannelCode }
+  /** tunnel 1.2.0: the workspace board moved to `rev` (05-board-sync §3.3). A wake-up for the sync loop, never data. */
+  | { t: 'board.changed'; rev: number }
 
 export type Parsed = { ok: true; frame: Incoming } | { ok: 'ignored' } | { ok: false; reason: string }
 
@@ -85,6 +87,8 @@ export function parseIncoming(raw: string): Parsed {
       return typeof v.ch === 'string' && CH_PATTERN.test(v.ch) && (CLOSE_CHANNEL_CODES as readonly unknown[]).includes(v.code)
         ? { ok: true, frame: { t: 'close', ch: v.ch, code: v.code as CloseChannelCode } }
         : { ok: false, reason: 'bad_close' }
+    case 'board.changed':
+      return count(v.rev) ? { ok: true, frame: { t: 'board.changed', rev: v.rev } } : { ok: false, reason: 'bad_board_changed' }
     default:
       return { ok: 'ignored' }
   }

@@ -183,7 +183,7 @@ describe('the doors are wired to the stored stage (structural)', () => {
     expect(src).toMatch(/out\.message === 'status_stage_in_use' \? 422/)
   })
   test('the load path runs the stage pass', async () => {
-    expect(await read('task-source.ts')).toMatch(/ensureStatusStages\(store, b, TASKS_FILE\)/)
+    expect(await read('task-source.ts')).toMatch(/ensureStatusStages\(store, b, bookFile\(\)\)/)
   })
 })
 

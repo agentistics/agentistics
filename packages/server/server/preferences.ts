@@ -88,7 +88,12 @@ export interface Preferences {
   briefingAutoInstall?: boolean
   /** Agentistics Cloud. No default URL: absent means every `agentop cloud` command says so and stops. */
   /** `remoteAccess`: the person turned the Cloud tunnel on HERE (absent = off; `agentop cloud tunnel on`). */
-  cloud?: { url?: string; remoteAccess?: boolean }
+  cloud?: {
+    url?: string
+    remoteAccess?: boolean
+    /** U8 (05-board-sync §6.2): the workspace whose board this machine adopted — its `tasks.<wsId>.json` is then the active book. Absent = the machine's own `tasks.json`. */
+    boardWorkspace?: string
+  }
   /** Additional filesystem roots offered by the session/project discovery wizard. */
   scanRoots?: string[]
   /** Anonymous daily usage signal. Absent means on by default. */

@@ -5027,6 +5027,10 @@ async function handleCompressed(req: Request, server: Server<WSData>): Promise<R
   }
 }
 
+// U8 (05-board-sync §6.2): which book is active — the machine's own, or the adopted workspace's — decided BEFORE anything reads one.
+// With nothing adopted (the default: the `boardSync` flow is off) this answers the machine's own `tasks.json`, as it always did.
+await import('./sessions/task-source').then(m => m.refreshActiveBook()).catch(() => {})
+
 await bootstrapServer()
 
 // Agentistics Cloud remote access: a no-op unless this machine is paired and the person turned it on here.
@@ -5037,7 +5041,23 @@ void (async () => {
     store: cloudSealedStore(),
     readRemoteAccess: async () => (await readPreferences()).cloud?.remoteAccess === true,
     setRemoteAccess: async (on) => { await updatePreferences((p) => ({ cloud: { ...p.cloud, remoteAccess: on } })) },
+    // tunnel 1.2.0 `board.changed {rev}`: the board moved on the Cloud — the sync loop runs a cycle now
+    onBoardChanged: () => { void import('./board-sync/host').then(m => m.boardSyncHost()?.wake(0)) },
   })
+})().catch(() => {})
+
+// The workspace board sync (05-board-sync): a no-op unless this machine is paired AND the Cloud's `boardSync` flow is on for it.
+void (async () => {
+  if (process.env.AGENTISTICS_BOARD_SYNC === '0') return
+  const [{ BoardSyncHost, installBoardSyncHost }, { cloudSealedStore }, tasks] = await Promise.all([
+    import('./board-sync/host'), import('./vault/ops'), import('./sessions/task-source'),
+  ])
+  const host = new BoardSyncHost({
+    store: cloudSealedStore(), workspace: tasks.workspacePorts, activate: tasks.activateBoard, sessions: tasks.knownSessions, log: console.log,
+  })
+  installBoardSyncHost(host)
+  tasks.onBookWrite(() => host.wake())
+  host.start()
 })().catch(() => {})
 
 // SESSAO.AVISO-NA-THREAD: the "last message was only a notice" mark survives a restart. `last-message.ts` does no IO

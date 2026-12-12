@@ -2,8 +2,8 @@ import type { MetricInput, MetricFilters, MetricMove, SessionMeta } from '@agent
 import { buildMetricItems, sessionModelUsage } from '@agentistics/core'
 import { buildHistory, buildObserved, qaRoundsFromLabels, reviewRoundsFromHistory, sessionCost, type HistoryPieceInput, type ObservedSession } from '@agentistics/core/benchmark'
 import type { SessionRole } from '@agentistics/core/benchmark'
-import { TASKS_FILE } from '../config'
-import { createTaskStore } from '../sessions/task-store'
+
+import { openTaskStore } from '../sessions/task-source'
 import { readRegistry } from '../sessions/registry'
 import { createDeliveryStore } from '../delivery/store'
 import { loadConsolidated } from '../consolidate'
@@ -238,7 +238,7 @@ const CACHE_MS = 15_000
 /** Reads the four local stores. The consolidated store is the token source: it does not depend on the app version or home. */
 async function readSources(): Promise<BenchmarkSources> {
   const [book, registry, metas, deliveries] = await Promise.all([
-    createTaskStore(TASKS_FILE).read(), readRegistry(), loadConsolidated(), createDeliveryStore().read(),
+    openTaskStore().read(), readRegistry(), loadConsolidated(), createDeliveryStore().read(),
   ])
   const byConversation = new Map<string, SessionMeta>()
   for (const m of metas.values()) {

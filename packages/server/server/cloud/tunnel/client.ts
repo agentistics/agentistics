@@ -61,6 +61,8 @@ export interface TunnelDeps {
   capacity?: () => CapacityInput | Promise<CapacityInput | null>
   /** Called when the credential is no longer accepted: the person has to pair again. */
   onUnauthorized?: () => Promise<boolean>
+  /** `board.changed {rev}` (tunnel 1.2.0): the board moved on the Cloud — wake the sync loop. A throwing callback never breaks the tunnel. */
+  onBoardChanged?: (rev: number) => void
   agent: string
   label?: (viewerId: string) => string
   backoff?: (attempt: number) => number
@@ -271,6 +273,7 @@ export class TunnelClient {
         if (f.code === 'upgrade_required') { conn.closed = true; this.blocked(`Update agentistics: ${f.reason || 'remote access needs a newer version.'}`.slice(0, 300)) }
         else this.fail(`The Cloud said: ${f.reason || f.code}`)
         return
+      case 'board.changed': { try { this.d.onBoardChanged?.(f.rev) } catch { /* a wake-up never fails the tunnel */ } return }
       case 'open': return this.onOpen(conn, f)
       case 'data': return this.onData(conn, f)
       case 'ack': {

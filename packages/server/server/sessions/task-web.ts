@@ -18,7 +18,7 @@ import type { StagedSessionDraft, StatusStage, TaskStatusDef, TaskTypeDef } from
 import {
   canChangeStatusStage, classifyStatusStage, canDeleteStatus, canDeleteType, isKnownStatusId, isKnownTypeId, isValidTypeColor, nextTypeId, sortTaskTypes, isValidStatusColor, nextStatusId, sortTaskStatuses,
 } from '@agentistics/core'
-import { loadTaskWorld, type TaskWorld } from './task-source'
+import { bookFile, loadTaskWorld, type TaskWorld } from './task-source'
 import { planLiveReplyRead } from './live-fleet-plan'
 import { writeStatusStageMirror } from './status-stage-sync'
 import { conversationOwners } from './task-conversations'
@@ -55,7 +55,7 @@ import type { TaskDetail, TaskListRow } from './task-report'
 import { onBookWrite, type TaskPatch } from './task-store'
 import { GuardRefused, unattributedContext, type GuardContext } from '../delivery/guard'
 import { GuardBusy } from '../delivery/guard-locks'
-import { JOURNAL_STAMPS_PATH, MANAGED_SESSIONS_FILE, TASKS_FILE } from '../config'
+import { JOURNAL_STAMPS_PATH, MANAGED_SESSIONS_FILE } from '../config'
 
 export interface TaskListReply {
   tasks: TaskListRow[]
@@ -115,7 +115,7 @@ async function liveSourceVersion(): Promise<string> {
   // The reconcile's proof cache decides which pieces are old / proven / unchecked, so a run that rewrites it must not be served a stale split.
   const proofFile = join(process.env.AGENTISTICS_DIR ?? join(process.env.HOME ?? '', '.agentistics'), 'delivery-proof-cache.json')
   const [tasks, sessions, deliveries, proofs, activity] = await Promise.all([
-    fileVersion(TASKS_FILE), fileVersion(MANAGED_SESSIONS_FILE), fileVersion(defaultDeliveriesPath()), fileVersion(proofFile), fileVersion(JOURNAL_STAMPS_PATH),
+    fileVersion(bookFile()), fileVersion(MANAGED_SESSIONS_FILE), fileVersion(defaultDeliveriesPath()), fileVersion(proofFile), fileVersion(JOURNAL_STAMPS_PATH),
   ])
   return `${tasks}|${sessions}|${deliveries}|${proofs}|${activity}|${FORECAST_METHOD_VERSION}`
 }
@@ -984,8 +984,7 @@ export async function editComment(commentId: string, body: string): Promise<bool
 /** S0d.6: who a comment speaks as — `undefined` when no comment carries that id. A plain book read, no world. */
 export async function commentRole(commentId: string): Promise<'owner' | 'session' | null | undefined> {
   const { createTaskStore } = await import('./task-store')
-  const { TASKS_FILE } = await import('../config')
-  const c = (await createTaskStore(TASKS_FILE).read()).comments.find(x => x.id === commentId)
+  const c = (await createTaskStore(bookFile()).read()).comments.find(x => x.id === commentId)
   return c ? (c.role ?? null) : undefined
 }
 
@@ -2618,7 +2617,7 @@ export async function createStatus(o: { label: string; color: string }): Promise
   // Creating a status whose stage is guarded is allowed — the guard binds the stage, not the id.
   const def: TaskStatusDef = { id, label, color: o.color, protected: false, order, stage: classifyStatusStage({ id, label }) }
   await w.store.upsertStatus(def)
-  await writeStatusStageMirror(TASKS_FILE, [...w.book.statuses, def])
+  await writeStatusStageMirror(bookFile(), [...w.book.statuses, def])
   return { ok: true, status: def }
 }
 
@@ -2652,7 +2651,7 @@ export async function editStatus(id: string, patch: { label?: string; color?: st
     ...(stage !== undefined ? { stage } : {}),
   }
   await w.store.upsertStatus(next)
-  if (stage !== found.stage) await writeStatusStageMirror(TASKS_FILE, w.book.statuses.map(s => (s.id === id ? next : s)))
+  if (stage !== found.stage) await writeStatusStageMirror(bookFile(), w.book.statuses.map(s => (s.id === id ? next : s)))
   return { ok: true }
 }
 

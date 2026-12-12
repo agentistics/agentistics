@@ -68,8 +68,8 @@ import { loadNativeFleet, resolveNativeRef, runNativeVerb } from './native-fleet
 import { isServerProcess, readServerSnapshot } from './shared-snapshot'
 import { needsAttention, asksNoOne, type SessionView } from './session-view'
 import { planTaskReopen, taskReopenSucceeded } from './task-reopen'
-import { AGENTISTICS_DATA_DIR, TASKS_FILE, PORT } from '../config'
-import { createTaskStore } from './task-store'
+import { AGENTISTICS_DATA_DIR, PORT } from '../config'
+import { openTaskStore, refreshActiveBook } from './task-source'
 import { newAttemptId, newTaskId, type Attempt, type Task } from './task-model'
 import { liveConversationHolders } from './live-claims'
 import { conversationHeldBy } from './conversation-claim'
@@ -806,7 +806,8 @@ async function resolveTaskAndAttempts(
   /** The task the planner already resolved by id or title; absent = find by title, else create. */
   knownTaskId?: string,
 ): Promise<{ taskId: string; attempts: Map<string, string> }> {
-  const store = createTaskStore(TASKS_FILE)
+  await refreshActiveBook()
+  const store = openTaskStore()
   const book = await store.read()
   const now = new Date().toISOString()
 

@@ -12,6 +12,7 @@
  */
 import type { TaskBook } from '../sessions/task-model'
 import type { ClientContext } from './context'
+import { captureLocal, refreshShadow } from './capture'
 import { prepareMerge, queueAdoption, resetSidecar, type AdoptionMode } from './adopt'
 import type { RegistryRow, Sidecar, SyncState } from './local'
 import { newSidecar } from './local'
@@ -88,6 +89,8 @@ export interface LoopDeps {
   transport: BoardTransport
   /** Absent: the loop never adopts (the pre-M7 behaviour, which the tests of the other steps rely on). */
   adoption?: AdoptionPort
+  /** Diff the book against the shadow (see `capture.ts`) so writes by any local door reach the outbox. Off: only the queue* calls do. */
+  capture?: boolean
   clock: LoopClock
   /** 0..1, for the retry jitter. Default: a constant (no jitter), which keeps tests exact. */
   random?: () => number
@@ -134,6 +137,8 @@ export function createBoardSyncLoop(deps: LoopDeps): BoardSyncLoop {
   let wantFull = false
   let failures = 0
   let people: ClientContext['people'] | undefined
+  /** `BoardState.personal` (§6.2: `legacy-` ids travel unchanged in the person's own workspace). */
+  let isPersonal: boolean | undefined
   /** The Cloud's own `forgottenThrough` from the last `GET /v1/machine/board` (0 = none), for §14.2. */
   let serverForgotten = 0
   /** The Cloud's `BoardState.adoption` from the last check. */
@@ -170,6 +175,28 @@ export function createBoardSyncLoop(deps: LoopDeps): BoardSyncLoop {
       }))
   }
 
+  /** Capture is on once the machine has adopted the board (during the adoption the pull is what decides who has what). */
+  const capturing = (st: SyncState): boolean => !!deps.capture && (!deps.adoption || st.side.adoption?.phase === 'done')
+
+  function capture(ctx: ClientContext, st: SyncState): void {
+    if (!capturing(st)) return
+    const r = captureLocal(ctx, st, nowIso())
+    if (r.held > 0) emit({ type: 'not_sent', reason: 'bulk_delete_held', count: r.held })
+  }
+
+  /**
+   * A transaction in which the SYNC writes the book (a pull, a result, a follow-up). What other doors wrote before it is captured
+   * first and what the sync leaves becomes the shadow, in the same lock: a person's edit can neither be lost nor echoed back.
+   */
+  function withSync<T>(ctx: ClientContext, fn: (state: SyncState) => T): Promise<T> {
+    return withState(ctx, st => {
+      capture(ctx, st)
+      const out = fn(st)
+      if (capturing(st)) refreshShadow(ctx, st)
+      return out
+    })
+  }
+
   async function call<T>(f: () => Promise<HttpReply<T>>): Promise<HttpReply<T>> {
     try { return await f() } catch { return { status: 0 } }
   }
@@ -196,6 +223,7 @@ export function createBoardSyncLoop(deps: LoopDeps): BoardSyncLoop {
       failures = 0
       parked = null
       people = body.people ?? people
+      if (typeof body.personal === 'boolean') isPersonal = body.personal
       serverForgotten = body.forgottenThrough ?? 0
       const l = body.limits
       if (l?.maxOps) limits.maxOps = Math.min(LIMITS.maxOps, l.maxOps)
@@ -267,7 +295,11 @@ export function createBoardSyncLoop(deps: LoopDeps): BoardSyncLoop {
       wantFull = true
       const pulled = await pullAll(ctx)
       if (pulled.outcome.ok !== true) return pulled.outcome
-      await withState(ctx, st => { if (st.side.adoption) st.side.adoption.phase = mode === 'fresh' ? 'done' : 'pulled' })
+      await withState(ctx, st => {
+        if (!st.side.adoption) return
+        st.side.adoption.phase = mode === 'fresh' ? 'done' : 'pulled'
+        if (mode === 'fresh' && deps.capture) refreshShadow(ctx, st)
+      })
       emit({ type: 'adoption', phase: mode === 'fresh' ? 'done' : 'pulled', mode, queued: 0 })
       if (mode === 'fresh') return { ok: true }
     }
@@ -275,6 +307,7 @@ export function createBoardSyncLoop(deps: LoopDeps): BoardSyncLoop {
     const queued = await withState(ctx, st => {
       const n = queueAdoption(ctx, st, rows, nowIso())
       if (st.side.adoption) st.side.adoption.phase = 'done'
+      if (deps.capture) refreshShadow(ctx, st)
       return n
     })
     emit({ type: 'adoption', phase: 'done', mode, queued })
@@ -287,6 +320,7 @@ export function createBoardSyncLoop(deps: LoopDeps): BoardSyncLoop {
   async function push(ctx: ClientContext): Promise<StepOutcome> {
     for (let batches = 0; batches < 1000; batches++) {
       const next = await withState(ctx, st => {
+        capture(ctx, st)
         ensureMarks(ctx, st)
         return nextRequest(ctx, st, nowIso(), limits)
       })
@@ -294,14 +328,14 @@ export function createBoardSyncLoop(deps: LoopDeps): BoardSyncLoop {
       if (next.kind === 'rebuild') {
         const pulled = await pullAll(ctx, { collect: true })
         if (pulled.outcome.ok !== true) return pulled.outcome
-        await withState(ctx, st => rebuildStaleBatch(st, pulled.entities))
+        await withSync(ctx, st => rebuildStaleBatch(st, pulled.entities))
         continue
       }
       const reply = await call(() => transport.postOps(next.request))
       const body = reply.body as (BoardOpsResult & ErrorBody) | undefined
       if (reply.status === 200 && body && Array.isArray(body.results)) {
         failures = 0
-        const report = await withState(ctx, st => onResults(ctx, st, body, nowIso()))
+        const report = await withSync(ctx, st => onResults(ctx, st, body, nowIso()))
         if (report.needsFullPull) wantFull = true
         emit({ type: 'results', report })
         continue
@@ -351,7 +385,7 @@ export function createBoardSyncLoop(deps: LoopDeps): BoardSyncLoop {
       const body = reply.body as (BoardChanges & ErrorBody) | undefined
       if (reply.status === 200 && body && Array.isArray(body.entities)) {
         failures = 0
-        const page = await withState(ctx, st => applyPage(ctx, st, round, body, nowIso()))
+        const page = await withSync(ctx, st => applyPage(ctx, st, round, body, nowIso()))
         count += body.entities.length
         if (o.collect) entities.push(...body.entities)
         for (const id of page.touchedTasks) touched.add(id)
@@ -389,12 +423,14 @@ export function createBoardSyncLoop(deps: LoopDeps): BoardSyncLoop {
 
   async function cycleOnce(): Promise<number> {
     const base = await deps.context()
-    const ctx: ClientContext = people ? { ...base, people } : base
+    const build = (): ClientContext => ({ ...base, ...(people ? { people } : {}), ...(isPersonal !== undefined ? { personal: isPersonal } : {}) })
+    let ctx = build()
     setState('syncing')
     if (needState) {
       if (parked && !forced && clock.now() < notBefore) { setState(parked); return notBefore - clock.now() }
       forced = false
       const out = await checkBoard(ctx)
+      ctx = build()
       notBefore = clock.now() + (out.ok === false ? out.delayMs : pullIntervalMs)
       if (out.ok === false) { settle(); return out.delayMs }
       if (out.ok === 'stop') return pullIntervalMs // paused / waiting adoption / detached: look again on the timer (detached waits for recheck())
@@ -410,7 +446,7 @@ export function createBoardSyncLoop(deps: LoopDeps): BoardSyncLoop {
       if (pulled.outcome.ok === 'stop') return pullIntervalMs
       if (pulled.outcome.ok === false) { settle(); return pulled.outcome.delayMs }
       // §11.4 / §4.2 follow-ups of a pull: ordinary local writes, so they queue ops of their own
-      const follow = await withState(ctx, st => {
+      const follow = await withSync(ctx, st => {
         const advanced = autoAdvance(ctx, st, pulled.touched, nowIso())
         const renumbered = renumberCriteria(ctx, st, pulled.touched, nowIso())
         return { advanced, renumbered, pending: st.side.outbox.length > 0 }
