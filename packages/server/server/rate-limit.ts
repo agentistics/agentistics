@@ -51,6 +51,28 @@ export function rateRuleFor(_pathname: string): RateRule {
   return RULES.api
 }
 
+const LOGO_PREFIX = '/api/harness-providers/logo/'
+
+/** A GET of a provider logo that is ALREADY in the bounded in-memory cache must not spend the per-IP budget:
+ *  opening the provider modal fetches one logo per provider, so a few openings alone exhausted 600/min and the
+ *  next connect/test got a 429 ("Too many attempts"). Only HITS are exempt: a miss fetches models.dev, so it
+ *  stays under the limiter (an unbounded path would otherwise be open to unique ids). `isCached` is told the
+ *  decoded id segment and answers whether the cache holds it. */
+export function rateExempt(method: string, pathname: string, isCached: (rawId: string) => boolean = () => false): boolean {
+  if (method !== 'GET' || !pathname.startsWith(LOGO_PREFIX)) return false
+  let id: string
+  try { id = decodeURIComponent(pathname.slice(LOGO_PREFIX.length)) } catch { return false }
+  return id.length > 0 && !id.includes('/') && isCached(id)
+}
+
+/** The per-IP gate every `/api/` request goes through: `null` when exempt, else the limiter's verdict. */
+export function gateRate(
+  lim: Pick<MemoryLimiter, 'check'>, method: string, pathname: string, ip: string, isCached: (rawId: string) => boolean,
+): { allowed: boolean; retryAfterSec: number } | null {
+  if (rateExempt(method, pathname, isCached)) return null
+  return lim.check(`ip:${ip}:api`, rateRuleFor(pathname))
+}
+
 function emptyBucket(nowMs: number): Bucket {
   return { count: 0, windowStart: nowMs, strikes: 0, blockedUntil: 0, fails: 0, failWindowStart: nowMs }
 }
