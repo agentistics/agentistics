@@ -52,7 +52,7 @@ export interface OrgFacts {
 }
 export interface PlacesView {
   /** `none` = no Cloud login (or a personal organization): the page is exactly as before. */
-  state: 'none' | 'ready' | 'unavailable'
+  state: 'none' | 'ready' | 'unavailable' | 'locked'
   source: 'cloud' | 'machine'
   keys: RemoteKey[]
   can: PlacesCan
@@ -171,6 +171,8 @@ export function machineSource(get: (path: string) => Promise<Reply<PlacesWire>> 
       if (!r.ok) return { ...NO_PLACES, state: 'unavailable', sentence: r.sentence || null }
       url = typeof r.cloudUrl === 'string' ? r.cloudUrl : null
       if (r.state === 'unpaired' || r.state === 'no-access') return NO_PLACES
+      // The Cloud login is sealed by the personal vault: locked, the server read nothing and asked the Cloud nothing.
+      if (r.state === 'locked') return { ...NO_PLACES, state: 'locked' }
       if (r.state !== 'cloud') return { ...NO_PLACES, state: 'unavailable', sentence: r.sentence ?? null }
       const keys = (r.keys ?? []).map((k): RemoteKey => ({ id: k.id, place: k.place, name: k.name, ref: k.ref, kind: k.kind, version: null, groupId: null, via: [], expiresAt: null, canChange: null }))
       return { ...NO_PLACES, state: 'ready', source: 'machine', keys, cloudUrl: url }

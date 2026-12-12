@@ -617,31 +617,73 @@ describe('COFRE.M3 — places, remote-only grants while locked, and B7', () => {
   beforeEach(() => { ended.length = 0 })
   afterEach(async () => { (await import('./grants')).__setVaultCloudForTests(null) })
 
-  test('the places route lists org/ws names WITHOUT the personal vault: no step, works while locked', async () => {
+  // r3 (decision 13/12): ON THIS COMPUTER the Cloud pairing credential is SEALED by the personal vault, so org/ws keys
+  // need it unlocked. These tests use the REAL sealed credential (cloudSealedStore + the real machine client) — no
+  // `__setVaultCloudForTests` fake — and a counting fake Cloud at the network edge only.
+  async function realCloud() {
     const rn = await import('./grants')
-    rn.__setVaultCloudForTests(cloudWith([{ id: 'vk_o', place: 'org', name: 'Stripe', ref: 'vault://org.stripe', kind: 'api-key' }]) as any)
+    const { cloudSealedStore } = await import('./ops')
+    const { saveCredential } = await import('../cloud/identity')
+    const store = cloudSealedStore(join(dir, 'cloud'))
+    await saveCredential(store, { cloudUrl: 'https://cloud.test', machineId: 'mach-1', workspaceId: 'ws-1', refreshToken: 'rt-TEST-NOT-A-SECRET' })
+    const calls: string[] = []
+    const fetch = async (req: Request): Promise<Response> => {
+      const p = new URL(req.url).pathname
+      calls.push(`${req.method} ${p}`)
+      const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { 'content-type': 'application/json' } })
+      if (p === '/oauth/token') return json({ access_token: 'at_test', token_type: 'DPoP', expires_in: 900, machine_id: 'mach-1', workspace_id: 'ws-1', flows: { metrics: false, sessionTitles: false, sessionSync: false, remoteAccess: false, backup: false } })
+      if (p === '/v1/vault/names') return json({ keys: [{ id: 'vk_o', place: 'org', name: 'Stripe', ref: 'vault://org.stripe', envKey: 'VAULT_ORG__STRIPE', kind: 'api-key' }] })
+      return new Response('{}', { status: 404 })
+    }
+    rn.__setVaultCloudForTests(rn.machineVaultCloud({ store, fetch }))
+    return { rn, calls }
+  }
+
+  test('the places route with the REAL sealed credential: unlocked lists; locked says so, asks the Cloud nothing and grants nothing', async () => {
     await presenceOn()
+    const { rn, calls } = await realCloud()
+    const open = await http('GET', '/api/vault/personal/places')
+    expect(open.json).toMatchObject({ ok: true, state: 'cloud', keys: [{ id: 'vk_o', place: 'org', ref: 'vault://org.stripe' }], cloudUrl: 'https://cloud.test' })
+    expect(calls).toContain('GET /v1/vault/names')
     expect((await http('POST', '/api/vault/lock', {})).status).toBe(200)
     grant = undefined
+    calls.length = 0
     const g0 = hello.gestures
-    const r = await http('GET', '/api/vault/personal/places')
-    expect(r.json).toMatchObject({ ok: true, state: 'cloud', keys: [{ id: 'vk_o', place: 'org', ref: 'vault://org.stripe' }], cloudUrl: 'https://cloud.test' })
+    const locked = await http('GET', '/api/vault/personal/places')
+    expect(locked.json).toMatchObject({ ok: true, state: 'locked', keys: [] })
+    expect(JSON.stringify(locked.json)).not.toContain('Stripe')
+    expect(calls).toEqual([])
+    // A remote-only grant while locked is refused in words that name the unlock — and nothing is granted or asked.
+    const r = await http('POST', '/api/vault/personal/grants', { sessionId: 'mgd1', remoteKeyIds: ['vk_o'], remoteGrantId: G1 })
+    expect(r.json).toMatchObject({ ok: false, code: 'locked', action: 'unlock' })
+    expect(rn.grantOf('mgd1')).toBeNull()
+    expect(calls).toEqual([])
     expect(hello.gestures - g0).toBe(0)
-    rn.__setVaultCloudForTests({ async names() { return { ok: true, state: 'unpaired', keys: [] } } })
-    expect((await http('GET', '/api/vault/personal/places')).json).toMatchObject({ ok: true, state: 'unpaired', keys: [] })
   })
 
-  test('a remote-only grant needs no personal gesture and works while the personal vault is locked', async () => {
-    const rn = await import('./grants')
-    rn.__setVaultCloudForTests(cloudWith([{ id: 'vk_a', place: 'ws', name: 'DB', ref: 'vault://ws.db', kind: 'env' }]) as any)
+  test('with the credential sealed but the vault unlocked AGAIN, the list and a remote-only grant come back', async () => {
     await presenceOn()
+    const { rn } = await realCloud()
     expect((await http('POST', '/api/vault/lock', {})).status).toBe(200)
     grant = undefined
-    const g0 = hello.gestures
-    const r = await http('POST', '/api/vault/personal/grants', { sessionId: 'mgd1', remoteKeyIds: ['vk_a'], remoteGrantId: G1 })
+    expect((await http('GET', '/api/vault/personal/places')).json.state).toBe('locked')
+    expect((await http('POST', '/api/vault/unlock', {})).status).toBe(200)
+    grant = undefined
+    expect((await http('GET', '/api/vault/personal/places')).json).toMatchObject({ state: 'cloud', keys: [{ id: 'vk_o' }] })
+    const r = await http('POST', '/api/vault/personal/grants', { sessionId: 'mgd1', remoteKeyIds: ['vk_o'], remoteGrantId: G1 })
     expect(r.json.ok).toBe(true)
-    expect(hello.gestures - g0).toBe(0)
     expect(rn.grantOf('mgd1')?.remote.map(x => x.grantId)).toEqual([G1])
+  })
+
+  test('no Cloud login stays `unpaired` locked or not (no sealed credential file: nothing to unlock for)', async () => {
+    await presenceOn()
+    const rn = await import('./grants')
+    const { cloudSealedStore } = await import('./ops')
+    rn.__setVaultCloudForTests(rn.machineVaultCloud({ store: cloudSealedStore(join(dir, 'cloud-none')), fetch: async () => { throw new Error('no network') } }))
+    expect((await http('GET', '/api/vault/personal/places')).json).toMatchObject({ ok: true, state: 'unpaired', keys: [] })
+    expect((await http('POST', '/api/vault/lock', {})).status).toBe(200)
+    grant = undefined
+    expect((await http('GET', '/api/vault/personal/places')).json).toMatchObject({ ok: true, state: 'unpaired', keys: [] })
   })
 
   test('B7: a personal-only grant to a session holding a remote grant KEEPS it (same grantId, never ended)', async () => {

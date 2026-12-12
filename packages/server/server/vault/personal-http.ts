@@ -110,9 +110,12 @@ export async function handlePersonalHttp(c: PersonalHttpCtx): Promise<Response |
       ? { ok: true, state: r.state, keys: r.keys.map(k => ({ id: k.id, place: k.place, name: k.name, ref: k.ref, kind: k.kind })), ...withGrant(g) }
       : { ok: true, state: 'unavailable', keys: [], sentence: pt() ? 'Não foi possível ler as chaves da organização agora. As suas continuam disponíveis.' : 'The organization keys could not be read right now. Your own are still available.', ...withGrant(g) })
   }
-  // COFRE.M3 (r3, §14): the organization and workspace places open WITHOUT the personal vault — their protection is
-  // the Cloud account and its KMS, not the personal key. So no `step()` here: names, ids, kinds and the Cloud's URL,
-  // never a value and nothing of the personal vault. `unpaired` = no Cloud login: the page stays exactly as today.
+  // COFRE.M3 (r3, §14): the organization and workspace places. The keys themselves are protected by the Cloud account
+  // and its KMS, but ON THIS COMPUTER the pairing credential that reaches the Cloud is sealed by the PERSONAL vault
+  // (`cloudSealedStore`), so a locked vault cannot read it and asks the Cloud nothing: `state: 'locked'`, no keys, no
+  // call (decision 13/12; the Cloud-served screen, CV.6, goes browser→Cloud and needs no local vault). No `step()`
+  // here — a read of names, ids, kinds and the Cloud's URL, never a value; `locked` is information, not a gesture.
+  // `unpaired` = no Cloud login: the page stays exactly as today.
   if (path === '/api/vault/personal/places' && req.method === 'GET') {
     const r = await grants.vaultCloud().names()
     return reply(r.ok
@@ -392,6 +395,7 @@ export async function handlePersonalHttp(c: PersonalHttpCtx): Promise<Response |
       if (r.code === 'grant-superseded') return reply(fail('grant-superseded', 'A newer grant for this session was started meanwhile; that one counts. Nothing was changed by this one.', 'Uma liberação mais nova para esta sessão começou enquanto isso; vale a mais nova. Esta não mudou nada.'))
       if (r.code === 'grant-env-clash') return reply({ ...fail('grant-env-clash', `"${r.names[0]}" and "${r.names[1]}" would both become ${r.env} in the session. Grant one of them.`, `"${r.names[0]}" e "${r.names[1]}" virariam a mesma variável ${r.env} na sessão. Libere só uma delas.`), env: r.env, names: r.names })
       if (r.code === 'grant-interrupted') return reply(fail('grant-interrupted', 'The vault was locked or this session\'s access was revoked while the grant was being made. Nothing was granted.', 'O cofre foi trancado ou o acesso desta sessão foi revogado enquanto a liberação era feita. Nada foi liberado.'))
+      if (r.code === 'remote-locked') return reply({ ...fail('locked', 'Unlock your vault first: the Agentistics Cloud login on this computer is kept in it. Nothing was granted.', 'Destrave o seu cofre primeiro: o login da Agentistics Cloud neste computador fica guardado nele. Nada foi liberado.'), action: 'unlock' })
       if (r.code === 'remote-unavailable') return reply(fail('remote-unavailable', 'The organization keys could not be read right now. Nothing was granted; try again.', 'Não foi possível ler as chaves da organização agora. Nada foi liberado; tente de novo.'))
       return reply(fail(r.code === 'grant-empty' ? 'grant-empty' : 'not-found', 'Nothing to grant: the chosen secrets no longer exist.', 'Nada a liberar: os segredos escolhidos não existem mais.'))
     }

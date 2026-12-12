@@ -68,6 +68,24 @@ describe('personal vault locked', () => {
     expect(html).toContain('data-vault-locked-places')
     expect(html).toContain('KEY_9')
   })
+  // r3 (13/12): ON THIS COMPUTER the Cloud login is sealed by the personal vault — locked, one line + the unlock.
+  test('machine source, locked: ONE honest line and the unlock; nothing listed, no contradiction', () => {
+    const places = placesOf({ source: 'machine', state: 'locked' })
+    for (const [lang, line] of [['en', 'need your vault unlocked to reach Agentistics Cloud'], ['pt', 'precisam do cofre destrancado para falar com a Agentistics Cloud']] as const) {
+      const html = renderToStaticMarkup(<LockedPlaces lang={lang} isMobile={false} places={places} onFlash={() => {}} onUnlock={() => {}} />)
+      expect(html).toContain(line)
+      expect(html).toContain('data-vault-places-unlock')
+      expect(html).not.toMatch(/do not need it|não precisam dele|still available|continuam disponíveis/)
+    }
+  })
+  test('machine source never lists on a locked page, even with a stale ready view or an unavailable one', () => {
+    for (const view of [{ source: 'machine' as const, keys: [key('9', 'org')] }, { source: 'machine' as const, state: 'unavailable' as const, sentence: 'x. As suas continuam disponíveis.' }]) {
+      const html = renderToStaticMarkup(<LockedPlaces lang="pt" isMobile={false} places={placesOf(view)} onFlash={() => {}} onUnlock={() => {}} />)
+      expect(html).toContain('data-vault-locked-places="locked"')
+      expect(html).not.toContain('KEY_9')
+      expect(html).not.toContain('continuam disponíveis')
+    }
+  })
 })
 
 describe('organization groups', () => {

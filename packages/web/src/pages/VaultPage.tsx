@@ -25,6 +25,7 @@ import { BandOverflowMenu, type BandOverflowEntry } from '../components/sessions
 import type { AppContext } from '../lib/app-context'
 import { useIsMobile } from '../hooks/useIsMobile'
 import { Err, card, overlay } from '../components/dialogStyles'
+import { ensureVaultOpen } from '../components/vault/VaultUnlockHost'
 import { loadVault, vaultPost, type Reply, type VaultItem } from '../lib/vaultApi'
 import { itemStateKey, kindKey, orderItems, reasonKey, vt } from '../lib/vaultText'
 
@@ -140,6 +141,10 @@ export default function VaultPage() {
   // COFRE.M3: the organization and workspace places. `none` (no Cloud login) renders nothing anywhere.
   const places = useVaultPlaces()
   useEffect(() => { if (state.kind === 'ready') wasReady.current = true }, [state.kind])
+  // The Cloud login is sealed by the personal vault: what the places answer depends on it being open, so every change
+  // between locked and open reads them again (a list from before the lock is never kept on screen).
+  const placesReload = places.reload
+  useEffect(() => { if (state.kind === 'ready' || state.kind === 'locked') void placesReload() }, [state.kind, placesReload])
   // The controls poll the service: when it reports the vault no longer open (auto-lock), the page follows.
   const serviceState = c.view?.state
   useEffect(() => { if (state.kind === 'ready' && serviceState && serviceState !== 'open') void load() }, [serviceState]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -179,7 +184,7 @@ export default function VaultPage() {
             <button type="button" onClick={() => window.location.reload()} style={dialogButtonStyle('secondary', isMobile)}>{t('phoneReload')}</button>
           </div>
         )}
-        {places.view.state !== 'none' && <LockedPlaces lang={lang} isMobile={isMobile} places={places} onFlash={flash} />}
+        {places.view.state !== 'none' && <LockedPlaces lang={lang} isMobile={isMobile} places={places} onFlash={flash} onUnlock={() => { void ensureVaultOpen().then(ok => { if (ok) void load() }) }} />}
         <VaultFlowHost c={c} lang={lang} isMobile={isMobile} onChanged={() => { void load() }} />
       </div>
     )
@@ -260,7 +265,11 @@ export function SecretsArea({ lang, isMobile, personal, pending, onFlash, places
   // A remote place hides the personal rows (and their personal-only controls); 'personal' hides the remote ones.
   const remotePlace = places && (place === 'ws' || place === 'org') ? place : null
   const showPersonal = !remotePlace
-  const remoteShown = places && place !== 'personal' && !filter.trash ? filterRemote(places.view.keys, { place, q: filter.q, kind: 'all' }) : []
+  // The personal Tipo and Grupo filters narrow the PERSONAL secrets: an organization or workspace key has neither
+  // (its kind is not the personal list's, its groups are the organization's). So, like the system secrets, the remote
+  // rows leave the list while one of them is on — with the place set to Org/WS those two controls are not drawn at all.
+  const personalNarrowed = !remotePlace && (filter.kind !== 'all' || filter.groupId !== 'all')
+  const remoteShown = places && place !== 'personal' && !filter.trash && !personalNarrowed ? filterRemote(places.view.keys, { place, q: filter.q, kind: 'all' }) : []
 
   // Reactive search: every keystroke, debounced 120 ms; page back to 1 whenever the filter changes.
   useEffect(() => { const id = setTimeout(() => setFilter(f => ({ ...f, q: qLive })), 120); return () => clearTimeout(id) }, [qLive])

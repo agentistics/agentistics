@@ -399,19 +399,32 @@ export function OrgGroupsSheet({ lang, isMobile, places, onClose, onFlash }: { l
 }
 
 /**
- * The page while the PERSONAL vault is locked (r3): the safe stays as it is above this, and the organization and
- * workspace keys — which do not need it — are listed below it, with their own filter and "Trocar agora".
+ * The page while the PERSONAL vault is locked (r3). On the Cloud-served screen (CV.6, browser → Cloud) the organization
+ * and workspace keys do not need it and are listed below the safe with their own filter and "Trocar agora". On THIS
+ * computer they do — the Cloud login is sealed by the personal vault — so a locked page says that in one line and
+ * offers the unlock; it lists nothing and the Cloud is not asked.
  */
-export function LockedPlaces({ lang, isMobile, places, onFlash }: { lang: Lang; isMobile: boolean; places: VaultPlaces; onFlash: (s: string) => void }) {
+export function LockedPlaces({ lang, isMobile, places, onFlash, onUnlock }: { lang: Lang; isMobile: boolean; places: VaultPlaces; onFlash: (s: string) => void; /** The existing unlock flow; the page reads again once it opens. */ onUnlock?: () => void }) {
   const t = (k: PKey) => pt_(k, lang)
   const [place, setPlace] = useState<PlaceFilter>('all')
   const [q, setQ] = useState('')
   if (places.view.state === 'none') return null
+  // ON THIS COMPUTER the Cloud login is sealed by the personal vault: locked, it cannot be read and the Cloud is not
+  // asked. ONE honest line and the unlock — no list, no "names unavailable" noise.
+  // Fail closed: on the machine source a locked page never lists (a list there is a stale one from before the lock).
+  if (places.view.state === 'locked' || places.view.source === 'machine') {
+    return (
+      <section data-vault-locked-places="locked" style={{ margin: '22px auto 0', maxWidth: 760 }}>
+        <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.6, marginBottom: 10 }}>{t('remoteLockedMachine')}</div>
+        {onUnlock && <button type="button" data-vault-places-unlock style={hotBtn(isMobile)} onClick={onUnlock}>{t('remoteUnlock')}</button>}
+      </section>
+    )
+  }
   const rows = filterRemote(places.view.keys, { place, q, kind: 'all' })
   return (
     <section data-vault-locked-places style={{ margin: '22px auto 0', maxWidth: 760 }}>
       <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.6, marginBottom: 10 }}>{t('remoteLockedPersonal')}</div>
-      {places.view.state === 'unavailable' ? <Err text={places.view.sentence ?? t('remoteUnavailable')} /> : (
+      {places.view.state === 'unavailable' ? <Err text={t('remoteUnavailableLocked')} /> : (
         <>
           <RotateNotice lang={lang} isMobile={isMobile} places={places} onFlash={onFlash} />
           <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '180px minmax(0, 1fr)', gap: 8, marginBottom: 12 }}>

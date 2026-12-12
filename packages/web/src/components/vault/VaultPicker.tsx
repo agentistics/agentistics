@@ -36,7 +36,7 @@ const T = {
   failed: { en: 'Could not read the vault on this computer.', pt: 'Não foi possível ler o cofre neste computador.' },
   count: { en: '{n} secret(s) in the group', pt: '{n} segredo(s) no grupo' },
   remote: { en: 'Organization and workspace · use only', pt: 'Organização e workspace · só uso' },
-  remoteNote: { en: 'Granted with your Agentistics Cloud account confirmation; they do not need this vault unlocked.', pt: 'Liberadas com a confirmação da sua conta Agentistics Cloud; não precisam deste cofre destrancado.' },
+  remoteNote: { en: 'Granted with your Agentistics Cloud account confirmation.', pt: 'Liberadas com a confirmação da sua conta Agentistics Cloud.' },
   // COFRE.M3 r2: this machine only reads the names; the grant itself is made in the Cloud (its step-up). Said
   // BEFORE the pick, in the same words the composer uses if it is tried anyway (`grantInCloud`).
   remoteNoteMachine: { en: 'Organization and workspace keys are granted in Agentistics Cloud, with your account confirmation. Nothing is granted from this computer.', pt: 'Chaves da organização e do workspace são concedidas na Agentistics Cloud, com a confirmação da sua conta. Nada é concedido deste computador.' },
@@ -87,12 +87,13 @@ export function VaultPicker({ lang, isMobile, initial, onConfirm, onClear, onClo
   const [pick, setPick] = useState<Set<string>>(() => new Set(initial?.items.map(i => i.id) ?? []))
   const [pickG, setPickG] = useState<Set<string>>(() => new Set(initial?.groups.map(g => g.id) ?? []))
   const [error, setError] = useState<string | null>(null)
-  // COFRE.M3: the organization and workspace keys — read from the Cloud login, WITHOUT the personal vault.
+  // COFRE.M3: the organization and workspace keys — read with the Cloud login, which on this computer is sealed by the
+  // personal vault: a locked vault shows the unlock below, and the keys are read again once it opens (`phase`).
   // Empty (no Cloud login) = the picker is exactly as before.
   const [remote, setRemote] = useState<RemoteKey[]>([])
   const [pickR, setPickR] = useState<Set<string>>(() => new Set(initial?.remote?.map(r => r.id) ?? []))
   const [remoteSource, setRemoteSource] = useState<'cloud' | 'machine'>('machine')
-  useEffect(() => { void vaultPlacesSource().load().then(v => { setRemote(v.state === 'ready' ? v.keys : []); setRemoteSource(v.source) }).catch(() => setRemote([])) }, [])
+  useEffect(() => { void vaultPlacesSource().load().then(v => { setRemote(v.state === 'ready' ? v.keys : []); setRemoteSource(v.source) }).catch(() => setRemote([])) }, [phase === 'ready'])  // eslint-disable-line react-hooks/exhaustive-deps
 
   const load = async () => {
     const v = await loadVault()

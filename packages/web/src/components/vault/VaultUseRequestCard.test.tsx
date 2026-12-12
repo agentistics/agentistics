@@ -57,4 +57,25 @@ describe('COFRE.M3 — an agent asks for references from the three places', () =
     const r = await grantAsk({ ...ask, refs: ['vault://org.gone'] }, { source, personal: (() => async () => ({ ok: true })) as any, grant: (async () => { throw new Error('must not grant') }) as any })
     expect(r).toEqual({ ok: false, missing: ['vault://org.gone'] })
   })
+  test('a remote-only ask while the personal vault is locked asks for the unlock, reads again and grants; never the generic "not granted"', async () => {
+    let unlocked = false, asked = 0
+    const source = { kind: 'machine', load: async () => (unlocked ? { state: 'ready', keys: [{ id: 'k1', place: 'org', name: 'Stripe', ref: 'vault://org.stripe' }] } : { state: 'locked', keys: [] }) } as any
+    const calls: string[][] = []
+    const r = await grantAsk({ ...ask, refs: ['vault://org.stripe'] }, {
+      source, personal: (() => async () => ({ ok: true })) as any,
+      grant: (async (a: any) => { calls.push(a.remote.map((x: any) => x.id)); return { ok: true } }) as any,
+      unlock: async () => { asked++; unlocked = true; return true },
+    })
+    expect(asked).toBe(1)
+    expect(r).toEqual({ ok: true, missing: [] })
+    expect(calls).toEqual([['k1']])
+  })
+  test('locked and the unlock is declined: the sentence names the unlock, nothing is granted', async () => {
+    const source = { kind: 'machine', load: async () => ({ state: 'locked', keys: [] }) } as any
+    for (const [lang, line] of [['en', 'need your vault unlocked'], ['pt', 'precisam do cofre destrancado']] as const) {
+      const r = await grantAsk({ ...ask, refs: ['vault://org.stripe'] }, { source, personal: (() => async () => ({ ok: true })) as any, grant: (async () => { throw new Error('must not grant') }) as any, unlock: async () => false }, lang)
+      expect(r.ok).toBe(false)
+      expect(r.sentence).toContain(line)
+    }
+  })
 })

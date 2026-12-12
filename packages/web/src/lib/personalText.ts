@@ -288,7 +288,12 @@ export const PERSONAL_TEXT = {
   remoteStepUp: { en: 'Confirm it is you in your account first', pt: 'Confirme na sua conta que é você' },
   remoteFailed: { en: 'The Cloud did not accept it. Nothing changed.', pt: 'A Cloud não aceitou. Nada mudou.' },
   remoteUnavailable: { en: 'The organization keys could not be read right now. Your own are still available.', pt: 'Não foi possível ler as chaves da organização agora. As suas continuam disponíveis.' },
+  // The Cloud-served screen (CV.6) goes browser → Cloud, so there the personal vault is not in the way.
   remoteLockedPersonal: { en: 'Your personal vault is locked. The organization and workspace keys below do not need it.', pt: 'O seu cofre pessoal está trancado. As chaves da organização e do workspace abaixo não precisam dele.' },
+  // ON THIS COMPUTER the Cloud login is kept sealed by the personal vault: locked, nothing of the Cloud can be read.
+  remoteLockedMachine: { en: 'The organization and workspace keys on this computer need your vault unlocked to reach Agentistics Cloud. Unlock it to see them.', pt: 'As chaves da organização e do workspace neste computador precisam do cofre destrancado para falar com a Agentistics Cloud. Destranque para vê-las.' },
+  remoteUnlock: { en: 'Unlock the vault', pt: 'Destrancar o cofre' },
+  remoteUnavailableLocked: { en: 'The organization keys could not be read right now.', pt: 'Não foi possível ler as chaves da organização agora.' },
   remoteNone: { en: 'No organization or workspace keys you can use here.', pt: 'Nenhuma chave da organização ou do workspace que você possa usar aqui.' },
   rotateTitle: { en: 'Change now', pt: 'Trocar agora' },
   rotateBody: { en: 'These values reached someone who lost access. Change them, or dismiss with a reason.', pt: 'Esses valores chegaram a quem perdeu o acesso. Troque, ou dispense com um motivo.' },

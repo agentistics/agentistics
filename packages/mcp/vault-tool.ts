@@ -90,9 +90,10 @@ export interface VaultPlacesAnswer {
 }
 
 /**
- * PURE. `GET /api/vault` (the personal state) + `GET /api/vault/personal/places` (organization and workspace names,
- * readable without the personal vault) → the three places. `unpaired` = this machine is not signed in to the Cloud:
- * only the personal place exists. Personal item names are never listed here — they are the person's.
+ * PURE. `GET /api/vault` (the personal state) + `GET /api/vault/personal/places` (organization and workspace names:
+ * names, ids and kinds only) → the three places. `unpaired` = this machine is not signed in to the Cloud: only the
+ * personal place exists. `locked` = the Cloud login is sealed by the personal vault, which is locked: no names until
+ * the person unlocks it (the state is reported as is, with no keys). Personal item names are never listed here — they are the person's.
  */
 export function vaultPlacesTool(statusBody: unknown, placesBody: unknown): VaultPlacesAnswer {
   const status = vaultStatusTool(statusBody);

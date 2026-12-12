@@ -235,6 +235,10 @@ describe('machine source', () => {
     const src = machineSource(async () => ({ ok: true, state: 'unpaired' }) as any)
     expect(await src.load()).toEqual(NO_PLACES)
   })
+  test('locked (the Cloud login is sealed by the personal vault) → state locked, no keys, not "none" and not an error', async () => {
+    const src = machineSource(async () => ({ ok: true, state: 'locked', keys: [] }) as any)
+    expect(await src.load()).toEqual({ ...NO_PLACES, state: 'locked' })
+  })
 })
 
 describe('grant §6 with B7', () => {

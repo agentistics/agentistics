@@ -5,6 +5,8 @@ import { useIsMobile } from '../../hooks/useIsMobile'
 import { phoneGesture } from '../../lib/passkey'
 import { refreshVaultWatch, useVaultWatch } from '../../lib/vaultWatch'
 import { pollVaultUseRequests } from '../../lib/vaultUsePolling'
+import { ensureVaultOpen } from './VaultUnlockHost'
+import { pt_ } from '../../lib/personalText'
 import { grantWithPlaces, listGrantAsks, personalGrantFor, placeOfRef, settleGrantAsk, vaultPlacesSource, type GrantAsk, type Place } from '../../lib/vaultPlaces'
 
 /** The words of one request — pure, so the card can be read in both languages without a browser. */
@@ -83,12 +85,18 @@ export function grantAskWords(ask: GrantAsk, lang: 'pt' | 'en', busy = false) {
   }
 }
 
-type AskDoors = { source: ReturnType<typeof vaultPlacesSource>; personal: typeof personalGrantFor; grant: typeof grantWithPlaces }
+type AskDoors = { source: ReturnType<typeof vaultPlacesSource>; personal: typeof personalGrantFor; grant: typeof grantWithPlaces; /** The existing unlock flow: true once the vault is open. */ unlock?: () => Promise<boolean> }
 /** Grant an ask's organization / workspace references (the Cloud grant for the ASKING session's id, then the record). */
-export async function grantAsk(ask: GrantAsk, doors: AskDoors = { source: vaultPlacesSource(), personal: personalGrantFor, grant: grantWithPlaces }): Promise<{ ok: boolean; missing: string[]; sentence?: string }> {
+export async function grantAsk(ask: GrantAsk, doors: AskDoors = { source: vaultPlacesSource(), personal: personalGrantFor, grant: grantWithPlaces, unlock: () => ensureVaultOpen() }, lang: 'pt' | 'en' = 'en'): Promise<{ ok: boolean; missing: string[]; sentence?: string }> {
   const wanted = ask.refs.filter(r => placeOfRef(r) !== 'personal')
   if (wanted.length === 0) return { ok: true, missing: [] }
-  const view = await doors.source.load()
+  let view = await doors.source.load()
+  // On this computer the Cloud login is sealed by the personal vault: a locked one asks for the unlock (the existing
+  // flow), reads again, and only then says so in words — never the generic "not granted".
+  if (view.state === 'locked') {
+    if (await (doors.unlock ?? (async () => false))()) view = await doors.source.load()
+    if (view.state === 'locked') return { ok: false, missing: wanted, sentence: pt_('remoteLockedMachine', lang) }
+  }
   const keys = view.state === 'ready' ? view.keys : []
   const remote = keys.filter(k => wanted.includes(k.ref)).map(k => ({ id: k.id, name: k.name, place: k.place, ref: k.ref }))
   const missing = wanted.filter(r => !remote.some(k => k.ref === r))
@@ -118,7 +126,7 @@ export function VaultGrantAskCard({ lang }: { lang: 'pt' | 'en' }) {
   const decide = async (approve: boolean) => {
     if (!approve || !w.remote) { await settle(); return }
     setBusy(true)
-    const r = await grantAsk(ask).finally(() => setBusy(false))
+    const r = await grantAsk(ask, undefined, lang).finally(() => setBusy(false))
     if (!r.ok) { setNote(r.sentence || (lang === 'pt' ? 'Não foi liberado. Confirme na Agentistics Cloud.' : 'Not granted. Confirm it in Agentistics Cloud.')); return }
     setNote(null)
     await settle()

@@ -31,7 +31,7 @@
  */
 import {
   envNameFor, KIND_FIELDS, makeScrubber, needsConfirm, openVaultDelivery, parseVaultNames, parseVaultRevoked, personalRefs, refKey,
-  remoteEnvOf, reservedPlaceOf, vaultRevokeIsFinal, x25519PrivateFromPkcs8, type PersonalMeta, type RemotePlace, type RemoteVaultName,
+  remoteEnvOf, reservedPlaceOf, vaultRevokeIsFinal, VaultRefusalError, x25519PrivateFromPkcs8, type PersonalMeta, type RemotePlace, type RemoteVaultName,
 } from '@agentistics/vault'
 import { PATHS } from '@agentistics/contract'
 import { broadcastNotification } from '../sse'
@@ -52,7 +52,7 @@ export interface GrantRef { itemId: string; field: string; ref: string; env: str
 export interface RemoteGrantRef { place: RemotePlace; keyId: string; ref: string; env: string; name: string; kind: string; grantId: string | null }
 export interface Grant { sessionId: string; refs: GrantRef[]; remote: RemoteGrantRef[]; groups: string[]; createdAt: string }
 export type GrantFail =
-  | { ok: false; code: 'grant-empty' | 'not-found' | 'remote-unavailable' | 'grant-interrupted' | 'grant-superseded' | 'remote-grant-required' }
+  | { ok: false; code: 'grant-empty' | 'not-found' | 'remote-unavailable' | 'remote-locked' | 'grant-interrupted' | 'grant-superseded' | 'remote-grant-required' }
   | { ok: false; code: 'grant-env-clash'; env: string; names: [string, string] }
 /** Does `ref` (as typed) name this personal grant ref — its short form or its `me.` alias? */
 const namesRef = (r: GrantRef, ref: string): boolean => r.ref === ref || (r.alias !== undefined && r.alias === ref)
@@ -259,6 +259,7 @@ async function grantSessionIn(sessionId: string, seq: number, itemIds: readonly 
   else if (wanted) {
     const names = await vaultCloud().names()
     if (!names.ok) return refuse({ ok: false, code: 'remote-unavailable' })
+    if (names.state === 'locked') return refuse({ ok: false, code: 'remote-locked' })
     for (const id of new Set(remoteKeyIds)) {
       const k = names.keys.find(x => x.id === id)
       if (!k) return refuse({ ok: false, code: 'not-found' })
@@ -888,7 +889,10 @@ export const VAULT_USE_PATH = PATHS.vaultUse
 export const vaultGrantEndPath = (grantId: string) => PATHS.vaultGrantEnd.replace('{grantId}', grantId)
 
 export type VaultNamesResult =
-  | { ok: true; state: 'cloud' | 'unpaired' | 'no-access'; keys: RemoteVaultName[]; cloudUrl?: string }
+  // `locked` (COFRE.M3 r3): the pairing credential is SEALED by the personal vault, so with it locked this machine
+  // cannot read it, cannot sign for the Cloud and asks the Cloud nothing. Not an error and not "unpaired": the
+  // person is (or may be) logged in and must unlock to see the organization and workspace keys on THIS computer.
+  | { ok: true; state: 'cloud' | 'unpaired' | 'no-access' | 'locked'; keys: RemoteVaultName[]; cloudUrl?: string }
   | { ok: false; code: 'names-unavailable' }
 /**
  * One `POST /v1/vault/use`, opened. `revoked` (410), `not-found` (404) and `grant-ended` (403 `grant_ended`) are
@@ -949,7 +953,11 @@ export function machineVaultCloud(deps: { fetch?: (req: Request) => Promise<Resp
   return {
     async names() {
       let p
-      try { p = await paired() } catch { return { ok: false, code: 'names-unavailable' } }
+      try { p = await paired() } catch (e) {
+        // A credential file that exists but the locked vault cannot open: say so, and make no Cloud call.
+        if (e instanceof VaultRefusalError && (e.code === 'locked' || e.code === 'auto-locked' || e.code === 'presence-required')) return { ok: true, state: 'locked', keys: [] }
+        return { ok: false, code: 'names-unavailable' }
+      }
       if (!p) return { ok: true, state: 'unpaired', keys: [] }
       try {
         const res = await p.client.request(VAULT_NAMES_PATH)
