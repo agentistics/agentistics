@@ -95,7 +95,7 @@ describe('handshake (§4.1)', () => {
     if (!r.ok) return
     expect(await viewer.finish(CH, r.hs2)).toBe(true)
     const up = await viewer.seal(CH, { t: 'req', id: '1' })
-    const plain = await r.channel.open(up.n, up.box)
+    const plain = await r.channel.receive(up.n, up.box)
     expect(JSON.parse(new TextDecoder().decode(plain!))).toEqual({ t: 'req', id: '1' })
     const down = await r.channel.seal(new TextEncoder().encode(JSON.stringify({ t: 'res', id: '1' })))
     expect(await viewer.openBox(CH, down.n, down.box)).toEqual({ t: 'res', id: '1' })
@@ -149,12 +149,12 @@ describe('handshake (§4.1)', () => {
     if (!r.ok) throw new Error('hs')
     await viewer.finish(CH, r.hs2)
     const a = await viewer.seal(CH, { t: 'a' }); const b = await viewer.seal(CH, { t: 'b' }); const c = await viewer.seal(CH, { t: 'c' })
-    expect(await r.channel.open(b.n, b.box)).toBeNull() // skipped a
-    expect(await r.channel.open(a.n, a.box)).not.toBeNull()
-    expect(await r.channel.open(a.n, a.box)).toBeNull() // replay
+    expect(await r.channel.receive(b.n, b.box)).toBeNull() // skipped a
+    expect(await r.channel.receive(a.n, a.box)).not.toBeNull()
+    expect(await r.channel.receive(a.n, a.box)).toBeNull() // replay
     const flipped = Buffer.from(b.box, 'base64'); flipped[0]! ^= 1
-    expect(await r.channel.open(b.n, flipped.toString('base64'))).toBeNull()
-    expect(await r.channel.open(b.n, b.box)).not.toBeNull()
+    expect(await r.channel.receive(b.n, flipped.toString('base64'))).toBeNull()
+    expect(await r.channel.receive(b.n, b.box)).not.toBeNull()
     void c
   })
   test('QA: the same frame opened twice at once is accepted at most once', async () => {
@@ -163,7 +163,7 @@ describe('handshake (§4.1)', () => {
     if (!r.ok) throw new Error('hs')
     await viewer.finish(CH, r.hs2)
     const a = await viewer.seal(CH, { t: 'a' })
-    const got = await Promise.all([r.channel.open(a.n, a.box), r.channel.open(a.n, a.box)])
+    const got = await Promise.all([r.channel.receive(a.n, a.box), r.channel.receive(a.n, a.box)])
     expect(got.filter((x) => x !== null)).toHaveLength(1)
   })
   test('QA: the machine and an independent viewer derive the same keys both ways (m2v opens on the viewer)', async () => {

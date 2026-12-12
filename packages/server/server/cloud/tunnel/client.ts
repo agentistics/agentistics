@@ -371,7 +371,7 @@ export class TunnelClient {
     // or two frames arriving together break the channel and a frame replayed at once is acted on twice.
     x.rx = x.rx.then(async () => {
       if (x.dead || conn.closed) return
-      const plain = await x.channel.open(f.n, f.box)
+      const plain = await x.channel.receive(f.n, f.box)
       if (x.dead || conn.closed) return
       if (!plain) return this.endChannel(conn, x, 'integrity', true)
       this.touch(conn, x)

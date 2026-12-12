@@ -8,7 +8,7 @@
  *  keys = HKDF-SHA256(ikm = X25519(eV,eM), salt = sha256(digest(hs1) ‖ digest(hs2)) [raw 32-byte digests],
  *         info = "agentistics-tunnel-v1" ‖ ch) → 64 bytes = k_v2m ‖ k_m2v.
  */
-import { cloudInstanceId, envelopeDigest, fromB64, open, seal, toB64, type EnvelopeBackend } from '../../../../contract/src/envelope'
+import { cloudInstanceId, envelopeDigest, fromB64, open as openEnvelope, seal, toB64, type EnvelopeBackend } from '../../../../contract/src/envelope'
 import type { ViewerStore } from './viewers'
 import type { RefuseCode } from './wire'
 
@@ -67,7 +67,7 @@ export class MachineChannel {
   }
 
   /** The plaintext, or null when the counter is not exactly the next or the box does not authenticate (→ `integrity`). */
-  async open(n: number, box: string): Promise<Uint8Array | null> {
+  async receive(n: number, box: string): Promise<Uint8Array | null> {
     // A second open while one is in flight fails closed: the counter cannot be checked twice against one value.
     if (this.opening || n !== this.lastRecv + 1) return null
     const bytes = fromB64(box)
@@ -108,7 +108,7 @@ export async function acceptHandshake(deps: {
 
   const digest1 = await envelopeDigest(backend, hs as { ciphertext: string; tag: string }).catch(() => '')
   if (!digest1 || deps.replay.has(digest1)) return no('not_approved')
-  const opened = await open(backend, {
+  const opened = await openEnvelope(backend, {
     envelope: hs,
     recipientPrivateKey: identity.envelopePrivateKey,
     recipientPublicKey: identity.envelopePublicKey,

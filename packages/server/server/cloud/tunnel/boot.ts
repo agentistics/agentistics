@@ -4,20 +4,25 @@
  * keeps it from even looking. Never takes the service down: whatever fails here is logged once.
  */
 import { version } from '../../../../../package.json'
-import { PORT } from '../../config'
-import { readPreferences, updatePreferences } from '../../preferences'
-import { cloudSealedStore } from '../../vault/ops'
-import { installTunnelSupervisor, loopbackApi, loopbackStream, TunnelSupervisor } from './service'
+import { installTunnelSupervisor, loopbackApi, loopbackStream, TunnelSupervisor, type SupervisorDeps } from './service'
 
-export function startCloudTunnel(log: (line: string) => void = console.log): void {
+/** The stores arrive from the caller: this module imports no writer, so the delivery guard's helper ceiling stays shut. */
+export type CloudTunnelDeps = {
+  port: number
+  store: SupervisorDeps['store']
+  readRemoteAccess: () => Promise<boolean>
+  setRemoteAccess: (on: boolean) => Promise<void>
+}
+
+export function startCloudTunnel(deps: CloudTunnelDeps, log: (line: string) => void = console.log): void {
   if (process.env.AGENTISTICS_CLOUD_TUNNEL === '0') return
   try {
-    const base = `http://127.0.0.1:${PORT}`
+    const base = `http://127.0.0.1:${deps.port}`
     const s = new TunnelSupervisor({
-      store: cloudSealedStore(),
+      store: deps.store,
       prefs: {
-        enabled: async () => (await readPreferences()).cloud?.remoteAccess === true,
-        set: async (on) => { await updatePreferences((p) => ({ cloud: { ...p.cloud, remoteAccess: on } })) },
+        enabled: deps.readRemoteAccess,
+        set: deps.setRemoteAccess,
       },
       local: loopbackApi(base),
       stream: loopbackStream(base),
