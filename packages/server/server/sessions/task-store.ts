@@ -232,6 +232,12 @@ export interface TaskStore {
    * ids the engine links to a pedido. Idempotent: an already-marked card is never re-marked. Answers the ids it marked.
    */
   deriveProvenance(engineLinked?: ReadonlySet<string>): Promise<string[]>
+  /**
+   * U8 05-board-sync (M5): the sync loop's ONE write door. `fn` mutates a COPY of the current book INSIDE the store's lock (the
+   * pure `board-sync` modules edit a `TaskBook` in place, so a pull or a result is one transaction); the write happens only when
+   * the bytes changed, and `fn` throwing writes nothing. Answers what `fn` answers.
+   */
+  transactBook<T>(fn: (book: TaskBook) => T | Promise<T>): Promise<T>
   /** Seed the type list once (no-op when one exists) — `task-source.ts`'s `ensureTypesSeeded`. */
   seedTypes(list: readonly TaskTypeDef[]): Promise<void>
   /** Add a type or edit one's label/color; the id never changes. */
@@ -1588,6 +1594,15 @@ export function createTaskStore(file: string, opts: { guard?: GuardWiring } = {}
         const marked = deriveMarks(next, engineLinked)
         if (marked.length > 0) await write(next)
         return marked
+      })
+    },
+    transactBook<T>(fn: (book: TaskBook) => T | Promise<T>): Promise<T> {
+      return enqueue(async () => {
+        const book = await read()
+        const next = structuredClone(book)
+        const out = await fn(next)
+        if (JSON.stringify(next) !== JSON.stringify(book)) await write(next)
+        return out
       })
     },
   }

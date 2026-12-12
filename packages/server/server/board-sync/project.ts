@@ -3,7 +3,7 @@ import { getRecord, type Record_ } from './book'
 import { findSession, personName, sessionRefOf, type ClientContext } from './context'
 import { histRef, wireId } from './ids'
 import type { LocalCriterion, LocalDueReason, LocalSubtask, LocalTask, RegistryRow, SyncState } from './local'
-import { eventDetail, eventFromTo, isHeld, neutralize, neutralText } from './text'
+import { eventDetail, eventFromTo, isHeld, markOne, neutralize, neutralText } from './text'
 import type { Actor, BoardKind, SessionRef, WireFields } from './wire'
 
 /** Who made a local edit. `author` is the app's free text, resolved by §2.3. */
@@ -106,6 +106,7 @@ export function projectRecord(ctx: ClientContext, state: SyncState, kind: BoardK
   switch (kind) {
     case 'task': {
       const t = d as unknown as LocalTask
+      markOne(t, ['title', 'detail'], ctx.engineLinked?.())
       textFields(ctx, out, t, ['detail'])
       out.statusGroup = statusGroup(ctx, state, t, false)
       copy(out, t, ['startedAt', 'priority', 'rank', 'repo', 'createdAt', 'dueDate', 'startDate', 'dueEstimated'])
@@ -117,6 +118,7 @@ export function projectRecord(ctx: ClientContext, state: SyncState, kind: BoardK
     }
     case 'subtask': {
       const s = d as unknown as LocalSubtask
+      markOne(s, ['title', 'notes'], ctx.engineLinked?.())
       out.taskId = wireId(state, s.taskId)
       textFields(ctx, out, s, ['notes'])
       out.statusGroup = statusGroup(ctx, state, s, true)

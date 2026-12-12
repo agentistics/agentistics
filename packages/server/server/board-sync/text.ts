@@ -15,18 +15,20 @@ export interface MarkInput extends Marked {
  */
 export function deriveMarks(book: LocalBook, engineLinked: ReadonlySet<string> = new Set()): string[] {
   const marked: string[] = []
-  const mark = (e: MarkInput & { id: string }, held: TextField[]) => {
-    if (e.textFrom !== undefined) return
-    const hit =
-      e.ownerRequest !== undefined || PEDIDO_ID.test(e.title) || engineLinked.has(e.id) || e.title.startsWith('Pedido do dono')
-    if (!hit) return
-    e.textFrom = 'ownerRequest'
-    e.textHeld = held
-    marked.push(e.id)
-  }
-  for (const t of book.tasks) mark(t, ['title', 'detail'])
-  for (const s of book.subtasks) mark(s, ['title', 'notes'])
+  for (const t of book.tasks) if (markOne(t, ['title', 'detail'], engineLinked)) marked.push(t.id)
+  for (const s of book.subtasks) if (markOne(s, ['title', 'notes'], engineLinked)) marked.push(s.id)
   return marked
+}
+
+/** The mark of ONE card (the same predicate as `deriveMarks`): true when it was just marked. Projection calls it on its own record. */
+export function markOne(e: MarkInput & { id: string }, held: TextField[], engineLinked: ReadonlySet<string> = new Set()): boolean {
+  if (e.textFrom !== undefined) return false
+  const hit =
+    e.ownerRequest !== undefined || PEDIDO_ID.test(e.title) || engineLinked.has(e.id) || e.title.startsWith('Pedido do dono')
+  if (!hit) return false
+  e.textFrom = 'ownerRequest'
+  e.textHeld = held
+  return true
 }
 
 /** A mark with no list at all errs WIDE (§2.2): every field is held. An empty list means a person released them all. */

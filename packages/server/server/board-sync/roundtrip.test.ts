@@ -183,7 +183,7 @@ describe('roundtrip.json · M2 local → wire, M3 wire → local', () => {
     expect(s.book.nativeSessions[0]).toMatchObject({ label: 'Corrigir login', cwd: '/home/ana/proj' })
   })
 
-  test('clamped time / results / late delete / 410 are the outbox and the pull loop (phase 2)', () => {
+  test('clamped time / results / late delete / 410 are exercised in roundtrip-phase2.test.ts', () => {
     phase2('clamped time')
     phase2('results the client must handle')
     phase2('late delete refused')

@@ -145,3 +145,18 @@ export const CONTENT_FIELDS: readonly string[] = [
 ]
 
 export const PROTECTED_STATUSES: readonly string[] = ['todo', 'in_progress', 'blocked', 'done']
+
+/** `GET /v1/machine/board` (§3.1). */
+export interface BoardState {
+  workspaceId: string
+  personal: boolean
+  rev: number
+  forgottenThrough?: number
+  /** `null` = not chosen yet in the browser: the machine waits (§6.1). */
+  adoption: 'merge' | 'fresh' | null
+  permissions: string[]
+  people: BoardPerson[]
+  limits?: Partial<{
+    maxOps: number; maxBodyBytes: number; maxOpBytes: number; maxPageSize: number; maxLeaseMs: number; pullIntervalS: number; restoreDays: number
+  }>
+}
