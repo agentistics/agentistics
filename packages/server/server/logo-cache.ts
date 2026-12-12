@@ -8,6 +8,7 @@ export const LOGO_CACHE_MAX = 300
 export const LOGO_CACHE_MAX_BYTES = 8 * 1024 * 1024
 /** Negative cache bound: a unique id per request must not grow memory without limit (oldest dropped first). */
 export const LOGO_MISS_MAX = 500
+export const LOGO_MISS_TTL_MS = 6 * 60 * 60_000
 
 export const logoMisses = new Map<string, number>()
 const logoCache = new Map<string, Uint8Array>()
@@ -25,11 +26,17 @@ export function rememberLogo(id: string, buf: Uint8Array): void {
   }
 }
 export const cachedLogo = (id: string): Uint8Array | undefined => logoCache.get(id)
-/** Cache keys are lower-cased ids; this is the question the rate-limit exemption asks. */
-export const logoIsCached = (rawId: string): boolean => logoCache.has(rawId.toLowerCase())
+/** Remaining lifetime of a bounded negative-cache entry; expired misses must fetch under the limiter again. */
+export function logoMissTtlMs(rawId: string, now: number = Date.now()): number {
+  const at = logoMisses.get(rawId.toLowerCase())
+  return at === undefined ? 0 : Math.max(0, LOGO_MISS_TTL_MS - (now - at))
+}
+/** Both positive hits and live negative hits answer from memory without an upstream request. */
+export const logoIsCached = (rawId: string): boolean => logoCache.has(rawId.toLowerCase()) || logoMissTtlMs(rawId) > 0
 
 /** Remember a miss, evicting the oldest entries past `LOGO_MISS_MAX`. */
 export function rememberLogoMiss(id: string, at: number = Date.now()): void {
+  id = id.toLowerCase()
   logoMisses.delete(id)
   logoMisses.set(id, at)
   while (logoMisses.size > LOGO_MISS_MAX) {

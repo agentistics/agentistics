@@ -3,6 +3,7 @@
  * depends on wall time.
  */
 import { describe, expect, it } from 'bun:test'
+import { __resetLogoCache, logoIsCached, rememberLogoMiss } from './logo-cache'
 import {
   evaluate,
   registerFailure,
@@ -237,6 +238,42 @@ describe('rateExempt', () => {
 })
 
 describe('gateRate (the gate index.ts calls, through the real limiter)', () => {
+  it('12 openings of 45 missing logos leave budget for the catalog, vault, health and preferences', () => {
+    __resetLogoCache()
+    const lim = new MemoryLimiter()
+    let blocked = 0
+    for (let opening = 0; opening < 12; opening++) {
+      for (let i = 0; i < 45; i++) {
+        const id = `missing${i}`
+        const verdict = gateRate(lim, 'GET', `/api/harness-providers/logo/${id}`, 'modal', logoIsCached)
+        if (opening === 0) expect(verdict?.allowed).toBe(true)
+        else expect(verdict).toBeNull()
+        if (verdict?.allowed === false) blocked++
+        rememberLogoMiss(id)
+      }
+      for (const path of ['catalog', '/api/vault', '/api/health', '/api/preferences']) {
+        if (gateRate(lim, 'GET', path, 'modal', logoIsCached)?.allowed === false) blocked++
+      }
+    }
+    expect(blocked).toBe(0)
+    // Only the 45 cold misses and 48 other API calls spent budget.
+    for (let i = 0; i < RULES.api.limit - 93; i++) expect(lim.check('ip:modal:api', RULES.api).allowed).toBe(true)
+    expect(lim.check('ip:modal:api', RULES.api).allowed).toBe(false)
+    __resetLogoCache()
+  })
+  it('700 unique misses through the real bounded cache still receive 100 rate limits', () => {
+    __resetLogoCache()
+    const lim = new MemoryLimiter()
+    let blocked = 0
+    for (let i = 0; i < 700; i++) {
+      const id = `unique${i}`
+      const verdict = gateRate(lim, 'GET', `/api/harness-providers/logo/${id}`, 'flood', logoIsCached)
+      if (verdict?.allowed === false) blocked++
+      else rememberLogoMiss(id)
+    }
+    expect(blocked).toBe(100)
+    __resetLogoCache()
+  })
   it('cached logo GETs never spend the budget, so connect is not starved', () => {
     const lim = new MemoryLimiter()
     for (let i = 0; i < 700; i++) expect(gateRate(lim, 'GET', '/api/harness-providers/logo/anthropic', '1.1.1.1', () => true)).toBeNull()
@@ -251,6 +288,7 @@ describe('gateRate (the gate index.ts calls, through the real limiter)', () => {
   it('index.ts goes through gateRate (the wiring)', async () => {
     const src = await Bun.file(new URL('./index.ts', import.meta.url)).text()
     expect(src).toContain('gateRate(limiter, req.method, url.pathname, clientIp, logoIsCached)')
+    expect(src).toContain('applyBaselineHeaders(res, { tls: TLS, dev: !SERVE_STATIC, isApi, embed, pathname, method: req.method })')
   })
 })
 

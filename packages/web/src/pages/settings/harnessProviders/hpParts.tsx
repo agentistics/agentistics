@@ -30,16 +30,19 @@ export async function hpPost<T>(path: string, body: unknown): Promise<HpAnswer<T
 
 // ── visuals ──────────────────────────────────────────────────────────────────────────────────────
 
+// Image errors (including 404/429) are terminal for this page. Shared by every provider screen and remount.
+const failedLogoUrls = new Set<string>()
+
 /** The provider's logo from the host's cache; a monogram on a tinted plate when it has none. */
 export function ProviderLogo({ id, name, logo, size = 28 }: { id: string; name: string; logo?: string; size?: number }) {
-  const [failed, setFailed] = useState(false)
+  const [failed, setFailed] = useState<string | null>(null)
   const box: React.CSSProperties = { width: size, height: size, borderRadius: size >= 26 ? 7 : 6, flexShrink: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }
-  if (id.startsWith('custom:') || !logo || failed) {
+  if (id.startsWith('custom:') || !logo || failed === logo || failedLogoUrls.has(logo)) {
     const custom = id.startsWith('custom:')
     return <span aria-hidden data-hp-logo="mono" style={{ ...box, background: custom ? 'var(--bg-elevated)' : `hsl(${hueOf(id)} 45% 42%)`, color: custom ? 'var(--text-secondary)' : '#fff', fontWeight: 800, fontSize: size >= 26 ? 12 : 10 }}>{custom ? '＋' : monogramOf(name)}</span>
   }
   return <span aria-hidden data-hp-logo="img" style={{ ...box, background: '#fff', border: '1px solid var(--border)' }}>
-    <img alt="" src={logo} onError={() => setFailed(true)} style={{ width: Math.round(size * 0.64), height: Math.round(size * 0.64) }} />
+    <img alt="" src={logo} onError={() => { failedLogoUrls.add(logo); setFailed(logo) }} style={{ width: Math.round(size * 0.64), height: Math.round(size * 0.64) }} />
   </span>
 }
 

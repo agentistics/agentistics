@@ -20,6 +20,13 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.259.2': {
+    features: [],
+    fixes: [{
+      pt: 'Reabrir a janela de provedores mantém as conexões disponíveis mesmo quando alguns logos não carregam.',
+      en: 'Reopening the providers window keeps connections available even when some logos cannot load.',
+    }],
+  },
   '2.259.1': {
     features: [],
     fixes: [{
