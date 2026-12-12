@@ -64,8 +64,8 @@ export function resolveDataDir({ env, home, ownerHome, makeTemp }: DataDirInputs
 // ── the sealed files of Agentistics Cloud ───────────────────────────────────────────────────
 // Their names, paths and backup prefixes are built HERE and nowhere else.
 
-export type CloudSealedKind = 'identity' | 'credential' | 'backup' | 'audit'
-export const CLOUD_SEALED_KINDS: readonly CloudSealedKind[] = ['identity', 'credential', 'backup', 'audit']
+export type CloudSealedKind = 'identity' | 'credential' | 'backup' | 'audit' | 'viewers'
+export const CLOUD_SEALED_KINDS: readonly CloudSealedKind[] = ['identity', 'credential', 'backup', 'audit', 'viewers']
 
 /** The vault purpose of one record; its file name and backup prefix derive from it. */
 export function cloudPurpose<K extends CloudSealedKind>(kind: K): `cloud-${K}` {

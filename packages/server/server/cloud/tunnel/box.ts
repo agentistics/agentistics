@@ -1,0 +1,180 @@
+/**
+ * cloud/tunnel/box.ts — what the machine does with a message that came out of the E2E box (§4.3):
+ * `req` → the route table (routes.ts) → the device's OWN local API, with the viewer's rights, or
+ * `session.open` (D3) answered here; `sub`/`unsub` → a live local stream. Output goes back through `send`.
+ *
+ * Nothing here knows about sockets or keys. The local API, the session opener and the stream
+ * source are PORTS, so the tests drive it with fakes and the service wires the real ones.
+ */
+import { SESSION_OPEN_REFUSE_CODES, MAX_PLAINTEXT_BYTES, type SessionOpenRefuseCode } from './wire'
+import { cleanHeaders, decide, SESSION_OPEN_PATH, topicPath, type RemoteScope } from './routes'
+
+export interface LocalResponse { status: number; headers: Record<string, string>; body: Uint8Array }
+export interface LocalApi { fetch(method: string, path: string, headers: Record<string, string>, body: Uint8Array | undefined): Promise<LocalResponse> }
+export type StreamSource = (path: string, onData: (data: string) => void, onEnd: () => void) => () => void
+
+export interface SessionOpenRequest {
+  idempotencyKey: string; projectId: string; worktreeId?: string; harness: string; model?: string
+  permissionMode?: 'plan' | 'ask' | 'accept-edits' | 'bypass'; prompt?: string; title?: string
+  attachments?: { name: string; mime: string; data: string }[]
+}
+export type SessionOpenOutcome =
+  | { ok: true; sessionId: string; harness: string; model: string; permissionMode: string; clamped: boolean; state: string }
+  | { ok: false; code: SessionOpenRefuseCode; reason: string }
+
+export interface BoxPorts {
+  local: LocalApi
+  stream: StreamSource
+  /** Is "Accept sessions requested from afar" on? Kept on the machine; never settable through the tunnel. */
+  remoteSessions: () => boolean | Promise<boolean>
+  openSession: (req: SessionOpenRequest, viewer: { viewerId: string; label: string }) => Promise<SessionOpenOutcome>
+  /** The machine's word to the relay, content-free (§3.3). */
+  audit: (outcome: 'opened' | 'refused', extra: { code?: SessionOpenRefuseCode; harness?: string }) => void
+  now?: () => number
+}
+
+const MAX_REQ_BODY = 8 * 1024 * 1024 + 64 * 1024
+const MAX_PROMPT = 64 * 1024
+const MAX_ATTACH = 8 * 1024 * 1024
+const MAX_SUBS = 8
+const IDEMPOTENCY_MS = 24 * 60 * 60_000
+const OPEN_KEYS = new Set(['idempotencyKey', 'projectId', 'worktreeId', 'harness', 'model', 'permissionMode', 'prompt', 'attachments', 'title'])
+const MODES = ['plan', 'ask', 'accept-edits', 'bypass']
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const IDENT = /^[A-Za-z0-9_.:-]{1,128}$/
+const HARNESS = /^[a-z0-9][a-z0-9-]{0,31}$/
+
+const b64 = (b: Uint8Array) => Buffer.from(b).toString('base64')
+const unb64 = (s: string) => new Uint8Array(Buffer.from(s, 'base64'))
+const json = (status: number, body: unknown) => ({ status, headers: { 'content-type': 'application/json' }, body: new TextEncoder().encode(JSON.stringify(body)) })
+
+/** The closed body of §4.1: anything outside it (a cwd, a command, an account) is `invalid`. */
+export function parseSessionOpen(body: unknown): SessionOpenRequest | null {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null
+  const o = body as Record<string, unknown>
+  for (const k of Object.keys(o)) if (!OPEN_KEYS.has(k)) return null
+  if (typeof o.idempotencyKey !== 'string' || !UUID.test(o.idempotencyKey)) return null
+  if (typeof o.projectId !== 'string' || !IDENT.test(o.projectId)) return null
+  if (typeof o.harness !== 'string' || !HARNESS.test(o.harness)) return null
+  if (o.worktreeId !== undefined && (typeof o.worktreeId !== 'string' || !IDENT.test(o.worktreeId))) return null
+  if (o.model !== undefined && (typeof o.model !== 'string' || !IDENT.test(o.model))) return null
+  if (o.permissionMode !== undefined && !MODES.includes(o.permissionMode as string)) return null
+  if (o.prompt !== undefined && (typeof o.prompt !== 'string' || Buffer.byteLength(o.prompt) > MAX_PROMPT)) return null
+  if (o.title !== undefined && (typeof o.title !== 'string' || o.title.length > 120)) return null
+  if (o.attachments !== undefined) {
+    if (!Array.isArray(o.attachments) || o.attachments.length > 16) return null
+    let total = 0
+    for (const a of o.attachments) {
+      if (!a || typeof a !== 'object') return null
+      const x = a as Record<string, unknown>
+      if (Object.keys(x).some((k) => !['name', 'mime', 'data'].includes(k)) || typeof x.name !== 'string' || typeof x.mime !== 'string' || typeof x.data !== 'string') return null
+      if (x.name.length > 200 || /[\\/\u0000-\u001f]/.test(x.name) || x.mime.length > 100) return null
+      total += Math.floor(x.data.length * 3 / 4)
+    }
+    if (total > MAX_ATTACH) return null
+  }
+  return o as unknown as SessionOpenRequest
+}
+
+export class Box {
+  private subs = new Map<string, () => void>()
+  private idem = new Map<string, { at: number; res: { status: number; body: unknown } }>()
+  constructor(
+    private readonly ports: BoxPorts,
+    private readonly viewer: { viewerId: string; label: string; scope: RemoteScope },
+    /** Plaintext out (already a JSON message); the channel seals and chunks it. */
+    private readonly send: (message: Record<string, unknown>) => void,
+  ) {}
+
+  /** Called when the channel ends (any reason): live streams stop with it. */
+  dispose(): void { for (const stop of this.subs.values()) stop(); this.subs.clear() }
+
+  async handle(plaintext: Uint8Array): Promise<void> {
+    let m: Record<string, unknown>
+    try { m = JSON.parse(new TextDecoder().decode(plaintext)) as Record<string, unknown> } catch { return }
+    if (!m || typeof m !== 'object') return
+    const id = typeof m.id === 'string' && m.id.length > 0 && m.id.length <= 64 ? m.id : null
+    switch (m.t) {
+      case 'req': if (id) await this.request(id, m); return
+      case 'sub': if (id) this.subscribe(id, m); return
+      case 'unsub': if (id) { this.subs.get(id)?.(); this.subs.delete(id) } return
+      default: return // `bye` and unknown types: nothing to do, a tolerant reader
+    }
+  }
+
+  private reply(id: string, status: number, headers: Record<string, string>, body: Uint8Array): void {
+    if (body.length <= MAX_PLAINTEXT_BYTES * 0.7) {
+      this.send({ t: 'res', id, status, headers, ...(body.length ? { body: b64(body) } : {}), more: false })
+      return
+    }
+    // Chunk so every sealed frame stays under the relay's ceiling (base64 inflates by 4/3).
+    const size = Math.floor(MAX_PLAINTEXT_BYTES * 0.7)
+    this.send({ t: 'res', id, status, headers, more: true })
+    for (let i = 0, seq = 0; i < body.length; i += size, seq++) this.send({ t: 'chunk', id, seq, data: b64(body.slice(i, i + size)), end: i + size >= body.length })
+  }
+
+  private async request(id: string, m: Record<string, unknown>): Promise<void> {
+    const method = typeof m.method === 'string' ? m.method : ''
+    const path = typeof m.path === 'string' ? m.path : ''
+    let raw: Uint8Array | undefined
+    if (typeof m.body === 'string') {
+      if (m.body.length > MAX_REQ_BODY * 1.4) return void this.refuse(id, 400, 'invalid')
+      raw = unb64(m.body)
+    }
+    let parsed: unknown
+    if (raw && raw.length) { try { parsed = JSON.parse(new TextDecoder().decode(raw)) } catch { parsed = undefined } }
+    const d = decide(method, path, parsed, this.viewer.scope)
+    if (!d.allow) {
+      if (method.toUpperCase() === 'POST' && path.split('?')[0] === SESSION_OPEN_PATH && d.status === 403) this.ports.audit('refused', { code: 'not_allowed' })
+      return void this.refuse(id, d.status, d.code)
+    }
+    if (d.route.virtual === 'session.open') return void (await this.sessionOpen(id, parsed))
+    try {
+      const r = await this.ports.local.fetch(d.route.method, d.path, cleanHeaders(m.headers), raw)
+      this.reply(id, r.status, r.headers, r.body)
+    } catch {
+      this.refuse(id, 502, 'unavailable')
+    }
+  }
+
+  private refuse(id: string, status: number, code: string): void {
+    const r = json(status, { error: code })
+    this.reply(id, status, r.headers, r.body)
+  }
+
+  private async sessionOpen(id: string, body: unknown): Promise<void> {
+    const refused = (status: number, code: SessionOpenRefuseCode, reason: string, harness?: string) => {
+      this.ports.audit('refused', { code, ...(harness ? { harness } : {}) })
+      const r = json(status, { error: code, reason })
+      this.reply(id, status, r.headers, r.body)
+    }
+    const req = parseSessionOpen(body)
+    if (!req) return refused(400, 'invalid', 'The request is not in the form this machine accepts.')
+    // The switch is checked before anything else is looked at, and it only ever narrows what reading allows.
+    if (!(await this.ports.remoteSessions())) return refused(403, 'remote_sessions_off', 'This computer is not accepting sessions requested from afar.', req.harness)
+    const now = (this.ports.now ?? Date.now)()
+    for (const [k, v] of this.idem) if (now - v.at > IDEMPOTENCY_MS) this.idem.delete(k)
+    const again = this.idem.get(req.idempotencyKey)
+    if (again) { const r = json(again.res.status, again.res.body); return this.reply(id, again.res.status, r.headers, r.body) }
+    let out: SessionOpenOutcome
+    try { out = await this.ports.openSession(req, { viewerId: this.viewer.viewerId, label: this.viewer.label }) } catch { return refused(500, 'invalid', 'This computer could not open the session.', req.harness) }
+    if (!out.ok) {
+      const status = { remote_sessions_off: 403, unknown_project: 404, harness_missing: 422, busy: 429, invalid: 400, not_allowed: 403 }[out.code]
+      if (!(SESSION_OPEN_REFUSE_CODES as readonly string[]).includes(out.code)) return refused(500, 'invalid', 'This computer could not open the session.', req.harness)
+      this.idem.set(req.idempotencyKey, { at: now, res: { status, body: { error: out.code, reason: out.reason } } })
+      return refused(status, out.code, out.reason, req.harness)
+    }
+    const answer = { sessionId: out.sessionId, harness: out.harness, model: out.model, permissionMode: out.permissionMode, clamped: out.clamped, state: out.state }
+    this.idem.set(req.idempotencyKey, { at: now, res: { status: 201, body: answer } })
+    this.ports.audit('opened', { harness: out.harness })
+    const r = json(201, answer)
+    this.reply(id, 201, r.headers, r.body)
+  }
+
+  private subscribe(id: string, m: Record<string, unknown>): void {
+    const path = typeof m.topic === 'string' ? topicPath(m.topic, this.viewer.scope) : null
+    if (!path || this.subs.has(id) || this.subs.size >= MAX_SUBS) return void this.send({ t: 'evt', id, data: { error: 'not_allowed' }, end: true })
+    const stop = this.ports.stream(path, (data) => this.send({ t: 'evt', id, data }), () => { this.subs.delete(id); this.send({ t: 'evt', id, end: true }) })
+    this.subs.set(id, stop)
+  }
+}

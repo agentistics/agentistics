@@ -216,6 +216,12 @@ const CROSS_HARNESS_SECRETS: ExcludeRule[] = [
       + 'pairing: another machine must never send them under its own.',
   },
   {
+    pattern: cloudBackupPrefix('viewers'), match: 'prefix', reason: 'secret',
+    restoreWith: 'agentop cloud login',
+    why: 'The browsers and phones this machine accepts for remote access (cloud/tunnel/viewers.ts, sealed by the vault). '
+      + 'A copy on another machine would carry trust that only a device you hold may grant, so each machine approves its own.',
+  },
+  {
     // The TRAILING SLASH matters: `.agentistics/accounts.json` (the registry, in ALWAYS) must not match.
     pattern: '.agentistics/accounts/', match: 'prefix', reason: 'secret',
     restoreWith: 'Billing → Add account (sign in again)',

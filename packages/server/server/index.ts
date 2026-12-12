@@ -5029,6 +5029,9 @@ async function handleCompressed(req: Request, server: Server<WSData>): Promise<R
 
 await bootstrapServer()
 
+// Agentistics Cloud remote access: a no-op unless this machine is paired and the person turned it on here.
+void import('./cloud/tunnel/boot').then(m => m.startCloudTunnel()).catch(() => {})
+
 // SESSAO.AVISO-NA-THREAD: the "last message was only a notice" mark survives a restart. `last-message.ts` does no IO
 // (the delivery guard pins every writer), so the server binds it to each session's registry row before the first
 // request can note one. A message to an id with no registry row stays in memory, as it always did.
