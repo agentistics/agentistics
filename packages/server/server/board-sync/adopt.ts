@@ -64,6 +64,17 @@ export function freshSidecar(machineId: string, previous?: Pick<Sidecar, 'origin
   return side
 }
 
+/**
+ * §6.3 `fresh` on a re-pair into the SAME workspace: the book was set aside and starts empty, so every per-entity revision, the
+ * cursor and the outbox restart — but the machine identity (`machineIds`, `originMachineId`) is kept. In place, because the
+ * sidecar store hands the loop a copy to mutate.
+ */
+export function resetSidecar(side: Sidecar, machineId: string): void {
+  const fresh = freshSidecar(machineId, side)
+  for (const k of Object.keys(side)) delete (side as unknown as Record<string, unknown>)[k]
+  Object.assign(side, fresh)
+}
+
 /** A machine id that left and came back (§6.4): one more entry in `machineIds`, so its old creations stay "ours". */
 export function rememberMachine(side: Sidecar, machineId: string): void {
   if (!side.machineIds.includes(machineId)) side.machineIds.push(machineId)

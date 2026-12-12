@@ -76,6 +76,17 @@ export interface Inflight {
   firstSentAt: string
 }
 
+/** §6.2: where this machine is in adopting a workspace's board. Persisted, so an interrupted adoption resumes (it is just a non-empty outbox). */
+export interface Adoption {
+  mode: 'merge' | 'fresh'
+  workspaceId: string
+  /** The pairing's machine id when it began: a re-pair gives a new one, and the Cloud asks again (§6.3). */
+  machineId: string
+  /** `prepared`: marks + idMap done (merge) · `pulled`: the full pull ended · `done`: the creates are queued. */
+  phase: 'prepared' | 'pulled' | 'done'
+  at: string
+}
+
 /** §11.1. The minimum list is the spec's; `created`, `released`, `orphans`, `inflight`, `nextSeq`, `readOnly` are the reference client's additions. */
 export interface Sidecar {
   cursor: number
@@ -84,6 +95,9 @@ export interface Sidecar {
   machineIds: string[]
   detached?: boolean
   readOnly?: boolean
+  adoption?: Adoption
+  /** The wire fields of every local entity as of the last sync step (`<kind>:<localId>` → fields): what local capture diffs the book against. */
+  shadow?: Record<string, Record<string, unknown>>
   fields: Record<string, Record<string, number>>
   sets: Record<string, Record<string, Record<string, number>>>
   /** `createdRev` + whether this machine created it (§4.2 duplicate criterion keys). */

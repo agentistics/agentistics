@@ -12,7 +12,8 @@
  */
 import type { TaskBook } from '../sessions/task-model'
 import type { ClientContext } from './context'
-import type { Sidecar, SyncState } from './local'
+import { prepareMerge, queueAdoption, resetSidecar, type AdoptionMode } from './adopt'
+import type { RegistryRow, Sidecar, SyncState } from './local'
 import { newSidecar } from './local'
 import {
   ensureMarks, nextRequest, onBadRequest, onBoardState, onPostFailure, onResults, rebuildStaleBatch, type FailureAction, type Report,
@@ -58,7 +59,20 @@ export interface LoopClock {
 export type LoopState =
   | 'idle' | 'syncing' | 'paused' | 'waiting_adoption' | 'detached' | 'read_only' | 'unauthorized' | 'stopped'
 
+/** What the adoption of the workspace's board (§6.2) needs of the host: the fleet registry and the FILE half (book copy / set-aside). */
+export interface AdoptionPort {
+  workspaceId: string
+  registry(): readonly RegistryRow[] | Promise<readonly RegistryRow[]>
+  /**
+   * `merge`: the workspace book starts as a copy of the personal one when it does not exist yet (a resumed adoption finds it and
+   * leaves it). `fresh`: a workspace book that has content is set aside as `tasks.<wsId>.local-<date>.json` and starts empty.
+   * Idempotent: a crash after this call and before the sidecar remembers it repeats it harmlessly.
+   */
+  prepareBook(mode: AdoptionMode): Promise<void>
+}
+
 export type LoopEvent =
+  | { type: 'adoption'; phase: 'prepared' | 'pulled' | 'done'; mode: AdoptionMode; queued?: number }
   | { type: 'state'; state: LoopState }
   | { type: 'results'; report: Report }
   | { type: 'pulled'; entities: number; pruned: string[]; advanced: string[]; renumbered: { id: string; key: string }[] }
@@ -72,6 +86,8 @@ export interface LoopDeps {
   /** Read at the start of every cycle: the machine's identity, the people, the sessions, the scrubber (the vault is injected here). */
   context: () => ClientContext | Promise<ClientContext>
   transport: BoardTransport
+  /** Absent: the loop never adopts (the pre-M7 behaviour, which the tests of the other steps rely on). */
+  adoption?: AdoptionPort
   clock: LoopClock
   /** 0..1, for the retry jitter. Default: a constant (no jitter), which keeps tests exact. */
   random?: () => number
@@ -120,6 +136,8 @@ export function createBoardSyncLoop(deps: LoopDeps): BoardSyncLoop {
   let people: ClientContext['people'] | undefined
   /** The Cloud's own `forgottenThrough` from the last `GET /v1/machine/board` (0 = none), for §14.2. */
   let serverForgotten = 0
+  /** The Cloud's `BoardState.adoption` from the last check. */
+  let adoptionMode: AdoptionMode | null = null
   /** `detached` / `paused`: the loop only re-checks the board (§14.3), never faster than `pullIntervalMs`, and keeps saying so. */
   let parked: 'detached' | 'paused' | null = null
   /** Clock ms before which a parked loop does not ask `GET /v1/machine/board` again (60 s and any `Retry-After`). */
@@ -191,6 +209,7 @@ export function createBoardSyncLoop(deps: LoopDeps): BoardSyncLoop {
       })
       if (added > 0) emit({ type: 'not_sent', reason: 'read_only', count: added })
       needState = false
+      adoptionMode = body.adoption === 'merge' || body.adoption === 'fresh' ? body.adoption : null
       if (body.adoption === null) { setState('waiting_adoption'); return { ok: 'stop' } }
       setState(body.permissions.includes('board.write') ? 'idle' : 'read_only')
       return { ok: true }
@@ -215,6 +234,51 @@ export function createBoardSyncLoop(deps: LoopDeps): BoardSyncLoop {
     if (count > 0) emit({ type: 'not_sent', reason: 'board_denied', count })
     needState = true // `recheck()` (app start, flows change) is what re-attaches
     return { ok: 'stop' }
+  }
+
+  // ── adoption (§6.2) ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * The first sync of this pairing into the workspace, in the contract's order, each step persisted before the next so an
+   * interrupted adoption is resumed (it is just a non-empty outbox): [book copy] → marks + idMap → full pull → one `create` per
+   * local entity the board lacks. `fresh` sends nothing: the book was set aside and the pull fills it.
+   */
+  async function adopt(ctx: ClientContext): Promise<StepOutcome> {
+    const port = deps.adoption
+    const mode = adoptionMode
+    if (!port || !mode) return { ok: true }
+    const phaseOf = (st: SyncState) => {
+      const a = st.side.adoption
+      return a && a.workspaceId === port.workspaceId && a.mode === mode && a.machineId === ctx.machineId ? a.phase : undefined
+    }
+    let phase = await withState(ctx, phaseOf)
+    if (phase === 'done') return { ok: true }
+    if (phase === undefined) {
+      await port.prepareBook(mode)
+      await withState(ctx, st => {
+        if (mode === 'fresh' && st.side.adoption) resetSidecar(st.side, ctx.machineId)
+        else if (mode === 'merge') prepareMerge(ctx, st)
+        st.side.adoption = { mode, workspaceId: port.workspaceId, machineId: ctx.machineId, phase: 'prepared', at: nowIso() }
+      })
+      emit({ type: 'adoption', phase: 'prepared', mode })
+      phase = 'prepared'
+    }
+    if (phase === 'prepared') {
+      wantFull = true
+      const pulled = await pullAll(ctx)
+      if (pulled.outcome.ok !== true) return pulled.outcome
+      await withState(ctx, st => { if (st.side.adoption) st.side.adoption.phase = mode === 'fresh' ? 'done' : 'pulled' })
+      emit({ type: 'adoption', phase: mode === 'fresh' ? 'done' : 'pulled', mode, queued: 0 })
+      if (mode === 'fresh') return { ok: true }
+    }
+    const rows = await port.registry()
+    const queued = await withState(ctx, st => {
+      const n = queueAdoption(ctx, st, rows, nowIso())
+      if (st.side.adoption) st.side.adoption.phase = 'done'
+      return n
+    })
+    emit({ type: 'adoption', phase: 'done', mode, queued })
+    return { ok: true }
   }
 
   // ── push ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -335,6 +399,9 @@ export function createBoardSyncLoop(deps: LoopDeps): BoardSyncLoop {
       if (out.ok === false) { settle(); return out.delayMs }
       if (out.ok === 'stop') return pullIntervalMs // paused / waiting adoption / detached: look again on the timer (detached waits for recheck())
     }
+    const adopted = await adopt(ctx)
+    if (adopted.ok === 'stop') return pullIntervalMs
+    if (adopted.ok === false) { settle(); return adopted.delayMs }
     for (let round = 0; round < MAX_ROUNDS; round++) {
       const sent = await push(ctx)
       if (sent.ok === 'stop') return pullIntervalMs

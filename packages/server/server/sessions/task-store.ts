@@ -78,7 +78,7 @@ export interface AttemptPatch {
   updatedAt?: string
 }
 
-const EMPTY_BOOK = (): TaskBook => ({
+export const EMPTY_BOOK = (): TaskBook => ({
   tasks: [], attempts: [], comments: [], threads: [], subtasks: [], files: [], tombstones: [], events: [],
   historicalSessions: [],
   nativeSessions: [],
@@ -238,6 +238,11 @@ export interface TaskStore {
    * the bytes changed, and `fn` throwing writes nothing. Answers what `fn` answers.
    */
   transactBook<T>(fn: (book: TaskBook) => T | Promise<T>): Promise<T>
+  /**
+   * U8 05 §6.2: put a WHOLE book in this store — the adoption's copy of the personal book into the workspace book, the set-aside of a
+   * replaced one. Same principal and the same write path as `transactBook` (no second raw writer); an empty `book` starts it over.
+   */
+  adoptBook(book: TaskBook): Promise<void>
   /** Seed the type list once (no-op when one exists) — `task-source.ts`'s `ensureTypesSeeded`. */
   seedTypes(list: readonly TaskTypeDef[]): Promise<void>
   /** Add a type or edit one's label/color; the id never changes. */
@@ -1613,6 +1618,12 @@ export function createTaskStore(file: string, opts: { guard?: GuardWiring } = {}
         return out
       }, flowContext('sync'))
     },
+    adoptBook(book: TaskBook): Promise<void> {
+      return enqueue(async () => {
+        syncApply = true
+        try { await write(structuredClone(book)) } finally { syncApply = false }
+      }, flowContext('sync'))
+    },
   }
 }
 
@@ -1635,6 +1646,12 @@ const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object'
 const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
 const list = <T>(v: unknown): T[] => (Array.isArray(v) ? v.filter(x => x && typeof x === 'object') as T[] : [])
 
+const isAdoption = (v: unknown): v is NonNullable<Sidecar['adoption']> => {
+  const a = obj(v)
+  return (a.mode === 'merge' || a.mode === 'fresh') && typeof a.workspaceId === 'string' && typeof a.machineId === 'string' && typeof a.at === 'string'
+    && (a.phase === 'prepared' || a.phase === 'pulled' || a.phase === 'done')
+}
+
 /** Shape check of a sidecar read from disk: anything malformed falls back to its empty default, never throws. */
 export function sanitizeSidecar(raw: unknown): Sidecar | null {
   const r = obj(raw)
@@ -1649,6 +1666,8 @@ export function sanitizeSidecar(raw: unknown): Sidecar | null {
     machineIds: strs(r.machineIds).length ? strs(r.machineIds) : [origin],
     ...(r.detached === true ? { detached: true } : {}),
     ...(r.readOnly === true ? { readOnly: true } : {}),
+    ...(isAdoption(r.adoption) ? { adoption: r.adoption } : {}),
+    ...(r.shadow && typeof r.shadow === 'object' && !Array.isArray(r.shadow) ? { shadow: r.shadow as Sidecar['shadow'] } : {}),
     fields: obj(r.fields) as Sidecar['fields'],
     sets: obj(r.sets) as Sidecar['sets'],
     created: obj(r.created) as Sidecar['created'],
