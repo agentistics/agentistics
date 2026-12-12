@@ -36,7 +36,7 @@ import type {
   TaskEvent, TaskFile, TaskLink, TaskPriority, TaskStatus, TaskThread, TextProvenance,
 } from './task-model'
 import { isCommentKind, isThreadKind, type ThreadDelivery, type ThreadParticipant } from '@agentistics/core'
-import { GuardRefused, boardRaises, boardPieces, memberStatuses, subRank, type BoardSlice, type GuardContext } from '../delivery/guard'
+import { GuardRefused, flowContext, boardRaises, boardPieces, memberStatuses, subRank, type BoardSlice, type GuardContext } from '../delivery/guard'
 import { guardedWrite, guardPathsOf, ruleAState, type GuardWiring } from '../delivery/guard-host'
 import { GuardBusy } from '../delivery/guard-locks'
 import { createGuardsStore } from '../delivery/guards-store'
@@ -859,6 +859,8 @@ export function createTaskStore(file: string, opts: { guard?: GuardWiring } = {}
   let currentBase = false
   /** B4: the mutation is the DISMISSAL of a guard placeholder by a leader/owner: the write records the member's removal and raises nothing. */
   let dismissing = false
+  /** U8 (05 §5.3/§11.4): the board-sync writer applies what the Cloud already accepted; set only inside `transactBook`. */
+  let syncApply = false
   /** r8 C: set only inside one upsertSubtask by the vault-proven owner (serialised by the queue). */
   let classifyExempt: ReadonlySet<string> | undefined
   const anchor = guardPathsOf({ tasksFile: file })
@@ -926,6 +928,9 @@ export function createTaskStore(file: string, opts: { guard?: GuardWiring } = {}
 
   async function write(input: TaskBook): Promise<void> {
     const book = await stripForgedMarks(input)
+    // U8: a pull or a result lands "as the principal of the book itself, outside the local guards" (05 §5.3, §11.4): the Cloud
+    // accepted it already. Reachable only through `transactBook`, whose one caller is the sync loop.
+    if (syncApply) return writeRaw(book)
     // The production memo is mutable. Only persisted bytes may describe the guarded before image.
     if (!currentBase) bookMemo.delete(file)
     const before = currentBase ? await read() : await readUncached()
@@ -1601,9 +1606,12 @@ export function createTaskStore(file: string, opts: { guard?: GuardWiring } = {}
         const book = await read()
         const next = structuredClone(book)
         const out = await fn(next)
-        if (JSON.stringify(next) !== JSON.stringify(book)) await write(next)
+        if (JSON.stringify(next) !== JSON.stringify(book)) {
+          syncApply = true
+          try { await write(next) } finally { syncApply = false }
+        }
         return out
-      })
+      }, flowContext('sync'))
     },
   }
 }

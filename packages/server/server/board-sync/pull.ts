@@ -43,6 +43,22 @@ export function onCursorExpired(state: SyncState, round: PullRound, forgottenThr
   return 'snapshot'
 }
 
+/**
+ * 400 `invalid_cursor` (§14.2): a cursor above the board's `rev` (a restored server). Same full snapshot as a 410, and the local
+ * `forgottenThrough` is NOT kept: it described the server before the restore, and a floor above the restored `rev` would make
+ * the next ordinary pull invalid again, every cycle. The server's own value (from `GET /v1/machine/board`) takes its place.
+ */
+export function onInvalidCursor(state: SyncState, round: PullRound, serverForgottenThrough: number): 'snapshot' | 'stop' {
+  if (round.full || round.snapshots >= 2) return 'stop'
+  if (serverForgottenThrough > 0) state.side.forgottenThrough = serverForgottenThrough
+  else delete state.side.forgottenThrough
+  round.full = true
+  round.cursor = 0
+  round.seen = new Set()
+  round.snapshots++
+  return 'snapshot'
+}
+
 export interface PageResult {
   more: boolean
   /** Local task ids whose children changed. */

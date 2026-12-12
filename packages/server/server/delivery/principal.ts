@@ -13,7 +13,7 @@
  */
 
 export type OwnerProofMode = 'legacy' | 'required'
-export type FlowEngine = 'entrega' | 'verificacao' | 'custody'
+export type FlowEngine = 'entrega' | 'verificacao' | 'custody' | 'sync'
 
 export type RequestPrincipal =
   | { kind: 'owner'; via: 'vault-credential'; grantId: string }

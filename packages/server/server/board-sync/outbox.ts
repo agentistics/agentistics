@@ -8,7 +8,7 @@ import type { ClientContext } from './context'
 import { localId, regLinkId, wireId, legacyLocalId } from './ids'
 import { keyOf, type Marked, type NotSent, type PendingOp, type RegistryRow, type SyncState } from './local'
 import { actorOf, projectRecord, registryLink, safe, type ActorHint } from './project'
-import { deriveMarks, rememberReleased } from './text'
+import { deriveMarks, eventDetail, eventFromTo, isHeld, neutralText, neutralize, rememberReleased } from './text'
 import {
   LIMITS, SET_FIELDS, type Actor, type BoardKind, type BoardOp, type BoardOpResult, type BoardOpsRequest,
   type BoardOpsResult, type Entity, type Limits, type SetDelta, type WireFields,
@@ -257,6 +257,73 @@ export function queueDetach(ctx: ClientContext, state: SyncState, sessionRef: st
   push(state, { op: 'delete', kind: 'sessionLink', id, at, actor: actorOf(ctx, by), seenRev: state.side.cursor })
 }
 
+// ── send-time sanitising (§2.2 N1/N2, QA phase 2 A1) ────────────────────────────────────────────────────────────────────
+// A mark can arrive AFTER an op was queued (the engine files a card under a request once it exists). The projection already ran
+// at enqueue, so the op is re-checked against the marks as they are NOW, every time a batch is cut. An op already in flight is
+// never touched (it is resent byte for byte); what is still in the outbox is.
+
+const recordOf = (state: SyncState, kind: BoardKind, lid: string): Record<string, unknown> | undefined =>
+  (getRecord(state.book, kind, lid)?.data
+    ?? state.side.trash.find((t) => t.entity.kind === kind && t.entity.id === lid)?.entity.data) as Record<string, unknown> | undefined
+
+/** Returns false when the op ends up carrying nothing (a patch whose only field was a held text). */
+function sanitizeOp(ctx: ClientContext, state: SyncState, op: BoardOp): boolean {
+  const { trash, released } = state.side
+  const fix = (text: string): string => ctx.scrub(neutralText(state.book, text, trash, released))
+  const str = (o: Record<string, unknown> | undefined, k: string): void => {
+    if (o && typeof o[k] === 'string') o[k] = fix(o[k] as string)
+  }
+  const f = op.fields as Record<string, unknown> | undefined
+  if ((op.kind === 'task' || op.kind === 'subtask') && (op.op === 'create' || op.op === 'patch')) {
+    const rec = recordOf(state, op.kind, localId(state, op.id))
+    if (rec) {
+      const own = op.kind === 'task' ? (['title', 'detail'] as const) : (['title', 'notes'] as const)
+      for (const name of own) {
+        if (!isHeld(rec as never, name)) continue
+        if (f && name in f) delete f[name]
+        if (op.base) delete op.base[name]
+      }
+      if (op.op === 'create' && isHeld(rec as never, 'title') && f) f.textFrom = 'request'
+    }
+  }
+  if (f) {
+    str(f.statusGroup as Record<string, unknown> | undefined, 'blockedReason')
+    str(f.dueReason as Record<string, unknown> | undefined, 'reason')
+    if (Array.isArray(f.labels)) f.labels = f.labels.map((l) => (typeof l === 'string' ? fix(l) : l))
+    if (op.kind === 'thread') str(f, 'title')
+    if (op.kind === 'attempt') { str(f, 'label'); str(f.config as Record<string, unknown> | undefined, 'method') }
+    if (op.kind === 'link') str(f, 'label')
+    if (op.kind === 'criterion') {
+      str(f, 'text')
+      str(f.failed as Record<string, unknown> | undefined, 'reason')
+      str(f.waiver as Record<string, unknown> | undefined, 'reason')
+    }
+    if (op.op === 'claim') str(f.claim as Record<string, unknown> | undefined, 'note')
+    if (op.kind === 'event') {
+      for (const [name, cut] of [['detail', eventDetail], ['from', eventFromTo], ['to', eventFromTo]] as const) {
+        if (typeof f[name] !== 'string') continue
+        const neutral = neutralize(state.book, f[name] as string, trash, released)
+        if (neutral === undefined) delete f[name]
+        else f[name] = cut(ctx.scrub(neutral))
+      }
+    }
+  }
+  for (const delta of Object.values(op.sets ?? {})) {
+    if (delta?.add) delta.add = delta.add.map((x) => fix(x))
+  }
+  if (op.op === 'patch') {
+    const empty = !f || Object.keys(f).length === 0
+    if (empty && !Object.keys(op.sets ?? {}).length) return false
+  }
+  return true
+}
+
+/** Re-derive the marks and re-scrub everything still waiting in the outbox (never the batch in flight). */
+export function sanitizePending(ctx: ClientContext, state: SyncState): void {
+  ensureMarks(ctx, state)
+  state.side.outbox = state.side.outbox.filter((p) => sanitizeOp(ctx, state, p.op))
+}
+
 // ── order and batches ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 const PHASE: Record<BoardKind, number> = {
@@ -305,6 +372,7 @@ export function nextRequest(ctx: ClientContext, state: SyncState, now: string, l
     if (age > LIMITS.batchIdempotencyDays * 86_400_000) return { kind: 'rebuild' }
     return { kind: 'send', request: { v: 1, batchId: flying.batchId, clientTime: now, ops: flying.ops.map((p) => p.op) } }
   }
+  sanitizePending(ctx, state)
   // never sent: an op over maxOpBytes (§4.3), wherever it sits in the queue
   for (const p of state.side.outbox.filter((x) => bytes(x.op) + 1 > limits.maxOpBytes)) notSent(state, p, 'too_large', now)
   state.side.outbox = state.side.outbox.filter((x) => bytes(x.op) + 1 <= limits.maxOpBytes)

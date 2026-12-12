@@ -17,7 +17,7 @@ import { newSidecar } from './local'
 import {
   ensureMarks, nextRequest, onBadRequest, onBoardState, onPostFailure, onResults, rebuildStaleBatch, type FailureAction, type Report,
 } from './outbox'
-import { applyPage, autoAdvance, onCursorExpired, pullQuery, renumberCriteria, startPull, type PullRound } from './pull'
+import { applyPage, autoAdvance, onCursorExpired, onInvalidCursor, pullQuery, renumberCriteria, startPull, type PullRound } from './pull'
 import { LIMITS, type BoardChanges, type BoardOpsRequest, type BoardOpsResult, type BoardState, type Entity, type Limits } from './wire'
 
 // ── ports (injected) ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -118,9 +118,18 @@ export function createBoardSyncLoop(deps: LoopDeps): BoardSyncLoop {
   let wantFull = false
   let failures = 0
   let people: ClientContext['people'] | undefined
+  /** The Cloud's own `forgottenThrough` from the last `GET /v1/machine/board` (0 = none), for §14.2. */
+  let serverForgotten = 0
+  /** `detached` / `paused`: the loop only re-checks the board (§14.3), never faster than `pullIntervalMs`, and keeps saying so. */
+  let parked: 'detached' | 'paused' | null = null
+  /** Clock ms before which a parked loop does not ask `GET /v1/machine/board` again (60 s and any `Retry-After`). */
+  let notBefore = 0
+  /** `recheck()` (app start, flows changed) is the minimum of §3.1 and is never held back. */
+  let forced = true
 
   const setState = (s: LoopState): void => {
     if (s === current) return
+    if (s === 'detached' || s === 'paused') parked = s
     current = s
     emit({ type: 'state', state: s })
   }
@@ -167,7 +176,9 @@ export function createBoardSyncLoop(deps: LoopDeps): BoardSyncLoop {
     const body = reply.body as (BoardState & ErrorBody) | undefined
     if (reply.status === 200 && body) {
       failures = 0
+      parked = null
       people = body.people ?? people
+      serverForgotten = body.forgottenThrough ?? 0
       const l = body.limits
       if (l?.maxOps) limits.maxOps = Math.min(LIMITS.maxOps, l.maxOps)
       if (l?.maxBodyBytes) limits.maxBodyBytes = Math.min(LIMITS.maxBodyBytes, l.maxBodyBytes)
@@ -187,7 +198,10 @@ export function createBoardSyncLoop(deps: LoopDeps): BoardSyncLoop {
     if (reply.status === 403 && body?.error === 'board_denied') return denied(ctx)
     if (reply.status === 403 && body?.error === 'flow_disabled') { setState('paused'); return { ok: 'stop' } }
     if (reply.status === 409) { setState('waiting_adoption'); return { ok: 'stop' } }
-    return failure('state', reply)
+    const out = failure('state', reply)
+    // §14.3: a detached/paused loop honours 429/Retry-After and never re-checks faster than 60 s
+    if (parked && out.ok === false) out.delayMs = Math.max(out.delayMs, pullIntervalMs)
+    return out
   }
 
   /** §3.1: stop, everything waiting goes to "not sent", the workspace book stays on disk, read-only and detached. */
@@ -288,8 +302,8 @@ export function createBoardSyncLoop(deps: LoopDeps): BoardSyncLoop {
       }
       if (reply.status === 400 && body?.error === 'invalid_cursor') {
         // a cursor the Cloud does not know (a restored board, a wrong workspace): the full snapshot is the only safe answer
-        if (round.full || round.snapshots >= 2) return { outcome: failure('pull', reply), entities, touched: [...touched] }
-        round.full = true; round.cursor = 0; round.seen = new Set(); round.snapshots++
+        const verdict = await withState(ctx, st => onInvalidCursor(st, round, serverForgotten))
+        if (verdict === 'stop') return { outcome: failure('pull', reply), entities, touched: [...touched] }
         emit({ type: 'snapshot' })
         continue
       }
@@ -302,6 +316,11 @@ export function createBoardSyncLoop(deps: LoopDeps): BoardSyncLoop {
     return { outcome: { ok: true }, entities, touched: [...touched] }
   }
 
+  /** A failed step parks the state a failure already chose (`unauthorized`) or the one the loop is parked in; otherwise it is `idle`. */
+  function settle(): void {
+    setState(current === 'unauthorized' ? 'unauthorized' : (parked ?? 'idle'))
+  }
+
   // ── one cycle ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
   async function cycleOnce(): Promise<number> {
@@ -309,17 +328,20 @@ export function createBoardSyncLoop(deps: LoopDeps): BoardSyncLoop {
     const ctx: ClientContext = people ? { ...base, people } : base
     setState('syncing')
     if (needState) {
+      if (parked && !forced && clock.now() < notBefore) { setState(parked); return notBefore - clock.now() }
+      forced = false
       const out = await checkBoard(ctx)
-      if (out.ok === false) { setState(current === 'unauthorized' ? 'unauthorized' : 'idle'); return out.delayMs }
+      notBefore = clock.now() + (out.ok === false ? out.delayMs : pullIntervalMs)
+      if (out.ok === false) { settle(); return out.delayMs }
       if (out.ok === 'stop') return pullIntervalMs // paused / waiting adoption / detached: look again on the timer (detached waits for recheck())
     }
     for (let round = 0; round < MAX_ROUNDS; round++) {
       const sent = await push(ctx)
       if (sent.ok === 'stop') return pullIntervalMs
-      if (sent.ok === false) { setState('idle'); return sent.delayMs }
+      if (sent.ok === false) { settle(); return sent.delayMs }
       const pulled = await pullAll(ctx)
       if (pulled.outcome.ok === 'stop') return pullIntervalMs
-      if (pulled.outcome.ok === false) { setState('idle'); return pulled.outcome.delayMs }
+      if (pulled.outcome.ok === false) { settle(); return pulled.outcome.delayMs }
       // §11.4 / §4.2 follow-ups of a pull: ordinary local writes, so they queue ops of their own
       const follow = await withState(ctx, st => {
         const advanced = autoAdvance(ctx, st, pulled.touched, nowIso())
@@ -372,10 +394,10 @@ export function createBoardSyncLoop(deps: LoopDeps): BoardSyncLoop {
 
   return {
     cycle,
-    start() { stopped = false; needState = true; void run() },
+    start() { stopped = false; needState = true; forced = true; void run() },
     stop() { stopped = true; cancel?.(); cancel = null; setState('stopped') },
     wake,
-    recheck() { needState = true; wake() },
+    recheck() { needState = true; forced = true; wake() },
     state: () => current,
   }
 }

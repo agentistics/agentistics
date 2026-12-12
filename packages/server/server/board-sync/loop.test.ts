@@ -215,6 +215,7 @@ describe('gates (§3.1, §6.3)', () => {
     expect(queued(w)).toEqual([])
     expect(w.side().notSent.map(n => n.reason)).toEqual(['board_denied'])
     // 200 again: re-attached, the pull resumes from its cursor, the "not sent" entries stay listed
+    w.advance(PULL_INTERVAL_MS) // §14.3: a parked loop re-checks no faster than 60 s
     await w.loop.cycle() // the park left `needState` set: GET /board answers 200 and re-attaches
     expect(w.side().detached).toBe(false)
     expect(w.loop.state()).toBe('idle')
@@ -229,6 +230,7 @@ describe('gates (§3.1, §6.3)', () => {
     expect(w.loop.state()).toBe('paused')
     expect(w.posted).toHaveLength(0)
     expect(queued(w)).toHaveLength(1)
+    w.advance(PULL_INTERVAL_MS)
     await w.loop.cycle()
     expect(w.posted).toHaveLength(1)
     expect(queued(w)).toEqual([])

@@ -16,7 +16,7 @@
  * The writer inventory prevents accidental raw writers in our own code; deliberately obfuscated committed code is
  * covered by code review. Production forbids eval/Function, process.binding and nonliteral globalThis/Bun access.
  */
-import type { RequestPrincipal } from './principal'
+import type { FlowEngine, RequestPrincipal } from './principal'
 
 /** What a write carries to say who is asking. Optional in S2a (fail-closed at runtime); S2c makes it required. */
 export interface GuardContext {
@@ -24,7 +24,7 @@ export interface GuardContext {
 }
 
 /** The engine itself, IN-PROCESS (spec §2.3: never built from a request body). Guard A binds it like everyone else. */
-export const flowContext = (engine: 'entrega' | 'verificacao' | 'custody' = 'entrega'): GuardContext => ({ principal: { kind: 'flow', engine } })
+export const flowContext = (engine: FlowEngine = 'entrega'): GuardContext => ({ principal: { kind: 'flow', engine } })
 /** A door that cannot prove who is asking still PASSES a context (guard A is principal-blind in S2a); it just says `unattributed`. */
 export const unattributedContext = (): GuardContext => ({ principal: { kind: 'unattributed' } })
 
