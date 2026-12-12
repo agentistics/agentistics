@@ -533,6 +533,11 @@ Key design decisions:
 
 ## MCP Server Verification and Dashboard Integration
 
+Remote MCP servers in the Claude, OpenCode and Hermes panels refuse `vault://` references in
+headers. The panel disables Add/Save and explains the refusal in Portuguese or English; the
+server also refuses before any configuration is added or removed, including mixed batches.
+OpenCode and Hermes local servers can use `vault://` environment variables through `agentop vault exec`.
+
 The agentistics dashboard provides a dedicated MCP Management interface (in Settings / Live feed):
 - **Server Health Verification (`CHECKED`)**: Configured MCP servers are actively verified against their stdio or HTTP endpoints. A configured server is assigned a distinct `CHECKED` state when operational, distinguishing working servers from unverified configurations.
 - **Accepted Paste Formats**: The MCP paste drawer supports three distinct input shapes:

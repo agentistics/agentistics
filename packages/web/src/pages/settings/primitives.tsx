@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { Pencil, Check, AlertTriangle, Info, ChevronDown, Download } from 'lucide-react'
 import { useIsMobile } from '../../hooks/useIsMobile'
 import { useEscapeOwner } from '../../lib/overlayStack'
+import { PORTALLED_POPOVER_Z } from '../../lib/zLayers'
 import { RevealButton, REVEAL_PAD } from '../../components/PasswordReveal'
 
 // ScopeNote
@@ -979,7 +980,7 @@ export function popoverRoom(rect: DOMRect, pos: PopoverRect, maxHeight: number, 
  * (2147483200), because a portalled list no longer inherits its modal's stacking context and
  * would otherwise open BEHIND a 2000–10000 overlay.
  */
-export const PORTALLED_POPOVER_Z = 2147483100
+export { PORTALLED_POPOVER_Z }
 
 export function popoverStyle(pos: PopoverRect | null): React.CSSProperties {
   return {

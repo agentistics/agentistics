@@ -77,7 +77,9 @@ jobs:
             shell: bash
             asset: agentop
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # The optional leg gets room above the sum of its step timeouts (4+8+5+5): a hang then fails a
+    # step (covered by continue-on-error) instead of the job timeout cancelling it (not covered).
+    timeout-minutes: ${{ matrix.optional == true && 30 || 15 }}
     continue-on-error: ${{ matrix.optional == true }}
     env:
       # Below every OS's ephemeral range (macOS 49152-65535, Linux 32768-60999). The old 49191-49193
@@ -92,8 +94,20 @@ jobs:
           name: install-e2e-assets
           path: e2e-assets
       - name: Install shell dependencies
+        # A hung `brew install` once ran into the job timeout; a cancelled optional leg still failed
+        # the gate (continue-on-error does not cover cancellation). Skip brew's auto-update, install
+        # only what is missing, and bound the step so it fails (advisory) instead of being cancelled.
+        timeout-minutes: 4
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+          HOMEBREW_NO_ENV_HINTS: '1'
         run: |
-          if command -v brew >/dev/null 2>&1; then brew install jq tmux || true; fi
+          if command -v brew >/dev/null 2>&1; then
+            missing=""
+            for t in jq tmux; do command -v "$t" >/dev/null 2>&1 || missing="$missing $t"; done
+            if [ -n "$missing" ]; then brew install $missing || true; fi
+          fi
           command -v jq >/dev/null
           command -v curl >/dev/null
       - name: Exercise sh, bash, and zsh installers

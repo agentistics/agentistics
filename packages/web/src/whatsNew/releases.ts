@@ -42,6 +42,25 @@ export const RELEASES: Record<string, ReleaseNotes> = {
       },
     ],
   },
+  '2.259.1': {
+    features: [],
+    fixes: [{
+      pt: 'No painel MCP do Claude, uma referência do cofre em cabeçalho de servidor remoto agora é recusada com orientação para usar um servidor local com a variável do cofre.',
+      en: 'In the Claude MCP panel, a vault reference in a remote server header is now refused with guidance to use a local server with the vault variable.',
+    }, {
+      pt: 'Ao conectar um provedor personalizado, a escolha de "Usar em" no último passo agora é respeitada.',
+      en: 'When connecting a custom provider, the "Use in" choice on the last step is now respected.',
+    }, {
+      pt: 'Abrir a janela de provedores várias vezes não bloqueia mais a conexão com "Too many attempts".',
+      en: 'Opening the providers window many times no longer blocks the connection with "Too many attempts".',
+    }, {
+      pt: 'Uma sessão sem líder não mostra mais um erro no seu painel.',
+      en: 'A session without a leader no longer shows an error in its panel.',
+    }, {
+      pt: 'Em "Criar uma tarefa", os menus de Tipo e Status agora abrem na frente do diálogo e podem ser escolhidos.',
+      en: 'In "Create a task", the Type and Status menus now open in front of the dialog and can be picked.',
+    }],
+  },
   '2.259.0': {
     features: [{
       pt: 'Uma conexão de provedor pode ser adicionada a outro assistente (como OpenCode ou Hermes) com um clique, sem colar a chave de novo.',

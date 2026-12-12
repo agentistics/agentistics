@@ -427,6 +427,27 @@ describe('connect window (4 steps)', () => {
     expect(posts.find(p => p.path === '/custom')!.body).toMatchObject({ name: 'Company LiteLLM', baseUrl: 'https://llm.example.com/v1', models: ['proxy-manual-alias'] })
   })
 
+  test('custom flow: unchecking "Use in" on the last step is sent on finish', async () => {
+    globalThis.fetch = ((orig => async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/discover')) return Response.json({ ok: true, value: { models: ['model-a'], test: testOk } })
+      return orig(input, init)
+    })(globalThis.fetch)) as typeof fetch
+    await mount()
+    await click($('[data-hp-connect-open]'))
+    await click($('[data-hp-row="custom"]'))
+    const inputs = $$('[data-hp-connect] input') as HTMLInputElement[]
+    await type(inputs[0]!, 'Proxy')
+    await type(inputs[1]!, 'https://example.com/v1')
+    for (let i = 0; i < 3 && !$('[data-hp-row="usein-hermes"]'); i++) await click($('[data-hp-primary]'))
+    const before = posts.filter(p => p.path === '/custom').length
+    await click($('[data-hp-row="usein-hermes"] [role="checkbox"]')!)
+    expect($('[data-hp-row="usein-hermes"] [role="checkbox"]')!.getAttribute('aria-checked')).toBe('false')
+    await click($('[data-hp-primary]'))
+    const sent = posts.filter(p => p.path === '/custom')
+    expect(sent.length).toBe(before + 1)
+    expect(sent.at(-1)!.body.useIn).toEqual(['opencode'])
+  })
+
   test('an unavailable Hermes is not selected or submitted for a custom provider', async () => {
     const original = globalThis.fetch
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
