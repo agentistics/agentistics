@@ -20,6 +20,7 @@ export type CloudCommand =
   | { kind: 'login'; name?: string; device: boolean }
   | { kind: 'status' }
   | { kind: 'logout'; local: boolean }
+  | { kind: 'tunnel'; verb: 'status' | 'on' | 'off' }
   | { kind: 'keys'; verb: 'setup' | 'recover' | 'status' | 'words' }
   | { kind: 'passkey'; cmd: PasskeyCommand }
   | { kind: 'error'; message: string }
@@ -39,6 +40,8 @@ export interface CloudVerb {
 const bare = (cmd: CloudCommand) => (rest: readonly string[]) => (rest.length === 0 ? cmd : null)
 const keys = (verb: 'setup' | 'recover' | 'status' | 'words', summary: string): CloudVerb =>
   ({ words: ['keys', verb], usage: `keys ${verb}`, summary, example: [], parse: bare({ kind: 'keys', verb }) })
+const tunnel = (verb: 'status' | 'on' | 'off', summary: string): CloudVerb =>
+  ({ words: ['tunnel', verb], usage: `tunnel ${verb}`, summary, example: [], parse: bare({ kind: 'tunnel', verb }) })
 const passkey = (verb: PasskeyCommand['verb'], args: string, summary: string, example: readonly string[] = []): CloudVerb => ({
   words: ['backup', 'passkey', verb], usage: `backup passkey ${verb}${args}`, summary, example,
   parse: (rest) => { const cmd = parsePasskeyArgs([verb, ...rest]); return cmd ? { kind: 'passkey', cmd } : null },
@@ -60,6 +63,9 @@ export const CLOUD_VERBS: readonly CloudVerb[] = [
   { words: ['login'], usage: 'login [--name <machine name>] [--device]', summary: 'Sign this machine in to Agentistics Cloud through your browser (it comes back to a one-shot 127.0.0.1 address); --device: with a code instead, approved in any browser on any device.', example: ['--name', 'box', '--device'], parse: parseLogin },
   { words: ['status'], usage: 'status', summary: 'Show whether this machine is connected, and as what.', example: [], parse: bare({ kind: 'status' }) },
   { words: ['logout'], usage: 'logout [--local]', summary: 'Disconnect this machine (--local: forget the credential without telling the Cloud).', example: ['--local'], parse: (rest) => (rest.length === 0 || (rest.length === 1 && rest[0] === '--local') ? { kind: 'logout', local: rest.length === 1 } : null) },
+  tunnel('status', 'Show whether remote access is connected, how many viewers are on it and the last error.'),
+  tunnel('on', 'Turn remote access on for this computer (it also needs to be on in the Cloud). Off by default.'),
+  tunnel('off', 'Turn remote access off for this computer: the tunnel closes at once.'),
   keys('setup', 'Make the backup key and show its 24 recovery words.'),
   keys('recover', 'Open the backup key on this machine with the 24 words or a recovery passkey.'),
   keys('status', 'Show where the backup key is and what is still pending.'),
@@ -148,6 +154,7 @@ export async function runCloud(args: readonly string[], deps: CloudCliDeps): Pro
   if (cmd.kind === 'help') { out(USAGE); return 0 }
   if (cmd.kind === 'error') { err(cmd.message); return 2 }
   if (cmd.kind === 'keys') return runKeys(cmd.verb, deps, out, err)
+  if (cmd.kind === 'tunnel') return runTunnel(cmd.verb, deps, out, err)
   if (cmd.kind === 'passkey') {
     try { return await runPasskey(cmd.cmd, await passkeyDeps(deps, out, err)) } catch (e) { if (!(e instanceof Refused)) throw e; err(e.message); return 1 }
   }
@@ -417,4 +424,32 @@ async function runKeys(verb: 'setup' | 'recover' | 'status' | 'words', deps: Clo
     err(e.message)
     return 1
   }
+}
+
+const WHY: Record<string, string> = {
+  not_paired: 'This computer is not connected to Agentistics Cloud. Run `agentop cloud login`.',
+  disabled: 'Remote access is off on this computer. Run `agentop cloud tunnel on` to turn it on.',
+  flow_off: 'Remote access is off for this computer in the Cloud. Switch it on there.',
+  pairing_required: 'The Cloud no longer accepts this computer. Run `agentop cloud login` to pair again.',
+  vault: 'The vault could not open the remote-access records. Check `agentop vault status`.',
+}
+
+/** `agentop cloud tunnel status|on|off`: states, counts and one sentence; never a key, token or content. */
+async function runTunnel(verb: 'status' | 'on' | 'off', deps: CloudCliDeps, out: (l: string) => void, err: (l: string) => void): Promise<number> {
+  const r = await deps.ask({ op: 'cloud-tunnel', verb }) as Record<string, unknown> | null
+  if (!r) { err(deps.serviceDown); return 1 }
+  if (r.ok !== true) { err(clean(r.sentence) || clean(r.code)); return 1 }
+  const t = (r.tunnel ?? null) as Record<string, unknown> | null
+  out(`remote access  ${r.enabled === true ? 'on' : 'off'} on this computer`)
+  out(`cloud switch   ${r.cloudFlow === true ? 'on' : r.cloudFlow === false ? 'off' : 'unknown'}`)
+  out(`approved       ${clean(r.approvedViewers)} viewer(s)`)
+  if (t) {
+    out(`tunnel         ${clean(t.state)}${t.connectedSince ? ` since ${clean(t.connectedSince)}` : ''}`)
+    out(`viewers now    ${clean(t.viewers)}`)
+    if (t.lastError) out(`last error     ${clean(t.lastError)}${t.lastErrorAt ? ` (${clean(t.lastErrorAt)})` : ''}`)
+  } else {
+    out('tunnel         not running')
+    if (typeof r.why === 'string' && WHY[r.why]) out(WHY[r.why]!)
+  }
+  return verb === 'status' && !t ? 1 : 0
 }

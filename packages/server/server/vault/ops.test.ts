@@ -52,6 +52,8 @@ describe('every vault.sock op, with marker secrets in the vault', () => {
     'cloud-account': { req: { op: 'cloud-account' } },
     'cloud-consent-set': { req: { op: 'cloud-consent-set', flow: 'metrics', on: false } },
     'cloud-status': { req: { op: 'cloud-status' } },
+    // The tunnel supervisor is not installed under test: it answers `tunnel_unavailable`, no network, no secret.
+    'cloud-tunnel': { req: { op: 'cloud-tunnel', verb: 'status' } },
     'cloud-logout': { req: { op: 'cloud-logout' } },
     // No engine in this build: refused (`not_proxied`) before any credential is read.
     'cloud-proxy': { req: { op: 'cloud-proxy', method: 'GET', path: '/v1/me', search: '' } },
