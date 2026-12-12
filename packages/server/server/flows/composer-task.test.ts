@@ -280,3 +280,11 @@ test('a failed registration whose flow card lands late leaves zero cards of its 
   await x.drain()
   expect((await x.store.read()).subtasks.map(s => s.id)).toEqual(['s-alien'])
 })
+
+test('the registered card carries the §2.2 provenance mark and it survives a store reload (title + notes held)', async () => {
+  const x = await world()
+  expect((await registerComposerTask(request, 'en', x.d)).ok).toBe(true)
+  const mark = { textFrom: 'ownerRequest', textHeld: ['title', 'notes'] }
+  expect((await x.store.read()).subtasks[0]).toMatchObject(mark)
+  expect((await createTaskStore(x.file).read()).subtasks[0]).toMatchObject(mark)
+})

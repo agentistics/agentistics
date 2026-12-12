@@ -340,9 +340,10 @@ function sanitizeTask(raw: unknown): Task | null {
 /** U8 §2.2: the persisted provenance mark of a card's text. Carried or the next read drops it and the held text could travel. */
 function sanitizeProvenanceMark(t: Record<string, unknown>): TextProvenance {
   if (t.textFrom !== 'ownerRequest') return {}
+  // §2.2 errs wide: a mark with no valid list holds EVERY field (never sent), not none
   const held = Array.isArray(t.textHeld)
     ? (['title', 'detail', 'notes'] as const).filter(f => (t.textHeld as unknown[]).includes(f))
-    : []
+    : (['title', 'detail', 'notes'] as const).slice()
   return { textFrom: 'ownerRequest', textHeld: held }
 }
 

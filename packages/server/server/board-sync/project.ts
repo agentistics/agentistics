@@ -92,6 +92,13 @@ function criterionFields(ctx: ClientContext, state: SyncState, rec: Record_): Wi
   return out
 }
 
+/** §2.2 rule 2: a `config.method` an assistant filled from the card is neutralised and scrubbed like any generated text. */
+function attemptConfig(ctx: ClientContext, state: SyncState, config: unknown): unknown {
+  if (!config || typeof config !== 'object' || Array.isArray(config)) return config
+  const c = config as Record<string, unknown>
+  return typeof c.method === 'string' ? { ...c, method: safe(ctx, state, c.method) } : config
+}
+
 /** `sets` fields (labels, blockedBy) are returned as arrays; the outbox turns them into deltas on patch. */
 export function projectRecord(ctx: ClientContext, state: SyncState, kind: BoardKind, rec: Record_): WireFields {
   const d = rec.data as Record<string, any>
@@ -103,7 +110,7 @@ export function projectRecord(ctx: ClientContext, state: SyncState, kind: BoardK
       out.statusGroup = statusGroup(ctx, state, t, false)
       copy(out, t, ['startedAt', 'priority', 'rank', 'repo', 'createdAt', 'dueDate', 'startDate', 'dueEstimated'])
       put(out, 'type', t.type === undefined ? undefined : wireId(state, t.type))
-      put(out, 'labels', t.labels?.length ? t.labels.map((l) => ctx.scrub(l)) : undefined)
+      put(out, 'labels', t.labels?.length ? t.labels.map((l) => safe(ctx, state, l)) : undefined)
       put(out, 'blockedBy', ids(state, t.blockedBy))
       put(out, 'dueReason', dueReason(ctx, state, t.dueReason))
       break
@@ -131,7 +138,8 @@ export function projectRecord(ctx: ClientContext, state: SyncState, kind: BoardK
     case 'attempt':
       out.taskId = wireId(state, d.taskId)
       out.label = safe(ctx, state, d.label)
-      copy(out, d, ['config', 'status', 'startedAt', 'deliveredAt'])
+      copy(out, d, ['status', 'startedAt', 'deliveredAt'])
+      put(out, 'config', attemptConfig(ctx, state, d.config))
       break
     case 'comment':
       out.taskId = wireId(state, d.taskId)

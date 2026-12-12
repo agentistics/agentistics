@@ -54,6 +54,20 @@ describe('the §11.2 additions survive a write and the next read', () => {
     expect(book.tasks[0]!.textHeld).toBeUndefined()
     expect(book.tasks[1]!.textHeld).toEqual(['title'])
   })
+
+  it('a mark with no held list (or a non-list) errs wide: every field stays held', async () => {
+    const d = await dir()
+    const file = workspaceBookFile(d, 'ws_a')
+    await writeFile(file, JSON.stringify({ tasks: [
+      { id: 't-dddddddd', title: 'x', status: 'todo', textFrom: 'ownerRequest' },
+      { id: 't-eeeeeeee', title: 'y', status: 'todo', textFrom: 'ownerRequest', textHeld: 'title' },
+      { id: 't-ffffffff', title: 'z', status: 'todo', textFrom: 'ownerRequest', textHeld: [] },
+    ] }))
+    const book = await createTaskStore(file).read()
+    expect(book.tasks[0]!.textHeld).toEqual(['title', 'detail', 'notes'])
+    expect(book.tasks[1]!.textHeld).toEqual(['title', 'detail', 'notes'])
+    expect(book.tasks[2]!.textHeld).toEqual([]) // an explicit empty list = a person released everything
+  })
 })
 
 describe('deriveProvenance (§2.2 N1): derive once, persist, never re-mark', () => {

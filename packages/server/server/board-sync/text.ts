@@ -29,12 +29,14 @@ export function deriveMarks(book: LocalBook, engineLinked: ReadonlySet<string> =
   return marked
 }
 
-export const isHeld = (e: Marked, field: TextField): boolean => e.textFrom === 'ownerRequest' && !!e.textHeld?.includes(field)
+/** A mark with no list at all errs WIDE (§2.2): every field is held. An empty list means a person released them all. */
+export const isHeld = (e: Marked, field: TextField): boolean =>
+  e.textFrom === 'ownerRequest' && (e.textHeld === undefined || e.textHeld.includes(field))
 
 /** §2.2 rule 3: a PERSON edit releases only that field. A session edit releases nothing. */
 export function releaseHeld(e: Marked, fields: readonly TextField[], editor: 'person' | 'session' | 'system'): void {
-  if (editor !== 'person' || !e.textHeld) return
-  e.textHeld = e.textHeld.filter((f) => !fields.includes(f))
+  if (editor !== 'person' || e.textFrom !== 'ownerRequest') return
+  e.textHeld = (e.textHeld ?? ['title', 'detail', 'notes']).filter((f) => !fields.includes(f))
 }
 
 interface Held {
