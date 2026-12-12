@@ -1,0 +1,71 @@
+// COFRE.M3 — the places on the existing /vault page, as markup.
+//  1. NO Cloud login = exactly today: the secrets tab renders byte-for-byte what the pre-M3 page rendered
+//     (fixtures written from commit 452d706ae by the same helper).
+//  2. With places: the place filter is first, remote rows are use only (no view/copy), roles come from the source.
+//  3. The personal lock does not hide the organization list.
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { installWindowStub, type WindowStub } from '../../lib/windowStub.testutil'
+import { SecretsArea } from '../VaultPage'
+import { LockedPlaces, RemoteRows, type VaultPlaces } from './VaultPlaces'
+import { NO_PLACES, type PlacesView, type RemoteKey, type VaultPlacesSource } from '../../lib/vaultPlaces'
+import { renderSecretsNoLogin } from './secretsNoLogin.testutil'
+
+let stub: WindowStub
+beforeAll(() => { stub = installWindowStub({ innerWidth: 1280 }) })
+afterAll(() => stub.restore())
+
+const fixture = (name: string) => readFileSync(join(import.meta.dir, '__fixtures__', name), 'utf8')
+
+describe('no Cloud login = exactly today', () => {
+  for (const lang of ['en', 'pt'] as const) for (const mobile of [false, true]) for (const pending of [0, 2]) {
+    test(`${lang} ${mobile ? 'mobile' : 'desktop'} pending=${pending}`, () => {
+      expect(renderSecretsNoLogin(SecretsArea, lang, mobile, pending)).toBe(fixture(`secrets-nologin-${lang}-${mobile ? 'mobile' : 'desktop'}-${pending}.html`))
+    })
+  }
+  test('LockedPlaces renders nothing without places', () => {
+    const places = { view: NO_PLACES, reload: async () => {}, source: {} as VaultPlacesSource } as VaultPlaces
+    expect(renderToStaticMarkup(<LockedPlaces lang="en" isMobile={false} places={places} onFlash={() => {}} />)).toBe('')
+  })
+})
+
+const key = (id: string, place: 'ws' | 'org', canChange: boolean | null = null): RemoteKey =>
+  ({ id, place, name: `KEY_${id}`, ref: `vault://${place}.k${id}`, kind: 'api-key', version: 1, groupId: null, via: [], expiresAt: null, canChange })
+const placesOf = (view: Partial<PlacesView>): VaultPlaces => ({
+  view: { ...NO_PLACES, state: 'ready', source: 'cloud', ...view }, reload: async () => {}, source: { kind: 'cloud' } as VaultPlacesSource,
+})
+
+describe('with places', () => {
+  const places = placesOf({
+    keys: [key('1', 'ws', true), key('2', 'org')],
+    can: { wsCreate: true, use: true, orgManage: false, orgRelease: false },
+    rotate: [{ id: 'rt', keyId: '1', place: 'ws', name: 'KEY_1', ref: 'vault://ws.k1', version: 1, deleted: false, openedAt: 't', deliveredTo: [], canDismiss: false }],
+  })
+  const personal = { items: [], setItems: () => {}, groups: [], setGroups: () => {}, systemItems: [], gated: async () => ({ ok: false }), load: async () => {} } as any
+  const render = () => renderToStaticMarkup(<SecretsArea lang="en" isMobile={false} personal={personal} pending={0} onFlash={() => {}} places={places} />)
+
+  test('place filter, rotate notice and both remote rows appear', () => {
+    const html = render()
+    expect(html).toContain('data-vault-row="rotate"')
+    expect(html).toContain('KEY_1')
+    expect(html).toContain('KEY_2')
+    expect(html).toContain('data-vault-row="remote-ws"')
+    expect(html).toContain('data-vault-row="remote-org"')
+  })
+  test('a remote row offers no view / copy (always use only)', () => {
+    const rows = renderToStaticMarkup(<RemoteRows lang="en" isMobile={false} places={places} filter={{ place: 'all', q: '', kind: 'all' }} onFlash={() => {}} />)
+    for (const banned of ['Reveal', 'Copy', 'Versions', 'data-vault-copy', 'data-vault-reveal']) expect(rows).not.toContain(banned)
+    expect(rows).toContain('Use only')
+  })
+})
+
+describe('personal vault locked', () => {
+  test('organization and workspace keys still list', () => {
+    const places = placesOf({ keys: [key('9', 'org')] })
+    const html = renderToStaticMarkup(<LockedPlaces lang="en" isMobile={false} places={places} onFlash={() => {}} />)
+    expect(html).toContain('data-vault-locked-places')
+    expect(html).toContain('KEY_9')
+  })
+})

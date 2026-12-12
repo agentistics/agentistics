@@ -12,6 +12,7 @@ import * as store from './personal'
 import * as mobile from './mobile'
 import * as phone from './phone'
 import * as grants from './grants'
+import * as grantRequests from './grant-requests'
 import { vaultAudit, vaultLang } from './service'
 import { informationalSecure } from './request-origin'
 
@@ -57,7 +58,7 @@ function storeFail(r: store.StoreFail) {
   }
 }
 /** A remote grant entry as a reply carries it: names, ids and the variable — never a value. */
-const remoteView = (rs: readonly grants.RemoteGrantRef[]) => rs.map(r => ({ ref: r.ref, env: r.env, name: r.name, place: r.place, keyId: r.keyId }))
+const remoteView = (rs: readonly grants.RemoteGrantRef[]) => rs.map(r => ({ ref: r.ref, env: r.env, name: r.name, place: r.place, keyId: r.keyId, grantId: r.grantId }))
 const invalid = (field: string) => fail('invalid', `Check the field "${field}".`, `Confira o campo "${field}".`)
 
 export async function handlePersonalHttp(c: PersonalHttpCtx): Promise<Response | null> {
@@ -109,6 +110,19 @@ export async function handlePersonalHttp(c: PersonalHttpCtx): Promise<Response |
       ? { ok: true, state: r.state, keys: r.keys.map(k => ({ id: k.id, place: k.place, name: k.name, ref: k.ref, kind: k.kind })), ...withGrant(g) }
       : { ok: true, state: 'unavailable', keys: [], sentence: pt() ? 'Não foi possível ler as chaves da organização agora. As suas continuam disponíveis.' : 'The organization keys could not be read right now. Your own are still available.', ...withGrant(g) })
   }
+  // COFRE.M3 (r3, §14): the organization and workspace places open WITHOUT the personal vault — their protection is
+  // the Cloud account and its KMS, not the personal key. So no `step()` here: names, ids, kinds and the Cloud's URL,
+  // never a value and nothing of the personal vault. `unpaired` = no Cloud login: the page stays exactly as today.
+  if (path === '/api/vault/personal/places' && req.method === 'GET') {
+    const r = await grants.vaultCloud().names()
+    return reply(r.ok
+      ? { ok: true, state: r.state, keys: r.keys.map(k => ({ id: k.id, place: k.place, name: k.name, ref: k.ref, kind: k.kind })), ...(r.cloudUrl ? { cloudUrl: r.cloudUrl } : {}) }
+      : { ok: true, state: 'unavailable', keys: [], sentence: pt() ? 'Não foi possível ler as chaves da organização agora. As suas continuam disponíveis.' : 'The organization keys could not be read right now. Your own are still available.' })
+  }
+  // An agent's ask for references (the vault MCP tool) — what the card lists. References as typed, never a value.
+  if (path === '/api/vault/personal/grant-requests' && req.method === 'GET') {
+    return reply({ ok: true, requests: grantRequests.pendingGrantRequests() })
+  }
   if (path === '/api/vault/personal/use-requests' && req.method === 'GET') {
     const g = await step('personal-list', {})
     if (!g.ok) return reply(g)
@@ -116,6 +130,21 @@ export async function handlePersonalHttp(c: PersonalHttpCtx): Promise<Response |
   }
   if (req.method !== 'POST') return null
   const b = await body()
+
+  // COFRE.M3: an agent asks (MCP). Only a VERIFIED session may ask, and only for itself: the id is the session's
+  // own proven managed id, the same id a grant binds (BAIXA-4). Asking grants nothing.
+  if (path === '/api/vault/personal/grant-requests') {
+    const { verifySessionIdentity } = await import('../sessions/session-identity')
+    const sid = await verifySessionIdentity(b.sessionId, b.sessionToken)
+    if (!sid) return reply(fail('unverified-session', 'Only a session agentistics started can ask for vault references.', 'Só uma sessão iniciada pelo agentistics pode pedir referências do cofre.'))
+    const r = grantRequests.requestGrant(sid, Array.isArray(b.refs) ? b.refs : [], b.reason)
+    if (!r.ok) return reply(invalid('refs'))
+    return reply({ ok: true, request: r.request })
+  }
+  if (path === '/api/vault/personal/grant-requests/settle') {
+    // Answering the card only REDUCES what is pending: an authenticated session is enough.
+    return reply({ ok: true, settled: grantRequests.settleGrantRequest(typeof b.id === 'string' ? b.id : '') })
+  }
 
   // One request, one reference, one human gesture. Approval never accepts an authenticator code.
   // The card's Approve click: the computer's gesture is raised here and answered with a proof bound to THIS request.
@@ -346,9 +375,18 @@ export async function handlePersonalHttp(c: PersonalHttpCtx): Promise<Response |
     // asks nothing more here: the Cloud's step-up made its grant, and a grant id opens only what the Cloud
     // bound to this machine and this session.
     const chosen = (await store.listItems()).filter(m => !m.deletedAt && (ids.includes(m.id) || (m.groupId !== null && gids.includes(m.groupId))))
-    const g = await step(chosen.some(needsConfirm) ? 'personal-grant' : 'personal-grant-open', b, sid)
+    // COFRE.M3 (r3): a grant of organization/workspace keys ONLY is not the personal vault's — the Cloud grant took the
+    // account's step-up and opens only what it bound to this machine and session — so a locked personal vault does not
+    // stop it. Anything personal in the request still goes through the personal gate.
+    const remoteOnly = ids.length === 0 && gids.length === 0 && rids.length > 0
+    const g: gate.GateResult = remoteOnly ? { ok: true } : await step(chosen.some(needsConfirm) ? 'personal-grant' : 'personal-grant-open', b, sid)
     if (!g.ok) return reply(g)
-    const r = await grants.grantSession(sid, ids, gids, rids, cloudGrantId)
+    // B7 (M.3): a grant that names no remote key keeps the organization/workspace keys this session already holds
+    // (same keys, same Cloud grant id). Taking them away is `grants/revoke`, never a side effect of a personal grant.
+    const carry = rids.length === 0 && cloudGrantId === null ? grants.heldRemoteHalf(sid) : null
+    const r = carry
+      ? await grants.grantSession(sid, ids, gids, carry.keyIds, carry.grantId, carry.refs)
+      : await grants.grantSession(sid, ids, gids, rids, cloudGrantId)
     if (!r.ok) {
       if (r.code === 'remote-grant-required') return reply(fail('remote-grant-required', 'Organization and workspace keys are granted in Agentistics Cloud, with your account confirmation. Nothing was granted.', 'Chaves da organização e do workspace são liberadas na Agentistics Cloud, com a confirmação da sua conta. Nada foi liberado.'))
       if (r.code === 'grant-superseded') return reply(fail('grant-superseded', 'A newer grant for this session was started meanwhile; that one counts. Nothing was changed by this one.', 'Uma liberação mais nova para esta sessão começou enquanto isso; vale a mais nova. Esta não mudou nada.'))

@@ -12,6 +12,7 @@ import { SETTINGS_SECTIONS } from '../../lib/settingsSections'
 
 const page = readFileSync(join(import.meta.dir, '..', 'VaultPage.tsx'), 'utf8')
 const areas = readFileSync(join(import.meta.dir, 'VaultAreas.tsx'), 'utf8')
+const places = readFileSync(join(import.meta.dir, 'VaultPlaces.tsx'), 'utf8')
 const between = (src: string, a: string, b: string) => {
   const i = src.indexOf(a)
   expect(i, a).toBeGreaterThan(-1)
@@ -26,6 +27,7 @@ const REGION: Record<string, string> = {
   methods: between(areas, 'export function MethodsArea(', '// ── Dispositivos'),
   devices: between(areas, 'export function DevicesArea(', '// ── Configurações'),
   settings: between(areas, 'export function SettingsArea(', '\u0000'),
+  places,
 }
 
 describe('/vault — every old control has a home in a tab', () => {

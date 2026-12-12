@@ -30,7 +30,7 @@ export function legacyVaultTarget(search: string): string {
  * Old control → the tab that has it now, plus a marker the test finds in that tab's source (a text
  * key or a call). `from` says which old screen offered it.
  */
-export const VAULT_CONTROL_MAP: readonly { control: string; from: 'page' | 'settings'; tab: VaultTab | 'page' | 'dialog' | 'locked'; marker: string }[] = [
+export const VAULT_CONTROL_MAP: readonly { control: string; from: 'page' | 'settings' | 'places'; tab: VaultTab | 'page' | 'dialog' | 'locked' | 'places'; marker: string }[] = [
   // the old /vault page
   { control: 'New secret', from: 'page', tab: 'secrets', marker: "t('new')" },
   { control: 'Import .env / JSON', from: 'page', tab: 'secrets', marker: "t('importShort')" },
@@ -73,6 +73,17 @@ export const VAULT_CONTROL_MAP: readonly { control: string; from: 'page' | 'sett
   { control: 'Recovery key: create / new', from: 'settings', tab: 'settings', marker: "t('rec_new_short')" },
   { control: 'Auto-lock minutes', from: 'settings', tab: 'settings', marker: '<AutoLockRow' },
   { control: 'Memory hardening report', from: 'settings', tab: 'settings', marker: '<HardeningBlock' },
+  // COFRE.M3 (owner: no new screen): the organization and workspace places on this same page. `places` = the
+  // controls inside pages/vault/VaultPlaces.tsx; each is mounted by the secrets tab or the locked page above.
+  { control: 'Place filter (Personal / Workspace / Organization)', from: 'places', tab: 'secrets', marker: '<PlaceFilterField' },
+  { control: 'Change now (rotate notice)', from: 'places', tab: 'secrets', marker: '<RotateNotice' },
+  { control: 'Organization / workspace rows (use only)', from: 'places', tab: 'secrets', marker: '<RemoteRows' },
+  { control: 'New organization / workspace key', from: 'places', tab: 'secrets', marker: '<NewRemoteButton' },
+  { control: 'Organization / workspace keys while the personal vault is locked', from: 'places', tab: 'locked', marker: '<LockedPlaces' },
+  { control: 'Remote row menu (change value / delete / release, or the reason)', from: 'places', tab: 'places', marker: '<BandOverflowMenu' },
+  { control: 'Release to workspaces (validity)', from: 'places', tab: 'places', marker: 'data-vault-release-do' },
+  { control: 'Change now: dismiss with a reason', from: 'places', tab: 'places', marker: '<DismissSheet' },
+  { control: 'Open in the Cloud (machine login)', from: 'places', tab: 'places', marker: "'remoteOpenCloud'" },
   { control: 'How your vault works', from: 'settings', tab: 'methods', marker: '<HowStrip' },
   { control: 'How it works (envelope, holder, backups…)', from: 'settings', tab: 'settings', marker: 'how_envelope_h' },
   { control: 'Protect your vault (setup wizard banner)', from: 'settings', tab: 'page', marker: "vt('ultraStart'" },

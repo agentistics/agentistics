@@ -154,7 +154,8 @@ import { loadVault } from '../../lib/vaultApi'
 import { grantStep, UNLOCK_FIRST_LINE } from '../../lib/vaultGrantFlow'
 import { ensureVaultOpen } from '../vault/VaultUnlockHost'
 import { applyVaultChip, expandVaultChip, hasVaultChip, removeVaultChip, vaultChipTokens, vaultGrantMessage, vaultTrigger, type VaultSelection } from '../../lib/vaultChip'
-import { grantSession, listGrantRecords, type GrantRecord } from '../../lib/vaultPersonal'
+import { listGrantRecords, type GrantRecord } from '../../lib/vaultPersonal'
+import { grantWithPlaces, personalGrantFor, vaultPlacesSource } from '../../lib/vaultPlaces'
 import { hasPasskeyHere, mobileState, passkeySupport, phoneGesture } from '../../lib/passkey'
 
 import type { AttachmentMessage, AttachmentSend, CostBasis, HarnessId, SessionMeta } from '@agentistics/core'
@@ -767,6 +768,14 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
   /** The grant for THIS session: on a phone with its passkey the gesture is the passkey; otherwise the service asks (Windows Hello). */
   async function grantVault(sel: VaultSelection) {
     const ids = sel.items.map(i => i.id), gids = sel.groups.map(g => g.id)
+    // COFRE.M3: organization / workspace keys are granted through the Cloud (its account step-up) for THIS
+    // session's id, then recorded here with that grantId. A remote-only pick never asks for the personal vault.
+    // B7: a pick with no remote key re-sends the remote keys the session already holds, with the same grantId.
+    const remote = sel.remote ?? []
+    if (ids.length === 0 && gids.length === 0 && remote.length > 0) {
+      return grantWithPlaces({ sessionId: session.id, remote, source: vaultPlacesSource(), personal: personalGrantFor(session.id, [], []) })
+    }
+    const withPlaces = (code?: string, token?: string) => grantWithPlaces({ sessionId: session.id, remote, source: vaultPlacesSource(), personal: personalGrantFor(session.id, ids, gids, code, token) })
     const ms = await mobileState()
     // VAULT.UI2: open + this computer → no gesture; locked → say why, unlock ONCE, then no more prompts.
     const here = ms.ok && ms.loopback
@@ -777,14 +786,14 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
         if (!(await ensureVaultOpen(`personal-grant:${session.id}`))) return { ok: false as const, code: 'locked', sentence: pt ? 'O cofre continua trancado; nada foi enviado.' : 'The vault is still locked; nothing was sent.', status: 423 }
       }
       // COFRE.DESBLOQUEIO: no code is asked; the proof (a gesture, or the vault password through its prompt) is the service's.
-      return grantSession(session.id, ids, gids)
+      return withPlaces()
     }
     if (ms.ok && !ms.loopback && passkeySupport(window) === 'ok' && hasPasskeyHere(ms, window.location.hostname)) {
       const g = await phoneGesture('personal-grant', session.id)
       if (!g.ok) return g
-      return grantSession(session.id, ids, gids, undefined, g.gestureToken)
+      return withPlaces(undefined, g.gestureToken)
     }
-    return grantSession(session.id, ids, gids)
+    return withPlaces()
   }
   /** Escape closes the picker while the `@word` it was triggered by is still on screen — see `slashDismissed`. */
   const [atDismissed, setAtDismissed] = useState(false)
@@ -2695,7 +2704,7 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
     // session cannot use would only fail later, at the command.
     if (hasVaultChip(composed)) {
       if (!vaultSel) { setNotice(pt ? 'Escolha de novo os segredos do chip 🔐 (clique nele).' : 'Choose the 🔐 chip\'s secrets again (click it).'); return false }
-      const key = JSON.stringify({ items: vaultSel.items.map(i => i.id).sort(), groups: vaultSel.groups.map(g => g.id).sort() })
+      const key = JSON.stringify({ items: vaultSel.items.map(i => i.id).sort(), groups: vaultSel.groups.map(g => g.id).sort(), remote: (vaultSel.remote ?? []).map(r => r.id).sort() })
       const cached = vaultGrantCache?.key === key && vaultGrantCache.expiresAt > Date.now() ? vaultGrantCache : null
       if (cached) {
         composed = expandVaultChip(composed, cached.refs, cached.briefing)
@@ -2704,9 +2713,13 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
         if (!g.ok) { setNotice(g.sentence || (pt ? 'Os segredos não foram liberados; nada foi enviado.' : 'The secrets were not granted; nothing was sent.')); return false }
         // A failed pane write may be retried without another Hello, but never keep a browser-side
         // resolved grant indefinitely if the person abandons the composer.
-        setVaultGrantCache({ key, refs: g.refs.map(r => r.ref), briefing: g.briefing, expiresAt: Date.now() + 2 * 60_000 })
+        // The chip names the references the person PICKED: personal ones plus the remote ones chosen now
+        // (a B7 carry keeps the held remote keys granted without adding them to this message).
+        const pickedRemote = new Set((vaultSel.remote ?? []).map(r => r.id))
+        const refs = [...g.refs.map(r => r.ref), ...(g.remote ?? []).filter(r => pickedRemote.has(r.keyId)).map(r => r.ref)]
+        setVaultGrantCache({ key, refs, briefing: g.briefing, expiresAt: Date.now() + 2 * 60_000 })
         setNotice(null)
-        composed = expandVaultChip(composed, g.refs.map(r => r.ref), g.briefing)
+        composed = expandVaultChip(composed, refs, g.briefing)
       }
     }
     // The audios lead as attachments, then one mark and transcription each, in the draft's order.

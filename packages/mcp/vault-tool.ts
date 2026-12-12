@@ -80,3 +80,41 @@ export function vaultStatusTool(body: unknown): VaultStatusAnswer {
     note: "Setting up, unlocking and confirming are done by the person on the /vault page or with `agentop vault`; an agent never handles the vault password or the 24 words.",
   };
 }
+
+/** COFRE.M3: the three places as the tool reports them — references only, never a value. */
+export interface VaultPlacesAnswer {
+  personal: { state: string; note: string };
+  workspace: { state: string; refs: { ref: string; name: string; kind: string }[] };
+  organization: { state: string; refs: { ref: string; name: string; kind: string }[] };
+  note: string;
+}
+
+/**
+ * PURE. `GET /api/vault` (the personal state) + `GET /api/vault/personal/places` (organization and workspace names,
+ * readable without the personal vault) → the three places. `unpaired` = this machine is not signed in to the Cloud:
+ * only the personal place exists. Personal item names are never listed here — they are the person's.
+ */
+export function vaultPlacesTool(statusBody: unknown, placesBody: unknown): VaultPlacesAnswer {
+  const status = vaultStatusTool(statusBody);
+  const p = (placesBody && typeof placesBody === "object" ? placesBody : {}) as Record<string, unknown>;
+  const state = typeof p.state === "string" ? p.state : "unavailable";
+  const keys = Array.isArray(p.keys) ? p.keys as Record<string, unknown>[] : [];
+  const of = (place: "org" | "ws") => keys
+    .filter(k => k && k.place === place && typeof k.ref === "string" && /^vault:\/\/(org|ws)\.[a-z0-9_.-]{1,100}$/i.test(k.ref))
+    .map(k => ({ ref: k.ref as string, name: typeof k.name === "string" ? k.name.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, " ").slice(0, 120) : "", kind: typeof k.kind === "string" ? k.kind : "" }));
+  const remote = state === "cloud" ? "signed-in" : state;
+  return {
+    personal: { state: status.state, note: "Your own vault on this computer; its names are the person's, granted per session from the `:vault` picker." },
+    workspace: { state: remote, refs: of("ws") },
+    organization: { state: remote, refs: of("org") },
+    note: "A reference reaches a session only when the person grants it. Ask with what=request-grant; the person sees the request on the \"an agent wants to use a secret\" card. Organization and workspace keys are always use-only: no tool ever returns their value.",
+  };
+}
+
+/** PURE. The body of an ask: the references as the agent wrote them, a one-line reason, and the session's proof. */
+export function grantRequestBody(a: Record<string, unknown> | undefined, proof: { id: string; token: string } | undefined): Record<string, unknown> {
+  if (!proof) throw new Error("Only a session agentistics started can ask for vault references (no session identity here).");
+  const refs = Array.isArray(a?.refs) ? (a!.refs as unknown[]).filter((r): r is string => typeof r === "string") : [];
+  if (refs.length === 0 || refs.some(r => !/^vault:\/\/[A-Za-z0-9_.-]{1,120}$/.test(r))) throw new Error("refs must be a list of vault:// references (vault://name, vault://ws.name, vault://org.name).");
+  return { refs, reason: typeof a?.reason === "string" ? a.reason.slice(0, 200) : "", sessionId: proof.id, sessionToken: proof.token };
+}

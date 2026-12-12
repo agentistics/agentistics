@@ -37,7 +37,7 @@ import { planLimitsTool } from "./plan-limits-tool.js";
 import { benchmarkObservedTool, benchmarkQueryFromArgs } from "./benchmark-tool.js";
 import { harnessesTool } from "./harnesses-tool.js";
 import { holdAnswer } from "./session-hold.js";
-import { deliveryIntegrityOf, vaultStatusTool } from "./vault-tool.js";
+import { deliveryIntegrityOf, grantRequestBody, vaultPlacesTool, vaultStatusTool } from "./vault-tool.js";
 import { compactCatalog, connectBody, customBody, idBody, modelsBody, oauthFinishBody, oauthStartBody, opencodeProviderAccounts, readQuery } from "./harness-providers-tool.js";
 import { browserReply, browserSessionBody, browserStatusTool } from "./browser-tool.js";
 import { HOLDABLE_BROWSER_TOOLS, browserLockBody, progressTokenOf, withProgress } from "./browser-tools.js";
@@ -1275,8 +1275,12 @@ const TOOLS: Tool[] = [
   {
     name: "agentistics_vault_status",
     description:
-      "How this machine's vault is protected — never what it holds. Returns the state (open/locked/uninitialized…), the ways to confirm it is you already in use (touchid = Touch ID or the Mac password, hello = Windows Hello, password = the vault's own password, fido2 = a security key), the ways this machine offers (a security key only when its tools are present, marked advanced), whether an old app-code record is still on disk (it is no longer asked; it is deleted once a way to confirm is chosen), whether the 24-word recovery key exists, the auto-lock minutes, and the vault-password rules (the same table the page and the server enforce). Setting up, unlocking and confirming are the person's: on the /vault page or with `agentop vault` — never pass a vault password or recovery words through a tool.",
-    inputSchema: { type: "object", properties: {}, required: [] },
+      "How this machine's vault is protected — never what it holds. Returns the state (open/locked/uninitialized…), the ways to confirm it is you already in use (touchid = Touch ID or the Mac password, hello = Windows Hello, password = the vault's own password, fido2 = a security key), the ways this machine offers (a security key only when its tools are present, marked advanced), whether an old app-code record is still on disk (it is no longer asked; it is deleted once a way to confirm is chosen), whether the 24-word recovery key exists, the auto-lock minutes, and the vault-password rules (the same table the page and the server enforce). Setting up, unlocking and confirming are the person's: on the /vault page or with `agentop vault` — never pass a vault password or recovery words through a tool. `what: places` lists the THREE places (personal · workspace · organization) — the organization and workspace references this machine's Cloud login offers (names only; they appear only when signed in). `what: request-grant` with `refs` (vault://name, vault://ws.name, vault://org.name) and a short `reason` ASKS the person to grant those references to THIS session: it grants nothing by itself; the person answers on the \"an agent wants to use a secret\" card.",
+    inputSchema: { type: "object", properties: {
+      what: { type: "string", enum: ["status", "places", "request-grant"], description: "status (default) · places · request-grant" },
+      refs: { type: "array", items: { type: "string" }, description: "request-grant: the vault:// references this session needs" },
+      reason: { type: "string", description: "request-grant: one line on why (shown to the person)" },
+    }, required: [] },
   },
   // HARNESS.CONFIG-PELA-INTERFACE S8 — the model providers of OpenCode/Hermes (same verbs as Usage → Accounts).
   {
@@ -2443,11 +2447,15 @@ async function callTool(
       }
 
       case "agentistics_vault_status": {
+        const va = args as Record<string, unknown> | undefined;
+        // COFRE.M3: an ask is the session's own (its proof), and the server records it for the person's card.
+        if (va?.what === "request-grant") return text(await apiSend("POST", "/api/vault/personal/grant-requests", grantRequestBody(va, sessionProof(process.env))));
         // Raw fetch, not apiGet: an open vault whose list owes a proof answers 401 WITH its view, and
         // that view is exactly what this tool reduces. Anything else non-2xx is an error.
         const res = await apiFetch(`${API}/api/vault`);
         const body = await res.json().catch(() => ({})) as any;
         if (!res.ok && !(body && typeof body === "object" && body.view)) throw new Error(`GET /api/vault → HTTP ${res.status}`);
+        if (va?.what === "places") return text(vaultPlacesTool(body, await apiGet("/api/vault/personal/places").catch(() => null)));
         // S0d: the delivery owner-proof mode and the guard files' seal ride along (absent when the server cannot say).
         const delivery = deliveryIntegrityOf(await apiGet("/api/deliveries/integrity").catch(() => null));
         return text({ ...vaultStatusTool(body), ...(delivery ? { delivery } : {}) });

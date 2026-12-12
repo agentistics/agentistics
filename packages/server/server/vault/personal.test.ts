@@ -12,6 +12,7 @@ import { type Protector, type ProtectorId, type UnwrapResult } from '@agentistic
 import { __resetVaultForTests, __setVaultClockForTests, sealToFile, vaultDir } from './service'
 import { __resetGateForTests } from './gate'
 import { __resetGrantsForTests } from './grants'
+import { __resetGrantRequestsForTests } from './grant-requests'
 import { __resetPersonalForTests, personalRoot } from './personal'
 import { handleVaultHttp } from './http'
 
@@ -601,6 +602,76 @@ describe('CLOUD.COFRE M.1 — reserved prefixes and remote keys over REST', () =
     const clash = await http('POST', '/api/vault/personal/grants', { sessionId: 'abc123', remoteKeyIds: ['vk_a', 'vk_b'], remoteGrantId: `vgr_${'3'.repeat(32)}` })
     expect(clash.json).toMatchObject({ ok: false, code: 'grant-env-clash', env: 'VAULT_ORG__A_B', names: ['A dot', 'A under'] })
     const listed = await http('GET', '/api/vault/personal/grants')
-    expect(listed.json.grants[0].remote).toEqual([{ ref: 'vault://org.a.b', env: 'VAULT_ORG__A_B', name: 'A dot', place: 'org', keyId: 'vk_a' }])
+    expect(listed.json.grants[0].remote).toEqual([{ ref: 'vault://org.a.b', env: 'VAULT_ORG__A_B', name: 'A dot', place: 'org', keyId: 'vk_a', grantId: `vgr_${'2'.repeat(32)}` }])
+  })
+})
+
+describe('COFRE.M3 — places, remote-only grants while locked, and B7', () => {
+  const key = { kind: 'api-key', name: 'Plain', fields: { value: 'sk-MARKER-m3-1' } }
+  const G1 = 'vgr_' + '4'.repeat(32)
+  const ended: string[] = []
+  const cloudWith = (keys: { id: string; place: 'org' | 'ws'; name: string; ref: string; kind: string }[]) => ({
+    async names() { return { ok: true as const, state: 'cloud' as const, keys, cloudUrl: 'https://cloud.test' } },
+    async end(id: string) { ended.push(id); return 'ended' as const },
+  })
+  beforeEach(() => { ended.length = 0 })
+  afterEach(async () => { (await import('./grants')).__setVaultCloudForTests(null) })
+
+  test('the places route lists org/ws names WITHOUT the personal vault: no step, works while locked', async () => {
+    const rn = await import('./grants')
+    rn.__setVaultCloudForTests(cloudWith([{ id: 'vk_o', place: 'org', name: 'Stripe', ref: 'vault://org.stripe', kind: 'api-key' }]) as any)
+    await presenceOn()
+    expect((await http('POST', '/api/vault/lock', {})).status).toBe(200)
+    grant = undefined
+    const g0 = hello.gestures
+    const r = await http('GET', '/api/vault/personal/places')
+    expect(r.json).toMatchObject({ ok: true, state: 'cloud', keys: [{ id: 'vk_o', place: 'org', ref: 'vault://org.stripe' }], cloudUrl: 'https://cloud.test' })
+    expect(hello.gestures - g0).toBe(0)
+    rn.__setVaultCloudForTests({ async names() { return { ok: true, state: 'unpaired', keys: [] } } })
+    expect((await http('GET', '/api/vault/personal/places')).json).toMatchObject({ ok: true, state: 'unpaired', keys: [] })
+  })
+
+  test('a remote-only grant needs no personal gesture and works while the personal vault is locked', async () => {
+    const rn = await import('./grants')
+    rn.__setVaultCloudForTests(cloudWith([{ id: 'vk_a', place: 'ws', name: 'DB', ref: 'vault://ws.db', kind: 'env' }]) as any)
+    await presenceOn()
+    expect((await http('POST', '/api/vault/lock', {})).status).toBe(200)
+    grant = undefined
+    const g0 = hello.gestures
+    const r = await http('POST', '/api/vault/personal/grants', { sessionId: 'mgd1', remoteKeyIds: ['vk_a'], remoteGrantId: G1 })
+    expect(r.json.ok).toBe(true)
+    expect(hello.gestures - g0).toBe(0)
+    expect(rn.grantOf('mgd1')?.remote.map(x => x.grantId)).toEqual([G1])
+  })
+
+  test('B7: a personal-only grant to a session holding a remote grant KEEPS it (same grantId, never ended)', async () => {
+    const rn = await import('./grants')
+    rn.__setVaultCloudForTests(cloudWith([{ id: 'vk_a', place: 'org', name: 'A', ref: 'vault://org.a', kind: 'env' }]) as any)
+    await presenceOn()
+    const m = (await http('POST', '/api/vault/personal', { item: key, code: codeAt() })).json.meta
+    next()
+    expect((await http('POST', '/api/vault/personal/edit', { id: m.id, expectedVersion: 1, item: { ...key, confirmEach: false } })).json.ok).toBe(true)
+    next()
+    expect((await http('POST', '/api/vault/personal/grants', { sessionId: 'mgd2', remoteKeyIds: ['vk_a'], remoteGrantId: G1 })).json.ok).toBe(true)
+    next()
+    // Personal keys only, as a caller that does not re-send the remote half would send them.
+    const p = await http('POST', '/api/vault/personal/grants', { sessionId: 'mgd2', itemIds: [m.id] })
+    expect(p.json.ok).toBe(true)
+    const g = rn.grantOf('mgd2')!
+    expect(g.remote.map(x => [x.keyId, x.grantId])).toEqual([['vk_a', G1]])
+    expect(ended).toEqual([])
+    next()
+    // And the client that DOES re-send them with the same grantId gets the same result.
+    const q = await http('POST', '/api/vault/personal/grants', { sessionId: 'mgd2', itemIds: [m.id], remoteKeyIds: ['vk_a'], remoteGrantId: G1 })
+    expect(q.json.ok).toBe(true)
+    expect(rn.grantOf('mgd2')!.remote.map(x => x.grantId)).toEqual([G1])
+    expect(ended).toEqual([])
+  })
+
+  test('an agent ask needs a verified session identity; a forged token is refused and nothing is queued', async () => {
+    __resetGrantRequestsForTests()
+    const r = await http('POST', '/api/vault/personal/grant-requests', { sessionId: 'mgd3', sessionToken: 'forged', refs: ['vault://org.a'], reason: 'x' })
+    expect(r.json).toMatchObject({ ok: false, code: 'unverified-session' })
+    expect((await http('GET', '/api/vault/personal/grant-requests')).json).toMatchObject({ ok: true, requests: [] })
   })
 })

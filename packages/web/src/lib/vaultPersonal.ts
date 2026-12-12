@@ -172,7 +172,7 @@ export const wipeBackupHistory = (code?: string) => vaultPost<{ deleted: number;
 
 export interface GrantRef { ref: string; env: string; name: string; field: string }
 /** An organization (`vault://org.x`) or workspace (`vault://ws.x`) key granted to a session — names and ids only. */
-export interface RemoteGrantRef { ref: string; env: string; name: string; place: 'org' | 'ws'; keyId: string }
+export interface RemoteGrantRef { ref: string; env: string; name: string; place: 'org' | 'ws'; keyId: string; grantId?: string | null }
 export interface GrantRecord { sessionId: string; createdAt: string; refs: GrantRef[]; remote?: RemoteGrantRef[] }
 export interface GrantAnswer { refs: GrantRef[]; remote?: RemoteGrantRef[]; briefing: string }
 /**

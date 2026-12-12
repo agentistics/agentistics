@@ -15,6 +15,7 @@ import { filterPersonal, listPersonal, type PersonalGroup, type PersonalMeta } f
 import { stripVaultTrigger, type VaultSelection } from '../../lib/vaultChip'
 import { pt_, type PKey } from '../../lib/personalText'
 import { useEscapeOwner } from '../../lib/overlayStack'
+import { vaultPlacesSource, type RemoteKey } from '../../lib/vaultPlaces'
 
 type Lang = 'en' | 'pt'
 const T = {
@@ -34,6 +35,10 @@ const T = {
   cancel: { en: 'Cancel', pt: 'Cancelar' },
   failed: { en: 'Could not read the vault on this computer.', pt: 'Não foi possível ler o cofre neste computador.' },
   count: { en: '{n} secret(s) in the group', pt: '{n} segredo(s) no grupo' },
+  remote: { en: 'Organization and workspace · use only', pt: 'Organização e workspace · só uso' },
+  remoteNote: { en: 'Granted with your Agentistics Cloud account confirmation; they do not need this vault unlocked.', pt: 'Liberadas com a confirmação da sua conta Agentistics Cloud; não precisam deste cofre destrancado.' },
+  place_org: { en: 'Organization', pt: 'Organização' },
+  place_ws: { en: 'Workspace', pt: 'Workspace' },
 } as const
 const t = (k: keyof typeof T, lang: Lang, n?: number) => T[k][lang].replace('{n}', String(n ?? ''))
 
@@ -79,6 +84,11 @@ export function VaultPicker({ lang, isMobile, initial, onConfirm, onClear, onClo
   const [pick, setPick] = useState<Set<string>>(() => new Set(initial?.items.map(i => i.id) ?? []))
   const [pickG, setPickG] = useState<Set<string>>(() => new Set(initial?.groups.map(g => g.id) ?? []))
   const [error, setError] = useState<string | null>(null)
+  // COFRE.M3: the organization and workspace keys — read from the Cloud login, WITHOUT the personal vault.
+  // Empty (no Cloud login) = the picker is exactly as before.
+  const [remote, setRemote] = useState<RemoteKey[]>([])
+  const [pickR, setPickR] = useState<Set<string>>(() => new Set(initial?.remote?.map(r => r.id) ?? []))
+  useEffect(() => { void vaultPlacesSource().load().then(v => setRemote(v.state === 'ready' ? v.keys : [])).catch(() => setRemote([])) }, [])
 
   const load = async () => {
     const v = await loadVault()
@@ -92,10 +102,15 @@ export function VaultPicker({ lang, isMobile, initial, onConfirm, onClear, onClo
 
   const shown = useMemo(() => filterPersonal(items, groups, { q, kind: 'all', groupId: 'all', trash: false }), [items, groups, q])
   const toggle = (set: Set<string>, id: string, upd: (s: Set<string>) => void) => { const n = new Set(set); if (n.has(id)) n.delete(id); else n.add(id); upd(n) }
+  const remotePicked = remote.filter(r => pickR.has(r.id)).map(r => ({ id: r.id, name: r.name, place: r.place, ref: r.ref }))
   const confirm = () => onConfirm({
     items: items.filter(i => pick.has(i.id)).map(i => ({ id: i.id, name: i.name })),
     groups: groups.filter(g => pickG.has(g.id)).map(g => ({ id: g.id, name: g.name })),
+    ...(remotePicked.length > 0 ? { remote: remotePicked } : {}),
   })
+  // The personal list needs the vault; the remote one does not — Confirm is offered whenever something can be chosen.
+  const canConfirm = phase === 'ready' || remote.length > 0
+  const nothing = pick.size === 0 && pickG.size === 0 && remotePicked.length === 0
   const row: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 10, padding: isMobile ? '10px 4px' : '6px 4px', minHeight: isMobile ? 44 : undefined, cursor: 'pointer', borderTop: '1px solid var(--border)' }
 
   return (
@@ -134,13 +149,27 @@ export function VaultPicker({ lang, isMobile, initial, onConfirm, onClear, onClo
           )}
         </>
       )}
+      {remote.length > 0 && (
+        <div data-vault-picker-remote>
+          <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.06em', margin: '12px 0 2px' }}>{t('remote', lang)}</div>
+          <div style={{ fontSize: 11.5, color: 'var(--text-tertiary)', lineHeight: 1.5, marginBottom: 2 }}>{t('remoteNote', lang)}</div>
+          {remote.filter(r => !q || r.name.toLowerCase().includes(q.toLowerCase())).map(r => (
+            <div key={r.id} style={row} onClick={() => toggle(pickR, r.id, setPickR)}>
+              <Checkbox checked={pickR.has(r.id)} onChange={() => toggle(pickR, r.id, setPickR)} label="" ariaLabel={r.name} />
+              <KeyRound size={14} style={{ color: 'var(--anthropic-orange)' }} />
+              <span style={{ flex: 1, minWidth: 0, fontSize: 13.5, overflowWrap: 'anywhere' }}>{r.name}</span>
+              <span style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>{t(r.place === 'org' ? 'place_org' : 'place_ws', lang)}</span>
+            </div>
+          ))}
+        </div>
+      )}
       {/* Pinned to the bottom of the scrolling card: with 50+ secrets, "Confirm" must not sit at the
           end of the list (owner 08/10). Bottom/padding cancel the card's 22px padding. */}
       <div style={{ position: 'sticky', bottom: -22, margin: '0 -22px -22px', padding: '0 22px 22px', background: 'var(--bg-card)', borderTop: '1px solid var(--border)' }}>
         <DialogActions>
           <button type="button" onClick={onClose} style={dialogButtonStyle('secondary', isMobile)}>{t('cancel', lang)}</button>
-          {phase === 'ready' && initial && <button type="button" onClick={onClear} style={dialogButtonStyle('secondary', isMobile)}>{t('clear', lang)}</button>}
-          {phase === 'ready' && <button type="button" onClick={confirm} disabled={pick.size === 0 && pickG.size === 0} style={dialogButtonStyle('primary', isMobile, pick.size === 0 && pickG.size === 0)}>{t('confirm', lang)}</button>}
+          {canConfirm && initial && <button type="button" onClick={onClear} style={dialogButtonStyle('secondary', isMobile)}>{t('clear', lang)}</button>}
+          {canConfirm && <button type="button" onClick={confirm} disabled={nothing} style={dialogButtonStyle('primary', isMobile, nothing)}>{t('confirm', lang)}</button>}
         </DialogActions>
       </div>
     </Shell>

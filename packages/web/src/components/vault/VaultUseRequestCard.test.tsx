@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { UseRequestDialog, useRequestWords } from './VaultUseRequestCard'
+import { UseRequestDialog, grantAsk, grantAskWords, useRequestWords } from './VaultUseRequestCard'
 import { installWindowStub } from '../../lib/windowStub.testutil'
 import type { VaultUseRequest } from '../../lib/vaultApi'
 
@@ -25,5 +25,36 @@ describe('VaultUseRequestCard', () => {
       expect(html).toContain(w.cancel); expect(html).toContain(w.confirm)
     }
     } finally { stub.restore() }
+  })
+})
+
+describe('COFRE.M3 — an agent asks for references from the three places', () => {
+  const ask = { id: 'vgq_1', sessionId: 'mgd-session-1', refs: ['vault://org.stripe', 'vault://ws.db', 'vault://mine'], reason: 'deploy', at: 0 }
+  test('each reference names its place; personal ones point at the :vault picker', () => {
+    const pt = grantAskWords(ask, 'pt'), en = grantAskWords(ask, 'en')
+    expect(pt.message).toContain('vault://org.stripe · Organização')
+    expect(pt.message).toContain('vault://ws.db · Workspace')
+    expect(en.message).toContain('vault://mine · Personal')
+    expect(en.message).toContain(':vault picker')
+    expect([pt.confirm, en.confirm]).toEqual(['Liberar', 'Grant'])
+    expect(grantAskWords({ ...ask, refs: ['vault://mine'] }, 'en').confirm).toBe('Got it')
+  })
+  test('granting asks the Cloud for the ASKING session id, remote refs only; personal refs are left to the picker', async () => {
+    const calls: { sessionId: string; ids: string[] }[] = []
+    const source = { kind: 'cloud', load: async () => ({ state: 'ready', keys: [
+      { id: 'k1', place: 'org', name: 'Stripe', ref: 'vault://org.stripe' }, { id: 'k2', place: 'ws', name: 'DB', ref: 'vault://ws.db' },
+    ] }) } as any
+    const r = await grantAsk(ask, {
+      source,
+      personal: (sid: string) => async () => ({ ok: true }) as any,
+      grant: (async (a: any) => { calls.push({ sessionId: a.sessionId, ids: a.remote.map((x: any) => x.id) }); return { ok: true } }) as any,
+    })
+    expect(r).toEqual({ ok: true, missing: [] })
+    expect(calls).toEqual([{ sessionId: 'mgd-session-1', ids: ['k1', 'k2'] }])
+  })
+  test('a reference the Cloud does not list is reported missing, nothing granted for it', async () => {
+    const source = { kind: 'cloud', load: async () => ({ state: 'ready', keys: [] }) } as any
+    const r = await grantAsk({ ...ask, refs: ['vault://org.gone'] }, { source, personal: (() => async () => ({ ok: true })) as any, grant: (async () => { throw new Error('must not grant') }) as any })
+    expect(r).toEqual({ ok: false, missing: ['vault://org.gone'] })
   })
 })

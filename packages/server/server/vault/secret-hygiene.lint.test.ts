@@ -51,6 +51,7 @@ const ALLOWED: Record<string, Record<string, string>> = {
     _pending: 'THE DEK between a gesture and its code (§2.2): service-only, at most 120 s, zeroed on a wrong code, on expiry and by lockVault',
     _onInit: 'a reporter', _migrators: 'migrator objects (paths, no values)', _migratedThisOpen: 'a flag', _migrating: 'a pending report', _onUse: 'an activity hook', _beatAt: 'a throttle timestamp', _armAt: 'a throttle timestamp', _heartbeat: 'the tab heartbeat capability stores only its sha256 hash and throttle timestamp, never the token',
   },
+  'server/server/vault/grant-requests.ts': { _requests: 'COFRE.M3: pending agent asks — references as typed, a verified session id, a reason; never a value', _now: 'a clock' },
   'server/server/vault/gate.ts': {
     RECOVERY_ALLOWED: 'action names', _mem: 'the step-up counters (integrity, not secret — §2.3)', _now: 'a clock',
     _grantKey: 'the in-memory HMAC key that signs 5-minute read grants (§2.4: minted at start, never on disk); signs, decrypts nothing',

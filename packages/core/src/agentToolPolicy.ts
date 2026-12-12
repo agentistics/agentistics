@@ -344,8 +344,8 @@ export const AGENT_TOOL_POLICY: Record<AgentToolName, AgentToolPolicy> = {
   agentistics_tag_detail: { ...DATA, risk: 'R', routes: ['GET /api/tags', 'GET /api/tags/:id'], reason: 'reads one tag aggregate (counts and sums only)' },
   // ------------------------------------------------------------------ Vault (COFRE.DESBLOQUEIO)
   agentistics_vault_status: {
-    ...TASKS, risk: 'R', routes: ['GET /api/vault', 'GET /api/deliveries/integrity'],
-    reason: 'reads how the vault is protected (state, ways to confirm in use and offered, password rules) through an allowlist, plus the delivery owner-proof mode and whether the guard files carry their seal; never an item, a key id or a secret',
+    ...TASKS, risk: 'R', routes: ['GET /api/vault', 'GET /api/deliveries/integrity', 'GET /api/vault/personal/places', 'POST /api/vault/personal/grant-requests'],
+    reason: 'reads how the vault is protected (state, ways to confirm in use and offered, password rules) through an allowlist, plus the delivery owner-proof mode and whether the guard files carry their seal; lists the reference names of the three places and queues an ask the person must approve, so nothing is released by the call itself; never an item, a key id or a secret',
   },
   // ------------------------------------------------------------------ Harness providers (HARNESS.CONFIG-PELA-INTERFACE S8)
   agentistics_harness_providers: {
