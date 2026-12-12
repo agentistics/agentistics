@@ -23,9 +23,11 @@ async function refresh(id: string) {
   try {
     const res = await fetch(`/api/sessions/${encodeURIComponent(id)}/handoff-panel${e.extraPercent === undefined ? '' : `?extraPercent=${e.extraPercent}`}`, { signal: controller.signal })
     if (!res.ok) { if (res.status === 404) { e.absent = true; if (e.timer) { clearInterval(e.timer); e.timer = undefined }; patch(id, { panel: null }) }; return }
-    e.absent = false
-    const panel = await res.json() as HandoffPanel
+    const body = await res.json() as HandoffPanel | { absent: true }
     if (controller.signal.aborted) return
+    if ('absent' in body) { e.absent = true; if (e.timer) { clearInterval(e.timer); e.timer = undefined }; patch(id, { panel: null }); return }
+    e.absent = false
+    const panel = body
     const previous = e.state.panel
     const enabled = !panel.handoff && panel.level !== 'normal' && panel.config.warnings[panel.level]
     const changed = previous?.level !== panel.level

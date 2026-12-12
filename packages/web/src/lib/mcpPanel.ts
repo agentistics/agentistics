@@ -200,15 +200,15 @@ export function cannotWriteText(pt: boolean, assistant: McpAssistant = 'claude')
 }
 
 /**
- * The refusal the server would give, said while the person is still typing. `null` for Claude's panel, for JSON that
- * does not read yet, and for anything but a `vault://` inside a `headers` object.
+ * The refusal the server would give, said while the person is still typing. `null` for JSON that
+ * does not read yet, and for anything but a `vault://` inside a remote server's `headers` object.
  */
 export function vaultHeaderRefusal(assistant: McpAssistant, paste: string, pt: boolean): string | null {
-  if (assistant === 'claude') return null
   let doc: unknown
   try { doc = JSON.parse(paste) } catch { return null }
   const found = (v: unknown): boolean => typeof v === 'object' && v !== null
-    && Object.entries(v).some(([k, x]) => k === 'headers' ? hasVaultHeader(x) : found(x))
+    && ((typeof (v as Record<string, unknown>).url === 'string' && hasVaultHeader((v as Record<string, unknown>).headers))
+      || Object.values(v).some(found))
   return found(doc) ? vaultHeaderRefusalText(pt ? 'pt' : 'en') : null
 }
 
