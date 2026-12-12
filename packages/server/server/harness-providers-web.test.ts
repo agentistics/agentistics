@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'bun:test'
 import type { EngineHarnessProviders, HpCatalog, HpConnection, HpConnectRequest, HpCustomRequest } from '@agentistics/engine-api'
 import { LOGO_CACHE_MAX, LOGO_CACHE_MAX_BYTES, __resetLogoCache, cachedLogo, rememberLogo, handleHarnessProvidersRequest, looksLikeSvg, normalizeSecret, scrubSecrets, withLogos, type HpDeps } from './harness-providers-web'
+import { LOGO_MISS_TTL_MS, rememberLogoMiss } from './logo-cache'
+import { applyBaselineHeaders } from './response-policy'
 import type { AuditInput } from './audit'
 import { routeCapability } from './capability-guard'
 
@@ -275,6 +277,30 @@ describe('/api/harness-providers — routes', () => {
     expect((await handleHarnessProvidersRequest(new Request('http://localhost/api/harness-providers/logo/..%2Fetc'), deps)).status).toBe(404)
   })
 
+  it('caches fresh and known-missing 404s in the browser for only their remaining TTL', async () => {
+    __resetLogoCache()
+    let fetched = 0
+    const { deps } = setup({ fetchLogo: async () => { fetched++; return null } })
+    const request = async (id: string) => {
+      const pathname = `/api/harness-providers/logo/${id}`
+      const res = await handleHarnessProvidersRequest(new Request(`http://localhost${pathname}`), deps)
+      return applyBaselineHeaders(res, { tls: false, dev: false, isApi: true, pathname, method: 'GET' })
+    }
+    const fresh = await request('missing')
+    expect(fresh.status).toBe(404)
+    expect(fresh.headers.get('Cache-Control')).toBe(`public, max-age=${LOGO_MISS_TTL_MS / 1000}`)
+    rememberLogoMiss('missing', Date.now() - LOGO_MISS_TTL_MS + 120_000)
+    const hit = await request('MISSING')
+    expect(hit.status).toBe(404)
+    const seconds = Number(hit.headers.get('Cache-Control')?.match(/^public, max-age=(\d+)$/)?.[1])
+    expect(seconds).toBeGreaterThanOrEqual(119)
+    expect(seconds).toBeLessThanOrEqual(120)
+    expect(fetched).toBe(1)
+    rememberLogoMiss('missing', Date.now() - LOGO_MISS_TTL_MS)
+    expect((await request('missing')).status).toBe(404)
+    expect(fetched).toBe(2)
+    __resetLogoCache()
+  })
   it('the in-memory logo cache is bounded by count and bytes (oldest dropped)', () => {
     __resetLogoCache()
     for (let i = 0; i < LOGO_CACHE_MAX + 5; i++) rememberLogo(`p${i}`, new Uint8Array(10))

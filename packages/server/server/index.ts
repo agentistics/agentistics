@@ -90,7 +90,8 @@ import { chatAllowed, chatDisabledResponse, fleetActNeedsChat } from './chat-gat
 import { shellAllowedNow } from './sessions/shell-gate'
 import { getShellOverride, setShellOverride } from './sessions/shell-override-store'
 import { editorAllowed } from './sessions/editor-gate'
-import { limiter, RULES, rateRuleFor, tooManyRequests } from './rate-limit'
+import { gateRate, limiter, RULES, tooManyRequests } from './rate-limit'
+import { logoIsCached } from './logo-cache'
 import { resolveClientIp } from './client-ip'
 import { corsHeadersFor } from './cors'
 import { AGENTISTICS_REQUEST_HEADER, bodyRefusal, bodyTypeVerdict, csrfVerdict, ownOriginsOf, provenFirstParty, requestHasBody } from './csrf'
@@ -472,7 +473,7 @@ async function handleRequest(req: Request, server: Server<WSData>): Promise<Resp
   // responses — see `response-policy.ts` (`applyBaselineHeaders`) for what it does and why. Kept
   // as a real function rather than inlined here so a test can call the SAME code this route calls,
   // instead of a copy of it that can silently drift.
-  applyBaselineHeaders(res, { tls: TLS, dev: !SERVE_STATIC, isApi, embed })
+  applyBaselineHeaders(res, { tls: TLS, dev: !SERVE_STATIC, isApi, embed, pathname, method: req.method })
   return res
 }
 
@@ -573,10 +574,8 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     // whole dataset in a loop. `unknown` IPs share one bucket on purpose — fail closed.
     // ---------------------------------------------------------------------------
     if (url.pathname.startsWith('/api/')) {
-      const rule = rateRuleFor(url.pathname)
-      const key = `ip:${clientIp}:api`
-      const verdict = limiter.check(key, rule)
-      if (!verdict.allowed) {
+      const verdict = gateRate(limiter, req.method, url.pathname, clientIp, logoIsCached)
+      if (verdict && !verdict.allowed) {
         void writeAudit({ action: 'rate.blocked', ip: clientIp, meta: { path: url.pathname } })
         const res = tooManyRequests(verdict.retryAfterSec)
         const headers = new Headers(res.headers)
@@ -3289,10 +3288,8 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
       const { readHandoffPanel, fleetLang } = await import('./sessions/fleet-web')
       const extra = url.searchParams.get('extraPercent')
       const out = await readHandoffPanel(fleetLang(url.searchParams.get('lang')), decodeURIComponent(handoffPanel[1]!), extra !== null && extra.trim() !== '' ? Number(extra) : undefined)
-      return new Response(JSON.stringify(out ?? { error: 'not_found' }), {
-        status: out ? 200 : 404,
-        headers: { ...CORS_HEADERS, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
-      })
+      const { handoffPanelResponse } = await import('./sessions/handoff-panel-response')
+      return handoffPanelResponse(out, CORS_HEADERS)
     }
 
     // Explain the handoff recommendation for one leader. This is intentionally a read-only,
@@ -5031,6 +5028,17 @@ async function handleCompressed(req: Request, server: Server<WSData>): Promise<R
 }
 
 await bootstrapServer()
+
+// Agentistics Cloud remote access: a no-op unless this machine is paired and the person turned it on here.
+void (async () => {
+  const [{ startCloudTunnel }, { readPreferences, updatePreferences }, { cloudSealedStore }] = await Promise.all([import('./cloud/tunnel/boot'), import('./preferences'), import('./vault/ops')])
+  startCloudTunnel({
+    port: PORT,
+    store: cloudSealedStore(),
+    readRemoteAccess: async () => (await readPreferences()).cloud?.remoteAccess === true,
+    setRemoteAccess: async (on) => { await updatePreferences((p) => ({ cloud: { ...p.cloud, remoteAccess: on } })) },
+  })
+})().catch(() => {})
 
 // SESSAO.AVISO-NA-THREAD: the "last message was only a notice" mark survives a restart. `last-message.ts` does no IO
 // (the delivery guard pins every writer), so the server binds it to each session's registry row before the first

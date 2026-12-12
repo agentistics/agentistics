@@ -21,7 +21,7 @@
 
 import path from 'node:path'
 import { readFile, readdir } from 'node:fs/promises'
-import type { LiveUnavailableReason } from '@agentistics/core'
+import { hasVaultHeader, vaultHeaderRefusalText, type LiveUnavailableReason } from '@agentistics/core'
 import { HOME_DIR } from './config'
 import { CAPS } from './exposure'
 import { detectionUnavailable } from './live-sessions'
@@ -178,6 +178,12 @@ export async function installMcp(o: {
     return { ok: false, message: why[parsed.reason][pt ? 'pt' : 'en'] }
   }
 
+  // Validate the whole batch before the first write, so a later refusal cannot leave a partial install.
+  if (parsed.servers.some(server => {
+    const config = JSON.parse(server.json)
+    return typeof config.url === 'string' && hasVaultHeader(config.headers)
+  })) return { ok: false, message: vaultHeaderRefusalText(o.lang) }
+
   const done: string[] = []
   for (const server of parsed.servers) {
     const r = await runClaude(mcpAddArgs(server, o.scope), scopeNeedsProject(o.scope) ? o.projectPath : undefined)
@@ -234,6 +240,11 @@ export async function replaceMcp(o: {
     }
   }
   const next = { name: o.name, json: parsed.servers[0]!.json }
+  const config = JSON.parse(next.json)
+  // Refuse before removing the working entry.
+  if (typeof config.url === 'string' && hasVaultHeader(config.headers)) {
+    return { ok: false, message: vaultHeaderRefusalText(o.lang) }
+  }
   const cwd = scopeNeedsProject(o.scope) ? o.projectPath : undefined
   if (scopeNeedsProject(o.scope) && !(cwd && path.isAbsolute(cwd))) {
     return {

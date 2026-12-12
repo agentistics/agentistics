@@ -31,6 +31,7 @@ import { createPortal } from 'react-dom'
 import { Check, ChevronDown, ChevronUp, GripVertical } from 'lucide-react'
 import { useIsMobile } from '../../hooks/useIsMobile'
 import { scrollIsOutside } from '../../lib/popoverScroll'
+import { PORTALLED_POPOVER_Z } from '../../lib/zLayers'
 import { microLabel, surface } from './board'
 import { boardCopy, type Lang } from './copy'
 
@@ -153,9 +154,9 @@ export function PanelMenu({
       >{children}</button>
       {open && at && createPortal(
         <>
-          <div onClick={() => setOpen(false)} style={{ position: 'fixed', inset: 0, zIndex: 1199 }} />
+          <div onClick={() => setOpen(false)} style={{ position: 'fixed', inset: 0, zIndex: PORTALLED_POPOVER_Z - 1 }} />
           <div ref={panel} role="dialog" aria-label={title ?? ariaLabel} style={{
-            position: 'fixed', left: at.left, top: at.top, width: Math.min(width, window.innerWidth - 16), zIndex: 1200,
+            position: 'fixed', left: at.left, top: at.top, width: Math.min(width, window.innerWidth - 16), zIndex: PORTALLED_POPOVER_Z,
             ...surface, background: 'var(--bg-elevated)', padding: 8, display: 'grid', gap: 2,
             boxShadow: 'var(--shadow-elevated)', maxHeight: `min(${maxHeight}px, ${Math.max(160, window.innerHeight - at.top - 8)}px)`, overflowY: 'auto',
           }}>

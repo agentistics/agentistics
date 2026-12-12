@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { EditorContent, useEditor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import { Markdown } from '@tiptap/markdown'
+import './markdownEditor.css'
 import { Bold, Code, Heading2, Italic, List, ListOrdered } from 'lucide-react'
 
 /**
@@ -11,14 +12,6 @@ import { Bold, Code, Heading2, Italic, List, ListOrdered } from 'lucide-react'
  * already renders. TipTap (ProseMirror) with its official Markdown extension; loaded lazily by the dialog
  * so the board never pays for it.
  */
-const CSS = `
-.ag-md-editor .ProseMirror{outline:none;min-height:var(--md-min,110px);padding:8px 10px;font-size:13px;line-height:1.6;color:var(--text-primary)}
-.ag-md-editor .ProseMirror h1{font-size:1.35em;margin:.5em 0 .3em}.ag-md-editor .ProseMirror h2{font-size:1.2em;margin:.5em 0 .3em}.ag-md-editor .ProseMirror h3{font-size:1.07em;margin:.5em 0 .3em}
-.ag-md-editor .ProseMirror p{margin:.3em 0}.ag-md-editor .ProseMirror ul,.ag-md-editor .ProseMirror ol{margin:.3em 0;padding-left:1.4em}
-.ag-md-editor .ProseMirror code{background:var(--bg-elevated);border-radius:4px;padding:1px 4px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.92em}
-.ag-md-editor .ProseMirror pre{background:var(--bg-elevated);border-radius:6px;padding:8px 10px;overflow-x:auto}.ag-md-editor .ProseMirror pre code{background:none;padding:0}
-.ag-md-editor .ProseMirror blockquote{border-left:3px solid var(--border);margin:.4em 0;padding-left:.8em;color:var(--text-secondary)}
-`
 
 export function MarkdownEditor({ value, onChange, ariaLabel, minHeight = 110, isMobile }: {
   value: string
@@ -28,6 +21,7 @@ export function MarkdownEditor({ value, onChange, ariaLabel, minHeight = 110, is
   isMobile?: boolean
 }) {
   const editor = useEditor({
+    injectCSS: false,
     extensions: [StarterKit, Markdown],
     content: value,
     contentType: 'markdown',
@@ -49,7 +43,6 @@ export function MarkdownEditor({ value, onChange, ariaLabel, minHeight = 110, is
   const c = () => editor!.chain().focus()
   return (
     <div className="ag-md-editor" style={{ border: '1px solid var(--border)', borderRadius: 8, background: 'var(--bg-elevated)', ['--md-min' as string]: `${minHeight}px` }}>
-      <style>{CSS}</style>
       {editor && (
         <div role="toolbar" aria-label={ariaLabel} style={{ display: 'flex', gap: 2, padding: '3px 5px', borderBottom: '1px solid var(--border)' }}>
           {tool('Heading', editor.isActive('heading'), () => c().toggleHeading({ level: 2 }).run(), <Heading2 size={14} />)}
