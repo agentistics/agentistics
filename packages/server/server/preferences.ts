@@ -87,7 +87,8 @@ export interface Preferences {
   /** Opt out of automatic managed briefing skill updates at server start. */
   briefingAutoInstall?: boolean
   /** Agentistics Cloud. No default URL: absent means every `agentop cloud` command says so and stops. */
-  cloud?: { url?: string }
+  /** `remoteAccess`: the person turned the Cloud tunnel on HERE (absent = off; `agentop cloud tunnel on`). */
+  cloud?: { url?: string; remoteAccess?: boolean }
   /** Additional filesystem roots offered by the session/project discovery wizard. */
   scanRoots?: string[]
   /** Anonymous daily usage signal. Absent means on by default. */

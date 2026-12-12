@@ -231,6 +231,22 @@ export const NOTIFICATION_TEXT: Record<string, { pt: Localized; en: Localized }>
     en: { title: 'Evidence in use', message: 'This evidence backs a review authorization (or a pending one), or the evidence index could not be read; it (and its file) cannot be deleted now.' },
   },
   // QA S1c r2 R7 — reachable from the task and file delete doors (and every guarded write) when another process holds a lock.
+  invalid: {
+    pt: { title: 'Pedido remoto inválido', message: 'O pedido recebido pelo acesso remoto não é válido e foi recusado.' },
+    en: { title: 'Invalid remote request', message: 'The request received through remote access is not valid and was refused.' },
+  },
+  not_allowed: {
+    pt: { title: 'Pedido remoto não permitido', message: 'Este pedido não é permitido pelo acesso remoto e foi recusado.' },
+    en: { title: 'Remote request not allowed', message: 'This request is not allowed through remote access and was refused.' },
+  },
+  not_found: {
+    pt: { title: 'Rota remota não encontrada', message: 'O acesso remoto não oferece essa rota.' },
+    en: { title: 'Remote route not found', message: 'Remote access does not offer that route.' },
+  },
+  tunnel_unavailable: {
+    pt: { title: 'Acesso remoto indisponível', message: 'O túnel de acesso remoto não está rodando neste serviço.' },
+    en: { title: 'Remote access unavailable', message: 'The remote-access tunnel is not running in this service.' },
+  },
   guard_busy: {
     pt: { title: 'Quadro ocupado', message: 'Outro processo do agentistics está gravando o quadro agora. Tente de novo em instantes.' },
     en: { title: 'Board busy', message: 'Another agentistics process is writing the board right now. Try again in a moment.' },
