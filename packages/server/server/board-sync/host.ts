@@ -32,6 +32,7 @@ export interface BoardHostDeps {
    * adopted, denied). Adoption itself is what makes a workspace book active; this only restores/withdraws it.
    */
   activate: (workspaceId: string | null, why: 'adopted' | 'denied' | 'reattached' | 'unpaired') => Promise<void>
+  activeWorkspace?: () => string | null
   sessions: () => readonly KnownSession[] | Promise<readonly KnownSession[]>
   /** Ids the engine links to a pedido (§2.2 N1); read once per cycle, so a card filed later is marked too. */
   engineLinked?: () => ReadonlySet<string> | Promise<ReadonlySet<string>>
@@ -121,6 +122,12 @@ export class BoardSyncHost {
         await this.d.activate(null, 'unpaired')
         return
       }
+      const key = `${credential.cloudUrl}|${credential.machineId}|${credential.workspaceId}`
+      if (this.key && this.key !== key) this.halt()
+      if (this.d.activeWorkspace?.() && this.d.activeWorkspace() !== credential.workspaceId) {
+        this.halt()
+        await this.d.activate(null, 'denied')
+      }
       const mc = new MachineClient({ cloudUrl: credential.cloudUrl, store: this.d.store, ...(this.d.fetch ? { fetch: this.d.fetch } : {}), ...(this.d.now ? { now: this.d.now } : {}) })
       let flows: PairingFlows
       let ownerUserId: string
@@ -129,7 +136,14 @@ export class BoardSyncHost {
         flows = me.flows
         ownerUserId = me.ownerUserId
       } catch (err) {
-        if (err instanceof PairingRequiredError) { this.halt(); this.last = { why: 'pairing_required', workspaceId: credential.workspaceId }; return }
+        if (err instanceof PairingRequiredError) {
+          this.halt()
+          this.last = { why: 'pairing_required', workspaceId: credential.workspaceId }
+          const ports = this.d.workspace(credential.workspaceId)
+          if (await ports.peek()) await ports.side.update(() => { throw new Error('missing sidecar') }, s => { s.detached = true })
+          await this.d.activate(null, 'denied')
+          return
+        }
         // unreachable: whatever is running keeps running; the next tick asks again
         this.last = { ...this.last, why: this.loop ? null : 'unreachable', workspaceId: credential.workspaceId }
         return
@@ -141,7 +155,6 @@ export class BoardSyncHost {
         return
       }
       this.last = { why: null, workspaceId: credential.workspaceId }
-      const key = `${credential.cloudUrl}|${credential.machineId}|${credential.workspaceId}`
       if (this.loop && this.key === key) return
       this.halt()
       const ports = this.d.workspace(credential.workspaceId)
@@ -189,9 +202,13 @@ export class BoardSyncHost {
   private onLoopEvent(workspaceId: string, e: LoopEvent): void {
     if (e.type === 'adoption' && e.phase === 'prepared') void this.d.activate(workspaceId, 'adopted')
     if (e.type === 'state') {
+      if (e.state === 'unauthorized') {
+        void this.d.activate(null, 'denied')
+        void this.ports?.side.update(() => { throw new Error('missing sidecar') }, s => { s.detached = true }).catch(() => {})
+      }
       // §3.1 `board_denied`: back to the personal book while detached; re-attached when the board answers again
       if (e.state === 'detached' && !this.denied) { this.denied = true; void this.d.activate(null, 'denied') }
-      else if (this.denied && e.state !== 'detached' && e.state !== 'syncing') { this.denied = false; void this.d.activate(workspaceId, 'reattached') }
+      else if (this.denied && (e.state === 'idle' || e.state === 'read_only')) { this.denied = false; void this.d.activate(workspaceId, 'reattached') }
     }
     try { this.d.onEvent?.(e) } catch { /* an observer never fails the loop */ }
   }

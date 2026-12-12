@@ -4,12 +4,13 @@ import { hhmm, personName, type ClientContext } from './context'
 import { localId } from './ids'
 import { keyOf, type LocalCriterion, type LocalParticipant, type SyncState } from './local'
 import { LIMITS, PROTECTED_STATUSES, type Actor, type Author, type BoardKind, type Entity, type SessionRef } from './wire'
+import { HARNESS_LABELS } from '@agentistics/core'
 
 export const isOurMachine = (state: SyncState, machineId: string | undefined): boolean =>
   machineId !== undefined && state.side.machineIds.includes(machineId)
 
-/** §11.3 shows the harness id capitalised (the contract fixtures pin that text); `native` is the engine's own sessions. */
-const harnessLabel = (id: string): string => (id === 'native' ? 'agentistics' : id.charAt(0).toUpperCase() + id.slice(1))
+/** The catalogue owns display names, including the native runtime's surface id. */
+const harnessLabel = (id: string): string => (HARNESS_LABELS as Record<string, string>)[id === 'native' ? 'agentistics' : id] ?? id
 
 /** §11.3 display of an actor from elsewhere. A session never shows a title. */
 export function displayActor(ctx: ClientContext, userId: string, actor: Actor, at: string): string {

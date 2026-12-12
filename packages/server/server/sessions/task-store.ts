@@ -39,6 +39,7 @@ import { isCommentKind, isThreadKind, type ThreadDelivery, type ThreadParticipan
 import { GuardRefused, flowContext, boardRaises, boardPieces, memberStatuses, subRank, type BoardSlice, type GuardContext } from '../delivery/guard'
 import { guardedWrite, guardPathsOf, ruleAState, type GuardWiring } from '../delivery/guard-host'
 import { GuardBusy } from '../delivery/guard-locks'
+import { readActors, stampActors } from '../board-sync/attribution'
 import { createGuardsStore } from '../delivery/guards-store'
 import { activePlaceholder, type PlaceholderRecord, type SweepMemory } from '../delivery/sweep-plan'
 import { createDeliveryStore } from '../delivery/store'
@@ -814,6 +815,7 @@ export function createTaskStore(file: string, opts: { guard?: GuardWiring } = {}
       const raw = JSON.parse(text) as Record<string, unknown>
       const arr = (v: unknown) => (Array.isArray(v) ? v : [])
       return {
+        ...(raw.boardActors ? { boardActors: readActors(raw.boardActors) } : {}),
         tasks: arr(raw.tasks).map(sanitizeTask).filter((t): t is Task => t !== null),
         attempts: arr(raw.attempts).map(sanitizeAttempt).filter((a): a is Attempt => a !== null),
         // Absent on a book written before these existed, which is why every read goes through
@@ -998,6 +1000,10 @@ export function createTaskStore(file: string, opts: { guard?: GuardWiring } = {}
 
 
   async function writeRaw(book: TaskBook): Promise<void> {
+    // Personal books and backups retain the old write behaviour. Sync-applied values never acquire a local actor.
+    if (!syncApply && /^tasks\.[A-Za-z0-9_-]{1,64}\.json$/.test(file.slice(file.lastIndexOf('/') + 1))) {
+      stampActors(await readUncached(), book, currentGuard)
+    }
     bookMemo.delete(file)
     await mkdir(dirname(file), { recursive: true })
     if (corrupt) {

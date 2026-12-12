@@ -38,7 +38,7 @@ export function queueAdoption(ctx: ClientContext, state: SyncState, registry: re
       const at = (data.updatedAt ?? data.createdAt ?? data.at ?? data.linkedAt ?? now) as string
       const author = (data.author ?? data.openedBy ?? data.actor) as string | undefined
       // no recorded author: a person without label (§2.3, free text is never promoted)
-      queueCreate(ctx, state, kind, data.id, { author: author ?? '' }, at)
+      queueCreate(ctx, state, kind, data.id, state.book.boardActors?.[`${kind}:${data.id}`] ?? { author: author ?? '' }, at)
     }
   }
   for (const row of registry) queueSessionLink(ctx, state, row, { system: 'flow' }, row.linkedAt ?? now)

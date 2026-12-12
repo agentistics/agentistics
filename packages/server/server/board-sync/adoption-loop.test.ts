@@ -4,14 +4,14 @@ import type { TaskBook } from '../sessions/task-model'
 import { createBoardSyncLoop, type AdoptionPort, type BoardTransport, type HttpReply, type LoopEvent } from './loop'
 import { newSidecar, type Sidecar } from './local'
 import type { BoardChanges, BoardOpsRequest, BoardState } from './wire'
-import { context, emptyBook, seedTask, state, TASK } from './world.testing'
+import { context, emptyBook, seedTask, state, TASK, entityOf, opOf, T0 } from './world.testing'
 
 const BOARD = (adoption: 'merge' | 'fresh' | null): BoardState => ({
   workspaceId: 'ws_1', personal: false, rev: 0, adoption, permissions: ['board.read', 'board.write'], people: [{ userId: 'usr_ana', name: 'Ana' }],
 })
 const EMPTY: BoardChanges = { cursor: 0, more: false, entities: [] }
 
-function rig(opts: { adoption: 'merge' | 'fresh' | null; book?: TaskBook; side?: Sidecar; machineId?: string }) {
+function rig(opts: { adoption: 'merge' | 'fresh' | null; book?: TaskBook; side?: Sidecar; machineId?: string; capture?: boolean; duringPull?: (book: TaskBook) => void }) {
   let book = opts.book ?? emptyBook()
   let side: Sidecar | null = opts.side ?? null
   const calls: string[] = []
@@ -24,6 +24,7 @@ function rig(opts: { adoption: 'merge' | 'fresh' | null; book?: TaskBook; side?:
     async getBoard() { calls.push('board'); return { status: 200, body: BOARD(opts.adoption) } },
     async getChanges(q) {
       calls.push('changes'); queries.push(q)
+      opts.duringPull?.(book)
       const r = changes.length ? changes.shift()! : ({ status: 200, body: EMPTY } as HttpReply<any>)
       if (r === 'throw') throw new Error('offline')
       return r
@@ -37,7 +38,7 @@ function rig(opts: { adoption: 'merge' | 'fresh' | null; book?: TaskBook; side?:
   const adoption: AdoptionPort = {
     workspaceId: 'ws_1',
     registry: () => [],
-    async prepareBook(mode) { prepared.push(mode) },
+    async prepareBook(mode) { prepared.push(mode); if (mode === 'fresh') book = emptyBook() },
   }
   const loop = createBoardSyncLoop({
     book: { async transactBook(fn) { const copy = structuredClone(book); const out = await fn(copy); book = copy; return out } },
@@ -45,6 +46,7 @@ function rig(opts: { adoption: 'merge' | 'fresh' | null; book?: TaskBook; side?:
     context: () => ctx,
     transport,
     adoption,
+    capture: opts.capture,
     clock: { now: () => Date.parse('2026-12-09T09:00:00.000Z'), after: () => () => {} },
     onEvent: e => events.push(e),
   })
@@ -54,6 +56,31 @@ function rig(opts: { adoption: 'merge' | 'fresh' | null; book?: TaskBook; side?:
 const localBook = (): TaskBook => { const s = state(); seedTask(s); return s.book }
 
 describe('M7 · adoption in the loop', () => {
+  test('capture starts from the prepared baseline: initial local entities are not queued before the adoption pull', async () => {
+    const r = rig({ adoption: 'merge', book: localBook(), capture: true })
+    r.changes.push('throw')
+    await r.loop.cycle()
+    expect(r.side().adoption?.phase).toBe('prepared')
+    expect(r.side().outbox).toHaveLength(0)
+    expect(r.side().shadow?.[`task:${TASK}`]).toBeDefined()
+    await r.loop.cycle()
+    expect(r.posted.flatMap(b => b.ops).filter(o => o.kind === 'task' && o.op === 'create')).toHaveLength(1)
+  })
+
+  test('an edit to an entity with revisions during the adoption pull is queued and survives the pull', async () => {
+    const initial = state()
+    seedTask(initial)
+    const ctx = context()
+    const remote = entityOf(opOf(ctx, initial, 'task', TASK, { person: true }, T0), 4)
+    initial.side.fields[`task:${TASK}`] = { title: 2, statusGroup: 2 }
+    const r = rig({ adoption: 'merge', book: initial.book, side: initial.side, capture: true, duringPull: b => {
+      b.tasks[0]!.title = 'Edited while awaiting the network'
+    } })
+    r.changes.push({ status: 200, body: { cursor: 4, more: false, entities: [remote] } })
+    await r.loop.cycle()
+    expect(r.book().tasks[0]!.title).toBe('Edited while awaiting the network')
+    expect(r.posted.flatMap(b => b.ops).filter(o => o.kind === 'task')).toMatchObject([{ op: 'patch', fields: { title: 'Edited while awaiting the network' }, base: { title: 2 } }])
+  })
   test('merge: marks + idMap, then the FULL pull, then one create per local entity, then the normal push', async () => {
     const r = rig({ adoption: 'merge', book: localBook() })
     await r.loop.cycle()

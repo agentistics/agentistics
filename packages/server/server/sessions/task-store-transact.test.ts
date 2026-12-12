@@ -36,6 +36,13 @@ async function boot(rule: boolean) {
 }
 
 describe('transactBook (M1: the sync writer has its own principal)', () => {
+  it('adoptBook bypasses local promotion guards just like the pull transaction', async () => {
+    const { store } = await boot(true)
+    const next = structuredClone(await store.read())
+    next.tasks[0]!.status = 'done'
+    await store.adoptBook(next)
+    expect((await store.read()).tasks[0]!.status).toBe('done')
+  })
   it('with rule A ON a local door that raises the ladder is refused, the sync writer applies what the Cloud accepted', async () => {
     const { store, file } = await boot(true)
     // control: the same promotion through a door with no proof is refused

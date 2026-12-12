@@ -22,6 +22,20 @@ function synced() {
 }
 
 describe('M8 · local capture', () => {
+  test('a known entity absent from the shadow is never created again', () => {
+    const { ctx, s } = synced()
+    s.side.shadow = {}
+    expect(captureLocal(ctx, s, AT).created).toBe(0)
+    expect(pendingOps(s)).toHaveLength(0)
+  })
+
+  test('a vanished entity the Cloud never knew is never deleted on the wire', () => {
+    const { ctx, s } = synced()
+    delete s.side.fields[`task:${TASK}`]
+    s.book.tasks = []
+    expect(captureLocal(ctx, s, AT).deleted).toBe(0)
+    expect(pendingOps(s)).toHaveLength(0)
+  })
   test('nothing changed: nothing queued', () => {
     const { ctx, s } = synced()
     expect(captureLocal(ctx, s, AT)).toEqual({ created: 0, edited: 0, deleted: 0, held: 0 })

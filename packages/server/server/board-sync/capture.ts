@@ -51,17 +51,17 @@ export function captureLocal(ctx: ClientContext, state: SyncState, now: string):
   const current = snapshotBook(ctx, state)
   const queued = queuedKey(state)
   const known = (kind: BoardKind, lid: string): boolean => state.side.fields[keyOf(kind, wireId(state, lid))] !== undefined || queued.has(keyOf(kind, wireId(state, lid)))
-  const by = { person: true } as const
 
   for (const kind of BOARD_KINDS) {
     for (const rec of listRecords(state.book, kind)) {
       const lid = rec.data.id
       const key = `${kind}:${lid}`
+      const by = state.book.boardActors?.[key] ?? { author: String(rec.data.author ?? rec.data.openedBy ?? rec.data.actor ?? '') }
       const before = shadow[key]
       const at = (rec.data.updatedAt ?? rec.data.createdAt ?? rec.data.at ?? now) as string
       if (before === undefined) {
         // not in the shadow: new here — unless the board already has it (a pull that landed between two captures)
-        if (!known(kind, lid)) { queueCreate(ctx, state, kind, lid, { author: String(rec.data.author ?? rec.data.openedBy ?? '') }, at); report.created++ }
+        if (!known(kind, lid)) { queueCreate(ctx, state, kind, lid, by, at); report.created++ }
       } else if (stable(before) !== stable(current[key])) {
         if (captureEdit(ctx, state, kind, lid, before, by, at)) report.edited++
       }
@@ -84,7 +84,7 @@ export function captureLocal(ctx: ClientContext, state: SyncState, now: string):
     // a task's children leave with it on the board (§5.4 cascade): one delete is the whole statement
     if (kind !== 'task' && typeof parent === 'string' && goneTasks.has(parent)) continue
     if (!known(kind, lid)) continue
-    queueDeleteGone(ctx, state, kind, lid, by, now)
+    queueDeleteGone(ctx, state, kind, lid, state.book.boardActors?.[key] ?? { author: '' }, now)
     report.deleted++
   }
   return report

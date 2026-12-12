@@ -762,6 +762,8 @@ export function nativeLinkId(sessionId: string): string {
 }
 
 export interface TaskBook {
+  /** Local-only attribution for the next workspace capture. No titles or caller credentials. */
+  boardActors?: Record<string, { session: string } | { system: 'guard' | 'flow' | 'engine' } | { person: true } | { author: string }>
   tasks: Task[]
   attempts: Attempt[]
   comments: TaskComment[]

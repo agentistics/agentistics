@@ -36,7 +36,7 @@ export interface RemoteRow {
 }
 
 /** One row per remote link that names a task (a link that names none files nothing); `at` stamps the filing. */
-export function remoteRows(refs: Readonly<Record<string, RemoteRef>>, at: string): RemoteRow[] {
+export function remoteRows(refs: Readonly<Record<string, RemoteRef>>, at: string, localConversations: ReadonlySet<string> = new Set()): RemoteRow[] {
   const out: RemoteRow[] = []
   for (const [key, r] of Object.entries(refs)) {
     if (!r.taskId) continue
@@ -47,7 +47,7 @@ export function remoteRows(refs: Readonly<Record<string, RemoteRef>>, at: string
       createdAt: at,
       taskId: r.taskId,
       ...(r.subtaskId ? { subtaskId: r.subtaskId } : {}),
-      ...(r.conversationId ? { conversationId: r.conversationId, conversationLink: 'assigned' as const } : {}),
+      ...(r.conversationId && !localConversations.has(r.conversationId) ? { conversationId: r.conversationId, conversationLink: 'assigned' as const } : {}),
       historical: true as const,
       remote: true as const,
     })

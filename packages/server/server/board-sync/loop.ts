@@ -175,8 +175,8 @@ export function createBoardSyncLoop(deps: LoopDeps): BoardSyncLoop {
       }))
   }
 
-  /** Capture is on once the machine has adopted the board (during the adoption the pull is what decides who has what). */
-  const capturing = (st: SyncState): boolean => !!deps.capture && (!deps.adoption || st.side.adoption?.phase === 'done')
+  /** Preparation establishes the baseline; edits made while the adoption pulls must be captured too. */
+  const capturing = (st: SyncState): boolean => !!deps.capture && (!deps.adoption || st.side.shadow !== undefined)
 
   function capture(ctx: ClientContext, st: SyncState): void {
     if (!capturing(st)) return
@@ -284,9 +284,11 @@ export function createBoardSyncLoop(deps: LoopDeps): BoardSyncLoop {
     if (phase === undefined) {
       await port.prepareBook(mode)
       await withState(ctx, st => {
+        if (mode === 'merge') capture(ctx, st)
         if (mode === 'fresh' && st.side.adoption) resetSidecar(st.side, ctx.machineId)
         else if (mode === 'merge') prepareMerge(ctx, st)
         st.side.adoption = { mode, workspaceId: port.workspaceId, machineId: ctx.machineId, phase: 'prepared', at: nowIso() }
+        if (deps.capture) refreshShadow(ctx, st)
       })
       emit({ type: 'adoption', phase: 'prepared', mode })
       phase = 'prepared'
@@ -305,6 +307,7 @@ export function createBoardSyncLoop(deps: LoopDeps): BoardSyncLoop {
     }
     const rows = await port.registry()
     const queued = await withState(ctx, st => {
+      capture(ctx, st)
       const n = queueAdoption(ctx, st, rows, nowIso())
       if (st.side.adoption) st.side.adoption.phase = 'done'
       if (deps.capture) refreshShadow(ctx, st)

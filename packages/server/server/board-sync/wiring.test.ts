@@ -158,10 +158,11 @@ function fakeCloud(fake: FakeBoard, flows: { boardSync: boolean }) {
   return { fetch, seen }
 }
 
-function hostRig(fake: FakeBoard, flows: { boardSync: boolean }, opts: { paired?: boolean; book?: TaskBook; engineLinked?: () => ReadonlySet<string> } = {}) {
+function hostRig(fake: FakeBoard, flows: { boardSync: boolean }, opts: { paired?: boolean; book?: TaskBook; engineLinked?: () => ReadonlySet<string>; activeWorkspace?: string; revoked?: boolean; detached?: boolean } = {}) {
   const store = memoryStore()
   let book = opts.book ?? emptyBook()
-  let side: Sidecar | null = null
+  let side: Sidecar | null = opts.detached ? { ...newSidecar('mch_ana01'), detached: true } : null
+  let activeWorkspace: string | null = opts.activeWorkspace ?? null
   const touched: string[] = []
   const activations: string[] = []
   const ports: WorkspacePorts = {
@@ -174,10 +175,11 @@ function hostRig(fake: FakeBoard, flows: { boardSync: boolean }, opts: { paired?
   const deps: BoardHostDeps = {
     store,
     workspace: () => ports,
-    activate: async (ws, why) => { activations.push(`${ws ?? 'personal'}:${why}`) },
+    activeWorkspace: () => activeWorkspace,
+    activate: async (ws, why) => { activeWorkspace = ws; activations.push(`${ws ?? 'personal'}:${why}`) },
     sessions: () => [],
     ...(opts.engineLinked ? { engineLinked: opts.engineLinked } : {}),
-    fetch: cloud.fetch,
+    fetch: opts.revoked ? async () => Response.json({ error: 'invalid_grant' }, { status: 401 }) : cloud.fetch,
     now: () => Date.parse('2026-12-09T10:00:00.000Z'),
   }
   const host = new BoardSyncHost(deps)
@@ -191,6 +193,37 @@ function hostRig(fake: FakeBoard, flows: { boardSync: boolean }, opts: { paired?
 }
 
 describe('BoardSyncHost.reconcile over a fake MachineClient', () => {
+  test('re-pair into another workspace freezes the old active book while adoption is pending', async () => {
+    const fake = new FakeBoard()
+    fake.failBoard = { status: 409, body: { error: 'adoption_pending' } }
+    const h = hostRig(fake, { boardSync: true }, { activeWorkspace: 'ws_old' })
+    await h.pair()
+    await h.host.reconcile()
+    expect(h.activations).toEqual(['personal:denied'])
+    for (let i = 0; i < 50 && h.host.summary().state !== 'waiting_adoption'; i++) await Bun.sleep(10)
+    expect(h.host.summary().state).toBe('waiting_adoption')
+    expect(h.activations).toEqual(['personal:denied'])
+    h.host.stop()
+  })
+
+  test('pairing_required withdraws an active workspace book', async () => {
+    const h = hostRig(new FakeBoard(), { boardSync: true }, { activeWorkspace: 'ws_1', revoked: true })
+    await h.pair()
+    await h.host.reconcile()
+    expect(h.host.summary().why).toBe('pairing_required')
+    expect(h.activations).toEqual(['personal:denied'])
+    h.host.stop()
+  })
+
+  test('a detached sidecar withdraws the workspace immediately, before the first network board answer', async () => {
+    const fake = new FakeBoard()
+    fake.failBoard = { status: 409, body: { error: 'adoption_pending' } }
+    const h = hostRig(fake, { boardSync: true }, { activeWorkspace: 'ws_1', detached: true })
+    await h.pair()
+    await h.host.reconcile()
+    expect(h.activations[0]).toBe('personal:denied')
+    h.host.stop()
+  })
   test('paired + flow on: a loop is built, adopts the workspace, syncs through the DPoP client and activates the book', async () => {
     const fake = new FakeBoard()
     fake.remote('task', 't-remote0001', { title: 'Veio da nuvem', status: 'todo' })

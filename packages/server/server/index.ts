@@ -5060,7 +5060,7 @@ void (async () => {
     import('./board-sync/host'), import('./vault/ops'), import('./sessions/task-source'),
   ])
   const host = new BoardSyncHost({
-    store: cloudSealedStore(), workspace: tasks.workspacePorts, activate: tasks.activateBoard, sessions: tasks.knownSessions, engineLinked: tasks.engineLinkedIds, log: console.log,
+    store: cloudSealedStore(), workspace: tasks.workspacePorts, activate: tasks.activateBoard, activeWorkspace: tasks.activeBoardWorkspace, sessions: tasks.knownSessions, engineLinked: tasks.engineLinkedIds, log: console.log,
   })
   installBoardSyncHost(host)
   tasks.onBookWrite(() => host.wake())

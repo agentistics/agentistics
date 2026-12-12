@@ -132,7 +132,7 @@ describe('roundtrip.json · M2 local → wire, M3 wire → local', () => {
     seedTask(other)
     pull(bruno(), other, entityOf(c.wire.ops[0], 5))
     const got = other.book.comments[0]!
-    expect(got.author).toBe('Sessão de Ana · Claude · 16:00')
+    expect(got.author).toBe('Sessão de Ana · Claude Code · 16:00')
     expect(got.sessionId).toBeUndefined()
     expect(got.remoteAttachments).toEqual([{ name: 'print.png', size: 48213 }])
     expect(other.side.remote.sessionRefs['comment:c-77aa88bb99']?.ref).toBe('1567e9ed1d')
@@ -252,7 +252,7 @@ describe('roundtrip.json · M2 local → wire, M3 wire → local', () => {
       rev: 4, at: T0, by: e.createdBy,
     }
     pull(bruno(), other, e)
-    expect(other.book.tasks[0]!.claim).toEqual({ by: 'Sessão de Ana · Claude · 09:00', at: '2026-12-09T09:00:00.000Z', expiresAt: '2026-12-09T10:00:00.000Z', note: 'pegando' })
+    expect(other.book.tasks[0]!.claim).toEqual({ by: 'Sessão de Ana · Claude Code · 09:00', at: '2026-12-09T09:00:00.000Z', expiresAt: '2026-12-09T10:00:00.000Z', note: 'pegando' })
     expect(other.book.tasks[0]!.labels).toEqual(['cloud'])
   })
 
@@ -284,7 +284,7 @@ describe('roundtrip.json · M2 local → wire, M3 wire → local', () => {
     const other = state('mch_bru01')
     seedTask(other)
     pull(bruno(), other, entityOf(c.wire.ops[0], 9))
-    expect(other.book.tasks[0]!.criteria![0]!.met!.by).toBe('Sessão de Ana · Claude · 19:00')
+    expect(other.book.tasks[0]!.criteria![0]!.met!.by).toBe('Sessão de Ana · Claude Code · 19:00')
     // the same criterion back on Ana's machine keeps the local text (§5.3)
     pull(ctx, s, entityOf(c.wire.ops[0], 9))
     expect(s.book.tasks[0]!.criteria![0]!.met!.by).toBe('worker U8 r3 (6bc1462ebd)')

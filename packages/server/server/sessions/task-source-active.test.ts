@@ -6,6 +6,8 @@ import { unattributedContext } from '../delivery/guard'
 import { newSidecar } from '../board-sync/local'
 import { remoteRows } from './task-remote'
 import type { Task } from './task-model'
+import { saveCredential, removeCredential } from '../cloud/identity'
+import { cloudSealedStore } from '../vault/ops'
 
 const AT = '2026-12-09T09:00:00.000Z'
 const task = (id: string): Task => ({ id, title: id, status: 'todo', createdAt: AT, updatedAt: AT })
@@ -21,6 +23,8 @@ beforeAll(async () => {
   dir = dirname(TASKS_FILE)
   src = await import('./task-source')
   store = await import('./task-store')
+  const { __resetVaultForTests } = await import('../vault/service')
+  __resetVaultForTests({ dir: join(dir, 'vault'), lang: 'en' })
 })
 afterAll(async () => {
   await Promise.all((await readdir(dir)).filter(f => f.startsWith('tasks.')).map(f => rm(join(dir, f), { force: true })))
@@ -76,8 +80,17 @@ describe('which book is active', () => {
     expect((await store.createTaskStore(join(dir, 'tasks.ws_team01.json')).read()).tasks.some(t => t.id === 't-written03')).toBe(true)
     expect((await store.createTaskStore(join(dir, 'tasks.json')).read()).tasks.some(t => t.id === 't-written03')).toBe(false)
 
-    // a restart: the answer is rebuilt from the preference and the sidecar alone
+    await saveCredential(cloudSealedStore(), { cloudUrl: 'https://cloud.example.test', machineId: 'mch_ana01', workspaceId: 'ws_team01', refreshToken: 'test-only-refresh' })
+    // a restart: the credential must still name the adopted workspace
     expect(await src.refreshActiveBook()).toBe(join(dir, 'tasks.ws_team01.json'))
+
+    await saveCredential(cloudSealedStore(), { cloudUrl: 'https://cloud.example.test', machineId: 'mch_new02', workspaceId: 'ws_other02', refreshToken: 'test-only-refresh' })
+    expect(await src.refreshActiveBook()).toBe(join(dir, 'tasks.json'))
+    await src.openTaskStore().upsertTask(task('t-repaired'), unattributedContext())
+    expect((await store.createTaskStore(join(dir, 'tasks.ws_team01.json')).read()).tasks.some(t => t.id === 't-repaired')).toBe(false)
+    await removeCredential(cloudSealedStore())
+    expect(await src.refreshActiveBook()).toBe(join(dir, 'tasks.json'))
+    await saveCredential(cloudSealedStore(), { cloudUrl: 'https://cloud.example.test', machineId: 'mch_ana01', workspaceId: 'ws_team01', refreshToken: 'test-only-refresh' })
 
     // board_denied: the sidecar says detached → the machine's own book again
     await ports.side.update(() => side, s => { s.detached = true })
@@ -101,6 +114,12 @@ describe('which book is active', () => {
 })
 
 describe('remote sessions count (S12, §11.4)', () => {
+  it('a remote link cannot claim a local conversation, even with a newer adoption timestamp', () => {
+    const [row] = remoteRows({ collision: { machineId: 'mch_other', ref: 'forged', taskId: 't-other', conversationId: 'local-conversation' } }, '2099-01-01T00:00:00Z', new Set(['local-conversation']))
+    expect(row).toMatchObject({ taskId: 't-other', remote: true })
+    expect(row!.conversationId).toBeUndefined()
+    expect(row!.conversationLink).toBeUndefined()
+  })
   it('a reg: link from another machine becomes a read row in the rollups; one that files nothing does not', async () => {
     const rows = remoteRows({
       'mch_bru01:abc': { machineId: 'mch_bru01', ref: 'abc', conversationId: 'conv-9', harness: 'claude', taskId: 't-aaaaaaaa', subtaskId: 's-bbbbbbbb' },
@@ -118,11 +137,33 @@ describe('remote sessions count (S12, §11.4)', () => {
     const world = await src.loadTaskBoard()
     expect(world.rollupRows.some(r => r.id === 'remote:mch_bru01:abc' && r.taskId === 't-personal01')).toBe(true)
     expect(world.registryRows.some(r => r.id === 'remote:mch_bru01:abc')).toBe(false)
+    // The local filing predates adoption; the later remote declaration must not take its conversation/cost.
+    await src.openTaskStore().transactBook(b => {
+      b.historicalSessions.push({ id: 'hist:conv-9', conversationId: 'conv-9', taskId: 't-personal01', harness: 'claude', linkedAt: '2020-01-01T00:00:00Z' })
+    })
+    const collision = await src.loadTaskBoard()
+    expect(collision.rollupRows.find(r => r.id === 'remote:mch_bru01:abc')!.conversationId).toBeUndefined()
+    const { conversationOwners } = await import('./task-conversations')
+    expect(conversationOwners(collision.rollupRows).get('conv-9')).toBe('t-personal01')
     await src.activateBoard(null, 'unpaired')
   })
 })
 
 describe('review-clean follows the active book', () => {
+  it('apply writes its backup beside the workspace book and carries that book, not tasks.json', async () => {
+    const { runReviewClean } = await import('./review-clean')
+    const { writeFile } = await import('node:fs/promises')
+    await src.activateBoard('ws_team01', 'adopted')
+    await src.openTaskStore().upsertTask(task('t-cleanup'), unattributedContext())
+    const file = join(dir, 'review-clean-plan.json')
+    await writeFile(file, JSON.stringify({ entries: [{ action: 'abandoned', taskId: 't-cleanup', reason: 'test' }] }))
+    expect(await runReviewClean(['--apply', file])).toBe(0)
+    const backups = (await readdir(dir)).filter(f => /^tasks\.ws_team01\.json\.review-clean-\d+\.bak$/.test(f))
+    expect(backups).toHaveLength(1)
+    expect(JSON.parse(await readFile(join(dir, backups[0]!), 'utf8')).tasks.some((t: Task) => t.id === 't-cleanup')).toBe(true)
+    expect((await readdir(dir)).some(f => f.startsWith('tasks.json.review-clean-'))).toBe(false)
+    await src.activateBoard(null, 'unpaired')
+  })
   it('the plan reads the workspace book once adopted, and tasks.json otherwise', async () => {
     const { buildReviewCleanPlan } = await import('./review-clean')
     expect((await buildReviewCleanPlan()).source).toBe(join(dir, 'tasks.json'))

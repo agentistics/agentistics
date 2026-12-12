@@ -12,6 +12,8 @@ import { safeStat } from '../utils'
 import { ensureStatusStages } from './status-stage-sync'
 import { loadConsolidated } from '../consolidate'
 import { dirname } from 'node:path'
+import { loadCredential } from '../cloud/identity'
+import { cloudSealedStore } from '../vault/ops'
 import { readPreferences, updatePreferences } from '../preferences'
 import { readRegistry } from './registry'
 import { createSyncSidecarStore, createTaskStore, EMPTY_BOOK, onBookWrite, type TaskStore } from './task-store'
@@ -210,6 +212,7 @@ let activeFile: string | null = null
 let activeWorkspace: string | null = null
 /** The file every task surface reads and writes right now. */
 export const bookFile = (): string => activeFile ?? PERSONAL_BOOK
+export const activeBoardWorkspace = (): string | null => activeWorkspace
 const dataDir = (): string => dirname(PERSONAL_BOOK)
 
 /** Re-read which book is active from what is on disk (the workspace the machine adopted + the sidecar's `detached` mark). */
@@ -218,7 +221,8 @@ export async function refreshActiveBook(): Promise<string> {
   activeWorkspace = null
   try {
     const ws = (await readPreferences()).cloud?.boardWorkspace
-    if (ws) {
+    const credential = ws ? await loadCredential(cloudSealedStore()) : null
+    if (ws && credential?.workspaceId === ws) {
       const side = await createSyncSidecarStore(workspaceSidecarFile(dataDir(), ws)).read()
       if (side?.adoption && !side.detached) { activeFile = workspaceBookFile(dataDir(), ws); activeWorkspace = ws }
     }
@@ -238,11 +242,11 @@ export async function activateBoard(workspaceId: string | null, why: 'adopted' |
 }
 
 /** The sessions of other machines the board brought (S12): read rows, built per read from the active workspace sidecar. */
-async function remoteSessionRows(): Promise<RemoteRow[]> {
+async function remoteSessionRows(localRows: readonly { conversationId?: string }[]): Promise<RemoteRow[]> {
   if (!activeWorkspace) return []
   try {
     const side = await createSyncSidecarStore(workspaceSidecarFile(dataDir(), activeWorkspace)).read()
-    return remoteRows(side?.remote.sessionRefs ?? {}, side?.adoption?.at ?? new Date(0).toISOString())
+    return remoteRows(side?.remote.sessionRefs ?? {}, side?.adoption?.at ?? new Date(0).toISOString(), new Set(localRows.flatMap(r => r.conversationId ? [r.conversationId] : [])))
   } catch { return [] }
 }
 
@@ -325,7 +329,8 @@ export async function loadTaskBoard(): Promise<{
   const registryRows = await readRegistry()
   const book = await readSeededBook(store, registryRows)
   // No metas here (see this function's note): the rows carry the FILING, which is all these callers read.
-  return { store, book, registryRows, rollupRows: [...registryRows, ...historicalRows(book.historicalSessions), ...(await remoteSessionRows())] }
+  const localRows = [...registryRows, ...historicalRows(book.historicalSessions)]
+  return { store, book, registryRows, rollupRows: [...localRows, ...(await remoteSessionRows(localRows))] }
 }
 
 /**
@@ -373,8 +378,9 @@ export async function loadTaskWorld(): Promise<TaskWorld> {
       .then(m => { if (!shown) for (const [id, s] of m) if ((s.harness as string | undefined) === 'agentistics') m.delete(id); return m })
       .then(withNativeAliases).catch(() => new Map<string, SessionMeta>()),
   ])
+  const localRows = [...registryRows, ...historicalRows(book.historicalSessions, metas), ...nativeRows(book.nativeSessions, shown)]
   return {
     store, book, registryRows, metas, costOf: sessionCostUSD,
-    rollupRows: [...registryRows, ...historicalRows(book.historicalSessions, metas), ...(await remoteSessionRows()), ...nativeRows(book.nativeSessions, shown)],
+    rollupRows: [...localRows, ...(await remoteSessionRows(localRows))],
   }
 }
