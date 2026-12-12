@@ -20,6 +20,7 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.260.0': { features: [], fixes: [], internal: true },
   '2.259.1': {
     features: [],
     fixes: [{
