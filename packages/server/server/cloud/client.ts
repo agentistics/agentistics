@@ -293,6 +293,22 @@ export class MachineClient {
     return attempt()
   }
 
+  /**
+   * The `Authorization` + `DPoP` headers for one request this machine would make to `path` — for a
+   * WebSocket upgrade, which the platform's `fetch` cannot carry. A fresh proof per call (the Cloud
+   * refuses a repeated `jti`), bound to this exact URL and the current access token.
+   */
+  async signedHeaders(path: string, method = 'GET'): Promise<Record<string, string>> {
+    const identity = await this.loadIdentity()
+    const { cloudUrl } = await this.loadPaired()
+    const url = `${cloudUrl}${path}`
+    const accessToken = await this.accessToken()
+    return {
+      authorization: `DPoP ${accessToken}`,
+      dpop: createProof({ privateKey: identity.signingKey, publicJwk: identity.signingJwk, method, url, now: this.now(), accessToken }),
+    }
+  }
+
   /** `GET /v1/machine`: this machine's own record as the Cloud holds it. */
   async getMachine(): Promise<MachineSelf> {
     const res = await this.request(PATHS.machine)

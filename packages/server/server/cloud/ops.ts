@@ -27,7 +27,7 @@ export interface CloudDeps {
   now?: () => number
 }
 
-export const CLOUD_OPS = ['cloud-login-start', 'cloud-login-par', 'cloud-login-exchange', 'cloud-login-poll', 'cloud-status', 'cloud-logout', 'cloud-account', 'cloud-consent-set'] as const
+export const CLOUD_OPS = ['cloud-login-start', 'cloud-login-par', 'cloud-login-exchange', 'cloud-login-poll', 'cloud-status', 'cloud-logout', 'cloud-account', 'cloud-consent-set', 'cloud-tunnel'] as const
 export type CloudOp = (typeof CLOUD_OPS)[number]
 
 /** Pairings waiting for the person's approval: in memory only, gone with the code or a restart. */
@@ -73,6 +73,10 @@ async function readJson(c: MachineClient, path: string): Promise<Record<string, 
 }
 
 export async function handleCloudOp(op: CloudOp, header: Record<string, unknown>, deps: CloudDeps): Promise<CloudReply> {
+  if (op === 'cloud-tunnel') {
+    const { handleTunnelOp } = await import('./tunnel/service')
+    return await handleTunnelOp(header) as CloudReply
+  }
   const { store } = deps
   const now = deps.now ?? Date.now
   const client = (url: string) => new MachineClient({ cloudUrl: url, store, ...(deps.fetch ? { fetch: deps.fetch } : {}), now })
