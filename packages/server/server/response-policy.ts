@@ -96,10 +96,18 @@ export function keepsOwnCsp(res: Response): boolean {
  */
 export function applyBaselineHeaders(
   res: Response,
-  opts: { tls: boolean; dev: boolean; isApi: boolean; embed?: boolean },
+  opts: { tls: boolean; dev: boolean; isApi: boolean; embed?: boolean; pathname?: string; method?: string },
 ): Response {
   const keepCsp = keepsOwnCsp(res)
+  // Logos are public bytes, including a cached absence. Every account-scoped API keeps no-store.
+  // Require the exact read-only route, a cacheable status and the route's bounded public lifetime.
+  const cache = res.headers.get('Cache-Control') ?? ''
+  const publicLogo = opts.method === 'GET'
+    && /^\/api\/harness-providers\/logo\/[a-z0-9][a-z0-9._-]{0,80}$/i.test(opts.pathname ?? '')
+    && (res.status === 404 || (res.status === 200 && res.headers.get('Content-Type') === 'image/svg+xml'))
+    && /^public, max-age=\d+$/.test(cache) && Number(cache.split('=')[1]) <= 86400
   for (const [k, v] of Object.entries(securityHeaders(opts))) {
+    if (publicLogo && k === 'Cache-Control') continue
     // Both headers ride the SAME check: `OPAQUE_MEDIA_CSP` is the one policy the baseline may not
     // simply overwrite, and `X-Frame-Options: DENY` would otherwise silently re-block the exact
     // response the CSP was just let through — the legacy header wins wherever a browser honours

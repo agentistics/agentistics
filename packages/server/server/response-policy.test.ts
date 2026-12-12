@@ -14,6 +14,25 @@ function stamp(res: Response, embed = true, isApi = true): Response {
   return applyBaselineHeaders(res, { tls: false, dev: false, isApi, embed })
 }
 
+test('only public provider logo GETs retain bounded browser caching through the real baseline', () => {
+  const base = { tls: false, dev: false, isApi: true, pathname: '/api/harness-providers/logo/missing', method: 'GET' }
+  const missing = () => new Response('Not found', { status: 404, headers: { 'Cache-Control': 'public, max-age=21600' } })
+  expect(applyBaselineHeaders(missing(), base).headers.get('Cache-Control')).toBe('public, max-age=21600')
+  const hit = new Response('<svg/>', { headers: { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'public, max-age=86400' } })
+  expect(applyBaselineHeaders(hit, base).headers.get('Cache-Control')).toBe('public, max-age=86400')
+  for (const over of [{ method: 'POST' }, { pathname: '/api/vault' }, { pathname: '/api/harness-providers/catalog' }, { pathname: '/api/harness-providers/logo/a/b' }, { pathname: '/api/harness-providers/logo/' }]) {
+    expect(applyBaselineHeaders(missing(), { ...base, ...over }).headers.get('Cache-Control')).toBe('no-store')
+  }
+  for (const status of [401, 422, 429, 500]) {
+    const res = new Response('error', { status, headers: { 'Cache-Control': 'public, max-age=60' } })
+    expect(applyBaselineHeaders(res, base).headers.get('Cache-Control')).toBe('no-store')
+  }
+  for (const cache of ['public, max-age=999999', 'private, max-age=60', 'public, max-age=60, immutable']) {
+    const res = new Response('missing', { status: 404, headers: { 'Cache-Control': cache } })
+    expect(applyBaselineHeaders(res, base).headers.get('Cache-Control')).toBe('no-store')
+  }
+})
+
 /** A response carrying the media routes' allowlisted sentinel, as `readTreeMedia`'s route writes it. */
 function opaqueMediaResponse(): Response {
   return new Response('x', { headers: { 'Content-Security-Policy': OPAQUE_MEDIA_CSP } })

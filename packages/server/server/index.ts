@@ -477,7 +477,7 @@ async function handleRequest(req: Request, server: Server<WSData>): Promise<Resp
   // responses — see `response-policy.ts` (`applyBaselineHeaders`) for what it does and why. Kept
   // as a real function rather than inlined here so a test can call the SAME code this route calls,
   // instead of a copy of it that can silently drift.
-  applyBaselineHeaders(res, { tls: TLS, dev: !SERVE_STATIC, isApi, embed })
+  applyBaselineHeaders(res, { tls: TLS, dev: !SERVE_STATIC, isApi, embed, pathname, method: req.method })
   return res
 }
 
