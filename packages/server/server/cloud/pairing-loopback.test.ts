@@ -27,7 +27,7 @@ const conforms = (name: string, value: unknown) => expect(validate(spec, spec.co
 
 const CLOUD = 'https://cloud.example.test'
 const LOGIN = 'https://login.example.test'
-const FLOWS = { metrics: true, sessionTitles: true, sessionSync: true, remoteAccess: true, backup: true }
+const FLOWS = { metrics: true, sessionTitles: true, sessionSync: true, remoteAccess: true, backup: true, boardSync: false }
 const decode = (part: string) => JSON.parse(Buffer.from(part, 'base64url').toString('utf8')) as Record<string, any>
 
 beforeAll(() => __resetVaultForTests({ dir: join(AGENTISTICS_DATA_DIR, 'vault'), lang: 'en' }))

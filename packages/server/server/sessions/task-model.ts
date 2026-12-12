@@ -307,7 +307,17 @@ export interface TaskEvent {
   to?: string
 }
 
-export interface Task {
+/**
+ * U8 (05-board-sync §2.2 / §11.2): provenance of a card's TEXT. `ownerRequest` = the text was derived from what a person asked an
+ * assistant; `textHeld` lists the text fields still held back from the Cloud board. Absent on every card written before U8.
+ */
+export type HeldTextField = 'title' | 'detail' | 'notes'
+export interface TextProvenance {
+  textFrom?: 'ownerRequest'
+  textHeld?: HeldTextField[]
+}
+
+export interface Task extends TextProvenance {
   id: string
   /** B.2 (spec-on-board §2.1): delivery-level acceptance criteria — gated at the task's own `done` (`criteria_open`). Absent = none. */
   criteria?: Criterion[]
@@ -462,6 +472,8 @@ export interface TaskComment {
   body: string
   /** Files left with the comment — references into the chat's own attachment store. Absent = none. */
   attachments?: ChatAttachmentRef[]
+  /** U8 §11.2: attachments of a comment that came from the Cloud board (`{name, size}` only: the bytes are on the author's machine). */
+  remoteAttachments?: { name: string; size?: number }[]
   createdAt: string
   /**
    * The THREAD it was posted in (`TaskThread`). ABSENT = a loose comment, which is how every comment
@@ -518,7 +530,7 @@ export type TaskThread = TaskThreadRecord
  */
 export interface SubtaskProvenance { repos: string[]; branches: string[]; commits: string[]; at: string }
 
-export interface Subtask {
+export interface Subtask extends TextProvenance {
   /** B.2: the piece's acceptance criteria — `done` refused `criteria_open` / `in_review` refused `criteria_unverified` while one is open. Absent = none (behaves exactly as before). */
   criteria?: Criterion[]
   /** See `SubtaskProvenance`. Absent on every piece delivered before it existed. */
@@ -696,6 +708,8 @@ export interface TaskFile {
   kind?: string
   author?: string
   createdAt: string
+  /** U8 §11.2: the bytes live on another machine (a file that came from the Cloud board); a download answers "on <machine>". */
+  remote?: { machineId: string }
 }
 
 /**

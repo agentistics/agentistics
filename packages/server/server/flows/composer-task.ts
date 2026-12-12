@@ -124,6 +124,8 @@ async function registerLocked(req: Request & { text?: string; messageId?: string
     ...(plan.dueEstimated ? { dueEstimated: true } : {}),
     ...(plan.triage.length > 0 ? { triage: plan.triage } : {}),
     ownerRequest: request,
+    // U8 05-board-sync §2.2: the title is the request's first line and `notes` is the request itself — both held back from the Cloud board.
+    textFrom: 'ownerRequest', textHeld: ['title', 'notes'],
   }, unattributedContext())
   if (!subtask?.ownerRequest) return { ok: false, message: pt ? 'A tarefa de destino não existe mais.' : 'The destination task no longer exists.' }
   if (subtask.ownerRequest.text !== text) return { ok: false, message: pt ? 'Esta identificação de mensagem já foi usada com outro texto.' : 'This message id was already used with different text.' }
