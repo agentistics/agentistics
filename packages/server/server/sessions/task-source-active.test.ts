@@ -121,3 +121,18 @@ describe('remote sessions count (S12, §11.4)', () => {
     await src.activateBoard(null, 'unpaired')
   })
 })
+
+describe('review-clean follows the active book', () => {
+  it('the plan reads the workspace book once adopted, and tasks.json otherwise', async () => {
+    const { buildReviewCleanPlan } = await import('./review-clean')
+    expect((await buildReviewCleanPlan()).source).toBe(join(dir, 'tasks.json'))
+    const ports = src.workspacePorts('ws_team01')
+    const side = newSidecar('mch_ana01')
+    side.adoption = { mode: 'merge', workspaceId: 'ws_team01', machineId: 'mch_ana01', phase: 'done', at: AT }
+    await ports.side.update(() => side, s => { Object.assign(s, side) })
+    await src.activateBoard('ws_team01', 'adopted')
+    expect((await buildReviewCleanPlan()).source).toBe(join(dir, 'tasks.ws_team01.json'))
+    await src.activateBoard(null, 'unpaired')
+    expect((await buildReviewCleanPlan()).source).toBe(join(dir, 'tasks.json'))
+  })
+})

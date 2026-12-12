@@ -19,7 +19,7 @@ import { createPortal } from 'react-dom'
 import { useLocation, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom'
 import {
   ArrowLeft, BarChart3, ClipboardList, ExternalLink, FileText, Link2,
-  Filter, LayoutGrid, MessageSquare, Pencil, Plus, Rows3, Search, Settings2, Trash2, X, XCircle,
+  CloudOff, Filter, LayoutGrid, MessageSquare, Pencil, Plus, Rows3, Search, Settings2, Trash2, X, XCircle,
 } from 'lucide-react'
 import { PRIORITY_ORDER, sortTaskTypes, type SortSpec, type TaskPriorityId } from '@agentistics/core'
 import { ChevronDown } from 'lucide-react'
@@ -74,7 +74,7 @@ import {
   attachSession, detachSession, fmtDuration, markTask, patchSubtask, removeComment, removeLink,
   removeSubtask,
   editTask, moveTask, setBlockedBy, uploadFile,
-  useTaskDetail, useTaskFullText, useTaskList, useTaskStatuses, useTaskTypes,
+  useBoardSyncStatus, useTaskDetail, useTaskFullText, useTaskList, useTaskStatuses, useTaskTypes,
   type AttemptRollup, type AttemptView, type TaskDetail, type TaskFieldPatch, type TaskFile,
   type TaskListRow, type TaskRecord, type TasksError, type TaskStatus,
 } from '../lib/tasks'
@@ -111,6 +111,7 @@ function TaskList() {
   const { rows: listRows, overview, excluded, error, partial, reload } = useTaskList(filters)
   const { statuses, reload: reloadStatuses } = useTaskStatuses()
   const { types, reload: reloadTypes } = useTaskTypes()
+  const sync = useBoardSyncStatus()
   const navigate = useNavigate()
   const isMobile = useIsMobile()
   // Metrics FIRST. The kanban answers "which column is full"; this answers "what is it costing me",
@@ -472,6 +473,19 @@ function TaskList() {
           <Filter size={13} />
           Scoped by the filters above — {excluded} session{excluded === 1 ? '' : 's'} left out of
           these numbers.
+        </div>
+      )}
+
+      {sync && sync.notSent > 0 && (
+        // Same line as the "left out" notice above: a change the Cloud refused or could not take is said, never dropped.
+        <div role="status" style={{
+          ...surface, padding: '8px 12px', fontSize: 11.5, color: 'var(--text-tertiary)',
+          display: 'flex', alignItems: 'center', gap: 8,
+        }}>
+          <CloudOff size={13} />
+          {lang === 'pt'
+            ? `${sync.notSent} ${sync.notSent === 1 ? 'mudança não foi enviada' : 'mudanças não foram enviadas'} à nuvem e ${sync.notSent === 1 ? 'continua' : 'continuam'} só neste computador.`
+            : `${sync.notSent} change${sync.notSent === 1 ? ' was' : 's were'} not sent to the Cloud and ${sync.notSent === 1 ? 'stays' : 'stay'} on this computer only.`}
         </div>
       )}
 

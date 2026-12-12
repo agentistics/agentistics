@@ -2463,6 +2463,13 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
         ...(url.searchParams.has('sort') ? { sort: parseLiveSort(url.searchParams.get('sort')) } : {}),
       }))
     }
+    // The board sync's own state (05-board-sync): what the "not sent" line on the tasks page reads. Matched before `<ref>`.
+    if (url.pathname === '/api/tasks/sync' && req.method === 'GET') {
+      const { boardSyncHost } = await import('./board-sync/host')
+      const host = boardSyncHost()
+      if (!host) return json({ state: 'off', why: 'not_paired', workspaceId: null, notSent: 0 })
+      return json({ ...host.summary(), notSent: await host.notSent() })
+    }
     // The two ORCHESTRATION reads, matched before the generic `<ref>` GET below — otherwise
     // `next` and `activity` resolve as task references and answer 404 for a board that has them.
     if (url.pathname === '/api/tasks/next' && req.method === 'GET') {
@@ -5053,7 +5060,7 @@ void (async () => {
     import('./board-sync/host'), import('./vault/ops'), import('./sessions/task-source'),
   ])
   const host = new BoardSyncHost({
-    store: cloudSealedStore(), workspace: tasks.workspacePorts, activate: tasks.activateBoard, sessions: tasks.knownSessions, log: console.log,
+    store: cloudSealedStore(), workspace: tasks.workspacePorts, activate: tasks.activateBoard, sessions: tasks.knownSessions, engineLinked: tasks.engineLinkedIds, log: console.log,
   })
   installBoardSyncHost(host)
   tasks.onBookWrite(() => host.wake())

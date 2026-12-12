@@ -33,6 +33,8 @@ export interface BoardHostDeps {
    */
   activate: (workspaceId: string | null, why: 'adopted' | 'denied' | 'reattached' | 'unpaired') => Promise<void>
   sessions: () => readonly KnownSession[] | Promise<readonly KnownSession[]>
+  /** Ids the engine links to a pedido (§2.2 N1); read once per cycle, so a card filed later is marked too. */
+  engineLinked?: () => ReadonlySet<string> | Promise<ReadonlySet<string>>
   fetch?: CloudFetch
   now?: () => number
   reconcileMs?: number
@@ -145,17 +147,21 @@ export class BoardSyncHost {
       const ports = this.d.workspace(credential.workspaceId)
       this.ports = ports
       const scrub = boardScrub
-      const context = async (): Promise<ClientContext> => ({
-        machineId: credential.machineId,
-        userId: ownerUserId,
-        personal: false,
-        people: [],
-        sessions: [...(await this.d.sessions())],
-        scrub,
-        randomHex: () => crypto.randomUUID().replaceAll('-', '').slice(0, 10),
-        newBatchId: () => crypto.randomUUID().replaceAll('-', ''),
-        clock: localHhmm,
-      })
+      const context = async (): Promise<ClientContext> => {
+        const linked: ReadonlySet<string> = await Promise.resolve(this.d.engineLinked?.()).catch(() => undefined) ?? new Set<string>()
+        return {
+          machineId: credential.machineId,
+          userId: ownerUserId,
+          personal: false,
+          people: [],
+          sessions: [...(await this.d.sessions())],
+          scrub,
+          randomHex: () => crypto.randomUUID().replaceAll('-', '').slice(0, 10),
+          newBatchId: () => crypto.randomUUID().replaceAll('-', ''),
+          clock: localHhmm,
+          engineLinked: () => linked,
+        }
+      }
       this.denied = (await ports.peek().catch(() => null))?.detached === true
       if (this.denied) await this.d.activate(null, 'denied')
       const loop = createBoardSyncLoop({

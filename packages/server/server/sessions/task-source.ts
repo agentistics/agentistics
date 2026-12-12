@@ -257,6 +257,23 @@ export async function knownSessions(): Promise<KnownSession[]> {
   return (await readRegistry()).map(r => ({ id: r.id, harness: r.harness, ...(r.conversationId ? { conversationId: r.conversationId } : {}), ...(r.label ? { title: r.label } : {}) }))
 }
 
+/**
+ * Ids the engine links to a pedido (05 §2.2 N1): the delivery card's own id and its task's, for every record carrying `pedidoIds`.
+ * The sync reads it at every cycle, so a card the engine files later is marked held too. An unreadable store answers nothing
+ * (the title rules still catch the card; the mark errs wide anyway).
+ */
+export async function engineLinkedIds(): Promise<ReadonlySet<string>> {
+  const { createDeliveryStore } = await import('../delivery/store')
+  const doc = await createDeliveryStore().read().catch(() => null)
+  const out = new Set<string>()
+  for (const rec of Object.values(doc?.deliveries ?? {})) {
+    if (!rec.pedidoIds?.length) continue
+    out.add(rec.subtaskId)
+    if (rec.taskId) out.add(rec.taskId)
+  }
+  return out
+}
+
 const hasContent = (b: TaskBook): boolean => b.tasks.length + b.subtasks.length + b.comments.length + b.threads.length + b.files.length > 0
 
 /** One workspace's book, its sidecar and the FILE half of the adoption (§6.2, §6.3) — through the existing store doors only. */

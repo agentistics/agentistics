@@ -8,13 +8,14 @@ import { LIMITS, PROTECTED_STATUSES, type Actor, type Author, type BoardKind, ty
 export const isOurMachine = (state: SyncState, machineId: string | undefined): boolean =>
   machineId !== undefined && state.side.machineIds.includes(machineId)
 
-const HARNESS: Record<string, string> = { claude: 'Claude', codex: 'Codex', copilot: 'Copilot', gemini: 'Gemini', native: 'agentistics' }
+/** §11.3 shows the harness id capitalised (the contract fixtures pin that text); `native` is the engine's own sessions. */
+const harnessLabel = (id: string): string => (id === 'native' ? 'agentistics' : id.charAt(0).toUpperCase() + id.slice(1))
 
 /** §11.3 display of an actor from elsewhere. A session never shows a title. */
 export function displayActor(ctx: ClientContext, userId: string, actor: Actor, at: string): string {
   const name = userId === 'removed' ? 'Pessoa removida' : (personName(ctx, userId) ?? 'Pessoa')
   if (actor.kind === 'session') {
-    const h = actor.harness ? ` · ${HARNESS[actor.harness] ?? actor.harness}` : ''
+    const h = actor.harness ? ` · ${harnessLabel(actor.harness)}` : ''
     return `Sessão de ${name}${h} · ${hhmm(ctx, at)}`
   }
   if (actor.kind === 'system') return actor.label ?? 'sistema'

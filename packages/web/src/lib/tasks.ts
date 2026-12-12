@@ -1282,6 +1282,33 @@ export function useTaskStatuses() {
   return { statuses, reload }
 }
 
+/** The board sync's own state (`GET /api/tasks/sync`): `notSent` is what the Cloud refused or could not take. */
+export interface BoardSyncStatus { state: string; why: string | null; workspaceId: string | null; notSent: number }
+
+export async function fetchBoardSyncStatus(): Promise<BoardSyncStatus | null> {
+  try {
+    const res = await fetch('/api/tasks/sync')
+    if (!res.ok) return null
+    const body = await res.json() as Partial<BoardSyncStatus>
+    return typeof body.notSent === 'number' ? { state: String(body.state ?? 'off'), why: body.why ?? null, workspaceId: body.workspaceId ?? null, notSent: body.notSent } : null
+  } catch {
+    return null
+  }
+}
+
+/** Polled lazily (30 s) while a board page is mounted; `null` until the first answer or when the server does not know. */
+export function useBoardSyncStatus(): BoardSyncStatus | null {
+  const [status, setStatus] = useState<BoardSyncStatus | null>(null)
+  useEffect(() => {
+    let live = true
+    const load = () => { void fetchBoardSyncStatus().then(s => { if (live) setStatus(s) }) }
+    load()
+    const t = setInterval(load, 30_000)
+    return () => { live = false; clearInterval(t) }
+  }, [])
+  return status
+}
+
 /** Create a new, non-protected status. The id is DERIVED server-side from the label — never chosen
  *  by the caller, so two people typing the same label cannot collide on an id neither of them typed. */
 export async function createTaskStatus(label: string, color: string): Promise<

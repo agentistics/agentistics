@@ -1,8 +1,8 @@
 /** Audit-first cleanup of owner conversations that landed in the review board. */
-import { copyFile, mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { TASKS_FILE } from '../config'
-import { loadTaskWorld } from './task-source'
+import { bookFile, loadTaskWorld } from './task-source'
+import { createTaskStore } from './task-store'
 import { newCommentId, type TaskComment } from './task-model'
 import { ownerIntent } from '../flows/owner-intent'
 import { unattributedContext } from '../delivery/guard'
@@ -66,7 +66,7 @@ export async function buildReviewCleanPlan(): Promise<ReviewCleanPlan> {
     }
   }
   const abandoned = entries.filter(e => e.action === 'abandoned').length
-  return { version: 1, generatedAt: new Date().toISOString(), source: TASKS_FILE, entries, summary: { total: entries.length, reportOnly: entries.length - abandoned, abandoned } }
+  return { version: 1, generatedAt: new Date().toISOString(), source: bookFile(), entries, summary: { total: entries.length, reportOnly: entries.length - abandoned, abandoned } }
 }
 function lines(p: ReviewCleanPlan): string[] { return [`Review cleanup plan ${p.generatedAt}`, `source: ${p.source}`, `pieces: ${p.summary.total} · report-only: ${p.summary.reportOnly} · abandoned: ${p.summary.abandoned}`, ...p.entries.map(e => `${e.action}\t${e.taskId}${e.subtaskId ? `/${e.subtaskId}` : ''}\t${e.taskTitle}${e.subtaskTitle ? ` · ${e.subtaskTitle}` : ''}\t${e.reason}`)] }
 
@@ -84,7 +84,7 @@ export async function runReviewClean(argv: readonly string[]): Promise<number> {
       ? world.book.subtasks.some(s => s.id === e.subtaskId && s.status !== 'abandoned')
       : world.book.tasks.some(t => t.id === e.taskId && t.status !== 'abandoned'))
     if (pending.length === 0) { console.log(JSON.stringify({ ok: true, changed: 0, plan: file, idempotent: true }, null, 2)); return 0 }
-    const backup = `${TASKS_FILE}.review-clean-${Date.now()}.bak`; await copyFile(TASKS_FILE, backup)
+    const backup = `${bookFile()}.review-clean-${Date.now()}.bak`; await createTaskStore(backup).adoptBook(await world.store.read())
     let changed = 0
     const skipped: string[] = []
     for (const e of pending) {
