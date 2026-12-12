@@ -29,13 +29,12 @@ import {
   type EngineHarnessProviders, type HpCatalog, type HpHarness, type HpOrigin, type HpResult, type HpSecretInput,
 } from '@agentistics/engine-api'
 import { readJsonLimited } from './limits'
-import { cachedLogo, logoMisses, rememberLogo, rememberLogoMiss } from './logo-cache'
+import { cachedLogo, logoMissTtlMs, LOGO_MISS_TTL_MS, rememberLogo, rememberLogoMiss } from './logo-cache'
 
 export const HP_PREFIX = '/api/harness-providers'
 const BODY_LIMIT = 64 * 1024
 const LOGO_ID = /^[a-z0-9][a-z0-9._-]{0,80}$/i
 const LOGO_MAX_BYTES = 256 * 1024
-const LOGO_MISS_TTL_MS = 6 * 60 * 60_000
 export { LOGO_CACHE_MAX, LOGO_CACHE_MAX_BYTES, LOGO_MISS_MAX, __resetLogoCache, cachedLogo, rememberLogo } from './logo-cache'
 
 /** The audit record this route writes — a subset of `audit.ts`'s `AuditInput` (index.ts passes `writeAudit`). */
@@ -203,10 +202,11 @@ async function serveLogo(id: string, deps: HpDeps): Promise<Response> {
   const key = id.toLowerCase()
   const hit = cachedLogo(key)
   if (hit) return new Response(new Uint8Array(hit), { headers })
-  const missAt = logoMisses.get(id)
-  if (missAt && Date.now() - missAt < LOGO_MISS_TTL_MS) return new Response('Not found', { status: 404 })
+  const missing = (ttlMs: number) => new Response('Not found', { status: 404, headers: { 'Cache-Control': `public, max-age=${Math.floor(ttlMs / 1000)}` } })
+  const missTtl = logoMissTtlMs(key)
+  if (missTtl > 0) return missing(missTtl)
   const buf = await (deps.fetchLogo ?? defaultFetchLogo)(id)
-  if (!buf || !looksLikeSvg(buf)) { rememberLogoMiss(id); return new Response('Not found', { status: 404 }) }
+  if (!buf || !looksLikeSvg(buf)) { rememberLogoMiss(key); return missing(LOGO_MISS_TTL_MS) }
   rememberLogo(key, buf)
   return new Response(new Uint8Array(buf), { headers })
 }

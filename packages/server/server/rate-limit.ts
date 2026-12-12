@@ -55,9 +55,9 @@ const LOGO_PREFIX = '/api/harness-providers/logo/'
 
 /** A GET of a provider logo that is ALREADY in the bounded in-memory cache must not spend the per-IP budget:
  *  opening the provider modal fetches one logo per provider, so a few openings alone exhausted 600/min and the
- *  next connect/test got a 429 ("Too many attempts"). Only HITS are exempt: a miss fetches models.dev, so it
- *  stays under the limiter (an unbounded path would otherwise be open to unique ids). `isCached` is told the
- *  decoded id segment and answers whether the cache holds it. */
+ *  next connect/test got a 429 ("Too many attempts"). Positive and live negative hits are cheap memory answers.
+ *  First-time and expired misses fetch models.dev and stay under the limiter, bounding unique-id floods.
+ *  `isCached` is told the decoded id segment and answers whether either bounded cache holds it. */
 export function rateExempt(method: string, pathname: string, isCached: (rawId: string) => boolean = () => false): boolean {
   if (method !== 'GET' || !pathname.startsWith(LOGO_PREFIX)) return false
   let id: string
