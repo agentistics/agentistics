@@ -690,6 +690,19 @@ describe('r2 · MÉDIA-1: a transient failure while granting does not end the Cl
     expect(await pending).toEqual({ ok: false, code: 'grant-interrupted' })
     await until(() => cloud.grants.get(gid)!.ended, 'closed')
   })
+  test('r4: a vault lock while a remote-only grant reads the names answers `grant-interrupted` and stores nothing', async () => {
+    const gid = cloud.mintGrant('s1', [ORG.id])
+    const h = hold()
+    cloud.namesHold = h.gate
+    const pending = grantSession('s1', [], [], [ORG.id], gid)
+    await until(() => cloud.calls('GET', '/v1/vault/names') === 1, 'names asked')
+    lockVault('user')
+    h.release()
+    expect(await pending).toEqual({ ok: false, code: 'grant-interrupted' })
+    expect(grantOf('s1')).toBeNull()
+    expect(remoteState().sessions.flatMap(s => s.leases)).toEqual([])
+    expect(await authorizeUse('s1', ORG.ref, ctx)).toEqual({ ok: false, code: 'not-granted' })
+  })
   test('a grant two sessions hold is closed only when the last one lets go', async () => {
     const gid = cloud.mintGrant('s1', [ORG.id])
     for (const sid of ['s1', 's2']) expect((await grantSession(sid, [], [], [ORG.id], gid)).ok).toBe(true)

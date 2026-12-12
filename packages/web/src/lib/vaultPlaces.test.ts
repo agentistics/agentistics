@@ -1,7 +1,7 @@
 // COFRE.M3 — the organization and workspace places, driven by a FAKE Cloud (the browser routes of the design's §9).
 import { describe, expect, test } from 'bun:test'
 import {
-  NO_PLACES, cloudSource, filterRemote, grantWithPlaces, groupOffer, keysInGroup, machineSource, mayCreate, placeOfRef, releasedTo, remoteOffers,
+  NO_PLACES, cloudSource, filterRemote, remoteRowsShown, grantWithPlaces, groupOffer, keysInGroup, machineSource, mayCreate, placeOfRef, releasedTo, remoteOffers,
   type HeldRemote, type PersonalGrant, type RemoteKey, type VaultPlacesSource,
 } from './vaultPlaces'
 
@@ -295,5 +295,27 @@ describe('grant §6 with B7', () => {
       expect((out as { sentence: string }).sentence).toContain('Agentistics Cloud')
       expect((out as { sentence: string }).sentence).toContain(lang === 'pt' ? 'Nada foi concedido' : 'Nothing was granted')
     }
+  })
+})
+
+describe('r4 · R8: the personal Tipo / Grupo filters take the remote rows out of the list (the decided behaviour)', () => {
+  const k = (id: string, place: 'ws' | 'org'): RemoteKey => ({ id, place, name: `K${id}`, ref: `vault://${place}.k${id}`, kind: 'api-key', version: 1, groupId: null, via: [], expiresAt: null, canChange: null })
+  const keys = [k('1', 'org'), k('2', 'ws')]
+  const base = { place: 'all' as const, q: '', trash: false, kind: 'all', groupId: 'all' }
+  test('no personal filter: every remote row is listed', () => {
+    expect(remoteRowsShown(keys, base).map(x => x.id).sort()).toEqual(['1', '2'])
+  })
+  test('a personal Tipo filter hides them; so does a personal Grupo filter', () => {
+    expect(remoteRowsShown(keys, { ...base, kind: 'api-key' })).toEqual([])
+    expect(remoteRowsShown(keys, { ...base, groupId: 'g1' })).toEqual([])
+    expect(remoteRowsShown(keys, { ...base, groupId: 'none' })).toEqual([])
+  })
+  test('with the place set to Org / Workspace the two controls are not drawn, so a stale value never narrows', () => {
+    expect(remoteRowsShown(keys, { ...base, place: 'org', kind: 'api-key', groupId: 'g1' }).map(x => x.id)).toEqual(['1'])
+    expect(remoteRowsShown(keys, { ...base, place: 'ws', kind: 'api-key' }).map(x => x.id)).toEqual(['2'])
+  })
+  test('the Personal place and the trash hide them too', () => {
+    expect(remoteRowsShown(keys, { ...base, place: 'personal' })).toEqual([])
+    expect(remoteRowsShown(keys, { ...base, trash: true })).toEqual([])
   })
 })

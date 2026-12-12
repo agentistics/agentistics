@@ -56,7 +56,7 @@ import { DevicesArea, MethodsArea, SettingsArea, type Gated } from './vault/Vaul
 import { AreaHead, InfoBlocks, LearnMore, Pill, Rows, Sheet, TextButton, TextField, VaultRow, hotBtn, iconBtn, pageBtn } from './vault/vaultUi'
 import { useEscapeOwner } from '../lib/overlayStack'
 import { LockedPlaces, NewRemoteButton, OrgGroupsLink, PlaceFilterField, RemoteRows, RotateNotice, useVaultPlaces, type VaultPlaces } from './vault/VaultPlaces'
-import { filterRemote, type PlaceFilter } from '../lib/vaultPlaces'
+import { filterRemote, remoteRowsShown, type PlaceFilter } from '../lib/vaultPlaces'
 
 type Lang = 'en' | 'pt'
 type State = { kind: 'loading' } | { kind: 'locked' } | { kind: 'code'; error: string | null } | { kind: 'ready' } | { kind: 'failed' }
@@ -268,8 +268,7 @@ export function SecretsArea({ lang, isMobile, personal, pending, onFlash, places
   // The personal Tipo and Grupo filters narrow the PERSONAL secrets: an organization or workspace key has neither
   // (its kind is not the personal list's, its groups are the organization's). So, like the system secrets, the remote
   // rows leave the list while one of them is on — with the place set to Org/WS those two controls are not drawn at all.
-  const personalNarrowed = !remotePlace && (filter.kind !== 'all' || filter.groupId !== 'all')
-  const remoteShown = places && place !== 'personal' && !filter.trash && !personalNarrowed ? filterRemote(places.view.keys, { place, q: filter.q, kind: 'all' }) : []
+  const remoteShown = places ? remoteRowsShown(places.view.keys, { place, q: filter.q, trash: filter.trash, kind: filter.kind, groupId: filter.groupId }) : []
 
   // Reactive search: every keystroke, debounced 120 ms; page back to 1 whenever the filter changes.
   useEffect(() => { const id = setTimeout(() => setFilter(f => ({ ...f, q: qLive })), 120); return () => clearTimeout(id) }, [qLive])

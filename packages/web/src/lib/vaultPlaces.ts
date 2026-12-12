@@ -103,6 +103,19 @@ export function filterRemote(keys: readonly RemoteKey[], filter: { place: PlaceF
     .sort((a, b) => (a.place === b.place ? a.name.localeCompare(b.name) : a.place === 'ws' ? -1 : 1))
 }
 
+/**
+ * The remote rows the list draws. The personal Tipo and Grupo filters narrow the PERSONAL secrets: an organization or
+ * workspace key has neither (its kind is not the personal list's, its groups are the organization's), so — like the
+ * system secrets — the remote rows leave the list while one of them is on. With the place set to Org/WS those two
+ * controls are not drawn at all, so they never narrow there. The trash and the Personal place hide them too.
+ */
+export function remoteRowsShown(keys: readonly RemoteKey[], f: { place: PlaceFilter; q: string; trash: boolean; kind: string; groupId: string }): RemoteKey[] {
+  const remotePlace = f.place === 'ws' || f.place === 'org'
+  const personalNarrowed = !remotePlace && (f.kind !== 'all' || f.groupId !== 'all')
+  if (f.place === 'personal' || f.trash || personalNarrowed) return []
+  return filterRemote(keys, { place: f.place, q: f.q, kind: 'all' })
+}
+
 export type RemoteAction = 'change' | 'delete' | 'release'
 /** Why an action is not offered on a row — a reason the screen says, never a silent absence. */
 export type RemoteWhyNot = 'role' | 'owner-only' | 'not-yours' | 'in-cloud'

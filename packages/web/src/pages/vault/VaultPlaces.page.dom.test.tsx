@@ -110,3 +110,46 @@ test('the locked VaultPage on this computer: one honest line + the unlock, no li
     host.remove(); globalThis.fetch = fetchBefore
   }
 })
+
+test('r4 · R7: when the locked page opens, it reads the places again (a list from before the unlock is never kept)', async () => {
+  const calls: string[] = []
+  const fetchBefore = globalThis.fetch
+  let open = false
+  const locked = { state: 'locked', wrappers: ['keychain'], presence: false, presenceAvailable: ['password'], unlockMethods: [{ id: 'password', advanced: false, gestures: { enroll: 0, unlock: 0 } }],
+    recoveryCreatedAt: null, autoLockMinutes: 30, gates: {}, setupCode: { owed: false }, loopback: true, items: [] }
+  globalThis.fetch = (async (input: unknown) => {
+    const path = String(typeof input === 'string' ? input : (input as Request).url)
+    calls.push(path)
+    if (path === '/api/vault') return Response.json(open ? { ...locked, state: 'open' } : locked)
+    if (path === '/api/vault/personal/places') return Response.json({ ok: true, state: open ? 'cloud' : 'locked', keys: [] })
+    if (path === '/api/vault/personal') return Response.json({ ok: true, items: [], groups: [] })
+    return Response.json({ ok: false, code: 'locked', sentence: 'locked' }, { status: 403 })
+  }) as typeof fetch
+  const { createRoot } = await import('react-dom/client')
+  const { MemoryRouter, Routes, Route, Outlet } = await import('react-router-dom')
+  const VaultPage = (await import('../VaultPage')).default
+  const host = document.createElement('div'); document.body.append(host)
+  const root = createRoot(host)
+  try {
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/vault']}>
+          <Routes><Route element={<Outlet context={{ lang: 'en' }} />}><Route path="/vault" element={<VaultPage />} /></Route></Routes>
+        </MemoryRouter>,
+      )
+      await tick(50)
+    })
+    await act(async () => { await tick(50) })
+    const button = host.querySelector<HTMLButtonElement>('[data-vault-places-unlock]')
+    expect(button).not.toBeNull()
+    const before = calls.filter(c => c === '/api/vault/personal/places').length
+    open = true // the vault is opened elsewhere (the unlock flow); the page then reads the vault again
+    await act(async () => { button!.click(); await tick(80) })
+    await act(async () => { await tick(80) })
+    expect(host.querySelector('[data-vault-locked-places="locked"]')).toBeNull() // the page left the locked state
+    expect(calls.filter(c => c === '/api/vault/personal/places').length).toBeGreaterThan(before)
+  } finally {
+    try { await act(async () => root.unmount()) } catch { /* the loader cancels its animation on unmount */ }
+    host.remove(); globalThis.fetch = fetchBefore
+  }
+})

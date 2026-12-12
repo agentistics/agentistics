@@ -252,11 +252,13 @@ async function grantSessionIn(sessionId: string, seq: number, itemIds: readonly 
   const chosen = live.filter(m => itemIds.includes(m.id) || (m.groupId !== null && groupIds.includes(m.groupId)))
   if (itemIds.some(id => !live.find(m => m.id === id))) return refuse({ ok: false, code: 'not-found' })
   const remote: RemoteGrantRef[] = []
+  let fromCloud = false // the remote half was read from the Cloud in THIS call (the network await below)
   // B7 (M.3): the remote half this session ALREADY holds, carried as it is — same keys, same Cloud grant id — under
   // a personal grant that did not mention it. Not looked up again: a Cloud that cannot be read right now must not
   // turn a personal-only grant into a failure, and the Cloud already bound these keys to this grant.
   if (wanted && carried && carried.length > 0 && carried.every(r => r.grantId === grantId)) remote.push(...carried.map(r => ({ ...r })))
   else if (wanted) {
+    fromCloud = true
     const names = await vaultCloud().names()
     if (!names.ok) return refuse({ ok: false, code: 'remote-unavailable' })
     if (names.state === 'locked') return refuse({ ok: false, code: 'remote-locked' })
@@ -268,7 +270,7 @@ async function grantSessionIn(sessionId: string, seq: number, itemIds: readonly 
     remote.sort((a, b) => (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0)) // ordinal: the same order in every locale
   }
   const superseded = () => _grantSeq.get(sessionId) !== seq
-  const interrupted = () => (chosen.length > 0 && _epoch !== epoch) || (_revocations.get(sessionId) ?? 0) !== revoked || (wanted && _remoteGenAll !== signIn)
+  const interrupted = () => ((chosen.length > 0 || fromCloud) && _epoch !== epoch) || (_revocations.get(sessionId) ?? 0) !== revoked || (wanted && _remoteGenAll !== signIn)
   if (superseded()) return refuse({ ok: false, code: 'grant-superseded' })
   if (interrupted()) return refuse({ ok: false, code: 'grant-interrupted' })
   if (chosen.length === 0 && remote.length === 0) return refuse({ ok: false, code: 'grant-empty' })
