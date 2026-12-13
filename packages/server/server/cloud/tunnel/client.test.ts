@@ -240,6 +240,39 @@ describe('channels', () => {
     await until(() => s.of('data').length === 100)
     r.client.stop()
   })
+  test('an event too large for one frame reaches the viewer as {truncated}, and is counted; nothing is dropped silently', async () => {
+    const big = 'x'.repeat(200_000)
+    const r = await rig({ ports: {
+      local: { async fetch() { return { status: 200, headers: {}, body: new Uint8Array() } } },
+      stream: (_p, on) => { on({ d: big, e: 'snapshot', lid: '3' }); on({ d: '{"ok":1}', e: 'delta' }); return () => {} }, remoteSessions: () => true,
+      openSession: async () => ({ ok: false, code: 'invalid', reason: '' }),
+    } })
+    r.client.start(); await until(() => r.sockets.length === 1); await r.connect()
+    const { viewer, s } = await withChannel(r)
+    const q = await viewer.seal(CH, { t: 'sub', id: 'a', topic: 'fleet' })
+    s.push({ t: 'data', ch: CH, n: q.n, box: q.box })
+    await until(() => s.of('data').length === 2)
+    expect(await viewer.openBox(CH, 0, s.of('data')[0]!.box)).toStrictEqual({ t: 'evt', id: 'a', data: { truncated: true, size: big.length, e: 'snapshot', lid: '3' } })
+    expect(await viewer.openBox(CH, 1, s.of('data')[1]!.box)).toStrictEqual({ t: 'evt', id: 'a', data: { d: '{"ok":1}', e: 'delta' } })
+    expect(r.client.status().truncatedEvents).toBe(1)
+    expect(r.client.status().droppedOversize).toBe(0)
+    r.client.stop()
+  })
+  test('the frame ceiling holds at the client too: an oversized message is not sent, and the count says so', async () => {
+    const r = await rig({ ports: {
+      local: { async fetch() { return { status: 200, headers: { 'x-big': 'a'.repeat(200_000) }, body: new Uint8Array() } } },
+      stream: () => () => {}, remoteSessions: () => true,
+      openSession: async () => ({ ok: false, code: 'invalid', reason: '' }),
+    } })
+    r.client.start(); await until(() => r.sockets.length === 1); await r.connect()
+    const { viewer, s } = await withChannel(r)
+    const q = await viewer.seal(CH, { t: 'req', id: '1', method: 'GET', path: '/api/fleet' })
+    s.push({ t: 'data', ch: CH, n: q.n, box: q.box })
+    await until(() => r.client.status().droppedOversize === 1)
+    expect(s.of('data').length).toBe(0)
+    expect(r.client.status().lastError).not.toBeNull()
+    r.client.stop()
+  })
   test('an idle channel is closed', async () => {
     const r = await rig({ idleChannelMs: 20 })
     r.client.start(); await until(() => r.sockets.length === 1); await r.connect()

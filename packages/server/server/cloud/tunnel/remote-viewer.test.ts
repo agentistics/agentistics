@@ -9,6 +9,7 @@ import { Box, evtData, type BoxPorts, type StreamEvent } from './box'
 import { channelKeys } from './channel'
 import { backend } from './core.testing'
 import { CAPS, CAPS_WITHHELD, decide, EVENT_TOPIC_NAMES, NEVER, neverCovers, REMOTE_ROUTES, SESSION_OPEN_PATH, topicEventFilter, topicPath } from './routes'
+import { regexSample } from './route-regex.testing'
 import { loopbackStream, MAX_SSE_PENDING, parseSseBlock } from './service'
 
 const CONTRACT = join(import.meta.dir, '../../../../contract')
@@ -97,11 +98,16 @@ function sources(dir: string, out: string[] = []): string[] {
   }
   return out
 }
-/** Every `/api/...` literal the server compares a pathname against (exact or prefix). */
+/** Every `/api/...` the server compares a pathname against: exact/prefix literals AND anchored route regexes. */
 function appRoutes(): Set<string> {
   const out = new Set<string>()
   const re = /pathname\s*(?:===|\.startsWith\()\s*['`](\/api\/[A-Za-z0-9/_.-]*)['`]/g
-  for (const f of sources(SERVER)) for (const m of readFileSync(f, 'utf8').matchAll(re)) out.add(m[1]!)
+  const rx = /\/\^(\\\/api\\\/[^\n]*?)\$\/[a-z]*(?:\.(?:exec|test)\(|\))/g
+  for (const f of sources(SERVER)) {
+    const text = readFileSync(f, 'utf8')
+    for (const m of text.matchAll(re)) out.add(m[1]!)
+    for (const m of text.matchAll(rx)) { const p = regexSample(m[1]!); if (p) out.add(p) }
+  }
   return out
 }
 
@@ -113,6 +119,9 @@ describe('T3 allowlist lint (default deny)', () => {
   test('the app has hundreds of routes and the scan finds them (a broken scan would prove nothing)', () => {
     expect(routes.size).toBeGreaterThan(150)
     for (const p of ['/api/vault', '/api/fleet', '/api/plan-limits', '/api/remote-viewers']) expect([...routes].some((r) => r === p || r.startsWith(`${p}/`) || r === `${p}/`)).toBe(true)
+  })
+  test('routes defined by an anchored regex are scanned too (not only `pathname ===`)', () => {
+    for (const p of ['/api/tasks/x/evidence', '/api/harnesses/x/install', '/api/sessions/x/handoff-panel', '/api/accounts/roots/x/code', '/api/resources/queue/x']) expect(routes.has(p)).toBe(true)
   })
   test('every app route that is not on the list is unreachable by any method and scope (new routes start closed)', () => {
     const listed = new Set(REMOTE_ROUTES.map((r) => r.path))
@@ -190,7 +199,9 @@ describe('evt.data framing ({d, e?, lid?})', () => {
     let ended: () => void = () => {}
     const r = rig((path, on, end) => { expect(path).toBe('/api/events'); for (const e of names) on({ d: '{}', e }); on({ d: '{}' }); ended = end; return () => {} })
     await r.call({ t: 'sub', id: 'e1', topic: 'events' })
-    expect(r.sent.map((m) => m.data.e)).toEqual(['book', 'plan-limits', 'session-groups', 'away', 'flows', 'checkin', 'notification'])
+    // toStrictEqual: toEqual ignores a trailing `undefined`, which is exactly what an unnamed event (default `message`) leaves behind.
+    expect(r.sent.length).toBe(7)
+    expect(r.sent.map((m) => m.data.e)).toStrictEqual(['book', 'plan-limits', 'session-groups', 'away', 'flows', 'checkin', 'notification'])
     expect([...EVENT_TOPIC_NAMES].sort()).toEqual(['away', 'book', 'checkin', 'flows', 'notification', 'plan-limits', 'session-groups'])
     ended()
     expect(r.sent.at(-1)).toEqual({ t: 'evt', id: 'e1', end: true })
