@@ -21,6 +21,11 @@ const PURPOSE = cloudPurpose('viewers')
 export const MAX_APPROVED_VIEWERS = 32
 export const MAX_TRUSTED_MACHINES = 32
 export const MAX_TOMBSTONES = 256
+export const MAX_OUTBOX = 64
+/** A sealed delivery older than the mailbox's own retention (7 days) is no longer worth sending. */
+export const OUTBOX_TTL_MS = 7 * 86_400_000
+/** Attempts after which a delivery is dropped (a Cloud that never takes it). */
+export const OUTBOX_MAX_TRIES = 50
 
 /** `read`: look only. `interact`: also write a composer, answer, stop, open a session. */
 export type ViewerScope = 'read' | 'interact'
@@ -52,9 +57,24 @@ export interface TrustedMachine {
 
 export interface Tombstone { viewerId: string; at: string }
 
+/**
+ * A sealed delivery the Cloud's mailbox has not taken yet. It holds ONLY ciphertext already sealed to its recipient
+ * (the approval was authorised when it was sealed; sending it again asks for nothing and grants nothing).
+ */
+export interface OutboxItem {
+  /** Replaces an earlier copy of the same message. */
+  key: string
+  to: { kind: 'machine' | 'viewer'; id: string }
+  t: string
+  subject: string
+  envelope: Record<string, unknown>
+  queuedAt: string
+  tries: number
+}
+
 interface StoredV1 { version: 1; viewers: ApprovedViewer[] }
-interface StoredV2 { version: 2; viewers: ApprovedViewer[]; trusted: TrustedMachine[]; revoked: Tombstone[]; revokedBefore?: string }
-interface State { viewers: ApprovedViewer[]; trusted: TrustedMachine[]; revoked: Tombstone[]; revokedBefore?: string }
+interface StoredV2 { version: 2; viewers: ApprovedViewer[]; trusted: TrustedMachine[]; revoked: Tombstone[]; revokedBefore?: string; outbox?: OutboxItem[] }
+interface State { viewers: ApprovedViewer[]; trusted: TrustedMachine[]; revoked: Tombstone[]; revokedBefore?: string; outbox: OutboxItem[] }
 
 export const ID = /^[A-Za-z0-9_-]{1,64}$/
 const key = (v: unknown) => typeof v === 'string' && v.length > 20 && v.length < 200
@@ -74,6 +94,14 @@ const validMachine = (v: unknown): v is TrustedMachine => {
   return typeof o.machineId === 'string' && ID.test(o.machineId) && typeof o.userId === 'string' && ID.test(o.userId)
     && key(o.publicKey) && label(o.label) && iso(o.trustedAt)
 }
+const validOutbox = (v: unknown): v is OutboxItem => {
+  if (!v || typeof v !== 'object') return false
+  const o = v as Record<string, unknown>
+  const to = o.to as Record<string, unknown> | null
+  return typeof o.key === 'string' && o.key.length <= 300 && !!to && (to.kind === 'machine' || to.kind === 'viewer') && typeof to.id === 'string' && ID.test(to.id)
+    && typeof o.t === 'string' && o.t.length <= 40 && typeof o.subject === 'string' && ID.test(o.subject)
+    && !!o.envelope && typeof o.envelope === 'object' && !Array.isArray(o.envelope) && iso(o.queuedAt) && Number.isInteger(o.tries)
+}
 const validTomb = (v: unknown): v is Tombstone => {
   if (!v || typeof v !== 'object') return false
   const o = v as Record<string, unknown>
@@ -92,15 +120,16 @@ export class ViewerStore {
   private async load(): Promise<State> {
     if (this.cache) return this.cache
     const bytes = await this.store.read(VIEWERS_FILE, PURPOSE)
-    if (bytes === null) return (this.cache = { viewers: [], trusted: [], revoked: [] })
+    if (bytes === null) return (this.cache = { viewers: [], trusted: [], revoked: [], outbox: [] })
     try {
       const parsed = JSON.parse(new TextDecoder().decode(bytes)) as StoredV1 | StoredV2
       if (!Array.isArray(parsed?.viewers) || !parsed.viewers.every(validViewer)) throw new Error('shape')
-      if (parsed.version === 1) return (this.cache = { viewers: parsed.viewers, trusted: [], revoked: [] })
+      if (parsed.version === 1) return (this.cache = { viewers: parsed.viewers, trusted: [], revoked: [], outbox: [] })
       if (parsed.version !== 2 || !Array.isArray(parsed.trusted) || !parsed.trusted.every(validMachine)
         || !Array.isArray(parsed.revoked) || !parsed.revoked.every(validTomb)
-        || (parsed.revokedBefore !== undefined && !iso(parsed.revokedBefore))) throw new Error('shape')
-      return (this.cache = { viewers: parsed.viewers, trusted: parsed.trusted, revoked: parsed.revoked, revokedBefore: parsed.revokedBefore })
+        || (parsed.revokedBefore !== undefined && !iso(parsed.revokedBefore))
+        || (parsed.outbox !== undefined && (!Array.isArray(parsed.outbox) || !parsed.outbox.every(validOutbox)))) throw new Error('shape')
+      return (this.cache = { viewers: parsed.viewers, trusted: parsed.trusted, revoked: parsed.revoked, revokedBefore: parsed.revokedBefore, outbox: parsed.outbox ?? [] })
     } catch {
       throw new ViewerStoreError(`${VIEWERS_FILE} is damaged and was left as it is. Remote access stays closed until it is removed and viewers are approved again.`)
     } finally { bytes.fill(0) }
@@ -171,6 +200,38 @@ export class ViewerStore {
       const revoked = ordered.slice(-MAX_TOMBSTONES)
       await this.save({ ...s, viewers: rest, revoked, ...(Number.isFinite(floor) ? { revokedBefore: new Date(floor).toISOString() } : {}) })
       return had ? 'removed' : 'absent'
+    })
+  }
+
+  async outboxList(): Promise<OutboxItem[]> { return [...(await this.load()).outbox] }
+
+  /**
+   * Keeps sealed deliveries until the mailbox takes them. A message with the same key replaces its older copy; a
+   * `viewer.revoke` for a viewer drops that viewer's queued approvals and pins (a revocation always wins). Bounded:
+   * past `MAX_OUTBOX` the OLDEST are dropped.
+   */
+  outboxAdd(items: Omit<OutboxItem, 'tries'>[]): Promise<void> {
+    return this.serial(async () => {
+      const s = await this.load()
+      const revoked = new Set(items.filter((i) => i.t === 'viewer.revoke').map((i) => i.subject))
+      const incoming = new Set(items.map((i) => i.key))
+      const kept = s.outbox.filter((o) => !incoming.has(o.key) && !(revoked.has(o.subject) && o.t !== 'viewer.revoke'))
+      const next = [...kept, ...items.map((i) => ({ ...i, tries: 0 }))].slice(-MAX_OUTBOX)
+      await this.save({ ...s, outbox: next })
+    })
+  }
+
+  /** Removes what the mailbox took (by key), counts a failed try on `failedKeys`, and drops the expired or exhausted. */
+  outboxSettle(sentKeys: string[], failedKeys: string[], nowMs: number): Promise<void> {
+    return this.serial(async () => {
+      const s = await this.load()
+      const sent = new Set(sentKeys), failed = new Set(failedKeys)
+      const next = s.outbox
+        .filter((o) => !sent.has(o.key))
+        .map((o) => (failed.has(o.key) ? { ...o, tries: o.tries + 1 } : o))
+        .filter((o) => o.tries < OUTBOX_MAX_TRIES && nowMs - Date.parse(o.queuedAt) < OUTBOX_TTL_MS)
+      if (next.length === s.outbox.length && !failed.size && !sent.size) return
+      await this.save({ ...s, outbox: next })
     })
   }
 

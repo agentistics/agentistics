@@ -460,7 +460,7 @@ const OFFER_POLLS = 100
 function deliveryLine(d: unknown, out: (l: string) => void): void {
   if (!d || typeof d !== 'object') return
   const x = d as Record<string, unknown>
-  if (typeof x.error === 'string') out(`Not delivered through the Cloud yet (${clean(x.error)}). Your trusted machines learn it when it is sent again.`)
+  if (typeof x.error === 'string') out(`Not delivered through the Cloud yet (${clean(x.error)}). It is kept and sent again by itself; 'agentop cloud viewers sync' sends it now.`)
   else if (Number(x.posted) > 0) out(`Delivered to the Cloud's mailbox: ${clean(x.posted)} sealed item(s).`)
 }
 

@@ -11,12 +11,12 @@
  * `agentop cloud tunnel status` prints: states and counts, never a key, a token or content.
  */
 import { createNodeBackend } from '../../../../contract/src/envelope/backend-node'
-import { PATHS } from '@agentistics/contract'
+import { PATHS, VIEWER_APPROVAL } from '@agentistics/contract'
 import { MachineClient, PairingRequiredError, type CloudFetch } from '../client'
 import { loadCredential, loadOrCreateIdentity, type SealedStore } from '../identity'
 import { TunnelClient, type Connect, type SocketLike, type TunnelStatus } from './client'
 import type { LocalApi, SessionOpenOutcome, SessionOpenRequest, StreamSource } from './box'
-import { ViewerStore, type ApprovedViewer, type TrustedMachine } from './viewers'
+import { ViewerStore, type ApprovedViewer, type OutboxItem, type TrustedMachine } from './viewers'
 import { PairingBook, type PairingRefusal } from './approval'
 import { applyInstruction, sealForTrustedMachines, type ApplyResult, type Instruction } from './instructions'
 import { buildPins, sealPins } from './pins'
@@ -97,6 +97,7 @@ export class TunnelSupervisor {
   readonly mailbox: MailboxPoller
   /** Pairings begun from the Cloud's carriage (§5.1): local pairing id → the Cloud's viewer and attempt. Memory only. */
   private readonly remote = new Map<string, { viewerId: string; attempt: string }>()
+  private flushing: Promise<Delivery> | null = null
 
   constructor(private readonly d: SupervisorDeps) {
     this.viewers = new ViewerStore(d.store)
@@ -111,6 +112,8 @@ export class TunnelSupervisor {
       drain: async () => {
         const request = await this.cloud()
         if (!request) throw new MailboxError('not_paired', 0)
+        // Deliveries the mailbox refused earlier go first (already authorised: no presence is asked again).
+        await this.flushOutbox().catch(() => null)
         return drainMailbox(request, (envelope) => this.applySealed(envelope))
       },
       ...(d.mailboxMs ? { intervalMs: d.mailboxMs } : {}),
@@ -253,17 +256,53 @@ export class TunnelSupervisor {
     return { removed, sealed, delivery }
   }
 
-  /** Posts sealed items to the Cloud's mailbox (§5.2). Unpaired or nothing to post: no request at all. */
+  /** Sends the sealed items kept in the outbox, `maxItemsPerPost` at a time; what the mailbox took leaves it. One flush at a time. */
+  flushOutbox(): Promise<Delivery> {
+    this.flushing ??= this.flushOnce().finally(() => { this.flushing = null })
+    return this.flushing
+  }
+
+  private async flushOnce(): Promise<Delivery> {
+    const nowMs = (this.d.now ?? Date.now)()
+    await this.viewers.outboxSettle([], [], nowMs) // drops the expired and the exhausted first
+    const queue = await this.viewers.outboxList()
+    if (!queue.length) return { posted: 0 }
+    const request = await this.cloud()
+    if (!request) return { posted: 0, queued: queue.length, error: 'not_paired' }
+    let posted = 0
+    for (let i = 0; i < queue.length; i += VIEWER_APPROVAL.maxItemsPerPost) {
+      const chunk = queue.slice(i, i + VIEWER_APPROVAL.maxItemsPerPost)
+      try {
+        const r = await postMailbox(request, chunk.map((o): MailboxPostItem => ({ to: o.to, t: o.t, subject: o.subject, envelope: o.envelope } as unknown as MailboxPostItem)))
+        posted += r.accepted + r.duplicates
+        await this.viewers.outboxSettle(chunk.map((o) => o.key), [], nowMs)
+      } catch (err) {
+        await this.viewers.outboxSettle([], queue.slice(i).map((o) => o.key), nowMs)
+        return { posted, queued: queue.length - i, error: err instanceof MailboxError ? err.code : 'unreachable' }
+      }
+    }
+    return { posted }
+  }
+
+  /**
+   * Posts sealed items to the Cloud's mailbox (§5.2). They are written to the outbox FIRST and leave it only when the
+   * mailbox takes them, so a full mailbox or a dropped connection loses nothing: the poller (or `viewers sync`) sends
+   * them again. Unpaired or nothing to post: no request at all.
+   */
   private async post(items: MailboxPostItem[]): Promise<Delivery> {
     if (!items.length) return { posted: 0 }
-    const request = await this.cloud()
-    if (!request) return { posted: 0, error: 'not_paired' }
-    try {
-      const r = await postMailbox(request, items)
-      return { posted: r.accepted + r.duplicates }
-    } catch (err) {
-      return { posted: 0, error: err instanceof MailboxError ? err.code : 'unreachable' }
-    }
+    if (!(await loadCredential(this.d.store))) return { posted: 0, error: 'not_paired' }
+    const at = new Date((this.d.now ?? Date.now)()).toISOString()
+    await this.viewers.outboxAdd(items.map((i) => ({
+      key: `${i.to.kind}:${i.to.id}:${i.t}:${i.subject}`, to: i.to as OutboxItem['to'], t: i.t, subject: i.subject, envelope: i.envelope as unknown as Record<string, unknown>, queuedAt: at,
+    })))
+    return this.flushOutbox()
+  }
+
+  /** The remote index lives only as long as the live pairing it names: an expired, evicted or cancelled one goes. */
+  private pruneRemote(): void {
+    const live = new Set(this.pairings.list().map((p) => p.pairingId))
+    for (const id of [...this.remote.keys()]) if (!live.has(id)) this.remote.delete(id)
   }
 
   /**
@@ -278,6 +317,7 @@ export class TunnelSupervisor {
     const list = await listPersonViewers(request).catch((e: unknown) => (e instanceof Error ? e : new Error(String(e))))
     if (list instanceof Error) return { ok: false, refuse: list instanceof MailboxError ? list.code : 'unreachable' }
     if (list.userId !== owner) return { ok: false, refuse: 'wrong_person' }
+    this.pruneRemote()
     const mine = new Map([...this.remote].map(([pid, r]) => [r.viewerId, pid]))
     return {
       ok: true, viewers: list.viewers.filter((v) => v.status === 'pending').map((v) => ({
@@ -313,6 +353,7 @@ export class TunnelSupervisor {
       this.pairings.cancel(begun.answer.pairingId)
       return { ok: false, refuse: err instanceof MailboxError ? err.code : 'unreachable' }
     }
+    this.pruneRemote()
     this.remote.set(begun.answer.pairingId, { viewerId, attempt: v.pairing.attempt })
     return { ok: true, pairingId: begun.answer.pairingId, viewerId, expiresAt: v.pairing.expiresAt || begun.answer.expiresAt }
   }
@@ -365,6 +406,7 @@ export class TunnelSupervisor {
    * approved-viewer set; machine → trusted approvers (T4). The candidate must be this machine owner's.
    */
   async confirmPairing(pairingId: string, code: unknown, stepUp: () => Promise<{ ok: true } | { ok: false; code?: string; sentence?: string }>): Promise<ConfirmOutcome> {
+    this.pruneRemote()
     // A pairing offered through the Cloud may have been revealed since the last read: read it once more first.
     if (!this.pairings.ready(pairingId) && this.remote.has(pairingId)) await this.remoteReveal(pairingId).catch(() => null)
     if (!this.pairings.ready(pairingId)) return { ok: false, refuse: this.pairings.list().some((p) => p.pairingId === pairingId) ? 'not_revealed' : 'no_pairing' }
@@ -431,7 +473,7 @@ export interface ApprovalsView {
   failedAttempts: number
 }
 /** What reached the Cloud's mailbox: `error` = nothing was posted (the sealed copies are still returned). */
-export interface Delivery { posted: number; error?: string }
+export interface Delivery { posted: number; error?: string; /** Sealed items still kept for a later send. */ queued?: number }
 export type RemoteOutcome<T> = ({ ok: true } & T) | { ok: false; refuse: string }
 export interface RemoteViewerView {
   viewerId: string; label: string; fingerprint: string; createdAt: string

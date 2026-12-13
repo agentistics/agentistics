@@ -29,8 +29,48 @@ const COMMITMENT = new RegExp(VIEWER_APPROVAL.commitmentPattern)
 const ITEM_ID = /^[A-Za-z0-9_-]{1,64}$/
 const JSON_HEADERS = { 'content-type': 'application/json' }
 
-async function body(res: Response): Promise<Record<string, unknown>> {
-  const v: unknown = await res.json().catch(() => ({}))
+/** Most bytes ever read from one small answer (errors, post/ack/offer results). */
+export const SMALL_BODY_MAX = 64 * 1024
+/** The person's viewers + machines list: a few dozen rows. */
+export const VIEWERS_BODY_MAX = 512 * 1024
+/** Metadata allowance per mailbox item (id, type, times, JSON framing) beside its envelope. */
+const ITEM_OVERHEAD = 512
+/** One mailbox page: `pageSize` envelopes at the contract ceiling, plus their metadata and the page's own fields. */
+export const MAILBOX_PAGE_MAX = VIEWER_APPROVAL.pageSize * (VIEWER_APPROVAL.maxEnvelopeBytes + ITEM_OVERHEAD) + 8 * 1024
+
+/**
+ * Reads at most `max` bytes of a body BEFORE any of it is parsed: a declared length over the cap is refused unread, and
+ * a stream is cancelled the moment it passes the cap (the rest is never pulled). The Cloud's answer is untrusted input.
+ */
+export async function readCapped(res: Response, max: number): Promise<Uint8Array> {
+  const declared = Number(res.headers.get('content-length'))
+  if (Number.isFinite(declared) && declared > max) { await res.body?.cancel().catch(() => {}); throw new MailboxError('response_too_large', res.status) }
+  if (!res.body) return new Uint8Array()
+  const reader = res.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > max) { await reader.cancel().catch(() => {}); throw new MailboxError('response_too_large', res.status) }
+      chunks.push(value)
+    }
+  } catch (err) {
+    if (err instanceof MailboxError) throw err
+    return new Uint8Array() // a broken stream reads as an empty answer, exactly as an unparseable body did
+  }
+  const out = new Uint8Array(total)
+  let at = 0
+  for (const c of chunks) { out.set(c, at); at += c.byteLength }
+  return out
+}
+
+async function body(res: Response, max = SMALL_BODY_MAX): Promise<Record<string, unknown>> {
+  const bytes = await readCapped(res, max)
+  let v: unknown = {}
+  try { v = JSON.parse(new TextDecoder().decode(bytes)) } catch { v = {} }
   return isObj(v) ? v : {}
 }
 
@@ -59,7 +99,7 @@ function readPairing(v: unknown): ViewerPairingWire | null {
 export async function listPersonViewers(request: CloudRequest): Promise<MachineViewersResponse> {
   const res = await request(PATHS.machineViewers)
   if (res.status !== 200) await fail(res)
-  const b = await body(res)
+  const b = await body(res, VIEWERS_BODY_MAX)
   if (typeof b.userId !== 'string' || !b.userId || !Array.isArray(b.viewers) || !Array.isArray(b.machines)) throw new MailboxError('invalid_response', res.status)
   const viewers: MachineViewersResponse['viewers'] = []
   for (const v of b.viewers) {
@@ -109,12 +149,13 @@ export async function postMailbox(request: CloudRequest, items: MailboxPostItem[
 export async function readMailbox(request: CloudRequest): Promise<{ items: (MailboxItem | { id: string; unreadable: true })[]; more: boolean }> {
   const res = await request(PATHS.mailbox)
   if (res.status !== 200) await fail(res)
-  const b = await body(res)
+  const b = await body(res, MAILBOX_PAGE_MAX)
   if (!Array.isArray(b.items)) throw new MailboxError('invalid_response', res.status)
   const items: (MailboxItem | { id: string; unreadable: true })[] = []
   for (const it of b.items.slice(0, VIEWER_APPROVAL.pageSize)) {
     if (!isObj(it) || typeof it.id !== 'string' || !ITEM_ID.test(it.id)) continue
-    if (!isObj(it.envelope)) { items.push({ id: it.id, unreadable: true }); continue }
+    // The per-envelope ceiling is enforced BEFORE the envelope is authenticated or decoded: over it, it is only an id to ack.
+    if (!isObj(it.envelope) || JSON.stringify(it.envelope).length > VIEWER_APPROVAL.maxEnvelopeBytes) { items.push({ id: it.id, unreadable: true }); continue }
     items.push(it as unknown as MailboxItem)
   }
   return { items, more: b.more === true }
