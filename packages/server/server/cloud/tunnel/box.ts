@@ -7,11 +7,23 @@
  * source are PORTS, so the tests drive it with fakes and the service wires the real ones.
  */
 import { SESSION_OPEN_REFUSE_CODES, MAX_PLAINTEXT_BYTES, type SessionOpenRefuseCode } from './wire'
-import { cleanHeaders, decide, SESSION_OPEN_PATH, topicPath, type RemoteScope } from './routes'
+import { cleanHeaders, decide, SESSION_OPEN_PATH, topicEventFilter, topicPath, type RemoteScope } from './routes'
 
 export interface LocalResponse { status: number; headers: Record<string, string>; body: Uint8Array }
 export interface LocalApi { fetch(method: string, path: string, headers: Record<string, string>, body: Uint8Array | undefined): Promise<LocalResponse> }
-export type StreamSource = (path: string, onData: (data: string) => void, onEnd: () => void) => () => void
+/** One event of a local SSE stream: `d` the joined `data:` lines, `e` the `event:` name (absent = `message`), `lid` the `id:`. */
+export interface StreamEvent { d: string; e?: string; lid?: string }
+export type StreamSource = (path: string, onData: (event: StreamEvent) => void, onEnd: () => void) => () => void
+
+/**
+ * `evt.data` on the wire (V1V.8 decision, §4.3 leaves it to the app): ALWAYS an object `{d, e?, lid?}` —
+ * `d` the SSE `data:` payload (a string, usually JSON), `e` the SSE event name when the stream named one
+ * (a reader treats an absent `e` as `message`), `lid` the SSE `id:` when present. A refusal is
+ * `{error}` with `end: true`; the end of a stream is `{t:'evt', id, end: true}` with no data.
+ */
+export function evtData(ev: StreamEvent): { d: string; e?: string; lid?: string } {
+  return { d: ev.d, ...(ev.e && ev.e !== 'message' ? { e: ev.e } : {}), ...(ev.lid !== undefined ? { lid: ev.lid } : {}) }
+}
 
 export interface SessionOpenRequest {
   idempotencyKey: string; projectId: string; worktreeId?: string; harness: string; model?: string
@@ -174,7 +186,11 @@ export class Box {
   private subscribe(id: string, m: Record<string, unknown>): void {
     const path = typeof m.topic === 'string' ? topicPath(m.topic, this.viewer.scope) : null
     if (!path || this.subs.has(id) || this.subs.size >= MAX_SUBS) return void this.send({ t: 'evt', id, data: { error: 'not_allowed' }, end: true })
-    const stop = this.ports.stream(path, (data) => this.send({ t: 'evt', id, data }), () => { this.subs.delete(id); this.send({ t: 'evt', id, end: true }) })
+    const only = topicEventFilter(m.topic as string)
+    const stop = this.ports.stream(path, (ev) => {
+      if (only && !only.has(ev.e ?? 'message')) return
+      this.send({ t: 'evt', id, data: evtData(ev) })
+    }, () => { this.subs.delete(id); this.send({ t: 'evt', id, end: true }) })
     this.subs.set(id, stop)
   }
 }

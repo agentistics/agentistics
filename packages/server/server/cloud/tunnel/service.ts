@@ -16,7 +16,7 @@ import { MachineClient, PairingRequiredError, type CloudFetch } from '../client'
 import { loadCredential, loadOrCreateIdentity, type SealedStore } from '../identity'
 import { readCappedBytes, readCappedObjectOrEmpty, SMALL_BODY_MAX } from '../capped-body'
 import { TunnelClient, type Connect, type SocketLike, type TunnelStatus } from './client'
-import type { LocalApi, SessionOpenOutcome, SessionOpenRequest, StreamSource } from './box'
+import type { LocalApi, SessionOpenOutcome, SessionOpenRequest, StreamEvent, StreamSource } from './box'
 import { ViewerStore, type ApprovedViewer, type OutboxItem, type TrustedMachine } from './viewers'
 import { PairingBook, type PairingRefusal } from './approval'
 import { applyInstruction, sealForTrustedMachines, type ApplyResult, type Instruction } from './instructions'
@@ -517,7 +517,29 @@ export function loopbackApi(base: string, fetchImpl: (req: Request) => Promise<R
   }
 }
 
-/** A live local stream (SSE) as `data:` payloads. */
+/** One SSE block (no blank line inside) → `{d, e?, lid?}`, or null when it carries no `data:` (a comment, a bare `event:`). */
+export function parseSseBlock(block: string): StreamEvent | null {
+  const data: string[] = []
+  let e: string | undefined
+  let lid: string | undefined
+  for (const raw of block.split(/\r?\n/)) {
+    if (raw.startsWith(':')) continue
+    const i = raw.indexOf(':')
+    const field = i < 0 ? raw : raw.slice(0, i)
+    let value = i < 0 ? '' : raw.slice(i + 1)
+    if (value.startsWith(' ')) value = value.slice(1)
+    if (field === 'data') data.push(value)
+    else if (field === 'event') e = value
+    else if (field === 'id' && !value.includes('\u0000')) lid = value
+  }
+  if (data.length === 0) return null
+  return { d: data.join('\n'), ...(e ? { e } : {}), ...(lid !== undefined ? { lid } : {}) }
+}
+
+/** The most a local stream may hold as one unfinished event (characters ≈ bytes for the JSON it carries). */
+export const MAX_SSE_PENDING = 4 * 1024 * 1024
+
+/** A live local stream (SSE) as events (`{d, e?, lid?}`). */
 export function loopbackStream(base: string, fetchImpl: (req: Request) => Promise<Response> = (r) => fetch(r)): StreamSource {
   return (path, onData, onEnd) => {
     const ac = new AbortController()
@@ -533,9 +555,11 @@ export function loopbackStream(base: string, fetchImpl: (req: Request) => Promis
           while ((i = buf.indexOf('\n\n')) >= 0) {
             const evt = buf.slice(0, i)
             buf = buf.slice(i + 2)
-            const data = evt.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trimStart()).join('\n')
-            if (data) onData(data)
+            const ev = parseSseBlock(evt)
+            if (ev) onData(ev)
           }
+          // A byte ceiling on what is held unparsed: an event that never ends ends the stream, never the memory.
+          if (buf.length > MAX_SSE_PENDING) { ac.abort(); break }
         }
       } catch { /* ended or aborted */ } finally { onEnd() }
     })()

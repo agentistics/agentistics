@@ -69,7 +69,7 @@ describe('connection', () => {
     r.client.start()
     await until(() => r.sockets.length === 1)
     r.sockets[0]!.open()
-    expect(r.sockets[0]!.sent[0]).toMatchObject({ t: 'hello', contract: '1.4.0', agent: 'agentop/test', caps: ['http/1', 'events/1', 'run/1'] })
+    expect(r.sockets[0]!.sent[0]).toMatchObject({ t: 'hello', contract: '1.4.0', agent: 'agentop/test', caps: ['http/1', 'events/1', 'run/1', 'leaders/1', 'usage/1', 'settings/1'] })
     r.sockets[0]!.push(welcome({ contract: '1.0.0' }))
     await until(() => r.sockets[0]!.of('capacity').length === 1)
     expect(r.sockets[0]!.of('capacity')[0]).not.toHaveProperty('harnesses')
@@ -227,7 +227,7 @@ describe('channels', () => {
   test('flow control: no more than 64 unacknowledged data frames', async () => {
     const r = await rig({ ports: {
       local: { async fetch() { return { status: 200, headers: {}, body: new Uint8Array() } } },
-      stream: (_p, on) => { for (let i = 0; i < 100; i++) on(`e${i}`); return () => {} }, remoteSessions: () => true,
+      stream: (_p, on) => { for (let i = 0; i < 100; i++) on({ d: `e${i}` }); return () => {} }, remoteSessions: () => true,
       openSession: async () => ({ ok: false, code: 'invalid', reason: '' }),
     } })
     r.client.start(); await until(() => r.sockets.length === 1); await r.connect()

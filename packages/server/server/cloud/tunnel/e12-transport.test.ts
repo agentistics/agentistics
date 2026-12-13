@@ -19,6 +19,9 @@ import { ackMailbox, drainMailbox, listPersonViewers, MailboxPoller, readMailbox
 import { openPins } from './pins'
 import { handleTunnelOp, installTunnelSupervisor, TunnelSupervisor } from './service'
 import { ViewerStore } from './viewers'
+import { Box } from './box'
+import { acceptHandshake, ReplaySet } from './channel'
+import { TestViewer } from './viewer.testing'
 
 const CONTRACT = join(import.meta.dir, '../../../../contract')
 const spec = Bun.YAML.parse(await Bun.file(join(CONTRACT, 'openapi/machine-v1.yaml')).text()) as Record<string, any>
@@ -521,5 +524,82 @@ describe('the doors: CLI and HTTP for the Cloud-carried pairing', () => {
     const get = (peer: string) => handleRemoteViewersRoute(new Request('http://127.0.0.1/api/remote-viewers/pending'), new URL('http://127.0.0.1/api/remote-viewers/pending'), { cors: {}, peer }, local)
     expect((await get('10.0.0.9'))!.status).toBe(403)
     expect((await get('127.0.0.1'))!.status).toBe(200)
+  })
+})
+
+// V1V.8 · the whole road for the remote viewer: T (presence) approves V, V opens the pins against the key the digits
+// confirmed, then opens an E2E channel to EVERY pinned machine with the pinned key and reaches the read pages and the
+// filtered `events` topic. The viewer side is `TestViewer`, written from the contract independently of channel.ts.
+describe('V1V.8 · approve → pins → channel to each pinned machine → read pages and events', () => {
+  async function identityOf(m: Awaited<ReturnType<typeof machineOn>>) {
+    const env = (await loadOrCreateIdentity(m.store)).envelope
+    return { machineId: m.machineId, workspaceId: WS, envelopePublicKey: env.publicKey, envelopePrivateKey: env.privateKey }
+  }
+  /** One channel between a TestViewer and a machine, with a Box on the machine end; returns a request/subscribe client. */
+  async function connect(m: Awaited<ReturnType<typeof machineOn>>, viewer: TestViewer, ch: string, local: { paths: string[] }, events: Array<{ d: string; e?: string }>) {
+    const hs = await viewer.hs1(ch)
+    const r = await acceptHandshake({ backend, identity: await identityOf(m), viewers: m.s.viewers, ownerUserId: OWNER, replay: new ReplaySet() }, ch, { viewerId: viewer.viewerId, userId: OWNER }, hs as unknown as Record<string, unknown>)
+    if (!r.ok) return { refused: r.refuse } as const
+    if (!(await viewer.finish(ch, r.hs2))) return { refused: 'hs2_not_verified' } as const
+    const out: Promise<{ n: number; box: string }>[] = []
+    const box = new Box({
+      local: { async fetch(method, path) { local.paths.push(`${method} ${path}`); return { status: 200, headers: { 'content-type': 'application/json' }, body: new TextEncoder().encode('{"ok":true}') } } },
+      stream: (_path, on) => { for (const e of events) on(e); return () => {} },
+      remoteSessions: () => false, openSession: async () => ({ ok: false, code: 'invalid', reason: '' }), audit: () => {},
+    }, { viewerId: viewer.viewerId, label: 'phone', scope: r.scope }, (msg) => { out.push(r.channel.seal(new TextEncoder().encode(JSON.stringify(msg)))) })
+    const call = async (msg: Record<string, unknown>) => {
+      const sealed = await viewer.seal(ch, msg)
+      const plain = await r.channel.receive(sealed.n, sealed.box)
+      expect(plain).not.toBeNull()
+      await box.handle(plain!)
+      const got: Record<string, any>[] = []
+      for (const p of out.splice(0)) { const s = await p; got.push((await viewer.openBox(ch, s.n, s.box))!) }
+      return got
+    }
+    return { call } as const
+  }
+
+  test('V reaches T and M2 (both pinned), new read routes answer, writes/approvals refused, events filtered', async () => {
+    const cloud = fakeCloud()
+    const T = await machineOn(cloud, 'machine-t', { name: 'laptop' })
+    const M2 = await machineOn(cloud, 'machine-2', { name: 'desktop' })
+    await trustEachOther(T, M2)
+    installTunnelSupervisor(T.s)
+    const V = await newViewer(cloud, 'viewer-1')
+    const { pairingId } = await handleTunnelOp({ verb: 'remote-offer', viewerId: 'viewer-1' }) as { pairingId: string }
+    cloud.reveal('viewer-1', b64(V.nV))
+    expect(await handleTunnelOp({ verb: 'pair-confirm', pairingId, digits: await digitsOnV(cloud, V) }, OK)).toMatchObject({ ok: true, delivery: { posted: 2 } })
+    await M2.s.syncMailbox()
+
+    // V opens its pins against the key the six digits confirmed (the approver T): BOTH machines, with their keys.
+    const tKey = (await identityOf(T)).envelopePublicKey
+    const opened = await openPins(backend, { viewerId: 'viewer-1', userId: OWNER, workspaceId: WS, publicKey: V.key.publicKey, privateKey: V.key.privateKey, approver: { id: 'machine-t', publicKey: tKey } }, cloud.boxes.get('viewer:viewer-1')![0]!.envelope)
+    if (!opened.ok) throw new Error('pins did not open')
+    expect(opened.pins.machines.map((m) => m.machineId).sort()).toEqual(['machine-2', 'machine-t'])
+
+    for (const [m, ch] of [[T, 'AAAAAAAAAAAAAAAAAAAAAA'], [M2, 'BBBBBBBBBBBBBBBBBBBBBB']] as const) {
+      const pin = opened.pins.machines.find((x) => x.machineId === m.machineId)!
+      const viewer = new TestViewer(backend, 'viewer-1', OWNER, V.key, { id: m.machineId, envelopePublicKey: pin.envelopeKey, workspaceId: WS })
+      const local = { paths: [] as string[] }
+      const c = await connect(m, viewer, ch, local, [{ d: '{}', e: 'data-patch' }, { d: '{}', e: 'plan-limits' }, { d: '{}', e: 'connected' }])
+      if ('refused' in c) throw new Error(`refused ${c.refused}`)
+      const ok = await c.call({ t: 'req', id: 'r1', method: 'GET', path: '/api/plan-limits' })
+      expect(ok[0]).toMatchObject({ t: 'res', id: 'r1', status: 200 })
+      expect((await c.call({ t: 'req', id: 'r2', method: 'GET', path: '/api/session-groups' }))[0]).toMatchObject({ status: 200 })
+      expect((await c.call({ t: 'req', id: 'r3', method: 'POST', path: '/api/session-groups', body: b64(new TextEncoder().encode('{}')) }))[0]).toMatchObject({ status: 405 })
+      expect((await c.call({ t: 'req', id: 'r4', method: 'POST', path: '/api/remote-viewers/pair/confirm', body: b64(new TextEncoder().encode('{}')) }))[0]).toMatchObject({ status: 404 })
+      expect((await c.call({ t: 'req', id: 'r5', method: 'GET', path: '/api/vault/status' }))[0]).toMatchObject({ status: 404 })
+      expect(local.paths).toEqual(['GET /api/plan-limits', 'GET /api/session-groups'])
+      const evts = await c.call({ t: 'sub', id: 's1', topic: 'events' })
+      expect(evts).toEqual([{ t: 'evt', id: 's1', data: { d: '{}', e: 'plan-limits' } }])
+    }
+
+    // A machine V holds no pin for is never reached with a guessed key: hs2 signed by the real M3 does not verify
+    // against a wrong pin, and M3 itself has not approved V.
+    const M3 = await machineOn(cloud, 'machine-3')
+    const wrongPin = new TestViewer(backend, 'viewer-1', OWNER, V.key, { id: 'machine-3', envelopePublicKey: tKey, workspaceId: WS })
+    expect(await connect(M3, wrongPin, 'CCCCCCCCCCCCCCCCCCCCCC', { paths: [] }, [])).toEqual({ refused: 'not_approved' })
+    expect([...T.dials, ...M2.dials, ...M3.dials]).toEqual([])
+    expect(cloud.problems).toEqual([])
   })
 })
