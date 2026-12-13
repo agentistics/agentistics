@@ -39,7 +39,7 @@ const OPENCODE = {
 beforeAll(async () => {
   GlobalRegistrator.register({ width: 1280, height: 900 })
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
-  ;(Element.prototype as unknown as { animate: unknown }).animate = undefined
+  ;Object.defineProperty(Element.prototype, 'animate', { value: undefined, configurable: true, writable: true })
   window.matchMedia = (() => ({ matches: false, addEventListener() {}, removeEventListener() {} })) as never
   ;(globalThis as unknown as { EventSource: unknown }).EventSource = class { readyState = 1; onopen = null; onerror = null; onmessage = null; addEventListener() {} removeEventListener() {} close() {} }
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {

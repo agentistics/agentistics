@@ -20,7 +20,7 @@ beforeAll(async () => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   window.matchMedia = (() => ({ matches: false, addEventListener() {}, removeEventListener() {} })) as never
   // Plain assignment (writable): a non-writable property would make a later test's own assignment throw.
-  ;(Element.prototype as unknown as { animate: unknown }).animate = undefined
+  ;Object.defineProperty(Element.prototype, 'animate', { value: undefined, configurable: true, writable: true })
   class FakeEventSource { readyState = 0; constructor(public url: string) {} addEventListener() {} removeEventListener() {} close() {} }
   ;(globalThis as { EventSource?: unknown }).EventSource = FakeEventSource
   ;(window as unknown as { EventSource?: unknown }).EventSource = FakeEventSource

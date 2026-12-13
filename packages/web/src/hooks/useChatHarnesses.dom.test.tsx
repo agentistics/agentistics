@@ -19,7 +19,7 @@ beforeAll(async () => {
       ? { id, label: id, installed: true, authReady: true, ready: true, models: [], defaultModel: '', setup: {}, chat: true, authKnown: true }
       : { id, label: id, installed: id !== 'hermes', canInstall: true, installKind: 'script', authReady: false, ready: false, models: [], defaultModel: '', setup: { docUrl: 'https://example.invalid' }, chat: false, authKnown: false }))
   }) as typeof fetch
-  ;(Element.prototype as unknown as { animate: unknown }).animate = undefined
+  ;Object.defineProperty(Element.prototype, 'animate', { value: undefined, configurable: true, writable: true })
   createRoot = (await import('react-dom/client')).createRoot
   Settings = (await import('../pages/settings/HarnessesSettings')).default
   router = await import('react-router-dom')

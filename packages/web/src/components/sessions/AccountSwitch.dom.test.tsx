@@ -24,7 +24,7 @@ beforeAll(async () => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   window.matchMedia = (() => ({ matches: false, addEventListener() {}, removeEventListener() {} })) as never
   // The progress loader animates through the Web Animations API; happy-dom's cancel() rejects an unhandled promise.
-  ;(Element.prototype as unknown as { animate: unknown }).animate = undefined
+  ;Object.defineProperty(Element.prototype, 'animate', { value: undefined, configurable: true, writable: true })
   // The plan-limits store follows the shared SSE stream; nothing streams here.
   ;(globalThis as { EventSource?: unknown }).EventSource = class { addEventListener() {} removeEventListener() {} close() {} }
   ;(globalThis as { fetch?: unknown }).fetch = async (url: string, init?: RequestInit) => {
