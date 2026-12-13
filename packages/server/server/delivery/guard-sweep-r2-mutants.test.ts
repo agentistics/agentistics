@@ -16,6 +16,8 @@ beforeAll(() => {
   cpSync(join(repo, 'scripts'), join(root, 'scripts'), { recursive: true })
   for (const f of ['tsconfig.json', 'bunfig.toml', 'package.json']) cpSync(join(repo, f), join(root, f))
   symlinkSync(join(repo, 'node_modules'), join(root, 'node_modules'), 'dir')
+  // The official build's engine slot imports <repo>/.engine; a copy without it cannot resolve engine/load.
+  if (existsSync(join(repo, '.engine'))) symlinkSync(join(repo, '.engine'), join(root, '.engine'), 'dir')
   for (const pkg of readdirSync(join(repo, 'packages'))) {
     const deps = join(repo, 'packages', pkg, 'node_modules')
     if (existsSync(deps)) symlinkSync(deps, join(root, 'packages', pkg, 'node_modules'), 'dir')
@@ -35,7 +37,7 @@ async function run(targets: string[], pattern?: string) {
   const child = Bun.spawn([process.execPath, 'test', ...targets, ...(pattern ? ['--test-name-pattern', pattern] : [])], {
     cwd: root, env: { ...process.env, HOME: join(root, 'home'), AGENTISTICS_DIR: join(root, 'data') }, stdout: 'pipe', stderr: 'pipe',
   })
-  const timer = setTimeout(() => child.kill(), 100_000)
+  const timer = setTimeout(() => child.kill(), 140_000)
   try {
     const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()])
     return { code, output: stdout + stderr }

@@ -28,15 +28,18 @@ import { createGuaranteesStore } from '../delivery/activation'
 import { historicalLinkId, migratePriority, migrateStatus, nativeLinkId, subtaskDone } from './task-model'
 import { heldByOther } from './task-next'
 import { sanitizeNativeUsage } from './task-native'
+import { deriveMarks } from '../board-sync/text'
+import { newSidecar, type Sidecar } from '../board-sync/local'
 import type { NativeSessionLink, NativeSessionUsage } from './task-model'
 import type {
   Attempt, AttemptStatus, HistoricalSession, Subtask, Task, TaskBook, TaskClaim, TaskComment,
-  TaskEvent, TaskFile, TaskLink, TaskPriority, TaskStatus, TaskThread,
+  TaskEvent, TaskFile, TaskLink, TaskPriority, TaskStatus, TaskThread, TextProvenance,
 } from './task-model'
 import { isCommentKind, isThreadKind, type ThreadDelivery, type ThreadParticipant } from '@agentistics/core'
-import { GuardRefused, boardRaises, boardPieces, memberStatuses, subRank, type BoardSlice, type GuardContext } from '../delivery/guard'
+import { GuardRefused, flowContext, boardRaises, boardPieces, memberStatuses, subRank, type BoardSlice, type GuardContext } from '../delivery/guard'
 import { guardedWrite, guardPathsOf, ruleAState, type GuardWiring } from '../delivery/guard-host'
 import { GuardBusy } from '../delivery/guard-locks'
+import { readActors, stampActors } from '../board-sync/attribution'
 import { createGuardsStore } from '../delivery/guards-store'
 import { activePlaceholder, type PlaceholderRecord, type SweepMemory } from '../delivery/sweep-plan'
 import { createDeliveryStore } from '../delivery/store'
@@ -76,7 +79,7 @@ export interface AttemptPatch {
   updatedAt?: string
 }
 
-const EMPTY_BOOK = (): TaskBook => ({
+export const EMPTY_BOOK = (): TaskBook => ({
   tasks: [], attempts: [], comments: [], threads: [], subtasks: [], files: [], tombstones: [], events: [],
   historicalSessions: [],
   nativeSessions: [],
@@ -224,6 +227,23 @@ export interface TaskStore {
    *  the one that checks `canDeleteStatus` BEFORE calling this; this method trusts that call. */
   removeStatus(id: string): Promise<boolean>
 
+  /**
+   * U8 05-board-sync §2.2 (N1): mark — and PERSIST the mark on — every task/subtask whose text was derived from a request to an
+   * assistant (`ownerRequest`, a pedido id in the title, linked to a pedido by the engine, "Pedido do dono…"). `engineLinked` =
+   * ids the engine links to a pedido. Idempotent: an already-marked card is never re-marked. Answers the ids it marked.
+   */
+  deriveProvenance(engineLinked?: ReadonlySet<string>): Promise<string[]>
+  /**
+   * U8 05-board-sync (M5): the sync loop's ONE write door. `fn` mutates a COPY of the current book INSIDE the store's lock (the
+   * pure `board-sync` modules edit a `TaskBook` in place, so a pull or a result is one transaction); the write happens only when
+   * the bytes changed, and `fn` throwing writes nothing. Answers what `fn` answers.
+   */
+  transactBook<T>(fn: (book: TaskBook) => T | Promise<T>): Promise<T>
+  /**
+   * U8 05 §6.2: put a WHOLE book in this store — the adoption's copy of the personal book into the workspace book, the set-aside of a
+   * replaced one. Same principal and the same write path as `transactBook` (no second raw writer); an empty `book` starts it over.
+   */
+  adoptBook(book: TaskBook): Promise<void>
   /** Seed the type list once (no-op when one exists) — `task-source.ts`'s `ensureTypesSeeded`. */
   seedTypes(list: readonly TaskTypeDef[]): Promise<void>
   /** Add a type or edit one's label/color; the id never changes. */
@@ -325,7 +345,18 @@ function sanitizeTask(raw: unknown): Task | null {
       ? { blockedReason: t.blockedReason }
       : {}),
     ...(sanitizeClaim(t.claim) ? { claim: sanitizeClaim(t.claim)! } : {}),
+    ...sanitizeProvenanceMark(t),
   }
+}
+
+/** U8 §2.2: the persisted provenance mark of a card's text. Carried or the next read drops it and the held text could travel. */
+function sanitizeProvenanceMark(t: Record<string, unknown>): TextProvenance {
+  if (t.textFrom !== 'ownerRequest') return {}
+  // §2.2 errs wide: a mark with no valid list holds EVERY field (never sent), not none
+  const held = Array.isArray(t.textHeld)
+    ? (['title', 'detail', 'notes'] as const).filter(f => (t.textHeld as unknown[]).includes(f))
+    : (['title', 'detail', 'notes'] as const).slice()
+  return { textFrom: 'ownerRequest', textHeld: held }
 }
 
 /**
@@ -430,12 +461,14 @@ function sanitizeComment(raw: unknown): TaskComment | null {
   const c = raw as Record<string, unknown>
   const id = str(c.id); const taskId = str(c.taskId); const body = str(c.body) ?? ''
   const attachments = sanitizeCommentAttachments(c.attachments)
+  const remoteAttachments = sanitizeRemoteAttachments(c.remoteAttachments)
   // Words, files or both — a comment with neither says nothing.
-  if (!id || !taskId || (!body && attachments.length === 0)) return null
+  if (!id || !taskId || (!body && attachments.length === 0 && remoteAttachments.length === 0)) return null
   const subtaskId = str(c.subtaskId)
   return {
     id, taskId, body,
     ...(attachments.length > 0 ? { attachments } : {}),
+    ...(remoteAttachments.length > 0 ? { remoteAttachments } : {}),
     // Absent on every comment written before threads existed — read as the task's own.
     ...(subtaskId ? { subtaskId } : {}),
     author: str(c.author) ?? 'unknown',
@@ -448,6 +481,17 @@ function sanitizeComment(raw: unknown): TaskComment | null {
     ...(isCommentKind(c.kind) && c.kind !== 'note' ? { kind: c.kind } : {}),
     ...(Array.isArray(c.deliveries) ? { deliveries: c.deliveries.map(sanitizeDelivery).filter((d): d is ThreadDelivery => d !== null) } : {}),
   }
+}
+
+/** U8 §11.2: `{name, size}` of attachments that came from the Cloud board. */
+function sanitizeRemoteAttachments(raw: unknown): NonNullable<TaskComment['remoteAttachments']> {
+  if (!Array.isArray(raw)) return []
+  return raw.flatMap(a => {
+    const name = a && typeof a === 'object' ? str((a as Record<string, unknown>).name) : undefined
+    if (!name) return []
+    const size = (a as Record<string, unknown>).size
+    return [{ name, ...(typeof size === 'number' && Number.isFinite(size) ? { size } : {}) }]
+  })
 }
 
 const DELIVERY_STATES = new Set(['delivered', 'queued', 'undeliverable', 'muted', 'failed'])
@@ -570,6 +614,7 @@ function sanitizeSubtask(raw: unknown): Subtask | null {
     ...(t.ci && typeof t.ci === 'object' ? { ci: sanitizeCi(t.ci) } : {}),
     // LIVE.COLUNAS-PRESAS — where the piece's work lives (`SubtaskProvenance`); same whitelist reason.
     ...(sanitizeProvenance(t.provenance) ? { provenance: sanitizeProvenance(t.provenance)! } : {}),
+    ...sanitizeProvenanceMark(t),
   }
 }
 
@@ -662,6 +707,8 @@ function sanitizeFile(raw: unknown): TaskFile | null {
     ...(str(f.kind) ? { kind: str(f.kind)! } : {}),
     ...(str(f.author) ? { author: str(f.author)! } : {}),
     createdAt: str(f.createdAt) ?? new Date(0).toISOString(),
+    ...(f.remote && typeof f.remote === 'object' && str((f.remote as Record<string, unknown>).machineId)
+      ? { remote: { machineId: str((f.remote as Record<string, unknown>).machineId)! } } : {}),
   }
 }
 
@@ -768,6 +815,7 @@ export function createTaskStore(file: string, opts: { guard?: GuardWiring } = {}
       const raw = JSON.parse(text) as Record<string, unknown>
       const arr = (v: unknown) => (Array.isArray(v) ? v : [])
       return {
+        ...(raw.boardActors ? { boardActors: readActors(raw.boardActors) } : {}),
         tasks: arr(raw.tasks).map(sanitizeTask).filter((t): t is Task => t !== null),
         attempts: arr(raw.attempts).map(sanitizeAttempt).filter((a): a is Attempt => a !== null),
         // Absent on a book written before these existed, which is why every read goes through
@@ -818,6 +866,8 @@ export function createTaskStore(file: string, opts: { guard?: GuardWiring } = {}
   let currentBase = false
   /** B4: the mutation is the DISMISSAL of a guard placeholder by a leader/owner: the write records the member's removal and raises nothing. */
   let dismissing = false
+  /** U8 (05 §5.3/§11.4): the board-sync writer applies what the Cloud already accepted; set only inside `transactBook`. */
+  let syncApply = false
   /** r8 C: set only inside one upsertSubtask by the vault-proven owner (serialised by the queue). */
   let classifyExempt: ReadonlySet<string> | undefined
   const anchor = guardPathsOf({ tasksFile: file })
@@ -885,6 +935,9 @@ export function createTaskStore(file: string, opts: { guard?: GuardWiring } = {}
 
   async function write(input: TaskBook): Promise<void> {
     const book = await stripForgedMarks(input)
+    // U8: a pull or a result lands "as the principal of the book itself, outside the local guards" (05 §5.3, §11.4): the Cloud
+    // accepted it already. Reachable only through `transactBook`, whose one caller is the sync loop.
+    if (syncApply) return writeRaw(book)
     // The production memo is mutable. Only persisted bytes may describe the guarded before image.
     if (!currentBase) bookMemo.delete(file)
     const before = currentBase ? await read() : await readUncached()
@@ -947,6 +1000,10 @@ export function createTaskStore(file: string, opts: { guard?: GuardWiring } = {}
 
 
   async function writeRaw(book: TaskBook): Promise<void> {
+    // Personal books and backups retain the old write behaviour. Sync-applied values never acquire a local actor.
+    if (!syncApply && /^tasks\.[A-Za-z0-9_-]{1,64}\.json$/.test(file.slice(file.lastIndexOf('/') + 1))) {
+      stampActors(await readUncached(), book, currentGuard)
+    }
     bookMemo.delete(file)
     await mkdir(dirname(file), { recursive: true })
     if (corrupt) {
@@ -1544,6 +1601,142 @@ export function createTaskStore(file: string, opts: { guard?: GuardWiring } = {}
         await write({ ...book, statuses: book.statuses.filter(s => s.id !== id) })
         return true
       })
+    },
+    deriveProvenance(engineLinked) {
+      return enqueue(async () => {
+        const book = await read()
+        // The book may be frozen (tests) or shared (memo): derive on copies of the two collections, then write only a change.
+        const next = { ...book, tasks: book.tasks.map(t => ({ ...t })), subtasks: book.subtasks.map(s => ({ ...s })) }
+        const marked = deriveMarks(next, engineLinked)
+        if (marked.length > 0) await write(next)
+        return marked
+      })
+    },
+    transactBook<T>(fn: (book: TaskBook) => T | Promise<T>): Promise<T> {
+      return enqueue(async () => {
+        const book = await read()
+        const next = structuredClone(book)
+        const out = await fn(next)
+        if (JSON.stringify(next) !== JSON.stringify(book)) {
+          syncApply = true
+          try { await write(next) } finally { syncApply = false }
+        }
+        return out
+      }, flowContext('sync'))
+    },
+    adoptBook(book: TaskBook): Promise<void> {
+      return enqueue(async () => {
+        syncApply = true
+        try { await write(structuredClone(book)) } finally { syncApply = false }
+      }, flowContext('sync'))
+    },
+  }
+}
+
+// ── U8 (05-board-sync §11.1): the sidecar of a workspace book ─────────────────────────────────────────────────────────────
+// Lives here and not in `board-sync/`: this module is the one admitted to write boards (`delivery/doors.lint.test.ts` admits
+// no new importer of a raw writer), so the sync modules stay PURE and receive this store by injection. Same durability
+// rules as the book: file lock, fsync + rename (`durableWrite`), last-good copy, corrupt bytes set aside, never overwritten.
+
+export interface SyncSidecarStore {
+  /** The stored sidecar, or `null` when this workspace has none yet (never adopted on this machine). */
+  read(): Promise<Sidecar | null>
+  /**
+   * Read-modify-write under the lock. `fn` mutates a COPY (`init` builds the first one when none exists); a write happens only
+   * when the bytes changed — an idle mutation writes nothing. The written sidecar is what `fn` left in place.
+   */
+  update<T>(init: () => Sidecar, fn: (side: Sidecar) => T | Promise<T>): Promise<T>
+}
+
+const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {})
+const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
+const list = <T>(v: unknown): T[] => (Array.isArray(v) ? v.filter(x => x && typeof x === 'object') as T[] : [])
+
+const isAdoption = (v: unknown): v is NonNullable<Sidecar['adoption']> => {
+  const a = obj(v)
+  return (a.mode === 'merge' || a.mode === 'fresh') && typeof a.workspaceId === 'string' && typeof a.machineId === 'string' && typeof a.at === 'string'
+    && (a.phase === 'prepared' || a.phase === 'pulled' || a.phase === 'done')
+}
+
+/** Shape check of a sidecar read from disk: anything malformed falls back to its empty default, never throws. */
+export function sanitizeSidecar(raw: unknown): Sidecar | null {
+  const r = obj(raw)
+  const origin = typeof r.originMachineId === 'string' && r.originMachineId ? r.originMachineId : null
+  if (!origin) return null
+  const base = newSidecar(origin)
+  const remote = obj(r.remote)
+  return {
+    ...base,
+    cursor: typeof r.cursor === 'number' && Number.isFinite(r.cursor) ? r.cursor : 0,
+    ...(typeof r.forgottenThrough === 'number' && Number.isFinite(r.forgottenThrough) ? { forgottenThrough: r.forgottenThrough } : {}),
+    machineIds: strs(r.machineIds).length ? strs(r.machineIds) : [origin],
+    ...(r.detached === true ? { detached: true } : {}),
+    ...(r.readOnly === true ? { readOnly: true } : {}),
+    ...(isAdoption(r.adoption) ? { adoption: r.adoption } : {}),
+    ...(r.shadow && typeof r.shadow === 'object' && !Array.isArray(r.shadow) ? { shadow: r.shadow as Sidecar['shadow'] } : {}),
+    fields: obj(r.fields) as Sidecar['fields'],
+    sets: obj(r.sets) as Sidecar['sets'],
+    created: obj(r.created) as Sidecar['created'],
+    ...(r.released && typeof r.released === 'object' ? { released: obj(r.released) as Record<string, string[]> } : {}),
+    orphans: list(r.orphans),
+    idMap: obj(r.idMap) as Record<string, string>,
+    outbox: list(r.outbox),
+    ...(r.inflight && typeof r.inflight === 'object' ? { inflight: r.inflight as Sidecar['inflight'] } : {}),
+    nextSeq: typeof r.nextSeq === 'number' && Number.isFinite(r.nextSeq) ? r.nextSeq : 1,
+    notSent: list(r.notSent),
+    trash: list(r.trash),
+    tombstones: strs(r.tombstones),
+    remote: {
+      sessionRefs: obj(remote.sessionRefs) as Sidecar['remote']['sessionRefs'],
+      files: obj(remote.files) as Sidecar['remote']['files'],
+      attachments: obj(remote.attachments) as Sidecar['remote']['attachments'],
+    },
+  }
+}
+
+export function createSyncSidecarStore(file: string): SyncSidecarStore {
+  let queue: Promise<unknown> = Promise.resolve()
+  let corrupt = false
+  const valid = (t: string): boolean => { try { return sanitizeSidecar(JSON.parse(t)) !== null } catch { return false } }
+  async function read(): Promise<Sidecar | null> {
+    let text: string | null
+    try { text = await readFile(file, 'utf8') } catch { text = null }
+    if (text === null || !text.trim()) {
+      const lost = await recoverVanished(file, text, valid)
+      if (!lost) { corrupt = false; return null }
+      corrupt = lost.empty
+      return sanitizeSidecar(JSON.parse(lost.good))
+    }
+    if (valid(text)) { corrupt = false; return sanitizeSidecar(JSON.parse(text)) }
+    corrupt = true
+    const good = await readLastGood(file, valid)
+    return good !== null ? sanitizeSidecar(JSON.parse(good)) : null
+  }
+  async function write(side: Sidecar): Promise<void> {
+    await mkdir(dirname(file), { recursive: true })
+    if (corrupt) {
+      // Same rule as the book: bytes we could not set aside are the only record of the outbox, so a failed rename ABORTS.
+      const aside = `${file}.corrupt-${Date.now()}`
+      try { await rename(file, aside) } catch (err) { throw new Error(`refusing to overwrite an unreadable sidecar at ${file}: ${String(err)}`) }
+      corrupt = false
+    }
+    const text = JSON.stringify(side, null, 2)
+    await durableWrite(file, text)
+    await refreshLastGood(file, text, Date.now())
+  }
+  return {
+    read,
+    update(init, fn) {
+      const run = async (): Promise<unknown> => withFileLock(file, async () => {
+        const stored = await read()
+        const side = structuredClone(stored ?? init())
+        const out = await fn(side)
+        if (stored === null || JSON.stringify(stored) !== JSON.stringify(side)) await write(side)
+        return out
+      })
+      const next = queue.then(run)
+      queue = next.catch(() => undefined)
+      return next as Promise<never>
     },
   }
 }

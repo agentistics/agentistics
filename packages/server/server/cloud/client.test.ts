@@ -25,7 +25,7 @@ const spec = Bun.YAML.parse(readFileSync(join(import.meta.dir, '../../../contrac
 const conforms = (name: string, value: unknown) => expect(validate(spec, spec.components.schemas[name] as Schema, value, name)).toEqual([])
 
 const CLOUD = 'https://cloud.example.test'
-const FLOWS = { metrics: true, sessionTitles: false, sessionSync: true, remoteAccess: false, backup: true }
+const FLOWS = { metrics: true, sessionTitles: false, sessionSync: true, remoteAccess: false, backup: true, boardSync: false }
 
 const decode = (part: string) => JSON.parse(Buffer.from(part, 'base64url').toString('utf8')) as Record<string, any>
 

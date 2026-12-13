@@ -31,7 +31,7 @@
  */
 import {
   envNameFor, KIND_FIELDS, makeScrubber, needsConfirm, openVaultDelivery, parseVaultNames, parseVaultRevoked, personalRefs, refKey,
-  remoteEnvOf, reservedPlaceOf, vaultRevokeIsFinal, x25519PrivateFromPkcs8, type PersonalMeta, type RemotePlace, type RemoteVaultName,
+  remoteEnvOf, reservedPlaceOf, vaultRevokeIsFinal, VaultRefusalError, x25519PrivateFromPkcs8, type PersonalMeta, type RemotePlace, type RemoteVaultName,
 } from '@agentistics/vault'
 import { PATHS } from '@agentistics/contract'
 import { broadcastNotification } from '../sse'
@@ -53,7 +53,7 @@ export interface GrantRef { itemId: string; field: string; ref: string; env: str
 export interface RemoteGrantRef { place: RemotePlace; keyId: string; ref: string; env: string; name: string; kind: string; grantId: string | null }
 export interface Grant { sessionId: string; refs: GrantRef[]; remote: RemoteGrantRef[]; groups: string[]; createdAt: string }
 export type GrantFail =
-  | { ok: false; code: 'grant-empty' | 'not-found' | 'remote-unavailable' | 'grant-interrupted' | 'grant-superseded' | 'remote-grant-required' }
+  | { ok: false; code: 'grant-empty' | 'not-found' | 'remote-unavailable' | 'remote-locked' | 'grant-interrupted' | 'grant-superseded' | 'remote-grant-required' }
   | { ok: false; code: 'grant-env-clash'; env: string; names: [string, string] }
 /** Does `ref` (as typed) name this personal grant ref — its short form or its `me.` alias? */
 const namesRef = (r: GrantRef, ref: string): boolean => r.ref === ref || (r.alias !== undefined && r.alias === ref)
@@ -230,7 +230,7 @@ const grantInUse = (grantId: string): boolean => (_inflight.get(grantId) ?? 0) >
  * The same checks run again after the scrubber is warmed (BAIXA-A): an answer is never `ok` for a grant that a
  * lock or a revoke has already dropped. A Cloud grant this machine will not use is closed (`/end`).
  */
-export async function grantSession(sessionId: string, itemIds: readonly string[], groupIds: readonly string[], remoteKeyIds: readonly string[] = [], cloudGrantId: string | null = null): Promise<{ ok: true; grant: Grant } | GrantFail> {
+export async function grantSession(sessionId: string, itemIds: readonly string[], groupIds: readonly string[], remoteKeyIds: readonly string[] = [], cloudGrantId: string | null = null, carried: readonly RemoteGrantRef[] | null = null): Promise<{ ok: true; grant: Grant } | GrantFail> {
   const wanted = remoteKeyIds.length > 0
   // Refused before it counts: a request that is no request must not supersede a good one in flight.
   if (wanted && (cloudGrantId === null || !CLOUD_GRANT_ID.test(cloudGrantId))) return { ok: false, code: 'remote-grant-required' }
@@ -243,7 +243,7 @@ export async function grantSession(sessionId: string, itemIds: readonly string[]
   let out: Awaited<ReturnType<typeof grantSessionIn>> | null = null
   try {
     // The marker write stays HERE, in an inline callback, so its call keeps the identity the doors lint pinned.
-    out = await grantSessionIn(sessionId, seq, itemIds, groupIds, remoteKeyIds, grantId, () => {
+    out = await grantSessionIn(sessionId, seq, itemIds, groupIds, remoteKeyIds, grantId, carried, () => {
       // A hook cannot ask the server whether this session ever had a grant when the server is down, so the grant leaves an empty 0600 marker in the run dir (§3.11-B exception). Never removed on revoke: output seen under a grant stays fail-closed.
       const dir = _markerDir ?? runDir()
       try { mkdirSync(dir, { recursive: true, mode: 0o700 }); writeFileSync(join(dir, grantMarkerName(sessionId)), '', { mode: 0o600 }) } catch {
@@ -267,7 +267,7 @@ export async function grantSession(sessionId: string, itemIds: readonly string[]
   }
 }
 
-async function grantSessionIn(sessionId: string, seq: number, itemIds: readonly string[], groupIds: readonly string[], remoteKeyIds: readonly string[], grantId: string | null, markGrant: () => void): Promise<{ ok: true; grant: Grant } | GrantFail> {
+async function grantSessionIn(sessionId: string, seq: number, itemIds: readonly string[], groupIds: readonly string[], remoteKeyIds: readonly string[], grantId: string | null, carried: readonly RemoteGrantRef[] | null, markGrant: () => void): Promise<{ ok: true; grant: Grant } | GrantFail> {
   const epoch = _epoch, revoked = _revocations.get(sessionId) ?? 0, signIn = _remoteGenAll
   const wanted = grantId !== null
   const refuse = <F extends GrantFail>(f: F): F => f
@@ -275,9 +275,16 @@ async function grantSessionIn(sessionId: string, seq: number, itemIds: readonly 
   const chosen = live.filter(m => itemIds.includes(m.id) || (m.groupId !== null && groupIds.includes(m.groupId)))
   if (itemIds.some(id => !live.find(m => m.id === id))) return refuse({ ok: false, code: 'not-found' })
   const remote: RemoteGrantRef[] = []
-  if (wanted) {
+  let fromCloud = false // the remote half was read from the Cloud in THIS call (the network await below)
+  // B7 (M.3): the remote half this session ALREADY holds, carried as it is — same keys, same Cloud grant id — under
+  // a personal grant that did not mention it. Not looked up again: a Cloud that cannot be read right now must not
+  // turn a personal-only grant into a failure, and the Cloud already bound these keys to this grant.
+  if (wanted && carried && carried.length > 0 && carried.every(r => r.grantId === grantId)) remote.push(...carried.map(r => ({ ...r })))
+  else if (wanted) {
+    fromCloud = true
     const names = await vaultCloud().names()
     if (!names.ok) return refuse({ ok: false, code: 'remote-unavailable' })
+    if (names.state === 'locked') return refuse({ ok: false, code: 'remote-locked' })
     for (const id of new Set(remoteKeyIds)) {
       const k = names.keys.find(x => x.id === id)
       if (!k) return refuse({ ok: false, code: 'not-found' })
@@ -286,7 +293,7 @@ async function grantSessionIn(sessionId: string, seq: number, itemIds: readonly 
     remote.sort((a, b) => (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0)) // ordinal: the same order in every locale
   }
   const superseded = () => _grantSeq.get(sessionId) !== seq
-  const interrupted = () => (chosen.length > 0 && _epoch !== epoch) || (_revocations.get(sessionId) ?? 0) !== revoked || (wanted && _remoteGenAll !== signIn)
+  const interrupted = () => ((chosen.length > 0 || fromCloud) && _epoch !== epoch) || (_revocations.get(sessionId) ?? 0) !== revoked || (wanted && _remoteGenAll !== signIn)
   if (superseded()) return refuse({ ok: false, code: 'grant-superseded' })
   if (interrupted()) return refuse({ ok: false, code: 'grant-interrupted' })
   if (chosen.length === 0 && remote.length === 0) return refuse({ ok: false, code: 'grant-empty' })
@@ -348,6 +355,17 @@ export function grantOf(sessionId: string): Grant | null {
   const p = _grants.get(sessionId), r = _remote.get(sessionId)
   if (!p && !r) return null
   return { sessionId, refs: p?.refs ?? [], remote: r?.refs ?? [], groups: p?.groups ?? [], createdAt: p?.createdAt ?? r!.createdAt }
+}
+/**
+ * B7 (M.3): the remote half a session holds, when it is ONE Cloud grant — what a later grant that names no remote
+ * key carries over, so a personal-only grant never ends the organization/workspace keys the person granted in the
+ * Cloud. `null` when there is none, or the half is not one grant (a pre-M.2 `null` id, or mixed ids).
+ */
+export function heldRemoteHalf(sessionId: string): { grantId: string; keyIds: string[]; refs: RemoteGrantRef[] } | null {
+  const refs = _remote.get(sessionId)?.refs ?? []
+  const grantId = refs[0]?.grantId ?? null
+  if (!grantId || !refs.every(r => r.grantId === grantId)) return null
+  return { grantId, keyIds: refs.map(r => r.keyId), refs: refs.map(r => ({ ...r })) }
 }
 export function listGrants(): Grant[] { return [...new Set([..._grants.keys(), ..._remote.keys()])].map(s => grantOf(s)!) }
 /**
@@ -906,7 +924,10 @@ export const VAULT_USE_PATH = PATHS.vaultUse
 export const vaultGrantEndPath = (grantId: string) => PATHS.vaultGrantEnd.replace('{grantId}', grantId)
 
 export type VaultNamesResult =
-  | { ok: true; state: 'cloud' | 'unpaired' | 'no-access'; keys: RemoteVaultName[] }
+  // `locked` (COFRE.M3 r3): the pairing credential is SEALED by the personal vault, so with it locked this machine
+  // cannot read it, cannot sign for the Cloud and asks the Cloud nothing. Not an error and not "unpaired": the
+  // person is (or may be) logged in and must unlock to see the organization and workspace keys on THIS computer.
+  | { ok: true; state: 'cloud' | 'unpaired' | 'no-access' | 'locked'; keys: RemoteVaultName[]; cloudUrl?: string }
   | { ok: false; code: 'names-unavailable' }
 /**
  * One `POST /v1/vault/use`, opened. `revoked` (410), `not-found` (404) and `grant-ended` (403 `grant_ended`) are
@@ -975,14 +996,19 @@ export function machineVaultCloud(deps: { fetch?: (req: Request) => Promise<Resp
   return {
     async names() {
       let p
-      try { p = await paired() } catch { return { ok: false, code: 'names-unavailable' } }
+      try { p = await paired() } catch (e) {
+        // A credential file that exists but the locked vault cannot open: say so, and make no Cloud call.
+        if (e instanceof VaultRefusalError && (e.code === 'locked' || e.code === 'auto-locked' || e.code === 'presence-required')) return { ok: true, state: 'locked', keys: [] }
+        return { ok: false, code: 'names-unavailable' }
+      }
       if (!p) return { ok: true, state: 'unpaired', keys: [] }
       try {
         const res = await p.client.request(VAULT_NAMES_PATH)
         const body: unknown = res.status === 200 ? await res.json().catch(() => null) : null
-        const result = namesFromResponse(res.status, body)
-        if (result.ok && result.state === 'cloud') void audit.noteNames(result.keys)
-        return result
+        const out = namesFromResponse(res.status, body)
+        if (out.ok && out.state === 'cloud') void audit.noteNames(out.keys)
+        // M.3: where the person's own Cloud session does what a machine may not (create, release, grant).
+        return out.ok && out.state === 'cloud' ? { ...out, cloudUrl: p.credential.cloudUrl } : out
       } catch (e) {
         if (await isPairingRequired(e)) return { ok: true, state: 'no-access', keys: [] }
         return { ok: false, code: 'names-unavailable' }

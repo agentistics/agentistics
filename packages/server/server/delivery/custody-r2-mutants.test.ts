@@ -15,6 +15,8 @@ beforeAll(() => {
   cpSync(join(repo, 'scripts'), join(root, 'scripts'), { recursive: true })
   for (const f of ['tsconfig.json', 'bunfig.toml', 'package.json']) cpSync(join(repo, f), join(root, f))
   symlinkSync(join(repo, 'node_modules'), join(root, 'node_modules'), 'dir')
+  // The official build's engine slot imports <repo>/.engine; a copy without it cannot resolve engine/load.
+  if (existsSync(join(repo, '.engine'))) symlinkSync(join(repo, '.engine'), join(root, '.engine'), 'dir')
   for (const pkg of readdirSync(join(repo, 'packages'))) {
     const deps = join(repo, 'packages', pkg, 'node_modules')
     if (existsSync(deps)) symlinkSync(deps, join(root, 'packages', pkg, 'node_modules'), 'dir')

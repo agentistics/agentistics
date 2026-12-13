@@ -1,6 +1,6 @@
 /** Mutation controls for the missing-logo request storm, run only inside an agentop throwaway. */
 import { expect, test } from 'bun:test'
-import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -21,6 +21,8 @@ for (const mutant of mutants) test(`kills mutant: ${mutant.name}`, async () => {
     for (const f of ['package.json', 'tsconfig.json', 'bunfig.toml']) cpSync(join(repo, f), join(root, f))
     cpSync(join(repo, 'scripts'), join(root, 'scripts'), { recursive: true })
     symlinkSync(join(repo, 'node_modules'), join(root, 'node_modules'), 'dir')
+    // The official build's engine slot imports <repo>/.engine; a copy without it cannot resolve engine/load.
+    if (existsSync(join(repo, '.engine'))) symlinkSync(join(repo, '.engine'), join(root, '.engine'), 'dir')
     symlinkSync(join(repo, 'packages/web/node_modules'), join(root, 'packages/web/node_modules'), 'dir')
     const path = join(root, mutant.file)
     const src = readFileSync(path, 'utf8')

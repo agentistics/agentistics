@@ -14,13 +14,19 @@
 import { test, expect } from 'bun:test'
 import { execFileSync } from 'child_process'
 import { join } from 'path'
+import { readFileSync } from 'node:fs'
 import { HARNESS_ORDER } from '@agentistics/core'
-import { BACKUP_LAYERS, excludeFor, planSources } from './backup-plan'
+import { BACKUP_LAYERS, excludeFor, planSources, sourceMatches } from './backup-plan'
 
 const SERVER_SRC = join(import.meta.dir, '..')
 
+/** Include templates built by the pure path module, whose directory is injected by the writer. */
+function templateNames(source: string): string[] {
+  return [...source.matchAll(/join\(dir,\s*`([^`]+)`/g)].map(m => m[1]!.replace(/\$\{[^}]+\}/g, 'sample'))
+}
+
 /** Every name the server source builds a `~/.agentistics/<name>` path from (tests excluded: they write nothing there). */
-function namesFromSource(): string[] {
+function namesFromSource(pathSource = readFileSync(join(SERVER_SRC, 'board-sync/paths.ts'), 'utf8')): string[] {
   const patterns = [
     String.raw`join\(AGENTISTICS_DATA_DIR, '[^']+'`,
     String.raw`'\.agentistics', '[^']+'`,
@@ -41,14 +47,24 @@ function namesFromSource(): string[] {
       if (m?.[1]) found.add(m[1])
     }
   }
+  for (const name of templateNames(pathSource)) found.add(name)
   return [...found].sort()
 }
 
 /** Carried by some source, under some layer, for some harness. */
 function carried(rel: string): boolean {
   const sources = planSources({ layers: [...BACKUP_LAYERS], harnesses: [...HARNESS_ORDER] })
-  return sources.some(s => s.rel === rel || s.rel.startsWith(`${rel}/`) || rel.startsWith(`${s.rel}/`))
+  return sources.some(s => sourceMatches(s, rel) || s.rel.startsWith(`${rel}/`) || rel.startsWith(`${s.rel}/`))
 }
+
+test('template paths cannot silently escape backup coverage', () => {
+  const sample = 'join(dir, `forgotten.${checked(wsId)}.json`)'
+  const names = templateNames(sample)
+  expect(names).toEqual(['forgotten.sample.json'])
+  expect(namesFromSource(sample)).toContain('forgotten.sample.json')
+  expect(names.filter(n => !carried(`.agentistics/${n}`) && excludeFor(`.agentistics/${n}`) === null)).toEqual(names)
+  for (const name of templateNames(readFileSync(join(SERVER_SRC, 'board-sync/paths.ts'), 'utf8'))) expect(carried(`.agentistics/${name}`)).toBe(true)
+})
 
 test('every path agentop writes under ~/.agentistics is either backed up or excluded WITH A REASON', () => {
   const undecided = namesFromSource()
