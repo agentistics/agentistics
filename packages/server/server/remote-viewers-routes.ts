@@ -7,7 +7,7 @@
  *   POST /api/remote-viewers/revoke          {viewerId}
  *   POST /api/remote-viewers/pair            {request: {kind, id, userId, publicKey, commitment, label}}
  *   POST /api/remote-viewers/pair/reveal     {pairingId, nonce}
- *   POST /api/remote-viewers/pair/confirm    {pairingId, code}   + the vault's step-up (`cloud-viewer-approve`)
+ *   POST /api/remote-viewers/pair/confirm    {pairingId, digits}   + the vault's step-up (`cloud-viewer-approve`)
  *   POST /api/remote-viewers/pair/cancel     {pairingId}
  *
  * Host power (capability-guard `localShell`) and THIS computer only: a request from another address, through a
@@ -63,7 +63,7 @@ export async function handleRemoteViewersRoute(req: Request, url: URL, env: { co
     case `${REMOTE_VIEWERS_PREFIX}/pair/reveal`: return reply(await ask('pair-reveal', { pairingId: s(b.pairingId, 64), nonce: s(b.nonce, 64) }))
     case `${REMOTE_VIEWERS_PREFIX}/pair/cancel`: return reply(await ask('pair-cancel', { pairingId: s(b.pairingId, 64) }))
     case `${REMOTE_VIEWERS_PREFIX}/pair/confirm`: {
-      const header = { verb: 'pair-confirm', pairingId: s(b.pairingId, 64), code: s(b.code, 16) }
+      const header = { verb: 'pair-confirm', pairingId: s(b.pairingId, 64), digits: s(b.digits, 16) }
       return reply((await deps.confirmHere(header, req, env.peer)) ?? (await deps.ask({ op: 'cloud-tunnel', ...header })))
     }
     default: return send({ ok: false, code: 'not_found' }, 404)

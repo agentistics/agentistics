@@ -53,8 +53,8 @@ export interface TrustedMachine {
 export interface Tombstone { viewerId: string; at: string }
 
 interface StoredV1 { version: 1; viewers: ApprovedViewer[] }
-interface StoredV2 { version: 2; viewers: ApprovedViewer[]; trusted: TrustedMachine[]; revoked: Tombstone[] }
-interface State { viewers: ApprovedViewer[]; trusted: TrustedMachine[]; revoked: Tombstone[] }
+interface StoredV2 { version: 2; viewers: ApprovedViewer[]; trusted: TrustedMachine[]; revoked: Tombstone[]; revokedBefore?: string }
+interface State { viewers: ApprovedViewer[]; trusted: TrustedMachine[]; revoked: Tombstone[]; revokedBefore?: string }
 
 export const ID = /^[A-Za-z0-9_-]{1,64}$/
 const key = (v: unknown) => typeof v === 'string' && v.length > 20 && v.length < 200
@@ -98,8 +98,9 @@ export class ViewerStore {
       if (!Array.isArray(parsed?.viewers) || !parsed.viewers.every(validViewer)) throw new Error('shape')
       if (parsed.version === 1) return (this.cache = { viewers: parsed.viewers, trusted: [], revoked: [] })
       if (parsed.version !== 2 || !Array.isArray(parsed.trusted) || !parsed.trusted.every(validMachine)
-        || !Array.isArray(parsed.revoked) || !parsed.revoked.every(validTomb)) throw new Error('shape')
-      return (this.cache = { viewers: parsed.viewers, trusted: parsed.trusted, revoked: parsed.revoked })
+        || !Array.isArray(parsed.revoked) || !parsed.revoked.every(validTomb)
+        || (parsed.revokedBefore !== undefined && !iso(parsed.revokedBefore))) throw new Error('shape')
+      return (this.cache = { viewers: parsed.viewers, trusted: parsed.trusted, revoked: parsed.revoked, revokedBefore: parsed.revokedBefore })
     } catch {
       throw new ViewerStoreError(`${VIEWERS_FILE} is damaged and was left as it is. Remote access stays closed until it is removed and viewers are approved again.`)
     } finally { bytes.fill(0) }
@@ -115,7 +116,13 @@ export class ViewerStore {
   async get(viewerId: string): Promise<ApprovedViewer | null> { return (await this.load()).viewers.find((v) => v.viewerId === viewerId) ?? null }
   async trustedMachines(): Promise<TrustedMachine[]> { return [...(await this.load()).trusted] }
   async trustedMachine(machineId: string): Promise<TrustedMachine | null> { return (await this.load()).trusted.find((m) => m.machineId === machineId) ?? null }
-  async tombstone(viewerId: string): Promise<Tombstone | null> { return (await this.load()).revoked.find((t) => t.viewerId === viewerId) ?? null }
+  async tombstone(viewerId: string): Promise<Tombstone | null> {
+    const s = await this.load()
+    const tomb = s.revoked.find((t) => t.viewerId === viewerId)
+    // Compaction cannot forget revocation: refuse all approvals at/below the persisted floor.
+    const at = Math.max(tomb ? Date.parse(tomb.at) : -Infinity, s.revokedBefore ? Date.parse(s.revokedBefore) : -Infinity)
+    return Number.isFinite(at) ? { viewerId, at: new Date(at).toISOString() } : null
+  }
 
   private async save(next: State): Promise<void> {
     await this.store.write(VIEWERS_FILE, PURPOSE, new TextEncoder().encode(JSON.stringify({ version: 2, ...next } satisfies StoredV2)))
@@ -142,12 +149,18 @@ export class ViewerStore {
     if (!ID.test(viewerId) || !iso(at)) return Promise.resolve(false)
     return this.serial(async () => {
       const s = await this.load()
+      const existing = s.viewers.find(v => v.viewerId === viewerId)
+      if (existing && Date.parse(existing.sourceAt ?? existing.approvedAt) > Date.parse(at)) return false
       const rest = s.viewers.filter((v) => v.viewerId !== viewerId)
       const had = rest.length !== s.viewers.length
       const prev = s.revoked.find((t) => t.viewerId === viewerId)
       const later = prev && Date.parse(prev.at) >= Date.parse(at) ? prev.at : at
-      const revoked = [...s.revoked.filter((t) => t.viewerId !== viewerId), { viewerId, at: later }].slice(-MAX_TOMBSTONES)
-      await this.save({ ...s, viewers: rest, revoked })
+      const ordered = [...s.revoked.filter((t) => t.viewerId !== viewerId), { viewerId, at: later }]
+        .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+      const evicted = ordered.slice(0, Math.max(0, ordered.length - MAX_TOMBSTONES))
+      const floor = Math.max(s.revokedBefore ? Date.parse(s.revokedBefore) : -Infinity, ...evicted.map(t => Date.parse(t.at)))
+      const revoked = ordered.slice(-MAX_TOMBSTONES)
+      await this.save({ ...s, viewers: rest, revoked, ...(Number.isFinite(floor) ? { revokedBefore: new Date(floor).toISOString() } : {}) })
       return had
     })
   }

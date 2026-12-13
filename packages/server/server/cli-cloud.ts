@@ -458,7 +458,7 @@ async function runViewers(verb: ViewersVerb, args: readonly string[], deps: Clou
     case 'untrust': header = { verb: 'untrust', machineId: args[0] }; break
     case 'cancel': header = { verb: 'pair-cancel', pairingId: args[0] }; break
     case 'reveal': header = { verb: 'pair-reveal', pairingId: args[0], nonce: args[1] }; break
-    case 'confirm': header = { verb: 'pair-confirm', pairingId: args[0], code: args[1] }; break
+    case 'confirm': header = { verb: 'pair-confirm', pairingId: args[0], digits: args[1] }; break
     case 'pair': {
       let request: unknown
       try { request = JSON.parse(args[0]!) } catch { err('The pairing request is not JSON.'); return 2 }

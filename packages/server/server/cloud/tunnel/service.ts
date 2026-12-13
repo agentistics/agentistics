@@ -386,7 +386,7 @@ export async function handleTunnelOp(header: Record<string, unknown>, stepUp?: S
     }
     if (verb === 'pair-cancel') return { ok: true, cancelled: s.pairings.cancel(String(header.pairingId ?? '')) }
     if (verb === 'pair-confirm') {
-      const r = await s.confirmPairing(String(header.pairingId ?? ''), header.code, () => (stepUp ? stepUp(header) : Promise.resolve({ ok: false as const, code: 'refused', sentence: 'The vault service cannot ask for your confirmation here.' })))
+      const r = await s.confirmPairing(String(header.pairingId ?? ''), header.digits, () => (stepUp ? stepUp(header) : Promise.resolve({ ok: false as const, code: 'refused', sentence: 'The vault service cannot ask for your confirmation here.' })))
       if (r.ok) return { ok: true, kind: r.kind, id: r.id, sealedFor: r.sealed.map((x) => x.to), sealed: r.sealed }
       if (r.refuse === 'stepup') return { ok: false, code: r.gate?.code ?? 'refused', sentence: r.gate?.sentence ?? 'The vault did not confirm.' }
       return pairRefuse(r.refuse)
@@ -402,4 +402,3 @@ export async function handleTunnelOp(header: Record<string, unknown>, stepUp?: S
   }
   return { ok: false, code: 'bad-request', sentence: 'bad request' }
 }
-

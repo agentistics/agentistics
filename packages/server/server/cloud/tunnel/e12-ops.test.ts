@@ -46,8 +46,8 @@ async function device(id: string, userId = OWNER, kind: 'viewer' | 'machine' = '
   const nX = new Uint8Array(randomBytes(16))
   return { key, nX, request: { kind, id, userId, publicKey: key.publicKey, commitment: createHash('sha256').update(nX).digest('hex'), label: 'phone' } }
 }
-const sasFor = (pubX: string, pubT: string, nX: Uint8Array, nT: string) =>
-  String(createHash('sha256').update('agentistics-sas-v1').update(Buffer.from(pubX, 'base64')).update(Buffer.from(pubT, 'base64')).update(nX).update(Buffer.from(nT, 'base64')).digest().readUInt32BE(0) % 1_000_000).padStart(6, '0')
+const sasFor = (pubX: string, pubT: string, nX: Uint8Array, nT: string, ctx: { kind: string; id: string; userId: string }) =>
+  String(createHash('sha256').update('agentistics-sas-v1').update(Buffer.from(pubX, 'base64')).update(Buffer.from(pubT, 'base64')).update(nX).update(Buffer.from(nT, 'base64')).update(JSON.stringify([ctx.kind, ctx.id, ctx.userId])).digest().readUInt32BE(0) % 1_000_000).padStart(6, '0')
 
 const OK = async () => ({ ok: true as const })
 
@@ -55,16 +55,16 @@ async function begunAndRevealed(d: Awaited<ReturnType<typeof device>>) {
   const b = await handleTunnelOp({ verb: 'pair-begin', request: d.request })
   expect(b.ok).toBe(true)
   expect(await handleTunnelOp({ verb: 'pair-reveal', pairingId: b.pairingId, nonce: Buffer.from(d.nX).toString('base64') })).toEqual({ ok: true, revealed: true })
-  return { pairingId: b.pairingId as string, code: sasFor(d.request.publicKey, b.publicKey as string, d.nX, b.nonce as string) }
+  return { pairingId: b.pairingId as string, digits: sasFor(d.request.publicKey, b.publicKey as string, d.nX, b.nonce as string, d.request) }
 }
 
 describe('op cloud-tunnel: the first viewer, approved on this machine', () => {
   test('pair → reveal → confirm (+ step-up) adds the viewer; nothing dials with remote access off', async () => {
     const { s, dials, store } = await setup()
     const d = await device('viewer-1')
-    const { pairingId, code } = await begunAndRevealed(d)
+    const { pairingId, digits } = await begunAndRevealed(d)
     let asked = 0
-    const r = await handleTunnelOp({ verb: 'pair-confirm', pairingId, code }, async () => { asked++; return { ok: true } })
+    const r = await handleTunnelOp({ verb: 'pair-confirm', pairingId, digits }, async () => { asked++; return { ok: true } })
     expect(r).toMatchObject({ ok: true, kind: 'viewer', id: 'viewer-1', sealedFor: [] })
     expect(asked).toBe(1)
     expect(await s.viewers.get('viewer-1')).toMatchObject({ publicKey: d.key.publicKey, source: 'local', userId: OWNER })
@@ -80,20 +80,20 @@ describe('op cloud-tunnel: the first viewer, approved on this machine', () => {
   test('no step-up wired → refused, and the attempt is NOT spent (the person can still confirm)', async () => {
     const { s } = await setup()
     const d = await device('viewer-1')
-    const { pairingId, code } = await begunAndRevealed(d)
-    expect(await handleTunnelOp({ verb: 'pair-confirm', pairingId, code })).toMatchObject({ ok: false, code: 'refused' })
-    expect(await handleTunnelOp({ verb: 'pair-confirm', pairingId, code }, async () => ({ ok: false, code: 'stepup-required', sentence: 'confirm it' }))).toMatchObject({ ok: false, code: 'stepup-required' })
+    const { pairingId, digits } = await begunAndRevealed(d)
+    expect(await handleTunnelOp({ verb: 'pair-confirm', pairingId, digits })).toMatchObject({ ok: false, code: 'refused' })
+    expect(await handleTunnelOp({ verb: 'pair-confirm', pairingId, digits }, async () => ({ ok: false, code: 'stepup-required', sentence: 'confirm it' }))).toMatchObject({ ok: false, code: 'stepup-required' })
     expect(await s.viewers.get('viewer-1')).toBeNull()
-    expect(await handleTunnelOp({ verb: 'pair-confirm', pairingId, code }, OK)).toMatchObject({ ok: true })
+    expect(await handleTunnelOp({ verb: 'pair-confirm', pairingId, digits }, OK)).toMatchObject({ ok: true })
   })
 
   test('a wrong code ends the attempt even with the step-up', async () => {
     const { s } = await setup()
     const d = await device('viewer-1')
-    const { pairingId, code } = await begunAndRevealed(d)
-    const wrong = code === '000000' ? '000001' : '000000'
-    expect(await handleTunnelOp({ verb: 'pair-confirm', pairingId, code: wrong }, OK)).toMatchObject({ ok: false, code: 'code_mismatch' })
-    expect(await handleTunnelOp({ verb: 'pair-confirm', pairingId, code }, OK)).toMatchObject({ ok: false, code: 'no_pairing' })
+    const { pairingId, digits } = await begunAndRevealed(d)
+    const wrong = digits === '000000' ? '000001' : '000000'
+    expect(await handleTunnelOp({ verb: 'pair-confirm', pairingId, digits: wrong }, OK)).toMatchObject({ ok: false, code: 'code_mismatch' })
+    expect(await handleTunnelOp({ verb: 'pair-confirm', pairingId, digits }, OK)).toMatchObject({ ok: false, code: 'no_pairing' })
     expect(await s.viewers.list()).toEqual([])
     expect((await handleTunnelOp({ verb: 'viewers' })).failedAttempts).toBe(1)
   })
@@ -101,8 +101,8 @@ describe('op cloud-tunnel: the first viewer, approved on this machine', () => {
   test('another person\'s device (E13) is refused after the comparison', async () => {
     const { s } = await setup()
     const d = await device('viewer-1', 'someone-else')
-    const { pairingId, code } = await begunAndRevealed(d)
-    expect(await handleTunnelOp({ verb: 'pair-confirm', pairingId, code }, OK)).toMatchObject({ ok: false, code: 'wrong_person' })
+    const { pairingId, digits } = await begunAndRevealed(d)
+    expect(await handleTunnelOp({ verb: 'pair-confirm', pairingId, digits }, OK)).toMatchObject({ ok: false, code: 'wrong_person' })
     expect(await s.viewers.list()).toEqual([])
   })
 
@@ -153,7 +153,7 @@ describe('the CLI door', () => {
     const pairingId = lines.find((l) => l.startsWith('pairing'))!.split(/\s+/)[1]!
     const answer = JSON.parse(lines.find((l) => l.startsWith('answer'))!.slice('answer'.length).trim()) as { publicKey: string; nonce: string }
     expect(await runCloud(['viewers', 'reveal', pairingId, Buffer.from(d.nX).toString('base64')], deps)).toBe(0)
-    expect(await runCloud(['viewers', 'confirm', pairingId, sasFor(d.request.publicKey, answer.publicKey, d.nX, answer.nonce)], deps)).toBe(0)
+    expect(await runCloud(['viewers', 'confirm', pairingId, sasFor(d.request.publicKey, answer.publicKey, d.nX, answer.nonce, d.request)], deps)).toBe(0)
     lines.length = 0
     expect(await runCloud(['viewers', 'list'], deps)).toBe(0)
     expect(lines.join('\n')).toContain('viewer-7')
@@ -186,7 +186,7 @@ describe('the HTTP door (/api/remote-viewers)', () => {
     await go('/api/remote-viewers/pair', { request: { kind: 'viewer' } })
     await go('/api/remote-viewers/pair/reveal', { pairingId: 'p', nonce: 'n' })
     await go('/api/remote-viewers/pair/cancel', { pairingId: 'p' })
-    const c = await go('/api/remote-viewers/pair/confirm', { pairingId: 'p', code: '123456' })
+    const c = await go('/api/remote-viewers/pair/confirm', { pairingId: 'p', digits: '123456' })
     expect(c!.status).toBe(401)
     expect(here).toBe(1)
     expect(calls.map((x) => x.verb)).toEqual(['viewers', 'revoke', 'pair-begin', 'pair-reveal', 'pair-cancel'])
@@ -195,8 +195,8 @@ describe('the HTTP door (/api/remote-viewers)', () => {
   })
   test('not the vault holder: confirm goes over the socket (whose own gate asks the person)', async () => {
     const calls: Record<string, unknown>[] = []
-    await handleRemoteViewersRoute(post('/api/remote-viewers/pair/confirm', { pairingId: 'p', code: '1' }), new URL('http://x/api/remote-viewers/pair/confirm'), env, deps(calls))
-    expect(calls).toEqual([{ op: 'cloud-tunnel', verb: 'pair-confirm', pairingId: 'p', code: '1' }])
+    await handleRemoteViewersRoute(post('/api/remote-viewers/pair/confirm', { pairingId: 'p', digits: '1' }), new URL('http://x/api/remote-viewers/pair/confirm'), env, deps(calls))
+    expect(calls).toEqual([{ op: 'cloud-tunnel', verb: 'pair-confirm', pairingId: 'p', digits: '1' }])
   })
   test('the route is host power in the capability guard', async () => {
     const { routeCapability } = await import('../../capability-guard')

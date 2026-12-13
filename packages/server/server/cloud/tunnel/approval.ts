@@ -6,7 +6,8 @@
  * 16-byte nonce. T answers with its own key and a fresh `nT`; X then reveals `nX`, T checks the commitment
  * and both sides derive the six digits
  *
- *     SAS = uint32be(sha256("agentistics-sas-v1" ‖ pubX ‖ pubT ‖ nX ‖ nT)[0..4]) mod 10⁶
+ *     SAS = uint32be(sha256("agentistics-sas-v1" ‖ pubX ‖ pubT ‖ nX ‖ nT ‖ context)[0..4]) mod 10⁶
+ * context = UTF-8 JSON [kind, id, userId]. Both devices must bind the same candidate identity.
  *
  * (pubX/pubT = the raw SPKI DER bytes, nX/nT = the 16 raw bytes). A Cloud in the middle has to commit to its
  * key before it sees nT, so it gets ONE guess per attempt (10⁻⁶) and every failed attempt is visible.
@@ -50,11 +51,12 @@ export async function commitmentOf(backend: EnvelopeBackend, nonce: Uint8Array):
 }
 
 /** Six digits, zero-padded. Throws on a key that is not base64 (callers validate first). */
-export async function sasOf(backend: EnvelopeBackend, pubX: string, pubT: string, nX: Uint8Array, nT: Uint8Array): Promise<string> {
+export async function sasOf(backend: EnvelopeBackend, pubX: string, pubT: string, nX: Uint8Array, nT: Uint8Array, candidate: Pick<PairingRequest, 'kind' | 'id' | 'userId'>): Promise<string> {
   const x = fromB64(pubX)
   const t = fromB64(pubT)
   if (!x || !t) throw new Error('invalid key')
-  const h = await backend.sha256(cat(enc.encode(SAS_LABEL), x, t, nX, nT))
+  const context = enc.encode(JSON.stringify([candidate.kind, candidate.id, candidate.userId]))
+  const h = await backend.sha256(cat(enc.encode(SAS_LABEL), x, t, nX, nT, context))
   const n = new DataView(h.buffer, h.byteOffset, 4).getUint32(0, false)
   return String(n % 1_000_000).padStart(6, '0')
 }
@@ -143,7 +145,7 @@ export class PairingBook {
       this.failed++
       return { ok: false, refuse: 'commitment_mismatch' }
     }
-    p.sas = await sasOf(this.backend, p.req.publicKey, (await this.self()).publicKey, nX, p.nT)
+    p.sas = await sasOf(this.backend, p.req.publicKey, (await this.self()).publicKey, nX, p.nT, p.req)
     return { ok: true }
   }
 

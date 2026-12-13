@@ -12,9 +12,9 @@ import { TestViewer } from './viewer.testing'
 import { MAX_TOMBSTONES, VIEWERS_FILE, ViewerStore, ViewerStoreError } from './viewers'
 
 const b64 = (u: Uint8Array) => Buffer.from(u).toString('base64')
-/** The contract's SAS, computed from the text of §5 step 4 alone. */
-const contractSas = (pubX: string, pubT: string, nX: Uint8Array, nT: Uint8Array) => {
-  const h = createHash('sha256').update('agentistics-sas-v1').update(Buffer.from(pubX, 'base64')).update(Buffer.from(pubT, 'base64')).update(nX).update(nT).digest()
+/** Independent SHA-256 calculation, including r2's identity context extension. */
+const contractSas = (pubX: string, pubT: string, nX: Uint8Array, nT: Uint8Array, ctx: Pick<PairingRequest, 'kind' | 'id' | 'userId'>) => {
+  const h = createHash('sha256').update('agentistics-sas-v1').update(Buffer.from(pubX, 'base64')).update(Buffer.from(pubT, 'base64')).update(nX).update(nT).update(JSON.stringify([ctx.kind, ctx.id, ctx.userId])).digest()
   return String(h.readUInt32BE(0) % 1_000_000).padStart(6, '0')
 }
 
@@ -37,15 +37,29 @@ function book(t: { identity: InstructionIdentity }, now = () => Date.now()) {
 }
 
 describe('§5 steps 1–4: numeric comparison with commitment', () => {
-  test('the SAS is the contract\'s formula, six zero-padded digits', async () => {
+  test('the SAS includes identity context and produces six zero-padded digits', async () => {
     const nX = new Uint8Array(16).fill(1); const nT = new Uint8Array(16).fill(2)
     const a = (await backend.generateKeypair()).publicKey; const t = (await backend.generateKeypair()).publicKey
-    const sas = await sasOf(backend, a, t, nX, nT)
+    const ctx = { kind: 'viewer' as const, id: 'viewer-9', userId: OWNER }
+    const sas = await sasOf(backend, a, t, nX, nT, ctx)
     expect(sas).toMatch(/^\d{6}$/)
-    expect(sas).toBe(contractSas(a, t, nX, nT))
+    expect(sas).toBe(contractSas(a, t, nX, nT, ctx))
     // Order matters: pubX ‖ pubT, nX ‖ nT.
-    expect(await sasOf(backend, t, a, nX, nT)).toBe(contractSas(t, a, nX, nT))
+    expect(await sasOf(backend, t, a, nX, nT, ctx)).toBe(contractSas(t, a, nX, nT, ctx))
     expect(await commitmentOf(backend, nX)).toBe(createHash('sha256').update(nX).digest('hex'))
+  })
+
+  test('relabeling kind, id or person cannot confirm the original candidate', async () => {
+    const t = await machine('machine-1')
+    const x = await candidate('viewer', 'viewer-9')
+    for (const change of [{ kind: 'machine' as const }, { id: 'other-id' }, { userId: 'other-person' }]) {
+      const pb = book(t)
+      const b = await pb.begin({ ...x.request, ...change })
+      if (!b.ok) throw new Error(b.refuse)
+      await pb.reveal(b.answer.pairingId, b64(x.nX))
+      const original = contractSas(x.key.publicKey, b.answer.publicKey, x.nX, Buffer.from(b.answer.nonce, 'base64'), x.request)
+      expect(pb.confirm(b.answer.pairingId, original)).toEqual({ ok: false, refuse: 'code_mismatch' })
+    }
   })
 
   test('happy path: begin → reveal → the digits the other device shows → the candidate', async () => {
@@ -58,7 +72,7 @@ describe('§5 steps 1–4: numeric comparison with commitment', () => {
     const nT = Buffer.from(begun.answer.nonce, 'base64')
     expect(nT.length).toBe(16)
     expect(await pb.reveal(begun.answer.pairingId, b64(x.nX))).toEqual({ ok: true })
-    const shownOnX = contractSas(x.request.publicKey, begun.answer.publicKey, x.nX, nT)
+    const shownOnX = contractSas(x.request.publicKey, begun.answer.publicKey, x.nX, nT, x.request)
     const r = pb.confirm(begun.answer.pairingId, shownOnX)
     expect(r).toMatchObject({ ok: true, candidate: { id: 'viewer-9', publicKey: x.request.publicKey } })
     // Used once.
@@ -72,7 +86,7 @@ describe('§5 steps 1–4: numeric comparison with commitment', () => {
     const begun = await pb.begin(x.request)
     if (!begun.ok) throw new Error('begin')
     const revealed = await pb.reveal(begun.answer.pairingId, b64(x.nX))
-    const sas = contractSas(x.request.publicKey, begun.answer.publicKey, x.nX, Buffer.from(begun.answer.nonce, 'base64'))
+    const sas = contractSas(x.request.publicKey, begun.answer.publicKey, x.nX, Buffer.from(begun.answer.nonce, 'base64'), x.request)
     expect(JSON.stringify([begun, revealed, pb.list()])).not.toContain(sas)
   })
 
@@ -86,7 +100,7 @@ describe('§5 steps 1–4: numeric comparison with commitment', () => {
     // The Cloud cannot reveal a nonce for V's commitment other than V's own; revealing V's own gives V's digits…
     expect(await pb.reveal(begun.answer.pairingId, b64(v.nX))).toEqual({ ok: true })
     // …but the SAS now binds the Cloud's key, so the digits V shows (over V's own key) do not match.
-    const shownOnV = contractSas(v.request.publicKey, begun.answer.publicKey, v.nX, Buffer.from(begun.answer.nonce, 'base64'))
+    const shownOnV = contractSas(v.request.publicKey, begun.answer.publicKey, v.nX, Buffer.from(begun.answer.nonce, 'base64'), v.request)
     expect(pb.confirm(begun.answer.pairingId, shownOnV)).toEqual({ ok: false, refuse: 'code_mismatch' })
     expect(pb.failed).toBe(1)
   })
@@ -109,7 +123,7 @@ describe('§5 steps 1–4: numeric comparison with commitment', () => {
     const begun = await pb.begin(x.request)
     if (!begun.ok) throw new Error('begin')
     await pb.reveal(begun.answer.pairingId, b64(x.nX))
-    const right = contractSas(x.request.publicKey, begun.answer.publicKey, x.nX, Buffer.from(begun.answer.nonce, 'base64'))
+    const right = contractSas(x.request.publicKey, begun.answer.publicKey, x.nX, Buffer.from(begun.answer.nonce, 'base64'), x.request)
     const wrong = String((Number(right) + 1) % 1_000_000).padStart(6, '0')
     expect(pb.confirm(begun.answer.pairingId, wrong)).toEqual({ ok: false, refuse: 'code_mismatch' })
     expect(pb.confirm(begun.answer.pairingId, right)).toEqual({ ok: false, refuse: 'no_pairing' })
@@ -168,6 +182,62 @@ async function handshake(m: { identity: InstructionIdentity; viewers: ViewerStor
 }
 
 describe('§5 step 5: a sealed viewer.approve from a trusted device', () => {
+  test('contract-today revoke defaults to the authenticated sender person and envelope time', async () => {
+    const { m1, t, apply, removed } = await pair()
+    const at = new Date(Date.now() - 1000).toISOString()
+    await m1.viewers.add({ viewerId: 'v-1', userId: OWNER, publicKey: t.identity.envelopePublicKey, scope: 'interact', label: '', approvedAt: at, sourceAt: at })
+    const send = (body: unknown) => seal(backend, {
+      plaintext: JSON.stringify(body), senderMachineId: t.identity.machineId,
+      senderPrivateKey: t.identity.envelopePrivateKey, senderPublicKey: t.identity.envelopePublicKey,
+      recipientMachineId: m1.identity.machineId, recipientPublicKey: m1.identity.envelopePublicKey,
+      instanceId: cloudInstanceId(WORKSPACE),
+    })
+    const env = await send({ t: 'viewer.revoke', viewerId: 'v-1' })
+    expect(await apply(env)).toMatchObject({ ok: true, outcome: 'removed' })
+    expect((await m1.viewers.tombstone('v-1'))!.at).toBe(env.createdAt)
+    expect(await m1.viewers.get('v-1')).toBeNull()
+    expect(removed).toEqual(['v-1'])
+    expect(await apply(await send({ t: 'viewer.revoke', viewerId: 'v-1', userId: null }))).toMatchObject({ refuse: 'malformed' })
+    expect(await apply(await send({ t: 'viewer.revoke', viewerId: 'v-1', at: null }))).toMatchObject({ refuse: 'malformed' })
+    await m1.viewers.trustMachine({ machineId: t.identity.machineId, userId: 'other-person', publicKey: t.identity.envelopePublicKey, label: '', trustedAt: at })
+    expect(await apply(env)).toMatchObject({ refuse: 'wrong_person' })
+  })
+
+  test('an old revoke cannot remove a later approval, including renewal of the same pin', async () => {
+    const { m1, t, apply, removed } = await pair()
+    const to = { id: m1.identity.machineId, publicKey: m1.identity.envelopePublicKey }
+    const now = Date.now()
+    const at = (delta: number) => new Date(now + delta).toISOString()
+    const send = (instr: Instruction) => sealInstruction(backend, t.identity, to, instr)
+    const rev = await send({ t: 'viewer.revoke', viewerId: 'v-1', userId: OWNER, at: at(-2000) })
+    await apply(await send(approve('v-1', t.identity.envelopePublicKey, { at: at(-3000) })))
+    await apply(await send(approve('v-1', t.identity.envelopePublicKey, { at: at(-1000) })))
+    expect(await apply(rev)).toMatchObject({ ok: true, outcome: 'already_removed' })
+    expect(await m1.viewers.get('v-1')).not.toBeNull()
+    expect(removed).toEqual([])
+    // Local re-approval is also newer than this replay.
+    await m1.viewers.remove('v-1', at(-500))
+    await m1.viewers.add({ viewerId: 'v-1', userId: OWNER, publicKey: t.identity.envelopePublicKey, scope: 'interact', label: '', approvedAt: at(0), source: 'local', sourceAt: at(0) })
+    await apply(rev)
+    expect(await m1.viewers.get('v-1')).not.toBeNull()
+  })
+
+  test('tombstone compaction survives a reload and refuses replay at or below its floor', async () => {
+    const store = memoryStore()
+    const viewers = new ViewerStore(store)
+    const { m1, t } = await pair()
+    const at = new Date(Date.now() - 2000).toISOString()
+    await viewers.trustMachine((await m1.viewers.trustedMachine('machine-2'))!)
+    await viewers.remove('v-1', at)
+    for (let i = 0; i < MAX_TOMBSTONES; i++) await viewers.remove(`evict-${i}`, new Date(Date.now() - 1000).toISOString())
+    const saved = JSON.parse(new TextDecoder().decode(store.files.get(VIEWERS_FILE)!))
+    expect(saved.revoked).toHaveLength(MAX_TOMBSTONES)
+    expect(saved.revoked.find((t: { viewerId: string }) => t.viewerId === 'v-1')).toBeUndefined()
+    const reloaded = new ViewerStore(store)
+    const env = await sealInstruction(backend, t.identity, { id: m1.identity.machineId, publicKey: m1.identity.envelopePublicKey }, approve('v-1', t.identity.envelopePublicKey, { at }))
+    expect(await applyInstruction({ backend, identity: m1.identity, viewers: reloaded, ownerUserId: OWNER }, env)).toEqual({ ok: false, refuse: 'revoked' })
+    expect(await reloaded.get('v-1')).toBeNull()
+  })
   test('golden: T seals, machine-1 applies, and the viewer\'s handshake is now accepted', async () => {
     const { m1, t, apply } = await pair()
     const v = await TestViewer.create(backend, 'viewer-9', OWNER, { id: 'machine-1', envelopePublicKey: m1.identity.envelopePublicKey, workspaceId: WORKSPACE })
@@ -355,7 +425,7 @@ describe('the store, v2', () => {
     await s.add({ viewerId: 'v-1', userId: OWNER, publicKey: 'A'.repeat(60), scope: 'interact', label: '', approvedAt: '2026-12-03T00:00:00Z' })
     expect(await s.tombstone('v-1')).toBeNull()
     for (let i = 0; i < MAX_TOMBSTONES + 5; i++) await s.remove(`x-${i}`, '2026-12-01T00:00:00.000Z')
-    expect(await s.tombstone('x-0')).toBeNull()
+    expect(await s.tombstone('x-0')).not.toBeNull() // persisted compaction floor
     expect(await s.tombstone(`x-${MAX_TOMBSTONES + 4}`)).not.toBeNull()
   })
   test('trust and untrust a machine', async () => {

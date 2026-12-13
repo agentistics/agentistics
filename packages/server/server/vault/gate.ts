@@ -487,6 +487,13 @@ export async function requireVaultStepUp(action: VaultAction, ctx: GateContext):
     if (action === 'reset') return resetUnopenable(ctx)
     return refused('locked', sentence('locked'))
   }
+  if (action === 'cloud-viewer-approve') {
+    // Every door reaches this gate, including same-user shell clients of vault.sock. A silent
+    // protector is not a person's approval, even when the caller forges a loopback Origin.
+    if (!hasPresence(o.vault)) return refused('no-presence', vaultLang() === 'pt'
+      ? 'Ative o Windows Hello, Touch ID ou uma passkey no cofre para aprovar dispositivos.'
+      : 'Turn on Windows Hello, Touch ID or a passkey in the vault to approve devices.')
+  }
   if (action === 'extend-open') {
     if ((ctx.loopback || fromSocket(ctx)) && !hasPresence(o.vault)) return noPresenceRefusal()
     const g = await gestureFor(action, ctx, o)

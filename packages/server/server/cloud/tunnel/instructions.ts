@@ -54,10 +54,17 @@ export async function sealForTrustedMachines(backend: EnvelopeBackend, me: Instr
   return out
 }
 
-function readInstruction(text: string): Instruction | null {
+function readInstruction(text: string, senderUserId: string, createdAt: string): Instruction | null {
   let v: unknown
   try { v = JSON.parse(text) } catch { return null }
-  if (!isObj(v) || typeof v.viewerId !== 'string' || !ID.test(v.viewerId) || typeof v.userId !== 'string' || !ID.test(v.userId)) return null
+  if (!isObj(v)) return null
+  // Contract-today revoke has only viewerId. Defaults come from the authenticated envelope/pin,
+  // never from Cloud metadata. Explicit (including null/invalid) fields must still validate.
+  if (v.t === 'viewer.revoke') {
+    if (v.userId === undefined) v.userId = senderUserId
+    if (v.at === undefined) v.at = createdAt
+  }
+  if (typeof v.viewerId !== 'string' || !ID.test(v.viewerId) || typeof v.userId !== 'string' || !ID.test(v.userId)) return null
   if (!Number.isFinite(isoMs(v.at))) return null
   if (v.t === 'viewer.approve') {
     const key = typeof v.envelopeKey === 'string' && v.envelopeKey.length < 200 ? fromB64(v.envelopeKey) : null
@@ -98,7 +105,7 @@ export async function applyInstruction(deps: {
     now: new Date(nowMs),
   })
   if (!opened.ok) return no(opened.reason === 'stale' ? 'stale' : 'not_trusted')
-  const instr = readInstruction(opened.plaintext)
+  const instr = readInstruction(opened.plaintext, sender.userId, env.createdAt)
   if (!instr) return no('malformed')
 
   // 3. Whose: the sender's person, and this machine's owner.
@@ -117,13 +124,12 @@ export async function applyInstruction(deps: {
     return { ok: true, t: instr.t, viewerId: instr.viewerId, outcome: had ? 'removed' : 'already_removed' }
   }
   if (tomb && Date.parse(tomb.at) >= at) return no('revoked')
-  if (existing && existing.publicKey === instr.envelopeKey) return { ok: true, t: instr.t, viewerId: instr.viewerId, outcome: 'unchanged' }
   if (existing?.sourceAt && Date.parse(existing.sourceAt) >= at) return { ok: true, t: instr.t, viewerId: instr.viewerId, outcome: 'unchanged' }
   await deps.viewers.add({
     viewerId: instr.viewerId, userId: instr.userId, publicKey: instr.envelopeKey, scope: 'interact',
     label: instr.label ?? '', approvedAt: new Date(nowMs).toISOString(), source: 'sealed', sourceAt: instr.at,
   })
   // A changed key replaces the pin: channels opened under the old one must not outlive it.
-  if (existing) await deps.onRemoved?.(instr.viewerId)
+  if (existing && existing.publicKey !== instr.envelopeKey) await deps.onRemoved?.(instr.viewerId)
   return { ok: true, t: instr.t, viewerId: instr.viewerId, outcome: existing ? 'replaced' : 'added' }
 }
