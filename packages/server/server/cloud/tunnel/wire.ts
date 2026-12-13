@@ -1,5 +1,5 @@
 /**
- * cloud/tunnel/wire.ts — PURE: the machine's side of the relay frames (tunnel contract 1.1.0).
+ * cloud/tunnel/wire.ts — PURE: the machine's side of the relay frames (tunnel contract 1.4.0).
  *
  * Builders for what the machine sends and a strict-enough reader for what it receives. Unknown frame
  * types are ignored (tolerant reader); a known one with a bad shape is reported so the caller can
@@ -7,7 +7,8 @@
  */
 
 /** The tunnel contract this client speaks, and the header that says so before the upgrade. */
-export const TUNNEL_CONTRACT = '1.1.0'
+/** 1.4.0 (E12.MITM): this machine shows the code back (§5.5) and pins the candidate key it read in step 1. No new frame. */
+export const TUNNEL_CONTRACT = '1.4.0'
 export const TUNNEL_VERSION_HEADER = 'agentistics-tunnel'
 export const MACHINE_TUNNEL_PATH = '/v1/machine/tunnel'
 

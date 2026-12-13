@@ -38,7 +38,7 @@
 openapi: 3.1.0
 info:
   title: Agentistics machine contract
-  version: 1.24.0
+  version: 1.25.0
   description: |
     Machine ↔ Agentistics Cloud. All paths are relative to the Cloud's public URL (the `cloudUrl`
     the machine was paired against). A DPoP proof's `htu` is that public URL plus the path, without
@@ -50,7 +50,7 @@ info:
   license:
     name: Same licence as the public agentistics repository
 x-agentistics-constants:
-  contractVersion: 1.24.0
+  contractVersion: 1.25.0
   # 1.21 (06-machine-audit.md 0.1.0): what only the machine knows, for the organization's Audit — a shared key it
   # refused itself. Ids only: never a value, a key name or reference, or anything of the personal vault. A batch holds
   # at most `maxBatch` events and `maxBodyBytes` bytes of uncompressed JSON; at most one batch per `minIntervalS`; one
@@ -120,7 +120,7 @@ x-agentistics-constants:
   tunnel:
     path: /v1/machine/tunnel
     versionHeader: agentistics-tunnel
-    contract: 1.3.0
+    contract: 1.4.0
     min: 1.0.0
     maxFrameBytes: 262144
     heartbeatS: 20
@@ -217,6 +217,10 @@ x-agentistics-constants:
   # standard base64. SAS = uint32be(sha256(sasLabel ‖ pubV ‖ pubT ‖ nV ‖ nT ‖ context)[0..4]) mod 10⁶ (keys = raw
   # SPKI DER, nonces = raw bytes, context = UTF-8 JSON [kind, id, userId] of the candidate — tunnel 1.3 r2), six
   # digits; the vector is the fixture `viewer-approval`. Approving needs enrolled presence on T (tunnel §5 step 4).
+  # (1.25, tunnel 1.4.0, E12.MITM) After the person typed V's digits on T with their presence, T shows a confirmation
+  # code = the same formula with `confirmLabel`, and the person types it on the candidate; the candidate trusts the
+  # offer's `pubT` (and opens `viewer.pins`) only once it matches — at most `confirmEntries` entries per attempt.
+  # Nothing of it travels: no route changes. Vector: the fixture `viewer-approval` → `confirm` (tunnel §5.5).
   viewerApproval:
     viewersPath: /v1/machine/viewers
     offerPath: /v1/machine/viewers/{viewerId}/pairing/offer
@@ -224,6 +228,8 @@ x-agentistics-constants:
     mailboxPath: /v1/machine/mailbox
     mailboxAckPath: /v1/machine/mailbox/ack
     sasLabel: agentistics-sas-v1
+    confirmLabel: agentistics-sas-confirm-v1
+    confirmEntries: 3
     commitmentPattern: '^[0-9a-f]{64}$'
     noncePattern: '^[A-Za-z0-9+/]{21}[AQgw]==$'
     attemptPattern: '^[A-Za-z0-9_-]{16,64}$'

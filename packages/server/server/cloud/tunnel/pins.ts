@@ -4,8 +4,10 @@
  *
  * EMIT (this machine is T): after the person confirmed V's six digits, T seals the WHOLE set it trusts at `at` —
  * itself plus its pinned trusted machines of that person, never the Cloud's list — to V's key (the one the digits
- * confirmed). RECEIVE (V's side, isomorphic over the envelope backend): V opens it against pubT, the key the six
- * digits confirmed, never a key the Cloud names afterwards; a newer `at` replaces the set, an older one changes
+ * confirmed). RECEIVE (V's side, isomorphic over the envelope backend): V opens it against pubT only once the person
+ * CONFIRMED that key with the code back (tunnel 1.4 §5.5 — `CodeBackGate.approver()` in approval.ts is the only thing
+ * that builds such an approver), never the offer's key on its own nor one the Cloud names afterwards; before the code
+ * back matched V neither reads nor acknowledges its mailbox. A newer `at` replaces the set, an older one changes
  * nothing. A machine never applies `viewer.pins` (instructions.ts answers `unsupported_type`).
  */
 import {
@@ -13,6 +15,7 @@ import {
   type EnvelopeBackend, type EnvelopePrivateKey, type SealedEnvelope,
 } from '../../../../contract/src/envelope'
 import { sealInstruction, type InstructionIdentity, type PinsInstruction } from './instructions'
+import type { ConfirmedApprover } from './approval'
 import { ID, type ViewerStore } from './viewers'
 
 export const MAX_PINNED_MACHINES = 64
@@ -35,13 +38,14 @@ export function sealPins(backend: EnvelopeBackend, me: InstructionIdentity, view
   return sealInstruction(backend, me, { id: viewer.viewerId, publicKey: viewer.publicKey }, pins)
 }
 
-export type PinsRefusal = 'malformed' | 'not_trusted' | 'stale' | 'wrong_viewer' | 'wrong_person'
+export type PinsRefusal = 'malformed' | 'not_trusted' | 'stale' | 'wrong_viewer' | 'wrong_person' | 'not_confirmed'
 export type PinsResult =
   | { ok: true; outcome: 'replaced' | 'unchanged'; pins: PinsInstruction }
   | { ok: false; refuse: PinsRefusal }
 
 /**
- * V's side. `approver` = T's id and the key the six digits confirmed; `current` = the set V holds (its `at`).
+ * V's side. `approver` = T's id and key AS CONFIRMED BY THE CODE BACK (`confirmed: true`, from `CodeBackGate`);
+ * anything else is refused before the envelope is even looked at. `current` = the set V holds (its `at`).
  * Every check fails closed and nothing is read before the envelope authenticates against that pin.
  */
 export async function openPins(backend: EnvelopeBackend, v: {
@@ -50,11 +54,13 @@ export async function openPins(backend: EnvelopeBackend, v: {
   workspaceId: string
   publicKey: string
   privateKey: EnvelopePrivateKey
-  approver: { id: string; publicKey: string }
+  approver: ConfirmedApprover
   current?: { at: string } | null
   now?: () => number
 }, envelope: unknown): Promise<PinsResult> {
   const no = (refuse: PinsRefusal): PinsResult => ({ ok: false, refuse })
+  // Runtime check too: a caller that forged the type (or passed the offer's key) still gets nothing.
+  if (!v.approver || (v.approver as { confirmed?: unknown }).confirmed !== true) return no('not_confirmed')
   const env = peekEnvelope(envelope)
   if (!env) return no('malformed')
   if (env.senderMachineId !== v.approver.id) return no('not_trusted')

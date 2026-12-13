@@ -11,7 +11,7 @@
  * status class. Response types below list what v1.5.0 sends; a MINOR may add fields.
  */
 
-export const CONTRACT_VERSION = '1.24.0'
+export const CONTRACT_VERSION = '1.25.0'
 
 // ── pairing and tokens ──────────────────────────────────────────────────────────────────────
 
@@ -318,6 +318,9 @@ export const VIEWER_APPROVAL = {
   mailboxPath: PATHS.mailbox,
   mailboxAckPath: PATHS.mailboxAck,
   sasLabel: 'agentistics-sas-v1',
+  /** (1.25, tunnel 1.4.0, §5.5) The code back's label and how many times the person may type it on the candidate. */
+  confirmLabel: 'agentistics-sas-confirm-v1',
+  confirmEntries: 3,
   commitmentPattern: '^[0-9a-f]{64}$',
   noncePattern: '^[A-Za-z0-9+/]{21}[AQgw]==$',
   attemptPattern: '^[A-Za-z0-9_-]{16,64}$',

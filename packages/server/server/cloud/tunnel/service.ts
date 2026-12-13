@@ -371,8 +371,11 @@ export class TunnelSupervisor {
     if (!request) return { ok: false, refuse: 'not_paired' }
     const list = await listPersonViewers(request).catch((e: unknown) => (e instanceof Error ? e : new Error(String(e))))
     if (list instanceof Error) return { ok: false, refuse: list instanceof MailboxError ? list.code : 'unreachable' }
-    const p = list.viewers.find((x) => x.viewerId === r.viewerId)?.pairing ?? null
+    const v = list.viewers.find((x) => x.viewerId === r.viewerId)
+    const p = v?.pairing ?? null
     if (!p || p.attempt !== r.attempt) { this.pairings.cancel(pairingId); this.remote.delete(pairingId); return { ok: false, refuse: 'attempt_changed' } }
+    // Tunnel 1.4 §5 step 2: the key read at the offer is pinned; any other one now ends the attempt (audited by the Cloud).
+    if (!this.pairings.sameCandidateKey(pairingId, v?.publicKey)) { this.remote.delete(pairingId); await endPairing(request, r.viewerId, r.attempt).catch(() => {}); return { ok: false, refuse: 'key_changed' } }
     if (p.nonceV === null) return { ok: true, revealed: false }
     const rv = await this.pairings.reveal(pairingId, p.nonceV)
     if (!rv.ok) {
@@ -416,6 +419,16 @@ export class TunnelSupervisor {
     const g = await stepUp()
     if (!g.ok) return { ok: false, refuse: 'stepup', gate: g }
     const remote = this.remote.get(pairingId) ?? null
+    if (remote) {
+      // Tunnel 1.4 §5 step 2: one more read of the candidate's key before anything is spent or sealed. An unreadable
+      // directory refuses WITHOUT spending the attempt; a different key ends it (here and, audited, on the Cloud).
+      const request = await this.cloud()
+      const list = request ? await listPersonViewers(request).catch(() => null) : null
+      if (!list) return { ok: false, refuse: 'unreachable' }
+      const v = list.viewers.find((x) => x.viewerId === remote.viewerId)
+      if (!v?.pairing || v.pairing.attempt !== remote.attempt) { this.pairings.cancel(pairingId); this.remote.delete(pairingId); return { ok: false, refuse: 'attempt_changed' } }
+      if (!this.pairings.sameCandidateKey(pairingId, v.publicKey)) { this.remote.delete(pairingId); await this.endRemote(remote); return { ok: false, refuse: 'key_changed' } }
+    }
     this.remote.delete(pairingId)
     const r = this.pairings.confirm(pairingId, code)
     if (!r.ok) {
@@ -428,21 +441,21 @@ export class TunnelSupervisor {
     const at = new Date((this.d.now ?? Date.now)()).toISOString()
     if (c.kind === 'machine') {
       await this.viewers.trustMachine({ machineId: c.id, userId: c.userId, publicKey: c.publicKey, label: c.label, trustedAt: at })
-      return { ok: true, kind: 'machine', id: c.id, sealed: [] }
+      return { ok: true, kind: 'machine', id: c.id, sealed: [], confirmCode: r.confirmCode }
     }
     const before = await this.viewers.get(c.id)
     await this.viewers.add({ viewerId: c.id, userId: c.userId, publicKey: c.publicKey, scope: 'interact', label: c.label, approvedAt: at, source: 'local', sourceAt: at })
     if (before && before.publicKey !== c.publicKey) await this.client?.revoke(c.id)
     const me = await this.me()
     const sealed = me ? await this.seal({ t: 'viewer.approve', viewerId: c.id, userId: c.userId, envelopeKey: c.publicKey, at, ...(c.label ? { label: c.label } : {}) }, me) : []
-    if (!remote || !me) return { ok: true, kind: 'viewer', id: c.id, sealed }
+    if (!remote || !me) return { ok: true, kind: 'viewer', id: c.id, sealed, confirmCode: r.confirmCode }
     // §5 step 5 over the Cloud: the approve to each pinned machine, and `viewer.pins` to V (the key the digits confirmed).
     const pins = await sealPins(this.backend, me, { viewerId: c.id, publicKey: c.publicKey }, await buildPins(me, this.viewers, { viewerId: c.id, userId: c.userId }, at))
     const delivery = await this.post([
       ...sealed.map((x): MailboxPostItem => ({ to: { kind: 'machine', id: x.to }, t: 'viewer.approve', subject: c.id, envelope: x.envelope as MailboxPostItem['envelope'] })),
       { to: { kind: 'viewer', id: c.id }, t: 'viewer.pins', subject: c.id, envelope: pins as MailboxPostItem['envelope'] },
     ])
-    return { ok: true, kind: 'viewer', id: c.id, sealed, delivery }
+    return { ok: true, kind: 'viewer', id: c.id, sealed, delivery, confirmCode: r.confirmCode }
   }
 
   private async endRemote(remote: { viewerId: string; attempt: string }): Promise<void> {
@@ -483,8 +496,9 @@ export interface RemoteViewerView {
   pairingId: string | null
 }
 export type ConfirmOutcome =
-  | { ok: true; kind: 'viewer' | 'machine'; id: string; sealed: SealedOut[]; delivery?: Delivery }
-  | { ok: false; refuse: PairingRefusal | 'owner_unknown' | 'wrong_person' | 'stepup'; gate?: { code?: string; sentence?: string } }
+  /** `confirmCode`: the code back (tunnel 1.4 §5.5) the person types on the candidate. Shown here, never sent anywhere. */
+  | { ok: true; kind: 'viewer' | 'machine'; id: string; sealed: SealedOut[]; delivery?: Delivery; confirmCode: string }
+  | { ok: false; refuse: PairingRefusal | 'owner_unknown' | 'wrong_person' | 'stepup' | 'unreachable' | 'attempt_changed'; gate?: { code?: string; sentence?: string } }
 
 // ── the device's own API, over loopback ───────────────────────────────────────────────────────
 
@@ -554,8 +568,12 @@ const PAIR_SENTENCES: Record<string, string> = {
   flow_disabled: 'Remote access is off for this computer in the Cloud. Switch it on there to approve devices from here.',
   self_pairing: 'This computer cannot approve itself.',
   unreachable: 'The Cloud did not answer. Try again in a moment.',
+  key_changed: 'The other device\'s key changed after this computer answered it. Nothing was approved; the attempt was ended. Start again on both devices.',
 }
 const pairRefuse = (code: string) => ({ ok: false, code, sentence: PAIR_SENTENCES[code] ?? code })
+/** The code back grouped `123 456`, as the person reads it off this computer (tunnel 1.4 §5.5). */
+export const groupCode = (code: string) => `${code.slice(0, 3)} ${code.slice(3)}`
+export const confirmSentence = (code: string) => `Type this code on the browser: ${groupCode(code)} / Digite este código no navegador: ${groupCode(code)}`
 const str = (v: unknown, max = 512) => (typeof v === 'string' && v.length > 0 && v.length <= max ? v : null)
 
 /**
@@ -607,7 +625,7 @@ export async function handleTunnelOp(header: Record<string, unknown>, stepUp?: S
     if (verb === 'pair-cancel') return { ok: true, cancelled: s.pairings.cancel(String(header.pairingId ?? '')) }
     if (verb === 'pair-confirm') {
       const r = await s.confirmPairing(String(header.pairingId ?? ''), header.digits, () => (stepUp ? stepUp(header) : Promise.resolve({ ok: false as const, code: 'refused', sentence: 'The vault service cannot ask for your confirmation here.' })))
-      if (r.ok) return { ok: true, kind: r.kind, id: r.id, sealedFor: r.sealed.map((x) => x.to), sealed: r.sealed, ...(r.delivery ? { delivery: r.delivery } : {}) }
+      if (r.ok) return { ok: true, kind: r.kind, id: r.id, sealedFor: r.sealed.map((x) => x.to), sealed: r.sealed, ...(r.delivery ? { delivery: r.delivery } : {}), confirmCode: r.confirmCode, confirmSentence: confirmSentence(r.confirmCode) }
       if (r.refuse === 'stepup') return { ok: false, code: r.gate?.code ?? 'refused', sentence: r.gate?.sentence ?? 'The vault did not confirm.' }
       return pairRefuse(r.refuse)
     }

@@ -1,7 +1,7 @@
 {
-  "contract": "1.24.0",
+  "contract": "1.25.0",
   "kind": "viewer-approval",
-  "description": "Viewer approval over the Cloud (02-tunnel.md §5, tunnel 1.3.0, machine HTTP 1.24.0): the SAS vector, one exchange of each machine route and the browser steps, and the plaintexts inside the envelopes. Every key here is X25519 from SHA-256 of \"agentistics/test-vectors/viewer-approval/<label>\" and every nonce is the first 16 bytes of such a hash: test vectors, not secrets. The envelopes are well-formed envelope-crypto v2 HEADERS around placeholder bytes: the Cloud never opens one, so they only show what it checks (sender, sender key, recipient, instanceId) and what it relays byte for byte.",
+  "description": "Viewer approval over the Cloud (02-tunnel.md §5, tunnel 1.4.0, machine HTTP 1.25.0): the SAS vector, the confirmation code (E12.MITM) with the malicious-offer case, one exchange of each machine route and the browser steps, and the plaintexts inside the envelopes. Every key here is X25519 from SHA-256 of \"agentistics/test-vectors/viewer-approval/<label>\" and every nonce is the first 16 bytes of such a hash: test vectors, not secrets. The envelopes are well-formed envelope-crypto v2 HEADERS around placeholder bytes: the Cloud never opens one, so they only show what it checks (sender, sender key, recipient, instanceId) and what it relays byte for byte.",
   "sas": {
     "label": "agentistics-sas-v1",
     "rule": "uint32be(sha256(label ‖ pubV ‖ pubT ‖ nV ‖ nT ‖ context)[0..4]) mod 10^6, six digits; keys = raw SPKI DER (the base64 decoded), nonces = the 16 raw bytes, context = the UTF-8 bytes of JSON [kind, id, userId] of the candidate (tunnel 1.3, V1V.7 r2). noContext is the formula without it: not this.",
@@ -22,6 +22,24 @@
       "noncesSwapped": "070847",
       "otherPerson": "321269",
       "noContext": "124091"
+    }
+  },
+  "confirm": {
+    "label": "agentistics-sas-confirm-v1",
+    "rule": "tunnel 1.4 §5 step 4 / §5.5 (E12.MITM): the confirmation code T shows ONLY after the person typed the candidate's six digits on T with their presence, typed by the person on the candidate. Same bytes as `sas` (pubV, pubT, nV, nT, context of `sas.candidate`), label `agentistics-sas-confirm-v1`. Never sent by anyone. The candidate trusts the offer's pubT, and opens viewer.pins sealed by it, only once the typed code equals this.",
+    "confirm": "791212",
+    "maliciousOffer": {
+      "description": "A Cloud that plays T toward V: the offer carries the Cloud's own key and nonce (pubT, nT below) under the real machine's id and label, and viewer.pins sealed with that key. V computes sasOnV and expects confirmOnV; the real T has no confirmed attempt (or the one it has gives `confirm` above), so no real screen ever shows confirmOnV: V must not open those pins nor show itself approved. Keys from \"cloud-in-the-middle\", nonce from \"nonce-cloud-in-the-middle\".",
+      "pubT": "MCowBQYDK2VuAyEACWFyhjppj3I1EjunExaYxne8oC26gd33msXgOqSRMGQ=",
+      "nT": "SiZRQ+ok7RLJ5RI0vYwFGA==",
+      "sasOnV": "710298",
+      "confirmOnV": "161179"
+    },
+    "notThis": {
+      "sasItself": "436977",
+      "keysSwapped": "811712",
+      "otherPerson": "378630",
+      "maliciousOffer": "161179"
     }
   },
   "browser": {

@@ -1,4 +1,4 @@
-// V1V.7 r3 · the transport of viewer approval over the Cloud (tunnel contract 02 §5.1–§5.3, machine HTTP 1.24.0):
+// V1V.7 r3 · the transport of viewer approval over the Cloud (tunnel contract 02 §5.1–§5.3, machine HTTP 1.24.0, 1.25.0 since r6):
 // T reads a pending viewer, offers its nonce, reads the reveal, the person types V's digits (+ step-up), T posts the
 // sealed approve to its pinned machines and `viewer.pins` to V; every machine drains its mailbox (apply → ack).
 // The Cloud here is a FAKE written from the contract (order, once-per-attempt, header checks, digest duplicates,
@@ -179,7 +179,7 @@ const OK = async () => ({ ok: true as const })
 
 afterEach(() => installTunnelSupervisor(null))
 
-describe('contract 1.24.0 fixture viewer-approval.json', () => {
+describe('contract 1.25.0 fixture viewer-approval.json', () => {
   test('the SAS vector and every `notThis` (keys swapped, nonces swapped, other person, no context)', async () => {
     const s = FX.sas
     const nV = Buffer.from(s.nV, 'base64'); const nT = Buffer.from(s.nT, 'base64')
@@ -232,15 +232,15 @@ describe('contract 1.24.0 fixture viewer-approval.json', () => {
     // V opens the fixture's pins plaintext against pubT.
     const pinsEnv = await sealInstruction(backend, T, { id: 'viewer_example', publicKey: v.publicKey }, { ...FX.plaintexts['viewer.pins'], at })
     const base = { viewerId: 'viewer_example', userId: 'user_example', workspaceId: WS, publicKey: v.publicKey, privateKey: v.privateKey }
-    const opened = await openPins(backend, { ...base, approver: { id: T.machineId, publicKey: t.publicKey } }, pinsEnv)
+    const opened = await openPins(backend, { ...base, approver: { id: T.machineId, publicKey: t.publicKey, confirmed: true as const } }, pinsEnv)
     expect(opened).toMatchObject({ ok: true, outcome: 'replaced' })
     expect(opened.ok && opened.pins.machines.map((m) => m.machineId)).toEqual(['machine_t_example', 'machine_2_example'])
     // An older or equal set changes nothing; another approver key, another viewer, another person: refused.
-    expect(await openPins(backend, { ...base, approver: { id: T.machineId, publicKey: t.publicKey }, current: { at } }, pinsEnv)).toMatchObject({ ok: true, outcome: 'unchanged' })
-    expect(await openPins(backend, { ...base, approver: { id: T.machineId, publicKey: m2.publicKey } }, pinsEnv)).toEqual({ ok: false, refuse: 'not_trusted' })
-    expect(await openPins(backend, { ...base, userId: 'user_other', approver: { id: T.machineId, publicKey: t.publicKey } }, pinsEnv)).toEqual({ ok: false, refuse: 'wrong_person' })
+    expect(await openPins(backend, { ...base, approver: { id: T.machineId, publicKey: t.publicKey, confirmed: true as const }, current: { at } }, pinsEnv)).toMatchObject({ ok: true, outcome: 'unchanged' })
+    expect(await openPins(backend, { ...base, approver: { id: T.machineId, publicKey: m2.publicKey, confirmed: true as const } }, pinsEnv)).toEqual({ ok: false, refuse: 'not_trusted' })
+    expect(await openPins(backend, { ...base, userId: 'user_other', approver: { id: T.machineId, publicKey: t.publicKey, confirmed: true as const } }, pinsEnv)).toEqual({ ok: false, refuse: 'wrong_person' })
     const forOther = await sealInstruction(backend, T, { id: 'viewer_example', publicKey: v.publicKey }, { ...FX.plaintexts['viewer.pins'], viewerId: 'viewer_other', at })
-    expect(await openPins(backend, { ...base, approver: { id: T.machineId, publicKey: t.publicKey } }, forOther)).toEqual({ ok: false, refuse: 'wrong_viewer' })
+    expect(await openPins(backend, { ...base, approver: { id: T.machineId, publicKey: t.publicKey, confirmed: true as const } }, forOther)).toEqual({ ok: false, refuse: 'wrong_viewer' })
   })
 })
 
@@ -276,7 +276,7 @@ describe('§5.1–§5.3 over a fake Cloud: T approves V, M2 learns it from its m
     const vBox = cloud.boxes.get('viewer:viewer-1')!
     expect(vBox.map((h) => h.t)).toEqual(['viewer.pins'])
     const tKey = (await loadOrCreateIdentity(T.store)).envelope.publicKey
-    const pins = await openPins(backend, { viewerId: 'viewer-1', userId: OWNER, workspaceId: WS, publicKey: V.key.publicKey, privateKey: V.key.privateKey, approver: { id: 'machine-t', publicKey: tKey } }, vBox[0]!.envelope)
+    const pins = await openPins(backend, { viewerId: 'viewer-1', userId: OWNER, workspaceId: WS, publicKey: V.key.publicKey, privateKey: V.key.privateKey, approver: { id: 'machine-t', publicKey: tKey, confirmed: true as const } }, vBox[0]!.envelope)
     expect(pins.ok && pins.pins.machines.map((m) => [m.machineId, m.envelopeKey])).toEqual([['machine-t', tKey], ['machine-2', (await loadOrCreateIdentity(M2.store)).envelope.publicKey]])
 
     // M2: one drain applies the approve and acknowledges it; the next finds nothing.

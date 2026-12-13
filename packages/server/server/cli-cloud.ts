@@ -546,6 +546,9 @@ async function runViewers(verb: ViewersVerb, args: readonly string[], deps: Clou
   if (verb === 'confirm') {
     const n = Array.isArray(r.sealedFor) ? r.sealedFor.length : 0
     out(r.kind === 'machine' ? `Trusted: the machine ${clean(r.id)} may now approve viewers here.` : `Approved: the viewer ${clean(r.id)} may now reach this computer.`)
+    // Tunnel 1.4 §5.5: the code back. The other device trusts this computer only once the person types it there.
+    const code = typeof r.confirmCode === 'string' && /^\d{6}$/.test(r.confirmCode) ? r.confirmCode : ''
+    if (code) out(`${r.kind === 'machine' ? 'Type this code on the other machine' : 'Type this code on the browser'}: ${code.slice(0, 3)} ${code.slice(3)}  (Digite este código ${r.kind === 'machine' ? 'na outra máquina' : 'no navegador'}; valid for 10 minutes)`)
     if (r.kind === 'viewer' && n > 0) out(`Sealed for ${n} trusted machine(s) of yours; it reaches them when the Cloud delivers it.`)
     deliveryLine(r.delivery, out)
     return 0
