@@ -25,6 +25,8 @@ export interface CloudDeps {
   store: SealedStore
   fetch?: CloudFetch
   now?: () => number
+  /** The vault's step-up for `cloud-tunnel pair-confirm` (`cloud-viewer-approve`); absent = refused (fail closed). */
+  stepUp?: (header: Record<string, unknown>) => Promise<{ ok: true } | { ok: false; code?: string; sentence?: string }>
 }
 
 export const CLOUD_OPS = ['cloud-login-start', 'cloud-login-par', 'cloud-login-exchange', 'cloud-login-poll', 'cloud-status', 'cloud-logout', 'cloud-account', 'cloud-consent-set', 'cloud-tunnel'] as const
@@ -75,7 +77,7 @@ async function readJson(c: MachineClient, path: string): Promise<Record<string, 
 export async function handleCloudOp(op: CloudOp, header: Record<string, unknown>, deps: CloudDeps): Promise<CloudReply> {
   if (op === 'cloud-tunnel') {
     const { handleTunnelOp } = await import('./tunnel/service')
-    return await handleTunnelOp(header) as CloudReply
+    return await handleTunnelOp(header, deps.stepUp) as CloudReply
   }
   const { store } = deps
   const now = deps.now ?? Date.now

@@ -21,6 +21,7 @@ export type CloudCommand =
   | { kind: 'status' }
   | { kind: 'logout'; local: boolean }
   | { kind: 'tunnel'; verb: 'status' | 'on' | 'off' }
+  | { kind: 'viewers'; verb: ViewersVerb; args: readonly string[] }
   | { kind: 'keys'; verb: 'setup' | 'recover' | 'status' | 'words' }
   | { kind: 'passkey'; cmd: PasskeyCommand }
   | { kind: 'error'; message: string }
@@ -42,6 +43,12 @@ const keys = (verb: 'setup' | 'recover' | 'status' | 'words', summary: string): 
   ({ words: ['keys', verb], usage: `keys ${verb}`, summary, example: [], parse: bare({ kind: 'keys', verb }) })
 const tunnel = (verb: 'status' | 'on' | 'off', summary: string): CloudVerb =>
   ({ words: ['tunnel', verb], usage: `tunnel ${verb}`, summary, example: [], parse: bare({ kind: 'tunnel', verb }) })
+/** V1V.7 (E12): who may reach this computer through the tunnel. `n` = how many arguments the verb takes. */
+export type ViewersVerb = 'list' | 'revoke' | 'pair' | 'reveal' | 'confirm' | 'cancel' | 'untrust'
+const viewers = (verb: ViewersVerb, args: string, n: number, summary: string, example: readonly string[]): CloudVerb => ({
+  words: ['viewers', verb], usage: `viewers ${verb}${args}`, summary, example,
+  parse: (rest) => (rest.length === n && rest.every((a) => a.length > 0 && a.length <= 4096) ? { kind: 'viewers', verb, args: [...rest] } : null),
+})
 const passkey = (verb: PasskeyCommand['verb'], args: string, summary: string, example: readonly string[] = []): CloudVerb => ({
   words: ['backup', 'passkey', verb], usage: `backup passkey ${verb}${args}`, summary, example,
   parse: (rest) => { const cmd = parsePasskeyArgs([verb, ...rest]); return cmd ? { kind: 'passkey', cmd } : null },
@@ -66,6 +73,13 @@ export const CLOUD_VERBS: readonly CloudVerb[] = [
   tunnel('status', 'Show whether remote access is connected, how many viewers are on it and the last error.'),
   tunnel('on', 'Turn remote access on for this computer (it also needs to be on in the Cloud). Off by default.'),
   tunnel('off', 'Turn remote access off for this computer: the tunnel closes at once.'),
+  viewers('list', '', 0, 'List the browsers and phones approved to reach this computer, the trusted machines and the open pairings.', []),
+  viewers('revoke', ' <viewer id>', 1, 'Remove an approved viewer: its channels close now and your trusted machines are told.', ['v-1']),
+  viewers('pair', ' <request json>', 1, 'Start approving a new viewer (or one of your machines) shown on the other device: answers this computer\'s nonce.', ['{}']),
+  viewers('reveal', ' <pairing id> <nonce>', 2, 'Check the nonce the other device revealed against its commitment.', ['p-1', 'AAAA']),
+  viewers('confirm', ' <pairing id> <6 digits>', 2, 'Type the six digits the other device shows; the vault asks you to confirm, then it is approved.', ['p-1', '123456']),
+  viewers('cancel', ' <pairing id>', 1, 'Drop an open pairing.', ['p-1']),
+  viewers('untrust', ' <machine id>', 1, 'Stop trusting another of your machines to approve viewers here.', ['m-2']),
   keys('setup', 'Make the backup key and show its 24 recovery words.'),
   keys('recover', 'Open the backup key on this machine with the 24 words or a recovery passkey.'),
   keys('status', 'Show where the backup key is and what is still pending.'),
@@ -155,6 +169,7 @@ export async function runCloud(args: readonly string[], deps: CloudCliDeps): Pro
   if (cmd.kind === 'error') { err(cmd.message); return 2 }
   if (cmd.kind === 'keys') return runKeys(cmd.verb, deps, out, err)
   if (cmd.kind === 'tunnel') return runTunnel(cmd.verb, deps, out, err)
+  if (cmd.kind === 'viewers') return runViewers(cmd.verb, cmd.args, deps, out, err)
   if (cmd.kind === 'passkey') {
     try { return await runPasskey(cmd.cmd, await passkeyDeps(deps, out, err)) } catch (e) { if (!(e instanceof Refused)) throw e; err(e.message); return 1 }
   }
@@ -432,6 +447,58 @@ const WHY: Record<string, string> = {
   flow_off: 'Remote access is off for this computer in the Cloud. Switch it on there.',
   pairing_required: 'The Cloud no longer accepts this computer. Run `agentop cloud login` to pair again.',
   vault: 'The vault could not open the remote-access records. Check `agentop vault status`.',
+}
+
+/** `agentop cloud viewers …` (V1V.7): the same op as the MCP and HTTP doors; prints ids, labels, fingerprints. */
+async function runViewers(verb: ViewersVerb, args: readonly string[], deps: CloudCliDeps, out: (l: string) => void, err: (l: string) => void): Promise<number> {
+  let header: Record<string, unknown>
+  switch (verb) {
+    case 'list': header = { verb: 'viewers' }; break
+    case 'revoke': header = { verb: 'revoke', viewerId: args[0] }; break
+    case 'untrust': header = { verb: 'untrust', machineId: args[0] }; break
+    case 'cancel': header = { verb: 'pair-cancel', pairingId: args[0] }; break
+    case 'reveal': header = { verb: 'pair-reveal', pairingId: args[0], nonce: args[1] }; break
+    case 'confirm': header = { verb: 'pair-confirm', pairingId: args[0], code: args[1] }; break
+    case 'pair': {
+      let request: unknown
+      try { request = JSON.parse(args[0]!) } catch { err('The pairing request is not JSON.'); return 2 }
+      header = { verb: 'pair-begin', request }
+      break
+    }
+  }
+  const r = await deps.ask({ op: 'cloud-tunnel', ...header }) as Record<string, unknown> | null
+  if (!r) { err(deps.serviceDown); return 1 }
+  if (r.ok !== true) { err(cut(r.sentence, 2000) || clean(r.code)); return 1 }
+  const rows = (v: unknown) => (Array.isArray(v) ? v as Record<string, unknown>[] : [])
+  if (verb === 'list') {
+    const vs = rows(r.viewers)
+    out(vs.length ? 'approved viewers' : 'no approved viewers')
+    for (const v of vs) out(`  ${clean(v.viewerId)}  ${clean(v.label) || '(no label)'}  ${clean(v.scope)}  ${clean(v.fingerprint)}  ${clean(v.source)} ${clean(v.approvedAt)}`)
+    const ms = rows(r.machines)
+    if (ms.length) out('trusted machines')
+    for (const m of ms) out(`  ${clean(m.machineId)}  ${clean(m.label) || '(no label)'}  ${clean(m.fingerprint)}  ${clean(m.trustedAt)}`)
+    for (const p of rows(r.pairings)) out(`open pairing ${clean(p.pairingId)}  ${clean(p.kind)} ${clean(p.id)}  ${p.revealed === true ? 'waiting for the six digits' : 'waiting for the nonce'}  until ${clean(p.expiresAt)}`)
+    if (Number(r.failedAttempts) > 0) out(`failed attempts since the service started: ${clean(r.failedAttempts)}`)
+    return 0
+  }
+  if (verb === 'pair') {
+    out(`pairing    ${clean(r.pairingId)}`)
+    out(`answer     {"publicKey":"${clean(r.publicKey)}","nonce":"${clean(r.nonce)}"}`)
+    out(`expires    ${clean(r.expiresAt)}`)
+    out('Give the answer to the other device; when it reveals its nonce, run `agentop cloud viewers reveal <pairing id> <nonce>`.')
+    return 0
+  }
+  if (verb === 'reveal') { out('The nonce matches its commitment. Type the six digits the other device shows: `agentop cloud viewers confirm <pairing id> <digits>`.'); return 0 }
+  if (verb === 'confirm') {
+    const n = Array.isArray(r.sealedFor) ? r.sealedFor.length : 0
+    out(r.kind === 'machine' ? `Trusted: the machine ${clean(r.id)} may now approve viewers here.` : `Approved: the viewer ${clean(r.id)} may now reach this computer.`)
+    if (r.kind === 'viewer' && n > 0) out(`Sealed for ${n} trusted machine(s) of yours; it reaches them when the Cloud delivers it.`)
+    return 0
+  }
+  if (verb === 'revoke') { out(r.removed === true ? 'Removed. Its channels are closed.' : 'It was not approved here (a tombstone was kept anyway).'); return 0 }
+  if (verb === 'untrust') { out(r.removed === true ? 'No longer trusted.' : 'It was not trusted here.'); return 0 }
+  out(r.cancelled === true ? 'Cancelled.' : 'No such pairing.')
+  return 0
 }
 
 /** `agentop cloud tunnel status|on|off`: states, counts and one sentence; never a key, token or content. */

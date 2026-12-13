@@ -1435,6 +1435,19 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
       }
     }
 
+    // V1V.7 (E12) remote viewers. The capability guard (localShell) has already run by here.
+    if (url.pathname === '/api/remote-viewers' || url.pathname.startsWith('/api/remote-viewers/')) {
+      try {
+        const [{ handleRemoteViewersRoute }, { remoteViewersDeps }] = await Promise.all([import('./remote-viewers-routes'), import('./backup-routes')])
+        const res = await handleRemoteViewersRoute(req, url, { cors: CORS_HEADERS, peer: server.requestIP(req)?.address ?? null }, await remoteViewersDeps())
+        if (res) return res
+      } catch (err) {
+        const safe = safeError(err, { verbose: PROFILE === 'local' })
+        console.error(safe.logLine)
+        return new Response(JSON.stringify(safe.body), { status: safe.status ?? 500, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } })
+      }
+    }
+
     if (url.pathname === '/api/backup/status' && req.method === 'GET') {
       // The capability guard (localShell) has already run by here.
       try {

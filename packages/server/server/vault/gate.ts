@@ -85,6 +85,9 @@ export type VaultAction =
   // PV.4c: the person's own confirmation before backups start leaving this machine for Agentistics Cloud, and again
   // whenever the destination changes (vault.sock is reachable by any same-user process, so the socket alone is not consent).
   | 'cloud-backup-confirm'
+  // V1V.7 (E12): the person's own confirmation before a new viewer (or another of their machines) is trusted to
+  // reach this computer from afar. The six digits prove WHICH device; this proves the PERSON confirmed it here.
+  | 'cloud-viewer-approve'
 
 export interface ActionRow { code: boolean; gesture: boolean; grant: 'read' | 'delivery' | null }
 
@@ -155,6 +158,8 @@ export const VAULT_ACTION_ROWS: Readonly<Record<VaultAction, ActionRow>> = {
   'browser-unlock': { code: false, gesture: true, grant: null },
   // Sending a copy of everything the backup holds somewhere new: the code AND the gesture, fresh, every time.
   'cloud-backup-confirm': { code: true, gesture: true, grant: null },
+  // Widening who may reach this computer from afar: the code AND the gesture, fresh, every time.
+  'cloud-viewer-approve': { code: true, gesture: true, grant: null },
 }
 
 /**

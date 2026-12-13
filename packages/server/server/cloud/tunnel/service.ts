@@ -16,7 +16,10 @@ import { MachineClient, PairingRequiredError, type CloudFetch } from '../client'
 import { loadCredential, loadOrCreateIdentity, type SealedStore } from '../identity'
 import { TunnelClient, type Connect, type SocketLike, type TunnelStatus } from './client'
 import type { LocalApi, SessionOpenOutcome, SessionOpenRequest, StreamSource } from './box'
-import { ViewerStore } from './viewers'
+import { ViewerStore, type ApprovedViewer, type TrustedMachine } from './viewers'
+import { PairingBook, type PairingRefusal } from './approval'
+import { applyInstruction, sealForTrustedMachines, type ApplyResult, type Instruction } from './instructions'
+import { fingerprintOf } from '../../../../contract/src/envelope'
 import { TUNNEL_CONTRACT, TUNNEL_VERSION_HEADER, type CapacityInput } from './wire'
 
 export type OffReason = 'not_paired' | 'disabled' | 'flow_off' | 'pairing_required' | 'vault'
@@ -76,10 +79,39 @@ export class TunnelSupervisor {
   private timer: ReturnType<typeof setInterval> | null = null
   private last: Omit<TunnelSummary, 'tunnel' | 'approvedViewers' | 'enabled'> = { paired: false, cloudFlow: null, running: false, why: null }
   private busy: Promise<void> | null = null
+  /** The machine's owner as the Cloud's own record of it says (last read); null until one read succeeded. */
+  private owner: string | null = null
+  private readonly backend = createNodeBackend()
   readonly viewers: ViewerStore
+  readonly pairings: PairingBook
 
   constructor(private readonly d: SupervisorDeps) {
     this.viewers = new ViewerStore(d.store)
+    this.pairings = new PairingBook(this.backend, async () => {
+      const me = await this.me()
+      if (!me) throw new ApprovalRefused('not_paired')
+      return { id: me.machineId, publicKey: me.envelopePublicKey }
+    }, d.now)
+  }
+
+  /** This machine as the sealing side: null when not paired. */
+  private async me(): Promise<{ machineId: string; workspaceId: string; envelopePublicKey: string; envelopePrivateKey: string } | null> {
+    const credential = await loadCredential(this.d.store)
+    if (!credential) return null
+    const identity = await loadOrCreateIdentity(this.d.store)
+    return { machineId: credential.machineId, workspaceId: credential.workspaceId, envelopePublicKey: identity.envelope.publicKey, envelopePrivateKey: identity.envelope.privateKey }
+  }
+
+  /** The owner, reading the Cloud's record once more when none is known yet (advisory: it only narrows). */
+  private async ownerUserId(): Promise<string | null> {
+    if (this.owner) return this.owner
+    const credential = await loadCredential(this.d.store)
+    if (!credential) return null
+    try {
+      const mc = new MachineClient({ cloudUrl: credential.cloudUrl, store: this.d.store, ...(this.d.fetch ? { fetch: this.d.fetch } : {}), ...(this.d.now ? { now: this.d.now } : {}) })
+      this.owner = (await mc.getMachine()).ownerUserId
+    } catch { /* unknown stays unknown: the caller refuses */ }
+    return this.owner
   }
 
   start(): void {
@@ -115,6 +147,7 @@ export class TunnelSupervisor {
         this.last = { ...this.last, paired: true, running: this.client !== null }
         return
       }
+      this.owner = me.ownerUserId
       if (!me.flows.remoteAccess) { this.halt(); this.last = { paired: true, cloudFlow: false, running: false, why: 'flow_off' }; return }
       const key = `${credential.cloudUrl}|${credential.machineId}`
       this.last = { paired: true, cloudFlow: true, running: true, why: null }
@@ -168,13 +201,91 @@ export class TunnelSupervisor {
     return this.summary()
   }
 
-  /** A viewer was removed locally: its open channels end at once. */
-  async revokeViewer(viewerId: string): Promise<boolean> {
-    const had = await this.viewers.remove(viewerId)
+  /**
+   * A viewer was removed locally: its open channels end at once, a tombstone keeps an older approval from
+   * bringing it back, and `viewer.revoke` is sealed to each trusted machine of the person (§5 Revocation).
+   */
+  async revokeViewer(viewerId: string): Promise<{ removed: boolean; sealed: SealedOut[] }> {
+    const at = new Date((this.d.now ?? Date.now)()).toISOString()
+    const before = await this.viewers.get(viewerId)
+    const removed = await this.viewers.remove(viewerId, at)
     await this.client?.revoke(viewerId)
-    return had
+    const me = await this.me().catch(() => null)
+    const userId = before?.userId ?? this.owner
+    const sealed = me && userId ? await this.seal({ t: 'viewer.revoke', viewerId, userId, at }, me) : []
+    return { removed, sealed }
+  }
+
+  private async seal(instr: Instruction, me: NonNullable<Awaited<ReturnType<TunnelSupervisor['me']>>>): Promise<SealedOut[]> {
+    return (await sealForTrustedMachines(this.backend, me, this.viewers, instr)).map((x) => ({ to: x.to, envelope: x.envelope }))
+  }
+
+  /** What `agentop cloud viewers list` prints: ids, labels, fingerprints, times. Never a key itself. */
+  async approvals(): Promise<ApprovalsView> {
+    const fp = (k: string) => fingerprintOf(this.backend, k)
+    const viewers = await Promise.all((await this.viewers.list()).map(async (v: ApprovedViewer) => ({
+      viewerId: v.viewerId, label: v.label, scope: v.scope, approvedAt: v.approvedAt, source: v.source ?? 'local', fingerprint: await fp(v.publicKey),
+    })))
+    const machines = await Promise.all((await this.viewers.trustedMachines()).map(async (m: TrustedMachine) => ({
+      machineId: m.machineId, label: m.label, trustedAt: m.trustedAt, fingerprint: await fp(m.publicKey),
+    })))
+    return { viewers, machines, pairings: this.pairings.list(), failedAttempts: this.pairings.failed }
+  }
+
+  /**
+   * §5 step 4 done on THIS machine: the code matched (approval.ts) AND the person passed the vault's step-up
+   * (`stepUp`, asked BEFORE the code is spent, so a refused gesture does not burn the attempt). Viewer →
+   * approved-viewer set; machine → trusted approvers (T4). The candidate must be this machine owner's.
+   */
+  async confirmPairing(pairingId: string, code: unknown, stepUp: () => Promise<{ ok: true } | { ok: false; code?: string; sentence?: string }>): Promise<ConfirmOutcome> {
+    if (!this.pairings.ready(pairingId)) return { ok: false, refuse: this.pairings.list().some((p) => p.pairingId === pairingId) ? 'not_revealed' : 'no_pairing' }
+    const owner = await this.ownerUserId()
+    if (!owner) return { ok: false, refuse: 'owner_unknown' }
+    const g = await stepUp()
+    if (!g.ok) return { ok: false, refuse: 'stepup', gate: g }
+    const r = this.pairings.confirm(pairingId, code)
+    if (!r.ok) return r
+    const c = r.candidate
+    if (c.userId !== owner) return { ok: false, refuse: 'wrong_person' }
+    const at = new Date((this.d.now ?? Date.now)()).toISOString()
+    if (c.kind === 'machine') {
+      await this.viewers.trustMachine({ machineId: c.id, userId: c.userId, publicKey: c.publicKey, label: c.label, trustedAt: at })
+      return { ok: true, kind: 'machine', id: c.id, sealed: [] }
+    }
+    const before = await this.viewers.get(c.id)
+    await this.viewers.add({ viewerId: c.id, userId: c.userId, publicKey: c.publicKey, scope: 'interact', label: c.label, approvedAt: at, source: 'local', sourceAt: at })
+    if (before && before.publicKey !== c.publicKey) await this.client?.revoke(c.id)
+    const me = await this.me()
+    const sealed = me ? await this.seal({ t: 'viewer.approve', viewerId: c.id, userId: c.userId, envelopeKey: c.publicKey, at, ...(c.label ? { label: c.label } : {}) }, me) : []
+    return { ok: true, kind: 'viewer', id: c.id, sealed }
+  }
+
+  /** A sealed `viewer.approve` / `viewer.revoke` from a trusted device (the Cloud's mailbox delivers it). */
+  async applySealed(envelope: unknown): Promise<ApplyResult> {
+    const me = await this.me()
+    if (!me) return { ok: false, refuse: 'owner_unknown' }
+    return applyInstruction({
+      backend: this.backend, identity: me, viewers: this.viewers, ownerUserId: await this.ownerUserId(),
+      ...(this.d.now ? { now: this.d.now } : {}),
+      onRemoved: (viewerId) => this.client?.revoke(viewerId),
+    }, envelope)
   }
 }
+
+class ApprovalRefused extends Error {
+  constructor(readonly code: 'not_paired') { super(code) }
+}
+
+export interface SealedOut { to: string; envelope: unknown }
+export interface ApprovalsView {
+  viewers: { viewerId: string; label: string; scope: string; approvedAt: string; source: string; fingerprint: string }[]
+  machines: { machineId: string; label: string; trustedAt: string; fingerprint: string }[]
+  pairings: ReturnType<PairingBook['list']>
+  failedAttempts: number
+}
+export type ConfirmOutcome =
+  | { ok: true; kind: 'viewer' | 'machine'; id: string; sealed: SealedOut[] }
+  | { ok: false; refuse: PairingRefusal | 'owner_unknown' | 'wrong_person' | 'stepup'; gate?: { code?: string; sentence?: string } }
 
 // ── the device's own API, over loopback ───────────────────────────────────────────────────────
 
@@ -226,13 +337,69 @@ let instance: TunnelSupervisor | null = null
 export function tunnelSupervisor(): TunnelSupervisor | null { return instance }
 export function installTunnelSupervisor(s: TunnelSupervisor | null): void { instance?.stop(); instance = s }
 
-/** The one op behind `agentop cloud tunnel status|on|off`. */
-export async function handleTunnelOp(header: Record<string, unknown>): Promise<Record<string, unknown>> {
+export type StepUp = (header: Record<string, unknown>) => Promise<{ ok: true } | { ok: false; code?: string; sentence?: string }>
+
+const PAIR_SENTENCES: Record<string, string> = {
+  invalid: 'That pairing request is not valid.',
+  self: 'This computer cannot approve itself.',
+  no_pairing: 'That pairing is not open any more (they last 10 minutes). Start it again.',
+  commitment_mismatch: 'The other device did not reveal what it committed to. Nothing was approved; start again.',
+  not_revealed: 'The other device has not revealed its nonce yet.',
+  code_mismatch: 'The six digits do not match. Nothing was approved; start again on both devices.',
+  owner_unknown: 'Whose computer this is could not be read from the Cloud yet. Try again when it answers.',
+  wrong_person: 'That device belongs to another person. Approving another person\'s device is not available in this version.',
+  not_paired: 'This computer is not connected to Agentistics Cloud. Run `agentop cloud login`.',
+}
+const pairRefuse = (code: string) => ({ ok: false, code, sentence: PAIR_SENTENCES[code] ?? code })
+const str = (v: unknown, max = 512) => (typeof v === 'string' && v.length > 0 && v.length <= max ? v : null)
+
+/**
+ * The one op behind `agentop cloud tunnel status|on|off` and `agentop cloud viewers …` (and the same verbs over
+ * HTTP and the MCP). `stepUp` is the vault's own confirmation for `pair-confirm`; absent = refused (fail closed).
+ */
+export async function handleTunnelOp(header: Record<string, unknown>, stepUp?: StepUp): Promise<Record<string, unknown>> {
   const s = instance
   if (!s) return { ok: false, code: 'tunnel_unavailable', sentence: 'The remote-access tunnel is not running in this service.' }
   const verb = header.verb
-  if (verb === 'on' || verb === 'off') return { ok: true, ...(await s.setEnabled(verb === 'on')) }
-  if (verb === 'status') { await s.reconcile(); return { ok: true, ...(await s.summary()) } }
+  try {
+    if (verb === 'on' || verb === 'off') return { ok: true, ...(await s.setEnabled(verb === 'on')) }
+    if (verb === 'status') { await s.reconcile(); return { ok: true, ...(await s.summary()) } }
+    if (verb === 'viewers') return { ok: true, ...(await s.approvals()) }
+    if (verb === 'revoke') {
+      const id = str(header.viewerId, 64)
+      if (!id) return { ok: false, code: 'bad-request', sentence: 'bad request' }
+      const r = await s.revokeViewer(id)
+      return { ok: true, removed: r.removed, sealedFor: r.sealed.map((x) => x.to), sealed: r.sealed }
+    }
+    if (verb === 'untrust') {
+      const id = str(header.machineId, 64)
+      if (!id) return { ok: false, code: 'bad-request', sentence: 'bad request' }
+      return { ok: true, removed: await s.viewers.untrustMachine(id) }
+    }
+    if (verb === 'pair-begin') {
+      const r = await s.pairings.begin(header.request)
+      return r.ok ? { ok: true, ...r.answer } : pairRefuse(r.refuse)
+    }
+    if (verb === 'pair-reveal') {
+      const r = await s.pairings.reveal(String(header.pairingId ?? ''), header.nonce)
+      return r.ok ? { ok: true, revealed: true } : pairRefuse(r.refuse)
+    }
+    if (verb === 'pair-cancel') return { ok: true, cancelled: s.pairings.cancel(String(header.pairingId ?? '')) }
+    if (verb === 'pair-confirm') {
+      const r = await s.confirmPairing(String(header.pairingId ?? ''), header.code, () => (stepUp ? stepUp(header) : Promise.resolve({ ok: false as const, code: 'refused', sentence: 'The vault service cannot ask for your confirmation here.' })))
+      if (r.ok) return { ok: true, kind: r.kind, id: r.id, sealedFor: r.sealed.map((x) => x.to), sealed: r.sealed }
+      if (r.refuse === 'stepup') return { ok: false, code: r.gate?.code ?? 'refused', sentence: r.gate?.sentence ?? 'The vault did not confirm.' }
+      return pairRefuse(r.refuse)
+    }
+    if (verb === 'apply') {
+      const r = await s.applySealed(header.envelope)
+      return r.ok ? { ...r } : { ok: false, code: r.refuse, sentence: `The sealed instruction was refused (${r.refuse}).` }
+    }
+  } catch (err) {
+    if (err instanceof ApprovalRefused) return pairRefuse(err.code)
+    if (err instanceof Error && (err.name === 'VaultRefusalError' || err.name === 'CloudStoreError' || err.name === 'ViewerStoreError')) return { ok: false, code: 'vault', sentence: err.message }
+    throw err
+  }
   return { ok: false, code: 'bad-request', sentence: 'bad request' }
 }
 
