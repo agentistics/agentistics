@@ -14,6 +14,7 @@ import { createNodeBackend } from '../../../../contract/src/envelope/backend-nod
 import { PATHS, VIEWER_APPROVAL } from '@agentistics/contract'
 import { MachineClient, PairingRequiredError, type CloudFetch } from '../client'
 import { loadCredential, loadOrCreateIdentity, type SealedStore } from '../identity'
+import { readCappedBytes, readCappedObjectOrEmpty, SMALL_BODY_MAX } from '../capped-body'
 import { TunnelClient, type Connect, type SocketLike, type TunnelStatus } from './client'
 import type { LocalApi, SessionOpenOutcome, SessionOpenRequest, StreamSource } from './box'
 import { ViewerStore, type ApprovedViewer, type OutboxItem, type TrustedMachine } from './viewers'
@@ -203,8 +204,7 @@ export class TunnelSupervisor {
         upgradeHeaders: () => mc.signedHeaders(PATHS.tunnel),
         probe: async (_h) => {
           const res = await mc.request(PATHS.tunnel, { headers: { [TUNNEL_VERSION_HEADER]: TUNNEL_CONTRACT } })
-          const body: unknown = await res.json().catch(() => ({}))
-          return { status: res.status, body: body && typeof body === 'object' ? (body as Record<string, unknown>) : {} }
+          return { status: res.status, body: await readCappedObjectOrEmpty(res, SMALL_BODY_MAX) }
         },
         ports: {
           local: this.d.local,
@@ -275,9 +275,10 @@ export class TunnelSupervisor {
       try {
         const r = await postMailbox(request, chunk.map((o): MailboxPostItem => ({ to: o.to, t: o.t, subject: o.subject, envelope: o.envelope } as unknown as MailboxPostItem)))
         posted += r.accepted + r.duplicates
-        await this.viewers.outboxSettle(chunk.map((o) => o.key), [], nowMs)
+        await this.viewers.outboxSettle(chunk, [], nowMs) // by key AND ciphertext: a newer copy queued meanwhile stays
       } catch (err) {
-        await this.viewers.outboxSettle([], queue.slice(i).map((o) => o.key), nowMs)
+        // Only what was actually POSTed in this chunk counts a failed try; the chunks never sent keep their count.
+        await this.viewers.outboxSettle([], chunk, nowMs)
         return { posted, queued: queue.length - i, error: err instanceof MailboxError ? err.code : 'unreachable' }
       }
     }
@@ -495,8 +496,8 @@ export function loopbackApi(base: string, fetchImpl: (req: Request) => Promise<R
   return {
     async fetch(method, path, headers, body) {
       const res = await fetchImpl(new Request(`${base}${path}`, { method, headers, ...(body && body.length ? { body: body as unknown as BodyInit } : {}), redirect: 'error', signal: AbortSignal.timeout(LOCAL_TIMEOUT_MS) }))
-      const buf = new Uint8Array(await res.arrayBuffer())
-      if (buf.length > LOCAL_MAX_BYTES) return { status: 502, headers: { 'content-type': 'application/json' }, body: new TextEncoder().encode('{"error":"too_large"}') }
+      let buf: Uint8Array
+      try { buf = await readCappedBytes(res, LOCAL_MAX_BYTES) } catch { return { status: 502, headers: { 'content-type': 'application/json' }, body: new TextEncoder().encode('{"error":"too_large"}') } }
       return { status: res.status, headers: { 'content-type': res.headers.get('content-type') ?? 'application/octet-stream' }, body: buf }
     },
   }

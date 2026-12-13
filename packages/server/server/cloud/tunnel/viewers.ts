@@ -61,6 +61,9 @@ export interface Tombstone { viewerId: string; at: string }
  * A sealed delivery the Cloud's mailbox has not taken yet. It holds ONLY ciphertext already sealed to its recipient
  * (the approval was authorised when it was sealed; sending it again asks for nothing and grants nothing).
  */
+/** What `outboxSettle` names: a key, or a key plus the exact ciphertext that was in flight. */
+export type OutboxRef = string | { key: string; envelope: Record<string, unknown> }
+
 export interface OutboxItem {
   /** Replaces an earlier copy of the same message. */
   key: string
@@ -198,7 +201,10 @@ export class ViewerStore {
       const evicted = ordered.slice(0, Math.max(0, ordered.length - MAX_TOMBSTONES))
       const floor = Math.max(s.revokedBefore ? Date.parse(s.revokedBefore) : -Infinity, ...evicted.map(t => Date.parse(t.at)))
       const revoked = ordered.slice(-MAX_TOMBSTONES)
-      await this.save({ ...s, viewers: rest, revoked, ...(Number.isFinite(floor) ? { revokedBefore: new Date(floor).toISOString() } : {}) })
+      // A viewer that is revoked here (by the person, or by a sealed revoke that applied) can never receive what was
+      // queued for it: its approvals and pins leave the outbox whether or not a revoke is going out.
+      const outbox = s.outbox.filter((o) => !(o.subject === viewerId && o.t !== 'viewer.revoke'))
+      await this.save({ ...s, viewers: rest, outbox, revoked, ...(Number.isFinite(floor) ? { revokedBefore: new Date(floor).toISOString() } : {}) })
       return had ? 'removed' : 'absent'
     })
   }
@@ -221,16 +227,20 @@ export class ViewerStore {
     })
   }
 
-  /** Removes what the mailbox took (by key), counts a failed try on `failedKeys`, and drops the expired or exhausted. */
-  outboxSettle(sentKeys: string[], failedKeys: string[], nowMs: number): Promise<void> {
+  /**
+   * Removes what the mailbox took, counts a failed try on `failed`, and drops the expired or exhausted. An entry is a
+   * bare key (matches whatever holds it) or a `{ key, envelope }` reference, which matches only the SAME ciphertext: a
+   * newer approval queued under the same key while the old one was in flight is a different delivery and survives.
+   */
+  outboxSettle(sent: OutboxRef[], failed: OutboxRef[], nowMs: number): Promise<void> {
     return this.serial(async () => {
       const s = await this.load()
-      const sent = new Set(sentKeys), failed = new Set(failedKeys)
+      const matches = (refs: OutboxRef[], o: OutboxItem) => refs.some((r) => typeof r === 'string' ? r === o.key : r.key === o.key && JSON.stringify(r.envelope) === JSON.stringify(o.envelope))
       const next = s.outbox
-        .filter((o) => !sent.has(o.key))
-        .map((o) => (failed.has(o.key) ? { ...o, tries: o.tries + 1 } : o))
+        .filter((o) => !matches(sent, o))
+        .map((o) => (matches(failed, o) ? { ...o, tries: o.tries + 1 } : o))
         .filter((o) => o.tries < OUTBOX_MAX_TRIES && nowMs - Date.parse(o.queuedAt) < OUTBOX_TTL_MS)
-      if (next.length === s.outbox.length && !failed.size && !sent.size) return
+      if (next.length === s.outbox.length && !failed.length && !sent.length) return
       await this.save({ ...s, outbox: next })
     })
   }

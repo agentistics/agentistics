@@ -6,6 +6,7 @@
  */
 import { PATHS } from '@agentistics/contract'
 import { createProof } from './dpop'
+import { CappedBodyError, readCappedBytes, readCappedObjectOrEmpty, SMALL_BODY_MAX } from './capped-body'
 import { MachineClient, PairingRequiredError, type CloudFetch } from './client'
 import { loadCredential, onCredentialChange, type SealedStore, type StoredCredential } from './identity'
 import {
@@ -63,7 +64,7 @@ export function createProxyForwarder(deps: ProxyForwarderDeps): ProxyForwarder {
   async function ask(s: Session): Promise<string> {
     if (now() < s.coolUntil) throw new Refused('rate_limited', 429, Math.ceil((s.coolUntil - now()) / 1000))
     const res = await s.client.request(PATHS.personToken, { method: 'POST' })
-    const body = await res.json().catch(() => ({})) as { error?: unknown; access_token?: unknown; token_type?: unknown; expires_in?: unknown }
+    const body = await readCappedObjectOrEmpty(res, SMALL_BODY_MAX) as { error?: unknown; access_token?: unknown; token_type?: unknown; expires_in?: unknown }
     if (res.status === 401 && body.error === 'invalid_token') throw new Refused('pair_again', 409)
     if (res.status === 429) {
       const retry = Math.min(3600, Math.max(1, Number(res.headers.get('retry-after')) || 60))
@@ -101,21 +102,18 @@ export function createProxyForwarder(deps: ProxyForwarderDeps): ProxyForwarder {
     }))
   }
 
-  /** The whole body, or `too_large` as soon as it passes the cap. */
+  /** The whole body, or `too_large` as soon as it passes the cap (the shared capped reader). */
   async function readCapped(res: Response, max: number): Promise<Uint8Array> {
-    const declared = Number(res.headers.get('content-length') ?? '')
-    if (Number.isFinite(declared) && declared > max) {
-      await res.body?.cancel().catch(() => {})
-      throw new Refused('too_large', 502)
+    try { return await readCappedBytes(res, max) } catch (err) {
+      if (err instanceof CappedBodyError) throw new Refused(err.code === 'response_too_large' ? 'too_large' : 'cloud_unreachable', 502)
+      throw err
     }
-    const chunks: Uint8Array[] = []
-    let total = 0
-    for await (const chunk of (res.body ?? []) as unknown as AsyncIterable<Uint8Array>) {
-      total += chunk.byteLength
-      if (total > max) throw new Refused('too_large', 502)
-      chunks.push(chunk)
-    }
-    return new Uint8Array(Buffer.concat(chunks))
+  }
+
+  async function invalidTokenAnswer(clone: Response): Promise<unknown> {
+    const b = await readCappedObjectOrEmpty(clone, SMALL_BODY_MAX)
+    void clone.body?.cancel().catch(() => {})
+    return b.error
   }
 
   async function run(req: ProxyRequest): Promise<ProxyResult> {
@@ -128,7 +126,7 @@ export function createProxyForwarder(deps: ProxyForwarderDeps): ProxyForwarder {
     const s = sessionFor(credential)
     const token = await personToken(s)
     let res = await send(s, credential.cloudUrl, req, token)
-    if (res.status === 401 && (await res.clone().json().then((b: { error?: unknown }) => b?.error, () => undefined)) === 'invalid_token') {
+    if (res.status === 401 && (await invalidTokenAnswer(res.clone())) === 'invalid_token') {
       // A token the Cloud no longer takes was never acted on: one new one, one retry.
       if (s.token?.value === token) s.token = null
       res = await send(s, credential.cloudUrl, req, await personToken(s))

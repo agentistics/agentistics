@@ -10,6 +10,10 @@ import { CloudError, MachineClient, PairingRequiredError, readFlows, type CloudF
 import { isCode, isState } from './loopback'
 import { CloudStoreError, loadCredential, loadOrCreateIdentity, publicIdentity, removeCredential, type SealedStore } from './identity'
 import { normalizeCloudUrl } from './url'
+import { readCappedObject, readCappedObjectOrEmpty, SMALL_BODY_MAX } from './capped-body'
+
+/** The cap on a Cloud object read in full (a few dozen rows). */
+const VIEWERS_READ_MAX = 512 * 1024
 
 export type CloudReply =
   | ({ ok: true } & Record<string, unknown>)
@@ -70,8 +74,8 @@ async function cloudAnswers(url: string, fetchImpl: CloudFetch = (req) => fetch(
 async function readJson(c: MachineClient, path: string): Promise<Record<string, unknown> | null> {
   const res = await c.request(path)
   if (res.status !== 200) return null
-  const v: unknown = await res.json().catch(() => null)
-  return v && typeof v === 'object' ? v as Record<string, unknown> : null
+  const v = await readCappedObject(res, VIEWERS_READ_MAX).catch(() => null)
+  return v
 }
 
 export async function handleCloudOp(op: CloudOp, header: Record<string, unknown>, deps: CloudDeps): Promise<CloudReply> {
@@ -182,7 +186,7 @@ export async function handleCloudOp(op: CloudOp, header: Record<string, unknown>
       const flow = header.flow
       if (!(FLOW_NAMES as readonly unknown[]).includes(flow) || typeof header.on !== 'boolean') return refuse('bad-request', 'bad request')
       const res = await client(url).request(PATHS.consent, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ flows: { [flow as string]: header.on } }) })
-      const body = await res.json().catch(() => ({})) as { error?: unknown; flows?: unknown; manageUrl?: unknown }
+      const body = await readCappedObjectOrEmpty(res, SMALL_BODY_MAX) as { error?: unknown; flows?: unknown; manageUrl?: unknown }
       if (res.status === 200) return { ok: true, flows: readFlows(body.flows) }
       if (res.status === 403 && body.error === 'browser_required') return { ...refuse('browser_required', 'Only you, in the browser, can switch this on.'), ...(typeof body.manageUrl === 'string' ? { manageUrl: body.manageUrl } : {}) }
       return refuse('refused', `The Cloud at ${url} refused the change (HTTP ${res.status}).`)

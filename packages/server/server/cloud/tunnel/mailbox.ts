@@ -11,6 +11,7 @@
  * no request and touches no file. It runs with remote access off as well (a revocation must land). One tick at a time,
  * a fixed interval, a bounded exponential backoff on failure — never a busy loop.
  */
+import { CappedBodyError, readCappedBytes, SMALL_BODY_MAX } from '../capped-body'
 import { PATHS, VIEWER_APPROVAL, type MachineViewersResponse, type MailboxItem, type MailboxPostItem, type ViewerPairingWire } from '@agentistics/contract'
 
 /** A request to the Cloud API as this machine (`MachineClient.request`: DPoP-bound, refreshes once). */
@@ -29,8 +30,7 @@ const COMMITMENT = new RegExp(VIEWER_APPROVAL.commitmentPattern)
 const ITEM_ID = /^[A-Za-z0-9_-]{1,64}$/
 const JSON_HEADERS = { 'content-type': 'application/json' }
 
-/** Most bytes ever read from one small answer (errors, post/ack/offer results). */
-export const SMALL_BODY_MAX = 64 * 1024
+export { SMALL_BODY_MAX }
 /** The person's viewers + machines list: a few dozen rows. */
 export const VIEWERS_BODY_MAX = 512 * 1024
 /** Metadata allowance per mailbox item (id, type, times, JSON framing) beside its envelope. */
@@ -39,32 +39,14 @@ const ITEM_OVERHEAD = 512
 export const MAILBOX_PAGE_MAX = VIEWER_APPROVAL.pageSize * (VIEWER_APPROVAL.maxEnvelopeBytes + ITEM_OVERHEAD) + 8 * 1024
 
 /**
- * Reads at most `max` bytes of a body BEFORE any of it is parsed: a declared length over the cap is refused unread, and
- * a stream is cancelled the moment it passes the cap (the rest is never pulled). The Cloud's answer is untrusted input.
+ * Reads at most `max` bytes of a body BEFORE any of it is parsed (the shared capped reader, errors as `MailboxError`):
+ * an oversized body or a stream that breaks is an ERROR, never an empty answer.
  */
 export async function readCapped(res: Response, max: number): Promise<Uint8Array> {
-  const declared = Number(res.headers.get('content-length'))
-  if (Number.isFinite(declared) && declared > max) { await res.body?.cancel().catch(() => {}); throw new MailboxError('response_too_large', res.status) }
-  if (!res.body) return new Uint8Array()
-  const reader = res.body.getReader()
-  const chunks: Uint8Array[] = []
-  let total = 0
-  try {
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      total += value.byteLength
-      if (total > max) { await reader.cancel().catch(() => {}); throw new MailboxError('response_too_large', res.status) }
-      chunks.push(value)
-    }
-  } catch (err) {
-    if (err instanceof MailboxError) throw err
-    return new Uint8Array() // a broken stream reads as an empty answer, exactly as an unparseable body did
+  try { return await readCappedBytes(res, max) } catch (err) {
+    if (err instanceof CappedBodyError) throw new MailboxError(err.code, err.status)
+    throw err
   }
-  const out = new Uint8Array(total)
-  let at = 0
-  for (const c of chunks) { out.set(c, at); at += c.byteLength }
-  return out
 }
 
 async function body(res: Response, max = SMALL_BODY_MAX): Promise<Record<string, unknown>> {
@@ -132,15 +114,25 @@ export async function endPairing(request: CloudRequest, viewerId: string, attemp
   if (res.status !== 204 && res.status !== 404) await fail(res)
 }
 
-/** `POST /v1/machine/mailbox`, at most `maxItemsPerPost` per post. A refused post stops (later items unsent). */
+/**
+ * `POST /v1/machine/mailbox`, at most `maxItemsPerPost` per post. A refused post stops (later items unsent).
+ *
+ * The contract's answer carries COUNTERS (`accepted`, `duplicates`), no per-item verdict, so an acceptance is explicit
+ * only when both are integers and together they cover EVERY item of the post. Anything else — zero counters, `{}`, a
+ * body that does not read, a stream that broke, a partial count that cannot say WHICH items — is an error
+ * (`not_accepted`): the caller keeps the delivery and tries again, it never reads "silence" as "taken".
+ */
 export async function postMailbox(request: CloudRequest, items: MailboxPostItem[]): Promise<{ accepted: number; duplicates: number }> {
   let accepted = 0; let duplicates = 0
   for (let i = 0; i < items.length; i += VIEWER_APPROVAL.maxItemsPerPost) {
-    const res = await request(PATHS.mailbox, { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ items: items.slice(i, i + VIEWER_APPROVAL.maxItemsPerPost) }) })
+    const chunk = items.slice(i, i + VIEWER_APPROVAL.maxItemsPerPost)
+    const res = await request(PATHS.mailbox, { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ items: chunk }) })
     if (res.status !== 202 && res.status !== 200) await fail(res)
     const b = await body(res)
-    accepted += Number.isInteger(b.accepted) ? (b.accepted as number) : 0
-    duplicates += Number.isInteger(b.duplicates) ? (b.duplicates as number) : 0
+    const a = b.accepted, d = b.duplicates
+    if (!Number.isInteger(a) || !Number.isInteger(d) || (a as number) < 0 || (d as number) < 0 || (a as number) + (d as number) < chunk.length) throw new MailboxError('not_accepted', res.status)
+    accepted += a as number
+    duplicates += d as number
   }
   return { accepted, duplicates }
 }
@@ -155,7 +147,7 @@ export async function readMailbox(request: CloudRequest): Promise<{ items: (Mail
   for (const it of b.items.slice(0, VIEWER_APPROVAL.pageSize)) {
     if (!isObj(it) || typeof it.id !== 'string' || !ITEM_ID.test(it.id)) continue
     // The per-envelope ceiling is enforced BEFORE the envelope is authenticated or decoded: over it, it is only an id to ack.
-    if (!isObj(it.envelope) || JSON.stringify(it.envelope).length > VIEWER_APPROVAL.maxEnvelopeBytes) { items.push({ id: it.id, unreadable: true }); continue }
+    if (!isObj(it.envelope) || new TextEncoder().encode(JSON.stringify(it.envelope)).byteLength > VIEWER_APPROVAL.maxEnvelopeBytes) { items.push({ id: it.id, unreadable: true }); continue }
     items.push(it as unknown as MailboxItem)
   }
   return { items, more: b.more === true }
