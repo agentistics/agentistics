@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { checkVaultPassword, VAULT_PASSWORD_RULES } from "@agentistics/core";
-import { deliveryIntegrityOf, vaultStatusTool } from "./vault-tool.js";
+import { deliveryIntegrityOf, grantRequestBody, vaultPlacesTool, vaultStatusTool } from "./vault-tool.js";
 
 const view = {
   state: "open", wrappers: ["keychain", "touchid", "password", "recovery"], presence: true,
@@ -49,5 +49,29 @@ describe("agentistics_vault_status", () => {
     expect(a.confirmsWith).toEqual([]);
     expect(a.offered).toEqual([]);
     expect(vaultStatusTool({ unlockMethods: [{ id: "totp" }, null, { id: "hello" }] }).offered).toEqual([{ id: "hello", advanced: false }]);
+  });
+});
+
+describe("COFRE.M3 — places and the grant ask", () => {
+  test("lists the three places; org/ws refs only, names cleaned; no personal names", () => {
+    const a = vaultPlacesTool(view, { ok: true, state: "cloud", keys: [
+      { id: "1", place: "org", name: "Stripe\u202E", ref: "vault://org.Stripe", kind: "api-key" },
+      { id: "2", place: "ws", name: "DB", ref: "vault://ws.db", kind: "env" },
+      { id: "3", place: "ws", name: "bad", ref: "vault://../x", kind: "env" },
+    ] });
+    expect(a.personal.state).toBe("open");
+    expect(a.organization).toEqual({ state: "signed-in", refs: [{ ref: "vault://org.Stripe", name: "Stripe ", kind: "api-key" }] });
+    expect(a.workspace.refs.map(r => r.ref)).toEqual(["vault://ws.db"]);
+    expect(JSON.stringify(a)).not.toContain("github-backup");
+  });
+  test("no Cloud login: only the personal place", () => {
+    const a = vaultPlacesTool(view, { ok: true, state: "unpaired", keys: [] });
+    expect(a.workspace).toEqual({ state: "unpaired", refs: [] });
+    expect(vaultPlacesTool(view, null).organization.state).toBe("unavailable");
+  });
+  test("an ask needs the session proof and valid refs", () => {
+    expect(() => grantRequestBody({ refs: ["vault://org.a"] }, undefined)).toThrow();
+    expect(() => grantRequestBody({ refs: ["nope"] }, { id: "s", token: "t" })).toThrow();
+    expect(grantRequestBody({ refs: ["vault://org.a"], reason: "why" }, { id: "s", token: "t" })).toEqual({ refs: ["vault://org.a"], reason: "why", sessionId: "s", sessionToken: "t" });
   });
 });

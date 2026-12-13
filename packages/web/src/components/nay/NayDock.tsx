@@ -36,7 +36,7 @@ import { versionedAsset } from '../../lib/brand'
 import { sessionCardStyle } from '../../lib/sessionCardStyle'
 import { readAsideGroupPrefs, subscribeAsideGroupPrefs } from '../../lib/sessionsAsidePrefs'
 import { VaultExpiryNotice } from '../vault/VaultExpiryNotice'
-import { VaultUseRequestCard } from '../vault/VaultUseRequestCard'
+import { VaultGrantAskCard, VaultUseRequestCard } from '../vault/VaultUseRequestCard'
 import { AgentisticsLoader } from '../AgentisticsLoader'
 import { VaultGlyph } from '../vault/VaultGlyph'
 import { SessionFacts } from '../sessions/SessionFacts'
@@ -697,6 +697,7 @@ export function NayDock({ lang, isMobile, ctx, filters, activeOnly, renderUpdate
           from the corner it would have occupied. */}
       <VaultExpiryNotice lang={lang} />
       <VaultUseRequestCard lang={lang} />
+      <VaultGrantAskCard lang={lang} />
       <NayNotifyCard lang={lang} isMobile={isMobile} rows={fleet.rows} finishedTasks={fleet.finishedTasks} act={act} fabStyle={cardStyleOf(fabPrefs)} onReply={open} zIndex={dockZ + 1}
         onOpenLimits={requestUsagePage} noticeHost={dock.open ? noticeHost : null} />
       {!dock.open && sessionAlerts.length === 0 && renderUpdatePrompt?.('float')}

@@ -527,6 +527,14 @@ describe('races: every network await re-checks before storing', () => {
     expect(grantOf('s1')).toBeNull()
     expect(await authorizeUse('s1', ORG.ref, ctx)).toEqual({ ok: false, code: 'not-granted' })
   })
+  test('r4: a vault lock while a remote-only grant reads the names answers `grant-interrupted` and stores nothing', async () => {
+    const gid = cloud.mintGrant('s1', [ORG.id])
+    const r = await duringWarmUp(() => { lockVault('user') }, () => grantSession('s1', [], [], [ORG.id], gid))
+    expect(r).toEqual({ ok: false, code: 'grant-interrupted' })
+    expect(grantOf('s1')).toBeNull()
+    expect(remoteState().sessions.flatMap(s => s.leases)).toEqual([])
+    expect(await authorizeUse('s1', ORG.ref, ctx)).toEqual({ ok: false, code: 'not-granted' })
+  })
   test('BAIXA-B: two grants of one session at once — the one that STARTED last holds; the other Cloud grant is closed', async () => {
     const g1 = cloud.mintGrant('s1', [ORG.id]), g2 = cloud.mintGrant('s1', [WS.id])
     const h = hold()

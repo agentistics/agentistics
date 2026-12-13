@@ -1,0 +1,42 @@
+{
+  "contract": "1.0",
+  "kind": "tunnel-kdf",
+  "description": "The channel key schedule of 02-tunnel.md §4.1 step 4, produced by the public client's envelope-crypto (packages/server/server/cloud/tunnel/channel.ts) and recomputed by the Cloud's own test. The digests are the RAW 32-byte sha256 of `ciphertext + NUL + tag`; the salt hashes the 64 RAW bytes (d1 ‖ d2), NOT their 128 hex characters. The hex form is listed under `notThis` only so nobody picks it.",
+  "inputs": {
+    "ch": "AAAAAAAAAAAAAAAAAAAAAA",
+    "workspaceId": "ws_kdf_vector",
+    "machineId": "machine-kdf",
+    "viewerId": "viewer-kdf",
+    "eV": {
+      "privateKey": "MC4CAQAwBQYDK2VuBCIEIO9+Lxsza3Dlp6p71jYZ2Z5QRIZhhHAdqy54qIc9xkfq",
+      "publicKey": "MCowBQYDK2VuAyEASpXj8/X2lfQws7mxzyXgEB/zTaEgCv0adFy47jsao0k="
+    },
+    "eM": {
+      "privateKey": "MC4CAQAwBQYDK2VuBCIEICPvKr4nCyaxeQFJ7FXq2viIWZJdDC9q98m8FTgAtRvA",
+      "publicKey": "MCowBQYDK2VuAyEA9kPHQBMXYZfu0f/Jp2K4yccx1aPxOAPKqrE1MJR8/2Y="
+    },
+    "hs1": {
+      "ciphertext": "EQ3T7W3iqYxyP3WHdG7JKJrgNIyCbBS01YHi1Bt3gnTC0yztHpP+zuuLvADLrkNtD4Z9IeFepGF48uPe0zsGmUCMlE9BjV8TJQCFxmRJNiXSbNNC4yS/3hlK0bEFcgf53e7VEuR5xZxTzhkK8mqqIlUX/7+YpV1SQeayO12D4Zm21tZ882mHjWcNVr/LA4h1cIcjd40bUMZ0PTckgAwQZqtEgNfI0eqPQfh554t9wlkiOabAvG1U9WVgw2Dt/MlLxJQIEIWayypqpHxJ9MCzeQAAe1I2YTYLGzjwD6NQztg=",
+      "tag": "pbIAbenaWrgcJsmR9ekBxw=="
+    },
+    "hs2": {
+      "ciphertext": "8/IdM2tpRU1yg2199x4t3AFtOOLv/UB8NDoOyauiiLRxWfGOwXuCEa9LzcmYblHxyzcxib1V2qMVnaund3sE6ZC7KPGBa9yggkVaK/6rjARbsJWhjSSliMDcPy21+L57Zj9NS8BOIck66oJDlz6VQ/pFy5K/fYQY1wdzRGnZM6jd6hW9jnR/1XrcGlmAJ/xNBrPjNXWku/zkyj4ztVJKrN9M67O4tyx1Az8KRRN/zQ9QbcmroA==",
+      "tag": "oBaZrTAMewzbyiWYRjgovw=="
+    }
+  },
+  "expect": {
+    "digestHs1": "db165d2e48adc615ff291f4e3f311a419d8917c701e71325bac57231a8787492",
+    "digestHs2": "e54c2ae5b6e9028b09deaa67b43b20a3c10c66a9c8716cce70c9cb2c104767cc",
+    "ikm": "7f8d7ebec5c739c5f67c9661827c9448b7005a6eaca141b7850beb6b8f24085f",
+    "salt": "1b24ee55f5f87db361b0cba81cd1a956f7618326f442c516657b3189d6fe0fc7",
+    "info": "agentistics-tunnel-v1AAAAAAAAAAAAAAAAAAAAAA",
+    "k_v2m": "081104e529632bbac591557854877e6acf83eb5f7b0c4a19e194e5503a6b2a78",
+    "k_m2v": "c1cb6c864e9a73e8d17041f22765d983dd5599a46204ecbdc4c748f8d74da3f4"
+  },
+  "notThis": {
+    "salt": "704de2d853af0944f4306556dc9d34b4ebfc82b246e9f479ac7b46a9ccffe559",
+    "k_v2m": "f0826e77d4502b3409f484ff41e3661fed5424805917dde251965827bfa96cb5",
+    "k_m2v": "8bdbf9f5bbbee1d1f8ffefe941b73ad8aab7fe08720dd9539c1cd53ca30ff69e",
+    "why": "salt = sha256(utf8(hex(d1) + hex(d2))) — wrong; a viewer that does this fails every handshake"
+  }
+}
