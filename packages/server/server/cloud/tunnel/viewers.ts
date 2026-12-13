@@ -145,12 +145,21 @@ export class ViewerStore {
   }
 
   /** Drops the pin and remembers WHEN, so an older approval replayed later is refused. `at` defaults to now. */
-  remove(viewerId: string, at: string = new Date().toISOString()): Promise<boolean> {
-    if (!ID.test(viewerId) || !iso(at)) return Promise.resolve(false)
+  async remove(viewerId: string, at: string = new Date().toISOString()): Promise<boolean> {
+    return (await this.revoke(viewerId, at)) === 'removed'
+  }
+
+  /**
+   * `remove` with its reason: `superseded` = the viewer was approved AFTER `at` (an older revoke replayed after a
+   * re-approval), so nothing changed and no tombstone was written; `absent` = it was not approved here (the tombstone
+   * is kept anyway); `invalid` = an id or time that cannot be one.
+   */
+  revoke(viewerId: string, at: string = new Date().toISOString()): Promise<'removed' | 'absent' | 'superseded' | 'invalid'> {
+    if (!ID.test(viewerId) || !iso(at)) return Promise.resolve('invalid')
     return this.serial(async () => {
       const s = await this.load()
       const existing = s.viewers.find(v => v.viewerId === viewerId)
-      if (existing && Date.parse(existing.sourceAt ?? existing.approvedAt) > Date.parse(at)) return false
+      if (existing && Date.parse(existing.sourceAt ?? existing.approvedAt) > Date.parse(at)) return 'superseded'
       const rest = s.viewers.filter((v) => v.viewerId !== viewerId)
       const had = rest.length !== s.viewers.length
       const prev = s.revoked.find((t) => t.viewerId === viewerId)
@@ -161,7 +170,7 @@ export class ViewerStore {
       const floor = Math.max(s.revokedBefore ? Date.parse(s.revokedBefore) : -Infinity, ...evicted.map(t => Date.parse(t.at)))
       const revoked = ordered.slice(-MAX_TOMBSTONES)
       await this.save({ ...s, viewers: rest, revoked, ...(Number.isFinite(floor) ? { revokedBefore: new Date(floor).toISOString() } : {}) })
-      return had
+      return had ? 'removed' : 'absent'
     })
   }
 

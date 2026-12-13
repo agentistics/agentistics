@@ -19,6 +19,12 @@ import type { LocalApi, SessionOpenOutcome, SessionOpenRequest, StreamSource } f
 import { ViewerStore, type ApprovedViewer, type TrustedMachine } from './viewers'
 import { PairingBook, type PairingRefusal } from './approval'
 import { applyInstruction, sealForTrustedMachines, type ApplyResult, type Instruction } from './instructions'
+import { buildPins, sealPins } from './pins'
+import {
+  drainMailbox, endPairing, listPersonViewers, MailboxError, MailboxPoller, offerPairing, postMailbox,
+  type CloudRequest, type MailboxStatus,
+} from './mailbox'
+import type { MailboxPostItem } from '@agentistics/contract'
 import { fingerprintOf } from '../../../../contract/src/envelope'
 import { TUNNEL_CONTRACT, TUNNEL_VERSION_HEADER, type CapacityInput } from './wire'
 
@@ -59,6 +65,8 @@ export interface SupervisorDeps {
   reconcileMs?: number
   socketBase?: string
   backoff?: (n: number) => number
+  /** The sealed mailbox's poll interval (§5.2); 0 = no loop (tests drive `mailbox.tick()`). Default 60 s. */
+  mailboxMs?: number
 }
 
 /** A platform WebSocket seen as a `SocketLike`. Bun accepts request headers on the handshake; the browser API does not. */
@@ -86,6 +94,9 @@ export class TunnelSupervisor {
   private readonly backend = createNodeBackend()
   readonly viewers: ViewerStore
   readonly pairings: PairingBook
+  readonly mailbox: MailboxPoller
+  /** Pairings begun from the Cloud's carriage (§5.1): local pairing id → the Cloud's viewer and attempt. Memory only. */
+  private readonly remote = new Map<string, { viewerId: string; attempt: string }>()
 
   constructor(private readonly d: SupervisorDeps) {
     this.viewers = new ViewerStore(d.store)
@@ -94,6 +105,25 @@ export class TunnelSupervisor {
       if (!me) throw new ApprovalRefused('not_paired')
       return { id: me.machineId, publicKey: me.envelopePublicKey }
     }, d.now)
+    this.mailbox = new MailboxPoller({
+      // Reading whether a credential exists is the only thing done while unpaired: no request, no file written.
+      paired: async () => (await loadCredential(d.store)) !== null,
+      drain: async () => {
+        const request = await this.cloud()
+        if (!request) throw new MailboxError('not_paired', 0)
+        return drainMailbox(request, (envelope) => this.applySealed(envelope))
+      },
+      ...(d.mailboxMs ? { intervalMs: d.mailboxMs } : {}),
+      ...(d.now ? { now: d.now } : {}),
+    })
+  }
+
+  /** The Cloud API as this machine, or null when not paired. Never creates the identity on its own. */
+  private async cloud(): Promise<CloudRequest | null> {
+    const credential = await loadCredential(this.d.store)
+    if (!credential) return null
+    const mc = new MachineClient({ cloudUrl: credential.cloudUrl, store: this.d.store, ...(this.d.fetch ? { fetch: this.d.fetch } : {}), ...(this.d.now ? { now: this.d.now } : {}) })
+    return (path, init) => mc.request(path, init)
   }
 
   /** This machine as the sealing side: null when not paired. */
@@ -121,11 +151,14 @@ export class TunnelSupervisor {
     void this.reconcile()
     this.timer = setInterval(() => void this.reconcile(), this.d.reconcileMs ?? 60_000)
     ;(this.timer as { unref?: () => void }).unref?.()
+    // The mailbox runs whatever the remote-access switch says (a revocation must land); it calls nothing unpaired.
+    if (this.d.mailboxMs !== 0) this.mailbox.start()
   }
 
   stop(): void {
     if (this.timer) clearInterval(this.timer)
     this.timer = null
+    this.mailbox.stop()
     this.halt()
   }
 
@@ -208,7 +241,7 @@ export class TunnelSupervisor {
    * A viewer was removed locally: its open channels end at once, a tombstone keeps an older approval from
    * bringing it back, and `viewer.revoke` is sealed to each trusted machine of the person (§5 Revocation).
    */
-  async revokeViewer(viewerId: string): Promise<{ removed: boolean; sealed: SealedOut[] }> {
+  async revokeViewer(viewerId: string): Promise<{ removed: boolean; sealed: SealedOut[]; delivery: Delivery }> {
     const at = new Date((this.d.now ?? Date.now)()).toISOString()
     const before = await this.viewers.get(viewerId)
     const removed = await this.viewers.remove(viewerId, at)
@@ -216,8 +249,99 @@ export class TunnelSupervisor {
     const me = await this.me().catch(() => null)
     const userId = before?.userId ?? this.owner
     const sealed = me && userId ? await this.seal({ t: 'viewer.revoke', viewerId, userId, at }, me) : []
-    return { removed, sealed }
+    const delivery = await this.post(sealed.map((x) => ({ to: { kind: 'machine', id: x.to }, t: 'viewer.revoke', subject: viewerId, envelope: x.envelope as MailboxPostItem['envelope'] })))
+    return { removed, sealed, delivery }
   }
+
+  /** Posts sealed items to the Cloud's mailbox (§5.2). Unpaired or nothing to post: no request at all. */
+  private async post(items: MailboxPostItem[]): Promise<Delivery> {
+    if (!items.length) return { posted: 0 }
+    const request = await this.cloud()
+    if (!request) return { posted: 0, error: 'not_paired' }
+    try {
+      const r = await postMailbox(request, items)
+      return { posted: r.accepted + r.duplicates }
+    } catch (err) {
+      return { posted: 0, error: err instanceof MailboxError ? err.code : 'unreachable' }
+    }
+  }
+
+  /**
+   * §5.1 step 1 read by T: the owner's pending viewers with their live attempt, as the Cloud carries them (advisory).
+   * Fingerprints and states only — never a key, a nonce or a commitment is handed out.
+   */
+  async remotePending(): Promise<RemoteOutcome<{ viewers: RemoteViewerView[] }>> {
+    const request = await this.cloud()
+    if (!request) return { ok: false, refuse: 'not_paired' }
+    const owner = await this.ownerUserId()
+    if (!owner) return { ok: false, refuse: 'owner_unknown' }
+    const list = await listPersonViewers(request).catch((e: unknown) => (e instanceof Error ? e : new Error(String(e))))
+    if (list instanceof Error) return { ok: false, refuse: list instanceof MailboxError ? list.code : 'unreachable' }
+    if (list.userId !== owner) return { ok: false, refuse: 'wrong_person' }
+    const mine = new Map([...this.remote].map(([pid, r]) => [r.viewerId, pid]))
+    return {
+      ok: true, viewers: list.viewers.filter((v) => v.status === 'pending').map((v) => ({
+        viewerId: v.viewerId, label: v.label, fingerprint: v.fingerprint, createdAt: v.createdAt,
+        attempt: v.pairing ? { expiresAt: v.pairing.expiresAt, answered: v.pairing.approver !== null, revealed: v.pairing.nonceV !== null } : null,
+        pairingId: mine.get(v.viewerId) ?? null,
+      })),
+    }
+  }
+
+  /**
+   * §5 step 2 over the Cloud: begin the comparison for the pending viewer `viewerId` with ITS key and commitment as
+   * the Cloud carries them (a swapped key fails the six digits), then offer this machine's nonce on its attempt.
+   * The candidate's person is the owner the Cloud's own record of this machine names (the SAS context binds it).
+   */
+  async remoteOffer(viewerId: string): Promise<RemoteOutcome<{ pairingId: string; viewerId: string; expiresAt: string }>> {
+    const request = await this.cloud()
+    if (!request) return { ok: false, refuse: 'not_paired' }
+    const owner = await this.ownerUserId()
+    if (!owner) return { ok: false, refuse: 'owner_unknown' }
+    const list = await listPersonViewers(request).catch((e: unknown) => (e instanceof Error ? e : new Error(String(e))))
+    if (list instanceof Error) return { ok: false, refuse: list instanceof MailboxError ? list.code : 'unreachable' }
+    if (list.userId !== owner) return { ok: false, refuse: 'wrong_person' }
+    const v = list.viewers.find((x) => x.viewerId === viewerId)
+    if (!v || v.status !== 'pending') return { ok: false, refuse: 'viewer_not_found' }
+    if (!v.pairing) return { ok: false, refuse: 'no_pairing' }
+    if (v.pairing.approver !== null) return { ok: false, refuse: 'pairing_taken' }
+    const begun = await this.pairings.begin({ kind: 'viewer', id: v.viewerId, userId: owner, publicKey: v.publicKey, commitment: v.pairing.commitment, label: v.label.slice(0, 80) })
+    if (!begun.ok) return { ok: false, refuse: begun.refuse }
+    try {
+      await offerPairing(request, viewerId, { attempt: v.pairing.attempt, nonce: begun.answer.nonce })
+    } catch (err) {
+      this.pairings.cancel(begun.answer.pairingId)
+      return { ok: false, refuse: err instanceof MailboxError ? err.code : 'unreachable' }
+    }
+    this.remote.set(begun.answer.pairingId, { viewerId, attempt: v.pairing.attempt })
+    return { ok: true, pairingId: begun.answer.pairingId, viewerId, expiresAt: v.pairing.expiresAt || begun.answer.expiresAt }
+  }
+
+  /**
+   * §5 step 3 over the Cloud: re-read the attempt; once it carries `nonceV`, check it against the commitment HERE.
+   * A mismatch ends the attempt on both sides (`DELETE …/pairing?attempt=`, audited by the Cloud).
+   */
+  async remoteReveal(pairingId: string): Promise<RemoteOutcome<{ revealed: boolean }>> {
+    const r = this.remote.get(pairingId)
+    if (!r || !this.pairings.list().some((p) => p.pairingId === pairingId)) { this.remote.delete(pairingId); return { ok: false, refuse: 'no_pairing' } }
+    if (this.pairings.ready(pairingId)) return { ok: true, revealed: true }
+    const request = await this.cloud()
+    if (!request) return { ok: false, refuse: 'not_paired' }
+    const list = await listPersonViewers(request).catch((e: unknown) => (e instanceof Error ? e : new Error(String(e))))
+    if (list instanceof Error) return { ok: false, refuse: list instanceof MailboxError ? list.code : 'unreachable' }
+    const p = list.viewers.find((x) => x.viewerId === r.viewerId)?.pairing ?? null
+    if (!p || p.attempt !== r.attempt) { this.pairings.cancel(pairingId); this.remote.delete(pairingId); return { ok: false, refuse: 'attempt_changed' } }
+    if (p.nonceV === null) return { ok: true, revealed: false }
+    const rv = await this.pairings.reveal(pairingId, p.nonceV)
+    if (!rv.ok) {
+      if (rv.refuse === 'commitment_mismatch') { this.remote.delete(pairingId); await endPairing(request, r.viewerId, r.attempt).catch(() => {}) }
+      return { ok: false, refuse: rv.refuse }
+    }
+    return { ok: true, revealed: true }
+  }
+
+  /** `agentop cloud viewers sync`: drain the mailbox now (the loop does the same every minute). */
+  syncMailbox(): Promise<MailboxStatus> { return this.mailbox.tick() }
 
   private async seal(instr: Instruction, me: NonNullable<Awaited<ReturnType<TunnelSupervisor['me']>>>): Promise<SealedOut[]> {
     return (await sealForTrustedMachines(this.backend, me, this.viewers, instr)).map((x) => ({ to: x.to, envelope: x.envelope }))
@@ -241,15 +365,23 @@ export class TunnelSupervisor {
    * approved-viewer set; machine → trusted approvers (T4). The candidate must be this machine owner's.
    */
   async confirmPairing(pairingId: string, code: unknown, stepUp: () => Promise<{ ok: true } | { ok: false; code?: string; sentence?: string }>): Promise<ConfirmOutcome> {
+    // A pairing offered through the Cloud may have been revealed since the last read: read it once more first.
+    if (!this.pairings.ready(pairingId) && this.remote.has(pairingId)) await this.remoteReveal(pairingId).catch(() => null)
     if (!this.pairings.ready(pairingId)) return { ok: false, refuse: this.pairings.list().some((p) => p.pairingId === pairingId) ? 'not_revealed' : 'no_pairing' }
     const owner = await this.ownerUserId()
     if (!owner) return { ok: false, refuse: 'owner_unknown' }
     const g = await stepUp()
     if (!g.ok) return { ok: false, refuse: 'stepup', gate: g }
+    const remote = this.remote.get(pairingId) ?? null
+    this.remote.delete(pairingId)
     const r = this.pairings.confirm(pairingId, code)
-    if (!r.ok) return r
+    if (!r.ok) {
+      // A wrong code ends the attempt on the Cloud too, so the failure is audited and V can start again (§5.1 step 4).
+      if (remote && r.refuse === 'code_mismatch') await this.endRemote(remote)
+      return r
+    }
     const c = r.candidate
-    if (c.userId !== owner) return { ok: false, refuse: 'wrong_person' }
+    if (c.userId !== owner) { if (remote) await this.endRemote(remote); return { ok: false, refuse: 'wrong_person' } }
     const at = new Date((this.d.now ?? Date.now)()).toISOString()
     if (c.kind === 'machine') {
       await this.viewers.trustMachine({ machineId: c.id, userId: c.userId, publicKey: c.publicKey, label: c.label, trustedAt: at })
@@ -260,7 +392,19 @@ export class TunnelSupervisor {
     if (before && before.publicKey !== c.publicKey) await this.client?.revoke(c.id)
     const me = await this.me()
     const sealed = me ? await this.seal({ t: 'viewer.approve', viewerId: c.id, userId: c.userId, envelopeKey: c.publicKey, at, ...(c.label ? { label: c.label } : {}) }, me) : []
-    return { ok: true, kind: 'viewer', id: c.id, sealed }
+    if (!remote || !me) return { ok: true, kind: 'viewer', id: c.id, sealed }
+    // §5 step 5 over the Cloud: the approve to each pinned machine, and `viewer.pins` to V (the key the digits confirmed).
+    const pins = await sealPins(this.backend, me, { viewerId: c.id, publicKey: c.publicKey }, await buildPins(me, this.viewers, { viewerId: c.id, userId: c.userId }, at))
+    const delivery = await this.post([
+      ...sealed.map((x): MailboxPostItem => ({ to: { kind: 'machine', id: x.to }, t: 'viewer.approve', subject: c.id, envelope: x.envelope as MailboxPostItem['envelope'] })),
+      { to: { kind: 'viewer', id: c.id }, t: 'viewer.pins', subject: c.id, envelope: pins as MailboxPostItem['envelope'] },
+    ])
+    return { ok: true, kind: 'viewer', id: c.id, sealed, delivery }
+  }
+
+  private async endRemote(remote: { viewerId: string; attempt: string }): Promise<void> {
+    const request = await this.cloud().catch(() => null)
+    if (request) await endPairing(request, remote.viewerId, remote.attempt).catch(() => {})
   }
 
   /** A sealed `viewer.approve` / `viewer.revoke` from a trusted device (the Cloud's mailbox delivers it). */
@@ -286,8 +430,17 @@ export interface ApprovalsView {
   pairings: ReturnType<PairingBook['list']>
   failedAttempts: number
 }
+/** What reached the Cloud's mailbox: `error` = nothing was posted (the sealed copies are still returned). */
+export interface Delivery { posted: number; error?: string }
+export type RemoteOutcome<T> = ({ ok: true } & T) | { ok: false; refuse: string }
+export interface RemoteViewerView {
+  viewerId: string; label: string; fingerprint: string; createdAt: string
+  attempt: { expiresAt: string; answered: boolean; revealed: boolean } | null
+  /** This machine's own pairing for it, once it offered. */
+  pairingId: string | null
+}
 export type ConfirmOutcome =
-  | { ok: true; kind: 'viewer' | 'machine'; id: string; sealed: SealedOut[] }
+  | { ok: true; kind: 'viewer' | 'machine'; id: string; sealed: SealedOut[]; delivery?: Delivery }
   | { ok: false; refuse: PairingRefusal | 'owner_unknown' | 'wrong_person' | 'stepup'; gate?: { code?: string; sentence?: string } }
 
 // ── the device's own API, over loopback ───────────────────────────────────────────────────────
@@ -352,6 +505,12 @@ const PAIR_SENTENCES: Record<string, string> = {
   owner_unknown: 'Whose computer this is could not be read from the Cloud yet. Try again when it answers.',
   wrong_person: 'That device belongs to another person. Approving another person\'s device is not available in this version.',
   not_paired: 'This computer is not connected to Agentistics Cloud. Run `agentop cloud login`.',
+  viewer_not_found: 'The Cloud has no pending device with that id for you.',
+  pairing_taken: 'Another of your devices already answered that device\'s request. Ask it to start again if that was not you.',
+  attempt_changed: 'That device started a new request. Offer again.',
+  flow_disabled: 'Remote access is off for this computer in the Cloud. Switch it on there to approve devices from here.',
+  self_pairing: 'This computer cannot approve itself.',
+  unreachable: 'The Cloud did not answer. Try again in a moment.',
 }
 const pairRefuse = (code: string) => ({ ok: false, code, sentence: PAIR_SENTENCES[code] ?? code })
 const str = (v: unknown, max = 512) => (typeof v === 'string' && v.length > 0 && v.length <= max ? v : null)
@@ -372,8 +531,23 @@ export async function handleTunnelOp(header: Record<string, unknown>, stepUp?: S
       const id = str(header.viewerId, 64)
       if (!id) return { ok: false, code: 'bad-request', sentence: 'bad request' }
       const r = await s.revokeViewer(id)
-      return { ok: true, removed: r.removed, sealedFor: r.sealed.map((x) => x.to), sealed: r.sealed }
+      return { ok: true, removed: r.removed, sealedFor: r.sealed.map((x) => x.to), sealed: r.sealed, delivery: r.delivery }
     }
+    if (verb === 'remote-pending') {
+      const r = await s.remotePending()
+      return r.ok ? r : pairRefuse(r.refuse)
+    }
+    if (verb === 'remote-offer') {
+      const id = str(header.viewerId, 64)
+      if (!id) return { ok: false, code: 'bad-request', sentence: 'bad request' }
+      const r = await s.remoteOffer(id)
+      return r.ok ? r : pairRefuse(r.refuse)
+    }
+    if (verb === 'remote-reveal') {
+      const r = await s.remoteReveal(String(header.pairingId ?? ''))
+      return r.ok ? r : pairRefuse(r.refuse)
+    }
+    if (verb === 'mailbox-sync') return { ok: true, ...(await s.syncMailbox()) }
     if (verb === 'untrust') {
       const id = str(header.machineId, 64)
       if (!id) return { ok: false, code: 'bad-request', sentence: 'bad request' }
@@ -390,7 +564,7 @@ export async function handleTunnelOp(header: Record<string, unknown>, stepUp?: S
     if (verb === 'pair-cancel') return { ok: true, cancelled: s.pairings.cancel(String(header.pairingId ?? '')) }
     if (verb === 'pair-confirm') {
       const r = await s.confirmPairing(String(header.pairingId ?? ''), header.digits, () => (stepUp ? stepUp(header) : Promise.resolve({ ok: false as const, code: 'refused', sentence: 'The vault service cannot ask for your confirmation here.' })))
-      if (r.ok) return { ok: true, kind: r.kind, id: r.id, sealedFor: r.sealed.map((x) => x.to), sealed: r.sealed }
+      if (r.ok) return { ok: true, kind: r.kind, id: r.id, sealedFor: r.sealed.map((x) => x.to), sealed: r.sealed, ...(r.delivery ? { delivery: r.delivery } : {}) }
       if (r.refuse === 'stepup') return { ok: false, code: r.gate?.code ?? 'refused', sentence: r.gate?.sentence ?? 'The vault did not confirm.' }
       return pairRefuse(r.refuse)
     }

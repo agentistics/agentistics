@@ -493,8 +493,8 @@ export const AGENT_TOOL_POLICY: Record<AgentToolName, AgentToolPolicy> = {
     reason: 'removes a viewer: it only NARROWS who reaches this computer; approving it again is the person\'s own pairing',
   },
   agentistics_remote_viewer_pair: {
-    ...TASKS, risk: 'W', routes: ['POST /api/remote-viewers/pair', 'POST /api/remote-viewers/pair/reveal', 'POST /api/remote-viewers/pair/cancel'],
-    reason: 'opens, checks or drops a pairing held in memory for 10 minutes; it approves nothing — the confirm is a NEVER route, the person\'s own',
+    ...TASKS, risk: 'W', routes: ['POST /api/remote-viewers/pair', 'POST /api/remote-viewers/pair/reveal', 'POST /api/remote-viewers/pair/cancel', 'GET /api/remote-viewers/pending', 'POST /api/remote-viewers/pending/offer', 'POST /api/remote-viewers/pending/reveal'],
+    reason: 'opens, checks or drops a pairing held in memory for 10 minutes (also one carried by the Cloud: it answers the device\'s nonce and reads its reveal); it approves nothing — the confirm is a NEVER route, the person\'s own',
   },
   // ------------------------------------------------------------------ Experimental flows (read-only host operations)
   agentistics_flow_run: { ...DATA, capability: 'localShell', host: true, risk: 'R', routes: ['POST /api/flows/run'], reason: 'runs only the built-in deterministic flow gates; it deletes nothing' },

@@ -9,6 +9,10 @@
  *   POST /api/remote-viewers/pair/reveal     {pairingId, nonce}
  *   POST /api/remote-viewers/pair/confirm    {pairingId, digits}   + the vault's step-up (`cloud-viewer-approve`)
  *   POST /api/remote-viewers/pair/cancel     {pairingId}
+ *   GET  /api/remote-viewers/pending         (1.24) the person's devices waiting in the Cloud (fingerprints, states)
+ *   POST /api/remote-viewers/pending/offer   {viewerId}  answer its attempt through the Cloud (§5.1 step 2)
+ *   POST /api/remote-viewers/pending/reveal  {pairingId} re-read the attempt; check nonceV against the commitment
+ *   POST /api/remote-viewers/mailbox/sync    read the sealed mailbox now (§5.2)
  *
  * Host power (capability-guard `localShell`) and THIS computer only: a request from another address, through a
  * proxy, or with a foreign Origin is refused. The confirm's step-up is the person's own proof; an agent driving
@@ -51,6 +55,7 @@ export async function handleRemoteViewersRoute(req: Request, url: URL, env: { co
   const ask = (verb: string, extra: Record<string, unknown> = {}) => deps.ask({ op: 'cloud-tunnel', verb, ...extra })
 
   if (path === REMOTE_VIEWERS_PREFIX && req.method === 'GET') return reply(await ask('viewers'))
+  if (path === `${REMOTE_VIEWERS_PREFIX}/pending` && req.method === 'GET') return reply(await ask('remote-pending'))
   if (req.method !== 'POST') return send({ ok: false, code: 'not_found' }, 404)
   const parsed = await readJsonLimited<Record<string, unknown>>(req, MAX_BODY)
   if (!parsed.ok || !parsed.value || typeof parsed.value !== 'object' || Array.isArray(parsed.value)) return send({ ok: false, code: 'bad-request' }, 400)
@@ -62,6 +67,9 @@ export async function handleRemoteViewersRoute(req: Request, url: URL, env: { co
     case `${REMOTE_VIEWERS_PREFIX}/pair`: return reply(await ask('pair-begin', { request: b.request }))
     case `${REMOTE_VIEWERS_PREFIX}/pair/reveal`: return reply(await ask('pair-reveal', { pairingId: s(b.pairingId, 64), nonce: s(b.nonce, 64) }))
     case `${REMOTE_VIEWERS_PREFIX}/pair/cancel`: return reply(await ask('pair-cancel', { pairingId: s(b.pairingId, 64) }))
+    case `${REMOTE_VIEWERS_PREFIX}/pending/offer`: return reply(await ask('remote-offer', { viewerId: s(b.viewerId, 64) }))
+    case `${REMOTE_VIEWERS_PREFIX}/pending/reveal`: return reply(await ask('remote-reveal', { pairingId: s(b.pairingId, 64) }))
+    case `${REMOTE_VIEWERS_PREFIX}/mailbox/sync`: return reply(await ask('mailbox-sync'))
     case `${REMOTE_VIEWERS_PREFIX}/pair/confirm`: {
       const header = { verb: 'pair-confirm', pairingId: s(b.pairingId, 64), digits: s(b.digits, 16) }
       return reply((await deps.confirmHere(header, req, env.peer)) ?? (await deps.ask({ op: 'cloud-tunnel', ...header })))

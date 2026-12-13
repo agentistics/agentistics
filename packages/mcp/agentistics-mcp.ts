@@ -1517,10 +1517,10 @@ const TOOLS: Tool[] = [
   {
     name: "agentistics_remote_viewer_pair",
     description:
-      "Start approving a new remote viewer (or another of the person's machines) with the six-digit comparison. `action: begin` (request: {kind viewer|machine, id, userId, publicKey, commitment, label}) answers this computer's key and nonce for the other device; `reveal` (pairingId, nonce) checks the other device's commitment; `cancel` (pairingId). APPROVING is the person's own: they type the six digits the other device shows with `agentop cloud viewers confirm <pairingId> <digits>` and confirm with the vault — an assistant cannot do it. / Começa a aprovação com o código de 6 dígitos; quem confirma é a pessoa.",
+      "Start approving a new remote viewer (or another of the person's machines) with the six-digit comparison. `action: begin` (request: {kind viewer|machine, id, userId, publicKey, commitment, label}) answers this computer's key and nonce for the other device; `reveal` (pairingId, nonce) checks the other device's commitment; `cancel` (pairingId). Through the Cloud (contract 1.24): `pending` lists the person's devices waiting for approval; `offer` (viewerId) answers one's request with this computer's nonce; `remote-reveal` (pairingId) re-reads it and checks the revealed nonce against its commitment. APPROVING is the person's own: they type the six digits the other device shows with `agentop cloud viewers confirm <pairingId> <digits>` and confirm with the vault — an assistant cannot do it. / Começa a aprovação com o código de 6 dígitos; quem confirma é a pessoa.",
     inputSchema: { type: "object", properties: {
-      action: { type: "string", enum: ["begin", "reveal", "cancel"] },
-      request: { type: "object" }, pairingId: { type: "string" }, nonce: { type: "string" },
+      action: { type: "string", enum: ["begin", "reveal", "cancel", "pending", "offer", "remote-reveal"] },
+      request: { type: "object" }, pairingId: { type: "string" }, nonce: { type: "string" }, viewerId: { type: "string" },
     }, required: ["action"] },
   },
   {
@@ -2606,7 +2606,10 @@ async function callTool(
         const id = { pairingId: String(a.pairingId ?? "") };
         if (a.action === "begin") return text(await apiSend("POST", "/api/remote-viewers/pair", { request: a.request }));
         if (a.action === "reveal") return text(await apiSend("POST", "/api/remote-viewers/pair/reveal", { ...id, nonce: String(a.nonce ?? "") }));
-        if (a.action !== "cancel") throw new Error("action must be begin, reveal or cancel");
+        if (a.action === "pending") return text(await apiGet("/api/remote-viewers/pending"));
+        if (a.action === "offer") return text(await apiSend("POST", "/api/remote-viewers/pending/offer", { viewerId: String(a.viewerId ?? "") }));
+        if (a.action === "remote-reveal") return text(await apiSend("POST", "/api/remote-viewers/pending/reveal", id));
+        if (a.action !== "cancel") throw new Error("action must be begin, reveal, cancel, pending, offer or remote-reveal");
         return text(await apiSend("POST", "/api/remote-viewers/pair/cancel", id));
       }
       case "agentistics_browser_status": {

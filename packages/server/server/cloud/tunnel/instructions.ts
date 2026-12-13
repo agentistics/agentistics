@@ -23,19 +23,22 @@ import { ID, type ViewerStore } from './viewers'
 export interface ApproveInstruction { t: 'viewer.approve'; viewerId: string; userId: string; envelopeKey: string; at: string; label?: string }
 export interface RevokeInstruction { t: 'viewer.revoke'; viewerId: string; userId: string; at: string }
 export type Instruction = ApproveInstruction | RevokeInstruction
+/** §5.3: the whole set of machines T trusts at `at`, sealed by T to the new viewer V (a newer `at` replaces it). */
+export interface PinsInstruction { t: 'viewer.pins'; viewerId: string; userId: string; machines: { machineId: string; envelopeKey: string; label?: string }[]; at: string }
 
 export interface InstructionIdentity { machineId: string; workspaceId: string; envelopePublicKey: string; envelopePrivateKey: string }
 
-export type ApplyRefusal = 'malformed' | 'unknown_sender' | 'not_trusted' | 'stale' | 'wrong_person' | 'revoked' | 'owner_unknown'
+/** `unsupported_type`: `viewer.pins` (addressed to a viewer, never to a machine) or `backupkey.share` (not in 1.x, §5.3). */
+export type ApplyRefusal = 'malformed' | 'unknown_sender' | 'not_trusted' | 'stale' | 'wrong_person' | 'revoked' | 'owner_unknown' | 'unsupported_type'
 export type ApplyResult =
-  | { ok: true; t: Instruction['t']; viewerId: string; outcome: 'added' | 'replaced' | 'unchanged' | 'removed' | 'already_removed' }
+  | { ok: true; t: Instruction['t']; viewerId: string; outcome: 'added' | 'replaced' | 'unchanged' | 'removed' | 'already_removed' | 'superseded' }
   | { ok: false; refuse: ApplyRefusal }
 
 const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
 const isoMs = (v: unknown) => (typeof v === 'string' && v.length <= 40 ? Date.parse(v) : NaN)
 
 /** Seal one instruction from this machine (T) to one recipient it trusts. */
-export function sealInstruction(backend: EnvelopeBackend, me: InstructionIdentity, to: { id: string; publicKey: string }, instr: Instruction): Promise<SealedEnvelope> {
+export function sealInstruction(backend: EnvelopeBackend, me: InstructionIdentity, to: { id: string; publicKey: string }, instr: Instruction | PinsInstruction): Promise<SealedEnvelope> {
   return seal(backend, {
     plaintext: JSON.stringify(instr),
     senderMachineId: me.machineId, senderPrivateKey: me.envelopePrivateKey, senderPublicKey: me.envelopePublicKey,
@@ -54,10 +57,14 @@ export async function sealForTrustedMachines(backend: EnvelopeBackend, me: Instr
   return out
 }
 
-function readInstruction(text: string, senderUserId: string, createdAt: string): Instruction | null {
+/** Types a machine knows of but never applies (§5.3): answered `unsupported_type`, still acknowledged. */
+const NOT_FOR_A_MACHINE = new Set(['viewer.pins', 'backupkey.share'])
+
+function readInstruction(text: string, senderUserId: string, createdAt: string): Instruction | 'unsupported_type' | null {
   let v: unknown
   try { v = JSON.parse(text) } catch { return null }
   if (!isObj(v)) return null
+  if (typeof v.t === 'string' && NOT_FOR_A_MACHINE.has(v.t)) return 'unsupported_type'
   // Contract-today revoke has only viewerId. Defaults come from the authenticated envelope/pin,
   // never from Cloud metadata. Explicit (including null/invalid) fields must still validate.
   if (v.t === 'viewer.revoke') {
@@ -107,6 +114,7 @@ export async function applyInstruction(deps: {
   if (!opened.ok) return no(opened.reason === 'stale' ? 'stale' : 'not_trusted')
   const instr = readInstruction(opened.plaintext, sender.userId, env.createdAt)
   if (!instr) return no('malformed')
+  if (instr === 'unsupported_type') return no('unsupported_type')
 
   // 3. Whose: the sender's person, and this machine's owner.
   if (instr.userId !== sender.userId || instr.userId !== deps.ownerUserId) return no('wrong_person')
@@ -119,9 +127,10 @@ export async function applyInstruction(deps: {
   const tomb = await deps.viewers.tombstone(instr.viewerId)
   const existing = await deps.viewers.get(instr.viewerId)
   if (instr.t === 'viewer.revoke') {
-    const had = await deps.viewers.remove(instr.viewerId, instr.at)
-    if (had) await deps.onRemoved?.(instr.viewerId)
-    return { ok: true, t: instr.t, viewerId: instr.viewerId, outcome: had ? 'removed' : 'already_removed' }
+    // `superseded`: the viewer was approved again AFTER this revoke's `at` (an old revoke replayed): it stays.
+    const r = await deps.viewers.revoke(instr.viewerId, instr.at)
+    if (r === 'removed') await deps.onRemoved?.(instr.viewerId)
+    return { ok: true, t: instr.t, viewerId: instr.viewerId, outcome: r === 'removed' ? 'removed' : r === 'superseded' ? 'superseded' : 'already_removed' }
   }
   if (tomb && Date.parse(tomb.at) >= at) return no('revoked')
   if (existing?.sourceAt && Date.parse(existing.sourceAt) >= at) return { ok: true, t: instr.t, viewerId: instr.viewerId, outcome: 'unchanged' }

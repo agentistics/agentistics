@@ -11,7 +11,7 @@
  * status class. Response types below list what v1.5.0 sends; a MINOR may add fields.
  */
 
-export const CONTRACT_VERSION = '1.23.1'
+export const CONTRACT_VERSION = '1.24.0'
 
 // ── pairing and tokens ──────────────────────────────────────────────────────────────────────
 
@@ -111,6 +111,12 @@ export const PATHS = {
   personToken: '/v1/machine/person-token',
   /** (1.21) The shared keys this machine refused itself, for the organization's Audit. */
   machineAudit: '/v1/machine/audit',
+  /** (1.24) Viewer approval (02-tunnel.md §5.1–§5.2): the comparison's carriage and the sealed mailbox. */
+  machineViewers: '/v1/machine/viewers',
+  viewerPairingOffer: '/v1/machine/viewers/{viewerId}/pairing/offer',
+  viewerPairing: '/v1/machine/viewers/{viewerId}/pairing',
+  mailbox: '/v1/machine/mailbox',
+  mailboxAck: '/v1/machine/mailbox/ack',
 } as const
 
 /** (1.17 – 1.19) The shared vault's constants; the HPKE and AAD code is `@agentistics/vault` hpke.ts. */
@@ -299,6 +305,84 @@ export const BOARD = {
   conflictKeepDays: 30,
   rateLimits: { opsPerMinute: 60, pullsPerMinute: 120 },
 } as const
+
+/**
+ * (1.24, tunnel 1.3.0) Viewer approval, mirror of `x-agentistics-constants.viewerApproval` (02-tunnel.md §5). The Cloud
+ * carries the comparison's public values and relays sealed instructions; it never opens an envelope and never adds a
+ * viewer. A machine adds one only from an envelope it opens against a key it already pins.
+ */
+export const VIEWER_APPROVAL = {
+  viewersPath: PATHS.machineViewers,
+  offerPath: PATHS.viewerPairingOffer,
+  pairingPath: PATHS.viewerPairing,
+  mailboxPath: PATHS.mailbox,
+  mailboxAckPath: PATHS.mailboxAck,
+  sasLabel: 'agentistics-sas-v1',
+  commitmentPattern: '^[0-9a-f]{64}$',
+  noncePattern: '^[A-Za-z0-9+/]{21}[AQgw]==$',
+  attemptPattern: '^[A-Za-z0-9_-]{16,64}$',
+  deviceIdPattern: '^[A-Za-z0-9_-]{1,64}$',
+  pairingTtlS: 600,
+  mailboxTypes: ['viewer.approve', 'viewer.revoke', 'viewer.pins'],
+  reservedTypes: ['backupkey.share'],
+  mailboxTtlS: 604800,
+  maxItemsPerPost: 8,
+  maxEnvelopeBytes: 16384,
+  maxBodyBytes: 196608,
+  maxHeldPerRecipient: 256,
+  pageSize: 100,
+  maxAckIds: 100,
+  envelopeVersion: 2,
+  instanceIdPrefix: 'agentistics-cloud:',
+  errors: ['viewer_not_found', 'recipient_not_found', 'no_pairing', 'attempt_changed', 'pairing_taken', 'self_pairing', 'pairing_incomplete', 'viewer_revoked', 'envelope_mismatch', 'unsupported_type', 'mailbox_full', 'flow_disabled'],
+  rateLimits: { perPersonPer15Min: 600 },
+} as const
+
+export type MailboxType = (typeof VIEWER_APPROVAL.mailboxTypes)[number]
+export type DeviceKind = 'machine' | 'viewer'
+export interface DeviceRef { kind: DeviceKind; id: string }
+
+/** (1.24) envelope-crypto v2 as sealed; the Cloud reads the clear header only. */
+export interface SealedEnvelopeWire {
+  v: 2
+  senderMachineId: string
+  recipientMachineId: string
+  senderPublicKey: string
+  ephemeralPublicKey: string
+  instanceId: string
+  iv: string
+  ciphertext: string
+  tag: string
+  createdAt: string
+}
+
+/** (1.24) `ViewerPairing`: the live attempt for one pending viewer. */
+export interface ViewerPairingWire {
+  viewerId: string
+  attempt: string
+  commitment: string
+  approver: { kind: DeviceKind; id: string; publicKey: string; label: string | null } | null
+  nonceT: string | null
+  nonceV: string | null
+  startedAt: string
+  expiresAt: string
+}
+
+/** (1.24) `GET /v1/machine/viewers`. */
+export interface MachineViewersResponse {
+  userId: string
+  viewers: { viewerId: string; label: string; publicKey: string; fingerprint: string; status: 'pending' | 'approved'; createdAt: string; pairing: ViewerPairingWire | null }[]
+  machines: { machineId: string; name: string; envelopeKey: string; envelopeFingerprint: string; remoteAccess: boolean }[]
+}
+
+export interface PairingOfferRequest { attempt: string; nonce: string }
+export interface MailboxPostItem { to: DeviceRef; t: MailboxType; subject: string; envelope: SealedEnvelopeWire }
+export interface MailboxPostRequest { items: MailboxPostItem[] }
+export interface MailboxPostResponse { accepted: number; duplicates: number }
+export interface MailboxItem { id: string; from: DeviceRef; t: MailboxType; subject: string; envelope: SealedEnvelopeWire; createdAt: string }
+export interface MailboxPage { items: MailboxItem[]; more: boolean }
+export interface MailboxAckRequest { ids: string[] }
+export interface MailboxAckResponse { removed: number }
 
 /** (1.23, tunnel 1.2.0) Frames of the tunnel a machine receives beyond the relay's own. */
 export const TUNNEL_FRAMES = {

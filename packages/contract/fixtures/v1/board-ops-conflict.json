@@ -1,5 +1,5 @@
 {
-  "contract": "1.23.1",
+  "contract": "1.24.0",
   "description": "(1.23) Concurrent edits: a field written later by another edit is kept, the older one is lost (merged / stale); a resent batch answers the same.",
   "flows": {
     "metrics": true,

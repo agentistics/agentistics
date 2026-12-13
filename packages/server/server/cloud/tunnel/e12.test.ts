@@ -212,7 +212,8 @@ describe('§5 step 5: a sealed viewer.approve from a trusted device', () => {
     const rev = await send({ t: 'viewer.revoke', viewerId: 'v-1', userId: OWNER, at: at(-2000) })
     await apply(await send(approve('v-1', t.identity.envelopePublicKey, { at: at(-3000) })))
     await apply(await send(approve('v-1', t.identity.envelopePublicKey, { at: at(-1000) })))
-    expect(await apply(rev)).toMatchObject({ ok: true, outcome: 'already_removed' })
+    // r3: an ignored old revoke says so (`superseded`), never `already_removed` while the viewer stays approved.
+    expect(await apply(rev)).toMatchObject({ ok: true, outcome: 'superseded' })
     expect(await m1.viewers.get('v-1')).not.toBeNull()
     expect(removed).toEqual([])
     // Local re-approval is also newer than this replay.
