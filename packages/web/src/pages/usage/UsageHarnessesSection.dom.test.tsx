@@ -30,7 +30,7 @@ beforeAll(async () => {
   window.matchMedia = (() => ({ matches: false, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia
   ;(globalThis as { EventSource?: unknown }).EventSource = class { addEventListener() {} removeEventListener() {} close() {} }
   // The progress loader animates through the Web Animations API; happy-dom rejects a cancelled one on unmount.
-  ;(Element.prototype as unknown as { animate: unknown }).animate = undefined
+  ;Object.defineProperty(Element.prototype, 'animate', { value: undefined, configurable: true, writable: true })
   ;({ createRoot } = await import('react-dom/client'))
   Router = await import('react-router-dom')
   Billing = await import('../settings/BillingSettings')

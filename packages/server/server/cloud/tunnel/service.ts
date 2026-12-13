@@ -47,6 +47,8 @@ export interface SupervisorDeps {
   stream: StreamSource
   agent: string
   /** Where D3's `session.open` is carried out. Absent = this build cannot open sessions from afar (reported honestly). */
+  /** The board sync's wake-up (`board.changed {rev}`, 05-board-sync §3.3). */
+  onBoardChanged?: (rev: number) => void
   openSession?: (req: SessionOpenRequest, viewer: { viewerId: string; label: string }) => Promise<SessionOpenOutcome>
   remoteSessions?: () => boolean | Promise<boolean>
   capacity?: () => CapacityInput | Promise<CapacityInput | null>
@@ -145,6 +147,7 @@ export class TunnelSupervisor {
         agent: this.d.agent,
         ...(this.d.now ? { now: this.d.now } : {}),
         ...(this.d.backoff ? { backoff: this.d.backoff } : {}),
+        ...(this.d.onBoardChanged ? { onBoardChanged: this.d.onBoardChanged } : {}),
         onUnauthorized: async () => false,
       })
       this.client = client

@@ -12,6 +12,8 @@ export type CloudTunnelDeps = {
   store: SupervisorDeps['store']
   readRemoteAccess: () => Promise<boolean>
   setRemoteAccess: (on: boolean) => Promise<void>
+  /** `board.changed {rev}`: wakes the board sync loop (U8, 05-board-sync §3.3). */
+  onBoardChanged?: (rev: number) => void
 }
 
 export function startCloudTunnel(deps: CloudTunnelDeps, log: (line: string) => void = console.log): void {
@@ -27,6 +29,7 @@ export function startCloudTunnel(deps: CloudTunnelDeps, log: (line: string) => v
       local: loopbackApi(base),
       stream: loopbackStream(base),
       agent: `agentop/${version}`,
+      ...(deps.onBoardChanged ? { onBoardChanged: deps.onBoardChanged } : {}),
     })
     installTunnelSupervisor(s)
     s.start()

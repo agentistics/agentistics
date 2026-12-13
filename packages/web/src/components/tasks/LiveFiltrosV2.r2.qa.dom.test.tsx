@@ -46,7 +46,7 @@ beforeAll(async () => {
   // The real screen opens the app's push channels; nothing here is about them.
   ;(globalThis as unknown as { EventSource: unknown }).EventSource = class { readyState = 1; onopen = null; onerror = null; onmessage = null; addEventListener() {} removeEventListener() {} close() {} }
   // happy-dom rejects a cancelled animation with an unhandled AbortError, and the loader cancels its own on the way out (no `animate`: it skips them).
-  ;(Element.prototype as unknown as { animate: unknown }).animate = undefined
+  ;Object.defineProperty(Element.prototype, 'animate', { value: undefined, configurable: true, writable: true })
   createRoot = (await import('react-dom/client')).createRoot
   Router = (await import('react-router-dom')).MemoryRouter
   const m = await import('./LiveDelivery')

@@ -16,7 +16,7 @@ beforeAll(async () => {
   originalActEnvironment = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT
   GlobalRegistrator.register({ width: 1280, height: 800 })
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
-  Object.defineProperty(Element.prototype, 'animate', { value: undefined, configurable: true })
+  Object.defineProperty(Element.prototype, 'animate', { value: undefined, configurable: true, writable: true })
   createRoot = (await import('react-dom/client')).createRoot
   ;({ SessionLine, TITLE_ONE_LINE_CLASS } = await import('./SessionLine'))
 })

@@ -42,6 +42,7 @@ export const RELEASES: Record<string, ReleaseNotes> = {
       },
     ],
   },
+  '2.261.0': { features: [], fixes: [], internal: true },
   '2.260.0': {
     features: [],
     fixes: [{
