@@ -25,6 +25,7 @@ import { BandOverflowMenu, type BandOverflowEntry } from '../components/sessions
 import type { AppContext } from '../lib/app-context'
 import { useIsMobile } from '../hooks/useIsMobile'
 import { Err, card, overlay } from '../components/dialogStyles'
+import { ensureVaultOpen } from '../components/vault/VaultUnlockHost'
 import { loadVault, vaultPost, type Reply, type VaultItem } from '../lib/vaultApi'
 import { itemStateKey, kindKey, orderItems, reasonKey, vt } from '../lib/vaultText'
 
@@ -54,6 +55,8 @@ import { VaultFlowHost, useVaultControls } from './vault/useVaultControls'
 import { DevicesArea, MethodsArea, SettingsArea, type Gated } from './vault/VaultAreas'
 import { AreaHead, InfoBlocks, LearnMore, Pill, Rows, Sheet, TextButton, TextField, VaultRow, hotBtn, iconBtn, pageBtn } from './vault/vaultUi'
 import { useEscapeOwner } from '../lib/overlayStack'
+import { LockedPlaces, NewRemoteButton, OrgGroupsLink, PlaceFilterField, RemoteRows, RotateNotice, useVaultPlaces, type VaultPlaces } from './vault/VaultPlaces'
+import { filterRemote, remoteRowsShown, type PlaceFilter } from '../lib/vaultPlaces'
 
 type Lang = 'en' | 'pt'
 type State = { kind: 'loading' } | { kind: 'locked' } | { kind: 'code'; error: string | null } | { kind: 'ready' } | { kind: 'failed' }
@@ -135,7 +138,13 @@ export default function VaultPage() {
   const personal = usePersonalVault()
   const { state, setState, busyHello, codeAsk, mobile, setMobile, lockedPhone, isPhone, host, gated, load } = personal
   const c = useVaultControls(lang)
+  // COFRE.M3: the organization and workspace places. `none` (no Cloud login) renders nothing anywhere.
+  const places = useVaultPlaces()
   useEffect(() => { if (state.kind === 'ready') wasReady.current = true }, [state.kind])
+  // The Cloud login is sealed by the personal vault: what the places answer depends on it being open, so every change
+  // between locked and open reads them again (a list from before the lock is never kept on screen).
+  const placesReload = places.reload
+  useEffect(() => { if (state.kind === 'ready' || state.kind === 'locked') void placesReload() }, [state.kind, placesReload])
   // The controls poll the service: when it reports the vault no longer open (auto-lock), the page follows.
   const serviceState = c.view?.state
   useEffect(() => { if (state.kind === 'ready' && serviceState && serviceState !== 'open') void load() }, [serviceState]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -175,6 +184,7 @@ export default function VaultPage() {
             <button type="button" onClick={() => window.location.reload()} style={dialogButtonStyle('secondary', isMobile)}>{t('phoneReload')}</button>
           </div>
         )}
+        {places.view.state !== 'none' && <LockedPlaces lang={lang} isMobile={isMobile} places={places} onFlash={flash} onUnlock={() => { void ensureVaultOpen().then(ok => { if (ok) void load() }) }} />}
         <VaultFlowHost c={c} lang={lang} isMobile={isMobile} onChanged={() => { void load() }} />
       </div>
     )
@@ -214,7 +224,8 @@ export default function VaultPage() {
       {busyHello && <div role="status" aria-live="polite" style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, fontWeight: 600, marginBottom: 10 }}><AgentisticsLoader size={14} /> {t('confirmHello')}</div>}
       {toast && <div role="status" style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 10 }}>{toast}</div>}
 
-      {tab === 'secrets' && <SecretsArea lang={lang} isMobile={isMobile} personal={personal} pending={(view?.items ?? []).filter(i => i.state === 'pending').length} onFlash={flash} />}
+      {tab === 'secrets' && <SecretsArea lang={lang} isMobile={isMobile} personal={personal} pending={(view?.items ?? []).filter(i => i.state === 'pending').length} onFlash={flash}
+        places={places.view.state === 'none' ? undefined : places} />}
       {tab === 'methods' && <MethodsArea lang={lang} isMobile={isMobile} c={c} mobile={mobile} isPhone={isPhone} onGoDevices={() => pickTab('devices')} />}
       {tab === 'devices' && <DevicesArea lang={lang} isMobile={isMobile} mobile={mobile} isPhone={isPhone} host={host} gated={gated} onChanged={refreshMobile} />}
       {tab === 'settings' && <SettingsArea lang={lang} isMobile={isMobile} c={c} isPhone={isPhone} gated={gated} onFlash={flash} />}
@@ -227,8 +238,10 @@ export default function VaultPage() {
 // ── Segredos ─────────────────────────────────────────────────────────────────────────────────
 
 /** ONE list: the person's secrets (paged, filtered) and, under them, the ones Agentistics keeps for itself. */
-export function SecretsArea({ lang, isMobile, personal, pending, onFlash }: {
+export function SecretsArea({ lang, isMobile, personal, pending, onFlash, places }: {
   lang: Lang; isMobile: boolean; personal: ReturnType<typeof usePersonalVault>; pending: number; onFlash: (s: string) => void
+  /** COFRE.M3: present ONLY with a Cloud login; absent, the area renders exactly as before. */
+  places?: VaultPlaces
 }) {
   const t = (k: PKey, v?: Record<string, string | number>) => pt_(k, lang, v)
   const { items, setItems, groups, setGroups, systemItems, gated, load } = personal
@@ -248,6 +261,14 @@ export function SecretsArea({ lang, isMobile, personal, pending, onFlash }: {
   const [sel, setSel] = useState<Selection>(NO_SELECTION)
   const [confirmBatch, setConfirmBatch] = useState(false)
   const [batchBusy, setBatchBusy] = useState(false)
+  const [place, setPlace] = useState<PlaceFilter>('all')
+  // A remote place hides the personal rows (and their personal-only controls); 'personal' hides the remote ones.
+  const remotePlace = places && (place === 'ws' || place === 'org') ? place : null
+  const showPersonal = !remotePlace
+  // The personal Tipo and Grupo filters narrow the PERSONAL secrets: an organization or workspace key has neither
+  // (its kind is not the personal list's, its groups are the organization's). So, like the system secrets, the remote
+  // rows leave the list while one of them is on — with the place set to Org/WS those two controls are not drawn at all.
+  const remoteShown = places ? remoteRowsShown(places.view.keys, { place, q: filter.q, trash: filter.trash, kind: filter.kind, groupId: filter.groupId }) : []
 
   // Reactive search: every keystroke, debounced 120 ms; page back to 1 whenever the filter changes.
   useEffect(() => { const id = setTimeout(() => setFilter(f => ({ ...f, q: qLive })), 120); return () => clearTimeout(id) }, [qLive])
@@ -295,14 +316,15 @@ export function SecretsArea({ lang, isMobile, personal, pending, onFlash }: {
     <section data-vault-area="secrets">
       <AreaHead title={t('tab_secrets')} desc={t('area_secrets_d')} isMobile={isMobile} actions={(
         <>
-          {!filter.trash && mineCount > 0 && (
+          {remotePlace && places && <NewRemoteButton lang={lang} isMobile={isMobile} place={remotePlace} places={places} onFlash={onFlash} grow={grow} />}
+          {showPersonal && !filter.trash && mineCount > 0 && (
             <button type="button" style={{ ...btn, ...grow, ...(sel.on ? { color: 'var(--anthropic-orange)', border: '1px solid var(--anthropic-orange)', background: 'var(--anthropic-orange-dim)' } : null) }}
               onClick={() => setSel(toggleMode)} aria-pressed={sel.on} title={t('selectModeTitle')} data-vault-select>
               <CheckSquare size={14} /> {t('selectMode')}{sel.on && selected.length > 0 ? ` · ${selected.length}` : ''}
             </button>
           )}
-          <button type="button" style={{ ...btn, ...grow }} onClick={() => setDialog({ item: null, tab: 'import' })}><FileUp size={14} /> {t('importShort')}</button>
-          <button type="button" style={{ ...hotBtn(isMobile), ...grow }} onClick={() => setDialog({ item: null, tab: 'create' })}><Plus size={14} /> {t('new')}</button>
+          {showPersonal && <button type="button" style={{ ...btn, ...grow }} onClick={() => setDialog({ item: null, tab: 'import' })}><FileUp size={14} /> {t('importShort')}</button>}
+          {showPersonal && <button type="button" style={{ ...hotBtn(isMobile), ...grow }} onClick={() => setDialog({ item: null, tab: 'create' })}><Plus size={14} /> {t('new')}</button>}
         </>
       )} />
 
@@ -311,8 +333,10 @@ export function SecretsArea({ lang, isMobile, personal, pending, onFlash }: {
           <VaultRow data="pending" isMobile={isMobile} title={`${vt('pendingTitle', lang)} · ${pending}`} desc={vt('pendingBody', lang)} status={<Pill tone="warn" text={String(pending)} />} />
         </div>
       )}
+      {places && <RotateNotice lang={lang} isMobile={isMobile} places={places} onFlash={onFlash} />}
 
-      <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr 1fr' : 'minmax(0, 1fr) 160px 160px', gap: 8, marginBottom: 12 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr 1fr' : places ? '160px minmax(0, 1fr) 160px 160px' : 'minmax(0, 1fr) 160px 160px', gap: 8, marginBottom: 12 }}>
+        {places && <div style={{ gridColumn: isMobile ? '1 / -1' : undefined, minWidth: 0 }}><PlaceFilterField lang={lang} value={place} onChange={setPlace} /></div>}
         <div style={{ gridColumn: isMobile ? '1 / -1' : undefined, minWidth: 0 }}>
           <Field label={t('f_search')}>
             <div style={{ position: 'relative' }}>
@@ -322,18 +346,18 @@ export function SecretsArea({ lang, isMobile, personal, pending, onFlash }: {
             </div>
           </Field>
         </div>
-        <div style={{ minWidth: 0 }}>
+        {showPersonal && <div style={{ minWidth: 0 }}>
           <Field label={t('f_kind')}>
             <Select value={filter.kind} onChange={v => setFilter(f => ({ ...f, kind: v as PersonalFilter['kind'] }))}
               options={[{ value: 'all', label: t('allKinds') }, ...PERSONAL_KINDS.map(k => ({ value: k as string, label: kindLabel(k) })), ...types.map(ty => ({ value: ty.id, label: ty.name }))]} />
           </Field>
-        </div>
-        <div style={{ minWidth: 0 }}>
+        </div>}
+        {showPersonal && <div style={{ minWidth: 0 }}>
           <Field label={t('f_group')}>
             <Select value={filter.groupId} onChange={v => setFilter(f => ({ ...f, groupId: v }))}
               options={[{ value: 'all', label: t('allGroups') }, { value: 'none', label: t('noGroup') }, ...groups.map(g => ({ value: g.id, label: g.name }))]} />
           </Field>
-        </div>
+        </div>}
       </div>
       {filter.trash && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: 12, color: 'var(--text-secondary)', marginBottom: 10 }}>
@@ -358,17 +382,18 @@ export function SecretsArea({ lang, isMobile, personal, pending, onFlash }: {
       )}
 
       {moveResult && <div role="status" data-vault-move-result style={{ fontSize: 13, marginBottom: 12, overflowWrap: 'anywhere' }}>{moveResult}</div>}
-      {rows.length === 0 && sysShown.length === 0
-        ? <div style={{ fontSize: 13, color: 'var(--text-tertiary)', padding: '18px 0' }}>{items.length === 0 && systemItems.length === 0 ? t('empty') : t('noMatch')}</div>
+      {(showPersonal ? rows.length + sysShown.length : 0) + remoteShown.length === 0
+        ? <div style={{ fontSize: 13, color: 'var(--text-tertiary)', padding: '18px 0' }}>{remotePlace ? t('remoteNone') : items.length === 0 && systemItems.length === 0 ? t('empty') : t('noMatch')}</div>
         : (
           <Rows>
-            {rows.map(m => (
+            {showPersonal && rows.map(m => (
               <SecretRow key={m.id} m={m} lang={lang} isMobile={isMobile} group={groupName(m.groupId)} groups={groups}
                 gated={gated} onChanged={upsert} onRemoved={id => setItems(cur => cur.filter(x => x.id !== id))} onFlash={onFlash}
                 selecting={sel.on && !m.deletedAt} checked={sel.ids.has(m.id)} onTick={() => setSel(cur => toggleRow(cur, m.id))}
                 onEdit={replace => setDialog({ item: m, replace })} onVersions={() => setVersionsOf(m)} onMove={() => setMoving([m])} />
             ))}
-            {paging.end >= shown.length && sysShown.map((i, n) => <SystemSecretRow key={`${i.file}-${n}`} item={i} lang={lang} isMobile={isMobile} onDetails={() => setSysDetails(i)} />)}
+            {showPersonal && paging.end >= shown.length && sysShown.map((i, n) => <SystemSecretRow key={`${i.file}-${n}`} item={i} lang={lang} isMobile={isMobile} onDetails={() => setSysDetails(i)} />)}
+            {places && remoteShown.length > 0 && <RemoteRows lang={lang} isMobile={isMobile} places={places} filter={{ place, q: filter.q, kind: 'all' }} onFlash={onFlash} />}
           </Rows>
         )}
 
@@ -376,6 +401,7 @@ export function SecretsArea({ lang, isMobile, personal, pending, onFlash }: {
         <span>{t('countLine', { n: mineCount + systemItems.length, s: systemItems.length })}</span>
         <span aria-hidden>·</span>
         <TextButton onClick={() => setGroupsOpen(true)}>{t('manageGroups')}</TextButton>
+        {places && places.view.state === 'ready' && <><span aria-hidden>·</span><OrgGroupsLink lang={lang} isMobile={isMobile} places={places} onFlash={onFlash} /></>}
         <span aria-hidden>·</span>
         <TextButton pressed={filter.trash} onClick={() => setFilter(f => ({ ...f, trash: !f.trash }))}>{t('trash')} ({trashCount})</TextButton>
         <span aria-hidden>·</span>

@@ -574,6 +574,7 @@ const RAW_DIR: Record<HarnessId, string> = {
 
 /** Cross-harness data. Always included: a backup without these restores metrics that no filter,
  *  tag, layout or billing basis can interpret. */
+const TASK_BOARD_SOURCE = '.agentistics/tasks.json'
 const ALWAYS: string[] = [
   '.agentistics/tags.json',
   '.agentistics/workflows',
@@ -607,7 +608,7 @@ const ALWAYS: string[] = [
   // claim state and the activity log — every word of it typed by a person or written by an agent
   // working for one, and reproducible from nothing: the sessions it measures survive, but which
   // work they were FOR does not exist anywhere else. Tens of KB.
-  '.agentistics/tasks.json',
+  TASK_BOARD_SOURCE,
   // The session REGISTRY: label, note, task, account and conversation id of every managed session —
   // what a `lost` row is reopened from. Its tmux names die with the machine; the rest does not.
   '.agentistics/managed-sessions.json',
@@ -654,6 +655,17 @@ export interface SourceEntry {
   layer: BackupLayer
   /** null when the entry is cross-harness. */
   harness: HarnessId | null
+  /** The existing task-board source also carries its workspace siblings (§6.3, §11.1). */
+  family?: 'workspace-books'
+}
+
+/** Workspace files are siblings of the already-admitted task source, never a directory walk. */
+export function sourceMatches(source: SourceEntry, rel: string): boolean {
+  if (source.rel === rel) return true
+  if (source.family !== 'workspace-books') return false
+  const slash = rel.lastIndexOf('/')
+  if (rel.slice(0, slash) !== source.rel.slice(0, source.rel.lastIndexOf('/'))) return false
+  return /^tasks\.[A-Za-z0-9_-]{1,64}(?:\.sync|\.local-[A-Za-z0-9-]+)?\.json$/.test(rel.slice(slash + 1))
 }
 
 /** The exclusion rule that covers `rel`, or null. First match wins. */
@@ -695,7 +707,7 @@ export function planSources(input: PlanInput): SourceEntry[] {
 
   if (layers.has('metrics')) {
     for (const h of harnesses) out.push({ rel: `.agentistics/sessions/${h}`, layer: 'metrics', harness: h })
-    for (const rel of ALWAYS) out.push({ rel, layer: 'metrics', harness: null })
+    for (const rel of ALWAYS) out.push({ rel, layer: 'metrics', harness: null, ...(rel === TASK_BOARD_SOURCE ? { family: 'workspace-books' as const } : {}) })
   }
   if (layers.has('archive')) out.push({ rel: '.agentistics/archive', layer: 'archive', harness: null })
   if (layers.has('raw')) {

@@ -22,7 +22,7 @@ import { createReadStream, existsSync, statSync } from 'fs'
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile, unlink } from 'fs/promises'
 import { dirname, join, relative } from 'path'
 import type { HarnessId } from '@agentistics/core'
-import { excludeFor, omittedSecrets, planSources, type BackupLayer, type SourceEntry } from './backup-plan'
+import { excludeFor, omittedSecrets, planSources, sourceMatches, type BackupLayer, type SourceEntry } from './backup-plan'
 import { addBytes, emptySizes, plannedTotal, type BackupSizes } from './backup-size'
 import { encodeManifest, MANIFEST_NAME, type BackupManifest } from './manifest'
 import { recordBackup, type BackupRecord } from './backup-store'
@@ -104,7 +104,19 @@ export async function walkSources(
     addBytes(sizes, src.layer, src.harness, st.size)
   }
 
-  for (const src of sources) await visit(join(homeDir, src.rel), src, true)
+  for (const src of sources) {
+    await visit(join(homeDir, src.rel), src, true)
+    if (!src.family) continue
+    const parent = dirname(src.rel)
+    try {
+      for (const name of await readdir(join(homeDir, parent))) {
+        const rel = `${parent}/${name}`
+        if (rel !== src.rel && sourceMatches(src, rel)) await visit(join(homeDir, rel), src, true)
+      }
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') skipped.push({ rel: parent, reason: 'unreadable', detail: errText(e) })
+    }
+  }
   return { files, sizes, skipped }
 }
 

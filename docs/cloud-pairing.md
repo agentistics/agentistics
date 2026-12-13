@@ -124,6 +124,22 @@ Settings → Cloud, the button at the foot of the side bar and the chip in the t
 
 ## Limits
 
+Board sync remains off by default. Once a workspace board is adopted, task surfaces use
+`tasks.<workspaceId>.json`, including while sync is paused. The active book is checked against the
+sealed pairing credential at startup and by the CLI. Pairing into a different workspace, a revoked
+pairing or a denied board returns task surfaces to `tasks.json`; the previous workspace files stay
+on disk until that workspace is adopted again. They never seed another workspace's adoption.
+
+The adoption baseline is persisted before its full pull. Local edits during that pull are captured
+before each sync write, so they survive a concurrent remote update and enter the outbox. Workspace
+books also keep local-only `boardActors` hints from the existing write door's proven principal
+(session, owner or system flow). The hints survive a restart and never contain a session title or
+credential. An unclassified author is a person without a label. Remote session rows count toward
+task rules but cannot take ownership of a conversation already filed by local fleet or history rows.
+
+The existing "not sent" indication has no new actions in this change. A list or retry interaction
+requires a prototype before implementation.
+
 - **Known limit (accepted for pairing only):** `vault.sock` is open to any process of the same OS user, so such a process can ask the service to
   start a pairing or to log out. A pairing still needs a person to approve it in a browser, but it
   can be approved into someone else's workspace. Nothing is sent to the Cloud yet. **The upload of

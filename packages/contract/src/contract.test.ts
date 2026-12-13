@@ -47,6 +47,9 @@ describe('@agentistics/contract', () => {
     expect(K.vault).toEqual({ ...C.VAULT, hpke: { ...C.VAULT.hpke }, aadFields: [...C.VAULT.aadFields], revokeReasons: [...C.VAULT.revokeReasons] })
     expect(K.personToken).toEqual(JSON.parse(JSON.stringify(C.PERSON_TOKEN)))
     expect(K.audit).toEqual(JSON.parse(JSON.stringify(C.AUDIT)))
+    expect(K.board).toEqual(JSON.parse(JSON.stringify(C.BOARD)))
+    expect(K.tunnelFrames).toEqual(JSON.parse(JSON.stringify(C.TUNNEL_FRAMES)))
+    expect(K.permissions).toEqual(JSON.parse(JSON.stringify(C.PERMISSIONS)))
     const { deviceCodeExpiresInS, pollIntervalS, slowDownIncrementS, accessTokenExpiresInS, refreshIdleDays, userCodeAlphabet, maxFormBytes } = K
     expect({ deviceCodeExpiresInS, pollIntervalS, slowDownIncrementS, accessTokenExpiresInS, refreshIdleDays, userCodeAlphabet, maxFormBytes }).toEqual({ ...C.PAIRING })
     expect(K.machineKinds).toEqual([...C.MACHINE_KINDS])
