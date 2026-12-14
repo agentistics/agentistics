@@ -573,7 +573,7 @@ describe('V1V.8 · approve → pins → channel to each pinned machine → read 
 
     // V opens its pins against the key the six digits confirmed (the approver T): BOTH machines, with their keys.
     const tKey = (await identityOf(T)).envelopePublicKey
-    const opened = await openPins(backend, { viewerId: 'viewer-1', userId: OWNER, workspaceId: WS, publicKey: V.key.publicKey, privateKey: V.key.privateKey, approver: { id: 'machine-t', publicKey: tKey } }, cloud.boxes.get('viewer:viewer-1')![0]!.envelope)
+    const opened = await openPins(backend, { viewerId: 'viewer-1', userId: OWNER, workspaceId: WS, publicKey: V.key.publicKey, privateKey: V.key.privateKey, approver: { id: 'machine-t', publicKey: tKey, confirmed: true } }, cloud.boxes.get('viewer:viewer-1')![0]!.envelope)
     if (!opened.ok) throw new Error('pins did not open')
     expect(opened.pins.machines.map((m) => m.machineId).sort()).toEqual(['machine-2', 'machine-t'])
 
