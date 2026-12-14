@@ -23,7 +23,7 @@ function Live() {
 
 beforeAll(() => {
   GlobalRegistrator.register({ width: 1280, height: 800 })
-  Object.defineProperty(Element.prototype, 'animate', { configurable: true, value: undefined })
+  Object.defineProperty(Element.prototype, 'animate', { configurable: true, value: undefined, writable: true })
   subscription = spyOn(eventStream, 'subscribe').mockReturnValue(() => {})
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 })

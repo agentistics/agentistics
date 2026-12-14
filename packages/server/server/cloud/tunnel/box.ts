@@ -7,11 +7,23 @@
  * source are PORTS, so the tests drive it with fakes and the service wires the real ones.
  */
 import { SESSION_OPEN_REFUSE_CODES, MAX_PLAINTEXT_BYTES, type SessionOpenRefuseCode } from './wire'
-import { cleanHeaders, decide, SESSION_OPEN_PATH, topicPath, type RemoteScope } from './routes'
+import { cleanHeaders, decide, SESSION_OPEN_PATH, topicEventFilter, topicPath, type RemoteScope } from './routes'
 
 export interface LocalResponse { status: number; headers: Record<string, string>; body: Uint8Array }
 export interface LocalApi { fetch(method: string, path: string, headers: Record<string, string>, body: Uint8Array | undefined): Promise<LocalResponse> }
-export type StreamSource = (path: string, onData: (data: string) => void, onEnd: () => void) => () => void
+/** One event of a local SSE stream: `d` the joined `data:` lines, `e` the `event:` name (absent = `message`), `lid` the `id:`. */
+export interface StreamEvent { d: string; e?: string; lid?: string }
+export type StreamSource = (path: string, onData: (event: StreamEvent) => void, onEnd: () => void) => () => void
+
+/**
+ * `evt.data` on the wire (V1V.8 decision, §4.3 leaves it to the app): ALWAYS an object `{d, e?, lid?}` —
+ * `d` the SSE `data:` payload (a string, usually JSON), `e` the SSE event name when the stream named one
+ * (a reader treats an absent `e` as `message`), `lid` the SSE `id:` when present. A refusal is
+ * `{error}` with `end: true`; the end of a stream is `{t:'evt', id, end: true}` with no data.
+ */
+export function evtData(ev: StreamEvent): { d: string; e?: string; lid?: string } {
+  return { d: ev.d, ...(ev.e && ev.e !== 'message' ? { e: ev.e } : {}), ...(ev.lid !== undefined ? { lid: ev.lid } : {}) }
+}
 
 export interface SessionOpenRequest {
   idempotencyKey: string; projectId: string; worktreeId?: string; harness: string; model?: string
@@ -31,12 +43,14 @@ export interface BoxPorts {
   /** The machine's word to the relay, content-free (§3.3). */
   audit: (outcome: 'opened' | 'refused', extra: { code?: SessionOpenRefuseCode; harness?: string }) => void
   now?: () => number
+  /** Logged by the host when a stream event was too large for one frame (content-free: topic and size). */
+  truncated?: (info: { topic: string; bytes: number }) => void
 }
 
 const MAX_REQ_BODY = 8 * 1024 * 1024 + 64 * 1024
 const MAX_PROMPT = 64 * 1024
 const MAX_ATTACH = 8 * 1024 * 1024
-const MAX_SUBS = 8
+export const MAX_SUBS = 8
 const IDEMPOTENCY_MS = 24 * 60 * 60_000
 const OPEN_KEYS = new Set(['idempotencyKey', 'projectId', 'worktreeId', 'harness', 'model', 'permissionMode', 'prompt', 'attachments', 'title'])
 const MODES = ['plan', 'ask', 'accept-edits', 'bypass']
@@ -79,6 +93,8 @@ export function parseSessionOpen(body: unknown): SessionOpenRequest | null {
 export class Box {
   private subs = new Map<string, () => void>()
   private idem = new Map<string, { at: number; res: { status: number; body: unknown } }>()
+  /** How many stream events were too large for one frame and were reported as `{truncated}` instead. */
+  truncated = 0
   constructor(
     private readonly ports: BoxPorts,
     private readonly viewer: { viewerId: string; label: string; scope: RemoteScope },
@@ -174,7 +190,21 @@ export class Box {
   private subscribe(id: string, m: Record<string, unknown>): void {
     const path = typeof m.topic === 'string' ? topicPath(m.topic, this.viewer.scope) : null
     if (!path || this.subs.has(id) || this.subs.size >= MAX_SUBS) return void this.send({ t: 'evt', id, data: { error: 'not_allowed' }, end: true })
-    const stop = this.ports.stream(path, (data) => this.send({ t: 'evt', id, data }), () => { this.subs.delete(id); this.send({ t: 'evt', id, end: true }) })
+    const only = topicEventFilter(m.topic as string)
+    const stop = this.ports.stream(path, (ev) => {
+      if (only && !only.has(ev.e ?? 'message')) return
+      const message = { t: 'evt', id, data: evtData(ev) }
+      // `evt` has no chunking in the contract (only `res` does), so an event that cannot fit one sealed frame is
+      // never sent half and never dropped silently: the viewer gets its name, id and size and can re-read it
+      // over `http` (e.g. GET /api/fleet), and the machine counts it.
+      if (new TextEncoder().encode(JSON.stringify(message)).length > MAX_PLAINTEXT_BYTES) {
+        this.truncated++
+        this.ports.truncated?.({ topic: m.topic as string, bytes: ev.d.length })
+        this.send({ t: 'evt', id, data: { truncated: true, size: ev.d.length, ...(ev.e && ev.e !== 'message' ? { e: ev.e } : {}), ...(ev.lid !== undefined ? { lid: ev.lid } : {}) } })
+        return
+      }
+      this.send(message)
+    },() => { this.subs.delete(id); this.send({ t: 'evt', id, end: true }) })
     this.subs.set(id, stop)
   }
 }

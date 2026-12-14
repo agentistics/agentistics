@@ -126,6 +126,8 @@ class FakeVaultCloud {
   /** U13b `POST /v1/machine/audit`: forced status, the bodies that arrived and the events kept (idempotent). */
   auditStatus: number | null = null
   auditRetryAfter: string | null = null
+  /** Bytes of padding added to a 200 answer: a body over the cap, with every result in it. */
+  auditPad = 0
   readonly auditBodies: string[] = []
   readonly auditUserAgents: string[] = []
   readonly auditStored = new Set<string>()
@@ -162,7 +164,7 @@ class FakeVaultCloud {
         this.auditStored.add(e.eventId)
         return { eventId: e.eventId, status }
       })
-      return this.json(200, { results, cadence: { minIntervalS: 60, maxBatch: 100 } })
+      return this.json(200, { results, cadence: { minIntervalS: 60, maxBatch: 100 }, ...(this.auditPad ? { pad: 'x'.repeat(this.auditPad) } : {}) })
     }
     if (path === '/v1/vault/names' && req.method === 'GET') {
       if (this.namesHold) { const h = this.namesHold; this.namesHold = null; await h }
@@ -1085,6 +1087,17 @@ describe('machine audit: refusals this machine made reach the Cloud Audit', () =
     expect(new Set(sent().map(b => b.sentAt)).size).toBe(3) // the client clock of EACH attempt
     later(); await flush()
     expect(sent()).toHaveLength(3)
+  })
+
+  test('an answer over the byte cap is refused, not parsed: its results settle nothing', async () => {
+    await authorizeUse('s1', ORG.ref, ctx)
+    cloud.auditPad = 128 * 1024 // > SMALL_BODY_MAX, and every result is in it
+    await flush()
+    expect(sent()).toHaveLength(1)
+    expect((await queued()).events).toHaveLength(1) // kept for a retry, never read as acknowledged
+    cloud.auditPad = 0
+    cloud.now += 61 * 60_000; await flush()
+    expect((await queued()).events).toHaveLength(0) // the same answer under the cap settles it
   })
 
   test('the backlog survives a restart and resends under the same ids', async () => {

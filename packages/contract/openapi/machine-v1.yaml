@@ -38,7 +38,7 @@
 openapi: 3.1.0
 info:
   title: Agentistics machine contract
-  version: 1.23.1
+  version: 1.25.0
   description: |
     Machine ↔ Agentistics Cloud. All paths are relative to the Cloud's public URL (the `cloudUrl`
     the machine was paired against). A DPoP proof's `htu` is that public URL plus the path, without
@@ -50,7 +50,7 @@ info:
   license:
     name: Same licence as the public agentistics repository
 x-agentistics-constants:
-  contractVersion: 1.23.1
+  contractVersion: 1.25.0
   # 1.21 (06-machine-audit.md 0.1.0): what only the machine knows, for the organization's Audit — a shared key it
   # refused itself. Ids only: never a value, a key name or reference, or anything of the personal vault. A batch holds
   # at most `maxBatch` events and `maxBodyBytes` bytes of uncompressed JSON; at most one batch per `minIntervalS`; one
@@ -120,7 +120,7 @@ x-agentistics-constants:
   tunnel:
     path: /v1/machine/tunnel
     versionHeader: agentistics-tunnel
-    contract: 1.2.1
+    contract: 1.4.0
     min: 1.0.0
     maxFrameBytes: 262144
     heartbeatS: 20
@@ -210,6 +210,44 @@ x-agentistics-constants:
     tombstoneDays: 400
     conflictKeepDays: 30
     rateLimits: { opsPerMinute: 60, pullsPerMinute: 120 }
+  # (1.24, 02-tunnel.md §5, tunnel 1.3.0) Viewer approval: the Cloud CARRIES the numeric comparison's public values
+  # between a new viewer V and a trusted device T of the same person, and relays what T sealed (envelope-crypto v2)
+  # as a mailbox. It never opens an envelope and never adds a viewer to a machine: a machine adds one only from an
+  # envelope it opens against a key it already pins. `cV = sha256(nV)` in lowercase hex; nonces are 16 bytes in
+  # standard base64. SAS = uint32be(sha256(sasLabel ‖ pubV ‖ pubT ‖ nV ‖ nT ‖ context)[0..4]) mod 10⁶ (keys = raw
+  # SPKI DER, nonces = raw bytes, context = UTF-8 JSON [kind, id, userId] of the candidate — tunnel 1.3 r2), six
+  # digits; the vector is the fixture `viewer-approval`. Approving needs enrolled presence on T (tunnel §5 step 4).
+  # (1.25, tunnel 1.4.0, E12.MITM) After the person typed V's digits on T with their presence, T shows a confirmation
+  # code = the same formula with `confirmLabel`, and the person types it on the candidate; the candidate trusts the
+  # offer's `pubT` (and opens `viewer.pins`) only once it matches — at most `confirmEntries` entries per attempt.
+  # Nothing of it travels: no route changes. Vector: the fixture `viewer-approval` → `confirm` (tunnel §5.5).
+  viewerApproval:
+    viewersPath: /v1/machine/viewers
+    offerPath: /v1/machine/viewers/{viewerId}/pairing/offer
+    pairingPath: /v1/machine/viewers/{viewerId}/pairing
+    mailboxPath: /v1/machine/mailbox
+    mailboxAckPath: /v1/machine/mailbox/ack
+    sasLabel: agentistics-sas-v1
+    confirmLabel: agentistics-sas-confirm-v1
+    confirmEntries: 3
+    commitmentPattern: '^[0-9a-f]{64}$'
+    noncePattern: '^[A-Za-z0-9+/]{21}[AQgw]==$'
+    attemptPattern: '^[A-Za-z0-9_-]{16,64}$'
+    deviceIdPattern: '^[A-Za-z0-9_-]{1,64}$'
+    pairingTtlS: 600
+    mailboxTypes: [viewer.approve, viewer.revoke, viewer.pins]
+    reservedTypes: [backupkey.share]
+    mailboxTtlS: 604800
+    maxItemsPerPost: 8
+    maxEnvelopeBytes: 16384
+    maxBodyBytes: 196608
+    maxHeldPerRecipient: 256
+    pageSize: 100
+    maxAckIds: 100
+    envelopeVersion: 2
+    instanceIdPrefix: 'agentistics-cloud:'
+    errors: [viewer_not_found, recipient_not_found, no_pairing, attempt_changed, pairing_taken, self_pairing, pairing_incomplete, viewer_revoked, envelope_mismatch, unsupported_type, mailbox_full, flow_disabled]
+    rateLimits: { perPersonPer15Min: 600 }
   tunnelFrames:
     board.changed: { direction: cloud-to-machine, since: tunnel 1.2.0, body: { rev: integer } }
   permissions:
@@ -1448,6 +1486,175 @@ components:
       properties:
         sent: { type: integer, minimum: 0, description: 'Browsers the push service took it for (0: none subscribed, or every one failed).' }
         deduplicated: { type: boolean, description: 'The same session was announced within `push.dedupS`: nothing was sent.' }
+
+    # ── viewer approval (1.24, 02-tunnel.md §5) ──────────────────────────────────────────
+    X25519Spki:
+      description: An X25519 public key, base64 SPKI DER (44 bytes), the envelope-crypto format.
+      type: string
+      pattern: '^MCowBQYDK2VuAyEA[A-Za-z0-9+/]{43}=$'
+    DeviceId: { type: string, pattern: '^[A-Za-z0-9_-]{1,64}$' }
+    DeviceRef:
+      type: object
+      required: [kind, id]
+      additionalProperties: false
+      properties:
+        kind: { type: string, enum: [machine, viewer] }
+        id: { $ref: '#/components/schemas/DeviceId' }
+    Nonce16:
+      description: 16 random bytes, standard base64.
+      type: string
+      pattern: '^[A-Za-z0-9+/]{21}[AQgw]==$'
+    ViewerPairing:
+      description: |
+        The live attempt of the comparison for one pending viewer V (02-tunnel.md §5 steps 1–3). `approver` is the
+        trusted device T that answered, with the public key the Cloud's directory holds for it (a Cloud that swaps it is
+        caught by the six digits); `nonceT` arrives with it, `nonceV` only after it. Gone 10 minutes after `startedAt`.
+      type: object
+      required: [viewerId, attempt, commitment, approver, nonceT, nonceV, startedAt, expiresAt]
+      additionalProperties: false
+      properties:
+        viewerId: { $ref: '#/components/schemas/DeviceId' }
+        attempt: { type: string, pattern: '^[A-Za-z0-9_-]{16,64}$' }
+        commitment: { type: string, pattern: '^[0-9a-f]{64}$' }
+        approver:
+          oneOf:
+            - { type: 'null' }
+            - type: object
+              required: [kind, id, publicKey, label]
+              additionalProperties: false
+              properties:
+                kind: { type: string, enum: [machine, viewer] }
+                id: { $ref: '#/components/schemas/DeviceId' }
+                publicKey: { $ref: '#/components/schemas/X25519Spki' }
+                label: { type: [string, 'null'], maxLength: 128 }
+        nonceT: { oneOf: [{ type: 'null' }, { $ref: '#/components/schemas/Nonce16' }] }
+        nonceV: { oneOf: [{ type: 'null' }, { $ref: '#/components/schemas/Nonce16' }] }
+        startedAt: { $ref: '#/components/schemas/IsoOut' }
+        expiresAt: { $ref: '#/components/schemas/IsoOut' }
+    MachineViewers:
+      description: The machine owner's viewers that are not revoked (a pending one with its live attempt) and machines.
+      type: object
+      required: [userId, viewers, machines]
+      additionalProperties: false
+      properties:
+        userId: { type: string, minLength: 1, maxLength: 64 }
+        viewers:
+          type: array
+          maxItems: 64
+          items:
+            type: object
+            required: [viewerId, label, publicKey, fingerprint, status, createdAt, pairing]
+            additionalProperties: false
+            properties:
+              viewerId: { $ref: '#/components/schemas/DeviceId' }
+              label: { type: string, minLength: 1, maxLength: 64 }
+              publicKey: { $ref: '#/components/schemas/X25519Spki' }
+              fingerprint: { $ref: '#/components/schemas/Fingerprint' }
+              status: { type: string, enum: [pending, approved], description: 'Advisory: the machine''s own approved set is the gate.' }
+              createdAt: { $ref: '#/components/schemas/IsoOut' }
+              pairing: { oneOf: [{ type: 'null' }, { $ref: '#/components/schemas/ViewerPairing' }] }
+        machines:
+          type: array
+          maxItems: 500
+          items:
+            type: object
+            required: [machineId, name, envelopeKey, envelopeFingerprint, remoteAccess]
+            additionalProperties: false
+            properties:
+              machineId: { $ref: '#/components/schemas/DeviceId' }
+              name: { type: string, minLength: 1, maxLength: 128 }
+              envelopeKey: { $ref: '#/components/schemas/X25519Spki' }
+              envelopeFingerprint: { $ref: '#/components/schemas/Fingerprint' }
+              remoteAccess: { type: boolean }
+    PairingOffer:
+      type: object
+      required: [attempt, nonce]
+      additionalProperties: false
+      properties:
+        attempt: { type: string, pattern: '^[A-Za-z0-9_-]{16,64}$', description: 'The attempt T read (its commitment is the one T will check).' }
+        nonce: { $ref: '#/components/schemas/Nonce16' }
+    SealedEnvelope:
+      description: |
+        envelope-crypto v2, as sealed. The Cloud checks the clear header only — `senderMachineId` is the posting device
+        and `senderPublicKey` its key in the directory, `recipientMachineId` the item's `to.id`, `instanceId`
+        `agentistics-cloud:<workspaceId>` — and never opens it. At most 16384 bytes as JSON.
+      type: object
+      required: [v, senderMachineId, recipientMachineId, senderPublicKey, ephemeralPublicKey, instanceId, iv, ciphertext, tag, createdAt]
+      additionalProperties: false
+      properties:
+        v: { type: integer, enum: [2] }
+        senderMachineId: { $ref: '#/components/schemas/DeviceId' }
+        recipientMachineId: { $ref: '#/components/schemas/DeviceId' }
+        senderPublicKey: { type: string, minLength: 1 }
+        ephemeralPublicKey: { type: string, minLength: 1 }
+        instanceId: { type: string, minLength: 1 }
+        iv: { type: string, minLength: 1 }
+        ciphertext: { type: string, minLength: 1 }
+        tag: { type: string, minLength: 1 }
+        createdAt: { type: string, minLength: 1 }
+    MailboxPost:
+      description: |
+        At most 8 items. `viewer.approve` and `viewer.revoke` go to the person's machines; `viewer.pins` only to the
+        viewer it is about (`to.id == subject`). `backupkey.share` is named by §5 and not carried in 1.x (400
+        `unsupported_type`). Plaintexts (inside the envelope, for the recipient only): approve
+        `{t, viewerId, userId, envelopeKey, at, label?}`, revoke `{t, viewerId, userId, at}`, pins
+        `{t, viewerId, userId, machines: [{machineId, envelopeKey, label?}], at}`.
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          maxItems: 8
+          items:
+            type: object
+            required: [to, t, subject, envelope]
+            additionalProperties: false
+            properties:
+              to: { $ref: '#/components/schemas/DeviceRef' }
+              t: { type: string, enum: [viewer.approve, viewer.revoke, viewer.pins] }
+              subject: { $ref: '#/components/schemas/DeviceId' }
+              envelope: { $ref: '#/components/schemas/SealedEnvelope' }
+    MailboxPosted:
+      type: object
+      required: [accepted, duplicates]
+      additionalProperties: false
+      properties:
+        accepted: { type: integer, minimum: 0 }
+        duplicates: { type: integer, minimum: 0, description: 'Items whose recipient already held that envelope (same digest): not stored again.' }
+    MailboxPage:
+      description: The oldest first, at most 100; `more` = acknowledge these and read again. Order is not authority (receivers order by the sealed `at`).
+      type: object
+      required: [items, more]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            required: [id, from, t, subject, envelope, createdAt]
+            additionalProperties: false
+            properties:
+              id: { type: string, pattern: '^[A-Za-z0-9_-]{1,64}$' }
+              from: { $ref: '#/components/schemas/DeviceRef' }
+              t: { type: string, enum: [viewer.approve, viewer.revoke, viewer.pins] }
+              subject: { $ref: '#/components/schemas/DeviceId' }
+              envelope: { $ref: '#/components/schemas/SealedEnvelope' }
+              createdAt: { $ref: '#/components/schemas/IsoOut' }
+        more: { type: boolean }
+    MailboxAck:
+      type: object
+      required: [ids]
+      additionalProperties: false
+      properties:
+        ids: { type: array, maxItems: 100, items: { type: string, pattern: '^[A-Za-z0-9_-]{1,64}$' } }
+    MailboxAcked:
+      type: object
+      required: [removed]
+      additionalProperties: false
+      properties:
+        removed: { type: integer, minimum: 0 }
 
     # ── metrics ingest ────────────────────────────────────────────────────────────────────
     Count: { type: integer, minimum: 0 }
@@ -2705,6 +2912,171 @@ paths:
         '503':
           description: push_unavailable.
           content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+
+  /v1/machine/viewers:
+    get:
+      operationId: listPersonViewers
+      summary: '(1.24) The owner''s viewers (pending ones with their live comparison attempt) and machines with their envelope keys.'
+      description: |
+        02-tunnel.md §5 (answers 1 and 4): what a trusted machine T reads to approve a new viewer V — `(pubV, cV)`, later
+        `nV` — and the keys of the person's machines (advisory: T seals to the machines it pins, and puts the keys it
+        trusts in `viewer.pins`). Only the machine owner's own viewers and machines, in this machine's workspace.
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }]
+      responses:
+        '200':
+          description: The lists, possibly empty.
+          content: { application/json: { schema: { $ref: '#/components/schemas/MachineViewers' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '403':
+          description: '`flow_disabled` with `flow: remoteAccess` and a `reason` sentence: this machine cannot approve with remote access off.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/machine/viewers/{viewerId}/pairing/offer:
+    post:
+      operationId: offerViewerPairing
+      summary: '(1.24) T answers a pending viewer''s attempt with `nT` (§5 step 2); its key is the one the Cloud holds for this machine.'
+      description: |
+        Once per attempt (the first device to answer wins; another gets 409 `pairing_taken`), and only for the attempt
+        named (409 `attempt_changed` after V restarted; 409 `no_pairing` when none is live). V reveals `nV` only after
+        this. 404 `viewer_not_found`: not a pending viewer of this machine's owner.
+      security: [{ dpop: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/DPoPProof' }
+        - { name: viewerId, in: path, required: true, schema: { $ref: '#/components/schemas/DeviceId' } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PairingOffer' }
+      responses:
+        '200':
+          description: The attempt, answered.
+          content: { application/json: { schema: { $ref: '#/components/schemas/ViewerPairing' } } }
+        '400':
+          description: invalid_json, or invalid_body with the `field`.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '403':
+          description: '`flow_disabled` with `flow: remoteAccess` and a `reason` sentence: this machine cannot approve with remote access off.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '404':
+          description: viewer_not_found.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '409':
+          description: no_pairing · attempt_changed · pairing_taken · self_pairing.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '415':
+          description: json_required.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/machine/viewers/{viewerId}/pairing:
+    delete:
+      operationId: endViewerPairing
+      summary: '(1.24) The attempt failed on T (a wrong code) or was abandoned: it ends, and the audit says so.'
+      description: Every failed attempt is visible (§5). `attempt` names the one T worked on; another is untouched (404).
+      security: [{ dpop: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/DPoPProof' }
+        - { name: viewerId, in: path, required: true, schema: { $ref: '#/components/schemas/DeviceId' } }
+        - { name: attempt, in: query, required: true, schema: { type: string, pattern: '^[A-Za-z0-9_-]{16,64}$' } }
+      responses:
+        '204': { description: Ended. }
+        '400':
+          description: invalid_body with `field` attempt.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '403':
+          description: '`flow_disabled` with `flow: remoteAccess` and a `reason` sentence: this machine cannot approve with remote access off.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '404':
+          description: viewer_not_found · no_pairing.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/machine/mailbox:
+    post:
+      operationId: postSealedInstructions
+      summary: '(1.24) Sealed `viewer.approve` / `viewer.revoke` to the person''s machines and `viewer.pins` to a viewer (§5 step 5).'
+      description: |
+        Every item is checked before any is stored. The recipient and the subject are this machine owner's (404
+        `recipient_not_found` / `viewer_not_found`); the envelope's clear header names this machine, its key, the
+        recipient and this workspace (400 `envelope_mismatch`); an approve or pins about a PENDING viewer comes from the
+        machine that answered its attempt, after V revealed (409 `pairing_incomplete`); nothing is approved about a
+        revoked viewer (409 `viewer_revoked`); a recipient holds at most 256 (409 `mailbox_full`). A recipient holds one
+        copy of an envelope (a replayed post counts `duplicates`). Afterwards the Cloud's advisory directory follows:
+        the viewer is `approved` (and its attempt ends) or, on a revoke, `revoked` with its sockets closed.
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MailboxPost' }
+      responses:
+        '202':
+          description: Stored (or already held).
+          content: { application/json: { schema: { $ref: '#/components/schemas/MailboxPosted' } } }
+        '400':
+          description: invalid_json · invalid_body with `field` · envelope_mismatch · unsupported_type.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '403':
+          description: '`flow_disabled` with `flow: remoteAccess` and a `reason` sentence: this machine cannot approve with remote access off.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '404':
+          description: recipient_not_found · viewer_not_found.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '409':
+          description: pairing_incomplete · viewer_revoked · mailbox_full.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '413':
+          description: body_too_large (over `viewerApproval.maxBodyBytes`).
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '415':
+          description: unsupported_media_type.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    get:
+      operationId: readSealedInstructions
+      summary: '(1.24) What the person''s trusted devices sealed to this machine. Served with remote access off too.'
+      description: |
+        Kept 7 days (envelope-crypto's freshness window) or until acknowledged. The machine opens each against the pin of
+        `from` (no pin: refused, never trust-on-first-use), checks the person, `at` and its tombstones, then acknowledges.
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }]
+      responses:
+        '200':
+          description: The oldest first.
+          content: { application/json: { schema: { $ref: '#/components/schemas/MailboxPage' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/machine/mailbox/ack:
+    post:
+      operationId: ackSealedInstructions
+      summary: '(1.24) Removes the items read (applied or refused alike). Unknown ids are ignored.'
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MailboxAck' }
+      responses:
+        '200':
+          description: How many were removed.
+          content: { application/json: { schema: { $ref: '#/components/schemas/MailboxAcked' } } }
+        '400':
+          description: invalid_json, or invalid_body with `field` ids.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '415':
+          description: json_required.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
 
   /v1/vault/names:
     get:

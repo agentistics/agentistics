@@ -22,7 +22,7 @@ beforeAll(async () => {
   rr = await import('react-router-dom')
   Page = (await import('./TasksPage')).default
   // happy-dom rejects a cancelled Web Animation on unmount; the page's own animations are not under test.
-  ;(Element.prototype as { animate?: unknown }).animate = () => ({ cancel() {}, finish() {}, finished: new Promise(() => {}), onfinish: null })
+  ;Object.defineProperty(Element.prototype, 'animate', { value: () => ({ cancel() {}, finish() {}, finished: new Promise(() => {}), onfinish: null }), configurable: true, writable: true })
   realFetch = globalThis.fetch
   ;(globalThis as { EventSource?: unknown }).EventSource = class { close() {} addEventListener() {} removeEventListener() {} onerror = null; onmessage = null }
   globalThis.fetch = (async () => new Response('{}', { status: 503 })) as unknown as typeof fetch

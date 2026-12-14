@@ -101,6 +101,9 @@ const TOOL_GROUPS = {
   Metrics: ['agentistics_live_delivery', 'agentistics_delivery_calendar', 'agentistics_benchmark_observed', 'agentistics_summary', 'agentistics_costs', 'agentistics_projects', 'agentistics_repos', 'agentistics_harnesses', 'agentistics_harness_models', 'agentistics_plan_limits', 'agentistics_tags', 'agentistics_tag_detail', 'agentistics_flow_run', 'agentistics_flow_status', 'agentistics_wait', 'agentistics_nay_call'],
   // COFRE.DESBLOQUEIO: how the vault is protected (never what it holds) — read-only, not listed in the briefing.
   Vault: ['agentistics_vault_status'],
+  // V1V.7 E12: remote-access devices (list, revoke, the comparison's begin/reveal/cancel) — a person's setup, not
+  // listed in the briefing; confirming an approval is never an agent tool.
+  RemoteViewers: ['agentistics_remote_viewers', 'agentistics_remote_viewer_revoke', 'agentistics_remote_viewer_pair'],
   // DOCKER.AMBIENTES S1: where a worker's environment runs (status, scoped choice, install hint) — behind the
   // `docker-env` flag, so not listed in the briefing; the tools stay discoverable through the MCP.
   Env: ['agentistics_env_status', 'agentistics_env_use', 'agentistics_env_install_hint'],

@@ -20,6 +20,16 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.262.0': {
+    features: [{
+      pt: 'Aprovar um visualizador agora exige confirmar um código de 6 dígitos nos dois lados, e você pode revogar um visualizador aprovado quando quiser.',
+      en: 'Approving a viewer now takes confirming a 6-digit code on both sides, and you can revoke an approved viewer whenever you want.',
+    }, {
+      pt: 'Um visualizador remoto aprovado pode abrir as páginas de leitura desta máquina (continua desligado por padrão).',
+      en: 'An approved remote viewer can open this machine\'s read-only pages (still off by default).',
+    }],
+    fixes: [],
+  },
   '2.261.0': { features: [], fixes: [], internal: true },
   '2.260.0': {
     features: [],

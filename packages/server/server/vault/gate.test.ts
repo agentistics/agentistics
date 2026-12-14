@@ -89,6 +89,16 @@ async function ownerMachine(): Promise<{ words: string[] }> {
 afterAll(async () => { __resetVaultForTests({ dir: join(await mkdtemp(join(tmpdir(), 'agentistics-gate-done-')), 'vault') }) })
 
 describe('the owner flow, then a restart (§1.2, §2.2)', () => {
+  test('viewer approval always asks fresh presence; a read grant or digits cannot replace it', async () => {
+    await ownerMachine()
+    const before = hello.gestures
+    expect(await requireVaultStepUp('cloud-viewer-approve', S)).toEqual({ ok: true })
+    expect(hello.gestures).toBe(before + 1)
+    hello.cancel = true
+    for (const proof of [{}, { code: '123456' }, { grant: mintGrant(S.session, 'read') }]) {
+      expect(await requireVaultStepUp('cloud-viewer-approve', { ...S, ...proof })).toMatchObject({ ok: false, code: 'presence-cancelled' })
+    }
+  })
   test('enrolment leaves presence + recovery and NO silent wrapper; a restart is locked without a dialog', async () => {
     await ownerMachine()
     const v = parseVaultJson(readFileSync(join(vaultDir(), 'vault.json')))!

@@ -13,6 +13,7 @@ import {
 } from '@agentistics/contract'
 import { createProof } from './dpop'
 import { newPkce } from './loopback'
+import { readCappedObjectOrEmpty, SMALL_BODY_MAX } from './capped-body'
 import { SAFE_URL } from './login-env'
 import {
   loadCredential, loadOrCreateIdentity, removeCredential, saveCredential,
@@ -65,10 +66,7 @@ export class CloudError extends Error {
 
 type Body = Record<string, unknown>
 
-const readBody = async (res: Response): Promise<Body> => {
-  const v: unknown = await res.json().catch(() => ({}))
-  return v && typeof v === 'object' ? (v as Body) : {}
-}
+const readBody = (res: Response): Promise<Body> => readCappedObjectOrEmpty(res, SMALL_BODY_MAX)
 
 /** An error code is an open set; only a code-shaped one is repeated, anything else is the status. */
 const errorCode = (body: Body, status: number): string =>
@@ -288,7 +286,12 @@ export class MachineClient {
       return this.send(url, { ...init, method, headers })
     }
     const res = await attempt()
-    if (res.status !== 401 || (await readBody(res.clone())).error !== 'invalid_token') return res
+    if (res.status !== 401) return res
+    // The error body is read through the cap on a CLONE (the caller still reads the original, through its own cap).
+    const clone = res.clone()
+    const answer = await readBody(clone)
+    void clone.body?.cancel().catch(() => {})
+    if (answer.error !== 'invalid_token') return res
     this.access = null
     return attempt()
   }
