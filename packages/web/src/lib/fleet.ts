@@ -20,7 +20,7 @@ import type { ControlSession } from '@agentistics/tui/control/session-fleet'
 import { fleetSeedNotice, fleetStaleNotice, stillLoadingAfterPoll } from './fleetStale'
 import { cacheIsUsable, stripVolatile } from './fleetCache'
 import { notifyFleetTransitions, type SessionActivity } from './sessionNotifications'
-import { chatHoldsText, confirmSendLanded, parseActResult, sendUnconfirmedMessage } from './fleetAct'
+import { chatHoldsText, confirmSendLanded, durablePromptFailure, parseActResult, sendUnconfirmedMessage } from './fleetAct'
 import { nativeAct, readNativeFleet } from './nativeFleet'
 import { withNativeSessions } from './nativeFleetRow'
 import { isNativeSessionId } from './sessionRoute'
@@ -706,7 +706,8 @@ export function useFleet(lang: 'pt' | 'en', enabled = true): FleetState {
       // lost. A mid-turn delivery sits in `pending`, not yet in `turns`.
       if (req.action === 'prompt' && req.text) {
         // Never use an old equal-text turn to settle a new ID. The durable endpoint settles it on retry.
-        if (req.messageId) return { ok: false, delivery: 'queued', messageId: req.messageId, message: sendUnconfirmedMessage(lang) }
+        const durable = durablePromptFailure(req)
+        if (durable) return durable
         const landed = await confirmSendLanded(async () => {
           const r = await fetch(`/api/fleet/chat?id=${encodeURIComponent(req.id)}&lang=${lang}`)
           if (!r.ok) return false

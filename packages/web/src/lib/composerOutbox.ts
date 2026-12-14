@@ -102,8 +102,18 @@ export function createComposerOutbox(storage: Disk | null | (() => Disk | null))
 
 // A module can load before the browser (SSR/hydration); resolve storage at the actual gesture.
 export const composerOutbox = createComposerOutbox(() => browserStorage('localStorage'))
+/** The ONE status line of a kept message. It never repeats the action: the Resend button is the action. */
 export function outboxSentence(state: KeptPrompt['state'], pt: boolean): string {
   if (state === 'queued') return pt ? 'Na fila — a mensagem está guardada até haver conexão e a sessão aceitar mensagens.' : 'Queued — the message is saved until connected and the session accepts messages.'
-  if (state === 'unconfirmed') return pt ? 'Aguardando confirmação — confira a conversa antes de reenviar.' : 'Awaiting confirmation — check the conversation before resending.'
-  return pt ? 'Ainda não enviado — reenviar.' : 'Not sent yet — resend.'
+  if (state === 'unconfirmed') return pt ? 'Aguardando confirmação — confira a conversa para ver se chegou.' : 'Awaiting confirmation — check the conversation to see if it arrived.'
+  return pt ? 'Ainda não enviado.' : 'Not sent yet.'
+}
+export const outboxResendLabel = (pt: boolean) => pt ? 'Reenviar' : 'Resend'
+/**
+ * Only a message that was never attempted may be sent again without a gesture. An ambiguous
+ * (`unconfirmed`) or refused (`blocked`) one waits for the person's explicit Resend, and a native
+ * source has a separate API that is never replayed on reload.
+ */
+export function shouldAutoRetry(p: Pick<KeptPrompt, 'state' | 'native' | 'conversation'> & { request: Pick<OutgoingPrompt, 'id'> }, conversation: string, sessionId: string): boolean {
+  return p.conversation === conversation && p.request.id === sessionId && p.state === 'queued' && !p.native
 }

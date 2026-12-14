@@ -163,7 +163,7 @@ import { SessionStatsMenu } from './SessionStatsMenu'
 import type { SessionStats } from '../../lib/sessionStats'
 import type { ChatAct, ChatSource } from './chatSource'
 import { useComposerDelivery } from '../../hooks/useComposerDelivery'
-import { outboxSentence } from '../../lib/composerOutbox'
+import { composerOutbox, outboxResendLabel, outboxSentence } from '../../lib/composerOutbox'
 import { ConfirmModal } from '../../pages/settings/primitives'
 import { caretOfSelection } from '../../lib/selectionCaret'
 import { SourceSettings } from './SourceSettings'
@@ -386,6 +386,7 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
   const scratchId = scratchKey(session)
   const delivery = useComposerDelivery(scratchId, session.id, rawAct, !!source)
   const act = delivery.act
+  const heldKey = delivery.pending.map(p => p.request.messageId).join(',')
 
   const [feedPayload, setPayload] = useState<ChatPayload | null>(() => sessionScratch.readChat(scratchId) as ChatPayload | null)
   // A SOURCE's turns ARE the payload (`chatSource.ts`) — derived, not copied in an effect, so the
@@ -1477,7 +1478,11 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
   const queued = useMemo(() => {
     // The union of both sides, IN THE ORDER THEY WERE SENT (owner report, 2026-09-30: the second message was drawn
     // first), carrying the chips each went with (PACKS.BALAO-PENDENTE) — see `mergeQueued`.
-    const out = mergeQueued(echo, payload?.pending, echoSeen.current, echoPacks.current)
+    // A message the outbox still holds (queued / awaiting confirmation / not sent) was NOT delivered:
+    // its ONE status line is the outbox's, so no "delivered to the session" bubble may stand for it —
+    // including an echo restored from storage after a reload.
+    const held = new Set(delivery.pending.map(p => p.request.text))
+    const out = mergeQueued(echo.filter(t => !held.has(t)), payload?.pending, echoSeen.current, echoPacks.current)
     // RECONCILED AGAINST THE TRANSCRIPT, both halves. Only the local echo used to be retired when
     // its text showed up as a user turn; the SERVER's copy was drawn until the server dropped it,
     // so a message the session had already taken in stayed "delivered — not read yet" and kept
@@ -1487,7 +1492,7 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
     const local = sentHere.current.id === session.id ? sentHere.current.texts : new Set<string>()
     return visibleQueued(out, userTurns, transcriptLoaded, deliveredRef.current, local)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [echo, payload?.pending, turns, deliveredTick, loadedId, session.id])
+  }, [echo, payload?.pending, turns, deliveredTick, loadedId, session.id, heldKey])
 
   // Not running: the server says so (`live: false`) or the row does — a structured source's payload is always `live`.
   const sessionEnded = payload?.live === false || !sessionRunning(session)
@@ -2808,8 +2813,10 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
     if (out.delivery === 'queued' || out.delivery === 'unconfirmed') {
       if (spoken) spoken.maybeSent = true
       composerTask.complete()
-      setNotice(out.message || outboxSentence(out.delivery, pt))
-      return false // The outbox owns the words; voice drafts must stay until an actual delivery ACK.
+      // The outbox's own status line (below the conversation) is the ONLY words for this message:
+      // no notice, and no "delivered" echo for something that is not delivered.
+      editEcho(list => list.filter(t => t !== full))
+      return false // Voice drafts must stay until an actual delivery ACK.
     }
     if (out.ok) {
       if (answeringNow && shownId.current === scratchId && composerNow.current.draft === restore.draft
@@ -2853,7 +2860,7 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
     if (taskRequest.asTask && !out.confirm) setTaskSendError(out.message)
     if (!out.confirm && !shouldRestoreDraft(pendingRef.current, full)) {
       if (spoken) spoken.maybeSent = true
-      setNotice(out.message)
+      if (!outgoing) setNotice(out.message)
       return false
     }
     editEcho(list => list.filter(t => t !== full))
@@ -2869,9 +2876,11 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
       && (now.replyTo.length === 0 || now.replyTo === restore.replyTo)
       && (now.attached.length === 0 || now.attached === restore.attached)
     if (answeringNow || shownId.current !== scratchId || !untouched) {
-      if (!out.confirm) setNotice(out.message)
+      if (!out.confirm && !outgoing) setNotice(out.message)
       return false
     }
+    // The words are back in the field: a second "not sent" line for them would be the same message twice.
+    if (outgoing && !out.confirm) { try { composerOutbox.supersede(outgoing.messageId) } catch { /* the kept copy stays */ } }
     setDraft(restore.draft)
     if (taskRequest.asTask) composerTask.setOptions(taskRequest.asTask)
     sessionScratch.writeDraft(scratchId, restore.draft)
@@ -3475,11 +3484,14 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
           {!source && <AccountLoginBand sessionId={session.id} lang={lang} onSwitched={id => onReopened?.(id)} />}
           {!source && <AccountLimitBand sessionId={session.id} lang={lang} onSwitched={id => onReopened?.(id)} />}
           {delivery.storageError && <p role="alert" style={{ margin: '8px 0 0', fontSize: 11.5, color: 'var(--accent-red)', lineHeight: 1.5 }}>{pt ? 'Não foi possível salvar neste navegador. Mantenha o rascunho aberto.' : 'Could not save in this browser. Keep the draft open.'}</p>}
-          {delivery.pending.map(p => <p role="status" key={p.request.messageId} style={{ margin: '8px 0 0', fontSize: 11.5, color: 'var(--text-tertiary)', lineHeight: 1.5, overflowWrap: 'anywhere' }}>
-            {outboxSentence(p.state, pt)}{' '}
-            <button type="button" disabled={!canPrompt || sending} onClick={() => { void delivery.resend(p) }} style={{ border: 0, background: 'transparent', color: 'inherit', font: 'inherit', textDecoration: 'underline', cursor: 'pointer', minHeight: isMobile ? 44 : undefined }}>{pt ? 'Reenviar' : 'Resend'}</button>
-            {' '}{p.request.text.slice(0, 80)}{p.request.text.length > 80 ? '…' : ''}
-          </p>)}
+          {delivery.pending.map(p => <div role="status" key={p.request.messageId} data-outbox-state={p.state} style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '8px 0 0', flexWrap: 'wrap' }}>
+            <p style={{ flex: '1 1 220px', margin: 0, fontSize: 11.5, color: 'var(--text-tertiary)', lineHeight: 1.5, overflowWrap: 'anywhere' }}>
+              {outboxSentence(p.state, pt)}{' '}{p.request.text.slice(0, 80)}{p.request.text.length > 80 ? '…' : ''}
+            </p>
+            <button type="button" disabled={!canPrompt || sending} onClick={() => { void delivery.resend(p) }}
+              style={{ border: 0, borderRadius: 8, padding: '6px 10px', background: 'var(--anthropic-orange)', color: '#fff', fontFamily: 'inherit', fontSize: 11.5, cursor: 'pointer',
+                ...(isMobile ? { minHeight: 44, marginBlock: -10 } : {}) }}>{outboxResendLabel(pt)}</button>
+          </div>)}
           {/* NO COMPOSER UNTIL THE CONVERSATION IS THERE. A field offered over a conversation still
               loading invites a message into a session whose state is not yet known — including one
               sitting in a dialog, where the text would go into the dialog's own filter. */}

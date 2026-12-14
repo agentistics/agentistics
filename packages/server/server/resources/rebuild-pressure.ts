@@ -29,6 +29,8 @@ export function samplePressure(): PressureSample {
   last = { at: Date.now(), sample }
   return sample
 }
+/** Even under pressure a rebuild happens at least this often: a stale panel for hours is worse than one build. */
+export const MAX_PRESSURE_DEFER_MS = 5 * 60_000
 /** Scheduler retry preserves the previous payload and the pending change. Foreground reads are unchanged. */
 export const deferRebuildForPressure = (): number => pressureDelay(samplePressure())
 function cgroupBytes(path: string): number | null {

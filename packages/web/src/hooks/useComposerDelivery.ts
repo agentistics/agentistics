@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ChatAct } from '../components/sessions/chatSource'
-import { composerOutbox, type KeptPrompt, type OutgoingPrompt } from '../lib/composerOutbox'
+import { composerOutbox, shouldAutoRetry, type KeptPrompt, type OutgoingPrompt } from '../lib/composerOutbox'
 import { composerStorageFailed, onComposerStorageFailure } from '../lib/composerPersistence'
 
 /** Recovery lives outside the component; an interrupted request cannot take the only copy with it. */
@@ -40,7 +40,7 @@ export function useComposerDelivery(conversation: string, sessionId: string, raw
     const retry = () => {
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return
       for (const p of composerOutbox.list()) {
-        if (p.conversation === conversation && p.request.id === sessionId && p.state === 'queued' && !p.native) {
+        if (shouldAutoRetry(p, conversation, sessionId)) {
           void composerOutbox.send(p, r => current.current(r))
         }
       }

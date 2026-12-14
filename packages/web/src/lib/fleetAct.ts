@@ -130,6 +130,17 @@ export async function confirmSendLanded(
   return false
 }
 
+/**
+ * A prompt that carries a message ID and could not get an answer is NEVER settled by looking for an old
+ * identical text in the conversation (that could "confirm" a new message with last week's). It stays
+ * queued under the same ID and the durable endpoint settles it on the retry. The composer's one status
+ * line words it, so no sentence is carried here.
+ */
+export function durablePromptFailure(req: { action: string; text?: string; messageId?: string }): FleetActResult | null {
+  if (req.action !== 'prompt' || !req.text || !req.messageId) return null
+  return { ok: false, delivery: 'queued', messageId: req.messageId, message: '' }
+}
+
 /** Calm, accurate wording for a send nobody could confirm — the composer offers Retry beside it. */
 export function sendUnconfirmedMessage(lang: 'pt' | 'en'): string {
   return lang === 'pt'

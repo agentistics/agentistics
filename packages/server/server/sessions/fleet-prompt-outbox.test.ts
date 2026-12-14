@@ -15,13 +15,14 @@ test('real fleet action persists an offline message and drain never reopens an e
   __setFleetHostForTest('en', { sessions: async () => ({ sessions: [row] }), promptSession: async (_: string, text: string) => { typed.push(text); return { ok: true, message: 'ACK' } } } as never)
   const req = { id: row.id, messageId: crypto.randomUUID(), action: 'prompt' as const, text: 'offline words' }
   expect((await runFleetAction('en', req)).delivery).toBe('queued')
-  await drainPromptOutbox(true)
+  await drainPromptOutbox(true) // the background pass finds the session ended: blocked, no more retries
   expect(typed).toEqual([])
   row.state = 'working'
   await drainPromptOutbox(true)
-  expect(typed).toEqual(['offline words'])
-  const receipt = await runFleetAction('en', req)
-  expect(receipt.delivery).toBe('confirmed'); expect(typed).toHaveLength(1)
+  expect(typed).toEqual([]) // an ended session's message is only ever sent by an explicit resend
+  expect((await runFleetAction('en', req)).delivery).toBe('blocked')
+  const receipt = await runFleetAction('en', { ...req, retryDelivery: true })
+  expect(receipt.delivery).toBe('confirmed'); expect(typed).toEqual(['offline words'])
 })
 
 test('real fleet prompt waits for host acknowledgement; concurrent HTTP retry shares its delivery', async () => {

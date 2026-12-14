@@ -10,7 +10,7 @@ import { featureOn, HARNESS_ORDER, type HarnessId } from '@agentistics/core'
 import { harnessOfPath, noteTranscriptActivity } from './sessions/transcript-activity'
 import { dataDirty, invalidateCache, markDataDirty, noteDataChange, rebuildNow, useWatcherDrivenRefresh } from './data'
 import { createRebuildScheduler } from './rebuild-scheduler'
-import { deferRebuildForPressure } from './resources/rebuild-pressure'
+import { MAX_PRESSURE_DEFER_MS, deferRebuildForPressure } from './resources/rebuild-pressure'
 import { rebuildRoute, UNWATCHED_DEBOUNCE_MS, UNWATCHED_LOAD_FACTOR, UNWATCHED_MAX_GAP_MS, UNWATCHED_MIN_GAP_MS } from './sse-route'
 import { mirrorFile } from './archive'
 import { onBookWrite } from './sessions/task-store'
@@ -83,6 +83,7 @@ export function broadcastNotification(n: {
 // build that followed was never announced (every dashboard sat one change behind).
 const rebuilds = createRebuildScheduler({
   deferMs: deferRebuildForPressure,
+  maxDeferMs: MAX_PRESSURE_DEFER_MS,
   build: rebuildNow,
   onRebuilt: notifySseClients,
   debounceMs: 300,
@@ -106,6 +107,7 @@ const rebuilds = createRebuildScheduler({
  */
 const unwatchedRebuilds = createRebuildScheduler({
   deferMs: deferRebuildForPressure,
+  maxDeferMs: MAX_PRESSURE_DEFER_MS,
   // A connected client may have built it meanwhile: a clean cache is not built again.
   build: async () => { if (dataDirty()) await rebuildNow() },
   onRebuilt: notifySseClients,

@@ -1,6 +1,7 @@
 import { readPreferences, updatePreferences } from '../preferences'
 import { join } from 'node:path'
 import { AGENTISTICS_DATA_DIR } from '../config'
+import { promptEligibility } from './prompt-eligibility'
 import { createPromptOutbox, type DeliveryState } from './prompt-outbox'
 import { normalizeHandoffConfig, handoffCut } from '@agentistics/core'
 /**
@@ -779,9 +780,8 @@ export async function runFleetAction(
           // Never let a replay invoke promptSession's ended-row resume or answer a dialog.
           const host = await hostFor(lang)
           const row = (await host.sessions?.())?.sessions.find(r => r.id === req.id)
-          if (isExternalRowId(req.id)) return explicit // Existing Continue confirmation remains an explicit gesture.
-          return row ? { ready: sessionRunning(row) && row.state !== 'waiting-approval' && !row.approvalLines?.length,
-            conversationId: conversationOfRow(row) || undefined } : false
+          return promptEligibility({ external: isExternalRowId(req.id), explicit, row, running: sessionRunning,
+            conversationId: row ? conversationOfRow(row) : '' })
         },
         () => runFleetActionOnce(lang, req, sent, access, true))
       : await runFleetActionOnce(lang, req, sent, access)

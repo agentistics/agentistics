@@ -83,10 +83,10 @@ test('a disk failure prevents side effects; corruption never reads as an empty q
   expect(writes).toBe(0)
 })
 
-test('blocked dialogs do not become automatic resends; external continuation is only initially explicit', async () => {
+test('an ended-session refusal does not become an automatic resend; external continuation is only initially explicit', async () => {
   const { root, queue } = setup()
   let writes = 0
-  const blocked = async () => { writes++; return { ok: false, message: 'dialog', failure: 'prompt' as const } }
+  const blocked = async () => { writes++; return { ok: false, message: 'ended', failure: 'ended' as const } }
   await queue.submit(req(), 'en', true, yes, blocked)
   await createPromptOutbox(root).submit(req(), 'en', true, yes, blocked)
   expect(writes).toBe(1)

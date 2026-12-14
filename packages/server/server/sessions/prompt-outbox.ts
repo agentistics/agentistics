@@ -1,6 +1,6 @@
 /** Durable acceptance BEFORE pane writes. A restarted in-flight write is ambiguous, never replayed. */
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { durableWrite } from '../durable-file'
 import type { FleetActionRequest } from './fleet-row'
@@ -29,6 +29,13 @@ interface Entry {
   conversationId?: string
   confirmedAt?: number
 }
+/** Pending (not yet confirmed) messages are never discarded; they alone count against the cap. */
+export const OUTBOX_PENDING_CAP = 10_000
+/** A confirmed receipt only feeds the display projection rebuild: a few days and a bounded count are plenty. */
+export const CONFIRMED_KEEP_MS = 3 * 24 * 60 * 60 * 1000
+export const CONFIRMED_KEEP_MAX = 1000
+/** A message that stayed queued this long without its session ever accepting it stops retrying by itself. */
+export const QUEUE_TTL_MS = 24 * 60 * 60 * 1000
 type EntryIndex = Pick<Entry, 'messageId' | 'state' | 'conversationId' | 'at' | 'order'> & { targetId: string }
 const validId = (id: unknown): id is string => typeof id === 'string' && /^[\w-]{1,120}$/.test(id)
 export function deliverySentence(state: DeliveryState, lang: 'pt' | 'en'): string {
@@ -36,6 +43,15 @@ export function deliverySentence(state: DeliveryState, lang: 'pt' | 'en'): strin
   if (state === 'queued') return pt ? 'Na fila — a mensagem está guardada até esta sessão voltar a aceitar mensagens.' : 'Queued — the message is kept until this session accepts messages again.'
   if (state === 'confirmed') return pt ? 'Mensagem confirmada pela sessão.' : 'Message confirmed by the session.'
   return pt ? 'Ainda não enviado ou sem confirmação — confira a conversa antes de reenviar.' : 'Not sent yet or unconfirmed — check the conversation before resending.'
+}
+
+export function storeFullSentence(lang: 'pt' | 'en'): string {
+  return lang === 'pt'
+    ? `Há ${OUTBOX_PENDING_CAP} mensagens pendentes neste computador. Reenvie ou descarte algumas antes de enviar novas — a mensagem continua neste navegador.`
+    : `${OUTBOX_PENDING_CAP} messages are pending on this machine. Resend or discard some before sending new ones — the message stays in this browser.`
+}
+export function endedSentence(lang: 'pt' | 'en'): string {
+  return lang === 'pt' ? 'A sessão não está mais aceitando mensagens. Reabra a conversa e reenvie.' : 'The session no longer accepts messages. Reopen the conversation and resend.'
 }
 
 export function createPromptOutbox(directory: string) {
@@ -70,7 +86,7 @@ export function createPromptOutbox(directory: string) {
     request: FleetActionRequest,
     lang: 'pt' | 'en',
     localShell: boolean,
-    eligible: (explicit: boolean) => Promise<boolean | { ready: boolean; conversationId?: string }>,
+    eligible: (explicit: boolean) => Promise<boolean | { ready: boolean; conversationId?: string; ended?: boolean }>,
     deliver: () => Promise<DeliveryResult>,
   ): Promise<DeliveryResult> {
     const id = request.messageId
@@ -98,7 +114,10 @@ export function createPromptOutbox(directory: string) {
           entry.state = 'queued'; delete entry.result
         }
         if (entry.state !== 'queued') return result(entry)
-        if (!previous && existsSync(directory) && readdirSync(directory).filter(f => f.endsWith('.json')).length >= 10_000) throw new Error('Delivery store is full')
+        if (!previous) {
+          prune()
+          if (entries().filter(e => e.state !== 'confirmed').length >= OUTBOX_PENDING_CAP) return { ok: false, delivery: 'blocked', messageId: id, message: storeFullSentence(lang) }
+        }
         await save(entry) // Must succeed before eligibility or any side effect.
       } catch {
         return { ok: false, delivery: 'blocked', messageId: id, message: lang === 'pt' ? 'Não foi possível guardar a mensagem no disco. Ela continua neste navegador.' : 'Could not save the message to disk. It remains in this browser.' }
@@ -109,11 +128,23 @@ export function createPromptOutbox(directory: string) {
         if (typeof target === 'object' && target.conversationId && entry.conversationId !== target.conversationId) {
           entry.conversationId = target.conversationId; await save(entry)
         }
-        if (!target || (typeof target === 'object' && !target.ready)) return result(entry)
+        if (!target || (typeof target === 'object' && !target.ready)) {
+          // A session that is gone, or a row nobody has seen for a day, will not take this by itself:
+          // stop retrying and let the person resend on purpose.
+          if ((typeof target === 'object' && target.ended && !fresh) || Date.now() - entry.at > QUEUE_TTL_MS) {
+            entry.state = 'blocked'
+            entry.result = { ok: false, failure: 'ended', message: endedSentence(lang) }
+            await save(entry)
+          }
+          return result(entry)
+        }
         entry.state = 'sending'; await save(entry)
         let out: DeliveryResult
         try { out = await deliver() } catch { out = { ok: false, failure: 'unconfirmed', message: deliverySentence('unconfirmed', lang) } }
-        entry.state = out.ok ? 'confirmed' : out.failure === 'unconfirmed' ? 'unconfirmed' : 'blocked'
+        // A refusal by the pane guard (a dialog open, a stale snapshot) wrote NOTHING: it is transient,
+        // so the message stays queued and is tried again — until it is a day old.
+        const transient = !out.ok && out.failure === 'prompt' && Date.now() - entry.at <= QUEUE_TTL_MS
+        entry.state = out.ok ? 'confirmed' : transient ? 'queued' : out.failure === 'unconfirmed' ? 'unconfirmed' : 'blocked'
         entry.result = out
         // A pane ACK can precede its transcript. Keep recovery bytes even if the display projection fails.
         if (out.ok) entry.confirmedAt = Date.now()
@@ -127,6 +158,19 @@ export function createPromptOutbox(directory: string) {
     active.set(id, { digest, job })
     lanes.set(req.id, job)
     try { return await job } finally { active.delete(id); if (lanes.get(req.id) === job) lanes.delete(req.id) }
+  }
+  let lastPrune = 0
+  /** Drop what can never be useful again: old or surplus confirmed receipts. Pending messages are untouched. */
+  function prune(): void {
+    const now = Date.now()
+    if (now - lastPrune < 60_000) return
+    lastPrune = now
+    const confirmed = entries().filter(e => e.state === 'confirmed').sort((a, b) => b.at - a.at || b.order - a.order)
+    const drop = confirmed.filter((e, i) => i >= CONFIRMED_KEEP_MAX || now - e.at > CONFIRMED_KEEP_MS)
+    if (!drop.length) return
+    const gone = new Set(drop.map(e => e.messageId))
+    for (const id of gone) { try { rmSync(pathFor(id), { force: true }) } catch { /* it is pruned on a later pass */ } }
+    held = entries().filter(e => !gone.has(e.messageId))
   }
   function entries(): EntryIndex[] {
     if (held) return held
