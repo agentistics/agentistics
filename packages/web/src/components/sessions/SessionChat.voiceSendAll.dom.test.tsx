@@ -37,7 +37,7 @@ beforeAll(async () => {
   GlobalRegistrator.register({ width: 1280, height: 800, url: 'http://localhost/' })
   window.matchMedia = (() => ({ matches: false, addEventListener() {}, removeEventListener() {} })) as never
   // happy-dom rejects a cancelled animation nobody awaits; this test is not about motion.
-  Object.defineProperty(window.Element.prototype, 'animate', { configurable: true, value: undefined })
+  Object.defineProperty(window.Element.prototype, 'animate', { configurable: true, value: undefined, writable: true })
   previousAct = (globalThis as any).IS_REACT_ACT_ENVIRONMENT
   ;(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true
   createRoot = (await import('react-dom/client')).createRoot
@@ -52,7 +52,7 @@ beforeEach(() => {
   ;(globalThis as any).indexedDB = fakeIdb().factory
   ;(globalThis as any).MediaRecorder = FakeRecorder
   Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true })
-  Object.defineProperty(navigator, 'locks', { configurable: true, value: undefined })
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: undefined, writable: true })
   Object.defineProperty(navigator, 'mediaDevices', {
     configurable: true,
     value: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) },

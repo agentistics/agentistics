@@ -293,6 +293,24 @@ describe('the Cloud URL', () => {
   })
 })
 
+describe('cloud-account reads its answers through the byte cap (ops readJson)', () => {
+  const answer = (pad: number) => (cloud: FakeCloud): CloudDeps['fetch'] => async (req) => {
+    const path = new URL(req.url).pathname
+    if (path !== PATHS.account && path !== PATHS.computers) return cloud.fetch(req)
+    // An object the reader could parse, padded past the cap: it must be refused unread, not parsed.
+    return new Response(JSON.stringify({ marker: 'parsed', pad: 'x'.repeat(pad) }), { status: 200, headers: { 'content-type': 'application/json' } })
+  }
+
+  test('a body under the cap is read; one over 512 KiB is refused (null), never parsed', async () => {
+    const { cloud, dir } = await paired()
+    const ok = await handleCloudOp('cloud-account', {}, { store: cloudSealedStore(dir), fetch: answer(1024)(cloud), now: cloud.clock }) as unknown as { account: { marker?: string } | null }
+    expect(ok.account?.marker).toBe('parsed')
+    const big = await handleCloudOp('cloud-account', {}, { store: cloudSealedStore(dir), fetch: answer(600 * 1024)(cloud), now: cloud.clock }) as unknown as { account: unknown; computers: unknown }
+    expect(big.account).toBeNull()
+    expect(big.computers).toBeNull()
+  })
+})
+
 describe('agentop cloud (CLI over the service ops)', () => {
   function harness(cloud: FakeCloud, dir: string, url: string | null = CLOUD) {
     const lines: string[] = []

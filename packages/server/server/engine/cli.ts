@@ -25,6 +25,16 @@ export function isEngineVerb(command: string | undefined): command is EngineVerb
   return (ENGINE_VERBS as readonly (string | undefined)[]).includes(command)
 }
 
+/**
+ * PURE. The cleanup cycle runs with the experimental flag off (LIMPEZA.SEMPRE), so its off switch and its journal must be
+ * reachable too: exactly `flow enable|disable ciclo-limpeza` and `flow limpeza [...]`. Every other `flow` form stays refused.
+ */
+export function isCleanupCycleFlowArgs(args: readonly string[]): boolean {
+  const [sub, name, ...rest] = args
+  if (sub === 'limpeza') return true
+  return (sub === 'enable' || sub === 'disable') && name === 'ciclo-limpeza' && rest.length === 0
+}
+
 /** PURE. What to do with an engine verb: run the command, or say why it cannot. */
 export function resolveEngineVerb(
   verb: EngineVerb,
@@ -34,6 +44,8 @@ export function resolveEngineVerb(
   /** The native harness and providers may be used here (`native-gate.ts`, the experimental flag). */
   nativeOn = true,
   flowsOn = true,
+  /** The verb's arguments: only the cleanup cycle's own switch verbs may run with the flows flag off. */
+  args: readonly string[] = [],
 ): { run: EngineCommand } | { refuse: string } {
   const s = cliStrings(lang)
   if (verb === 'book' && (!status.present || !commands.some(c => c.verb === 'book'))) return { refuse: BOOK_ABSENT_SENTENCE }
@@ -49,7 +61,7 @@ export function resolveEngineVerb(
   // `code` and `provider` ARE the native harness and the providers: experimental (owner decision
   // 2026-10-03), refused in one sentence naming the command that turns them on. `ingest` is not.
   if (!nativeHarnessVisible(nativeOn) && NATIVE_VERBS.includes(verb)) return { refuse: EXPERIMENTAL_SENTENCE[lang] }
-  if (!flowsOn && FLOW_VERBS.includes(verb)) return { refuse: lang === 'pt' ? 'experimental desligado: AGENTISTICS_FLOWS' : 'experimental disabled: AGENTISTICS_FLOWS' }
+  if (!flowsOn && FLOW_VERBS.includes(verb) && !isCleanupCycleFlowArgs(args)) return { refuse: lang === 'pt' ? 'experimental desligado: AGENTISTICS_FLOWS' : 'experimental disabled: AGENTISTICS_FLOWS' }
   const cmd = commands.find(c => c.verb === verb)
   return cmd ? { run: cmd } : { refuse: s.engineVerbNotProvided(verb) }
 }
@@ -58,7 +70,7 @@ export function resolveEngineVerb(
 export async function runEngineVerb(verb: EngineVerb, args: string[], lang: CliLang): Promise<number> {
   const { engine, engineStatus, loadEngine } = await import('./load')
   await loadEngine()
-  const decided = resolveEngineVerb(verb, engineStatus(), engine()?.commands ?? [], lang, nativeExperimentalOn(), flowsExperimentalOn())
+  const decided = resolveEngineVerb(verb, engineStatus(), engine()?.commands ?? [], lang, nativeExperimentalOn(), flowsExperimentalOn(), args)
   if ('refuse' in decided) {
     console.error(decided.refuse)
     return ENGINE_ABSENT_EXIT

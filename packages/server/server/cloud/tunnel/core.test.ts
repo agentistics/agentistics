@@ -43,19 +43,21 @@ describe('routes (T3, default deny)', () => {
     expect(decide('GET', '/api/newly-added-route', undefined, 'interact')).toMatchObject({ allow: false, status: 404 })
     expect(decide('DELETE', '/api/fleet', undefined, 'interact')).toMatchObject({ allow: false, status: 405 })
   })
-  test('every listed route is a chat-capability route in the capability guard (never host power)', async () => {
+  test('every listed WRITE is a chat-capability route (never host power); host-class paths are READ pages only', async () => {
     const { routeCapability } = await import('../../capability-guard')
     for (const r of REMOTE_ROUTES) {
       if (r.virtual) continue
       const probe = r.path.endsWith('/') ? `${r.path}x` : r.path
       const cap = routeCapability(probe, r.method)
-      // The board's READ view is the one host-class path T3 names (§4.3: "read sessions, projects and board").
-      const boardRead = r.method === 'GET' && probe.startsWith('/api/tasks')
-      expect(cap === 'localChat' || cap === null || boardRead).toBe(true)
+      // V1V.8: the read pages of the app (live, board, leaders, usage, settings) are host-class GETs by design;
+      // the local guard still applies on the loopback call, so a profile that denies them denies them remotely too.
+      if (r.method === 'GET') expect(r.scope).toBe('read')
+      else expect(cap === 'localChat' || cap === null).toBe(true)
     }
   })
-  test('topics: fleet and a chat id only', () => {
+  test('topics: fleet, a chat id and the filtered app events only', () => {
     expect(topicPath('fleet', 'read')).toBe('/api/fleet/events')
+    expect(topicPath('events', 'read')).toBe('/api/events')
     expect(topicPath('chat:abc', 'read')).toBe('/api/fleet/chat-stream?id=abc')
     expect(topicPath('chat:a/b', 'read')).toBeNull()
     expect(topicPath('terminal:abc', 'read')).toBeNull()
@@ -279,9 +281,9 @@ describe('inside the box', () => {
   })
   test('sub: only an allowed topic opens a stream; unsub stops it', async () => {
     let stopped = 0
-    const r = rig('read', { stream: (path, on) => { on('hello'); return () => { stopped++ } } })
+    const r = rig('read', { stream: (path, on) => { on({ d: 'hello' }); return () => { stopped++ } } })
     await r.call({ t: 'sub', id: 's1', topic: 'chat:abc' })
-    expect(r.sent[0]).toMatchObject({ t: 'evt', id: 's1', data: 'hello' })
+    expect(r.sent[0]).toMatchObject({ t: 'evt', id: 's1', data: { d: 'hello' } })
     await r.call({ t: 'sub', id: 's2', topic: 'terminal:abc' })
     expect(r.sent[1]).toMatchObject({ t: 'evt', id: 's2', end: true })
     await r.call({ t: 'unsub', id: 's1' })

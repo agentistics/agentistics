@@ -17,6 +17,7 @@ import { randomBytes } from 'node:crypto'
 import { version } from '../../../../package.json'
 import { cloudPurpose, cloudSealedName } from '../data-dir'
 import type { SealedStore } from './identity'
+import { readCappedObject, SMALL_BODY_MAX } from './capped-body'
 
 /** The contract's `x-agentistics-constants.audit`. */
 export const MACHINE_AUDIT = {
@@ -344,7 +345,7 @@ export class AuditOutbox {
         body: JSON.stringify({ v: 1, batchId: taken.batchId, sentAt: new Date(this.deps.now()).toISOString(), dropped: taken.dropped, events: taken.events }),
       })
     } catch { /* network, timeout or a pairing the Cloud no longer accepts: kept, retried */ }
-    const body: unknown = res?.status === 200 ? await res.json().catch(() => null) : null
+    const body: unknown = res?.status === 200 ? await readCappedObject(res, SMALL_BODY_MAX).catch(() => null) : null
     await this.lock(async () => {
       const doc = this.doc
       if (gen !== this.gen || !doc) return

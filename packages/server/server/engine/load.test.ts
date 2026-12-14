@@ -187,6 +187,21 @@ describe('the engine verbs at the command line', () => {
     expect('run' in resolveEngineVerb('ingest', present, cmds, 'en', false)).toBe(true)
   })
 
+  it('with the flows flag off, ONLY `flow enable|disable ciclo-limpeza` and `flow limpeza` run; every other flow form is refused', () => {
+    const present = { present: true } as never
+    const cmds = [{ verb: 'flow', run: async () => 0 }] as never
+    const runs = (args: string[]) => 'run' in resolveEngineVerb('flow', present, cmds, 'en', true, false, args)
+    expect(runs(['disable', 'ciclo-limpeza'])).toBe(true)
+    expect(runs(['enable', 'ciclo-limpeza'])).toBe(true)
+    expect(runs(['limpeza'])).toBe(true)
+    expect(runs(['limpeza', '--limit', '5'])).toBe(true)
+    for (const args of [[], ['run', 'ciclo-limpeza'], ['enable', 'limpeza-real'], ['disable', 'ciclo-worktrees'], ['enable'], ['enable', 'ciclo-limpeza', 'x'], ['limpeza-real']]) {
+      const d = resolveEngineVerb('flow', present, cmds, 'en', true, false, args)
+      expect('refuse' in d && d.refuse).toContain('experimental disabled')
+    }
+    expect('run' in resolveEngineVerb('flow', present, cmds, 'en', true, true, ['run', 'ciclo-limpeza'])).toBe(true)
+  })
+
   it('each absent reason is a different sentence', () => {
     const reasons = ['community-build', 'disabled', 'api-mismatch', 'load-failed'] as const
     const said = reasons.map(reason => {

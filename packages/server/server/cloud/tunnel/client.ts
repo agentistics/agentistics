@@ -40,6 +40,10 @@ export interface TunnelStatus {
   contract: string
   cloudContract: string | null
   reconnects: number
+  /** Stream events too large for one frame, sent as `{truncated}` (never silently lost). */
+  truncatedEvents: number
+  /** Messages over the frame ceiling that could not be sent at all (e.g. oversized headers). */
+  droppedOversize: number
 }
 
 export interface TunnelDeps {
@@ -112,6 +116,8 @@ export class TunnelClient {
   private retryTimer: unknown = null
   private running = false
   private reconnects = 0
+  private truncatedEvents = 0
+  private droppedOversize = 0
   private st: TunnelState = 'off'
   private lastError: { text: string; at: string } | null = null
   private since: string | null = null
@@ -130,6 +136,7 @@ export class TunnelClient {
     return {
       state: this.st, viewers, lastError: this.lastError?.text ?? null, lastErrorAt: this.lastError?.at ?? null,
       connectedSince: this.since, contract: TUNNEL_CONTRACT, cloudContract: this.cloudContract, reconnects: this.reconnects,
+      truncatedEvents: this.truncatedEvents, droppedOversize: this.droppedOversize,
     }
   }
 
@@ -349,6 +356,7 @@ export class TunnelClient {
     const send = (message: Record<string, unknown>) => this.enqueue(conn, x, message)
     x.box = new Box({
       ...this.d.ports,
+      truncated: (i) => { this.truncatedEvents++; this.d.ports.truncated?.(i) },
       audit: (outcome, extra) => {
         const t = this.now()
         conn.audits = conn.audits.filter((a) => t - a < 60_000)
@@ -390,7 +398,7 @@ export class TunnelClient {
     x.chain = x.chain.then(async () => {
       if (x.dead || conn.closed) return
       const bytes = new TextEncoder().encode(JSON.stringify(message))
-      if (bytes.length > MAX_PLAINTEXT_BYTES) return
+      if (bytes.length > MAX_PLAINTEXT_BYTES) { this.droppedOversize++; this.fail('A message too large for one frame was not sent.'); return }
       while (x.sent - x.acked >= FLOW_WINDOW) {
         await new Promise<void>((r) => x.waiting.push(r))
         if (x.dead || conn.closed) return

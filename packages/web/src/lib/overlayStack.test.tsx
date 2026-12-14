@@ -16,7 +16,7 @@ beforeAll(async () => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   ;(globalThis as { EventSource?: unknown }).EventSource ??= class { close() {} addEventListener() {} removeEventListener() {} onerror = null; onmessage = null }
   ;(Element.prototype as unknown as { getAnimations: () => [] }).getAnimations = () => []
-  ;(Element.prototype as unknown as { animate: () => unknown }).animate = () => ({ cancel() {}, play() {}, pause() {}, finished: Promise.resolve() })
+  ;Object.defineProperty(Element.prototype, 'animate', { value: () => ({ cancel() {}, play() {}, pause() {}, finished: Promise.resolve() }), configurable: true, writable: true })
   window.matchMedia = (() => ({ matches: true, addEventListener() {}, removeEventListener() {} })) as never
   createRoot = (await import('react-dom/client')).createRoot
   ConfirmModal = (await import('../pages/settings/primitives')).ConfirmModal

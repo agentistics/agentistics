@@ -11,7 +11,13 @@ import {
   type BackupList, type BackupNotices, type BackupStart, type BackupUpload, type SenderCert,
 } from '@agentistics/contract'
 import type { PrfWrap, RelaySeal } from '../../../vault/src/artifact/backup-passkey'
+import { readCappedBytes, readCappedObject, readCappedObjectOrEmpty, CappedBodyError, SMALL_BODY_MAX } from './capped-body'
 import { CloudError, PairingRequiredError, type MachineClient } from './client'
+
+/** A Cloud JSON answer of the backup API (manifests, notice lists): bounded, never streamed. */
+const BACKUP_JSON_MAX = 4 * 1024 * 1024
+/** One sealed part: 4 MiB chunks plus framing, with room. */
+const BACKUP_PART_MAX = 16 * 1024 * 1024
 
 export class BackupApiError extends Error {
   override readonly name = 'BackupApiError'
@@ -103,11 +109,11 @@ export class BackupApi {
       }
       if (ok.includes(res.status)) {
         if (res.status === 204) return { status: 204, data: undefined as T }
-        const data = (await res.json().catch(() => null)) as T | null
+        const data = (await readCappedObject(res, BACKUP_JSON_MAX).catch(() => null)) as T | null
         if (data === null || typeof data !== 'object') throw new BackupApiError(res.status, 'invalid_response', 'The Cloud answered something this version does not understand.')
         return { status: res.status, data }
       }
-      const raw: unknown = await res.json().catch(() => ({}))
+      const raw: unknown = await readCappedObjectOrEmpty(res, SMALL_BODY_MAX)
       const body = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
       if (res.status === 429 && attempt < MAX_429_RETRIES) {
         const after = Math.min(MAX_RETRY_AFTER_S, Math.max(1, Number(res.headers.get('retry-after')) || Number(body.retryAfterSec) || 5))
@@ -193,13 +199,16 @@ export class BackupApi {
   /** PUT one sealed part to its signed URL, with the headers the Cloud returned. */
   async putPart(url: string, headers: Record<string, string>, bytes: Uint8Array): Promise<number> {
     const res = await this.deps.fetchPart(new Request(url, { method: 'PUT', headers, body: bytes as unknown as BodyInit, redirect: 'error' }))
-    await res.arrayBuffer().catch(() => {})
+    await res.body?.cancel().catch(() => {})
     return res.status
   }
 
   async getPart(url: string, headers: Record<string, string>): Promise<Uint8Array> {
     const res = await this.deps.fetchPart(new Request(url, { method: 'GET', headers, redirect: 'error' }))
     if (!res.ok) throw new BackupApiError(res.status, 'download_failed', `The Cloud's storage refused a download (HTTP ${res.status}). The link may have expired: try again.`)
-    return new Uint8Array(await res.arrayBuffer())
+    try { return await readCappedBytes(res, BACKUP_PART_MAX) } catch (err) {
+      if (err instanceof CappedBodyError) throw new BackupApiError(502, err.code, 'The Cloud\'s storage answered more than a backup part can be. Nothing was read.')
+      throw err
+    }
   }
 }

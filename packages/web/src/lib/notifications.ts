@@ -243,6 +243,23 @@ export const NOTIFICATION_TEXT: Record<string, { pt: Localized; en: Localized }>
     pt: { title: 'Rota remota não encontrada', message: 'O acesso remoto não oferece essa rota.' },
     en: { title: 'Remote route not found', message: 'Remote access does not offer that route.' },
   },
+  // V1V.7 E12 — refusals of the remote-viewer approval doors (`/api/remote-viewers`, op `cloud-tunnel`).
+  local_only: {
+    pt: { title: 'Só nesta máquina', message: 'Aprovar ou revogar aparelhos de acesso remoto só pode ser feito nesta própria máquina.' },
+    en: { title: 'This machine only', message: 'Approving or revoking remote-access devices can only be done on this machine itself.' },
+  },
+  not_paired: {
+    pt: { title: 'Máquina não conectada', message: 'Esta máquina ainda não está conectada à nuvem, então não há aparelhos para aprovar.' },
+    en: { title: 'Machine not connected', message: 'This machine is not connected to the Cloud yet, so there are no devices to approve.' },
+  },
+  refused: {
+    pt: { title: 'Confirmação recusada', message: 'O cofre não confirmou esta aprovação. Nada foi aprovado.' },
+    en: { title: 'Confirmation refused', message: 'The vault did not confirm this approval. Nothing was approved.' },
+  },
+  vault: {
+    pt: { title: 'Cofre indisponível', message: 'O cofre não pôde ler ou gravar a lista de aparelhos aprovados. Nada mudou.' },
+    en: { title: 'Vault unavailable', message: 'The vault could not read or write the list of approved devices. Nothing changed.' },
+  },
   tunnel_unavailable: {
     pt: { title: 'Acesso remoto indisponível', message: 'O túnel de acesso remoto não está rodando neste serviço.' },
     en: { title: 'Remote access unavailable', message: 'The remote-access tunnel is not running in this service.' },

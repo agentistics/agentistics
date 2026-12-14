@@ -1,16 +1,41 @@
 /**
- * cloud/tunnel/routes.ts — PURE: T3, the routes a viewer may reach through the tunnel (contract §4.3).
+ * cloud/tunnel/routes.ts — PURE: T3, the routes a viewer may reach through the tunnel (contract 02 §4.3).
  *
  * DEFAULT DENY. A route that is not in `REMOTE_ROUTES` is unreachable from afar, so a route someone
- * adds to the app tomorrow starts closed and has to be put here, by name, with its scope. The set is
- * the CHAT half of the fleet plus the board's read view: never the vault, accounts, preferences, a
- * terminal, files, a cwd or running commands (`NEVER`, pinned by the test beside this file).
+ * adds to the app tomorrow starts closed and has to be put here, by name, with its capability set and
+ * its scope (`remote-routes.lint.test.ts` pins the exact list, so a new entry is a reviewed change).
+ *
+ * What crosses (V1V.8 decision, docs/remote-viewer.md):
+ *  - `http/1`     the fleet's chat half (read + the composer's three verbs) and the READ pages of a
+ *                 session (its conversation facts, subagents, artifacts list, PRs, workflows, search),
+ *                 the live list, the projects list and the board's machine-only reads (live delivery,
+ *                 native filings, the delivery calendar/integrity).
+ *  - `run/1`      D3's `session.open` only. `/api/fleet/spawn` and `POST /api/fleet/new` stay closed:
+ *                 the Cloud translates "New session" into `session.open`.
+ *  - `leaders/1`  READ only: groups, roles, check-ins, autonomous-mode state, the waits list.
+ *  - `usage/1`    READ only: plan limits, the machine's resources, price tables and project disks.
+ *  - `settings/1` READ only: accessibility, notifications, chat harnesses, experimental flags, skills.
+ *  - `board/1` is NOT announced: writing the board (and filing a machine's session on it) from afar is
+ *    not offered in 1.x. Every write outside the composer stays on the machine.
+ *  - `events/1`   the live topics: `fleet`, `chat:<id>` and `events` (the app's change signals,
+ *                 filtered to `EVENT_TOPIC_NAMES`; content-free nudges, the reader refetches).
+ *
+ * Never, whatever the set: the vault, accounts, credentials, preferences, the Cloud link, approvals of
+ * remote viewers, a terminal, files, a cwd, MCP servers, packs, memory, backups, the browser, or
+ * running commands (`NEVER`, asserted unreachable by any method, scope or sub-path).
  *
  * The machine decides — the same answer whatever the Cloud or the viewer claims.
  */
 
 export type RemoteScope = 'read' | 'interact'
-export const CAPS = ['http/1', 'events/1', 'run/1'] as const
+
+/** The capability sets this machine announces in `hello` (§4.3). Order is the wire order. */
+export const CAPS = ['http/1', 'events/1', 'run/1', 'leaders/1', 'usage/1', 'settings/1'] as const
+export type RemoteCap = (typeof CAPS)[number]
+/** Sets the Cloud's table knows that this machine deliberately does NOT announce, with the reason. */
+export const CAPS_WITHHELD: Readonly<Record<string, string>> = {
+  'board/1': 'Writing the board or filing a machine session from afar is not offered in 1.x; the board is read through http/1 and written in the Cloud.',
+}
 
 /** The path of D3's `session.open`: answered inside the box, never forwarded to the local API. */
 export const SESSION_OPEN_PATH = '/api/remote/session-open'
@@ -20,6 +45,8 @@ export interface RemoteRoute {
   /** Exact path, or a prefix ending in `/` for `<prefix><one segment>`. */
   path: string
   scope: RemoteScope
+  /** The `hello` capability set this route belongs to. */
+  cap: RemoteCap
   /** POST /api/fleet/act: only these verbs, and never with the fields in `forbidFields`. */
   verbs?: readonly string[]
   forbidFields?: readonly string[]
@@ -27,17 +54,51 @@ export interface RemoteRoute {
   virtual?: 'session.open'
 }
 
+const read = (path: string, cap: RemoteCap): RemoteRoute => ({ method: 'GET', path, scope: 'read', cap })
+
 export const REMOTE_ROUTES: readonly RemoteRoute[] = [
-  { method: 'GET', path: '/api/fleet', scope: 'read' },
-  { method: 'GET', path: '/api/fleet/closed', scope: 'read' },
-  { method: 'GET', path: '/api/fleet/chat', scope: 'read' },
-  // The project list the machine knows (ids, never paths, are what `session.open` takes).
-  { method: 'GET', path: '/api/fleet/new', scope: 'read' },
-  { method: 'GET', path: '/api/tasks', scope: 'read' },
-  { method: 'GET', path: '/api/tasks/', scope: 'read' },
-  // Composer, approval/question answer, stop a turn: the chat verbs only. `task`, `terminal`, `kill`, `resume`… are not.
-  { method: 'POST', path: '/api/fleet/act', scope: 'interact', verbs: ['prompt', 'approve', 'interrupt'], forbidFields: ['asTask', 'handoff', 'packs', 'packAnswer', 'confirm', 'ids'] },
-  { method: 'POST', path: SESSION_OPEN_PATH, scope: 'interact', virtual: 'session.open' },
+  // http/1 — sessions, their conversation, projects, the board's machine-only reads.
+  read('/api/fleet', 'http/1'),
+  read('/api/fleet/closed', 'http/1'),
+  read('/api/fleet/chat', 'http/1'),
+  read('/api/fleet/chat-search', 'http/1'),
+  read('/api/fleet/conversation', 'http/1'),
+  read('/api/fleet/subagents', 'http/1'),
+  read('/api/fleet/artifacts', 'http/1'),
+  read('/api/fleet/prs', 'http/1'),
+  read('/api/fleet/workflows', 'http/1'),
+  read('/api/fleet/new', 'http/1'),
+  read('/api/live-sessions', 'http/1'),
+  read('/api/projects-list', 'http/1'),
+  read('/api/tasks', 'http/1'),
+  read('/api/tasks/', 'http/1'),
+  read('/api/deliveries', 'http/1'),
+  read('/api/deliveries/calendar', 'http/1'),
+  read('/api/deliveries/integrity', 'http/1'),
+  { method: 'POST', path: '/api/fleet/act', scope: 'interact', cap: 'http/1', verbs: ['prompt', 'approve', 'interrupt'], forbidFields: ['asTask', 'handoff', 'packs', 'packAnswer', 'confirm', 'ids'] },
+  // run/1 — D3.
+  { method: 'POST', path: SESSION_OPEN_PATH, scope: 'interact', cap: 'run/1', virtual: 'session.open' },
+  // leaders/1 — read only.
+  read('/api/session-groups', 'leaders/1'),
+  read('/api/session-roles', 'leaders/1'),
+  read('/api/checkin', 'leaders/1'),
+  read('/api/checkin/defaults', 'leaders/1'),
+  read('/api/away', 'leaders/1'),
+  read('/api/flows/waits', 'leaders/1'),
+  // usage/1 — read only.
+  read('/api/plan-limits', 'usage/1'),
+  read('/api/hardware-resources', 'usage/1'),
+  read('/api/resources', 'usage/1'),
+  read('/api/pricing', 'usage/1'),
+  read('/api/rates', 'usage/1'),
+  read('/api/project-disks', 'usage/1'),
+  read('/api/billing/plan-prices', 'usage/1'),
+  // settings/1 — read only.
+  read('/api/accessibility', 'settings/1'),
+  read('/api/notifications', 'settings/1'),
+  read('/api/chat-harnesses', 'settings/1'),
+  read('/api/experimental', 'settings/1'),
+  read('/api/fleet/skills', 'settings/1'),
 ]
 
 /** What must stay closed whatever else changes. The test asserts none of these is reachable. */
@@ -45,12 +106,20 @@ export const NEVER: readonly string[] = [
   '/api/vault', '/api/accounts', '/api/preferences', '/api/user-prefs', '/api/cloud', '/api/shell', '/api/fs', '/api/editor',
   '/api/fleet/input', '/api/fleet/terminal', '/api/fleet/attach', '/api/fleet/spawn', '/api/fleet/nay', '/api/fleet/transcribe', '/api/browser',
   '/api/backup', '/api/mcp', '/api/chat-tty', '/api/fleet/tree', '/api/fleet/artifact',
+  // V1V.8 additions: approvals are never remote, the terminal frame stream, file bytes, credentials-adjacent reads, packs.
+  '/api/remote-viewers', '/api/fleet/stream', '/api/fleet/file', '/api/fleet/attachment', '/api/fleet/media', '/api/task-files',
+  '/api/harness-providers', '/api/provider', '/api/opencode', '/api/billing/detect', '/api/memory', '/api/fleet/packs', '/api/fleet/switch-account',
+  '/api/config', '/api/journal', '/api/clean', '/api/upgrade', '/api/telemetry', '/api/engine', '/api/stream-mux', '/api/data-stream',
 ]
+
+/** The app change signals the `events` topic forwards (each carries `{}` or the state a listed read route already serves). */
+export const EVENT_TOPIC_NAMES: ReadonlySet<string> = new Set(['book', 'plan-limits', 'session-groups', 'away', 'flows', 'checkin', 'notification'])
 
 /** Topics a viewer may subscribe to (`sub`), each mapped to the local live stream it reads. */
 export const REMOTE_TOPICS = [
-  { prefix: 'fleet', scope: 'read' as const },
-  { prefix: 'chat:', scope: 'read' as const },
+  { prefix: 'fleet', scope: 'read' as const, cap: 'events/1' as const },
+  { prefix: 'chat:', scope: 'read' as const, cap: 'events/1' as const },
+  { prefix: 'events', scope: 'read' as const, cap: 'events/1' as const },
 ] as const
 
 export type Decision =
@@ -62,14 +131,17 @@ const norm = (path: string): { pathname: string; search: string } | null => {
   let u: URL
   try { u = new URL(path, 'http://tunnel.invalid') } catch { return null }
   if (u.origin !== 'http://tunnel.invalid') return null
-  // Dot segments or encoded separators would let a path name something the table did not.
   if (/(^|\/)\.\.?(\/|$)/.test(u.pathname) || /%2e|%2f|%5c/i.test(u.pathname)) return null
   return { pathname: u.pathname, search: u.search }
 }
 
+export const neverCovers = (pathname: string): boolean => NEVER.some((p) => pathname === p || pathname.startsWith(`${p}/`))
+
 export function decide(method: string, path: string, body: unknown, scope: RemoteScope): Decision {
   const n = norm(path)
   if (!n) return { allow: false, status: 400, code: 'invalid' }
+  // A belt to the list's braces: a NEVER path is closed even if a REMOTE_ROUTES prefix would match it.
+  if (neverCovers(n.pathname)) return { allow: false, status: 404, code: 'not_found' }
   const m = method.toUpperCase()
   const matches = REMOTE_ROUTES.filter((r) => (r.path.endsWith('/') ? n.pathname.startsWith(r.path) && n.pathname.length > r.path.length && !n.pathname.slice(r.path.length).includes('/') : n.pathname === r.path))
   if (matches.length === 0) return { allow: false, status: 404, code: 'not_found' }
@@ -84,12 +156,18 @@ export function decide(method: string, path: string, body: unknown, scope: Remot
   return { allow: true, route, path: n.pathname + n.search }
 }
 
-/** `fleet` | `chat:<id>` → the local stream path, or null for a topic that is not allowed. */
+/** `fleet` | `chat:<id>` | `events` → the local stream path, or null for a topic that is not allowed. */
 export function topicPath(topic: string, scope: RemoteScope): string | null {
   void scope // every topic today is read-only; the parameter keeps the call site honest when one is not.
   if (topic === 'fleet') return '/api/fleet/events'
+  if (topic === 'events') return '/api/events'
   const m = /^chat:([A-Za-z0-9._:-]{1,128})$/.exec(topic)
   return m ? `/api/fleet/chat-stream?id=${encodeURIComponent(m[1]!)}` : null
+}
+
+/** Which named SSE events of a topic may cross. `null` = every event of that stream (fleet, chat). */
+export function topicEventFilter(topic: string): ReadonlySet<string> | null {
+  return topic === 'events' ? EVENT_TOPIC_NAMES : null
 }
 
 /** Headers that may cross: the channel is the credential, so nothing that carries another one. */
