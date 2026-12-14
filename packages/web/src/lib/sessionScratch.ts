@@ -15,9 +15,9 @@
  *
  * They get DIFFERENT storage, because they are different kinds of thing:
  *
- * - A DRAFT is the person's own words and nothing else has a copy, so it goes to `sessionStorage`
- *   and survives a reload as well as a navigation. Per tab, deliberately: two tabs open on one
- *   session are two people composing, and merging their keystrokes is not a feature.
+ * - A DRAFT is the person's own words. The app mirrors it to durable localStorage through
+ *   `composerPersistence`, with per-tab editing and sessionStorage migration. Submitted prompts
+ *   have their own durable outbox before this slot can be cleared (docs/composer-delivery.md).
  * - A CONVERSATION is a CACHE of something the server will hand back on request, so it stays in
  *   memory. Writing hundreds of turns per session into `sessionStorage` would spend a real quota
  *   on bytes that are one fetch away, and quota errors are silent in exactly the browsers where
@@ -34,6 +34,7 @@
  */
 
 import { parseReplies, type ReplyTarget } from './replyQuote'
+import { browserStorage, lazyPersistentScratch } from './composerPersistence'
 
 /** The shape this module keeps for a conversation. Structural, so it never imports the chat view. */
 export interface CachedChat {
@@ -56,6 +57,8 @@ export interface ScratchStore {
   getItem(key: string): string | null
   setItem(key: string, value: string): void
   removeItem(key: string): void
+  /** A durable adapter can carry one composition atomically when its row gains a conversation. */
+  migrateComposition?(from: string, to: string): void
 }
 
 /**
@@ -358,6 +361,7 @@ export function createSessionScratch(store: ScratchStore | null): SessionScratch
     },
     migrate(from, to) {
       if (from === to) return
+      try { store?.migrateComposition?.(from, to) } catch { /* adapter reports storage health; keep the old slot */ }
       // Every piece moves through this object's OWN accessors, so the migration inherits whatever
       // each of them already handles — the storage that may throw, the cap on cached chats, the
       // JSON that may not parse. A hand-rolled key copy would be a second implementation of all of
@@ -394,9 +398,7 @@ export function cacheableChat(chat: { unavailable?: string }): boolean {
   return !chat.unavailable
 }
 
-/** The one instance the app uses. Built against `sessionStorage` where there is one. */
+/** Durable local mirror, per-tab editing and sessionStorage migration. Chat caches remain in memory. */
 export const sessionScratch: SessionScratch = createSessionScratch(
-  typeof globalThis !== 'undefined' && 'sessionStorage' in globalThis
-    ? (globalThis as unknown as { sessionStorage: ScratchStore }).sessionStorage
-    : null,
+  lazyPersistentScratch(() => ({ tab: browserStorage('sessionStorage'), disk: browserStorage('localStorage') })),
 )

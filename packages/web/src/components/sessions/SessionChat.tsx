@@ -161,7 +161,9 @@ import { hasPasskeyHere, mobileState, passkeySupport, phoneGesture } from '../..
 import type { AttachmentMessage, AttachmentSend, CostBasis, HarnessId, SessionMeta } from '@agentistics/core'
 import { SessionStatsMenu } from './SessionStatsMenu'
 import type { SessionStats } from '../../lib/sessionStats'
-import type { ChatSource } from './chatSource'
+import type { ChatAct, ChatSource } from './chatSource'
+import { useComposerDelivery } from '../../hooks/useComposerDelivery'
+import { outboxSentence } from '../../lib/composerOutbox'
 import { ConfirmModal } from '../../pages/settings/primitives'
 import { caretOfSelection } from '../../lib/selectionCaret'
 import { SourceSettings } from './SourceSettings'
@@ -259,8 +261,7 @@ export interface SessionChatProps {
   /** The shaped row, which carries the parsed dialog and what may be done about it. */
   row?: FleetRow
   lang: 'pt' | 'en'
-  act: (req: { id: string; action: FleetActionId; text?: string; choice?: number; step?: 'next' | 'back'; choices?: number[]; occurrence?: number; confirm?: boolean; handoff?: boolean; force?: boolean; packs?: string[]; packAnswer?: { packId: string; accepted: boolean } })
-    => Promise<{ ok: boolean; message: string; id?: string; confirm?: boolean; failure?: 'prompt' | 'ended' | 'unconfirmed'; action?: { kind: 'update-harness'; harness: string; need: string } | { kind: 'connect-provider'; harness: string }; memoryBudget?: true }>
+  act: ChatAct
   /** Switch to the live terminal when a failed write found a blocking prompt. */
   onOpenTerminal?: () => void
   /**
@@ -358,7 +359,7 @@ interface Attachment { name: string; path: string }
 
 export function SessionChat({ session, row, lang, act: actProp, onModel, onArtifacts,onReopened, onOpenTerminal, metrics, source, focusComposerOnMount }: SessionChatProps) {
   // Every verb goes through the source when there is one (the native runtime's send/stop/answer).
-  const act = source?.act ?? actProp
+  const rawAct = source?.act ?? actProp
   const pt = lang === 'pt'
   /** Touch targets grow on a phone and nowhere else — 44px on a desktop is a row of buttons. */
   const isMobile = useIsMobile()
@@ -383,6 +384,8 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
    * threw away its cached turns and the paragraph somebody had typed into it. See `scratchKey`.
    */
   const scratchId = scratchKey(session)
+  const delivery = useComposerDelivery(scratchId, session.id, rawAct, !!source)
+  const act = delivery.act
 
   const [feedPayload, setPayload] = useState<ChatPayload | null>(() => sessionScratch.readChat(scratchId) as ChatPayload | null)
   // A SOURCE's turns ARE the payload (`chatSource.ts`) — derived, not copied in an effect, so the
@@ -1074,8 +1077,8 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
    */
   /** This composer's own identity for engine surfaces: its button opens into its own inline slot. */
   const engineSlotId = useId()
-  const composerNow = useRef({ replyTo, draft, caret })
-  composerNow.current = { replyTo, draft, caret }
+  const composerNow = useRef({ replyTo, draft, caret, attached })
+  composerNow.current = { replyTo, draft, caret, attached }
   /** The reply fields ABOVE each quote, by quote index. The main field is `textareaRef`. */
   const segRefs = useRef<(HTMLTextAreaElement | null)[]>([])
   /** Where the person was last writing — a new quote goes there. `null`: nowhere yet (the end). */
@@ -2755,6 +2758,15 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
     const sentPacks = answeringNow ? [] : keptChips(packChips, packCatalog.packs)
     setPackChips([])
     const taskRequest: ReturnType<typeof composerTask.take> = answeringNow ? {} : composerTask.take(full)
+    // Persist the complete request BEFORE the optimistic clear. A closing tab cannot lose restore.
+    const outgoing = answeringNow ? null : delivery.prepare(promptActRequest(session.id, full, taskRequest, sentPacks))
+    if (!answeringNow && !outgoing) {
+      dictatedRef.current = restore.dictated
+      setPackChips(sentPacks)
+      if (taskRequest.asTask) composerTask.setOptions(taskRequest.asTask)
+      setNotice(pt ? 'Não foi possível guardar a mensagem. Mantenha este rascunho aberto.' : 'Could not save the message. Keep this draft open.')
+      return false
+    }
     setSending(true)
     setTaskSendError(null)
     setDeliveryFailure(null)
@@ -2763,11 +2775,13 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
     sentHere.current.texts.add(full)
     echoPacks.current.set(full, sentPacks)
     if (!source) editEcho(list => [...list, full])
-    setDraft('')
-    sessionScratch.clearDraft(scratchId)
-    setAttached([])
-    sessionScratch.writeAttachments(scratchId, [])
-    editReply([])
+    if (!answeringNow) {
+      setDraft('')
+      sessionScratch.clearDraft(scratchId)
+      setAttached([])
+      sessionScratch.writeAttachments(scratchId, [])
+      editReply([])
+    }
     setAtTail(true)
     toTail()
     setNotice(null)
@@ -2789,9 +2803,19 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
     const answeringShape = answeringNow && answering ? answering.shape : null
     const out = answeringNow && answering
       ? await act(composerAnswerRequest(session.id, answering, full))
-      : await act(promptActRequest(session.id, full, taskRequest, sentPacks))
+      : await act(outgoing!)
     setSending(false)
+    if (out.delivery === 'queued' || out.delivery === 'unconfirmed') {
+      if (spoken) spoken.maybeSent = true
+      composerTask.complete()
+      setNotice(out.message || outboxSentence(out.delivery, pt))
+      return false // The outbox owns the words; voice drafts must stay until an actual delivery ACK.
+    }
     if (out.ok) {
+      if (answeringNow && shownId.current === scratchId && composerNow.current.draft === restore.draft
+        && composerNow.current.replyTo === restore.replyTo && composerNow.current.attached === restore.attached) {
+        editDraft(''); setAttached([]); sessionScratch.writeAttachments(scratchId, []); editReply([])
+      }
       composerTask.complete()
       if (taskRequest.asTask) setNotice(out.message)
       if (out.id && out.id !== session.id) onReopened?.(out.id)
@@ -2836,6 +2860,18 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
     // EXT.OPEN: not a failure — a QUESTION. The words stay in the field, and the one confirmation
     // sends exactly them (`continueHere`).
     if (out.confirm) setContinueAsk({ message: out.message, text: full, packs: sentPacks })
+    // An answer was never cleared; a late failure must not overwrite edits made during its request.
+    // Likewise, the durable outbox keeps an external continuation if a new draft already occupies the field.
+    const now = composerNow.current
+    // A synchronous refusal can beat React's optimistic-clear render. Both the original field
+    // and its cleared state belong to this send; a different edit belongs to the person.
+    const untouched = (now.draft === '' || now.draft === restore.draft)
+      && (now.replyTo.length === 0 || now.replyTo === restore.replyTo)
+      && (now.attached.length === 0 || now.attached === restore.attached)
+    if (answeringNow || shownId.current !== scratchId || !untouched) {
+      if (!out.confirm) setNotice(out.message)
+      return false
+    }
     setDraft(restore.draft)
     if (taskRequest.asTask) composerTask.setOptions(taskRequest.asTask)
     sessionScratch.writeDraft(scratchId, restore.draft)
@@ -3438,6 +3474,12 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
           {!source && <HandoffBand id={session.id} pt={pt} />}
           {!source && <AccountLoginBand sessionId={session.id} lang={lang} onSwitched={id => onReopened?.(id)} />}
           {!source && <AccountLimitBand sessionId={session.id} lang={lang} onSwitched={id => onReopened?.(id)} />}
+          {delivery.storageError && <p role="alert" style={{ margin: '8px 0 0', fontSize: 11.5, color: 'var(--accent-red)', lineHeight: 1.5 }}>{pt ? 'Não foi possível salvar neste navegador. Mantenha o rascunho aberto.' : 'Could not save in this browser. Keep the draft open.'}</p>}
+          {delivery.pending.map(p => <p role="status" key={p.request.messageId} style={{ margin: '8px 0 0', fontSize: 11.5, color: 'var(--text-tertiary)', lineHeight: 1.5, overflowWrap: 'anywhere' }}>
+            {outboxSentence(p.state, pt)}{' '}
+            <button type="button" disabled={!canPrompt || sending} onClick={() => { void delivery.resend(p) }} style={{ border: 0, background: 'transparent', color: 'inherit', font: 'inherit', textDecoration: 'underline', cursor: 'pointer', minHeight: isMobile ? 44 : undefined }}>{pt ? 'Reenviar' : 'Resend'}</button>
+            {' '}{p.request.text.slice(0, 80)}{p.request.text.length > 80 ? '…' : ''}
+          </p>)}
           {/* NO COMPOSER UNTIL THE CONVERSATION IS THERE. A field offered over a conversation still
               loading invites a message into a session whose state is not yet known — including one
               sitting in a dialog, where the text would go into the dialog's own filter. */}

@@ -36,6 +36,8 @@ export function createRebuildScheduler(o: {
   maxGapMs?: number
   /** Idle time per ms of the last build (default 0: the fixed `minGapMs`). */
   loadFactor?: number
+  /** Positive delay postpones this background build without dropping its change. */
+  deferMs?: () => number
   now?: () => number
   setTimer?: (f: () => void, ms: number) => unknown
   clearTimer?: (t: unknown) => void
@@ -61,6 +63,8 @@ export function createRebuildScheduler(o: {
 
   async function run() {
     if (running) { pending = true; return }
+    const deferred = o.deferMs?.() ?? 0
+    if (deferred > 0) { arm(deferred); return }
     const wait = lastEnd + gap() - now()
     if (wait > 0) { arm(wait); return }
     running = true

@@ -1727,7 +1727,7 @@ export interface ControlHost {
    * question nobody read. The host re-reads the screen before sending and refuses in words; the
    * screen cannot decide it, because its list is up to a poll old.
    */
-  promptSession?(id: string, text: string, access?: { localShell?: boolean }): Promise<ActionResult>
+  promptSession?(id: string, text: string, access?: { localShell?: boolean; sameSessionOnly?: boolean }): Promise<ActionResult>
 
 
   /**

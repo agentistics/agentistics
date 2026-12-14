@@ -251,6 +251,7 @@ export interface FleetState {
   act: (req: {
     id: string
     messageId?: string
+    retryDelivery?: boolean
     asTask?: import('@agentistics/core').ComposerTaskOptions
     action: FleetActionId
     text?: string
@@ -277,7 +278,7 @@ export interface FleetState {
     packs?: string[]
     /** J.7 0.2 §B: a suggestion card's [Usar] (accepted) / [Agora não] click, sent as this prompt. */
     packAnswer?: { packId: string; accepted: boolean }
-  }) => Promise<{ ok: boolean; message: string; id?: string; confirm?: boolean; failure?: 'prompt' | 'ended' | 'unconfirmed'; action?: { kind: 'update-harness'; harness: string; need: string } | { kind: 'connect-provider'; harness: string }; memoryBudget?: true; held?: true; queuedId?: string }>
+  }) => Promise<import('./fleetAct').FleetActResult>
 }
 
 /**
@@ -704,6 +705,8 @@ export function useFleet(lang: 'pt' | 'en', enabled = true): FleetState {
       // conversation before it is called a failure: the keys usually landed and only the answer was
       // lost. A mid-turn delivery sits in `pending`, not yet in `turns`.
       if (req.action === 'prompt' && req.text) {
+        // Never use an old equal-text turn to settle a new ID. The durable endpoint settles it on retry.
+        if (req.messageId) return { ok: false, delivery: 'queued', messageId: req.messageId, message: sendUnconfirmedMessage(lang) }
         const landed = await confirmSendLanded(async () => {
           const r = await fetch(`/api/fleet/chat?id=${encodeURIComponent(req.id)}&lang=${lang}`)
           if (!r.ok) return false

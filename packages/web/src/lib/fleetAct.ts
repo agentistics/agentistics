@@ -21,6 +21,8 @@
 
 export interface FleetActResult {
   ok: boolean
+  delivery?: 'queued' | 'unconfirmed' | 'confirmed' | 'blocked'
+  messageId?: string
   /** Already localized by the machine that ran the verb. Never composed here. */
   message: string
   /** The session a verb CREATED, when it created one. */
@@ -65,6 +67,8 @@ export function parseActResult(json: unknown, lang: 'pt' | 'en'): FleetActResult
       ? { kind: 'connect-provider' as const, harness: act.harness }
       : undefined
   return {
+    ...(['queued', 'unconfirmed', 'confirmed', 'blocked'].includes(String(o.delivery)) ? { delivery: o.delivery as FleetActResult['delivery'] } : {}),
+    ...(typeof o.messageId === 'string' ? { messageId: o.messageId } : {}),
     ok: o.ok === true, message, ...(id ? { id } : {}), ...(o.confirm === true ? { confirm: true } : {}), ...(failure ? { failure } : {}), ...(action ? { action } : {}),
     ...(o.ok !== true && o.memoryBudget === true ? { memoryBudget: true as const } : {}),
     ...(o.ok !== true && o.held === true ? { held: true as const } : {}),
