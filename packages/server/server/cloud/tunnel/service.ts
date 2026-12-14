@@ -274,16 +274,33 @@ export class TunnelSupervisor {
     for (let i = 0; i < queue.length; i += VIEWER_APPROVAL.maxItemsPerPost) {
       const chunk = queue.slice(i, i + VIEWER_APPROVAL.maxItemsPerPost)
       try {
-        const r = await postMailbox(request, chunk.map((o): MailboxPostItem => ({ to: o.to, t: o.t, subject: o.subject, envelope: o.envelope } as unknown as MailboxPostItem)))
-        posted += r.accepted + r.duplicates
-        await this.viewers.outboxSettle(chunk, [], nowMs) // by key AND ciphertext: a newer copy queued meanwhile stays
+        posted += await this.postChunk(request, chunk, nowMs)
       } catch (err) {
+        const code = err instanceof MailboxError ? err.code : 'unreachable'
+        if (chunk.length > 1 && err instanceof MailboxError && itemRefusal(err)) {
+          // The mailbox refused THIS chunk for what it holds, not for being unreachable or full: send the items one by
+          // one so a single bad item costs only its own tries and never keeps the others from going.
+          for (const one of chunk) {
+            try { posted += await this.postChunk(request, [one], nowMs) } catch (e) {
+              await this.viewers.outboxSettle([], [one], nowMs)
+              if (!(e instanceof MailboxError && itemRefusal(e))) return { posted, queued: queue.length - i, error: e instanceof MailboxError ? e.code : 'unreachable' }
+            }
+          }
+          continue
+        }
         // Only what was actually POSTed in this chunk counts a failed try; the chunks never sent keep their count.
         await this.viewers.outboxSettle([], chunk, nowMs)
-        return { posted, queued: queue.length - i, error: err instanceof MailboxError ? err.code : 'unreachable' }
+        return { posted, queued: queue.length - i, error: code }
       }
     }
     return { posted }
+  }
+
+  /** POSTs the chunk and, once the mailbox took all of it, removes it from the outbox (by key AND ciphertext: a newer copy queued meanwhile stays). */
+  private async postChunk(request: CloudRequest, chunk: OutboxItem[], nowMs: number): Promise<number> {
+    const r = await postMailbox(request, chunk.map((o): MailboxPostItem => ({ to: o.to, t: o.t, subject: o.subject, envelope: o.envelope } as unknown as MailboxPostItem)))
+    await this.viewers.outboxSettle(chunk, [], nowMs)
+    return r.accepted + r.duplicates
   }
 
   /**
@@ -502,6 +519,12 @@ export type ConfirmOutcome =
   | { ok: false; refuse: PairingRefusal | 'owner_unknown' | 'wrong_person' | 'stepup' | 'unreachable' | 'attempt_changed'; gate?: { code?: string; sentence?: string } }
 
 // ── the device's own API, over loopback ───────────────────────────────────────────────────────
+
+/**
+ * A mailbox answer that is about the CONTENT of what was sent (a bad request, a payload too large or unsupported, items
+ * it did not all take) rather than about the mailbox itself (full, unreachable, rate-limited, unauthorised).
+ */
+const itemRefusal = (e: MailboxError): boolean => e.code === 'not_accepted' || e.status === 400 || e.status === 413 || e.status === 415 || e.status === 422
 
 const LOCAL_TIMEOUT_MS = 30_000
 export const LOCAL_MAX_BYTES = 8 * 1024 * 1024

@@ -220,9 +220,13 @@ export class ViewerStore {
     return this.serial(async () => {
       const s = await this.load()
       const revoked = new Set(items.filter((i) => i.t === 'viewer.revoke').map((i) => i.subject))
-      const incoming = new Set(items.map((i) => i.key))
+      // An approve or pins sealed BEFORE a revoke of the same viewer but queued AFTER it must not be sent: a tombstone
+      // (which a newer approval clears) means that viewer is revoked here.
+      const gone = new Set(s.revoked.map((t) => t.viewerId))
+      const fresh = items.filter((i) => i.t === 'viewer.revoke' || !gone.has(i.subject))
+      const incoming = new Set(fresh.map((i) => i.key))
       const kept = s.outbox.filter((o) => !incoming.has(o.key) && !(revoked.has(o.subject) && o.t !== 'viewer.revoke'))
-      const next = [...kept, ...items.map((i) => ({ ...i, tries: 0 }))].slice(-MAX_OUTBOX)
+      const next = [...kept, ...fresh.map((i) => ({ ...i, tries: 0 }))].slice(-MAX_OUTBOX)
       await this.save({ ...s, outbox: next })
     })
   }

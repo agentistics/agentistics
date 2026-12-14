@@ -8,7 +8,7 @@ import { join } from 'node:path'
  */
 const ROOT = import.meta.dir
 const READER = 'capped-body.ts'
-const BARE = /\.(json|text|arrayBuffer|blob)\s*\(\s*\)/
+const BARE = /\.(json|text|arrayBuffer|bytes|blob|formData)\s*\(\s*\)/
 
 function sources(dir: string): string[] {
   return readdirSync(dir).flatMap((n) => {
@@ -28,4 +28,7 @@ test('no module under cloud/** reads a response body except through capped-body.
 test('the lint itself sees a violation (positive control)', () => {
   expect(BARE.test(strip('const v = await res.json().catch(() => ({}))'))).toBe(true)
   expect(BARE.test(strip('// res.json() in a comment'))).toBe(false)
+  for (const read of ['res.bytes()', 'res.blob()', 'res.formData()', 'res.arrayBuffer()', 'res.text()']) {
+    expect(BARE.test(strip(`const v = await ${read}`))).toBe(true)
+  }
 })

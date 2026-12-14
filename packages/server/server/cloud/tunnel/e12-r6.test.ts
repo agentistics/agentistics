@@ -254,6 +254,21 @@ describe('CodeBackGate (the candidate)', () => {
     expect(b.approver()).toBeNull()
   })
 
+  test('an empty, non-string or wrong-length code never confirms and each counts as one entry', async () => {
+    for (const bad of ['', null, undefined, 791212, '79121', '7912120', '791 21', {}, ['791212'], true] as unknown[]) {
+      const { g } = await gateFor()
+      expect(g.type(bad as string)).toEqual({ ok: false, left: 2, ended: false })
+      expect(g.approver()).toBeNull()
+      expect(g.ended).toBe(false)
+      expect(g.type('791212')).toEqual({ ok: true }) // still within the three entries, so the right one works
+    }
+    const { g } = await gateFor()
+    for (const bad of ['', null, 791212] as unknown[]) g.type(bad as string)
+    expect(g.ended).toBe(true)
+    expect(g.type('791212')).toEqual({ ok: false, left: 0, ended: true })
+    expect(g.approver()).toBeNull()
+  })
+
   test('typings in flight cannot share one entry', async () => {
     const { g } = await gateFor()
     const r = await Promise.all(Array.from({ length: 6 }, async () => g.type('000000')))

@@ -17,7 +17,7 @@ beforeAll(async () => {
   oldAct = (globalThis as any).IS_REACT_ACT_ENVIRONMENT
   ;(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true
   // happy-dom rejects a cancelled animation with an unhandled AbortError; without `animate` the loader skips them.
-  ;(Element.prototype as unknown as { animate: unknown }).animate = undefined
+  ;Object.defineProperty(Element.prototype, 'animate', { value: undefined, configurable: true, writable: true })
   createRoot = (await import('react-dom/client')).createRoot
   HarnessesSettings = (await import('../pages/settings/HarnessesSettings')).default
   globalThis.fetch = (async (url: string, init?: { method?: string }) => {

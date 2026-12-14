@@ -14,7 +14,7 @@ beforeAll(async () => {
   GlobalRegistrator.register({ width: 1200, height: 800 })
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   window.matchMedia = (() => ({ matches: false, addEventListener() {}, removeEventListener() {} })) as never
-  Object.defineProperty(Element.prototype, 'animate', { value: undefined, configurable: true })
+  Object.defineProperty(Element.prototype, 'animate', { value: undefined, configurable: true, writable: true })
   class FakeEventSource { readyState = 0; constructor(public url: string) {} addEventListener() {} removeEventListener() {} close() {} }
   ;(globalThis as { EventSource?: unknown }).EventSource = FakeEventSource
   ;(window as unknown as { EventSource?: unknown }).EventSource = FakeEventSource

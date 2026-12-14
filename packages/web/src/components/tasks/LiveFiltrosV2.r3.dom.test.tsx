@@ -40,7 +40,7 @@ beforeAll(async () => {
   GlobalRegistrator.register({ width: 1280, height: 900 })
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   ;(globalThis as unknown as { EventSource: unknown }).EventSource = class { readyState = 1; onopen = null; onerror = null; onmessage = null; addEventListener() {} removeEventListener() {} close() {} }
-  ;(Element.prototype as unknown as { animate: unknown }).animate = undefined
+  ;Object.defineProperty(Element.prototype, 'animate', { value: undefined, configurable: true, writable: true })
   createRoot = (await import('react-dom/client')).createRoot
   Router = (await import('react-router-dom')).MemoryRouter
   LiveDeliveryScreen = (await import('./LiveDelivery')).LiveDelivery
