@@ -20,6 +20,16 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.262.1': {
+    features: [],
+    fixes: [{
+      pt: 'A limpeza de disco agora roda sempre, com ou sem Docker, e nunca apaga uma pasta com trabalho que ainda não foi enviado.',
+      en: 'Disk cleanup now always runs, with or without Docker, and never removes a folder holding work that has not been pushed yet.',
+    }, {
+      pt: 'A limpeza pode ser ligada, desligada ou executada pelo terminal mesmo com os fluxos experimentais desligados.',
+      en: 'Cleanup can be turned on, off or run from the terminal even with experimental flows turned off.',
+    }],
+  },
   '2.262.0': {
     features: [{
       pt: 'Aprovar um visualizador agora exige confirmar um código de 6 dígitos nos dois lados, e você pode revogar um visualizador aprovado quando quiser.',
