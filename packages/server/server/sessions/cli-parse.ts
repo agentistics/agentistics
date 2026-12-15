@@ -235,7 +235,7 @@ function isHarness(v: string): v is HarnessId {
 
 export function parseSessionArgs(argv: string[]): SessionCommand {
   const head = argv[0]
-  if (!head) return { kind: 'help' }
+  if (!head || head === '--help' || head === '-h' || head === 'help') return { kind: 'help' }
 
   const jsonFlag = argv.includes('--json')
 

@@ -44,6 +44,15 @@ if (command === 'run') {
   installThrowawayFetchGuard()
 }
 
+// CLI.HELP-AGE: `--help`/`-h` in ANY position of an acting command prints usage and runs nothing — before
+// telemetry, preferences, auth, the store or any process action. One guard here, not one per verb
+// (server/cli-help-guard.ts; passthrough after `--` and free-text flag values are untouched).
+{
+  const { guardHelp } = await import('../server/cli-help-guard.ts')
+  const usage = guardHelp(command, args)
+  if (usage !== null) { console.log(usage); process.exit(0) }
+}
+
 // Only the closed-catalogue verb and TTY state; never copy arguments.
 if (!command?.startsWith('__') && !['server','run'].includes(command ?? 'start')) {
   const { trackRemote, cliTelemetryEvent, isOwnInvocation } = await import('@agentistics/core')
