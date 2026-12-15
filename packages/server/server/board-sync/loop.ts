@@ -108,6 +108,8 @@ const BACKOFF_BASE_MS = 1_000
 const BACKOFF_MAX_MS = 300_000
 /** A cycle that keeps producing work (auto-advance, renumbering, refused deletes) stops here and comes back on the timer. */
 const MAX_ROUNDS = 4
+/** Clean replies in a row before a cap shrunk by `response_too_large` doubles back (ops per batch, entities per page). */
+const GROW_AFTER = 2
 
 export interface BoardSyncLoop {
   /** One full cycle: state check (when needed) → push until idle → pull to the end → follow-ups. Resolves with the ms until the next. */
@@ -327,6 +329,8 @@ export function createBoardSyncLoop(deps: LoopDeps): BoardSyncLoop {
   async function push(ctx: ClientContext): Promise<StepOutcome> {
     /** Ops per batch while a reply was too large to read: halves on every refusal and resets with the next push. */
     let opsCap = Infinity
+    /** Clean rounds since the cap last shrank: after `GROW_AFTER` of them the cap doubles back (up to unlimited). */
+    let cleanRounds = 0
     for (let batches = 0; batches < 1000; batches++) {
       const next = await withState(ctx, st => {
         capture(ctx, st)
@@ -344,6 +348,7 @@ export function createBoardSyncLoop(deps: LoopDeps): BoardSyncLoop {
       const body = reply.body as (BoardOpsResult & ErrorBody) | undefined
       if (reply.status === 200 && body && Array.isArray(body.results)) {
         failures = 0
+        if (opsCap !== Infinity && ++cleanRounds >= GROW_AFTER) { cleanRounds = 0; opsCap = opsCap * 2 >= limits.maxOps ? Infinity : opsCap * 2 }
         const report = await withSync(ctx, st => onResults(ctx, st, body, nowIso()))
         if (report.needsFullPull) wantFull = true
         emit({ type: 'results', report })
@@ -352,6 +357,18 @@ export function createBoardSyncLoop(deps: LoopDeps): BoardSyncLoop {
       if (reply.tooLarge) {
         // the batch may well have been applied: its entities are just too many bytes to read. Cut it in half and send the halves as
         // fresh batches (stale bases come back as ordinary `stale`/`merged` results); a lone op is parked, the rest of the sync goes on.
+        cleanRounds = 0
+        // B5: the halves go out under NEW batchIds, and an `add` of a set has no guard (add wins), so a label another machine removed
+        // in the meantime would come back. Pull and rebuild the batch (drop the adds the Cloud no longer holds) BEFORE resending.
+        const flyingOps = await withState(ctx, st => st.side.inflight?.ops.length ?? 0)
+        if (flyingOps > 1) {
+          const pulled = await pullAll(ctx, { collect: true })
+          if (pulled.outcome.ok !== true) return pulled.outcome // the batch stays in flight: the next cycle asks again
+          await withSync(ctx, st => rebuildStaleBatch(st, pulled.entities))
+          opsCap = Math.ceil(flyingOps / 2)
+          emit({ type: 'reply_too_large', what: 'push', outcome: 'halved', size: opsCap })
+          continue
+        }
         const verdict = await withState(ctx, st => onReplyTooLarge(st, nowIso()))
         if (verdict.action === 'split') { opsCap = verdict.half; emit({ type: 'reply_too_large', what: 'push', outcome: 'halved', size: verdict.half }); continue }
         emit({ type: 'reply_too_large', what: 'push', outcome: 'parked', size: verdict.count })
@@ -397,12 +414,14 @@ export function createBoardSyncLoop(deps: LoopDeps): BoardSyncLoop {
     const touched = new Set<string>()
     const pruned: string[] = []
     let count = 0
-    /** Page size for the rest of THIS pull: halved whenever a page is too large to read (never grown back inside the pull). */
+    /** Page size for the rest of THIS pull: halved whenever a page is too large to read (grown back (doubled, up to `pageSize`) after `GROW_AFTER` clean pages). */
     let limit = pageSize
+    let cleanPages = 0
     for (let pages = 0; pages < 100_000; pages++) {
       const query = pullQuery(round)
       const reply = await call(() => transport.getChanges({ ...query, limit }))
       if (reply.tooLarge) {
+        cleanPages = 0
         if (limit > 1) { limit = Math.max(1, Math.floor(limit / 2)); emit({ type: 'reply_too_large', what: 'pull', outcome: 'halved', size: limit }); continue }
         // one entity the client cannot read: the cursor cannot move past what it has not applied, so the pull waits (backoff) and says why
         emit({ type: 'reply_too_large', what: 'pull', outcome: 'stuck', size: 1 })
@@ -411,6 +430,7 @@ export function createBoardSyncLoop(deps: LoopDeps): BoardSyncLoop {
       const body = reply.body as (BoardChanges & ErrorBody) | undefined
       if (reply.status === 200 && body && Array.isArray(body.entities)) {
         failures = 0
+        if (limit < pageSize && ++cleanPages >= GROW_AFTER) { cleanPages = 0; limit = Math.min(pageSize, limit * 2) }
         const page = await withSync(ctx, st => applyPage(ctx, st, round, body, nowIso()))
         count += body.entities.length
         if (o.collect) entities.push(...body.entities)
