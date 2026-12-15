@@ -11,6 +11,7 @@ const calls: { op: string; header: Record<string, unknown> }[] = []
 const opened: string[] = []
 let confirmed = 0
 let remote = false
+let remoteSessionsOn = false
 let loginUrl = 'https://login.example/authorize?request_uri=x'
 
 const deps = (): CloudRoutesDeps => ({
@@ -45,6 +46,7 @@ const deps = (): CloudRoutesDeps => ({
   preferences: readPreferences,
   backup: async () => ({ toCloud: readBackupPrefs(await readPreferences()).toCloud, schedule: 'off', atHour: null, lastAt: null, cloudActive: false, reason: null, githubRepo: null }),
   setToCloud: writeBackupToCloud,
+  remoteSessions: { get: async () => remoteSessionsOn, set: async (on) => { remoteSessionsOn = on } },
   destinationOf,
 })
 
@@ -63,6 +65,19 @@ function call(path: string, opts: { method?: string; body?: unknown; host?: stri
 }
 
 beforeEach(() => { calls.length = 0; opened.length = 0; confirmed = 0; forgetCloudStatus(); process.env.AGENTISTICS_CLOUD_URL = 'https://c.example' })
+
+describe('/api/cloud/remote-sessions (D2)', () => {
+  test('OFF by default; only this computer\'s own page can turn it on; a non-boolean is refused', async () => {
+    remoteSessionsOn = false
+    expect(await (await call('/api/cloud/remote-sessions'))!.json()).toEqual({ ok: true, on: false })
+    const away = await call('/api/cloud/remote-sessions', { body: { on: true }, peer: '192.168.0.20', host: '192.168.0.5:48000' })
+    expect(away!.status).toBe(403)
+    expect(remoteSessionsOn).toBe(false)
+    expect((await call('/api/cloud/remote-sessions', { body: { on: 'yes' } }))!.status).toBe(400)
+    expect((await call('/api/cloud/remote-sessions', { body: { on: true } }))!.status).toBe(200)
+    expect(remoteSessionsOn).toBe(true)
+  })
+})
 
 describe('/api/cloud', () => {
   test('is registered as host power', () => {

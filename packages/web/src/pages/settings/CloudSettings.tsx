@@ -11,7 +11,7 @@ import { useOutletContext } from 'react-router-dom'
 import { Cloud, Monitor } from 'lucide-react'
 import { useIsMobile } from '../../hooks/useIsMobile'
 import { ToggleSwitch } from '../../components/ToggleSwitch'
-import { confirmDestination, openCloudDialog, openManagePage, setDestination, setFlow, startSignIn, useCloud, useCloudNotices } from '../../lib/cloudStore'
+import { confirmDestination, openCloudDialog, openManagePage, readRemoteSessions, setDestination, setFlow, setRemoteSessions, startSignIn, useCloud, useCloudNotices } from '../../lib/cloudStore'
 import {
   accountTitle, backupSwitchOn, bytesText, cloudState, isFull, newComputers, OS_LABEL, planName, retentionText, scheduleText, signedOutBackupLine,
   signInMethodsText, switchValue, usageFraction, type CloudStatus,
@@ -66,6 +66,27 @@ function SignedOut({ s, lang }: { s: CloudStatus; lang: 'pt' | 'en' }) {
         style={{ ...dialogButtonStyle('primary', isMobile), display: 'inline-flex', alignItems: 'center', gap: 8, width: isMobile ? '100%' : undefined, justifyContent: 'center' }}>
         <Cloud size={14} aria-hidden />{pt ? 'Entrar na Cloud' : 'Sign in to Cloud'}
       </button>
+    </Card>
+  )
+}
+
+/** D2 — a per-machine switch, off by default, that only this computer's own page can change. */
+function RemoteSessionsCard({ pt, isMobile, remote }: { pt: boolean; isMobile: boolean; remote: boolean }) {
+  const [on, setOn] = useState<boolean | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => { void readRemoteSessions().then(setOn) }, [])
+  if (on === null) return null
+  const toggle = () => void setRemoteSessions(!on).then((e) => { setError(e); if (!e) setOn(!on) })
+  return (
+    <Card title={pt ? 'Sessões pedidas de longe' : 'Sessions requested from afar'} testId="remote-sessions">
+      <Row first title={pt ? 'Aceitar sessões pedidas de longe' : 'Accept sessions requested from afar'}
+        line={remote
+          ? (pt ? 'Só pode ser mudado no próprio computador.' : 'Can only be changed on this computer itself.')
+          : on
+            ? (pt ? 'Ligado: só os seus outros aparelhos aprovados podem abrir sessões aqui, nos projetos que este computador já conhece, com o login e o limite de permissão daqui.' : 'On: only your other approved devices can open sessions here, in projects this computer already knows, with its own login and permission ceiling.')
+            : (pt ? 'Desligado: nenhum pedido de abrir sessão de longe é aceito. Ler e conversar com sessões existentes continua como está.' : 'Off: no request to open a session from afar is accepted. Reading and talking to existing sessions stays as it is.')}
+        control={<ToggleSwitch on={on} tap={isMobile ? 44 : undefined} label={pt ? 'Aceitar sessões pedidas de longe' : 'Accept sessions requested from afar'} onToggle={toggle} disabled={remote} />} />
+      {error && <div style={{ ...sub, color: '#ef4444', overflowWrap: 'anywhere' }}>{error}</div>}
     </Card>
   )
 }
@@ -140,6 +161,8 @@ function SignedIn({ s, lang }: { s: CloudStatus; lang: 'pt' | 'en' }) {
         control={<ToggleSwitch on={on} tap={isMobile ? 44 : undefined} label={pt ? 'Backup na Cloud' : 'Cloud backup'} onToggle={toggleBackup} />} />
       {flowError && <div style={{ ...sub, color: '#ef4444', overflowWrap: 'anywhere' }}>{flowError}</div>}
     </Card>
+
+    <RemoteSessionsCard pt={pt} isMobile={isMobile} remote={s.remote} />
 
     {s.key?.waitingForKey && (
       <Card title={pt ? 'Como abrir a chave' : 'How to unlock the key'} testId="keywait">

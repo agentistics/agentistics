@@ -5061,6 +5061,7 @@ void (async () => {
     store: cloudSealedStore(),
     readRemoteAccess: async () => (await readPreferences()).cloud?.remoteAccess === true,
     setRemoteAccess: async (on) => { await updatePreferences((p) => ({ cloud: { ...p.cloud, remoteAccess: on } })) },
+    readRemoteSessions: async () => (await readPreferences()).cloud?.remoteSessions === true,
     // tunnel 1.2.0 `board.changed {rev}`: the board moved on the Cloud — the sync loop runs a cycle now
     onBoardChanged: () => { void import('./board-sync/host').then(m => m.boardSyncHost()?.wake(0)) },
   })

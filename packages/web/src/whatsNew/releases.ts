@@ -20,6 +20,8 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  // Cloud-only piece ("Run on <machine>", off by default): announces nothing until the Cloud launches.
+  '2.263.0': { features: [], fixes: [], internal: true },
   '2.262.4': {
     features: [],
     fixes: [{

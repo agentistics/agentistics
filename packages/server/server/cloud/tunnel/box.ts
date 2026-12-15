@@ -7,7 +7,7 @@
  * source are PORTS, so the tests drive it with fakes and the service wires the real ones.
  */
 import { SESSION_OPEN_REFUSE_CODES, MAX_PLAINTEXT_BYTES, type SessionOpenRefuseCode } from './wire'
-import { cleanHeaders, decide, SESSION_OPEN_PATH, topicEventFilter, topicPath, type RemoteScope } from './routes'
+import { cleanHeaders, decide, FLEET_FILTERED_PATHS, filterFleetVerbs, SESSION_OPEN_PATH, topicEventFilter, topicPath, type RemoteScope } from './routes'
 
 export interface LocalResponse { status: number; headers: Record<string, string>; body: Uint8Array }
 export interface LocalApi { fetch(method: string, path: string, headers: Record<string, string>, body: Uint8Array | undefined): Promise<LocalResponse> }
@@ -97,7 +97,7 @@ export class Box {
   truncated = 0
   constructor(
     private readonly ports: BoxPorts,
-    private readonly viewer: { viewerId: string; label: string; scope: RemoteScope },
+    private readonly viewer: { viewerId: string; label: string; scope: RemoteScope; /** Defence in depth: both given and different = not the owner. */ userId?: string; ownerUserId?: string },
     /** Plaintext out (already a JSON message); the channel seals and chunks it. */
     private readonly send: (message: Record<string, unknown>) => void,
   ) {}
@@ -147,6 +147,13 @@ export class Box {
     if (d.route.virtual === 'session.open') return void (await this.sessionOpen(id, parsed))
     try {
       const r = await this.ports.local.fetch(d.route.method, d.path, cleanHeaders(m.headers), raw)
+      const pathname = d.path.split('?')[0]!
+      if (r.status === 200 && r.body.length > 0 && FLEET_FILTERED_PATHS.includes(pathname)) {
+        try {
+          const filtered = new TextEncoder().encode(JSON.stringify(filterFleetVerbs(JSON.parse(new TextDecoder().decode(r.body)))))
+          return this.reply(id, r.status, r.headers, filtered)
+        } catch { return this.refuse(id, 502, 'unavailable') }
+      }
       this.reply(id, r.status, r.headers, r.body)
     } catch {
       this.refuse(id, 502, 'unavailable')
@@ -166,6 +173,9 @@ export class Box {
     }
     const req = parseSessionOpen(body)
     if (!req) return refused(400, 'invalid', 'The request is not in the form this machine accepts.')
+    // A personal machine opens sessions for its owner ONLY — not an org member, not an Admin. The handshake already
+    // refuses another person's device; this repeats it where the session would actually start.
+    if (this.viewer.userId !== undefined && this.viewer.ownerUserId !== undefined && this.viewer.userId !== this.viewer.ownerUserId) return refused(403, 'not_allowed', 'Only the owner of this computer can open sessions on it.', req.harness)
     // The switch is checked before anything else is looked at, and it only ever narrows what reading allows.
     if (!(await this.ports.remoteSessions())) return refused(403, 'remote_sessions_off', 'This computer is not accepting sessions requested from afar.', req.harness)
     const now = (this.ports.now ?? Date.now)()
