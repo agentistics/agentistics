@@ -45,6 +45,7 @@ import { setVaultOpHandler, type OpContext, type OpResult } from './socket'
 import { passwordInput, withVaultPassword } from './password-context'
 import { isUnlockMethod } from '@agentistics/vault'
 import { MAX_BODY } from './wire'
+import { CappedBodyError, readCappedBytes } from '../cloud/capped-body'
 import { realProtectorIo, realStreamFiles } from './io'
 
 type Reply = OpResult['reply']
@@ -164,7 +165,11 @@ async function opGithubFetch(ctx: OpContext, fetchImpl: typeof fetch = fetch): P
     } catch {
       return { reply: refused('network', 'GitHub could not be reached') } as OpResult
     }
-    const body = new Uint8Array(await res.arrayBuffer())
+    let body: Uint8Array
+    try { body = await readCappedBytes(res, MAX_BODY) } catch (e) {
+      if (e instanceof CappedBodyError && e.code === 'response_too_large') return { reply: refused('too-large', 'GitHub answered with more than the vault socket carries') } as OpResult
+      return { reply: refused('network', 'GitHub could not be reached') } as OpResult
+    }
     if (body.length > MAX_BODY) return { reply: refused('too-large', 'GitHub answered with more than the vault socket carries') } as OpResult
     const outHeaders: Record<string, string> = {}
     for (const k of GH_HEADERS_OUT) { const v = res.headers.get(k); if (v !== null) outHeaders[k] = v }

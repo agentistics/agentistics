@@ -64,3 +64,10 @@ export async function readCappedObject(res: Response, max: number = SMALL_BODY_M
 export async function readCappedObjectOrEmpty(res: Response, max: number = SMALL_BODY_MAX): Promise<Record<string, unknown>> {
   try { return await readCappedObject(res, max) } catch { return {} }
 }
+
+/** Any JSON value, capped: an unparseable body reads as `undefined`; an oversized or broken stream THROWS. */
+export async function readCappedJson(res: Response, max: number): Promise<unknown> {
+  const bytes = await readCappedBytes(res, max)
+  if (bytes.byteLength === 0) return undefined
+  try { return JSON.parse(new TextDecoder().decode(bytes)) } catch { return undefined }
+}
