@@ -13,6 +13,7 @@ afterAll(async () => { await GlobalRegistrator.unregister() })
 
 test('warns without echoing a secret and offers all three local choices in both languages', async () => {
   const calls: string[] = []
+  const secretValue = 'AKIAIOSFODNN7EXAMPLE'
   host = document.createElement('div'); document.body.append(host)
   await act(async () => {
     root = createRoot(host)
@@ -22,7 +23,12 @@ test('warns without echoing a secret and offers all three local choices in both 
   expect(host.querySelector('[data-composer-secret-remove]')?.textContent).toBe('Remover')
   expect(host.querySelector('[data-composer-secret-store]')?.textContent).toContain('cofre')
   expect(host.querySelector('[data-composer-secret-send]')?.textContent).toContain('mesmo assim')
-  expect(host.textContent).not.toContain('AKIA')
+  expect(host.textContent).not.toContain(secretValue)
+  expect(host.querySelector('[data-composer-secret-remove]')?.hasAttribute('data-agx-write')).toBe(true)
+  expect(host.querySelector('[data-composer-secret-send]')?.hasAttribute('data-agx-write')).toBe(true)
+  // The warning and the route notice are deliberately value-blind: neither surface may echo the
+  // matched credential while the person decides what to do.
+  expect(document.body.textContent).not.toContain(secretValue)
   await act(async () => {
     host.querySelector<HTMLButtonElement>('[data-composer-secret-remove]')!.click()
     host.querySelector<HTMLButtonElement>('[data-composer-secret-store]')!.click()

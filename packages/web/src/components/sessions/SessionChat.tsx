@@ -455,7 +455,6 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
     })
   }, [scratchId])
 
-
   /**
    * A KEY CHANGE IS NOT ALWAYS A SESSION CHANGE, and treating it as one is what took the focus.
    *
@@ -1031,6 +1030,18 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
    * pointed at. The chip says the name; the message carries the path.
    */
   const [attached, setAttached] = useState<Attachment[]>(() => sessionScratch.readAttachments(scratchId))
+
+  // Keep the guard's exact serialized draft stable for the render and for the explicit approval
+  // callback. This avoids a second toFields/serializeFields pass when the person chooses an action.
+  const serializedDraft = useMemo(() => {
+    const fields = toFields(replyTo, draft)
+    return serializeFields(
+      { quotes: fields.quotes, fields: fields.fields.map(dropEmptyAtTrigger) },
+      attached.map(a => a.path),
+      t => expandSessionMentions(t, pt),
+    )
+  }, [attached, draft, pt, replyTo])
+  const secretPreview = useMemo(() => detectSecrets(serializedDraft), [serializedDraft])
   /**
    * Which attached image the composer is showing full-size, or `null`.
    *
@@ -3678,18 +3689,15 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
                   field that holds it; dropping both leaves it the same colour as its container. */}
               {/* An engine surface asked to sit inline mounts here, directly above the composer. */}
               <EngineSurfaceInlineSlot sessionId={session.id} slotId={engineSlotId} />
-              {!showReopen && (() => {
-                const preview = detectSecrets(serializeFields({ quotes: toFields(replyTo, draft).quotes, fields: toFields(replyTo, draft).fields.map(dropEmptyAtTrigger) }, attached.map(a => a.path), t => expandSessionMentions(t, pt)))
-                return preview.detected && secretApprovedFor === null ? (
+              {!showReopen && secretPreview.detected && secretApprovedFor === null ? (
                   <ComposerSecretWarning
                     pt={pt}
-                    count={preview.count}
-                    onRemove={() => { setDraft(redactSecrets(draft)); secretApprovedRef.current = null; setSecretApprovedFor(null) }}
-                    onStore={() => { setNotice(pt ? 'Abra o Cofre para guardar este segredo; nada foi enviado.' : 'Open the Vault to store this secret; nothing was sent.'); window.history.pushState({}, '', '/vault'); window.dispatchEvent(new PopStateEvent('popstate')) }}
-                    onSendAnyway={() => { const approved = serializeFields({ quotes: toFields(replyTo, draft).quotes, fields: toFields(replyTo, draft).fields.map(dropEmptyAtTrigger) }, attached.map(a => a.path), t => expandSessionMentions(t, pt)); secretApprovedRef.current = approved; setSecretApprovedFor(approved); void send() }}
+                    count={secretPreview.count}
+                    onRemove={() => { editDraft(redactSecrets(draft)); secretApprovedRef.current = null; setSecretApprovedFor(null) }}
+                    onStore={() => { sessionScratch.writeDraft(scratchId, draft); setNotice(pt ? 'Abra o Cofre para guardar este segredo; nada foi enviado.' : 'Open the Vault to store this secret; nothing was sent.'); window.history.pushState({}, '', '/vault'); window.dispatchEvent(new PopStateEvent('popstate')) }}
+                    onSendAnyway={() => { secretApprovedRef.current = serializedDraft; setSecretApprovedFor(serializedDraft); void send() }}
                   />
-                ) : null
-              })()}
+              ) : null}
               <ComposerShell hidden={showReopen} dimmed={!canPrompt} recording={voice.active}>
                 <input
                   ref={fileRef}

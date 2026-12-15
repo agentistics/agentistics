@@ -1,4 +1,5 @@
 import { AlertTriangle } from 'lucide-react'
+import { Button } from '../../pages/settings/primitives'
 
 /**
  * Inline, local-only composer warning. It intentionally receives no matched value or excerpt:
@@ -30,23 +31,16 @@ export function ComposerSecretWarning({
           : `This message appears to contain ${count === 1 ? 'a secret' : 'secrets'}. The value was not sent or recorded.`}
       </span>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', width: '100%', paddingLeft: 23 }}>
-        <button type="button" onClick={onRemove} data-composer-secret-remove style={buttonStyle('transparent')}>
+        <Button type="button" onClick={onRemove} data-composer-secret-remove data-agx-write kind="danger" style={{ width: 'auto', padding: '5px 9px', minHeight: 0, fontSize: 11.5 }}>
           {pt ? 'Remover' : 'Remove it'}
-        </button>
-        <button type="button" onClick={onStore} data-composer-secret-store style={buttonStyle('transparent')}>
+        </Button>
+        <Button type="button" onClick={onStore} data-composer-secret-store style={{ width: 'auto', padding: '5px 9px', minHeight: 0, fontSize: 11.5 }}>
           {pt ? 'Guardar no cofre' : 'Store in the Vault'}
-        </button>
-        <button type="button" onClick={onSendAnyway} data-composer-secret-send style={buttonStyle('orange')}>
+        </Button>
+        <Button type="button" onClick={onSendAnyway} data-composer-secret-send data-agx-write kind="primary" style={{ width: 'auto', padding: '5px 9px', minHeight: 0, fontSize: 11.5 }}>
           {pt ? 'Enviar mesmo assim' : 'Send anyway'}
-        </button>
+        </Button>
       </div>
     </div>
   )
 }
-
-const buttonStyle = (kind: 'transparent' | 'orange') => ({
-  border: kind === 'orange' ? 'none' : '1px solid var(--border)', borderRadius: 7,
-  padding: '5px 9px', background: kind === 'orange' ? 'var(--anthropic-orange)' : 'transparent',
-  color: kind === 'orange' ? '#fff' : 'var(--text-primary)', fontFamily: 'inherit', fontSize: 11.5,
-  cursor: 'pointer',
-})
