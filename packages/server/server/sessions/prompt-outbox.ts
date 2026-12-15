@@ -63,6 +63,8 @@ export function createPromptOutbox(directory: string) {
   let cursor = 0
   let order = 0
   const pathFor = (id: string) => join(directory, `${id}.json`)
+  /** The ONLY removal: one receipt file inside the outbox directory (never a task or delivery book). */
+  const discard = (id: string): void => rmSync(pathFor(id), { force: true })
   const index = (e: Entry): EntryIndex => ({ messageId: e.messageId, state: e.state, conversationId: e.conversationId,
     at: e.at, order: e.order, targetId: e.request?.id ?? '' })
   function read(id: string): Entry | null {
@@ -168,7 +170,7 @@ export function createPromptOutbox(directory: string) {
     try {
       const e = read(old)
       if (!e || (e.state !== 'blocked' && e.state !== 'unconfirmed') || old === self) return
-      rmSync(pathFor(old), { force: true })
+      discard(old)
       if (held) held = held.filter(x => x.messageId !== old)
     } catch { /* an unreadable record is left alone */ }
   }
@@ -185,7 +187,7 @@ export function createPromptOutbox(directory: string) {
     ]
     if (!drop.length) return
     const gone = new Set(drop.map(e => e.messageId))
-    for (const id of gone) { try { rmSync(pathFor(id), { force: true }) } catch { /* it is pruned on a later pass */ } }
+    for (const id of gone) { try { discard(id) } catch { /* it is pruned on a later pass */ } }
     held = entries().filter(e => !gone.has(e.messageId))
   }
   function entries(): EntryIndex[] {
