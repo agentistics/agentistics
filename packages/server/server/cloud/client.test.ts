@@ -314,6 +314,21 @@ describe('cloud-account reads its answers through the byte cap (ops readJson)', 
 })
 
 describe('cloud-run-intent uses the existing capped, DPoP-bound client', () => {
+  test('only 201 succeeds; each route refusal is mapped without echoing its body', async () => {
+    const { makeRunIntent, RUN_INTENT_HTTP_CODES } = await import('./run-intent')
+    const { cloud, dir } = await paired()
+    const intent = makeRunIntent(CLOUD, 'target', 'codex', '-private')
+    const deps = { store: cloudSealedStore(dir), fetch: cloud.fetch, now: cloud.clock, remoteSessions: async () => true }
+    for (const [status, code] of Object.entries(RUN_INTENT_HTTP_CODES)) {
+      cloud.runIntent = async () => Response.json({ error: code, pc: intent.body.pc, k: 'private-key' }, { status: Number(status) })
+      const reply = await handleCloudOp('cloud-run-intent', { intent: intent.body }, deps)
+      expect(reply).toMatchObject({ ok: false, code })
+      expect(JSON.stringify(reply)).not.toContain(intent.body.pc)
+      expect(JSON.stringify(reply)).not.toContain('private-key')
+    }
+    cloud.runIntent = async () => Response.json({ intentId: intent.body.intentId }, { status: 200 })
+    expect((await handleCloudOp('cloud-run-intent', { intent: intent.body }, deps)).ok).toBe(false)
+  })
   test('closed body is posted with origin-machine DPoP, and neither project nor key crosses the door', async () => {
     const { makeRunIntent } = await import('./run-intent')
     const { cloud, dir } = await paired()
@@ -324,7 +339,7 @@ describe('cloud-run-intent uses the existing capped, DPoP-bound client', () => {
       expect(req.method).toBe('POST')
       expect(req.headers.get('content-type')).toBe('application/json')
       expect(await req.json()).toEqual(intent.body)
-      return Response.json({ intentId: intent.body.intentId }, { status: 201 })
+      return Response.json({ intentId: intent.body.intentId, exp: 1800000000 }, { status: 201 })
     }
     const deps = { store: cloudSealedStore(dir), fetch: cloud.fetch, now: cloud.clock, remoteSessions: async () => true }
     expect(await handleCloudOp('cloud-run-intent', { intent: intent.body }, deps)).toEqual({ ok: true })

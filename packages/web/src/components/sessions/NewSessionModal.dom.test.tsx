@@ -19,6 +19,7 @@ const realFetch = globalThis.fetch
 let userPrefs: Record<string, unknown> = {}
 let runOnEnabled = false
 let cloudLinked = false
+let runOnRefusal: { code: string; sentence: string } | null = null
 const runOnPosts: { url: string; body: Record<string, unknown> }[] = []
 
 const CLAUDE = {
@@ -52,7 +53,7 @@ beforeAll(async () => {
       { id: 'origin', name: 'This computer', thisMachine: true }, { id: 'target', name: 'Laptop', thisMachine: false },
     ] })
     if (url === '/api/cloud/remote-sessions') return Response.json({ on: runOnEnabled })
-    if (url === '/api/cloud/run-intents') return Response.json({ ok: true, link: 'https://cloud.example/app/rodar#i=00000000-0000-4000-8000-000000000000&k=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', sentence: 'Nothing was started here.' })
+    if (url === '/api/cloud/run-intents') return runOnRefusal ? Response.json({ ok: false, ...runOnRefusal }, { status: 409 }) : Response.json({ ok: true, link: 'https://cloud.example/app/rodar#i=00000000-0000-4000-8000-000000000000&k=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', sentence: 'Nothing was started here.' })
     if (url === '/api/user-prefs') {
       if (init?.method === 'PUT') Object.assign(userPrefs, JSON.parse(String(init.body)))
       return Response.json(userPrefs)
@@ -82,6 +83,7 @@ afterAll(async () => {
 beforeEach(async () => {
   runOnEnabled = false
   cloudLinked = false
+  runOnRefusal = null
   runOnPosts.length = 0
   ;(await import('../../lib/newSessionWizardStore')).clearWizard()
   userPrefs = { newSessionDefaultModels: {} }
@@ -136,6 +138,25 @@ for (const [linked, enabled] of [[false, false], [true, false], [false, true]]) 
   const { root, host } = await open()
   try { expect(host.textContent).not.toContain('Rodar em…') }
   finally { await act(async () => root.unmount()) }
+})
+
+for (const lang of ['pt', 'en'] as const) for (const code of ['invalid_body', 'unknown_machine', 'intent_exists', 'too_many_intents', 'project_too_long']) test(`Run on displays ${code} inline with no link (${lang})`, async () => {
+  runOnEnabled = cloudLinked = true
+  runOnRefusal = { code, sentence: `${lang}: ${code}` }
+  const { root, host } = await open(lang)
+  const find = (label: string) => Array.from(host.querySelectorAll('button')).find(b => b.textContent === label)!
+  try {
+    await click(find(lang === 'pt' ? 'Rodar em…' : 'Run on…'))
+    await click(find('Laptop'))
+    await click(Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('Claude Code'))!)
+    await click(Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('/home/owner/project'))!)
+    await click(find(lang === 'pt' ? 'Continuar na Cloud' : 'Continue in Cloud'))
+    await settle()
+    expect(host.textContent).toContain(runOnRefusal.sentence)
+    expect(host.querySelector('a')).toBeNull()
+    expect(runOnPosts).toHaveLength(1)
+    expect(runOnPosts[0]!.url).toBe('/api/cloud/run-intents')
+  } finally { await act(async () => root.unmount()) }
 })
 
 test('the new-session modal shows NO uninstall control, even with an installed assistant chosen', async () => {

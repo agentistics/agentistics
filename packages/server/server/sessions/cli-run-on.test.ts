@@ -89,6 +89,17 @@ describe('--on is always a browser intent, never a local start', () => {
     expect(new URL(r.out[1]!).origin).toBe('http://127.0.0.1:48123')
     expect(r.requests.filter(h => h.op === 'cloud-run-intent')).toHaveLength(1)
   })
+  for (const lang of ['pt', 'en'] as const) for (const code of ['invalid_body', 'unknown_machine', 'intent_exists', 'too_many_intents', 'project_too_long'] as const) {
+    test(`${code} prints only its plain ${lang} sentence and exits 2`, async () => {
+      const r = rig({ DISPLAY: ':1' }, lang)
+      const ask = r.ports.ask
+      r.ports.ask = async h => h.op === 'cloud-run-intent' ? { ok: false, code, pc: 'must-not-print', k: 'must-not-print' } : ask(h)
+      expect(await runOn({ kind: 'run-on', harness: 'codex', machine: 'laptop', ...(code === 'project_too_long' ? { cwd: 'a'.repeat(741) } : {}) }, r.ports)).toBe(2)
+      expect(r.err).toEqual([RUN_INTENT_TEXT[lang][code]])
+      expect(r.out).toEqual([])
+      expect(r.opened).toEqual([])
+    })
+  }
   test('missing values, batch and local prompt/title flags cannot fall through to local spawn', () => {
     for (const args of [['claude', '--on'], ['claude', '--on=box'], ['batch', '--on', 'box'], ['claude', '--on', 'box', '-p', 'hello'], ['claude', '--on', 'box', '--name', 'x'], ['claude', '--on', '--cwd', '/tmp'], ['claude', '--on', 'box', '--mode', 'auto']]) expect(parseSessionArgs(args).kind).toBe('error')
     expect(parseSessionArgs(['hermes', '--on', 'box', '--mode', 'plan'])).toEqual({ kind: 'run-on', harness: 'hermes', machine: 'box', mode: 'plan' })

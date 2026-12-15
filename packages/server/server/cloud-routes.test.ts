@@ -6,17 +6,21 @@ import { writeBackupToCloud } from './cli-backup'
 import { readPreferences } from './preferences'
 import { readBackupPrefs } from './cli-backup'
 import { routeCapability } from './capability-guard'
+import { RUN_INTENT_TEXT } from './cloud/run-intent'
 
 const calls: { op: string; header: Record<string, unknown> }[] = []
 const opened: string[] = []
 let confirmed = 0
 let remote = false
 let remoteSessionsOn = false
+let runIntentCode: string | null = null
+let uiLang: 'pt' | 'en' = 'en'
 let loginUrl = 'https://login.example/authorize?request_uri=x'
 
 const deps = (): CloudRoutesDeps => ({
   ask: async (req) => {
     calls.push({ op: req.op, header: req })
+    if (req.op === 'cloud-run-intent' && runIntentCode) return { ok: false, code: runIntentCode, sentence: 'must-not-echo', pc: 'must-not-echo', k: 'must-not-echo' }
     if (req.op === 'cloud-status') return { ok: true, connected: true, cloudUrl: 'https://c.example', machine: { id: 'm1', name: 'box', os: 'wsl', pairedAt: '2026-11-01T00:00:00Z', flows: { backup: true }, plan: { id: 'pro', backup: { usedBytes: 5, quotaBytes: 10 } } } }
     if (req.op === 'cloud-keys-status') return { ok: true, local: true, cloud: true, workspaceId: 'w', fingerprint: 'f', confirmedDestination: 'https://c.example|w|f', wordsPending: true, wordsToastAt: null, waitingForKey: false }
     if (req.op === 'cloud-backup-notices') return { ok: true, notices: [
@@ -40,7 +44,7 @@ const deps = (): CloudRoutesDeps => ({
     cancel: () => true,
   } as never,
   openUrl: async (u) => { opened.push(u); return true },
-  lang: () => 'en',
+  lang: () => uiLang,
   allowed: (req, host, origins) => vaultRequestAllowed(req, host, origins),
   loopback: (req, peer, o) => loopbackRequest(req, peer, o),
   preferences: readPreferences,
@@ -81,7 +85,17 @@ test('local Run on creates only an encrypted Cloud intent, opens its link, and e
   expect(calls.filter(c => c.op === 'cloud-run-intent')).toHaveLength(1)
 })
 
-beforeEach(() => { calls.length = 0; opened.length = 0; confirmed = 0; forgetCloudStatus(); process.env.AGENTISTICS_CLOUD_URL = 'https://c.example' })
+beforeEach(() => { calls.length = 0; opened.length = 0; confirmed = 0; runIntentCode = null; uiLang = 'en'; forgetCloudStatus(); process.env.AGENTISTICS_CLOUD_URL = 'https://c.example' })
+
+for (const lang of ['pt', 'en'] as const) for (const code of ['invalid_body', 'unknown_machine', 'intent_exists', 'too_many_intents', 'project_too_long'] as const) test(`Run on inline refusal ${code} is localized (${lang})`, async () => {
+  uiLang = lang
+  remoteSessionsOn = true
+  runIntentCode = code
+  const response = await call('/api/cloud/run-intents', { body: { machine: 'mac', harness: 'codex', projectId: code === 'project_too_long' ? 'a'.repeat(741) : '-home-project' } })
+  expect(response!.status).toBe(409)
+  expect(await response!.json()).toEqual({ ok: false, code, sentence: RUN_INTENT_TEXT[lang][code] })
+  expect(opened).toEqual([])
+})
 
 describe('/api/cloud/remote-sessions (D2)', () => {
   test('OFF by default; only this computer\'s own page can turn it on; a non-boolean is refused', async () => {

@@ -17,7 +17,8 @@ unlinked Cloud, an unavailable switch, resolution errors and Cloud failures exit
 The project identifier is encrypted locally with a fresh 32-byte AES-GCM key per request. The body sent
 through the existing machine DPoP client contains only `intentId`, `machineId`, `harness`, `mode` and `pc`.
 `pc` is unpadded base64url of the 12-byte nonce, ciphertext and 16-byte authentication tag. The UTF-8
-additional authenticated data is the concatenation of intent id, target machine id and harness.
+additional authenticated data is UTF-8 of intent id, NUL, target machine id, NUL, and harness.
+Fields containing NUL are rejected before encryption.
 The browser fragment contains exactly `i` (intent id) and `k` (the 43-character base64url key).
 The key stays out of the Cloud API, vault request headers, application logs and persisted wizard state.
 The printed link is intended for the owner to open in an approved browser.

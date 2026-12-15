@@ -11,7 +11,7 @@ import { isCode, isState } from './loopback'
 import { CloudStoreError, loadCredential, loadOrCreateIdentity, publicIdentity, removeCredential, type SealedStore } from './identity'
 import { normalizeCloudUrl } from './url'
 import { cloudFetch, readCappedObject, readCappedObjectOrEmpty, SMALL_BODY_MAX } from './capped-body'
-import { validRunIntentBody } from './run-intent'
+import { RUN_INTENT_HTTP_CODES, validRunIntentBody } from './run-intent'
 
 /** The cap on a Cloud object read in full (a few dozen rows). */
 const VIEWERS_READ_MAX = 512 * 1024
@@ -168,7 +168,7 @@ export async function handleCloudOp(op: CloudOp, header: Record<string, unknown>
       })
       // Never echo the Cloud body: it may contain ciphertext or quote a request.
       await readCappedObject(res, SMALL_BODY_MAX)
-      return res.ok ? { ok: true } : refuse('intent_refused', `The Cloud refused the request (HTTP ${res.status}).`)
+      return res.status === 201 ? { ok: true } : refuse(RUN_INTENT_HTTP_CODES[res.status as keyof typeof RUN_INTENT_HTTP_CODES] ?? 'intent_refused', `The Cloud refused the request (HTTP ${res.status}).`)
     }
 
     if (op === 'cloud-status') {

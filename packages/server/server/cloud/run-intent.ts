@@ -25,19 +25,33 @@ export function validRunIntentBody(raw: unknown): raw is RunIntentBody {
     && typeof b.machineId === 'string' && IDENT.test(b.machineId)
     && typeof b.harness === 'string' && (HARNESS_ORDER as readonly string[]).includes(b.harness)
     && (b.mode === undefined || (MODE_LADDER as readonly unknown[]).includes(b.mode))
-    && typeof b.pc === 'string' && /^[A-Za-z0-9_-]{39,512}$/.test(b.pc)
+    && typeof b.pc === 'string' && /^[A-Za-z0-9_-]{39,1024}$/.test(b.pc)
 }
 
 /** Wire encoding: base64url(12-byte nonce || ciphertext || 16-byte GCM tag). */
+function encryptRunProject(intentId: string, machineId: string, harness: string, projectId: string, key: Buffer, iv: Buffer): string {
+  if ([intentId, machineId, harness, projectId].some(field => field.includes('\0'))
+    || !INTENT_UUID.test(intentId) || !IDENT.test(machineId) || !/^[A-Za-z0-9_.:-]+$/.test(projectId)
+    || !(HARNESS_ORDER as readonly string[]).includes(harness) || key.length !== 32 || iv.length !== 12) throw new Error('invalid_intent')
+  if (Math.ceil((Buffer.byteLength(projectId, 'utf8') + 28) * 4 / 3) > 1024) throw new Error('project_too_long')
+  const cipher = createCipheriv('aes-256-gcm', key, iv)
+  cipher.setAAD(Buffer.from(`${intentId}\0${machineId}\0${harness}`, 'utf8'))
+  return Buffer.concat([iv, cipher.update(projectId, 'utf8'), cipher.final(), cipher.getAuthTag()]).toString('base64url')
+}
+
+/** Fixed entropy is available only to test vectors; production always generates it below. */
+export function encryptRunProjectForTest(intentId: string, machineId: string, harness: string, projectId: string, key: Buffer, iv: Buffer): string {
+  if (process.env.NODE_ENV !== 'test') throw new Error('test_only')
+  return encryptRunProject(intentId, machineId, harness, projectId, key, iv)
+}
+
 export function makeRunIntent(cloudUrl: string, machineId: string, harness: string, projectId: string, mode?: LadderMode) {
   const base = normalizeCloudUrl(cloudUrl)
-  if (!base || !IDENT.test(projectId)) throw new Error('invalid_intent')
+  if (!base || [cloudUrl, machineId, harness, projectId, mode ?? 'ask'].some(field => field.includes('\0'))) throw new Error('invalid_intent')
   const intentId = randomUUID()
   const key = randomBytes(32)
   const iv = randomBytes(12)
-  const cipher = createCipheriv('aes-256-gcm', key, iv)
-  cipher.setAAD(Buffer.from(intentId + machineId + harness, 'utf8'))
-  const pc = Buffer.concat([iv, cipher.update(projectId, 'utf8'), cipher.final(), cipher.getAuthTag()]).toString('base64url')
+  const pc = encryptRunProject(intentId, machineId, harness, projectId, key, iv)
   const body: RunIntentBody = { intentId, machineId, harness, mode: mode ?? 'ask', pc }
   if (!validRunIntentBody(body)) throw new Error('invalid_intent')
   const link = new URL('/app/rodar', base)
@@ -64,14 +78,26 @@ export const RUN_INTENT_TEXT = {
     unlinked: 'Conecte este computador à Cloud e ative as sessões remotas para rodar em outro computador.',
     none: 'Nenhum computador corresponde a esse nome.', ambiguous: 'Mais de um computador corresponde a esse nome:',
     failed: 'Não foi possível criar o pedido na Cloud. Tente novamente.',
+    invalid_body: 'A Cloud recusou os dados do pedido. Atualize o app e tente novamente.',
+    unknown_machine: 'Esse computador não está mais disponível na sua conta.',
+    intent_exists: 'Esse pedido já existe. Crie um novo pedido.',
+    too_many_intents: 'Há muitos pedidos pendentes. Aguarde e tente novamente.',
+    project_too_long: 'O caminho do projeto é longo demais para este pedido.',
   },
   en: {
     hint: 'Open this link in an already approved browser within the next 10 minutes; nothing was started here.',
     unlinked: 'Connect this computer to Cloud and enable remote sessions to run on another computer.',
     none: 'No computer matches that name.', ambiguous: 'More than one computer matches that name:',
     failed: 'Could not create the request in Cloud. Try again.',
+    invalid_body: 'Cloud refused the request data. Update the app and try again.',
+    unknown_machine: 'That computer is no longer available in your account.',
+    intent_exists: 'That request already exists. Create a new request.',
+    too_many_intents: 'Too many requests are pending. Wait and try again.',
+    project_too_long: 'The project path is too long for this request.',
   },
 } as const
+
+export const RUN_INTENT_HTTP_CODES = { 400: 'invalid_body', 404: 'unknown_machine', 409: 'intent_exists', 429: 'too_many_intents' } as const
 
 export interface RunIntentPorts {
   enabled: () => Promise<boolean>
@@ -81,6 +107,7 @@ export interface RunIntentPorts {
 /** No spawn port exists. Failure at any step ends the request here. */
 export async function initiateRunIntent(input: { machine: string; harness: string; projectId: string; mode?: LadderMode }, ports: RunIntentPorts) {
   if (!(await ports.enabled())) return { ok: false as const, code: 'unlinked' as const }
+  if (Math.ceil((Buffer.byteLength(input.projectId, 'utf8') + 28) * 4 / 3) > 1024) return { ok: false as const, code: 'project_too_long' as const }
   const status = await ports.ask({ op: 'cloud-status' })
   if (!status?.ok || status.connected !== true || typeof status.cloudUrl !== 'string') return { ok: false as const, code: 'unlinked' as const }
   const cloudUrl = normalizeCloudUrl(status.cloudUrl)
@@ -95,6 +122,6 @@ export async function initiateRunIntent(input: { machine: string; harness: strin
   if (target.kind !== 'one') return { ok: false as const, code: target.kind, machines: target.machines }
   const intent = makeRunIntent(cloudUrl, target.machine.id, input.harness, input.projectId, input.mode)
   const reply = await ports.ask({ op: 'cloud-run-intent', intent: intent.body })
-  if (!reply?.ok || reply.connected === false) return { ok: false as const, code: 'failed' as const }
+  if (!reply?.ok || reply.connected === false) return { ok: false as const, code: Object.values(RUN_INTENT_HTTP_CODES).find(code => code === reply?.code) ?? 'failed' as const }
   return { ok: true as const, link: intent.link }
 }
