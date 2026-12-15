@@ -5063,6 +5063,7 @@ void (async () => {
     setRemoteAccess: async (on) => { await updatePreferences((p) => ({ cloud: { ...p.cloud, remoteAccess: on } })) },
     readRemoteSessions: async () => (await readPreferences()).cloud?.remoteSessions === true,
     // tunnel 1.2.0 `board.changed {rev}`: the board moved on the Cloud — the sync loop runs a cycle now
+    readSpawnBudget: async () => (await import('./sessions/memory-probe')).readSpawnBudget(),
     onBoardChanged: () => { void import('./board-sync/host').then(m => m.boardSyncHost()?.wake(0)) },
   })
 })().catch(() => {})

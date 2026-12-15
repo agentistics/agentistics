@@ -6,6 +6,7 @@
  * Nothing here knows about sockets or keys. The local API, the session opener and the stream
  * source are PORTS, so the tests drive it with fakes and the service wires the real ones.
  */
+import { remoteTitleGuard, remotePromptGuard, remotePromptAuditDetail, remotePromptSentence } from './remote-prompt-guard'
 import { SESSION_OPEN_REFUSE_CODES, MAX_PLAINTEXT_BYTES, type SessionOpenRefuseCode } from './wire'
 import { cleanHeaders, decide, FLEET_FILTERED_PATHS, filterFleetEventData, filterFleetVerbs, SESSION_OPEN_PATH, topicEventFilter, topicPath, type RemoteScope } from './routes'
 
@@ -41,8 +42,10 @@ export interface BoxPorts {
   remoteSessions: () => boolean | Promise<boolean>
   openSession: (req: SessionOpenRequest, viewer: { viewerId: string; label: string }) => Promise<SessionOpenOutcome>
   /** The machine's word to the relay, content-free (§3.3). */
-  audit: (outcome: 'opened' | 'refused', extra: { code?: SessionOpenRefuseCode; harness?: string }) => void
+  audit: (outcome: 'opened' | 'refused', extra: { code?: SessionOpenRefuseCode; harness?: string; /** Content-free: `l4:<class>, line N`. */ detail?: string }) => void
   now?: () => number
+  /** This machine's own log, content-free (L-4 refusals: class and line, never the text). */
+  log?: (line: string) => void
   /** Logged by the host when a stream event was too large for one frame (content-free: topic and size). */
   truncated?: (info: { topic: string; bytes: number }) => void
 }
@@ -145,6 +148,20 @@ export class Box {
       return void this.refuse(id, d.status, d.code)
     }
     if (d.route.virtual === 'session.open') return void (await this.sessionOpen(id, parsed))
+    // L-4: the composer's `prompt` verb from afar is held to the same guard as session.open.
+    if (d.route.path === '/api/fleet/act' && parsed && typeof parsed === 'object' && (parsed as Record<string, unknown>).action === 'prompt') {
+      const b = parsed as Record<string, unknown>
+      if (typeof b.text === 'string') {
+        const harness = await this.harnessOf(typeof b.id === 'string' ? b.id : '')
+        const g = remotePromptGuard(harness, b.text, 'composer')
+        if (!g.ok) {
+          this.ports.log?.(`[remote-prompt] refused invalid (${remotePromptAuditDetail(g.code, g.line)}) path=composer harness=${harness || '-'}`)
+          const r = json(200, { ok: false, reason: 'remote_command_trigger', message: remotePromptSentence(g.code) })
+          return this.reply(id, 200, r.headers, r.body)
+        }
+        raw = new TextEncoder().encode(JSON.stringify({ ...b, text: g.text }))
+      }
+    }
     try {
       const r = await this.ports.local.fetch(d.route.method, d.path, cleanHeaders(m.headers), raw)
       const pathname = d.path.split('?')[0]!
@@ -160,18 +177,28 @@ export class Box {
     }
   }
 
+  /** The harness of a session, from this machine's own fleet list; unknown = '' (the guard then reads STRICT). */
+  private async harnessOf(sessionId: string): Promise<string> {
+    try {
+      const r = await this.ports.local.fetch('GET', '/api/fleet', {}, undefined)
+      const list = (JSON.parse(new TextDecoder().decode(r.body)) as { sessions?: { id?: unknown; harness?: unknown }[] }).sessions
+      const row = Array.isArray(list) ? list.find((s) => s.id === sessionId) : undefined
+      return typeof row?.harness === 'string' ? row.harness : ''
+    } catch { return '' }
+  }
+
   private refuse(id: string, status: number, code: string): void {
     const r = json(status, { error: code })
     this.reply(id, status, r.headers, r.body)
   }
 
   private async sessionOpen(id: string, body: unknown): Promise<void> {
-    const refused = (status: number, code: SessionOpenRefuseCode, reason: string, harness?: string) => {
-      this.ports.audit('refused', { code, ...(harness ? { harness } : {}) })
+    const refused = (status: number, code: SessionOpenRefuseCode, reason: string, harness?: string, detail?: string) => {
+      this.ports.audit('refused', { code, ...(harness ? { harness } : {}), ...(detail ? { detail } : {}) })
       const r = json(status, { error: code, reason })
       this.reply(id, status, r.headers, r.body)
     }
-    const req = parseSessionOpen(body)
+    let req = parseSessionOpen(body)
     if (!req) return refused(400, 'invalid', 'The request is not in the form this machine accepts.')
     // A personal machine opens sessions for its owner ONLY — not an org member, not an Admin. The handshake already
     // refuses another person's device; this repeats it where the session would actually start.
@@ -180,6 +207,21 @@ export class Box {
     // The switch is checked before anything else is looked at, and it only ever narrows what reading allows.
     if (!(await this.ports.remoteSessions())) return refused(403, 'remote_sessions_off', 'This computer is not accepting sessions requested from afar.', req.harness)
     if (req.attachments !== undefined) return refused(400, 'invalid', 'Attachments are not accepted for a session opened from afar.', req.harness)
+    // L-4: a title is refused, never cleaned, when it carries control, bidi or a line break.
+    if (req.title !== undefined) {
+      const t = remoteTitleGuard(req.title)
+      if (!t.ok) {
+        this.ports.log?.(`[remote-prompt] refused invalid (${remotePromptAuditDetail(t.code, t.line)}) path=open-title harness=${req.harness}`)
+        return refused(400, 'invalid', remotePromptSentence(t.code), req.harness, remotePromptAuditDetail(t.code, t.line))
+      }
+    }
+    // L-4: a prompt from afar never starts an assistant command; what is delivered is the normalized text.
+    if (req.prompt !== undefined) {
+      const g = remotePromptGuard(req.harness, req.prompt, 'open')
+      if (!g.ok) this.ports.log?.(`[remote-prompt] refused invalid (${remotePromptAuditDetail(g.code, g.line)}) path=open harness=${req.harness}`)
+      if (!g.ok) return refused(400, 'invalid', remotePromptSentence(g.code), req.harness, remotePromptAuditDetail(g.code, g.line))
+      req = { ...req, prompt: g.text }
+    }
     const now = (this.ports.now ?? Date.now)()
     for (const [k, v] of this.idem) if (now - v.at > IDEMPOTENCY_MS) this.idem.delete(k)
     const again = this.idem.get(req.idempotencyKey)
