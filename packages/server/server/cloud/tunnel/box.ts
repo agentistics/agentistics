@@ -148,18 +148,26 @@ export class Box {
       return void this.refuse(id, d.status, d.code)
     }
     if (d.route.virtual === 'session.open') return void (await this.sessionOpen(id, parsed))
-    // L-4: the composer's `prompt` verb from afar is held to the same guard as session.open.
-    if (d.route.path === '/api/fleet/act' && parsed && typeof parsed === 'object' && (parsed as Record<string, unknown>).action === 'prompt') {
+    // L-4: the composer's `prompt` verb and the free text of `approve` from afar are held to the same guard as session.open.
+    if (d.route.path === '/api/fleet/act' && parsed && typeof parsed === 'object') {
       const b = parsed as Record<string, unknown>
-      if (typeof b.text === 'string') {
-        const harness = await this.harnessOf(typeof b.id === 'string' ? b.id : '')
-        const g = remotePromptGuard(harness, b.text, 'composer')
-        if (!g.ok) {
-          this.ports.log?.(`[remote-prompt] refused invalid (${remotePromptAuditDetail(g.code, g.line)}) path=composer harness=${harness || '-'}`)
-          const r = json(200, { ok: false, reason: 'remote_command_trigger', message: remotePromptSentence(g.code) })
-          return this.reply(id, 200, r.headers, r.body)
+      const verb = b.action === 'prompt' ? 'prompt' : b.action === 'approve' ? 'approve' : ''
+      if (verb) {
+        // A text that is not a string is never forwarded (the local handler would throw on it); `approve` may have none.
+        if (b.text !== undefined && typeof b.text !== 'string' || verb === 'prompt' && typeof b.text !== 'string') {
+          this.ports.log?.(`[remote-prompt] refused invalid (l4:type) path=${verb}`)
+          return void this.refuse(id, 400, 'invalid')
         }
-        raw = new TextEncoder().encode(JSON.stringify({ ...b, text: g.text }))
+        if (typeof b.text === 'string') {
+          const harness = await this.harnessOf(typeof b.id === 'string' ? b.id : '')
+          const g = remotePromptGuard(harness, b.text, verb === 'prompt' ? 'composer' : 'answer')
+          if (!g.ok) {
+            this.ports.log?.(`[remote-prompt] refused invalid (${remotePromptAuditDetail(g.code, g.line)}) path=${verb} harness=${harness || '-'}`)
+            const r = json(200, { ok: false, reason: 'remote_command_trigger', message: remotePromptSentence(g.code) })
+            return this.reply(id, 200, r.headers, r.body)
+          }
+          raw = new TextEncoder().encode(JSON.stringify({ ...b, text: g.text }))
+        }
       }
     }
     try {

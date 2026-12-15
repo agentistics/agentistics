@@ -9,9 +9,10 @@
  * Pure. It never logs, and nothing it returns carries the text but the normalized `text` it hands back.
  * Spec: leader/specs/l4-remote-prompt-guard-v1.md. Changing the table bumps REMOTE_PROMPT_TRIGGERS_VERSION.
  */
-export const REMOTE_PROMPT_TRIGGERS_VERSION = 1
+export const REMOTE_PROMPT_TRIGGERS_VERSION = 2
 
-export type PromptPath = 'open' | 'composer'
+/** `answer` = the free text of the `approve` verb: typed into the panel like the composer, but one line only. */
+export type PromptPath = 'open' | 'composer' | 'answer'
 export type GuardCode = 'control' | 'bidi' | 'surrogate' | 'trigger'
 
 /** Every first character that is a command, or might be, in a TUI composer we have not measured. */
@@ -61,7 +62,7 @@ export function remotePromptSentence(code: GuardCode, lang: 'pt' | 'en' = 'en'):
 export const remotePromptAuditDetail = (code: GuardCode, line: number): string => `l4:${code}, line ${line}`
 
 const LEADING = /^[\p{White_Space}\p{Default_Ignorable_Code_Point}᠎ㅤﾠ﻿]+/u
-const FOLD: Record<string, string> = { '⁄': '/', '∕': '/', '⧸': '/', 'ǃ': '!' }
+const FOLD: Record<string, string> = { '⁄': '/', '∕': '/', '⧸': '/', 'ǃ': '!', '−': '-' }
 
 function headOf(line: string): string | null {
   const rest = line.replace(LEADING, '')
@@ -100,14 +101,19 @@ export function remotePromptGuard(harness: string, text: string, path: PromptPat
   const normalized = text.replace(/\r\n/g, '\n').replace(/[\r\u2028\u2029]/g, '\n')
   // 4. Check heads.
   const table = Object.hasOwn(REMOTE_PROMPT_TRIGGERS, harness) ? REMOTE_PROMPT_TRIGGERS[harness]! : OTHER
-  const everyLine = path === 'composer' || table.open === 'every'
+  // An answer is typed into a dialog: a line break would submit it and start another line.
+  if (path === 'answer') { const k = normalized.indexOf('\n'); if (k >= 0) return { ok: false, code: 'control', line: lineAt(text, k) } }
+  const everyLine = path !== 'open' || table.open === 'every'
   const lines = normalized.split('\n')
   let seenFirst = false
   for (let i = 0; i < lines.length; i++) {
     const head = headOf(lines[i]!)
     if (head === null) continue
     if (seenFirst && !everyLine) break
+    const first = !seenFirst
     seenFirst = true
+    // v2: on `open` the text is an argv element; a leading `-` is a flag of the CLI (bypass, --settings), on every harness.
+    if (path === 'open' && first && head === '-') return { ok: false, code: 'trigger', line: i + 1 }
     if (table.triggers.includes(head)) return { ok: false, code: 'trigger', line: i + 1 }
   }
   return { ok: true, text: normalized }
