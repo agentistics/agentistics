@@ -31,10 +31,10 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { unlockIfLocked } from '../vault/VaultUnlockHost'
 import { ChevronDown, ChevronLeft, ChevronRight, Check, ClipboardList, Lock, Paperclip, X } from 'lucide-react'
 import { attachmentRoom, MAX_ATTACHMENTS, planPaste } from '../../lib/pastePlan'
-import { Field, inputStyle } from './formBits'
+import { Field, Muted, inputStyle } from './formBits'
 import { ModePicker, NoQuestionsWarning } from './ModePicker'
 import { PillPicker } from './PillPicker'
-import { CANONICAL_MODE_TEXT, findModel, type CanonicalMode } from '@agentistics/core'
+import { CANONICAL_MODE_TEXT, findModel, surfaceHarnesses, type CanonicalMode } from '@agentistics/core'
 import { HarnessPicker, withMissingHarnesses } from './HarnessPicker'
 import { HarnessInstallDialog } from '../HarnessInstallDialog'
 import { isProviderHarness } from '../../lib/accountSignIn'
@@ -42,7 +42,7 @@ import ConnectProviderFor from '../../pages/settings/harnessProviders/ConnectPro
 import type { HpHarness } from '../../pages/settings/harnessProviders/hpModel'
 import { ModelSelect, ModelId } from './ModelSelect'
 import { EffortPicker } from './EffortPicker'
-import { ProjectPicker } from './ProjectPicker'
+import { ProjectPicker, type ProjectPickerProps } from './ProjectPicker'
 import { HARNESS_LABELS } from '../../lib/harness'
 import { useEngineCaps } from '../../hooks/useEngineCaps'
 import { useNativeProviders } from '../../hooks/useNativeProviders'
@@ -61,7 +61,7 @@ import { attachSession, createTask, useTaskList, type TaskDetail } from '../../l
 import { BlockedSubtaskResolve } from '../tasks/BlockedSubtaskResolve'
 import { deliveryHint, suggestDelivery } from '../../lib/taskSuggest'
 import { useFleetNewOptions, type FleetProjectOption } from '../../hooks/useFleetNewOptions'
-import { ConfirmModal } from '../../pages/settings/primitives'
+import { Button, ConfirmModal, DialogActions } from '../../pages/settings/primitives'
 import { forceOfferOf, forcedNote } from '../../lib/spawnAdmission'
 import { pushNotification } from '../../lib/notifications'
 import { setSessionRole, type SessionRole } from '../../lib/sessionRoles'
@@ -81,6 +81,76 @@ import {
 type HarnessOption = HarnessAnswer
 /** The `/api/fleet/new` project shape — see `useFleetNewOptions`'s `FleetProjectOption`. */
 type ProjectOption = FleetProjectOption
+
+interface RunOnMachine { id: string; name: string }
+
+/** Remote branch of New session. Kept in the existing composer door, which already owns these controls. */
+function RunOnSession({ lang, machines, projectPicker, onBack, onClose }: {
+  lang: 'pt' | 'en'; machines: readonly RunOnMachine[]; projectPicker: ProjectPickerProps
+  onBack: () => void; onClose: () => void
+}) {
+  const pt = lang === 'pt'
+  const [machine, setMachine] = useState('')
+  const [harness, setHarness] = useState('')
+  const [mode, setMode] = useState<CanonicalMode>('default')
+  const [busy, setBusy] = useState(false)
+  const pending = useRef(false)
+  const [notice, setNotice] = useState('')
+  const [link, setLink] = useState('')
+  const assistants = surfaceHarnesses(false).map(id => ({ id, label: HARNESS_LABELS[id], installed: true }))
+  async function request() {
+    if (!machine || !harness || !projectPicker.value || pending.current || link) return
+    pending.current = true
+    setBusy(true)
+    setNotice('')
+    try {
+      const response = await fetch('/api/cloud/run-intents', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Agentistics-Request': '1' },
+        body: JSON.stringify({ machine, harness, projectId: projectPicker.value.replace(/[^a-zA-Z0-9]/g, '-'),
+          mode: mode === 'default' ? 'ask' : mode === 'no-questions' ? 'bypass' : mode }),
+      })
+      const result = await response.json() as { ok?: boolean; sentence?: string; link?: string }
+      setNotice(result.sentence ?? (pt ? 'Não foi possível criar o pedido.' : 'Could not create the request.'))
+      if (response.ok && result.ok && result.link) setLink(result.link)
+    } catch { setNotice(pt ? 'Não foi possível criar o pedido.' : 'Could not create the request.') }
+    finally { pending.current = false; setBusy(false) }
+  }
+  return <ConfirmModal open title={pt ? 'Rodar em…' : 'Run on…'} message={pt
+    ? 'Escolha outro computador. A Cloud vai pedir sua confirmação antes de abrir a sessão.'
+    : 'Choose another computer. Cloud will ask for confirmation before opening the session.'}
+    confirmLabel="" cancelLabel="" onConfirm={() => {}} onCancel={onClose} noIcon mobileSheet maxWidth={620}
+    footer={<DialogActions sticky>
+      <Button onClick={onBack} disabled={busy}>{pt ? 'Voltar' : 'Back'}</Button>
+      <Button write kind="primary" onClick={() => void request()} disabled={!machine || !harness || !projectPicker.value || busy || Boolean(link)}>
+        {busy ? (pt ? 'Criando pedido…' : 'Creating request…') : (pt ? 'Continuar na Cloud' : 'Continue in Cloud')}
+      </Button>
+    </DialogActions>}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 20, minWidth: 0 }}>
+      {link ? <>
+        <p role="status">{notice}</p>
+        <a href={link} target="_blank" rel="noopener noreferrer" style={{ overflowWrap: 'anywhere' }}>
+          {pt ? 'Abrir confirmação na Cloud' : 'Open confirmation in Cloud'}
+        </a>
+      </> : <>
+        <Field label={pt ? 'Computador' : 'Computer'}>
+          <div role="group" aria-label={pt ? 'Computador' : 'Computer'} style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {machines.map(m => <Button key={m.id} aria-pressed={machine === m.id} onClick={() => setMachine(m.id)}
+              kind={machine === m.id ? 'primary' : 'secondary'} style={{ minWidth: 0, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{m.name}</Button>)}
+          </div>
+          {machines.length === 0 && <Muted text={pt ? 'Nenhum outro computador conectado.' : 'No other connected computer.'} />}
+        </Field>
+        <Field label={pt ? 'Assistente' : 'Assistant'} hint={pt ? 'A disponibilidade será conferida no computador escolhido.' : 'Availability will be checked on the selected computer.'}>
+          <HarnessPicker lang={lang} harnesses={assistants} value={harness} onChange={setHarness} />
+        </Field>
+        <Field label={pt ? 'Projeto' : 'Project'}><ProjectPicker {...projectPicker} /></Field>
+        <Field label={pt ? 'Modo' : 'Mode'} hint={pt ? 'O computador escolhido aplica seu limite de permissões.' : 'The selected computer applies its permission limit.'}>
+          <ModePicker modes={['plan', 'default', 'accept-edits', 'no-questions']} value={mode} onChange={setMode} lang={lang} />
+        </Field>
+        {notice && <p role="status">{notice}</p>}
+      </>}
+    </div>
+  </ConfirmModal>
+}
 
 export interface NewSessionModalProps {
   lang: 'pt' | 'en'
@@ -142,6 +212,19 @@ export function NewSessionModal({
   lang, onClose: closeProp, onStarted: startedProp, initialTask, initialTaskId, initialSubtaskId, initialPreset,
 }: NewSessionModalProps) {
   const pt = lang === 'pt'
+  const [runOn, setRunOn] = useState(false)
+  const [runOnMachines, setRunOnMachines] = useState<RunOnMachine[] | null>(null)
+  useEffect(() => {
+    let live = true
+    void Promise.all([
+      fetch('/api/cloud/status').then(r => r.ok ? r.json() : null),
+      fetch('/api/cloud/remote-sessions').then(r => r.ok ? r.json() : null),
+    ]).then(([status, toggle]) => {
+      if (!live || !status?.connected || status.remote || toggle?.on !== true || !Array.isArray(status.computers)) return
+      setRunOnMachines(status.computers.filter((m: { id?: unknown; name?: unknown; thisMachine?: boolean }) => !m.thisMachine && typeof m.id === 'string' && typeof m.name === 'string'))
+    }).catch(() => {})
+    return () => { live = false }
+  }, [])
   const defaultModels = useDefaultModels()
   const defaultApplied = useRef('')
   const modelPicked = useRef(false)
@@ -842,6 +925,9 @@ export function NewSessionModal({
     )
   }
 
+  if (runOn && runOnMachines) return <RunOnSession lang={lang} machines={runOnMachines} onBack={() => setRunOn(false)} onClose={onClose}
+    projectPicker={{ lang, isMobile, projects, projectTotals, query, onQueryChange: setQuery, searching, value: cwd, onChange: setCwd }} />
+
   return (
     <div
       role="dialog"
@@ -866,6 +952,7 @@ export function NewSessionModal({
           <h2 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: 'var(--text-primary)', flex: 1 }}>
             {pt ? 'Nova sessão' : 'New session'}
           </h2>
+          {runOnMachines && <Button onClick={() => setRunOn(true)}>{pt ? 'Rodar em…' : 'Run on…'}</Button>}
           <button
             onClick={requestClose}
             aria-label={pt ? 'Fechar' : 'Close'}

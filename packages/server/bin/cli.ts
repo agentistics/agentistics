@@ -430,7 +430,17 @@ if (command === 'setup') {
 
 if (command === 'session') {
   const { runSession } = await import('../server/sessions/cli-session.ts')
-  const code = await runSession(args)
+  const { cloudCliIo } = await import('../server/vault/client.ts')
+  const { readPreferences } = await import('../server/preferences.ts')
+  const { resolveLang } = await import('../server/cli-lang.ts')
+  const { openBrowser, readLoginEnv } = await import('../server/cloud/login-env.ts')
+  const { runAsync } = await import('../server/macos-processes-io.ts')
+  const loginEnv = readLoginEnv()
+  const code = await runSession(args, {
+    ...cloudCliIo(), enabled: async () => (await readPreferences()).cloud?.remoteSessions === true,
+    lang: await resolveLang(), cwd: process.cwd(), loginEnv,
+    openBrowser: url => openBrowser(url, loginEnv, runAsync), out: line => console.log(line), err: line => console.error(line),
+  })
   process.exit(code)
 }
 

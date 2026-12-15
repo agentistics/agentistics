@@ -11,6 +11,7 @@ import { isCode, isState } from './loopback'
 import { CloudStoreError, loadCredential, loadOrCreateIdentity, publicIdentity, removeCredential, type SealedStore } from './identity'
 import { normalizeCloudUrl } from './url'
 import { cloudFetch, readCappedObject, readCappedObjectOrEmpty, SMALL_BODY_MAX } from './capped-body'
+import { validRunIntentBody } from './run-intent'
 
 /** The cap on a Cloud object read in full (a few dozen rows). */
 const VIEWERS_READ_MAX = 512 * 1024
@@ -29,11 +30,12 @@ export interface CloudDeps {
   store: SealedStore
   fetch?: CloudFetch
   now?: () => number
+  remoteSessions?: () => Promise<boolean>
   /** The vault's step-up for `cloud-tunnel pair-confirm` (`cloud-viewer-approve`); absent = refused (fail closed). */
   stepUp?: (header: Record<string, unknown>) => Promise<{ ok: true } | { ok: false; code?: string; sentence?: string }>
 }
 
-export const CLOUD_OPS = ['cloud-login-start', 'cloud-login-par', 'cloud-login-exchange', 'cloud-login-poll', 'cloud-status', 'cloud-logout', 'cloud-account', 'cloud-consent-set', 'cloud-tunnel'] as const
+export const CLOUD_OPS = ['cloud-login-start', 'cloud-login-par', 'cloud-login-exchange', 'cloud-login-poll', 'cloud-status', 'cloud-logout', 'cloud-account', 'cloud-consent-set', 'cloud-tunnel', 'cloud-run-intent'] as const
 export type CloudOp = (typeof CLOUD_OPS)[number]
 
 /** Pairings waiting for the person's approval: in memory only, gone with the code or a restart. */
@@ -157,6 +159,17 @@ export async function handleCloudOp(op: CloudOp, header: Record<string, unknown>
     const credential = await loadCredential(store)
     if (!credential) return { ok: true, connected: false }
     url = credential.cloudUrl
+
+    if (op === 'cloud-run-intent') {
+      if (!(await deps.remoteSessions?.())) return refuse('remote_sessions_off', 'Remote sessions are switched off on this computer.')
+      if (!validRunIntentBody(header.intent)) return refuse('bad-request', 'bad request')
+      const res = await client(url).request('/v1/machine/run-intents', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(header.intent),
+      })
+      // Never echo the Cloud body: it may contain ciphertext or quote a request.
+      await readCappedObject(res, SMALL_BODY_MAX)
+      return res.ok ? { ok: true } : refuse('intent_refused', `The Cloud refused the request (HTTP ${res.status}).`)
+    }
 
     if (op === 'cloud-status') {
       const local = publicIdentity(await loadOrCreateIdentity(store))

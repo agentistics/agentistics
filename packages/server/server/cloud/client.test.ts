@@ -30,6 +30,7 @@ const FLOWS = { metrics: true, sessionTitles: false, sessionSync: true, remoteAc
 const decode = (part: string) => JSON.parse(Buffer.from(part, 'base64url').toString('utf8')) as Record<string, any>
 
 class FakeCloud {
+  runIntent?: (req: Request) => Promise<Response>
   now = Date.parse('2026-10-02T12:00:00Z')
   readonly deviceCode = randomBytes(32).toString('base64url')
   readonly refreshToken = randomBytes(32).toString('base64url')
@@ -83,6 +84,7 @@ class FakeCloud {
       return this.json(401, 'MachineAuthError', { error: 'invalid_token' })
     }
     if (path === PATHS.disconnect && req.method === 'POST') return new Response(null, { status: 204 })
+    if (path === '/v1/machine/run-intents' && this.runIntent) return this.runIntent(req)
     if (path === PATHS.machine && req.method === 'GET') {
       const iso = new Date(this.now).toISOString()
       const fp = '0123 4567 89ab cdef 0123 4567 89ab cdef'
@@ -308,6 +310,31 @@ describe('cloud-account reads its answers through the byte cap (ops readJson)', 
     const big = await handleCloudOp('cloud-account', {}, { store: cloudSealedStore(dir), fetch: answer(600 * 1024)(cloud), now: cloud.clock }) as unknown as { account: unknown; computers: unknown }
     expect(big.account).toBeNull()
     expect(big.computers).toBeNull()
+  })
+})
+
+describe('cloud-run-intent uses the existing capped, DPoP-bound client', () => {
+  test('closed body is posted with origin-machine DPoP, and neither project nor key crosses the door', async () => {
+    const { makeRunIntent } = await import('./run-intent')
+    const { cloud, dir } = await paired()
+    const intent = makeRunIntent(CLOUD, 'target', 'codex', '-private-project')
+    let posts = 0
+    cloud.runIntent = async req => {
+      posts++
+      expect(req.method).toBe('POST')
+      expect(req.headers.get('content-type')).toBe('application/json')
+      expect(await req.json()).toEqual(intent.body)
+      return Response.json({ intentId: intent.body.intentId }, { status: 201 })
+    }
+    const deps = { store: cloudSealedStore(dir), fetch: cloud.fetch, now: cloud.clock, remoteSessions: async () => true }
+    expect(await handleCloudOp('cloud-run-intent', { intent: intent.body }, deps)).toEqual({ ok: true })
+    expect(posts).toBe(1)
+    expect((await handleCloudOp('cloud-run-intent', { intent: { ...intent.body, projectId: '-private-project' } }, deps)).ok).toBe(false)
+    expect((await handleCloudOp('cloud-run-intent', { intent: intent.body }, { ...deps, remoteSessions: async () => false })).ok).toBe(false)
+    expect((await handleCloudOp('cloud-run-intent', { intent: intent.body }, { ...deps, remoteSessions: undefined })).ok).toBe(false)
+    expect(posts).toBe(1)
+    cloud.runIntent = async () => new Response(JSON.stringify({ padding: 'x'.repeat(600 * 1024) }), { status: 201 })
+    expect((await handleCloudOp('cloud-run-intent', { intent: intent.body }, deps)).ok).toBe(false)
   })
 })
 

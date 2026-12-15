@@ -84,6 +84,7 @@ import { ensureClaudeProjectTrusted } from './claude-trust'
 import type { BackendInitialPrompt, BackendSpawn, ManagedSession, SessionBackend, SpawnPlan, SpawnPlanError } from './types'
 import { structuredOnlyNotice } from './spawn-error'
 import { unattributedContext } from '../delivery/guard'
+import { runOn, type RunOnPorts } from './cli-run-on'
 
 /**
  * The initial-prompt argument for `backend.spawn`, with the harness's screen RULES attached so the
@@ -108,6 +109,8 @@ async function managedSpawn(backend: SessionBackend, req: BackendSpawn): Promise
 const STARTABLE: HarnessId[] = HARNESS_ORDER.filter(h => SPAWN_SPECS[h] !== null)
 
 const USAGE = `Usage:
+  agentop session <harness> --on <machine> [--cwd <path>] [--mode plan|ask|accept-edits|bypass]
+                                  Create a Cloud browser confirmation request; nothing starts here.
   agentop session <harness> [-p "prompt"] [--bg] [--model <id>] [--effort <level>] [--mode <default|accept-edits|plan|no-questions>] [--cwd <path>] [--name "label"] [--notify on|off] [--folder <folder>] [--task <id|title>] [--subtask <id|title>] [--shared-cwd] [--away|--no-away] [--handoff] [--account <acc_…>] [--force]
   agentop session ls     [--all] [--group ${GROUPINGS.join('|')}] [--json]
   agentop session list
@@ -302,9 +305,9 @@ async function admitOrWait(requested: number, force: boolean, lang: CliLang, jso
   return a
 }
 
-export async function runSession(argv: string[]): Promise<number> {
+export async function runSession(argv: string[], remote?: RunOnPorts): Promise<number> {
   try {
-    return await runSessionCommand(argv)
+    return await runSessionCommand(argv, remote)
   } catch (error) {
     const failure = error as NodeJS.ErrnoException | null
     if (!failure || !['EACCES', 'EPERM', 'EROFS'].includes(failure.code ?? '')) throw error
@@ -314,12 +317,16 @@ export async function runSession(argv: string[]): Promise<number> {
   }
 }
 
-async function runSessionCommand(argv: string[]): Promise<number> {
+async function runSessionCommand(argv: string[], remote?: RunOnPorts): Promise<number> {
   waitForRoom = argv.includes('--wait')
   argv = argv.filter(a => a !== '--wait')
   const cmd = parseSessionArgs(argv)
+  if (cmd.kind === 'run-on') {
+    if (!remote) { console.error('Cloud initiation is unavailable; nothing was started here.'); return 2 }
+    return runOn(cmd, remote)
+  }
   if (cmd.kind === 'help') { console.log(USAGE); return 0 }
-  if (cmd.kind === 'error') { console.error(cmd.message); console.error(`\n${USAGE}`); return 1 }
+  if (cmd.kind === 'error') { console.error(cmd.message); console.error(`\n${USAGE}`); return argv.some(a => a === '--on' || a.startsWith('--on=')) ? 2 : 1 }
 
   // A NATIVE session (`ses_…`) is the engine's: no pane, no registry record, no tmux — so it is
   // answered BEFORE the backend is asked, and a machine without tmux can still end or rename one.

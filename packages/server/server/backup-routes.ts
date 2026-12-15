@@ -606,7 +606,9 @@ async function buildCloudDeps(): Promise<CloudRoutesDeps> {
   const ask: CloudAsk = async (req) => {
     if (backupOps.isCloudBackupOp(req.op)) return cliBackup.cloudAsk(req)
     if ((ops.CLOUD_OPS as readonly string[]).includes(req.op) && service.vaultRole() === 'holder') {
-      return ops.handleCloudOp(req.op as import('./cloud/ops').CloudOp, req, { store: await sealedStore() })
+      return ops.handleCloudOp(req.op as import('./cloud/ops').CloudOp, req, {
+        store: await sealedStore(), remoteSessions: async () => (await readPreferences()).cloud?.remoteSessions === true,
+      })
     }
     const r = await socket.askVault(req, { timeoutMs: 90_000 })
     return (r?.reply as import('./cloud/ops').CloudReply | undefined) ?? null

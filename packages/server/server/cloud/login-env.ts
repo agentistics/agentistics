@@ -9,6 +9,7 @@
  */
 import { release } from 'node:os'
 import type { MachineOs } from '@agentistics/contract'
+import { isRunIntentLink } from './run-intent'
 
 /** Without a callback after this long, the code path is offered beside the browser one. */
 export const CALLBACK_HINT_MS = 20_000
@@ -49,7 +50,7 @@ export const SAFE_URL = /^https?:\/\/[A-Za-z0-9.:@_~/?=&%+-]+$/
 
 /** The launchers to try, in order. Argv, never a shell string. */
 export function browserCandidates(e: LoginEnv, url: string): string[][] {
-  if (!SAFE_URL.test(url)) return []
+  if (!SAFE_URL.test(url) && !isRunIntentLink(url)) return []
   if (e.platform === 'darwin') return [['open', url]]
   if (e.platform === 'win32') return [['rundll32', 'url.dll,FileProtocolHandler', url]]
   if (isWsl(e)) {

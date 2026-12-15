@@ -64,6 +64,23 @@ function call(path: string, opts: { method?: string; body?: unknown; host?: stri
   return handleCloudRoute(req, new URL(req.url), { cors: {}, peer: opts.peer ?? '127.0.0.1', origins: { allowlist: [], dev: false } }, deps())
 }
 
+test('local Run on creates only an encrypted Cloud intent, opens its link, and enforces the switch and provenance', async () => {
+  remoteSessionsOn = true
+  const response = await call('/api/cloud/run-intents', { body: { machine: 'mac', harness: 'claude', projectId: '-home-private' } })
+  expect(response?.status).toBe(200)
+  const value = await response!.json() as { link: string }
+  expect(value.link).toContain('https://c.example/app/rodar#i=')
+  expect(opened.at(-1)).toBe(value.link)
+  const intent = calls.find(c => c.op === 'cloud-run-intent')!.header.intent as Record<string, unknown>
+  expect(Object.keys(intent).sort()).toEqual(['harness', 'intentId', 'machineId', 'mode', 'pc'])
+  expect(JSON.stringify(intent)).not.toContain('-home-private')
+  expect((await call('/api/cloud/run-intents', { body: { machine: 'mac', harness: 'claude', projectId: '-home-private', prompt: 'no' } }))?.status).toBe(400)
+  expect((await call('/api/cloud/run-intents', { body: { machine: 'mac', harness: 'claude', projectId: '-home-private' }, peer: '192.0.2.1' }))?.status).toBe(403)
+  remoteSessionsOn = false
+  expect((await call('/api/cloud/run-intents', { body: { machine: 'mac', harness: 'claude', projectId: '-home-private' } }))?.status).toBe(409)
+  expect(calls.filter(c => c.op === 'cloud-run-intent')).toHaveLength(1)
+})
+
 beforeEach(() => { calls.length = 0; opened.length = 0; confirmed = 0; forgetCloudStatus(); process.env.AGENTISTICS_CLOUD_URL = 'https://c.example' })
 
 describe('/api/cloud/remote-sessions (D2)', () => {
