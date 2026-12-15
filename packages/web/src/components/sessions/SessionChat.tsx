@@ -2831,6 +2831,10 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
       return false // Voice drafts must stay until an actual delivery ACK.
     }
     if (out.ok) {
+      // Approval is for one delivery only. A later send of the same secret-bearing text must ask
+      // again instead of inheriting the previous explicit approval.
+      secretApprovedRef.current = null
+      setSecretApprovedFor(null)
       if (answeringNow && shownId.current === scratchId && composerNow.current.draft === restore.draft
         && composerNow.current.replyTo === restore.replyTo && composerNow.current.attached === restore.attached) {
         editDraft(''); setAttached([]); sessionScratch.writeAttachments(scratchId, []); editReply([])

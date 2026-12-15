@@ -17,6 +17,12 @@ describe('detectSecrets', () => {
       'request id 550e8400-e29b-41d4-a716-446655440000',
       'git commit 0123456789abcdef0123456789abcdef01234567',
       'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      'sha256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+      '2026-12-15 INFO checksum=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+      'standalone payload: aGVsbG8gd29ybGQ=',
+      'https://github.com/agentistics/agentistics/commit/0123456789abcdef0123456789abcdef01234567',
+      'token budget: 100000',
+      'password policy requires twelve characters',
     ]) {
       expect(detectSecrets(value)).toEqual({ detected: false, redacted: value, count: 0 })
     }
