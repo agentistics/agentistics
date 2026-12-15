@@ -99,6 +99,10 @@ Teach Claude Code to run work in parallel through agentop; explicit, idempotent,
   Open the control center (non-interactive: runs like 'server').${MORE}`,
   watch: `Usage: agentop watch
   Start the background metrics daemon only.${MORE}`,
+  'check-update': `Usage: agentop check-update
+  Print a notice if a newer version is available (else silent). Reads a local cache; a refresh runs detached.${MORE}`,
+  'telemetry-bye': `Usage: agentop telemetry-bye
+  Hidden: the desktop uninstaller's goodbye ping (honours the telemetry switch). Nothing is sent by asking for help.${MORE}`,
 }
 
 /** Index of the first help token that is a REQUEST (before `--`, not the value of a free-text flag), or -1. */

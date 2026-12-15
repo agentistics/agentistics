@@ -33,6 +33,10 @@ const ACTING: ReadonlyArray<{ command: string; args: string[] }> = [
   { command: 'autostart', args: ['server', 'enable'] },
   { command: 'clean', args: [] },
   { command: 'server', args: ['--bg'] },
+  { command: 'env', args: ['grant', '--session', 'abc'] },
+  { command: 'env', args: ['use', 'docker', '--all'] },
+  { command: 'check-update', args: ['--refresh'] },
+  { command: 'telemetry-bye', args: [] },
 ]
 
 describe('guardHelp: a help token in ANY position never reaches the verb', () => {
@@ -109,10 +113,10 @@ describe('guardHelp: passthrough and values are untouched', () => {
 
 describe('the dispatcher: usage, exit 0, and NOTHING touched (real bin/cli.ts, empty HOME)', () => {
   const cli = join(import.meta.dir, '..', 'bin', 'cli.ts')
-  const run = async (command: string[]) => {
+  const run = async (command: string[], extra: Record<string, string> = {}) => {
     const home = mkdtempSync(join(tmpdir(), 'cli-help-guard-'))
     try {
-      const env: Record<string, string> = { ...process.env as Record<string, string>, HOME: home, USERPROFILE: home, AGENTISTICS_DATA_DIR: join(home, '.agentistics'), PORT: '1' }
+      const env: Record<string, string> = { ...process.env as Record<string, string>, HOME: home, USERPROFILE: home, AGENTISTICS_DATA_DIR: join(home, '.agentistics'), PORT: '1', ...extra }
       delete env.AGENTISTICS_FLOWS
       const p = Bun.spawn([process.execPath, cli, ...command], { env, stdout: 'pipe', stderr: 'pipe', stdin: 'ignore' })
       const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited])
@@ -133,14 +137,26 @@ describe('the dispatcher: usage, exit 0, and NOTHING touched (real bin/cli.ts, e
     ['events', 'watch', '-h'],
     ['restart', 'server', '--help'],
     ['server', '--help'],
+    ['env', 'grant', '--help'],
+    ['env', 'grant', '--session', 'abc', '-h'],
+    ['env', 'install', '--help'],
+    ['env', 'install', '-h'],
+    ['check-update', '--help'],
+    ['check-update', '-h'],
+    ['telemetry-bye', '--help'],
+    ['telemetry-bye', '-h'],
   ]
-  for (const c of CASES) {
-    test(c.join(' '), async () => {
-      const r = await run(c)
-      expect(r.code).toBe(0)
-      expect(r.out.toLowerCase()).toContain('usage')
-      expect(r.left).toEqual([]) // no file, dir or store written under HOME (the bun runtime's own cache dir aside)
-      expect(r.existed).toBe(false)
-    }, 90_000)
+  // `env install` runs the install when docker-env is on: help must win with the flag on AND off.
+  for (const flag of ['0', '1']) {
+    for (const c of CASES) {
+      test(`${c.join(' ')} [docker-env=${flag}]`, async () => {
+        const r = await run(c, { AGENTISTICS_DOCKER_ENV: flag })
+        expect(r.code).toBe(0)
+        expect(r.out.toLowerCase()).toContain('usage')
+        expect(r.err).not.toContain('agentop env install:')
+        expect(r.left).toEqual([])
+        expect(r.existed).toBe(false)
+      }, 90_000)
+    }
   }
 })
