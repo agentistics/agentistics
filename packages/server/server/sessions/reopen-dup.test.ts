@@ -60,6 +60,17 @@ afterAll(async () => {
   rmSync(dir, { recursive: true, force: true })
 })
 
+test('durable delivery cannot follow a live successor if its original row exits after preflight', async () => {
+  const conversationId = randomUUID()
+  const old = await row(conversationId, { endedAt: new Date().toISOString() })
+  const successor = await row(conversationId)
+  alive.add(successor.id)
+  const before = delivered.length
+  const out = await host().promptSession!(old.id, 'must wait for explicit resend', { sameSessionOnly: true })
+  expect(out).toMatchObject({ ok: false, failure: 'ended' })
+  expect(delivered).toHaveLength(before)
+})
+
 test('parallel reopen replaces a dead row once and returns the same live id to both callers', async () => {
   const conversationId = randomUUID()
   const old = await row(conversationId, { endedAt: new Date().toISOString(), label: 'worker', note: 'keep' })

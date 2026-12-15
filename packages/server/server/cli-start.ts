@@ -4770,7 +4770,7 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
      * where its input line is a menu and a typed sentence is an answer to a question nobody read. A
      * poll-old belief is not good enough to write into somebody's session on.
      */
-    async promptSession(id: string, text: string, access: { localShell?: boolean } = {}): Promise<ActionResult> {
+    async promptSession(id: string, text: string, access: { localShell?: boolean; sameSessionOnly?: boolean } = {}): Promise<ActionResult> {
       const s = S()
       const body = text.trim()
       if (!body) return { ok: false, message: s.sessPromptEmpty }
@@ -4784,6 +4784,8 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
 
       const live = (await backend.list().catch(() => [])).find(b => b.id === id)
       if (!live?.alive) {
+        // A recovered outbox message belongs to this row. A racing exit cannot redirect it to a successor.
+        if (access.sameSessionOnly) return { ok: false, message: s.sessNotRunning, failure: 'ended' }
         // No recorded conversation = nothing a holder could match (`conversationHeldBy` answers
         // undefined), so skip the /proc + harness-file scan `liveConversationHolders` costs.
         const holder = managed.conversationId
