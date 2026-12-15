@@ -378,3 +378,50 @@ describe('§2.2 rule 4 · the clock is the machine\'s local zone', () => {
     expect(localHhmm(iso)).toBe(`${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`)
   })
 })
+
+describe('answers too large to read (response_too_large)', () => {
+  const TOO_LARGE: HttpReply<never> = { status: 0, tooLarge: true }
+  const dup = (req: BoardOpsRequest): HttpReply<any> => ({ status: 200, body: { rev: 1, clockSkewMs: 0, results: req.ops.map((o, i) => ({ index: i, id: o.id, status: 'duplicate' })) } })
+  const six = (w: ReturnType<typeof fakes>) => w.local(st => {
+    seedTask(st as never)
+    for (let i = 0; i < 6; i++) { seedSubtask(st as never, {}, `s-bbbbbbbb0${i}`); queueCreate(w.ctx, st, 'subtask', `s-bbbbbbbb0${i}`, { person: true }, T0) }
+  })
+
+  test('a batch whose answer is too large is halved down until it reads; every op goes out, the pull still runs', async () => {
+    const w = fakes()
+    six(w)
+    w.script.ops.push(() => TOO_LARGE, () => TOO_LARGE)
+    await w.loop.cycle()
+    expect(w.posted.map(r => r.ops.length).slice(0, 3)).toEqual([6, 3, 2]) // 6 subtask creates, then halves
+    expect(w.posted.slice(2).flatMap(r => r.ops.map(o => o.id)).length).toBeGreaterThanOrEqual(6)
+    expect(queued(w)).toEqual([])
+    expect(w.calls.at(-1)).toBe('changes')
+    expect(w.events.some(e => e.type === 'reply_too_large' && e.outcome === 'halved')).toBe(true)
+  })
+
+  test('a lone op whose answer can never be read is parked as not sent; the others are sent and the pull runs', async () => {
+    const w = fakes()
+    six(w)
+    const BAD = 's-bbbbbbbb03'
+    for (let i = 0; i < 30; i++) w.script.ops.push(req => (req.ops.some(o => o.id === BAD) ? TOO_LARGE : dup(req)))
+    await w.loop.cycle()
+    expect(queued(w)).toEqual([])
+    expect(w.side().inflight).toBeUndefined()
+    expect(w.side().notSent.filter(n => n.reason === 'response_too_large').map(n => n.id)).toEqual([BAD])
+    expect(w.events.some(e => e.type === 'reply_too_large' && e.outcome === 'parked')).toBe(true)
+    expect(w.calls.at(-1)).toBe('changes')
+  })
+
+  test('a changes page too large halves `limit` down to 1; a lone unreadable entity waits (backoff, a clear event) instead of sticking silently', async () => {
+    const w = fakes()
+    w.script.changes.push(TOO_LARGE, TOO_LARGE, { status: 200, body: EMPTY_PAGE })
+    await w.loop.cycle()
+    expect(w.queries.map(q => q.limit)).toEqual([200, 100, 50])
+    const stuck = fakes()
+    for (let i = 0; i < 12; i++) stuck.script.changes.push(TOO_LARGE)
+    const delay = await stuck.loop.cycle()
+    expect(stuck.queries.map(q => q.limit).at(-1)).toBe(1)
+    expect(stuck.events.some(e => e.type === 'reply_too_large' && e.what === 'pull' && e.outcome === 'stuck')).toBe(true)
+    expect(delay).toBeGreaterThan(0)
+  })
+})

@@ -61,3 +61,22 @@ describe('board transport: capped Cloud bodies', () => {
     await expect(over('/chunked-big').getBoard()).rejects.toThrow('response_too_large')
   })
 })
+
+describe('derived ceilings', () => {
+  it('a legal 3 MiB postOps answer to a tiny request goes through (the cap follows the OPS sent, not the request bytes)', async () => {
+    const srv = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => Response.json({ rev: 1, results: [{ pad: 'x'.repeat(3 * 1024 * 1024) }] }) })
+    try {
+      const t = createCloudTransport((_p, init) => fetch(`http://127.0.0.1:${srv.port}/x`, init))
+      const ops = Array.from({ length: 100 }, (_, i) => ({ id: `o${i}` }))
+      const r = await t.postOps({ v: 1, batchId: 'b', clientTime: 't', ops } as never)
+      expect(r.status).toBe(200)
+      await expect(t.postOps({ v: 1, batchId: 'b', clientTime: 't', ops: ops.slice(0, 1) } as never)).rejects.toThrow('response_too_large')
+    } finally { srv.stop(true) }
+  })
+
+  it('NaN, negative, zero and Infinity clamp to sane ceilings', () => {
+    for (const bad of [NaN, -5, 0, -Infinity]) expect(boardChangesReplyMax(bad)).toBe(BOARD_REPLY_MAX)
+    expect(boardChangesReplyMax(Infinity)).toBe(BOARD_REPLY_MAX)
+    expect(boardChangesReplyMax(1e9)).toBe(boardChangesReplyMax(BOARD.maxPageSize))
+  })
+})

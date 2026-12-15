@@ -21,7 +21,19 @@ export type CloudRequest = (path: string, init?: RequestInit) => Promise<Respons
  * refused and the cursor can never stick; memory stays bounded because nothing is inflated (see `cloudFetch`).
  */
 export const BOARD_PAGE_ENVELOPE = 64 * 1024
-export const boardChangesReplyMax = (limit: number): number => Math.max(BOARD_REPLY_MAX, Math.max(1, Math.floor(limit)) * BOARD.maxOpBytes + BOARD_PAGE_ENVELOPE)
+/**
+ * Per entity in an answer: an entity ACCUMULATES fields from many ops and each field wraps its value in `{v, rev, at, by}`, so one
+ * can pass `maxOpBytes` (131.9 KiB measured with a 60 000-quote `detail`). `maxOpBytes` + 16 KiB covers it; anything past that is cut by halving the call (see loop.ts).
+ */
+export const BOARD_ENTITY_MAX = BOARD.maxOpBytes + 16 * 1024
+const MAX_COUNT = Math.max(BOARD.maxPageSize, BOARD.maxOps)
+
+/** Ceiling for an answer carrying `count` whole entities (a changes page of `limit`, or the results of a batch of `count` ops). Non-finite or < 1 reads as 1, > the contract's largest page as that page. */
+export const boardEntitiesReplyMax = (count: number): number => {
+  const n = Number.isFinite(count) ? Math.min(MAX_COUNT, Math.max(1, Math.floor(count))) : 1
+  return Math.max(BOARD_REPLY_MAX, n * BOARD_ENTITY_MAX + BOARD_PAGE_ENVELOPE)
+}
+export const boardChangesReplyMax = boardEntitiesReplyMax
 
 async function reply<T>(res: Response, max: number): Promise<HttpReply<T>> {
   const body = (await readCappedJson(res, max)) as T | undefined
@@ -41,6 +53,7 @@ export function createCloudTransport(request: CloudRequest): BoardTransport {
   return {
     getBoard: () => send(PATHS.board, BOARD_REPLY_MAX),
     getChanges: q => send(`${PATHS.boardChanges}?cursor=${q.cursor}&limit=${q.limit}${q.full ? '&full=1' : ''}`, boardChangesReplyMax(q.limit)),
-    postOps: body => send(PATHS.boardOps, BOARD_REPLY_MAX, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+    // every result carries the whole entity it touched, so the answer grows with the OPS sent, not with the (small) request
+    postOps: body => send(PATHS.boardOps, boardEntitiesReplyMax(body.ops.length), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
   }
 }
