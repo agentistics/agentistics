@@ -23,7 +23,7 @@ export function NativeEffortSwitch({ effort, running, lang, onSet }: {
     <label data-testid="native-effort" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: 'var(--text-tertiary)', minWidth: 0 }}
       title={running ? (pt ? 'Uma run está em andamento — mude quando ela terminar.' : 'A run is in progress — change it when it ends.') : undefined}>
       <span>{pt ? 'Raciocínio' : 'Reasoning'}</span>
-      <select
+      <select data-agx-write
         aria-label={pt ? 'Esforço de raciocínio dos próximos turnos' : 'Reasoning effort for the next turns'}
         value={effort}
         disabled={running}

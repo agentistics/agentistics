@@ -515,7 +515,7 @@ export function BillingAccountsPanel({ catalog, onCatalogChanged }: { catalog?: 
               <div role="listitem" key={o.key} data-orphan-plan={o.key} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px 8px 14px', borderTop: i ? '1px solid var(--border)' : undefined, minHeight: isMobile ? 44 : undefined }}>
                 {o.harness && <HarnessMark harness={o.harness} size={18} />}
                 <span style={{ minWidth: 0, flex: 1, fontSize: 12, color: 'var(--text-secondary)', overflowWrap: 'anywhere' }}>{orphanText(o)}</span>
-                <button type="button" onClick={() => setConfirmOrphan(o)} style={{ ...iconBtn, color: 'var(--accent-red)' }}
+                <button data-agx-write type="button" onClick={() => setConfirmOrphan(o)} style={{ ...iconBtn, color: 'var(--accent-red)' }}
                   title={pt ? 'Remover' : 'Remove'} aria-label={`${pt ? 'Remover' : 'Remove'} · ${orphanText(o)}`}><Trash2 size={14} /></button>
               </div>
             ))}
@@ -545,7 +545,7 @@ export function BillingAccountsPanel({ catalog, onCatalogChanged }: { catalog?: 
             <button type="button" data-drawer-discard style={{ ...dialogButtonStyle('secondary', isMobile), flex: 1 }} onClick={close}>
               {pt ? 'Descartar' : 'Discard'}
             </button>
-            <button type="button" style={{ ...dialogButtonStyle('primary', isMobile), flex: 1 }} onClick={() => { void save() }}>{pt ? 'Salvar' : 'Save'}</button>
+            <button data-agx-write type="button" style={{ ...dialogButtonStyle('primary', isMobile), flex: 1 }} onClick={() => { void save() }}>{pt ? 'Salvar' : 'Save'}</button>
           </div>
         }>
         {draft && row && (
@@ -555,7 +555,7 @@ export function BillingAccountsPanel({ catalog, onCatalogChanged }: { catalog?: 
               <span style={{ fontSize: 12.5, color: 'var(--text-secondary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{row.sub || row.title}</span>
             </div>
             {!current && row.account && (
-              <button type="button" data-not-sure onClick={() => { void notSure() }} style={{ border: 0, background: 'transparent', padding: 0, margin: '0 0 12px', font: 'inherit', fontSize: 12.5, color: 'var(--anthropic-orange)', cursor: 'pointer', textDecoration: 'underline' }}>
+              <button data-agx-write type="button" data-not-sure onClick={() => { void notSure() }} style={{ border: 0, background: 'transparent', padding: 0, margin: '0 0 12px', font: 'inherit', fontSize: 12.5, color: 'var(--anthropic-orange)', cursor: 'pointer', textDecoration: 'underline' }}>
                 {pt ? 'Não sei agora' : 'Not sure yet'}
               </button>
             )}
@@ -572,7 +572,7 @@ export function BillingAccountsPanel({ catalog, onCatalogChanged }: { catalog?: 
                     {acct.relogin ? (acct.login === 'expired' ? a.drawerExpired : a.drawerSignedOut) : a.drawerNoRelogin}
                   </p>
                   {acct.relogin && (
-                    <button type="button" data-account-drawer-relogin onClick={() => setRelogin({ id: acct.id, harness: row.harness, who: row.title })}
+                    <button data-agx-write type="button" data-account-drawer-relogin onClick={() => setRelogin({ id: acct.id, harness: row.harness, who: row.title })}
                       style={{ ...dialogButtonStyle('primary', isMobile), alignSelf: isMobile ? 'stretch' : 'flex-start', gap: 8 }}>
                       <KeyRound size={15} aria-hidden />{a.relogin}
                     </button>
@@ -592,7 +592,7 @@ export function BillingAccountsPanel({ catalog, onCatalogChanged }: { catalog?: 
                   {over.root.length > 0 && <p style={{ margin: 0, fontSize: 12.5, lineHeight: 1.5, color: 'var(--text-secondary)', overflowWrap: 'anywhere' }}>{a.overriddenRoot(over.root.join(', '))}</p>}
                   {over.server.length > 0 && <p data-account-auth-server style={{ margin: 0, fontSize: 12.5, lineHeight: 1.5, color: 'var(--text-secondary)', overflowWrap: 'anywhere' }}>{a.overriddenServer(over.server.join(', '))}</p>}
                   {over.root.length > 0 && (
-                    <button type="button" data-account-clear-auth disabled={clearingAuth} onClick={() => { void clearAuthOverride(acct.id) }}
+                    <button data-agx-write type="button" data-account-clear-auth disabled={clearingAuth} onClick={() => { void clearAuthOverride(acct.id) }}
                       style={{ ...dialogButtonStyle('primary', isMobile, clearingAuth), alignSelf: isMobile ? 'stretch' : 'flex-start' }}>
                       {a.clearOverride}
                     </button>
@@ -603,7 +603,7 @@ export function BillingAccountsPanel({ catalog, onCatalogChanged }: { catalog?: 
             })()}
             {row.account && quietRelogin(row) && (
               <div style={{ marginBottom: 12 }}>
-                <button type="button" data-account-drawer-relogin-quiet onClick={() => setRelogin({ id: row.account!.id, harness: row.harness, who: row.title })}
+                <button data-agx-write type="button" data-account-drawer-relogin-quiet onClick={() => setRelogin({ id: row.account!.id, harness: row.harness, who: row.title })}
                   style={{ ...dialogButtonStyle('secondary', isMobile), alignSelf: 'flex-start', gap: 8 }}>
                   <KeyRound size={15} aria-hidden />{AUTH_COPY(pt).relogin}
                 </button>
@@ -664,7 +664,7 @@ export function BillingAccountsPanel({ catalog, onCatalogChanged }: { catalog?: 
             )}
             <div style={{ marginBottom: 14 }}>
               <div style={L}>{pt ? 'Plano' : 'Plan'}</div>
-              <Select value={draft.planId} onChange={pickPlan} options={catalogOptions} placeholder={pt ? 'Escolha um plano' : 'Choose a plan'}
+              <Select write value={draft.planId} onChange={pickPlan} options={catalogOptions} placeholder={pt ? 'Escolha um plano' : 'Choose a plan'}
                 searchable searchPlaceholder={pt ? 'Buscar plano…' : 'Search plans…'} />
               <FieldError text={errorFor(['missing_plan'])} />
               {seededFrom && (
@@ -727,7 +727,7 @@ export function BillingAccountsPanel({ catalog, onCatalogChanged }: { catalog?: 
             </div>
             <FieldError text={errorFor(['missing_from', 'bad_day', 'inverted_range'])} />
             <div style={{ marginBottom: 12 }}>
-              <Checkbox checked={draft.ongoing} onChange={v => setDraft(d => (d ? { ...d, ongoing: v } : d))}
+              <Checkbox write checked={draft.ongoing} onChange={v => setDraft(d => (d ? { ...d, ongoing: v } : d))}
                 label={pt ? 'Ainda pago este plano' : 'I still pay for this plan'} />
             </div>
             <FieldError text={errorFor(['overlap'])} />
@@ -735,7 +735,7 @@ export function BillingAccountsPanel({ catalog, onCatalogChanged }: { catalog?: 
             {/* Every STORED period can be removed from where it is open — the one in force, one that starts
                 later, an earlier one, a "not sure yet" one. Only a draft that was never saved has nothing to remove. */}
             {editedPeriod && (
-              <button type="button" style={{ ...linkBtn, color: 'var(--accent-red)' }} onClick={() => setConfirmDelete(editedPeriod)}>
+              <button data-agx-write type="button" style={{ ...linkBtn, color: 'var(--accent-red)' }} onClick={() => setConfirmDelete(editedPeriod)}>
                 {pt ? 'Remover este plano' : 'Remove this plan'}
               </button>
             )}
@@ -757,8 +757,8 @@ export function BillingAccountsPanel({ catalog, onCatalogChanged }: { catalog?: 
                         {isMobile ? '' : ' · '}{fmtDay(p.from)} → {p.to ? fmtDay(p.to) : (pt ? 'em curso' : 'ongoing')}
                       </span>
                     </div>
-                    <button type="button" onClick={() => openDraft(draftFromPeriod(p), nick)} style={iconBtn} title={pt ? 'Editar' : 'Edit'} aria-label={pt ? 'Editar' : 'Edit'}><Pencil size={14} /></button>
-                    <button type="button" onClick={() => setConfirmDelete(p)} style={{ ...iconBtn, color: 'var(--accent-red)' }} title={pt ? 'Remover' : 'Remove'} aria-label={pt ? 'Remover' : 'Remove'}><Trash2 size={14} /></button>
+                    <button data-agx-write type="button" onClick={() => openDraft(draftFromPeriod(p), nick)} style={iconBtn} title={pt ? 'Editar' : 'Edit'} aria-label={pt ? 'Editar' : 'Edit'}><Pencil size={14} /></button>
+                    <button data-agx-write type="button" onClick={() => setConfirmDelete(p)} style={{ ...iconBtn, color: 'var(--accent-red)' }} title={pt ? 'Remover' : 'Remove'} aria-label={pt ? 'Remover' : 'Remove'}><Trash2 size={14} /></button>
                   </div>
                 ))}
               </div>
@@ -775,7 +775,7 @@ export function BillingAccountsPanel({ catalog, onCatalogChanged }: { catalog?: 
 
             {row.account?.root ? (
               <div data-account-remove style={{ marginTop: 14, fontSize: 12, color: 'var(--text-tertiary)', lineHeight: 1.5 }}>
-                <button type="button" style={{ ...linkBtn, color: 'var(--accent-red)' }} onClick={() => setConfirmRemoveAccount(row.account)}>
+                <button data-agx-write type="button" style={{ ...linkBtn, color: 'var(--accent-red)' }} onClick={() => setConfirmRemoveAccount(row.account)}>
                   {pt ? 'Remover esta conta' : 'Remove this account'}
                 </button>
               </div>
@@ -910,7 +910,7 @@ function MoneyField({ label, sub, amount, currency, monthSuffix, onAmountChange,
           <span style={{ fontSize: 11, color: 'var(--text-tertiary)', flexShrink: 0 }}>{monthSuffix}</span>
         </div>
         <div style={{ flexShrink: 0 }}>
-          <TabSelect options={[{ value: 'USD', label: 'USD' }, { value: 'BRL', label: 'BRL' }]} value={currency}
+          <TabSelect write options={[{ value: 'USD', label: 'USD' }, { value: 'BRL', label: 'BRL' }]} value={currency}
             onChange={v => onCurrencyChange(v as BillingCurrency)} />
         </div>
       </div>

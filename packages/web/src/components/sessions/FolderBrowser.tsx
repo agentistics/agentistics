@@ -105,7 +105,7 @@ export function FolderBrowser({ lang, isMobile, startDisk, disks = [], onUse, on
         border: '1px solid var(--border-subtle)', borderRadius: 10, padding: 6,
       }}>
         {allowCreate && here && newName === null && (
-          <button type="button" onClick={() => { setNewName(''); setCreateError(null) }} style={{
+          <button data-agx-write type="button" onClick={() => { setNewName(''); setCreateError(null) }} style={{
             display: 'flex', alignItems: 'center', gap: 10, textAlign: 'left', minHeight: rowH,
             padding: '6px 10px', borderRadius: 8, border: '1px dashed var(--border)', minWidth: 0, flexShrink: 0,
             background: 'transparent', color: 'var(--anthropic-orange)', cursor: 'pointer', fontFamily: 'inherit',
@@ -134,7 +134,7 @@ export function FolderBrowser({ lang, isMobile, startDisk, disks = [], onUse, on
                     minHeight: isMobile ? 44 : 34, padding: '0 12px', borderRadius: 9, cursor: 'pointer', flex: isMobile ? 1 : undefined,
                     border: '1px solid var(--border-subtle)', background: 'transparent', color: 'var(--text-secondary)', fontFamily: 'inherit', fontSize: 12.5,
                   }}>{pt ? 'Cancelar' : 'Cancel'}</button>
-                  <button type="button" disabled={!check.ok || creating} onClick={() => setConfirming(true)} style={{
+                  <button data-agx-write type="button" disabled={!check.ok || creating} onClick={() => setConfirming(true)} style={{
                     minHeight: isMobile ? 44 : 34, padding: '0 12px', borderRadius: 9, border: 'none', flex: isMobile ? 1 : undefined,
                     cursor: check.ok ? 'pointer' : 'not-allowed', opacity: check.ok ? 1 : 0.5,
                     background: 'var(--anthropic-orange)', color: '#fff', fontFamily: 'inherit', fontSize: 12.5, fontWeight: 650,

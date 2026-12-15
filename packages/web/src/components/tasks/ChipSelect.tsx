@@ -34,6 +34,7 @@ export interface ChipOption {
 }
 
 export interface ChipSelectProps {
+  write?: boolean
   value: string
   options: readonly ChipOption[]
   onPick: (v: string) => void
@@ -61,7 +62,7 @@ export function chipStyle(color: string, dim: string): CSSProperties {
 const PANEL_MAX = 340
 
 export function ChipSelect({
-  value, options, onPick, disabled: disabledProp, pending, pendingLabel = 'Saving', compact, block = true, title,
+  write = true, value, options, onPick, disabled: disabledProp, pending, pendingLabel = 'Saving', compact, block = true, title,
 }: ChipSelectProps) {
   const disabled = disabledProp || pending
   const isMobile = useIsMobile()
@@ -114,7 +115,7 @@ export function ChipSelect({
 
   return (
     <>
-      <button className="ag-tap"
+      <button data-agx-write={write ? true : undefined} className="ag-tap"
         ref={trigger}
         onClick={e => { e.stopPropagation(); toggle() }}
         disabled={disabled}
@@ -146,7 +147,7 @@ export function ChipSelect({
             boxShadow: 'var(--shadow-elevated)', maxHeight: PANEL_MAX, overflowY: 'auto',
           }}>
             {options.map(o => (
-              <button
+              <button data-agx-write={write ? true : undefined}
                 // A MENU ROW pays its 44px in PAINT. `.ag-tap` is for controls whose smallness is
                 // their meaning; these sit in a `gap: 2` list, where a projected box covers the row
                 // above and its bottom band selects the row below.

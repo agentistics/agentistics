@@ -136,7 +136,7 @@ export function CreateTaskDialog(p: {
 
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
           <button type="button" style={button(isMobile)} onClick={p.onCancel}>{t('cancel')}</button>
-          <button type="button" data-create-submit style={button(isMobile, 'primary')} disabled={busy} onClick={() => void submit()}>
+          <button data-agx-write type="button" data-create-submit style={button(isMobile, 'primary')} disabled={busy} onClick={() => void submit()}>
             {busy ? t('creating') : t('create')}
           </button>
         </div>

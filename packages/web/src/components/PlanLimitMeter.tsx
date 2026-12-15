@@ -167,7 +167,7 @@ export function PlanUsageSummary({ limits, registered = [], accountLabels, now, 
           <AgentUseSwitches layout="inline" enabled={control.enabled} override={control.override} disabled={control.pending}
             onEnabled={control.setEnabled} onOverride={control.setOverride} lang={lang} who={who} />
           {control.view && <AgentUseBadge view={control.view} lang={lang} />}
-          {control.loginBroken && onRelogin && <button type="button" data-plan-row-relogin={control.accountId} onClick={() => onRelogin({ accountId: control.accountId, harness: row.harness, who })}
+          {control.loginBroken && onRelogin && <button data-agx-write type="button" data-plan-row-relogin={control.accountId} onClick={() => onRelogin({ accountId: control.accountId, harness: row.harness, who })}
             style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 5, border: '1px solid var(--border)', background: 'transparent', color: 'var(--text-secondary)', borderRadius: 8, padding: '3px 9px', fontSize: 11.5, cursor: 'pointer' }}>
             <KeyRound size={12} aria-hidden />{lang === 'pt' ? 'Refazer login' : 'Sign in again'}
           </button>}

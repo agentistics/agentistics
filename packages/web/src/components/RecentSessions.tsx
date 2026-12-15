@@ -1539,7 +1539,7 @@ function CardFooterButtons({ s, lang, onSelect, onResume }: {
   }
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-      <button onClick={(e) => { e.stopPropagation(); onResume() }} title={lang === 'pt' ? 'Retomar sessão (Agentop / Nativo)' : 'Resume session (Agentop / Native)'} style={{ ...btn, color: 'var(--anthropic-orange)' }}>
+      <button data-agx-write onClick={(e) => { e.stopPropagation(); onResume() }} title={lang === 'pt' ? 'Retomar sessão (Agentop / Nativo)' : 'Resume session (Agentop / Native)'} style={{ ...btn, color: 'var(--anthropic-orange)' }}>
         <Terminal size={12} /><span>{lang === 'pt' ? 'Retomar' : 'Resume'}</span>
       </button>
       {onSelect && (
@@ -1969,7 +1969,7 @@ export function TerminalRegion({ id, theme, lang, fill, onMaximize, row, act, au
           {stripEntries(clipboardReadable).map(entry => {
             const armed = entry.kind === 'modifier' && ctrlArmed
             return (
-              <button
+              <button data-agx-write
                 key={entry.id}
                 onClick={(e) => {
                   e.stopPropagation()
@@ -2152,7 +2152,7 @@ function TerminalComposer({ row, act, authorName, lang, isMobile, state: compose
   if (!composer.armed) {
     return (
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-        <button
+        <button data-agx-write
           // NO focus grab. Arming hands the keyboard to the TERMINAL — `SessionTerminal` focuses
           // itself the moment the channel opens, which is the moment a key can actually be delivered.
           onClick={(e) => { e.stopPropagation(); dispatch({ type: 'arm' }); setFlash(false) }}
@@ -2175,7 +2175,7 @@ function TerminalComposer({ row, act, authorName, lang, isMobile, state: compose
 
   /** The verb that revokes consent. Identical on both surfaces, so it is written once. */
   const stopButton = (
-    <button
+    <button data-agx-write
       type="button"
       onClick={() => dispatch({ type: 'disarm' })}
       style={{
@@ -2208,7 +2208,7 @@ function TerminalComposer({ row, act, authorName, lang, isMobile, state: compose
           <Keyboard size={13} style={{ flexShrink: 0 }} />
           <span>{t.typingHere}</span>
         </span>
-        <button className="ag-tap"
+        <button data-agx-write className="ag-tap"
           type="button"
           onClick={openLine}
           title={t.lineWhy}
@@ -2266,7 +2266,7 @@ function TerminalComposer({ row, act, authorName, lang, isMobile, state: compose
             fontFamily: 'var(--font-mono, monospace)', outline: 'none', opacity: sending ? 0.6 : 1,
           }}
         />
-        <button
+        <button data-agx-write
           type="submit"
           disabled={!canSubmit(composer)}
           style={{
@@ -2409,7 +2409,7 @@ function PrimaryButton({ primary, lang, onExpand, onPick, busy }: {
   if (reopening) { label = reopeningLabel(lang === 'pt'); icon = <AgentisticsLoader size={13} label={label} /> }
   const disabled = reopening || (primary.verb ? !primary.verb.enabled : false)
   return (
-    <button
+    <button data-agx-write={primary.verb ? true : undefined}
       onClick={(e) => {
         e.stopPropagation()
         onExpand()
@@ -2455,7 +2455,7 @@ function PinButton({ sessionId, lang }: { sessionId: string; lang: 'pt' | 'en' }
   const [refused, setRefused] = useState(false)
   return (
     <span style={{ position: 'relative', display: 'inline-flex' }} onClick={e => e.stopPropagation()}>
-      <button
+      <button data-agx-write
         onClick={() => {
           const r = togglePinnedSession(sessionId)
           if (!r.ok) { setRefused(true); setTimeout(() => setRefused(false), 2600) }

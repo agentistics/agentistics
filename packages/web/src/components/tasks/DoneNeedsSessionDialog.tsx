@@ -113,7 +113,7 @@ export function DoneNeedsSessionDialog(p: DoneNeedsSessionDialogProps) {
 
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
           <button style={button(isMobile)} onClick={p.onCancel}>{pt ? 'Cancelar' : 'Cancel'}</button>
-          <button style={button(isMobile, 'primary')} onClick={p.onFile}>
+          <button data-agx-write style={button(isMobile, 'primary')} onClick={p.onFile}>
             {pt ? 'Filiar uma sessão' : 'File a session'}
           </button>
         </div>

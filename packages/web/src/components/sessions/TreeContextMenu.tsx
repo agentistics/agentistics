@@ -190,6 +190,7 @@ export function TreeContextMenu({ x, y, kind, lang, onMention, copyPath, onActio
           key={e.action}
           type="button"
           role="menuitem"
+          data-agx-write={e.action !== 'copy-path' && e.action !== 'copy-relative-path' ? true : undefined}
           onClick={() => pick(e.action)}
           style={{
             display: 'flex', alignItems: 'center', width: '100%', boxSizing: 'border-box',

@@ -62,7 +62,7 @@ function SignedOut({ s, lang }: { s: CloudStatus; lang: 'pt' | 'en' }) {
           : 'Once you sign in, this computer sends your account usage metrics (never conversation content) and backups encrypted right here.'}
       </p>
       <p style={{ margin: '0 0 14px', ...sub }}>{s.problem ?? s.pairAgain ?? signedOutBackupLine(s, lang)}</p>
-      <button type="button" disabled={starting} onClick={() => void startSignIn()}
+      <button data-agx-write type="button" disabled={starting} onClick={() => void startSignIn()}
         style={{ ...dialogButtonStyle('primary', isMobile), display: 'inline-flex', alignItems: 'center', gap: 8, width: isMobile ? '100%' : undefined, justifyContent: 'center' }}>
         <Cloud size={14} aria-hidden />{pt ? 'Entrar na Cloud' : 'Sign in to Cloud'}
       </button>
@@ -105,7 +105,7 @@ function SignedIn({ s, lang }: { s: CloudStatus; lang: 'pt' | 'en' }) {
       <Row first
         title={<span style={{ overflowWrap: 'anywhere' }}>{accountTitle(s, lang)}</span>}
         line={<span style={{ overflowWrap: 'anywhere' }}>{signInMethodsText(s.account?.signInMethods ?? [], lang) || s.cloudUrl}</span>}
-        control={<button type="button" onClick={() => openCloudDialog('signout')}
+        control={<button data-agx-write type="button" onClick={() => openCloudDialog('signout')}
           style={{ ...dialogButtonStyle('secondary', isMobile), color: '#ef4444', flexShrink: 0 }}>{pt ? 'Sair da Cloud' : 'Sign out'}</button>} />
     </Card>
 
@@ -145,7 +145,7 @@ function SignedIn({ s, lang }: { s: CloudStatus; lang: 'pt' | 'en' }) {
       <Card title={pt ? 'Como abrir a chave' : 'How to unlock the key'} testId="keywait">
         <Row first title={pt ? 'Usar minhas 24 palavras' : 'Use my 24 words'}
           line={pt ? 'As que você anotou ao entrar no primeiro computador. Abrir pede a confirmação do cofre, no mesmo passo.' : 'The ones you wrote down on your first computer. Unlocking asks the vault to confirm, in the same step.'}
-          control={<button type="button" onClick={() => openCloudDialog('recover')} style={{ ...dialogButtonStyle('primary', isMobile), flexShrink: 0 }}>{pt ? 'Usar palavras' : 'Use words'}</button>} />
+          control={<button data-agx-write type="button" onClick={() => openCloudDialog('recover')} style={{ ...dialogButtonStyle('primary', isMobile), flexShrink: 0 }}>{pt ? 'Usar palavras' : 'Use words'}</button>} />
       </Card>
     )}
 
@@ -153,7 +153,7 @@ function SignedIn({ s, lang }: { s: CloudStatus; lang: 'pt' | 'en' }) {
       <Card title={pt ? 'Confirmar o destino' : 'Confirm the destination'} testId="confirm">
         <Row first title={pt ? 'Os backups ainda não foram confirmados para esta conta' : 'Backups are not confirmed for this account yet'}
           line={pt ? 'O cofre pede sua confirmação antes de mandar backups para um destino novo.' : 'The vault asks you to confirm before backups go to a new destination.'}
-          control={<button type="button" onClick={() => void confirmDestination().then((r) => setConfirmError(r.ok ? null : r.sentence))}
+          control={<button data-agx-write type="button" onClick={() => void confirmDestination().then((r) => setConfirmError(r.ok ? null : r.sentence))}
             style={{ ...dialogButtonStyle('primary', isMobile), flexShrink: 0 }}>{pt ? 'Confirmar' : 'Confirm'}</button>} />
         {confirmError && <div style={{ ...sub, color: '#ef4444' }}>{confirmError}</div>}
       </Card>

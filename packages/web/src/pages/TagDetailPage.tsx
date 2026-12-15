@@ -302,7 +302,7 @@ export default function TagDetailPage() {
           <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
             {/* Editing lives on the list page (one editor drawer, one source of truth) — the pencil
                 sends the tag back to it with the editor already open. */}
-            <button
+            <button data-agx-write
               type="button"
               aria-label={pt ? 'Editar tag' : 'Edit tag'}
               title={pt ? 'Editar' : 'Edit'}
@@ -312,7 +312,7 @@ export default function TagDetailPage() {
             >
               <Pencil size={15} />
             </button>
-            <button
+            <button data-agx-write
               type="button"
               aria-label={pt ? 'Excluir tag' : 'Delete tag'}
               title={pt ? 'Excluir' : 'Delete'}

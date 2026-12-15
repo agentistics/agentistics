@@ -40,8 +40,8 @@ export function LiveApprove({ subtaskId, phase, pt, mobile }: LiveApproveProps) 
         <span data-live-approve-done style={{ fontSize: 11.5, color: 'var(--accent-green, #26b573)' }}>{state.decision === 'approve' ? (pt ? 'aprovado — o líder segue sozinho' : 'approved — the leader carries on') : (pt ? 'reprovado — volta por ajuste' : 'rejected — goes back through ajuste')}</span>
       ) : (
         <span style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          <button type="button" data-live-approve-yes disabled={busy} onClick={() => void send('approve')} style={btn(true)}>{pt ? 'Aprovar' : 'Approve'}</button>
-          <button type="button" data-live-approve-no disabled={busy} onClick={() => void send('reject')} style={btn(false)}>{pt ? 'Reprovar' : 'Reject'}</button>
+          <button data-agx-write type="button" data-live-approve-yes disabled={busy} onClick={() => void send('approve')} style={btn(true)}>{pt ? 'Aprovar' : 'Approve'}</button>
+          <button data-agx-write type="button" data-live-approve-no disabled={busy} onClick={() => void send('reject')} style={btn(false)}>{pt ? 'Reprovar' : 'Reject'}</button>
         </span>
       )}
       {state.kind === 'proving' && <span data-live-approve-proving style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>{provingSentence(pt)}</span>}

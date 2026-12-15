@@ -1615,6 +1615,7 @@ export function Studio({
           : 'This file has changes that have not been saved. Closing discards what has not been saved.'}
         confirmLabel={pt ? 'Fechar mesmo assim' : 'Close anyway'}
         cancelLabel={pt ? 'Continuar editando' : 'Keep editing'}
+        write={false}
         onConfirm={() => { if (pendingClose !== null) doClose(pendingClose) }}
         onCancel={() => setPendingClose(null)}
       />
@@ -2294,7 +2295,7 @@ export function Toolbar({ working, isMobile, lang, onSearch, onNew, trailing, fi
         />
       )}
       {fit.showNewFile && (
-        <BarButton
+        <BarButton write
           label={pt ? 'Novo arquivo' : 'New file'}
           icon={<Plus size={12} />}
           isMobile={isMobile}
@@ -2303,7 +2304,7 @@ export function Toolbar({ working, isMobile, lang, onSearch, onNew, trailing, fi
         />
       )}
       {fit.showNewFolder && (
-        <BarButton
+        <BarButton write
           label={pt ? 'Nova pasta' : 'New folder'}
           icon={<FolderPlus size={12} />}
           isMobile={isMobile}
@@ -2416,7 +2417,7 @@ export function NewFileRow({ state, isMobile, lang, onChange, onSubmit, onCancel
         */}
         {isMobile ? (
           <>
-            <BarButton
+            <BarButton write
               label={pt ? 'Criar' : 'Create'}
               icon={state.busy ? <Loader size={14} className="ag-working-spin" /> : <Check size={14} />}
               isMobile
@@ -2434,7 +2435,7 @@ export function NewFileRow({ state, isMobile, lang, onChange, onSubmit, onCancel
           </>
         ) : (
           <>
-            <IconButton
+            <IconButton write
               label={isFile
                 ? (pt ? 'Criar o arquivo' : 'Create the file')
                 : (pt ? 'Criar a pasta' : 'Create the folder')}
@@ -2663,7 +2664,7 @@ export function StudioToast({ toast, isMobile, onDismiss }: {
         {toast.text}
       </span>
       {toast.action !== undefined && (
-        <button
+        <button data-agx-write
           type="button"
           onClick={() => { toast.action?.onClick(); onDismiss() }}
           style={{
@@ -2856,7 +2857,8 @@ export function TabStrip({ tabs, activePath, agentHere, isMobile, lang, onSelect
  * (`--ag-tap-grow`), the same technique `IconButton` below already uses, rather than a literally
  * painted square.
  */
-function BarButton({ label, icon, isMobile, disabled, showLabel = true, onClick }: {
+function BarButton({ write = false, label, icon, isMobile, disabled, showLabel = true, onClick }: {
+  write?: boolean
   label: string
   icon: ReactNode
   isMobile: boolean
@@ -2866,7 +2868,7 @@ function BarButton({ label, icon, isMobile, disabled, showLabel = true, onClick 
   onClick: () => void
 }) {
   return (
-    <button
+    <button data-agx-write={write ? true : undefined}
       type="button"
       className={showLabel ? undefined : 'ag-tap-icon'}
       disabled={disabled === true}
@@ -2909,7 +2911,8 @@ function BarButton({ label, icon, isMobile, disabled, showLabel = true, onClick 
  * 44 (`22 + 2×11`) — set here, on this one control, rather than raised for every `.ag-tap-icon` in
  * the app, most of which sit on a larger painted button and do not need it.
  */
-function IconButton({ label, onClick, disabled, pressed, children }: {
+function IconButton({ write = false, label, onClick, disabled, pressed, children }: {
+  write?: boolean
   label: string
   onClick: () => void
   disabled?: boolean
@@ -2918,7 +2921,7 @@ function IconButton({ label, onClick, disabled, pressed, children }: {
   children: ReactNode
 }) {
   return (
-    <button
+    <button data-agx-write={write ? true : undefined}
       className="ag-tap-icon"
       type="button"
       aria-label={label}

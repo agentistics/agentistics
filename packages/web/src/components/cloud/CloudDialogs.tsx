@@ -55,13 +55,13 @@ function SignInDialog({ lang }: { lang: 'pt' | 'en' }) {
     if (step === 'waiting') {
       return <DialogActions>
         <button type="button" style={btn('secondary')} onClick={() => { if (login) void openSignInPage(login) }}>{pt ? 'Abrir de novo' : 'Open again'}</button>
-        <button type="button" style={btn('primary')} disabled={starting} onClick={() => void useDeviceCode()}>{pt ? 'Usar código' : 'Use a code'}</button>
+        <button data-agx-write type="button" style={btn('primary')} disabled={starting} onClick={() => void useDeviceCode()}>{pt ? 'Usar código' : 'Use a code'}</button>
       </DialogActions>
     }
     if (step === 'denied' || step === 'expired' || step === 'failed') {
       return <DialogActions>
         <button type="button" style={btn('secondary')} onClick={close}>{pt ? 'Fechar' : 'Close'}</button>
-        <button type="button" style={btn('primary')} onClick={() => void startSignIn()}>{pt ? 'Tentar de novo' : 'Try again'}</button>
+        <button data-agx-write type="button" style={btn('primary')} onClick={() => void startSignIn()}>{pt ? 'Tentar de novo' : 'Try again'}</button>
       </DialogActions>
     }
     return <DialogActions>
@@ -198,7 +198,7 @@ function WordsDialog({ lang }: { lang: 'pt' | 'en' }) {
         <button type="button" style={dialogButtonStyle('secondary', isMobile)} onClick={confirming ? () => setConfirming(false) : close}>
           {confirming ? (pt ? 'Voltar às palavras' : 'Back to the words') : pt ? 'Fechar' : 'Close'}
         </button>
-        {handout && <button type="button" disabled={busy || (confirming && typed.some((w) => !w.trim()))} style={dialogButtonStyle('primary', isMobile)}
+        {handout && <button data-agx-write type="button" disabled={busy || (confirming && typed.some((w) => !w.trim()))} style={dialogButtonStyle('primary', isMobile)}
           onClick={confirming ? submit : () => setConfirming(true)}>
           {confirming ? (pt ? 'Confirmar' : 'Confirm') : pt ? 'Anotei' : "I wrote them down"}
         </button>}

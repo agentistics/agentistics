@@ -252,7 +252,7 @@ export function BudgetPanel({ statsCache, budgetUSD, onBudgetChange, currency, b
               {pt ? 'Orçamento mensal' : 'Monthly budget'}
             </span>
             {!editing && (
-              <button
+              <button data-agx-write
                 onClick={() => { setDraft(displayBudget !== null ? String(Math.round(displayBudget * 100) / 100) : ''); setEditing(true) }}
                 title={pt ? 'Editar' : 'Edit'}
                 style={{
@@ -295,7 +295,7 @@ export function BudgetPanel({ statsCache, budgetUSD, onBudgetChange, currency, b
                   outline: 'none',
                 }}
               />
-              <button
+              <button data-agx-write
                 onClick={save}
                 title={pt ? 'Salvar' : 'Save'}
                 style={{ width: 22, height: 22, padding: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'transparent', border: 'none', color: 'var(--accent-green, #22c55e)', cursor: 'pointer', borderRadius: 4 }}

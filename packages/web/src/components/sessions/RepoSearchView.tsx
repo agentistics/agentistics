@@ -474,7 +474,8 @@ function HitRow({ hit, isMobile, lang, onOpen }: {
 }
 
 /** A control that is only an icon still has to be a 44px target on a phone, and still has a name. */
-export function IconButton({ label, size, onClick, children, disabled = false, color = 'var(--text-tertiary)' }: {
+export function IconButton({ write = false, label, size, onClick, children, disabled = false, color = 'var(--text-tertiary)' }: {
+  write?: boolean
   label: string
   size: number
   onClick: (event: React.MouseEvent<HTMLButtonElement>) => void
@@ -483,7 +484,7 @@ export function IconButton({ label, size, onClick, children, disabled = false, c
   color?: string
 }) {
   return (
-    <button
+    <button data-agx-write={write ? true : undefined}
       type="button"
       disabled={disabled}
       aria-label={label}

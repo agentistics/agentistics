@@ -55,7 +55,7 @@ export function AwayChip({ pt, id, away = false }: { pt: boolean; compact?: bool
   const hit = mobile ? { minWidth: 44, minHeight: 44, justifyContent: 'center' } as const : {}
   if (!override || !id) return null
   return (
-    <button type="button" data-testid="session-away-chip" role="switch" aria-checked title={label} aria-label={label}
+    <button data-agx-write type="button" data-testid="session-away-chip" role="switch" aria-checked title={label} aria-label={label}
       onClick={e => openSessionAwayDialog(id, { away: on, pt, trigger: e.currentTarget })}
       style={{ ...SESSION_CHIP_STYLE, border: 'none', padding: 3, alignSelf: 'center', background: 'transparent', cursor: 'pointer', color: 'var(--anthropic-orange)', ...hit }}>
       <AUTONOMOUS_ICON size={13} aria-hidden />
@@ -98,7 +98,7 @@ export function AwayScopeDialog({ pt, open, on, scope, setScope, busy, error, gl
       message={pt ? 'Onde aplicar esta mudança?' : 'Where should this change apply?'}
       confirmLabel={busy ? (pt ? 'Salvando…' : 'Saving…') : (pt ? 'Aplicar' : 'Apply')}
       cancelLabel={pt ? 'Cancelar' : 'Cancel'} onConfirm={onConfirm} onCancel={onCancel}>
-      <Select value={scope} onChange={setScope} disabled={busy} options={[
+      <Select write value={scope} onChange={setScope} disabled={busy} options={[
         { value: 'session', label: pt ? 'Só esta sessão' : 'Only this session' },
         { value: 'active', label: pt ? 'Todas as sessões ativas agora' : 'All sessions active now' },
       ]} />

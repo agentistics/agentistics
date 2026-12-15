@@ -288,13 +288,13 @@ export function ThreadsPanel({ id, detail, lang, reload, renderBody, loose }: {
               onSubmit={() => void create()}
             />
             <div style={{ display: 'flex', gap: 8 }}>
-              <button type="submit" style={{ ...button(isMobile, 'primary'), flex: 1 }} disabled={!newTitle.trim() || creatingBusy}>{t.create}</button>
+              <button data-agx-write type="submit" style={{ ...button(isMobile, 'primary'), flex: 1 }} disabled={!newTitle.trim() || creatingBusy}>{t.create}</button>
               <button type="button" style={{ ...button(isMobile), flex: 1 }} onClick={() => { setCreating(false); setNewTitle(''); setNewBody('') }}>{t.cancel}</button>
             </div>
           </form>
         ) : (
           <div style={{ display: 'grid', gap: 6 }}>
-            <button style={{ ...button(isMobile), width: '100%', justifyContent: 'center' }} onClick={() => setCreating(true)}>
+            <button data-agx-write style={{ ...button(isMobile), width: '100%', justifyContent: 'center' }} onClick={() => setCreating(true)}>
               <MessageSquarePlus size={14} /> {t.newThread}
             </button>
             <span style={{ fontSize: 11, color: 'var(--text-tertiary)', lineHeight: 1.45, textAlign: 'center' }}>{t.newThreadHint}</span>
@@ -316,7 +316,7 @@ export function ThreadsPanel({ id, detail, lang, reload, renderBody, loose }: {
             <div style={{ fontSize: 14, fontWeight: 700 }}>{t.commentOnTask}</div>
             <div style={{ fontSize: 11.5, color: 'var(--text-tertiary)' }}>{t.commentOnTaskHint}</div>
           </div>
-          <button data-comment-top style={{ ...button(isMobile, 'primary'), flex: '0 0 auto' }} onClick={() => focusComposer(looseRef.current)}>
+          <button data-agx-write data-comment-top style={{ ...button(isMobile, 'primary'), flex: '0 0 auto' }} onClick={() => focusComposer(looseRef.current)}>
             <MessageSquarePlus size={14} /> {t.commentAction}
           </button>
         </div>
@@ -479,7 +479,7 @@ function ThreadRecord({ id, thread, detail, rows, lang, reload, renderBody, wher
         {thread.resolvedAt && rv !== 'done' && (
           <span data-resolved-badge style={{ fontSize: 11, fontWeight: 700, color: 'var(--accent-green)', background: 'var(--accent-green-dim)', borderRadius: 999, padding: '2px 9px', flex: '0 0 auto' }}>{t.resolvedBadge}</span>
         )}
-        <button
+        <button data-agx-write
           data-resolve-button data-resolve-view={rv}
           disabled={rv === 'working' || rv === 'done'}
           onClick={() => void verb(thread.resolvedAt ? 'reopen' : 'resolve')}
@@ -501,7 +501,7 @@ function ThreadRecord({ id, thread, detail, rows, lang, reload, renderBody, wher
       {verbError && (
         <div role="alert" data-verb-error style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', padding: '6px 16px', fontSize: 12, color: 'var(--accent-red)', background: 'var(--accent-red-dim)' }}>
           <span>{verbError.message}</span>
-          <button type="button" onClick={() => void verb(verbError.action, verbError.sessionId)} style={{ ...button(isMobile), minHeight: isMobile ? 36 : undefined, color: 'inherit', borderColor: 'currentColor' }}>{t.retry}</button>
+          <button data-agx-write type="button" onClick={() => void verb(verbError.action, verbError.sessionId)} style={{ ...button(isMobile), minHeight: isMobile ? 36 : undefined, color: 'inherit', borderColor: 'currentColor' }}>{t.retry}</button>
         </div>
       )}
       <div ref={scroller} style={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', padding: isMobile ? '6px 12px' : '6px 16px' }}>
@@ -589,7 +589,7 @@ function ThreadRecord({ id, thread, detail, rows, lang, reload, renderBody, wher
             {t.asDecision}
           </label>
           <span style={{ flex: 1 }} />
-          <button
+          <button data-agx-write
             onClick={() => void send()}
             disabled={cantSend}
             title={reach.total === 0 ? t.noRecipients : undefined}
@@ -608,7 +608,7 @@ function ThreadRecord({ id, thread, detail, rows, lang, reload, renderBody, wher
                   <span style={{ color: st ? (SESSION_STATE[st]?.color ?? 'var(--text-tertiary)') : 'var(--text-tertiary)' }}>
                     · {st ? (SESSION_STATE[st]?.label ?? st) : (lang === 'pt' ? 'encerrada' : 'ended')}
                   </span>
-                  <button
+                  <button data-agx-write
                     onClick={() => void verb('mute', p.sessionId)} title={t.mute} aria-label={t.mute}
                     style={{ display: 'grid', placeItems: 'center', width: isMobile ? 32 : 20, height: isMobile ? 32 : 20, border: 'none', background: 'none', color: 'var(--text-tertiary)', cursor: 'pointer', padding: 0 }}
                   ><Ban size={11} /></button>
@@ -616,7 +616,7 @@ function ThreadRecord({ id, thread, detail, rows, lang, reload, renderBody, wher
               )
             })}
           {muted.map(sid => (
-            <button
+            <button data-agx-write
               key={sid} onClick={() => void verb('unmute', sid)} title={t.unmute} aria-label={t.unmute}
               style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '1px 8px', borderRadius: 999, border: '1px dashed var(--border)', background: 'none', color: 'var(--text-tertiary)', cursor: 'pointer', fontFamily: 'inherit', fontSize: 11.5, textDecoration: 'line-through', minHeight: isMobile ? 32 : undefined }}
             ><BellRing size={11} /> {labelOf(sid)}</button>

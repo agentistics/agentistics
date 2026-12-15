@@ -184,7 +184,7 @@ export function VaultFabPop({ lang, isMobile, suppressed, call = null, onShownCh
         </button>
       )}
       {call && vaultIconMounted(s) && (
-        <button
+        <button data-agx-write
           type="button"
           data-nay-call-fab
           data-phase={s.phase}

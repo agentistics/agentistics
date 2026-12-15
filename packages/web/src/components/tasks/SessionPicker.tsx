@@ -181,7 +181,7 @@ export function SessionPicker({
           )}
           <span style={{ flex: 1 }} />
           {multiple && (
-            <button
+            <button data-agx-write
               style={{
                 ...button(isMobile, picked.size > 0 ? 'primary' : 'ghost'),
                 height: isMobile ? 40 : 28,

@@ -229,7 +229,7 @@ export function BillingAccountList(p: BillingAccountListProps) {
             <HarnessMark harness={r.harness} size={18} />
             <span style={{ flex: '1 1 160px', minWidth: 0 }}>{t.notSignedIn(name)}</span>
             {p.onSignIn && (
-              <button type="button" disabled={busy} onClick={() => p.onSignIn?.(r.harness)} style={{
+              <button data-agx-write type="button" disabled={busy} onClick={() => p.onSignIn?.(r.harness)} style={{
                 minHeight: target, padding: '0 12px', borderRadius: 'var(--radius-md, 8px)', border: '1px solid var(--anthropic-orange)',
                 background: 'transparent', color: 'var(--anthropic-orange)', fontSize: 12.5, fontWeight: 600, cursor: busy ? 'default' : 'pointer',
               }}>{busy ? t.signingIn : t.signInNow}</button>
@@ -259,7 +259,7 @@ export function BillingAccountList(p: BillingAccountListProps) {
               {r.installUnverified && <Unverified t={t} />}
             </>}>
             {loginOff(r) && r.account!.relogin && p.onRelogin && (
-              <button type="button" data-account-row-relogin onClick={() => p.onRelogin?.(r)} style={{
+              <button data-agx-write type="button" data-account-row-relogin onClick={() => p.onRelogin?.(r)} style={{
                 display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, order: isMobile ? 3 : undefined, flexBasis: isMobile ? '100%' : undefined, minHeight: target, padding: '0 12px', borderRadius: 'var(--radius-md, 8px)',
                 border: '1px solid var(--anthropic-orange)', background: 'transparent', color: 'var(--anthropic-orange)', fontSize: 12.5, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit',
               }}><KeyRound size={14} aria-hidden />{a.relogin}</button>
@@ -270,7 +270,7 @@ export function BillingAccountList(p: BillingAccountListProps) {
                 <Toggle on={r.account.available} disabled={p.pendingIds.has(r.key)} label={`${t.agents} · ${r.title}`}
                   targetSize={target} text={t.agents} onToggle={() => r.account && p.onToggle(r.account)} />
               )}
-              <IconButton label={`${actionLabel(r, t)} · ${r.title}`} size={target} onClick={() => p.onEdit(r)}
+              <IconButton write label={`${actionLabel(r, t)} · ${r.title}`} size={target} onClick={() => p.onEdit(r)}
                 color={r.plan && !r.problem ? 'var(--text-secondary)' : 'var(--anthropic-orange)'}><Pencil size={15} /></IconButton>
             </span>
             {r.account && p.failedIds.has(r.key) && (

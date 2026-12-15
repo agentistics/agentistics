@@ -400,7 +400,7 @@ export function IdleSessionsModal({ lang, candidates, rows, underPressure, onClo
 
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-start' }}>
                     <div style={{ flex: isMobile ? '1 1 100%' : '0 0 190px', minWidth: 0 }}>
-                      <Select
+                      <Select write
                         value={plan?.action ?? 'file-end'}
                         onChange={v => updatePlan(c.key, { action: v as IdleAction })}
                         options={[
@@ -414,7 +414,7 @@ export function IdleSessionsModal({ lang, candidates, rows, underPressure, onClo
                     {plan?.action === 'file-end' && (
                       <>
                         <div style={{ flex: isMobile ? '1 1 100%' : '0 0 190px', minWidth: 0 }}>
-                          <Select
+                          <Select write
                             value={plan.groupSel}
                             onChange={v => updatePlan(c.key, { groupSel: v })}
                             // `searchable` is left to `Select`'s own default (on past 8 options) —
@@ -481,7 +481,7 @@ export function IdleSessionsModal({ lang, candidates, rows, underPressure, onClo
               >
                 {t.cancel}
               </button>
-              <button
+              <button data-agx-write
                 type="button"
                 onClick={() => { void onApply() }}
                 disabled={busy || frozen.length === 0}
