@@ -192,7 +192,7 @@ function SessionBrowserWindow({ win, lang, mobile, onFocus, onMove, onMinimize, 
       onFocus={onFocus} onMove={onMove} onMinimize={onMinimize} onClose={onMinimize} canClose={false}
       resizable={!win.full && !mobile}
       actions={<>
-        <IconButton
+        <IconButton write
           label={m.unlocked ? (pt ? 'Destravado — clique para devolver ao modelo' : 'Unlocked — click to hand it back to the model') : (pt ? 'Travado — clique para usar o navegador' : 'Locked — click to use the browser')}
           onClick={() => void m.toggleLock()} isMobile={mobile} tone={m.unlocked ? 'on' : undefined} pressed={m.unlocked} disabled={m.busy}
         >{m.unlocked ? <LockOpen size={14} /> : <Lock size={14} />}</IconButton>
@@ -244,4 +244,3 @@ function PersonalBrowserWindow({ win, lang, mobile, onFocus, onMove, onMinimize,
     </NayWindowFrame>
   )
 }
-

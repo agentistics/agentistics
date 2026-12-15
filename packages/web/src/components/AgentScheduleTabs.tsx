@@ -171,7 +171,7 @@ export function ScheduleGrid({ draft, onChange, lang, isMobile = false }: { draf
     </div>
     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
       {([['weekdays', pt ? 'Dias úteis 9–18' : 'Weekdays 9–18'], ['everyday', pt ? 'Todos os dias' : 'Every day'], ['clear', pt ? 'Limpar' : 'Clear']] as [GridPreset, string][]).map(([p, label]) =>
-        <button key={p} type="button" data-grid-preset={p} onClick={() => onChange(applyPreset(draft, p))}
+        <button data-agx-write key={p} type="button" data-grid-preset={p} onClick={() => onChange(applyPreset(draft, p))}
           style={{ fontSize: 12, padding: '4px 10px', borderRadius: 99, border: `1px dashed ${LINE}`, background: 'transparent', color: 'var(--text-secondary)', cursor: 'pointer', minHeight: isMobile ? 44 : undefined, fontFamily: 'inherit' }}>{label}</button>)}
     </div>
   </div>
@@ -191,7 +191,7 @@ function TimeField({ value, onCommit, label, isMobile, dataKey }: { value: strin
     setText(v)
     if (v !== value) onCommit(v)
   }
-  return <input type="text" inputMode="numeric" aria-label={label} aria-invalid={bad || undefined} data-time-field={dataKey} value={text}
+  return <input data-agx-write type="text" inputMode="numeric" aria-label={label} aria-invalid={bad || undefined} data-time-field={dataKey} value={text}
     onChange={e => setText(e.target.value)} onBlur={commit} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); commit() } }}
     style={{ width: isMobile ? 70 : 62, height: isMobile ? 44 : 34, padding: '0 6px', textAlign: 'center', borderRadius: 'var(--radius-md, 8px)',
       border: `1px solid ${bad ? 'var(--accent-red)' : LINE}`, background: 'var(--ag-tint-3)', color: 'var(--text-primary)', fontFamily: 'inherit',
@@ -227,7 +227,7 @@ export function ScheduleTyped({ draft, onChange, lang, isMobile = false }: { dra
         <TimeField value={wFrom} onCommit={setWFrom} label={pt ? 'Início' : 'Start'} isMobile={isMobile} dataKey="week-from" />
         <span style={{ color: 'var(--text-secondary)' }}>{pt ? 'às' : 'to'}</span>
         <TimeField value={wTo} onCommit={setWTo} label={pt ? 'Fim' : 'End'} isMobile={isMobile} dataKey="week-to" />
-        <button type="button" data-week-apply disabled={weekDays.size === 0 || wFrom === wTo} onClick={() => onChange(applyWeek(draft, AGENT_DAYS.filter(d => weekDays.has(d)), wFrom, wTo))} style={{ ...small, opacity: weekDays.size === 0 || wFrom === wTo ? 0.5 : 1 }}>
+        <button data-agx-write type="button" data-week-apply disabled={weekDays.size === 0 || wFrom === wTo} onClick={() => onChange(applyWeek(draft, AGENT_DAYS.filter(d => weekDays.has(d)), wFrom, wTo))} style={{ ...small, opacity: weekDays.size === 0 || wFrom === wTo ? 0.5 : 1 }}>
           {pt ? 'Aplicar aos dias' : 'Apply to the days'}
         </button>
       </div>
@@ -247,21 +247,21 @@ export function ScheduleTyped({ draft, onChange, lang, isMobile = false }: { dra
               <TimeField value={w.from} onCommit={v => onChange(setDayWindow(draft, d, k, { from: v }))} label={`${DAY_LONG[d][lang]} · ${pt ? 'início' : 'from'} ${k + 1}`} isMobile={isMobile} dataKey={`${d}:${k}:from`} />
               <span style={{ color: 'var(--text-secondary)' }}>{pt ? 'às' : 'to'}</span>
               <TimeField value={w.to} onCommit={v => onChange(setDayWindow(draft, d, k, { to: v }))} label={`${DAY_LONG[d][lang]} · ${pt ? 'fim' : 'to'} ${k + 1}`} isMobile={isMobile} dataKey={`${d}:${k}:to`} />
-              <button type="button" aria-label={pt ? 'Remover horário' : 'Remove window'} data-agent-remove={`${d}:${k}`} onClick={() => onChange(removeDayWindow(draft, d, k))}
+              <button data-agx-write type="button" aria-label={pt ? 'Remover horário' : 'Remove window'} data-agent-remove={`${d}:${k}`} onClick={() => onChange(removeDayWindow(draft, d, k))}
                 /* @touch-intentional approved prototype paints this remove button 44×44 on the phone, level with the 44px time fields */
                 style={{ width: isMobile ? 44 : 28, height: isMobile ? 44 : 28, borderRadius: 8, border: `1px solid ${LINE}`, background: 'transparent', color: 'var(--text-tertiary)', cursor: 'pointer', display: 'inline-grid', placeItems: 'center', padding: 0 }}><X size={13} aria-hidden /></button>
               {w.to <= w.from && w.to !== '23:59' && <span data-agent-overnight style={{ fontSize: 11.5, color: 'var(--text-tertiary)' }}>{pt ? 'termina no dia seguinte' : 'ends the next day'}</span>}
             </div>)}
             {on && day!.allDay && <span data-agent-allday-pill style={{ alignSelf: 'flex-start', padding: '2px 9px', borderRadius: 99, fontWeight: 600, fontSize: 11.5, background: 'var(--accent-green-dim, color-mix(in srgb, var(--accent-green) 14%, transparent))', color: 'var(--accent-green)' }}>{pt ? 'Dia inteiro' : 'All day'}</span>}
             {on && <div style={{ display: 'flex', columnGap: 14, rowGap: 0, flexWrap: 'wrap', alignItems: 'center', marginTop: 2 }}>
-              <button type="button" data-agent-add={d} onClick={() => onChange(addDayWindow(draft, d))} style={{ ...linkBtn, minHeight: isMobile ? 44 : undefined }}>{pt ? '+ Outro horário' : '+ Another window'}</button>
-              <button type="button" data-agent-copy={d} onClick={() => { setCopyOpen(copyOpen === d ? null : d); setCopyTo(new Set()) }} style={{ ...linkBtn, minHeight: isMobile ? 44 : undefined }}>{pt ? 'Copiar para…' : 'Copy to…'}</button>
-              {!day!.allDay && <button type="button" data-agent-allday={d} onClick={() => onChange(setDayAllDay(draft, d))} style={{ ...linkBtn, minHeight: isMobile ? 44 : undefined }}>{pt ? 'Dia inteiro' : 'All day'}</button>}
-              {day!.maxDailyPct === undefined && !capOpen.has(d) && <button type="button" data-agent-cap-open={d} onClick={() => setCapOpen(s => toggleSet(s, d))} style={{ ...linkBtn, color: 'var(--text-secondary)', minHeight: isMobile ? 44 : undefined }}>{pt ? 'Teto do dia…' : 'Daily ceiling…'}</button>}
+              <button data-agx-write type="button" data-agent-add={d} onClick={() => onChange(addDayWindow(draft, d))} style={{ ...linkBtn, minHeight: isMobile ? 44 : undefined }}>{pt ? '+ Outro horário' : '+ Another window'}</button>
+              <button data-agx-write type="button" data-agent-copy={d} onClick={() => { setCopyOpen(copyOpen === d ? null : d); setCopyTo(new Set()) }} style={{ ...linkBtn, minHeight: isMobile ? 44 : undefined }}>{pt ? 'Copiar para…' : 'Copy to…'}</button>
+              {!day!.allDay && <button data-agx-write type="button" data-agent-allday={d} onClick={() => onChange(setDayAllDay(draft, d))} style={{ ...linkBtn, minHeight: isMobile ? 44 : undefined }}>{pt ? 'Dia inteiro' : 'All day'}</button>}
+              {day!.maxDailyPct === undefined && !capOpen.has(d) && <button data-agx-write type="button" data-agent-cap-open={d} onClick={() => setCapOpen(s => toggleSet(s, d))} style={{ ...linkBtn, color: 'var(--text-secondary)', minHeight: isMobile ? 44 : undefined }}>{pt ? 'Teto do dia…' : 'Daily ceiling…'}</button>}
             </div>}
             {on && (day!.maxDailyPct !== undefined || capOpen.has(d)) && <label data-agent-day-cap={d} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 12, color: 'var(--text-secondary)' }}>
               {pt ? 'Gastar no máximo' : 'Spend at most'}
-              <input type="number" inputMode="decimal" min={1} max={100} step={1} placeholder="—" aria-label={`${DAY_LONG[d][lang]} · ${pt ? 'teto do dia (% da semana)' : 'daily ceiling (% of the week)'}`}
+              <input data-agx-write type="number" inputMode="decimal" min={1} max={100} step={1} placeholder="—" aria-label={`${DAY_LONG[d][lang]} · ${pt ? 'teto do dia (% da semana)' : 'daily ceiling (% of the week)'}`}
                 value={day!.maxDailyPct ?? ''} onChange={e => { const v = e.target.value.trim(); onChange(setDailyCap(draft, d, v === '' ? undefined : Number(v))) }}
                 style={{ width: 64, height: isMobile ? 44 : 30, padding: '0 8px', borderRadius: 8, border: `1px solid ${LINE}`, background: 'var(--ag-tint-3)', color: 'var(--text-primary)', fontFamily: 'inherit', fontSize: isMobile ? 16 : 12.5, boxSizing: 'border-box' }} />
               {pt ? '% da semana neste dia' : '% of the week on this day'}
@@ -273,7 +273,7 @@ export function ScheduleTyped({ draft, onChange, lang, isMobile = false }: { dra
               {AGENT_DAYS.filter(x => x !== d).map(x => <DayChip key={x} day={x} on={copyTo.has(x)} onClick={() => setCopyTo(s => toggleSet(s, x))} lang={lang} isMobile={isMobile} data={{ 'data-copy-target': x }} />)}
             </div>
             <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
-              <button type="button" data-agent-copy-ok disabled={copyTo.size === 0} onClick={() => { onChange(copyDayTo(draft, d, AGENT_DAYS.filter(x => copyTo.has(x)))); setCopyOpen(null) }}
+              <button data-agx-write type="button" data-agent-copy-ok disabled={copyTo.size === 0} onClick={() => { onChange(copyDayTo(draft, d, AGENT_DAYS.filter(x => copyTo.has(x)))); setCopyOpen(null) }}
                 style={{ ...small, background: 'var(--anthropic-orange)', borderColor: 'var(--anthropic-orange)', color: '#000', fontWeight: 650, opacity: copyTo.size ? 1 : 0.5 }}>{pt ? 'Copiar' : 'Copy'}</button>
               <button type="button" onClick={() => setCopyOpen(null)} style={{ ...small, color: 'var(--text-secondary)' }}>{pt ? 'Cancelar' : 'Cancel'}</button>
             </div>

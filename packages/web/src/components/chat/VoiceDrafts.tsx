@@ -55,7 +55,7 @@ function DraftClip({ draft, voice, pt, isMobile, canSend }: {
         />
       )}
       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-        <ComposerIconButton
+        <ComposerIconButton data-agx-write
           className="ag-tap-icon"
           aria-label={pt ? 'Apagar áudio' : 'Delete audio'}
           title={pt ? 'Apagar áudio' : 'Delete audio'}

@@ -68,11 +68,11 @@ export function NotificationRowBody({ pt, title, message, isJournalFailed, isCle
       )}
       {progress !== undefined && <progress data-testid="bell-clean-progress" aria-label={pt ? 'Progresso da varredura' : 'Scan progress'} max={1} value={progress} style={{ width: '100%', height: 7, accentColor: 'var(--anthropic-orange)', marginTop: 8 }} />}
       {isJournalFailed && (
-        <button data-testid="bell-journal-retry" onClick={e => { e.stopPropagation(); onRetryJournal() }} style={{ marginTop: 8, padding: '4px 7px', borderRadius: 6, border: '1px solid var(--anthropic-orange)60', background: 'var(--anthropic-orange-dim)', color: 'var(--anthropic-orange)', cursor: 'pointer', font: 'inherit', fontSize: 11 }}>
+        <button data-agx-write data-testid="bell-journal-retry" onClick={e => { e.stopPropagation(); onRetryJournal() }} style={{ marginTop: 8, padding: '4px 7px', borderRadius: 6, border: '1px solid var(--anthropic-orange)60', background: 'var(--anthropic-orange-dim)', color: 'var(--anthropic-orange)', cursor: 'pointer', font: 'inherit', fontSize: 11 }}>
           {pt ? 'Tentar importar de novo' : 'Retry the import'}
         </button>
       )}
-      {isClean && <div style={{ marginTop: 8 }}><button
+      {isClean && <div style={{ marginTop: 8 }}><button data-agx-write
         className="ag-tap"
         data-testid="bell-clean-action"
         onClick={e => { e.stopPropagation(); onClean() }}
@@ -191,7 +191,7 @@ export function NotificationBell({ lang, buttonStyle, buttonClassName, label, to
               {pt ? 'Notificações' : 'Notifications'}
             </span>
             {notes.length > 0 && (
-              <button className="ag-tap"
+              <button data-agx-write className="ag-tap"
                 onClick={() => clearNotifications()}
                 style={{
                   display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4,
@@ -318,7 +318,7 @@ export function NotificationBell({ lang, buttonStyle, buttonClassName, label, to
                       {relTime(n.ts, pt)}
                     </span>
                     {n.code?.startsWith('session.') && n.code !== SESSION_MUTED_CODE && (
-                      <button className="ag-tap-icon"
+                      <button data-agx-write className="ag-tap-icon"
                         onClick={e => {
                           e.stopPropagation()
                           const key = String(n.meta?.muteKey ?? n.meta?.sessionId ?? '')
@@ -343,7 +343,7 @@ export function NotificationBell({ lang, buttonStyle, buttonClassName, label, to
                     {/* Per-item delete. Always visible, never hover-only: the bell is rendered on
                         mobile too, where hover does not exist, and the hit area is a full 44px
                         there (the icon stays small — only the touch target grows). */}
-                    <button className="ag-tap-icon"
+                    <button data-agx-write className="ag-tap-icon"
                       // The row navigates, so its own controls must not: without this, removing a
                       // notification would also open whatever it linked to.
                       onClick={e => { e.stopPropagation(); dismissNotification(n.id) }}

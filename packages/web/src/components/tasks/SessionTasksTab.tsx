@@ -121,13 +121,13 @@ export function SessionTasksTab(p: SessionTasksTabProps) {
                     <ExternalLink size={13} /> {pt ? 'Abrir no board' : 'Open on the board'}
                   </button>
                 )}
-                <button
+                <button data-agx-write
                   style={{ ...button(isMobile), height: isMobile ? 44 : 26 }}
                   disabled={busy} onClick={() => setPicking(true)}
                 >
                   <Link2 size={13} /> {pt ? 'Trocar' : 'Change'}
                 </button>
-                <button
+                <button data-agx-write
                   style={{ ...button(isMobile), height: isMobile ? 44 : 26, color: 'var(--accent-red)' }}
                   disabled={busy}
                   onClick={() => void unlink()}
@@ -178,7 +178,7 @@ export function SessionTasksTab(p: SessionTasksTabProps) {
                 : 'A session outside a task is still measured — what does not exist is the cost PER task. File this one under a subtask, or create the task right here.'}
             </span>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button style={button(isMobile)} disabled={busy} onClick={() => setPicking(true)}>
+              <button data-agx-write style={button(isMobile)} disabled={busy} onClick={() => setPicking(true)}>
                 <Link2 size={13} /> {boardCopy(p.lang).fileUnder}
               </button>
             </div>
@@ -193,7 +193,7 @@ export function SessionTasksTab(p: SessionTasksTabProps) {
           <span style={microLabel}>{pt ? 'Nova tarefa para esta sessão' : 'New task for this session'}</span>
           <span style={{ flex: 1 }} />
           {!composing && (
-            <button style={{ ...button(isMobile), height: isMobile ? 44 : 26 }} onClick={() => setComposing(true)}>
+            <button data-agx-write style={{ ...button(isMobile), height: isMobile ? 44 : 26 }} onClick={() => setComposing(true)}>
               <Plus size={13} /> {pt ? 'Criar' : 'Create'}
             </button>
           )}

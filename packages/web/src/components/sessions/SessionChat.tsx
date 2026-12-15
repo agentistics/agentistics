@@ -33,6 +33,7 @@ import { createPortal } from 'react-dom'
 import { flushSync } from 'react-dom'
 import { GROW_AT_PX, GROW_TURNS, INITIAL_TURNS, shownToInclude, windowStart } from '../../lib/turnWindow'
 import { ComposerAttachButton, ComposerAttachments, ComposerSegmentField, ComposerSendButton, ComposerShell, ComposerToolbar, composerFieldStyle } from '../chat/ComposerShell'
+import { ComposerSecretWarning } from '../chat/ComposerSecretWarning'
 import { mutedTooltip, useMutedKeys } from '../../lib/notifyMenu'
 import { toggleSessionMuted } from '../../lib/mutedSessions'
 import { markDictated, stripDictatedMark } from '../../lib/dictationMark'
@@ -98,7 +99,7 @@ import {
   composeQuoted, locateExcerpt,
 } from '../../lib/quoteCards'
 import { ROW_FLASH } from '../../lib/noteFocus'
-import { findModel, isNayCwd, modelLabel, pendingEchoes, sessionIdentityKey } from '@agentistics/core'
+import { detectSecrets, findModel, isNayCwd, modelLabel, pendingEchoes, redactSecrets, sessionIdentityKey } from '@agentistics/core'
 import { personQueuedCount, queuedBubbleActions, sendNowPillOffered, shouldRestoreDraft, strandedCards, visibleQueued, mergeQueued } from '../../lib/queuedCards'
 import { StrandedList } from './StrandedList'
 import { SendNowControl, type SendNowRun } from './SendNowControl'
@@ -453,7 +454,6 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
       return v
     })
   }, [scratchId])
-
 
   /**
    * A KEY CHANGE IS NOT ALWAYS A SESSION CHANGE, and treating it as one is what took the focus.
@@ -950,6 +950,8 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
   }, [row, act, sourceControls])
 
   const [notice, setNotice] = useState<string | null>(null)
+  const [secretApprovedFor, setSecretApprovedFor] = useState<string | null>(null)
+  const secretApprovedRef = useRef<string | null>(null)
   const [deliveryFailure, setDeliveryFailure] = useState<'prompt' | 'ended' | null>(null)
   const [atTail, setAtTail] = useState(true)
   /**
@@ -1028,6 +1030,18 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
    * pointed at. The chip says the name; the message carries the path.
    */
   const [attached, setAttached] = useState<Attachment[]>(() => sessionScratch.readAttachments(scratchId))
+
+  // Keep the guard's exact serialized draft stable for the render and for the explicit approval
+  // callback. This avoids a second toFields/serializeFields pass when the person chooses an action.
+  const serializedDraft = useMemo(() => {
+    const fields = toFields(replyTo, draft)
+    return serializeFields(
+      { quotes: fields.quotes, fields: fields.fields.map(dropEmptyAtTrigger) },
+      attached.map(a => a.path),
+      t => expandSessionMentions(t, pt),
+    )
+  }, [attached, draft, pt, replyTo])
+  const secretPreview = useMemo(() => detectSecrets(serializedDraft), [serializedDraft])
   /**
    * Which attached image the composer is showing full-size, or `null`.
    *
@@ -2707,6 +2721,15 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
       attached.map(a => a.path),
       t => expandSessionMentions(t, pt),
     )
+    // A likely credential is held locally until the person chooses what to do. The detector shares
+    // the core redaction rules with every other surface; neither the warning nor its callbacks ever
+    // receive the matched value.
+    const secret = detectSecrets(composed)
+    if (secret.detected && secretApprovedRef.current !== composed) {
+      secretApprovedRef.current = null
+      setSecretApprovedFor(null)
+      return false
+    }
     // The `:vault` chip: grant first (the gesture), then the chip becomes references + a briefing. A
     // grant that is refused stops the send and keeps the draft — a message pointing at secrets the
     // session cannot use would only fail later, at the command.
@@ -2819,6 +2842,10 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
       return false // Voice drafts must stay until an actual delivery ACK.
     }
     if (out.ok) {
+      // Approval is for one delivery only. A later send of the same secret-bearing text must ask
+      // again instead of inheriting the previous explicit approval.
+      secretApprovedRef.current = null
+      setSecretApprovedFor(null)
       if (answeringNow && shownId.current === scratchId && composerNow.current.draft === restore.draft
         && composerNow.current.replyTo === restore.replyTo && composerNow.current.attached === restore.attached) {
         editDraft(''); setAttached([]); sessionScratch.writeAttachments(scratchId, []); editReply([])
@@ -3235,7 +3262,7 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
                         const at = slashFlat.indexOf(sk)
                         const active = at === Math.min(slashIndex, slashFlat.length - 1)
                         return (
-                          <button
+                          <button data-agx-write
                             key={sk.name}
                             role="option"
                             aria-selected={active}
@@ -3317,7 +3344,7 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
                 ) : (
                   <>
                     {atTools.tools.map((t, i) => (
-                      <button
+                      <button data-agx-write
                         key={t.name}
                         role="option"
                         aria-selected={i === Math.min(atIndex, atTools.tools.length - 1)}
@@ -3364,7 +3391,7 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
                 ) : (
                   <>
                     {atServers.map((s, i) => (
-                      <button
+                      <button data-agx-write
                         key={s.name}
                         role="option"
                         aria-selected={i === Math.min(atIndex, atServers.length - 1)}
@@ -3436,7 +3463,7 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
                       r.task || r.project || r.cwd,
                     ].filter(Boolean).join(' · ')
                     return (
-                      <button
+                      <button data-agx-write
                         key={r.id}
                         role="option"
                         aria-selected={active}
@@ -3489,7 +3516,7 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
               {outboxSentence(p.state, pt)}{!canPrompt && sessionEnded ? ` ${outboxEndedReason(pt)}.` : ''}
               <span aria-hidden="true"> · </span>{p.request.text.slice(0, 80)}{p.request.text.length > 80 ? '…' : ''}
             </p>
-            <button type="button" disabled={!canPrompt || sending} onClick={() => { void delivery.resend(p) }}
+            <button data-agx-write type="button" disabled={!canPrompt || sending} onClick={() => { void delivery.resend(p) }}
               className={!canPrompt || sending ? 'ag-composer-status-button' : undefined}
               style={!canPrompt || sending
                 ? { ...(isMobile ? { minHeight: 44, marginBlock: -10 } : {}) }
@@ -3511,7 +3538,7 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
               {updateOffer && (
                 <div role="status" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', margin: '0 0 8px', padding: '8px 10px', borderRadius: 9, border: '1px solid var(--anthropic-orange)', background: 'color-mix(in srgb, var(--anthropic-orange) 8%, transparent)' }}>
                   <span style={{ flex: '1 1 220px', fontSize: 11.5, lineHeight: 1.5, color: 'var(--text-primary)' }}>{notice}</span>
-                  <button
+                  <button data-agx-write
                     type="button"
                     onClick={() => setUpdateTarget({ id: updateOffer.harness, label: (HARNESS_LABELS as Record<string, string>)[updateOffer.harness] ?? updateOffer.harness, installed: true })}
                     style={{ border: 0, borderRadius: 8, padding: '6px 10px', minHeight: isMobile ? 44 : undefined, background: 'var(--anthropic-orange)', color: '#fff', fontFamily: 'inherit', fontSize: 11.5, cursor: 'pointer' }}
@@ -3556,7 +3583,7 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
                         : 'A draft is waiting here. Reopen the session to finish and send it.'}
                     </span>
                   )}
-                  <button
+                  <button data-agx-write
                     onClick={() => void reopenNow()}
                     disabled={!reopen.enabled || reopening}
                     title={reopen.reason}
@@ -3587,7 +3614,7 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
                     </span>
                   )}
                   {reopenForceable && !reopening && (
-                    <button
+                    <button data-agx-write
                       type="button"
                       data-reopen-anyway
                       onClick={() => setConfirmReopenForce(true)}
@@ -3662,8 +3689,17 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
                   field that holds it; dropping both leaves it the same colour as its container. */}
               {/* An engine surface asked to sit inline mounts here, directly above the composer. */}
               <EngineSurfaceInlineSlot sessionId={session.id} slotId={engineSlotId} />
+              {!showReopen && secretPreview.detected && secretApprovedFor === null ? (
+                  <ComposerSecretWarning
+                    pt={pt}
+                    count={secretPreview.count}
+                    onRemove={() => { editDraft(redactSecrets(draft)); secretApprovedRef.current = null; setSecretApprovedFor(null) }}
+                    onStore={() => { sessionScratch.writeDraft(scratchId, draft); setNotice(pt ? 'Abra o Cofre para guardar este segredo; nada foi enviado.' : 'Open the Vault to store this secret; nothing was sent.'); window.history.pushState({}, '', '/vault'); window.dispatchEvent(new PopStateEvent('popstate')) }}
+                    onSendAnyway={() => { secretApprovedRef.current = serializedDraft; setSecretApprovedFor(serializedDraft); void send() }}
+                  />
+              ) : null}
               <ComposerShell hidden={showReopen} dimmed={!canPrompt} recording={voice.active}>
-                <input
+                <input data-agx-write
                   ref={fileRef}
                   type="file"
                   multiple
@@ -3837,7 +3873,7 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
                       })}
                     </div>
                   )}
-                <textarea
+                <textarea data-agx-write
                   ref={textareaRef}
                   value={draft}
                   onChange={e => {
@@ -4015,7 +4051,7 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
                     The gap is 6 rather than 4, and the two halves are separated by the whole
                     remaining width: asked for a row where the controls "nao fiquem entulhados". A
                     row of touching 34px squares reads as one object with lines in it. */}
-                {!answeringNow && taskSuggestion && <button type="button" className="ag-composer-task-control"
+                {!answeringNow && taskSuggestion && <button data-agx-write type="button" className="ag-composer-task-control"
                   onClick={() => composerTask.setOptions({})}>
                   {pt ? 'Parece um pedido — criar tarefa?' : 'Looks like a request — create a task?'}
                 </button>}
@@ -4122,7 +4158,7 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
                       const style = modeStyle(option)
                       const unattended = 'canonical' in option && option.canonical === 'no-questions'
                       return (
-                        <button
+                        <button data-agx-write
                           key={option.id}
                           role="menuitemradio"
                           aria-checked={current}
@@ -4190,7 +4226,7 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
                   <EngineSurfaceButtons placement="composer" only="active" sessionId={session.id} sessionKind={isNayCwd(session.cwd) ? 'nay' : 'session'} slotId={engineSlotId} lang={pt ? 'pt' : 'en'} />
                 )}
                 {stopShown ? (
-                  <button
+                  <button data-agx-write
                     onClick={() => void stopNow()}
                     disabled={stopping}
                     title={stopVerb?.label ?? (pt ? 'Parar' : 'Stop')}
@@ -4358,7 +4394,7 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
                               session. Where the server has no labels the two are the same string,
                               which is what this menu showed before. */}
                           {menuModels.map(m => (
-                            <button
+                            <button data-agx-write
                               key={m.id}
                               disabled={sourceControls?.busy === true}
                               aria-current={(sourceControls?.model?.current ?? (protocolModels ? currentModelId : undefined)) === m.id ? 'true' : undefined}
@@ -4402,7 +4438,7 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
                         {pt ? 'Notificações' : 'Notifications'}
                       </button>
                       <div id="composer-menu-notifications-region" style={{ display: foldedMenuGroups.has('notifications') ? 'none' : 'block' }}><div style={{ height: 1, background: 'var(--border)', margin: '4px 2px' }} />
-                      <button
+                      <button data-agx-write
                         onClick={() => { setMoreOpen(false); toggleSessionMuted(notifyKey) }}
                         title={notifyMuted ? mutedTooltip(pt) : undefined}
                         style={{
@@ -4532,7 +4568,7 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
               />
               {deliveryFailure && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 7, flexWrap: 'wrap' }}>
-                  <button
+                  <button data-agx-write
                     type="button"
                     onClick={() => {
                       if (deliveryFailure === 'prompt') onOpenTerminal?.()

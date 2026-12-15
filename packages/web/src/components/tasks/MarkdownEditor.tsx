@@ -30,7 +30,7 @@ export function MarkdownEditor({ value, onChange, ariaLabel, minHeight = 110, is
   })
   useEffect(() => () => { editor?.destroy() }, [editor])
   const tool = (label: string, on: boolean, run: () => void, icon: React.ReactNode) => (
-    <button
+    <button data-agx-write
       type="button" aria-label={label} title={label} aria-pressed={on}
       onMouseDown={e => e.preventDefault()}
       onClick={run}

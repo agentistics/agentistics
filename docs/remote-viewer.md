@@ -20,6 +20,20 @@ This page is that decision. The code is `packages/server/server/cloud/tunnel/rou
 A write to a READ-only set's path answers `405 not_allowed`; anything not listed answers `404 not_found`.
 The local capability guard still runs on the loopback call, so a profile that denies a route denies it remotely too.
 
+## Write controls in the app
+
+The web app marks controls that create, edit, delete, send, save, approve, start or stop work with
+`data-agx-write`. A read-only Cloud viewer can hide `[data-agx-write]` within its read-only areas.
+The marker describes intent, including disabled controls and entry points into editing or confirmation.
+It does not grant a capability or enforce access: the route allowlist and `405 not_allowed` remain the guarantee.
+
+Shared buttons and mixed selectors expose a `write` prop; navigation and filter controls omit it.
+Confirmation buttons and settings switches default to write intent, with `write={false}` for
+dismissal, navigation or display filters. Shared session menus classify stable action ids and accept
+`MenuEntry.write` for dynamic destinations. Copy actions, ordinary tabs, filters, view switches and
+navigation stay unmarked. Composer send/attachment controls and the final confirmation of write
+actions carry the marker themselves; a whole menu or dialog is never marked as a substitute.
+
 ## Never (whatever the set)
 
 `NEVER` in `routes.ts`: vault, accounts, credentials (`/api/harness-providers`, `/api/provider`, `/api/opencode`,

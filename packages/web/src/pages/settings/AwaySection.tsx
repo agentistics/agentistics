@@ -37,7 +37,7 @@ export default function AwaySection({ lang, capable, embedded = false }: { lang:
         sub={sub}
         onToggle={() => { if (armed) setConfirmOff(true); else setDialog(true) }}
       />
-      {armed && <button type="button" data-away-edit onClick={() => setDialog(true)}
+      {armed && <button data-agx-write type="button" data-away-edit onClick={() => setDialog(true)}
         style={{ alignSelf: 'flex-start', margin: '2px 0 6px', border: '1px solid var(--border)', background: 'transparent', color: 'var(--text-secondary)', borderRadius: 8, padding: '4px 10px', fontSize: 12, cursor: 'pointer' }}>
         {pt ? 'Editar quando' : 'Edit when'}
       </button>}

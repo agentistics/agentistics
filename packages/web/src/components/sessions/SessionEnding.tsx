@@ -35,7 +35,7 @@ export function SessionEnding({ lang, label, title, id, onRetry }: { lang: 'pt' 
         </div>
         {timedOut && (
           <div style={{ display: 'flex', gap: 8 }}>
-            {onRetry && <button type="button" data-ending-retry style={btn} onClick={() => { if (id) unmarkEnding(id); onRetry() }}>{t.retry}</button>}
+            {onRetry && <button data-agx-write type="button" data-ending-retry style={btn} onClick={() => { if (id) unmarkEnding(id); onRetry() }}>{t.retry}</button>}
             <button type="button" data-ending-dismiss style={btn} onClick={() => { if (id) unmarkEnding(id) }}>{t.dismiss}</button>
           </div>
         )}

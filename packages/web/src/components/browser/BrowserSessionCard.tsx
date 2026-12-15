@@ -87,7 +87,7 @@ export function BrowserSessionCard({ managedId, lang, maximized, onToggleMax, on
             flex: 1, minWidth: 0, background: 'var(--bg-base)', border: '1px solid var(--border)', borderRadius: 999, padding: '3px 10px',
             color: 'var(--text-secondary)', fontSize: 11.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
           }}>{displayUrl(url) || (pt ? 'abrindo…' : 'opening…')}</span>
-          <IconButton
+          <IconButton write
             label={unlocked ? (pt ? 'Destravado — clique para devolver ao modelo' : 'Unlocked — click to hand it back to the model') : (pt ? 'Travado — clique para usar o navegador' : 'Locked — click to use the browser')}
             onClick={() => void toggleLock()} isMobile={mobile} tone={unlocked ? 'on' : 'framed'} pressed={unlocked} disabled={busy}
           >{unlocked ? <LockOpen size={15} /> : <Lock size={15} />}</IconButton>

@@ -265,13 +265,13 @@ function PromptRow({ entry, pt, lang, isMobile, verdict, onGoTo, onView, onResto
           {pt ? 'Ver mensagem' : 'View'}
         </button>
         {onForward && (
-          <button onClick={onForward} style={rowButton(isMobile, 'plain')}>
+          <button data-agx-write onClick={onForward} style={rowButton(isMobile, 'plain')}>
             <Forward size={12} style={{ marginRight: 5, flexShrink: 0 }} />
             {pt ? 'Encaminhar' : 'Forward'}
           </button>
         )}
         {verdict.state !== 'hidden' && (
-          <button
+          <button data-agx-write
             onClick={onRestore}
             disabled={verdict.state === 'off'}
             title={verdict.state === 'off' ? (pt ? verdict.reason?.pt : verdict.reason?.en) : undefined}
@@ -391,7 +391,7 @@ function ConfirmView({ entry, pt, lang, isMobile, busy, notice, onBack, onConfir
         )}
       </div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'flex-end', flexShrink: 0 }}>
-        <button onClick={onConfirm} disabled={busy} style={rowButton(isMobile, 'primary')}>
+        <button data-agx-write onClick={onConfirm} disabled={busy} style={rowButton(isMobile, 'primary')}>
           {busy
             ? (pt ? 'Restaurando…' : 'Restoring…')
             : (pt ? 'Restaurar a conversa' : 'Restore conversation')}

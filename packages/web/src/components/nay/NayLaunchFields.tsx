@@ -24,15 +24,15 @@ export function NayLaunchFields({ value, onChange, harnesses, pt, layout }: {
   const efforts = effortOptions(h, pt)
   const fields: { key: string; label: string; node: React.ReactNode }[] = [
     { key: 'harness', label: pt ? 'Assistente' : 'Assistant', node: (
-      <Select value={value.harness} options={harnessOptions(harnesses, HARNESS_LABELS)} onChange={v => onChange(withHarness(value, v))} />
+      <Select write value={value.harness} options={harnessOptions(harnesses, HARNESS_LABELS)} onChange={v => onChange(withHarness(value, v))} />
     ) },
   ]
   if (models) fields.push({ key: 'model', label: pt ? 'Modelo' : 'Model', node: (
-    <Select value={value.model} options={models} searchPlaceholder={pt ? 'Buscar modelo…' : 'Search models…'}
+    <Select write value={value.model} options={models} searchPlaceholder={pt ? 'Buscar modelo…' : 'Search models…'}
       onChange={v => onChange({ ...value, model: v })} />
   ) })
   if (efforts) fields.push({ key: 'effort', label: pt ? 'Esforço' : 'Effort', node: (
-    <Select value={value.effort} options={efforts} onChange={v => onChange({ ...value, effort: v })} />
+    <Select write value={value.effort} options={efforts} onChange={v => onChange({ ...value, effort: v })} />
   ) })
 
   if (layout === 'compact' || layout === 'stack') {

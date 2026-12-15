@@ -686,7 +686,7 @@ export function FiltersBar({ only, filters, onChange, projects, sessionCountByPr
             current filters map to a usable tag draft (see canCreateTagFromFilters). FiltersBar
             itself never computes that; it just shows the button and fires the callback. */}
         {onCreateTagFromFilters && (
-          <button
+          <button data-agx-write
             onClick={onCreateTagFromFilters}
             title={lang === 'pt' ? 'Criar tag com esses filtros' : 'Create tag with these filters'}
             style={{

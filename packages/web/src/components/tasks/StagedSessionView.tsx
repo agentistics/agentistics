@@ -169,7 +169,7 @@ export function StagedSessionView(p: StagedSessionViewProps) {
             display: 'flex', justifyContent: 'flex-end', gap: 8,
             padding: '14px 20px', borderTop: '1px solid var(--border)',
           }}>
-            <button
+            <button data-agx-write
               type="button" onClick={p.onEdit}
               style={{
                 display: 'inline-flex', alignItems: 'center', gap: 6,

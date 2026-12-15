@@ -257,7 +257,7 @@ export function ViewPanel({ lang, state: s, actions: a, statuses }: {
       )}
 
       <div style={{ display: 'flex', gap: 8, justifyContent: 'space-between', borderTop: '1px solid var(--border-subtle)', paddingTop: 10 }}>
-        <button type="button" data-manage style={{ ...button(mobile), gap: 6 }} onClick={a.onManage}>
+        <button data-agx-write type="button" data-manage style={{ ...button(mobile), gap: 6 }} onClick={a.onManage}>
           <Settings2 size={14} /> {t.manage}
         </button>
         <button type="button" data-restore style={{ ...button(mobile), gap: 6 }} onClick={a.onRestore}>
@@ -306,7 +306,7 @@ export function AgentaskToolbar({ lang, q, onQ, state, actions, statuses, onView
       <div data-toolbar style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
         {search}
         <button type="button" style={trigger} aria-label={t.view} onClick={onOpenSheet}>{viewLabel}</button>
-        <button type="button" style={{ ...button(true, 'primary'), flexShrink: 0 }} aria-label={t.newTask} onClick={onNew}><Plus size={16} /></button>
+        <button data-agx-write type="button" style={{ ...button(true, 'primary'), flexShrink: 0 }} aria-label={t.newTask} onClick={onNew}><Plus size={16} /></button>
       </div>
     )
   }
@@ -334,7 +334,7 @@ export function AgentaskToolbar({ lang, q, onQ, state, actions, statuses, onView
         <button type="button" data-view="table" style={seg(state.view === 'table')} onClick={() => onView('table')}><Rows3 size={14} /> {t.table}</button>
         <button type="button" data-view="live" style={seg(state.view === 'live')} onClick={() => onView('live')}><span aria-hidden style={{ width: 7, height: 7, borderRadius: '50%', background: 'var(--accent-red, #ff5f5f)', display: 'inline-block' }} /> {t.live}</button>
       </div>
-      <button type="button" style={button(false, 'primary')} onClick={onNew}><Plus size={15} /> {t.newTask}</button>
+      <button data-agx-write type="button" style={button(false, 'primary')} onClick={onNew}><Plus size={15} /> {t.newTask}</button>
     </div>
   )
 }

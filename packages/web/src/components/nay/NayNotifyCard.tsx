@@ -501,7 +501,7 @@ export function NayNotifyCard({ lang, isMobile, rows, finishedTasks, act, fabSty
       <>
         <span style={hint}>{pt ? 'Opções lidas da tela da sessão. Nada é enviado até você tocar em uma.' : 'Options read off the session\'s screen. Nothing is sent until you tap one.'}</span>
         {options.map(o => (
-          <button key={o.number} type="button" disabled={busy || o.freeText}
+          <button data-agx-write key={o.number} type="button" disabled={busy || o.freeText}
             title={o.freeText ? (pt ? 'Esta opção pede texto: abra a sessão para escrever' : 'This option takes text: open the session to type it') : undefined}
             onClick={() => void pick(o.number)}
             style={{ ...btn, justifyContent: 'flex-start', textAlign: 'left', width: '100%', opacity: o.freeText ? 0.55 : 1 }}>
@@ -609,7 +609,7 @@ export function NayNotifyCard({ lang, isMobile, rows, finishedTasks, act, fabSty
             each of them said the same thing N times. */}
         {ck && ckLeaderRow && (
           <div data-rise style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-            <button type="button" style={btn} onClick={() => void close(() => { dismissAlert(alert.key); onReply(ckLeaderRow.id) })}>
+            <button data-agx-write type="button" style={btn} onClick={() => void close(() => { dismissAlert(alert.key); onReply(ckLeaderRow.id) })}>
               {pt ? 'Responder ao líder' : 'Reply to the leader'}
             </button>
           </div>
@@ -682,7 +682,7 @@ export function NayNotifyCard({ lang, isMobile, rows, finishedTasks, act, fabSty
             </button>
           )}
           {answers.reply && !alert.demo && !alert.limit && !alert.clean && !ck && !vault && (
-            <button type="button" style={btn} onClick={() => void close(() => { dismissAlert(alert.key); onReply(alert.sessionId) })}>
+            <button data-agx-write type="button" style={btn} onClick={() => void close(() => { dismissAlert(alert.key); onReply(alert.sessionId) })}>
               {pt ? 'Responder' : 'Reply'}
             </button>
           )}
@@ -692,7 +692,7 @@ export function NayNotifyCard({ lang, isMobile, rows, finishedTasks, act, fabSty
             </button>
           )}
           {!alert.demo && !alert.limit && !alert.clean && !ck && !vault && (
-            <button
+            <button data-agx-write
               type="button"
               aria-label={pt ? 'Silenciar esta sessão' : 'Mute this session'}
               title={pt ? 'Silenciar esta sessão' : 'Mute this session'}
@@ -706,13 +706,13 @@ export function NayNotifyCard({ lang, isMobile, rows, finishedTasks, act, fabSty
             </button>
           )}
           {answers.approve && alert.kind === 'approval' && !alert.demo && !ck && (
-            <button type="button" style={primary} onClick={() => setDrawer(d => (d === 'approve' ? null : 'approve'))}>{pt ? 'Aprovar…' : 'Approve…'}</button>
+            <button data-agx-write type="button" style={primary} onClick={() => setDrawer(d => (d === 'approve' ? null : 'approve'))}>{pt ? 'Aprovar…' : 'Approve…'}</button>
           )}
-          <button type="button" style={{ ...btn, background: 'transparent' }} onClick={() => setDrawer(d => (d === 'snooze' || d === 'snooze-custom' ? null : 'snooze'))}>
+          <button data-agx-write type="button" style={{ ...btn, background: 'transparent' }} onClick={() => setDrawer(d => (d === 'snooze' || d === 'snooze-custom' ? null : 'snooze'))}>
             {pt ? 'Adiar' : 'Snooze'}
           </button>
           {alert.kind === 'stale' && row && (
-            <button type="button" style={{ ...btn, background: 'transparent', color: 'var(--accent-red)' }} onClick={() => setDrawer(d => (d === 'end' ? null : 'end'))}>
+            <button data-agx-write type="button" style={{ ...btn, background: 'transparent', color: 'var(--accent-red)' }} onClick={() => setDrawer(d => (d === 'end' ? null : 'end'))}>
               {pt ? 'Encerrar' : 'End'}
             </button>
           )}
@@ -729,9 +729,9 @@ export function NayNotifyCard({ lang, isMobile, rows, finishedTasks, act, fabSty
                 <span style={hint}>{pt ? 'Lembrar de novo em' : 'Remind me again in'}</span>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                   {SNOOZE_PRESETS.map(p => (
-                    <button key={p.ms} type="button" style={btn} onClick={() => doSnooze(p.ms)}>{p.label[lang]}</button>
+                    <button data-agx-write key={p.ms} type="button" style={btn} onClick={() => doSnooze(p.ms)}>{p.label[lang]}</button>
                   ))}
-                  <button type="button" style={btn} onClick={() => setDrawer('snooze-custom')}>{pt ? 'Inserir tempo' : 'Enter a time'}</button>
+                  <button data-agx-write type="button" style={btn} onClick={() => setDrawer('snooze-custom')}>{pt ? 'Inserir tempo' : 'Enter a time'}</button>
                 </div>
               </>
             )}
@@ -747,7 +747,7 @@ export function NayNotifyCard({ lang, isMobile, rows, finishedTasks, act, fabSty
                   <input id="nay-snooze" autoFocus value={snoozeText} placeholder="30m" inputMode="text"
                     aria-invalid={snoozeErr ? true : undefined}
                     onChange={e => { setSnoozeText(e.target.value); setSnoozeErr(null) }} style={{ ...field, flex: 1 }} />
-                  <button type="submit" style={primary}>{pt ? 'Adiar' : 'Snooze'}</button>
+                  <button data-agx-write type="submit" style={primary}>{pt ? 'Adiar' : 'Snooze'}</button>
                 </div>
                 {snoozeErr
                   ? <span role="alert" style={{ ...hint, color: 'var(--accent-red)' }}>{snoozeErr}</span>

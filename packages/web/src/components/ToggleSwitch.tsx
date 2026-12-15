@@ -14,6 +14,8 @@
  */
 
 export interface ToggleSwitchProps {
+  /** False for display-only switches such as calendar filters. */
+  write?: boolean
   on: boolean
   onToggle: () => void
   disabled?: boolean
@@ -23,9 +25,9 @@ export interface ToggleSwitchProps {
   tap?: number
 }
 
-export function ToggleSwitch({ on, onToggle, disabled = false, label, tap }: ToggleSwitchProps) {
+export function ToggleSwitch({ on, onToggle, disabled = false, label, tap, write = true }: ToggleSwitchProps) {
   return (
-    <button
+    <button data-agx-write={write ? true : undefined}
       type="button"
       role="switch"
       aria-checked={on}

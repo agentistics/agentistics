@@ -22,7 +22,8 @@ const fixture = (name: string) => readFileSync(join(import.meta.dir, '__fixtures
 describe('no Cloud login = exactly today', () => {
   for (const lang of ['en', 'pt'] as const) for (const mobile of [false, true]) for (const pending of [0, 2]) {
     test(`${lang} ${mobile ? 'mobile' : 'desktop'} pending=${pending}`, () => {
-      expect(renderSecretsNoLogin(SecretsArea, lang, mobile, pending)).toBe(fixture(`secrets-nologin-${lang}-${mobile ? 'mobile' : 'desktop'}-${pending}.html`))
+      // [data-agx-write] (V1V.8) only marks write controls for the Cloud read-only viewer; the page is otherwise byte-for-byte today's.
+      expect(renderSecretsNoLogin(SecretsArea, lang, mobile, pending).replaceAll(' data-agx-write="true"', '')).toBe(fixture(`secrets-nologin-${lang}-${mobile ? 'mobile' : 'desktop'}-${pending}.html`))
     })
   }
   test('LockedPlaces renders nothing without places', () => {

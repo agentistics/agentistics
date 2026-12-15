@@ -28,8 +28,8 @@ export function UseRequestDialog({ request, lang, busy, onDecide, onClose }: { r
   // Esc / backdrop only CLOSE the card (the request stays pending); only the explicit Deny button revokes.
   const footer = (
     <DialogActions>
-      <button type="button" disabled={busy} onClick={() => onDecide(false)} style={dialogButtonStyle('secondary', isMobile, busy)}>{w.cancel}</button>
-      <button type="button" disabled={busy} onClick={() => onDecide(true)} style={dialogButtonStyle('primary', isMobile, busy)}>{w.confirm}</button>
+      <button data-agx-write type="button" disabled={busy} onClick={() => onDecide(false)} style={dialogButtonStyle('secondary', isMobile, busy)}>{w.cancel}</button>
+      <button data-agx-write type="button" disabled={busy} onClick={() => onDecide(true)} style={dialogButtonStyle('primary', isMobile, busy)}>{w.confirm}</button>
     </DialogActions>
   )
   return <ConfirmModal open title={w.title} message={w.message} confirmLabel={w.confirm} cancelLabel={w.cancel} onConfirm={() => onDecide(true)} onCancel={onClose} footer={footer} tone="default" />
@@ -133,8 +133,8 @@ export function VaultGrantAskCard({ lang }: { lang: 'pt' | 'en' }) {
   }
   const footer = (
     <DialogActions>
-      <button type="button" disabled={busy} onClick={() => { void decide(false) }} style={dialogButtonStyle('secondary', isMobile, busy)}>{w.cancel}</button>
-      <button type="button" data-vault-grant-ask disabled={busy} onClick={() => { void decide(true) }} style={dialogButtonStyle('primary', isMobile, busy)}>{w.confirm}</button>
+      <button data-agx-write type="button" disabled={busy} onClick={() => { void decide(false) }} style={dialogButtonStyle('secondary', isMobile, busy)}>{w.cancel}</button>
+      <button data-agx-write type="button" data-vault-grant-ask disabled={busy} onClick={() => { void decide(true) }} style={dialogButtonStyle('primary', isMobile, busy)}>{w.confirm}</button>
     </DialogActions>
   )
   return <ConfirmModal open title={w.title} message={note ? `${w.message}\n\n${note}` : w.message} confirmLabel={w.confirm} cancelLabel={w.cancel}

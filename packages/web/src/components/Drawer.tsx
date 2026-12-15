@@ -206,7 +206,7 @@ export function Drawer({ open, title, onClose, children, footer, dirty = false, 
     {leave && <LeaveChangesDialog open={confirmDiscard} lang={lang} who={leave.who} changes={leave.changes}
       onKeep={() => setConfirmDiscard(false)} onDiscard={() => { setConfirmDiscard(false); onClose() }}
       onSave={() => { setConfirmDiscard(false); leave.onSave() }} />}
-    <ConfirmModal
+    <ConfirmModal write={false}
       open={confirmDiscard && !leave}
       title={pt ? 'Descartar alterações?' : 'Discard changes?'}
       message={pt

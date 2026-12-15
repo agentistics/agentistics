@@ -54,7 +54,7 @@ export function RenameSessionDialog({ lang, title, onCancel, onSubmit }: RenameS
         }}>
           {pt ? 'Novo nome' : 'New name'}
         </label>
-        <input
+        <input data-agx-write
           autoFocus
           value={draft}
           onChange={e => setDraft(e.target.value)}
@@ -75,7 +75,7 @@ export function RenameSessionDialog({ lang, title, onCancel, onSubmit }: RenameS
           >
             {pt ? 'Cancelar' : 'Cancel'}
           </button>
-          <button
+          <button data-agx-write
             type="submit"
             disabled={busy}
             style={{

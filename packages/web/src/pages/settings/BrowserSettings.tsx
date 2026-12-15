@@ -148,7 +148,7 @@ export default function BrowserSettings({ askProfilesGrant }: { askProfilesGrant
           label={pt ? 'Página inicial do seu navegador' : 'Home page of your browser'}
           sub={homeError ?? (pt ? 'Abre quando o seu navegador não tem nenhuma aba, e em cada aba nova. Vazio = https://www.google.com.' : 'Opens when your browser has no tab, and in every new tab. Empty = https://www.google.com.')}
         >
-          <input
+          <input data-agx-write
             type="url" data-browser-home value={home} placeholder="https://www.google.com"
             aria-label={pt ? 'Página inicial do navegador' : 'Browser home page'}
             onChange={e => setHome(e.target.value)} onBlur={() => void saveHome()} onKeyDown={e => { if (e.key === 'Enter') void saveHome() }}
@@ -194,7 +194,7 @@ export default function BrowserSettings({ askProfilesGrant }: { askProfilesGrant
           <Divider />
           <SectionHeader label={pt ? 'Perfis' : 'Profiles'} />
           <PrefRow label={pt ? 'Apagar perfis' : 'Delete profiles'} sub={prof.sub}>
-            <Button kind="danger" disabled={!prof.canDelete || busy} onClick={() => setConfirm(true)}>
+            <Button write kind="danger" disabled={!prof.canDelete || busy} onClick={() => setConfirm(true)}>
               {pt ? 'Apagar perfis' : 'Delete profiles'}
             </Button>
           </PrefRow>
