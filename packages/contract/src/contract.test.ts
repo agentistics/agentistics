@@ -50,6 +50,7 @@ describe('@agentistics/contract', () => {
     expect(K.board).toEqual(JSON.parse(JSON.stringify(C.BOARD)))
     expect(K.tunnelFrames).toEqual(JSON.parse(JSON.stringify(C.TUNNEL_FRAMES)))
     expect(K.permissions).toEqual(JSON.parse(JSON.stringify(C.PERMISSIONS)))
+    expect(K.viewerApproval).toEqual(JSON.parse(JSON.stringify(C.VIEWER_APPROVAL)))
     const { deviceCodeExpiresInS, pollIntervalS, slowDownIncrementS, accessTokenExpiresInS, refreshIdleDays, userCodeAlphabet, maxFormBytes } = K
     expect({ deviceCodeExpiresInS, pollIntervalS, slowDownIncrementS, accessTokenExpiresInS, refreshIdleDays, userCodeAlphabet, maxFormBytes }).toEqual({ ...C.PAIRING })
     expect(K.machineKinds).toEqual([...C.MACHINE_KINDS])

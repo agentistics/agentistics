@@ -1513,6 +1513,28 @@ const TOOLS: Tool[] = [
       "The PERSON's padlock on a session's browser: unlocked = the person drives and the model's actions wait; locked = the model drives. Refused from inside a session (a session cannot change its own padlock). / Cadeado do navegador de uma sessão (só a pessoa).",
     inputSchema: { type: "object", properties: { session: { type: "string", description: "The session's managed id" }, lock: { type: "string", enum: ["locked", "unlocked"] } }, required: ["session", "lock"] },
   },
+  // V1V.7 (E12) — who may reach this computer through the remote-access tunnel.
+  {
+    name: "agentistics_remote_viewers",
+    description:
+      "List the browsers/phones approved to reach this computer through remote access, the person's other machines trusted to approve them, and the pairings in progress (ids, labels, fingerprints — never a key). / Lista os navegadores aprovados para o acesso remoto.",
+    inputSchema: { type: "object", properties: {}, required: [] },
+  },
+  {
+    name: "agentistics_remote_viewer_revoke",
+    description:
+      "Remove an approved remote viewer: its open channels close at once and the person's trusted machines are told. Only narrows access. / Remove um navegador aprovado.",
+    inputSchema: { type: "object", properties: { viewerId: { type: "string" } }, required: ["viewerId"] },
+  },
+  {
+    name: "agentistics_remote_viewer_pair",
+    description:
+      "Start approving a new remote viewer (or another of the person's machines) with the six-digit comparison. `action: begin` (request: {kind viewer|machine, id, userId, publicKey, commitment, label}) answers this computer's key and nonce for the other device; `reveal` (pairingId, nonce) checks the other device's commitment; `cancel` (pairingId). Through the Cloud (contract 1.24): `pending` lists the person's devices waiting for approval; `offer` (viewerId) answers one's request with this computer's nonce; `remote-reveal` (pairingId) re-reads it and checks the revealed nonce against its commitment. APPROVING is the person's own: they type the six digits the other device shows with `agentop cloud viewers confirm <pairingId> <digits>` and confirm with the vault — an assistant cannot do it. Since contract 1.25 that command then shows a second code ('Type this code on the browser'), which the person types on the other device; it is never sent to the Cloud. / Começa a aprovação com o código de 6 dígitos; quem confirma é a pessoa.",
+    inputSchema: { type: "object", properties: {
+      action: { type: "string", enum: ["begin", "reveal", "cancel", "pending", "offer", "remote-reveal"] },
+      request: { type: "object" }, pairingId: { type: "string" }, nonce: { type: "string" }, viewerId: { type: "string" },
+    }, required: ["action"] },
+  },
   {
     name: "agentistics_tag_detail",
     description:
@@ -2598,6 +2620,21 @@ async function callTool(
         return browserReply(await held(apiSend("POST", "/api/browser/session/wait_unlock", browserSessionBody(args, sessionProof(process.env)))));
       case "agentistics_browser_lock":
         return browserReply(await apiSend("POST", "/api/browser/lock", browserLockBody(args, sessionProof(process.env), process.env)));
+      case "agentistics_remote_viewers":
+        return text(await apiGet("/api/remote-viewers"));
+      case "agentistics_remote_viewer_revoke":
+        return text(await apiSend("POST", "/api/remote-viewers/revoke", { viewerId: String((args as any)?.viewerId ?? "") }));
+      case "agentistics_remote_viewer_pair": {
+        const a = (args ?? {}) as Record<string, unknown>;
+        const id = { pairingId: String(a.pairingId ?? "") };
+        if (a.action === "begin") return text(await apiSend("POST", "/api/remote-viewers/pair", { request: a.request }));
+        if (a.action === "reveal") return text(await apiSend("POST", "/api/remote-viewers/pair/reveal", { ...id, nonce: String(a.nonce ?? "") }));
+        if (a.action === "pending") return text(await apiGet("/api/remote-viewers/pending"));
+        if (a.action === "offer") return text(await apiSend("POST", "/api/remote-viewers/pending/offer", { viewerId: String(a.viewerId ?? "") }));
+        if (a.action === "remote-reveal") return text(await apiSend("POST", "/api/remote-viewers/pending/reveal", id));
+        if (a.action !== "cancel") throw new Error("action must be begin, reveal, cancel, pending, offer or remote-reveal");
+        return text(await apiSend("POST", "/api/remote-viewers/pair/cancel", id));
+      }
       case "agentistics_browser_status": {
         // The browser host's own snapshot (the one source the web reads too), reduced to an allowlist.
         return text(browserStatusTool(await apiGet("/api/browser/status")));

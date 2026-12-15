@@ -34,7 +34,7 @@ beforeAll(async () => {
   rr = await import('react-router-dom')
   Page = (await import('./TasksPage')).default
   boardPrefs = await import('../components/tasks/boardPrefs')
-  ;(Element.prototype as { animate?: unknown }).animate = () => ({ cancel() {}, finish() {}, finished: new Promise(() => {}), onfinish: null })
+  ;Object.defineProperty(Element.prototype, 'animate', { value: () => ({ cancel() {}, finish() {}, finished: new Promise(() => {}), onfinish: null }), configurable: true, writable: true })
   ;(globalThis as { ResizeObserver?: unknown }).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }
   realFetch = globalThis.fetch
   ;(globalThis as { EventSource?: unknown }).EventSource = class { close() {} addEventListener() {} removeEventListener() {} onerror = null; onmessage = null }

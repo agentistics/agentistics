@@ -692,3 +692,36 @@ export function cloudRouteDeps(): Promise<CloudRoutesDeps> {
   cloudDeps ??= buildCloudDeps()
   return cloudDeps
 }
+
+/**
+ * The real wiring of `/api/remote-viewers` (remote-viewers-routes.ts, V1V.7 E12). It lives here, beside the
+ * other cloud wiring, so the route module stays free of the vault and the store. The confirm verb needs the
+ * vault's step-up (`cloud-viewer-approve`): in the holder it is asked of THIS request's local proof (a
+ * loopback page with an Origin); elsewhere the socket gate prompts the person.
+ */
+export async function remoteViewersDeps(): Promise<import('./remote-viewers-routes').RemoteViewersDeps> {
+  const [service, socket, http, gate, ops] = await Promise.all([
+    import('./vault/service'), import('./vault/socket'), import('./vault/http'), import('./vault/gate'), import('./cloud/ops'),
+  ])
+  const holder = () => service.vaultRole() === 'holder'
+  return {
+    ask: async (req) => {
+      if (holder()) return await ops.handleCloudOp('cloud-tunnel', req, { store: (await import('./vault/ops')).cloudSealedStore() }) as Record<string, unknown>
+      const r = await socket.askVault(req, { timeoutMs: 90_000 })
+      return (r?.reply as Record<string, unknown> | undefined) ?? null
+    },
+    confirmHere: async (header, req, peer) => {
+      if (!holder()) return null
+      const { handleTunnelOp } = await import('./cloud/tunnel/service')
+      return handleTunnelOp(header, async () => {
+        const g = await gate.requireVaultStepUp('cloud-viewer-approve', {
+          session: http.vaultHttpSession('local'),
+          loopback: http.loopbackRequest(req, peer, { requireOrigin: true }),
+          grant: req.headers.get('x-vault-grant'),
+        })
+        return g.ok ? { ok: true } : g
+      })
+    },
+    loopback: (req, peer) => http.loopbackRequest(req, peer, { requireOrigin: false }),
+  }
+}

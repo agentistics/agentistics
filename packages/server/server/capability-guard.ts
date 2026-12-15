@@ -203,6 +203,9 @@ const PREFIXES: ReadonlyArray<readonly [string, keyof Capabilities]> = [
   // The web app's Cloud pairing and keys (PV.9d, cloud-routes.ts): it signs this machine in or out of a
   // remote account, shows recovery words and decides where backups leave this machine for.
   ['/api/cloud', 'localShell'],
+  // V1V.7 (E12): who may reach this computer through the remote-access tunnel — approving, pairing and revoking
+  // viewers (remote-viewers-routes.ts). It widens access to the whole host's sessions, so it rides host power.
+  ['/api/remote-viewers', 'localShell'],
   // Settings → Vault: which secrets are sealed on this machine (metadata only, never a value) and the
   // "lock now" action. It is about THIS host's key material, so it rides the host-power gate.
   ['/api/vault', 'localShell'],

@@ -474,7 +474,7 @@ export async function handleVaultOp(ctx: OpContext, deps: { fetch?: typeof fetch
     case 'cloud-tunnel': {
       const { handleCloudOp } = await import('../cloud/ops')
       const fetchImpl = deps.fetch
-      return { reply: await handleCloudOp(h.op, h, { store: cloudSealedStore(), ...(fetchImpl ? { fetch: (req: Request) => fetchImpl(req) } : {}) }) }
+      return { reply: await handleCloudOp(h.op, h, { store: cloudSealedStore(), stepUp: hh => _gate('cloud-viewer-approve', hh), ...(fetchImpl ? { fetch: (req: Request) => fetchImpl(req) } : {}) }) }
     }
     case 'cloud-proxy': {
       // The answer's body is raw bytes in the frame: it does not fit a header.
@@ -551,7 +551,7 @@ export function installVaultOps(): void {
   setVaultOpHandler(ctx => withVaultPassword(passwordInput(ctx.header.password), () => handleVaultOp(ctx)))
   // The CLI proves the code with each gated op (no grants on the socket: a CLI call is one action).
   setSocketGate(async (action, h) => {
-    const map: Record<string, VaultAction> = { 'lock-local': 'lock-local', rekey: 'rekey', 'add-passphrase': 'add-passphrase', reset: 'reset', 'cloud-backup-confirm': 'cloud-backup-confirm' }
+    const map: Record<string, VaultAction> = { 'lock-local': 'lock-local', rekey: 'rekey', 'add-passphrase': 'add-passphrase', reset: 'reset', 'cloud-backup-confirm': 'cloud-backup-confirm', 'cloud-viewer-approve': 'cloud-viewer-approve' }
     const a = map[action]
     if (!a) return { ok: false, code: 'bad-request', sentence: 'unknown vault action' }
     const g = await requireVaultStepUp(a, { code: codeOf(h), session: SOCKET })

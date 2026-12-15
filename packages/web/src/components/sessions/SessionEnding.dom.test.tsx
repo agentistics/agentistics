@@ -18,7 +18,7 @@ beforeAll(async () => {
   GlobalRegistrator.register({ width: 1200, height: 800 })
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   // The loader animates through the Web Animations API; happy-dom rejects a cancelled animation. It skips itself when absent.
-  Object.defineProperty(Element.prototype, 'animate', { value: undefined, configurable: true })
+  Object.defineProperty(Element.prototype, 'animate', { value: undefined, configurable: true, writable: true })
   createRoot = (await import('react-dom/client')).createRoot
   SessionEndingGate = (await import('./SessionEnding')).SessionEndingGate
   ending = await import('../../lib/endingSessions')

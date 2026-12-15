@@ -141,7 +141,18 @@ export async function acceptHandshake(deps: {
   let ikm: Uint8Array
   try { ikm = await backend.x25519(eM.privateKey, eV) } catch { return no('not_approved') }
   const digest2 = await envelopeDigest(backend, hs2)
+  const keys = await channelKeys(backend, ikm, digest1, digest2, ch)
+  return { ok: true, hs2, channel: new MachineChannel(ch, backend, keys.kV2M, keys.kM2V, deps.now), viewerId: viewer.viewerId, userId: viewer.userId, scope: viewer.scope }
+}
+
+/**
+ * §4.1 step 4, the key schedule (fixtures/v1/tunnel-kdf.json): salt = sha256(d1 ‖ d2) over the 64 RAW
+ * digest bytes — never their 128 hex characters — and info = "agentistics-tunnel-v1" ‖ ch.
+ * `digest1`/`digest2` are the lowercase hex `envelopeDigest` returns.
+ */
+export async function channelKeys(backend: EnvelopeBackend, ikm: Uint8Array, digest1: string, digest2: string, ch: string): Promise<{ salt: Uint8Array; kV2M: Uint8Array; kM2V: Uint8Array }> {
+  if (!/^[0-9a-f]{64}$/.test(digest1) || !/^[0-9a-f]{64}$/.test(digest2)) throw new Error('digest must be 64 lowercase hex characters')
   const salt = await backend.sha256(cat(unhex(digest1), unhex(digest2)))
   const keys = await backend.hkdfSha256(ikm, salt, enc.encode(KDF_LABEL + ch), 64)
-  return { ok: true, hs2, channel: new MachineChannel(ch, backend, keys.slice(0, 32), keys.slice(32), deps.now), viewerId: viewer.viewerId, userId: viewer.userId, scope: viewer.scope }
+  return { salt, kV2M: keys.slice(0, 32), kM2V: keys.slice(32) }
 }

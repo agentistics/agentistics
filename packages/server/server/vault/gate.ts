@@ -85,6 +85,9 @@ export type VaultAction =
   // PV.4c: the person's own confirmation before backups start leaving this machine for Agentistics Cloud, and again
   // whenever the destination changes (vault.sock is reachable by any same-user process, so the socket alone is not consent).
   | 'cloud-backup-confirm'
+  // V1V.7 (E12): the person's own confirmation before a new viewer (or another of their machines) is trusted to
+  // reach this computer from afar. The six digits prove WHICH device; this proves the PERSON confirmed it here.
+  | 'cloud-viewer-approve'
 
 export interface ActionRow { code: boolean; gesture: boolean; grant: 'read' | 'delivery' | null }
 
@@ -155,6 +158,8 @@ export const VAULT_ACTION_ROWS: Readonly<Record<VaultAction, ActionRow>> = {
   'browser-unlock': { code: false, gesture: true, grant: null },
   // Sending a copy of everything the backup holds somewhere new: the code AND the gesture, fresh, every time.
   'cloud-backup-confirm': { code: true, gesture: true, grant: null },
+  // Widening who may reach this computer from afar: the code AND the gesture, fresh, every time.
+  'cloud-viewer-approve': { code: true, gesture: true, grant: null },
 }
 
 /**
@@ -481,6 +486,13 @@ export async function requireVaultStepUp(action: VaultAction, ctx: GateContext):
     if (action === 'lock') return { ok: true }
     if (action === 'reset') return resetUnopenable(ctx)
     return refused('locked', sentence('locked'))
+  }
+  if (action === 'cloud-viewer-approve') {
+    // Every door reaches this gate, including same-user shell clients of vault.sock. A silent
+    // protector is not a person's approval, even when the caller forges a loopback Origin.
+    if (!hasPresence(o.vault)) return refused('no-presence', vaultLang() === 'pt'
+      ? 'Ative o Windows Hello, Touch ID ou uma passkey no cofre para aprovar dispositivos.'
+      : 'Turn on Windows Hello, Touch ID or a passkey in the vault to approve devices.')
   }
   if (action === 'extend-open') {
     if ((ctx.loopback || fromSocket(ctx)) && !hasPresence(o.vault)) return noPresenceRefusal()

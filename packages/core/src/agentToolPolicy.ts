@@ -176,6 +176,10 @@ export const AGENT_TOOL_NAMES = [
   // NAVEGADOR S3 — the padlock
   'agentistics_browser_wait_unlock',
   'agentistics_browser_lock',
+  // Remote viewers (3) — V1V.7, E12: who may reach this computer through the tunnel
+  'agentistics_remote_viewers',
+  'agentistics_remote_viewer_revoke',
+  'agentistics_remote_viewer_pair',
 ] as const
 
 export type AgentToolName = (typeof AGENT_TOOL_NAMES)[number]
@@ -491,6 +495,19 @@ export const AGENT_TOOL_POLICY: Record<AgentToolName, AgentToolPolicy> = {
     ...TASKS, risk: 'W', routes: ['POST /api/browser/lock'],
     reason: "the PERSON's padlock on a session's browser; the server refuses it from inside any session (session_cannot_unlock), so a session can never free or take back its own browser",
   },
+  // ------------------------------------------------------------------ Remote viewers (V1V.7, E12)
+  agentistics_remote_viewers: {
+    ...TASKS, risk: 'R', routes: ['GET /api/remote-viewers'],
+    reason: 'reads which viewers and machines this computer trusts and the open pairings: ids, labels, fingerprints; never a key',
+  },
+  agentistics_remote_viewer_revoke: {
+    ...TASKS, risk: 'W', routes: ['POST /api/remote-viewers/revoke'],
+    reason: 'removes a viewer: it only NARROWS who reaches this computer; approving it again is the person\'s own pairing',
+  },
+  agentistics_remote_viewer_pair: {
+    ...TASKS, risk: 'W', routes: ['POST /api/remote-viewers/pair', 'POST /api/remote-viewers/pair/reveal', 'POST /api/remote-viewers/pair/cancel', 'GET /api/remote-viewers/pending', 'POST /api/remote-viewers/pending/offer', 'POST /api/remote-viewers/pending/reveal'],
+    reason: 'opens, checks or drops a pairing held in memory for 10 minutes (also one carried by the Cloud: it answers the device\'s nonce and reads its reveal); it approves nothing — the confirm is a NEVER route, the person\'s own',
+  },
   // ------------------------------------------------------------------ Experimental flows (read-only host operations)
   agentistics_flow_run: { ...DATA, capability: 'localShell', host: true, risk: 'R', routes: ['POST /api/flows/run'], reason: 'runs only the built-in deterministic flow gates; it deletes nothing' },
   agentistics_flow_status: { ...DATA, capability: 'localShell', host: true, risk: 'R', routes: ['GET /api/flows/status/:runId'], reason: 'reads a durable deterministic flow run' },
@@ -544,6 +561,9 @@ export const NEVER_ROUTES: readonly NeverRoute[] = [
   { prefix: '/api/backup/restore', reason: 'overwrites history' },
   // CHAT.AUDIO-R2 (owner's voice messages): the browser's fallback transcriber.
   { prefix: '/api/fleet/transcribe', capability: 'localShell', reason: 'starts a local speech model (GBs of RAM, minutes of CPU) on the host; only the person\'s own chat asks for it' },
+  // V1V.7 (E12, tunnel contract §5 step 4): "the person confirms on T". An agent may start a pairing; approving
+  // a device to reach this computer from afar is the person's — the six digits on the OTHER device plus the vault.
+  { prefix: '/api/remote-viewers/pair/confirm', reason: 'approving a device to reach this computer from afar is the person\'s own gesture (six digits on the other device + the vault)' },
 ]
 
 /**

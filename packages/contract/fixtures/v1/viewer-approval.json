@@ -1,0 +1,376 @@
+{
+  "contract": "1.25.0",
+  "kind": "viewer-approval",
+  "description": "Viewer approval over the Cloud (02-tunnel.md §5, tunnel 1.4.0, machine HTTP 1.25.0): the SAS vector, the confirmation code (E12.MITM) with the malicious-offer case, one exchange of each machine route and the browser steps, and the plaintexts inside the envelopes. Every key here is X25519 from SHA-256 of \"agentistics/test-vectors/viewer-approval/<label>\" and every nonce is the first 16 bytes of such a hash: test vectors, not secrets. The envelopes are well-formed envelope-crypto v2 HEADERS around placeholder bytes: the Cloud never opens one, so they only show what it checks (sender, sender key, recipient, instanceId) and what it relays byte for byte.",
+  "sas": {
+    "label": "agentistics-sas-v1",
+    "rule": "uint32be(sha256(label ‖ pubV ‖ pubT ‖ nV ‖ nT ‖ context)[0..4]) mod 10^6, six digits; keys = raw SPKI DER (the base64 decoded), nonces = the 16 raw bytes, context = the UTF-8 bytes of JSON [kind, id, userId] of the candidate (tunnel 1.3, V1V.7 r2). noContext is the formula without it: not this.",
+    "pubV": "MCowBQYDK2VuAyEAAslOV6Cx1F7Nq8s+YxiX69fgHtiD5V30oagQeF0M8hQ=",
+    "pubT": "MCowBQYDK2VuAyEAdyepRk+tueLKHWz87R8pB9SSLZT/CWunkrqrpDkq6gQ=",
+    "nV": "w4bI317F1Q+zsLsGSWyr1Q==",
+    "nT": "Xxepi3Nl//7ppPXOl1Gmuw==",
+    "commitment": "79e6fe34c3292a8448204d6de8aa4b3f15ddc843999f365e9022f79f88e3c458",
+    "candidate": {
+      "kind": "viewer",
+      "id": "viewer_example",
+      "userId": "user_example"
+    },
+    "context": "[\"viewer\",\"viewer_example\",\"user_example\"]",
+    "sas": "436977",
+    "notThis": {
+      "keysSwapped": "773742",
+      "noncesSwapped": "070847",
+      "otherPerson": "321269",
+      "noContext": "124091"
+    }
+  },
+  "confirm": {
+    "label": "agentistics-sas-confirm-v1",
+    "rule": "tunnel 1.4 §5 step 4 / §5.5 (E12.MITM): the confirmation code T shows ONLY after the person typed the candidate's six digits on T with their presence, typed by the person on the candidate. Same bytes as `sas` (pubV, pubT, nV, nT, context of `sas.candidate`), label `agentistics-sas-confirm-v1`. Never sent by anyone. The candidate trusts the offer's pubT, and opens viewer.pins sealed by it, only once the typed code equals this.",
+    "confirm": "791212",
+    "maliciousOffer": {
+      "description": "A Cloud that plays T toward V: the offer carries the Cloud's own key and nonce (pubT, nT below) under the real machine's id and label, and viewer.pins sealed with that key. V computes sasOnV and expects confirmOnV; the real T has no confirmed attempt (or the one it has gives `confirm` above), so no real screen ever shows confirmOnV: V must not open those pins nor show itself approved. Keys from \"cloud-in-the-middle\", nonce from \"nonce-cloud-in-the-middle\".",
+      "pubT": "MCowBQYDK2VuAyEACWFyhjppj3I1EjunExaYxne8oC26gd33msXgOqSRMGQ=",
+      "nT": "SiZRQ+ok7RLJ5RI0vYwFGA==",
+      "sasOnV": "710298",
+      "confirmOnV": "161179"
+    },
+    "notThis": {
+      "sasItself": "436977",
+      "keysSwapped": "811712",
+      "otherPerson": "378630",
+      "maliciousOffer": "161179"
+    }
+  },
+  "browser": {
+    "register": {
+      "method": "POST",
+      "path": "/v1/me/viewers",
+      "request": {
+        "publicKey": "MCowBQYDK2VuAyEAAslOV6Cx1F7Nq8s+YxiX69fgHtiD5V30oagQeF0M8hQ=",
+        "label": "phone",
+        "commitment": "79e6fe34c3292a8448204d6de8aa4b3f15ddc843999f365e9022f79f88e3c458"
+      },
+      "response": {
+        "id": "viewer_example",
+        "status": "pending",
+        "attempt": "attempt0example0000000"
+      }
+    },
+    "restart": {
+      "method": "PUT",
+      "path": "/v1/me/viewers/viewer_example/pairing",
+      "request": {
+        "commitment": "79e6fe34c3292a8448204d6de8aa4b3f15ddc843999f365e9022f79f88e3c458"
+      }
+    },
+    "poll": {
+      "method": "GET",
+      "path": "/v1/me/viewers/viewer_example/pairing",
+      "response": {
+        "viewerId": "viewer_example",
+        "attempt": "attempt0example0000000",
+        "commitment": "79e6fe34c3292a8448204d6de8aa4b3f15ddc843999f365e9022f79f88e3c458",
+        "startedAt": "2026-12-12T10:00:00.000Z",
+        "expiresAt": "2026-12-12T10:10:00.000Z",
+        "approver": {
+          "kind": "machine",
+          "id": "machine_t_example",
+          "publicKey": "MCowBQYDK2VuAyEAdyepRk+tueLKHWz87R8pB9SSLZT/CWunkrqrpDkq6gQ=",
+          "label": "laptop"
+        },
+        "nonceT": "Xxepi3Nl//7ppPXOl1Gmuw==",
+        "nonceV": null
+      }
+    },
+    "reveal": {
+      "method": "POST",
+      "path": "/v1/me/viewers/viewer_example/pairing/reveal",
+      "request": {
+        "attempt": "attempt0example0000000",
+        "nonce": "w4bI317F1Q+zsLsGSWyr1Q=="
+      },
+      "response": {
+        "viewerId": "viewer_example",
+        "attempt": "attempt0example0000000",
+        "commitment": "79e6fe34c3292a8448204d6de8aa4b3f15ddc843999f365e9022f79f88e3c458",
+        "startedAt": "2026-12-12T10:00:00.000Z",
+        "expiresAt": "2026-12-12T10:10:00.000Z",
+        "approver": {
+          "kind": "machine",
+          "id": "machine_t_example",
+          "publicKey": "MCowBQYDK2VuAyEAdyepRk+tueLKHWz87R8pB9SSLZT/CWunkrqrpDkq6gQ=",
+          "label": "laptop"
+        },
+        "nonceT": "Xxepi3Nl//7ppPXOl1Gmuw==",
+        "nonceV": "w4bI317F1Q+zsLsGSWyr1Q=="
+      }
+    },
+    "offerFromAnApprovedBrowser": {
+      "method": "POST",
+      "path": "/v1/me/viewers/viewer_example/pairing/offer",
+      "request": {
+        "approverViewerId": "viewer_approved_example",
+        "attempt": "attempt0example0000000",
+        "nonce": "Xxepi3Nl//7ppPXOl1Gmuw=="
+      }
+    },
+    "postFromAnApprovedBrowser": {
+      "method": "POST",
+      "path": "/v1/me/mailbox",
+      "request": {
+        "from": "viewer_approved_example",
+        "items": [
+          "… as the machine post, sender = that viewer"
+        ]
+      },
+      "stepUp": true
+    },
+    "readPins": {
+      "method": "GET",
+      "path": "/v1/me/viewers/viewer_example/mailbox"
+    },
+    "ackPins": {
+      "method": "POST",
+      "path": "/v1/me/viewers/viewer_example/mailbox/ack",
+      "request": {
+        "ids": [
+          "m_pins_example"
+        ]
+      }
+    },
+    "cancel": {
+      "method": "DELETE",
+      "path": "/v1/me/viewers/viewer_example/pairing?attempt=attempt0example0000000"
+    }
+  },
+  "machine": {
+    "list": {
+      "method": "GET",
+      "path": "/v1/machine/viewers",
+      "response": {
+        "userId": "user_example",
+        "viewers": [
+          {
+            "viewerId": "viewer_example",
+            "label": "phone",
+            "publicKey": "MCowBQYDK2VuAyEAAslOV6Cx1F7Nq8s+YxiX69fgHtiD5V30oagQeF0M8hQ=",
+            "fingerprint": "fbdd d017 8144 1097 6e2c 7758 a9cf 9eeb",
+            "status": "pending",
+            "createdAt": "2026-12-12T10:00:00.000Z",
+            "pairing": {
+              "viewerId": "viewer_example",
+              "attempt": "attempt0example0000000",
+              "commitment": "79e6fe34c3292a8448204d6de8aa4b3f15ddc843999f365e9022f79f88e3c458",
+              "startedAt": "2026-12-12T10:00:00.000Z",
+              "expiresAt": "2026-12-12T10:10:00.000Z",
+              "approver": null,
+              "nonceT": null,
+              "nonceV": null
+            }
+          }
+        ],
+        "machines": [
+          {
+            "machineId": "machine_t_example",
+            "name": "laptop",
+            "envelopeKey": "MCowBQYDK2VuAyEAdyepRk+tueLKHWz87R8pB9SSLZT/CWunkrqrpDkq6gQ=",
+            "envelopeFingerprint": "c2f4 3816 d4b3 7c7f 0004 332e 5b2e 0855",
+            "remoteAccess": true
+          },
+          {
+            "machineId": "machine_2_example",
+            "name": "desktop",
+            "envelopeKey": "MCowBQYDK2VuAyEACsAxsP0MnaWvRLP+h71VB9GchNtG1XHPIJPGPJrMwCg=",
+            "envelopeFingerprint": "f719 a0c0 1ae7 1be0 310c fbdf 49cd 9307",
+            "remoteAccess": true
+          }
+        ]
+      }
+    },
+    "offer": {
+      "method": "POST",
+      "path": "/v1/machine/viewers/viewer_example/pairing/offer",
+      "request": {
+        "attempt": "attempt0example0000000",
+        "nonce": "Xxepi3Nl//7ppPXOl1Gmuw=="
+      },
+      "response": {
+        "viewerId": "viewer_example",
+        "attempt": "attempt0example0000000",
+        "commitment": "79e6fe34c3292a8448204d6de8aa4b3f15ddc843999f365e9022f79f88e3c458",
+        "startedAt": "2026-12-12T10:00:00.000Z",
+        "expiresAt": "2026-12-12T10:10:00.000Z",
+        "approver": {
+          "kind": "machine",
+          "id": "machine_t_example",
+          "publicKey": "MCowBQYDK2VuAyEAdyepRk+tueLKHWz87R8pB9SSLZT/CWunkrqrpDkq6gQ=",
+          "label": "laptop"
+        },
+        "nonceT": "Xxepi3Nl//7ppPXOl1Gmuw==",
+        "nonceV": null
+      }
+    },
+    "afterReveal": {
+      "method": "GET",
+      "path": "/v1/machine/viewers",
+      "note": "the same list; the viewer's pairing now carries nonceV"
+    },
+    "failed": {
+      "method": "DELETE",
+      "path": "/v1/machine/viewers/viewer_example/pairing?attempt=attempt0example0000000",
+      "status": 204
+    },
+    "post": {
+      "method": "POST",
+      "path": "/v1/machine/mailbox",
+      "request": {
+        "items": [
+          {
+            "to": {
+              "kind": "machine",
+              "id": "machine_2_example"
+            },
+            "t": "viewer.approve",
+            "subject": "viewer_example",
+            "envelope": {
+              "v": 2,
+              "senderMachineId": "machine_t_example",
+              "recipientMachineId": "machine_2_example",
+              "senderPublicKey": "MCowBQYDK2VuAyEAdyepRk+tueLKHWz87R8pB9SSLZT/CWunkrqrpDkq6gQ=",
+              "ephemeralPublicKey": "MCowBQYDK2VuAyEAHgARov7DyP8rC1KCfNNAbJMshxuUyZa+T4eyXZ3Qfhw=",
+              "instanceId": "agentistics-cloud:ws_example",
+              "iv": "9wWHbVSOKC2ZnHAb",
+              "ciphertext": "Vc9Roac5p7GYdxlz9LreHB1Dg/QKpD59MIzR+qFbLmk1PT2pqodEew+y02qwfkaU",
+              "tag": "RySa05e/WUIepnwlI2f4CA==",
+              "createdAt": "2026-12-12T10:02:00.000Z"
+            }
+          },
+          {
+            "to": {
+              "kind": "viewer",
+              "id": "viewer_example"
+            },
+            "t": "viewer.pins",
+            "subject": "viewer_example",
+            "envelope": {
+              "v": 2,
+              "senderMachineId": "machine_t_example",
+              "recipientMachineId": "viewer_example",
+              "senderPublicKey": "MCowBQYDK2VuAyEAdyepRk+tueLKHWz87R8pB9SSLZT/CWunkrqrpDkq6gQ=",
+              "ephemeralPublicKey": "MCowBQYDK2VuAyEAlBiu04hnP5/pwnzqmhpIUTxbj5lK69iGNdsOgpfLS0c=",
+              "instanceId": "agentistics-cloud:ws_example",
+              "iv": "0Gv119Ab9CF5KvHV",
+              "ciphertext": "PhQi3WVBTuzyo9z6y9cKfW8rGzyS7OXVVQ3PeCNaCPVJcOoyhDfB1NCUKDY/9/yj",
+              "tag": "bmBlnTgP9xsPzZpbkVrtoA==",
+              "createdAt": "2026-12-12T10:02:00.000Z"
+            }
+          }
+        ]
+      },
+      "response": {
+        "accepted": 2,
+        "duplicates": 0
+      },
+      "replayResponse": {
+        "accepted": 0,
+        "duplicates": 2
+      }
+    },
+    "read": {
+      "method": "GET",
+      "path": "/v1/machine/mailbox",
+      "as": "machine_2_example",
+      "response": {
+        "items": [
+          {
+            "id": "m_approve_example",
+            "from": {
+              "kind": "machine",
+              "id": "machine_t_example"
+            },
+            "t": "viewer.approve",
+            "subject": "viewer_example",
+            "envelope": {
+              "v": 2,
+              "senderMachineId": "machine_t_example",
+              "recipientMachineId": "machine_2_example",
+              "senderPublicKey": "MCowBQYDK2VuAyEAdyepRk+tueLKHWz87R8pB9SSLZT/CWunkrqrpDkq6gQ=",
+              "ephemeralPublicKey": "MCowBQYDK2VuAyEAHgARov7DyP8rC1KCfNNAbJMshxuUyZa+T4eyXZ3Qfhw=",
+              "instanceId": "agentistics-cloud:ws_example",
+              "iv": "9wWHbVSOKC2ZnHAb",
+              "ciphertext": "Vc9Roac5p7GYdxlz9LreHB1Dg/QKpD59MIzR+qFbLmk1PT2pqodEew+y02qwfkaU",
+              "tag": "RySa05e/WUIepnwlI2f4CA==",
+              "createdAt": "2026-12-12T10:02:00.000Z"
+            },
+            "createdAt": "2026-12-12T10:02:01.000Z"
+          }
+        ],
+        "more": false
+      }
+    },
+    "ack": {
+      "method": "POST",
+      "path": "/v1/machine/mailbox/ack",
+      "as": "machine_2_example",
+      "request": {
+        "ids": [
+          "m_approve_example"
+        ]
+      },
+      "response": {
+        "removed": 1
+      }
+    }
+  },
+  "plaintexts": {
+    "viewer.approve": {
+      "t": "viewer.approve",
+      "viewerId": "viewer_example",
+      "userId": "user_example",
+      "envelopeKey": "MCowBQYDK2VuAyEAAslOV6Cx1F7Nq8s+YxiX69fgHtiD5V30oagQeF0M8hQ=",
+      "at": "2026-12-12T10:02:00.000Z",
+      "label": "phone"
+    },
+    "viewer.revoke": {
+      "t": "viewer.revoke",
+      "viewerId": "viewer_example",
+      "userId": "user_example",
+      "at": "2026-12-13T08:00:00.000Z"
+    },
+    "viewer.pins": {
+      "t": "viewer.pins",
+      "viewerId": "viewer_example",
+      "userId": "user_example",
+      "machines": [
+        {
+          "machineId": "machine_t_example",
+          "envelopeKey": "MCowBQYDK2VuAyEAdyepRk+tueLKHWz87R8pB9SSLZT/CWunkrqrpDkq6gQ=",
+          "label": "laptop"
+        },
+        {
+          "machineId": "machine_2_example",
+          "envelopeKey": "MCowBQYDK2VuAyEACsAxsP0MnaWvRLP+h71VB9GchNtG1XHPIJPGPJrMwCg=",
+          "label": "desktop"
+        }
+      ],
+      "at": "2026-12-12T10:02:00.000Z"
+    }
+  },
+  "refusals": {
+    "not_offered": "V reveals before any T answered (409)",
+    "pairing_taken": "a second device answers the same attempt (409)",
+    "attempt_changed": "a step names an attempt that is no longer the live one (409)",
+    "no_pairing": "no live attempt (none, ended, or older than pairingTtlS) (409; 404 on DELETE and GET)",
+    "revealed": "V reveals twice (409)",
+    "commitment_mismatch": "sha256(nV) is not cV: the attempt ends and pairing_failed is audited (409)",
+    "pairing_incomplete": "approve/pins about a pending viewer from a device that did not answer its attempt, or before the reveal (409)",
+    "envelope_mismatch": "the envelope header does not name this sender, its key, the recipient or this workspace (400)",
+    "unsupported_type": "backupkey.share: named by §5, not carried in 1.x (400)",
+    "recipient_not_found": "the recipient is not a live device of the same person (404)",
+    "viewer_not_found": "the subject is not a viewer of the same person (404)",
+    "viewer_revoked": "approve/pins about a revoked viewer (409)",
+    "mailbox_full": "the recipient already holds maxHeldPerRecipient items (409)",
+    "flow_disabled": "the machine has remoteAccess off (403); its mailbox still reads"
+  }
+}
