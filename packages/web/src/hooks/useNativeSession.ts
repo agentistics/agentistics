@@ -40,7 +40,7 @@ export interface NativeSession {
   /** `null` while the first window read is in flight; a sentence when it failed (not found, …). */
   loadError: string | null
   /** UI follow-up 3: `attachments` are uploads already in the chat attachment store (stored names). */
-  send: (text: string, attachments?: readonly NativeUpload[]) => Promise<boolean>
+  send: (text: string, attachments?: readonly NativeUpload[], savedClientRef?: string) => Promise<boolean>
   answer: (questionId: string, a: { choice?: number; text?: string }) => Promise<void>
   stop: () => Promise<void>
   /** H24: switch the model for the next runs; `null` when done, else the engine's sentence. */
@@ -129,8 +129,8 @@ export function useNativeSession(id: string, lang: 'pt' | 'en'): NativeSession {
     }
   }, [id, scheduleRefresh])
 
-  const send = useCallback(async (text: string, attachments: readonly NativeUpload[] = []): Promise<boolean> => {
-    const clientRef = `web-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  const send = useCallback(async (text: string, attachments: readonly NativeUpload[] = [], savedClientRef?: string): Promise<boolean> => {
+    const clientRef = savedClientRef ?? `web-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
     dispatch({
       type: 'sent', clientRef, text,
       ...(attachments.length ? { attachments: attachments.map(a => ({ url: uploadPreviewUrl(a.name), mediaType: a.mediaType, name: a.name })) } : {}),

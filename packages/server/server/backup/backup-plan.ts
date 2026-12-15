@@ -537,6 +537,17 @@ const RUNTIME: ExcludeRule[] = [
     why: 'The producer heartbeat — a pid on a machine that is gone.',
   },
   {
+    pattern: '.agentistics/prompt-outbox', match: 'prefix', reason: 'runtime',
+    why: 'Delivery receipts for prompts typed into sessions running on THIS machine, pruned within '
+      + 'days. Restored elsewhere, a pending receipt would re-send a stale prompt to a session that '
+      + 'does not exist there.',
+  },
+  {
+    pattern: '.agentistics/diagnostics', match: 'prefix', reason: 'runtime',
+    why: 'Rolling per-minute resource samples (memory, disk, pids) of the local server, capped at '
+      + '256 KB. They describe a machine, not the person\'s work, and mean nothing on another one.',
+  },
+  {
     pattern: '.claude/daemon', match: 'prefix', reason: 'runtime',
     why: 'The daemon dispatch queue, roster and attach journal — all keyed to pids and sockets on '
       + 'THIS machine. `control.key` under this same directory is additionally caught by the `.key` '

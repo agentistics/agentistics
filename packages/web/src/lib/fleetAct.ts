@@ -21,6 +21,8 @@
 
 export interface FleetActResult {
   ok: boolean
+  delivery?: 'queued' | 'unconfirmed' | 'confirmed' | 'blocked'
+  messageId?: string
   /** Already localized by the machine that ran the verb. Never composed here. */
   message: string
   /** The session a verb CREATED, when it created one. */
@@ -65,6 +67,8 @@ export function parseActResult(json: unknown, lang: 'pt' | 'en'): FleetActResult
       ? { kind: 'connect-provider' as const, harness: act.harness }
       : undefined
   return {
+    ...(['queued', 'unconfirmed', 'confirmed', 'blocked'].includes(String(o.delivery)) ? { delivery: o.delivery as FleetActResult['delivery'] } : {}),
+    ...(typeof o.messageId === 'string' ? { messageId: o.messageId } : {}),
     ok: o.ok === true, message, ...(id ? { id } : {}), ...(o.confirm === true ? { confirm: true } : {}), ...(failure ? { failure } : {}), ...(action ? { action } : {}),
     ...(o.ok !== true && o.memoryBudget === true ? { memoryBudget: true as const } : {}),
     ...(o.ok !== true && o.held === true ? { held: true as const } : {}),
@@ -124,6 +128,17 @@ export async function confirmSendLanded(
     try { if (await check()) return true } catch { /* not seen yet */ }
   }
   return false
+}
+
+/**
+ * A prompt that carries a message ID and could not get an answer is NEVER settled by looking for an old
+ * identical text in the conversation (that could "confirm" a new message with last week's). It stays
+ * queued under the same ID and the durable endpoint settles it on the retry. The composer's one status
+ * line words it, so no sentence is carried here.
+ */
+export function durablePromptFailure(req: { action: string; text?: string; messageId?: string }): FleetActResult | null {
+  if (req.action !== 'prompt' || !req.text || !req.messageId) return null
+  return { ok: false, delivery: 'queued', messageId: req.messageId, message: '' }
 }
 
 /** Calm, accurate wording for a send nobody could confirm — the composer offers Retry beside it. */

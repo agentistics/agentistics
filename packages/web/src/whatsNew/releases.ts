@@ -42,6 +42,22 @@ export const RELEASES: Record<string, ReleaseNotes> = {
       },
     ],
   },
+  '2.262.2': {
+    features: [],
+    fixes: [{
+      pt: 'Uma mensagem que você envia fica guardada até a sessão confirmar que recebeu, e não se perde se o programa ou o computador cair.',
+      en: 'A message you send is kept until the session confirms it, and is not lost if the app or the computer goes down.',
+    }, {
+      pt: 'Cada mensagem ainda não entregue mostra um só estado: na fila, aguardando confirmação ou ainda não enviada, com um botão para reenviar.',
+      en: 'Each message not yet delivered shows a single state: queued, awaiting confirmation or not sent yet, with one button to resend.',
+    }, {
+      pt: 'Com pouca memória, o trabalho de fundo espera um pouco em vez de pesar ainda mais na máquina.',
+      en: 'When memory runs low, background work waits a little instead of loading the machine even more.',
+    }, {
+      pt: 'Pedir ajuda (--help) a um fluxo no terminal agora só mostra a ajuda e não executa nada.',
+      en: 'Asking a flow for help (--help) in the terminal now only prints the help and runs nothing.',
+    }],
+  },
   '2.262.1': {
     features: [],
     fixes: [{

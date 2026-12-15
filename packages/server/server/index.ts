@@ -5265,6 +5265,15 @@ void import('./server-ports').then(m => m.recordServerPorts(AGENTISTICS_DATA_DIR
 }
 setTimeout(() => scheduleBackfillCheck(true), 120_000).unref()
 setInterval(() => scheduleBackfillCheck(), 30 * 60_000).unref()
+
+// Never replay approvals, attempted pane writes, or ended sessions. Re-check current chat policy every pass.
+setInterval(() => {
+  if (!CAPS.localChat) return
+  void readPreferences().then(p => {
+    if (chatAllowed(CAPS.localChat, p.chatEnabled)) return import('./sessions/fleet-web').then(m => m.drainPromptOutbox(CAPS.localShell))
+  }).catch(() => {})
+}, 15_000).unref()
+void import('./resources/rebuild-pressure').then(m => m.startResourceDiagnostics()).catch(() => {})
 // Agentask thread replies QUEUED for a session that was not running (or sat on a dialog) are typed
 // in once it can take a prompt — a reopen, a dialog answered. Never where the profile denies host power. One book read per tick when nothing is queued;
 // the fleet is read only when something is. See `task-threads.ts`.
