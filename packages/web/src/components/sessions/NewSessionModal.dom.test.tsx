@@ -18,6 +18,7 @@ let rememberLastChoice: typeof import('../../lib/lastSessionChoice').rememberLas
 const realFetch = globalThis.fetch
 let userPrefs: Record<string, unknown> = {}
 let runOnEnabled = false
+let cloudLinked = false
 const runOnPosts: { url: string; body: Record<string, unknown> }[] = []
 
 const CLAUDE = {
@@ -47,7 +48,7 @@ beforeAll(async () => {
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input)
     if (init?.method === 'POST') runOnPosts.push({ url, body: JSON.parse(String(init.body ?? '{}')) })
-    if (url === '/api/cloud/status') return Response.json({ connected: runOnEnabled, remote: false, computers: [
+    if (url === '/api/cloud/status') return Response.json({ connected: cloudLinked, remote: false, computers: [
       { id: 'origin', name: 'This computer', thisMachine: true }, { id: 'target', name: 'Laptop', thisMachine: false },
     ] })
     if (url === '/api/cloud/remote-sessions') return Response.json({ on: runOnEnabled })
@@ -80,6 +81,7 @@ afterAll(async () => {
 })
 beforeEach(async () => {
   runOnEnabled = false
+  cloudLinked = false
   runOnPosts.length = 0
   ;(await import('../../lib/newSessionWizardStore')).clearWizard()
   userPrefs = { newSessionDefaultModels: {} }
@@ -103,6 +105,7 @@ async function open(lang: 'pt' | 'en' = 'pt'): Promise<{ root: ReturnType<typeof
 
 for (const lang of ['pt', 'en'] as const) test(`Run on uses shared wizard pieces and only posts an intent (${lang})`, async () => {
   runOnEnabled = true
+  cloudLinked = true
   const { root, host } = await open(lang)
   const find = (label: string) => Array.from(host.querySelectorAll('button')).find(b => b.textContent === label)!
   try {
@@ -127,7 +130,9 @@ for (const lang of ['pt', 'en'] as const) test(`Run on uses shared wizard pieces
   } finally { await act(async () => root.unmount()) }
 })
 
-test('Run on is hidden unless Cloud is linked and the remote switch is on', async () => {
+for (const [linked, enabled] of [[false, false], [true, false], [false, true]]) test(`Run on is hidden with linked=${linked}, switch=${enabled}`, async () => {
+  cloudLinked = linked!
+  runOnEnabled = enabled!
   const { root, host } = await open()
   try { expect(host.textContent).not.toContain('Rodar em…') }
   finally { await act(async () => root.unmount()) }

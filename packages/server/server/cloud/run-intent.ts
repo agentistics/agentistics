@@ -83,6 +83,8 @@ export async function initiateRunIntent(input: { machine: string; harness: strin
   if (!(await ports.enabled())) return { ok: false as const, code: 'unlinked' as const }
   const status = await ports.ask({ op: 'cloud-status' })
   if (!status?.ok || status.connected !== true || typeof status.cloudUrl !== 'string') return { ok: false as const, code: 'unlinked' as const }
+  const cloudUrl = normalizeCloudUrl(status.cloudUrl)
+  if (!cloudUrl) return { ok: false as const, code: 'unlinked' as const }
   const account = await ports.ask({ op: 'cloud-account' })
   const list = (account?.computers as { computers?: unknown } | undefined)?.computers
   if (!account?.ok || !Array.isArray(list)) return { ok: false as const, code: 'failed' as const }
@@ -91,7 +93,7 @@ export async function initiateRunIntent(input: { machine: string; harness: strin
     .map(m => ({ id: m.id, name: m.name, thisMachine: m.thisMachine === true || m.id === own }))
   const target = resolveRunMachine(machines, input.machine)
   if (target.kind !== 'one') return { ok: false as const, code: target.kind, machines: target.machines }
-  const intent = makeRunIntent(status.cloudUrl, target.machine.id, input.harness, input.projectId, input.mode)
+  const intent = makeRunIntent(cloudUrl, target.machine.id, input.harness, input.projectId, input.mode)
   const reply = await ports.ask({ op: 'cloud-run-intent', intent: intent.body })
   if (!reply?.ok || reply.connected === false) return { ok: false as const, code: 'failed' as const }
   return { ok: true as const, link: intent.link }
