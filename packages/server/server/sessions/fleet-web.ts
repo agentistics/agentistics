@@ -1,4 +1,8 @@
 import { readPreferences, updatePreferences } from '../preferences'
+import { join } from 'node:path'
+import { AGENTISTICS_DATA_DIR } from '../config'
+import { promptEligibility } from './prompt-eligibility'
+import { createPromptOutbox, type DeliveryState } from './prompt-outbox'
 import { normalizeHandoffConfig, handoffCut } from '@agentistics/core'
 /**
  * fleet-web.ts — the WEB dashboard's window onto the session fleet.
@@ -129,6 +133,8 @@ export interface FleetPayload {
 
 export interface FleetActionResponse {
   ok: boolean
+  delivery?: DeliveryState
+  messageId?: string
   /** Already localized, and always present: a refusal that says nothing is a broken control. */
   message: string
   /**
@@ -767,7 +773,18 @@ export async function runFleetAction(
   access: { localShell?: boolean } = {},
 ): Promise<FleetActionResponse> {
   try {
-    const out = await runFleetActionOnce(lang, req, sent, access)
+    const ownerComposer = req.messageId && (await import('../flows/owner-message')).isOwnerComposerRequest(req)
+    const out = req.action === 'prompt' && req.messageId && ownerComposer && !sent.from && !req.handoff && !req.packAnswer
+      ? await promptOutbox.submit(req, lang, access.localShell !== false,
+        async explicit => {
+          // Never let a replay invoke promptSession's ended-row resume or answer a dialog.
+          const host = await hostFor(lang)
+          const row = (await host.sessions?.())?.sessions.find(r => r.id === req.id)
+          return promptEligibility({ external: isExternalRowId(req.id), explicit, row, running: sessionRunning,
+            conversationId: row ? conversationOfRow(row) : '' })
+        },
+        () => runFleetActionOnce(lang, req, sent, access, true))
+      : await runFleetActionOnce(lang, req, sent, access)
     if (!out || typeof out.ok !== 'boolean') throw new Error('Session action returned no result')
     // Every verb that worked changed something a row shows (a state, a label, a dialog that closed).
     if (out.ok) kickFleet(req.id)
@@ -777,11 +794,39 @@ export async function runFleetAction(
   }
 }
 
+const promptOutbox = createPromptOutbox(join(AGENTISTICS_DATA_DIR, 'prompt-outbox'))
+const restoredPromptProjections = new Set<string>()
+/** Rebuild the display queue from durable ACK records after a restart or a failed projection write. */
+export async function restorePromptOutboxProjection(ids: readonly string[], conversationId: string): Promise<void> {
+  try { await promptOutbox.learnConversation(ids, conversationId) } catch { /* recovery bytes remain untouched */ }
+  for (const entry of promptOutbox.confirmedFor(ids, conversationId, id => restoredPromptProjections.has(`${id}:${conversationId}`))) {
+    const key = `${entry.messageId}:${conversationId}`
+    const req = entry.request!
+    recordPrompt(conversationId || req.id, req.text!, entry.confirmedAt ?? entry.at, req.packs)
+    restoredPromptProjections.add(key)
+  }
+}
+let drainingPrompts = false
+/** Only never-attempted messages may drain automatically. The route's current policy is checked by the caller. */
+export async function drainPromptOutbox(localShell: boolean): Promise<void> {
+  if (drainingPrompts) return
+  drainingPrompts = true
+  try {
+    const work = Promise.allSettled(promptOutbox.queued().map(async entry => {
+      if ((await readPreferences()).chatEnabled === false || (entry.localShell && !localShell)) return
+      await runFleetAction(entry.lang, entry.request!, {}, { localShell: entry.localShell && localShell })
+    }))
+    // A hung pane must not hold every other row's recovery pass. Active IDs still join the same job.
+    await withDeadline(work, 5000, () => {})
+  } finally { drainingPrompts = false }
+}
+
 async function runFleetActionOnce(
   lang: CliLang,
   req: FleetActionRequest,
   origin: PromptOrigin,
   access: { localShell?: boolean },
+  sameSessionOnly = false,
 ): Promise<FleetActionResponse> {
   const s = controlStrings(lang)
   const host = await hostFor(lang)
@@ -873,7 +918,7 @@ async function runFleetActionOnce(
         try { (await import('./last-message')).noteMessageTo(req.id, sentAtMs, origin) } catch { /* a view, never the record */ }
         await recordComposerMessage(req.id, text)
         if (taskNote || packLine) await recordComposerMessage(req.id, deliveredText)
-        void (async () => {
+        const project = async () => {
           try {
             const row = (await host.sessions?.())?.sessions.find(r => r.id === req.id || r.conversationId === req.id)
             const conv = row ? conversationOfRow(row) : ''
@@ -891,12 +936,21 @@ async function runFleetActionOnce(
           } catch { /* the message went; the queue is a view of it, not the record */ }
           const { wakeChat } = await import('./chat-stream')
           wakeChat(req.id)
-        })()
+        }
+        if (req.messageId) await project()
+        else void project()
       }
       // THE RESPONSE IS NOT HELD FOR A SLOW PANE. `promptSession` is a chain of tmux spawns under
       // the pane's write lock; past `PROMPT_ACK_MS` the keys are in flight, so the browser is told
       // the message was accepted and a LATE failure is raised as a notification instead.
-      const raced = await withDeadline(host.promptSession(req.id, deliveredText, access), PROMPT_ACK_MS, late => {
+      const delivery = host.promptSession(req.id, deliveredText, { ...access, ...(sameSessionOnly ? { sameSessionOnly: true } : {}) })
+      // Durable clients keep the record until the host ACK, even if HTTP disconnects meanwhile.
+      if (req.messageId) {
+        const out = await delivery
+        if (out.ok) await record()
+        return out.ok && ownerNote ? { ...out, message: ownerNote } : out
+      }
+      const raced = await withDeadline(delivery, PROMPT_ACK_MS, late => {
         if ('value' in late && late.value.ok) { void record(); return }
         const message = 'value' in late ? late.value.message : (lang === 'pt' ? 'A mensagem não foi entregue.' : 'The message was not delivered.')
         void import('../sse').then(m => m.broadcastNotification({ type: 'error', title: 'Message not delivered', message })).catch(() => {})

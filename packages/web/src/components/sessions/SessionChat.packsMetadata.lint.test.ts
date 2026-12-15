@@ -12,7 +12,8 @@ const source = stripComments(readFileSync(join(import.meta.dir, 'SessionChat.tsx
 
 describe('SessionChat sends the chosen packs as metadata', () => {
   test('the prompt goes through promptActRequest with the typed text and the kept chips', () => {
-    expect(source).toContain('await act(promptActRequest(session.id, full, taskRequest, sentPacks))')
+    expect(source).toContain('delivery.prepare(promptActRequest(session.id, full, taskRequest, sentPacks))')
+    expect(source).toContain('await act(outgoing!)')
   })
   test('no hand-built prompt act carries the chips', () => {
     expect(source).not.toMatch(/action:\s*'prompt'[^\n]*\b(packs:|sentPacks|packChips)/)
@@ -21,7 +22,7 @@ describe('SessionChat sends the chosen packs as metadata', () => {
     // `sentPacks` is used only to build the request, to restore the chips after a failed send, and (PACKS.BALAO-PENDENTE)
     // as the local echo's chip METADATA — a map keyed by the text, never joined into it
     const uses = source.match(/\bsentPacks\b/g) ?? []
-    expect(uses.length).toBe(5)
+    expect(uses.length).toBe(6)
     expect(source).toContain('echoPacks.current.set(full, sentPacks)')
     expect(source).toMatch(/const sentPacks = answeringNow \? \[\] : keptChips\(packChips, packCatalog\.packs\)/)
     expect(source).toContain('setPackChips(sentPacks)')

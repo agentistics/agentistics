@@ -65,7 +65,7 @@ export function NativeChatHost(props: Omit<SessionChatProps, 'source'>) {
         } catch { return { ok: false, message: pt ? 'Não foi possível registrar a tarefa.' : 'Could not register the task.' } }
       }
       // A refused send puts its sentence on the state (`send-failed`), which the source's `notice` says.
-      const ok = await send(taskNote ? `${parts.text}\n\n[agentistics · ${taskNote}]` : parts.text, parts.uploads)
+      const ok = await send(taskNote ? `${parts.text}\n\n[agentistics · ${taskNote}]` : parts.text, parts.uploads, req.messageId)
       return { ok, message: ownerNote }
     }
     if (req.action === 'interrupt') { await stop(); return { ok: true, message: '' } }

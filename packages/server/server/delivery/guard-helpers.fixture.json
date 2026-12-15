@@ -1,4 +1,7 @@
 {
+  "server/server/resources/rebuild-pressure.ts": ["raw-writer-helper"],
+  "server/server/sessions/prompt-outbox.ts": ["raw-writer-helper"],
+  "web/src/hooks/useComposerDelivery.ts": ["raw-writer-helper"],
   "mcp/agentistics-mcp.ts": [
     "raw-writer-helper"
   ],

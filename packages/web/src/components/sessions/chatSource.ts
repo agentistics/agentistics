@@ -12,9 +12,10 @@
 import type { ReactNode } from 'react'
 import type { ChatTurn } from './ChatBubble'
 import type { FleetActionId } from '../../lib/fleet'
+import type { FleetActResult } from '../../lib/fleetAct'
 
-export type ChatAct = (req: { id: string; action: FleetActionId; text?: string; choice?: number; step?: 'next' | 'back'; choices?: number[]; occurrence?: number; confirm?: boolean; messageId?: string; asTask?: import('@agentistics/core').ComposerTaskOptions; packs?: string[]; packAnswer?: { packId: string; accepted: boolean } })
-  => Promise<{ ok: boolean; message: string; id?: string; confirm?: boolean; failure?: 'prompt' | 'ended' | 'unconfirmed'; action?: { kind: 'update-harness'; harness: string; need: string } | { kind: 'connect-provider'; harness: string } }>
+export type ChatAct = (req: { id: string; action: FleetActionId; text?: string; choice?: number; step?: 'next' | 'back'; choices?: number[]; occurrence?: number; confirm?: boolean; messageId?: string; retryDelivery?: boolean; handoff?: boolean; force?: boolean; asTask?: import('@agentistics/core').ComposerTaskOptions; packs?: string[]; packAnswer?: { packId: string; accepted: boolean } })
+  => Promise<FleetActResult>
 
 export interface ChatSource {
   /** The conversation, or null while the first read is in flight (the chat's own loading state). */

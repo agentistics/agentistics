@@ -1,6 +1,13 @@
 {
   "base": "01981f49d",
   "writers": {
+    "server/server/sessions/prompt-outbox.ts": [
+      "f18e8dc2ad4d698cac685380ea5993131f64817d52d97cd21fa57e96f057f2d5"
+    ],
+    "server/server/resources/rebuild-pressure.ts": [
+      "ddbeb9aded5b14dda4c2b39fba9bc1e670170d670815051d9ea2d14c6ee95351",
+      "76cc7390cb6bd2b7234cacb69cdb55c800485c1d61ccb88ed30487765856b43c"
+    ],
     "../scripts/dev/chat-activity-shots.mjs": [
       "e4038a7ba2f39ec861e4b4ccac94891957770f903f33b8e7961060754ac7032d"
     ],
@@ -459,6 +466,11 @@
     ]
   },
   "reach": {
+    "server/server/resources/rebuild-pressure.ts": [
+      "ident:AGENTISTICS_DATA_DIR",
+      "ident:AGENTISTICS_DATA_DIR",
+      "ident:AGENTISTICS_DATA_DIR"
+    ],
     "../scripts/composer-task-engine-qa.ts": [
       "text:.agentistics",
       "text:tasks.json",
@@ -1081,6 +1093,8 @@
       "ident:AGENTISTICS_DATA_DIR"
     ],
     "server/server/sessions/fleet-web.ts": [
+      "ident:AGENTISTICS_DATA_DIR",
+      "ident:AGENTISTICS_DATA_DIR",
       "ident:AGENTISTICS_DATA_DIR",
       "ident:AGENTISTICS_DATA_DIR"
     ],
