@@ -20,6 +20,16 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.262.3': {
+    features: [],
+    fixes: [{
+      pt: 'O instalador do Windows volta a ser publicado a cada versão.',
+      en: 'The Windows installer is published with every release again.',
+    }, {
+      pt: 'Pedir ajuda (--help ou -h) a qualquer comando de fluxo no terminal só mostra a ajuda, em qualquer posição, e nunca executa a ação.',
+      en: 'Asking any flow command for help (--help or -h) in the terminal only prints the help, in any position, and never runs the action.',
+    }],
+  },
   '2.262.2': {
     features: [],
     fixes: [{

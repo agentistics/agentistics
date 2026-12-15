@@ -24,6 +24,7 @@
  */
 import type { DeliveryReply, DeliveryService } from './service'
 import { actorOf, isOwner, ownerMove, ownerRefusal, type RequestPrincipal } from './principal'
+import { isHelpRequest } from '../engine/cli'
 import { realCliAuth, resolveCliPrincipal, type CliAuth } from './cli-principal'
 
 /** What `agentop flow --help` prints about the delivery verbs (they live here, not in the engine, so the engine's help never lists them). */
@@ -97,7 +98,10 @@ export async function runDeliveryCli(
   argv: readonly string[], io: Io = STD, env: Record<string, string | undefined> = process.env, service?: DeliveryService,
   auth: () => Promise<CliAuth> = realCliAuth,
 ): Promise<number> {
-  if (argv[0] === 'help' || argv[0] === '--help' || argv[0] === '-h') { io.out(DELIVERY_FLOW_HELP.trimEnd()); return 0 }
+  // A help request in ANY position is answered before auth, the scrub, the store or any service call: `flow merge --help` must never merge.
+  // The evidence verbs keep their own usage for a leading help word (handled in evidence-cli).
+  const evidenceOwnHelp = argv[0] === 'task-evidence' && (argv[1] === 'help' || argv[1] === '--help' || argv[1] === '-h')
+  if (!evidenceOwnHelp && (argv[0] === 'help' || isHelpRequest(argv))) { io.out(DELIVERY_FLOW_HELP.trimEnd()); return 0 }
   // HARNESS.AGENTISTICS-OCULTO (RE-QA r12): delivery records, evidence and the queue name the sessions that wrote them —
   // while the native harness is hidden, every line this CLI prints passes the same scrub as the REST readers.
   const hidden = await (await import('../sessions/task-web')).hiddenNativeNamesForOutput().catch(() => null)

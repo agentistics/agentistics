@@ -111,7 +111,13 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
-        run: bunx tauri build --target x86_64-pc-windows-msvc
+        shell: bash
+        run: |
+          # The MSI version fields are limited (minor <= 255); the app/NSIS keep the real version.
+          # Mapping and rationale: packages/desktop/scripts/msi-version.ts
+          MSI_CONFIG=$(bun scripts/msi-version.ts "${TAG#v}")
+          echo "MSI config override: $MSI_CONFIG"
+          bunx tauri build --target x86_64-pc-windows-msvc --config "$MSI_CONFIG"
 
       - name: Check for updater signature
         id: check_sig
