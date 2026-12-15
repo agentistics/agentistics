@@ -574,7 +574,7 @@ export function NayDock({ lang, isMobile, ctx, filters, activeOnly, renderUpdate
                 onYes={() => { void endSession(panelRow.id).then(ok => { if (ok) setDock(d => ({ ...d, panelSession: null })) }); setConfirmEnd(false) }}
                 onNo={() => setConfirmEnd(false)} />
             ) : (
-              <LabelButton icon={<Power size={14} />} label={isMobile ? (pt ? 'Encerrar' : 'End') : (pt ? 'Encerrar conversa' : 'End conversation')} danger
+              <LabelButton write icon={<Power size={14} />} label={isMobile ? (pt ? 'Encerrar' : 'End') : (pt ? 'Encerrar conversa' : 'End conversation')} danger
                 title={pt ? 'Encerrar esta conversa e arquivá-la em Nay › Inativas' : 'End this conversation and file it under Nay › Inativas'}
                 onClick={() => setConfirmEnd(true)} />
             )
@@ -880,7 +880,7 @@ function NayList({ lang, isMobile, sections, windows, starting, notice, unsuppor
   const cardColor = useSyncExternalStore(subscribeAsideGroupPrefs, () => readAsideGroupPrefs().cardColor)
   return (
     <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <button
+      <button data-agx-write
         onClick={onStart}
         disabled={starting || unsupported}
         style={{

@@ -30,7 +30,7 @@ export function NativeExtraDirs({ dirs, running, lang, onAdd }: {
           style={{ border: '1px solid var(--border)', borderRadius: 6, padding: '1px 6px', overflowWrap: 'anywhere', maxWidth: '100%' }}>{d}</span>
       ))}
       {!open && (
-        <button type="button" disabled={running} onClick={() => setOpen(true)}
+        <button data-agx-write type="button" disabled={running} onClick={() => setOpen(true)}
           aria-label={pt ? 'Adicionar uma pasta fora do workspace' : 'Add a folder outside the workspace'}
           style={{ display: 'inline-flex', alignItems: 'center', gap: 4, background: 'none', border: 'none', color: 'inherit', cursor: running ? 'default' : 'pointer', padding: 0, fontSize: 11.5 }}>
           <FolderPlus size={12} /> {pt ? 'pasta' : 'folder'}
@@ -41,7 +41,7 @@ export function NativeExtraDirs({ dirs, running, lang, onAdd }: {
           <input autoFocus value={path} onChange={e => setPath(e.target.value)} placeholder={pt ? '~/outro-repo' : '~/other-repo'}
             aria-label={pt ? 'Caminho da pasta' : 'Folder path'}
             style={{ flex: 1, minWidth: 0, fontSize: 11.5, background: 'var(--bg-elevated)', color: 'var(--text-secondary)', border: '1px solid var(--border)', borderRadius: 6, padding: '2px 6px' }} />
-          <button type="submit" disabled={running || path.trim() === ''} style={{ fontSize: 11.5 }}>{pt ? 'Adicionar' : 'Add'}</button>
+          <button data-agx-write type="submit" disabled={running || path.trim() === ''} style={{ fontSize: 11.5 }}>{pt ? 'Adicionar' : 'Add'}</button>
           <button type="button" onClick={() => { setOpen(false); setError(null) }} style={{ fontSize: 11.5 }}>{pt ? 'Cancelar' : 'Cancel'}</button>
         </form>
       )}

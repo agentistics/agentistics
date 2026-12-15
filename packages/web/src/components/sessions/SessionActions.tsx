@@ -58,6 +58,7 @@ export interface SessionActionsProps {
    */
   extra?: {
     id: string
+    write?: boolean
     label: string
     icon?: React.ReactNode
     /** A count or a figure the row would otherwise have shown on the bar (`1`, `59%`). */
@@ -227,7 +228,7 @@ export function SessionActions({
   // CONTA.TROCA: offered whenever another account (of this or any other harness) can take it — just above `kill`,
   // with the other verbs that act on the session itself.
   const switchItem = canSwitch(switchInfo) ? (
-                  <button
+                  <button data-agx-write
                     type="button"
                     data-account-switch-item
                     onClick={() => { setOpen(false); setSwitching(true) }}
@@ -307,6 +308,7 @@ export function SessionActions({
                 {extra.map(x => (
                   <button
                     key={x.id}
+                    data-agx-write={x.write || x.id === 'away' ? true : undefined}
                     onClick={e => { setOpen(false); x.onSelect(triggerRef.current ?? e.currentTarget) }}
                     style={{
                       display: 'flex', alignItems: 'center', gap: 9, width: '100%', textAlign: 'left',
@@ -361,7 +363,7 @@ export function SessionActions({
                   <button type="button" onClick={() => { setAsking(null); setDraft('') }} style={ghostBtn}>
                     {pt ? 'Cancelar' : 'Cancel'}
                   </button>
-                  <button type="submit" disabled={busy} style={primaryBtn}>
+                  <button data-agx-write type="submit" disabled={busy} style={primaryBtn}>
                     {pt ? 'Salvar' : 'Save'}
                   </button>
                 </div>
@@ -377,7 +379,7 @@ export function SessionActions({
                   <button type="button" style={ghostBtn} disabled={busy} onClick={() => setConfirmingDelete(false)}>
                     {pt ? 'Cancelar' : 'Cancel'}
                   </button>
-                  <button type="button" style={{ ...primaryBtn, background: 'var(--accent-red)' }} disabled={busy} onClick={() => { void run('delete') }}>
+                  <button data-agx-write type="button" style={{ ...primaryBtn, background: 'var(--accent-red)' }} disabled={busy} onClick={() => { void run('delete') }}>
                     {pt ? 'Apagar' : 'Delete'}
                   </button>
                 </div>
@@ -393,7 +395,7 @@ export function SessionActions({
                   <button type="button" style={ghostBtn} disabled={busy} onClick={() => setConfirmingStructured(false)}>
                     {pt ? 'Cancelar' : 'Cancel'}
                   </button>
-                  <button type="button" style={primaryBtn} disabled={busy} onClick={() => { void run('structured') }}>
+                  <button data-agx-write type="button" style={primaryBtn} disabled={busy} onClick={() => { void run('structured') }}>
                     {pt ? 'Voltar ao chat' : 'Back to chat'}
                   </button>
                 </div>
@@ -409,7 +411,7 @@ export function SessionActions({
                   <button type="button" style={ghostBtn} disabled={busy} onClick={() => setConfirmingTerminal(false)}>
                     {pt ? 'Cancelar' : 'Cancel'}
                   </button>
-                  <button type="button" style={primaryBtn} disabled={busy} onClick={() => { void run('terminal') }}>
+                  <button data-agx-write type="button" style={primaryBtn} disabled={busy} onClick={() => { void run('terminal') }}>
                     {pt ? 'Abrir no terminal' : 'Open in terminal'}
                   </button>
                 </div>
@@ -431,7 +433,7 @@ export function SessionActions({
                 {verbs.map(v => (
                   <Fragment key={v.action}>
                   {v.action === 'kill' && switchItem}
-                  <button
+                  <button data-agx-write
                     onClick={() => pick(v)}
                     disabled={!v.enabled}
                     title={v.reason}
@@ -524,7 +526,7 @@ export function SessionActions({
               </p>
             )}
             {forkRefused && !busy && (
-              <button
+              <button data-agx-write
                 type="button"
                 data-fork-anyway
                 onClick={() => setConfirmingFork(true)}

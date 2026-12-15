@@ -236,7 +236,7 @@ export function NotificationToasts({ lang }: Props) {
               )}
             </div>
             {isMuted && (
-              <button
+              <button data-agx-write
                 onClick={e => {
                   e.stopPropagation()
                   const key = String(n.meta?.muteKey ?? '')
@@ -255,7 +255,7 @@ export function NotificationToasts({ lang }: Props) {
                 <BellOff size={12} />{lang === 'pt' ? 'Desfazer' : 'Undo'}
               </button>
             )}
-            {isJournalFailed && <button onClick={e => { e.stopPropagation(); window.dispatchEvent(new CustomEvent('agentistics:retry-journal-import')); startLeave(n.id) }} style={{ flexShrink: 0, padding: '4px 7px', borderRadius: 6, border: '1px solid var(--anthropic-orange)60', background: 'var(--anthropic-orange-dim)', color: 'var(--anthropic-orange)', cursor: 'pointer', font: 'inherit', fontSize: 11 }}>{lang === 'pt' ? 'Tentar importar de novo' : 'Retry the import'}</button>}
+            {isJournalFailed && <button data-agx-write onClick={e => { e.stopPropagation(); window.dispatchEvent(new CustomEvent('agentistics:retry-journal-import')); startLeave(n.id) }} style={{ flexShrink: 0, padding: '4px 7px', borderRadius: 6, border: '1px solid var(--anthropic-orange)60', background: 'var(--anthropic-orange-dim)', color: 'var(--anthropic-orange)', cursor: 'pointer', font: 'inherit', fontSize: 11 }}>{lang === 'pt' ? 'Tentar importar de novo' : 'Retry the import'}</button>}
             <button
               onClick={e => { e.stopPropagation(); startLeave(n.id) }}
               className="ag-tap-icon"

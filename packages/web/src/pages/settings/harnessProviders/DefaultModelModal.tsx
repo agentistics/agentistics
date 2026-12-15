@@ -74,7 +74,7 @@ export default function DefaultModelModal({ lang, harness, connections, onClose,
     confirmLabel={t.save} cancelLabel={t.cancel} onConfirm={() => { void save() }} onCancel={onClose}
     footer={<DialogActions>
       <button type="button" style={button('secondary')} onClick={onClose}>{t.cancel}</button>
-      <button type="button" data-hp-primary style={button('primary', busy || !pick)} disabled={busy || !pick} onClick={() => { void save() }}>{t.save}</button>
+      <button data-agx-write type="button" data-hp-primary style={button('primary', busy || !pick)} disabled={busy || !pick} onClick={() => { void save() }}>{t.save}</button>
     </DialogActions>}>
     <div data-hp-default={harness} style={{ paddingTop: 4 }}>
       <div style={{ ...hint12, marginBottom: 10 }}>{catalog ? t.knows(name, total) : catalogError ?? t.loadingCatalog}</div>
@@ -90,7 +90,7 @@ export default function DefaultModelModal({ lang, harness, connections, onClose,
             lead={<ProviderLogo id={p.id} name={p.name} logo={p.logo} size={22} />} title={p.name} sub={kindOf(p, pt)} onClick={() => onConnect(p)} />)}</>}
       </ListBox>
       <div style={{ ...label12, margin: '14px 0 6px' }}>{t.defaultFor(name)}</div>
-      {options.length ? <Select value={pick} onChange={setPick} options={options} placeholder={t.pickDefault} searchable={options.length > 8} />
+      {options.length ? <Select write value={pick} onChange={setPick} options={options} placeholder={t.pickDefault} searchable={options.length > 8} />
         : <div style={hint12}>{t.noneConnected}</div>}
       <div style={{ ...hint12, marginTop: 6 }}>{t.defaultHint(name)}</div>
       {error && <div role="alert" style={{ fontSize: 13, color: 'var(--accent-red)', marginTop: 8 }}>{error}</div>}
@@ -128,7 +128,7 @@ export function ModelsModal({ lang, harness, connection, onClose, onSaved }: {
     confirmLabel={t.save} cancelLabel={t.cancel} onConfirm={() => { void save() }} onCancel={onClose}
     footer={<DialogActions>
       <button type="button" style={button('secondary')} onClick={onClose}>{t.cancel}</button>
-      <button type="button" data-hp-primary style={button('primary', busy)} disabled={busy} onClick={() => { void save() }}>{t.save}</button>
+      <button data-agx-write type="button" data-hp-primary style={button('primary', busy)} disabled={busy} onClick={() => { void save() }}>{t.save}</button>
     </DialogActions>}>
     <div style={{ paddingTop: 4 }}>
       {models === null ? <div role="status" style={hint12}>{t.loadingCatalog}</div>

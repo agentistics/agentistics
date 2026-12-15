@@ -287,7 +287,7 @@ export function ApprovalCard({ row, lang, act, onWrite, onSendAnswering, answeri
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             {options.map(o => (
-              <button
+              <button data-agx-write
                 key={o.number}
                 {...(o.checked !== undefined ? { role: 'checkbox', 'aria-checked': tickedNow(o.number, o.checked) } : {})}
                 onClick={() => {
@@ -352,7 +352,7 @@ export function ApprovalCard({ row, lang, act, onWrite, onSendAnswering, answeri
 
             {together && (
               <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 4 }}>
-                <button
+                <button data-agx-write
                   type="button"
                   onClick={() => { if (sendViaComposer) onSendAnswering!(); else void sendTicks() }}
                   disabled={busy !== null || alreadyAnswered || sendCount === 0}
@@ -370,7 +370,7 @@ export function ApprovalCard({ row, lang, act, onWrite, onSendAnswering, answeri
                 flexDirection: isMobile ? 'column-reverse' : 'row', justifyContent: 'flex-end',
               }}>
                 {!(form.position?.at === 1) && (
-                  <button
+                  <button data-agx-write
                     type="button"
                     onClick={() => void step('back')}
                     disabled={busy !== null}
@@ -381,7 +381,7 @@ export function ApprovalCard({ row, lang, act, onWrite, onSendAnswering, answeri
                   </button>
                 )}
                 {!form.review && !(form.position && form.position.at >= form.position.of && !multi) && (
-                  <button
+                  <button data-agx-write
                     type="button"
                     onClick={() => void step('next')}
                     disabled={busy !== null}
@@ -398,7 +398,7 @@ export function ApprovalCard({ row, lang, act, onWrite, onSendAnswering, answeri
       ) : approve?.enabled ? (
         // Nothing to choose between — the `Press enter to continue` shape. The bare confirm key
         // survives only here.
-        <button
+        <button data-agx-write
           onClick={() => void answer()}
           disabled={busy !== null || alreadyAnswered}
           style={{

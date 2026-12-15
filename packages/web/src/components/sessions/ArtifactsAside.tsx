@@ -1003,7 +1003,7 @@ export function ArtifactsAside({
             }}>/{openSkill}</span>
             {/* INVOKE puts the line in the composer; it never sends. What reaches a session is
                 what the person pressed enter on — see `composerStore.ts`. */}
-            <button
+            <button data-agx-write
               onClick={() => requestDraft(sessionId, skillInvocation({ name: openSkill, description: '' }))}
               title={pt ? 'Coloca /nome na caixa de mensagem' : 'Puts /name in the message box'}
               style={{
@@ -2513,7 +2513,7 @@ export function McpTab({ lang, list, error, assistant, cwd, onChanged }: {
       )}
 
       {list.canWrite && !adding && !editing && (
-        <button
+        <button data-agx-write
           onClick={() => { setAdding(true); setSaid(null) }}
           style={{
             display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6,
@@ -2630,7 +2630,7 @@ export function McpTab({ lang, list, error, assistant, cwd, onChanged }: {
             )}
           </div>
           <div style={{ display: 'flex', gap: 6 }}>
-            <button className="ag-tap"
+            <button data-agx-write className="ag-tap"
               type="submit"
               disabled={busy || paste.trim() === '' || pasteRefusal !== null}
               style={{
@@ -2733,7 +2733,7 @@ function McpEditor({ entry, assistant, pt, busy, onCancel, onApply }: {
       </p>
       {refusal && <McpSaid tone="bad" text={refusal} />}
       <div style={{ display: 'flex', gap: 6 }}>
-        <button className="ag-tap"
+        <button data-agx-write className="ag-tap"
           onClick={() => onApply(draft)}
           disabled={busy || !changed || draft.trim() === '' || refusal !== null}
           style={{
@@ -2795,7 +2795,7 @@ function McpRow({ entry, assistant, pt, canWrite, busy, working, check, onCheck,
         )}
         {canWrite && !entry.builtin && (
           <>
-            <button
+            <button data-agx-write
               onClick={onEdit}
               disabled={busy}
               title={pt ? 'Ver e editar o JSON' : 'View and edit the JSON'}
@@ -2814,7 +2814,7 @@ function McpRow({ entry, assistant, pt, canWrite, busy, working, check, onCheck,
                 paints on top of it. On a destructive neighbour that is a mis-tap that runs
                 `claude mcp remove`. Where a control needs 44px and its row has no room, the answer
                 is painted height — the class is not a way to have both. */}
-            <button
+            <button data-agx-write
               onClick={onRemove}
               disabled={busy}
               title={pt ? 'Remover' : 'Remove'}
@@ -2838,7 +2838,7 @@ function McpRow({ entry, assistant, pt, canWrite, busy, working, check, onCheck,
           This is what tells those two apart, and it is a CHECK, not a connection: agentistics does
           not run MCP servers, Claude Code does, once, when a session starts. */}
       <div style={{ marginTop: 4, display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
-        <button className="ag-tap"
+        <button data-agx-write className="ag-tap"
           onClick={onCheck}
           disabled={check === 'running'}
           style={{

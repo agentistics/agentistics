@@ -73,7 +73,7 @@ export function AuthPolicyTable({ view, lang, isMobile, gate, btn, onSave }: {
           <div role="row" key={r.kind} style={{ display: 'contents' }} data-kind={r.kind}>
             <div role="cell" style={{ ...cell, ...(isMobile ? { paddingBottom: 6 } : null) }}>{name(vt(kindKey(r.kind), lang), vt(`${kindKey(r.kind)}_d` as VaultKey, lang), r.critical ? criticalTag : undefined)}</div>
             <div role="cell" style={{ ...cell, ...(isMobile ? { borderTop: 'none', paddingTop: 0 } : null) }}>
-              <div style={{ width: '100%' }}><Select
+              <div style={{ width: '100%' }}><Select write
                 value={draft[r.kind] ?? r.choice}
                 onChange={v => setDraft(d => ({ ...d, [r.kind]: v as ProofChoice }))}
                 options={r.choices.map(c => ({ value: c, label: label(c), ...(c === r.default ? { hint: vt('ap_default_tag', lang) } : {}) }))}
@@ -84,9 +84,9 @@ export function AuthPolicyTable({ view, lang, isMobile, gate, btn, onSave }: {
       </div>
       {missing && <div style={{ fontSize: 12, color: 'var(--text-tertiary)', lineHeight: 1.5, marginTop: 10 }}>{vt('ap_missing', lang)}</div>}
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: 14 }}>
-        <button type="submit" style={btn} disabled={!changed}>{vt('ap_save', lang)} <Gate gesture={gate.gesture} lang={lang} /></button>
+        <button data-agx-write type="submit" style={btn} disabled={!changed}>{vt('ap_save', lang)} <Gate gesture={gate.gesture} lang={lang} /></button>
         {authPolicyDiff(rows.map(r => ({ ...r, choice: r.default })), draft) > 0 && (
-          <button type="button" style={{ ...btn, ...linkBtn }} onClick={() => setDraft(Object.fromEntries(rows.map(r => [r.kind, r.default])) as Partial<Record<ActionKind, ProofChoice>>)}>
+          <button data-agx-write type="button" style={{ ...btn, ...linkBtn }} onClick={() => setDraft(Object.fromEntries(rows.map(r => [r.kind, r.default])) as Partial<Record<ActionKind, ProofChoice>>)}>
             {vt('ap_reset', lang)}
           </button>
         )}

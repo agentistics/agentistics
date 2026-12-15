@@ -53,7 +53,7 @@ function Block({ draft, index, total, voice, pt, isMobile, over, onGrip, onMove 
           />
         )}
       </div>
-      <button
+      <button data-agx-write
         type="button"
         aria-label={pt ? `Remover o áudio de ${clock}` : `Remove the ${clock} audio`}
         title={pt ? 'Remover' : 'Remove'}

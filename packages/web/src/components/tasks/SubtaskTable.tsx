@@ -663,7 +663,7 @@ export function SubtaskTable(p: SubtaskTableProps) {
             <td colSpan={colCount} style={{ ...cell }}>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, width: '100%' }}>
                 <Plus size={12} style={{ color: 'var(--text-tertiary)', flexShrink: 0 }} />
-                <input
+                <input data-agx-write
                   value={draft} placeholder={copy.addSubtask}
                   onChange={e => setDraft(e.target.value)}
                   onKeyDown={e => {

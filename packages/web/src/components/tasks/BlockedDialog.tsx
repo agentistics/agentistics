@@ -178,7 +178,7 @@ export function BlockedDialog(p: BlockedDialogProps) {
 
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
           <button style={button(isMobile)} onClick={p.onCancel}>{pt ? 'Cancelar' : 'Cancel'}</button>
-          <button
+          <button data-agx-write
             style={{
               ...button(isMobile, armed ? 'primary' : 'ghost'),
               ...(armed ? {} : { opacity: 0.55 }),

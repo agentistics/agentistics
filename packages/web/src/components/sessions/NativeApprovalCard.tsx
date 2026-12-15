@@ -52,7 +52,7 @@ export function NativeApprovalCard({ ask, lang, onAnswer }: NativeApprovalCardPr
         {ask.options.map((o, i) => {
           const deny = isDenyOption(o.label)
           return (
-            <button
+            <button data-agx-write
               key={i}
               type="button"
               disabled={busy}
@@ -81,7 +81,7 @@ export function NativeApprovalCard({ ask, lang, onAnswer }: NativeApprovalCardPr
             aria-label={pt ? 'Resposta' : 'Answer'}
             style={{ flex: 1, minWidth: 0, minHeight: 36, padding: '6px 10px', borderRadius: 9, border: '1px solid var(--border)', background: 'var(--bg-input)', color: 'var(--text-primary)', fontFamily: 'inherit' }}
           />
-          <button type="submit" disabled={busy || !text.trim()} style={{ minHeight: 36, padding: '6px 12px', borderRadius: 9, border: 'none', background: 'var(--anthropic-orange)', color: '#fff', cursor: 'pointer' }}>
+          <button data-agx-write type="submit" disabled={busy || !text.trim()} style={{ minHeight: 36, padding: '6px 12px', borderRadius: 9, border: 'none', background: 'var(--anthropic-orange)', color: '#fff', cursor: 'pointer' }}>
             {pt ? 'Responder' : 'Answer'}
           </button>
         </form>

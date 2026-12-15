@@ -86,7 +86,7 @@ export function ComposerAttachments({ items, pt, isImage, imageSrc, onOpenImage,
           >
             <img src={imageSrc(a.path)} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
           </button>
-          <button
+          <button data-agx-write
             type="button"
             onClick={() => onRemove(a.path)}
             aria-label={pt ? `Remover ${a.name}` : `Remove ${a.name}`}
@@ -112,7 +112,7 @@ export function ComposerAttachments({ items, pt, isImage, imageSrc, onOpenImage,
         }}>
           <Paperclip size={11} style={{ flexShrink: 0 }} />
           <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.name}</span>
-          <button
+          <button data-agx-write
             type="button"
             onClick={() => onRemove(a.path)}
             aria-label={pt ? `Remover ${a.name}` : `Remove ${a.name}`}
@@ -144,7 +144,7 @@ export function ComposerAttachButton({ onClick, disabled, uploading, label }: {
   onClick: () => void; disabled: boolean; uploading: boolean; label: string
 }) {
   return (
-    <ComposerIconButton
+    <ComposerIconButton data-agx-write
       type="button"
       onClick={onClick}
       disabled={disabled || uploading}
@@ -162,7 +162,7 @@ export function ComposerMicButton({ onClick, disabled, listening, label, untitle
   untitled?: boolean
 }) {
   return (
-    <button
+    <button data-agx-write
       type="button"
       onClick={onClick}
       disabled={disabled}
@@ -205,7 +205,7 @@ export function ComposerSendButton({ onClick, disabled, sending, active, label }
   label: string
 }) {
   return (
-    <button
+    <button data-agx-write
       type="button"
       onClick={onClick}
       disabled={disabled}

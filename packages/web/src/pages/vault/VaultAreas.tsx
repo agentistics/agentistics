@@ -65,10 +65,10 @@ export function MethodsArea({ lang, isMobile, c, mobile, isPhone, onGoDevices }:
     touchid: vt('wiz_method_touchid_d', lang), hello: vt('wiz_method_hello_d', lang), password: vt('wiz_method_password_d', lang), fido2: vt('wiz_method_fido2_d', lang),
   }
   const presenceAction = (k: UnlockMethodId, on: boolean) => on
-    ? <button type="button" style={btn} onClick={() => setManage(true)}>{t('manage')}</button>
+    ? <button data-agx-write type="button" style={btn} onClick={() => setManage(true)}>{t('manage')}</button>
     : addable.includes(k) || (!view.presence && offered.includes(k))
       ? (
-        <button type="button" style={view.presence ? btn : c.primary === 'presence' ? hot : btn} onClick={() => turnOn(k)}
+        <button data-agx-write type="button" style={view.presence ? btn : c.primary === 'presence' ? hot : btn} onClick={() => turnOn(k)}
           title={c.tip('enroll-presence')} aria-label={`${vt(`pres_add_${k}`, lang)}. ${c.tip('enroll-presence')}`}>
           {view.presence ? vt(`pres_add_${k}`, lang) : t('activate')} {view.presence && <Gate gesture={c.g('enroll-presence').gesture} lang={lang} />}
         </button>
@@ -122,7 +122,7 @@ export function MethodsArea({ lang, isMobile, c, mobile, isPhone, onGoDevices }:
               : (
                 <>
                   <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.6, marginBottom: 10 }}>{vt('pres_offConsequence', lang)}</div>
-                  <button type="button" style={dangerOutline(isMobile)} onClick={() => { setManage(false); c.ask('presence-off') }}
+                  <button data-agx-write type="button" style={dangerOutline(isMobile)} onClick={() => { setManage(false); c.ask('presence-off') }}
                     title={c.tip('disable-presence')} aria-label={`${vt('pres_turnOff', lang)}. ${c.tip('disable-presence')}`}>
                     {vt('pres_turnOff', lang)} <Gate gesture={c.g('disable-presence').gesture} lang={lang} />
                   </button>
@@ -180,23 +180,23 @@ export function DevicesArea({ lang, isMobile, mobile, isPhone, host, gated, onCh
   return (
     <section data-vault-area="devices">
       <AreaHead title={t('tab_devices')} desc={t('area_devices_d')} isMobile={isMobile}
-        actions={<button type="button" style={{ ...hotBtn(isMobile), flex: isMobile ? 1 : undefined }} onClick={() => setHowAdd(true)}><Smartphone size={14} /> {t('addPhone')}</button>} />
+        actions={<button data-agx-write type="button" style={{ ...hotBtn(isMobile), flex: isMobile ? 1 : undefined }} onClick={() => setHowAdd(true)}><Smartphone size={14} /> {t('addPhone')}</button>} />
       <Rows>
         <VaultRow data="this-pc" isMobile={isMobile} icon={<Laptop size={16} />} title={t('dev_thisPc')} desc={t('dev_thisPc_d')} status={<Pill tone="ok" text={t('st_trusted')} />} />
         {passkeys.map(p => (
           <VaultRow key={p.id} data="passkey" isMobile={isMobile} icon={<Smartphone size={16} />} title={p.label} desc={t('dev_passkey_d', { rp: p.rpId })}>
-            <button type="button" style={dangerOutline(isMobile)} onClick={() => setRemove({ id: p.id, label: p.label, kind: 'passkey' })}>{t('phoneRemove')}</button>
+            <button data-agx-write type="button" style={dangerOutline(isMobile)} onClick={() => setRemove({ id: p.id, label: p.label, kind: 'passkey' })}>{t('phoneRemove')}</button>
           </VaultRow>
         ))}
         {devices.map(d => (
           <VaultRow key={d.id} data="device" isMobile={isMobile} icon={<Smartphone size={16} />} title={d.label} desc={t('dev_device_d')}>
-            <button type="button" style={dangerOutline(isMobile)} onClick={() => setRemove({ id: d.id, label: d.label, kind: 'device' })}>{t('phoneRemove')}</button>
+            <button data-agx-write type="button" style={dangerOutline(isMobile)} onClick={() => setRemove({ id: d.id, label: d.label, kind: 'device' })}>{t('phoneRemove')}</button>
           </VaultRow>
         ))}
         {passkeys.length === 0 && devices.length === 0 && <div style={{ fontSize: 12, color: 'var(--text-tertiary)', padding: '4px 2px' }}>{t('phoneNone')}</div>}
         {stale > 0 && (
           <VaultRow data="stale" isMobile={isMobile} title={t('phoneStale', { n: stale })} status={<Pill tone="warn" text={String(stale)} />}>
-            <button type="button" style={btn} onClick={() => run(gated(() => clearStalePhones(), { action: 'mobile-passkey-remove', target: '' }))}>{t('phoneStaleClear')}</button>
+            <button data-agx-write type="button" style={btn} onClick={() => run(gated(() => clearStalePhones(), { action: 'mobile-passkey-remove', target: '' }))}>{t('phoneStaleClear')}</button>
           </VaultRow>
         )}
       </Rows>
@@ -241,12 +241,12 @@ export function SettingsArea({ lang, isMobile, c, isPhone, gated, onFlash }: {
       <Rows>
         <VaultRow data="state" isMobile={isMobile} title={t('set_state')}
           desc={left !== null ? t('set_state_d', { n: minutesLeft(left) }) : vt('state_open', lang)} status={<Pill tone="ok" text={t('st_open')} />}>
-          <button type="button" style={btn} onClick={() => c.ask('lock')} disabled={!view.canLock} title={c.tip('lock')} aria-label={`${vt('lockNow', lang)}. ${c.tip('lock')}`}>
+          <button data-agx-write type="button" style={btn} onClick={() => c.ask('lock')} disabled={!view.canLock} title={c.tip('lock')} aria-label={`${vt('lockNow', lang)}. ${c.tip('lock')}`}>
             {vt('lockNow', lang)} <Gate gesture={c.g('lock').gesture} lang={lang} />
           </button>
         </VaultRow>
         <VaultRow data="autolock" isMobile={isMobile} title={vt('sec_autolock', lang)} desc={t('set_autolock_d', { n: view.autoLockMinutes })}>
-          <button type="button" style={btn} onClick={() => setEdit('autolock')} title={c.tip('set-auto-lock')}>{t('change')}</button>
+          <button data-agx-write type="button" style={btn} onClick={() => setEdit('autolock')} title={c.tip('set-auto-lock')}>{t('change')}</button>
         </VaultRow>
         <VaultRow data="confirm-each-use" isMobile={isMobile} title={vt('cfu_title', lang)} desc={vt('cfu_d', lang)}>
           <Toggle on={view.confirmEachUse === true} label={vt('cfu_title', lang)} onToggle={() => c.ask('confirm-each-use', undefined, undefined, view.confirmEachUse !== true)} />
@@ -256,13 +256,13 @@ export function SettingsArea({ lang, isMobile, c, isPhone, gated, onFlash }: {
             desc={authPolicyChanged(view.authPolicy.rows) > 0
               ? vtf('ap_row_d', lang, { n: authPolicyChanged(view.authPolicy.rows), total: view.authPolicy.rows.length })
               : vtf('ap_row_default', lang, { presence: pres })}>
-            <button type="button" style={btn} onClick={() => setEdit('auth')} title={c.tip('set-auth-policy')}>{t('change')}</button>
+            <button data-agx-write type="button" style={btn} onClick={() => setEdit('auth')} title={c.tip('set-auth-policy')}>{t('change')}</button>
           </VaultRow>
         )}
         <CustomTypesRow lang={lang} isMobile={isMobile} />
         <VaultRow data="recovery" isMobile={isMobile} title={vt('sec_recovery', lang)} desc={view.recoveryCreatedAt ? `${recoveryDesc} · ${t('rec_new_d')}` : recoveryDesc}
           status={view.recoveryCreatedAt ? undefined : <Pill tone="warn" text={t('st_missing')} />}>
-          <button type="button" style={view.recoveryCreatedAt ? btn : c.primary === 'recovery' ? hotBtn(isMobile) : btn}
+          <button data-agx-write type="button" style={view.recoveryCreatedAt ? btn : c.primary === 'recovery' ? hotBtn(isMobile) : btn}
             title={view.recoveryCreatedAt ? c.tip('rotate-recovery') : vt('ultraBody', lang)}
             onClick={() => (view.recoveryCreatedAt ? c.setWizard(['recovery']) : c.startSetup('recovery'))}>
             {view.recoveryCreatedAt ? t('rec_new_short') : vt('rec_create', lang)}
@@ -271,7 +271,7 @@ export function SettingsArea({ lang, isMobile, c, isPhone, gated, onFlash }: {
         </VaultRow>
         {c.canRecover && (
           <VaultRow data="recover" isMobile={isMobile} title={vt('rec_recover', lang)} desc={t('rec_recover_d')}>
-            <button type="button" style={btn} onClick={() => c.setRecoverOpen(true)}>{t('rec_recover_short')}</button>
+            <button data-agx-write type="button" style={btn} onClick={() => c.setRecoverOpen(true)}>{t('rec_recover_short')}</button>
           </VaultRow>
         )}
         {!isPhone && (
@@ -288,7 +288,7 @@ export function SettingsArea({ lang, isMobile, c, isPhone, gated, onFlash }: {
         }}>
           <h3 style={{ fontSize: 13, fontWeight: 650, margin: '0 0 4px', color: 'var(--accent-red, #ef4444)' }}>{t('danger')}</h3>
           <p style={{ fontSize: 12, color: 'var(--text-secondary)', margin: '0 0 12px' }}>{t('danger_d')}</p>
-          <button type="button" style={{ ...dangerOutline(isMobile), width: isMobile ? '100%' : undefined }} onClick={() => setWipeAsk(true)}>{t('dangerBtn')}</button>
+          <button data-agx-write type="button" style={{ ...dangerOutline(isMobile), width: isMobile ? '100%' : undefined }} onClick={() => setWipeAsk(true)}>{t('dangerBtn')}</button>
         </div>
       )}
       <AfterRows><LearnMore label={t('learnProtect')} onClick={() => setLearn(true)} /></AfterRows>

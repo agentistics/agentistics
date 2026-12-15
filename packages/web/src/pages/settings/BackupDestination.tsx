@@ -36,7 +36,7 @@ export function BackupDestination({ lang }: { lang: 'pt' | 'en' }) {
           const checked = value === v
           const disabled = destinationDisabled(v, status)
           return (
-            <button key={v} type="button" role="radio" aria-checked={checked} disabled={disabled} data-destination={v}
+            <button data-agx-write key={v} type="button" role="radio" aria-checked={checked} disabled={disabled} data-destination={v}
               onClick={() => { if (!checked) void setDestination(v) }}
               style={{
                 display: 'flex', gap: 11, alignItems: 'flex-start', textAlign: 'left', width: '100%', minHeight: isMobile ? 44 : undefined,

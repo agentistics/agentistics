@@ -393,7 +393,7 @@ export function StagedSessionCompose(p: StagedSessionComposeProps) {
               )}
               <label style={{ ...button(isMobile), height: isMobile ? 36 : 26, fontSize: 11, cursor: uploading ? 'not-allowed' : 'pointer' }}>
                 <Paperclip size={12} /> {copy.attach}
-                <input
+                <input data-agx-write
                   type="file" multiple disabled={uploading} style={{ display: 'none' }}
                   onChange={e => { void pickNew(e.target.files); e.target.value = '' }}
                 />
@@ -529,7 +529,7 @@ export function StagedSessionCompose(p: StagedSessionComposeProps) {
           alignItems: 'center', flexDirection: isMobile ? 'column-reverse' : 'row', flexWrap: 'wrap',
         }}>
           {p.onDiscard && (
-            <button
+            <button data-agx-write
               type="button" onClick={() => setConfirmDiscard(true)} disabled={saving}
               style={{
                 display: 'inline-flex', alignItems: 'center', gap: 6,
@@ -583,7 +583,7 @@ export function StagedSessionCompose(p: StagedSessionComposeProps) {
               <ChevronRight size={14} />
             </button>
           ) : (
-            <button
+            <button data-agx-write
               type="button" onClick={() => void save()} disabled={saving}
               style={{
                 display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
@@ -638,7 +638,7 @@ export function StagedSessionCompose(p: StagedSessionComposeProps) {
                   color: 'var(--text-secondary)', fontSize: 12.5, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit',
                 }}
               >{copy.cancel}</button>
-              <button
+              <button data-agx-write
                 type="button"
                 onClick={() => { setConfirmDiscard(false); void p.onDiscard!(); p.onClose() }}
                 style={{

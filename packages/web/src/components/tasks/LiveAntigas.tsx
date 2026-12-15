@@ -173,7 +173,7 @@ export function LiveAntigas({ open, items, pt, mobile, onClose, onOpen }: LiveAn
     // The phone sheet scrolls as one: Stop and Close stay on its floor, like the dialog's own buttons.
     <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, alignItems: 'center', flexWrap: 'wrap', ...(mobile ? { position: 'sticky' as const, bottom: 0, zIndex: 1, background: 'var(--bg-card)', padding: '8px 0 2px', boxShadow: '0 -8px 8px -8px rgba(0,0,0,0.35)' } : {}) }}>
       {progress && <span role="status" data-live-antigas-progress style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>{L.busy(progress.done, progress.total)}</span>}
-      {progress && stopper.current && <button type="button" data-live-antigas-stop onClick={() => { stopRequested.current = true }} style={btn()}>{L.stop}</button>}
+      {progress && stopper.current && <button data-agx-write type="button" data-live-antigas-stop onClick={() => { stopRequested.current = true }} style={btn()}>{L.stop}</button>}
       <button type="button" data-live-antigas-close onClick={onClose} style={{ ...button(mobile) }}>{L.close}</button>
     </div>
   )
@@ -187,7 +187,7 @@ export function LiveAntigas({ open, items, pt, mobile, onClose, onOpen }: LiveAn
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
             <input data-live-antigas-version value={version} onChange={e => setVersion(e.target.value)} placeholder={L.version} aria-label={L.version} style={{ ...field, width: mobile ? '100%' : 130 }} />
             <input data-live-antigas-reason value={reason} onChange={e => setReason(e.target.value)} placeholder={L.reason} aria-label={L.reason} style={{ ...field, width: mobile ? '100%' : 160 }} />
-            <button type="button" data-live-antigas-all disabled={busy || actionable.length === 0} onClick={() => void askConclude()} style={btn(true)}>{actionable.length === 1 ? L.concludeOne : `${L.concludeAll} · ${L.all(actionable.length)}`}</button>
+            <button data-agx-write type="button" data-live-antigas-all disabled={busy || actionable.length === 0} onClick={() => void askConclude()} style={btn(true)}>{actionable.length === 1 ? L.concludeOne : `${L.concludeAll} · ${L.all(actionable.length)}`}</button>
           </div>
           {summary && !busy && <p role="status" data-live-antigas-summary style={{ margin: 0, color: 'var(--text-secondary)', fontSize: 12 }}>{L.summary(summary.done, summary.left, summary.stopped)}{summary.concluded + summary.archived > 0 ? L.breakdown(summary.concluded, summary.archived) : ''}</p>}
           {visible.length !== actionable.length && <p data-live-antigas-why style={{ margin: 0, color: 'var(--text-tertiary)', fontSize: 11.5 }}>{L.whyFewer(visible.length, actionable.length)}</p>}
@@ -200,13 +200,13 @@ export function LiveAntigas({ open, items, pt, mobile, onClose, onOpen }: LiveAn
                 <li key={a.key} data-live-archived={a.key} style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', minWidth: 0, paddingBottom: 8, borderBottom: '1px solid var(--border)' }}>
                   <button type="button" onClick={() => onOpen(a.taskId)} title={a.title} style={{ background: 'none', border: 0, padding: 0, minHeight: mobile ? 44 : undefined, cursor: 'pointer', fontFamily: 'inherit', fontSize: 12, color: 'var(--text-secondary)', textAlign: 'left', flex: '1 1 200px', minWidth: 0, overflowWrap: 'anywhere' }}>{shortTitle(a.title, 72)}</button>
                   <span style={{ display: 'flex', gap: 6, flexShrink: 0, ...(mobile ? { flexBasis: '100%' } : {}) }}>
-                    <button type="button" data-live-antiga-publish={id} disabled={busy} onClick={() => void one('publish', id)} style={{ ...btn(), ...(mobile ? { flex: 1 } : {}) }}>{L.publish}</button>
-                    <button type="button" data-live-antiga-archive={id} disabled={busy} onClick={() => void one('archive', id)} style={{ ...btn(), ...(mobile ? { flex: 1 } : {}) }}>{L.archive}</button>
+                    <button data-agx-write type="button" data-live-antiga-publish={id} disabled={busy} onClick={() => void one('publish', id)} style={{ ...btn(), ...(mobile ? { flex: 1 } : {}) }}>{L.publish}</button>
+                    <button data-agx-write type="button" data-live-antiga-archive={id} disabled={busy} onClick={() => void one('archive', id)} style={{ ...btn(), ...(mobile ? { flex: 1 } : {}) }}>{L.archive}</button>
                   </span>
                   {a.suggestion && (
                     <span data-live-antiga-suggestion style={{ flexBasis: '100%', display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', color: 'var(--text-tertiary)', fontSize: 11.5 }} title={a.suggestion.via}>
                       <span style={{ minWidth: 0, flex: '1 1 200px' }}>{L.suggest(a.suggestion.tag, a.suggestion.pr)}</span>
-                      {a.suggestion.tag && <button type="button" data-live-antiga-accept={id} disabled={busy} onClick={() => void one('publish', id, a.suggestion!.tag!.replace(/^v/, ''))} style={btn(true)}>{L.accept(a.suggestion.tag)}</button>}
+                      {a.suggestion.tag && <button data-agx-write type="button" data-live-antiga-accept={id} disabled={busy} onClick={() => void one('publish', id, a.suggestion!.tag!.replace(/^v/, ''))} style={btn(true)}>{L.accept(a.suggestion.tag)}</button>}
                     </span>
                   )}
                   {out && !out.ok && (

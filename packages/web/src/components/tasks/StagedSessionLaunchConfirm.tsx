@@ -128,7 +128,7 @@ export function StagedSessionLaunchConfirm({
            *  dialog closes. Same secondary (bordered) shape as Cancel, so the filled "Fire" button
            *  stays the one that reads as the ordinary, unconditional action. */}
           {forceable && onForce && (
-            <button
+            <button data-agx-write
               type="button" onClick={onForce} disabled={busy}
               style={{
                 display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
@@ -140,7 +140,7 @@ export function StagedSessionLaunchConfirm({
               }}
             >{busy ? copy.launching : copy.startAnyway}</button>
           )}
-          <button
+          <button data-agx-write
             type="button" onClick={onConfirm} disabled={busy}
             style={{
               display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6,

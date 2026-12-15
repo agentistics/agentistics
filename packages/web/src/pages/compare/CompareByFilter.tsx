@@ -169,7 +169,7 @@ export function CompareByFilter({ ctx }: { ctx: AppContext }) {
                 {c.name}
                 {c.onHome && <HomeIcon size={10} style={{ marginLeft: 5, verticalAlign: -1 }} />}
               </button>
-              <button
+              <button data-agx-write
                 onClick={() => void drop(c.id)}
                 aria-label={pt ? `Remover ${c.name}` : `Remove ${c.name}`}
                 style={{ border: 'none', background: 'none', cursor: 'pointer', color: 'var(--text-tertiary)', padding: '5px 8px 5px 4px', lineHeight: 0 }}
@@ -215,7 +215,7 @@ export function CompareByFilter({ ctx }: { ctx: AppContext }) {
           <Plus size={13} />
           {pt ? 'Adicionar coluna comparativa' : 'Add comparison column'}
         </button>
-        <button
+        <button data-agx-write
           onClick={() => setOnHome(v => !v)}
           title={pt ? 'Exibir esta comparação na Home' : 'Show this comparison on Home'}
           style={{
@@ -231,7 +231,7 @@ export function CompareByFilter({ ctx }: { ctx: AppContext }) {
         </button>
         {/* Orange ONLY while there is something to save. Once saved it goes quiet and says so —
             a permanently highlighted button reads as an action still owed. */}
-        <button
+        <button data-agx-write
           onClick={() => void save()}
           disabled={!canSave}
           title={name.trim() === ''

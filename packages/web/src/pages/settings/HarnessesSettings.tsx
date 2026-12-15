@@ -166,7 +166,7 @@ export default function HarnessesSettings() {
                   </a>
                 ) : null
               ) : verbs.primary ? (
-                <button type="button" disabled={signingIn === h.id} onClick={() => {
+                <button data-agx-write type="button" disabled={signingIn === h.id} onClick={() => {
                   if (verbs.primary === 'sign-in') { void signIn(h); return }
                   setTarget(h)
                 }} style={buttonStyle}>
@@ -174,7 +174,7 @@ export default function HarnessesSettings() {
                 </button>
               ) : null
               const secondarySignIn = verbs.signIn ? (
-                <button type="button" onClick={() => { void signIn(h) }} style={buttonStyle}>{pt ? 'Entrar' : 'Sign in'}</button>
+                <button data-agx-write type="button" onClick={() => { void signIn(h) }} style={buttonStyle}>{pt ? 'Entrar' : 'Sign in'}</button>
               ) : null
               const action = primary || secondarySignIn || verbs.uninstall ? (
                 <div style={{ display: 'flex', gap: 8, flexShrink: 0, marginLeft: 'auto', flexWrap: 'wrap', justifyContent: 'flex-end' }}>

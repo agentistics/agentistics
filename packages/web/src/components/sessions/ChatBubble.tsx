@@ -728,7 +728,7 @@ const ChatBubbleInner = memo(function ChatBubbleInner({ turn, lang, harness, ses
           <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 5 }}>
             {surfaceSubmitted && <SurfaceTurnBadge pt={pt} />}
             {vaultGrant && (
-              <button
+              <button data-agx-write
                 type="button"
                 onClick={() => setGrantOpen(true)}
                 title={pt ? 'Credencial anexada' : 'Credential attached'}
@@ -845,7 +845,7 @@ const ChatBubbleInner = memo(function ChatBubbleInner({ turn, lang, harness, ses
             )}
 
             {onReply && (
-            <button
+            <button data-agx-write
               role="menuitem"
               onMouseDown={e => e.preventDefault()}
               onClick={() => {
@@ -868,7 +868,7 @@ const ChatBubbleInner = memo(function ChatBubbleInner({ turn, lang, harness, ses
             )}
 
             {onForward && (
-              <button
+              <button data-agx-write
                 role="menuitem"
                 onMouseDown={e => e.preventDefault()}
                 onClick={() => { setMenuAt(null); onForward(turn) }}
@@ -945,7 +945,7 @@ const ChatBubbleInner = memo(function ChatBubbleInner({ turn, lang, harness, ses
             wins because it was opened deliberately and carries the other verbs too; the pill is the
             discoverable route for somebody who never right-clicks. */}
         {excerpt && onReplyExcerpt && menuAt === null && (
-          <button
+          <button data-agx-write
             onMouseDown={e => {
               // The press must not collapse the selection before the click lands, and must not
               // reach the document listener that closes the menu.
@@ -1131,7 +1131,7 @@ const ChatBubbleInner = memo(function ChatBubbleInner({ turn, lang, harness, ses
               <Clock size={10} style={{ flexShrink: 0 }} />
               <span>{pt ? 'Não chegou a ser lida — a sessão não está mais rodando.' : 'Never read — the session is no longer running.'}</span>
             </span>
-            <button
+            <button data-agx-write
               type="button"
               onClick={stranded.run}
               title={stranded.hint}
@@ -1166,7 +1166,7 @@ const ChatBubbleInner = memo(function ChatBubbleInner({ turn, lang, harness, ses
                 <span>{st.text}</span>
               </span>
               {([awaitingActions?.sendNow, awaitingActions?.interrupt] as const).map((a, k) => a && (
-                <button
+                <button data-agx-write
                   key={k}
                   type="button"
                   onClick={a.run}

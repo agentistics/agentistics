@@ -45,7 +45,7 @@ export function EngineSurfaceButtons({ placement, sessionId, sessionKind, lang, 
         const Glyph = surfaceGlyph(iconName)
         const fill = s.activeTone === 'danger' ? 'var(--accent-red)' : 'var(--anthropic-orange)'
         return (
-          <button key={s.id} type="button" data-engine-surface={s.id}
+          <button data-agx-write={active && (s.activeLabel || s.activeIcon) ? true : undefined} key={s.id} type="button" data-engine-surface={s.id}
             aria-label={name} title={name}
             data-active={active ? 'true' : undefined} data-tone={active ? (s.activeTone ?? 'accent') : undefined}
             data-parked={parked ? 'true' : undefined}

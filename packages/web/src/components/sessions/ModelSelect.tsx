@@ -95,7 +95,7 @@ export function ModelSelect({ lang, open, onOpenChange, value, onChange, options
 
   const row = (key: string, selected: boolean, label: string, tag: string | null, pick: () => void, warn?: string) => (
     <div key={key} style={{ display: 'flex', alignItems: 'center', minWidth: 0, borderRadius: 6, background: selected ? 'var(--anthropic-orange-dim)' : 'transparent' }}>
-    <button
+    <button data-agx-write
       type="button"
       role="option"
       aria-selected={selected}
@@ -135,7 +135,7 @@ export function ModelSelect({ lang, open, onOpenChange, value, onChange, options
       )}
     </button>
     {key && onDefaultChange && (
-      <Button
+      <Button write
         aria-label={defaultLabel(key, label)}
         aria-pressed={key === defaultModel}
         onClick={() => { onDefaultChange(key === defaultModel ? '' : key); onChange(key) }}
@@ -212,7 +212,7 @@ export function ModelSelect({ lang, open, onOpenChange, value, onChange, options
       )}
       </div>
       {onDefaultChange && (
-        <Button
+        <Button write
           disabled={!value || !findModel(options, value)}
           aria-label={defaultLabel(value, chosen?.label ?? value)}
           aria-pressed={starred}
@@ -250,7 +250,7 @@ export function TypedModel({ lang, onPick }: { lang: 'pt' | 'en'; onPick: (id: s
         aria-label={pt ? 'Id de modelo' : 'Model id'}
         style={{ ...inputStyle, flex: 1, minWidth: 0, minHeight: isMobile ? 44 : undefined }}
       />
-      <button
+      <button data-agx-write
         type="submit"
         disabled={!id}
         style={{

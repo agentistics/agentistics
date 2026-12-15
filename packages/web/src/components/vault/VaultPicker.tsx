@@ -69,7 +69,7 @@ function ProofAsk({ lang, isMobile, onProof, error }: { lang: Lang; isMobile: bo
       <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.6, marginBottom: 8 }}>{t('proofAsk', lang)}</div>
       {error && <Err text={error} />}
       <DialogActions>
-        <button type="submit" disabled={busy} style={dialogButtonStyle('primary', isMobile, busy)}>{busy && <AgentisticsLoader size={14} />} {t('confirmCode', lang)}</button>
+        <button data-agx-write type="submit" disabled={busy} style={dialogButtonStyle('primary', isMobile, busy)}>{busy && <AgentisticsLoader size={14} />} {t('confirmCode', lang)}</button>
       </DialogActions>
     </form>
   )
@@ -174,7 +174,7 @@ export function VaultPicker({ lang, isMobile, initial, onConfirm, onClear, onClo
         <DialogActions>
           <button type="button" onClick={onClose} style={dialogButtonStyle('secondary', isMobile)}>{t('cancel', lang)}</button>
           {canConfirm && initial && <button type="button" onClick={onClear} style={dialogButtonStyle('secondary', isMobile)}>{t('clear', lang)}</button>}
-          {canConfirm && <button type="button" onClick={confirm} disabled={nothing} style={dialogButtonStyle('primary', isMobile, nothing)}>{t('confirm', lang)}</button>}
+          {canConfirm && <button data-agx-write type="button" onClick={confirm} disabled={nothing} style={dialogButtonStyle('primary', isMobile, nothing)}>{t('confirm', lang)}</button>}
         </DialogActions>
       </div>
     </Shell>

@@ -3466,7 +3466,7 @@ export default function AppLayout() {
           color: 'var(--text-tertiary)', cursor: 'pointer', position: 'relative',
         }} />
         {pinned && upgradeFlow.phase === 'idle' && (
-          <button
+          <button data-agx-write
             onClick={() => setRequestedUpdate(pinned.latest)}
             title={lang === 'pt' ? 'Atualizar app' : 'Update app'}
             aria-label={lang === 'pt' ? 'Atualizar app' : 'Update app'}

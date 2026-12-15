@@ -78,7 +78,7 @@ export function SessionRef({ id, title, harness, onOpen: openIfLive, onUnfile, l
         )}
       </span>
       {onUnfile && (
-        <button
+        <button data-agx-write
           onClick={e => { e.stopPropagation(); onUnfile(id) }}
           title={lang === 'pt' ? 'Desfiliar desta subtarefa' : 'Unfile from this subtask'}
           className="ag-tap-icon"

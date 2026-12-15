@@ -228,7 +228,7 @@ export function MinimizedMenu({ pt, items, onRestore, onClose, surfaceItems = []
                 </button>
                 {it.onEnd && it.endLabel && (
                   <div style={{ display: 'flex', alignItems: 'center', paddingRight: 6 }}>
-                    <button type="button" role="menuitem" data-surface-end={it.id} className="ag-menu-row"
+                    <button data-agx-write type="button" role="menuitem" data-surface-end={it.id} className="ag-menu-row"
                       onClick={() => { it.onEnd?.(); setOpen(false) }}
                       style={{ border: 'none', borderRadius: 7, background: 'transparent', color: 'var(--accent-red)', cursor: 'pointer', fontFamily: 'inherit', fontSize: 12, fontWeight: 600, padding: '6px 8px', whiteSpace: 'nowrap' }}>{it.endLabel}</button>
                   </div>

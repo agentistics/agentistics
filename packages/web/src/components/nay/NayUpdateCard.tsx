@@ -166,7 +166,7 @@ export function NayUpdateCard({ lang, isMobile, info, placement, onExit, zIndex 
         </button>
       </div>
       <div style={{ display: 'flex', gap: 8, padding: '0 12px 12px 52px', flexWrap: 'wrap' }}>
-        <button type="button" onClick={() => onExit('install')} style={{
+        <button data-agx-write type="button" onClick={() => onExit('install')} style={{
           // @touch-intentional — the popup's primary action: a full button, painted at finger size on a phone.
           display: 'inline-flex', alignItems: 'center', gap: 6, minHeight: isMobile ? 44 : 32, padding: '0 14px', borderRadius: 8,
           border: 'none', cursor: 'pointer', fontFamily: 'inherit', fontSize: 12.5, fontWeight: 700,

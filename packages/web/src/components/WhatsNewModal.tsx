@@ -108,7 +108,7 @@ export function WhatsNewModal({ entries, lang, isMobile, onClose, autoOpened, on
             <ExternalLink size={12} /> {t.all}
           </a>
           {autoOpened && onDontShow && (
-            <Checkbox checked={never} onChange={v => { setNever(v); onDontShow(v) }} label={t.never} />
+            <Checkbox write checked={never} onChange={v => { setNever(v); onDontShow(v) }} label={t.never} />
           )}
         </div>
       </div>

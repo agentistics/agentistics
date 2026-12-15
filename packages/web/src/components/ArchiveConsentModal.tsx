@@ -91,7 +91,7 @@ export function ArchiveConsentModal({ lang, onChoose, onLangChange }: Props) {
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           {/* Primary: consolidate (recommended) */}
-          <button
+          <button data-agx-write
             onClick={() => choose('consolidate')}
             disabled={submitting !== null}
             style={{
@@ -131,7 +131,7 @@ export function ArchiveConsentModal({ lang, onChoose, onLangChange }: Props) {
           </button>
 
           {/* Primary: off */}
-          <button
+          <button data-agx-write
             onClick={() => choose('off')}
             disabled={submitting !== null}
             style={{
@@ -183,7 +183,7 @@ export function ArchiveConsentModal({ lang, onChoose, onLangChange }: Props) {
         </button>
 
         {showAdvanced && (
-          <button
+          <button data-agx-write
             onClick={() => choose('full')}
             disabled={submitting !== null}
             style={{

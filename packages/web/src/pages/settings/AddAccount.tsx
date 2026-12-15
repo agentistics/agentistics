@@ -215,7 +215,7 @@ export default function AddAccount({ lang, harnesses, catalog = [], onBound, onS
   const view = addAccountView(flagOn, offered)
   const noticeEl = notice && <div role="alert" data-sign-in-notice={notice.harness} style={{ margin: '0 0 10px', fontSize: 13, color: 'var(--accent-red)' }}>
     {notice.message}
-    {notice.reason === 'not-found' && <button type="button" style={{ ...dialogButtonStyle('secondary', mobile), marginLeft: 10 }} onClick={() => { void requestSignIn(notice.harness, null) }}>{t.rescan}</button>}
+    {notice.reason === 'not-found' && <button data-agx-write type="button" style={{ ...dialogButtonStyle('secondary', mobile), marginLeft: 10 }} onClick={() => { void requestSignIn(notice.harness, null) }}>{t.rescan}</button>}
   </div>
   if (view.kind === 'off') return <><MetricNote>{t.flagOff}</MetricNote>{noticeEl}</>
   const label = (h: HarnessId) => HARNESS_LABELS[h] ?? h
@@ -229,7 +229,7 @@ export default function AddAccount({ lang, harnesses, catalog = [], onBound, onS
     {cancelError && <p role="alert" style={{ fontSize: 13, color: 'var(--accent-red)', margin: '0 0 10px' }}>{cancelError}</p>}
     <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>{t.add}</div>
     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-      {view.addable.map(h => <button key={h} type="button" style={button} aria-label={t.addTo(label(h))} onClick={() => { void begin(h) }}><HarnessMark harness={h} size={16} />{label(h)}</button>)}
+      {view.addable.map(h => <button data-agx-write key={h} type="button" style={button} aria-label={t.addTo(label(h))} onClick={() => { void begin(h) }}><HarnessMark harness={h} size={16} />{label(h)}</button>)}
     </div>
     {missing.length > 0 && <MetricNote><span data-not-installed>{t.notInstalled(missing.map(label))} <InstallSettingsLink>{t.installSettings}</InstallSettingsLink>.</span></MetricNote>}
     {noSecond.length > 0 && <MetricNote><span data-no-second>{t.noSecond(noSecond.map(label))}</span></MetricNote>}

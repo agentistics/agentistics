@@ -131,7 +131,7 @@ export function NewProjectForm({ lang, isMobile, initialName = '', defaultParent
         </span>
         <span style={{ display: 'flex', gap: 8, flexDirection: isMobile ? 'column-reverse' : 'row' }}>
           <button type="button" onClick={onCancel} style={dialogButtonStyle('secondary', isMobile)}>{pt ? 'Voltar à busca' : 'Back to search'}</button>
-          <button type="button" disabled={!check.ok || busy} onClick={() => setConfirming(true)} style={btn}>
+          <button data-agx-write type="button" disabled={!check.ok || busy} onClick={() => setConfirming(true)} style={btn}>
             {busy ? <Loader size={13} className="ag-working-spin" /> : <FolderPlus size={13} />}
             {pt ? 'Criar projeto' : 'Create project'}
           </button>

@@ -230,7 +230,7 @@ export function SessionLine({
           invalid HTML. */}
       <LineStatusIcon kind={statusKind} text={lineStatusText(statusKind, time, pt, workers)} {...(tap ? { tap } : {})} />
       {onReopen && reopenVerb && (
-        <IconButton
+        <IconButton write
           label={!reopenVerb.enabled && reopenVerb.reason ? reopenVerb.reason : (pt ? 'Reabrir' : 'Reopen')}
           size={iconSize}
           disabled={!reopenVerb.enabled || reopening} color="var(--anthropic-orange)"
@@ -268,7 +268,7 @@ export function SessionLine({
       {/* The pin: a leader shows it faint until set (prototype); any other row shows it when pinned,
           and on desktop on hover/focus. On a phone a non-leader pins from its ⋮ menu instead. */}
       {onPin && (lead || pinned || !tap) ? (
-        <button type="button"
+        <button data-agx-write type="button"
           aria-pressed={pinned}
           aria-label={pinned ? (pt ? 'Desafixar' : 'Unpin') : (pt ? 'Fixar no topo' : 'Pin to the top')}
           title={pinned ? (pt ? 'Fixada no topo' : 'Pinned to the top') : (pt ? 'Fixar no topo' : 'Pin to the top')}

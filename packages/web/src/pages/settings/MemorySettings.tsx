@@ -72,10 +72,10 @@ function MemorySettingsBody() {
                 {confirming === r.chainId
                   ? (<>
                       <span>{pt ? 'Esquecer para sempre?' : 'Forget for good?'}</span>
-                      <button type="button" onClick={() => void forget(r.chainId)} style={{ fontSize: 11.5, color: 'var(--accent-red)' }}>{pt ? 'Esquecer' : 'Forget'}</button>
+                      <button data-agx-write type="button" onClick={() => void forget(r.chainId)} style={{ fontSize: 11.5, color: 'var(--accent-red)' }}>{pt ? 'Esquecer' : 'Forget'}</button>
                       <button type="button" onClick={() => setConfirming(null)} style={{ fontSize: 11.5 }}>{pt ? 'Cancelar' : 'Cancel'}</button>
                     </>)
-                  : <button type="button" onClick={() => setConfirming(r.chainId)} style={{ fontSize: 11.5 }}>{pt ? 'Esquecer' : 'Forget'}</button>}
+                  : <button data-agx-write type="button" onClick={() => setConfirming(r.chainId)} style={{ fontSize: 11.5 }}>{pt ? 'Esquecer' : 'Forget'}</button>}
               </div>
               {r.history.length > 0 && (
                 <details style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
