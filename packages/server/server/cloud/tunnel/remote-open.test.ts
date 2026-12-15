@@ -58,7 +58,7 @@ describe('session.open on the machine (§4.2)', () => {
     const m = machine()
     const out = await m.open(req({ prompt: 'hi', model: 'opus', title: 'T' }), viewer)
     expect(out.ok).toBe(true)
-    expect(m.spawned[0]).toEqual({ harness: 'claude', cwd: '/home/u/app', label: 'T', prompt: 'hi', model: 'opus' })
+    expect(m.spawned[0]).toEqual({ harness: 'claude', cwd: '/home/u/app', label: 'T', queue: false, prompt: 'hi', model: 'opus' })
     expect(Object.keys(m.spawned[0]!)).not.toContain('account')
   })
   test('unknown project / an empty encodedDir / a worktree → unknown_project; nothing is started', async () => {
@@ -79,6 +79,18 @@ describe('session.open on the machine (§4.2)', () => {
     expect(await machine({ spawn: () => json(200, { ok: true, id: 's', queued: { id: 'q', position: 1 }, message: 'q' }) }).open(req(), viewer)).toMatchObject({ ok: false, code: 'busy' })
     expect(await machine({ spawn: () => json(200, { ok: false, message: 'model not offered' }) }).open(req({ model: 'zzz' }), viewer)).toMatchObject({ ok: false, code: 'invalid' })
   })
+  test('the remote door never queues: the spawn carries queue:false, and a local refusal text never travels', async () => {
+    const m = machine({ spawn: () => json(400, { ok: false, message: 'cwd /home/u/secret does not exist' }) })
+    const out = await m.open(req(), viewer)
+    expect(m.spawned[0]!.queue).toBe(false)
+    expect(out).toMatchObject({ ok: false, code: 'invalid' })
+    expect(JSON.stringify(out)).not.toContain('/home/u/secret')
+  })
+  test('control characters in the title never reach the label', async () => {
+    const m = machine()
+    await m.open(req({ title: 'a\u001b[31mb\nc\u0007' }), viewer)
+    expect(m.spawned[0]!.label).toBe('a [31mb c')
+  })
   test('the machine keeps its own complete log line (who, when, project, harness, asked, applied) and never the prompt', async () => {
     const m = machine()
     await m.open(req({ prompt: 'TOP-SECRET', permissionMode: 'bypass' }), { viewerId: 'v1', label: 'phone' })
@@ -95,7 +107,7 @@ describe('inside the box: the switch, the owner, the fleet', () => {
     const audits: unknown[] = []
     const m = machine()
     const ports: BoxPorts = { local: m.local, stream: () => () => {}, remoteSessions: () => false, openSession: m.open, audit: (o, e) => audits.push({ o, ...e }), ...over }
-    const box = new Box(ports, { viewerId: 'v1', label: 'phone', scope: 'interact', ...viewerOver }, (x) => sent.push(x))
+    const box = new Box(ports, { viewerId: 'v1', label: 'phone', scope: 'interact', userId: 'owner-1', ownerUserId: 'owner-1', ...viewerOver }, (x) => sent.push(x))
     const call = (x: unknown) => box.handle(enc.encode(JSON.stringify(x)))
     const body = Buffer.from(JSON.stringify(req())).toString('base64')
     return { sent, audits, call, body, m }
@@ -119,6 +131,67 @@ describe('inside the box: the switch, the owner, the fleet', () => {
     const owner = rig({ remoteSessions: () => true }, { userId: 'owner-1', ownerUserId: 'owner-1' })
     await owner.call({ t: 'req', id: '1', method: 'POST', path: SESSION_OPEN_PATH, body: owner.body })
     expect(owner.sent[0]).toMatchObject({ status: 201 })
+  })
+  test('a viewer with no userId or no ownerUserId is refused (fails closed)', async () => {
+    for (const v of [{ userId: undefined }, { ownerUserId: undefined }, { userId: undefined, ownerUserId: undefined }]) {
+      const r = rig({ remoteSessions: () => true }, v as { userId?: string; ownerUserId?: string })
+      await r.call({ t: 'req', id: '1', method: 'POST', path: SESSION_OPEN_PATH, body: r.body })
+      expect(r.sent[0]).toMatchObject({ status: 403 })
+      expect(r.m.spawned).toHaveLength(0)
+    }
+  })
+  test('attachments are refused, not silently dropped', async () => {
+    const r = rig({ remoteSessions: () => true })
+    const body = Buffer.from(JSON.stringify(req({ attachments: [{ name: 'a.png', mime: 'image/png', data: 'AAAA' }] }))).toString('base64')
+    await r.call({ t: 'req', id: '1', method: 'POST', path: SESSION_OPEN_PATH, body })
+    expect(r.sent[0]).toMatchObject({ status: 400 })
+    expect(r.m.spawned).toHaveLength(0)
+  })
+  test('a busy refusal is not remembered under the idempotency key: the retry can start', async () => {
+    let full = true
+    const m = machine({ spawn: () => (full ? json(409, { ok: false, code: 'memory_budget' }) : json(200, { ok: true, id: 'sess-2' })) })
+    const r = rig({ remoteSessions: () => true, openSession: m.open })
+    await r.call({ t: 'req', id: '1', method: 'POST', path: SESSION_OPEN_PATH, body: r.body })
+    expect(r.sent[0]).toMatchObject({ status: 429 })
+    full = false
+    await r.call({ t: 'req', id: '2', method: 'POST', path: SESSION_OPEN_PATH, body: r.body })
+    expect(r.sent[1]).toMatchObject({ status: 201 })
+  })
+  const verb = (a: string) => ({ action: a, enabled: true })
+  const catalog = [[verb('prompt'), verb('kill'), verb('rename'), verb('reopen'), verb('approve')], [verb('reopen')]]
+  const compact = { sessions: [{ id: 'a', verbKey: 0 }, { id: 'b', verbKey: 1 }], verbCatalog: catalog }
+  const actionsOf = (b: unknown) => (b as { verbCatalog: { action: string }[][] }).verbCatalog.map((set) => set.map((v) => v.action))
+  test('compact-v1 on /api/fleet and the closed list: the catalogue is filtered, indices stay valid', async () => {
+    for (const path of ['/api/fleet?format=compact-v1', '/api/fleet/closed?limit=5&format=compact-v1']) {
+      const r = rig({ local: { async fetch() { return json(200, compact) } } })
+      await r.call({ t: 'req', id: '1', method: 'GET', path })
+      const out = JSON.parse(Buffer.from(r.sent[0]!.body as string, 'base64').toString())
+      expect(actionsOf(out)).toEqual([['prompt', 'approve'], []])
+      expect(out.sessions.map((s: { verbKey: number }) => s.verbKey)).toEqual([0, 1])
+    }
+  })
+  test('unparseable 200 on /api/fleet and /api/fleet/closed → 502, never raw bytes', async () => {
+    for (const path of ['/api/fleet', '/api/fleet/closed']) {
+      const r = rig({ local: { async fetch() { return { status: 200, headers: {}, body: enc.encode('<html>not json') } } } })
+      await r.call({ t: 'req', id: '1', method: 'GET', path })
+      expect(r.sent[0]).toMatchObject({ status: 502 })
+    }
+  })
+  test('the fleet stream: snapshot and delta are filtered; a non-JSON event is dropped', () => {
+    const sent: Record<string, unknown>[] = []
+    let push: (e: { d: string; e?: string }) => void = () => {}
+    const m = machine()
+    const ports: BoxPorts = { local: m.local, stream: (_p, on) => { push = on; return () => {} }, remoteSessions: () => true, openSession: m.open, audit: () => {} }
+    const box = new Box(ports, { viewerId: 'v1', label: 'p', scope: 'interact', userId: 'o', ownerUserId: 'o' }, (x) => sent.push(x))
+    void box.handle(enc.encode(JSON.stringify({ t: 'sub', id: 's1', topic: 'fleet' })))
+    push({ e: 'snapshot', d: JSON.stringify({ seq: 1, ...compact }) })
+    push({ e: 'delta', d: JSON.stringify({ seq: 2, upsert: { sessions: compact.sessions, verbCatalog: catalog } }) })
+    push({ e: 'snapshot', d: 'not json' })
+    expect(sent).toHaveLength(2)
+    const snap = JSON.parse((sent[0]!.data as { d: string }).d)
+    const delta = JSON.parse((sent[1]!.data as { d: string }).d)
+    expect(actionsOf(snap)).toEqual([['prompt', 'approve'], []])
+    expect(actionsOf(delta.upsert)).toEqual([['prompt', 'approve'], []])
   })
   test('/api/fleet carries only the verbs T3 lets through, and no attach command', async () => {
     const fleet = { attention: 1, sessions: [{ id: 'a', attachCommand: 'agentop session attach a', verbs: [{ action: 'prompt', enabled: true }, { action: 'kill', enabled: true }, { action: 'approve', enabled: false }, { action: 'interrupt', enabled: true }, { action: 'rename', enabled: true }, { action: 'reopen', enabled: true }] }] }

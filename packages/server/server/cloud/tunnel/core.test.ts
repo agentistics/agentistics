@@ -200,7 +200,7 @@ describe('inside the box', () => {
       audit: (o, e) => audits.push({ o, ...e }),
       ...over,
     }
-    const box = new Box(ports, { viewerId: 'viewer-1', label: 'phone', scope }, (m) => sent.push(m))
+    const box = new Box(ports, { viewerId: 'viewer-1', label: 'phone', scope, userId: 'u1', ownerUserId: 'u1' }, (m) => sent.push(m))
     const call = (m: unknown) => box.handle(new TextEncoder().encode(JSON.stringify(m)))
     const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64')
     return { sent, audits, opened, call, b64, box }

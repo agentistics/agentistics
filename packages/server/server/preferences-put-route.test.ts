@@ -97,3 +97,22 @@ describe('an echo with no change triggers no host effect', () => {
     expect(await res.json()).toMatchObject({ theme: 'light' })
   })
 })
+
+describe('the Cloud switches of this computer are not writable here', () => {
+  for (const localShell of [false, true]) {
+    test(`PUT cannot turn remoteSessions / remoteAccess on (localShell=${localShell})`, async () => {
+      const w = world({ cloud: { url: 'https://c.example' } }, { localShell })
+      await w.put({ cloud: { url: 'https://c.example', remoteSessions: true, remoteAccess: true } })
+      const cloud = w.stored().cloud as Record<string, unknown>
+      expect(cloud.remoteSessions).toBeUndefined()
+      expect(cloud.remoteAccess).toBeUndefined()
+    })
+    test(`PUT cannot turn them off, and an echo keeps them (localShell=${localShell})`, async () => {
+      const w = world({ cloud: { url: 'https://c.example', remoteSessions: true, remoteAccess: true } }, { localShell })
+      await w.put({ cloud: { url: 'https://d.example', remoteSessions: false } })
+      const cloud = w.stored().cloud as Record<string, unknown>
+      if (localShell) expect(cloud).toMatchObject({ url: 'https://d.example', remoteSessions: true, remoteAccess: true })
+      else expect(cloud).toMatchObject({ remoteSessions: true, remoteAccess: true })
+    })
+  }
+})

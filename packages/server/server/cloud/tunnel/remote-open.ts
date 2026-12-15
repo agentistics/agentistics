@@ -78,9 +78,13 @@ export function createRemoteOpener(p: RemoteOpenPorts) {
     const { mode, clamped } = clampMode(req.permissionMode, ceiling)
 
     // 4. start it through the same door a person at the keyboard uses. No account, no cwd from the request, nothing else.
-    const label = req.title && req.title.trim() ? req.title.trim() : `Remote · ${viewer.label}`
+    // Control characters (a newline, an escape) never reach a label: it is drawn in terminals and typed into panes.
+    const clean = (t: string) => t.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim()
+    const label = (req.title && clean(req.title)) || clean(`Remote · ${viewer.label}`) || 'Remote'
     const body = {
       harness: req.harness, cwd: project.path as string, label,
+      // `busy` must mean NOT started: a refused spawn is never queued to start by itself later.
+      queue: false,
       ...(req.prompt ? { prompt: req.prompt } : {}),
       ...(req.model ? { model: req.model } : {}),
       ...(LADDER_TO_CANONICAL[mode] !== 'default' ? { mode: LADDER_TO_CANONICAL[mode] } : {}),
@@ -88,11 +92,14 @@ export function createRemoteOpener(p: RemoteOpenPorts) {
     let res
     try { res = await p.local.fetch('POST', '/api/fleet/new', { 'content-type': 'application/json' }, te.encode(JSON.stringify(body))) } catch { return done(refuse('busy', 'This computer could not start the session right now.'), '') }
     const out = parse(res.body) as { ok?: boolean; id?: string; code?: string; message?: string; queued?: unknown } | null
-    if (res.status === 409 || out?.queued) return done(refuse('busy', 'This computer has no room for another session right now.'), '')
+    if (res.status === 409 || res.status === 429 || out?.queued) return done(refuse('busy', 'This computer has no room for another session right now.'), '')
     if (!out?.ok || !out.id) {
-      const msg = typeof out?.message === 'string' ? out.message : 'This computer could not open the session.'
-      // A model the harness does not offer, or any other refusal of the request's own content, is the request's fault.
-      return done(refuse(res.status >= 500 ? 'busy' : 'invalid', msg.slice(0, 300)), '')
+      // The local door's own `message` can name a path or a command; it stays in the local log and never travels (§4.2 codes only).
+      if (typeof out?.message === 'string') log(`local refusal: ${out.message.slice(0, 300)}`)
+      // A refusal of the request's own content (a model the harness does not offer, a mode it cannot honour) is the request's fault.
+      return res.status >= 500 || res.status === 429
+        ? done(refuse('busy', 'This computer could not start the session right now.'), '')
+        : done(refuse('invalid', 'This computer could not open the session as asked.'), '')
     }
     return done({ ok: true, sessionId: out.id, harness: req.harness, model: req.model ?? '', permissionMode: mode, clamped, state: 'starting' }, `session=${out.id} applied=${mode}${clamped ? ' (clamped)' : ''}`)
   }

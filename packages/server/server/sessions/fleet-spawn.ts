@@ -94,6 +94,8 @@ export interface FleetSpawnBody {
    * must never read as consent nobody gave.
    */
   force?: unknown
+  /** `false` = refuse on low memory instead of waiting in the spawn queue (the Cloud's remote door: `busy` must mean NOT started). */
+  queue?: unknown
   /**
    * PLAN.ACCOUNTS D3 (flag `multi-account`): the harness account id (`acc_…`) to run on. Absent →
    * the router's pick for that harness, else the default root. See `spawn-account.ts`.
@@ -133,6 +135,8 @@ export interface FleetSpawnPlan {
   attach: false
   /** See `FleetSpawnBody.force`. Always a genuine boolean, never merely truthy. */
   force?: boolean
+  /** `false`: a spawn the admission gate refuses is refused, never queued to start later. */
+  queue?: false
   /** PLAN.ACCOUNTS D3: the account decided by `decideSpawnAccount` (absent = the default root). */
   accountId?: string
   /** PLAN.ACCOUNTS D3: always true — the host must not decide the account a second time. */
@@ -284,6 +288,7 @@ export function planFleetSpawn(
       ...(text(body.gateSubtaskId) ? { gateSubtaskId: text(body.gateSubtaskId)! } : {}),
       ...(away !== undefined ? { away } : {}),
       ...(force ? { force: true } : {}),
+      ...(body.queue === false ? { queue: false as const } : {}),
       ...(account.account ? { accountId: account.account.id } : {}),
       accountDecided: true,
       ...(body.callerVerified === true ? { callerVerified: true as const } : {}),

@@ -7,7 +7,7 @@
  * source are PORTS, so the tests drive it with fakes and the service wires the real ones.
  */
 import { SESSION_OPEN_REFUSE_CODES, MAX_PLAINTEXT_BYTES, type SessionOpenRefuseCode } from './wire'
-import { cleanHeaders, decide, FLEET_FILTERED_PATHS, filterFleetVerbs, SESSION_OPEN_PATH, topicEventFilter, topicPath, type RemoteScope } from './routes'
+import { cleanHeaders, decide, FLEET_FILTERED_PATHS, filterFleetEventData, filterFleetVerbs, SESSION_OPEN_PATH, topicEventFilter, topicPath, type RemoteScope } from './routes'
 
 export interface LocalResponse { status: number; headers: Record<string, string>; body: Uint8Array }
 export interface LocalApi { fetch(method: string, path: string, headers: Record<string, string>, body: Uint8Array | undefined): Promise<LocalResponse> }
@@ -175,9 +175,11 @@ export class Box {
     if (!req) return refused(400, 'invalid', 'The request is not in the form this machine accepts.')
     // A personal machine opens sessions for its owner ONLY — not an org member, not an Admin. The handshake already
     // refuses another person's device; this repeats it where the session would actually start.
-    if (this.viewer.userId !== undefined && this.viewer.ownerUserId !== undefined && this.viewer.userId !== this.viewer.ownerUserId) return refused(403, 'not_allowed', 'Only the owner of this computer can open sessions on it.', req.harness)
+    // Fails CLOSED: a viewer whose user or whose owner is not known is not the owner.
+    if (!this.viewer.userId || !this.viewer.ownerUserId || this.viewer.userId !== this.viewer.ownerUserId) return refused(403, 'not_allowed', 'Only the owner of this computer can open sessions on it.', req.harness)
     // The switch is checked before anything else is looked at, and it only ever narrows what reading allows.
     if (!(await this.ports.remoteSessions())) return refused(403, 'remote_sessions_off', 'This computer is not accepting sessions requested from afar.', req.harness)
+    if (req.attachments !== undefined) return refused(400, 'invalid', 'Attachments are not accepted for a session opened from afar.', req.harness)
     const now = (this.ports.now ?? Date.now)()
     for (const [k, v] of this.idem) if (now - v.at > IDEMPOTENCY_MS) this.idem.delete(k)
     const again = this.idem.get(req.idempotencyKey)
@@ -187,7 +189,8 @@ export class Box {
     if (!out.ok) {
       const status = { remote_sessions_off: 403, unknown_project: 404, harness_missing: 422, busy: 429, invalid: 400, not_allowed: 403 }[out.code]
       if (!(SESSION_OPEN_REFUSE_CODES as readonly string[]).includes(out.code)) return refused(500, 'invalid', 'This computer could not open the session.', req.harness)
-      this.idem.set(req.idempotencyKey, { at: now, res: { status, body: { error: out.code, reason: out.reason } } })
+      // `busy` is a statement about the moment: a retry after memory frees must be able to succeed, so it is not remembered.
+      if (out.code !== 'busy') this.idem.set(req.idempotencyKey, { at: now, res: { status, body: { error: out.code, reason: out.reason } } })
       return refused(status, out.code, out.reason, req.harness)
     }
     const answer = { sessionId: out.sessionId, harness: out.harness, model: out.model, permissionMode: out.permissionMode, clamped: out.clamped, state: out.state }
@@ -203,6 +206,11 @@ export class Box {
     const only = topicEventFilter(m.topic as string)
     const stop = this.ports.stream(path, (ev) => {
       if (only && !only.has(ev.e ?? 'message')) return
+      if (m.topic === 'fleet') {
+        const d = filterFleetEventData(ev.d)
+        if (d === null) return
+        ev = { ...ev, d }
+      }
       const message = { t: 'evt', id, data: evtData(ev) }
       // `evt` has no chunking in the contract (only `res` does), so an event that cannot fit one sealed frame is
       // never sent half and never dropped silently: the viewer gets its name, id and size and can re-read it

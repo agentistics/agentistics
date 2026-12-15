@@ -26,14 +26,14 @@ describe('a stream event larger than one frame (evt has no chunking in the contr
     const logs: { topic: string; bytes: number }[] = []
     const big = 'x'.repeat(MAX_PLAINTEXT_BYTES + 1)
     const r = rig((_p, on) => { on({ d: '{"small":1}', e: 'delta' }); on({ d: big, e: 'snapshot', lid: '9' }); on({ d: '{"after":1}', e: 'delta' }); return () => {} }, (i) => logs.push(i))
-    await r.call({ t: 'sub', id: 's1', topic: 'fleet' })
+    await r.call({ t: 'sub', id: 's1', topic: 'chat:abc' })
     expect(r.sent).toStrictEqual([
       { t: 'evt', id: 's1', data: { d: '{"small":1}', e: 'delta' } },
       { t: 'evt', id: 's1', data: { truncated: true, size: big.length, e: 'snapshot', lid: '9' } },
       { t: 'evt', id: 's1', data: { d: '{"after":1}', e: 'delta' } },
     ])
     expect(r.box.truncated).toBe(1)
-    expect(logs).toStrictEqual([{ topic: 'fleet', bytes: big.length }])
+    expect(logs).toStrictEqual([{ topic: 'chat:abc', bytes: big.length }])
     for (const m of r.sent) expect(bytes(m)).toBeLessThanOrEqual(MAX_PLAINTEXT_BYTES)
   })
   test('the ceiling is exact: a message of exactly MAX_PLAINTEXT_BYTES goes whole, one byte more is truncated', async () => {
@@ -41,7 +41,7 @@ describe('a stream event larger than one frame (evt has no chunking in the contr
     const exact = 'y'.repeat(MAX_PLAINTEXT_BYTES - base)
     expect(bytes({ t: 'evt', id: 's1', data: { d: exact } })).toBe(MAX_PLAINTEXT_BYTES)
     const r = rig((_p, on) => { on({ d: exact }); on({ d: `${exact}z` }); return () => {} })
-    await r.call({ t: 'sub', id: 's1', topic: 'fleet' })
+    await r.call({ t: 'sub', id: 's1', topic: 'chat:abc' })
     expect(r.sent.length).toBe(2)
     expect(r.sent[0]!.data.d).toBe(exact)
     expect(r.sent[1]!.data).toStrictEqual({ truncated: true, size: exact.length + 1 })
