@@ -20,6 +20,13 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.262.4': {
+    features: [],
+    fixes: [{
+      pt: 'Pedir ajuda (--help ou -h) a qualquer comando do terminal que altera algo, em qualquer posição, só mostra a ajuda e nunca executa a ação.',
+      en: 'Asking any terminal command that changes something for help (--help or -h), in any position, only prints the help and never runs the action.',
+    }],
+  },
   '2.262.3': {
     features: [],
     fixes: [{
