@@ -58,16 +58,16 @@ export function AccountLoginModal({ harness, lang, login, bound, busy, submitted
   const step1: StepState = bound || opened || submitted ? 'done' : 'active'
   const step2: StepState = bound || submitted ? 'done' : opened ? 'active' : 'todo'
   const step3: StepState = bound ? 'done' : submitted || (!paste && opened) ? 'active' : 'todo'
-  const cancelLink = <button type="button" onClick={onCancel} style={{
+  const cancelLink = <button data-agx-write type="button" onClick={onCancel} style={{
     background: 'transparent', border: '1px solid transparent', padding: mobile ? '12px 4px' : '8px 4px', minHeight: mobile ? 44 : undefined,
     color: 'var(--text-secondary)', fontSize: 13, fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit', textDecoration: 'underline', textUnderlineOffset: 3,
   }}>{t.cancelPending}</button>
   const footer = bound
     ? <DialogActions><button type="button" style={button('primary')} onClick={onCancel}>{t.finish}</button></DialogActions>
     : errorCode === 'login_unreadable'
-      ? <DialogActions start={cancelLink}><button type="button" data-login-verify style={button('primary', busy)} disabled={busy} onClick={onVerify}>{busy ? <Spin /> : t.verifyAgain}</button></DialogActions>
+      ? <DialogActions start={cancelLink}><button data-agx-write type="button" data-login-verify style={button('primary', busy)} disabled={busy} onClick={onVerify}>{busy ? <Spin /> : t.verifyAgain}</button></DialogActions>
     : expired
-      ? <DialogActions start={cancelLink}><button type="button" data-login-retry style={button('primary')} onClick={onRetry}>{t.retry}</button></DialogActions>
+      ? <DialogActions start={cancelLink}><button data-agx-write type="button" data-login-retry style={button('primary')} onClick={onRetry}>{t.retry}</button></DialogActions>
       : <DialogActions>{cancelLink}</DialogActions>
   const status = (icon: React.ReactNode, text: string, tone: 'muted' | 'error' = 'muted', role: 'status' | 'alert' = 'status') =>
     <div role={role} style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 13, color: tone === 'error' ? 'var(--accent-red)' : 'var(--text-secondary)', overflowWrap: 'anywhere' }}>
@@ -105,7 +105,7 @@ export function AccountLoginModal({ harness, lang, login, bound, busy, submitted
             <div style={{ flex: 1, minWidth: 0 }}>
               <FieldInput label={t.pasteStep} hideLabel value={code} onChange={setCode} type="text" masked mono maxLength={8192} autoComplete="one-time-code" spellCheck={false} minHeight={mobile ? 44 : 36} disabled={submitted || busy} />
             </div>
-            <button type="button" disabled={!canSend} style={{ ...button(step2 === 'active' ? 'primary' : 'secondary', !canSend), minHeight: mobile ? 44 : 36 }} onClick={send}>{t.submit}</button>
+            <button data-agx-write type="button" disabled={!canSend} style={{ ...button(step2 === 'active' ? 'primary' : 'secondary', !canSend), minHeight: mobile ? 44 : 36 }} onClick={send}>{t.submit}</button>
           </div> : <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
             <strong style={{ fontFamily: 'monospace', fontSize: 24, letterSpacing: '.12em', overflowWrap: 'anywhere' }}>{login.code}</strong>
             <button type="button" style={button('secondary')} onClick={() => { void copy(login.code ?? '') }}>{t.copyCode}</button>
@@ -146,7 +146,7 @@ export function PendingLoginCard({ row, lang, mobile, own, busy, onResume, onRet
       {mobile && !own && cancel}
     </div>
     {!own && <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-      <button type="button" style={dialogButtonStyle('primary', mobile, busy)} disabled={busy} onClick={state === 'live' ? onResume : onRetry}>{state === 'live' ? t.continueLogin : t.retry}</button>
+      <button data-agx-write type="button" style={dialogButtonStyle('primary', mobile, busy)} disabled={busy} onClick={state === 'live' ? onResume : onRetry}>{state === 'live' ? t.continueLogin : t.retry}</button>
       {!mobile && cancel}
     </div>}
   </div>

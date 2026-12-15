@@ -1635,7 +1635,7 @@ export function SessionsAside({
           )
         })()}
         {!hideNew && (
-          <button
+          <button data-agx-write
             onClick={() => setCreating(true)}
             aria-label={pt ? 'Nova sessão' : 'New session'}
             title={pt ? 'Nova sessão' : 'New session'}
@@ -1754,7 +1754,7 @@ export function SessionsAside({
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '3px 4px 7px' }}>
             <strong style={{ fontSize: 12, color: 'var(--text-primary)' }}>{pt ? 'Sessões silenciadas' : 'Muted sessions'}</strong>
-            <button
+            <button data-agx-write
               type="button"
               onClick={() => {
                 for (const row of mutedRows) toggleSessionMuted(sessionIdentityKey(row))
@@ -1785,7 +1785,7 @@ export function SessionsAside({
                   <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 12 }}>{row.title}</span>
                   <span style={{ flexShrink: 0, color, fontSize: 10 }}>{label}</span>
                 </button>
-                <button
+                <button data-agx-write
                   type="button"
                   onClick={() => toggleSessionMuted(sessionIdentityKey(row))}
                   style={{
@@ -2023,7 +2023,7 @@ export function SessionsAside({
                   {pt ? 'Ver' : 'See'}
                 </button>
                 {canAct && (
-                  <button type="button" data-fell-reopen onClick={() => setPicking('reopen')} title={reopenFellSentence} style={{ ...linkButton, minHeight: tap }}>
+                  <button data-agx-write type="button" data-fell-reopen onClick={() => setPicking('reopen')} title={reopenFellSentence} style={{ ...linkButton, minHeight: tap }}>
                     {pt ? 'Reabrir' : 'Reopen'}
                   </button>
                 )}
@@ -2066,7 +2066,7 @@ export function SessionsAside({
                 {pt ? 'Nenhuma pasta corresponde à busca.' : 'No folder matches the search.'}
               </p>
             )}
-            <button
+            <button data-agx-write
               type="button"
               data-new-folder
               onClick={e => { const r = e.currentTarget.getBoundingClientRect(); setNewGroupName(''); setCreatingGroup({ anchor: { x: r.left, y: r.bottom + 4 } }) }}
@@ -2096,7 +2096,7 @@ export function SessionsAside({
                   <div style={{ ...sectionHeading, flex: 1, minWidth: 0 }}>{pt ? 'Caíram' : 'Fell'}</div>
                   {showFell && (
                     <div data-fell-banner style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0, paddingTop: 6, paddingRight: 2 }}>
-                      <button type="button" data-fell-reopen title={reopenFellSentence} aria-label={reopenFellSentence}
+                      <button data-agx-write type="button" data-fell-reopen title={reopenFellSentence} aria-label={reopenFellSentence}
                         onClick={() => setPicking('reopen')} style={{ ...linkButton, minHeight: tap }}>
                         {pt ? (fellCount === 1 ? 'Reabrir' : `Reabrir as ${fellCount}`) : (fellCount === 1 ? 'Reopen' : `Reopen all ${fellCount}`)}
                       </button>
@@ -2205,7 +2205,7 @@ export function SessionsAside({
           x={groupPicker.x} y={groupPicker.y}
           entries={[
             // A hidden group stays hidden here too: this menu prints the name as text.
-            ...groupsValue.groups.map(g => ({ action: g.id, label: displayName(g.name, hiddenGroups.has(g.id)), enabled: true })),
+            ...groupsValue.groups.map(g => ({ action: g.id, write: true, label: displayName(g.name, hiddenGroups.has(g.id)), enabled: true })),
             { action: '__new_group__', label: pt ? 'Novo grupo…' : 'New group…', enabled: true },
           ]}
           onPick={action => {
@@ -2423,7 +2423,7 @@ export function SessionsAside({
               >
                 {pt ? 'Cancelar' : 'Cancel'}
               </button>
-              <button
+              <button data-agx-write
                 type="button" autoFocus
                 onClick={() => {
                   const result = nestSessionGroup(pendingNest.childId, pendingNest.parentId)
@@ -2515,7 +2515,7 @@ export function SessionsAside({
               >
                 {pt ? 'Cancelar' : 'Cancel'}
               </button>
-              <button
+              <button data-agx-write
                 type="submit"
                 disabled={newGroupName.trim() === ''}
                 style={{
@@ -2584,7 +2584,7 @@ export function SessionsAside({
               >
                 {pt ? 'Cancelar' : 'Cancel'}
               </button>
-              <button
+              <button data-agx-write
                 type="submit"
                 disabled={renameGroupDraft.trim() === ''}
                 style={{
@@ -2888,7 +2888,7 @@ export function SessionRow({ session, selected, compact = false, pinned, tap, on
     if (longPress.current !== null) { clearTimeout(longPress.current); longPress.current = null }
   }
   const pinControl = onPin && (
-    <button type="button"
+    <button data-agx-write type="button"
       tabIndex={0}
       aria-label={pinned ? (lang === 'en' ? 'Unpin' : 'Desafixar') : (lang === 'en' ? 'Pin' : 'Fixar')}
       title={pinned ? (lang === 'en' ? 'Unpin' : 'Desafixar') : (lang === 'en' ? 'Pin' : 'Fixar')}
@@ -2999,7 +2999,7 @@ export function SessionRow({ session, selected, compact = false, pinned, tap, on
       </span>
       </button>
       {onReopen && reopenVerb && (
-        <IconButton label={!reopenVerb.enabled && reopenVerb.reason ? reopenVerb.reason : (lang === 'en' ? 'Reopen' : 'Reabrir')} size={tap ?? 22}
+        <IconButton write label={!reopenVerb.enabled && reopenVerb.reason ? reopenVerb.reason : (lang === 'en' ? 'Reopen' : 'Reabrir')} size={tap ?? 22}
           disabled={!reopenVerb.enabled || reopening} color="var(--text-primary)"
           onClick={e => { e.stopPropagation(); if (reopenVerb.enabled && !reopening) onReopen() }}>
           <RotateCcw size={14} />

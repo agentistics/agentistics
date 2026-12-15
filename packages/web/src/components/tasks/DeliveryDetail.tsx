@@ -153,7 +153,7 @@ function ActivityTab({ id, lang }: { id: string; lang: Lang }) {
   }
   return (
     <div style={{ ...surface, padding: 14, display: 'grid', gap: 9 }}>
-      <div style={{ maxWidth: 220 }}><ChipSelect value={filter} options={filterOptions} onPick={v => setFilter(v as ActivityFilter)} compact /></div>
+      <div style={{ maxWidth: 220 }}><ChipSelect write={false} value={filter} options={filterOptions} onPick={v => setFilter(v as ActivityFilter)} compact /></div>
       {grouped.map(row)}
     </div>
   )
@@ -367,7 +367,7 @@ function AttachButton({ onFiles, disabled, accept, lang }: {
   const inputRef = useRef<HTMLInputElement>(null)
   return (
     <>
-      <input
+      <input data-agx-write
         ref={inputRef} type="file" multiple disabled={disabled} accept={accept}
         style={{ display: 'none' }}
         onChange={e => {
@@ -377,7 +377,7 @@ function AttachButton({ onFiles, disabled, accept, lang }: {
           if (files.length > 0) onFiles(files)
         }}
       />
-      <button
+      <button data-agx-write
         type="button" disabled={disabled} onClick={() => inputRef.current?.click()}
         title={lang === 'pt' ? 'Anexar um arquivo' : 'Attach a file'}
         style={{ ...button(isMobile), padding: isMobile ? undefined : '0 10px', flexShrink: 0 }}
@@ -412,7 +412,7 @@ function AttachmentChips({ attached, onRemove, lang }: {
           <span style={{ fontSize: 11.5, maxWidth: 150, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {a.name}
           </span>
-          <button
+          <button data-agx-write
             // Unpicking the REFERENCE only: the file stays on the task, where the Files tab can
             // delete it. Removing bytes because a draft changed its mind is a surprise.
             onClick={() => onRemove(a.id)} title={lang === 'pt' ? 'Fora deste comentário' : 'Not on this comment'}
@@ -577,7 +577,7 @@ function DescriptionEditor({ id, task, files, lang, onSaved }: {
           <div style={{ flex: 1, minWidth: 0 }}>
             <DescriptionView body={task.detail} files={files} lang={lang} />
           </div>
-          <button
+          <button data-agx-write
             onClick={() => { setText(task.detail ?? ''); setAttached([]); setEditing(true) }}
             title={lang === 'pt' ? 'Editar descrição' : 'Edit description'}
             style={{ background: 'none', border: 'none', color: 'var(--text-tertiary)', cursor: 'pointer', display: 'flex', flexShrink: 0 }}
@@ -585,7 +585,7 @@ function DescriptionEditor({ id, task, files, lang, onSaved }: {
         </div>
       )
       : (
-        <button
+        <button data-agx-write
           style={{ ...button(isMobile), justifySelf: 'start' }}
           onClick={() => { setText(''); setAttached([]); setEditing(true) }}
         ><Plus size={13} /> {lang === 'pt' ? 'Adicionar uma descrição' : 'Add a description'}</button>
@@ -637,7 +637,7 @@ function DescriptionEditor({ id, task, files, lang, onSaved }: {
       <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
         <AttachButton lang={lang} disabled={busy || room <= 0} onFiles={take} accept={DESCRIPTION_ACCEPT} />
         <span style={{ flex: 1 }} />
-        <button
+        <button data-agx-write
           style={button(isMobile, 'primary')} disabled={busy}
           onClick={() => void (async () => {
             await onSaved(bodyWithAttachments(text, attached))
@@ -756,7 +756,7 @@ export function CommentsTab({ id, detail, onChanged, target, lang = 'en', looseO
                 <>
                   {/* Icon-only — `.ag-tap-icon` projects the mobile 44px hit area without
                       painting a 44x44 square onto this thin header row. */}
-                  <button
+                  <button data-agx-write
                     onClick={e => { e.stopPropagation(); setEditing({ id: c.id, body: c.body }) }} disabled={busy}
                     title={pt ? 'Editar' : 'Edit'} className="ag-tap-icon"
                     style={{
@@ -764,7 +764,7 @@ export function CommentsTab({ id, detail, onChanged, target, lang = 'en', looseO
                       display: 'flex', alignItems: 'center', justifyContent: 'center',
                     }}
                   ><Pencil size={13} /></button>
-                  <button
+                  <button data-agx-write
                     onClick={e => { e.stopPropagation(); setRemoving(c.id) }}
                     disabled={busy} title={pt ? 'Excluir' : 'Delete'} className="ag-tap-icon"
                     style={{
@@ -785,7 +785,7 @@ export function CommentsTab({ id, detail, onChanged, target, lang = 'en', looseO
                     onChange={e => setEditing({ id: c.id, body: e.target.value })}
                   />
                   <div style={{ display: 'flex', gap: 8 }}>
-                    <button
+                    <button data-agx-write
                       style={button(isMobile, 'primary')} disabled={busy || !editing.body.trim()}
                       onClick={() => void run(async () => {
                         await editComment(id, c.id, editing.body)

@@ -42,11 +42,11 @@ export function ModelPicker({ models, total, enabled, onEnabled, def, onDefault,
       {shown.map(m => {
         const on = enabled.has(m.id), isDef = def === m.id
         return <ListRow key={m.id} testId={`model-${m.id}`} mobile={mobile} mono={mono}
-          lead={<span role="checkbox" aria-checked={on} aria-label={m.name} tabIndex={0} style={{ cursor: 'pointer', display: 'inline-flex' }}
+          lead={<span data-agx-write role="checkbox" aria-checked={on} aria-label={m.name} tabIndex={0} style={{ cursor: 'pointer', display: 'inline-flex' }}
             onClick={() => flip(m.id)} onKeyDown={e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); flip(m.id) } }}><CheckboxBox checked={on} /></span>}
           title={m.name} sub={m.sub}
           trail={isDef ? <span data-hp-default-badge style={{ display: 'inline-flex', fontSize: 11.5, fontWeight: 600, padding: '2px 8px', borderRadius: 999, color: 'var(--accent-blue)', background: 'var(--accent-blue-dim)' }}>{t.isDefault}</span>
-            : <button type="button" data-hp-make-default={m.id} onClick={() => { onDefault(m.id); if (!on) flip(m.id) }}
+            : <button data-agx-write type="button" data-hp-make-default={m.id} onClick={() => { onDefault(m.id); if (!on) flip(m.id) }}
               style={{ ...dialogButtonStyle('secondary', false), padding: '3px 8px', fontSize: 11.5, minHeight: mobile ? 36 : undefined }}>{t.makeDefault}</button>} />
       })}
       {afterModels}

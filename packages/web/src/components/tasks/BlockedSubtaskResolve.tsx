@@ -176,7 +176,7 @@ export function BlockedSubtaskResolve(p: BlockedSubtaskResolveProps) {
               <button style={button(isMobile)} onClick={p.onCancel}>
                 <X size={13} /> {pt ? 'Cancelar' : 'Cancel'}
               </button>
-              <button style={button(isMobile, 'primary')} onClick={alreadyFinished}>
+              <button data-agx-write style={button(isMobile, 'primary')} onClick={alreadyFinished}>
                 <Check size={13} /> {pt ? 'Sim, já finalizei' : 'Yes, I already finished it'}
               </button>
             </div>
@@ -206,10 +206,10 @@ export function BlockedSubtaskResolve(p: BlockedSubtaskResolveProps) {
               {pt ? 'Deseja encerrá-la?' : 'Do you want to end it?'}
             </p>
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-              <button style={button(isMobile)} disabled={busy} onClick={() => void answerSession(false)}>
+              <button data-agx-write style={button(isMobile)} disabled={busy} onClick={() => void answerSession(false)}>
                 {pt ? 'Não' : 'No'}
               </button>
-              <button
+              <button data-agx-write
                 style={{ ...button(isMobile, 'primary'), background: 'var(--accent-red)' }}
                 disabled={busy} onClick={() => void answerSession(true)}
               >

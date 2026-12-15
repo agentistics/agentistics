@@ -26,7 +26,7 @@ export function RenameInput({ value, onSave, onCancel, ariaLabel, style }: {
   }
   useEscapeOwner(true, () => finish(false))
   return (
-    <input
+    <input data-agx-write
       ref={ref}
       data-rename-input
       value={draft}

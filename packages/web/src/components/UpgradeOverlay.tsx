@@ -130,7 +130,7 @@ export function UpgradeOverlay({ lang, isMobile }: { lang: Lang; isMobile: boole
                 <>
                   {/* The new binary is already on disk, so the server answers this press with a
                       restart only (`upgrade-web.ts`'s `restartOnly`) — nothing is downloaded again. */}
-                  <button type="button" data-testid="upgrade-restart-confirm" onClick={() => { const v = flow.target; setConfirming(false); dismissFlow(); void startUpgrade(v, lang === 'pt' ? 'pt' : 'en') }} style={primaryBtn}>
+                  <button data-agx-write type="button" data-testid="upgrade-restart-confirm" onClick={() => { const v = flow.target; setConfirming(false); dismissFlow(); void startUpgrade(v, lang === 'pt' ? 'pt' : 'en') }} style={primaryBtn}>
                     <RotateCw size={14} /> {ut(lang, 'loader.restart_confirm_yes')}
                   </button>
                   <button type="button" onClick={() => setConfirming(false)} style={ghostBtn}>
@@ -140,11 +140,11 @@ export function UpgradeOverlay({ lang, isMobile }: { lang: Lang; isMobile: boole
               ) : (
                 <>
                   {flow.restartReady ? (
-                    <button type="button" data-testid="upgrade-restart-now" onClick={() => setConfirming(true)} style={primaryBtn}>
+                    <button data-agx-write type="button" data-testid="upgrade-restart-now" onClick={() => setConfirming(true)} style={primaryBtn}>
                       <RotateCw size={14} /> {ut(lang, 'loader.restart_now')}
                     </button>
                   ) : (
-                    <button type="button" onClick={() => { const v = flow.target; dismissFlow(); void startUpgrade(v, lang === 'pt' ? 'pt' : 'en') }} style={primaryBtn}>
+                    <button data-agx-write type="button" onClick={() => { const v = flow.target; dismissFlow(); void startUpgrade(v, lang === 'pt' ? 'pt' : 'en') }} style={primaryBtn}>
                       <RotateCw size={14} /> {ut(lang, flow.phase === 'timeout' ? 'loader.restart_now' : 'loader.retry')}
                     </button>
                   )}

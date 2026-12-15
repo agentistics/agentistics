@@ -248,7 +248,7 @@ export function SubtaskSessions(p: SubtaskSessionsProps) {
 
           {step === 'menu' && (
             <>
-              <button onClick={runLink} style={rowButtonStyle(p.mobile)}>
+              <button data-agx-write onClick={runLink} style={rowButtonStyle(p.mobile)}>
                 <Plus size={13} />
                 {plan.link === 'link'
                   ? (pt ? 'Associar sessão' : 'Link a session')
@@ -264,12 +264,12 @@ export function SubtaskSessions(p: SubtaskSessionsProps) {
               )}
 
               {unlinkTarget && (
-                <button onClick={() => runUnfile(unlinkTarget.id)} style={rowButtonStyle(p.mobile, true)}>
+                <button data-agx-write onClick={() => runUnfile(unlinkTarget.id)} style={rowButtonStyle(p.mobile, true)}>
                   <Unlink size={13} /> {pt ? 'Desassociar sessão' : 'Unlink session'}
                 </button>
               )}
               {plan.unlink.kind === 'pick' && (
-                <button onClick={() => setStep('unlink')} style={rowButtonStyle(p.mobile, true)}>
+                <button data-agx-write onClick={() => setStep('unlink')} style={rowButtonStyle(p.mobile, true)}>
                   <Unlink size={13} /> {pt ? 'Desassociar sessão' : 'Unlink session'}
                 </button>
               )}
@@ -280,7 +280,7 @@ export function SubtaskSessions(p: SubtaskSessionsProps) {
             <>
               <span style={microLabel}>{pt ? 'Desassociar qual?' : 'Unlink which?'}</span>
               {plan.sessions.map(s => (
-                <button
+                <button data-agx-write
                   key={s.id}
                   onClick={() => runUnfile(s.id)}
                   style={{ ...rowButtonStyle(p.mobile, true), justifyContent: 'space-between' }}

@@ -31,7 +31,7 @@ export function CreateTypeDialog({ lang, isMobile, onCreated, onClose, initialBa
       footer={(
         <DialogActions>
           <button type="button" onClick={onClose} style={dialogButtonStyle('secondary', isMobile)}>{t('cancel')}</button>
-          <button type="submit" form="vault-type-form" disabled={!ok} data-type-save style={dialogButtonStyle('primary', isMobile, !ok)}>{t('typeSave')}</button>
+          <button data-agx-write type="submit" form="vault-type-form" disabled={!ok} data-type-save style={dialogButtonStyle('primary', isMobile, !ok)}>{t('typeSave')}</button>
         </DialogActions>
       )}>
       <form id="vault-type-form" onSubmit={e => { e.preventDefault(); save() }}>
@@ -39,7 +39,7 @@ export function CreateTypeDialog({ lang, isMobile, onCreated, onClose, initialBa
         {problem && <div role="alert" style={{ fontSize: 12, color: 'var(--accent-red, #ef4444)', marginTop: -8, marginBottom: 12 }}>{t(problemKey[problem])}</div>}
         <div style={{ marginBottom: 8 }}>
           <Field label={t('typeBase')}>
-            <Select value={base} onChange={v => setBase(v as PersonalKind)} options={PERSONAL_KINDS.map(k => ({ value: k, label: t(`kind_${k}` as PKey) }))} />
+            <Select write value={base} onChange={v => setBase(v as PersonalKind)} options={PERSONAL_KINDS.map(k => ({ value: k, label: t(`kind_${k}` as PKey) }))} />
           </Field>
         </div>
         <div style={{ fontSize: 12, color: 'var(--text-tertiary)', lineHeight: 1.5 }}>{full ? t('typeFull') : t('typeBaseHelp')}</div>
@@ -72,7 +72,7 @@ export function CustomTypesRow({ lang, isMobile }: { lang: Lang; isMobile: boole
                         <div style={{ flex: 1, minWidth: 140 }}>
                           <TextField lang={lang} label={t('typeRename')} value={renaming.name} onChange={v => setRenaming({ id: ty.id, name: v })} maxLength={40} autoFocus />
                         </div>
-                        <button type="button" disabled={Boolean(renameProblem)} style={btn} onClick={() => { renameVaultType(ty.id, renaming.name); setRenaming(null) }}>{t('save')}</button>
+                        <button data-agx-write type="button" disabled={Boolean(renameProblem)} style={btn} onClick={() => { renameVaultType(ty.id, renaming.name); setRenaming(null) }}>{t('save')}</button>
                         <button type="button" style={btn} onClick={() => setRenaming(null)}>{t('cancel')}</button>
                       </>
                     )
@@ -81,15 +81,15 @@ export function CustomTypesRow({ lang, isMobile }: { lang: Lang; isMobile: boole
                         <span style={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: 600, overflowWrap: 'anywhere' }}>
                           {ty.name} <span style={{ fontWeight: 400, fontSize: 12, color: 'var(--text-tertiary)' }}>· {t(`kind_${ty.base}` as PKey)}</span>
                         </span>
-                        <button type="button" className="ag-tap-icon" style={iconBtn} aria-label={`${t('typeRename')}: ${ty.name}`} title={t('typeRename')} onClick={() => setRenaming({ id: ty.id, name: ty.name })}><Pencil size={14} /></button>
-                        <button type="button" className="ag-tap-icon" style={iconBtn} aria-label={`${t('typeRemove')}: ${ty.name}`} title={t('typeRemove')} onClick={() => setRemoving(ty)}><Trash2 size={14} /></button>
+                        <button data-agx-write type="button" className="ag-tap-icon" style={iconBtn} aria-label={`${t('typeRename')}: ${ty.name}`} title={t('typeRename')} onClick={() => setRenaming({ id: ty.id, name: ty.name })}><Pencil size={14} /></button>
+                        <button data-agx-write type="button" className="ag-tap-icon" style={iconBtn} aria-label={`${t('typeRemove')}: ${ty.name}`} title={t('typeRemove')} onClick={() => setRemoving(ty)}><Trash2 size={14} /></button>
                       </>
                     )}
                 </div>
               ))}
             </div>
           )}>
-        <button type="button" style={btn} onClick={() => setCreating(true)}>{t('createTypeRow')}</button>
+        <button data-agx-write type="button" style={btn} onClick={() => setCreating(true)}>{t('createTypeRow')}</button>
       </VaultRow>
       {creating && <CreateTypeDialog lang={lang} isMobile={isMobile} onCreated={() => setCreating(false)} onClose={() => setCreating(false)} />}
       <ConfirmModal open={removing !== null} title={t('typeRemove')} message={removing ? t('typeRemoveConfirm', { name: removing.name }) : ''} confirmLabel={t('typeRemove')} cancelLabel={t('cancel')}

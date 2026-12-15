@@ -280,7 +280,7 @@ function BrowserPanelLive({ lang, onClose, onMinimize, autoOpen, hideCloseButton
           <span style={{ color: 'var(--text-tertiary)' }}><Lock size={28} aria-hidden /></span>
           <div style={{ fontSize: 13, fontWeight: 650, color: 'var(--text-primary)' }}>{pt ? 'Navegador pessoal travado' : 'Personal browser locked'}</div>
           <div style={{ fontSize: 12, lineHeight: 1.5, maxWidth: 300 }}>{unlockSentence(pt)}</div>
-          <button
+          <button data-agx-write
             type="button" data-browser-unlock disabled={proving} onClick={() => void prove()}
             style={{
               display: 'inline-flex', alignItems: 'center', gap: 6, minHeight: mobile ? 44 : 30, padding: '4px 12px', borderRadius: 7, border: `1px solid ${ORANGE}`, background: 'var(--anthropic-orange-dim)',
@@ -303,9 +303,9 @@ function BrowserPanelLive({ lang, onClose, onMinimize, autoOpen, hideCloseButton
           tablistLabel={pt ? 'Abas do navegador' : 'Browser tabs'}
           list={{ label: pt ? 'Abas do navegador' : 'Browser tabs', count: items.length, expanded: listOpen, onToggle: () => setListOpen(o => !o) }}
           mobileTabWidth="62%"
-          plus={{ label: pt ? 'Nova aba' : 'New tab', onClick: () => void newTab(), disabled: busy }}
+          plus={{ write: true, label: pt ? 'Nova aba' : 'New tab', onClick: () => void newTab(), disabled: busy }}
           onPick={k => void pick(k)}
-          onClose={k => void closeTab(k)}
+          closeWrites onClose={k => void closeTab(k)}
         >
           {listOpen && (
             <div role="menu" data-browser-tab-list style={{
@@ -345,7 +345,7 @@ function BrowserPanelLive({ lang, onClose, onMinimize, autoOpen, hideCloseButton
           <span style={{ color: 'var(--text-tertiary)' }}><GlobeSearchIcon size={28} /></span>
           <div style={{ fontSize: 13, fontWeight: 650, color: 'var(--text-primary)' }}>{opening ? (pt ? 'Abrindo o navegador…' : 'Opening the browser…') : (pt ? 'O navegador ainda não abriu' : 'The browser has not opened yet')}</div>
           {!opening && (
-            <button
+            <button data-agx-write
               type="button" data-browser-open disabled={busy} onClick={() => void openBrowser()}
               style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minHeight: mobile ? 44 : 30, padding: '0 12px', borderRadius: 8, border: '1px solid var(--border-strong, var(--border))', background: 'var(--bg-elevated)', color: 'var(--text-primary)', fontFamily: 'inherit', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
             >{pt ? 'Abrir a página inicial' : 'Open the home page'}</button>

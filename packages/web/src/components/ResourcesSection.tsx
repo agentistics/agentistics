@@ -106,7 +106,7 @@ export function ResourcesSection({ lang, isMobile, onNavigate }: { lang: Lang; i
 
   return (
     <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }} aria-label={l === 'pt' ? 'Recursos' : 'Resources'}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}><h2 style={h2}><Activity size={17} />{l === 'pt' ? 'Recursos' : 'Resources'}</h2><button onClick={() => window.dispatchEvent(new CustomEvent('agentistics:open-clean'))} style={{ ...btn, color: 'var(--text-secondary)', borderColor: 'var(--border)', background: 'transparent' }}>{l === 'pt' ? 'Ver o que dá para limpar' : 'See what can be cleaned'}</button></div>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}><h2 style={h2}><Activity size={17} />{l === 'pt' ? 'Recursos' : 'Resources'}</h2><button data-agx-write onClick={() => window.dispatchEvent(new CustomEvent('agentistics:open-clean'))} style={{ ...btn, color: 'var(--text-secondary)', borderColor: 'var(--border)', background: 'transparent' }}>{l === 'pt' ? 'Ver o que dá para limpar' : 'See what can be cleaned'}</button></div>
 
       {error && <div style={{ ...box, color: 'var(--text-tertiary)' }}>{error}</div>}
       {!error && !snap && <div style={{ ...box, color: 'var(--text-tertiary)' }}>{l === 'pt' ? 'Lendo…' : 'Reading…'}</div>}
@@ -126,7 +126,7 @@ export function ResourcesSection({ lang, isMobile, onNavigate }: { lang: Lang; i
             <strong style={{ color: 'var(--text-primary)' }}>{l === 'pt' ? 'Ações recomendadas' : 'Recommended actions'}</strong>
             <span style={{ color: 'var(--text-secondary)' }}>{sentence}</span>
             {rec.orphanCount > 0 && (
-              <div><button style={btn} onClick={() => setConfirm('orphans')} disabled={busy !== null}>
+              <div><button data-agx-write style={btn} onClick={() => setConfirm('orphans')} disabled={busy !== null}>
                 {l === 'pt' ? `Encerrar órfãos (${rec.orphanCount})` : `End orphans (${rec.orphanCount})`}
               </button></div>
             )}
@@ -157,7 +157,7 @@ export function ResourcesSection({ lang, isMobile, onNavigate }: { lang: Lang; i
                         {l === 'pt' ? 'Abrir' : 'Open'}
                       </button>
                     ) : (
-                      <button style={btn} disabled={busy !== null} onClick={() => void stop(g.pids[0]!)}>{l === 'pt' ? 'Encerrar' : 'End'}</button>
+                      <button data-agx-write style={btn} disabled={busy !== null} onClick={() => void stop(g.pids[0]!)}>{l === 'pt' ? 'Encerrar' : 'End'}</button>
                     )}
                   </div>
                 ))}
@@ -174,7 +174,7 @@ export function ResourcesSection({ lang, isMobile, onNavigate }: { lang: Lang; i
                   {fix?.text && <span style={{ color: 'var(--text-tertiary)', fontSize: 12, overflowWrap: 'anywhere' }}>{fix.text}</span>}
                 </div>
                 {fix?.button && (
-                  <button style={btn} disabled={busy === a.pid} onClick={() => void stop(a.pid)}>
+                  <button data-agx-write style={btn} disabled={busy === a.pid} onClick={() => void stop(a.pid)}>
                     {busy === a.pid ? '…' : fix.button}
                   </button>
                 )}
@@ -262,7 +262,7 @@ export function ResourcesSection({ lang, isMobile, onNavigate }: { lang: Lang; i
               <span style={{ overflowWrap: 'anywhere', minWidth: 0 }}>
                 {q.position}. {q.label} <span style={{ color: 'var(--text-tertiary)', fontSize: 12 }}>· {fmtAge(Math.round((Date.now() - q.sinceMs) / 1000))}</span>
               </span>
-              <button style={{ ...btn, color: 'var(--text-secondary)', borderColor: 'var(--border)', background: 'transparent' }} onClick={() => void cancelQueued(q.id)}>
+              <button data-agx-write style={{ ...btn, color: 'var(--text-secondary)', borderColor: 'var(--border)', background: 'transparent' }} onClick={() => void cancelQueued(q.id)}>
                 {l === 'pt' ? 'Cancelar' : 'Cancel'}
               </button>
             </div>

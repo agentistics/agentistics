@@ -29,7 +29,7 @@ function MinutesInput({ value, disabled, isMobile, onChange, onCommit }: {
   onCommit: () => void
 }) {
   return (
-    <input
+    <input data-agx-write
       type="number"
       min={1}
       step={1}
@@ -484,7 +484,7 @@ export default function SessionsSettings() {
         {OPTIONS.map(opt => {
           const active = mode === opt.id
           return (
-            <button
+            <button data-agx-write
               key={opt.id}
               onClick={() => choose(opt.id)}
               disabled={saving !== null}

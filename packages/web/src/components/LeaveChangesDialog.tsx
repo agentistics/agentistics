@@ -29,7 +29,7 @@ export function LeaveChangesDialog({ open, lang, who, changes, onKeep, onDiscard
     onConfirm={onSave} onCancel={onKeep}
     footer={<div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', flexDirection: isMobile ? 'column-reverse' : 'row' }}>
       <button type="button" data-leave-discard onClick={onDiscard} style={dialogButtonStyle('secondary', isMobile)}>{pt ? 'Descartar' : 'Discard'}</button>
-      <button type="button" data-leave-save onClick={onSave} style={dialogButtonStyle('primary', isMobile)}>{pt ? 'Salvar' : 'Save'}</button>
+      <button data-agx-write type="button" data-leave-save onClick={onSave} style={dialogButtonStyle('primary', isMobile)}>{pt ? 'Salvar' : 'Save'}</button>
     </div>}
   >
     <ul data-leave-changes style={{ margin: 0, padding: 0, listStyle: 'none', border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden' }}>

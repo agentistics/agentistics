@@ -63,11 +63,11 @@ export function VoiceStrip({ lang, controller }: { lang: 'pt' | 'en'; controller
         <span style={{ display: 'flex', width: isMobile ? undefined : 140, flex: isMobile ? 1 : undefined, minWidth: 0 }}><LiveWave levels={c.levels} /></span>
         {!isMobile && <span style={{ ...one, minWidth: 0, color: 'var(--text-secondary)' }}>{where}</span>}
         {!isMobile && <span style={{ flex: 1 }} />}
-        <button type="button" className="ag-voice-strip-btn" aria-label={pauseLabel} title={pauseLabel}
+        <button data-agx-write type="button" className="ag-voice-strip-btn" aria-label={pauseLabel} title={pauseLabel}
           onClick={() => c.dispatch(paused ? { type: 'resume', at: performance.now() } : { type: 'pause', at: performance.now() })}>
           {paused ? <Mic size={15} /> : <Pause size={14} />}
         </button>
-        <button type="button" className="ag-voice-strip-btn" aria-label={stopLabel} title={stopLabel} onClick={() => c.stopToDraft('user')} style={{ color: 'var(--accent-red)' }}>
+        <button data-agx-write type="button" className="ag-voice-strip-btn" aria-label={stopLabel} title={stopLabel} onClick={() => c.stopToDraft('user')} style={{ color: 'var(--accent-red)' }}>
           <Square size={13} fill="currentColor" />
         </button>
         <button type="button" className="ag-voice-strip-btn" aria-label={back} title={back} onClick={() => navigate(sessionPath(active.sessionId))}

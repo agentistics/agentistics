@@ -129,7 +129,7 @@ export function UpdateModal({ current, latest, critical, lang, onLater, onClose 
 
 function Btn({ primary, onClick, icon, children }: { primary?: boolean; onClick: () => void; icon?: ReactNode; children: ReactNode }) {
   return (
-    <button
+    <button data-agx-write={primary ? true : undefined}
       onClick={onClick}
       style={{
         display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8,

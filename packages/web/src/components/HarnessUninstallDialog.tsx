@@ -19,7 +19,7 @@ export function UninstallButton({ pt, label, named = false, onClick }: {
 }) {
   const verb = pt ? 'Desinstalar' : 'Uninstall'
   return (
-    <Button
+    <Button write
       data-harness-uninstall
       aria-label={`${verb} ${label}`}
       onClick={onClick}
@@ -98,7 +98,7 @@ export function HarnessUninstallDialog({ target, pt, onClose, onDone }: {
     : (pt ? 'Desinstalar' : 'Uninstall')
 
   return (
-    <ConfirmModal
+    <ConfirmModal write={!closing}
       open={target !== null}
       title={target ? phase === 'success' ? (pt ? 'Desinstalado' : 'Uninstalled') : `${pt ? 'Desinstalar' : 'Uninstall'} ${name}?` : ''}
       message={message}

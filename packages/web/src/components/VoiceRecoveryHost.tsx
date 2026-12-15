@@ -91,7 +91,7 @@ export function VoiceRecoveryHost({ lang, controller, rows = fleetRows }: {
     void c.moveDraft(draft.id, { origin: scratchKey(successor), sessionId: successor.id }).then(() => navigate(sessionPath(successor.id)))
   }
   return (
-    <ConfirmModal
+    <ConfirmModal write={!!successor}
       open
       tone="default"
       title={pt ? `Há um áudio não enviado (${clock})` : `There is an unsent audio (${clock})`}
@@ -107,7 +107,7 @@ export function VoiceRecoveryHost({ lang, controller, rows = fleetRows }: {
         {successor && (
           <button type="button" onClick={download} style={linkStyle}>{pt ? 'Baixar o áudio' : 'Download the audio'}</button>
         )}
-        <button type="button" onClick={() => { close(); void c.discard(draft.id) }} style={{ ...linkStyle, color: 'var(--accent-red)' }}>
+        <button data-agx-write type="button" onClick={() => { close(); void c.discard(draft.id) }} style={{ ...linkStyle, color: 'var(--accent-red)' }}>
           {pt ? 'Apagar o áudio' : 'Delete the audio'}
         </button>
       </div>

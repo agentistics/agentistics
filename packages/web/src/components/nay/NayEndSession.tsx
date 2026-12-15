@@ -141,10 +141,10 @@ export function NayEndSession({ row, rows, finishedTasks, lang, isMobile, act, o
         <span style={hint}>{pt ? 'Guardar em qual pasta?' : 'File it in which folder?'}</span>
         {options.length === 0
           ? <span style={hint}>{pt ? 'Ainda não existe nenhuma pasta.' : 'There are no folders yet.'}</span>
-          : <Select value={picked} onChange={setPicked} options={options} placeholder={pt ? 'Escolha uma pasta' : 'Choose a folder'} />}
+          : <Select write value={picked} onChange={setPicked} options={options} placeholder={pt ? 'Escolha uma pasta' : 'Choose a folder'} />}
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           <button type="button" style={btn} onClick={() => setStep('choose')}>{pt ? 'Voltar' : 'Back'}</button>
-          <button type="button" style={{ ...btn, opacity: picked ? 1 : 0.5 }} disabled={!picked} onClick={() => {
+          <button data-agx-write type="button" style={{ ...btn, opacity: picked ? 1 : 0.5 }} disabled={!picked} onClick={() => {
             const g = groups.find(x => x.id === picked)
             if (g) confirm({ filing: { kind: 'existing', groupId: g.id, name: g.name }, pin: false, label: pt ? `guardada em ${g.name}` : `filed in ${g.name}` })
           }}>{pt ? 'Encerrar e guardar' : 'End and file'}</button>
@@ -174,7 +174,7 @@ export function NayEndSession({ row, rows, finishedTasks, lang, isMobile, act, o
         {nameError && <span role="alert" style={{ ...hint, color: 'var(--accent-red)' }}>{nameError}</span>}
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           <button type="button" style={btn} onClick={() => setStep('choose')}>{pt ? 'Voltar' : 'Back'}</button>
-          <button type="submit" style={btn}>{pt ? 'Criar pasta e guardar' : 'Create folder and file'}</button>
+          <button data-agx-write type="submit" style={btn}>{pt ? 'Criar pasta e guardar' : 'Create folder and file'}</button>
         </div>
       </form>
     )
@@ -191,11 +191,11 @@ export function NayEndSession({ row, rows, finishedTasks, lang, isMobile, act, o
             {pt ? ' e vai ficar guardada lá.' : ' and will stay filed there.'}
           </span>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            <button type="button" style={{ ...btn, color: 'var(--accent-red)' }}
+            <button data-agx-write type="button" style={{ ...btn, color: 'var(--accent-red)' }}
               onClick={() => confirm({ filing: null, pin: false, label: pt ? `guardada em ${current.name}` : `filed in ${current.name}` })}>
               {pt ? 'Encerrar' : 'End'}
             </button>
-            <button type="button" style={btn} onClick={() => confirm(pinPlan)}>{pt ? 'Encerrar e fixar' : 'End and pin'}</button>
+            <button data-agx-write type="button" style={btn} onClick={() => confirm(pinPlan)}>{pt ? 'Encerrar e fixar' : 'End and pin'}</button>
           </div>
         </>
       ) : (
@@ -205,20 +205,20 @@ export function NayEndSession({ row, rows, finishedTasks, lang, isMobile, act, o
             <b style={{ color: 'var(--text-secondary)' }}>{suggestion.name}</b>
             {suggestion.kind === 'new' ? (pt ? ' (pasta nova)' : ' (new folder)') : ''}
           </span>
-          <button type="button" style={wide} onClick={() => confirm({
+          <button data-agx-write type="button" style={wide} onClick={() => confirm({
             filing: suggestion.kind === 'existing' ? { kind: 'existing', groupId: suggestion.groupId, name: suggestion.name } : { kind: 'new', name: suggestion.name },
             pin: false, label: pt ? `guardada em ${suggestion.name}` : `filed in ${suggestion.name}`,
           })}>
             {pt ? `Encerrar e guardar em ${suggestion.name}` : `End and file in ${suggestion.name}`}
           </button>
-          <button type="button" style={wide} onClick={() => setStep('pick')}>{pt ? 'Escolher pasta…' : 'Choose folder…'}</button>
-          <button type="button" style={wide} onClick={() => setStep('create')}>{pt ? 'Criar pasta e guardar' : 'Create folder and file'}</button>
+          <button data-agx-write type="button" style={wide} onClick={() => setStep('pick')}>{pt ? 'Escolher pasta…' : 'Choose folder…'}</button>
+          <button data-agx-write type="button" style={wide} onClick={() => setStep('create')}>{pt ? 'Criar pasta e guardar' : 'Create folder and file'}</button>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            <button type="button" style={{ ...btn, color: 'var(--accent-red)' }}
+            <button data-agx-write type="button" style={{ ...btn, color: 'var(--accent-red)' }}
               onClick={() => confirm({ filing: null, pin: false, label: pt ? 'sem pasta' : 'no folder' })}>
               {pt ? 'Só encerrar' : 'Just end'}
             </button>
-            <button type="button" style={btn} onClick={() => confirm(pinPlan)}>{pt ? 'Encerrar e fixar' : 'End and pin'}</button>
+            <button data-agx-write type="button" style={btn} onClick={() => confirm(pinPlan)}>{pt ? 'Encerrar e fixar' : 'End and pin'}</button>
           </div>
         </>
       )}

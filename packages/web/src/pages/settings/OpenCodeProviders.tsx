@@ -73,21 +73,21 @@ export default function OpenCodeProviders({ lang, show, onChanged }: { lang: 'pt
         <div style={{ fontSize: 14, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.label}</div>
         <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{c.id} · {t.type(c.type)}</div>
       </div>
-      <button type="button" aria-label={t.remove(c.label)} title={t.remove(c.label)} onClick={() => setRemoving(c)}
+      <button data-agx-write type="button" aria-label={t.remove(c.label)} title={t.remove(c.label)} onClick={() => setRemoving(c)}
         style={{ width: mobile ? 44 : 32, height: mobile ? 44 : 32, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: 7, background: 'transparent', border: '1px solid transparent', color: 'var(--text-secondary)', cursor: 'pointer', flexShrink: 0 }}><X size={mobile ? 18 : 16} /></button>
     </div>)}
     {note && <div role="status" style={{ fontSize: 13, color: 'var(--text-secondary)', margin: '0 0 8px' }}>{note}</div>}
     {maybeMisfiledGo(data.connected) && <MetricNote>{t.fixNote}</MetricNote>}
     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-      <button type="button" style={button('secondary')} onClick={() => { setNote(null); setOpen(true) }}><HarnessMark harness="opencode" size={16} />{t.add}</button>
-      {maybeMisfiledGo(data.connected) && <button type="button" style={button('secondary')} onClick={() => { void fix() }}>{t.fix}</button>}
+      <button data-agx-write type="button" style={button('secondary')} onClick={() => { setNote(null); setOpen(true) }}><HarnessMark harness="opencode" size={16} />{t.add}</button>
+      {maybeMisfiledGo(data.connected) && <button data-agx-write type="button" style={button('secondary')} onClick={() => { void fix() }}>{t.fix}</button>}
     </div>
 
     {open && chosen && <ConfirmModal open tone="default" maxWidth={520} closeLabel={t.close} title={t.title} message=""
       icon={<HarnessMark harness="opencode" size={22} />} confirmLabel={t.save} cancelLabel={t.cancel} onConfirm={() => { void save() }} onCancel={close}
       footer={<DialogActions>
         <button type="button" style={button('secondary')} onClick={close}>{t.cancel}</button>
-        <button type="button" style={button('primary', busy || !key.trim())} disabled={busy || !key.trim()} onClick={() => { void save() }}>{t.save}</button>
+        <button data-agx-write type="button" style={button('primary', busy || !key.trim())} disabled={busy || !key.trim()} onClick={() => { void save() }}>{t.save}</button>
       </DialogActions>}>
       <div style={{ paddingTop: 4, display: 'flex', flexDirection: 'column', gap: 14 }}>
         <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)' }}>

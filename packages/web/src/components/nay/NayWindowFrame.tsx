@@ -107,9 +107,9 @@ export function NayWindowFrame({ win, lang, title, onFocus, onMove, onDock, onGo
  * A shared icon control; mobile targets use the existing projected tap area. `tone` marks a TOGGLE's state
  * (the browser padlock): `framed` = a quiet outline, `on` = the orange "you have it" state. Absent = plain.
  */
-export function IconButton({ label, onClick, isMobile, largeTarget = false, tone, pressed, disabled = false, children }: { label: string; onClick: () => void; isMobile: boolean; largeTarget?: boolean; tone?: 'framed' | 'on'; pressed?: boolean; disabled?: boolean; children: ReactNode }) {
+export function IconButton({ write = false, label, onClick, isMobile, largeTarget = false, tone, pressed, disabled = false, children }: { write?: boolean; label: string; onClick: () => void; isMobile: boolean; largeTarget?: boolean; tone?: 'framed' | 'on'; pressed?: boolean; disabled?: boolean; children: ReactNode }) {
   return (
-    <button type="button" onClick={onClick} aria-label={label} title={label} aria-pressed={pressed} disabled={disabled} className={isMobile && !largeTarget ? 'ag-tap-icon' : undefined} style={{
+    <button data-agx-write={write ? true : undefined} type="button" onClick={onClick} aria-label={label} title={label} aria-pressed={pressed} disabled={disabled} className={isMobile && !largeTarget ? 'ag-tap-icon' : undefined} style={{
       width: largeTarget ? 44 : 30, height: largeTarget ? 44 : 30, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
       border: tone === 'on' ? `1px solid ${ORANGE}` : tone === 'framed' ? '1px solid var(--border-strong, var(--border))' : 'none', borderRadius: 7,
       background: tone === 'on' ? ORANGE_DIM : tone === 'framed' ? 'var(--bg-elevated)' : 'transparent',
@@ -120,10 +120,10 @@ export function IconButton({ label, onClick, isMobile, largeTarget = false, tone
 }
 
 /** A control whose action must be unmistakable: an icon AND a word, orange-outlined (red to end). */
-export function LabelButton({ icon, label, title, onClick, danger, iconOnly = false }: { icon: ReactNode; label: string; title: string; onClick: () => void; danger?: boolean; iconOnly?: boolean }) {
+export function LabelButton({ write = false, icon, label, title, onClick, danger, iconOnly = false }: { write?: boolean; icon: ReactNode; label: string; title: string; onClick: () => void; danger?: boolean; iconOnly?: boolean }) {
   const tone = danger ? 'var(--accent-red, #ef4444)' : ORANGE
   return (
-    <button type="button" onClick={onClick} title={title} aria-label={iconOnly ? label : undefined} style={{
+    <button data-agx-write={write ? true : undefined} type="button" onClick={onClick} title={title} aria-label={iconOnly ? label : undefined} style={{
       display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0, padding: iconOnly ? '4px 12px' : '4px 9px', borderRadius: 7,
       border: `1px solid ${tone}`, background: danger ? 'rgba(239, 68, 68, 0.1)' : ORANGE_DIM, color: tone, cursor: 'pointer',
       fontFamily: 'inherit', fontSize: 11.5, fontWeight: 600, whiteSpace: 'nowrap',

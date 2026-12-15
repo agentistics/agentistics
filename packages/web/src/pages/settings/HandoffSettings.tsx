@@ -47,20 +47,20 @@ export default function HandoffSettings({ pt }: { pt: boolean }) {
     <p>{pt ? 'Escolha quando passar para uma sessão nova. Só vale para líderes.' : 'Choose when to move to a new session. Applies to leaders only.'}</p>
     <fieldset disabled={!loaded || saving}>
       <div className="handoff-profiles" role="radiogroup" aria-label={pt ? 'Perfil de passagem' : 'Handoff profile'}>
-        {profiles.map(p => <button key={p.id} type="button" role="radio" aria-checked={config.profile === p.id} className={config.profile === p.id ? 'selected' : ''} onClick={() => { setConfig({ ...config, profile: p.id }); setNotice('') }}>
+        {profiles.map(p => <button data-agx-write key={p.id} type="button" role="radio" aria-checked={config.profile === p.id} className={config.profile === p.id ? 'selected' : ''} onClick={() => { setConfig({ ...config, profile: p.id }); setNotice('') }}>
           <strong>{p.name}</strong><span>{p.cut}</span><small>{p.description}</small>
         </button>)}
       </div>
-      {config.profile === 'custom' && <label className="handoff-setting-row">{pt ? 'Corte em tokens' : 'Cut in tokens'}<input type="number" min={1000} max={10000000} step={1000} value={custom} onChange={e => setCustom(e.target.value)} /></label>}
+      {config.profile === 'custom' && <label className="handoff-setting-row">{pt ? 'Corte em tokens' : 'Cut in tokens'}<input data-agx-write type="number" min={1000} max={10000000} step={1000} value={custom} onChange={e => setCustom(e.target.value)} /></label>}
       <Divider />
       <strong>{pt ? 'Avisos visíveis' : 'Visible warnings'}</strong>
       {levels.map(l => <label className="handoff-warning" key={l.id}>
-        <input type="checkbox" checked={config.warnings[l.id]} onChange={e => setConfig({ ...config, warnings: { ...config.warnings, [l.id]: e.target.checked } })} />
+        <input data-agx-write type="checkbox" checked={config.warnings[l.id]} onChange={e => setConfig({ ...config, warnings: { ...config.warnings, [l.id]: e.target.checked } })} />
         <span>{l.label}</span><small>{l.at}</small>
       </label>)}
-      <label className="handoff-setting-row"><span>{pt ? 'No painel, mostrar o custo de continuar mais' : 'In the panel, show the cost of continuing another'}</span><span><input type="number" min={0} max={100} value={extra} onChange={e => setExtra(e.target.value)} /> %</span></label>
+      <label className="handoff-setting-row"><span>{pt ? 'No painel, mostrar o custo de continuar mais' : 'In the panel, show the cost of continuing another'}</span><span><input data-agx-write type="number" min={0} max={100} value={extra} onChange={e => setExtra(e.target.value)} /> %</span></label>
       <p>{pt ? 'Percentual da janela de contexto. O corte selecionado é ' : 'Percentage of the context window. Selected cut: '}{handoffCut(config).toLocaleString(pt ? 'pt-BR' : 'en-US')} {pt ? 'tokens.' : 'tokens.'}</p>
-      <div className="handoff-settings-actions"><button type="button" onClick={() => { setConfig(normalizeHandoffConfig(DEFAULT_HANDOFF_CONFIG)); setCustom('250000'); setExtra('10'); setNotice('') }}>{pt ? 'Voltar ao padrão' : 'Reset to default'}</button><button type="button" className="primary" disabled={!valid} onClick={() => void save()}>{saving ? (pt ? 'Salvando…' : 'Saving…') : (pt ? 'Salvar' : 'Save')}</button></div>
+      <div className="handoff-settings-actions"><button data-agx-write type="button" onClick={() => { setConfig(normalizeHandoffConfig(DEFAULT_HANDOFF_CONFIG)); setCustom('250000'); setExtra('10'); setNotice('') }}>{pt ? 'Voltar ao padrão' : 'Reset to default'}</button><button data-agx-write type="button" className="primary" disabled={!valid} onClick={() => void save()}>{saving ? (pt ? 'Salvando…' : 'Saving…') : (pt ? 'Salvar' : 'Save')}</button></div>
     </fieldset>
     {notice && <p role={error ? 'alert' : 'status'}>{notice}</p>}
   </section>

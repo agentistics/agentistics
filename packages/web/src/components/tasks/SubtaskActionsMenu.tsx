@@ -266,7 +266,7 @@ export function SubtaskActionsMenu(p: SubtaskActionsMenuProps) {
                 <div style={sectionStyle}>
                   {plan.staged === 'fire-or-edit' ? (
                     <>
-                      <button
+                      <button data-agx-write
                         onClick={() => { close(); p.staged!.onFire() }} disabled={p.staged.preparing}
                         style={{
                           ...rowButtonStyle(isMobile), color: 'var(--anthropic-orange)', fontWeight: 650,
@@ -278,25 +278,25 @@ export function SubtaskActionsMenu(p: SubtaskActionsMenuProps) {
                           ? (pt ? 'Preparando…' : 'Preparing…')
                           : (pt ? 'Disparar sessão' : 'Fire session')}
                       </button>
-                      <button onClick={() => { close(); p.staged!.onEdit() }} style={rowButtonStyle(isMobile)}>
+                      <button data-agx-write onClick={() => { close(); p.staged!.onEdit() }} style={rowButtonStyle(isMobile)}>
                         <SquarePen size={13} /> {pt ? 'Editar sessão preparada' : 'Edit staged session'}
                       </button>
                       <button onClick={() => { close(); p.staged!.onView() }} style={rowButtonStyle(isMobile)}>
                         <Eye size={13} /> {pt ? 'Ver sessão preparada' : 'View staged session'}
                       </button>
-                      <button onClick={() => { close(); p.staged!.onDelete() }} style={rowButtonStyle(isMobile, true)}>
+                      <button data-agx-write onClick={() => { close(); p.staged!.onDelete() }} style={rowButtonStyle(isMobile, true)}>
                         <Trash2 size={13} /> {pt ? 'Excluir sessão em espera' : 'Delete staged session'}
                       </button>
                     </>
                   ) : (
-                    <button onClick={() => { close(); p.staged!.onCompose() }} style={rowButtonStyle(isMobile)}>
+                    <button data-agx-write onClick={() => { close(); p.staged!.onCompose() }} style={rowButtonStyle(isMobile)}>
                       <Rocket size={13} /> {pt ? 'Preparar sessão' : 'Stage a session'}
                     </button>
                   )}
                 </div>
               )}
 
-              <button onClick={() => setStep('blocked-by')} style={rowButtonStyle(isMobile)}>
+              <button data-agx-write onClick={() => setStep('blocked-by')} style={rowButtonStyle(isMobile)}>
                 <Ban size={13} />
                 <span style={{ flex: 1 }}>{pt ? 'Bloqueada por…' : 'Blocked by…'}</span>
                 {openBlockers.length > 0 && (
@@ -314,7 +314,7 @@ export function SubtaskActionsMenu(p: SubtaskActionsMenuProps) {
                         ? `${members.length} subtarefa(s) neste grupo.`
                         : `${members.length} subtask(s) in this group.`}
                     </div>
-                    <button disabled={busy} onClick={() => void dissolveGroup()} style={rowButtonStyle(isMobile, true)}>
+                    <button data-agx-write disabled={busy} onClick={() => void dissolveGroup()} style={rowButtonStyle(isMobile, true)}>
                       <Users size={13} /> {pt ? 'Dissolver grupo' : 'Dissolve group'}
                     </button>
                   </>
@@ -324,7 +324,7 @@ export function SubtaskActionsMenu(p: SubtaskActionsMenuProps) {
                     <div style={{ fontSize: 11, color: 'var(--text-tertiary)', padding: '2px 8px' }}>
                       {parent?.title ?? (pt ? '(grupo não encontrado)' : '(group not found)')}
                     </div>
-                    <button disabled={busy} onClick={() => void leaveGroup()} style={rowButtonStyle(isMobile, true)}>
+                    <button data-agx-write disabled={busy} onClick={() => void leaveGroup()} style={rowButtonStyle(isMobile, true)}>
                       <Users size={13} /> {pt ? 'Sair do grupo' : 'Leave group'}
                     </button>
                   </>
@@ -332,12 +332,12 @@ export function SubtaskActionsMenu(p: SubtaskActionsMenuProps) {
                 {plan.group.kind === 'loose' && (plan.group.canCreate || plan.group.canJoin) && (
                   <>
                     {plan.group.canCreate && (
-                      <button onClick={() => setStep('pick-member')} style={rowButtonStyle(isMobile)}>
+                      <button data-agx-write onClick={() => setStep('pick-member')} style={rowButtonStyle(isMobile)}>
                         <Users size={13} /> {pt ? 'Criar grupo com…' : 'Create group with…'}
                       </button>
                     )}
                     {plan.group.canJoin && (
-                      <button onClick={() => setStep('pick-group')} style={rowButtonStyle(isMobile)}>
+                      <button data-agx-write onClick={() => setStep('pick-group')} style={rowButtonStyle(isMobile)}>
                         <Users size={13} /> {pt ? 'Entrar em grupo existente…' : 'Join existing group…'}
                       </button>
                     )}
@@ -349,7 +349,7 @@ export function SubtaskActionsMenu(p: SubtaskActionsMenuProps) {
                   bare unconditional render so a future rule that DOES need to withhold it has one
                   place to change (see `subtaskActionsPlan.ts`). */}
               {plan.canRemove && (
-                <button onClick={() => void p.onRemove(p.subtask.id)} style={rowButtonStyle(isMobile, true)}>
+                <button data-agx-write onClick={() => void p.onRemove(p.subtask.id)} style={rowButtonStyle(isMobile, true)}>
                   <Trash2 size={13} /> {pt ? 'Remover subtarefa' : 'Remove subtask'}
                 </button>
               )}
@@ -374,7 +374,7 @@ export function SubtaskActionsMenu(p: SubtaskActionsMenuProps) {
                   <span style={pill(statusStyle(p.statuses, b.status, p.lang).color)}>
                     {statusLabel(b.status, p.lang, p.statuses)}
                   </span>
-                  <button
+                  <button data-agx-write
                     onClick={() => void setBlockedBy(blockedBy.filter(x => x !== b.id))}
                     style={{ background: 'none', border: 'none', color: 'var(--text-tertiary)', cursor: 'pointer', display: 'flex' }}
                     title={pt ? 'Remover' : 'Remove'}
@@ -383,7 +383,7 @@ export function SubtaskActionsMenu(p: SubtaskActionsMenuProps) {
               ))}
               {pickingBlocker
                 ? (
-                  <Select
+                  <Select write
                     value=""
                     placeholder={pt ? 'Escolher uma subtarefa…' : 'Pick a subtask…'}
                     searchPlaceholder={pt ? 'Buscar…' : 'Search…'}
@@ -394,7 +394,7 @@ export function SubtaskActionsMenu(p: SubtaskActionsMenuProps) {
                   />
                 )
                 : (
-                  <button
+                  <button data-agx-write
                     onClick={() => setPickingBlocker(true)}
                     style={{
                       display: 'inline-flex', alignItems: 'center', gap: 5, justifySelf: 'start',
@@ -408,7 +408,7 @@ export function SubtaskActionsMenu(p: SubtaskActionsMenuProps) {
           )}
 
           {step === 'pick-member' && (
-            <Select
+            <Select write
               value=""
               placeholder={pt ? 'Escolher uma subtarefa…' : 'Pick a subtask…'}
               searchPlaceholder={pt ? 'Buscar…' : 'Search…'}
@@ -418,7 +418,7 @@ export function SubtaskActionsMenu(p: SubtaskActionsMenuProps) {
           )}
 
           {step === 'pick-group' && (
-            <Select
+            <Select write
               value=""
               placeholder={pt ? 'Escolher um grupo…' : 'Pick a group…'}
               searchPlaceholder={pt ? 'Buscar…' : 'Search…'}

@@ -1785,7 +1785,7 @@ export function RepoSaveStrip({
       </span>
       {toggle}
       {showMention && (
-        <button
+        <button data-agx-write
           type="button"
           onClick={onMentionSelection}
           disabled={!hasSelection}
@@ -1807,7 +1807,7 @@ export function RepoSaveStrip({
           {pt ? 'Mencionar' : 'Mention'}
         </button>
       )}
-      <button
+      <button data-agx-write
         type="button"
         onClick={onSave}
         disabled={!button.enabled}
@@ -2057,7 +2057,7 @@ function Choice({ label, note, icon, isMobile, onClick }: {
   onClick: () => void
 }) {
   return (
-    <button
+    <button data-agx-write
       type="button"
       onClick={onClick}
       style={{
@@ -2088,7 +2088,7 @@ function ChoiceButton({ label, icon, isMobile, onClick }: {
   onClick: () => void
 }) {
   return (
-    <button
+    <button data-agx-write
       type="button"
       onClick={onClick}
       title={label}

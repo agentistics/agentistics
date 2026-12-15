@@ -33,7 +33,7 @@ export function VoiceButton({ voice, disabled, pt }: { voice: VoiceRecorder; dis
         : `Tap and speak. While recording, choose whether it becomes text or audio. Shortcut: ${keys}.`)}
       align="end"
     >
-      <ComposerIconButton
+      <ComposerIconButton data-agx-write
         data-voice-button
         aria-label={label}
         title={why ?? undefined}
@@ -96,7 +96,7 @@ export function VoiceRecordBar({ voice, pt }: { voice: VoiceRecorder; pt: boolea
 function ModeSwitch({ voice, pt, isMobile, textOnly = false }: { voice: VoiceRecorder; pt: boolean; isMobile: boolean; textOnly?: boolean }) {
   const mode = textOnly ? 'text' : voice.mode
   const option = (id: VoiceMode, label: string, icon: React.ReactNode) => (
-    <button
+    <button data-agx-write
       type="button"
       role="radio"
       aria-checked={mode === id}
@@ -213,7 +213,7 @@ export function VoiceRecordToolbar({ voice, pt, sending, isMobile = false, textO
   const pauseLabel = voice.paused ? (pt ? 'Retomar' : 'Resume') : (pt ? 'Pausar' : 'Pause')
   return (
     <div ref={barRef} style={{ display: 'flex', flexWrap: 'nowrap', alignItems: 'center', gap: 6 }}>
-      <ComposerIconButton
+      <ComposerIconButton data-agx-write
         className="ag-tap-icon"
         aria-label={pt ? 'Apagar gravação' : 'Delete recording'}
         title={pt ? 'Apagar gravação (Esc)' : 'Delete recording (Esc)'}
@@ -222,7 +222,7 @@ export function VoiceRecordToolbar({ voice, pt, sending, isMobile = false, textO
       >
         <Trash2 size={15} />
       </ComposerIconButton>
-      <ComposerIconButton
+      <ComposerIconButton data-agx-write
         className="ag-tap-icon"
         aria-label={pauseLabel}
         title={pauseLabel}
@@ -236,7 +236,7 @@ export function VoiceRecordToolbar({ voice, pt, sending, isMobile = false, textO
         {textOnly && <span style={{ fontSize: 10, color: 'var(--text-tertiary)' }}>{pt ? 'Respostas usam texto' : 'Answers use text'}</span>}
       </div>
       <span style={{ flex: 1 }} />
-      <ComposerIconButton
+      <ComposerIconButton data-agx-write
         className="ag-tap-icon"
         data-voice-add
         aria-label={addLabel}

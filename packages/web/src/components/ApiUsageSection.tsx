@@ -38,7 +38,7 @@ export function ApiUsageRow({ item, now, lang, bordered = true }: { item: ApiUsa
       <PlanUsageRing pct={pct} size={36}>{pct === null ? '–' : Math.round(pct)}</PlanUsageRing>
       <span style={{ fontSize: 11, whiteSpace: 'nowrap' }}>{lang === 'pt' ? 'Créditos' : 'Credits'}</span>
     </div>
-    {item.config && <button type="button" data-api-config-open aria-label={lang === 'pt' ? `Editar chave · ${item.label}` : `Edit key · ${item.label}`} title={lang === 'pt' ? 'Editar' : 'Edit'} onClick={() => setOpen(true)} style={{ border: '1px solid var(--border)', background: 'transparent', color: 'var(--text-secondary)', borderRadius: 7, padding: 6, cursor: 'pointer', display: 'inline-flex', alignItems: 'center' }}><Pencil size={14} aria-hidden /></button>}
+    {item.config && <button data-agx-write type="button" data-api-config-open aria-label={lang === 'pt' ? `Editar chave · ${item.label}` : `Edit key · ${item.label}`} title={lang === 'pt' ? 'Editar' : 'Edit'} onClick={() => setOpen(true)} style={{ border: '1px solid var(--border)', background: 'transparent', color: 'var(--text-secondary)', borderRadius: 7, padding: 6, cursor: 'pointer', display: 'inline-flex', alignItems: 'center' }}><Pencil size={14} aria-hidden /></button>}
   </div>
   {item.config && <ApiKeyDialog item={item} lang={lang} open={open} onClose={() => setOpen(false)} onChanged={() => { setOpen(false); void refreshApiUsage() }} />}
   </>
@@ -87,7 +87,7 @@ function ApiKeyDialog({ item, lang, open, onClose, onChanged }: { item: ApiUsage
         {pt ? 'Chave' : 'Key'}
         <input data-api-key-input type="password" value={key} autoComplete="new-password" onInput={e => setKey(e.currentTarget.value)} placeholder={config.status === 'set' ? (pt ? 'Digite para trocar' : 'Type to change') : undefined} style={{ width: '100%', boxSizing: 'border-box', padding: '10px 11px', background: 'var(--bg-elevated)', border: '1px solid var(--border)', borderRadius: 7, color: 'var(--text-primary)', fontSize: 16 }} />
       </label>
-      {config.status === 'set' && <button type="button" data-api-key-remove disabled={busy} onClick={() => { void remove() }} style={{ ...dialogButtonStyle('danger', false, busy), alignSelf: 'flex-start' }}>{pt ? 'Remover' : 'Remove'}</button>}
+      {config.status === 'set' && <button data-agx-write type="button" data-api-key-remove disabled={busy} onClick={() => { void remove() }} style={{ ...dialogButtonStyle('danger', false, busy), alignSelf: 'flex-start' }}>{pt ? 'Remover' : 'Remove'}</button>}
       {requirements.length > 0 && <div data-api-requirements style={{ fontSize: 12, color: 'var(--text-secondary)' }}><b>{pt ? 'Permissões' : 'Requirements'}</b><ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>{requirements.map((r, i) => <li key={i}>{r.label[lang]} — {r.level[lang]}{r.required ? ` · ${pt ? 'obrigatório' : 'required'}` : ` · ${pt ? 'opcional' : 'optional'}`}</li>)}</ul></div>}
       {config.pricingUrl && <a href={config.pricingUrl} target="_blank" rel="noreferrer" data-api-pricing-link>{pt ? 'Ver preços ↗' : 'View pricing ↗'}</a>}
       {config.notes && <ul data-api-plan-notes style={{ margin: 0, paddingLeft: 18, fontSize: 12, color: 'var(--text-secondary)' }}>{config.notes.map((n, i) => <li key={i}>{n[lang]}</li>)}</ul>}

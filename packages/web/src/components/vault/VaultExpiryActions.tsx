@@ -41,11 +41,11 @@ export function VaultExpiryActions({ lang, isMobile, onDone, onLayout }: {
       </div>}
       {error && <div role="status" style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 8 }}>{error}</div>}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        <button type="button" data-vault-extend disabled={busy !== null} onClick={() => { void run('extend') }}
+        <button data-agx-write type="button" data-vault-extend disabled={busy !== null} onClick={() => { void run('extend') }}
           style={{ ...btn, minWidth: 150, background: 'var(--anthropic-orange)', borderColor: 'var(--anthropic-orange)', color: '#fff', fontWeight: 600 }}>
           {busy === 'extend' && <AgentisticsLoader size={14} accent="#fff" baseOpacity={0.5} />}{extendLabel(busy === 'extend', pt)}
         </button>
-        <button type="button" data-vault-lock-now disabled={busy !== null} onClick={() => { void run('lock') }} style={btn}>
+        <button data-agx-write type="button" data-vault-lock-now disabled={busy !== null} onClick={() => { void run('lock') }} style={btn}>
           {busy === 'lock' && <AgentisticsLoader size={14} />}{busy === 'lock' ? (pt ? 'Trancando…' : 'Locking…') : (pt ? 'Trancar agora' : 'Lock now')}
         </button>
       </div>

@@ -244,7 +244,7 @@ export function SessionsGroupMenu(p: SessionsGroupMenuProps) {
                 borderTop: '1px solid var(--border-subtle)',
               }}>
                 <span aria-hidden style={{ flex: 1, minWidth: 0 }}>{pt ? 'Inverter a ordem' : 'Reverse the order'}</span>
-                <Toggle
+                <Toggle write={false}
                   label={pt ? 'Inverter a ordem' : 'Reverse the order'}
                   on={p.sort.dir === 'asc'}
                   onToggle={() => p.onSort({ by: p.sort.by, dir: p.sort.dir === 'desc' ? 'asc' : 'desc' })}

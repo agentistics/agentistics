@@ -92,7 +92,7 @@ export function ActionErr({ text, action, lang, onAction }: { text: string; acti
     <>
       <Err text={text} />
       {action && onAction && (
-        <button type="button" onClick={() => onAction(action)} style={{ ...primaryBtn, width: 'auto', marginBottom: 10, color: 'var(--text-primary)', borderColor: 'var(--border)', background: 'transparent' }}>
+        <button data-agx-write type="button" onClick={() => onAction(action)} style={{ ...primaryBtn, width: 'auto', marginBottom: 10, color: 'var(--text-primary)', borderColor: 'var(--border)', background: 'transparent' }}>
           {vt(label[action], lang)}
         </button>
       )}
@@ -136,7 +136,7 @@ export function AutoLockRow({ view, lang, isMobile, gate, tipText, btn, onSave }
           style={{ ...input, width: 76, marginBottom: 0, letterSpacing: 'normal', textAlign: 'right', minHeight: isMobile ? 44 : undefined }}
         />
         <span>{vt('auto_after', lang)}</span>
-        <button type="button" style={btn} disabled={!valid || parsed === view.autoLockMinutes} title={tipText} aria-label={`${vt('auto_save', lang)}. ${tipText}`}
+        <button data-agx-write type="button" style={btn} disabled={!valid || parsed === view.autoLockMinutes} title={tipText} aria-label={`${vt('auto_save', lang)}. ${tipText}`}
           onClick={() => { if (parsed !== null) onSave(clampAutoLock(parsed)) }}>
           {vt('auto_save', lang)} <Gate gesture={gate.gesture} lang={lang} />
         </button>
@@ -223,7 +223,7 @@ export function GateDialog({ lang, view, isMobile, kind, minutes, authPolicy, en
         {error && <ActionErr text={error} action={errAction} lang={lang} onAction={onAction} />}
         <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
           <button type="button" onClick={onCancel} style={{ ...primaryBtn, color: 'var(--text-secondary)', borderColor: 'var(--border)', background: 'transparent', minHeight: isMobile ? 44 : undefined }}>{vt('cancel', lang)}</button>
-          <button type="submit" disabled={busy || (wantsWords && splitWords(words).length !== 24)} style={{ ...(kind === 'presence-off' ? dangerBtn : primaryBtn), minHeight: isMobile ? 44 : undefined }}>
+          <button data-agx-write type="submit" disabled={busy || (wantsWords && splitWords(words).length !== 24)} style={{ ...(kind === 'presence-off' ? dangerBtn : primaryBtn), minHeight: isMobile ? 44 : undefined }}>
             {busy ? vt('working', lang) : vt('gate_continue', lang)}
           </button>
         </div>
@@ -440,7 +440,7 @@ export function EnrolWizard({ lang, isMobile, initial, steps, onClose, fixedKind
             {gestureLine}
             <Note>{t('wiz_local_intro')}</Note>
             {error && <ActionErr text={error} action={errAction} lang={lang} onAction={onAction} />}
-            <button type="button" style={cta} disabled={busy} onClick={() => { void proveLocal() }}>
+            <button data-agx-write type="button" style={cta} disabled={busy} onClick={() => { void proveLocal() }}>
               {busy ? t('unlocking') : t(localKey)}
             </button>
           </div>
@@ -456,7 +456,7 @@ export function EnrolWizard({ lang, isMobile, initial, steps, onClose, fixedKind
             <Note>{t('wiz_setup_valid')}</Note>
             <SetupCodeField value={setupCode} onChange={setSetupCode} label={t('wiz_setup_label')} why="" />
             {error && <ActionErr text={error} action={errAction} lang={lang} onAction={onAction} />}
-            <button type="submit" style={cta} disabled={busy || !setupCodeComplete(setupCode)}>{busy ? t('working') : t('wiz_setup_go')}</button>
+            <button data-agx-write type="submit" style={cta} disabled={busy || !setupCodeComplete(setupCode)}>{busy ? t('working') : t('wiz_setup_go')}</button>
           </form>
         )}
 
@@ -468,7 +468,7 @@ export function EnrolWizard({ lang, isMobile, initial, steps, onClose, fixedKind
             {needSetup && <SetupCodeField value={setupCode} onChange={setSetupCode} label={t('wiz_setup_label')} why={t('wiz_setup_why')} />}
             {rotating && gateFor(view, 'rotate-recovery').gesture && <Note>{vtf('gate_dialog_presence', lang, { presence: vt(presenceKey(view.wrappers), lang) })}</Note>}
             {error && <ActionErr text={error} action={errAction} lang={lang} onAction={onAction} />}
-            <button type="submit" style={cta} disabled={busy || (needSetup && !setupCodeComplete(setupCode))}>{busy ? t('working') : t('wiz_rec_show')}</button>
+            <button data-agx-write type="submit" style={cta} disabled={busy || (needSetup && !setupCodeComplete(setupCode))}>{busy ? t('working') : t('wiz_rec_show')}</button>
           </form>
         )}
         {phase === 'words' && words && (
@@ -491,7 +491,7 @@ export function EnrolWizard({ lang, isMobile, initial, steps, onClose, fixedKind
               <button type="button" onClick={() => window.print()} style={{ ...primaryBtn, width: 'auto', color: 'var(--text-secondary)', borderColor: 'var(--border)', background: 'transparent', display: 'inline-flex', alignItems: 'center', gap: 6, minHeight: isMobile ? 44 : undefined }}>
                 <Printer size={14} /> {t('wiz_rec_print')}
               </button>
-              <button type="button" style={{ ...cta, flex: 1 }} onClick={() => setPhase('confirm')}>{t('wiz_rec_written')}</button>
+              <button data-agx-write type="button" style={{ ...cta, flex: 1 }} onClick={() => setPhase('confirm')}>{t('wiz_rec_written')}</button>
             </div>
           </div>
         )}
@@ -509,7 +509,7 @@ export function EnrolWizard({ lang, isMobile, initial, steps, onClose, fixedKind
               </label>
             ))}
             {error && <ActionErr text={error} action={errAction} lang={lang} onAction={onAction} />}
-            <button type="submit" style={cta} disabled={busy || typed.some(w => w.trim() === '')}>{busy ? t('working') : t('codeConfirm')}</button>
+            <button data-agx-write type="submit" style={cta} disabled={busy || typed.some(w => w.trim() === '')}>{busy ? t('working') : t('codeConfirm')}</button>
           </form>
         )}
 
@@ -543,7 +543,7 @@ export function EnrolWizard({ lang, isMobile, initial, steps, onClose, fixedKind
                 {needSetup && <SetupCodeField value={setupCode} onChange={setSetupCode} label={t('wiz_setup_label')} why={t('wiz_setup_why')} />}
                 {methodNote && <Note>{methodNote}</Note>}
                 {error && <ActionErr text={error} action={errAction} lang={lang} onAction={onAction} />}
-                <button type="submit" style={cta} disabled={busy || (needSetup && !setupCodeComplete(setupCode))}>
+                <button data-agx-write type="submit" style={cta} disabled={busy || (needSetup && !setupCodeComplete(setupCode))}>
                   {busy ? t('unlocking') : needWords ? t('wiz_pres_newWords') : t('wiz_pres_go')}
                 </button>
               </form>
@@ -554,7 +554,7 @@ export function EnrolWizard({ lang, isMobile, initial, steps, onClose, fixedKind
         {error && kind === 'touchid' && wizardOffers(initial).some(m => m.id === 'password') && (
           <div style={{ marginTop: 12 }}>
             <Note>{t('wiz_mac_password_fallback_note')}</Note>
-            <button type="button" style={{ ...cta, background: 'transparent', color: 'var(--text-primary)', borderColor: 'var(--border)' }} disabled={busy} onClick={useVaultPassword}>
+            <button data-agx-write type="button" style={{ ...cta, background: 'transparent', color: 'var(--text-primary)', borderColor: 'var(--border)' }} disabled={busy} onClick={useVaultPassword}>
               {t('wiz_mac_password_fallback')}
             </button>
           </div>
@@ -616,7 +616,7 @@ export function RecoverDialog({ lang, isMobile, loopback, onCancel, onRecovered 
         {todo ? (
           <>
             <Note>{t('rec_recover_after')}</Note>
-            <button type="button" style={{ ...primaryBtn, minHeight: isMobile ? 44 : undefined }} onClick={() => onRecovered(todo)}>{t('rec_continue')}</button>
+            <button data-agx-write type="button" style={{ ...primaryBtn, minHeight: isMobile ? 44 : undefined }} onClick={() => onRecovered(todo)}>{t('rec_continue')}</button>
           </>
         ) : !loopback ? (
           <Note tone="warn">{t('rec_recover_local')}</Note>
@@ -635,7 +635,7 @@ export function RecoverDialog({ lang, isMobile, loopback, onCancel, onRecovered 
             </div>
             <div style={{ fontSize: 11.5, color: 'var(--text-tertiary)', marginBottom: 8 }}>{vtf('rec_recover_count', lang, { n: filled })}</div>
             {error && <Err text={error} />}
-            <button type="submit" style={{ ...primaryBtn, minHeight: isMobile ? 44 : undefined }} disabled={busy || filled !== 24}>{busy ? t('working') : t('rec_recover_go')}</button>
+            <button data-agx-write type="submit" style={{ ...primaryBtn, minHeight: isMobile ? 44 : undefined }} disabled={busy || filled !== 24}>{busy ? t('working') : t('rec_recover_go')}</button>
           </>
         )}
         {!todo && (

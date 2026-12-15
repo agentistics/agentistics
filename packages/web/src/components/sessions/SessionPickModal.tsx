@@ -532,7 +532,7 @@ export function SessionPickModal({ kind, rows, lang, busy, forwardPreview, onClo
                   }}
                 />
 
-                <input
+                <input data-agx-write
                   ref={fileRef}
                   type="file"
                   multiple
@@ -540,7 +540,7 @@ export function SessionPickModal({ kind, rows, lang, busy, forwardPreview, onClo
                   style={{ display: 'none' }}
                 />
                 <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                  <button
+                  <button data-agx-write
                     type="button"
                     onClick={() => fileRef.current?.click()}
                     disabled={uploading}
@@ -569,7 +569,7 @@ export function SessionPickModal({ kind, rows, lang, busy, forwardPreview, onClo
                           src={attachmentUrl(a.path)} alt=""
                           style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
                         />
-                        <button
+                        <button data-agx-write
                           onClick={() => setAttached(list => list.filter(x => x.path !== a.path))}
                           aria-label={pt ? `Remover ${a.name}` : `Remove ${a.name}`}
                           style={{
@@ -593,7 +593,7 @@ export function SessionPickModal({ kind, rows, lang, busy, forwardPreview, onClo
                         <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                           {a.name}
                         </span>
-                        <button
+                        <button data-agx-write
                           onClick={() => setAttached(list => list.filter(x => x.path !== a.path))}
                           aria-label={pt ? `Remover ${a.name}` : `Remove ${a.name}`}
                           style={{
@@ -639,7 +639,7 @@ export function SessionPickModal({ kind, rows, lang, busy, forwardPreview, onClo
           >
             {step === 'compose' ? t.back : t.cancel}
           </button>
-          <button
+          <button data-agx-write
             onClick={() => {
               if (!ready) return
               // `send`'s pick step only turns the page — the verb has not happened yet, so it must

@@ -218,7 +218,7 @@ export function TaskPicker(p: TaskPickerProps) {
                 onChange={e => setDraft(e.target.value)}
                 onKeyDown={e => { if (e.key === 'Enter') void createAndPick() }}
               />
-              <button style={button(isMobile, 'primary')} disabled={busy || !draft.trim()} onClick={() => void createAndPick()}>
+              <button data-agx-write style={button(isMobile, 'primary')} disabled={busy || !draft.trim()} onClick={() => void createAndPick()}>
                 {pt ? 'Criar e escolher' : 'Create and pick'}
               </button>
               <button style={button(isMobile)} disabled={busy} onClick={() => { setAdding(false); setDraft('') }}>
@@ -227,7 +227,7 @@ export function TaskPicker(p: TaskPickerProps) {
             </div>
           )
           : (
-            <button style={{ ...button(isMobile), alignSelf: 'start' }} disabled={busy} onClick={() => setAdding(true)}>
+            <button data-agx-write style={{ ...button(isMobile), alignSelf: 'start' }} disabled={busy} onClick={() => setAdding(true)}>
               <Plus size={13} /> {pt ? 'Nova subtarefa' : 'New subtask'}
             </button>
           )}
@@ -247,7 +247,7 @@ export function TaskPicker(p: TaskPickerProps) {
           />
         </div>
         {q.trim() && !shown.some(r => r.task.title === q.trim()) && (
-          <button style={{ ...button(isMobile), justifyContent: 'flex-start' }} disabled={busy} onClick={() => void newDelivery()}>
+          <button data-agx-write style={{ ...button(isMobile), justifyContent: 'flex-start' }} disabled={busy} onClick={() => void newDelivery()}>
             <Plus size={13} /> {pt ? `Criar “${q.trim()}”` : `Create “${q.trim()}”`}
           </button>
         )}

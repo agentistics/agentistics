@@ -94,7 +94,7 @@ export function QuoteBlock({ text, pt, onOpen, onRemove }: {
         </div>
       </div>
       {onRemove && (
-        <button
+        <button data-agx-write
           type="button"
           onClick={onRemove}
           aria-label={pt ? 'Remover citação' : 'Remove quote'}

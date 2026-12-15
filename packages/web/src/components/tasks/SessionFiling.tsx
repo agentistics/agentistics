@@ -236,7 +236,7 @@ export function SessionFiling(p: SessionFilingProps) {
   const subtaskRow = (st: Subtask, opts?: { group?: boolean }) => {
     const on = here === st.id
     return (
-      <button
+      <button data-agx-write
         key={st.id}
         onClick={() => void fileInto(target!.task.id, st.id)}
         disabled={busy || on}
@@ -327,7 +327,7 @@ export function SessionFiling(p: SessionFilingProps) {
    * take (spec §4.4, diagram #1).
    */
   const directRow = () => (
-    <button
+    <button data-agx-write
       key="__direct__"
       onClick={() => void fileInto(target!.task.id)}
       disabled={busy || directOn}
@@ -440,7 +440,7 @@ export function SessionFiling(p: SessionFilingProps) {
                 onChange={e => setDraft(e.target.value)}
                 onKeyDown={e => { if (e.key === 'Enter') void createAndFile() }}
               />
-              <button style={button(isMobile, 'primary')} disabled={busy || !draft.trim()} onClick={() => void createAndFile()}>
+              <button data-agx-write style={button(isMobile, 'primary')} disabled={busy || !draft.trim()} onClick={() => void createAndFile()}>
                 {pt ? 'Criar e filiar' : 'Create and file'}
               </button>
               <button style={button(isMobile)} disabled={busy} onClick={() => { setAdding(false); setDraft('') }}>
@@ -449,7 +449,7 @@ export function SessionFiling(p: SessionFilingProps) {
             </div>
           )
           : (
-            <button style={{ ...button(isMobile), alignSelf: 'start' }} disabled={busy} onClick={() => setAdding(true)}>
+            <button data-agx-write style={{ ...button(isMobile), alignSelf: 'start' }} disabled={busy} onClick={() => setAdding(true)}>
               <Plus size={13} /> {pt ? 'Nova subtarefa' : 'New subtask'}
             </button>
           )}
@@ -462,12 +462,12 @@ export function SessionFiling(p: SessionFilingProps) {
             </button>
           )}
           {filed && !moving && (
-            <button style={button(isMobile)} disabled={busy} onClick={() => { setMoving(true); setChosen(null) }}>
+            <button data-agx-write style={button(isMobile)} disabled={busy} onClick={() => { setMoving(true); setChosen(null) }}>
               {pt ? 'Trocar de tarefa' : 'Move to another task'}
             </button>
           )}
           {filed && (
-            <button
+            <button data-agx-write
               style={{ ...button(isMobile), color: 'var(--accent-red)' }}
               disabled={busy}
               onClick={async () => {
@@ -521,7 +521,7 @@ export function SessionFiling(p: SessionFilingProps) {
           />
         )}
         {q.trim() && !searched.some(r => r.task.title === q.trim()) && (
-          <button style={{ ...button(isMobile), justifyContent: 'flex-start' }} disabled={busy} onClick={() => void newDelivery()}>
+          <button data-agx-write style={{ ...button(isMobile), justifyContent: 'flex-start' }} disabled={busy} onClick={() => void newDelivery()}>
             <Plus size={13} /> {pt ? `Criar “${q.trim()}”` : `Create “${q.trim()}”`}
           </button>
         )}

@@ -518,7 +518,7 @@ function SubtaskRows({
                   style={chevronBtn}
                 >{groupOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}</button>
               )}
-              <input
+              <input data-agx-write
                 value={t.title}
                 onChange={e => void onPatch(t.id, { title: e.target.value })}
                 style={{
@@ -1286,7 +1286,7 @@ export function TaskTable(p: TaskTableProps) {
                           <tr style={{ background: 'var(--bg-surface)' }}>
                             <td style={{ padding: '5px 10px' }} />
                             <td colSpan={effectiveCols + 1} style={{ padding: '5px 10px', paddingLeft: 34 }}>
-                              <input
+                              <input data-agx-write
                                 value={subDraft[row.task.id] ?? ''}
                                 placeholder="+ Add subtask"
                                 onChange={e => setSubDraft({ ...subDraft, [row.task.id]: e.target.value })}
@@ -1397,7 +1397,7 @@ export function TaskTable(p: TaskTableProps) {
                                 {row.task.title}
                               </span>
                               {p.onRename && (
-                                <button
+                                <button data-agx-write
                                   type="button" data-rename-button onClick={e => { e.stopPropagation(); setRenamingId(row.task.id) }}
                                   title={copy.header.renameTask} aria-label={`${copy.header.renameTask}: ${row.task.title}`}
                                   style={openBtn}
@@ -1480,7 +1480,7 @@ export function TaskTable(p: TaskTableProps) {
                       <td style={{ ...cellBox }} />
                       <td colSpan={cols.length + 1} style={{ ...cellBox }}>
                         {adding === g.key && !p.onRequestCreate ? (
-                          <input
+                          <input data-agx-write
                             autoFocus value={draft} placeholder={p.lang === 'pt' ? 'Nome da tarefa e Enter' : 'Task name, then Enter'}
                             onChange={e => setDraft(e.target.value)}
                             onBlur={() => { setAdding(null); setDraft('') }}
@@ -1497,7 +1497,7 @@ export function TaskTable(p: TaskTableProps) {
                             }}
                           />
                         ) : (
-                          <button
+                          <button data-agx-write
                             onClick={() => {
                               if (p.onRequestCreate) { p.onRequestCreate({ status: g.createStatus, ...(g.createType ? { type: g.createType } : {}) }); return }
                               setAdding(g.key); setDraft('')
@@ -1603,7 +1603,7 @@ export function TaskTable(p: TaskTableProps) {
               }}
             />
           </span>
-          <button
+          <button data-agx-write
             onClick={() => setConfirmBatch(true)}
             style={{ ...button(isMobile), color: 'var(--accent-red)', height: isMobile ? 34 : 26 }}
           ><Trash2 size={13} /></button>
