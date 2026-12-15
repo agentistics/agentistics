@@ -1,6 +1,8 @@
 {
   "base": "c5e28cd6336e7a975d735e3122b675024a8ea204",
   "modules": {
+    "server/server/resources/rebuild-pressure.ts": ["module:fs"],
+    "server/server/sessions/prompt-outbox.ts": ["module:fs"],
     "agentop/bin/agentop.js": [
       "module:child_process",
       "module:fs"

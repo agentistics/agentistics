@@ -114,6 +114,20 @@ export interface ReachInventory { base: string; writers: Record<string, string[]
  * `agentop heavy` re-entry spawn now passes `--term-grace`. `docker-env/docker-run.ts` — the env-file, exec-dir and
  * run calls moved inside the functions that remove the container on every exit path. Reach growth: none.
  *
+ * QUEDA.1412 admission (2026-12-14, Motor approval of A–E, s-dcf76d90cb / #1702): the composer needs durable
+ * acceptance before a pane write. `sessions/prompt-outbox.ts` uses the existing durableWrite primitive, reaches no
+ * task/delivery book, and adds one fs module/helper entry. `sessions/fleet-web.ts` adds two data-dir references for
+ * that outbox. `resources/rebuild-pressure.ts` adds exactly two raw sites: rename of the previous diagnostic log and
+ * append of a numeric, payload-free sample; three data-dir references, one fs module and one helper entry. Its logs
+ * are confined to diagnostics/resources.jsonl{,.1} and bounded. `web/src/hooks/useComposerDelivery.ts` is a helper
+ * importer of the existing chat control seam, not a server/book writer. No existing writer digest changes.
+ * r4 (2026-12-15): `sessions/prompt-outbox.ts` pruning adds exactly ONE raw site, the `discard` helper (one `rmSync` of a single
+ * receipt file; both the replace and the prune path go through it). It removes pruned outbox receipts only, confined to
+ * the outbox directory, never a task/delivery book. Reach growth: none.
+ * r5 (2026-12-15, leader decision on s-1677bd1950): `backup/backup-plan.ts` gains two TEXT references only,
+ * `.agentistics/prompt-outbox` and `.agentistics/diagnostics`, as backup EXCLUSION rules (reason runtime) so the
+ * backup-coverage lint has a decision for both directories. No writer, no book: names in a static list.
+ *
  * MCP MANAGEMENT admission (2026-12-10, COMPAT F5 MCP.GERIR, leader decision, recorded on s-816cdf3c5e). No book is
  * reached (reach growth: none). One line per module:
  *   - `server/cli-vault.ts`: the `Bun.spawn` of `vault exec`, which starts the command after `--` with granted `vault://`
@@ -122,7 +136,7 @@ export interface ReachInventory { base: string; writers: Record<string, string[]
  *     (temp file + chmod + rename; the restore of a failed replace may unlink a file it created);
  *   - `server/mcp-harness-web.ts`: helper entry only; it routes the `/api/mcp/*` bodies to the module above.
  */
-export const R3_INVENTORY_DIGEST = 'f88478fdfc4adbd1423e11fc17aaedda9e9fa947ddf6877ba5c7bfb2f57eb283'
+export const R3_INVENTORY_DIGEST = '221d049b1619bc50caecc42e9e82d211e44757d236a2f32163fd457ba4199c0b'
 export function r3Inventory(): ReachInventory {
   const text = readFileSync(join(import.meta.dir, 'guard-inventory-r3.fixture.json'), 'utf8')
   if (digest(text) !== R3_INVENTORY_DIGEST) throw new Error('Historical guard inventory changed: the S2a r3 ceiling is pinned; a writer or a book reference may disappear, never be added')
@@ -152,7 +166,7 @@ export function liveInventory(pkgs: string): { writers: Record<string, string[]>
 /** Independently pinned r3 source ceiling. Capability-bearing modules may disappear, never grow (one admission: VOICE TRANSCRIPTION, above). */
 export function moduleCeiling(): Record<string, string[]> {
   const text = readFileSync(join(import.meta.dir, 'guard-modules.fixture.json'), 'utf8')
-  if (digest(text) !== '4e3cf48e61a3b1bc997b2d6fadffa50ae5d251784dc9e3d8a9e8b8bf045e8f8d') throw new Error('Historical module capability inventory changed: shrink only')
+  if (digest(text) !== 'f0e0a274136309139a0e17f986510c7c52fd7208f36c709b18dd777d02f5fb8a') throw new Error('Historical module capability inventory changed: shrink only')
   return JSON.parse(text).modules
 }
 
@@ -183,6 +197,6 @@ export function helperInventory(sources: Readonly<Record<string, string>>, base 
 /** r5 pins existing helper reuse independently; new importers must never be added to this ceiling (one admission: VOICE TRANSCRIPTION, above). */
 export function helperCeiling(): Record<string, string[]> {
   const text = readFileSync(join(import.meta.dir, 'guard-helpers.fixture.json'), 'utf8')
-  if (digest(text) !== '5d31b069f18f8366d6cd2f9a4a370acaaf10f93426eecf1a430a80fc914cbc19') throw new Error('Historical raw-writer helper inventory changed: shrink only')
+  if (digest(text) !== '2f405c1f72b757e0dd048cdc7193c02e4bb0268bb1790491ef90139ce742227c') throw new Error('Historical raw-writer helper inventory changed: shrink only')
   return JSON.parse(text)
 }

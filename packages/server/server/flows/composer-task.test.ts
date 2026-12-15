@@ -207,12 +207,13 @@ test('actual shared send registers once and still delivers the message plus syst
   const fleet = await import('../sessions/fleet-web')
   const hook = spyOn(module, 'defaultComposerTaskDeps').mockReturnValue(x.d)
   const sent: string[] = []
-  fleet.__setFleetHostForTest('en', { sessions: async () => ({ sessions: [] }), promptSession: async (_id: string, text: string) => { sent.push(text); return { ok: true, message: 'sent' } } } as never)
+  // The owner's composer send goes through the durable prompt outbox, which delivers only to a row the host lists as running.
+  fleet.__setFleetHostForTest('en', { sessions: async () => ({ sessions: [{ id: 'lead', state: 'idle' }] }), promptSession: async (_id: string, text: string) => { sent.push(text); return { ok: true, message: 'sent' } } } as never)
   try {
     expect((await fleet.runFleetAction('en', { ...request, action: 'prompt' })).ok).toBe(true)
     expect((await fleet.runFleetAction('en', { ...request, action: 'prompt' })).ok).toBe(true)
     expect((await x.store.read()).subtasks).toHaveLength(1)
-    expect(sent).toHaveLength(2)
+    expect(sent).toHaveLength(1) // a retry of the same messageId is delivered once (prompt outbox)
     expect(sent[0]).toContain(request.text.trim())
     expect(sent[0]).toContain('[agentistics · Registered as task: Fix the calendar]')
   } finally { hook.mockRestore(); fleet.__setFleetHostForTest('en', null) }

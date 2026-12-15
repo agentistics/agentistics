@@ -36,6 +36,10 @@ export function createRebuildScheduler(o: {
   maxGapMs?: number
   /** Idle time per ms of the last build (default 0: the fixed `minGapMs`). */
   loadFactor?: number
+  /** Positive delay postpones this background build without dropping its change. */
+  deferMs?: () => number
+  /** The longest a build may be postponed by `deferMs` before it runs anyway: a panel must never freeze for hours. */
+  maxDeferMs?: number
   now?: () => number
   setTimer?: (f: () => void, ms: number) => unknown
   clearTimer?: (t: unknown) => void
@@ -50,6 +54,8 @@ export function createRebuildScheduler(o: {
   let pending = false
   let lastEnd = -Infinity
   let lastDuration = 0
+  /** When the current run of postponements began (null: the last decision was to build). */
+  let deferredSince: number | null = null
   const maxGap = Math.max(o.minGapMs, o.maxGapMs ?? o.minGapMs)
   const gap = () => Math.min(maxGap, Math.max(o.minGapMs, (o.loadFactor ?? 0) * lastDuration))
 
@@ -61,6 +67,12 @@ export function createRebuildScheduler(o: {
 
   async function run() {
     if (running) { pending = true; return }
+    const deferred = o.deferMs?.() ?? 0
+    if (deferred > 0) {
+      deferredSince ??= now()
+      if (o.maxDeferMs === undefined || now() - deferredSince < o.maxDeferMs) { arm(Math.min(deferred, o.maxDeferMs === undefined ? deferred : Math.max(1, o.maxDeferMs - (now() - deferredSince)))); return }
+    }
+    deferredSince = null
     const wait = lastEnd + gap() - now()
     if (wait > 0) { arm(wait); return }
     running = true

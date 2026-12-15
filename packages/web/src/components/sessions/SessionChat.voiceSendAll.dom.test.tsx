@@ -91,7 +91,7 @@ async function mountComposer(opts: { lang: 'pt' | 'en'; withSource: boolean; ok?
   const sent: string[] = []
   const act_ = async (req: { action: string; text?: string }) => {
     if (req.action === 'prompt') sent.push(req.text ?? '')
-    return opts.ok === false ? { ok: false, message: 'refused by test', ...(opts.failure ? { failure: opts.failure } : {}) } : { ok: true, message: '' }
+    return opts.ok === false ? { ok: false, message: 'refused by test', ...(opts.failure ? { failure: opts.failure } : {}) } : { ok: true, delivery: 'confirmed' as const, message: '' }
   }
   const session = {
     id, title: 't', harness: 'claude', cwd: '/w', project: 'w', state: 'waiting', stateLabel: 'waiting',

@@ -523,6 +523,8 @@ export async function finishChatRead(
   // is the right one: a message queued a minute ago cannot be older than the last 400 turns, and
   // comparing against a wider slice would cost a second read to learn nothing.
   const userTexts = read.turns.filter(t => t.role === 'user').map(t => t.text)
+  // The pane ACK may have reached disk just before a crash, while the display queue did not.
+  await (await import('./fleet-web')).restorePromptOutboxProjection([id, pendingId], conversationId)
   // A session that is not running will never read what it was handed: those messages are STRANDED, kept
   // however long ago (MENSAGENS.KILL), instead of waiting "delivered — not read yet" until the live ceiling.
   let pending = live ? pendingFor(conversationId, userTexts) : []
