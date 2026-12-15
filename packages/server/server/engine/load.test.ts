@@ -202,6 +202,21 @@ describe('the engine verbs at the command line', () => {
     expect('run' in resolveEngineVerb('flow', present, cmds, 'en', true, true, ['run', 'ciclo-limpeza'])).toBe(true)
   })
 
+  it('with the flows flag off, a help request (--help / -h, any position) passes to the engine; nothing else changes', () => {
+    const present = { present: true } as never
+    const cmds = [{ verb: 'flow', run: async () => 0 }] as never
+    const runs = (args: string[]) => 'run' in resolveEngineVerb('flow', present, cmds, 'en', true, false, args)
+    for (const args of [['--help'], ['-h'], ['ciclo-limpeza', '--help'], ['--help', 'ciclo-limpeza'], ['run', 'ciclo-limpeza', '-h'], ['ciclo-worktrees', '--limit', '5', '--help'], ['enable', 'ciclo-limpeza', '--help'], ['limpeza', '--help']]) {
+      expect(runs(args)).toBe(true)
+    }
+    for (const args of [['ciclo-limpeza'], ['run', 'ciclo-limpeza'], ['ciclo-limpeza', '--limit', '5'], ['ciclo-limpeza', '--helpful'], ['ciclo-limpeza', '-x'], ['ciclo-limpeza', 'help']]) {
+      const d = resolveEngineVerb('flow', present, cmds, 'en', true, false, args)
+      expect('refuse' in d && d.refuse).toContain('experimental disabled')
+    }
+    expect(runs(['disable', 'ciclo-limpeza'])).toBe(true)
+    expect(runs(['enable', 'ciclo-limpeza', 'x'])).toBe(false)
+  })
+
   it('each absent reason is a different sentence', () => {
     const reasons = ['community-build', 'disabled', 'api-mismatch', 'load-failed'] as const
     const said = reasons.map(reason => {

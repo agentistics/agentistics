@@ -35,6 +35,14 @@ export function isCleanupCycleFlowArgs(args: readonly string[]): boolean {
   return (sub === 'enable' || sub === 'disable') && name === 'ciclo-limpeza' && rest.length === 0
 }
 
+/**
+ * PURE. A help request: `--help` or `-h` in ANY position. The engine answers it with usage and exit 0
+ * before its own flag gate and runs nothing, so the host lets it through even with the flows flag off.
+ */
+export function isHelpRequest(args: readonly string[]): boolean {
+  return args.some(a => a === '--help' || a === '-h')
+}
+
 /** PURE. What to do with an engine verb: run the command, or say why it cannot. */
 export function resolveEngineVerb(
   verb: EngineVerb,
@@ -61,7 +69,7 @@ export function resolveEngineVerb(
   // `code` and `provider` ARE the native harness and the providers: experimental (owner decision
   // 2026-10-03), refused in one sentence naming the command that turns them on. `ingest` is not.
   if (!nativeHarnessVisible(nativeOn) && NATIVE_VERBS.includes(verb)) return { refuse: EXPERIMENTAL_SENTENCE[lang] }
-  if (!flowsOn && FLOW_VERBS.includes(verb) && !isCleanupCycleFlowArgs(args)) return { refuse: lang === 'pt' ? 'experimental desligado: AGENTISTICS_FLOWS' : 'experimental disabled: AGENTISTICS_FLOWS' }
+  if (!flowsOn && FLOW_VERBS.includes(verb) && !isCleanupCycleFlowArgs(args) && !isHelpRequest(args)) return { refuse: lang === 'pt' ? 'experimental desligado: AGENTISTICS_FLOWS' : 'experimental disabled: AGENTISTICS_FLOWS' }
   const cmd = commands.find(c => c.verb === verb)
   return cmd ? { run: cmd } : { refuse: s.engineVerbNotProvided(verb) }
 }
