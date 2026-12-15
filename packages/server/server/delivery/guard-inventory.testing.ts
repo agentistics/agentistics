@@ -124,6 +124,9 @@ export interface ReachInventory { base: string; writers: Record<string, string[]
  * r4 (2026-12-15): `sessions/prompt-outbox.ts` pruning adds exactly ONE raw site, the `discard` helper (one `rmSync` of a single
  * receipt file; both the replace and the prune path go through it). It removes pruned outbox receipts only, confined to
  * the outbox directory, never a task/delivery book. Reach growth: none.
+ * r5 (2026-12-15, leader decision on s-1677bd1950): `backup/backup-plan.ts` gains two TEXT references only,
+ * `.agentistics/prompt-outbox` and `.agentistics/diagnostics`, as backup EXCLUSION rules (reason runtime) so the
+ * backup-coverage lint has a decision for both directories. No writer, no book: names in a static list.
  *
  * MCP MANAGEMENT admission (2026-12-10, COMPAT F5 MCP.GERIR, leader decision, recorded on s-816cdf3c5e). No book is
  * reached (reach growth: none). One line per module:
@@ -133,7 +136,7 @@ export interface ReachInventory { base: string; writers: Record<string, string[]
  *     (temp file + chmod + rename; the restore of a failed replace may unlink a file it created);
  *   - `server/mcp-harness-web.ts`: helper entry only; it routes the `/api/mcp/*` bodies to the module above.
  */
-export const R3_INVENTORY_DIGEST = '373453010b35e0a06b6bd5749ec7a34cd218df7fad603f0af275894c7c21ff1b'
+export const R3_INVENTORY_DIGEST = '221d049b1619bc50caecc42e9e82d211e44757d236a2f32163fd457ba4199c0b'
 export function r3Inventory(): ReachInventory {
   const text = readFileSync(join(import.meta.dir, 'guard-inventory-r3.fixture.json'), 'utf8')
   if (digest(text) !== R3_INVENTORY_DIGEST) throw new Error('Historical guard inventory changed: the S2a r3 ceiling is pinned; a writer or a book reference may disappear, never be added')
