@@ -10,12 +10,11 @@ export function useComposerDelivery(conversation: string, sessionId: string, raw
   const [storageError, setStorageError] = useState(composerStorageFailed)
   const prepare = useCallback((req: Omit<OutgoingPrompt, 'messageId'> & { messageId?: string }) => {
     try {
-      const prepared = composerOutbox.prepare(req, conversation, native)
-      if (req.confirm) for (const p of composerOutbox.list()) {
-        if (p.state === 'blocked' && p.request.messageId !== prepared.messageId && p.request.id === req.id && p.request.text === req.text && !p.request.confirm) {
-          try { composerOutbox.supersede(p.request.messageId) } catch { setStorageError(true) }
-        }
-      }
+      // A refused message the person restored into the field is replaced by this one: the server drops its record too.
+      const replaced = req.confirm ? composerOutbox.list().find(p => p.state === 'blocked' && p.request.messageId !== req.messageId
+        && p.request.id === req.id && p.request.text === req.text && !p.request.confirm) : undefined
+      const prepared = composerOutbox.prepare(replaced ? { ...req, supersedes: replaced.request.messageId } : req, conversation, native)
+      if (replaced) { try { composerOutbox.supersede(replaced.request.messageId) } catch { setStorageError(true) } }
       return prepared
     }
     catch { setStorageError(true); return null }
@@ -55,7 +54,7 @@ export function useComposerDelivery(conversation: string, sessionId: string, raw
     if (p.request.id !== sessionId) {
       // The person reopened the conversation and explicitly chose to send into its new row.
       // The old server record is never replayed into that new destination.
-      const next = prepare({ ...p.request, id: sessionId, messageId: crypto.randomUUID() })
+      const next = prepare({ ...p.request, id: sessionId, messageId: crypto.randomUUID(), supersedes: p.request.messageId })
       if (!next) return
       const replacement = composerOutbox.list().find(q => q.request.messageId === next.messageId)!
       try { composerOutbox.supersede(p.request.messageId) } catch { setStorageError(true); return }

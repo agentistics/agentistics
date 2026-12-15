@@ -36,6 +36,8 @@ export const CONFIRMED_KEEP_MS = 3 * 24 * 60 * 60 * 1000
 export const CONFIRMED_KEEP_MAX = 1000
 /** A message that stayed queued this long without its session ever accepting it stops retrying by itself. */
 export const QUEUE_TTL_MS = 24 * 60 * 60 * 1000
+/** A refused or unconfirmed message nobody resent for this long clears itself; it stops counting against the cap. */
+export const STALE_PENDING_MS = 7 * 24 * 60 * 60 * 1000
 type EntryIndex = Pick<Entry, 'messageId' | 'state' | 'conversationId' | 'at' | 'order'> & { targetId: string }
 const validId = (id: unknown): id is string => typeof id === 'string' && /^[\w-]{1,120}$/.test(id)
 export function deliverySentence(state: DeliveryState, lang: 'pt' | 'en'): string {
@@ -47,8 +49,8 @@ export function deliverySentence(state: DeliveryState, lang: 'pt' | 'en'): strin
 
 export function storeFullSentence(lang: 'pt' | 'en'): string {
   return lang === 'pt'
-    ? `Há ${OUTBOX_PENDING_CAP} mensagens pendentes neste computador. Reenvie ou descarte algumas antes de enviar novas — a mensagem continua neste navegador.`
-    : `${OUTBOX_PENDING_CAP} messages are pending on this machine. Resend or discard some before sending new ones — the message stays in this browser.`
+    ? `Há ${OUTBOX_PENDING_CAP} mensagens pendentes neste computador. Reenvie as que ainda importam; as demais se limpam sozinhas depois de 7 dias — a mensagem continua neste navegador.`
+    : `${OUTBOX_PENDING_CAP} messages are pending on this machine. Resend the ones that still matter; the rest clear themselves after 7 days — the message stays in this browser.`
 }
 export function endedSentence(lang: 'pt' | 'en'): string {
   return lang === 'pt' ? 'A sessão não está mais aceitando mensagens. Reabra a conversa e reenvie.' : 'The session no longer accepts messages. Reopen the conversation and resend.'
@@ -115,6 +117,7 @@ export function createPromptOutbox(directory: string) {
         }
         if (entry.state !== 'queued') return result(entry)
         if (!previous) {
+          await replace(request.supersedes, id)
           prune()
           if (entries().filter(e => e.state !== 'confirmed').length >= OUTBOX_PENDING_CAP) return { ok: false, delivery: 'blocked', messageId: id, message: storeFullSentence(lang) }
         }
@@ -159,14 +162,27 @@ export function createPromptOutbox(directory: string) {
     lanes.set(req.id, job)
     try { return await job } finally { active.delete(id); if (lanes.get(req.id) === job) lanes.delete(req.id) }
   }
+  /** The browser replaced a refused/unconfirmed message (reopen or restore into the field): its record is dead weight. */
+  async function replace(old: unknown, self: string): Promise<void> {
+    if (!validId(old)) return
+    try {
+      const e = read(old)
+      if (!e || (e.state !== 'blocked' && e.state !== 'unconfirmed') || old === self) return
+      rmSync(pathFor(old), { force: true })
+      if (held) held = held.filter(x => x.messageId !== old)
+    } catch { /* an unreadable record is left alone */ }
+  }
   let lastPrune = 0
-  /** Drop what can never be useful again: old or surplus confirmed receipts. Pending messages are untouched. */
+  /** Drop what can never be useful again: old or surplus confirmed receipts, and refused/unconfirmed messages untouched for a week. A queued message is never pruned. */
   function prune(): void {
     const now = Date.now()
     if (now - lastPrune < 60_000) return
     lastPrune = now
     const confirmed = entries().filter(e => e.state === 'confirmed').sort((a, b) => b.at - a.at || b.order - a.order)
-    const drop = confirmed.filter((e, i) => i >= CONFIRMED_KEEP_MAX || now - e.at > CONFIRMED_KEEP_MS)
+    const drop = [
+      ...confirmed.filter((e, i) => i >= CONFIRMED_KEEP_MAX || now - e.at > CONFIRMED_KEEP_MS),
+      ...entries().filter(e => (e.state === 'blocked' || e.state === 'unconfirmed') && now - e.at > STALE_PENDING_MS),
+    ]
     if (!drop.length) return
     const gone = new Set(drop.map(e => e.messageId))
     for (const id of gone) { try { rmSync(pathFor(id), { force: true }) } catch { /* it is pruned on a later pass */ } }

@@ -152,6 +152,8 @@ export type FleetActionId =
 
 export interface FleetActionRequest {
   messageId?: string
+  /** The refused/unconfirmed message this one replaces (reopen/restore); its record is dropped from the server outbox. */
+  supersedes?: string
   /** Explicit resend after checking an ambiguous pane delivery. Never set by an automatic retry. */
   retryDelivery?: boolean
   asTask?: import('@agentistics/core').ComposerTaskOptions

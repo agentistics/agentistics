@@ -35,7 +35,7 @@ test('recent confirmed receipts are bounded by count and only confirmed ones are
   const now = Date.now()
   for (let i = 0; i < CONFIRMED_KEEP_MAX + 25; i++) seed(root, `recent-${i}`, 'confirmed', now - 10_000 + i, { confirmedAt: now })
   seed(root, 'waiting-1', 'queued', 1) // very old, but pending: never discarded by pruning
-  seed(root, 'unsure-1', 'unconfirmed', 2)
+  seed(root, 'unsure-1', 'unconfirmed', now - 1000) // recent: only a WEEK-old refused/unconfirmed one is pruned (prompt-outbox-r3.test.ts)
   await createPromptOutbox(root).submit(fresh('fresh-2'), 'pt', true, async () => false, ack)
   const files = readdirSync(root)
   expect(files.filter(f => f.startsWith('recent-'))).toHaveLength(CONFIRMED_KEEP_MAX)

@@ -163,7 +163,7 @@ import { SessionStatsMenu } from './SessionStatsMenu'
 import type { SessionStats } from '../../lib/sessionStats'
 import type { ChatAct, ChatSource } from './chatSource'
 import { useComposerDelivery } from '../../hooks/useComposerDelivery'
-import { composerOutbox, outboxResendLabel, outboxSentence } from '../../lib/composerOutbox'
+import { composerOutbox, outboxEndedReason, outboxResendLabel, outboxSentence } from '../../lib/composerOutbox'
 import { ConfirmModal } from '../../pages/settings/primitives'
 import { caretOfSelection } from '../../lib/selectionCaret'
 import { SourceSettings } from './SourceSettings'
@@ -3486,11 +3486,15 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
           {delivery.storageError && <p role="alert" style={{ margin: '8px 0 0', fontSize: 11.5, color: 'var(--accent-red)', lineHeight: 1.5 }}>{pt ? 'Não foi possível salvar neste navegador. Mantenha o rascunho aberto.' : 'Could not save in this browser. Keep the draft open.'}</p>}
           {delivery.pending.map(p => <div role="status" key={p.request.messageId} data-outbox-state={p.state} style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '8px 0 0', flexWrap: 'wrap' }}>
             <p style={{ flex: '1 1 220px', margin: 0, fontSize: 11.5, color: 'var(--text-tertiary)', lineHeight: 1.5, overflowWrap: 'anywhere' }}>
-              {outboxSentence(p.state, pt)}{' '}{p.request.text.slice(0, 80)}{p.request.text.length > 80 ? '…' : ''}
+              {outboxSentence(p.state, pt)}{!canPrompt && sessionEnded ? ` ${outboxEndedReason(pt)}.` : ''}
+              <span aria-hidden="true"> · </span>{p.request.text.slice(0, 80)}{p.request.text.length > 80 ? '…' : ''}
             </p>
             <button type="button" disabled={!canPrompt || sending} onClick={() => { void delivery.resend(p) }}
-              style={{ border: 0, borderRadius: 8, padding: '6px 10px', background: 'var(--anthropic-orange)', color: '#fff', fontFamily: 'inherit', fontSize: 11.5, cursor: 'pointer',
-                ...(isMobile ? { minHeight: 44, marginBlock: -10 } : {}) }}>{outboxResendLabel(pt)}</button>
+              className={!canPrompt || sending ? 'ag-composer-status-button' : undefined}
+              style={!canPrompt || sending
+                ? { ...(isMobile ? { minHeight: 44, marginBlock: -10 } : {}) }
+                : { border: 0, borderRadius: 8, padding: '6px 10px', background: 'var(--anthropic-orange)', color: '#fff', fontFamily: 'inherit', fontSize: 11.5, cursor: 'pointer',
+                  ...(isMobile ? { minHeight: 44, marginBlock: -10 } : {}) }}>{outboxResendLabel(pt)}</button>
           </div>)}
           {/* NO COMPOSER UNTIL THE CONVERSATION IS THERE. A field offered over a conversation still
               loading invites a message into a session whose state is not yet known — including one

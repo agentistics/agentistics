@@ -10,6 +10,8 @@ export interface OutgoingPrompt {
   packs?: string[]
   confirm?: boolean
   retryDelivery?: boolean
+  /** The refused/unconfirmed message this one replaces; the server drops its record. */
+  supersedes?: string
 }
 export interface KeptPrompt {
   request: OutgoingPrompt
@@ -108,6 +110,8 @@ export function outboxSentence(state: KeptPrompt['state'], pt: boolean): string 
   if (state === 'unconfirmed') return pt ? 'Aguardando confirmação — confira a conversa para ver se chegou.' : 'Awaiting confirmation — check the conversation to see if it arrived.'
   return pt ? 'Ainda não enviado.' : 'Not sent yet.'
 }
+/** Why the Resend button is off when the session has ended. */
+export const outboxEndedReason = (pt: boolean) => pt ? 'Sessão encerrada — reabra para enviar' : 'Session ended — reopen to send'
 export const outboxResendLabel = (pt: boolean) => pt ? 'Reenviar' : 'Resend'
 /**
  * Only a message that was never attempted may be sent again without a gesture. An ambiguous
