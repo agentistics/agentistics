@@ -10,7 +10,7 @@ import { CloudError, MachineClient, PairingRequiredError, readFlows, type CloudF
 import { isCode, isState } from './loopback'
 import { CloudStoreError, loadCredential, loadOrCreateIdentity, publicIdentity, removeCredential, type SealedStore } from './identity'
 import { normalizeCloudUrl } from './url'
-import { readCappedObject, readCappedObjectOrEmpty, SMALL_BODY_MAX } from './capped-body'
+import { cloudFetch, readCappedObject, readCappedObjectOrEmpty, SMALL_BODY_MAX } from './capped-body'
 
 /** The cap on a Cloud object read in full (a few dozen rows). */
 const VIEWERS_READ_MAX = 512 * 1024
@@ -61,7 +61,7 @@ function failure(err: unknown, url: string): CloudReply {
 const PROBE_TIMEOUT_MS = 5_000
 
 /** Does anything answer at this URL? No key, no credential; any HTTP answer, a redirect included, counts. */
-async function cloudAnswers(url: string, fetchImpl: CloudFetch = (req) => fetch(req)): Promise<boolean> {
+async function cloudAnswers(url: string, fetchImpl: CloudFetch = cloudFetch): Promise<boolean> {
   try {
     await fetchImpl(new Request(url, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) }))
     return true

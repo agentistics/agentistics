@@ -15,24 +15,32 @@ export const BOARD_REPLY_MAX = 2 * BOARD.maxBodyBytes
 
 export type CloudRequest = (path: string, init?: RequestInit) => Promise<Response>
 
-async function reply<T>(res: Response): Promise<HttpReply<T>> {
-  const body = (await readCappedJson(res, BOARD_REPLY_MAX)) as T | undefined
+/**
+ * A `/board/changes` page is cut by ENTITY COUNT, not by bytes (`limit` of them, each up to `maxOpBytes`), so a legal page of
+ * 200 long comments is megabytes. The ceiling follows the page that was ASKED FOR (plus an envelope), so a legal page is never
+ * refused and the cursor can never stick; memory stays bounded because nothing is inflated (see `cloudFetch`).
+ */
+export const BOARD_PAGE_ENVELOPE = 64 * 1024
+export const boardChangesReplyMax = (limit: number): number => Math.max(BOARD_REPLY_MAX, Math.max(1, Math.floor(limit)) * BOARD.maxOpBytes + BOARD_PAGE_ENVELOPE)
+
+async function reply<T>(res: Response, max: number): Promise<HttpReply<T>> {
+  const body = (await readCappedJson(res, max)) as T | undefined
   const retry = Number(res.headers.get('retry-after'))
   return { status: res.status, ...(body !== undefined ? { body } : {}), ...(Number.isFinite(retry) && retry > 0 ? { retryAfterS: retry } : {}) }
 }
 
 export function createCloudTransport(request: CloudRequest): BoardTransport {
-  const send = async <T>(path: string, init?: RequestInit): Promise<HttpReply<T>> => {
+  const send = async <T>(path: string, max: number, init?: RequestInit): Promise<HttpReply<T>> => {
     try {
-      return await reply<T>(await request(path, init))
+      return await reply<T>(await request(path, init), max)
     } catch (err) {
       if (err instanceof Error && err.name === 'PairingRequiredError') return { status: 401 }
       throw err
     }
   }
   return {
-    getBoard: () => send(PATHS.board),
-    getChanges: q => send(`${PATHS.boardChanges}?cursor=${q.cursor}&limit=${q.limit}${q.full ? '&full=1' : ''}`),
-    postOps: body => send(PATHS.boardOps, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+    getBoard: () => send(PATHS.board, BOARD_REPLY_MAX),
+    getChanges: q => send(`${PATHS.boardChanges}?cursor=${q.cursor}&limit=${q.limit}${q.full ? '&full=1' : ''}`, boardChangesReplyMax(q.limit)),
+    postOps: body => send(PATHS.boardOps, BOARD_REPLY_MAX, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
   }
 }

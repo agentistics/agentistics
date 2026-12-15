@@ -1,6 +1,7 @@
 /** The board transport reads a Cloud answer through a byte ceiling: over it the call rejects and nothing is parsed. */
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
-import { createCloudTransport, BOARD_REPLY_MAX } from './transport'
+import { BOARD } from '@agentistics/contract'
+import { createCloudTransport, BOARD_REPLY_MAX, boardChangesReplyMax } from './transport'
 
 let server: ReturnType<typeof Bun.serve>
 let base = ''
@@ -10,6 +11,11 @@ beforeAll(() => {
     hostname: '127.0.0.1',
     fetch(req) {
       const path = new URL(req.url).pathname
+      if (path === '/legal-page') {
+        // A page the contract allows: 200 comments of maxBodyTextBytes each (~6.3 MiB), over the old fixed 2 MiB ceiling.
+        const ops = Array.from({ length: 200 }, (_, i) => ({ id: i, text: 'x'.repeat(BOARD.maxBodyTextBytes) }))
+        return Response.json({ ops })
+      }
       if (path === '/small') return Response.json({ rev: 3, ops: [] })
       if (path === '/chunked-big') {
         // No Content-Length: the cap has to hold on the stream itself.
@@ -32,6 +38,18 @@ const over = (path: string) => createCloudTransport((_p, init) => fetch(base + p
 describe('board transport: capped Cloud bodies', () => {
   it('a body under the ceiling still parses', async () => {
     expect(await over('/small').getBoard()).toEqual({ status: 200, body: { rev: 3, ops: [] } } as never)
+  })
+
+  it('a max-size LEGAL changes page (200 x maxBodyTextBytes) gets through, so the cursor cannot stick', async () => {
+    const r = await over('/legal-page').getChanges({ cursor: 0, limit: 200 })
+    expect(r.status).toBe(200)
+    expect((r.body as { ops: unknown[] }).ops).toHaveLength(200)
+  })
+
+  it('the ceiling follows the page asked for and stays bounded', () => {
+    expect(boardChangesReplyMax(200)).toBeGreaterThanOrEqual(200 * BOARD.maxOpBytes)
+    expect(boardChangesReplyMax(1)).toBe(BOARD_REPLY_MAX)
+    expect(boardChangesReplyMax(500)).toBeLessThan(80 * 1024 * 1024)
   })
 
   it('a 4 MiB body is refused: the call rejects with response_too_large, no reply is produced', async () => {

@@ -6,7 +6,7 @@
  * on a response — `capped-body.lint.test.ts` fails the build when something does.
  */
 
-type CappedCode = 'response_too_large' | 'stream_error'
+type CappedCode = 'response_too_large' | 'stream_error' | 'encoded_body'
 
 export class CappedBodyError extends Error {
   override readonly name = 'CappedBodyError'
@@ -19,6 +19,15 @@ export class CappedBodyError extends Error {
  */
 function cancelQuietly(c: { cancel: () => Promise<void> } | null | undefined): void { void c?.cancel().catch(() => {}) }
 
+/**
+ * The ONE `fetch` every Cloud call goes through: `decompress: false` (Bun would otherwise inflate gzip BEFORE the cap sees a
+ * byte) and `accept-encoding: identity`. It takes a built `Request` — `decompress` is a fetch option, not a Request one.
+ */
+export function cloudFetch(req: Request): Promise<Response> {
+  if (!req.headers.has('accept-encoding')) req.headers.set('accept-encoding', 'identity')
+  return fetch(req, { decompress: false } as RequestInit)
+}
+
 /** Most bytes read from a small answer (errors, tokens, post/ack/offer results). */
 export const SMALL_BODY_MAX = 64 * 1024
 
@@ -27,6 +36,10 @@ export const SMALL_BODY_MAX = 64 * 1024
  * passes the cap, and a stream that BREAKS is an error (`stream_error`) — never an empty answer.
  */
 export async function readCappedBytes(res: Response, max: number): Promise<Uint8Array> {
+  // The Cloud is asked for `identity` and the fetch never inflates (`cloudFetch`). A compressed reply anyway is refused unread:
+  // the cap below counts bytes ON THE WIRE and a ~300 KB gzip can inflate to over a gigabyte.
+  const encoding = (res.headers.get('content-encoding') ?? '').trim().toLowerCase()
+  if (encoding !== '' && encoding !== 'identity') { cancelQuietly(res.body); throw new CappedBodyError('encoded_body', res.status) }
   const declared = Number(res.headers.get('content-length'))
   if (Number.isFinite(declared) && declared > max) { cancelQuietly(res.body); throw new CappedBodyError('response_too_large', res.status) }
   if (!res.body) return new Uint8Array()

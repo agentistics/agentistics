@@ -13,6 +13,7 @@
  * presence gesture, fresh) — and records what was confirmed inside the sealed state. A scheduled run
  * works under that standing choice and, when the destination moved, refuses in words instead of asking.
  */
+import { cloudFetch } from './capped-body'
 import { hostname } from 'node:os'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { MachineClient, PairingRequiredError, type CloudFetch } from './client'
@@ -64,7 +65,7 @@ export async function handleCloudBackupOp(op: CloudBackupOp, header: Record<stri
   const log = deps.log ?? (() => {})
   const credential = await loadCredential(store).catch(() => null)
   if (!credential) return refuse('not_paired', NOT_PAIRED)
-  const fetchImpl = deps.fetch ?? ((req: Request) => fetch(req))
+  const fetchImpl = deps.fetch ?? cloudFetch
   const client = new MachineClient({ cloudUrl: credential.cloudUrl, store, fetch: fetchImpl, ...(deps.now ? { now: deps.now } : {}) })
   const api = new BackupApi({ client, fetchPart: fetchImpl, ...(deps.sleep ? { sleep: deps.sleep } : {}) })
   const failure = (e: unknown): CloudReply => describeKeysError(e) ?? refuse('unreachable', `The Cloud at ${credential.cloudUrl} could not be reached.`)
