@@ -20,6 +20,13 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.262.5': {
+    features: [{
+      pt: 'O composer avisa antes de enviar uma chave ou token colado por engano, com opções para remover, guardar no Cofre ou enviar mesmo assim.',
+      en: 'The composer warns before sending a pasted key or token, with options to remove it, store it in the Vault or send anyway.',
+    }],
+    fixes: [],
+  },
   '2.262.4': {
     features: [],
     fixes: [{

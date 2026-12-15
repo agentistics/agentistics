@@ -33,6 +33,7 @@ import { createPortal } from 'react-dom'
 import { flushSync } from 'react-dom'
 import { GROW_AT_PX, GROW_TURNS, INITIAL_TURNS, shownToInclude, windowStart } from '../../lib/turnWindow'
 import { ComposerAttachButton, ComposerAttachments, ComposerSegmentField, ComposerSendButton, ComposerShell, ComposerToolbar, composerFieldStyle } from '../chat/ComposerShell'
+import { ComposerSecretWarning } from '../chat/ComposerSecretWarning'
 import { mutedTooltip, useMutedKeys } from '../../lib/notifyMenu'
 import { toggleSessionMuted } from '../../lib/mutedSessions'
 import { markDictated, stripDictatedMark } from '../../lib/dictationMark'
@@ -98,7 +99,7 @@ import {
   composeQuoted, locateExcerpt,
 } from '../../lib/quoteCards'
 import { ROW_FLASH } from '../../lib/noteFocus'
-import { findModel, isNayCwd, modelLabel, pendingEchoes, sessionIdentityKey } from '@agentistics/core'
+import { detectSecrets, findModel, isNayCwd, modelLabel, pendingEchoes, redactSecrets, sessionIdentityKey } from '@agentistics/core'
 import { personQueuedCount, queuedBubbleActions, sendNowPillOffered, shouldRestoreDraft, strandedCards, visibleQueued, mergeQueued } from '../../lib/queuedCards'
 import { StrandedList } from './StrandedList'
 import { SendNowControl, type SendNowRun } from './SendNowControl'
@@ -950,6 +951,8 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
   }, [row, act, sourceControls])
 
   const [notice, setNotice] = useState<string | null>(null)
+  const [secretApprovedFor, setSecretApprovedFor] = useState<string | null>(null)
+  const secretApprovedRef = useRef<string | null>(null)
   const [deliveryFailure, setDeliveryFailure] = useState<'prompt' | 'ended' | null>(null)
   const [atTail, setAtTail] = useState(true)
   /**
@@ -2707,6 +2710,15 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
       attached.map(a => a.path),
       t => expandSessionMentions(t, pt),
     )
+    // A likely credential is held locally until the person chooses what to do. The detector shares
+    // the core redaction rules with every other surface; neither the warning nor its callbacks ever
+    // receive the matched value.
+    const secret = detectSecrets(composed)
+    if (secret.detected && secretApprovedRef.current !== composed) {
+      secretApprovedRef.current = null
+      setSecretApprovedFor(null)
+      return false
+    }
     // The `:vault` chip: grant first (the gesture), then the chip becomes references + a briefing. A
     // grant that is refused stops the send and keeps the draft — a message pointing at secrets the
     // session cannot use would only fail later, at the command.
@@ -3662,6 +3674,18 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
                   field that holds it; dropping both leaves it the same colour as its container. */}
               {/* An engine surface asked to sit inline mounts here, directly above the composer. */}
               <EngineSurfaceInlineSlot sessionId={session.id} slotId={engineSlotId} />
+              {!showReopen && (() => {
+                const preview = detectSecrets(serializeFields({ quotes: toFields(replyTo, draft).quotes, fields: toFields(replyTo, draft).fields.map(dropEmptyAtTrigger) }, attached.map(a => a.path), t => expandSessionMentions(t, pt)))
+                return preview.detected && secretApprovedFor === null ? (
+                  <ComposerSecretWarning
+                    pt={pt}
+                    count={preview.count}
+                    onRemove={() => { setDraft(redactSecrets(draft)); secretApprovedRef.current = null; setSecretApprovedFor(null) }}
+                    onStore={() => { setNotice(pt ? 'Abra o Cofre para guardar este segredo; nada foi enviado.' : 'Open the Vault to store this secret; nothing was sent.'); window.history.pushState({}, '', '/vault'); window.dispatchEvent(new PopStateEvent('popstate')) }}
+                    onSendAnyway={() => { const approved = serializeFields({ quotes: toFields(replyTo, draft).quotes, fields: toFields(replyTo, draft).fields.map(dropEmptyAtTrigger) }, attached.map(a => a.path), t => expandSessionMentions(t, pt)); secretApprovedRef.current = approved; setSecretApprovedFor(approved); void send() }}
+                  />
+                ) : null
+              })()}
               <ComposerShell hidden={showReopen} dimmed={!canPrompt} recording={voice.active}>
                 <input
                   ref={fileRef}
