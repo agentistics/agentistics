@@ -131,3 +131,13 @@ export function remoteTitleGuard(title: string): { ok: true } | { ok: false; cod
   }
   return { ok: true }
 }
+
+/**
+ * The remote session.open MODEL becomes `--model <value>` in the CLI's argv, and a yargs parser reads a value that starts
+ * with `-` as a FLAG (`--auto`, `--yolo`, `--mdns`). Refused when the head (after the same white-space/invisible strip, NFKC
+ * and dash fold as the prompt) is `-`, and when any character is outside [A-Za-z0-9._:/@+-]. The value is never logged.
+ */
+export function remoteModelGuard(model: string): boolean {
+  if (headOf(model) === '-') return false
+  return /^[A-Za-z0-9._:/@+-]{1,128}$/.test(model) && !model.startsWith('-')
+}

@@ -371,6 +371,10 @@ const l4Mutants: Array<[string, string, string, string, string]> = [
   ['L4-A2 leading dash accepted on open', tunnel + 'remote-prompt-guard.ts', "if (path === 'open' && first && head === '-')", 'if (false)', 'A2'],
   ['L4-A2 dash also refused on the composer', tunnel + 'remote-prompt-guard.ts', "if (path === 'open' && first && head === '-')", "if (first && head === '-')", 'A2-composer-dash'],
   ['L4-B4 non-string text forwarded', tunnel + 'box.ts', "if (b.text !== undefined && typeof b.text !== 'string' || verb === 'prompt' && typeof b.text !== 'string') {", 'if (false) {', 'B4'],
+  ['L4-A3 model guard skipped in the box', tunnel + 'box.ts', 'if (req.model !== undefined && !remoteModelGuard(req.model)) {', 'if (false) {', 'A3'],
+  ['L4-A3 model charset dropped', tunnel + 'remote-prompt-guard.ts', "return /^[A-Za-z0-9._:/@+-]{1,128}$/.test(model) && !model.startsWith('-')", 'return model.length > 0', 'A3'],
+  ['L4-B5 dash checked on every line of open', tunnel + 'remote-prompt-guard.ts', "if (path === 'open' && first && head === '-')", "if (path === 'open' && head === '-')", 'B5'],
+  ['L4-B6 second fold after NFKC dropped', tunnel + 'remote-prompt-guard.ts', 'return FOLD[head] ?? head', 'return head', 'B6'],
 ]
 for (const [id, file, from, to, pattern] of l4Mutants) test(`l4 mutant ${id} is killed`, async () => {
   reset(); change(file, from, to)

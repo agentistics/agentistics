@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { Box, type BoxPorts, type LocalApi } from './box'
-import { REMOTE_PROMPT_TRIGGERS, REMOTE_PROMPT_TRIGGERS_VERSION, remotePromptAuditDetail, remotePromptGuard, remotePromptSentence, type PromptPath } from './remote-prompt-guard'
+import { REMOTE_PROMPT_TRIGGERS, REMOTE_PROMPT_TRIGGERS_VERSION, remotePromptAuditDetail, remoteModelGuard, remotePromptGuard, remotePromptSentence, type PromptPath } from './remote-prompt-guard'
 import { SESSION_OPEN_PATH } from './routes'
 
 const code = (h: string, t: string, p: PromptPath) => { const r = remotePromptGuard(h, t, p); return r.ok ? 'ok' : r.code }
@@ -282,5 +282,43 @@ describe('the guard is remote-only', () => {
     }
     walk(root)
     expect(hits.sort()).toEqual(['cloud/tunnel/box.ts', 'cloud/tunnel/remote-prompt-guard.ts'])
+  })
+})
+
+describe('A3 model: becomes argv after --model, so it never reads as a flag', () => {
+  test('flag-shaped and out-of-charset models are refused', () => {
+    for (const m of ['--auto', '--mdns', '－x', ' -x', '--version', '-c', '−x', '⁻x', '', 'a b', 'x\u0000', 'é', 'a'.repeat(129)]) expect(remoteModelGuard(m)).toBe(false)
+  })
+  test('real model names are accepted', () => {
+    for (const m of ['claude-sonnet-5-5', 'gpt-6.1-sol', 'anthropic/claude-x', 'openrouter/x:free', 'a@b+c']) expect(remoteModelGuard(m)).toBe(true)
+  })
+  test('session.open: 400 invalid, audit l4:model, never the value, the opener never runs', async () => {
+    for (const model of ['--auto', ' -x', '－x', '--version']) {
+      const r = rig()
+      await r.call({ t: 'req', id: '1', method: 'POST', path: SESSION_OPEN_PATH, body: b64({ idempotencyKey: UUID, projectId: 'p1', harness: 'opencode', model }) })
+      expect(r.sent[0]).toMatchObject({ status: 400 })
+      expect(r.opened).toHaveLength(0)
+      expect(r.audits).toEqual([{ o: 'refused', code: 'invalid', harness: 'opencode', detail: 'l4:model' }])
+      expect(JSON.stringify([r.sent, r.audits, r.logs])).not.toContain(model.trim() || 'zzz-never')
+    }
+  })
+  test('session.open accepts a provider/model name', async () => {
+    const r = rig()
+    await r.call({ t: 'req', id: '1', method: 'POST', path: SESSION_OPEN_PATH, body: b64({ idempotencyKey: UUID, projectId: 'p1', harness: 'opencode', model: 'openrouter/x:free' }) })
+    expect(r.sent[0]).toMatchObject({ status: 201 })
+    expect((r.opened[0] as { model: string }).model).toBe('openrouter/x:free')
+  })
+})
+
+describe('B5/B6: the leading `-` on open', () => {
+  test('B5: only the FIRST non-empty line is a flag candidate (spec: argv element); later `-` lines are accepted', () => {
+    for (const h of ['claude', 'codex', 'copilot', 'kimi', 'brandnew']) {
+      expect(code(h, 'ok\n-x', 'open')).toBe('ok')
+      expect(code(h, '\n\n-x', 'open')).toBe('trigger')
+    }
+  })
+  test('B6: a dash that only NFKC turns into U+2212 is folded to `-` after the normalization', () => {
+    for (const t of ['⁻x', '₋x', '⁻⁻settings']) expect(code('claude', t, 'open')).toBe('trigger')
+    expect(code('claude', '⁻x', 'composer')).toBe('ok')
   })
 })

@@ -6,7 +6,7 @@
  * Nothing here knows about sockets or keys. The local API, the session opener and the stream
  * source are PORTS, so the tests drive it with fakes and the service wires the real ones.
  */
-import { remoteTitleGuard, remotePromptGuard, remotePromptAuditDetail, remotePromptSentence } from './remote-prompt-guard'
+import { remoteModelGuard, remoteTitleGuard, remotePromptGuard, remotePromptAuditDetail, remotePromptSentence } from './remote-prompt-guard'
 import { SESSION_OPEN_REFUSE_CODES, MAX_PLAINTEXT_BYTES, type SessionOpenRefuseCode } from './wire'
 import { cleanHeaders, decide, FLEET_FILTERED_PATHS, filterFleetEventData, filterFleetVerbs, SESSION_OPEN_PATH, topicEventFilter, topicPath, type RemoteScope } from './routes'
 
@@ -74,7 +74,7 @@ export function parseSessionOpen(body: unknown): SessionOpenRequest | null {
   if (typeof o.projectId !== 'string' || !IDENT.test(o.projectId)) return null
   if (typeof o.harness !== 'string' || !HARNESS.test(o.harness)) return null
   if (o.worktreeId !== undefined && (typeof o.worktreeId !== 'string' || !IDENT.test(o.worktreeId))) return null
-  if (o.model !== undefined && (typeof o.model !== 'string' || !IDENT.test(o.model))) return null
+  if (o.model !== undefined && (typeof o.model !== 'string' || o.model.length > 128)) return null // charset and a leading `-` are the L-4 model guard's, in the box (it audits)
   if (o.permissionMode !== undefined && !MODES.includes(o.permissionMode as string)) return null
   if (o.prompt !== undefined && (typeof o.prompt !== 'string' || Buffer.byteLength(o.prompt) > MAX_PROMPT)) return null
   if (o.title !== undefined && (typeof o.title !== 'string' || o.title.length > 120)) return null
@@ -222,6 +222,11 @@ export class Box {
         this.ports.log?.(`[remote-prompt] refused invalid (${remotePromptAuditDetail(t.code, t.line)}) path=open-title harness=${req.harness}`)
         return refused(400, 'invalid', remotePromptSentence(t.code), req.harness, remotePromptAuditDetail(t.code, t.line))
       }
+    }
+    // L-4 r3: a model becomes the argv element after `--model`; one starting with `-` is read as a FLAG by yargs CLIs.
+    if (req.model !== undefined && !remoteModelGuard(req.model)) {
+      this.ports.log?.(`[remote-prompt] refused invalid (l4:model) path=open-model harness=${req.harness}`)
+      return refused(400, 'invalid', 'The model name is not accepted from afar.', req.harness, 'l4:model')
     }
     // L-4: a prompt from afar never starts an assistant command; what is delivered is the normalized text.
     if (req.prompt !== undefined) {
