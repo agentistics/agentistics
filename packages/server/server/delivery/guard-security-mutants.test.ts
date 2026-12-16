@@ -9,10 +9,11 @@ const repo = resolve(import.meta.dir, '../../../..')
 const delivery = 'packages/server/server/delivery/'
 const tasks = 'packages/server/server/sessions/task-store.ts'
 const restore = 'packages/server/server/backup/restore.ts'
+const tunnel = 'packages/server/server/cloud/tunnel/'
 let root: string
 const originals = new Map<string, string>()
 const files = [delivery + 'guard-host.ts', delivery + 'guard.ts', delivery + 'store.ts', delivery + 'guard-sites.testing.ts', delivery + 'guard-inventory.fixture.json', tasks, restore,
-  delivery + 'guard-transaction.ts', delivery + 'activation.ts', delivery + 'guard-ast.testing.ts', delivery + 'guard-inventory-r3.fixture.json', delivery + 'service.ts', delivery + 'guard-modules.fixture.json', delivery + 'lint-scan.testing.ts', delivery + 'guard-helpers.fixture.json', delivery + 'guard-inventory.testing.ts', delivery + 'web.ts', delivery + 'machine.ts']
+  delivery + 'guard-transaction.ts', delivery + 'activation.ts', delivery + 'guard-ast.testing.ts', delivery + 'guard-inventory-r3.fixture.json', delivery + 'service.ts', delivery + 'guard-modules.fixture.json', delivery + 'lint-scan.testing.ts', delivery + 'guard-helpers.fixture.json', delivery + 'guard-inventory.testing.ts', delivery + 'web.ts', delivery + 'machine.ts', tunnel + 'box.ts', tunnel + 'remote-prompt-guard.ts']
 beforeAll(() => {
   root = mkdtempSync(join(tmpdir(), 'guard-mutants-'))
   cpSync(join(repo, 'packages'), join(root, 'packages'), { recursive: true, filter: p => !p.split('/').some(s => ['node_modules', 'dist', 'target', '.git'].includes(s)) })
@@ -360,4 +361,25 @@ for (const [id, file, from, to, pattern, suites] of r7Mutants) test(`r7 mutant $
 }, 120_000)
 test('r7 mutation positive control', async () => {
   reset(); const r = await run([r7Test]); expect(r.code, r.output).toBe(0)
+}, 120_000)
+
+// L-4 r2 (remote prompt guard v2): one mutant per security fix, each killed by remote-prompt-guard.test.ts.
+const l4Test = tunnel + 'remote-prompt-guard.test.ts'
+const l4Mutants: Array<[string, string, string, string, string]> = [
+  ['L4-A1 approve text unguarded', tunnel + 'box.ts', "      if (verb) {\n        // A text", "      if (verb === 'prompt') {\n        // A text", 'A1'],
+  ['L4-A1 answer path lets line breaks through', tunnel + 'remote-prompt-guard.ts', "if (path === 'answer') {", 'if (false) {', 'A1'],
+  ['L4-A2 leading dash accepted on open', tunnel + 'remote-prompt-guard.ts', "if (path === 'open' && first && head === '-')", 'if (false)', 'A2'],
+  ['L4-A2 dash also refused on the composer', tunnel + 'remote-prompt-guard.ts', "if (path === 'open' && first && head === '-')", "if (first && head === '-')", 'A2-composer-dash'],
+  ['L4-B4 non-string text forwarded', tunnel + 'box.ts', "if (b.text !== undefined && typeof b.text !== 'string' || verb === 'prompt' && typeof b.text !== 'string') {", 'if (false) {', 'B4'],
+  ['L4-A3 model guard skipped in the box', tunnel + 'box.ts', 'if (req.model !== undefined && !remoteModelGuard(req.model)) {', 'if (false) {', 'A3'],
+  ['L4-A3 model charset dropped', tunnel + 'remote-prompt-guard.ts', "return /^[A-Za-z0-9._:/@+-]{1,128}$/.test(model) && !model.startsWith('-')", 'return model.length > 0', 'A3'],
+  ['L4-B5 dash checked on every line of open', tunnel + 'remote-prompt-guard.ts', "if (path === 'open' && first && head === '-')", "if (path === 'open' && head === '-')", 'B5'],
+  ['L4-B6 second fold after NFKC dropped', tunnel + 'remote-prompt-guard.ts', 'return FOLD[head] ?? head', 'return head', 'B6'],
+]
+for (const [id, file, from, to, pattern] of l4Mutants) test(`l4 mutant ${id} is killed`, async () => {
+  reset(); change(file, from, to)
+  const r = await run([l4Test], pattern)
+  console.log(`${id}: exit ${r.code}\n${r.output.split('\n').filter(l => /\(fail\)|Expected:|Received:| pass| fail/.test(l)).join('\n')}`)
+  expect(r.code, r.output).toBe(1)
+  expect(r.output).toContain('(fail)')
 }, 120_000)

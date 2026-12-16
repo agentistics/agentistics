@@ -364,7 +364,7 @@ export class TunnelClient {
         const frame = auditFrame(f.ch, outcome, extra, conn.welcome?.contract ?? '0.0.0')
         if (frame) { conn.audits.push(t); this.put(conn, frame) }
       },
-    }, { viewerId: r.viewerId, label, scope: r.scope }, send)
+    }, { viewerId: r.viewerId, label, scope: r.scope, userId: r.userId, ownerUserId: this.d.ownerUserId }, send)
     conn.chans.set(f.ch, x)
     this.touch(conn, x)
     this.put(conn, accept(f.ch, r.hs2))

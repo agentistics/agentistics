@@ -27,6 +27,25 @@ export interface PreferencesPutDeps {
   clearTelemetry?(): Promise<unknown>
 }
 
+/**
+ * `cloud.remoteAccess` (the tunnel) and `cloud.remoteSessions` ("accept sessions requested from afar") are the
+ * person's switches ON THIS COMPUTER and move only through their dedicated routes. `cloud` is a host field, so a
+ * caller with `localShell` could otherwise flip them here; the write is a shallow merge, so the sent `cloud`
+ * object is rebuilt with the STORED values of these two (and an absent stored value stays absent).
+ */
+export const CLOUD_LOCAL_SWITCHES = ['remoteAccess', 'remoteSessions'] as const
+export function pinCloudSwitches(body: Record<string, unknown>, current: Record<string, unknown>): void {
+  if (body.cloud === undefined) return
+  const stored = (current.cloud && typeof current.cloud === 'object' ? current.cloud : {}) as Record<string, unknown>
+  const sentCloud = body.cloud && typeof body.cloud === 'object' && !Array.isArray(body.cloud) ? { ...(body.cloud as Record<string, unknown>) } : null
+  if (!sentCloud) return
+  for (const k of CLOUD_LOCAL_SWITCHES) {
+    if (stored[k] === undefined) delete sentCloud[k]
+    else sentCloud[k] = stored[k]
+  }
+  body.cloud = sentCloud
+}
+
 export async function handlePreferencesPut(
   body: Record<string, unknown>,
   cors: Record<string, string>,
@@ -46,6 +65,7 @@ export async function handlePreferencesPut(
   let before: Record<string, unknown> = {}
   const refused = await deps.write(body, current => {
     before = current as Record<string, unknown>
+    pinCloudSwitches(body, before)
     return deps.localShell ? [] : changedHostKeys(before, sent)
   })
   if (refused.length > 0) return deps.denied(refused)

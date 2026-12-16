@@ -17,7 +17,7 @@ import { prepareMerge, queueAdoption, resetSidecar, type AdoptionMode } from './
 import type { RegistryRow, Sidecar, SyncState } from './local'
 import { newSidecar } from './local'
 import {
-  ensureMarks, nextRequest, onBadRequest, onBoardState, onPostFailure, onResults, rebuildStaleBatch, type FailureAction, type Report,
+  ensureMarks, nextRequest, onBadRequest, onBoardState, onPostFailure, onReplyTooLarge, onResults, rebuildStaleBatch, type FailureAction, type Report,
 } from './outbox'
 import { applyPage, autoAdvance, onCursorExpired, onInvalidCursor, pullQuery, renumberCriteria, startPull, type PullRound } from './pull'
 import { LIMITS, type BoardChanges, type BoardOpsRequest, type BoardOpsResult, type BoardState, type Entity, type Limits } from './wire'
@@ -40,6 +40,8 @@ export interface HttpReply<T = unknown> {
   body?: T
   /** `Retry-After`, in seconds, when the Cloud sent one. */
   retryAfterS?: number
+  /** The answer was LEGAL-looking but past the byte ceiling (`response_too_large`): the call is cut smaller, never retried as it was. */
+  tooLarge?: true
 }
 
 type ErrorBody = { error?: string; reason?: string; forgottenThrough?: number; maxOps?: number; maxBodyBytes?: number }
@@ -80,6 +82,8 @@ export type LoopEvent =
   | { type: 'snapshot' }
   | { type: 'retry'; what: 'state' | 'push' | 'pull'; status: number; delayMs: number }
   | { type: 'not_sent'; reason: string; count: number }
+  /** A Cloud answer passed its byte ceiling: `halved` = the call is being cut smaller; `parked` = a lone op (push) was set aside as not sent; `stuck` = a lone entity (pull) cannot be read. */
+  | { type: 'reply_too_large'; what: 'push' | 'pull'; outcome: 'halved' | 'parked' | 'stuck'; size: number }
 
 export interface LoopDeps {
   book: BookPort
@@ -198,7 +202,7 @@ export function createBoardSyncLoop(deps: LoopDeps): BoardSyncLoop {
   }
 
   async function call<T>(f: () => Promise<HttpReply<T>>): Promise<HttpReply<T>> {
-    try { return await f() } catch { return { status: 0 } }
+    try { return await f() } catch (err) { return err instanceof Error && err.message.startsWith('response_too_large') ? { status: 0, tooLarge: true } : { status: 0 } }
   }
   const isRetryable = (status: number): boolean => status === 0 || status === 429 || status >= 500
 
@@ -321,11 +325,13 @@ export function createBoardSyncLoop(deps: LoopDeps): BoardSyncLoop {
 
   /** Returns `ok: true` when the outbox is drained, `stop` when the loop parked itself, `ok: false` when it must wait. */
   async function push(ctx: ClientContext): Promise<StepOutcome> {
+    /** Ops per batch while a reply was too large to read: halves on every refusal and resets with the next push. */
+    let opsCap = Infinity
     for (let batches = 0; batches < 1000; batches++) {
       const next = await withState(ctx, st => {
         capture(ctx, st)
         ensureMarks(ctx, st)
-        return nextRequest(ctx, st, nowIso(), limits)
+        return nextRequest(ctx, st, nowIso(), opsCap < limits.maxOps ? { ...limits, maxOps: opsCap } : limits)
       })
       if (next.kind === 'idle') return { ok: true }
       if (next.kind === 'rebuild') {
@@ -341,6 +347,15 @@ export function createBoardSyncLoop(deps: LoopDeps): BoardSyncLoop {
         const report = await withSync(ctx, st => onResults(ctx, st, body, nowIso()))
         if (report.needsFullPull) wantFull = true
         emit({ type: 'results', report })
+        continue
+      }
+      if (reply.tooLarge) {
+        // the batch may well have been applied: its entities are just too many bytes to read. Cut it in half and send the halves as
+        // fresh batches (stale bases come back as ordinary `stale`/`merged` results); a lone op is parked, the rest of the sync goes on.
+        const verdict = await withState(ctx, st => onReplyTooLarge(st, nowIso()))
+        if (verdict.action === 'split') { opsCap = verdict.half; emit({ type: 'reply_too_large', what: 'push', outcome: 'halved', size: verdict.half }); continue }
+        emit({ type: 'reply_too_large', what: 'push', outcome: 'parked', size: verdict.count })
+        if (verdict.count > 0) emit({ type: 'not_sent', reason: 'response_too_large', count: verdict.count })
         continue
       }
       const action = await withState(ctx, st => classifyPostFailure(st, reply, body))
@@ -382,9 +397,17 @@ export function createBoardSyncLoop(deps: LoopDeps): BoardSyncLoop {
     const touched = new Set<string>()
     const pruned: string[] = []
     let count = 0
+    /** Page size for the rest of THIS pull: halved whenever a page is too large to read (never grown back inside the pull). */
+    let limit = pageSize
     for (let pages = 0; pages < 100_000; pages++) {
       const query = pullQuery(round)
-      const reply = await call(() => transport.getChanges({ ...query, limit: pageSize }))
+      const reply = await call(() => transport.getChanges({ ...query, limit }))
+      if (reply.tooLarge) {
+        if (limit > 1) { limit = Math.max(1, Math.floor(limit / 2)); emit({ type: 'reply_too_large', what: 'pull', outcome: 'halved', size: limit }); continue }
+        // one entity the client cannot read: the cursor cannot move past what it has not applied, so the pull waits (backoff) and says why
+        emit({ type: 'reply_too_large', what: 'pull', outcome: 'stuck', size: 1 })
+        return { outcome: failure('pull', reply), entities, touched: [...touched] }
+      }
       const body = reply.body as (BoardChanges & ErrorBody) | undefined
       if (reply.status === 200 && body && Array.isArray(body.entities)) {
         failures = 0

@@ -20,6 +20,19 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.264.0': {
+    features: [{
+      pt: 'Abra uma sessão em outro dos seus computadores a partir da Nuvem. Vem desligado: só o dono pode usar, e você liga nas configurações deste computador.',
+      en: 'Open a session on another of your computers from the Cloud. It is off by default: only the owner can use it, and you turn it on in this computer\'s settings.',
+    }],
+    fixes: [{
+      pt: 'Mensagens remotas que começam com um comando do assistente ou uma opção do terminal agora são recusadas.',
+      en: 'Remote messages that start with an assistant command or a terminal flag are now refused.',
+    }, {
+      pt: 'As respostas da Nuvem agora têm um limite de tamanho.',
+      en: 'Cloud replies now have a size limit.',
+    }],
+  },
   '2.263.0': {
     features: [{
       pt: 'A caixa de mensagem avisa antes de enviar uma chave ou token colado por engano, com opções para remover, guardar no Cofre ou enviar mesmo assim.',

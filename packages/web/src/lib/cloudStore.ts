@@ -170,6 +170,19 @@ export async function setFlow(flow: 'metrics' | 'sessionTitles' | 'backup', on: 
   return r.ok ? null : String(r.json.sentence ?? r.json.code ?? '')
 }
 
+/** D2: "Accept sessions requested from afar" — kept on THIS computer, off until the person turns it on here. `null` = could not be read. */
+export async function readRemoteSessions(): Promise<boolean | null> {
+  try {
+    const r = await fetch('/api/cloud/remote-sessions', { credentials: 'same-origin' })
+    const j = await r.json() as { ok?: boolean; on?: boolean }
+    return r.ok && j.ok === true ? j.on === true : null
+  } catch { return null }
+}
+export async function setRemoteSessions(on: boolean): Promise<string | null> {
+  const r = await post('/api/cloud/remote-sessions', { on })
+  return r.ok ? null : String(r.json.sentence ?? r.json.code ?? '')
+}
+
 /** The account page where computers are removed: opened here by the system browser (the desktop shell has no tabs). */
 export const openManagePage = async (): Promise<boolean> => (await post('/api/cloud/manage/open')).ok
 
