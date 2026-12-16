@@ -162,7 +162,7 @@ describe('delivery per harness', () => {
     const r = plan('claude'); if (!r.ok) throw new Error('x')
     const i = r.plan.argv.indexOf('--append-system-prompt')
     expect(i).toBeGreaterThan(0); expect(r.plan.argv[i + 1]).toBe(ctx().text)
-    expect(r.plan.argv.at(-1)).toBe('oi'); expect(r.plan.contextVia).toBe('args')
+    expect(r.plan.argv.at(-1)).toBe(' oi'); expect(r.plan.contextVia).toBe('args')
   })
   test('codex: -c developer_instructions as a TOML string', () => {
     const r = plan('codex'); if (!r.ok) throw new Error('x')
@@ -200,7 +200,7 @@ describe('delivery per harness', () => {
     for (const h of ['claude', 'codex', 'copilot'] as const) {
       const r = plan(h); if (!r.ok) throw new Error(h)
       const sent = r.plan.initialPrompt?.text ?? r.plan.argv.at(-1)!
-      expect(sent).toBe('oi')
+      expect(sent.trim()).toBe('oi')
     }
   })
   test('a resume carries no context at all', () => {

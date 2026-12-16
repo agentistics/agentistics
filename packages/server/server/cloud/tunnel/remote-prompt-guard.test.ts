@@ -339,6 +339,14 @@ describe('follow-ups (2.265.0): B1, B3, B7, B8', () => {
     await r2.call({ t: 'req', id: '2', method: 'POST', path: '/api/fleet/act', body: b64({ action: 'prompt', id: 's-claude', text: 'ok', messageId: 'm1' }) })
     expect(r2.forwarded).toHaveLength(1)
   })
+  test('B3 (r2): `supersedes` of ANY type (null, number, array, object, empty string) is refused on a remote prompt', async () => {
+    for (const supersedes of [null, 0, 7, [], ['m0'], {}, '', false, true]) {
+      const r = rig()
+      await r.call({ t: 'req', id: '2', method: 'POST', path: '/api/fleet/act', body: b64({ action: 'prompt', id: 's-claude', text: 'ok', messageId: 'm1', supersedes }) })
+      expect(r.forwarded).toHaveLength(0)
+      expect(r.reply(0)).toEqual({ ok: false, reason: 'invalid' })
+    }
+  })
   test('B7: the model guard runs in the box for EVERY harness of the table and an unknown one', async () => {
     for (const harness of [...Object.keys(REMOTE_PROMPT_TRIGGERS), 'somenew']) {
       for (const model of ['--auto', '-c', 'a=b']) {

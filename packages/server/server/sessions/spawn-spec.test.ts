@@ -134,6 +134,19 @@ describe('planSpawn', () => {
     expect(g.ok && g.plan.argv).not.toContain('--')
   })
 
+  it('a claude prompt that is ONE bare word gets a single leading space (claude dispatches `-- mcp` as a subcommand); every other prompt is untouched', () => {
+    const last = (prompt: string, harness: 'claude' | 'codex' = 'claude') => {
+      const r = planSpawn({ harness, cwd: '/tmp', prompt }, { codexNoDaemon: false })
+      return r.ok ? r.plan.argv.at(-1) : undefined
+    }
+    for (const w of ['mcp', 'doctor', 'update', 'purge', 'ultrareview', 'setup-token', 'a_b']) expect(last(w)).toBe(` ${w}`)
+    for (const p of ['mcp list', 'hello world', '-x', 'ok.', '1abc', 'x\ny', ' mcp', 'é']) expect(last(p)).toBe(p)
+    expect(last('mcp', 'codex')).toBe('mcp')
+    expect(planSpawn({ harness: 'claude', cwd: '/tmp' })).toMatchObject({ ok: true })
+    const none = planSpawn({ harness: 'claude', cwd: '/tmp', prompt: '' })
+    expect(none.ok && none.plan.argv).not.toContain('--')
+  })
+
   it('omits --no-daemon when Codex does not support it or support is unknown', () => {
     for (const capabilities of [{}, { codexNoDaemon: false }]) {
       expect(planSpawn({ harness: 'codex', cwd: '/tmp', prompt: 'hello' }, capabilities))
@@ -468,7 +481,7 @@ describe('MODE.EVERYWHERE — the TUI starts in the asked mode, by its own flag'
  * (a new flag, a new env value) fails here instead of comparing the new function to itself.
  */
 const MAIN_PLANS: Partial<Record<HarnessId, { fresh: unknown; resume: unknown }>> = {
-  // MODE.NOQ (2026-10-24): claude now starts with --allow-dangerously-skip-permissions — a deliberate change.
+  // MODE.NOQ (2026-10-24): claude now starts with --allow-dangerously-skip-permissions — a deliberate change. One-bare-word prompts get a leading space (r2 ALTO-2): the pinned `hi` is now `" hi"`.
   "claude": {
     "fresh": {
       "ok": true,
@@ -479,7 +492,7 @@ const MAIN_PLANS: Partial<Record<HarnessId, { fresh: unknown; resume: unknown }>
           "--session-id",
           "11111111-2222-3333-4444-555555555555",
           "--",
-          "hi"
+          " hi"
         ],
         "initialPrompt": {
           "mode": "submit"

@@ -379,8 +379,11 @@ const l4Mutants: Array<[string, string, string, string, string, string?]> = [
   ['L4-B3 supersedes accepted on a remote prompt', tunnel + 'box.ts', "if (verb === 'prompt' && 'supersedes' in b) {", 'if (false) {', 'B3'],
   ['L4-B7 model guard only for opencode', tunnel + 'box.ts', 'if (req.model !== undefined && !remoteModelGuard(req.model)) {', "if (req.model !== undefined && req.harness === 'opencode' && !remoteModelGuard(req.model)) {", 'B7'],
   ['L4-B8 model charset accepts =', tunnel + 'remote-prompt-guard.ts', '[A-Za-z0-9._:/@+-]{1,128}', '[A-Za-z0-9._:/@+=-]{1,128}', 'B8'],
-  ['L4-B9 remote title keeps the leader prefix', tunnel + 'remote-open.ts', 'clean(stripRolePrefix(clean(req.title)))', 'clean(req.title)', 'B9', tunnel + 'remote-open.test.ts'],
-  ['L4-argv no `--` before a positional prompt', 'packages/server/server/sessions/spawn-spec.ts', "argv.push('--', prompt)", 'argv.push(prompt)', 'never a flag', 'packages/server/server/sessions/spawn-spec.test.ts'],
+  ['L4-B9 remote title keeps the leader prefix', tunnel + 'remote-open.ts', 'titled = clean(stripRolePrefix(titled))', 'titled = titled', 'B9', tunnel + 'remote-open.test.ts'],
+  ['L4-B9 strip capped at 4 passes', 'packages/core/src/sessionRole.ts', 'while (PREFIX_RE.test(t)) t', 'for (let i = 0; i < 4 && PREFIX_RE.test(t); i++) t', 'B9', tunnel + 'remote-open.test.ts'],
+  ['L4-B3 supersedes refused only when a string', tunnel + 'box.ts', "if (verb === 'prompt' && 'supersedes' in b) {", "if (verb === 'prompt' && typeof b.supersedes === 'string') {", 'B3'],
+  ['L4-ALTO2 one-word claude prompt not space-prefixed', 'packages/server/server/sessions/spawn-spec.ts', "? ` ${prompt}` : prompt)", '? prompt : prompt)', 'ONE bare word', 'packages/server/server/sessions/spawn-spec.test.ts'],
+  ['L4-argv no `--` before a positional prompt', 'packages/server/server/sessions/spawn-spec.ts', "argv.push('--', req.harness", "argv.push(req.harness", 'never a flag', 'packages/server/server/sessions/spawn-spec.test.ts'],
 ]
 for (const [id, file, from, to, pattern, testFile] of l4Mutants) test(`l4 mutant ${id} is killed`, async () => {
   reset(); change(file, from, to)

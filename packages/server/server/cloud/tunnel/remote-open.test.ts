@@ -100,6 +100,24 @@ describe('session.open on the machine (§4.2)', () => {
     expect(m.spawned.map((b) => b.label)).toEqual(['Meu trabalho', 'x', 'Remote · phone'])
     for (const b of m.spawned) expect(hasRolePrefix(String(b.label))).toBe(false)
   })
+  test('B9 (r2): the prefix repeated 5, 10 and up to 120 characters, mixed PT/EN and with controls between, never makes a leader (real planFleetSpawn)', async () => {
+    const { planFleetSpawn } = await import('../../sessions/fleet-spawn')
+    const rep = (p: string, n: number) => p.repeat(n)
+    const titles = [
+      rep('[LEADER]', 5) + ' x', rep('[ LÍDER ] - ', 10) + 'x', rep('[LIDER]', 9) + ' y',
+      rep('[ LEADER ] - [ LÍDER ] - ', 5) + 'z', rep('[L]'.replace('L', 'LEADER') + '\u0007', 8) + 'w',
+      rep('[LEADER]', 15), (rep('[ LÍDER ]', 13)).slice(0, 120), rep('[ LEADER ]\n', 11) + 'ok',
+    ]
+    const m = machine()
+    for (const title of titles) await m.open(req({ title }), viewer)
+    expect(m.spawned).toHaveLength(titles.length)
+    for (const b of m.spawned) {
+      expect(hasRolePrefix(String(b.label))).toBe(false)
+      const d = planFleetSpawn({ ...b } as never, [{ id: 'claude', supportsModel: true, efforts: [] }])
+      expect(d.ok && d.plan.role).not.toBe('leader')
+    }
+    expect(m.spawned.map((b) => b.label)).toEqual(['x', 'x', 'y', 'z', 'w', 'Remote · phone', 'Remote · phone', 'ok'])
+  })
   test('the machine keeps its own complete log line (who, when, project, harness, asked, applied) and never the prompt', async () => {
     const m = machine()
     await m.open(req({ prompt: 'TOP-SECRET', permissionMode: 'bypass' }), { viewerId: 'v1', label: 'phone' })

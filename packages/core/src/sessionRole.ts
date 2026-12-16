@@ -36,7 +36,8 @@ export const rolePrefix = (lang: RoleLang): string => (lang === 'pt' ? '[ LÍDER
 /** The title without any leader prefix (every spelling, repeated ones included). */
 export function stripRolePrefix(title: string): string {
   let t = title
-  for (let i = 0; i < 4 && PREFIX_RE.test(t); i++) t = t.replace(PREFIX_RE, '')
+  // No pass limit: each pass removes at least the `[` so it terminates, and a capped loop left the Nth prefix standing (a remote title made a leader).
+  while (PREFIX_RE.test(t)) t = t.replace(PREFIX_RE, '')
   return t.trim()
 }
 

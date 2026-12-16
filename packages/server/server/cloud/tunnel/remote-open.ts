@@ -10,7 +10,7 @@
  *
  * Pure but for the injected `Machine` port, so the refusals are tested without a server.
  */
-import { stripRolePrefix, type CanonicalMode } from '@agentistics/core'
+import { hasRolePrefix, stripRolePrefix, type CanonicalMode } from '@agentistics/core'
 import type { LocalApi, SessionOpenOutcome, SessionOpenRequest } from './box'
 
 /** The ladder of §2, least to most permissive. */
@@ -82,7 +82,10 @@ export function createRemoteOpener(p: RemoteOpenPorts) {
     const clean = (t: string) => t.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim()
     // B9: a session opened from afar never gets a role from its title — the local door reads a leader prefix as `role: leader`,
     // so the prefix is stripped here (the rest of the title is kept) and the session opens as a normal one.
-    const label = (req.title && clean(stripRolePrefix(clean(req.title)))) || clean(`Remote · ${viewer.label}`) || 'Remote'
+    // Strip on the FINAL label, after the inner clean, until no prefix is left (control characters between prefixes collapse to spaces first).
+    let titled = req.title ? clean(req.title) : ''
+    for (let i = 0; i < 200 && hasRolePrefix(titled); i++) titled = clean(stripRolePrefix(titled))
+    const label = (titled && !hasRolePrefix(titled) && titled) || clean(`Remote · ${viewer.label}`) || 'Remote'
     const body = {
       harness: req.harness, cwd: project.path as string, label,
       // `busy` must mean NOT started: a refused spawn is never queued to start by itself later.
