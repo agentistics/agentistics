@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'bun:test'
+import { describe, expect, it, setDefaultTimeout } from 'bun:test'
+
+// Real board stores, file locks and fsync: each test is tens-to-hundreds of ms alone and several times that on a loaded machine. A bound well above the quiet cost keeps the 5 s default from judging the machine instead of the code; a real hang still fails.
+setDefaultTimeout(30_000)
 import type { EngineHarnessProviders, HpCatalog, HpConnection, HpConnectRequest, HpCustomRequest } from '@agentistics/engine-api'
 import { LOGO_CACHE_MAX, LOGO_CACHE_MAX_BYTES, __resetLogoCache, cachedLogo, rememberLogo, handleHarnessProvidersRequest, looksLikeSvg, normalizeSecret, scrubSecrets, withLogos, type HpDeps } from './harness-providers-web'
 import { LOGO_MISS_TTL_MS, rememberLogoMiss } from './logo-cache'

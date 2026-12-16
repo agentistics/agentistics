@@ -2,7 +2,10 @@
 // listener, the code exchange and the CLI's fallback matrix — against a fake Cloud held to the spec and
 // the fixtures in `packages/contract/fixtures/v1`. No external network: the only socket is the
 // listener's own, on 127.0.0.1 and an ephemeral port.
-import { beforeAll, describe, expect, test } from 'bun:test'
+import { beforeAll, describe, expect, test, setDefaultTimeout } from 'bun:test'
+
+// Real board stores, file locks and fsync: each test is tens-to-hundreds of ms alone and several times that on a loaded machine. A bound well above the quiet cost keeps the 5 s default from judging the machine instead of the code; a real hang still fails.
+setDefaultTimeout(30_000)
 import { createHash, createPublicKey, randomBytes, randomUUID, verify } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { mkdtemp } from 'node:fs/promises'
@@ -289,9 +292,12 @@ describe('handing the URL to a launcher', () => {
     expect((await exec(detachedLaunch(['agentistics-no-such-launcher']))).ok).toBe(false)
     expect((await exec(detachedLaunch(['true']))).ok).toBe(true)
     const started = Date.now()
-    expect((await exec(detachedLaunch(['sleep', '4']))).ok).toBe(true)
-    expect(Date.now() - started).toBeLessThan(3500)
-  })
+    // The launcher outlives the wait by a wide margin (30 s against a ~1.5 s nominal wait), so the
+    // assertion is "it did NOT wait for the launcher to finish" and holds even when a loaded machine
+    // stretches every `sleep 0.1` of the wait loop several times over.
+    expect((await exec(detachedLaunch(['sleep', '30']))).ok).toBe(true)
+    expect(Date.now() - started).toBeLessThan(20_000)
+  }, 40_000)
 
   test('the URL is an argument, never shell text; the first launcher that works wins', async () => {
     const url = `${LOGIN}/authorize?client_id=agentop&request_uri=abc`

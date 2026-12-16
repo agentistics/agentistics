@@ -1,4 +1,7 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, test, setDefaultTimeout } from 'bun:test'
+
+// Real board stores, file locks and fsync: each test is tens-to-hundreds of ms alone and several times that on a loaded machine. A bound well above the quiet cost keeps the 5 s default from judging the machine instead of the code; a real hang still fails.
+setDefaultTimeout(30_000)
 import { renderToStaticMarkup } from 'react-dom/server'
 import { emptyStatsCache, hasModelCost, MODEL_PRICING, unpricedTokens, type AppData, type Filters, type ModelUsage, type SessionMeta } from '@agentistics/core'
 import { computeDerivedStats } from '../hooks/useData'

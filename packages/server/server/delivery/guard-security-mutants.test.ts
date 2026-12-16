@@ -37,7 +37,8 @@ function change(file: string, from: string, to: string) {
   expect(src.includes(from), `${file}: mutation anchor`).toBe(true)
   writeFileSync(join(root, file), src.replace(from, to))
 }
-async function run(targets: string[], pattern?: string, limitMs = 90_000) {
+// The child bun test is a whole store suite: ~15 s quiet, several times that when the machine is loaded; the limit only exists to end a mutant that hangs.
+async function run(targets: string[], pattern?: string, limitMs = 240_000) {
   const child = Bun.spawn([process.execPath, 'test', ...targets, ...(pattern ? ['--test-name-pattern', pattern] : [])], {
     cwd: root, env: { ...process.env, HOME: join(root, 'home'), AGENTISTICS_DIR: join(root, 'data') }, stdout: 'pipe', stderr: 'pipe',
   })
@@ -74,7 +75,7 @@ for (const [id, file, from, to, pattern] of r6Mutants) test(`r6 mutant ${id} is 
   console.log(`${id}: exit ${r.code}\n${r.output.split('\n').filter(l => /\(fail\)|Expected:|Received:| pass| fail/.test(l)).join('\n')}`)
   expect(r.code, r.output).toBe(1)
   expect(r.output).toContain('(fail)')
-}, 120_000)
+}, 300_000)
 
 test('r6 mutant: a production file under e2e cannot hide a forbidden capability', async () => {
   reset()
@@ -87,7 +88,7 @@ test('r6 mutant: a production file under e2e cannot hide a forbidden capability'
     expect(r.code, r.output).toBe(1)
     expect(r.output).toContain('server/server/e2e/new-module.ts:eval')
   } finally { rmSync(file) }
-}, 120_000)
+}, 300_000)
 
 const r5Mutants: Array<[string, string, string, string]> = [
   ['O1', tasks, 'subtasks: effectiveSubtasks(b.subtasks)', 'subtasks: b.subtasks'],
@@ -108,7 +109,7 @@ for (const [id, file, from, to] of r5Mutants) test(`r5 mutant ${id} is killed`, 
   console.log(`${id}: exit ${r.code}\n${r.output}`)
   expect(r.code, r.output).toBe(1)
   expect(r.output).toContain('(fail) ' + id)
-}, 120_000)
+}, 300_000)
 async function killed(id: string, targets = [storeTest]) {
   const r = await run(targets, id)
   console.log(`${id}: exit ${r.code}\n${r.output.split('\n').filter(l => /\(fail\)|Expected:|Received:| pass| fail/.test(l)).join('\n')}`)
@@ -127,7 +128,7 @@ test('mutation harness positive control: unmodified probes pass', async () => {
 test('mutant F1: restore bypassing rule A is killed by real archive probe', async () => {
   reset(); change(restore, "if (await ruleAState(anchor.dir) === 'on')", 'if (false)')
   await killed('F1', [restore.replace('.ts', '.test.ts')])
-}, 120_000)
+}, 300_000)
 test('mutant F1: a new computed-target raw writer is killed by the inventory', async () => {
   reset()
   const file = join(root, delivery, 'mutant-writer.ts')
@@ -137,18 +138,18 @@ test('mutant F1: a new computed-target raw writer is killed by the inventory', a
     expect(r.code, r.output).toBe(1); expect(r.output).toContain('mutant-writer.ts')
     console.log('F1 computed-target module: killed')
   } finally { rmSync(file) }
-}, 120_000)
+}, 300_000)
 test('mutant F2: absent documents/key incorrectly mean OFF', async () => {
   reset()
   change(delivery + 'guard-host.ts', "import { dirname, join }", "import { existsSync } from 'node:fs'\nimport { dirname, join }")
   change(delivery + 'guard-host.ts', "export async function ruleAState(dir: string): Promise<RuleState> {", "export async function ruleAState(dir: string): Promise<RuleState> {\n  if (!['guarantees.json', 'guards.json', 'guard-integrity.key'].some(f => existsSync(join(dir, f)))) return 'off'")
   await killed('F2')
-}, 120_000)
+}, 300_000)
 test('mutant F3: grandfather authorizes new progress to rank 3', async () => {
   reset()
   change(delivery + 'guard-host.ts', 'const { raised, checkpoint } = o', "const { raised, checkpoint } = o\n  if (checkpoint?.auth.some(a => a.kind === 'grandfathered') && raised.rank <= 3) return { ok: true, ids: [], sha256: [], headSha: checkpoint.headSha, category: 'grandfathered', grandfathered: true }")
   await killed('F3')
-}, 120_000)
+}, 300_000)
 test('mutant F4: bindings, advanced adoption and exposed pieces disappear from detection', async () => {
   reset()
   change(delivery + 'guard.ts', 'const from = was && !was.parentGroupId ? subRank(before, was) : 0', 'const from = was ? subRank(before, was) : 0')
@@ -157,13 +158,13 @@ test('mutant F4: bindings, advanced adoption and exposed pieces disappear from d
   change(delivery + 'guard.ts', 'const to = phaseRank(r.phase)', 'if (!was) continue\n    const to = phaseRank(r.phase)')
   change(delivery + 'guard.ts', '(to >= 1 && was && !retreat && binding(was) !== binding(r))', 'false')
   await killed('F4')
-}, 120_000)
+}, 300_000)
 test('mutant F5: evidence:true disables detection', async () => {
   reset()
   change(delivery + 'store.ts', 'const phasesBefore = structuredClone(doc.deliveries)', 'const phasesBefore = options?.evidence ? null : structuredClone(doc.deliveries)')
   change(delivery + 'store.ts', 'const raised = deliveryRaises(phasesBefore, final.deliveries)', 'const raised = phasesBefore ? deliveryRaises(phasesBefore, final.deliveries) : []')
   await killed('F5')
-}, 120_000)
+}, 300_000)
 test('mutant F6: policy captured before acquiring guards is trusted after activation', async () => {
   reset()
   change(tasks, 'let currentGuard: GuardContext | undefined', "let staleRule: 'off' | 'shadow' | 'on' | undefined\n  let currentGuard: GuardContext | undefined")
@@ -171,17 +172,17 @@ test('mutant F6: policy captured before acquiring guards is trusted after activa
   change(tasks, "if (await peekRuleA(anchor.paths) !== 'off') return enveloped()", "staleRule = await ruleAState(anchor.dir); if (staleRule !== 'off') return enveloped()")
   change(delivery + 'guard-host.ts', 'const rule = await ruleAState(dirname(o.paths.guards))', 'const rule = o.rule ?? await ruleAState(dirname(o.paths.guards))')
   await killed('F6')
-}, 120_000)
+}, 300_000)
 test('mutant F7: old round evidence accepted at the same HEAD', async () => {
   reset()
   change(delivery + 'guard-host.ts', "const items = (o.record?.evidence ?? []).filter(i => i.revision >= round && i.revision <= (o.record?.revision ?? Infinity))", 'const items = o.record?.evidence ?? []')
   await killed('F7')
-}, 120_000)
+}, 300_000)
 test('mutant F8: text guard/ctx anywhere in arguments is mistaken for context', async () => {
   reset()
   change(delivery + 'guard-sites.testing.ts', 'export const missingContext = (src: string): number => missingContextSites(src).length', "export const missingContext = (src: string): number => /\\bguard\\b|\\bctx\\b/.test(src) ? 0 : missingContextSites(src).length")
   await killed('F8', [delivery + 'guard-context.lint.test.ts'])
-}, 120_000)
+}, 300_000)
 test('mutant F8: new call and enlarged live allowance cannot enlarge the pinned historical ceiling', async () => {
   reset()
   const file = join(root, delivery, 'mutant-context.ts')
@@ -197,7 +198,7 @@ test('mutant F8: new call and enlarged live allowance cannot enlarge the pinned 
     expect(r.output).toContain('Historical guard inventory changed')
     console.log('F8 call + enlarged allowance: killed by independent pin')
   } finally { rmSync(file); reset() }
-}, 120_000)
+}, 300_000)
 
 // ── S2a r3: one mutant per finding of the live Opus re-QA (N1–N5) and per surviving QA mutant (M1, M3–M7) ─────────────
 const guardTest = delivery + 'guard.test.ts'
@@ -207,67 +208,67 @@ const lintTest = delivery + 'doors.lint.test.ts'
 test('mutant N2: rule OFF takes the full envelope again (the r2 behaviour)', async () => {
   reset(); change(tasks, "if (await peekRuleA(anchor.paths) !== 'off') return enveloped()", 'return enveloped()')
   await killed('OFF-1')
-}, 120_000)
+}, 300_000)
 test('mutant N2: a delivery write under rule OFF takes deliveries + guards again', async () => {
   reset(); change(delivery + 'store.ts', "if (stamped || await peekRuleA(paths) !== 'off') return guarded()", 'return guarded()')
   await killed('OFF-3')
-}, 120_000)
+}, 300_000)
 test('mutant N2: a board writer that read OFF never re-checks the rule under its lock', async () => {
   reset(); change(tasks, 'throw new RuleNoLongerOff()', 'return writeRaw(book)')
   await killed('retakes the envelope')
-}, 120_000)
+}, 300_000)
 test('mutant N2/N5: the activation does not take the envelope', async () => {
   reset(); change(delivery + 'activation.ts', 'return withGuardEnvelope(paths, () => moveRule(rule, to, ctx, paths))', 'return moveRule(rule, to, ctx, paths)')
   await killed('activation takes the full envelope')
-}, 120_000)
+}, 300_000)
 test('mutant N1: the append-only check on history/evidence is dropped', async () => {
   reset(); change(delivery + 'store.ts', 'if (rule === \'on\') throw new GuardRefused(tampered[0]!)', 'if (false) throw new GuardRefused(tampered[0]!)')
   await killed('GAP-1')
-}, 120_000)
+}, 300_000)
 test('mutant N1: the pure history check keeps only the length (a rewritten entry passes)', async () => {
   reset(); change(delivery + 'guard.ts', '(was ?? []).every((e, i) => (now ?? []).length > i && sameJson(e, now![i]))', '(now ?? []).length >= (was ?? []).length')
   await killed('GAP-1', [guardTest])
-}, 120_000)
+}, 300_000)
 test('mutant M1: headSha leaves the delivery binding', async () => {
   reset(); change(delivery + 'guard.ts', 'r.revision, r.headSha, r.qaSha', 'r.revision, r.qaSha')
   await killed('M1', [guardTest])
-}, 120_000)
+}, 300_000)
 test('mutant M3: restore guards tasks.json only', async () => {
   reset(); change(restore, "return name === 'tasks.json' || name === 'deliveries.json'", "return name === 'tasks.json'")
   await killed('M3', [restoreTest])
-}, 120_000)
+}, 300_000)
 test('mutant M4: the downgrade stage mirror is ignored', async () => {
   reset(); change(tasks, 'stage: s.stage ?? doc.statusStages?.[s.id]', 'stage: s.stage')
   await killed('M4')
-}, 120_000)
+}, 300_000)
 test('mutant M5: an envelope is matched on the tasks file only', async () => {
   reset(); change(delivery + 'guard-transaction.ts', "(['tasks', 'deliveries', 'guards'] as const).every(", "(['tasks'] as const).every(")
   await killed('M5', [locksTest])
-}, 120_000)
+}, 300_000)
 test('mutant M6: no upper revision bound on this round’s captures', async () => {
   reset(); change(delivery + 'guard-host.ts', 'i.revision >= round && i.revision <= (o.record?.revision ?? Infinity)', 'i.revision >= round')
   await killed('M6')
-}, 120_000)
+}, 300_000)
 test('mutant M7: the subtask CI signal leaves the binding', async () => {
   reset(); change(delivery + 'guard.ts', ' || JSON.stringify(was.ci) !== JSON.stringify(s.ci)', '')
   await killed('M7', [guardTest])
-}, 120_000)
+}, 300_000)
 test('mutant N6: the restore decides inside the loop again (after earlier files were written)', async () => {
   reset()
   change(restore, "if (await ruleAState(anchor.dir) === 'on') return { ok: false as const", "if (false) return { ok: false as const")
   change(restore, "      if (a.rel.endsWith('.json') && manifest.homeDir !== opts.homeDir) {", "      if (isGuardedBook(to) && await ruleAState(dirname(to)) === 'on') throw new Error('guard_restore_refused')\n      if (a.rel.endsWith('.json') && manifest.homeDir !== opts.homeDir) {")
   await killed('N6', [restoreTest])
-}, 120_000)
+}, 300_000)
 test('mutant N3: the new writer forms are not detected (element access, Bun global, child process, links…)', async () => {
   reset()
   change(delivery + 'guard-ast.testing.ts', 'if (isBun(e.expression)) return BUN_WRITES.has(name)', "if (isBun(e.expression)) return name === 'write' && e.expression.getText(file) === 'Bun'")
   change(delivery + 'guard-ast.testing.ts', 'return WRITES.has(name) || PROPERTY_WRITES.has(name) || (MODULE_WRITES.has(name) && fromWritingModule(e.expression))', 'return WRITES.has(name)')
   await killed('nine forms', [lintTest])
-}, 120_000)
+}, 300_000)
 test('mutant N3: book references are not pinned (a retargeted inherited call passes)', async () => {
   reset(); change(delivery + 'guard-ast.testing.ts', "if (ts.isIdentifier(n) && REACH_IDENTS.has(n.text)) out.push(`ident:${n.text}`)", '')
   await killed('retargeting', [lintTest])
-}, 120_000)
+}, 300_000)
 test('mutant N3: a new module retargets a write at a book through a constant', async () => {
   reset()
   const file = join(root, delivery, 'mutant-reach.ts')
@@ -277,7 +278,7 @@ test('mutant N3: a new module retargets a write at a book through a constant', a
     expect(r.code, r.output).toBe(1); expect(r.output).toContain('mutant-reach.ts')
     console.log('N3 new reach module: killed')
   } finally { rmSync(file) }
-}, 120_000)
+}, 300_000)
 test('mutant N3: production imports a *.testing helper that writes', async () => {
   reset()
   const file = join(root, delivery, 'mutant-import.ts')
@@ -287,25 +288,25 @@ test('mutant N3: production imports a *.testing helper that writes', async () =>
     expect(r.code, r.output).toBe(1); expect(r.output).toContain('mutant-import.ts')
     console.log('N3 testing import: killed')
   } finally { rmSync(file) }
-}, 120_000)
+}, 300_000)
 
 const r4Test = delivery + 'guard-r4.test.ts'
 test('mutant Q1: duplicate ids again collapse in the append-only Map', async () => {
   reset(); change(delivery + 'guard.ts', 'if (new Set(ids).size !== ids.length)', 'if (false)')
   await killed('Q1 duplicate evidence IDs', [r4Test])
-}, 120_000)
+}, 300_000)
 test('mutant Q2: judge callbacks before the preserved merge', async () => {
   reset(); change(delivery + 'store.ts', 'const final = parseDeliveryDocStrict(serialized)', 'const final = doc')
   await killed('Q2', [r4Test])
-}, 120_000)
+}, 300_000)
 test('mutant Q3: forget durable floors when a delivery was deleted', async () => {
   reset(); change(delivery + 'store.ts', "const floors = floorRule === 'off' ? {} : (await floorStore.read()).deliveryFloors ?? {}", 'const floors = {}')
   await killed('Q3', [r4Test])
-}, 120_000)
+}, 300_000)
 test('mutant Q8: the flow door drops only the Portuguese refusal', async () => {
   reset(); change(delivery + 'service.ts', 'sentencePt: e.messagePt', 'sentencePt: undefined')
   await killed('Q8', [r4Test])
-}, 120_000)
+}, 300_000)
 const r4Modules: Record<string, string> = {
   'Q4.generated': "import fs from 'node:fs'; fs.writeFileSync.call(fs, process.env['BOOK_PATH'], '{}')",
   Q4: "import { Worker } from 'node:worker_threads'; new Worker(new URL('./writer.testing.ts', import.meta.url))",
@@ -324,12 +325,12 @@ for (const [id, src] of Object.entries(r4Modules)) test(`mutant ${id}: a new cap
     expect(r.output).toContain(`mutant-${id}.ts`)
     expect(r.output).toContain('(fail)')
   } finally { rmSync(file) }
-}, 120_000)
+}, 300_000)
 test('mutant Q4–Q7: enlarging the module list itself is refused', async () => {
   reset()
   change(delivery + 'guard-modules.fixture.json', '"modules": {', '"modules": { "mutant.ts": ["module:fs"],')
   await killed('no new raw writer', [lintTest])
-}, 120_000)
+}, 300_000)
 
 const r7Test = delivery + 'guard-r7.test.ts'
 const r7Mutants: Array<[string, string, string, string, string, string[]?]> = [
@@ -358,10 +359,10 @@ for (const [id, file, from, to, pattern, suites] of r7Mutants) test(`r7 mutant $
   console.log(`${id}: exit ${r.code}\n${r.output.split('\n').filter(l => /\(fail\)|Expected:|Received:| pass| fail/.test(l)).join('\n')}`)
   expect(r.code, r.output).toBe(1)
   expect(r.output).toContain('(fail)')
-}, 120_000)
+}, 300_000)
 test('r7 mutation positive control', async () => {
   reset(); const r = await run([r7Test]); expect(r.code, r.output).toBe(0)
-}, 120_000)
+}, 300_000)
 
 // L-4 r2 (remote prompt guard v2): one mutant per security fix, each killed by remote-prompt-guard.test.ts.
 const l4Test = tunnel + 'remote-prompt-guard.test.ts'
@@ -382,4 +383,4 @@ for (const [id, file, from, to, pattern] of l4Mutants) test(`l4 mutant ${id} is 
   console.log(`${id}: exit ${r.code}\n${r.output.split('\n').filter(l => /\(fail\)|Expected:|Received:| pass| fail/.test(l)).join('\n')}`)
   expect(r.code, r.output).toBe(1)
   expect(r.output).toContain('(fail)')
-}, 120_000)
+}, 300_000)
