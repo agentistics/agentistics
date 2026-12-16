@@ -75,9 +75,42 @@ import {
   removeSubtask,
   editTask, moveTask, setBlockedBy, uploadFile,
   useBoardSyncStatus, useTaskDetail, useTaskFullText, useTaskList, useTaskStatuses, useTaskTypes,
-  type AttemptRollup, type AttemptView, type TaskDetail, type TaskFieldPatch, type TaskFile,
+  type AttemptRollup, type AttemptView, type BoardSyncStatus, type TaskDetail, type TaskFieldPatch, type TaskFile,
   type TaskListRow, type TaskRecord, type TasksError, type TaskStatus,
 } from '../lib/tasks'
+
+/** The sync line under the filters: changes the Cloud did not take (`notSent`) and a pull that cannot move past one unreadable entity (`why: 'pull_stuck'`). */
+export function boardSyncNoticeText(sync: BoardSyncStatus | null, lang: string): string | null {
+  if (!sync) return null
+  const pt = lang === 'pt'
+  const parts: string[] = []
+  if (sync.notSent > 0) {
+    parts.push(pt
+      ? `${sync.notSent} ${sync.notSent === 1 ? 'mudança não foi enviada' : 'mudanças não foram enviadas'} à nuvem e ${sync.notSent === 1 ? 'continua' : 'continuam'} só neste computador.`
+      : `${sync.notSent} change${sync.notSent === 1 ? ' was' : 's were'} not sent to the Cloud and ${sync.notSent === 1 ? 'stays' : 'stay'} on this computer only.`)
+  }
+  if (sync.why === 'pull_stuck') {
+    parts.push(pt
+      ? 'A sincronização com a nuvem está parada: uma tarefa grande demais não pôde ser lida. Mudanças da nuvem não chegam até isso ser resolvido.'
+      : 'Sync with the Cloud is stuck: one item is too large to be read. Changes from the Cloud will not arrive until that is resolved.')
+  }
+  return parts.length ? parts.join(' ') : null
+}
+
+export function BoardSyncNotice({ sync, lang }: { sync: BoardSyncStatus | null; lang: string }) {
+  const text = boardSyncNoticeText(sync, lang)
+  if (!text) return null
+  return (
+    // Same line as the "left out" notice above: a change the Cloud refused or could not take is said, never dropped.
+    <div role="status" style={{
+      ...surface, padding: '8px 12px', fontSize: 11.5, color: 'var(--text-tertiary)',
+      display: 'flex', alignItems: 'center', gap: 8,
+    }}>
+      <CloudOff size={13} />
+      {text}
+    </div>
+  )
+}
 
 export function EmptyNotice({ error, lang, filtered }: { error: TasksError; lang?: string; filtered?: boolean }) {
   const pt = lang === 'pt'
@@ -476,18 +509,7 @@ function TaskList() {
         </div>
       )}
 
-      {sync && sync.notSent > 0 && (
-        // Same line as the "left out" notice above: a change the Cloud refused or could not take is said, never dropped.
-        <div role="status" style={{
-          ...surface, padding: '8px 12px', fontSize: 11.5, color: 'var(--text-tertiary)',
-          display: 'flex', alignItems: 'center', gap: 8,
-        }}>
-          <CloudOff size={13} />
-          {lang === 'pt'
-            ? `${sync.notSent} ${sync.notSent === 1 ? 'mudança não foi enviada' : 'mudanças não foram enviadas'} à nuvem e ${sync.notSent === 1 ? 'continua' : 'continuam'} só neste computador.`
-            : `${sync.notSent} change${sync.notSent === 1 ? ' was' : 's were'} not sent to the Cloud and ${sync.notSent === 1 ? 'stays' : 'stay'} on this computer only.`}
-        </div>
-      )}
+      <BoardSyncNotice sync={sync} lang={lang} />
 
       {view === 'overview' && overview && <BoardOverviewView o={overview} statuses={statuses} />}
 

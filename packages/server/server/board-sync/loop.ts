@@ -204,7 +204,12 @@ export function createBoardSyncLoop(deps: LoopDeps): BoardSyncLoop {
   }
 
   async function call<T>(f: () => Promise<HttpReply<T>>): Promise<HttpReply<T>> {
-    try { return await f() } catch (err) { return err instanceof Error && err.message.startsWith('response_too_large') ? { status: 0, tooLarge: true } : { status: 0 } }
+    try { return await f() } catch (err) {
+      if (!(err instanceof Error) || !err.message.startsWith('response_too_large')) return { status: 0 }
+      // the HTTP status the oversized answer carried (`response_too_large (HTTP 502)`): 0 when it cannot be read
+      const status = Number(/\(HTTP (\d{3})\)/.exec(err.message)?.[1] ?? 0)
+      return { status, tooLarge: true }
+    }
   }
   const isRetryable = (status: number): boolean => status === 0 || status === 429 || status >= 500
 
@@ -354,7 +359,9 @@ export function createBoardSyncLoop(deps: LoopDeps): BoardSyncLoop {
         emit({ type: 'results', report })
         continue
       }
-      if (reply.tooLarge) {
+      // B6: only a 2xx answer means the batch was applied (its entities are just too many bytes to read); a too-large 4xx/5xx (a proxy's
+      // HTML 502) applied nothing, so it is an ordinary failure below and the batch is retried as it was.
+      if (reply.tooLarge && (reply.status === 0 || (reply.status >= 200 && reply.status < 300))) {
         // the batch may well have been applied: its entities are just too many bytes to read. Cut it in half and send the halves as
         // fresh batches (stale bases come back as ordinary `stale`/`merged` results); a lone op is parked, the rest of the sync goes on.
         cleanRounds = 0
@@ -363,11 +370,15 @@ export function createBoardSyncLoop(deps: LoopDeps): BoardSyncLoop {
         const flyingOps = await withState(ctx, st => st.side.inflight?.ops.length ?? 0)
         if (flyingOps > 1) {
           const pulled = await pullAll(ctx, { collect: true })
-          if (pulled.outcome.ok !== true) return pulled.outcome // the batch stays in flight: the next cycle asks again
-          await withSync(ctx, st => rebuildStaleBatch(st, pulled.entities))
-          opsCap = Math.ceil(flyingOps / 2)
-          emit({ type: 'reply_too_large', what: 'push', outcome: 'halved', size: opsCap })
-          continue
+          if (pulled.outcome.ok === 'stop') return pulled.outcome // the loop parked itself (denied, paused, adoption)
+          // M1: a pull that did not complete (stuck, 5xx) must not leave the cut batch in flight forever — that freezes the whole outbox. Fall
+          // back to the plain halving below (no rebuild): the good ops go out, only the lone bad one is parked.
+          if (pulled.outcome.ok === true) {
+            await withSync(ctx, st => rebuildStaleBatch(st, pulled.entities))
+            opsCap = Math.ceil(flyingOps / 2)
+            emit({ type: 'reply_too_large', what: 'push', outcome: 'halved', size: opsCap })
+            continue
+          }
         }
         const verdict = await withState(ctx, st => onReplyTooLarge(st, nowIso()))
         if (verdict.action === 'split') { opsCap = verdict.half; emit({ type: 'reply_too_large', what: 'push', outcome: 'halved', size: verdict.half }); continue }

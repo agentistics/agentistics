@@ -239,6 +239,19 @@ describe('BoardSyncHost.reconcile over a fake MachineClient', () => {
     expect(h.host.summary().why).toBeNull()
     h.host.stop()
   })
+  test('NIT: pull_stuck follows the LATEST pull: its own retry keeps it, a later pull failing (5xx) clears it', async () => {
+    const fake = new FakeBoard()
+    const h = hostRig(fake, { boardSync: true })
+    await h.pair()
+    await h.host.reconcile()
+    const emit = (e: LoopEvent): void => (h.host as unknown as { onLoopEvent: (w: string, e: LoopEvent) => void }).onLoopEvent('ws_1', e)
+    emit({ type: 'reply_too_large', what: 'pull', outcome: 'stuck', size: 1 })
+    emit({ type: 'retry', what: 'pull', status: 0, delayMs: 1000 }) // the retry of that same stuck pull
+    expect(h.host.summary().why).toBe('pull_stuck')
+    emit({ type: 'retry', what: 'pull', status: 503, delayMs: 2000 }) // a later pull that fails for another reason
+    expect(h.host.summary().why).toBeNull()
+    h.host.stop()
+  })
   test('paired + flow on: a loop is built, adopts the workspace, syncs through the DPoP client and activates the book', async () => {
     const fake = new FakeBoard()
     fake.remote('task', 't-remote0001', { title: 'Veio da nuvem', status: 'todo' })

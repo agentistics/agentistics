@@ -470,4 +470,41 @@ describe('answers too large to read (response_too_large)', () => {
     await w.loop.cycle()
     expect(w.events.filter(e => e.type === 'reply_too_large' && e.what === 'pull' && e.outcome === 'stuck')).toHaveLength(1)
   })
+  test('M1: a pull that cannot complete (stuck) does not freeze the cut batch: the halving goes on, the good ops go out, only the bad one is parked', async () => {
+    const w = fakes()
+    six(w)
+    const BAD = 's-bbbbbbbb03'
+    for (let i = 0; i < 200; i++) w.script.ops.push(req => (req.ops.some(o => o.id === BAD) ? TOO_LARGE : dup(req)))
+    for (let i = 0; i < 400; i++) w.script.changes.push(TOO_LARGE) // the same entity is unreadable on the pull too
+    for (let c = 0; c < 5; c++) { await w.loop.cycle(); w.advance(3_600_000) }
+    const goodSent = new Set(w.posted.filter(r => !r.ops.some(o => o.id === BAD)).flatMap(r => r.ops.map(o => o.id)))
+    expect(goodSent.size).toBe(5)
+    expect(w.posted.map(r => r.ops.length).slice(0, 7)).toEqual([6, 3, 3, 2, 1, 1, 1])
+    expect(w.side().inflight).toBeUndefined()
+    expect(queued(w)).toEqual([])
+    expect(w.side().notSent.filter(n => n.reason === 'response_too_large').map(n => n.id)).toEqual([BAD])
+  })
+
+  test('B6: a too-large NON-2xx answer (a proxy 502) applied nothing: the batch is retried as it was and the add is not dropped', async () => {
+    const w = fakes()
+    w.local(st => {
+      seedTask(st as never, { labels: ['a'] })
+      st.side.fields[`task:${TASK}`] = { title: 4, priority: 5, labels: 6 }
+      st.side.sets[`task:${TASK}`] = { labels: { a: 6 } }
+      editEntity(w.ctx, st as never, 'task', TASK, (t: any) => { t.labels = ['a', 'b'] }, { person: true }, T0)
+      seedSubtask(st as never, {}, 's-bbbbbbbb00')
+      queueCreate(w.ctx, st as never, 'subtask', 's-bbbbbbbb00', { person: true }, T0)
+    })
+    const by = { userId: 'usr_bru', machineId: 'mch_bru01', actor: { kind: 'person' as const } }
+    const theirs: Entity = { kind: 'task', id: TASK, rev: 20, createdRev: 1, createdBy: by, fields: { labels: { v: ['a'], rev: 20, at: '2099-01-01T00:00:00.000Z', by, items: { a: 6 } } } }
+    w.script.ops.push(() => ({ status: 502, tooLarge: true }))
+    w.script.changes.push({ status: 200, body: { cursor: 20, more: false, entities: [theirs] } })
+    await w.loop.cycle()
+    expect(w.calls).not.toContain('changes') // no rebuild: nothing was applied
+    expect(w.side().inflight).toBeDefined() // retried later, same batch
+    w.advance(3_600_000)
+    await w.loop.cycle()
+    expect(w.posted[1]!.batchId).toBe(w.posted[0]!.batchId)
+    expect(w.posted[1]!.ops.some(o => o.kind === 'task' && o.sets?.labels?.add?.includes('b'))).toBe(true)
+  })
 })
