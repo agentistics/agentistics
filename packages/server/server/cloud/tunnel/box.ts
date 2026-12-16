@@ -152,6 +152,12 @@ export class Box {
     if (d.route.path === '/api/fleet/act' && parsed && typeof parsed === 'object') {
       const b = parsed as Record<string, unknown>
       const verb = b.action === 'prompt' ? 'prompt' : b.action === 'approve' ? 'approve' : ''
+      // B3: a remote `prompt` may not name an outbox record to discard (`supersedes`); it never reaches the local handler.
+      if (verb === 'prompt' && 'supersedes' in b) {
+        this.ports.log?.('[remote-prompt] refused invalid (l4:supersedes) path=prompt')
+        const r = json(200, { ok: false, reason: 'invalid' })
+        return this.reply(id, 200, r.headers, r.body)
+      }
       if (verb) {
         // A text that is not a string is never forwarded (the local handler would throw on it); `approve` may have none.
         if (b.text !== undefined && typeof b.text !== 'string' || verb === 'prompt' && typeof b.text !== 'string') {

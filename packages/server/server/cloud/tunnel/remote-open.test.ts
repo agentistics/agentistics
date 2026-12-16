@@ -1,3 +1,4 @@
+import { hasRolePrefix } from '@agentistics/core'
 // V1V.15 · the machine side of `session.open` (04-runner §2, §4, §8): the ceiling, the ids resolved only against THIS
 // machine's own lists, every refusal, the owner-only rule, the machine-side fleet filter and the switch's default.
 import { describe, expect, test } from 'bun:test'
@@ -90,6 +91,14 @@ describe('session.open on the machine (§4.2)', () => {
     const m = machine()
     await m.open(req({ title: 'a\u001b[31mb\nc\u0007' }), viewer)
     expect(m.spawned[0]!.label).toBe('a [31mb c')
+  })
+  test('B9: a leader-prefixed title never makes a leader — the prefix is stripped, the rest kept, an empty rest falls back', async () => {
+    const m = machine()
+    await m.open(req({ title: '[ LÍDER ] - Meu trabalho' }), viewer)
+    await m.open(req({ title: '[ LEADER ] - [ LEADER ] - x' }), viewer)
+    await m.open(req({ title: '[ LÍDER ]' }), viewer)
+    expect(m.spawned.map((b) => b.label)).toEqual(['Meu trabalho', 'x', 'Remote · phone'])
+    for (const b of m.spawned) expect(hasRolePrefix(String(b.label))).toBe(false)
   })
   test('the machine keeps its own complete log line (who, when, project, harness, asked, applied) and never the prompt', async () => {
     const m = machine()

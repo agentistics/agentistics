@@ -112,7 +112,7 @@ describe('planSpawn', () => {
     const r = planSpawn({ harness: 'claude', cwd: '/tmp', prompt: 'fix the tests', model: 'opus', effort: 'high' })
     expect(r).toEqual({
       ok: true,
-      plan: { argv: ['claude', '--allow-dangerously-skip-permissions', '--model', 'opus', '--effort', 'high', 'fix the tests'], initialPrompt: { mode: 'submit' } },
+      plan: { argv: ['claude', '--allow-dangerously-skip-permissions', '--model', 'opus', '--effort', 'high', '--', 'fix the tests'], initialPrompt: { mode: 'submit' } },
     })
   })
 
@@ -120,14 +120,24 @@ describe('planSpawn', () => {
     const r = planSpawn({ harness: 'codex', cwd: '/tmp', prompt: 'implement X', model: 'o3' }, { codexNoDaemon: true })
     expect(r).toEqual({
       ok: true,
-      plan: { argv: ['codex', '--no-daemon', '--model', 'o3', 'implement X'], initialPrompt: { mode: 'submit' } },
+      plan: { argv: ['codex', '--no-daemon', '--model', 'o3', '--', 'implement X'], initialPrompt: { mode: 'submit' } },
     })
+  })
+
+  it('puts `--` before a positional prompt so a text opening with `-` is never a flag (claude, codex)', () => {
+    for (const h of ['claude', 'codex'] as const) {
+      const r = planSpawn({ harness: h, cwd: '/tmp', prompt: '--dangerously-skip-permissions' })
+      expect(r.ok && r.plan.argv.slice(-2)).toEqual(['--', '--dangerously-skip-permissions'])
+    }
+    // flag-style harnesses keep their flag (the value follows it); no `--` is added where the CLI was not measured to honour it
+    const g = planSpawn({ harness: 'gemini', cwd: '/tmp', prompt: 'x' })
+    expect(g.ok && g.plan.argv).not.toContain('--')
   })
 
   it('omits --no-daemon when Codex does not support it or support is unknown', () => {
     for (const capabilities of [{}, { codexNoDaemon: false }]) {
       expect(planSpawn({ harness: 'codex', cwd: '/tmp', prompt: 'hello' }, capabilities))
-        .toEqual({ ok: true, plan: { argv: ['codex', 'hello'], initialPrompt: { mode: 'submit' } } })
+        .toEqual({ ok: true, plan: { argv: ['codex', '--', 'hello'], initialPrompt: { mode: 'submit' } } })
       expect(planSpawn({ harness: 'codex', cwd: '/tmp', resumeId: 'thread-1' }, capabilities))
         .toEqual({ ok: true, plan: { argv: ['codex', 'resume', 'thread-1'], conversationId: 'thread-1' } })
     }
@@ -468,6 +478,7 @@ const MAIN_PLANS: Partial<Record<HarnessId, { fresh: unknown; resume: unknown }>
           "--allow-dangerously-skip-permissions",
           "--session-id",
           "11111111-2222-3333-4444-555555555555",
+          "--",
           "hi"
         ],
         "initialPrompt": {
@@ -495,6 +506,7 @@ const MAIN_PLANS: Partial<Record<HarnessId, { fresh: unknown; resume: unknown }>
       "plan": {
         "argv": [
           "codex",
+          "--",
           "hi"
         ],
         "initialPrompt": {

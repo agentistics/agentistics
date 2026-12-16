@@ -539,7 +539,8 @@ export function planSpawn(req: SpawnRequest, capabilities: { codexNoDaemon?: boo
   let initialPrompt: InitialPrompt | undefined
   if (prompt) {
     if (spec.prompt.kind === 'positional') {
-      argv.push(prompt)
+      // `--` ends the options (measured claude 2.1.337 and codex 0.161.0: `-- --version` is read as the prompt), so a text opening with `-` is never a flag.
+      argv.push('--', prompt)
       initialPrompt = { mode: 'submit' }
     } else if (spec.prompt.kind === 'flag') {
       argv.push(spec.prompt.flag, prompt)

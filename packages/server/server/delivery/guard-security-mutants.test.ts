@@ -365,7 +365,7 @@ test('r7 mutation positive control', async () => {
 
 // L-4 r2 (remote prompt guard v2): one mutant per security fix, each killed by remote-prompt-guard.test.ts.
 const l4Test = tunnel + 'remote-prompt-guard.test.ts'
-const l4Mutants: Array<[string, string, string, string, string]> = [
+const l4Mutants: Array<[string, string, string, string, string, string?]> = [
   ['L4-A1 approve text unguarded', tunnel + 'box.ts', "      if (verb) {\n        // A text", "      if (verb === 'prompt') {\n        // A text", 'A1'],
   ['L4-A1 answer path lets line breaks through', tunnel + 'remote-prompt-guard.ts', "if (path === 'answer') {", 'if (false) {', 'A1'],
   ['L4-A2 leading dash accepted on open', tunnel + 'remote-prompt-guard.ts', "if (path === 'open' && first && head === '-')", 'if (false)', 'A2'],
@@ -375,10 +375,16 @@ const l4Mutants: Array<[string, string, string, string, string]> = [
   ['L4-A3 model charset dropped', tunnel + 'remote-prompt-guard.ts', "return /^[A-Za-z0-9._:/@+-]{1,128}$/.test(model) && !model.startsWith('-')", 'return model.length > 0', 'A3'],
   ['L4-B5 dash checked on every line of open', tunnel + 'remote-prompt-guard.ts', "if (path === 'open' && first && head === '-')", "if (path === 'open' && head === '-')", 'B5'],
   ['L4-B6 second fold after NFKC dropped', tunnel + 'remote-prompt-guard.ts', 'return FOLD[head] ?? head', 'return head', 'B6'],
+  ['L4-B1 leading combining marks not stripped', tunnel + 'remote-prompt-guard.ts', '[\\p{White_Space}\\p{M}\\p{Default_Ignorable_Code_Point}', '[\\p{White_Space}\\p{Default_Ignorable_Code_Point}', 'B1'],
+  ['L4-B3 supersedes accepted on a remote prompt', tunnel + 'box.ts', "if (verb === 'prompt' && 'supersedes' in b) {", 'if (false) {', 'B3'],
+  ['L4-B7 model guard only for opencode', tunnel + 'box.ts', 'if (req.model !== undefined && !remoteModelGuard(req.model)) {', "if (req.model !== undefined && req.harness === 'opencode' && !remoteModelGuard(req.model)) {", 'B7'],
+  ['L4-B8 model charset accepts =', tunnel + 'remote-prompt-guard.ts', '[A-Za-z0-9._:/@+-]{1,128}', '[A-Za-z0-9._:/@+=-]{1,128}', 'B8'],
+  ['L4-B9 remote title keeps the leader prefix', tunnel + 'remote-open.ts', 'clean(stripRolePrefix(clean(req.title)))', 'clean(req.title)', 'B9', tunnel + 'remote-open.test.ts'],
+  ['L4-argv no `--` before a positional prompt', 'packages/server/server/sessions/spawn-spec.ts', "argv.push('--', prompt)", 'argv.push(prompt)', 'never a flag', 'packages/server/server/sessions/spawn-spec.test.ts'],
 ]
-for (const [id, file, from, to, pattern] of l4Mutants) test(`l4 mutant ${id} is killed`, async () => {
+for (const [id, file, from, to, pattern, testFile] of l4Mutants) test(`l4 mutant ${id} is killed`, async () => {
   reset(); change(file, from, to)
-  const r = await run([l4Test], pattern)
+  const r = await run([testFile ?? l4Test], pattern)
   console.log(`${id}: exit ${r.code}\n${r.output.split('\n').filter(l => /\(fail\)|Expected:|Received:| pass| fail/.test(l)).join('\n')}`)
   expect(r.code, r.output).toBe(1)
   expect(r.output).toContain('(fail)')
