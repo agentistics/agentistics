@@ -147,6 +147,19 @@ describe('planSpawn', () => {
     expect(none.ok && none.plan.argv).not.toContain('--')
   })
 
+  it('the space still applies to a one-word claude prompt on a resume, and to a capitalised word (`Doctor`)', () => {
+    const argv = (over: Record<string, unknown>) => {
+      const r = planSpawn({ harness: 'claude', cwd: '/tmp', ...over } as never)
+      return r.ok ? r.plan.argv : undefined
+    }
+    const resumed = argv({ prompt: 'doctor', resumeId: '11111111-2222-3333-4444-555555555555' })
+    expect(resumed?.at(-1)).toBe(' doctor')
+    expect(resumed?.at(-2)).toBe('--')
+    expect(resumed).toContain('--resume')
+    for (const w of ['Doctor', 'DOCTOR', 'Mcp']) expect(argv({ prompt: w })?.at(-1)).toBe(` ${w}`)
+    expect(argv({ prompt: 'Doctor', resumeId: 'abc' })?.at(-1)).toBe(' Doctor')
+  })
+
   it('omits --no-daemon when Codex does not support it or support is unknown', () => {
     for (const capabilities of [{}, { codexNoDaemon: false }]) {
       expect(planSpawn({ harness: 'codex', cwd: '/tmp', prompt: 'hello' }, capabilities))

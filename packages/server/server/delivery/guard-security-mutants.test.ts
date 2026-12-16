@@ -35,6 +35,9 @@ function reset() { for (const [f, src] of originals) writeFileSync(join(root, f)
 function change(file: string, from: string, to: string) {
   const src = readFileSync(join(root, file), 'utf8')
   expect(src.includes(from), `${file}: mutation anchor`).toBe(true)
+  // Every file a mutant touches joins the restored set (derived here, not from a hand list that can forget one):
+  // the first touch records the pristine text, so reset() undoes it before the next mutant.
+  if (!originals.has(file)) originals.set(file, src)
   writeFileSync(join(root, file), src.replace(from, to))
 }
 async function run(targets: string[], pattern?: string, limitMs = 90_000) {
@@ -380,7 +383,7 @@ const l4Mutants: Array<[string, string, string, string, string, string?]> = [
   ['L4-B7 model guard only for opencode', tunnel + 'box.ts', 'if (req.model !== undefined && !remoteModelGuard(req.model)) {', "if (req.model !== undefined && req.harness === 'opencode' && !remoteModelGuard(req.model)) {", 'B7'],
   ['L4-B8 model charset accepts =', tunnel + 'remote-prompt-guard.ts', '[A-Za-z0-9._:/@+-]{1,128}', '[A-Za-z0-9._:/@+=-]{1,128}', 'B8'],
   ['L4-B9 remote title keeps the leader prefix', tunnel + 'remote-open.ts', 'titled = clean(stripRolePrefix(titled))', 'titled = titled', 'B9', tunnel + 'remote-open.test.ts'],
-  ['L4-B9 strip capped at 4 passes', 'packages/core/src/sessionRole.ts', 'while (PREFIX_RE.test(t)) t', 'for (let i = 0; i < 4 && PREFIX_RE.test(t); i++) t', 'B9', tunnel + 'remote-open.test.ts'],
+  ['L4-B9 strip capped at 4 passes', 'packages/core/src/sessionRole.ts', 'while (PREFIX_RE.test(t)) t', 'for (let i = 0; i < 4 && PREFIX_RE.test(t); i++) t', 'strip tolerates', 'packages/core/src/sessionRole.test.ts'],
   ['L4-B3 supersedes refused only when a string', tunnel + 'box.ts', "if (verb === 'prompt' && 'supersedes' in b) {", "if (verb === 'prompt' && typeof b.supersedes === 'string') {", 'B3'],
   ['L4-ALTO2 one-word claude prompt not space-prefixed', 'packages/server/server/sessions/spawn-spec.ts', "? ` ${prompt}` : prompt)", '? prompt : prompt)', 'ONE bare word', 'packages/server/server/sessions/spawn-spec.test.ts'],
   ['L4-argv no `--` before a positional prompt', 'packages/server/server/sessions/spawn-spec.ts', "argv.push('--', req.harness", "argv.push(req.harness", 'never a flag', 'packages/server/server/sessions/spawn-spec.test.ts'],
