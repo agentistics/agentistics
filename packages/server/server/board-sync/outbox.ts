@@ -696,6 +696,21 @@ export function discard(state: SyncState, entry: NotSent, at: string): { needsFu
 
 
 /**
+ * The Cloud's ANSWER to the in-flight batch was past the byte ceiling (it carries every touched entity whole). More than one op:
+ * back to the outbox, the caller sends half as many; a lone op: set aside as "not sent" so the rest of the queue still goes.
+ */
+export function onReplyTooLarge(state: SyncState, now: string): { action: 'split'; half: number } | { action: 'parked'; count: number } {
+  const flying = state.side.inflight
+  if (flying && flying.ops.length > 1) {
+    const half = Math.ceil(flying.ops.length / 2)
+    state.side.outbox = [...flying.ops, ...state.side.outbox]
+    delete state.side.inflight
+    return { action: 'split', half }
+  }
+  return { action: 'parked', count: onBadRequest(state, 'response_too_large', now) }
+}
+
+/**
  * A 4xx the client cannot fix by resending the same bytes (400 `invalid_body`, 415…): the batch in flight leaves the outbox for the
  * visible "not sent" list (the person may re-send it), instead of looping on a request that will never be accepted (01 §1).
  */

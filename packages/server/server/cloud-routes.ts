@@ -102,6 +102,8 @@ export interface CloudRoutesDeps {
   /** What this machine's own files say about backups (schedule, destination, the last run, GitHub). */
   backup: (connected: boolean, ask: CloudAsk) => Promise<CloudStatusJson['backup']>
   setToCloud: (v: ToCloud) => Promise<void>
+  /** D2: the per-machine "Accept sessions requested from afar" switch (off by default; this computer only). */
+  remoteSessions?: { get: () => Promise<boolean>; set: (on: boolean) => Promise<void> }
   /** `cloudUrl|workspaceId|fingerprint` (backup-ops.ts). */
   destinationOf: (cloudUrl: string, workspaceId: string, fingerprint: string) => string
   /** `/api/cloud/proxy/v1/*` (cloud/proxy.ts). Absent: nothing is proxied. */
@@ -347,6 +349,16 @@ export async function handleCloudRoute(req: Request, url: URL, env: CloudRouteEn
     if (!here) return send(REMOTE_ONLY(deps.lang()), 403)
     const url2 = cache?.value.manageUrl
     return url2 ? send({ ok: await deps.openUrl(url2.split('#')[0]!) }) : send({ ok: false, code: 'no_pairing' }, 404)
+  }
+
+  if (path === '/api/cloud/remote-sessions' && (req.method === 'GET' || req.method === 'POST')) {
+    if (!deps.remoteSessions) return send({ ok: false, code: 'no-switch' }, 404)
+    if (req.method === 'GET') return send({ ok: true, on: await deps.remoteSessions.get() })
+    const b = await body()
+    if (!here) return send(REMOTE_ONLY(deps.lang()), 403)
+    if (typeof b.on !== 'boolean') return bad()
+    await deps.remoteSessions.set(b.on)
+    return send({ ok: true, on: b.on })
   }
 
   if (path === '/api/cloud/destination' && req.method === 'POST') {

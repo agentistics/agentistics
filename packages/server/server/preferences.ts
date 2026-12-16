@@ -91,6 +91,8 @@ export interface Preferences {
   cloud?: {
     url?: string
     remoteAccess?: boolean
+    /** `remoteSessions` (D2): this machine accepts `session.open` from the person's own other devices. Absent = OFF; only ever set HERE, never through the tunnel. */
+    remoteSessions?: boolean
     /** U8 (05-board-sync §6.2): the workspace whose board this machine adopted — its `tasks.<wsId>.json` is then the active book. Absent = the machine's own `tasks.json`. */
     boardWorkspace?: string
   }

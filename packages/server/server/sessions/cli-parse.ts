@@ -344,6 +344,12 @@ export function parseSessionArgs(argv: string[]): SessionCommand {
     // A hand-off is asked by a session from its own tool shell, where attaching a terminal would hang that
     // shell — and a no-questions successor only exists over the protocol — so it always starts detached.
     if (arg === '--handoff') { cmd.handoff = true; cmd.background = true; continue }
+    // `--on <machine>` (V1V.15): a session on ANOTHER of the person's computers is asked through the Cloud, as an
+    // end-to-end channel to that computer — this CLI is not one end of such a channel yet, so it says so instead
+    // of quietly starting the session here, on the wrong computer.
+    if (arg === '--on') {
+      return { kind: 'error', message: 'Opening a session on another computer (--on) is done from Agentistics Cloud, which holds the end-to-end channel to it. agentop cannot ask for it yet, and will not start the session here instead.' }
+    }
     if (arg === '--away') { cmd.away = true; continue }
     if (arg === '--no-away') { cmd.away = false; continue }
     if (arg === '--task') {

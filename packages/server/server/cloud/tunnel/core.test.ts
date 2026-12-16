@@ -200,7 +200,7 @@ describe('inside the box', () => {
       audit: (o, e) => audits.push({ o, ...e }),
       ...over,
     }
-    const box = new Box(ports, { viewerId: 'viewer-1', label: 'phone', scope }, (m) => sent.push(m))
+    const box = new Box(ports, { viewerId: 'viewer-1', label: 'phone', scope, userId: 'u1', ownerUserId: 'u1' }, (m) => sent.push(m))
     const call = (m: unknown) => box.handle(new TextEncoder().encode(JSON.stringify(m)))
     const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64')
     return { sent, audits, opened, call, b64, box }
@@ -223,7 +223,7 @@ describe('inside the box', () => {
   test('a big answer is chunked under the frame ceiling', async () => {
     const big = new Uint8Array(500_000).fill(97)
     const r = rig('read', { local: { async fetch() { return { status: 200, headers: {}, body: big } } } })
-    await r.call({ t: 'req', id: '1', method: 'GET', path: '/api/fleet' })
+    await r.call({ t: 'req', id: '1', method: 'GET', path: '/api/projects-list' })
     expect(r.sent[0]).toMatchObject({ t: 'res', more: true })
     const chunks = r.sent.filter((m) => m.t === 'chunk')
     expect(chunks.at(-1)!.end).toBe(true)
