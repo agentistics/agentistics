@@ -150,7 +150,7 @@ export function NaySettingsPanel({ pt, isMobile, layout, chat, conversations = t
             {NAY_FAB_STYLES.map(s => {
               const on = prefs.style === s
               return (
-                <button key={s} type="button" role="radio" aria-checked={on} title={STYLE_HINT[s][lang]}
+                <button data-agx-write key={s} type="button" role="radio" aria-checked={on} title={STYLE_HINT[s][lang]}
                   onClick={() => setPrefs({ ...prefs, style: s })}
                   style={{
                     minHeight: tap, padding: '6px 8px', borderRadius: 8, cursor: 'pointer', fontFamily: 'inherit',
@@ -168,7 +168,7 @@ export function NaySettingsPanel({ pt, isMobile, layout, chat, conversations = t
         {choice(
           pt ? 'A janela aberta acompanha com' : 'The open window follows with',
           pt ? 'Como a janela do chat segue o botão enquanto você o arrasta.' : 'How the chat window follows the button while you drag it.',
-          <Select value={prefs.dockStyle ?? INHERIT} onChange={v => setFollow('dockStyle', v)} options={[inheritOption, ...styleOptions]} />,
+          <Select write value={prefs.dockStyle ?? INHERIT} onChange={v => setFollow('dockStyle', v)} options={[inheritOption, ...styleOptions]} />,
         )}
         {choice(
           pt ? 'Ímã nas bordas' : 'Edge magnet',
@@ -194,13 +194,13 @@ export function NaySettingsPanel({ pt, isMobile, layout, chat, conversations = t
         {choice(
           pt ? 'Como aparece' : 'How it appears',
           `${NAY_ANIMATION_HINT[notify.nayAnimation][lang]}.`,
-          <Select value={notify.nayAnimation} onChange={v => saveNotify({ nayAnimation: v as NayAnimation })}
+          <Select write value={notify.nayAnimation} onChange={v => saveNotify({ nayAnimation: v as NayAnimation })}
             options={NAY_ANIMATIONS.map(a => ({ value: a, label: NAY_ANIMATION_LABEL[a][lang] }))} />,
         )}
         {choice(
           pt ? 'O cartão acompanha com' : 'The card follows with',
           pt ? 'Como o cartão segue o botão se você o arrastar com o cartão aberto.' : 'How the card follows the button if you drag it while the card is open.',
-          <Select value={prefs.cardStyle ?? INHERIT} onChange={v => setFollow('cardStyle', v)} options={[inheritOption, ...styleOptions]} />,
+          <Select write value={prefs.cardStyle ?? INHERIT} onChange={v => setFollow('cardStyle', v)} options={[inheritOption, ...styleOptions]} />,
         )}
         {choice(
           pt ? 'Som' : 'Sound',
@@ -223,7 +223,7 @@ export function NaySettingsPanel({ pt, isMobile, layout, chat, conversations = t
         {choice(
           pt ? 'Some sozinho após' : 'Goes away after',
           pt ? 'Uma barra mostra o tempo que falta; pausa enquanto você usa o cartão. Depois, o aviso fica no sino.' : 'A bar shows the time left; it pauses while you use the card. Afterwards the notice is kept in the bell.',
-          <Select value={String(notify.autoDismissSec)} onChange={v => saveNotify({ autoDismissSec: Number(v) })}
+          <Select write value={String(notify.autoDismissSec)} onChange={v => saveNotify({ autoDismissSec: Number(v) })}
             options={AUTO_DISMISS_OPTIONS_SEC.map(n => ({ value: String(n), label: n === 0 ? (pt ? 'Nunca' : 'Never') : `${n} s` }))} />,
         )}
         {choice(
@@ -248,7 +248,7 @@ export function NaySettingsPanel({ pt, isMobile, layout, chat, conversations = t
               </span>
             )}
           </div>
-          <button type="button" onClick={() => previewNayNotification(lang)}
+          <button data-agx-write type="button" onClick={() => previewNayNotification(lang)}
             style={{
               display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, flexShrink: 0,
               minHeight: tap, padding: '0 14px', borderRadius: 8, border: '1px solid var(--anthropic-orange)',
@@ -274,7 +274,7 @@ export function NaySettingsPanel({ pt, isMobile, layout, chat, conversations = t
           {choice(
             pt ? 'Quem responde no painel' : 'Who answers in the panel',
             pt ? 'Analytics mantém a Nay integrada; o agente próprio responde com sua identidade.' : 'Analytics keeps the built-in Nay; own-agent lets the selected harness answer as itself.',
-            <Select value={persona.responder} onChange={v => savePersona({ responder: v as 'analytics' | 'own-agent' })} options={[{ value: 'analytics', label: pt ? 'Analytics (padrão)' : 'Analytics (default)' }, { value: 'own-agent', label: pt ? 'Agente próprio' : 'Own agent' }]} />,
+            <Select write value={persona.responder} onChange={v => savePersona({ responder: v as 'analytics' | 'own-agent' })} options={[{ value: 'analytics', label: pt ? 'Analytics (padrão)' : 'Analytics (default)' }, { value: 'own-agent', label: pt ? 'Agente próprio' : 'Own agent' }]} />,
           )}
           {persona.responder === 'own-agent' && <>
             {choice(
@@ -366,7 +366,7 @@ function SoundPicker({ value, options, onChange, onPlay, playLabel, tap }: {
 }) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-      <div style={{ flex: 1, minWidth: 0 }}><Select value={value} onChange={onChange} options={options} /></div>
+      <div style={{ flex: 1, minWidth: 0 }}><Select write value={value} onChange={onChange} options={options} /></div>
       <button type="button" onClick={onPlay} aria-label={playLabel} title={playLabel}
         style={{
           width: tap, height: tap, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -385,13 +385,13 @@ function SmallButton({ icon, text, onClick, disabled, tap }: { icon: ReactNode; 
     border: '1px solid var(--border)', background: 'transparent', fontFamily: 'inherit', fontSize: 12, whiteSpace: 'nowrap',
     color: disabled ? 'var(--text-tertiary)' : 'var(--text-secondary)', cursor: disabled ? 'default' : 'pointer',
   }
-  return <button type="button" onClick={onClick} disabled={disabled} style={style}>{icon}{text}</button>
+  return <button data-agx-write type="button" onClick={onClick} disabled={disabled} style={style}>{icon}{text}</button>
 }
 
 function Switch({ on, onToggle, label, tap }: { on: boolean; onToggle: () => void; label: string; tap: number }) {
   // The painted switch stays small; on touch the BUTTON around it is 44px tall and wide.
   return (
-    <button type="button" role="switch" aria-checked={on} aria-label={label} onClick={onToggle}
+    <button data-agx-write type="button" role="switch" aria-checked={on} aria-label={label} onClick={onToggle}
       style={{
         width: tap === 44 ? 52 : 40, height: tap, display: 'flex', alignItems: 'center', justifyContent: 'center',
         border: 'none', background: 'transparent', padding: 0, cursor: 'pointer', flexShrink: 0,

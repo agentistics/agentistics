@@ -17,7 +17,7 @@ import { useEscapeOwner } from '../../lib/overlayStack'
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Archive, Bell, ChevronLeft, Columns2, Crown, Folder, Pencil, Pin, Power, RotateCcw, Square, SquareCheck, Trash2 } from 'lucide-react'
-import { isInsidePortalledMenu, menuMaxHeight, type MenuEntry } from '../../lib/rowMenu'
+import { isInsidePortalledMenu, isWriteMenuEntry, menuMaxHeight, type MenuEntry } from '../../lib/rowMenu'
 import { useIsMobile } from '../../hooks/useIsMobile'
 import { RoleChip } from './RoleChip'
 import { SESSION_ROW_MENU_Z } from '../../lib/zLayers'
@@ -171,7 +171,7 @@ export function SessionRowMenu({ x, y, entries, onPick, onClose, below = false }
     return (
       <Fragment key={`${e.action}:${i}`}>
         {e.separatorBefore && <div role="separator" style={{ borderTop: '1px solid var(--border)', margin: '4px 6px' }} />}
-        <button
+        <button data-agx-write={!cascades && isWriteMenuEntry(e) ? true : undefined}
           ref={inSub ? undefined : el => { rowRefs.current[i] = el }}
           role="menuitem"
           tabIndex={-1}

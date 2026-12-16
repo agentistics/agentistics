@@ -203,7 +203,7 @@ export function TaskHero({ detail, lang, statuses, live, reload, onBack, onAbout
                   onDoubleClick={() => setRenaming(true)}
                   style={{ minWidth: 0, overflowWrap: 'anywhere' }}
                 >{task.title}</span>
-                <button
+                <button data-agx-write
                   type="button" data-rename-button onClick={() => setRenaming(true)} title={rename} aria-label={rename}
                   className="ag-tap-icon"
                   style={{ display: 'grid', placeItems: 'center', width: isMobile ? 32 : 22, height: isMobile ? 32 : 22, borderRadius: 6, border: 'none', background: 'transparent', color: 'var(--text-tertiary)', cursor: 'pointer', flex: '0 0 auto' }}

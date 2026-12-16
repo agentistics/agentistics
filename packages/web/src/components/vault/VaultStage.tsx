@@ -87,7 +87,7 @@ export function VaultProofStage({ lang, isMobile, compact, title, sub, error, on
     <StageFrame isMobile={isMobile} compact={compact} phase={busy ? 'unlocking' : 'locked'} label={title} title={title} sub={sub}>
       <form onSubmit={e => { e.preventDefault(); submit() }} style={{ width: isMobile ? '100%' : 260, textAlign: 'left' }}>
         {error && <Err text={error} />}
-        <button type="submit" disabled={busy} style={{ ...dialogButtonStyle('primary', isMobile, busy), width: '100%' }}>
+        <button data-agx-write type="submit" disabled={busy} style={{ ...dialogButtonStyle('primary', isMobile, busy), width: '100%' }}>
           {busy && <AgentisticsLoader size={14} />} {lang === 'pt' ? 'Confirmar que sou eu' : 'Confirm it is me'}
         </button>
       </form>

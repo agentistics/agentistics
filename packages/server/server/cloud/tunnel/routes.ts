@@ -181,3 +181,43 @@ export function cleanHeaders(h: unknown): Record<string, string> {
   }
   return out
 }
+
+/**
+ * What a remote viewer is shown of the fleet: the verbs T3 lets through (`prompt`/`approve`/`interrupt`) and nothing
+ * else. The row's own verbs come already decided by `sessionActions` for a person at this computer (kill, rename,
+ * reopen, attach…), and a button the machine would refuse is a dead control — so the machine strips them, whatever
+ * the Cloud's own filter later does (defence in depth). `attachCommand` is advice for a terminal this viewer does not
+ * have, and goes too. Pure; a body that is not a fleet payload comes back unchanged.
+ */
+export const REMOTE_FLEET_VERBS: readonly string[] = ['prompt', 'approve', 'interrupt']
+export const FLEET_FILTERED_PATHS: readonly string[] = ['/api/fleet', '/api/fleet/closed']
+
+const keepVerb = (v: unknown): boolean => typeof (v as { action?: unknown })?.action === 'string' && REMOTE_FLEET_VERBS.includes((v as { action: string }).action)
+
+/**
+ * Every shape a fleet payload takes: the default one (`sessions[].verbs`), the compact one
+ * (`sessions[].verbKey` into `verbCatalog: verb[][]`, on `?format=compact-v1`, the closed list and the `fleet`
+ * stream's `snapshot`) and the stream's `delta` (`upsert.{sessions,verbCatalog}`). The catalogue is filtered
+ * ELEMENT-wise, so every `verbKey` index stays valid. A body that is none of these comes back unchanged.
+ */
+export function filterFleetVerbs(payload: unknown): unknown {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return payload
+  const p = payload as Record<string, unknown>
+  const out: Record<string, unknown> = { ...p }
+  if (Array.isArray(p.sessions)) {
+    out.sessions = p.sessions.map((row) => {
+      if (!row || typeof row !== 'object') return row
+      const { attachCommand: _drop, ...rest } = row as Record<string, unknown>
+      const verbs = Array.isArray(rest.verbs) ? (rest.verbs as unknown[]).filter(keepVerb) : rest.verbs
+      return { ...rest, ...(verbs !== undefined ? { verbs } : {}) }
+    })
+  }
+  if (Array.isArray(p.verbCatalog)) out.verbCatalog = p.verbCatalog.map((set) => (Array.isArray(set) ? set.filter(keepVerb) : []))
+  if (p.upsert && typeof p.upsert === 'object' && !Array.isArray(p.upsert)) out.upsert = filterFleetVerbs(p.upsert)
+  return out
+}
+
+/** One SSE event of the `fleet` topic, filtered. An event that is not JSON is DROPPED (`null`): nothing unfiltered crosses. */
+export function filterFleetEventData(d: string): string | null {
+  try { return JSON.stringify(filterFleetVerbs(JSON.parse(d))) } catch { return null }
+}

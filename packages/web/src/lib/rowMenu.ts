@@ -26,6 +26,8 @@ import type { LineStatusKind } from '@agentistics/core'
 
 export interface RowVerb {
   action: string
+  /** Explicit intent for dynamic entries (for example a destination id). */
+  write?: boolean
   label: string
   enabled: boolean
   reason?: string
@@ -156,4 +158,18 @@ export function nayRowMenuEntries(
         reason: o.pt ? 'Esta sessão ainda não tem uma conversa vinculada.' : 'This session has no linked conversation yet.',
       },
   ]
+}
+
+/** Stable action ids, never translated labels: shared menus also render navigation and filters. */
+const WRITE_MENU_ACTIONS = new Set([
+  'rename', 'interrupt', 'kill', 'resume', 'archive', 'forget', 'delete',
+  'prompt', 'approve', 'note', 'task', 'forward',
+  'link-task', 'unlink-task', 'move-to-group', 'remove-from-group',
+  'team-move', 'team-unlink', 'toggle-notify', '__pin_toggle__',
+  '__new_group__', 'unnest', 'nest', 'dismiss-attn', 'hide-folder',
+  'toggle-hide-name', 'move-up', 'move-down', 'ov:send',
+])
+
+export function isWriteMenuEntry(entry: MenuEntry): boolean {
+  return entry.write ?? (WRITE_MENU_ACTIONS.has(entry.action) || entry.action.startsWith('session-role:'))
 }

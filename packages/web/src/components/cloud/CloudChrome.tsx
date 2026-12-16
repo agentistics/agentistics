@@ -43,7 +43,7 @@ export function CloudChip({ lang }: { lang: 'pt' | 'en' }) {
   const state = cloudState(status)
   const color = TONE_COLOR[chip.tone]
   return (
-    <button type="button" data-cloud-chip={state}
+    <button data-agx-write={state === 'signed-out' || state === 'signing-in' ? true : undefined} type="button" data-cloud-chip={state}
       onClick={() => (state === 'signed-out' || state === 'signing-in' ? signInClick(state) : navigate('/settings/cloud'))}
       style={{
         display: 'inline-flex', alignItems: 'center', gap: 6, height: isMobile ? 44 : 30, padding: '0 11px', borderRadius: 999,
@@ -70,7 +70,7 @@ export function CloudAsideBlock({ lang, collapsed = false }: { lang: 'pt' | 'en'
   if (collapsed) {
     const chip = chipFor(status, lang)!
     return (
-      <button type="button" className="ag-tap-icon" data-cloud-aside="rail" title={chip.label} aria-label={chip.label}
+      <button data-agx-write={signedOut ? true : undefined} type="button" className="ag-tap-icon" data-cloud-aside="rail" title={chip.label} aria-label={chip.label}
         onClick={() => (signedOut ? signInClick(state) : navigate('/settings/cloud'))}
         style={{
           width: 34, height: 34, margin: '4px auto', display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -89,7 +89,7 @@ export function CloudAsideBlock({ lang, collapsed = false }: { lang: 'pt' | 'en'
         <span style={{ fontSize: 11.5, color: 'var(--text-tertiary)', lineHeight: 1.4 }}>
           {state === 'unknown' ? status.problem : signedOutBackupLine(status, lang)}
         </span>
-        <button type="button" disabled={starting} onClick={() => signInClick(state)} style={{
+        <button data-agx-write type="button" disabled={starting} onClick={() => signInClick(state)} style={{
           display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 7, minHeight: isMobile ? 44 : 32,
           borderRadius: 8, border: 'none', background: 'var(--anthropic-orange)', color: '#111', fontSize: 13, fontWeight: 700,
           cursor: 'pointer', fontFamily: 'inherit',

@@ -247,10 +247,10 @@ function QueueRowView(p: {
       </div>
 
       <footer style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-        <button type="button" data-queue-action="start" disabled={!canStart || p.busy === `s:${r.subtaskId}`} onClick={p.onStart} style={{ ...btn, background: 'var(--anthropic-orange)', color: '#1a1008', border: '1px solid transparent', opacity: canStart ? 1 : 0.5 }}><Play size={13} aria-hidden />{t.start}</button>
-        <button type="button" data-queue-action="schedule" onClick={p.onSchedule} style={btn}><CalendarClock size={13} aria-hidden />{t.schedule}</button>
-        <button type="button" data-queue-action="edit" onClick={p.onEdit} style={btn}><Pencil size={13} aria-hidden />{t.edit}</button>
-        <button type="button" data-queue-action="dequeue" onClick={p.onDequeue} style={btn}><Ban size={13} aria-hidden />{t.dequeue}</button>
+        <button data-agx-write type="button" data-queue-action="start" disabled={!canStart || p.busy === `s:${r.subtaskId}`} onClick={p.onStart} style={{ ...btn, background: 'var(--anthropic-orange)', color: '#1a1008', border: '1px solid transparent', opacity: canStart ? 1 : 0.5 }}><Play size={13} aria-hidden />{t.start}</button>
+        <button data-agx-write type="button" data-queue-action="schedule" onClick={p.onSchedule} style={btn}><CalendarClock size={13} aria-hidden />{t.schedule}</button>
+        <button data-agx-write type="button" data-queue-action="edit" onClick={p.onEdit} style={btn}><Pencil size={13} aria-hidden />{t.edit}</button>
+        <button data-agx-write type="button" data-queue-action="dequeue" onClick={p.onDequeue} style={btn}><Ban size={13} aria-hidden />{t.dequeue}</button>
       </footer>
     </article>
   )
@@ -291,7 +291,7 @@ function QueueActionDialog(p: {
         {err && <span role="alert" style={{ fontSize: 12, color: 'var(--accent-red, #ff5f5f)' }}>{err}</span>}
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
           <button type="button" onClick={p.onClose} style={button(p.mobile)}>{t.cancel}</button>
-          <button type="button" data-queue-confirm disabled={sending} onClick={async () => { setSending(true); setErr(await p.onConfirm(reason, until)); setSending(false) }} style={button(p.mobile, 'primary')}>{schedule ? t.confirmSchedule : t.confirmDequeue}</button>
+          <button data-agx-write type="button" data-queue-confirm disabled={sending} onClick={async () => { setSending(true); setErr(await p.onConfirm(reason, until)); setSending(false) }} style={button(p.mobile, 'primary')}>{schedule ? t.confirmSchedule : t.confirmDequeue}</button>
         </div>
       </div>
     </div>,

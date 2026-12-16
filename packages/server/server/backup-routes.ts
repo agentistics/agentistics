@@ -683,6 +683,10 @@ async function buildCloudDeps(): Promise<CloudRoutesDeps> {
       }
     },
     setToCloud: cliBackup.writeBackupToCloud,
+    remoteSessions: {
+      get: async () => (await readPreferences()).cloud?.remoteSessions === true,
+      set: async (on) => { await (await import('./preferences')).updatePreferences((p) => ({ cloud: { ...p.cloud, remoteSessions: on } })) },
+    },
     destinationOf: backupOps.destinationOf,
   }
 }

@@ -210,6 +210,7 @@ export class TunnelSupervisor {
           local: this.d.local,
           stream: this.d.stream,
           truncated: (i) => console.warn(`[tunnel] a stream event of ${i.bytes} bytes (${i.topic}) was too large for one frame and was sent as {truncated}`),
+          log: (line) => console.warn(line),
           remoteSessions: async () => Boolean(this.d.openSession) && (await (this.d.remoteSessions?.() ?? true)),
           openSession: this.d.openSession ?? (async () => ({ ok: false, code: 'not_allowed', reason: 'Opening sessions from afar is not available in this version of agentistics.' })),
         },

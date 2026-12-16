@@ -96,7 +96,7 @@ export function CheckinPanel({ state, pt, isMobile, onGo, update, runNow, taskPa
       {formatSkipped(state.skipped, pt) && <div role="status" style={{ ...CHECKIN_ROW, fontSize: 11, color: 'var(--text-tertiary)' }}>{formatSkipped(state.skipped, pt)}</div>}
     </div>
     <CheckinConfigControls config={state} pt={pt} isMobile={isMobile} update={update} />
-    <div style={{ display: 'flex', gap: 6, marginTop: 7, flexWrap: 'wrap' }}><button type="button" disabled={ran === 'busy'} onClick={() => void run()} style={{ ...ROW_STYLE, width: 'auto', cursor: 'pointer', border: '1px solid var(--border)', ...(isMobile ? { minHeight: 44 } : {}) }}><Play size={14} />{pt ? 'Rodar agora' : 'Run now'}</button>{taskPath && <button type="button" onClick={() => onGo(taskPath)} style={{ ...ROW_STYLE, width: 'auto', cursor: 'pointer', border: '1px solid var(--border)', color: 'var(--text-secondary)', ...(isMobile ? { minHeight: 44 } : {}) }}><List size={14} />{pt ? 'Ver registro' : 'View log'}</button>}</div>
+    <div style={{ display: 'flex', gap: 6, marginTop: 7, flexWrap: 'wrap' }}><button data-agx-write type="button" disabled={ran === 'busy'} onClick={() => void run()} style={{ ...ROW_STYLE, width: 'auto', cursor: 'pointer', border: '1px solid var(--border)', ...(isMobile ? { minHeight: 44 } : {}) }}><Play size={14} />{pt ? 'Rodar agora' : 'Run now'}</button>{taskPath && <button type="button" onClick={() => onGo(taskPath)} style={{ ...ROW_STYLE, width: 'auto', cursor: 'pointer', border: '1px solid var(--border)', color: 'var(--text-secondary)', ...(isMobile ? { minHeight: 44 } : {}) }}><List size={14} />{pt ? 'Ver registro' : 'View log'}</button>}</div>
     {ran && ran !== 'busy' && <div role="status" style={{ fontSize: 11.5, marginTop: 5, color: ran === 'ok' ? 'var(--accent-green)' : 'var(--accent-red)' }}>{ran === 'ok' ? (pt ? 'Check-in enviado ao líder.' : 'Check-in sent to the leader.') : (pt ? 'O líder não aceitou o check-in agora (ocupado, num diálogo ou parado). Tente de novo em instantes.' : 'The leader did not take the check-in now (busy, in a dialog or stopped). Try again shortly.')}</div>}
   </div>
 }
@@ -232,11 +232,11 @@ export function SessionLinkPanel({ links, startedAt, sessionId, roleFallbackId, 
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '5px 6px', fontSize: 12 }}>
           <RoleChip role={role} pt={pt} />
           <span style={{ color: 'var(--text-tertiary)', fontSize: 10.5 }}>{role ? roleOriginLabel(roleOrigin, pt, leaderTitleFor(roleOrigin, links.parent)) : (pt ? 'deduzido pelo sistema' : 'inferred by system')}</span>
-          <button type="button" aria-label={pt ? 'Trocar tipo' : 'Change type'} aria-expanded={rolePickerOpen} onClick={() => setRolePickerOpen(open => !open)} style={{ all: 'unset', marginLeft: 'auto', color: 'var(--anthropic-orange)', cursor: 'pointer', fontSize: 11, padding: '3px 5px', borderRadius: 5, ...(isMobile ? { boxSizing: 'border-box', display: 'inline-flex', alignItems: 'center', minHeight: 44, minWidth: 44, justifyContent: 'center' } : {}) }}>{pt ? 'Trocar' : 'Change'}</button>
+          <button data-agx-write type="button" aria-label={pt ? 'Trocar tipo' : 'Change type'} aria-expanded={rolePickerOpen} onClick={() => setRolePickerOpen(open => !open)} style={{ all: 'unset', marginLeft: 'auto', color: 'var(--anthropic-orange)', cursor: 'pointer', fontSize: 11, padding: '3px 5px', borderRadius: 5, ...(isMobile ? { boxSizing: 'border-box', display: 'inline-flex', alignItems: 'center', minHeight: 44, minWidth: 44, justifyContent: 'center' } : {}) }}>{pt ? 'Trocar' : 'Change'}</button>
         </div>
         {rolePickerOpen && (
           <div data-testid="session-role-picker" style={{ padding: '2px 6px 8px', overflowX: 'auto' }}>
-            <TabSelect
+            <TabSelect write
               options={[{ value: 'automatic', label: pt ? 'Automático' : 'Automatic' }, { value: 'leader', label: pt ? 'Líder' : 'Leader' }, { value: 'worker', label: 'Worker' }]}
               value={role ?? 'automatic'}
               onChange={value => { setSessionRole(sessionId, value === 'automatic' ? null : value as SessionRole); setRolePickerOpen(false) }}

@@ -81,7 +81,7 @@ export function HarnessChip({ harness, on, onAdd, title, mobile, busy }: { harne
   const style: React.CSSProperties = { ...chipBase, ...(on ? glassOn : { opacity: 0.75 }) }
   const body = <><HarnessMark harness={harness} size={14} />{harnessName(harness)}</>
   if (!on && onAdd) {
-    return <button type="button" data-hp-chip={harness} data-on="false" data-hp-add={harness} title={title} aria-label={title} disabled={busy} onClick={onAdd}
+    return <button data-agx-write type="button" data-hp-chip={harness} data-on="false" data-hp-add={harness} title={title} aria-label={title} disabled={busy} onClick={onAdd}
       style={{ ...style, opacity: busy ? 0.5 : 1, cursor: busy ? 'default' : 'pointer', borderStyle: 'dashed', ...(mobile ? { minHeight: 44 } : {}) }}>{body}<Plus size={12} aria-hidden /></button>
   }
   return <span data-hp-chip={harness} data-on={on ? 'true' : 'false'} title={title} style={style}>{body}</span>

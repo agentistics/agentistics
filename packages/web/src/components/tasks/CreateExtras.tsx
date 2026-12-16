@@ -111,7 +111,7 @@ export function CreateExtras({ lang, subs, setSubs, picked, setPicked }: {
                     <CornerDownRight size={12} style={{ flexShrink: 0 }} />
                     <span style={{ flexShrink: 0 }}>{t('under')}</span>
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <Select value={String(at)} options={subs.map((x, i) => ({ value: String(i), label: x }))} onChange={v => setPicked(m => new Map(m).set(s.id, Number(v)))} />
+                      <Select write value={String(at)} options={subs.map((x, i) => ({ value: String(i), label: x }))} onChange={v => setPicked(m => new Map(m).set(s.id, Number(v)))} />
                     </div>
                   </div>
                 )}

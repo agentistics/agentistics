@@ -216,7 +216,7 @@ export function SessionsRail({
     }}>
       {/* The one solid accent control, as in the open aside: it is the only one that CREATES. */}
       {!hideNew && (
-        <button
+        <button data-agx-write
           onClick={() => setCreating(true)}
           aria-label={pt ? 'Nova sessão' : 'New session'}
           title={pt ? 'Nova sessão' : 'New session'}
@@ -324,7 +324,7 @@ export function SessionsRail({
 
       {tab === 'ended' && <>
         {ended.fell.length > 0 && act && (
-          <button type="button" onClick={() => setPicking(true)}
+          <button data-agx-write type="button" onClick={() => setPicking(true)}
             aria-label={pt ? `Reabrir as ${fellRows.length} que caíram` : `Reopen the ${fellRows.length} that fell`}
             title={pt ? `Reabrir as ${fellRows.length} que caíram` : `Reopen the ${fellRows.length} that fell`}
             style={{

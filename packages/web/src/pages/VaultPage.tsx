@@ -213,7 +213,7 @@ export default function VaultPage() {
           <VaultRow data="setup" isMobile={isMobile} icon={<ShieldCheck size={16} />} title={vt('ultraTitle', lang)}
             desc={view.requirePresence ? vt('ultraRequired', lang) : vt('ultraBody', lang)}>
             {!view.requirePresence && <button type="button" style={pageBtn(isMobile)} onClick={c.dismiss}>{vt('ultraLater', lang)}</button>}
-            <button type="button" style={hotBtn(isMobile)} onClick={() => c.setWizard(c.steps)}>{vt('ultraStart', lang)}</button>
+            <button data-agx-write type="button" style={hotBtn(isMobile)} onClick={() => c.setWizard(c.steps)}>{vt('ultraStart', lang)}</button>
           </VaultRow>
         </div>
       )}
@@ -323,8 +323,8 @@ export function SecretsArea({ lang, isMobile, personal, pending, onFlash, places
               <CheckSquare size={14} /> {t('selectMode')}{sel.on && selected.length > 0 ? ` · ${selected.length}` : ''}
             </button>
           )}
-          {showPersonal && <button type="button" style={{ ...btn, ...grow }} onClick={() => setDialog({ item: null, tab: 'import' })}><FileUp size={14} /> {t('importShort')}</button>}
-          {showPersonal && <button type="button" style={{ ...hotBtn(isMobile), ...grow }} onClick={() => setDialog({ item: null, tab: 'create' })}><Plus size={14} /> {t('new')}</button>}
+          {showPersonal && <button data-agx-write type="button" style={{ ...btn, ...grow }} onClick={() => setDialog({ item: null, tab: 'import' })}><FileUp size={14} /> {t('importShort')}</button>}
+          {showPersonal && <button data-agx-write type="button" style={{ ...hotBtn(isMobile), ...grow }} onClick={() => setDialog({ item: null, tab: 'create' })}><Plus size={14} /> {t('new')}</button>}
         </>
       )} />
 
@@ -371,9 +371,9 @@ export function SecretsArea({ lang, isMobile, personal, pending, onFlash, places
           <Checkbox checked={allTicked} onChange={v => setSel(cur => setRows(cur, selectable.map(m => m.id), v))} label={t('selectAll', { n: selectable.length })} />
           <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 8, flexWrap: 'wrap', flex: isMobile ? '1 1 100%' : undefined }}>
             <button type="button" style={{ ...pageBtn(isMobile), flex: isMobile ? 1 : undefined }} onClick={() => setSel(leaveMode())}>{t('doneSelecting')}</button>
-            <button type="button" disabled={selected.length === 0 || batchBusy} data-vault-batch-move onClick={() => setMoving(selectedItems)}
+            <button data-agx-write type="button" disabled={selected.length === 0 || batchBusy} data-vault-batch-move onClick={() => setMoving(selectedItems)}
               style={{ ...pageBtn(isMobile), flex: isMobile ? '1 1 100%' : undefined }}><FolderInput size={14} /> {t('moveTo')} · {selected.length}</button>
-            <button type="button" disabled={selected.length === 0 || batchBusy} data-vault-batch-delete onClick={() => setConfirmBatch(true)}
+            <button data-agx-write type="button" disabled={selected.length === 0 || batchBusy} data-vault-batch-delete onClick={() => setConfirmBatch(true)}
               style={{ ...dialogButtonStyle('primary', isMobile, selected.length === 0 || batchBusy), width: undefined, flex: isMobile ? 1 : undefined, ...(selected.length === 0 ? null : { background: 'var(--accent-red, #ef4444)', borderColor: 'var(--accent-red, #ef4444)', color: '#fff' }) }}>
               {batchBusy ? <AgentisticsLoader size={14} /> : <Trash2 size={14} />} {t('deleteN', { n: selected.length })}
             </button>
@@ -581,7 +581,7 @@ export function QuickVaultBody({ lang, isMobile, onNavigate, onAsking }: { lang:
       {state.kind === 'ready' && (
         <>
           <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
-            <button type="button" data-quick-new style={{ ...dialogButtonStyle('primary', isMobile), ...half, width: undefined }} onClick={() => setEditing({ item: null })}>
+            <button data-agx-write type="button" data-quick-new style={{ ...dialogButtonStyle('primary', isMobile), ...half, width: undefined }} onClick={() => setEditing({ item: null })}>
               <Plus size={14} /> {t('new')}
             </button>
             <button type="button" data-vault-full-list title={t('quickAllHint')} style={{ ...dialogButtonStyle('secondary', isMobile), ...half, width: undefined, color: 'var(--text-primary)' }}
@@ -861,8 +861,8 @@ function SecretDialog({ lang, isMobile, item, replace, initialTab, groups, gated
         <DialogActions>
           <button type="button" onClick={onClose} style={dialogButtonStyle('secondary', isMobile)}>{t('cancel')}</button>
           {preview
-            ? <button type="button" disabled={busy || !importReady(choices)} onClick={() => { void commit() }} style={dialogButtonStyle('primary', isMobile, busy || !importReady(choices))}>{busy && <AgentisticsLoader size={14} />} {busy ? t('working') : t('importGo')}</button>
-            : <button type="button" disabled={busy} onClick={() => fileRef.current?.click()} style={dialogButtonStyle('primary', isMobile, busy)}>{busy ? <AgentisticsLoader size={14} /> : <FileUp size={14} />} {busy ? t('working') : t('chooseFile')}</button>}
+            ? <button data-agx-write type="button" disabled={busy || !importReady(choices)} onClick={() => { void commit() }} style={dialogButtonStyle('primary', isMobile, busy || !importReady(choices))}>{busy && <AgentisticsLoader size={14} />} {busy ? t('working') : t('importGo')}</button>
+            : <button data-agx-write type="button" disabled={busy} onClick={() => fileRef.current?.click()} style={dialogButtonStyle('primary', isMobile, busy)}>{busy ? <AgentisticsLoader size={14} /> : <FileUp size={14} />} {busy ? t('working') : t('chooseFile')}</button>}
         </DialogActions>
       </>
     )
@@ -872,7 +872,7 @@ function SecretDialog({ lang, isMobile, item, replace, initialTab, groups, gated
         {error && <div style={{ marginTop: 12 }}><Err text={error} /></div>}
         <DialogActions>
           <button type="button" onClick={onClose} style={dialogButtonStyle('secondary', isMobile)}>{t('cancel')}</button>
-          <button type="submit" form="vault-edit-form" disabled={busy || !name.trim()} style={dialogButtonStyle('primary', isMobile, busy || !name.trim())}>
+          <button data-agx-write type="submit" form="vault-edit-form" disabled={busy || !name.trim()} style={dialogButtonStyle('primary', isMobile, busy || !name.trim())}>
             {busy && <AgentisticsLoader size={14} />} {busy ? t('working') : editing ? t('save') : t('saveSecret')}
           </button>
         </DialogActions>
@@ -889,12 +889,12 @@ function SecretDialog({ lang, isMobile, item, replace, initialTab, groups, gated
       {tab === 'import' ? (
         <div data-vault-import>
           <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 10, lineHeight: 1.6 }}>{t('importIntro')}</div>
-          <input ref={fileRef} type="file" accept=".env,.json,application/json,text/plain,*/*" style={{ display: 'none' }} onChange={e => { void onFile(e.target.files?.[0]); e.target.value = '' }} />
+          <input data-agx-write ref={fileRef} type="file" accept=".env,.json,application/json,text/plain,*/*" style={{ display: 'none' }} onChange={e => { void onFile(e.target.files?.[0]); e.target.value = '' }} />
           {preview && (
             <>
               {preview.skipped > 0 && <div style={{ fontSize: 12, color: 'var(--text-tertiary)', marginBottom: 8 }}>{t('importSkipped', { n: preview.skipped })}</div>}
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 8 }}>
-                <button type="button" data-import-mark-all style={{ ...pageBtn(isMobile), flex: isMobile ? '1 1 100%' : undefined }}
+                <button data-agx-write type="button" data-import-mark-all style={{ ...pageBtn(isMobile), flex: isMobile ? '1 1 100%' : undefined }}
                   onClick={() => setChoices(cs => (allKind(cs, 'api-key') ? setAllKind(cs, 'env') : setAllKind(cs, 'api-key')))}>
                   <KeyRound size={14} /> {allKind(choices, 'api-key') ? t('unmarkAllApiKey') : t('markAllApiKey')}
                 </button>
@@ -909,12 +909,12 @@ function SecretDialog({ lang, isMobile, item, replace, initialTab, groups, gated
                       {k.clash && <span style={{ fontSize: 11, color: 'var(--anthropic-orange)' }}>{t('clash')}</span>}
                       {k.empty && <span style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>{t('emptyValue')}</span>}
                       <div style={{ width: isMobile ? '100%' : 150 }}>
-                        <Select value={c.action} onChange={v => setChoice(k.key, { action: v as ImportChoice['action'] })}
+                        <Select write value={c.action} onChange={v => setChoice(k.key, { action: v as ImportChoice['action'] })}
                           options={(k.clash ? ['skip', 'replace', 'rename'] as const : ['import', 'skip'] as const).map(a => ({ value: a, label: t(`act_${a}` as PKey) }))} />
                       </div>
                       {c.action !== 'skip' && (
                         <div style={{ width: isMobile ? '100%' : 190 }} data-import-kind>
-                          <Select value={choiceValue(c.kind || c.typeId || !(k.clash && c.action === 'replace') ? c : { ...(k.clash.kind ? { kind: k.clash.kind } : {}), ...(k.clash.typeId ? { typeId: k.clash.typeId } : {}) }, types)}
+                          <Select write value={choiceValue(c.kind || c.typeId || !(k.clash && c.action === 'replace') ? c : { ...(k.clash.kind ? { kind: k.clash.kind } : {}), ...(k.clash.typeId ? { typeId: k.clash.typeId } : {}) }, types)}
                             onChange={v => { if (v === NEW_TYPE) { setMakingTypeFor(k.key); return } const r = resolveChoice(v, types); if (r) setChoice(k.key, { kind: r.kind, ...(r.typeId ? { typeId: r.typeId } : { typeId: undefined }) }) }}
                             options={kindChoices(types, x => t(`kind_${x}` as PKey), t('createTypeRow'))} />
                         </div>
@@ -930,7 +930,7 @@ function SecretDialog({ lang, isMobile, item, replace, initialTab, groups, gated
               </div>
               <div style={{ marginBottom: 4 }}>
                 {label(t('importInto'))}
-                <Select value={importGroup} onChange={setImportGroup} placeholder={t('noGroup')} options={groupOptions} searchPlaceholder={t('searchOrCreateGroup')} creatable={creatableGroup(setImportGroup)} />
+                <Select write value={importGroup} onChange={setImportGroup} placeholder={t('noGroup')} options={groupOptions} searchPlaceholder={t('searchOrCreateGroup')} creatable={creatableGroup(setImportGroup)} />
               </div>
             </>
           )}
@@ -942,7 +942,7 @@ function SecretDialog({ lang, isMobile, item, replace, initialTab, groups, gated
               <TextField lang={lang} label={t('f_name')} value={name} onChange={setName} maxLength={120} autoFocus={!isMobile} placeholder={t('namePh')} />
               <div style={{ marginBottom: 14 }}>
                 <Field label={t('f_kind')}>
-                  <Select value={choiceValue({ kind, ...(typeId ? { typeId } : {}) }, types)} onChange={pickChoice} options={kindChoices(types, k => t(`kind_${k}` as PKey), t('createTypeRow'))} />
+                  <Select write value={choiceValue({ kind, ...(typeId ? { typeId } : {}) }, types)} onChange={pickChoice} options={kindChoices(types, k => t(`kind_${k}` as PKey), t('createTypeRow'))} />
                 </Field>
               </div>
               {valueFields}
@@ -953,7 +953,7 @@ function SecretDialog({ lang, isMobile, item, replace, initialTab, groups, gated
               </div>
               <div style={{ marginBottom: 14 }}>
                 <Field label={t('f_group')}>
-                  <Select value={groupId} onChange={setGroupId} placeholder={t('noGroup')} options={groupOptions} searchPlaceholder={t('searchOrCreateGroup')} creatable={creatableGroup(setGroupId)} />
+                  <Select write value={groupId} onChange={setGroupId} placeholder={t('noGroup')} options={groupOptions} searchPlaceholder={t('searchOrCreateGroup')} creatable={creatableGroup(setGroupId)} />
                 </Field>
               </div>
               <TextField lang={lang} label={t('f_tagsShort')} value={tags} onChange={setTags} placeholder={t('tagsPh')} />
@@ -1003,7 +1003,7 @@ function VersionsDialog({ lang, isMobile, item, gated, onClose, onRestored }: { 
           <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{fmtWhen(v.updatedAt, lang)} · {v.name}{v.deletedAt ? ` · ${t('trash')}` : ''}</span>
           {v.version === item.version
             ? <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--accent-green, #22c55e)' }}>{t('current')}</span>
-            : <button type="button" onClick={() => { void restore(v.version) }} style={{ ...dialogButtonStyle('primary', isMobile), width: isMobile ? '100%' : undefined, marginLeft: 'auto' }}>{t('restoreThis')}</button>}
+            : <button data-agx-write type="button" onClick={() => { void restore(v.version) }} style={{ ...dialogButtonStyle('primary', isMobile), width: isMobile ? '100%' : undefined, marginLeft: 'auto' }}>{t('restoreThis')}</button>}
         </div>
       ))}
       {error && <Err text={error} />}
@@ -1032,12 +1032,12 @@ function MoveDialog({ lang, isMobile, items, groups, gated, onClose, onMoved, on
           {error && <Err text={error} />}
           <DialogActions>
             <button type="button" disabled={busy} onClick={onClose} style={dialogButtonStyle('secondary', isMobile)}>{t('cancel')}</button>
-            <button type="button" disabled={busy || same} onClick={() => { void move() }} style={dialogButtonStyle('primary', isMobile, busy || same)}>{busy ? t('working') : t('moveN', { n: items.length })}</button>
+            <button data-agx-write type="button" disabled={busy || same} onClick={() => { void move() }} style={dialogButtonStyle('primary', isMobile, busy || same)}>{busy ? t('working') : t('moveN', { n: items.length })}</button>
           </DialogActions>
         </>
       )}>
       <div>
-        <Select disabled={busy} value={groupId} onChange={setGroupId} placeholder={t('noGroup')} options={[{ value: '', label: t('noGroup') }, ...groups.map(g => ({ value: g.id, label: g.name }))]}
+        <Select write disabled={busy} value={groupId} onChange={setGroupId} placeholder={t('noGroup')} options={[{ value: '', label: t('noGroup') }, ...groups.map(g => ({ value: g.id, label: g.name }))]}
           creatable={{ label: text => t('createGroupRow', { text }), onCreate: text => {
             const name = newGroupName(text, groups)
             if (!name || busy) return
@@ -1073,7 +1073,7 @@ function GroupsDialog({ lang, isMobile, groups, items, gated, onClose, onChanged
         <div style={{ flex: 1, minWidth: 0, width: isMobile ? '100%' : undefined }}>
           <FieldInput label={t('groupName')} value={name} onChange={setName} maxLength={120} />
         </div>
-        <button type="submit" disabled={!name.trim()} style={{ ...dialogButtonStyle('primary', isMobile, !name.trim()), marginBottom: 14 }}><FolderPlus size={14} /> {t('newGroup')}</button>
+        <button data-agx-write type="submit" disabled={!name.trim()} style={{ ...dialogButtonStyle('primary', isMobile, !name.trim()), marginBottom: 14 }}><FolderPlus size={14} /> {t('newGroup')}</button>
       </form>
       {groups.map(g => (
         <div key={g.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 0', borderTop: '1px solid var(--border)', flexWrap: 'wrap' }}>
@@ -1082,9 +1082,9 @@ function GroupsDialog({ lang, isMobile, groups, items, gated, onClose, onChanged
             : <span style={{ fontSize: 13, fontWeight: 600, flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{g.name} <span style={{ fontWeight: 400, fontSize: 12, color: 'var(--text-tertiary)' }}>· {t('items', { n: items.filter(i => i.groupId === g.id && !i.deletedAt).length })}</span></span>}
           <div style={{ display: 'flex', gap: 8 }}>
             {renaming?.id === g.id
-              ? <button type="button" onClick={() => { void run(c => renameGroup(g.id, g.version, renaming.name.trim(), c), false).then(ok => { if (ok) setRenaming(null) }) }} style={small('primary')}>{t('save')}</button>
-              : <button type="button" onClick={() => setRenaming({ id: g.id, name: g.name })} style={small('secondary')}>{t('rename')}</button>}
-            <button type="button" title={t('deleteGroupNote')} onClick={() => { void run((c, tk) => deleteGroup(g.id, c, tk), { action: 'personal-group-delete', target: g.id }) }} style={small('danger')}>{t('deleteGroup')}</button>
+              ? <button data-agx-write type="button" onClick={() => { void run(c => renameGroup(g.id, g.version, renaming.name.trim(), c), false).then(ok => { if (ok) setRenaming(null) }) }} style={small('primary')}>{t('save')}</button>
+              : <button data-agx-write type="button" onClick={() => setRenaming({ id: g.id, name: g.name })} style={small('secondary')}>{t('rename')}</button>}
+            <button data-agx-write type="button" title={t('deleteGroupNote')} onClick={() => { void run((c, tk) => deleteGroup(g.id, c, tk), { action: 'personal-group-delete', target: g.id }) }} style={small('danger')}>{t('deleteGroup')}</button>
           </div>
         </div>
       ))}

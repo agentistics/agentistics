@@ -80,7 +80,7 @@ export function SendNowControl({ offered, count, run, pt, onSend, onDismiss }: P
   return (
     <div style={box}>
       {offered && (
-        <button
+        <button data-agx-write
           onClick={onSend}
           // A pill keeps its natural height; `.ag-tap` projects the 44px touch target around it on a
           // phone instead of painting it (see index.css).

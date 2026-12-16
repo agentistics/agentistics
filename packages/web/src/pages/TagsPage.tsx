@@ -465,7 +465,7 @@ export default function TagsPage() {
             smallness is their meaning, which a page's primary action is not. `primaryBtn`'s 34 is
             the DESKTOP height, which is what carrying 44 in a module object had broken. */}
         {(
-          <button type="button" onClick={openCreate} style={{ ...primaryBtn, minHeight: isMobile ? 44 : primaryBtn.minHeight, width: isMobile ? '100%' : undefined }}>
+          <button data-agx-write type="button" onClick={openCreate} style={{ ...primaryBtn, minHeight: isMobile ? 44 : primaryBtn.minHeight, width: isMobile ? '100%' : undefined }}>
             <Plus size={14} /> {pt ? 'Nova tag' : 'New tag'}
           </button>
         )}
@@ -608,7 +608,7 @@ export default function TagsPage() {
         lang={lang}
         dirty={dirty}
         footer={
-          <button type="button" style={{ ...primaryBtn, minHeight: isMobile ? 44 : primaryBtn.minHeight, opacity: saving ? 0.6 : 1 }} disabled={saving} onClick={() => void save()}>
+          <button data-agx-write type="button" style={{ ...primaryBtn, minHeight: isMobile ? 44 : primaryBtn.minHeight, opacity: saving ? 0.6 : 1 }} disabled={saving} onClick={() => void save()}>
             {saving ? (pt ? 'Salvando…' : 'Saving…') : (pt ? 'Salvar' : 'Save')}
           </button>
         }
@@ -634,7 +634,7 @@ export default function TagsPage() {
             {SWATCHES.map(c => {
               const selected = color.toLowerCase() === c.toLowerCase()
               return (
-                <button
+                <button data-agx-write
                   key={c}
                   type="button"
                   aria-label={c}
@@ -714,7 +714,7 @@ export default function TagsPage() {
                   : 'The tag covers sessions matching any of its sources (union).'}
               </div>
               <Field label={pt ? 'Tipo' : 'Type'}>
-                <Select
+                <Select write
                   value={draftType}
                   onChange={v => { setDraftType(v as TagSourceType); setDraftValue('') }}
                   options={sourceTypes.map(t => ({ value: t, label: sourceTypeLabel(t) }))}
@@ -725,7 +725,7 @@ export default function TagsPage() {
                   pairing of a single-value Select with a separate "several" button forced that
                   decision before the list was even visible. */}
               <Field label={pt ? 'Valor' : 'Value'}>
-                <MultiPicker tall
+                <MultiPicker write tall
                   options={availableOptions}
                   onCommit={addPickedSources}
                   placeholder={pt ? 'Buscar e selecionar…' : 'Search and select…'}
@@ -773,14 +773,14 @@ export default function TagsPage() {
                   : 'Optional. Narrows the tag without widening it: within one type ANY value counts, across types ALL must. E.g. repositories A and B + projects C and D = only what A or B did, and only in C or D.'}
               </div>
               <Field label={pt ? 'Tipo' : 'Type'}>
-                <Select
+                <Select write
                   value={filterType}
                   onChange={v => setFilterType(v as TagSourceType)}
                   options={sourceTypes.map(t => ({ value: t, label: sourceTypeLabel(t) }))}
                 />
               </Field>
               <Field label={pt ? 'Valor' : 'Value'}>
-                <MultiPicker tall
+                <MultiPicker write tall
                   options={filterOptions}
                   onCommit={addPickedFilters}
                   placeholder={pt ? 'Buscar e selecionar…' : 'Search and select…'}
@@ -914,7 +914,7 @@ function SourceList({ sources, typeLabel, valueLabel, emptyLabel, onRemove }: {
             overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1,
           }}>{valueLabel(s)}</span>
           {onRemove && (
-            <button type="button" className="ag-tap-icon" style={trashBtn} aria-label="Remove" onClick={() => onRemove(i)}>
+            <button data-agx-write type="button" className="ag-tap-icon" style={trashBtn} aria-label="Remove" onClick={() => onRemove(i)}>
               <Trash2 size={14} />
             </button>
           )}

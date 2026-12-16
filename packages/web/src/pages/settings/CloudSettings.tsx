@@ -11,7 +11,7 @@ import { useOutletContext } from 'react-router-dom'
 import { Cloud, Monitor } from 'lucide-react'
 import { useIsMobile } from '../../hooks/useIsMobile'
 import { ToggleSwitch } from '../../components/ToggleSwitch'
-import { confirmDestination, openCloudDialog, openManagePage, setDestination, setFlow, startSignIn, useCloud, useCloudNotices } from '../../lib/cloudStore'
+import { confirmDestination, openCloudDialog, openManagePage, readRemoteSessions, setDestination, setFlow, setRemoteSessions, startSignIn, useCloud, useCloudNotices } from '../../lib/cloudStore'
 import {
   accountTitle, backupSwitchOn, bytesText, cloudState, isFull, newComputers, OS_LABEL, planName, retentionText, scheduleText, signedOutBackupLine,
   signInMethodsText, switchValue, usageFraction, type CloudStatus,
@@ -62,10 +62,31 @@ function SignedOut({ s, lang }: { s: CloudStatus; lang: 'pt' | 'en' }) {
           : 'Once you sign in, this computer sends your account usage metrics (never conversation content) and backups encrypted right here.'}
       </p>
       <p style={{ margin: '0 0 14px', ...sub }}>{s.problem ?? s.pairAgain ?? signedOutBackupLine(s, lang)}</p>
-      <button type="button" disabled={starting} onClick={() => void startSignIn()}
+      <button data-agx-write type="button" disabled={starting} onClick={() => void startSignIn()}
         style={{ ...dialogButtonStyle('primary', isMobile), display: 'inline-flex', alignItems: 'center', gap: 8, width: isMobile ? '100%' : undefined, justifyContent: 'center' }}>
         <Cloud size={14} aria-hidden />{pt ? 'Entrar na Cloud' : 'Sign in to Cloud'}
       </button>
+    </Card>
+  )
+}
+
+/** D2 — a per-machine switch, off by default, that only this computer's own page can change. */
+function RemoteSessionsCard({ pt, isMobile, remote }: { pt: boolean; isMobile: boolean; remote: boolean }) {
+  const [on, setOn] = useState<boolean | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => { void readRemoteSessions().then(setOn) }, [])
+  if (on === null) return null
+  const toggle = () => void setRemoteSessions(!on).then((e) => { setError(e); if (!e) setOn(!on) })
+  return (
+    <Card title={pt ? 'Sessões pedidas de longe' : 'Sessions requested from afar'} testId="remote-sessions">
+      <Row first title={pt ? 'Aceitar sessões pedidas de longe' : 'Accept sessions requested from afar'}
+        line={remote
+          ? (pt ? 'Só pode ser mudado no próprio computador.' : 'Can only be changed on this computer itself.')
+          : on
+            ? (pt ? 'Ligado: só os seus outros aparelhos aprovados podem abrir sessões aqui, nos projetos que este computador já conhece, com o login e o limite de permissão daqui.' : 'On: only your other approved devices can open sessions here, in projects this computer already knows, with its own login and permission ceiling.')
+            : (pt ? 'Desligado: nenhum pedido de abrir sessão de longe é aceito. Ler e conversar com sessões existentes continua como está.' : 'Off: no request to open a session from afar is accepted. Reading and talking to existing sessions stays as it is.')}
+        control={<ToggleSwitch on={on} tap={isMobile ? 44 : undefined} label={pt ? 'Aceitar sessões pedidas de longe' : 'Accept sessions requested from afar'} onToggle={toggle} disabled={remote} />} />
+      {error && <div style={{ ...sub, color: '#ef4444', overflowWrap: 'anywhere' }}>{error}</div>}
     </Card>
   )
 }
@@ -105,7 +126,7 @@ function SignedIn({ s, lang }: { s: CloudStatus; lang: 'pt' | 'en' }) {
       <Row first
         title={<span style={{ overflowWrap: 'anywhere' }}>{accountTitle(s, lang)}</span>}
         line={<span style={{ overflowWrap: 'anywhere' }}>{signInMethodsText(s.account?.signInMethods ?? [], lang) || s.cloudUrl}</span>}
-        control={<button type="button" onClick={() => openCloudDialog('signout')}
+        control={<button data-agx-write type="button" onClick={() => openCloudDialog('signout')}
           style={{ ...dialogButtonStyle('secondary', isMobile), color: '#ef4444', flexShrink: 0 }}>{pt ? 'Sair da Cloud' : 'Sign out'}</button>} />
     </Card>
 
@@ -141,11 +162,13 @@ function SignedIn({ s, lang }: { s: CloudStatus; lang: 'pt' | 'en' }) {
       {flowError && <div style={{ ...sub, color: '#ef4444', overflowWrap: 'anywhere' }}>{flowError}</div>}
     </Card>
 
+    <RemoteSessionsCard pt={pt} isMobile={isMobile} remote={s.remote} />
+
     {s.key?.waitingForKey && (
       <Card title={pt ? 'Como abrir a chave' : 'How to unlock the key'} testId="keywait">
         <Row first title={pt ? 'Usar minhas 24 palavras' : 'Use my 24 words'}
           line={pt ? 'As que você anotou ao entrar no primeiro computador. Abrir pede a confirmação do cofre, no mesmo passo.' : 'The ones you wrote down on your first computer. Unlocking asks the vault to confirm, in the same step.'}
-          control={<button type="button" onClick={() => openCloudDialog('recover')} style={{ ...dialogButtonStyle('primary', isMobile), flexShrink: 0 }}>{pt ? 'Usar palavras' : 'Use words'}</button>} />
+          control={<button data-agx-write type="button" onClick={() => openCloudDialog('recover')} style={{ ...dialogButtonStyle('primary', isMobile), flexShrink: 0 }}>{pt ? 'Usar palavras' : 'Use words'}</button>} />
       </Card>
     )}
 
@@ -153,7 +176,7 @@ function SignedIn({ s, lang }: { s: CloudStatus; lang: 'pt' | 'en' }) {
       <Card title={pt ? 'Confirmar o destino' : 'Confirm the destination'} testId="confirm">
         <Row first title={pt ? 'Os backups ainda não foram confirmados para esta conta' : 'Backups are not confirmed for this account yet'}
           line={pt ? 'O cofre pede sua confirmação antes de mandar backups para um destino novo.' : 'The vault asks you to confirm before backups go to a new destination.'}
-          control={<button type="button" onClick={() => void confirmDestination().then((r) => setConfirmError(r.ok ? null : r.sentence))}
+          control={<button data-agx-write type="button" onClick={() => void confirmDestination().then((r) => setConfirmError(r.ok ? null : r.sentence))}
             style={{ ...dialogButtonStyle('primary', isMobile), flexShrink: 0 }}>{pt ? 'Confirmar' : 'Confirm'}</button>} />
         {confirmError && <div style={{ ...sub, color: '#ef4444' }}>{confirmError}</div>}
       </Card>

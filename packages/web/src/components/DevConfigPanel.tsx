@@ -234,7 +234,7 @@ export function DevConfigPanel({ onClose }: { onClose: () => void }) {
         {/* Footer */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
           {/* Restore backup */}
-          <button
+          <button data-agx-write
             onClick={handleRestore}
             disabled={!hasBackup}
             title={hasBackup ? `Restore: ${backupSummary}` : 'No backup available'}
@@ -261,7 +261,7 @@ export function DevConfigPanel({ onClose }: { onClose: () => void }) {
           </button>
 
           {/* Save */}
-          <button
+          <button data-agx-write
             onClick={handleSave}
             disabled={saving}
             style={{

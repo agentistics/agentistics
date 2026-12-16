@@ -89,7 +89,7 @@ export function RotateNotice({ lang, isMobile, places, onFlash }: { lang: Lang; 
             {items.map(i => (
               <VaultRow key={i.id} data="rotate-item" isMobile={isMobile} icon={<KeyRound size={16} />} title={i.name}
                 desc={`${t(placeKey(i.place))} · ${i.ref} · ${t('rotateWhy', { who: who(i), reason: i.deliveredTo[0]?.reason ?? '' })}`}>
-                {i.canDismiss && <button type="button" style={pageBtn(isMobile)} onClick={() => setDismissing(i)}>{t('rotateDismiss')}</button>}
+                {i.canDismiss && <button data-agx-write type="button" style={pageBtn(isMobile)} onClick={() => setDismissing(i)}>{t('rotateDismiss')}</button>}
               </VaultRow>
             ))}
           </Rows>
@@ -116,7 +116,7 @@ function DismissSheet({ lang, isMobile, item, places, onClose, onFlash }: { lang
     <Sheet closeLabel={t('close')} isMobile={isMobile} title={`${t('rotateDismiss')} · ${item.name}`} onClose={onClose}
       footer={<DialogActions>
         <button type="button" onClick={onClose} style={dialogButtonStyle('secondary', isMobile)}>{t('cancel')}</button>
-        <button type="button" disabled={busy || reason.trim().length === 0} onClick={() => { void go() }} style={dialogButtonStyle('primary', isMobile, busy || reason.trim().length === 0)}>{t('rotateDismiss')}</button>
+        <button data-agx-write type="button" disabled={busy || reason.trim().length === 0} onClick={() => { void go() }} style={dialogButtonStyle('primary', isMobile, busy || reason.trim().length === 0)}>{t('rotateDismiss')}</button>
       </DialogActions>}>
       <TextField lang={lang} label={t('rotateReason')} value={reason} onChange={setReason} maxLength={200} autoFocus />
       {err && <Err text={err} />}
@@ -194,7 +194,7 @@ function ReleaseSheet({ lang, isMobile, subject, places, onClose, onFlash }: { l
     <Sheet closeLabel={t('close')} isMobile={isMobile} title={t('releaseTitle', { name: subject.name })} onClose={onClose}
       footer={<DialogActions>
         <button type="button" onClick={onClose} style={dialogButtonStyle('secondary', isMobile)}>{t('cancel')}</button>
-        <button type="button" data-vault-release-do disabled={busy || pick.size === 0} onClick={() => { void go() }} style={dialogButtonStyle('primary', isMobile, busy || pick.size === 0)}>{t('releaseDo', { n: pick.size })}</button>
+        <button data-agx-write type="button" data-vault-release-do disabled={busy || pick.size === 0} onClick={() => { void go() }} style={dialogButtonStyle('primary', isMobile, busy || pick.size === 0)}>{t('releaseDo', { n: pick.size })}</button>
       </DialogActions>}>
       <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.6, marginBottom: 12 }}>{t('releaseBody')}</div>
       {(places.view.org?.workspaces ?? []).map(w => (
@@ -231,7 +231,7 @@ function ValueSheet({ lang, isMobile, k, places, onClose, onFlash }: { lang: Lan
     <Sheet closeLabel={t('close')} isMobile={isMobile} title={t('changeValueTitle', { name: k.name })} onClose={() => { setValue(''); onClose() }}
       footer={<DialogActions>
         <button type="button" onClick={() => { setValue(''); onClose() }} style={dialogButtonStyle('secondary', isMobile)}>{t('cancel')}</button>
-        <button type="button" disabled={busy || !value} onClick={() => { void go() }} style={dialogButtonStyle('primary', isMobile, busy || !value)}>{t('remoteChangeValue')}</button>
+        <button data-agx-write type="button" disabled={busy || !value} onClick={() => { void go() }} style={dialogButtonStyle('primary', isMobile, busy || !value)}>{t('remoteChangeValue')}</button>
       </DialogActions>}>
       <TextField lang={lang} label={t('field_value')} value={value} onChange={setValue} secret autoFocus autoComplete="off" placeholder={t('valuePh')} />
       <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>{t('createRemoteNote')}</div>
@@ -272,12 +272,12 @@ export function CreateRemoteSheet({ lang, isMobile, place, places, onClose, onFl
     <Sheet closeLabel={t('close')} isMobile={isMobile} title={t('createRemoteTitle', { place: t(placeKey(place)) })} onClose={onClose}
       footer={<DialogActions>
         <button type="button" onClick={onClose} style={dialogButtonStyle('secondary', isMobile)}>{t('cancel')}</button>
-        <button type="button" disabled={!ready} onClick={() => { void go() }} style={dialogButtonStyle('primary', isMobile, !ready)}>{t('save')}</button>
+        <button data-agx-write type="button" disabled={!ready} onClick={() => { void go() }} style={dialogButtonStyle('primary', isMobile, !ready)}>{t('save')}</button>
       </DialogActions>}>
       <TextField lang={lang} label={t('f_name')} value={name} onChange={setName} autoFocus maxLength={120} placeholder={t('namePh')} />
       <div style={{ marginBottom: 14 }}>
         <Field label={t('f_kind')}>
-          <Select value={kind} onChange={v => setKind(v as RemoteKind)} options={REMOTE_KINDS.map(k => ({ value: k, label: kindLabel(k, lang) }))} />
+          <Select write value={kind} onChange={v => setKind(v as RemoteKind)} options={REMOTE_KINDS.map(k => ({ value: k, label: kindLabel(k, lang) }))} />
         </Field>
       </div>
       <TextField lang={lang} label={t('field_value')} value={value} onChange={setValue} secret autoComplete="off" placeholder={t('valuePh')} />
@@ -300,7 +300,7 @@ export function NewRemoteButton({ lang, isMobile, place, places, onFlash, grow }
   }
   return (
     <>
-      <button type="button" data-vault-new-remote={place} style={{ ...(o.enabled ? hotBtn(isMobile) : pageBtn(isMobile)), ...grow }} title={title} onClick={onClick}>
+      <button data-agx-write type="button" data-vault-new-remote={place} style={{ ...(o.enabled ? hotBtn(isMobile) : pageBtn(isMobile)), ...grow }} title={title} onClick={onClick}>
         {o.why === 'in-cloud' ? <ExternalLink size={14} /> : o.enabled ? <Plus size={14} /> : <Lock size={14} />} {t('remoteNewKey')}
       </button>
       {open && <CreateRemoteSheet lang={lang} isMobile={isMobile} place={place} places={places} onClose={() => setOpen(false)} onFlash={onFlash} />}
@@ -361,7 +361,7 @@ export function OrgGroupsSheet({ lang, isMobile, places, onClose, onFlash }: { l
           <div style={{ flex: 1, minWidth: 0, width: isMobile ? '100%' : undefined }}>
             <FieldInput label={t('groupName')} value={name} onChange={setName} maxLength={120} disabled={!create.enabled} />
           </div>
-          <button type="submit" data-vault-org-group-create disabled={!create.enabled || !name.trim()} title={why('create')}
+          <button data-agx-write type="submit" data-vault-org-group-create disabled={!create.enabled || !name.trim()} title={why('create')}
             style={{ ...dialogButtonStyle('primary', isMobile, !create.enabled || !name.trim()), marginBottom: 14 }}>
             {create.enabled ? <FolderPlus size={14} /> : <Lock size={14} />} {t('newGroup')}
           </button>
@@ -375,12 +375,12 @@ export function OrgGroupsSheet({ lang, isMobile, places, onClose, onFlash }: { l
               : <span style={{ fontSize: 13, fontWeight: 600, flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{g.name} <span style={{ fontWeight: 400, fontSize: 12, color: 'var(--text-tertiary)' }}>· {t('orgGroupKeys', { n: keysInGroup(places.view.keys, g.id) })}</span></span>}
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               {renaming?.id === g.id
-                ? <button type="button" disabled={!renaming.name.trim()} onClick={() => { void run(() => places.source.renameGroup(g.id, renaming.name.trim())).then(ok => { if (ok) setRenaming(null) }) }} style={small('primary', !renaming.name.trim())}>{t('save')}</button>
-                : <button type="button" data-vault-org-group-rename disabled={!offer('rename').enabled} title={why('rename')} onClick={() => setRenaming({ id: g.id, name: g.name })} style={small('secondary', !offer('rename').enabled)}>{t('rename')}</button>}
-              <button type="button" data-vault-org-group-release disabled={!offer('release').enabled} title={why('release')} onClick={() => setReleasing(g)} style={small('secondary', !offer('release').enabled)}>
+                ? <button data-agx-write type="button" disabled={!renaming.name.trim()} onClick={() => { void run(() => places.source.renameGroup(g.id, renaming.name.trim())).then(ok => { if (ok) setRenaming(null) }) }} style={small('primary', !renaming.name.trim())}>{t('save')}</button>
+                : <button data-agx-write type="button" data-vault-org-group-rename disabled={!offer('rename').enabled} title={why('rename')} onClick={() => setRenaming({ id: g.id, name: g.name })} style={small('secondary', !offer('rename').enabled)}>{t('rename')}</button>}
+              <button data-agx-write type="button" data-vault-org-group-release disabled={!offer('release').enabled} title={why('release')} onClick={() => setReleasing(g)} style={small('secondary', !offer('release').enabled)}>
                 <Send size={13} /> {t('orgGroupRelease')}
               </button>
-              <button type="button" data-vault-org-group-delete disabled={!offer('delete').enabled} title={why('delete')} onClick={() => setDeleting(g)} style={small('danger', !offer('delete').enabled)}>{t('deleteGroup')}</button>
+              <button data-agx-write type="button" data-vault-org-group-delete disabled={!offer('delete').enabled} title={why('delete')} onClick={() => setDeleting(g)} style={small('danger', !offer('delete').enabled)}>{t('deleteGroup')}</button>
             </div>
           </div>
         ))}
@@ -416,7 +416,7 @@ export function LockedPlaces({ lang, isMobile, places, onFlash, onUnlock }: { la
     return (
       <section data-vault-locked-places="locked" style={{ margin: '22px auto 0', maxWidth: 760 }}>
         <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.6, marginBottom: 10 }}>{t('remoteLockedMachine')}</div>
-        {onUnlock && <button type="button" data-vault-places-unlock style={hotBtn(isMobile)} onClick={onUnlock}>{t('remoteUnlock')}</button>}
+        {onUnlock && <button data-agx-write type="button" data-vault-places-unlock style={hotBtn(isMobile)} onClick={onUnlock}>{t('remoteUnlock')}</button>}
       </section>
     )
   }

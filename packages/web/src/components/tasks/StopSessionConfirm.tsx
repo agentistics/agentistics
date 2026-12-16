@@ -134,11 +134,11 @@ export function StopSessionConfirm(p: StopSessionConfirmProps) {
         </button>
         {/* Two ways out when there IS a part, and the destructive colour goes on the one that only
             stops — marking work done is not the dangerous half. */}
-        <button disabled={p.busy} onClick={() => void end(false)} style={p.styles.danger}>
+        <button data-agx-write disabled={p.busy} onClick={() => void end(false)} style={p.styles.danger}>
           <X size={13} /> {part ? copy.endOnly : (pt ? 'Encerrar' : 'End')}
         </button>
         {part && (
-          <button disabled={p.busy} onClick={() => void end(true)} style={p.styles.plain}>
+          <button data-agx-write disabled={p.busy} onClick={() => void end(true)} style={p.styles.plain}>
             <Check size={13} /> {part.last ? copy.endAndDeliver : copy.endAndFinishPart}
           </button>
         )}

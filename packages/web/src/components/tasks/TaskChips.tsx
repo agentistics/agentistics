@@ -81,7 +81,7 @@ function LinksList({ id, task, lang, onChanged }: {
             }}
           >{l.label ?? l.url.replace(/^https?:\/\//, '')}</a>
           {l.kind && <span style={pill()}>{l.kind}</span>}
-          <button
+          <button data-agx-write
             className="ag-tap-icon"
             onClick={() => void removeLink(id, l.id).then(onChanged)}
             style={{ background: 'none', border: 'none', color: 'var(--text-tertiary)', cursor: 'pointer', display: 'flex' }}
@@ -134,7 +134,7 @@ export function RepoEditor({ id, task, lang, onChanged }: {
         onChange={e => setValue(e.target.value)}
         onKeyDown={e => { if (e.key === 'Enter') void save() }}
       />
-      <button
+      <button data-agx-write
         className="ag-tap" style={{ ...button(isMobile, 'primary'), justifySelf: 'start' }} disabled={busy || value.trim() === current}
         onClick={() => void save()}
       >{busy ? (pt ? 'Confirmando…' : 'Confirming…') : (pt ? 'Salvar repositório' : 'Save repository')}</button>
@@ -194,7 +194,7 @@ function BlockerList({ id, task, lang, statuses, onChanged }: {
             <span style={pill(statusStyle(statuses, b.task.status, lang).color)}>
               {statusLabel(b.task.status, lang, statuses)}
             </span>
-            <button
+            <button data-agx-write
               className="ag-tap-icon"
               onClick={() => void set((task.blockedBy ?? []).filter(x => x !== b.task.id))}
               style={{ background: 'none', border: 'none', color: 'var(--text-tertiary)', cursor: 'pointer', display: 'flex' }}
@@ -207,7 +207,7 @@ function BlockerList({ id, task, lang, statuses, onChanged }: {
         ? (
           // The APPLICATION's picker, not the browser's: searchable once the board has more than a
           // handful of tasks, which is exactly when picking a blocker by scrolling stops working.
-          <Select
+          <Select write
             value=""
             placeholder={copy.pickTask}
             searchPlaceholder={copy.searchTasks}
@@ -226,7 +226,7 @@ function BlockerList({ id, task, lang, statuses, onChanged }: {
           />
         )
         : (
-          <button style={{ ...button(isMobile), justifySelf: 'start' }} onClick={() => setPicking(true)}>
+          <button data-agx-write style={{ ...button(isMobile), justifySelf: 'start' }} onClick={() => setPicking(true)}>
             <Plus size={13} /> {copy.addBlocker.replace(/^\+\s*/, '')}
           </button>
         )}
@@ -455,12 +455,12 @@ export function TaskMoreMenu({ id, task, lang, onDeleted, onRename }: {
         render={close => (
           <>
             {onRename && (
-              <button
+              <button data-agx-write
                 onClick={() => { close(); onRename() }}
                 style={rowButtonStyle(isMobile, false)}
               ><Pencil size={13} /> {h.renameTask}</button>
             )}
-            <button
+            <button data-agx-write
               disabled={busy}
               onClick={() => { close(); setConfirm(true) }}
               style={rowButtonStyle(isMobile, true)}

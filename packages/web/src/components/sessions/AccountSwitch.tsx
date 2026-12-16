@@ -209,7 +209,7 @@ function SwitchExtras({ flow, lang }: { flow: SwitchFlow; lang: string }) {
   return <>
     {flow.pending && (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-start' }}>
-        <Checkbox checked={flow.resend} onChange={flow.setResend} label={pt ? 'Reenviar a última mensagem na nova conta' : 'Re-send the last message on the new account'} />
+        <Checkbox write checked={flow.resend} onChange={flow.setResend} label={pt ? 'Reenviar a última mensagem na nova conta' : 'Re-send the last message on the new account'} />
         {flow.resend && (
           <blockquote style={{ alignSelf: 'stretch', margin: 0, padding: '6px 10px', borderLeft: '3px solid var(--border)', color: 'var(--text-secondary)', fontSize: 12, overflowWrap: 'anywhere' }}>
             {flow.pending}
@@ -229,7 +229,7 @@ function SwitchExtras({ flow, lang }: { flow: SwitchFlow; lang: string }) {
     )}
     {flow.error && <p role="alert" style={{ margin: 0, fontSize: 12, color: 'var(--accent-red)', overflowWrap: 'anywhere' }}>{flow.error}</p>}
     {flow.endedId && (
-      <button type="button" data-account-switch-reopen disabled={flow.busy} onClick={() => { void flow.reopen() }}
+      <button data-agx-write type="button" data-account-switch-reopen disabled={flow.busy} onClick={() => { void flow.reopen() }}
         style={{ ...dialogButtonStyle('primary', isMobile, flow.busy), width: '100%', gap: 8 }}>
         {flow.busy ? (pt ? 'Reabrindo…' : 'Reopening…') : (pt ? 'Reabrir' : 'Reopen')}
       </button>
@@ -299,7 +299,7 @@ export function AccountSwitchInline({ sessionId, lang, onSwitched, children }: {
     return <>
       {children}
       {canSwitch(info) && (
-        <button type="button" data-account-switch-open onClick={() => setPicking(true)}
+        <button data-agx-write type="button" data-account-switch-open onClick={() => setPicking(true)}
           style={{ ...dialogButtonStyle('secondary', isMobile), width: '100%', marginTop: 8, gap: 8 }}>
           <Users size={15} />{pt ? 'Trocar de conta nesta sessão' : 'Switch account in this session'}
         </button>
@@ -321,7 +321,7 @@ function InlinePicker({ sessionId, info, lang, onCancel, onSwitched }: { session
       <SwitchExtras flow={flow} lang={lang} />
       <DialogActions>
         <button type="button" onClick={onCancel} disabled={flow.busy} style={dialogButtonStyle('secondary', isMobile, flow.busy)}>{pt ? 'Cancelar' : 'Cancel'}</button>
-        <button type="button" data-account-switch-confirm onClick={() => { void flow.confirm() }} disabled={flow.busy || !flow.chosen}
+        <button data-agx-write type="button" data-account-switch-confirm onClick={() => { void flow.confirm() }} disabled={flow.busy || !flow.chosen}
           style={dialogButtonStyle('primary', isMobile, flow.busy || !flow.chosen)}>{flow.confirmLabel}</button>
       </DialogActions>
     </div>
@@ -358,7 +358,7 @@ export function AccountLimitBand({ sessionId, lang, onSwitched }: { sessionId: s
                 : [info?.current?.label, resetPhrase(info?.limit?.resetsAt, pt)].filter(Boolean).join(' · ') || (pt ? 'Escolha a conta e o assistente para continuar.' : 'Choose the account and assistant to carry on.')}</span>
             </div>
             <div className="handoff-actions">
-              {!only && <button type="button" className="primary" onClick={() => setOpen(true)}>{pt ? 'Continuar na outra conta' : 'Continue on the other account'}</button>}
+              {!only && <button data-agx-write type="button" className="primary" onClick={() => setOpen(true)}>{pt ? 'Continuar na outra conta' : 'Continue on the other account'}</button>}
               <button type="button" className="icon" aria-label={pt ? 'Dispensar' : 'Dismiss'} onClick={() => setDismissed(key)}><X size={16} /></button>
             </div>
           </div>
@@ -416,11 +416,11 @@ export function AccountLoginBand({ sessionId, lang, onSwitched }: { sessionId: s
             </div>
             <div className="handoff-actions">
               {bar.kind === 'blocked' && <>
-                {bar.auth.relogin && <button type="button" className="primary" data-account-relogin onClick={() => setRelogin({ accountId: bar.auth.accountId, who, ...(bar.auth.pending ? { pending: bar.auth.pending } : {}) })}>{t.relogin}</button>}
-                {canSwitch(info ?? null) && <button type="button" data-account-login-switch onClick={() => setSwitching(true)}>{t.switch}</button>}
+                {bar.auth.relogin && <button data-agx-write type="button" className="primary" data-account-relogin onClick={() => setRelogin({ accountId: bar.auth.accountId, who, ...(bar.auth.pending ? { pending: bar.auth.pending } : {}) })}>{t.relogin}</button>}
+                {canSwitch(info ?? null) && <button data-agx-write type="button" data-account-login-switch onClick={() => setSwitching(true)}>{t.switch}</button>}
               </>}
               {bar.kind === 'renewed' && <>
-                <button type="button" className="primary" data-account-resend disabled={resending} onClick={() => { void resend(bar.pending) }}>{resending ? t.resending : t.resend}</button>
+                <button data-agx-write type="button" className="primary" data-account-resend disabled={resending} onClick={() => { void resend(bar.pending) }}>{resending ? t.resending : t.resend}</button>
                 <button type="button" onClick={() => setRenewed(null)}>{t.notNow}</button>
               </>}
             </div>

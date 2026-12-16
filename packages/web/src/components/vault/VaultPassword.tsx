@@ -109,7 +109,7 @@ export function VaultPasswordSetup({ lang, busy, onSubmit, error, howOpen, befor
       <PasswordHint value={pw} lang={lang} rules="vault" />
       <VaultPasswordInput value={again} onChange={setAgain} label={vt('wiz_pw_again', lang)} lang={lang} autoComplete="new-password" invalid={again.length > 0 && !matches} />
       {again.length > 0 && !matches && <div role="status" style={{ fontSize: 12, color: 'var(--accent-orange, #f59e0b)', margin: '-4px 0 10px' }}>{vt('wiz_pw_mismatch', lang)}</div>}
-      <button type="button" onClick={generate}
+      <button data-agx-write type="button" onClick={generate}
         style={{ ...primaryBtn, width: 'auto', color: 'var(--text-primary)', borderColor: 'var(--border)', background: 'transparent', display: 'inline-flex', alignItems: 'center', gap: 6, marginBottom: 10, minHeight: isMobile ? 44 : undefined }}>
         <Shuffle size={14} /> {vt('wiz_pw_generate', lang)}
       </button>
@@ -127,7 +127,7 @@ export function VaultPasswordSetup({ lang, busy, onSubmit, error, howOpen, befor
       )}
       <PasswordProtectedHow lang={lang} defaultOpen={howOpen} />
       {error && <Err text={error} />}
-      <button type="submit" disabled={!ready} style={{ ...primaryBtn, minHeight: isMobile ? 44 : undefined, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+      <button data-agx-write type="submit" disabled={!ready} style={{ ...primaryBtn, minHeight: isMobile ? 44 : undefined, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
         <KeyRound size={14} /> {vt('wiz_pw_go', lang)}
       </button>
     </form>
@@ -173,7 +173,7 @@ export function VaultPasswordPrompt({ lang, enabled }: { lang: Lang; enabled: bo
         <div style={{ fontSize: 11.5, color: 'var(--text-tertiary)', marginBottom: 10 }}>{vt('pw_forgot', lang)}</div>
         <div style={{ display: 'flex', gap: 8 }}>
           <button type="button" onClick={() => close(null)} style={{ ...primaryBtn, color: 'var(--text-secondary)', borderColor: 'var(--border)', background: 'transparent', minHeight: isMobile ? 44 : undefined }}>{vt('cancel', lang)}</button>
-          <button type="submit" disabled={!pw} style={{ ...primaryBtn, minHeight: isMobile ? 44 : undefined }}>{vt('pw_prompt_go', lang)}</button>
+          <button data-agx-write type="submit" disabled={!pw} style={{ ...primaryBtn, minHeight: isMobile ? 44 : undefined }}>{vt('pw_prompt_go', lang)}</button>
         </div>
       </form>
     </div>

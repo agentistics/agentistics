@@ -13,7 +13,7 @@ import { banners, bytesText, newComputers, OS_LABEL, planName, retentionText, ty
 export function Banner({ kind, tone, icon, title, text, actions }: {
   /** `machine`: the hosted Cloud's own state of the person's machine (cloudSlot.PageBanner). */
   kind: CloudBannerKind | 'machine'; tone: string; icon: ReactNode; title: string; text: string
-  actions: { label: string; onClick?: () => void; href?: string; primary?: boolean }[]
+  actions: { write?: boolean; label: string; onClick?: () => void; href?: string; primary?: boolean }[]
 }) {
   const isMobile = useIsMobile()
   return (
@@ -39,7 +39,7 @@ export function Banner({ kind, tone, icon, title, text, actions }: {
             } as const
             return a.href
               ? <a key={a.label} href={a.href} target="_blank" rel="noreferrer noopener" style={style}>{a.label}</a>
-              : <button key={a.label} type="button" onClick={a.onClick} style={style}>{a.label}</button>
+              : <button data-agx-write={a.write ? true : undefined} key={a.label} type="button" onClick={a.onClick} style={style}>{a.label}</button>
           })}
         </div>
       )}
@@ -69,13 +69,13 @@ export function CloudBanners({ lang }: { lang: 'pt' | 'en' }) {
             text={pt ? 'Falta uma coisa: anote suas 24 palavras de recuperação. Sem elas, se você perder este computador, ninguém abre esses backups — nem nós.' : 'One thing left: write down your 24 recovery words. Without them, if you lose this computer, nobody can open these backups — not even us.'}
             actions={[
               { label: pt ? 'Mostrar palavras' : 'Show words', onClick: () => openCloudDialog('words'), primary: true },
-              { label: pt ? 'Lembrar depois' : 'Remind me later', onClick: () => cloudNoticesStore.set({ ...notices, wordsLater: { at: Date.now(), toastAt: status.key?.wordsToastAt ?? null } }) },
+              { label: pt ? 'Lembrar depois' : 'Remind me later', write: true, onClick: () => cloudNoticesStore.set({ ...notices, wordsLater: { at: Date.now(), toastAt: status.key?.wordsToastAt ?? null } }) },
             ]} />
         case 'key':
           return <Banner key={kind} kind={kind} tone="#f59e0b" icon={<KeyRound size={16} />}
             title={pt ? 'Falta abrir sua chave de backup neste computador.' : 'Unlock your backup key on this computer.'}
             text={pt ? 'Seus backups ficam cifrados com uma chave que só você tem. Até abrir, os backups daqui ficam só no disco.' : 'Your backups are encrypted with a key only you have. Until you unlock it, backups from here stay on this disk only.'}
-            actions={[{ label: pt ? 'Usar minhas 24 palavras' : 'Use my 24 words', onClick: () => openCloudDialog('recover'), primary: true }]} />
+            actions={[{ label: pt ? 'Usar minhas 24 palavras' : 'Use my 24 words', write: true, onClick: () => openCloudDialog('recover'), primary: true }]} />
         case 'full':
           return <Banner key={kind} kind={kind} tone="#ef4444" icon={<AlertTriangle size={16} />}
             title={pt ? 'Sua Cloud está cheia' : 'Your Cloud is full'}
@@ -89,12 +89,12 @@ export function CloudBanners({ lang }: { lang: 'pt' | 'en' }) {
             text={pt
               ? `${plan ? `(plano ${planName(plan.id)}: ${retentionText(plan.id, lang)}). ` : ''}O GitHub parou de receber backups novos; os que já estão em ${repo} continuam lá e você pode restaurá-los quando quiser. Se sair da Cloud, o GitHub volta a ser usado.`
               : `${plan ? `(${planName(plan.id)} plan: ${retentionText(plan.id, lang)}). ` : ''}GitHub no longer receives new backups; the ones already in ${repo} stay there and you can restore them anytime. If you sign out of Cloud, GitHub is used again.`}
-            actions={[{ label: pt ? 'Entendi' : 'Got it', onClick: () => cloudNoticesStore.set({ ...notices, migrationClosed: true }) }]} />
+            actions={[{ label: pt ? 'Entendi' : 'Got it', write: true, onClick: () => cloudNoticesStore.set({ ...notices, migrationClosed: true }) }]} />
         case 'left':
           return <Banner key={kind} kind={kind} tone="#f59e0b" icon={<AlertTriangle size={16} />}
             title={pt ? 'Este computador saiu da Cloud.' : 'This computer is no longer connected to Cloud.'}
             text={next}
-            actions={[{ label: pt ? 'Entrar de novo' : 'Sign in again', onClick: () => void startSignIn(), primary: true }]} />
+            actions={[{ label: pt ? 'Entrar de novo' : 'Sign in again', write: true, onClick: () => void startSignIn(), primary: true }]} />
         case 'newpc': {
           const fresh = newComputers(status, notices)
           const c = fresh[0]!
@@ -104,7 +104,7 @@ export function CloudBanners({ lang }: { lang: 'pt' | 'en' }) {
             text={pt ? 'Não foi você? Remova em Configurações → Cloud → Computadores.' : "Wasn't you? Remove it in Settings → Cloud → Computers."}
             actions={[
               { label: pt ? 'Ver computadores' : 'See computers', onClick: () => navigate('/settings/cloud') },
-              { label: pt ? 'Foi eu' : 'That was me', onClick: () => cloudNoticesStore.set({ ...notices, seenComputers: [...(notices.seenComputers ?? []), c.id] }) },
+              { label: pt ? 'Foi eu' : 'That was me', write: true, onClick: () => cloudNoticesStore.set({ ...notices, seenComputers: [...(notices.seenComputers ?? []), c.id] }) },
             ]} />
         }
       }

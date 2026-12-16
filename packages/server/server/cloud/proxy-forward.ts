@@ -6,7 +6,7 @@
  */
 import { PATHS } from '@agentistics/contract'
 import { createProof } from './dpop'
-import { CappedBodyError, readCappedBytes, readCappedObjectOrEmpty, SMALL_BODY_MAX } from './capped-body'
+import { CappedBodyError, cloudFetch, readCappedBytes, readCappedObjectOrEmpty, SMALL_BODY_MAX } from './capped-body'
 import { MachineClient, PairingRequiredError, type CloudFetch } from './client'
 import { loadCredential, onCredentialChange, type SealedStore, type StoredCredential } from './identity'
 import {
@@ -48,7 +48,7 @@ interface Session {
 
 export function createProxyForwarder(deps: ProxyForwarderDeps): ProxyForwarder {
   const now = deps.now ?? Date.now
-  const fetchImpl: CloudFetch = deps.fetch ?? ((req) => fetch(req))
+  const fetchImpl: CloudFetch = deps.fetch ?? cloudFetch
   let session: (Session & { key: string }) | null = null
   // A sign-out or a new pairing ends everything held for the old one.
   onCredentialChange(() => { session = null })

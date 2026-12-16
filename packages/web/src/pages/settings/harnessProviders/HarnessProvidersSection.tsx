@@ -172,23 +172,23 @@ export default function HarnessProvidersSection({ lang, fallback }: { lang: Lang
       {isOpen && <div data-hp-detail style={{ borderTop: '1px solid var(--border-subtle)', padding: '12px 14px', display: 'grid', gridTemplateColumns: mobile ? 'minmax(0,1fr)' : 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14 }}>
         {kv(t.access, <>{accessLine(c, pt)}<div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
           {c.protectable
-            ? <button type="button" data-hp-protect style={small('primary')} title={t.protectNote} onClick={() => { void protect(c) }}>{t.protect}</button>
-            : c.storage !== 'oauth' && <button type="button" data-hp-change-key style={small('secondary')} onClick={() => { void changeKey(c) }}>{t.changeKey}</button>}
+            ? <button data-agx-write type="button" data-hp-protect style={small('primary')} title={t.protectNote} onClick={() => { void protect(c) }}>{t.protect}</button>
+            : c.storage !== 'oauth' && <button data-agx-write type="button" data-hp-change-key style={small('secondary')} onClick={() => { void changeKey(c) }}>{t.changeKey}</button>}
         </div></>)}
         {kv(t.defaultModel, <>{knownIn.filter(h => c.useIn[h]).map(h => <div key={h}>{harnessName(h)}: {c.models[h]?.default ?? '—'}</div>)}
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
-            <button type="button" data-hp-choose-models style={small('secondary')} onClick={() => setModelsOf({ c, h: primaryH })}>{t.chooseModels(enabledCount(primaryH), total)}</button>
+            <button data-agx-write type="button" data-hp-choose-models style={small('secondary')} onClick={() => setModelsOf({ c, h: primaryH })}>{t.chooseModels(enabledCount(primaryH), total)}</button>
           </div></>)}
         {kv(t.lastTest, <><span style={{ display: 'inline-flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}><Pill tone={pill.tone}>{pill.tone === 'ok' ? `✓ ${pill.text}` : pill.text}</Pill>
           {c.lastTest && <span>{ago(c.lastTest.at, now, pt)}{c.lastTest.latencyMs != null ? ` · ${c.lastTest.latencyMs} ms` : ''}</span>}</span>
           {c.lastTest?.state === 'refused' && <div style={{ fontSize: 12, color: 'var(--text-tertiary)', marginTop: 4 }}>{t.badNote}</div>}
           {c.lastTest?.state === 'unknown' && <div style={{ fontSize: 12, color: 'var(--text-tertiary)', marginTop: 4 }}>{t.netNote}</div>}
-          <div style={{ marginTop: 6 }}><button type="button" data-hp-test-now style={small('secondary', testing === c.id)} disabled={testing === c.id} onClick={() => { void test(c) }}>{testing === c.id ? t.testing : t.testNow}</button></div></>)}
+          <div style={{ marginTop: 6 }}><button data-agx-write type="button" data-hp-test-now style={small('secondary', testing === c.id)} disabled={testing === c.id} onClick={() => { void test(c) }}>{testing === c.id ? t.testing : t.testNow}</button></div></>)}
         {kv(t.terminal, <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
           <Toggle on={HP_HARNESSES.some(h => c.terminal[h])} label={`${t.useOutside}. ${t.terminalWarn}`} targetSize={mobile ? 44 : undefined} disabled={c.storage === 'oauth'} onToggle={() => { void changeKey(c, !HP_HARNESSES.some(h => c.terminal[h])) }} />
           <span data-hp-outside>{t.useOutside}<br /><span style={{ fontSize: 11.5, color: 'var(--text-tertiary)' }}>{t.terminalWarn}</span></span></div>)}
         <div style={{ gridColumn: '1 / -1', display: 'flex', justifyContent: 'flex-end' }}>
-          <button type="button" data-hp-remove style={{ ...small('secondary'), color: 'var(--accent-red)' }} onClick={() => setRemoving(c)}>{t.remove}</button>
+          <button data-agx-write type="button" data-hp-remove style={{ ...small('secondary'), color: 'var(--accent-red)' }} onClick={() => setRemoving(c)}>{t.remove}</button>
         </div>
       </div>}
     </div>
@@ -197,7 +197,7 @@ export default function HarnessProvidersSection({ lang, fallback }: { lang: Lang
   return <div data-harness-providers style={{ marginTop: 14 }}>
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', margin: '14px 0 6px' }}>
       <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)' }}>{t.section}</span>
-      <button type="button" data-hp-connect-open style={small('primary')} onClick={() => { setNote(null); setConnect({ harness: available[0] ?? 'opencode' }) }}><Plus size={14} aria-hidden />{t.connect}</button>
+      <button data-agx-write type="button" data-hp-connect-open style={small('primary')} onClick={() => { setNote(null); setConnect({ harness: available[0] ?? 'opencode' }) }}><Plus size={14} aria-hidden />{t.connect}</button>
     </div>
     {status.harnesses.filter(h => !h.available && h.sentence).map(h => <MetricNote key={h.harness}>{harnessName(h.harness)}: {sentenceOf(h.sentence, lang, '')}</MetricNote>)}
     {conns.length === 0 && <MetricNote>{t.none}</MetricNote>}
@@ -213,7 +213,7 @@ export default function HarnessProvidersSection({ lang, fallback }: { lang: Lang
             <div style={{ fontSize: 14, fontWeight: 600 }}>{harnessName(h)}</div>
             <div style={{ fontSize: 12, color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d ? `${d.conn.name} · ${d.model}` : t.noDefault}</div>
           </div>
-          <button type="button" data-hp-default-open={h} style={small('secondary')} onClick={() => setDefaultOf(h)}>{t.change}</button>
+          <button data-agx-write type="button" data-hp-default-open={h} style={small('secondary')} onClick={() => setDefaultOf(h)}>{t.change}</button>
         </div>
       })}
     </>}

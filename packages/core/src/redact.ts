@@ -447,6 +447,30 @@ export function containsSecret(text: string): boolean {
   return typeof text === 'string' && text !== '' && redactSecrets(text) !== text
 }
 
+/**
+ * A local-only view for composers and other input surfaces that need to warn before delivery.
+ * `redacted` is deliberately the only derived text exposed: callers never receive the matched
+ * credential, so a warning cannot accidentally echo it into telemetry, a title or the DOM.
+ * The redactor remains the single source of truth for provider keys, PEM blocks and assignments.
+ */
+export interface SecretDetection {
+  detected: boolean
+  /** Safe replacement text, suitable for the explicit "remove it" action. */
+  redacted: string
+  /** Number of replacement markers introduced by the scan (zero for a clean value). */
+  count: number
+}
+
+export function detectSecrets(text: string): SecretDetection {
+  if (typeof text !== 'string' || text === '') return { detected: false, redacted: '', count: 0 }
+  const redacted = redactSecrets(text)
+  if (redacted === text) return { detected: false, redacted: text, count: 0 }
+  // A user may already have written [REDACTED]; count only markers introduced by this pass.
+  const before = (text.match(/\[REDACTED\]/g) ?? []).length
+  const after = (redacted.match(/\[REDACTED\]/g) ?? []).length
+  return { detected: true, redacted, count: Math.max(1, after - before) }
+}
+
 /** What an installer's output carries beyond `redactSecrets`: signed download URLs, short `sk-` keys. */
 export function redactSignedUrls(text: string): string {
   return text

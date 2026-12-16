@@ -37,6 +37,7 @@ import { PATHS } from '@agentistics/contract'
 import { broadcastNotification } from '../sse'
 import { readRegistry } from '../sessions/registry'
 import { onCredentialChange } from '../cloud/identity'
+import { readCappedJson } from '../cloud/capped-body'
 import { AuditOutbox, bareRef, type AuditSeam, type Refusal } from '../cloud/audit-outbox'
 import { onVaultLock, runDir, vaultAudit, vaultConfirmEachUse } from './service'
 import { grantMarkerName } from './hook-rewrite'
@@ -57,6 +58,8 @@ export type GrantFail =
   | { ok: false; code: 'grant-env-clash'; env: string; names: [string, string] }
 /** Does `ref` (as typed) name this personal grant ref — its short form or its `me.` alias? */
 const namesRef = (r: GrantRef, ref: string): boolean => r.ref === ref || (r.alias !== undefined && r.alias === ref)
+/** Most bytes read from a Cloud vault answer (names list, use delivery, refusal): a sealed value is small. Over it the call fails closed and nothing is parsed. */
+export const VAULT_REPLY_MAX = 256 * 1024
 /** The Cloud's grant id (contract 1.17 `VaultUseRequest.grantId`). */
 export const CLOUD_GRANT_ID = /^vgr_[0-9a-f]{32}$/
 
@@ -1004,7 +1007,7 @@ export function machineVaultCloud(deps: { fetch?: (req: Request) => Promise<Resp
       if (!p) return { ok: true, state: 'unpaired', keys: [] }
       try {
         const res = await p.client.request(VAULT_NAMES_PATH)
-        const body: unknown = res.status === 200 ? await res.json().catch(() => null) : null
+        const body: unknown = res.status === 200 ? await readCappedJson(res, VAULT_REPLY_MAX) ?? null : null
         const out = namesFromResponse(res.status, body)
         if (out.ok && out.state === 'cloud') void audit.noteNames(out.keys)
         // M.3: where the person's own Cloud session does what a machine may not (create, release, grant).
@@ -1030,11 +1033,11 @@ export function machineVaultCloud(deps: { fetch?: (req: Request) => Promise<Resp
       }
       try {
         if (res.status !== 200) {
-          const refusal = await res.json().catch(() => null) as { error?: unknown } | null
+          const refusal = (await readCappedJson(res, VAULT_REPLY_MAX).catch(() => null)) as { error?: unknown } | null
           const code = useRefusalOf(res.status, refusal?.error)
           return { ok: false, code, ...(res.status === 429 || res.status >= 500 ? { offline: true } : {}) }
         }
-        const body: unknown = await res.json().catch(() => null)
+        const body: unknown = (await readCappedJson(res, VAULT_REPLY_MAX)) ?? null
         const identity = await p.identity()
         // The binding is REBUILT: the workspace and machine are the pairing's, the session and ids are what was asked.
         const opened = openVaultDelivery(body, { workspaceId: p.credential.workspaceId, machineId: p.credential.machineId, sessionId: ask.sessionId, grantId: ask.grantId, keyId: ask.keyId }, x25519PrivateFromPkcs8(identity.envelope.privateKey), now())

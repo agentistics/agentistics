@@ -79,7 +79,7 @@ function ColorPicker({ color, onPick, lang }: { color: string; onPick: (c: strin
       {SWATCHES.map(c => {
         const selected = color.toLowerCase() === c.toLowerCase()
         return (
-          <button
+          <button data-agx-write
             key={c}
             type="button"
             aria-label={c}
@@ -112,7 +112,7 @@ function ColorPicker({ color, onPick, lang }: { color: string; onPick: (c: strin
           width: 20, height: 20, borderRadius: '50%', display: 'block',
           background: 'conic-gradient(#ef4444, #f59e0b, #84cc16, #22c55e, #06b6d4, #3b82f6, #a855f7, #ec4899, #ef4444)',
         }} />
-        <input
+        <input data-agx-write
           type="color" value={color} onChange={e => onPick(e.target.value)}
           style={{ position: 'absolute', inset: 0, opacity: 0, cursor: 'pointer' }}
         />
@@ -182,7 +182,7 @@ function StatusRow({
     }} draggable onDragStart={onDragStart} onDragOver={e => e.preventDefault()} onDrop={onDrop}>
       <span aria-label={lang === 'pt' ? 'Reordenar' : 'Reorder'} style={{ color: 'var(--text-tertiary)', cursor: 'grab', display: 'flex' }}><GripVertical size={15} /></span>
       <div style={{ position: 'relative' }}>
-        <button
+        <button data-agx-write
           type="button"
           onClick={() => setPickingColor(v => !v)}
           title={lang === 'pt' ? 'Cor' : 'Colour'}
@@ -212,7 +212,7 @@ function StatusRow({
           </div>
         )}
       </div>
-      <input
+      <input data-agx-write
         value={label}
         onChange={e => setLabel(e.target.value)}
         onBlur={save}
@@ -221,7 +221,7 @@ function StatusRow({
         disabled={busy}
       />
       {dirty && !busy && (
-        <button
+        <button data-agx-write
           type="button" onClick={() => void save()} title={lang === 'pt' ? 'Salvar' : 'Save'}
           className="ag-tap-icon"
           style={{
@@ -242,7 +242,7 @@ function StatusRow({
       {!row.protected && (
         confirmDelete ? (
           <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
-            <button
+            <button data-agx-write
               type="button" onClick={() => void (async () => {
                 setBusy(true)
                 const out = await api.remove(row.id)
@@ -259,7 +259,7 @@ function StatusRow({
             >{lang === 'pt' ? 'Cancelar' : 'Cancel'}</button>
           </div>
         ) : (
-          <button
+          <button data-agx-write
             type="button"
             onClick={() => setConfirmDelete(true)}
             disabled={refusal !== null}
@@ -428,7 +428,7 @@ export function ManageStatusesModal({ lang, onClose, kind = 'status' }: ManageSt
           </span>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             <div style={{ position: 'relative' }}>
-              <button
+              <button data-agx-write
                 type="button"
                 onClick={() => setPickingNewColor(v => !v)}
                 title={lang === 'pt' ? 'Cor' : 'Colour'}
@@ -454,7 +454,7 @@ export function ManageStatusesModal({ lang, onClose, kind = 'status' }: ManageSt
               placeholder={tab === 'type' ? T.placeholder : lang === 'pt' ? 'ex.: Aguardando cliente' : 'e.g. Waiting on client'}
               style={{ ...field(isMobile), flex: 1, minWidth: 0 }}
             />
-            <button
+            <button data-agx-write
               type="button"
               onClick={() => void onCreate()}
               disabled={!newLabel.trim() || creating}

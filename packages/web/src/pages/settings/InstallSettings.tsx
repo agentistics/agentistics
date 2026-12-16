@@ -79,7 +79,7 @@ export default function InstallSettings() {
               {pt ? 'Desinstalar' : 'Uninstall'}
             </button>
           ) : (
-            <button
+            <button data-agx-write
               onClick={async () => {
                 if (!pwaPrompt) return
                 try {

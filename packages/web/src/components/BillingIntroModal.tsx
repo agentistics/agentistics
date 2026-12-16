@@ -111,7 +111,7 @@ export function BillingIntroModal({ open, mode, gaps, lang, onClose, onNeverShow
             {pt ? 'Cadastrar agora' : 'Register now'}
           </button>
           {mode === 'intro' && onNeverShowAgain && (
-            <button
+            <button data-agx-write
               onClick={onNeverShowAgain}
               style={{
                 flex: '1 1 160px', minHeight: 40, padding: '10px 14px', borderRadius: 'var(--radius-md)',

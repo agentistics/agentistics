@@ -13,7 +13,7 @@ import {
 } from '@agentistics/contract'
 import { createProof } from './dpop'
 import { newPkce } from './loopback'
-import { readCappedObjectOrEmpty, SMALL_BODY_MAX } from './capped-body'
+import { cloudFetch, readCappedObjectOrEmpty, SMALL_BODY_MAX } from './capped-body'
 import { SAFE_URL } from './login-env'
 import {
   loadCredential, loadOrCreateIdentity, removeCredential, saveCredential,
@@ -119,7 +119,7 @@ export class MachineClient {
       now?: () => number
     },
   ) {
-    this.fetchImpl = opts.fetch ?? ((req) => fetch(req))
+    this.fetchImpl = opts.fetch ?? cloudFetch
     this.now = opts.now ?? Date.now
   }
 
@@ -129,7 +129,9 @@ export class MachineClient {
   }
 
   private send(url: string, init: RequestInit): Promise<Response> {
-    return this.fetchImpl(new Request(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) }))
+    const headers = new Headers(init.headers)
+    headers.set('accept-encoding', 'identity') // a compressed reply is refused by the reader; never ask for one
+    return this.fetchImpl(new Request(url, { ...init, headers, redirect: 'error', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) }))
   }
 
   private async post(base: string, path: string, form: Record<string, string>): Promise<{ status: number; body: Body }> {

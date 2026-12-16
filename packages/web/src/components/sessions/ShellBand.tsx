@@ -1028,7 +1028,7 @@ export function ShellBand({
             whose one outcome is a refusal is worse than none. */}
         {shellCapable && (
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
-            <button
+            <button data-agx-write
               type="button"
               onClick={() => { void enableNow() }}
               disabled={enabling !== null}
@@ -1041,7 +1041,7 @@ export function ShellBand({
             >
               {enabling === 'now' ? t.enableNowBusy : t.enableNow}
             </button>
-            <button
+            <button data-agx-write
               type="button"
               onClick={() => { void enablePermanently() }}
               disabled={enabling !== null}
@@ -1135,7 +1135,7 @@ export function ShellBand({
       {/* A refusal is a DEAD STOP by design — the band never retries a "no" on its own — so the way
           forward has to be on screen. Without it a refused band is a sentence and nothing else. */}
       {band.phase === 'refused' && !atCap(band.reason) && (
-        <button
+        <button data-agx-write
           onClick={() => dispatch({ type: 'retry' })}
           style={{
             display: 'inline-flex', alignItems: 'center', gap: 4, marginLeft: 8,
@@ -1180,7 +1180,7 @@ export function ShellBand({
               overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
             }}>{row.short}{row.where ? ` · ${row.where}` : ''}</div>
           </div>
-          <button className="ag-tap-icon"
+          <button data-agx-write className="ag-tap-icon"
             onClick={() => { void closeOther(row.id) }}
             title={t.endThis}
             aria-label={`${t.endThis} — ${row.title}`}
@@ -1210,7 +1210,7 @@ export function ShellBand({
       {stripEntries(clipboardReadable).map(entry => {
         const armed = entry.kind === 'modifier' && ctrlArmed
         return (
-          <button
+          <button data-agx-write
             key={entry.id}
             onClick={() => pressStrip(entry.id)}
             aria-pressed={entry.kind === 'modifier' ? ctrlArmed : undefined}
@@ -1252,7 +1252,7 @@ export function ShellBand({
                 gap: 10, fontSize: 12, color: 'var(--text-secondary)', textAlign: 'center', padding: 16,
               }}>
                 <span>{lang === 'pt' ? 'Este shell foi encerrado.' : 'This shell has ended.'}</span>
-                <button
+                <button data-agx-write
                   type="button"
                   onClick={() => dispatch({ type: 'retry' })}
                   style={{
@@ -1330,7 +1330,7 @@ export function ShellBand({
             <ShellCloseStatus sessionId={sessionId} lang={lang} />
           </div>
           {shell && target === 'shell' && (
-            <button
+            <button data-agx-write
               type="button"
               onClick={() => { void close() }}
               disabled={closing}

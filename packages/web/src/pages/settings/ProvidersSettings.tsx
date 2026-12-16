@@ -383,12 +383,12 @@ function ProvidersSettingsBody() {
                     <td style={td}>{entry.storedAt ? new Date(entry.storedAt).toLocaleString() : '—'}</td>
                     <td style={td}>
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                        <button style={{ ...ghostBtn, padding: '4px 8px' }} title={pt ? 'Configurar' : 'Configure'} onClick={() => openConfigure(entry, true)}>
+                        <button data-agx-write style={{ ...ghostBtn, padding: '4px 8px' }} title={pt ? 'Configurar' : 'Configure'} onClick={() => openConfigure(entry, true)}>
                           <Pencil size={12} />
                         </button>
                         {entry.state === 'present' && (
                           <>
-                            <button
+                            <button data-agx-write
                               style={{ ...ghostBtn, padding: '4px 8px', cursor: t?.loading ? 'not-allowed' : 'pointer', opacity: t?.loading ? 0.5 : 1 }}
                               title={pt ? 'Testar conexão' : 'Test connection'}
                               disabled={t?.loading}
@@ -399,7 +399,7 @@ function ProvidersSettingsBody() {
                             <button style={{ ...ghostBtn, padding: '4px 8px' }} title={pt ? 'Modelos' : 'Models'} onClick={() => void openModels(entry)}>
                               <Cpu size={12} />
                             </button>
-                            <button style={{ ...ghostBtn, padding: '4px 8px', color: '#ef4444' }} title={pt ? 'Remover' : 'Remove'} onClick={() => setRemoveTarget(entry)}>
+                            <button data-agx-write style={{ ...ghostBtn, padding: '4px 8px', color: '#ef4444' }} title={pt ? 'Remover' : 'Remove'} onClick={() => setRemoveTarget(entry)}>
                               <Trash2 size={12} />
                             </button>
                           </>
@@ -429,7 +429,7 @@ function ProvidersSettingsBody() {
             <button type="button" style={ghostBtn} onClick={closeConfigure} disabled={saving}>
               {pt ? 'Cancelar' : 'Cancel'}
             </button>
-            <button
+            <button data-agx-write
               type="button"
               style={{ ...primaryBtn, opacity: saving ? 0.6 : 1, cursor: saving ? 'not-allowed' : 'pointer' }}
               onClick={() => void submitConfigure()}
@@ -446,7 +446,7 @@ function ProvidersSettingsBody() {
           <>
             <div>
               <div style={fieldLabel}>{pt ? 'Provedor' : 'Provider'}</div>
-              <Select
+              <Select write
                 value={configuring.id}
                 onChange={switchConfigureTarget}
                 disabled={lockType}
@@ -501,7 +501,7 @@ function ProvidersSettingsBody() {
             </div>
 
             {configuring.keyOptional && (
-              <Checkbox
+              <Checkbox write
                 checked={noKeyDraft}
                 onChange={setNoKeyDraft}
                 label={pt ? 'Sem chave (endpoint local, ex.: Ollama)' : 'No key (local endpoint, e.g. Ollama)'}
@@ -706,12 +706,12 @@ function ProviderCard({ entry, pt, test, onConfigure, onTest, onModels, onRemove
       ]}
       actions={
         <>
-          <RecordCardAction label={pt ? 'Configurar' : 'Configure'} onClick={onConfigure}>
+          <RecordCardAction write label={pt ? 'Configurar' : 'Configure'} onClick={onConfigure}>
             <Pencil size={14} /> {pt ? 'Configurar' : 'Configure'}
           </RecordCardAction>
           {entry.state === 'present' && (
             <>
-              <RecordCardAction label={pt ? 'Testar conexão' : 'Test connection'} disabled={test?.loading} onClick={onTest}>
+              <RecordCardAction write label={pt ? 'Testar conexão' : 'Test connection'} disabled={test?.loading} onClick={onTest}>
                 {test?.loading
                   ? <><AgentisticsLoader size={14} /> {pt ? 'Testando…' : 'Testing…'}</>
                   : <><Beaker size={14} /> {pt ? 'Testar' : 'Test'}</>}
@@ -719,7 +719,7 @@ function ProviderCard({ entry, pt, test, onConfigure, onTest, onModels, onRemove
               <RecordCardAction label={pt ? 'Modelos' : 'Models'} onClick={onModels}>
                 <Cpu size={14} /> {pt ? 'Modelos' : 'Models'}
               </RecordCardAction>
-              <RecordCardAction label={pt ? 'Remover' : 'Remove'} danger onClick={onRemove}>
+              <RecordCardAction write label={pt ? 'Remover' : 'Remove'} danger onClick={onRemove}>
                 <Trash2 size={14} /> {pt ? 'Remover' : 'Remove'}
               </RecordCardAction>
             </>

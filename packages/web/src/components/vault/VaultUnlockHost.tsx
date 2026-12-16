@@ -82,7 +82,7 @@ export function VaultUnlockHost({ lang, isMobile, enabled }: { lang: 'en' | 'pt'
           <div style={c} onClick={e => e.stopPropagation()}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
               <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-primary)', flex: 1 }}>{title}</div>
-              <button type="button" className="ag-tap-icon" aria-label={lang === 'pt' ? 'Fechar' : 'Close'} onClick={() => answer(false)}
+              <button data-agx-write type="button" className="ag-tap-icon" aria-label={lang === 'pt' ? 'Fechar' : 'Close'} onClick={() => answer(false)}
                 style={{ background: 'transparent', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer', padding: 6 }}><X size={18} /></button>
             </div>
             <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.6, marginBottom: 14 }}>{why}</div>

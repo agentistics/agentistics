@@ -146,7 +146,7 @@ export function TaskFiles({ files, onUpload, onRemove, lang = 'en' }: {
         </div>
         <label style={{ ...button(isMobile), cursor: 'pointer' }}>
           <Paperclip size={13} /> {pt ? 'Anexar' : 'Attach'}
-          <input
+          <input data-agx-write
             type="file" multiple style={{ display: 'none' }}
             onChange={e => { for (const f of Array.from(e.target.files ?? [])) void onUpload(f) }}
           />
@@ -192,7 +192,7 @@ export function TaskFiles({ files, onUpload, onRemove, lang = 'en' }: {
                     <a href={fileUrl(f.id)} download={f.name} style={{ color: 'var(--text-tertiary)', display: 'flex' }} title={pt ? 'Baixar' : 'Download'}>
                       <Download size={12} />
                     </a>
-                    <button
+                    <button data-agx-write
                       onClick={() => void onRemove(f.id)} title={pt ? 'Remover' : 'Remove'}
                       style={{ background: 'none', border: 'none', color: 'var(--text-tertiary)', cursor: 'pointer', display: 'flex' }}
                     ><Trash2 size={12} /></button>
@@ -227,7 +227,7 @@ export function TaskFiles({ files, onUpload, onRemove, lang = 'en' }: {
                 <a href={fileUrl(f.id)} download={f.name} style={{ color: 'var(--text-tertiary)', display: 'flex' }} title={pt ? 'Baixar' : 'Download'}>
                   <Download size={13} />
                 </a>
-                <button
+                <button data-agx-write
                   onClick={() => void onRemove(f.id)} title={pt ? 'Remover' : 'Remove'}
                   style={{ background: 'none', border: 'none', color: 'var(--text-tertiary)', cursor: 'pointer', display: 'flex' }}
                 ><Trash2 size={13} /></button>
