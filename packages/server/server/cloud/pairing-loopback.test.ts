@@ -4,7 +4,8 @@
 // listener's own, on 127.0.0.1 and an ephemeral port.
 import { beforeAll, describe, expect, test, setDefaultTimeout } from 'bun:test'
 
-// Real board stores, file locks and fsync: each test is tens-to-hundreds of ms alone and several times that on a loaded machine. A bound well above the quiet cost keeps the 5 s default from judging the machine instead of the code; a real hang still fails.
+// Real loopback HTTP, sealed credential stores and launcher subprocesses can take longer under load.
+// Allow scheduling headroom; the launcher's nominal polling budget is asserted separately below.
 setDefaultTimeout(30_000)
 import { createHash, createPublicKey, randomBytes, randomUUID, verify } from 'node:crypto'
 import { readFileSync } from 'node:fs'
@@ -286,6 +287,25 @@ describe('where login can work', () => {
 describe('handing the URL to a launcher', () => {
   const DESK: LoginEnv = { platform: 'linux', env: { DISPLAY: ':0' } }
   const exec = async (argv: string[]) => ({ ok: (await Bun.spawn(argv, { stdout: 'ignore', stderr: 'ignore' }).exited) === 0 })
+
+  test('the default launcher polling budget is 1.5 s without relying on wall time', () => {
+    const script = detachedLaunch(['sleep', '30'])[2]!
+    const iterations = Number(script.match(/i=0; while \[ "\$i" -lt (\d+) \]; do/)?.[1])
+    const intervalSeconds = Number(script.match(/sleep ([\d.]+); i=\$\(\(i\+1\)\); done; exit 0$/)?.[1])
+    expect(iterations).toBe(15)
+    expect(intervalSeconds).toBe(0.1)
+    expect(iterations * intervalSeconds * 1000).toBeLessThanOrEqual(1500)
+  })
+
+  test('the launcher polling iterations and interval can be injected', () => {
+    const argv = ['sleep', '30']
+    const custom = detachedLaunch(argv, { iterations: 3, intervalMs: 20 })
+    expect(custom).toEqual([
+      'sh', '-c',
+      detachedLaunch(argv)[2]!.replace('-lt 15', '-lt 3').replace('sleep 0.1;', 'sleep 0.02;'),
+      'sh', ...argv,
+    ])
+  })
 
   test('a launcher that fails or is missing is not ok; one still running after the wait is ok', async () => {
     expect((await exec(detachedLaunch(['false']))).ok).toBe(false)

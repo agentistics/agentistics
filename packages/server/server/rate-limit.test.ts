@@ -2,10 +2,7 @@
  * rate-limit.test.ts — the window/lockout math, driven by an explicit clock so nothing
  * depends on wall time.
  */
-import { describe, expect, it, setDefaultTimeout } from 'bun:test'
-
-// Real board stores, file locks and fsync: each test is tens-to-hundreds of ms alone and several times that on a loaded machine. A bound well above the quiet cost keeps the 5 s default from judging the machine instead of the code; a real hang still fails.
-setDefaultTimeout(30_000)
+import { describe, expect, it } from 'bun:test'
 import { __resetLogoCache, logoIsCached, rememberLogoMiss } from './logo-cache'
 import {
   evaluate,

@@ -69,10 +69,11 @@ export type LaunchRun = (argv: string[]) => Promise<{ ok: boolean }>
  * Starts a launcher from `sh` and answers within 1.5 s: a launcher that cannot work exits non-zero at once; one
  * that worked may keep running with the browser, so it is left alone (never killed) with its output discarded.
  * The URL travels as a positional argument, never as shell text.
+ * The polling budget is injectable for tests; production uses 15 waits of 100 ms.
  */
-export const detachedLaunch = (argv: string[]): string[] => [
+export const detachedLaunch = (argv: string[], { iterations = 15, intervalMs = 100 }: { iterations?: number; intervalMs?: number } = {}): string[] => [
   'sh', '-c',
-  '"$@" </dev/null >/dev/null 2>&1 & p=$!; i=0; while [ "$i" -lt 15 ]; do kill -0 "$p" 2>/dev/null || { wait "$p"; exit $?; }; sleep 0.1; i=$((i+1)); done; exit 0',
+  `"$@" </dev/null >/dev/null 2>&1 & p=$!; i=0; while [ "$i" -lt ${iterations} ]; do kill -0 "$p" 2>/dev/null || { wait "$p"; exit $?; }; sleep ${intervalMs / 1000}; i=$((i+1)); done; exit 0`,
   'sh', ...argv,
 ]
 
