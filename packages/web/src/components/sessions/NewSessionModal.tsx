@@ -97,6 +97,13 @@ function RunOnSession({ lang, machines, projectPicker, onBack, onClose }: {
   const pending = useRef(false)
   const [notice, setNotice] = useState('')
   const [link, setLink] = useState('')
+  const machineName = machines.find(m => m.id === machine)?.name
+  // No runner ceiling is advertised by the account directory today: offer at most Ask.
+  const effectiveMode = mode === 'plan' ? 'plan' : 'ask'
+  const modeNotice = effectiveMode === 'plan'
+    ? (pt ? 'Vai rodar em Planejar.' : 'It will run in Plan.')
+    : (pt ? `Vai rodar em Perguntar — o máximo que o ${machineName} aceita de longe.`
+      : `It will run in Ask — the most ${machineName} accepts remotely.`)
   const assistants = surfaceHarnesses(false).map(id => ({ id, label: HARNESS_LABELS[id], installed: true }))
   async function request() {
     if (!machine || !harness || !projectPicker.value || pending.current || link) return
@@ -107,7 +114,7 @@ function RunOnSession({ lang, machines, projectPicker, onBack, onClose }: {
       const response = await fetch('/api/cloud/run-intents', {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Agentistics-Request': '1' },
         body: JSON.stringify({ machine, harness, projectId: projectPicker.value.replace(/[^a-zA-Z0-9]/g, '-'),
-          mode: mode === 'default' ? 'ask' : mode === 'no-questions' ? 'bypass' : mode }),
+          mode: effectiveMode }),
       })
       const result = await response.json() as { ok?: boolean; sentence?: string; link?: string }
       setNotice(result.sentence ?? (pt ? 'Não foi possível criar o pedido.' : 'Could not create the request.'))
@@ -126,6 +133,7 @@ function RunOnSession({ lang, machines, projectPicker, onBack, onClose }: {
       </Button>
     </DialogActions>}>
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20, minWidth: 0 }}>
+      {machineName && <p>{modeNotice}</p>}
       {link ? <>
         <p role="status">{notice}</p>
         <a href={link} target="_blank" rel="noopener noreferrer" style={{ overflowWrap: 'anywhere' }}>
@@ -143,8 +151,8 @@ function RunOnSession({ lang, machines, projectPicker, onBack, onClose }: {
           <HarnessPicker lang={lang} harnesses={assistants} value={harness} onChange={setHarness} />
         </Field>
         <Field label={pt ? 'Projeto' : 'Project'}><ProjectPicker {...projectPicker} /></Field>
-        <Field label={pt ? 'Modo' : 'Mode'} hint={pt ? 'O computador escolhido aplica seu limite de permissões.' : 'The selected computer applies its permission limit.'}>
-          <ModePicker modes={['plan', 'default', 'accept-edits', 'no-questions']} value={mode} onChange={setMode} lang={lang} />
+        <Field label={pt ? 'Modo' : 'Mode'}>
+          <ModePicker modes={['plan', 'default']} value={mode} onChange={setMode} lang={lang} />
         </Field>
         {notice && <p role="status">{notice}</p>}
       </>}

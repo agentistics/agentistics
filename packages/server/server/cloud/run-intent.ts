@@ -1,8 +1,9 @@
 /** Local initiator. Only the encrypted body crosses the machine-authenticated Cloud door. */
 import { createCipheriv, randomBytes, randomUUID } from 'node:crypto'
 import { HARNESS_ORDER } from '@agentistics/core'
-import { MODE_LADDER, type LadderMode } from './tunnel/remote-open'
+import { clampMode, MODE_LADDER, type LadderMode } from './tunnel/remote-open'
 import { normalizeCloudUrl } from './url'
+import { SAFE_URL } from './browser-url'
 
 export const INTENT_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const IDENT = /^[A-Za-z0-9_.:-]{1,128}$/
@@ -30,8 +31,9 @@ export function validRunIntentBody(raw: unknown): raw is RunIntentBody {
 
 /** Wire encoding: base64url(12-byte nonce || ciphertext || 16-byte GCM tag). */
 function encryptRunProject(intentId: string, machineId: string, harness: string, projectId: string, key: Buffer, iv: Buffer): string {
+  if (projectId.length > 128) throw new Error('project_too_long')
   if ([intentId, machineId, harness, projectId].some(field => field.includes('\0'))
-    || !INTENT_UUID.test(intentId) || !IDENT.test(machineId) || !/^[A-Za-z0-9_.:-]+$/.test(projectId)
+    || !INTENT_UUID.test(intentId) || !IDENT.test(machineId) || !IDENT.test(projectId)
     || !(HARNESS_ORDER as readonly string[]).includes(harness) || key.length !== 32 || iv.length !== 12) throw new Error('invalid_intent')
   if (Math.ceil((Buffer.byteLength(projectId, 'utf8') + 28) * 4 / 3) > 1024) throw new Error('project_too_long')
   const cipher = createCipheriv('aes-256-gcm', key, iv)
@@ -52,11 +54,13 @@ export function makeRunIntent(cloudUrl: string, machineId: string, harness: stri
   const key = randomBytes(32)
   const iv = randomBytes(12)
   const pc = encryptRunProject(intentId, machineId, harness, projectId, key, iv)
-  const body: RunIntentBody = { intentId, machineId, harness, mode: mode ?? 'ask', pc }
+  // The account directory does not advertise runner permission ceilings yet.
+  const body: RunIntentBody = { intentId, machineId, harness, mode: clampMode(mode, 'ask').mode, pc }
   if (!validRunIntentBody(body)) throw new Error('invalid_intent')
   const link = new URL('/app/rodar', base)
   link.hash = new URLSearchParams({ i: intentId, k: key.toString('base64url') }).toString()
   key.fill(0)
+  if (!isRunIntentLink(link.href)) throw new Error('invalid_intent')
   return { body, link: link.toString() }
 }
 
@@ -65,7 +69,9 @@ export function isRunIntentLink(raw: string): boolean {
     const url = new URL(raw)
     const fragment = url.hash.slice(1)
     const params = new URLSearchParams(fragment)
-    return normalizeCloudUrl(url.origin) !== null && !url.username && !url.password && !url.search
+    return SAFE_URL.test(raw.split('#')[0]!) && /^[a-z0-9.-]+$/.test(url.hostname)
+      && (!url.port || /^[0-9]+$/.test(url.port)) && raw === url.href
+      && normalizeCloudUrl(url.origin) !== null && !url.username && !url.password && !url.search
       && url.pathname === '/app/rodar' && fragment.length <= 96 && params.toString() === fragment
       && [...params.keys()].length === 2 && INTENT_UUID.test(params.get('i') ?? '')
       && /^[A-Za-z0-9_-]{43}$/.test(params.get('k') ?? '')
@@ -102,12 +108,14 @@ export const RUN_INTENT_HTTP_CODES = { 400: 'invalid_body', 404: 'unknown_machin
 export interface RunIntentPorts {
   enabled: () => Promise<boolean>
   ask: (header: { op: string } & Record<string, unknown>) => Promise<Record<string, unknown> | null>
+  /** Terminal disclosure immediately before sending the encrypted intent. */
+  beforeSend?: (machine: RunMachine, mode: LadderMode) => void
 }
 
 /** No spawn port exists. Failure at any step ends the request here. */
 export async function initiateRunIntent(input: { machine: string; harness: string; projectId: string; mode?: LadderMode }, ports: RunIntentPorts) {
   if (!(await ports.enabled())) return { ok: false as const, code: 'unlinked' as const }
-  if (Math.ceil((Buffer.byteLength(input.projectId, 'utf8') + 28) * 4 / 3) > 1024) return { ok: false as const, code: 'project_too_long' as const }
+  if (input.projectId.length > 128) return { ok: false as const, code: 'project_too_long' as const }
   const status = await ports.ask({ op: 'cloud-status' })
   if (!status?.ok || status.connected !== true || typeof status.cloudUrl !== 'string') return { ok: false as const, code: 'unlinked' as const }
   const cloudUrl = normalizeCloudUrl(status.cloudUrl)
@@ -121,7 +129,8 @@ export async function initiateRunIntent(input: { machine: string; harness: strin
   const target = resolveRunMachine(machines, input.machine)
   if (target.kind !== 'one') return { ok: false as const, code: target.kind, machines: target.machines }
   const intent = makeRunIntent(cloudUrl, target.machine.id, input.harness, input.projectId, input.mode)
+  ports.beforeSend?.(target.machine, intent.body.mode ?? 'ask')
   const reply = await ports.ask({ op: 'cloud-run-intent', intent: intent.body })
   if (!reply?.ok || reply.connected === false) return { ok: false as const, code: Object.values(RUN_INTENT_HTTP_CODES).find(code => code === reply?.code) ?? 'failed' as const }
-  return { ok: true as const, link: intent.link }
+  return { ok: true as const, link: intent.link, machine: target.machine, mode: intent.body.mode ?? 'ask' }
 }

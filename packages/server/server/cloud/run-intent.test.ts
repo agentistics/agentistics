@@ -1,5 +1,6 @@
-import { describe, expect, test } from 'bun:test'
-import { webcrypto } from 'node:crypto'
+import { describe, expect, test, spyOn } from 'bun:test'
+import * as crypto from 'node:crypto'
+import { createDecipheriv, webcrypto } from 'node:crypto'
 import { encryptRunProjectForTest, initiateRunIntent, isRunIntentLink, makeRunIntent, resolveRunMachine, validRunIntentBody, type RunIntentBody } from './run-intent'
 import { browserCandidates } from './login-env'
 
@@ -24,16 +25,23 @@ async function decrypt(body: RunIntentBody, k: string) {
     additionalData: Buffer.from(`${body.intentId}\0${body.machineId}\0${body.harness}`, 'utf8') }, key, packed.subarray(12)))
 }
 
-test('NUL-delimited AAD has a fixed cross-client AES-GCM vector', async () => {
+test('Cloud r2.1 wire vector decrypts with NUL-delimited AAD', async () => {
   // Public synthetic fixture, never a real intent key.
   const key = Buffer.from('000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f', 'hex')
-  const iv = Buffer.from('202122232425262728292a2b', 'hex')
-  const fields = ['00000000-0000-4000-8000-000000000001', 'machine-01', 'codex', '-home-owner-project'] as const
-  const pc = 'ICEiIyQlJicoKSor_1LJHQm1dXl0GTDjsWqbk7UqmBKFYwUTTZTjNQk3sDW4T9Y'
-  expect(encryptRunProjectForTest(...fields, key, iv)).toBe(pc)
+  const pc = 'AAECAwQFBgcICQoLaHW5aa6WsnruJLjqxYUZHhUArStYJt5daVAcheC9eUw'
+  const fields = ['01234567-89ab-4cde-8123-456789abcdef', 'machine-test', 'codex', '/workspace/atlas'] as const
+  const packed = Buffer.from(pc, 'base64url')
+  const iv = packed.subarray(0, 12)
+  const decipher = createDecipheriv('aes-256-gcm', key, iv)
+  decipher.setAAD(Buffer.from(fields.slice(0, 3).join('\0'), 'utf8'))
+  decipher.setAuthTag(packed.subarray(-16))
+  expect(Buffer.concat([decipher.update(packed.subarray(12, -16)), decipher.final()]).toString('utf8')).toBe(fields[3])
   expect(await decrypt({ intentId: fields[0], machineId: fields[1], harness: fields[2], mode: 'ask', pc }, key.toString('base64url'))).toBe(fields[3])
+  // The wire fixture exercises decoding; the public encrypt path still requires IDENT.
+  expect(() => encryptRunProjectForTest(...fields, key, iv)).toThrow('invalid_intent')
+  const validFields = [fields[0], fields[1], fields[2], '-workspace-atlas'] as const
   for (let i = 0; i < fields.length; i++) {
-    const changed = [...fields] as [string, string, string, string]
+    const changed = [...validFields] as [string, string, string, string]
     changed[i] = `${changed[i]}\0`
     expect(() => encryptRunProjectForTest(...changed, key, iv)).toThrow('invalid_intent')
   }
@@ -44,18 +52,17 @@ test('NUL-delimited AAD has a fixed cross-client AES-GCM vector', async () => {
     ['https://cloud.example', 'machine-01', 'codex', '-project\0'],
   ] as const) expect(() => makeRunIntent(cloudUrl, machineId, harness, projectId)).toThrow('invalid_intent')
   const imported = await webcrypto.subtle.importKey('raw', key, 'AES-GCM', false, ['decrypt'])
-  const packed = Buffer.from(pc, 'base64url')
   for (const separator of ['', ':', '\n']) await expect(webcrypto.subtle.decrypt({ name: 'AES-GCM', iv,
     additionalData: Buffer.from(fields.slice(0, 3).join(separator)) }, imported, packed.subarray(12))).rejects.toThrow()
 })
 
-test('pc is capped at 1024 characters and oversized projects fail before any client call', async () => {
-  const fit = makeRunIntent('https://cloud.example', 'm-1', 'codex', 'a'.repeat(740))
-  expect(fit.body.pc).toHaveLength(1024)
+test('project IDENT is capped at 128 characters before any client call', async () => {
+  const fit = makeRunIntent('https://cloud.example', 'm-1', 'codex', 'a'.repeat(128))
   expect(validRunIntentBody(fit.body)).toBe(true)
-  expect(validRunIntentBody({ ...fit.body, pc: fit.body.pc + 'A' })).toBe(false)
-  expect(() => makeRunIntent('https://cloud.example', 'm-1', 'codex', 'a'.repeat(741))).toThrow('project_too_long')
-  expect(await initiateRunIntent({ machine: 'desk', harness: 'codex', projectId: 'a'.repeat(741) }, {
+  expect(validRunIntentBody({ ...fit.body, pc: 'A'.repeat(1025) })).toBe(false)
+  for (const project of ['', 'a/b', 'with space']) expect(() => makeRunIntent('https://cloud.example', 'm-1', 'codex', project)).toThrow('invalid_intent')
+  expect(() => makeRunIntent('https://cloud.example', 'm-1', 'codex', 'a'.repeat(129))).toThrow('project_too_long')
+  expect(await initiateRunIntent({ machine: 'desk', harness: 'codex', projectId: 'a'.repeat(129) }, {
     enabled: async () => true, ask: async () => { throw new Error('client must not be called') },
   })).toEqual({ ok: false, code: 'project_too_long' })
 })
@@ -97,7 +104,45 @@ test('closed Cloud body, randomized AES-256-GCM, and browser link with exactly i
   }
   expect(isRunIntentLink(intent.link)).toBe(true)
   expect(browserCandidates({ platform: 'linux', env: { DISPLAY: ':1' } }, intent.link)).toEqual([['xdg-open', intent.link]])
-  for (const bad of [intent.link + '&prompt=hello', intent.link + '&i=x', intent.link.replace('#i=', '#x='), intent.link.replace('/app/rodar', '/evil'), intent.link + '#', intent.link.replace('&k=', '&k=%')]) expect(isRunIntentLink(bad)).toBe(false)
+  for (const bad of [intent.link + '&', intent.link + '&prompt=hello', intent.link + '&i=x', intent.link.replace('#i=', '#x='), intent.link.replace('/app/rodar', '/evil'), intent.link + '#', intent.link.replace('&k=', '&k=%')]) {
+    expect(isRunIntentLink(bad)).toBe(false)
+    expect(browserCandidates({ platform: 'linux', env: { WSL_DISTRO_NAME: 'x' } }, bad)).toEqual([])
+  }
+})
+
+test('fresh IVs even when two encryptions use the same key', () => {
+  const randomBytes = crypto.randomBytes
+  const entropy = spyOn(crypto, 'randomBytes').mockImplementation(((size: number) =>
+    size === 32 ? Buffer.alloc(32, 7) : randomBytes(size)) as typeof crypto.randomBytes)
+  try {
+    const a = makeRunIntent('https://cloud.example', 'm-1', 'codex', '-project')
+    const b = makeRunIntent('https://cloud.example', 'm-1', 'codex', '-project')
+    expect(new URLSearchParams(new URL(a.link).hash.slice(1)).get('k')).toBe(new URLSearchParams(new URL(b.link).hash.slice(1)).get('k'))
+    expect(Buffer.from(a.body.pc, 'base64url').subarray(0, 12)).not.toEqual(Buffer.from(b.body.pc, 'base64url').subarray(0, 12))
+  } finally { entropy.mockRestore() }
+})
+
+test('launcher refuses hostile cloud hosts and noncanonical links; PowerShell uses argv', () => {
+  const good = makeRunIntent('https://cloud.example', 'm-1', 'codex', '-project').link
+  for (const host of ["cl'oud.example", 'cl;oud.example', "a';calc;'b.example", 'cloud_example']) {
+    expect(() => makeRunIntent(`https://${host}`, 'm-1', 'codex', '-project')).toThrow('invalid_intent')
+    const bad = good.replace('cloud.example', host)
+    expect(isRunIntentLink(bad)).toBe(false)
+    for (const platform of ['linux', 'win32', 'darwin'] as const) expect(browserCandidates({ platform, env: { WSL_DISTRO_NAME: 'x' } }, bad)).toEqual([])
+  }
+  for (const bad of [good.replace('cloud.example', 'CLOUD.example'), good.replace('cloud.example', 'cloud.example:443'), good.replace('https:', 'https:\n')]) {
+    expect(isRunIntentLink(bad)).toBe(false)
+    expect(browserCandidates({ platform: 'linux', env: { WSL_DISTRO_NAME: 'x' } }, bad)).toEqual([])
+  }
+  const candidates = browserCandidates({ platform: 'linux', env: { WSL_DISTRO_NAME: 'x' } }, good)
+  expect(candidates[1]).toEqual(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', 'Start-Process -FilePath $args[0]', good])
+})
+
+test('every harness sends at most Ask without an advertised remote ceiling', () => {
+  for (const harness of ['claude', 'codex', 'gemini', 'opencode', 'copilot', 'antigravity', 'kimi', 'hermes']) {
+    for (const mode of ['ask', 'accept-edits', 'bypass'] as const) expect(makeRunIntent('https://cloud.example', 'm-1', harness, '-project', mode).body.mode).toBe('ask')
+    expect(makeRunIntent('https://cloud.example', 'm-1', harness, '-project', 'plan').body.mode).toBe('plan')
+  }
 })
 
 test('only the owner directory is used; no credential, switch off, unknown and ambiguous never post', async () => {

@@ -118,8 +118,15 @@ for (const lang of ['pt', 'en'] as const) test(`Run on uses shared wizard pieces
     expect(submit.disabled).toBe(true)
     expect(submit.dataset.agxWrite).toBe('true')
     await click(find('Laptop'))
+    const modeSentence = lang === 'pt'
+      ? 'Vai rodar em Perguntar — o máximo que o Laptop aceita de longe.'
+      : 'It will run in Ask — the most Laptop accepts remotely.'
+    expect(host.textContent).toContain(modeSentence)
+    expect(runOnPosts).toEqual([])
     await click(Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('Claude Code'))!)
     await click(Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('/home/owner/project'))!)
+    expect(host.querySelector('[data-mode="no-questions"]')).toBeNull()
+    expect(host.querySelector('[data-mode="accept-edits"]')).toBeNull()
     expect(submit.disabled).toBe(false)
     expect(host.querySelector('textarea')).toBeNull()
     await click(submit)
@@ -128,6 +135,7 @@ for (const lang of ['pt', 'en'] as const) test(`Run on uses shared wizard pieces
     expect(host.querySelector('a')?.getAttribute('href')).toContain('/app/rodar#i=')
     expect(host.querySelector('a')?.getAttribute('rel')).toBe('noopener noreferrer')
     expect(host.textContent).toContain('Nothing was started here.')
+    expect(host.textContent).toContain(modeSentence)
     expect(find(lang === 'pt' ? 'Continuar na Cloud' : 'Continue in Cloud').disabled).toBe(true)
   } finally { await act(async () => root.unmount()) }
 })

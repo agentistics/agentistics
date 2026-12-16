@@ -70,13 +70,14 @@ function call(path: string, opts: { method?: string; body?: unknown; host?: stri
 
 test('local Run on creates only an encrypted Cloud intent, opens its link, and enforces the switch and provenance', async () => {
   remoteSessionsOn = true
-  const response = await call('/api/cloud/run-intents', { body: { machine: 'mac', harness: 'claude', projectId: '-home-private' } })
+  const response = await call('/api/cloud/run-intents', { body: { machine: 'mac', harness: 'claude', projectId: '-home-private', mode: 'bypass' } })
   expect(response?.status).toBe(200)
   const value = await response!.json() as { link: string }
   expect(value.link).toContain('https://c.example/app/rodar#i=')
   expect(opened.at(-1)).toBe(value.link)
   const intent = calls.find(c => c.op === 'cloud-run-intent')!.header.intent as Record<string, unknown>
   expect(Object.keys(intent).sort()).toEqual(['harness', 'intentId', 'machineId', 'mode', 'pc'])
+  expect(intent.mode).toBe('ask')
   expect(JSON.stringify(intent)).not.toContain('-home-private')
   expect((await call('/api/cloud/run-intents', { body: { machine: 'mac', harness: 'claude', projectId: '-home-private', prompt: 'no' } }))?.status).toBe(400)
   expect((await call('/api/cloud/run-intents', { body: { machine: 'mac', harness: 'claude', projectId: '-home-private' }, peer: '192.0.2.1' }))?.status).toBe(403)
@@ -91,7 +92,7 @@ for (const lang of ['pt', 'en'] as const) for (const code of ['invalid_body', 'u
   uiLang = lang
   remoteSessionsOn = true
   runIntentCode = code
-  const response = await call('/api/cloud/run-intents', { body: { machine: 'mac', harness: 'codex', projectId: code === 'project_too_long' ? 'a'.repeat(741) : '-home-project' } })
+  const response = await call('/api/cloud/run-intents', { body: { machine: 'mac', harness: 'codex', projectId: code === 'project_too_long' ? 'a'.repeat(129) : '-home-project' } })
   expect(response!.status).toBe(409)
   expect(await response!.json()).toEqual({ ok: false, code, sentence: RUN_INTENT_TEXT[lang][code] })
   expect(opened).toEqual([])

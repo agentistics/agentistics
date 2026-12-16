@@ -25,18 +25,18 @@ describe('--on is always a browser intent, never a local start', () => {
       expect(cmd.kind).toBe('run-on')
       if (cmd.kind !== 'run-on') throw new Error('parse failed')
       expect(await runOn(cmd, r.ports)).toBe(0)
-      expect(r.out[0]).toBe(RUN_INTENT_TEXT[lang].hint)
-      expect(r.out[1]).toContain('/app/rodar#i=')
+      expect(r.out[2]).toBe(RUN_INTENT_TEXT[lang].hint)
+      expect(r.out[3]).toContain('/app/rodar#i=')
       expect(r.opened).toEqual([])
       expect(r.err).toEqual([])
-      const k = new URLSearchParams(new URL(r.out[1]!).hash.slice(1)).get('k')!
+      const k = new URLSearchParams(new URL(r.out[3]!).hash.slice(1)).get('k')!
       expect(JSON.stringify(r.requests)).not.toContain(k)
     })
   }
   test('display opens once; ambiguity lists matches with exit 2 and no post', async () => {
     const r = rig({ DISPLAY: ':1' })
     expect(await runOn({ kind: 'run-on', harness: 'codex', machine: 'laptop' }, r.ports)).toBe(0)
-    expect(r.opened).toEqual([r.out[1]!])
+    expect(r.opened).toEqual([r.out[3]!])
     const a = rig({ DISPLAY: ':1' })
     expect(await runOn({ kind: 'run-on', harness: 'codex', machine: 'lap' }, a.ports)).toBe(2)
     expect(a.err.join('\n')).toContain('laptop-work (other)')
@@ -86,7 +86,7 @@ describe('--on is always a browser intent, never a local start', () => {
       ? { ok: true, connected: true, cloudUrl: 'http://127.0.0.1:48123', machine: { id: 'origin' } }
       : ask(h)
     expect(await runOn({ kind: 'run-on', harness: 'claude', machine: 'laptop' }, r.ports)).toBe(0)
-    expect(new URL(r.out[1]!).origin).toBe('http://127.0.0.1:48123')
+    expect(new URL(r.out[3]!).origin).toBe('http://127.0.0.1:48123')
     expect(r.requests.filter(h => h.op === 'cloud-run-intent')).toHaveLength(1)
   })
   for (const lang of ['pt', 'en'] as const) for (const code of ['invalid_body', 'unknown_machine', 'intent_exists', 'too_many_intents', 'project_too_long'] as const) {
@@ -96,7 +96,7 @@ describe('--on is always a browser intent, never a local start', () => {
       r.ports.ask = async h => h.op === 'cloud-run-intent' ? { ok: false, code, pc: 'must-not-print', k: 'must-not-print' } : ask(h)
       expect(await runOn({ kind: 'run-on', harness: 'codex', machine: 'laptop', ...(code === 'project_too_long' ? { cwd: 'a'.repeat(741) } : {}) }, r.ports)).toBe(2)
       expect(r.err).toEqual([RUN_INTENT_TEXT[lang][code]])
-      expect(r.out).toEqual([])
+      expect(r.out).toHaveLength(code === 'project_too_long' ? 0 : 1)
       expect(r.opened).toEqual([])
     })
   }
@@ -104,4 +104,45 @@ describe('--on is always a browser intent, never a local start', () => {
     for (const args of [['claude', '--on'], ['claude', '--on=box'], ['batch', '--on', 'box'], ['claude', '--on', 'box', '-p', 'hello'], ['claude', '--on', 'box', '--name', 'x'], ['claude', '--on', '--cwd', '/tmp'], ['claude', '--on', 'box', '--mode', 'auto']]) expect(parseSessionArgs(args).kind).toBe('error')
     expect(parseSessionArgs(['hermes', '--on', 'box', '--mode', 'plan'])).toEqual({ kind: 'run-on', harness: 'hermes', machine: 'box', mode: 'plan' })
   })
+  for (const lang of ['pt', 'en'] as const) {
+    test(`--mode bypass discloses Ask before posting and after success (${lang})`, async () => {
+      const r = rig({}, lang)
+      const sentence = lang === 'pt'
+        ? 'Vai rodar em Perguntar — o máximo que o laptop aceita de longe.'
+        : 'It will run in Ask — the most laptop accepts remotely.'
+      const ask = r.ports.ask
+      r.ports.ask = async h => {
+        if (h.op === 'cloud-run-intent') {
+          expect(r.out).toEqual([sentence])
+          expect(h.intent).toMatchObject({ harness: 'codex', mode: 'ask' })
+        }
+        return ask(h)
+      }
+      const cmd = parseSessionArgs(['codex', '--on', 'laptop', '--mode', 'bypass'])
+      if (cmd.kind !== 'run-on') throw new Error('parse failed')
+      expect(await runOn(cmd, r.ports)).toBe(0)
+      expect(r.out.slice(0, 2)).toEqual([sentence, sentence])
+      expect(r.requests.filter(h => h.op === 'cloud-run-intent')).toHaveLength(1)
+    })
+    test(`project_too_long is refused at 129 before directory lookup (${lang})`, async () => {
+      const r = rig({}, lang)
+      r.ports.cwd = '/' + 'a'.repeat(128)
+      expect(await runOn({ kind: 'run-on', harness: 'codex', machine: 'laptop' }, r.ports)).toBe(2)
+      expect(r.err).toEqual([RUN_INTENT_TEXT[lang].project_too_long])
+      expect(r.requests).toEqual([])
+    })
+    test(`machine names are stripped of control characters in every terminal path (${lang})`, async () => {
+      const r = rig({}, lang)
+      const ask = r.ports.ask
+      r.ports.ask = async h => h.op === 'cloud-account'
+        ? { ok: true, computers: { computers: [{ id: 'target', name: 'lap\u001b[2Jtop' }, { id: 'other', name: 'lap\nfake\u009b' }] } }
+        : ask(h)
+      expect(await runOn({ kind: 'run-on', harness: 'codex', machine: 'lap' }, r.ports)).toBe(2)
+      expect(r.err.slice(1)).toEqual(['  lap[2Jtop (target)', '  lapfake (other)'])
+      expect(await runOn({ kind: 'run-on', harness: 'codex', machine: 'target' }, r.ports)).toBe(0)
+      expect(r.out[0]).toContain('lap[2Jtop')
+      expect(r.out[1]).toContain('lap[2Jtop')
+      for (const line of [...r.err, ...r.out]) expect(line).not.toMatch(/[\u0000-\u001f\u007f-\u009f]/)
+    })
+  }
 })

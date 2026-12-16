@@ -10,6 +10,8 @@
 import { release } from 'node:os'
 import type { MachineOs } from '@agentistics/contract'
 import { isRunIntentLink } from './run-intent'
+import { SAFE_URL } from './browser-url'
+export { SAFE_URL } from './browser-url'
 
 /** Without a callback after this long, the code path is offered beside the browser one. */
 export const CALLBACK_HINT_MS = 20_000
@@ -45,9 +47,6 @@ export function planLogin(e: LoginEnv, opts: { device: boolean }): LoginPlan {
   return { mode: 'loopback' }
 }
 
-/** Only a plain https/http URL made of URL characters is ever handed to a launcher (no shell, no quoting games). */
-export const SAFE_URL = /^https?:\/\/[A-Za-z0-9.:@_~/?=&%+-]+$/
-
 /** The launchers to try, in order. Argv, never a shell string. */
 export function browserCandidates(e: LoginEnv, url: string): string[][] {
   if (!SAFE_URL.test(url) && !isRunIntentLink(url)) return []
@@ -56,7 +55,7 @@ export function browserCandidates(e: LoginEnv, url: string): string[][] {
   if (isWsl(e)) {
     return [
       ['wslview', url],
-      ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', `Start-Process '${url}'`],
+      ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', 'Start-Process -FilePath $args[0]', url],
       ['xdg-open', url],
     ]
   }
