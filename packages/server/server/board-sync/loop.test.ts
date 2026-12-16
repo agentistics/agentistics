@@ -1,6 +1,7 @@
 /** M5 · the loop, with an INJECTED clock, transport and stores: no network, no disk, no timers (05-board-sync §3, §5.2, §5.4, 01 §1). */
 import { describe, expect, test } from 'bun:test'
 import type { TaskBook } from '../sessions/task-model'
+import { CappedBodyError } from '../cloud/capped-body'
 import { localHhmm } from './context'
 import { createBoardSyncLoop, PULL_INTERVAL_MS, type BoardTransport, type HttpReply, type LoopEvent, type LoopState } from './loop'
 import { editEntity, queueCreate, queueDelete } from './outbox'
@@ -506,5 +507,47 @@ describe('answers too large to read (response_too_large)', () => {
     await w.loop.cycle()
     expect(w.posted[1]!.batchId).toBe(w.posted[0]!.batchId)
     expect(w.posted[1]!.ops.some(o => o.kind === 'task' && o.sets?.labels?.add?.includes('b'))).toBe(true)
+  })
+
+  // the real path: the transport THROWS a CappedBodyError that carries the HTTP status (not a pre-built `tooLarge` reply)
+  const capped = (status: number) => () => { throw new CappedBodyError('response_too_large', status) }
+
+  test('B6 (real path): a CappedBodyError carrying HTTP 502 is retried as it was, with no pull or rebuild and the add kept', async () => {
+    const w = fakes()
+    w.local(st => {
+      seedTask(st as never, { labels: ['a'] })
+      st.side.fields[`task:${TASK}`] = { title: 4, priority: 5, labels: 6 }
+      st.side.sets[`task:${TASK}`] = { labels: { a: 6 } }
+      editEntity(w.ctx, st as never, 'task', TASK, (t: any) => { t.labels = ['a', 'b'] }, { person: true }, T0)
+      seedSubtask(st as never, {}, 's-bbbbbbbb00')
+      queueCreate(w.ctx, st as never, 'subtask', 's-bbbbbbbb00', { person: true }, T0)
+    })
+    w.script.ops.push(capped(502) as never)
+    await w.loop.cycle()
+    expect(w.calls).not.toContain('changes')
+    w.advance(3_600_000)
+    await w.loop.cycle()
+    expect(w.posted[1]!.batchId).toBe(w.posted[0]!.batchId)
+    expect(w.posted[1]!.ops.length).toBe(w.posted[0]!.ops.length)
+    expect(w.posted[1]!.ops.some(o => o.kind === 'task' && o.sets?.labels?.add?.includes('b'))).toBe(true)
+  })
+
+  test('B6 (real path): a CappedBodyError carrying HTTP 200 still takes the applied path (pull, rebuild, halve)', async () => {
+    const w = fakes()
+    six(w)
+    w.script.ops.push(capped(200) as never)
+    await w.loop.cycle()
+    expect(w.calls).toContain('changes')
+    expect(w.posted.map(r => r.ops.length).slice(0, 2)).toEqual([6, 3])
+  })
+
+  test('B6 (real path): every POST a huge 502 means one POST per cycle (backoff), never a hot loop, and nothing is dropped', async () => {
+    const w = fakes()
+    six(w)
+    for (let i = 0; i < 100; i++) w.script.ops.push(capped(502) as never)
+    for (let c = 0; c < 4; c++) { await w.loop.cycle(); w.advance(3_600_000) }
+    expect(w.calls.filter(c => c === 'ops').length).toBe(4)
+    expect(w.side().notSent.length).toBe(0)
+    expect(w.side().inflight?.ops.length).toBe(6)
   })
 })

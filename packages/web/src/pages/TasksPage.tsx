@@ -91,7 +91,7 @@ export function boardSyncNoticeText(sync: BoardSyncStatus | null, lang: string):
   }
   if (sync.why === 'pull_stuck') {
     parts.push(pt
-      ? 'A sincronização com a nuvem está parada: uma tarefa grande demais não pôde ser lida. Mudanças da nuvem não chegam até isso ser resolvido.'
+      ? 'A sincronização com a nuvem está parada: um item grande demais não pôde ser lido. Mudanças da nuvem não chegam até isso ser resolvido.'
       : 'Sync with the Cloud is stuck: one item is too large to be read. Changes from the Cloud will not arrive until that is resolved.')
   }
   return parts.length ? parts.join(' ') : null

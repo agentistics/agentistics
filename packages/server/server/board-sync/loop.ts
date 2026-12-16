@@ -11,6 +11,7 @@
  * pull page is applied again (idempotent), a full snapshot simply starts over.
  */
 import type { TaskBook } from '../sessions/task-model'
+import { CappedBodyError } from '../cloud/capped-body'
 import type { ClientContext } from './context'
 import { captureLocal, refreshShadow } from './capture'
 import { prepareMerge, queueAdoption, resetSidecar, type AdoptionMode } from './adopt'
@@ -205,10 +206,9 @@ export function createBoardSyncLoop(deps: LoopDeps): BoardSyncLoop {
 
   async function call<T>(f: () => Promise<HttpReply<T>>): Promise<HttpReply<T>> {
     try { return await f() } catch (err) {
-      if (!(err instanceof Error) || !err.message.startsWith('response_too_large')) return { status: 0 }
-      // the HTTP status the oversized answer carried (`response_too_large (HTTP 502)`): 0 when it cannot be read
-      const status = Number(/\(HTTP (\d{3})\)/.exec(err.message)?.[1] ?? 0)
-      return { status, tooLarge: true }
+      if (!(err instanceof CappedBodyError) || err.code !== 'response_too_large') return { status: 0 }
+      // the HTTP status the oversized answer carried, read off the error itself: 0 when it is unknown
+      return { status: Number.isInteger(err.status) && err.status > 0 ? err.status : 0, tooLarge: true }
     }
   }
   const isRetryable = (status: number): boolean => status === 0 || status === 429 || status >= 500
@@ -380,6 +380,8 @@ export function createBoardSyncLoop(deps: LoopDeps): BoardSyncLoop {
             continue
           }
         }
+        // Known limitation (accepted): when the pull above did not complete, the halves go out WITHOUT a rebuild, so a label another
+        // machine removed in the meantime can still come back through an `add` (B9); the alternative is freezing the whole outbox.
         const verdict = await withState(ctx, st => onReplyTooLarge(st, nowIso()))
         if (verdict.action === 'split') { opsCap = verdict.half; emit({ type: 'reply_too_large', what: 'push', outcome: 'halved', size: verdict.half }); continue }
         emit({ type: 'reply_too_large', what: 'push', outcome: 'parked', size: verdict.count })
