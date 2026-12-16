@@ -275,6 +275,8 @@ export interface SessionView {
   /** The managed id of the session that started this one — `ManagedSession.parentSessionId`. */
   parentSessionId?: string
   parentConversationId?: string
+  /** `ManagedSession.promptOrigin` — the first prompt came from a verified parent session. */
+  promptOrigin?: import('@agentistics/core').PromptOrigin
   /** `ManagedSession.away` — per-session autonomous mode. */
   away?: boolean
   /** `ManagedSession.handoffSeq` — the leader hand-off generation. */
@@ -803,6 +805,7 @@ export function buildSessionViews(o: {
       ...(r.managed?.taskId ? { taskId: r.managed.taskId } : {}),
       ...(r.managed?.parentSessionId ? { parentSessionId: r.managed.parentSessionId } : {}),
       ...(r.managed?.parentConversationId ? { parentConversationId: r.managed.parentConversationId } : {}),
+      ...(r.managed?.promptOrigin ? { promptOrigin: r.managed.promptOrigin } : {}),
       ...(r.managed?.away ? { away: true } : {}),
       ...(r.managed?.handoffTo ? { handoffTo: r.managed.handoffTo } : {}),
       ...(r.managed?.handoffSeq ? { handoffSeq: r.managed.handoffSeq } : {}),

@@ -20,6 +20,13 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.265.0': {
+    features: [],
+    fixes: [{
+      pt: 'Quando uma sessão abre outra (passagem de líder ou brief de worker), o primeiro texto agora aparece como um cartão de sistema recolhido, e não mais como uma mensagem sua.',
+      en: 'When one session opens another (a leader handoff or a worker brief), the first text now shows as a collapsed system card instead of a message from you.',
+    }],
+  },
   '2.264.0': {
     features: [{
       pt: 'Abra uma sessão em outro dos seus computadores a partir da Nuvem. Vem desligado: só o dono pode usar, e você liga nas configurações deste computador.',

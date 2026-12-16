@@ -12,7 +12,7 @@ import { mkdir } from 'node:fs/promises'
 import { HERMES_STRUCTURED_ONLY_NOTICE, structuredIntentOf } from './structured-route'
 import { agentisticsMcpLaunch } from '../mcp-launch'
 import { managedProcessLogPath } from './process-conversation'
-import { HARNESS_ORDER, hasRolePrefix, type CanonicalMode, type HarnessId } from '@agentistics/core'
+import { HARNESS_ORDER, hasRolePrefix, promptOriginField, promptOriginOf, type CanonicalMode, type HarnessId } from '@agentistics/core'
 // `GROUPINGS` and never a list typed into the usage text: the help is the only place a person can
 // read what `--group` accepts, and a second copy of that list drifts silently — the CLI would go on
 // accepting an arrangement its own help says nothing about. Same rule `cli-parse.ts` already applies
@@ -678,6 +678,8 @@ export async function start(
     ...(planned.plan.conversationId
       ? { conversationId: planned.plan.conversationId, conversationLink: 'assigned' as const, conversationLinkVia: 'assigned-id' as const }
       : {}),
+    // `-p` text from a VERIFIED parent (a hand-off or a brief) is that session's words, not the owner's.
+    ...promptOriginField(promptOriginOf({ prompt: cmd.prompt, parentSessionId: cmd.handoff ? parentSessionIdForPlan : parentSessionId, verified: parentVerified, handoff: cmd.handoff })),
     ...(await recordedRepo(cwd)),
   })
   const filingConfiguration = await configureSpawn({ taskId: filing.taskId, subtaskId: filing.subtaskId }, { id, conversationId: planned.plan.conversationId })
@@ -1034,6 +1036,8 @@ export async function batch(
       ...(planned.plan.conversationId
         ? { conversationId: planned.plan.conversationId, conversationLink: 'assigned' as const, conversationLinkVia: 'assigned-id' as const }
         : {}),
+      // The brief is the PARENT's words, not the owner's: recorded only for a verified parent.
+      ...promptOriginField(promptOriginOf({ prompt: spec.prompt, parentSessionId, verified: parentVerified })),
       ...(await recordedRepo(cwd)),
     })
     const filingConfiguration = await configureSpawn({ taskId: filing.taskId, subtaskId: filing.subtaskId }, { id, conversationId: planned.plan.conversationId })
