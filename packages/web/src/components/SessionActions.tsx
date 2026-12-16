@@ -321,7 +321,7 @@ export function SessionActionsMenu({ ctrl, onActivate, extraItems }: {
           {ctrl.row.verbs.map(v => {
             const live = v.enabled && PERFORMABLE.has(v.action)
             return (
-              <button
+              <button data-agx-write
                 key={v.action}
                 role="menuitem"
                 title={live ? v.label : (v.reason ?? v.label)}
@@ -393,7 +393,7 @@ export function SessionActionsPanel({ ctrl }: { ctrl: SessionActionsController }
                   // you what attaching is about to ask) and the buttons refuse by name.
                   const can = row.verbs.find(v => v.action === 'approve')?.enabled && !row.chooseBlind
                   return (
-                    <button
+                    <button data-agx-write
                       key={o.number}
                       disabled={busy}
                       aria-disabled={!can}
@@ -449,7 +449,7 @@ export function SessionActionsPanel({ ctrl }: { ctrl: SessionActionsController }
               color: 'var(--text-primary)', fontFamily: 'inherit', outline: 'none',
             }}
           />
-          <button type="submit" disabled={busy || !text.trim()} style={{ ...btn('primary'), opacity: busy || !text.trim() ? 0.5 : 1 }}>
+          <button data-agx-write type="submit" disabled={busy || !text.trim()} style={{ ...btn('primary'), opacity: busy || !text.trim() ? 0.5 : 1 }}>
             <Check size={13} /> {busy ? t.working : t.confirm}
           </button>
           <button type="button" onClick={ctrl.cancel} style={btn('plain')}>

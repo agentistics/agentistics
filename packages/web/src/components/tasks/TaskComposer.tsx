@@ -215,7 +215,7 @@ export function TaskComposer(p: TaskComposerProps) {
                 <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {t}
                 </span>
-                <button
+                <button data-agx-write
                   onClick={() => setSubs(v => v.filter((_, j) => j !== i))}
                   aria-label="Remove"
                   style={{
@@ -353,7 +353,7 @@ export function TaskComposer(p: TaskComposerProps) {
                           ignores the palette in both themes and misses the 44px target on a phone.
                           Same control the settings screens use. */}
                       <div style={{ flex: 1, minWidth: 0 }}>
-                        <Select
+                        <Select write
                           value={String(at)}
                           options={subs.map((t, i) => ({ value: String(i), label: t }))}
                           onChange={v => setPicked(m => new Map(m).set(s.id, Number(v)))}
@@ -395,17 +395,17 @@ export function TaskComposer(p: TaskComposerProps) {
         {step === 2 && (
           filable > 0
             ? (
-              <button style={button(isMobile, 'primary')} disabled={!ready || busy} onClick={() => void make('done')}>
+              <button data-agx-write style={button(isMobile, 'primary')} disabled={!ready || busy} onClick={() => void make('done')}>
                 <Link2 size={14} /> Create and link {filable}
               </button>
             )
             : (
               <>
-                <button style={button(isMobile)} disabled={!ready || busy} onClick={() => void make('done')}>
+                <button data-agx-write style={button(isMobile)} disabled={!ready || busy} onClick={() => void make('done')}>
                   Create empty
                 </button>
                 {p.onCreateSession && (
-                  <button style={button(isMobile, 'primary')} disabled={!ready || busy} onClick={() => void make('session')}>
+                  <button data-agx-write style={button(isMobile, 'primary')} disabled={!ready || busy} onClick={() => void make('session')}>
                     <Plus size={14} /> Create and start a session
                   </button>
                 )}

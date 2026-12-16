@@ -67,7 +67,7 @@ export function AgentScheduleEditor({ draft, onChange, who, view, lang, isMobile
       </div>
       <label data-agent-weekly-cap style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 12, color: 'var(--text-secondary)' }}>
         {pt ? 'Parar os agentes quando a semana chegar a' : 'Stop agents when the week reaches'}
-        <input type="number" inputMode="decimal" min={1} max={100} step={1} placeholder="—" aria-label={pt ? 'Teto da semana (% de uso semanal)' : 'Weekly ceiling (% of weekly usage)'}
+        <input data-agx-write type="number" inputMode="decimal" min={1} max={100} step={1} placeholder="—" aria-label={pt ? 'Teto da semana (% de uso semanal)' : 'Weekly ceiling (% of weekly usage)'}
           value={draft.maxWeeklyPct ?? ''} onChange={e => { const v = e.target.value.trim(); onChange(setWeeklyCap(draft, v === '' ? undefined : Number(v))) }}
           style={{ ...field, width: 64, flex: '0 0 auto', fontSize: isMobile ? 16 : undefined }} />
         %
@@ -104,7 +104,7 @@ export function AgentScheduleDays({ draft, setDraft, focusDay, setFocusDay, view
     <div role="group" aria-label={pt ? 'Dias da semana' : 'Weekdays'} style={{ display: 'flex', flexWrap: 'wrap', gap: 6, opacity: draft.enabled ? 1 : 0.6 }}>
       {AGENT_DAYS.map(d => {
         const on = !!draft.days[d]
-        return <button key={d} type="button" aria-pressed={on} data-agent-day={d}
+        return <button data-agx-write key={d} type="button" aria-pressed={on} data-agent-day={d}
           onClick={() => { setDraft(s => toggleDay(s, d, focusDay ?? selected[0])); setFocusDay(on ? null : d) }}
           style={{ minWidth: isMobile ? 44 : 40, minHeight: tap ?? 28, borderRadius: 99, padding: '3px 10px', fontSize: 12.5, cursor: 'pointer',
             border: `1px solid ${on ? 'var(--anthropic-orange)' : 'var(--ag-line, var(--border))'}`, background: on ? 'var(--anthropic-orange-dim)' : 'transparent', color: on ? 'var(--anthropic-orange-light)' : 'var(--text-secondary)', fontWeight: on ? 650 : 500 }}>
@@ -118,31 +118,31 @@ export function AgentScheduleDays({ draft, setDraft, focusDay, setFocusDay, view
       return <div key={d} data-agent-day-editor={d} style={{ borderTop: '1px solid var(--border)', paddingTop: 8, display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0, opacity: draft.enabled ? 1 : 0.6 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <b style={{ fontSize: 12.5 }}>{DAY_SHORT[d][lang]}</b>
-          <button type="button" aria-pressed={!!day.allDay} data-agent-allday={d} onClick={() => { setFocusDay(d); setDraft(s => setAllDay(s, d, !day.allDay)) }}
+          <button data-agx-write type="button" aria-pressed={!!day.allDay} data-agent-allday={d} onClick={() => { setFocusDay(d); setDraft(s => setAllDay(s, d, !day.allDay)) }}
             style={{ ...small, borderRadius: 99, ...(day.allDay ? { border: '1px solid var(--anthropic-orange)', background: 'var(--anthropic-orange-dim)', color: 'var(--anthropic-orange-light)', fontWeight: 650 } : {}) }}>
             {pt ? 'Dia inteiro' : 'All day'}
           </button>
         </div>
         {!day.allDay && day.windows.map((w, i) => <div key={i} data-agent-window style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}><div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'nowrap', minWidth: 0 }}>
-          <input type="time" step={60} aria-label={`${DAY_SHORT[d][lang]} · ${pt ? 'início' : 'from'} ${i + 1}`} value={w.from} onChange={e => { setFocusDay(d); setDraft(s => setWindow(s, d, i, { from: e.target.value })) }} style={time} />
+          <input data-agx-write type="time" step={60} aria-label={`${DAY_SHORT[d][lang]} · ${pt ? 'início' : 'from'} ${i + 1}`} value={w.from} onChange={e => { setFocusDay(d); setDraft(s => setWindow(s, d, i, { from: e.target.value })) }} style={time} />
           <span style={{ color: 'var(--text-tertiary)' }}>–</span>
-          <input type="time" step={60} aria-label={`${DAY_SHORT[d][lang]} · ${pt ? 'fim' : 'to'} ${i + 1}`} value={w.to} onChange={e => { setFocusDay(d); setDraft(s => setWindow(s, d, i, { to: e.target.value })) }} style={time} />
-          <button type="button" aria-label={pt ? 'Remover janela' : 'Remove window'} onClick={() => setDraft(s => removeWindow(s, d, i))} style={{ ...small, padding: 4, minWidth: tap, flexShrink: 0 }}><X size={13} aria-hidden /></button>
+          <input data-agx-write type="time" step={60} aria-label={`${DAY_SHORT[d][lang]} · ${pt ? 'fim' : 'to'} ${i + 1}`} value={w.to} onChange={e => { setFocusDay(d); setDraft(s => setWindow(s, d, i, { to: e.target.value })) }} style={time} />
+          <button data-agx-write type="button" aria-label={pt ? 'Remover janela' : 'Remove window'} onClick={() => setDraft(s => removeWindow(s, d, i))} style={{ ...small, padding: 4, minWidth: tap, flexShrink: 0 }}><X size={13} aria-hidden /></button>
         </div>
           {w.to <= w.from && <span style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>{pt ? 'termina no dia seguinte' : 'ends the next day'}</span>}
         </div>)}
         {!day.allDay && day.windows.length === 0 && <span style={{ fontSize: 11.5, color: 'var(--text-tertiary)' }}>{pt ? 'Sem janela: o dia fica desligado.' : 'No window: the day stays off.'}</span>}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          {!day.allDay && <button type="button" onClick={() => setDraft(s => addWindow(s, d))} style={small}><Plus size={13} aria-hidden />{pt ? 'janela' : 'window'}</button>}
+          {!day.allDay && <button data-agx-write type="button" onClick={() => setDraft(s => addWindow(s, d))} style={small}><Plus size={13} aria-hidden />{pt ? 'janela' : 'window'}</button>}
           {caps && <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-secondary)' }}>
             {pt ? 'Gastar no máximo' : 'Spend at most'}
-            <input type="number" inputMode="decimal" min={1} max={100} step={1} placeholder="—" aria-label={`${DAY_SHORT[d][lang]} · ${pt ? 'teto do dia (% da semana)' : 'daily ceiling (% of the week)'}`}
+            <input data-agx-write type="number" inputMode="decimal" min={1} max={100} step={1} placeholder="—" aria-label={`${DAY_SHORT[d][lang]} · ${pt ? 'teto do dia (% da semana)' : 'daily ceiling (% of the week)'}`}
               value={day.maxDailyPct ?? ''} onChange={e => { const v = e.target.value.trim(); setDraft(s => setDailyCap(s, d, v === '' ? undefined : Number(v))) }}
               style={{ ...time, width: 64 }} />
             {pt ? '% da semana neste dia' : '% of the week on this day'}
           </label>}
           {d === TODAY_ID() && dayReadingHint(view, lang) && <span data-agent-day-hint style={{ fontSize: 11.5, color: 'var(--text-tertiary)' }}>{dayReadingHint(view, lang)}</span>}
-          {selected.length > 1 && <button type="button" data-agent-copy={d} onClick={() => setDraft(s => copyToSelected(s, d))} style={small}>{pt ? 'Copiar para os dias marcados' : 'Copy to the selected days'}</button>}
+          {selected.length > 1 && <button data-agx-write type="button" data-agent-copy={d} onClick={() => setDraft(s => copyToSelected(s, d))} style={small}>{pt ? 'Copiar para os dias marcados' : 'Copy to the selected days'}</button>}
         </div>
       </div>
     })}

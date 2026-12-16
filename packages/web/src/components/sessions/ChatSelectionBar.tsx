@@ -48,14 +48,14 @@ export function ChatSelectionBar({ sel, lang }: { sel: ChatSelectionState; lang:
         {selectionCountLabel(sel.count, pt)}
       </span>
       {sel.reply && (
-        <button onClick={() => { if (!none) sel.reply?.() }} disabled={none} style={btn(!none)}
+        <button data-agx-write onClick={() => { if (!none) sel.reply?.() }} disabled={none} style={btn(!none)}
           aria-label={pt ? `Responder (${sel.count})` : `Reply (${sel.count})`}
           title={pt ? 'Citar as selecionadas no composer' : 'Quote the selected ones in the composer'}>
           <CornerUpLeft size={15} />
           {isMobile ? sel.count : (pt ? `Responder (${sel.count})` : `Reply (${sel.count})`)}
         </button>
       )}
-      <button onClick={() => { if (!none) sel.forward() }} disabled={none} style={btn(!none)}
+      <button data-agx-write onClick={() => { if (!none) sel.forward() }} disabled={none} style={btn(!none)}
         aria-label={pt ? 'Encaminhar' : 'Forward'} title={pt ? 'Encaminhar' : 'Forward'}>
         <Forward size={15} style={{ color: 'var(--anthropic-orange)' }} />
         {!isMobile && (pt ? 'Encaminhar' : 'Forward')}

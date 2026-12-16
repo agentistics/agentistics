@@ -78,7 +78,7 @@ export function OpenInTerminalPane({
               ...btn, border: '1px solid var(--border-subtle)', background: 'var(--bg-elevated)', color: 'var(--text-secondary)',
             }}>{t.cancel}</button>
           )}
-          <button
+          <button data-agx-write
             type="button" disabled={busy}
             onClick={() => { if (!asking && terminalNeedsConfirm(openInTerminal.state)) setAsking(true); else void run() }}
             style={{ ...btn, border: '1px solid var(--anthropic-orange)', background: 'var(--anthropic-orange)', color: '#fff' }}

@@ -71,7 +71,7 @@ export default function AwayModeDialog({ open, lang, onClose }: { open: boolean;
   const tap = isMobile ? 44 : undefined
   const seg = (id: AwayWhen, text: string) => {
     const sel = when === id
-    return <button key={id} type="button" aria-pressed={sel} data-away-when={id} onClick={() => setWhen(id)}
+    return <button data-agx-write key={id} type="button" aria-pressed={sel} data-away-when={id} onClick={() => setWhen(id)}
       style={{ flex: 1, minHeight: tap ?? 34, padding: '6px 10px', fontSize: 13, cursor: 'pointer', border: 'none',
         background: sel ? 'var(--anthropic-orange)' : 'transparent', color: sel ? '#000' : 'var(--text-secondary)', fontWeight: sel ? 650 : 500 }}>{text}</button>
   }

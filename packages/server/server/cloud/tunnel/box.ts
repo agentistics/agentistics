@@ -6,8 +6,9 @@
  * Nothing here knows about sockets or keys. The local API, the session opener and the stream
  * source are PORTS, so the tests drive it with fakes and the service wires the real ones.
  */
+import { remoteModelGuard, remoteTitleGuard, remotePromptGuard, remotePromptAuditDetail, remotePromptSentence } from './remote-prompt-guard'
 import { SESSION_OPEN_REFUSE_CODES, MAX_PLAINTEXT_BYTES, type SessionOpenRefuseCode } from './wire'
-import { cleanHeaders, decide, SESSION_OPEN_PATH, topicEventFilter, topicPath, type RemoteScope } from './routes'
+import { cleanHeaders, decide, FLEET_FILTERED_PATHS, filterFleetEventData, filterFleetVerbs, SESSION_OPEN_PATH, topicEventFilter, topicPath, type RemoteScope } from './routes'
 
 export interface LocalResponse { status: number; headers: Record<string, string>; body: Uint8Array }
 export interface LocalApi { fetch(method: string, path: string, headers: Record<string, string>, body: Uint8Array | undefined): Promise<LocalResponse> }
@@ -41,8 +42,10 @@ export interface BoxPorts {
   remoteSessions: () => boolean | Promise<boolean>
   openSession: (req: SessionOpenRequest, viewer: { viewerId: string; label: string }) => Promise<SessionOpenOutcome>
   /** The machine's word to the relay, content-free (§3.3). */
-  audit: (outcome: 'opened' | 'refused', extra: { code?: SessionOpenRefuseCode; harness?: string }) => void
+  audit: (outcome: 'opened' | 'refused', extra: { code?: SessionOpenRefuseCode; harness?: string; /** Content-free: `l4:<class>, line N`. */ detail?: string }) => void
   now?: () => number
+  /** This machine's own log, content-free (L-4 refusals: class and line, never the text). */
+  log?: (line: string) => void
   /** Logged by the host when a stream event was too large for one frame (content-free: topic and size). */
   truncated?: (info: { topic: string; bytes: number }) => void
 }
@@ -71,7 +74,7 @@ export function parseSessionOpen(body: unknown): SessionOpenRequest | null {
   if (typeof o.projectId !== 'string' || !IDENT.test(o.projectId)) return null
   if (typeof o.harness !== 'string' || !HARNESS.test(o.harness)) return null
   if (o.worktreeId !== undefined && (typeof o.worktreeId !== 'string' || !IDENT.test(o.worktreeId))) return null
-  if (o.model !== undefined && (typeof o.model !== 'string' || !IDENT.test(o.model))) return null
+  if (o.model !== undefined && (typeof o.model !== 'string' || o.model.length > 128)) return null // charset and a leading `-` are the L-4 model guard's, in the box (it audits)
   if (o.permissionMode !== undefined && !MODES.includes(o.permissionMode as string)) return null
   if (o.prompt !== undefined && (typeof o.prompt !== 'string' || Buffer.byteLength(o.prompt) > MAX_PROMPT)) return null
   if (o.title !== undefined && (typeof o.title !== 'string' || o.title.length > 120)) return null
@@ -97,7 +100,7 @@ export class Box {
   truncated = 0
   constructor(
     private readonly ports: BoxPorts,
-    private readonly viewer: { viewerId: string; label: string; scope: RemoteScope },
+    private readonly viewer: { viewerId: string; label: string; scope: RemoteScope; /** Defence in depth: both given and different = not the owner. */ userId?: string; ownerUserId?: string },
     /** Plaintext out (already a JSON message); the channel seals and chunks it. */
     private readonly send: (message: Record<string, unknown>) => void,
   ) {}
@@ -145,12 +148,51 @@ export class Box {
       return void this.refuse(id, d.status, d.code)
     }
     if (d.route.virtual === 'session.open') return void (await this.sessionOpen(id, parsed))
+    // L-4: the composer's `prompt` verb and the free text of `approve` from afar are held to the same guard as session.open.
+    if (d.route.path === '/api/fleet/act' && parsed && typeof parsed === 'object') {
+      const b = parsed as Record<string, unknown>
+      const verb = b.action === 'prompt' ? 'prompt' : b.action === 'approve' ? 'approve' : ''
+      if (verb) {
+        // A text that is not a string is never forwarded (the local handler would throw on it); `approve` may have none.
+        if (b.text !== undefined && typeof b.text !== 'string' || verb === 'prompt' && typeof b.text !== 'string') {
+          this.ports.log?.(`[remote-prompt] refused invalid (l4:type) path=${verb}`)
+          return void this.refuse(id, 400, 'invalid')
+        }
+        if (typeof b.text === 'string') {
+          const harness = await this.harnessOf(typeof b.id === 'string' ? b.id : '')
+          const g = remotePromptGuard(harness, b.text, verb === 'prompt' ? 'composer' : 'answer')
+          if (!g.ok) {
+            this.ports.log?.(`[remote-prompt] refused invalid (${remotePromptAuditDetail(g.code, g.line)}) path=${verb} harness=${harness || '-'}`)
+            const r = json(200, { ok: false, reason: 'remote_command_trigger', message: remotePromptSentence(g.code) })
+            return this.reply(id, 200, r.headers, r.body)
+          }
+          raw = new TextEncoder().encode(JSON.stringify({ ...b, text: g.text }))
+        }
+      }
+    }
     try {
       const r = await this.ports.local.fetch(d.route.method, d.path, cleanHeaders(m.headers), raw)
+      const pathname = d.path.split('?')[0]!
+      if (r.status === 200 && r.body.length > 0 && FLEET_FILTERED_PATHS.includes(pathname)) {
+        try {
+          const filtered = new TextEncoder().encode(JSON.stringify(filterFleetVerbs(JSON.parse(new TextDecoder().decode(r.body)))))
+          return this.reply(id, r.status, r.headers, filtered)
+        } catch { return this.refuse(id, 502, 'unavailable') }
+      }
       this.reply(id, r.status, r.headers, r.body)
     } catch {
       this.refuse(id, 502, 'unavailable')
     }
+  }
+
+  /** The harness of a session, from this machine's own fleet list; unknown = '' (the guard then reads STRICT). */
+  private async harnessOf(sessionId: string): Promise<string> {
+    try {
+      const r = await this.ports.local.fetch('GET', '/api/fleet', {}, undefined)
+      const list = (JSON.parse(new TextDecoder().decode(r.body)) as { sessions?: { id?: unknown; harness?: unknown }[] }).sessions
+      const row = Array.isArray(list) ? list.find((s) => s.id === sessionId) : undefined
+      return typeof row?.harness === 'string' ? row.harness : ''
+    } catch { return '' }
   }
 
   private refuse(id: string, status: number, code: string): void {
@@ -159,15 +201,40 @@ export class Box {
   }
 
   private async sessionOpen(id: string, body: unknown): Promise<void> {
-    const refused = (status: number, code: SessionOpenRefuseCode, reason: string, harness?: string) => {
-      this.ports.audit('refused', { code, ...(harness ? { harness } : {}) })
+    const refused = (status: number, code: SessionOpenRefuseCode, reason: string, harness?: string, detail?: string) => {
+      this.ports.audit('refused', { code, ...(harness ? { harness } : {}), ...(detail ? { detail } : {}) })
       const r = json(status, { error: code, reason })
       this.reply(id, status, r.headers, r.body)
     }
-    const req = parseSessionOpen(body)
+    let req = parseSessionOpen(body)
     if (!req) return refused(400, 'invalid', 'The request is not in the form this machine accepts.')
+    // A personal machine opens sessions for its owner ONLY — not an org member, not an Admin. The handshake already
+    // refuses another person's device; this repeats it where the session would actually start.
+    // Fails CLOSED: a viewer whose user or whose owner is not known is not the owner.
+    if (!this.viewer.userId || !this.viewer.ownerUserId || this.viewer.userId !== this.viewer.ownerUserId) return refused(403, 'not_allowed', 'Only the owner of this computer can open sessions on it.', req.harness)
     // The switch is checked before anything else is looked at, and it only ever narrows what reading allows.
     if (!(await this.ports.remoteSessions())) return refused(403, 'remote_sessions_off', 'This computer is not accepting sessions requested from afar.', req.harness)
+    if (req.attachments !== undefined) return refused(400, 'invalid', 'Attachments are not accepted for a session opened from afar.', req.harness)
+    // L-4: a title is refused, never cleaned, when it carries control, bidi or a line break.
+    if (req.title !== undefined) {
+      const t = remoteTitleGuard(req.title)
+      if (!t.ok) {
+        this.ports.log?.(`[remote-prompt] refused invalid (${remotePromptAuditDetail(t.code, t.line)}) path=open-title harness=${req.harness}`)
+        return refused(400, 'invalid', remotePromptSentence(t.code), req.harness, remotePromptAuditDetail(t.code, t.line))
+      }
+    }
+    // L-4 r3: a model becomes the argv element after `--model`; one starting with `-` is read as a FLAG by yargs CLIs.
+    if (req.model !== undefined && !remoteModelGuard(req.model)) {
+      this.ports.log?.(`[remote-prompt] refused invalid (l4:model) path=open-model harness=${req.harness}`)
+      return refused(400, 'invalid', 'The model name is not accepted from afar.', req.harness, 'l4:model')
+    }
+    // L-4: a prompt from afar never starts an assistant command; what is delivered is the normalized text.
+    if (req.prompt !== undefined) {
+      const g = remotePromptGuard(req.harness, req.prompt, 'open')
+      if (!g.ok) this.ports.log?.(`[remote-prompt] refused invalid (${remotePromptAuditDetail(g.code, g.line)}) path=open harness=${req.harness}`)
+      if (!g.ok) return refused(400, 'invalid', remotePromptSentence(g.code), req.harness, remotePromptAuditDetail(g.code, g.line))
+      req = { ...req, prompt: g.text }
+    }
     const now = (this.ports.now ?? Date.now)()
     for (const [k, v] of this.idem) if (now - v.at > IDEMPOTENCY_MS) this.idem.delete(k)
     const again = this.idem.get(req.idempotencyKey)
@@ -177,7 +244,8 @@ export class Box {
     if (!out.ok) {
       const status = { remote_sessions_off: 403, unknown_project: 404, harness_missing: 422, busy: 429, invalid: 400, not_allowed: 403 }[out.code]
       if (!(SESSION_OPEN_REFUSE_CODES as readonly string[]).includes(out.code)) return refused(500, 'invalid', 'This computer could not open the session.', req.harness)
-      this.idem.set(req.idempotencyKey, { at: now, res: { status, body: { error: out.code, reason: out.reason } } })
+      // `busy` is a statement about the moment: a retry after memory frees must be able to succeed, so it is not remembered.
+      if (out.code !== 'busy') this.idem.set(req.idempotencyKey, { at: now, res: { status, body: { error: out.code, reason: out.reason } } })
       return refused(status, out.code, out.reason, req.harness)
     }
     const answer = { sessionId: out.sessionId, harness: out.harness, model: out.model, permissionMode: out.permissionMode, clamped: out.clamped, state: out.state }
@@ -193,6 +261,11 @@ export class Box {
     const only = topicEventFilter(m.topic as string)
     const stop = this.ports.stream(path, (ev) => {
       if (only && !only.has(ev.e ?? 'message')) return
+      if (m.topic === 'fleet') {
+        const d = filterFleetEventData(ev.d)
+        if (d === null) return
+        ev = { ...ev, d }
+      }
       const message = { t: 'evt', id, data: evtData(ev) }
       // `evt` has no chunking in the contract (only `res` does), so an event that cannot fit one sealed frame is
       // never sent half and never dropped silently: the viewer gets its name, id and size and can re-read it

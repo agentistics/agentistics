@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { readsUnbounded } from './capped-lint-rules.testing'
 
 /**
  * Every body read of a response under cloud/** goes through capped-body.ts. A bare `.json()` / `.text()` /
@@ -8,7 +9,7 @@ import { join } from 'node:path'
  */
 const ROOT = import.meta.dir
 const READER = 'capped-body.ts'
-const BARE = /\.(json|text|arrayBuffer|bytes|blob|formData)\s*\(\s*\)/
+const BARE = { test: readsUnbounded }
 
 function sources(dir: string): string[] {
   return readdirSync(dir).flatMap((n) => {
@@ -30,5 +31,11 @@ test('the lint itself sees a violation (positive control)', () => {
   expect(BARE.test(strip('// res.json() in a comment'))).toBe(false)
   for (const read of ['res.bytes()', 'res.blob()', 'res.formData()', 'res.arrayBuffer()', 'res.text()']) {
     expect(BARE.test(strip(`const v = await ${read}`))).toBe(true)
+  }
+})
+
+test('the lint sees the escapes too: destructuring, bracket access, readableStreamTo*, getReader', () => {
+  for (const read of ["const { json } = res", "await res['json']()", 'Bun.readableStreamToText(res.body)', 'res.body.getReader()']) {
+    expect(BARE.test(strip(read))).toBe(true)
   }
 })

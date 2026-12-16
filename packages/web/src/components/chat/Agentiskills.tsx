@@ -170,7 +170,7 @@ export function AgentiskillsButton({ lang, count, state, disabled, onOpen }: {
   const label = community ? skillText(lang, 'agentiskills.community') : skillText(lang, 'agentiskills.tooltip')
   return (
     <span className="ags-root" style={{ display: 'contents' }}>
-      <button
+      <button data-agx-write
         type="button"
         className={`ags-ico${count > 0 ? ' on' : ''}`}
         data-agentiskills-button
@@ -347,7 +347,7 @@ export function AgentiskillsModal({ lang, state, packs, chosen, onCancel, onConf
             <span className="sum" aria-live="polite">{n ? <><b>{n}</b>{selectionSummary(n, lang).slice(String(n).length)}</> : selectionSummary(0, lang)}</span>
             <span className="sp" />
             <button type="button" className="ags-btn" onClick={onCancel}>{skillText(lang, 'agentiskills.cancel')}</button>
-            <button type="button" className="ags-btn ok" data-agentiskills-ok disabled={note !== null || addDisabled(n, chosen.length)} onClick={() => onConfirm(draft)}>{addLabel(n, lang)}</button>
+            <button data-agx-write type="button" className="ags-btn ok" data-agentiskills-ok disabled={note !== null || addDisabled(n, chosen.length)} onClick={() => onConfirm(draft)}>{addLabel(n, lang)}</button>
           </div>
         </div>
         <div className="ags-ring" />
@@ -419,7 +419,7 @@ export function AgentiskillChips({ ids, packs, lang, onRemove, readOnly }: {
             <span className="ags-m"><img src={MARK()} alt="" /></span>
             <span className="lbl">{title}</span>
             {!readOnly && onRemove && (
-              <button type="button" className="ags-x" data-chip-x aria-label={skillText(lang, 'agentiskills.remove', { title })} onClick={() => { setOpen(null); onRemove(id) }}><XIcon /></button>
+              <button data-agx-write type="button" className="ags-x" data-chip-x aria-label={skillText(lang, 'agentiskills.remove', { title })} onClick={() => { setOpen(null); onRemove(id) }}><XIcon /></button>
             )}
           </span>
         )
@@ -451,8 +451,8 @@ export function PackSuggestionCard({ suggestion, lang, disabled, onAnswer }: {
           : (
             <div className="acts">
               {card && <button type="button" className="ags-btn" onClick={e => setDetails(e.currentTarget.getBoundingClientRect())}>{skillText(lang, 'agentiskills.details')}</button>}
-              <button type="button" className="ags-btn" disabled={disabled} onClick={() => { setSent('declined'); onAnswer(false) }}>{skillText(lang, 'agentiskills.notNow')}</button>
-              <button type="button" className="ags-btn ok" disabled={disabled} onClick={() => { setSent('accepted'); onAnswer(true) }}>{skillText(lang, 'agentiskills.use')}</button>
+              <button data-agx-write type="button" className="ags-btn" disabled={disabled} onClick={() => { setSent('declined'); onAnswer(false) }}>{skillText(lang, 'agentiskills.notNow')}</button>
+              <button data-agx-write type="button" className="ags-btn ok" disabled={disabled} onClick={() => { setSent('accepted'); onAnswer(true) }}>{skillText(lang, 'agentiskills.use')}</button>
             </div>
           )}
       </div>

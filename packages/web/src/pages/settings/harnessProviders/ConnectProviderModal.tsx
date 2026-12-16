@@ -277,7 +277,7 @@ export default function ConnectProviderModal({ lang, start, onClose, onSaved, av
 
   const fieldInput = (f: HpMethod['fields'][number], label: string, invalid: boolean) => f.kind === 'select'
     ? <label key={f.key} style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 12 }}><span style={label12}>{label}</span>
-      <Select value={values[f.key] ?? ''} onChange={v => setValues(s => ({ ...s, [f.key]: v }))} placeholder={f.placeholder ?? label} options={(f.options ?? []).map(o => ({ value: o.value, label: o.label, ...(o.hint ? { hint: o.hint } : {}) }))} /></label>
+      <Select write value={values[f.key] ?? ''} onChange={v => setValues(s => ({ ...s, [f.key]: v }))} placeholder={f.placeholder ?? label} options={(f.options ?? []).map(o => ({ value: o.value, label: o.label, ...(o.hint ? { hint: o.hint } : {}) }))} /></label>
     : <FieldInput key={f.key} label={label} value={values[f.key] ?? ''} onChange={v => setValues(s => ({ ...s, [f.key]: v }))} masked={f.secret} mono={f.secret}
       placeholder={f.secret ? t.keyPlaceholder : f.placeholder} invalid={invalid} isMobile={mobile} minHeight={mobile ? 44 : 36} autoComplete="off" spellCheck={false} maxLength={4096} />
 
@@ -302,7 +302,7 @@ export default function ConnectProviderModal({ lang, start, onClose, onSaved, av
         {method.fields.filter(f => fieldVisible(f, values)).map(f => fieldInput(f, f.label, missing.has(f.key)))}
         <div style={stepTitle}>1. {t.oauthStep1}</div>
         <div style={{ ...hint12, margin: '2px 0 8px' }}>{t.oauthStep1Note}</div>
-        {!oauth && <button type="button" data-hp-oauth-start style={{ ...button('primary', busy), marginBottom: 14 }} disabled={busy} onClick={() => { void startOauth() }}><ExternalLink size={14} aria-hidden />{t.oauthOpen(chosen.name === 'OpenAI' ? 'ChatGPT' : chosen.name)}</button>}
+        {!oauth && <button data-agx-write type="button" data-hp-oauth-start style={{ ...button('primary', busy), marginBottom: 14 }} disabled={busy} onClick={() => { void startOauth() }}><ExternalLink size={14} aria-hidden />{t.oauthOpen(chosen.name === 'OpenAI' ? 'ChatGPT' : chosen.name)}</button>}
         {oauth && /^https?:\/\//i.test(oauth.url) && <a data-hp-oauth-link href={oauth.url} target="_blank" rel="noopener noreferrer" style={{ ...button('primary'), textDecoration: 'none', marginBottom: 14 }}><ExternalLink size={14} aria-hidden />{t.oauthGo(chosen.name === 'OpenAI' ? 'ChatGPT' : chosen.name)}</a>}
         {oauth && <>
           {oauth.instructions && <div style={{ ...hint12, marginBottom: 8 }}>{oauth.instructions}</div>}
@@ -335,7 +335,7 @@ export default function ConnectProviderModal({ lang, start, onClose, onSaved, av
     def={defaultModel} onDefault={setDefaultModel} mono={flow === 'custom'} lang={lang}
     {...(flow === 'custom' ? { title: t.customSteps[1], summary: found ? <Pill tone="ok">{t.found(found.length)}</Pill> : undefined, hint: false,
       // r9: in the title line (first fold at 390 and 1440), the prototype's quiet text, not at the end of a scrolled list
-      addAction: <button type="button" data-hp-row="add-model" onClick={() => setAddingModel(true)} style={{ border: 0, background: 'transparent', padding: mobile ? '10px 0' : '2px 0', color: 'var(--text-tertiary)', fontSize: 11.5, fontFamily: 'inherit', fontWeight: 500, cursor: 'pointer', minHeight: mobile ? 44 : undefined }}>+ {t.addModel}</button> } : {})} />
+      addAction: <button data-agx-write type="button" data-hp-row="add-model" onClick={() => setAddingModel(true)} style={{ border: 0, background: 'transparent', padding: mobile ? '10px 0' : '2px 0', color: 'var(--text-tertiary)', fontSize: 11.5, fontFamily: 'inherit', fontWeight: 500, cursor: 'pointer', minHeight: mobile ? 44 : undefined }}>+ {t.addModel}</button> } : {})} />
 
   const modelsBody = () => {
     if (flow === 'custom') {
@@ -344,7 +344,7 @@ export default function ConnectProviderModal({ lang, start, onClose, onSaved, av
         {modelList(ids, ids.length)}
         {addingModel && <div style={{ display: 'flex', gap: 8, marginTop: 10, alignItems: 'flex-end', flexWrap: mobile ? 'wrap' : 'nowrap' }}>
           <div style={{ flex: 1, minWidth: 0 }}><FieldInput label={t.addModel} value={typed} onChange={setTyped} mono isMobile={mobile} minHeight={mobile ? 44 : 36} placeholder="gpt-…" maxLength={200} spellCheck={false} /></div>
-          <button type="button" style={{ ...button('secondary', !typed.trim()), marginBottom: 14 }} disabled={!typed.trim()} onClick={() => { const m = typed.trim(); setExtra(x => x.includes(m) ? x : [...x, m]); setEnabled(s => new Set(s).add(m)); setTyped('') }}>{t.add}</button>
+          <button data-agx-write type="button" style={{ ...button('secondary', !typed.trim()), marginBottom: 14 }} disabled={!typed.trim()} onClick={() => { const m = typed.trim(); setExtra(x => x.includes(m) ? x : [...x, m]); setEnabled(s => new Set(s).add(m)); setTyped('') }}>{t.add}</button>
         </div>}
       </>
     }
@@ -374,7 +374,7 @@ export default function ConnectProviderModal({ lang, start, onClose, onSaved, av
             const toggle = () => { if (usable && !oauth) setUseIn(s => ({ ...s, [h]: !s[h] })) }
             const sub = !available.includes(h) ? t.notInstalled(harnessName(h)) : !known ? t.notKnown(harnessName(h)) : oauth && !usable ? t.oauthStays : h === harness ? (defaultModel ? `${providerName} · ${models?.find(m => m.id === defaultModel)?.name ?? defaultModel}` : providerName) : t.sameKey(harnessName(h))
             return <ListRow key={h} testId={`usein-${h}`} mobile={mobile}
-              lead={<span role="checkbox" aria-checked={on} aria-disabled={!usable || oauth || undefined} aria-label={harnessName(h)} tabIndex={usable ? 0 : -1} style={{ display: 'inline-flex', gap: 8, alignItems: 'center', cursor: usable && !oauth ? 'pointer' : 'not-allowed', opacity: usable ? 1 : 0.5 }}
+              lead={<span data-agx-write role="checkbox" aria-checked={on} aria-disabled={!usable || oauth || undefined} aria-label={harnessName(h)} tabIndex={usable ? 0 : -1} style={{ display: 'inline-flex', gap: 8, alignItems: 'center', cursor: usable && !oauth ? 'pointer' : 'not-allowed', opacity: usable ? 1 : 0.5 }}
                 onClick={toggle}
                 onKeyDown={e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); toggle() } }}><CheckboxBox checked={on} /><HarnessMark harness={h} size={16} /></span>}
               title={harnessName(h)} sub={sub} trail={<span />} />
@@ -462,7 +462,7 @@ export default function ConnectProviderModal({ lang, start, onClose, onSaved, av
       {error && <div role="alert" data-hp-error style={{ fontSize: 13, color: 'var(--accent-red)', margin: '0 0 8px' }}>{error}</div>}
       <DialogActions>
       <button type="button" data-hp-secondary style={button('secondary')} onClick={secondary.run}>{secondary.label}</button>
-      <button type="button" data-hp-primary style={button('primary', primaryDisabled)} disabled={primaryDisabled} onClick={() => { void onPrimary() }}>{primaryLabel}</button>
+      <button data-agx-write type="button" data-hp-primary style={button('primary', primaryDisabled)} disabled={primaryDisabled} onClick={() => { void onPrimary() }}>{primaryLabel}</button>
     </DialogActions></div>}>
     <div data-hp-connect data-step={step} data-flow={flow} style={{ paddingTop: 4 }}>
       <ProviderSteps labels={labels} current={step} />

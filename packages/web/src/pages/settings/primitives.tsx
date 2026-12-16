@@ -33,7 +33,7 @@ const splitBodyMax = (mobileSheet: boolean) => `calc(${dialogMaxHeight(mobileShe
 // ConfirmModal
 // Centered confirmation dialog for destructive actions (delete/revoke/remove). Renders nothing
 // when `open` is false. Backdrop click + Escape = cancel. The confirm button is red (danger).
-export function ConfirmModal({ open, title, message, confirmLabel, cancelLabel, onConfirm, onCancel, requireText, requireTextHint, focusCancel, focusPanel = false, children, footer, tone = 'danger', icon, busy, maxWidth = 420, mobileSheet = false, className, headerAction, closeLabel, aside, splitFrom = 900, lockCancel = false, layer, noIcon = false, footerHint, placement = 'center' }: {
+export function ConfirmModal({ write = true, open, title, message, confirmLabel, cancelLabel, onConfirm, onCancel, requireText, requireTextHint, focusCancel, focusPanel = false, children, footer, tone = 'danger', icon, busy, maxWidth = 420, mobileSheet = false, className, headerAction, closeLabel, aside, splitFrom = 900, lockCancel = false, layer, noIcon = false, footerHint, placement = 'center' }: {
   /** Where the panel sits on a wide screen: `center` (default) or `top` — near the top edge, under the header of whatever it was opened from (the leave dialog). A phone sheet ignores it. */
   placement?: 'center' | 'top'
   /** Title with no icon chip beside it (the leave dialog). */
@@ -66,6 +66,8 @@ export function ConfirmModal({ open, title, message, confirmLabel, cancelLabel, 
   cancelLabel: string
   onConfirm: () => void
   onCancel: () => void
+  /** Whether confirming changes app state. False for navigation or dismissal only. */
+  write?: boolean
   /** When set, the operator must type this EXACTLY before confirm enables — the guard against
    *  deleting the wrong thing on muscle memory. Omit it for a plain yes/no confirmation. */
   requireText?: string
@@ -194,7 +196,7 @@ export function ConfirmModal({ open, title, message, confirmLabel, cancelLabel, 
           ...(mobileSheet && isMobile ? { position: 'sticky' as const, bottom: 0, zIndex: 1, background: 'var(--bg-card)', padding: '8px 0 2px', boxShadow: '0 -8px 8px -8px rgba(0,0,0,0.35)' } : {}),
         }}>
           <button type="button" autoFocus={focusCancel} onClick={cancel} disabled={locked} style={dialogButtonStyle('secondary', isMobile, locked)}>{cancelLabel}</button>
-          <button type="button" onClick={() => { if (armed) onConfirm() }} disabled={!armed} style={dialogButtonStyle(tone === 'danger' ? 'danger' : 'primary', isMobile, !armed)}>{confirmLabel}</button>
+          <button data-agx-write={write ? true : undefined} type="button" onClick={() => { if (armed) onConfirm() }} disabled={!armed} style={dialogButtonStyle(tone === 'danger' ? 'danger' : 'primary', isMobile, !armed)}>{confirmLabel}</button>
         </div>}
         {footerHint && <div data-dialog-hint style={{ fontSize: 11.5, color: 'var(--text-tertiary)', textAlign: 'right', marginTop: -4 }}>{footerHint}</div>}
         </div>
@@ -275,7 +277,8 @@ export function RecordCard({ title, subtitle, badge, fields, actions, onClick, l
 // RecordCardAction
 // A footer button for RecordCard: equal share of the row, 44px tall, flat against its neighbours
 // (the 1px gaps in the parent's background show through as hairline dividers).
-export function RecordCardAction({ onClick, children, danger, label, disabled, inline = false }: {
+export function RecordCardAction({ write = false, onClick, children, danger, label, disabled, inline = false }: {
+  write?: boolean
   inline?: boolean
   onClick: () => void
   children: React.ReactNode
@@ -286,7 +289,7 @@ export function RecordCardAction({ onClick, children, danger, label, disabled, i
   disabled?: boolean
 }) {
   return (
-    <button
+    <button data-agx-write={write ? true : undefined}
       type="button"
       onClick={onClick}
       disabled={disabled}
@@ -372,7 +375,7 @@ export function Section({ title, editing, onEdit, onCancel, onSave, canEdit = tr
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12, gap: 8 }}>
         <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-tertiary)', letterSpacing: '0.07em', textTransform: 'uppercase' }}>{title}</div>
         {canEdit && !editing && !hideActions && (
-          <button type="button" onClick={onEdit} style={{
+          <button data-agx-write type="button" onClick={onEdit} style={{
             display: 'inline-flex', alignItems: 'center', gap: 5, padding: isMobile ? '0 12px' : '5px 10px',
             minHeight: isMobile ? 40 : undefined, borderRadius: 7,
             border: '1px solid var(--border)', background: 'transparent', color: 'var(--text-secondary)',
@@ -401,7 +404,7 @@ export function Section({ title, editing, onEdit, onCancel, onSave, canEdit = tr
               border: '1px solid var(--border)', background: 'transparent', color: 'var(--text-secondary)',
               fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit',
             }}>{l.cancel}</button>
-            <button type="button" onClick={onSave} style={{
+            <button data-agx-write type="button" onClick={onSave} style={{
               display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6,
               padding: isMobile ? '0 14px' : '8px 14px', minHeight: isMobile ? 44 : undefined,
               width: isMobile ? '100%' : undefined, borderRadius: 7,
@@ -432,8 +435,9 @@ export function Divider() {
 }
 
 export function TabSelect<T extends string>({
-  options, value, onChange, accent = 'var(--anthropic-orange)', buttonMinHeight, wrap = false,
+  write = false, options, value, onChange, accent = 'var(--anthropic-orange)', buttonMinHeight, wrap = false,
 }: {
+  write?: boolean
   options: { value: T; label: string }[]
   value: T
   onChange: (v: T) => void
@@ -447,7 +451,7 @@ export function TabSelect<T extends string>({
       {options.map((opt, i) => {
         const active = opt.value === value
         return (
-          <button
+          <button data-agx-write={write ? true : undefined}
             key={opt.value}
             onClick={() => onChange(opt.value)}
             style={{
@@ -489,7 +493,8 @@ export function PrefRow({ label, sub, children }: { label: string; sub?: string;
   )
 }
 
-export function Toggle({ on, onToggle, disabled, label, targetSize, text }: {
+export function Toggle({ write = true, on, onToggle, disabled, label, targetSize, text }: {
+  write?: boolean
   on: boolean; onToggle: () => void; disabled?: boolean
   /** Full interactive size; the inner pill retains its 34×20 appearance. */
   targetSize?: number
@@ -498,7 +503,7 @@ export function Toggle({ on, onToggle, disabled, label, targetSize, text }: {
   label?: string
 }) {
   return (
-    <button
+    <button data-agx-write={write ? true : undefined}
       onClick={() => { if (!disabled) onToggle() }}
       disabled={disabled}
       {...(label ? { role: 'switch', 'aria-checked': on, 'aria-label': label } : {})}
@@ -536,7 +541,8 @@ export function Toggle({ on, onToggle, disabled, label, targetSize, text }: {
  * control"), same reason a `<label>` wrapper doesn't work here either (a label only forwards
  * clicks to a real form control, never to an element carrying an ARIA role).
  */
-export function RowSwitch({ on, onToggle, label, sub, icon, disabled, dimmed, wrap = false }: {
+export function RowSwitch({ write = true, on, onToggle, label, sub, icon, disabled, dimmed, wrap = false }: {
+  write?: boolean
   on: boolean
   onToggle: () => void
   label: string
@@ -550,7 +556,7 @@ export function RowSwitch({ on, onToggle, label, sub, icon, disabled, dimmed, wr
   dimmed?: boolean
 }) {
   return (
-    <button
+    <button data-agx-write={write ? true : undefined}
       type="button"
       role="switch"
       aria-checked={on}
@@ -779,9 +785,9 @@ export function dialogButtonStyle(kind: 'secondary' | 'primary' | 'danger', isMo
 }
 
 /** Standard action button, using the same styles as dialog actions. */
-export function Button({ kind = 'secondary', style, disabled, type = 'button', ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & { kind?: 'secondary' | 'primary' | 'danger' }) {
+export function Button({ write = false, kind = 'secondary', style, disabled, type = 'button', ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & { write?: boolean; kind?: 'secondary' | 'primary' | 'danger' }) {
   const isMobile = useIsMobile()
-  return <button {...props} type={type} disabled={disabled} style={{ ...dialogButtonStyle(kind, isMobile, disabled), ...style }} />
+  return <button {...props} data-agx-write={write ? true : undefined} type={type} disabled={disabled} style={{ ...dialogButtonStyle(kind, isMobile, disabled), ...style }} />
 }
 
 /** The dialog footer row: right-aligned with an 8px gap; on mobile stacked, the primary on top. */
@@ -807,7 +813,8 @@ export function DialogActions({ children, start }: { children: React.ReactNode; 
  * user expects a checkbox label to do. Making the row itself the single focusable control fixes the
  * label click, keyboard and the touch target in one shape, instead of syncing two elements.
  */
-export function Checkbox({ checked, onChange, label, disabled, ariaLabel }: {
+export function Checkbox({ write = false, checked, onChange, label, disabled, ariaLabel }: {
+  write?: boolean
   checked: boolean
   onChange: (checked: boolean) => void
   label: string
@@ -826,7 +833,7 @@ export function Checkbox({ checked, onChange, label, disabled, ariaLabel }: {
     onChange(!checked)
   }
   return (
-    <div
+    <div data-agx-write={write ? true : undefined}
       role="checkbox"
       aria-checked={checked}
       aria-label={label ? undefined : ariaLabel}
@@ -903,7 +910,7 @@ export function SaveBar({ editing, canEdit, dirty, busy, onEdit, onCancel, onSav
   if (!editing) {
     return (
       <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 18 }}>
-        <button type="button" onClick={onEdit} style={{
+        <button data-agx-write type="button" onClick={onEdit} style={{
           ...base, padding: isMobile ? '0 14px' : '8px 14px',
           border: '1px solid var(--border)', background: 'transparent', color: 'var(--text-secondary)',
         }}><Pencil size={13} /> {labels.edit}</button>
@@ -922,7 +929,7 @@ export function SaveBar({ editing, canEdit, dirty, busy, onEdit, onCancel, onSav
         border: '1px solid var(--border)', background: 'transparent', color: 'var(--text-secondary)',
         opacity: busy ? 0.5 : 1, cursor: busy ? 'not-allowed' : 'pointer',
       }}>{labels.cancel}</button>
-      <button type="button" onClick={onSave} disabled={busy || !dirty} style={{
+      <button data-agx-write type="button" onClick={onSave} disabled={busy || !dirty} style={{
         ...base, padding: isMobile ? '0 14px' : '8px 14px',
         border: '1px solid var(--anthropic-orange)',
         background: 'var(--anthropic-orange-dim)', color: 'var(--anthropic-orange)',
@@ -1017,7 +1024,9 @@ export function creatableName(typed: string, options: readonly { label: string }
   return options.some(o => o.label.trim().toLowerCase() === n.toLowerCase()) ? null : n
 }
 
-export function Select({ value, onChange, options, placeholder, disabled, searchable, searchPlaceholder, defaultOpenForTest, creatable, control }: {
+export function Select({ write = false, value, onChange, options, placeholder, disabled, searchable, searchPlaceholder, defaultOpenForTest, creatable, control }: {
+  /** Opt in for a persisted setting; filters and navigation stay unmarked. */
+  write?: boolean
   /** Toolbar control: the app control height (32px desktop, 44px phone) instead of the roomy form field. */
   control?: boolean
   value: string
@@ -1162,6 +1171,7 @@ export function Select({ value, onChange, options, placeholder, disabled, search
     <div ref={wrapperRef} style={{ position: 'relative', width: '100%' }}>
       <button
         type="button"
+        data-agx-write={write ? true : undefined}
         onClick={handleToggle}
         onKeyDown={handleKeyDown}
         disabled={disabled}
@@ -1264,6 +1274,7 @@ export function Select({ value, onChange, options, placeholder, disabled, search
             return (
               <div
                 key={opt.value}
+                data-agx-write={write ? true : undefined}
                 role="option"
                 aria-selected={isSelected}
                 aria-disabled={opt.disabled}
@@ -1322,9 +1333,11 @@ export function Select({ value, onChange, options, placeholder, disabled, search
  * uses 44px rows and a 16px search input on mobile, so it stays usable on a phone.
  */
 export function MultiPicker({
+  write = false,
   options, onCommit, placeholder, searchPlaceholder, confirmLabel, selectAllLabel, emptyLabel, disabled,
   defaultOpenForTest, panelMinWidth, tall,
 }: {
+  write?: boolean
   /**
    * Default trigger = the app's control height (32px desktop, 44px phone), like every toolbar button and tab.
    * `tall` is the explicit opt-in for a roomy FORM field (44px on desktop too, like the form `Select`).
@@ -1426,7 +1439,7 @@ export function MultiPicker({
 
   return (
     <div ref={wrapperRef} style={{ position: 'relative', width: '100%' }}>
-      <button
+      <button data-agx-write={write ? true : undefined}
         type="button"
         onClick={() => {
           // See lastPickAtRef above — a click landing here within ~200ms of an in-panel pick is
@@ -1479,7 +1492,7 @@ export function MultiPicker({
           />
           {filtered.length > 1 && (
             <div style={{ display: 'flex', alignItems: 'center', minHeight: isMobile ? 44 : 30, paddingLeft: 2 }}>
-              <Checkbox
+              <Checkbox write={write}
                 checked={allShownPicked}
                 onChange={c => { lastPickAtRef.current = Date.now(); setPicked(c ? filtered.filter(o => !o.disabled).map(o => o.value) : []) }}
                 label={selectAllLabel}
@@ -1504,9 +1517,10 @@ export function MultiPicker({
                     display: 'flex', alignItems: 'center', gap: 8, minHeight: isMobile ? 44 : 32, paddingLeft: 2, paddingRight: 4,
                     opacity: o.disabled ? 0.45 : 1, pointerEvents: o.disabled ? 'none' : undefined,
                   }}>
-                  <Checkbox checked={on} onChange={toggleRow} label="" ariaLabel={o.label} />
+                  <Checkbox write={write} checked={on} onChange={toggleRow} label="" ariaLabel={o.label} />
                   {/* Intrinsic width keeps ordinary labels on one line; overlong rows scroll inside the viewport cap. */}
                   <span
+                    data-agx-write={write ? true : undefined}
                     onClick={() => toggleRow(!on)}
                     style={{
                       flex: '1 0 auto', fontSize: 12, lineHeight: 1.3, color: 'var(--text-secondary)', cursor: 'pointer',
@@ -1520,6 +1534,7 @@ export function MultiPicker({
           </div>
           <button
             type="button"
+            data-agx-write={write ? true : undefined}
             onClick={commit}
             disabled={picked.length === 0}
             style={{

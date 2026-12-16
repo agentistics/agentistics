@@ -406,3 +406,11 @@ describe('ORQ.FORA approval mode flags', () => {
     expect(parseSessionArgs(['batch', '--mode', 'auto', '--session', 'claude: x']).kind).toBe('error')
   })
 })
+
+describe('--on <machine> (V1V.15)', () => {
+  it('is refused in words, never started here instead', () => {
+    const c = parseSessionArgs(['claude', '--on', 'laptop'])
+    expect(c.kind).toBe('error')
+    expect((c as { message: string }).message).toContain('will not start the session here')
+  })
+})

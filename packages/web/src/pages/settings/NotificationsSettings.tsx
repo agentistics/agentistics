@@ -165,7 +165,7 @@ export default function NotificationsSettings() {
                   {settings.soundEnabled && (
                     <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                       <div style={{ minWidth: 150, opacity: enabled ? 1 : 0.6 }}>
-                        <Select value={currentSound} onChange={v => updateEventSound(evt.key, v as SoundPreset)} disabled={!enabled}
+                        <Select write value={currentSound} onChange={v => updateEventSound(evt.key, v as SoundPreset)} disabled={!enabled}
                           options={SOUND_PRESET_OPTIONS.map(p => ({ value: p.key, label: pt ? p.labelPt : p.labelEn }))} />
                       </div>
                       <button type="button" onClick={() => playNotificationSound(currentSound, settings.soundVolume)} disabled={!enabled}
@@ -182,7 +182,7 @@ export default function NotificationsSettings() {
                   )}
                   {evt.key === 'stale' && (
                     <div style={{ minWidth: 110, opacity: enabled ? 1 : 0.6 }} title={pt ? 'Depois de quanto tempo sem abrir' : 'After how long unopened'}>
-                      <Select value={String(settings.staleAfterMin)} onChange={v => update({ staleAfterMin: Number(v) })} disabled={!enabled}
+                      <Select write value={String(settings.staleAfterMin)} onChange={v => update({ staleAfterMin: Number(v) })} disabled={!enabled}
                         options={STALE_OPTIONS_MIN.map(m => ({ value: String(m), label: m === 0 ? (pt ? 'nunca' : 'never') : formatSpan(m * 60_000) }))} />
                     </div>
                   )}
@@ -225,12 +225,12 @@ export default function NotificationsSettings() {
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 20, flexWrap: 'wrap' }}>
           <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{pt ? 'das' : 'from'}</span>
           <div style={{ minWidth: 90 }}>
-            <Select value={String(settings.quietHours.fromHour)} onChange={v => update({ quietHours: { ...settings.quietHours, fromHour: Number(v) } })}
+            <Select write value={String(settings.quietHours.fromHour)} onChange={v => update({ quietHours: { ...settings.quietHours, fromHour: Number(v) } })}
               options={HOUR_OPTIONS} />
           </div>
           <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{pt ? 'às' : 'to'}</span>
           <div style={{ minWidth: 90 }}>
-            <Select value={String(settings.quietHours.toHour)} onChange={v => update({ quietHours: { ...settings.quietHours, toHour: Number(v) } })}
+            <Select write value={String(settings.quietHours.toHour)} onChange={v => update({ quietHours: { ...settings.quietHours, toHour: Number(v) } })}
               options={HOUR_OPTIONS} />
           </div>
         </div>
@@ -252,7 +252,7 @@ export default function NotificationsSettings() {
       </PrefRow>
       {mobilePushError && <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', color: '#ef4444', fontSize: 12, marginTop: 8 }}>
         <span>{mobilePushError}</span>
-        <button type="button" onClick={() => {
+        <button data-agx-write type="button" onClick={() => {
           setMobilePushError(null)
           void setMobilePushEnabled(true).then(setMobilePush).catch(e => setMobilePushError(formatMobilePushError(e)))
         }} style={{ border: '1px solid currentColor', borderRadius: 6, background: 'transparent', color: 'inherit', padding: '5px 9px', cursor: 'pointer', font: 'inherit' }}>
@@ -281,7 +281,7 @@ export default function NotificationsSettings() {
             </div>
             <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-tertiary)' }}>{Math.round(settings.soundVolume * 100)}%</span>
           </div>
-          <input type="range" min="0" max="1" step="0.05" value={settings.soundVolume}
+          <input data-agx-write type="range" min="0" max="1" step="0.05" value={settings.soundVolume}
             aria-label={pt ? 'Volume' : 'Volume'}
             onChange={e => update({ soundVolume: parseFloat(e.target.value) })}
             style={{ width: '100%', accentColor: 'var(--anthropic-orange)', cursor: 'pointer' }} />

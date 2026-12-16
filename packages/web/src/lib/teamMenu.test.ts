@@ -24,7 +24,7 @@ describe('team menu entries', () => {
   test('the picker lists other leaders by display title, never the current one', () => {
     const member = r('w', { parentSessionId: 'L1' })
     expect(teamLeaderChoices(member, [motor, side]).map(l => l.id)).toEqual(['L2'])
-    expect(leaderPickerEntries(member, [motor, side], true)).toEqual([{ action: 'L2', label: 'Side Tasks', enabled: true }])
+    expect(leaderPickerEntries(member, [motor, side], true)).toEqual([{ action: 'L2', write: true, label: 'Side Tasks', enabled: true }])
   })
 })
 

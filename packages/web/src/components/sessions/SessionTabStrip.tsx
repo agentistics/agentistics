@@ -119,6 +119,7 @@ interface TabProps {
   onFocusTab: (key: string) => void
   focusable: boolean
   onPick: () => void
+  closeWrites?: boolean
   onClose: () => void
   onUnpin: () => void
   onMenu?: (x: number, y: number) => void
@@ -130,7 +131,7 @@ const FOCUS_RING = '2px solid var(--anthropic-orange)'
 /** Enter/Space on the inner controls act on THEM; they must not reach the tab's own handler (which would activate it). */
 const stopKeys = (e: { key: string; stopPropagation(): void }) => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation() }
 
-function Tab({ item, tabAttr, active, mobile, touch, pt, mobileWidth, onFocused, onFocusTab, focusable, onPick, onClose, onUnpin, onMenu, onDropOn, setRef }: TabProps) {
+function Tab({ item, tabAttr, active, mobile, touch, pt, mobileWidth, onFocused, onFocusTab, focusable, onPick, closeWrites = false, onClose, onUnpin, onMenu, onDropOn, setRef }: TabProps) {
   const [hover, setHover] = useState(false)
   const [focus, setFocus] = useState(false)
   const [btnFocus, setBtnFocus] = useState(false)
@@ -191,7 +192,7 @@ function Tab({ item, tabAttr, active, mobile, touch, pt, mobileWidth, onFocused,
       <span style={{ ...(mobile && mobileWidth ? { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } : { whiteSpace: 'normal', overflowWrap: 'anywhere' }), flex: 1, minWidth: 0, lineHeight: 1.35, opacity: ended && !active ? 0.7 : 1 }}>{title}</span>
       {!closable && !pinned ? null : pinned
         ? (
-          <button
+          <button data-agx-write
             type="button" aria-label={pt ? 'Desafixar' : 'Unpin'} title={pt ? 'Desafixar' : 'Unpin'}
             data-tab-unpin
             onClick={e => { e.stopPropagation(); onUnpin() }}
@@ -204,6 +205,7 @@ function Tab({ item, tabAttr, active, mobile, touch, pt, mobileWidth, onFocused,
           <button
             type="button" aria-label={pt ? 'Fechar aba' : 'Close tab'} title={pt ? 'Fechar aba' : 'Close tab'}
             data-tab-close
+            data-agx-write={closeWrites ? true : undefined}
             onClick={e => { e.stopPropagation(); onClose() }}
             onKeyDown={stopKeys}
             onFocus={() => setBtnFocus(true)} onBlur={() => setBtnFocus(false)}
@@ -239,10 +241,11 @@ export interface TabStripViewProps {
   /** The list button at the start: its label, the count it shows, what else it carries. */
   list?: { label: string; count: number; extra?: ReactNode; expanded: boolean; onToggle: (el: HTMLButtonElement) => void }
   /** A "+" after the tabs (a browser's new tab). Absent = none. */
-  plus?: { label: string; onClick: () => void; disabled?: boolean }
+  plus?: { write?: boolean; label: string; onClick: () => void; disabled?: boolean }
   /** Phone tab width (see `TabProps.mobileWidth`). */
   mobileTabWidth?: string
   onPick: (key: string) => void
+  closeWrites?: boolean
   onClose?: (key: string) => void
   onUnpin?: (key: string) => void
   onMenu?: (key: string, x: number, y: number) => void
@@ -258,7 +261,7 @@ export interface TabStripViewProps {
  * list button with its count · scrolling tablist with edge fade · optional "+". Keyboard focus moves along the
  * tabs with the arrows; the active tab is kept in view. It holds no rule about WHAT a tab is.
  */
-export function TabStripView({ items, activeKey, pt, stripAttr = 'data-session-tabs', tabAttr = 'data-session-tab', tablistLabel, pinnedCount = 0, list, plus, mobileTabWidth, onPick, onClose, onUnpin, onMenu, onDropOn, children, after }: TabStripViewProps) {
+export function TabStripView({ items, activeKey, pt, stripAttr = 'data-session-tabs', tabAttr = 'data-session-tab', tablistLabel, pinnedCount = 0, list, plus, mobileTabWidth, onPick, closeWrites = false, onClose, onUnpin, onMenu, onDropOn, children, after }: TabStripViewProps) {
   const mobile = useIsMobile()
   const touch = useIsCoarsePointer()
   const order = useMemo(() => items.map(i => i.key), [items])
@@ -332,6 +335,7 @@ export function TabStripView({ items, activeKey, pt, stripAttr = 'data-session-t
                   if (target) { setFocusedKey(target); tabEls.current.get(target)?.focus(); tabEls.current.get(target)?.scrollIntoView({ inline: 'center', block: 'nearest' }) }
                 }}
                 onPick={() => { if (k !== activeKey) onPick(k) }}
+                closeWrites={closeWrites}
                 onClose={() => onClose?.(k)}
                 onUnpin={() => onUnpin?.(k)}
                 {...(onMenu ? { onMenu: (x: number, y: number) => onMenu(k, x, y) } : {})}
@@ -345,6 +349,7 @@ export function TabStripView({ items, activeKey, pt, stripAttr = 'data-session-t
       {plus && (
         <button
           type="button" aria-label={plus.label} title={plus.label} disabled={plus.disabled}
+          data-agx-write={plus.write ? true : undefined}
           onClick={plus.onClick}
           style={{ ...listBtn, marginLeft: 0, marginRight: 6, cursor: plus.disabled ? 'default' : 'pointer', opacity: plus.disabled ? 0.5 : 1 }}
         ><Plus size={13} aria-hidden /></button>

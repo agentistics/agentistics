@@ -36,7 +36,7 @@ export default function OpenCodeUsageCard({ lang, refreshKey }: { lang: 'pt' | '
     </div>
     <label style={{ display: 'flex', flexDirection: 'column', gap: 4, margin: '10px 0', fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)' }}>
       {t.planLabel}
-      <select aria-label={t.planLabel} value={data.plan.chosen ? data.plan.id : 'auto'} disabled={saving} onChange={e => { void setPlan(e.target.value) }}
+      <select data-agx-write aria-label={t.planLabel} value={data.plan.chosen ? data.plan.id : 'auto'} disabled={saving} onChange={e => { void setPlan(e.target.value) }}
         style={{ minHeight: mobile ? 44 : 36, fontSize: 16, padding: '0 10px', borderRadius: 7, border: '1px solid var(--border)', background: 'var(--bg-card)', color: 'var(--text-primary)', fontFamily: 'inherit' }}>
         <option value="auto">{t.planAuto}</option>
         {OC_PLAN_CHOICES.map(id => <option key={id} value={id}>{t.planName(id)}</option>)}

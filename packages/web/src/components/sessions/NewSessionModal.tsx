@@ -988,7 +988,7 @@ export function NewSessionModal({
               />
               {/* VAULT.PERSONAL §10: a key the locked vault keeps unreadable — unlock right here. */}
               {nativeOptions.locked && (
-                <button type="button" onClick={() => { void unlockIfLocked().then(ok => { if (ok) nativeOptions.reload() }) }}
+                <button data-agx-write type="button" onClick={() => { void unlockIfLocked().then(ok => { if (ok) nativeOptions.reload() }) }}
                   style={{ marginTop: 8, padding: isMobile ? '10px 14px' : '6px 12px', minHeight: isMobile ? 44 : undefined, borderRadius: 8, fontSize: 12.5, border: '1px solid var(--border)', background: 'var(--bg-elevated)', color: 'var(--text-primary)', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6, fontFamily: 'inherit' }}>
                   <Lock size={13} /> {pt ? 'O cofre está trancado — destrancar para usar as chaves guardadas' : 'The vault is locked — unlock to use the stored keys'}
                 </button>
@@ -1243,7 +1243,7 @@ export function NewSessionModal({
           <Field label={pt ? 'Anexos (opcional)' : 'Attachments (optional)'} hint={pt
             ? 'Os arquivos ficam nesta máquina; a primeira mensagem carrega o caminho de cada um.'
             : 'The files stay on this machine; the first message carries the path of each one.'}>
-            <input
+            <input data-agx-write
               ref={fileRef}
               type="file"
               multiple
@@ -1259,7 +1259,7 @@ export function NewSessionModal({
                 }}>
                   <Paperclip size={11} style={{ flexShrink: 0, color: 'var(--text-tertiary)' }} />
                   <span style={{ maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.name}</span>
-                  <button
+                  <button data-agx-write
                     onClick={() => { setAttachments(list => list.filter(x => x.path !== a.path)); setDirty(true) }}
                     aria-label={pt ? `Remover ${a.name}` : `Remove ${a.name}`}
                     style={{
@@ -1271,7 +1271,7 @@ export function NewSessionModal({
                   </button>
                 </span>
               ))}
-              <button
+              <button data-agx-write
                 onClick={() => fileRef.current?.click()}
                 disabled={uploading}
                 style={{
@@ -1348,7 +1348,7 @@ export function NewSessionModal({
               * "Start session" stays the one button that reads as the ordinary, unconditional action.
               */}
             {updateOffer && (
-              <button
+              <button data-agx-write
                 type="button"
                 onClick={() => setUpdating(true)}
                 disabled={busy}
@@ -1370,7 +1370,7 @@ export function NewSessionModal({
               onDone={() => { setUpdateOffer(null); setNotice(pt ? 'Atualizado. Agora é só iniciar a sessão.' : 'Updated. You can start the session now.'); retry() }}
             />
             {providerOffer && providerOffer === harness?.id && (
-              <button
+              <button data-agx-write
                 type="button"
                 data-connect-provider
                 onClick={() => setConnecting(true)}
@@ -1395,7 +1395,7 @@ export function NewSessionModal({
               />
             )}
             {forceable && (
-              <button
+              <button data-agx-write
                 data-start-anyway
                 onClick={() => setConfirmForce(true)}
                 disabled={busy}
@@ -1410,7 +1410,7 @@ export function NewSessionModal({
                 {busy ? (pt ? 'Iniciando…' : 'Starting…') : (pt ? 'Iniciar mesmo assim' : 'Start anyway')}
               </button>
             )}
-            <button
+            <button data-agx-write
               onClick={() => void start()}
               disabled={!canStart}
               style={{
@@ -1455,6 +1455,7 @@ export function NewSessionModal({
         cancelLabel={pt ? 'Continuar criando' : 'Keep creating'}
         confirmLabel={pt ? 'Descartar e fechar' : 'Discard and close'}
         onCancel={() => setConfirmClose(false)}
+        write={false}
         onConfirm={() => { setConfirmClose(false); onClose() }}
         focusCancel
       />

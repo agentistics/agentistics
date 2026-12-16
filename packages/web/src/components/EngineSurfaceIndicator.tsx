@@ -73,7 +73,7 @@ function Pill({ open, lang, tickMs }: { open: OpenSurface; lang: 'pt' | 'en'; ti
         {elapsed && <span data-engine-indicator-time aria-hidden style={{ fontVariantNumeric: 'tabular-nums', opacity: 0.9 }}>{elapsed}</span>}
       </button>
       {ind.endLabel && (
-        <button type="button" onClick={() => endEngineSurfaceIndicator(open.nonce)} data-engine-indicator-end
+        <button data-agx-write type="button" onClick={() => endEngineSurfaceIndicator(open.nonce)} data-engine-indicator-end
           aria-label={ind.endLabel[lang]} title={ind.endLabel[lang]}
           style={{
             height: '100%', padding: '0 10px', border: 'none', borderLeft: '1px solid rgba(255,255,255,0.35)',

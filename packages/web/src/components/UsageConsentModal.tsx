@@ -75,7 +75,7 @@ export function UsageConsent({ lang, blocked, onLangChange, delayMs = 800 }: Pro
       badge={<><BarChart3 size={13} />{T.badge[lang]}</>}
       title={T.title[lang]}
       corner={
-        <button type="button" onClick={() => answer(false)} aria-label={T.close[lang]} className="ag-tap-icon"
+        <button data-agx-write type="button" onClick={() => answer(false)} aria-label={T.close[lang]} className="ag-tap-icon"
           style={{ background: 'none', border: 'none', color: 'var(--text-tertiary)', cursor: 'pointer', padding: 6, lineHeight: 0 }}>
           <X size={16} />
         </button>
@@ -85,8 +85,8 @@ export function UsageConsent({ lang, blocked, onLangChange, delayMs = 800 }: Pro
       <p style={paragraph}>{T.never[lang]}</p>
       <div style={{ fontSize: 13, marginBottom: 12 }}><TelemetryPreview pt={lang === 'pt'} /></div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-        <button type="button" onClick={() => answer(true)} style={{ ...button, border: 'none', background: 'var(--anthropic-orange)', color: '#fff' }}>{T.yes[lang]}</button>
-        <button type="button" onClick={() => answer(false)} style={{ ...button, border: '1px solid var(--border)', background: 'transparent', color: 'var(--text-secondary)' }}>{T.no[lang]}</button>
+        <button data-agx-write type="button" onClick={() => answer(true)} style={{ ...button, border: 'none', background: 'var(--anthropic-orange)', color: '#fff' }}>{T.yes[lang]}</button>
+        <button data-agx-write type="button" onClick={() => answer(false)} style={{ ...button, border: '1px solid var(--border)', background: 'transparent', color: 'var(--text-secondary)' }}>{T.no[lang]}</button>
       </div>
       <p style={{ fontSize: 12, color: 'var(--text-tertiary)', textAlign: 'center', margin: '18px 0 0' }}>{T.change[lang]}</p>
     </ConsentShell>

@@ -118,7 +118,7 @@ export function CalendarFilters({ value, onChange, pieces, harnessOf, versionLis
       <Multi label={pick(TEXT.priority, pt)} pt={pt} mobile={mobile} sheet={sheet} chosen={value.priorities} labelOf={v => pick(PRIORITY_LABEL[v as CalPriority], pt)}
         options={CAL_PRIORITIES.map(p => ({ value: p, label: pick(PRIORITY_LABEL[p], pt) }))} onChange={v => set({ priorities: v as CalPriority[] })} />
       <label style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 12, color: 'var(--text-secondary)', cursor: 'pointer', minHeight: mobile ? 44 : undefined, width: sheet ? '100%' : undefined }}>
-        <ToggleSwitch on={value.confirmedOnly} onToggle={() => set({ confirmedOnly: !value.confirmedOnly })} label={pick(TEXT.onlyConfirmed, pt)} {...(mobile ? { tap: 44 } : {})} />
+        <ToggleSwitch write={false} on={value.confirmedOnly} onToggle={() => set({ confirmedOnly: !value.confirmedOnly })} label={pick(TEXT.onlyConfirmed, pt)} {...(mobile ? { tap: 44 } : {})} />
         {pick(TEXT.onlyConfirmed, pt)}
       </label>
       {!sheet && <span style={{ flex: 1 }} />}

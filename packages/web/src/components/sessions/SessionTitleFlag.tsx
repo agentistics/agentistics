@@ -62,7 +62,7 @@ export function SessionTitleFlag({ session, lang, onLinked, size = 22 }: Session
 
   return (
     <>
-      <button
+      <button data-agx-write={!linked ? true : undefined}
         type="button"
         onClick={e => {
           // Stops propagation unconditionally: this control now also renders inside the bottom

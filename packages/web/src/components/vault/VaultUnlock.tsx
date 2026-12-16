@@ -136,19 +136,19 @@ export function UnlockControl({ view, lang, onOpened, btn, isMobile, center, onA
         <div role="status" data-hello-fallback="phone" style={{ display: 'flex', flexDirection: 'column', gap: 8, maxWidth: isMobile ? undefined : 380, textAlign: align }}>
           <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.6 }}><Smartphone size={14} style={{ verticalAlign: '-2px' }} /> {tx('helloFailedPhone', lang)}</div>
           <div style={{ fontSize: 12.5, fontWeight: 600 }}><AgentisticsLoader size={13} style={{ verticalAlign: '-2px' }} /> {tx('helloFailedWaiting', lang)}</div>
-          <button type="button" style={{ ...btn, background: 'transparent' }} onClick={() => { void unlock() }}>{tx('helloRetry', lang)}</button>
+          <button data-agx-write type="button" style={{ ...btn, background: 'transparent' }} onClick={() => { void unlock() }}>{tx('helloRetry', lang)}</button>
         </div>
       )}
       {phase !== 'phone' && withPassword && (
         <form data-vault-unlock-password onSubmit={e => { e.preventDefault(); void unlock() }} style={{ width: isMobile ? '100%' : 280, textAlign: 'left' }}>
           <VaultPasswordInput value={password} onChange={setPassword} label={vt('wiz_pw_label', lang)} lang={lang} autoFocus={!isMobile} invalid={!!error} />
-          <button type="submit" style={{ ...btn, width: '100%', justifyContent: 'center' }} disabled={!password || phase === 'gesture'}>
+          <button data-agx-write type="submit" style={{ ...btn, width: '100%', justifyContent: 'center' }} disabled={!password || phase === 'gesture'}>
             {phase === 'gesture' && <AgentisticsLoader size={14} />} {phase === 'gesture' ? vt('unlocking', lang) : vt('unlockWith_password', lang)}
           </button>
         </form>
       )}
       {phase !== 'phone' && !withPassword && (
-        <button type="button" style={btn} onClick={() => { void unlock() }} disabled={phase === 'gesture'}>
+        <button data-agx-write type="button" style={btn} onClick={() => { void unlock() }} disabled={phase === 'gesture'}>
           {phase === 'gesture' && <AgentisticsLoader size={14} />}
           {phase === 'gesture' ? vt('unlocking', lang) : vt(unlockLabel(view.wrappers), lang)}
         </button>
@@ -157,7 +157,7 @@ export function UnlockControl({ view, lang, onOpened, btn, isMobile, center, onA
       {noPhone && <div data-hello-fallback="no-phone" style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.55, maxWidth: isMobile ? undefined : 380, textAlign: align }}>{tx('helloFailedNoPhone', lang)}</div>}
       {/* "recover" has its own standing button under the hero on a loopback page; never draw it twice. */}
       {error && errAction && onAction && errAction !== 'recover' && (
-        <button type="button" style={{ ...btn, background: 'transparent' }} onClick={() => onAction(errAction)}>{vt(errAction === 'enroll' ? 'act_enroll' : errAction === 'unlock' ? 'act_unlock' : 'act_disable', lang)}</button>
+        <button data-agx-write type="button" style={{ ...btn, background: 'transparent' }} onClick={() => onAction(errAction)}>{vt(errAction === 'enroll' ? 'act_enroll' : errAction === 'unlock' ? 'act_unlock' : 'act_disable', lang)}</button>
       )}
     </div>
   )
@@ -197,7 +197,7 @@ function CreateVaultControl({ lang, isMobile, center, btn, onCreated, onBusy }: 
         <input type="password" autoComplete="new-password" value={pass} onChange={e => setPass(e.target.value)} aria-label={vt('createVaultPassLabel', lang)}
           placeholder={vt('createVaultPassLabel', lang)} style={{ ...input, width: '100%', boxSizing: 'border-box' }} />
       )}
-      <button type="submit" style={{ ...btn, ...(isMobile ? { justifyContent: 'center', minHeight: 44 } : {}) }} disabled={busy || (needsPass && pass.length < 8)}>
+      <button data-agx-write type="submit" style={{ ...btn, ...(isMobile ? { justifyContent: 'center', minHeight: 44 } : {}) }} disabled={busy || (needsPass && pass.length < 8)}>
         {busy && <AgentisticsLoader size={14} />} {busy ? vt('createVaultCreating', lang) : vt('createVault', lang)}
       </button>
       {error && <div role="alert" style={{ fontSize: 12, color: 'var(--accent-red, #ef4444)' }}>{error}</div>}
@@ -223,7 +223,7 @@ function PhoneUnlock({ facts, lang, isMobile, onOpened }: { facts: PhoneFacts; l
       {offers.includes('passkey') && (
         <form onSubmit={e => { e.preventDefault(); void go() }}>
           <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.55, marginBottom: 8 }}>{tx('phoneBioHint', lang)}</div>
-          <button type="submit" style={hotBtn(isMobile)} disabled={busy}>
+          <button data-agx-write type="submit" style={hotBtn(isMobile)} disabled={busy}>
             {busy ? <AgentisticsLoader size={14} /> : <Fingerprint size={15} />} {busy ? tx('working', lang) : tx('phoneBio', lang)}
           </button>
         </form>
@@ -328,7 +328,7 @@ export function PhoneEnrol({ lang, isMobile, onDone }: { lang: Lang; isMobile: b
             <span style={{ display: 'block', fontSize: 12, color: 'var(--text-secondary)', marginBottom: 4 }}>{tx('enrolName', lang)}</span>
             <input value={label} onChange={e => setLabel(e.target.value.slice(0, 60))} style={{ ...input, marginBottom: 0, letterSpacing: 'normal' }} />
           </label>
-          <button type="submit" style={hotBtn(isMobile)}>{tx('enrolAsk', lang)}</button>
+          <button data-agx-write type="submit" style={hotBtn(isMobile)}>{tx('enrolAsk', lang)}</button>
         </form>
       )}
       {phase === 'waiting' && (
@@ -365,10 +365,10 @@ export function PhoneRequests({ lang, isMobile, requests, onChanged }: { lang: L
             {tx('reqBody', lang, { label: q.label, match: q.match })}
           </div>
           <div style={{ display: 'flex', gap: 8, flexDirection: isMobile ? 'column' : 'row' }}>
-            <button type="button" style={hotBtn(isMobile)} disabled={busy !== null} onClick={() => { void decide(q.id, true) }}>
+            <button data-agx-write type="button" style={hotBtn(isMobile)} disabled={busy !== null} onClick={() => { void decide(q.id, true) }}>
               {busy === q.id && <AgentisticsLoader size={14} />} {busy === q.id ? tx('reqApproving', lang) : tx('reqApprove', lang)}
             </button>
-            <button type="button" style={btnBase(isMobile)} disabled={busy !== null} onClick={() => { void decide(q.id, false) }}>{tx('reqDeny', lang)}</button>
+            <button data-agx-write type="button" style={btnBase(isMobile)} disabled={busy !== null} onClick={() => { void decide(q.id, false) }}>{tx('reqDeny', lang)}</button>
           </div>
         </div>
       ))}

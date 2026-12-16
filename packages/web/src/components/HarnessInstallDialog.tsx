@@ -134,7 +134,7 @@ export function HarnessInstallDialog({ target, pt, onClose, onDone, onSignIn }: 
     : update ? (pt ? 'Atualizar' : 'Update') : (pt ? 'Instalar' : 'Install')
 
   return (
-    <ConfirmModal
+    <ConfirmModal write={phase !== 'success'}
       open={target !== null}
       title={target ? phase === 'success' || phase === 'login-offer' ? (pt ? 'Tudo certo' : 'All set') : `${update ? (pt ? 'Atualizar' : 'Update') : (pt ? 'Instalar' : 'Install')} ${name}?` : ''}
       message={message}

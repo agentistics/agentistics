@@ -44,7 +44,7 @@ export function teamMenuExtras(row: Row | undefined, isLeader: boolean, leaders:
 
 /** The picker's entries: one per leader, by its display title. No "Líder" chip — every entry is one. */
 export function leaderPickerEntries(row: Row, leaders: readonly Row[], _pt?: boolean): MenuEntry[] {
-  return teamLeaderChoices(row, leaders).map(l => ({ action: l.id, label: sessionDisplayTitle(l.title), enabled: true }))
+  return teamLeaderChoices(row, leaders).map(l => ({ action: l.id, write: true, label: sessionDisplayTitle(l.title), enabled: true }))
 }
 
 /**

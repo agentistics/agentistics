@@ -970,7 +970,7 @@ export default function BackupSettings() {
               such. */}
           <SectionHeader label={pt ? 'Backup agora' : 'Backup now'} />
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 8 }}>
-            <button
+            <button data-agx-write
               type="button"
               onClick={() => { void runNow() }}
               disabled={running}
@@ -1530,7 +1530,7 @@ function LayerPicker({ layers, sizes, archiveMode, pt, disabled, onToggle }: {
         return (
           <div key={layer}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-              <Checkbox
+              <Checkbox write
                 checked={checked}
                 onChange={c => onToggle(layer, c)}
                 label={pt ? LAYER_NAME[layer].pt : LAYER_NAME[layer].en}
@@ -1604,7 +1604,7 @@ function SchedulePicker({ value, active, pt, disabled, customHours, atHour, days
         {SCHEDULE_IDS.map(id => {
           const on = id === value
           return (
-            <button
+            <button data-agx-write
               key={id}
               type="button"
               onClick={() => onChange(id)}
@@ -1639,7 +1639,7 @@ function SchedulePicker({ value, active, pt, disabled, customHours, atHour, days
               ? 'No relógio desta máquina. Se ela estava desligada num horário perdido: com 2h ou mais até o próximo horário normal, o backup roda assim que você ligar; com menos de 2h, ele só espera o próximo horário — nunca dois backups colados.'
               : 'On this machine’s clock. If it was off through a scheduled time: with 2h or more until the next normal time, the backup runs as soon as you turn it on; with less than 2h, it just waits for that next time instead — never two backups back to back.'}
           </p>
-          <select
+          <select data-agx-write
             value={String(atHour ?? DEFAULT_BACKUP_HOUR)}
             disabled={disabled}
             onChange={e => onChange(value, undefined, Number(e.target.value))}
@@ -1675,7 +1675,7 @@ function SchedulePicker({ value, active, pt, disabled, customHours, atHour, days
             {DAY_WORD.map((word, d) => {
               const on = daySet.has(d)
               return (
-                <button
+                <button data-agx-write
                   key={d}
                   type="button"
                   onClick={() => toggleDay(d)}
@@ -1733,7 +1733,7 @@ function SchedulePicker({ value, active, pt, disabled, customHours, atHour, days
                 ...(disabled ? { opacity: 0.6, cursor: 'not-allowed' } : {}),
               }}
             />
-            <button
+            <button data-agx-write
               type="button"
               onClick={() => onChange('custom', parsed)}
               disabled={!canSave}
@@ -1870,13 +1870,13 @@ function GithubVersioning({
                   <GithubMark size={13} />
                   {section.repo}
                 </a>
-                <IconButton
+                <IconButton write
                   icon={<Pencil size={14} />}
                   label={pt ? 'Trocar o repositório' : 'Change the repository'}
                   disabled={busy || disconnecting}
                   onClick={onEdit}
                 />
-                <IconButton
+                <IconButton write
                   icon={<Trash2 size={14} />}
                   label={pt ? 'Desconectar o repositório' : 'Disconnect the repository'}
                   danger
@@ -1927,7 +1927,7 @@ function GithubVersioning({
 
           {/* The same `Checkbox` the layer rows use — whole row is the control, ≥44px on mobile.
               It writes immediately, so its own outcome is stated right under it. */}
-          <Checkbox
+          <Checkbox write
             checked={section.deleteLocalAfterUpload}
             onChange={onToggleDeleteLocal}
             label={pt
@@ -1958,7 +1958,8 @@ function GithubVersioning({
  * 20px tall button beside a wrapping link is one that gets missed and then mis-hit, and the one
  * next to it here removes a configuration.
  */
-function IconButton({ icon, label, danger, disabled, onClick }: {
+function IconButton({ write = false, icon, label, danger, disabled, onClick }: {
+  write?: boolean
   icon: React.ReactNode
   /** The accessible name, in the reader's own language. Used for `aria-label` AND `title`. */
   label: string
@@ -1975,6 +1976,7 @@ function IconButton({ icon, label, danger, disabled, onClick }: {
       aria-label={label}
       title={label}
       disabled={disabled}
+      data-agx-write={write ? true : undefined}
       onClick={onClick}
       style={{
         display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
@@ -2131,7 +2133,7 @@ function GithubDisconnectModal({ repo, url, pt, busy, error, onCancel, onConfirm
             disabled={busy}
             onClick={onCancel}
           />
-          <RestoreButton
+          <RestoreButton write
             text={busy
               ? (pt ? 'Desconectando…' : 'Disconnecting…')
               : (pt ? 'Desconectar' : 'Disconnect')}
@@ -2206,7 +2208,7 @@ function GithubTextField({
           onFocus={e => { if (!busy) e.currentTarget.style.borderColor = 'var(--anthropic-orange)' }}
           onBlur={e => { e.currentTarget.style.borderColor = 'var(--border)' }}
         />
-        <button
+        <button data-agx-write
           type="button"
           onClick={onSave}
           disabled={!canSave}
@@ -2382,7 +2384,7 @@ function GithubConnectForm({
                 ? 'Hoje esta máquina autentica por um token guardado nela.'
                 : 'Today this machine authenticates with a token stored on it.')}
           </p>
-          <Checkbox
+          <Checkbox write
             checked={useGh}
             onChange={onUseGh}
             disabled={busy}
@@ -2413,7 +2415,7 @@ function GithubConnectForm({
         }}>
           {ghUsable ? (
             <>
-              <Checkbox
+              <Checkbox write
                 checked={useGh}
                 onChange={onUseGh}
                 disabled={busy}
@@ -2465,7 +2467,7 @@ function GithubConnectForm({
         display: 'flex', gap: 8, flexWrap: 'wrap',
         flexDirection: isMobile ? 'column-reverse' : 'row',
       }}>
-        <button
+        <button data-agx-write
           type="button"
           onClick={onSubmit}
           disabled={!canSubmit}
@@ -2862,7 +2864,7 @@ function RestoreRelease({ release, pt, disabled, onRestore }: {
       </div>
 
       <div style={{ marginTop: 10 }}>
-        <RestoreButton
+        <RestoreButton write
           text={pt ? 'Restaurar' : 'Restore'}
           icon={<RotateCcw size={14} />}
           primary
@@ -3083,7 +3085,7 @@ function RestoreConfirmModal({ release, machine, pt, starting, error, onCancel, 
             disabled={false}
             onClick={onCancel}
           />
-          <RestoreButton
+          <RestoreButton write
             buttonRef={confirmRef}
             text={starting ? (pt ? 'Iniciando…' : 'Starting…') : confirmText}
             busy={starting}
@@ -3149,7 +3151,8 @@ function RestoreChoice({ selected, disabled, onSelect, title, description }: {
 
 /** This page's shared button shape — the same box every other control here uses, sized as a real
  *  touch target and full-width on mobile. Used by the restore rows and by both modals. */
-function RestoreButton({ text, primary, danger, disabled, busy, icon, buttonRef, onClick }: {
+function RestoreButton({ write = false, text, primary, danger, disabled, busy, icon, buttonRef, onClick }: {
+  write?: boolean
   text: string
   primary: boolean
   /** The destructive confirm — the same red as every warning on this page, so a button that
@@ -3175,6 +3178,7 @@ function RestoreButton({ text, primary, danger, disabled, busy, icon, buttonRef,
     <button
       type="button"
       ref={buttonRef}
+      data-agx-write={write ? true : undefined}
       onClick={onClick}
       disabled={disabled}
       style={{
@@ -3355,7 +3359,7 @@ function PresetPicker({ layers, pt, disabled, onPick }: {
           const on = current === p.id
           const t = PRESET_TEXT[p.id]!
           return (
-            <button
+            <button data-agx-write
               key={p.id}
               type="button"
               onClick={() => onPick(p.layers)}

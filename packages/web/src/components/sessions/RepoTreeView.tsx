@@ -681,7 +681,7 @@ function RenamingRow({ row, indent, isMobile, glyph, mark, renaming, onChange, o
         <span style={{ flexShrink: 0, display: 'inline-flex', color: isDir ? 'var(--anthropic-orange)' : 'var(--text-tertiary)' }}>
           <FileIcon name={row.name} kind={row.kind} expanded={row.expanded} size={mark} />
         </span>
-        <input
+        <input data-agx-write
           value={renaming.name}
           autoFocus
           spellCheck={false}
@@ -708,7 +708,7 @@ function RenamingRow({ row, indent, isMobile, glyph, mark, renaming, onChange, o
             8px short of the floor, with no `.ag-tap-icon` to project the difference — the class
             (index.css) grows an invisible 7px-a-side tap zone around the painted control instead of
             enlarging the paint itself, the same rule the row's own `⋯` button follows above. */}
-        <button
+        <button data-agx-write
           type="button"
           className="ag-tap-icon"
           aria-label={pt ? 'Confirmar' : 'Confirm'}

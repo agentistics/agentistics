@@ -616,7 +616,7 @@ export default function CustomPage() {
           <div style={{ fontSize: 13, color: 'var(--text-tertiary)', marginBottom: 24 }}>
             {pt ? 'Crie um layout para começar.' : 'Create a layout to get started.'}
           </div>
-          <button
+          <button data-agx-write
             onClick={handleNewLayout}
             style={{
               display: 'inline-flex', alignItems: 'center', gap: 8,
@@ -782,7 +782,7 @@ export default function CustomPage() {
         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
           {renaming ? (
             <>
-              <input
+              <input data-agx-write
                 ref={renameInputRef}
                 className="layout-rename-input"
                 value={renameValue}
@@ -792,7 +792,7 @@ export default function CustomPage() {
                 autoFocus
                 style={{ width: 130 }}
               />
-              <button className="icon-btn accent" onClick={handleCommitRename} title={pt ? 'Confirmar' : 'Confirm'} style={{ width: 26, height: 26 }}>
+              <button data-agx-write className="icon-btn accent" onClick={handleCommitRename} title={pt ? 'Confirmar' : 'Confirm'} style={{ width: 26, height: 26 }}>
                 <Check size={12} />
               </button>
             </>
@@ -821,7 +821,7 @@ export default function CustomPage() {
           <>
             <div style={{ width: 1, height: 16, background: 'var(--border)', flexShrink: 0, margin: '0 2px' }} />
             {/* New layout */}
-            <button className="icon-btn accent" onClick={handleNewLayout} title={pt ? 'Novo layout' : 'New layout'} style={{ width: 26, height: 26 }}>
+            <button data-agx-write className="icon-btn accent" onClick={handleNewLayout} title={pt ? 'Novo layout' : 'New layout'} style={{ width: 26, height: 26 }}>
               <Plus size={12} />
             </button>
             {/* Layout options: rename / duplicate / delete */}
@@ -855,7 +855,7 @@ export default function CustomPage() {
                   }}
                 >
                   {/* Rename */}
-                  <button
+                  <button data-agx-write
                     onClick={() => { setLayoutMenuOpen(false); handleStartRename() }}
                     style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 9, padding: '9px 14px', background: 'transparent', border: 'none', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13, color: 'var(--text-primary)', textAlign: 'left' }}
                     onMouseEnter={e => (e.currentTarget.style.background = 'var(--bg-elevated)')}
@@ -865,7 +865,7 @@ export default function CustomPage() {
                     {pt ? 'Renomear' : 'Rename'}
                   </button>
                   {/* Duplicate */}
-                  <button
+                  <button data-agx-write
                     onClick={() => { setLayoutMenuOpen(false); setDupModal({ newName: `${pt ? 'Cópia de' : 'Copy of'} ${activeLayout}`, pinned: [...pinnedProjects] }) }}
                     style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 9, padding: '9px 14px', background: 'transparent', border: 'none', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13, color: 'var(--text-primary)', textAlign: 'left' }}
                     onMouseEnter={e => (e.currentTarget.style.background = 'var(--bg-elevated)')}
@@ -877,7 +877,7 @@ export default function CustomPage() {
                   <div style={{ height: 1, background: 'var(--border)', margin: '3px 0' }} />
                   {/* Manage / bulk — only when multiple layouts */}
                   {layoutNames.length > 1 && (
-                    <button
+                    <button data-agx-write
                       onClick={() => { setLayoutMenuOpen(false); setManageSelected(new Set()); setManageOpen(true) }}
                       style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 9, padding: '9px 14px', background: 'transparent', border: 'none', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13, color: 'var(--text-primary)', textAlign: 'left' }}
                       onMouseEnter={e => (e.currentTarget.style.background = 'var(--bg-elevated)')}
@@ -888,7 +888,7 @@ export default function CustomPage() {
                     </button>
                   )}
                   {/* Delete current */}
-                  <button
+                  <button data-agx-write
                     onClick={() => { setLayoutMenuOpen(false); handleDeleteLayout() }}
                     style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 9, padding: '9px 14px', background: 'transparent', border: 'none', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13, color: '#ef4444', textAlign: 'left' }}
                     onMouseEnter={e => (e.currentTarget.style.background = 'rgba(239,68,68,0.08)')}
@@ -919,15 +919,15 @@ export default function CustomPage() {
             </button>
             <div style={{ width: 1, height: 16, background: 'var(--border)', flexShrink: 0, margin: '0 2px' }} />
             {/* Undo / Redo */}
-            <button className="icon-btn" onClick={handleUndo} disabled={undoStack.length === 0} title={pt ? 'Desfazer (Ctrl+Z)' : 'Undo (Ctrl+Z)'} style={{ width: 28, height: 28 }}>
+            <button data-agx-write className="icon-btn" onClick={handleUndo} disabled={undoStack.length === 0} title={pt ? 'Desfazer (Ctrl+Z)' : 'Undo (Ctrl+Z)'} style={{ width: 28, height: 28 }}>
               <Undo2 size={13} />
             </button>
-            <button className="icon-btn" onClick={handleRedo} disabled={redoStack.length === 0} title={pt ? 'Refazer (Ctrl+Y)' : 'Redo (Ctrl+Y)'} style={{ width: 28, height: 28 }}>
+            <button data-agx-write className="icon-btn" onClick={handleRedo} disabled={redoStack.length === 0} title={pt ? 'Refazer (Ctrl+Y)' : 'Redo (Ctrl+Y)'} style={{ width: 28, height: 28 }}>
               <Redo2 size={13} />
             </button>
             <div style={{ width: 1, height: 16, background: 'var(--border)', flexShrink: 0, margin: '0 2px' }} />
             {/* Random layout */}
-            <button className="icon-btn" onClick={generateRandomLayout} title={pt ? 'Gerar layout aleatório' : 'Random layout'} style={{ width: 28, height: 28 }}>
+            <button data-agx-write className="icon-btn" onClick={generateRandomLayout} title={pt ? 'Gerar layout aleatório' : 'Random layout'} style={{ width: 28, height: 28 }}>
               <Dice5 size={13} />
             </button>
           </>
@@ -943,16 +943,16 @@ export default function CustomPage() {
         <button className="icon-btn" onClick={handleExport} title={pt ? 'Exportar layout como JSON' : 'Export layout as JSON'} style={{ width: 26, height: 26 }}>
           <Download size={12} />
         </button>
-        <button className="icon-btn" onClick={() => importFileRef.current?.click()} title={pt ? 'Importar layout de JSON' : 'Import layout from JSON'} style={{ width: 26, height: 26 }}>
+        <button data-agx-write className="icon-btn" onClick={() => importFileRef.current?.click()} title={pt ? 'Importar layout de JSON' : 'Import layout from JSON'} style={{ width: 26, height: 26 }}>
           <Upload size={12} />
         </button>
-        <input ref={importFileRef} type="file" accept=".json,application/json" style={{ display: 'none' }} onChange={handleImportFile} />
+        <input data-agx-write ref={importFileRef} type="file" accept=".json,application/json" style={{ display: 'none' }} onChange={handleImportFile} />
 
         {/* Clear — edit mode only, when canvas has items */}
         {!locked && items.length > 0 && (
           <>
             <div style={{ width: 1, height: 16, background: 'var(--border)', flexShrink: 0, margin: '0 2px' }} />
-            <button
+            <button data-agx-write
               className="icon-btn danger"
               onClick={handleReset}
               title={pt ? 'Limpar canvas' : 'Clear canvas'}
@@ -976,7 +976,7 @@ export default function CustomPage() {
             >
               {pt ? 'Cancelar' : 'Cancel'}
             </button>
-            <button
+            <button data-agx-write
               onClick={handleSave}
               title={pt ? 'Salvar e sair do modo de edição' : 'Save & exit editing'}
               style={{
@@ -996,7 +996,7 @@ export default function CustomPage() {
 
         {/* Edit button — view mode only */}
         {locked && (
-          <button
+          <button data-agx-write
             onClick={handleUnlock}
             style={{
               display: 'flex', alignItems: 'center', gap: 6,
@@ -1311,7 +1311,7 @@ export default function CustomPage() {
               <button onClick={() => setDupModal(null)} style={{ padding: '8px 16px', background: 'transparent', border: '1px solid var(--border)', borderRadius: 8, cursor: 'pointer', fontSize: 12, color: 'var(--text-secondary)', fontFamily: 'inherit', fontWeight: 500 }}>
                 {pt ? 'Cancelar' : 'Cancel'}
               </button>
-              <button
+              <button data-agx-write
                 disabled={!dupModal.newName.trim()}
                 onClick={() => { duplicateLayout(activeLayout, dupModal.newName, dupModal.pinned); setDupModal(null) }}
                 style={{ padding: '8px 20px', background: dupModal.newName.trim() ? 'var(--anthropic-orange)' : 'var(--bg-elevated)', border: 'none', borderRadius: 8, cursor: dupModal.newName.trim() ? 'pointer' : 'not-allowed', fontSize: 12, color: dupModal.newName.trim() ? '#fff' : 'var(--text-tertiary)', fontFamily: 'inherit', fontWeight: 600, transition: 'background 0.15s' }}
@@ -1345,7 +1345,7 @@ export default function CustomPage() {
               <button onClick={() => setConfirmDeleteName(null)} style={{ padding: '8px 16px', background: 'transparent', border: '1px solid var(--border)', borderRadius: 8, cursor: 'pointer', fontSize: 12, color: 'var(--text-secondary)', fontFamily: 'inherit', fontWeight: 500 }}>
                 {pt ? 'Cancelar' : 'Cancel'}
               </button>
-              <button
+              <button data-agx-write
                 onClick={() => { deleteLayout(confirmDeleteName); setConfirmDeleteName(null) }}
                 style={{ padding: '8px 20px', background: '#ef4444', border: 'none', borderRadius: 8, cursor: 'pointer', fontSize: 12, color: '#fff', fontFamily: 'inherit', fontWeight: 600, transition: 'background 0.15s' }}
                 onMouseEnter={e => { (e.currentTarget as HTMLButtonElement).style.background = '#dc2626' }}
@@ -1425,7 +1425,7 @@ export default function CustomPage() {
               <button onClick={() => setManageOpen(false)} style={{ padding: '8px 16px', background: 'transparent', border: '1px solid var(--border)', borderRadius: 8, cursor: 'pointer', fontSize: 12, color: 'var(--text-secondary)', fontFamily: 'inherit', fontWeight: 500 }}>
                 {pt ? 'Fechar' : 'Close'}
               </button>
-              <button
+              <button data-agx-write
                 disabled={manageSelected.size === 0}
                 onClick={() => {
                   const names = [...manageSelected]
@@ -1528,7 +1528,7 @@ export default function CustomPage() {
               >
                 {pt ? 'Cancelar' : 'Cancel'}
               </button>
-              <button
+              <button data-agx-write
                 onClick={handleConfirmImport}
                 style={{
                   padding: '8px 20px', background: 'var(--anthropic-orange)', border: 'none',
@@ -1606,7 +1606,7 @@ function CardMenu({
             overflow: 'hidden', padding: '4px 0',
           }}
         >
-          <button
+          <button data-agx-write
             onClick={() => { onClose(); onRemove() }}
             style={{
               width: '100%', display: 'flex', alignItems: 'center', gap: 8,
@@ -1628,7 +1628,7 @@ function CardMenu({
           </div>
 
           {SIZE_PRESETS.map(p => (
-            <button
+            <button data-agx-write
               key={p.labelEn}
               onClick={() => { onClose(); onResize(p.w, p.h) }}
               style={{
@@ -1681,4 +1681,3 @@ function EmptyState({ pt, isDragging }: { pt: boolean; isDragging: boolean }) {
     </div>
   )
 }
-

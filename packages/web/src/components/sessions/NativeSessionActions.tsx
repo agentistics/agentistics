@@ -46,7 +46,7 @@ export function NativeSessionActions({ sessionId, running, lang }: { sessionId: 
       </button>
       {open && (
         <div role="menu" style={{ position: 'absolute', right: 0, top: 38, zIndex: 20, minWidth: 220, maxWidth: 'calc(100vw / var(--ui-zoom, 1) - 32px)', background: 'var(--bg-elevated)', border: '1px solid var(--border)', borderRadius: 10, padding: 4, boxShadow: '0 8px 24px rgba(0,0,0,0.18)' }}>
-          <button type="button" role="menuitem" disabled={running} onClick={() => void fork()} style={{ ...item, opacity: running ? 0.5 : 1 }}
+          <button data-agx-write type="button" role="menuitem" disabled={running} onClick={() => void fork()} style={{ ...item, opacity: running ? 0.5 : 1 }}
             title={running ? (pt ? 'Espere a run terminar.' : 'Wait for the run to end.') : undefined}>
             <GitFork size={14} /> {pt ? 'Fork a partir do último turno' : 'Fork from the last turn'}
           </button>

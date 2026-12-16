@@ -40,7 +40,7 @@ export function ComposerTaskButton({ options, onChange, disabled, pt }: {
     : (pt ? 'A próxima mensagem vira tarefa no Agentask.' : 'The next message becomes an Agentask task.')
   return (
     <ComposerTip title={label} body={body} align="start">
-      <ComposerIconButton data-composer-task-trigger aria-label={label} aria-pressed={on} disabled={disabled}
+      <ComposerIconButton data-agx-write data-composer-task-trigger aria-label={label} aria-pressed={on} disabled={disabled}
         onClick={() => onChange(on ? null : {})}
         // Never `undefined` for background: that would drop ComposerIconButton's `transparent`.
         style={on ? { background: 'var(--anthropic-orange-dim)', color: 'var(--anthropic-orange)' } : undefined}>

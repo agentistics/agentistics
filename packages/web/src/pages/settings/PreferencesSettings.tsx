@@ -129,12 +129,12 @@ export default function PreferencesSettings() {
           ? (pt ? 'O sinal diário anônimo está ligado. As contagens de telas, comandos, blocos de 5 minutos e assistentes estão desligadas: para ligá-las, desmarque e marque de novo. Nunca enviamos textos, prompts, arquivos, projetos ou sessões.' : 'The anonymous daily signal is on. Counts of screens, commands, 5-minute blocks and assistants are off: to turn them on, untick and tick again. We never send text, prompts, files, projects or sessions.')
           : (pt ? 'Uma vez por dia, contagens anônimas de telas e comandos, blocos de 5 minutos de uso e assistentes. Nunca enviamos textos, prompts, arquivos, projetos ou sessões. Desligar também apaga o lote local pendente.' : 'Once a day, anonymous counts of screens and commands, 5-minute activity blocks and assistants. We never send text, prompts, files, projects or sessions. Turning off also clears the pending local batch.')}
       >
-        <span style={{ opacity: savingTelemetry ? 0.6 : 1 }}><Checkbox checked={telemetryEnabled} onChange={toggleTelemetry} label={pt ? 'Enviar sinal anônimo' : 'Send anonymous signal'} disabled={savingTelemetry} /></span>
+        <span style={{ opacity: savingTelemetry ? 0.6 : 1 }}><Checkbox write checked={telemetryEnabled} onChange={toggleTelemetry} label={pt ? 'Enviar sinal anônimo' : 'Send anonymous signal'} disabled={savingTelemetry} /></span>
       </PrefRow>
       <TelemetryPreview pt={pt} />
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, margin: '10px 0' }}>
-        <button type="button" style={privacyButton} disabled={savingTelemetry} onClick={() => void privacyAction('rotate')}>{pt ? 'Gerar novo id anônimo' : 'Generate new anonymous id'}</button>
-        <button type="button" style={privacyButton} disabled={savingTelemetry} onClick={() => void privacyAction('erase')}>{pt ? 'Apagar meus dados enviados' : 'Erase my sent data'}</button>
+        <button data-agx-write type="button" style={privacyButton} disabled={savingTelemetry} onClick={() => void privacyAction('rotate')}>{pt ? 'Gerar novo id anônimo' : 'Generate new anonymous id'}</button>
+        <button data-agx-write type="button" style={privacyButton} disabled={savingTelemetry} onClick={() => void privacyAction('erase')}>{pt ? 'Apagar meus dados enviados' : 'Erase my sent data'}</button>
       </div>
       <p role="status" style={{ fontSize: 12 }}>{privacyResult}</p>
       <Divider />
@@ -143,7 +143,7 @@ export default function PreferencesSettings() {
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
           <div>
             <div style={{ fontSize: 11, color: 'var(--text-tertiary)', fontWeight: 600, marginBottom: 5, letterSpacing: '0.04em', textTransform: 'uppercase' }}>{pt ? 'Tema' : 'Theme'}</div>
-            <TabSelect
+            <TabSelect write
               options={[{ value: 'dark' as Theme, label: pt ? 'Escuro' : 'Dark' }, { value: 'light' as Theme, label: pt ? 'Claro' : 'Light' }]}
               value={draft.theme}
               onChange={v => set('theme', v)}
@@ -151,7 +151,7 @@ export default function PreferencesSettings() {
           </div>
           <div>
             <div style={{ fontSize: 11, color: 'var(--text-tertiary)', fontWeight: 600, marginBottom: 5, letterSpacing: '0.04em', textTransform: 'uppercase' }}>{pt ? 'Idioma' : 'Language'}</div>
-            <TabSelect
+            <TabSelect write
               options={[{ value: 'en' as Lang, label: 'English' }, { value: 'pt' as Lang, label: 'Português' }]}
               value={draft.lang}
               onChange={v => set('lang', v)}
@@ -161,7 +161,7 @@ export default function PreferencesSettings() {
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
           <div>
             <div style={{ fontSize: 11, color: 'var(--text-tertiary)', fontWeight: 600, marginBottom: 5, letterSpacing: '0.04em', textTransform: 'uppercase' }}>{pt ? 'Moeda' : 'Currency'}</div>
-            <TabSelect
+            <TabSelect write
               options={[{ value: 'USD' as 'USD'|'BRL', label: 'USD $' }, { value: 'BRL' as 'USD'|'BRL', label: 'BRL R$' }]}
               value={draft.currency}
               onChange={v => set('currency', v)}
@@ -169,7 +169,7 @@ export default function PreferencesSettings() {
           </div>
           <div>
             <div style={{ fontSize: 11, color: 'var(--text-tertiary)', fontWeight: 600, marginBottom: 5, letterSpacing: '0.04em', textTransform: 'uppercase' }}>{pt ? 'Números' : 'Numbers'}</div>
-            <TabSelect
+            <TabSelect write
               options={[{ value: 'abbr', label: '1.2M' }, { value: 'full', label: '1,234,567' }]}
               value={numFormat}
               onChange={v => setAllNumbers(v === 'full')}
@@ -186,7 +186,7 @@ export default function PreferencesSettings() {
       {/*  Card order  */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
         <SectionHeader label={pt ? 'Ordem dos cards' : 'Card order'} />
-        <button
+        <button data-agx-write
           onClick={() => set('cardOrder', [...DEFAULT_CARD_ORDER])}
           style={{
             display: 'flex', alignItems: 'center', gap: 4, marginTop: -14,
@@ -237,7 +237,7 @@ export default function PreferencesSettings() {
         >
           <RotateCcw size={13} />{pt ? 'Reverter' : 'Reset'}
         </button>
-        <button
+        <button data-agx-write
           onClick={() => ctx.savePreferences(draft)}
           disabled={!dirty}
           style={{
