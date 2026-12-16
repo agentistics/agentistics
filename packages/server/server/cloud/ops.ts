@@ -11,6 +11,7 @@ import { isCode, isState } from './loopback'
 import { CloudStoreError, loadCredential, loadOrCreateIdentity, publicIdentity, removeCredential, type SealedStore } from './identity'
 import { normalizeCloudUrl } from './url'
 import { cloudFetch, readCappedObject, readCappedObjectOrEmpty, SMALL_BODY_MAX } from './capped-body'
+import { clampMode } from './tunnel/remote-open'
 import { RUN_INTENT_HTTP_CODES, validRunIntentBody } from './run-intent'
 
 /** The cap on a Cloud object read in full (a few dozen rows). */
@@ -164,7 +165,7 @@ export async function handleCloudOp(op: CloudOp, header: Record<string, unknown>
       if (!(await deps.remoteSessions?.())) return refuse('remote_sessions_off', 'Remote sessions are switched off on this computer.')
       if (!validRunIntentBody(header.intent)) return refuse('bad-request', 'bad request')
       const res = await client(url).request('/v1/machine/run-intents', {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(header.intent),
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...header.intent, mode: clampMode(header.intent.mode, 'ask').mode }),
       })
       // Never echo the Cloud body: it may contain ciphertext or quote a request.
       await readCappedObject(res, SMALL_BODY_MAX)

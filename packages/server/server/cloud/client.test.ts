@@ -353,6 +353,20 @@ describe('cloud-run-intent uses the existing capped, DPoP-bound client', () => {
   })
 })
 
+describe('cloud-run-intent clamps the mode to the ask ceiling', () => {
+  test('a bypass or accept-edits body is posted as ask; plan stays plan', async () => {
+    const { makeRunIntent } = await import('./run-intent')
+    const { cloud, dir } = await paired()
+    const intent = makeRunIntent(CLOUD, 'target', 'codex', '-p')
+    const seen: unknown[] = []
+    cloud.runIntent = async req => { seen.push((await req.json() as { mode?: string }).mode); return Response.json({ intentId: intent.body.intentId }, { status: 201 }) }
+    const deps = { store: cloudSealedStore(dir), fetch: cloud.fetch, now: cloud.clock, remoteSessions: async () => true }
+    for (const mode of ['bypass', 'accept-edits', 'plan']) await handleCloudOp('cloud-run-intent', { intent: { ...intent.body, mode } }, deps)
+    await handleCloudOp('cloud-run-intent', { intent: { intentId: intent.body.intentId, machineId: intent.body.machineId, harness: intent.body.harness, pc: intent.body.pc } }, deps)
+    expect(seen).toEqual(['ask', 'ask', 'plan', 'ask'])
+  })
+})
+
 describe('agentop cloud (CLI over the service ops)', () => {
   function harness(cloud: FakeCloud, dir: string, url: string | null = CLOUD) {
     const lines: string[] = []

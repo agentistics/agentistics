@@ -47,6 +47,16 @@ export function planLogin(e: LoginEnv, opts: { device: boolean }): LoginPlan {
   return { mode: 'loopback' }
 }
 
+/**
+ * powershell.exe joins its arguments into one command text, so `$args` is empty and the URL would be parsed as code.
+ * The script is therefore built here, the URL single-quoted (every `'` doubled) and the whole thing passed as
+ * base64 of UTF-16LE. Only ever called with a URL that already passed SAFE_URL / isRunIntentLink.
+ */
+export function powerShellOpenScript(url: string): string {
+  return `Start-Process '${url.replace(/'/g, "''")}'`
+}
+export const encodePowerShellOpen = (url: string): string => Buffer.from(powerShellOpenScript(url), 'utf16le').toString('base64')
+
 /** The launchers to try, in order. Argv, never a shell string. */
 export function browserCandidates(e: LoginEnv, url: string): string[][] {
   if (!SAFE_URL.test(url) && !isRunIntentLink(url)) return []
@@ -55,7 +65,7 @@ export function browserCandidates(e: LoginEnv, url: string): string[][] {
   if (isWsl(e)) {
     return [
       ['wslview', url],
-      ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', 'Start-Process -FilePath $args[0]', url],
+      ['powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand', encodePowerShellOpen(url)],
       ['xdg-open', url],
     ]
   }

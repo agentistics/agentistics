@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
-import { handleCloudRoute, forgetCloudStatus, openableUrl, readCloudAccount, type CloudRoutesDeps } from './cloud-routes'
+import { text, handleCloudRoute, forgetCloudStatus, openableUrl, readCloudAccount, type CloudRoutesDeps } from './cloud-routes'
 import { destinationOf } from './cloud/backup-ops'
 import { loopbackRequest, vaultRequestAllowed } from './vault/http'
 import { writeBackupToCloud } from './cli-backup'
@@ -196,4 +196,8 @@ describe('/api/cloud', () => {
     const a = await readCloudAccount(async () => null, destinationOf)
     expect(a).toMatchObject({ connected: false, problem: 'service' })
   })
+})
+
+test('text() strips bidi controls as well as C0/C1', () => {
+  expect(text('a\u202Eb\u2066c\u200Fd\u200Ee\u2069f\u0007g')).toBe('abcdefg')
 })

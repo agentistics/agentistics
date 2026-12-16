@@ -136,7 +136,7 @@ export const forgetCloudStatus = (): void => { cache = null }
 type Account = Omit<CloudStatusJson, 'login' | 'remote' | 'backup' | 'configured' | 'configError'>
 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
-export const text = (v: unknown, max = 120): string => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f-\u009f]/g, '').slice(0, max) : '')
+export const text = (v: unknown, max = 120): string => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').slice(0, max) : '')
 
 /** The part of the status the Cloud is asked for (cached briefly: every page polls this route). */
 /** (1.6) E-mail, usage and the computer list over the machine's own credential; each part only when it was answered. */

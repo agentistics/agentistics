@@ -2,7 +2,7 @@ import { describe, expect, test, spyOn } from 'bun:test'
 import * as crypto from 'node:crypto'
 import { createDecipheriv, webcrypto } from 'node:crypto'
 import { encryptRunProjectForTest, initiateRunIntent, isRunIntentLink, makeRunIntent, resolveRunMachine, validRunIntentBody, type RunIntentBody } from './run-intent'
-import { browserCandidates } from './login-env'
+import { browserCandidates, encodePowerShellOpen } from './login-env'
 
 const machines = [{ id: 'm-local', name: 'local', thisMachine: true }, { id: 'm-1', name: 'laptop' }, { id: 'm-2', name: 'laptop-work' }, { id: 'm-3', name: 'desktop' }] as const
 describe('owner machine resolution', () => {
@@ -135,7 +135,14 @@ test('launcher refuses hostile cloud hosts and noncanonical links; PowerShell us
     expect(browserCandidates({ platform: 'linux', env: { WSL_DISTRO_NAME: 'x' } }, bad)).toEqual([])
   }
   const candidates = browserCandidates({ platform: 'linux', env: { WSL_DISTRO_NAME: 'x' } }, good)
-  expect(candidates[1]).toEqual(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', 'Start-Process -FilePath $args[0]', good])
+  expect(candidates[1]!.slice(0, 3)).toEqual(['powershell.exe', '-NoProfile', '-NonInteractive'])
+  expect(candidates[1]![3]).toBe('-EncodedCommand')
+  const decode = (b64: string) => Buffer.from(b64, 'base64').toString('utf16le')
+  expect(decode(candidates[1]![4]!)).toBe(`Start-Process '${good}'`)
+  expect(good).toContain('#')
+  const login = 'https://cloud.example/oauth/authorize?client_id=a&state=b#frag'
+  expect(decode(encodePowerShellOpen(login))).toBe(`Start-Process '${login}'`)
+  expect(decode(encodePowerShellOpen("https://x.example/a'b"))).toBe("Start-Process 'https://x.example/a''b'")
 })
 
 test('every harness sends at most Ask without an advertised remote ceiling', () => {
