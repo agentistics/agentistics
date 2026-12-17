@@ -199,5 +199,5 @@ describe('/api/cloud', () => {
 })
 
 test('text() strips bidi controls as well as C0/C1', () => {
-  expect(text('a\u202Eb\u2066c\u200Fd\u200Ee\u2069f\u0007g')).toBe('abcdefg')
+  expect(text('a\u202Eb\u2066c\u200Fd\u200Ee\u2069f\u0007g\u061Ch')).toBe('abcdefgh')
 })

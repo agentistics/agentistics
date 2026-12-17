@@ -223,7 +223,7 @@ describe('inside the box', () => {
   test('a big answer is chunked under the frame ceiling', async () => {
     const big = new Uint8Array(500_000).fill(97)
     const r = rig('read', { local: { async fetch() { return { status: 200, headers: {}, body: big } } } })
-    await r.call({ t: 'req', id: '1', method: 'GET', path: '/api/projects-list' })
+    await r.call({ t: 'req', id: '1', method: 'GET', path: '/api/pricing' }) // not a viewer-text path: those are parsed (and refused when not JSON)
     expect(r.sent[0]).toMatchObject({ t: 'res', more: true })
     const chunks = r.sent.filter((m) => m.t === 'chunk')
     expect(chunks.at(-1)!.end).toBe(true)

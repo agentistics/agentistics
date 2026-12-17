@@ -8,7 +8,7 @@
  */
 import { remoteModelGuard, remoteTitleGuard, remotePromptGuard, remotePromptAuditDetail, remotePromptSentence } from './remote-prompt-guard'
 import { SESSION_OPEN_REFUSE_CODES, MAX_PLAINTEXT_BYTES, type SessionOpenRefuseCode } from './wire'
-import { cleanHeaders, decide, FLEET_FILTERED_PATHS, filterFleetEventData, filterFleetVerbs, SESSION_OPEN_PATH, topicEventFilter, topicPath, type RemoteScope } from './routes'
+import { cleanHeaders, decide, FLEET_FILTERED_PATHS, filterFleetEventData, neutralizeJson, VIEWER_TEXT_PATHS, filterFleetVerbs, SESSION_OPEN_PATH, topicEventFilter, topicPath, type RemoteScope } from './routes'
 
 export interface LocalResponse { status: number; headers: Record<string, string>; body: Uint8Array }
 export interface LocalApi { fetch(method: string, path: string, headers: Record<string, string>, body: Uint8Array | undefined): Promise<LocalResponse> }
@@ -178,6 +178,9 @@ export class Box {
           const filtered = new TextEncoder().encode(JSON.stringify(filterFleetVerbs(JSON.parse(new TextDecoder().decode(r.body)))))
           return this.reply(id, r.status, r.headers, filtered)
         } catch { return this.refuse(id, 502, 'unavailable') }
+      }
+      if (r.status === 200 && r.body.length > 0 && VIEWER_TEXT_PATHS.includes(pathname)) {
+        try { return this.reply(id, r.status, r.headers, new TextEncoder().encode(JSON.stringify(neutralizeJson(JSON.parse(new TextDecoder().decode(r.body)))))) } catch { return this.refuse(id, 502, 'unavailable') }
       }
       this.reply(id, r.status, r.headers, r.body)
     } catch {
