@@ -6,7 +6,8 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { EngineMachineSecrets } from '@agentistics/engine-api'
-import { createMachineSecrets } from './machine-secrets'
+import { createCloudMachineKeyOnDisk, createMachineSecrets } from './machine-secrets'
+import { CLOUD_MK_DIR, type CloudMachineKey } from './cloud-machine-key'
 import { machineProtectorCandidates, vaultDir, vaultLang } from './service'
 
 /** The machine id of this host (Linux), or `null` when there is none to bind the weaker mode to. */
@@ -26,4 +27,16 @@ export function engineMachineSecrets(): EngineMachineSecrets {
     cached = { dir, ms: createMachineSecrets({ dir, protectors: () => machineProtectorCandidates(dir), machineId: () => readMachineId(), lang: vaultLang }) }
   }
   return cached.ms
+}
+
+let cloudCached: { dir: string; mk: CloudMachineKey } | null = null
+
+/** The Cloud's machine key: `<vault>/cloud-machine`, the silent protectors of this platform, one per process. */
+export function cloudMachineKey(): CloudMachineKey {
+  const dir = join(vaultDir(), CLOUD_MK_DIR)
+  if (cloudCached?.dir !== dir) {
+    cloudCached?.mk.dispose()
+    cloudCached = { dir, mk: createCloudMachineKeyOnDisk({ dir, protectors: (naming, d) => machineProtectorCandidates(d, naming), lang: vaultLang }) }
+  }
+  return cloudCached.mk
 }
