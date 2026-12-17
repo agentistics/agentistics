@@ -58,6 +58,16 @@ export function cloudKeyState(s: { state: KeyringState }): CloudKeyState {
   }
 }
 
+/**
+ * The closed vocabulary the migration's audit lines may carry: a code, never a sentence, a path, a protector's stderr or a
+ * length. `vault/audit.jsonl` receives `{at, type, code?}` for the `cloud.mk-*` events and nothing else.
+ */
+export const CLOUD_MK_CODES = ['key-absent', 'key-none', 'key-unavailable', 'key-denied', 'key-lost', 'legacy-unreadable', 'verify-failed', 'conflict', 'vault-locked', 'not-reversible'] as const
+export type CloudMkCode = (typeof CLOUD_MK_CODES)[number]
+
+/** The audit types of the Cloud key's migration (`vault/audit.jsonl`): a type, plus at most a `CloudMkCode`. */
+export type CloudMkAuditType = 'cloud.mk-migrated' | 'cloud.mk-skipped' | 'cloud.mk-confirmed' | 'cloud.mk-reverted'
+
 export interface CloudKeyStatus { state: CloudKeyState; available: boolean }
 
 export interface CloudMachineKey {
