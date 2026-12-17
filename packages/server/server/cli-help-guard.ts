@@ -40,7 +40,6 @@ export const COMMAND_USAGE: Readonly<Record<string, string>> = {
   agentop task evidence …  |  agentop task stage …    the delivery verbs (their own --help lists them)${MORE}`,
   session: `Usage:
   agentop session <harness> [-p "<prompt>"] [--bg] [--model M] [--effort E] [--cwd D] [--name N] [--task T]
-  agentop session <harness> --on <machine> [--cwd D] [--mode plan|ask|accept-edits|bypass]
   agentop session ls | list | attach <id> | kill <id> | rename <id> "label" | note <id> "text" | open | batch | retire | folders | leads | switch-account
   Everything after a bare \`--\` is handed to the harness untouched.${MORE}`,
   hooks: `Usage:
@@ -64,13 +63,12 @@ Teach Claude Code to run work in parallel through agentop; explicit, idempotent,
   agentop journal status [--json]
   agentop journal import [--harness <id>…] [--from <yyyy-MM-dd>] [--dry-run] [--background] [--json]${MORE}`,
   backup: `Usage:
-  agentop backup [--with-archive] [--with-raw] [--harness a,b] [--dest DIR] [--max-bundle MB] [--plan] [--to cloud|disk] [--confirm]
+  agentop backup [--with-archive] [--with-raw] [--harness a,b] [--dest DIR] [--max-bundle MB] [--plan]
   agentop backup schedule <off|daily|weekly|custom [hours]> | config | status | github <setup|status|install-workflow>
   agentop restore <archive|repository-url> [--repos] [--only <repo>] [--release <tag>] [--from <machine>]${MORE}`,
   restore: `Usage:
   agentop restore <archive|repository-url> [--repos] [--only <repo>] [--release <tag>] [--from <machine>]
-  agentop restore github --list <repository-url>
-  agentop restore cloud [--list] [--snapshot <id>] [--from <machine id>] [--repos] [--only <repo>]${MORE}`,
+  agentop restore github --list <repository-url>${MORE}`,
   env: `Usage:
   agentop env status [--json] [--session [id]] [--project [key]] [--needs git,…] [--image key]
   agentop env use docker|namespace [--session [id] | --project [key] | --all]

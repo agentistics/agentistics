@@ -266,14 +266,9 @@ Examples:
  * every build, with the engine's own summary where it offers one and `(official build)` where it
  * does not — hiding them would make the documentation lie to a community user.
  */
-// Its own literal: HELP above is pinned as a whole by the delivery guard inventory.
-const CLOUD_HELP = `  cloud         Pair this machine with Agentistics Cloud ('cloud login | status | logout';
-                needs a Cloud URL, and the agentop service running)
-`
-
 async function helpText(): Promise<string> {
   const { engineHelpSection } = await import('../server/engine/cli.ts')
-  return HELP.replace('  events        Be told', `${CLOUD_HELP}  events        Be told`).replace('__ENGINE_VERBS__', await engineHelpSection())
+  return HELP.replace('__ENGINE_VERBS__', await engineHelpSection())
 }
 
 // ---------------------------------------------------------------------------

@@ -160,3 +160,33 @@ describe('the dispatcher: usage, exit 0, and NOTHING touched (real bin/cli.ts, e
     }
   }
 })
+
+describe('the Cloud is internal: no CLI text about it without a configured Cloud URL', () => {
+  const cli = join(import.meta.dir, '..', 'bin', 'cli.ts')
+  const run = async (command: string[]) => {
+    const home = mkdtempSync(join(tmpdir(), 'cli-cloud-hidden-'))
+    try {
+      const env: Record<string, string> = { ...process.env as Record<string, string>, HOME: home, USERPROFILE: home, AGENTISTICS_DATA_DIR: join(home, '.agentistics'), PORT: '1' }
+      delete env.AGENTISTICS_FLOWS
+      delete env.AGENTISTICS_CLOUD_URL
+      const p = Bun.spawn([process.execPath, cli, ...command], { env, stdout: 'pipe', stderr: 'pipe', stdin: 'ignore' })
+      const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited])
+      return { text: out + err, code }
+    } finally { rmSync(home, { recursive: true, force: true }) }
+  }
+  test('COMMAND_USAGE for restore and backup names no Cloud restore', () => {
+    expect(COMMAND_USAGE.restore).not.toMatch(/cloud/i)
+    expect(COMMAND_USAGE.backup).not.toMatch(/restore cloud|--from cloud/i)
+  })
+  for (const c of [['restore', '--help'], ['backup', '--help'], ['backup', 'help']]) {
+    test(`${c.join(' ')} does not mention restore cloud`, async () => {
+      const r = await run(c)
+      expect(r.text).not.toMatch(/restore cloud|--from cloud/i)
+    }, 90_000)
+  }
+  test('`backup status` without a Cloud URL prints no cloud line', async () => {
+    const r = await run(['backup', 'status'])
+    expect(r.code).toBe(0)
+    expect(r.text).not.toMatch(/cloud/i)
+  }, 90_000)
+})

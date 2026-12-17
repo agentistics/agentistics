@@ -1,5 +1,6 @@
 /** Which settings sections a viewer can see. UX-only gate — the server enforces real authz. */
 import { cloudSlot, onCloudSlotFill } from './cloudSlot'
+import { cloudLaunched } from './cloudLaunch'
 
 export type SettingsSectionId =
   | 'preferences' | 'accessibility' | 'sessions' | 'data-sources' | 'harnesses' | 'pricing' | 'install' | 'whatsnew'
@@ -63,7 +64,7 @@ export function visibleSettingsSections(v: SettingsViewer): SettingsSection[] {
     switch (s.id) {
       case 'chat': return v.localChat !== false
       // The Cloud pairing is this machine's own (`/api/cloud`, `localShell`).
-      case 'cloud':
+      case 'cloud': return cloudLaunched() && v.localShell !== false
       case 'browser': return v.localShell !== false
       case 'memory':
       case 'providers': return v.nativeRuntime === true

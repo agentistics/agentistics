@@ -76,11 +76,13 @@ beforeAll(async () => {
   rememberLastChoice = (await import('../../lib/lastSessionChoice')).rememberLastChoice
 })
 afterAll(async () => {
+  ;(await import('../../lib/cloudLaunch')).setCloudLaunchedForTests(null)
   await new Promise(r => setTimeout(r, 50))
   globalThis.fetch = realFetch
   await GlobalRegistrator.unregister()
 })
 beforeEach(async () => {
+  ;(await import('../../lib/cloudLaunch')).setCloudLaunchedForTests(true)
   runOnEnabled = false
   cloudLinked = false
   runOnRefusal = null
@@ -137,6 +139,16 @@ for (const lang of ['pt', 'en'] as const) test(`Run on uses shared wizard pieces
     expect(host.textContent).toContain('Nothing was started here.')
     expect(host.textContent).toContain(modeSentence)
     expect(find(lang === 'pt' ? 'Continuar na Cloud' : 'Continue in Cloud').disabled).toBe(true)
+  } finally { await act(async () => root.unmount()) }
+})
+
+test('Run on is hidden while the Cloud launch flag is off, even with machines and the switch on', async () => {
+  ;(await import('../../lib/cloudLaunch')).setCloudLaunchedForTests(false)
+  runOnEnabled = true
+  cloudLinked = true
+  const { root, host } = await open()
+  try {
+    expect(Array.from(host.querySelectorAll('button')).some(b => b.textContent === 'Run on…' || b.textContent === 'Rodar em…')).toBe(false)
   } finally { await act(async () => root.unmount()) }
 })
 
