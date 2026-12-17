@@ -1186,7 +1186,11 @@ function noteVaultUse(): void { try { _onUse() } catch { /* never breaks an open
  * any other way.
  */
 export async function sealToFile(path: string, purpose: string, name: string, plaintext: Uint8Array): Promise<void> {
-  const bytes = await sealBytes(purpose, name, plaintext)
+  await writeSealedBytes(path, await sealBytes(purpose, name, plaintext))
+}
+
+/** The ONE atomic writer of sealed bytes (tmp + fsync + rename + 0600): bytes already sealed by the vault or by the Cloud machine key. */
+export async function writeSealedBytes(path: string, bytes: Uint8Array): Promise<void> {
   const r = await writePrivateAtomic(secretFs(), path, bytes)
   if (r.chmodFailed) process.stderr.write(`agentop: could not set ${displayPath(path)} to mode 600 (${r.chmodFailed}) — it is encrypted, but check the directory's permissions.\n`)
 }

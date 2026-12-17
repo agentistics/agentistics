@@ -27,14 +27,16 @@ import { noteFreshSpawn } from '../sessions/harness-spawnable'
 import { grantedRef, hookRefs, noteHookRefs, scrubFor, scrubWithinLimit, scrubsSession, useRef } from './grants'
 import { buildVaultBundle, stageBundleRestore } from './bundle-io'
 import {
-  VaultRefusalError, addPassphraseWrapper, destroyVault, initSentence, rekeyVault, scopeOfPurpose, scrubFile, setupCodeCommand, setupCodeTtyRefusal, type ProtectorId,
+  VaultRefusalError, addPassphraseWrapper, destroyVault, initSentence, isModeTooOpen, rekeyVault, scopeOfPurpose, scrubFile, setupCodeCommand, setupCodeTtyRefusal, type ProtectorId,
 } from '@agentistics/vault'
 import { AGENTISTICS_DATA_DIR, DEFAULT_AGENTISTICS_DATA_DIR } from '../config'
-import { cloudDownloadDir, resolvedDataDir } from '../data-dir'
+import { CLOUD_MACHINE_KINDS, type CloudMachineKind, cloudDownloadDir, cloudMachineSealedName, cloudSealedName, resolvedDataDir } from '../data-dir'
+import { isCloudMkPurpose, type CloudMachineKey } from './cloud-machine-key'
+import { cloudMachineKey } from './machine-secrets-host'
 import {
   adoptCreated, chooseAutoProtector, createVault, ensureVaultOpen, lockVault, protectorById, protectorLabel,
   refused, runMigrations, sealBytes, sentence, unlockWithGesture, vaultAudit, vaultDir, vaultExists, vaultLang,
-  vaultRole, vaultStatus, withSecret, noteVaultActivity, dropUnlockWindow, openFromFile, sealToFile, secretFs,
+  vaultRole, vaultStatus, withSecret, noteVaultActivity, dropUnlockWindow, openFromFile, sealToFile, secretFs, writeSealedBytes,
 } from './service'
 import {
   addPassphraseAllowed, beginAuthenticator, mintSetupCode, beginRecoveryKey, completeUnlock, confirmAuthenticator, confirmRecoveryKey,
@@ -181,18 +183,70 @@ async function opGithubFetch(ctx: OpContext, fetchImpl: typeof fetch = fetch): P
 
 // ── Agentistics Cloud ───────────────────────────────────────────────────────────────────────
 
-/** The sealed files behind cloud/identity.ts (which holds no file access of its own). */
-export function cloudSealedStore(dir = resolvedDataDir()): SealedStore {
+/**
+ * The sealed files behind cloud/identity.ts (which holds no file access of its own).
+ *
+ * Three kinds — identity, credential, audit — live under the Cloud machine key (`<purpose>.machine.sealed`), so they open
+ * with the vault locked; backup and viewers stay behind the vault's data key (`<purpose>.sealed`), always.
+ *  - READ prefers the machine file. Only when it is ABSENT does the read reach the legacy file, and that opens through the
+ *    vault, so a locked vault refuses (no plaintext, no silent `null`). A machine file that exists and cannot be opened
+ *    is a refusal, never a fall-through to an older copy: a stale audit queue read as current loses entries.
+ *  - WRITE seals with the machine key when it answers (`os`); a refusal `uninitialized` (no key, or a `seal` that raced the
+ *    `ready()` that was settling it) is retried ONCE after the key settles. Any key that still does not answer sends the
+ *    write to the legacy file — unless a machine file already exists for the kind, when it is refused instead (never
+ *    `os` → vault without a gesture).
+ *    A successful machine write removes the legacy file of the SAME kind, after the write, never before it, and never
+ *    when the machine write failed.
+ *  - REMOVE takes both copies of the kind.
+ * `mk` is injectable for tests; the default is the process's one Cloud machine key.
+ */
+export function cloudSealedStore(dir = resolvedDataDir(), mk: () => CloudMachineKey = cloudMachineKey): SealedStore {
+  const scrub = (file: string) => scrubFile(secretFs(), join(dir, file))
+  const machinePath = (purpose: string) => join(dir, cloudMachineSealedName(purpose.slice('cloud-'.length) as CloudMachineKind))
+  const refusal = (r: { code: string; sentence: string }) => new VaultRefusalError(r.code as ConstructorParameters<typeof VaultRefusalError>[0], r.sentence)
+  const readLegacy = async (file: string, purpose: string) => {
+    const r = await openFromFile(join(dir, file), purpose, purpose)
+    if (r.ok) return r.plaintext
+    if (r.absent) return null
+    throw new VaultRefusalError(r.code, r.sentence)
+  }
   return {
     dir,
     async read(file, purpose) {
-      const r = await openFromFile(join(dir, file), purpose, purpose)
+      if (!isCloudMkPurpose(purpose)) return readLegacy(file, purpose)
+      const path = machinePath(purpose)
+      const st = await secretFs().lstat(path)
+      const sealed = st ? await secretFs().readFile(path) : null
+      if (!st || !sealed) return readLegacy(file, purpose)
+      // From here a machine file EXISTS: if it does not open it is a refusal, never the legacy copy. S4 owns the automatic
+      // reversal to the legacy file (spec §3.3/§3.4), with its own journal state; S3 does not do it.
+      if (isModeTooOpen(st.mode)) throw new VaultRefusalError('tampered', sentence('tampered', { file: `${purpose}.machine.sealed (mode ${st.mode.toString(8)})`, restoreWith: '' }))
+      const r = await mk().unseal(purpose, purpose, sealed)
       if (r.ok) return r.plaintext
-      if (r.absent) return null
-      throw new VaultRefusalError(r.code, r.sentence)
+      throw refusal(r)
     },
-    write: (file, purpose, plaintext) => sealToFile(join(dir, file), purpose, purpose, plaintext),
-    remove: file => scrubFile(secretFs(), join(dir, file)),
+    async write(file, purpose, plaintext) {
+      if (!isCloudMkPurpose(purpose)) return sealToFile(join(dir, file), purpose, purpose, plaintext)
+      const key = mk()
+      let r = await key.seal(purpose, purpose, plaintext)
+      if (!r.ok && r.code === 'uninitialized') {
+        await key.look() // a seal that raced a ready() in flight: let it settle, then ask once more
+        r = await key.seal(purpose, purpose, plaintext)
+      }
+      if (r.ok) {
+        await writeSealedBytes(machinePath(purpose), r.sealed)
+        await scrub(file).catch(() => {}) // the machine copy is already the truth; a leftover legacy copy is never read first
+        return
+      }
+      // No machine key answered (none, unavailable, denied, lost, still settling): keep the vault's file — but never
+      // beside a machine file that already holds this kind, which would split it across two keys.
+      if (!(await secretFs().lstat(machinePath(purpose)))) return sealToFile(join(dir, file), purpose, purpose, plaintext)
+      throw refusal(r)
+    },
+    async remove(file) {
+      await scrub(file)
+      for (const kind of CLOUD_MACHINE_KINDS) if (file === cloudSealedName(kind)) await scrub(cloudMachineSealedName(kind))
+    },
   }
 }
 

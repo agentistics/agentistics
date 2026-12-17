@@ -76,6 +76,15 @@ export function cloudSealedName(kind: CloudSealedKind): string {
   return `${cloudPurpose(kind)}.sealed`
 }
 
+/** The kinds that live under the Cloud machine key (identity, credential, audit): the rest stay behind the vault's data key. */
+export const CLOUD_MACHINE_KINDS = ['identity', 'credential', 'audit'] as const satisfies readonly CloudSealedKind[]
+export type CloudMachineKind = (typeof CLOUD_MACHINE_KINDS)[number]
+
+/** The sibling of `cloudSealedName(kind)` sealed with the Cloud machine key; the backup prefix below covers it too. */
+export function cloudMachineSealedName(kind: CloudMachineKind): string {
+  return `${cloudPurpose(kind)}.machine.sealed`
+}
+
 /** PURE. Home-relative prefix for the backup plan and the restore hints. The trailing dot covers
  *  the sealed file and its crash leftovers, nothing else. */
 export function cloudBackupPrefix(kind: CloudSealedKind): string {
@@ -105,4 +114,8 @@ export function cloudDownloadDir(dir = resolvedDataDir()): string {
 
 export function cloudSealedPath(kind: CloudSealedKind, dir = resolvedDataDir()): string {
   return join(dir, cloudSealedName(kind))
+}
+
+export function cloudMachineSealedPath(kind: CloudMachineKind, dir = resolvedDataDir()): string {
+  return join(dir, cloudMachineSealedName(kind))
 }

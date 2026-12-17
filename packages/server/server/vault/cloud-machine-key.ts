@@ -71,6 +71,8 @@ export interface CloudMachineKey {
   recreate(): Promise<CloudKeyStatus>
   seal(purpose: CloudMkPurpose, name: string, plaintext: Uint8Array): Promise<SealResult>
   open(purpose: CloudMkPurpose, name: string, sealed: Uint8Array): Promise<OpenResult>
+  /** The same as `open`, under the name the sealed-file store calls it by (`open` is also an fs writer name to the doors lint). */
+  unseal(purpose: CloudMkPurpose, name: string, sealed: Uint8Array): Promise<OpenResult>
   dispose(): void
 }
 
@@ -118,6 +120,7 @@ export function createCloudMachineKey(o: CloudMachineKeyOptions): CloudMachineKe
     recreate: async () => toStatus(await k.recreate()),
     seal: (purpose, name, plaintext) => k.seal(purpose, name, plaintext),
     open: (purpose, name, sealed) => k.unseal(purpose, name, sealed),
+    unseal: (purpose, name, sealed) => k.unseal(purpose, name, sealed),
     dispose: () => k.dispose(),
   }
 }
