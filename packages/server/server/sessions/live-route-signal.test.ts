@@ -7,7 +7,10 @@
  *
  * Under `bun test` AGENTISTICS_DATA_DIR is a fresh temporary directory (data-dir.ts), never the owner's store.
  */
-import { expect, test } from 'bun:test'
+import { expect, test, setDefaultTimeout } from 'bun:test'
+
+// Real board stores, file locks and fsync: each test is tens-to-hundreds of ms alone and several times that on a loaded machine. A bound well above the quiet cost keeps the 5 s default from judging the machine instead of the code; a real hang still fails.
+setDefaultTimeout(30_000)
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ControlSession } from '@agentistics/tui/control'

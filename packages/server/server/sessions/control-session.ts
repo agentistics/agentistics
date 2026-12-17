@@ -206,6 +206,7 @@ export function toControlSession(
     ...(v.taskId ? { taskId: v.taskId } : {}),
     ...(v.parentSessionId ? { parentSessionId: v.parentSessionId } : {}),
     ...(v.parentConversationId ? { parentConversationId: v.parentConversationId } : {}),
+    ...(v.promptOrigin ? { promptOrigin: v.promptOrigin } : {}),
     ...(v.away ? { away: true } : {}),
     ...(v.handoffSeq ? { handoffSeq: v.handoffSeq } : {}),
     ...(v.task ? { task: v.task } : {}),

@@ -34,6 +34,11 @@ describe('purpose → scope map (closed)', () => {
     expect(scopeOfPurpose('cloud-runner/identity')).toBe('cloud-runner')
     expect(scopeOfPurpose('cloud-runner/refresh')).toBe('cloud-runner')
   })
+  it('knows the remote viewers\' purpose (V1V.8): sealed under the human DEK, never the runner scope', () => {
+    expect(HOST_PURPOSES).toContain('cloud-viewers')
+    expect(scopeOfPurpose('cloud-viewers')).toBe('human')
+    expect(isPurpose('cloud-viewers')).toBe(true)
+  })
   it('refuses an unknown purpose, a path-shaped one and a non-string', () => {
     for (const p of ['', 'nope', 'cloud-runner/', 'cloud-runner/../x', 'engine/', 'vault/other', 'CLOUD-RUNNER/x', 42, null]) {
       expect(scopeOfPurpose(p)).toBe(null)

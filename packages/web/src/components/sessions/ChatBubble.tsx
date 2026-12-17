@@ -38,7 +38,7 @@ import remarkBreaks from 'remark-breaks'
 import { ArrowUpRight, Info, Check, ChevronDown, Clock, Copy, CornerUpLeft, Ellipsis, ExternalLink, Forward, Image as ImageIcon, KeyRound, Link2, ListChecks, Loader, Mic, User, Workflow } from 'lucide-react'
 import { HARNESS_COLORS, HARNESS_LABELS } from '../../lib/harness'
 import { loadClosedFleet, useFleet } from '../../lib/fleet'
-import { surfaceTurnText, parseSystemEvent, isRenameEcho, systemEventLine, systemEventTitle, systemEventSender, type SystemEvent } from '../../lib/systemEvent'
+import { isPromptOriginEvent, surfaceTurnText, parseSystemEvent, isRenameEcho, systemEventLine, systemEventTitle, systemEventSender, type SystemEvent } from '../../lib/systemEvent'
 import type { ChatTaskEnd } from '@agentistics/core'
 import { chatNote, type ChatNoteTab } from '../../lib/chatNote'
 import { openArtifacts } from '../../lib/artifactsStore'
@@ -145,6 +145,8 @@ export interface ChatTurn {
 
 export interface ChatBubbleProps {
   turn: ChatTurn
+  /** The turn is the first prompt a verified parent session opened this one with: drawn as that system card, never as the owner's bubble. */
+  promptEvent?: SystemEvent
   /** Only on a notice from another session: what it set off, drawn inside its card. */
   reaction?: ReactNode
   /** Session id for assistant-viewed Codex images, served by the transcript-bound route. */
@@ -1347,7 +1349,8 @@ export function SystemEventRow({ event, pt, sessionId, titleOf, senderSessionId,
   const isMobile = useIsMobile()
   const title = systemEventTitle(event.sender ? titleOf?.(event.sender) : undefined)
   const stamp = messageTime(typeof at === 'number' ? new Date(at).toString() : at, pt ? 'pt' : 'en')
-  const label = systemEventLine(event, pt)
+  const labelsSender = isPromptOriginEvent(event)
+  const label = systemEventLine(event, pt, labelsSender ? titleOf?.(event.sender ?? '') : undefined)
   if (event.kind === 'rename') return (
     <SystemLine isMobile={isMobile}>
       <Info size={14} style={{ flexShrink: 0 }} />
@@ -1383,7 +1386,7 @@ export function SystemEventRow({ event, pt, sessionId, titleOf, senderSessionId,
         style={{ ...sysBtn, gap: 5, ...touch(isMobile) }}
       >
         {event.kind === 'flow' ? <Workflow size={14} style={{ flexShrink: 0 }} aria-label="flow" /> : <Info size={14} style={{ flexShrink: 0 }} />}
-        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}{title && <span style={{ color: 'var(--text-tertiary)' }}> · {title}</span>}</span>
+        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}{title && !labelsSender && <span style={{ color: 'var(--text-tertiary)' }}> · {title}</span>}</span>
         <ChevronDown size={12} style={{ flexShrink: 0, transform: open ? 'rotate(180deg)' : undefined }} />
       </button>
       {event.kind === 'checkin' && sessionId && <OpenCheckinButton sessionId={sessionId} lang={pt ? 'pt' : 'en'} style={{ ...sysLink, ...touch(isMobile) }} />}
@@ -1404,7 +1407,7 @@ export function FleetSystemEventRow({ event, lang, at, reaction }: { event: Syst
 
 export const ChatBubble = memo(function ChatBubble(props: ChatBubbleProps) {
   if (props.turn.role === 'assistant' && isRenameEcho(props.turn.text)) return null
-  const parsed = props.turn.role === 'user' ? parseSystemEvent(props.turn.text) : null
+  const parsed = props.promptEvent ?? (props.turn.role === 'user' ? parseSystemEvent(props.turn.text) : null)
   // Only the confirmed turn says the rename happened. Queued commands keep their delivery status.
   const event = parsed?.kind === 'rename' && (props.awaiting || props.turn.pending) ? null : parsed
   if (event) return event.sender

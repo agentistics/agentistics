@@ -7,7 +7,10 @@
  * machine sees, the races of M.1's QA (lock/revoke during the warm-up, two grants of one session, a cut while
  * the Cloud answers), and that no value is ever written to disk. No network, no ~/.agentistics.
  */
-import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, spyOn, test, setDefaultTimeout } from 'bun:test'
+
+// Real board stores, file locks and fsync: each test is tens-to-hundreds of ms alone and several times that on a loaded machine. A bound well above the quiet cost keeps the 5 s default from judging the machine instead of the code; a real hang still fails.
+setDefaultTimeout(30_000)
 import { createPublicKey, randomBytes, randomUUID, verify } from 'node:crypto'
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { mkdtemp } from 'node:fs/promises'

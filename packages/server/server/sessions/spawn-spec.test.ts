@@ -112,7 +112,7 @@ describe('planSpawn', () => {
     const r = planSpawn({ harness: 'claude', cwd: '/tmp', prompt: 'fix the tests', model: 'opus', effort: 'high' })
     expect(r).toEqual({
       ok: true,
-      plan: { argv: ['claude', '--allow-dangerously-skip-permissions', '--model', 'opus', '--effort', 'high', 'fix the tests'], initialPrompt: { mode: 'submit' } },
+      plan: { argv: ['claude', '--allow-dangerously-skip-permissions', '--model', 'opus', '--effort', 'high', '--', 'fix the tests'], initialPrompt: { mode: 'submit' } },
     })
   })
 
@@ -120,14 +120,50 @@ describe('planSpawn', () => {
     const r = planSpawn({ harness: 'codex', cwd: '/tmp', prompt: 'implement X', model: 'o3' }, { codexNoDaemon: true })
     expect(r).toEqual({
       ok: true,
-      plan: { argv: ['codex', '--no-daemon', '--model', 'o3', 'implement X'], initialPrompt: { mode: 'submit' } },
+      plan: { argv: ['codex', '--no-daemon', '--model', 'o3', '--', 'implement X'], initialPrompt: { mode: 'submit' } },
     })
+  })
+
+  it('puts `--` before a positional prompt so a text opening with `-` is never a flag (claude, codex)', () => {
+    for (const h of ['claude', 'codex'] as const) {
+      const r = planSpawn({ harness: h, cwd: '/tmp', prompt: '--dangerously-skip-permissions' })
+      expect(r.ok && r.plan.argv.slice(-2)).toEqual(['--', '--dangerously-skip-permissions'])
+    }
+    // flag-style harnesses keep their flag (the value follows it); no `--` is added where the CLI was not measured to honour it
+    const g = planSpawn({ harness: 'gemini', cwd: '/tmp', prompt: 'x' })
+    expect(g.ok && g.plan.argv).not.toContain('--')
+  })
+
+  it('a claude prompt that is ONE bare word gets a single leading space (claude dispatches `-- mcp` as a subcommand); every other prompt is untouched', () => {
+    const last = (prompt: string, harness: 'claude' | 'codex' = 'claude') => {
+      const r = planSpawn({ harness, cwd: '/tmp', prompt }, { codexNoDaemon: false })
+      return r.ok ? r.plan.argv.at(-1) : undefined
+    }
+    for (const w of ['mcp', 'doctor', 'update', 'purge', 'ultrareview', 'setup-token', 'a_b']) expect(last(w)).toBe(` ${w}`)
+    for (const p of ['mcp list', 'hello world', '-x', 'ok.', '1abc', 'x\ny', ' mcp', 'é']) expect(last(p)).toBe(p)
+    expect(last('mcp', 'codex')).toBe('mcp')
+    expect(planSpawn({ harness: 'claude', cwd: '/tmp' })).toMatchObject({ ok: true })
+    const none = planSpawn({ harness: 'claude', cwd: '/tmp', prompt: '' })
+    expect(none.ok && none.plan.argv).not.toContain('--')
+  })
+
+  it('the space still applies to a one-word claude prompt on a resume, and to a capitalised word (`Doctor`)', () => {
+    const argv = (over: Record<string, unknown>) => {
+      const r = planSpawn({ harness: 'claude', cwd: '/tmp', ...over } as never)
+      return r.ok ? r.plan.argv : undefined
+    }
+    const resumed = argv({ prompt: 'doctor', resumeId: '11111111-2222-3333-4444-555555555555' })
+    expect(resumed?.at(-1)).toBe(' doctor')
+    expect(resumed?.at(-2)).toBe('--')
+    expect(resumed).toContain('--resume')
+    for (const w of ['Doctor', 'DOCTOR', 'Mcp']) expect(argv({ prompt: w })?.at(-1)).toBe(` ${w}`)
+    expect(argv({ prompt: 'Doctor', resumeId: 'abc' })?.at(-1)).toBe(' Doctor')
   })
 
   it('omits --no-daemon when Codex does not support it or support is unknown', () => {
     for (const capabilities of [{}, { codexNoDaemon: false }]) {
       expect(planSpawn({ harness: 'codex', cwd: '/tmp', prompt: 'hello' }, capabilities))
-        .toEqual({ ok: true, plan: { argv: ['codex', 'hello'], initialPrompt: { mode: 'submit' } } })
+        .toEqual({ ok: true, plan: { argv: ['codex', '--', 'hello'], initialPrompt: { mode: 'submit' } } })
       expect(planSpawn({ harness: 'codex', cwd: '/tmp', resumeId: 'thread-1' }, capabilities))
         .toEqual({ ok: true, plan: { argv: ['codex', 'resume', 'thread-1'], conversationId: 'thread-1' } })
     }
@@ -458,7 +494,7 @@ describe('MODE.EVERYWHERE — the TUI starts in the asked mode, by its own flag'
  * (a new flag, a new env value) fails here instead of comparing the new function to itself.
  */
 const MAIN_PLANS: Partial<Record<HarnessId, { fresh: unknown; resume: unknown }>> = {
-  // MODE.NOQ (2026-10-24): claude now starts with --allow-dangerously-skip-permissions — a deliberate change.
+  // MODE.NOQ (2026-10-24): claude now starts with --allow-dangerously-skip-permissions — a deliberate change. One-bare-word prompts get a leading space (r2 ALTO-2): the pinned `hi` is now `" hi"`.
   "claude": {
     "fresh": {
       "ok": true,
@@ -468,7 +504,8 @@ const MAIN_PLANS: Partial<Record<HarnessId, { fresh: unknown; resume: unknown }>
           "--allow-dangerously-skip-permissions",
           "--session-id",
           "11111111-2222-3333-4444-555555555555",
-          "hi"
+          "--",
+          " hi"
         ],
         "initialPrompt": {
           "mode": "submit"
@@ -495,6 +532,7 @@ const MAIN_PLANS: Partial<Record<HarnessId, { fresh: unknown; resume: unknown }>
       "plan": {
         "argv": [
           "codex",
+          "--",
           "hi"
         ],
         "initialPrompt": {

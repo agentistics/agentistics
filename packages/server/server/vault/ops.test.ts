@@ -50,6 +50,7 @@ describe('every vault.sock op, with marker secrets in the vault', () => {
     'cloud-login-exchange': { req: { op: 'cloud-login-exchange', handle: 'none', code: 'x' } },
     'cloud-login-poll': { req: { op: 'cloud-login-poll', handle: 'none' } },
     'cloud-account': { req: { op: 'cloud-account' } },
+    'cloud-run-intent': { req: { op: 'cloud-run-intent', intent: {} } },
     'cloud-consent-set': { req: { op: 'cloud-consent-set', flow: 'metrics', on: false } },
     'cloud-status': { req: { op: 'cloud-status' } },
     // The tunnel supervisor is not installed under test: it answers `tunnel_unavailable`, no network, no secret.

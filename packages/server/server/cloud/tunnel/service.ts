@@ -534,7 +534,9 @@ export const LOCAL_MAX_BYTES = 8 * 1024 * 1024
 export function loopbackApi(base: string, fetchImpl: (req: Request) => Promise<Response> = (r) => fetch(r)): LocalApi {
   return {
     async fetch(method, path, headers, body) {
-      const res = await fetchImpl(new Request(`${base}${path}`, { method, headers, ...(body && body.length ? { body: body as unknown as BodyInit } : {}), redirect: 'error', signal: AbortSignal.timeout(LOCAL_TIMEOUT_MS) }))
+      const localHeaders = new Headers(headers)
+      localHeaders.set('accept-encoding', 'identity')
+      const res = await fetchImpl(new Request(`${base}${path}`, { method, headers: localHeaders, ...(body && body.length ? { body: body as unknown as BodyInit } : {}), redirect: 'error', signal: AbortSignal.timeout(LOCAL_TIMEOUT_MS) }))
       let buf: Uint8Array
       try { buf = await readCappedBytes(res, LOCAL_MAX_BYTES) } catch { return { status: 502, headers: { 'content-type': 'application/json' }, body: new TextEncoder().encode('{"error":"too_large"}') } }
       return { status: res.status, headers: { 'content-type': res.headers.get('content-type') ?? 'application/octet-stream' }, body: buf }

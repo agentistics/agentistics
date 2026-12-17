@@ -14,22 +14,22 @@
  */
 import type { Lang } from '../sentences'
 import {
-  bytes, firstLine, fromHex, probeValue, text, toHex,
-  type ProbeResult, type Protector, type ProtectorIo, type UnwrapResult,
+  bytes, firstLine, fromHex, namingOf, probeValue, text, toHex,
+  type ProbeResult, type ProtectorNaming, type Protector, type ProtectorIo, type UnwrapResult,
 } from './types'
 
 export const CRED_FILE = 'dek.cred'
 export const SYSTEMD_CREDS_PATHS = ['/usr/bin/systemd-creds', '/bin/systemd-creds'] as const
 
-export function credName(kid: string): string {
-  return `agentistics-vault-${kid}`
+export function credName(kid: string, service = 'agentistics-vault'): string {
+  return `${service}-${kid}`
 }
 
-export function encryptArgs(kid: string): string[] {
-  return ['encrypt', '--user', '--with-key=tpm2', `--name=${credName(kid)}`, '-', '-']
+export function encryptArgs(kid: string, service?: string): string[] {
+  return ['encrypt', '--user', '--with-key=tpm2', `--name=${credName(kid, service)}`, '-', '-']
 }
-export function decryptArgs(kid: string): string[] {
-  return ['decrypt', '--user', `--name=${credName(kid)}`, '-', '-']
+export function decryptArgs(kid: string, service?: string): string[] {
+  return ['decrypt', '--user', `--name=${credName(kid, service)}`, '-', '-']
 }
 
 function reasonOf(stderr: string, code: number): string {
@@ -39,7 +39,8 @@ function reasonOf(stderr: string, code: number): string {
   return firstLine(stderr) || `systemd-creds exited ${code}`
 }
 
-export function systemdCredsProtector(io: ProtectorIo, vaultDir: string): Protector {
+export function systemdCredsProtector(io: ProtectorIo, vaultDir: string, naming?: ProtectorNaming): Protector {
+  const { service } = namingOf(naming, { service: 'agentistics-vault', label: 'agentistics vault' })
   const file = `${vaultDir}/${CRED_FILE}`
   /** Absolute path first; PATH only as the stated fallback. */
   async function bin(): Promise<string | null> {
@@ -51,10 +52,10 @@ export function systemdCredsProtector(io: ProtectorIo, vaultDir: string): Protec
     return r.code === 0 && answer === 'yes' ? { ok: true } : { ok: false, reason: 'no TPM2' }
   }
   async function enc(b: string, kid: string, value: Uint8Array) {
-    return io.run(b, encryptArgs(kid), bytes(toHex(value)), { timeoutMs: 30_000 })
+    return io.run(b, encryptArgs(kid, service), bytes(toHex(value)), { timeoutMs: 30_000 })
   }
   async function dec(b: string, kid: string, blob: Uint8Array) {
-    return io.run(b, decryptArgs(kid), blob, { timeoutMs: 30_000 })
+    return io.run(b, decryptArgs(kid, service), blob, { timeoutMs: 30_000 })
   }
   return {
     id: 'systemd-creds',

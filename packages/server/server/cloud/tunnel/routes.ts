@@ -27,6 +27,8 @@
  * The machine decides — the same answer whatever the Cloud or the viewer claims.
  */
 
+import { displayText } from '../display-text'
+
 export type RemoteScope = 'read' | 'interact'
 
 /** The capability sets this machine announces in `hello` (§4.3). Order is the wire order. */
@@ -192,6 +194,36 @@ export function cleanHeaders(h: unknown): Record<string, string> {
 export const REMOTE_FLEET_VERBS: readonly string[] = ['prompt', 'approve', 'interrupt']
 export const FLEET_FILTERED_PATHS: readonly string[] = ['/api/fleet', '/api/fleet/closed']
 
+/**
+ * IDENTIFIER fields: a viewer sends them BACK (session-open's `projectId` is a project's `encodedDir`, an act names a
+ * session `id`), and the machine matches them against its own raw list — rewriting one would turn a hostile-looking
+ * but valid id into an `unknown_project`/`no such session`. Everything else on a viewer-facing JSON route is text a
+ * person or a tool wrote and is shown through `displayText`. Object KEYS are never rewritten.
+ *  - id / sessionId / managedId / conversationId: a session's identities (fleet rows, deltas, `/api/live-sessions`).
+ *  - encodedDir: the project id `/api/projects-list` and `/api/fleet/new` hand back and session-open sends.
+ *  - key / groupKey / projectKey: the grouping keys a client indexes rows by (`view` groups).
+ *  - taskId / subtaskId: the board identities a row is filed under.
+ */
+export const IDENTIFIER_FIELDS: ReadonlySet<string> = new Set(['id', 'sessionId', 'managedId', 'conversationId', 'encodedDir', 'key', 'groupKey', 'projectKey', 'taskId', 'subtaskId'])
+
+/** Every string VALUE of a JSON document through `displayText`, except under an identifier key. Pure; returns a copy. */
+export function neutralizeJson(v: unknown, identifier = false): unknown {
+  if (typeof v === 'string') return identifier ? v : displayText(v)
+  if (Array.isArray(v)) return v.map((x) => neutralizeJson(x, identifier))
+  if (v && typeof v === 'object') {
+    const out: Record<string, unknown> = {}
+    for (const [k, x] of Object.entries(v as Record<string, unknown>)) out[k] = neutralizeJson(x, IDENTIFIER_FIELDS.has(k))
+    return out
+  }
+  return v
+}
+
+/** Viewer-facing JSON routes beyond the fleet: project list, new-session options, live sessions. */
+export const VIEWER_TEXT_PATHS: readonly string[] = ['/api/projects-list', '/api/fleet/new', '/api/live-sessions']
+
+/** `/api/projects-list` as a viewer sees it: names and paths shown without bidi/control characters; `encodedDir` (the id) is untouched. */
+export const filterProjectsList = (payload: unknown): unknown => neutralizeJson(payload)
+
 const keepVerb = (v: unknown): boolean => typeof (v as { action?: unknown })?.action === 'string' && REMOTE_FLEET_VERBS.includes((v as { action: string }).action)
 
 /**
@@ -201,6 +233,11 @@ const keepVerb = (v: unknown): boolean => typeof (v as { action?: unknown })?.ac
  * ELEMENT-wise, so every `verbKey` index stays valid. A body that is none of these comes back unchanged.
  */
 export function filterFleetVerbs(payload: unknown): unknown {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return payload
+  return neutralizeJson(stripFleetVerbs(payload))
+}
+
+function stripFleetVerbs(payload: unknown): unknown {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return payload
   const p = payload as Record<string, unknown>
   const out: Record<string, unknown> = { ...p }
@@ -213,7 +250,7 @@ export function filterFleetVerbs(payload: unknown): unknown {
     })
   }
   if (Array.isArray(p.verbCatalog)) out.verbCatalog = p.verbCatalog.map((set) => (Array.isArray(set) ? set.filter(keepVerb) : []))
-  if (p.upsert && typeof p.upsert === 'object' && !Array.isArray(p.upsert)) out.upsert = filterFleetVerbs(p.upsert)
+  if (p.upsert && typeof p.upsert === 'object' && !Array.isArray(p.upsert)) out.upsert = stripFleetVerbs(p.upsert)
   return out
 }
 

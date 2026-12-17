@@ -3444,3 +3444,8 @@ core's `fleetStream`; unhealthy SSE restores their poll fallback. Do not add an 
 fleet poll to a surface. History is read from `/api/fleet/closed` when requested.
 `source: 'adapter'` chat consumes structured `live`/`state`; it never opens a terminal stream.
 Local dashboard patches are versioned and flag-gated.
+
+## Remote session initiation
+
+See `docs/run-on.md` for `agentop session <harness> --on <machine>` and the local Run on picker.
+They create a Cloud browser-confirmation intent. Never fall back to starting a local session.

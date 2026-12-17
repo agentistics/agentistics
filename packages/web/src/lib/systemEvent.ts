@@ -1,4 +1,4 @@
-import { parseInjectedHeader, roleLine, slashInvocation, splitQueuedNotices, stripNoticeInstruction, unwrapAllPasted } from '@agentistics/core'
+import { promptOriginMatches, type PromptOrigin, parseInjectedHeader, roleLine, slashInvocation, splitQueuedNotices, stripNoticeInstruction, unwrapAllPasted } from '@agentistics/core'
 
 /**
  * systemEvent.ts — PURE: recognise a message agentistics itself injected into a session.
@@ -13,7 +13,7 @@ import { parseInjectedHeader, roleLine, slashInvocation, splitQueuedNotices, str
  * so the header is no longer the first line. Whole-message wrappers are unwrapped before matching;
  * a wrapper the person really pasted around ordinary text still finds no header and stays theirs.
  */
-export type SystemEventKind = 'away' | 'away-off' | 'question' | 'handback' | 'block' | 'session-question' | 'session-notice' | 'checkin' | 'role' | 'rename' | 'relay' | 'notice' | 'session-note' | 'flow' | 'queued-notices'
+export type SystemEventKind = 'away' | 'away-off' | 'question' | 'handback' | 'block' | 'session-question' | 'session-notice' | 'checkin' | 'role' | 'rename' | 'relay' | 'notice' | 'session-note' | 'flow' | 'queued-notices' | 'passagem' | 'brief'
 
 export interface SystemEvent {
   kind: SystemEventKind
@@ -148,6 +148,8 @@ export function systemEventLine(e: SystemEvent, pt: boolean, who?: string): stri
     case 'session-question': return (pt ? 'Pergunta de uma sessão' : 'Question from a session') + suffix
     case 'session-notice': return (pt ? 'Aviso' : 'Notice') + suffix
     case 'queued-notices': return `${pt ? 'Avisos enfileirados' : 'Queued notices'} · ${e.label}`
+    case 'passagem': return pt ? `Passagem de ${title ?? 'outra sessão'}` : `Handoff from ${title ?? 'another session'}`
+    case 'brief': return pt ? `Brief de ${title ?? 'outra sessão'}` : `Brief from ${title ?? 'another session'}`
     case 'relay': return pt ? 'Mensagem encaminhada da sessão anterior' : 'Forwarded from the previous session'
     case 'notice':
       if (e.label === 'handoff') return pt ? 'Passagem de bastão · sistema' : 'Handoff context · system'
@@ -159,6 +161,28 @@ export function systemEventLine(e: SystemEvent, pt: boolean, who?: string): stri
       if (e.label === 'agent') return pt ? 'Mensagem de outro agente' : 'Message from another agent'
       return (pt ? `Mensagem de uma sessão (${e.label ?? 'mensagem'})` : `Message from a session (${e.label ?? 'message'})`) + suffix
   }
+}
+
+/** The two kinds whose card names the opening session in its own label ("Passagem de <title>"). */
+export function isPromptOriginEvent(e: SystemEvent): boolean {
+  return e.kind === 'passagem' || e.kind === 'brief'
+}
+
+/**
+ * The first prompt of a session that another VERIFIED agentop session opened (`ManagedSession.promptOrigin`,
+ * recorded by the server). Only the FIRST ordinary person-turn can be it: the same words typed by the owner
+ * later are another turn and stay their bubble. Returns the turn index and the card to draw, or null.
+ */
+export function promptOriginTurn(
+  origin: PromptOrigin | undefined,
+  turns: readonly { role: 'user' | 'assistant'; text: string; system?: string | undefined }[],
+): { index: number; event: SystemEvent } | null {
+  if (!origin) return null
+  // A harness note (Codex's `# AGENTS.md instructions`, an environment block) arrives as a `system` user turn
+  // BEFORE the prompt: it is not a person's turn, so it is skipped, never taken for "the first one".
+  const index = turns.findIndex(t => t.role === 'user' && !t.system && parseSystemEvent(t.text) === null)
+  if (index < 0 || !promptOriginMatches(origin, turns[index]!.text)) return null
+  return { index, event: { kind: origin.kind === 'handoff' ? 'passagem' : 'brief', sender: origin.from, body: turns[index]!.text } }
 }
 
 /** A surface submits the person's text with optional leading bracketed instructions. */

@@ -20,6 +20,19 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.265.0': {
+    features: [{
+      pt: 'Comece uma sessão em um dos seus computadores a partir da Nuvem ("Rodar em…"). Vem desligado, e o modo de permissão é sempre "perguntar".',
+      en: 'Start a session on one of your computers from the Cloud ("Run on…"). It is off by default, and the permission mode is always "ask".',
+    }],
+    fixes: [{
+      pt: 'Passagens de líder e briefs de worker agora aparecem como um cartão recolhido, e não mais como uma mensagem sua.',
+      en: 'Leader handoffs and worker briefs now show as a collapsed card instead of a message from you.',
+    }, {
+      pt: 'Correções no visor remoto.',
+      en: 'Remote viewer fixes.',
+    }],
+  },
   '2.264.0': {
     features: [{
       pt: 'Abra uma sessão em outro dos seus computadores a partir da Nuvem. Vem desligado: só o dono pode usar, e você liga nas configurações deste computador.',

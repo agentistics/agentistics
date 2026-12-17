@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { mkdir, mkdtemp, readdir, readFile, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createMachineSecrets } from './machine-secrets'
+import { createMachineSecrets, keyringIo } from './machine-secrets'
 import { readMachineId } from './machine-secrets-host'
 import { excludeFor } from '../backup/backup-plan'
 import type { Protector, UnwrapResult, WrapperRecord } from '@agentistics/vault'
@@ -243,5 +243,45 @@ describe('machineSecrets (engine-api 1.23)', () => {
     expect(readMachineId(p => (p === '/etc/machine-id' ? '0123456789abcdef0123456789abcdef\n' : ''))).toBe('0123456789abcdef0123456789abcdef')
     expect(readMachineId(() => { throw new Error('x') })).toBeNull()
     expect(readMachineId(() => 'not an id')).toBeNull()
+  })
+})
+
+describe('engine instance keeps its pre-S1 behaviour (security QA, CV.6-b S1)', () => {
+  test('a machine.json written BEFORE the keyring existed (no `use` field) still opens: no .lost-, same key', async () => {
+    const dir = await fresh(), p = fakeProtector('libsecret')
+    const { newDataKey, sealToBytes } = keyringIo.crypto
+    const { dek, kid } = newDataKey()
+    p.store.set(kid, new Uint8Array(dek))
+    // The exact shape the previous engine code wrote: no `use`, no extra field.
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 'machine.json'), JSON.stringify({ v: 1, kid, createdAt: '2026-11-01T00:00:00.000Z', strength: 'os', wrapper: { type: 'libsecret', createdAt: 'now', params: { kid } }, protectorLabel: 'fake libsecret' }))
+    const blob = sealToBytes({ dek, kid, purpose: 'engine/provider-key', name: 'openrouter', plaintext: pt() })
+    const ms = createMachineSecrets({ dir, protectors: () => [p], machineId: () => null })
+    const o = await ms.open('engine/provider-key', 'openrouter', blob)
+    expect(o.ok && new TextDecoder().decode(o.plaintext)).toBe(KEY)
+    expect(ms.status()).toMatchObject({ available: true, strength: 'os' })
+    expect((await readdir(dir)).some(f => f.includes('.lost-'))).toBe(false)
+    expect(JSON.parse(await readFile(join(dir, 'machine.json'), 'utf8')).kid).toBe(kid)
+  })
+  test('a key the engine creates carries no `use` tag, so the previous code reads it back', async () => {
+    const dir = await fresh()
+    const ms = createMachineSecrets({ dir, protectors: () => [fakeProtector()], machineId: () => null })
+    await ms.seal('engine/provider-key', 'n', pt())
+    expect(JSON.parse(await readFile(join(dir, 'machine.json'), 'utf8'))).not.toHaveProperty('use')
+  })
+  test('denied counts as lost for the engine (as before): the next seal replaces the key, the old blob is refused', async () => {
+    const dir = await fresh(), store = new Map<string, Uint8Array>()
+    let mode: 'ok' | 'denied' = 'ok' as 'ok' | 'denied'
+    const p = { ...fakeProtector('libsecret'), store, unwrap: async (_r: WrapperRecord, kid: string): Promise<UnwrapResult> => mode === 'denied' ? { ok: false, kind: 'denied', reason: 'x' } : (store.get(kid) ? { ok: true, dek: new Uint8Array(store.get(kid)!) } : { ok: false, kind: 'missing', reason: 'gone' }), wrap: async (dek: Uint8Array, kid: string) => { store.set(kid, new Uint8Array(dek)); return { ok: true as const, record: { type: 'libsecret', createdAt: 'now', params: {} } as WrapperRecord } } } as unknown as Protector
+    const one = createMachineSecrets({ dir, protectors: () => [p], machineId: () => null })
+    const s = await one.seal('engine/provider-key', 'n', pt()); if (!s.ok) throw new Error('seal')
+    one.dispose(); mode = 'denied'
+    const two = createMachineSecrets({ dir, protectors: () => [p], machineId: () => null })
+    expect(await two.open('engine/provider-key', 'n', s.sealed)).toMatchObject({ ok: false, code: 'protector-lost' })
+    // still denied at the seal: the engine treats that as the key being gone and starts a new one (a key that came back in between would be kept)
+    const s2 = await two.seal('engine/provider-key', 'n', pt())
+    expect(s2.ok).toBe(true)
+    expect((await readdir(dir)).some(f => f.startsWith('machine.json.lost-'))).toBe(true)
+    expect(await two.open('engine/provider-key', 'n', s.sealed)).toMatchObject({ ok: false, code: 'wrong-machine' })
   })
 })
