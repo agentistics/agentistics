@@ -14,6 +14,7 @@ let Billing: typeof import('../settings/BillingSettings')
 let UsageNow: typeof import('./UsageNowPage')
 let FootButton: typeof import('../../components/PlanUsageFootButton').PlanUsageFootButton
 let Warm: typeof import('../../lib/usageWarmup')
+let Plan: typeof import('../../lib/planLimits')
 let root: Root | undefined
 const originalFetch = globalThis.fetch
 
@@ -37,11 +38,15 @@ beforeAll(async () => {
   UsageNow = await import('./UsageNowPage')
   FootButton = (await import('../../components/PlanUsageFootButton')).PlanUsageFootButton
   Warm = await import('../../lib/usageWarmup')
+  Plan = await import('../../lib/planLimits')
 })
 // The warmed account list is module state kept for 10 s: clear it, or the next file gets this one's answer.
 afterAll(async () => { Warm.resetUsageWarmup(); globalThis.fetch = originalFetch; await GlobalRegistrator.unregister() })
 beforeEach(() => {
   Warm.resetUsageWarmup()
+  // The plan-limits store is module state too: a request another file left pending would be joined, and
+  // this file's mocked /api/plan-limits never asked.
+  Plan.__resetPlanLimitsForTest()
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = String(input)
     if (url.startsWith('/api/chat-harnesses')) return Response.json(catalog)

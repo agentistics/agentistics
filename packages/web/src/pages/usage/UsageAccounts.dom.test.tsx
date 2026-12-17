@@ -27,7 +27,9 @@ beforeAll(async () => {
   LimitsPage = (await import('./UsageLimitsPage')).default
   PlanPage = (await import('./UsagePlanPage')).default
 })
-afterAll(async () => { globalThis.fetch = originalFetch; await GlobalRegistrator.unregister() })
+// "before the accounts arrive" mocks a fetch that never answers: the plan-limits store would keep that request
+// in flight for the rest of the process, and every later file would join it instead of asking its own fetch.
+afterAll(async () => { (await import('../../lib/planLimits')).__resetPlanLimitsForTest(); globalThis.fetch = originalFetch; await GlobalRegistrator.unregister() })
 beforeEach(() => {
   patches = []
   account = { id: 'c1', harness: 'claude', key: 'c1', label: 'me@example.test', root: null, available: true }

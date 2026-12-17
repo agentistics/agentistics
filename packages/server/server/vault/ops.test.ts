@@ -4,7 +4,8 @@
  * must appear in no reply and no reply body.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { mkdtemp } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { CREDENTIAL_FILE, IDENTITY_FILE } from '../cloud/identity'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
@@ -28,6 +29,11 @@ function clean(x: unknown, body?: Uint8Array | null): void {
 beforeAll(async () => {
   expect(vaultRole()).toBe('holder')
   __resetVaultForTests({ dir: join(AGENTISTICS_DATA_DIR, 'vault'), lang: 'en' })
+  // Every Cloud op is asked below with NO pairing: a credential another file left in the shared data dir would
+  // send them to the network, and the identity they create would be sealed under the vault `vault-reset`
+  // destroys at the end — unopenable (wrong-machine) for every later file of the run.
+  await rm(join(AGENTISTICS_DATA_DIR, CREDENTIAL_FILE), { force: true })
+  await rm(join(AGENTISTICS_DATA_DIR, IDENTITY_FILE), { force: true })
   await sealToFile(GITHUB_BACKUP_SEALED_FILE, 'github-backup', 'github-backup',
     enc(JSON.stringify({ url: 'https://github.com/o/r', owner: 'o', repo: 'r', token: GH_TOKEN, keepRemote: 0, deleteLocalAfterUpload: false })))
   installVaultOps()

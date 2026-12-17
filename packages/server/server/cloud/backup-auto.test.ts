@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { AGENTISTICS_DATA_DIR } from '../config'
 import { __resetVaultForTests, ensureVaultOpen } from '../vault/service'
 import { cloudSealedStore } from '../vault/ops'
-import { CREDENTIAL_FILE, saveCredential, type SealedStore } from './identity'
+import { CREDENTIAL_FILE, IDENTITY_FILE, saveCredential, type SealedStore } from './identity'
 import { handleCloudBackupOp, type CloudBackupDeps, type CloudBackupOp } from './backup-ops'
 import { BACKUP_FILE, readBackupState } from './backup-keys'
 import type { CloudAsk } from './backup-destination'
@@ -41,6 +41,8 @@ beforeEach(async () => {
   store = cloudSealedStore()
   await rm(join(AGENTISTICS_DATA_DIR, BACKUP_FILE), { force: true })
   await rm(join(AGENTISTICS_DATA_DIR, CREDENTIAL_FILE), { force: true })
+  // The identity too: one sealed under a vault an earlier file reset cannot be opened here (wrong-machine).
+  await rm(join(AGENTISTICS_DATA_DIR, IDENTITY_FILE), { force: true })
   cloud = new FakeBackupCloud()
   work = await mkdtemp(join(tmpdir(), 'agentistics-pv9c-'))
   await pair()
