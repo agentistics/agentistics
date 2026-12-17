@@ -25,6 +25,7 @@ import { join } from 'node:path'
 import type { EngineMachineSecrets, EngineMachineSecretsStatus } from '@agentistics/engine-api'
 import { aeadOpen, aeadSeal, isEnginePurpose, newDataKey, openRecord, sealToBytes, type Protector } from '@agentistics/vault'
 import { createKeyring, type KeyringIo } from './machine-keyring'
+import { createCloudMachineKey, type CloudMachineKey, type CloudMachineKeyOptions } from './cloud-machine-key'
 
 export interface MachineSecretsOptions {
   /** `<vault dir>/machine` — created 0700. */
@@ -92,6 +93,9 @@ export function createMachineSecrets(o: MachineSecretsOptions): EngineMachineSec
     dispose: () => k.dispose(),
   }
 }
+
+/** The Cloud's instance of the keyring on the real disk (see `cloud-machine-key.ts`). */
+export const createCloudMachineKeyOnDisk = (o: Omit<CloudMachineKeyOptions, 'io'>): CloudMachineKey => createCloudMachineKey({ ...o, io: keyringIo })
 
 export async function removeMachineKeyForTests(dir: string): Promise<void> {
   for (const f of ['machine.json', 'machine.key']) await unlink(join(dir, f)).catch(() => {})

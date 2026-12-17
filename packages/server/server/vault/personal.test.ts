@@ -617,6 +617,25 @@ describe('COFRE.M3 — places, remote-only grants while locked, and B7', () => {
   beforeEach(() => { ended.length = 0 })
   afterEach(async () => { (await import('./grants')).__setVaultCloudForTests(null) })
 
+  test('a Cloud grant id never substitutes for the personal gesture in an unlocked mixed grant', async () => {
+    await presenceOn()
+    const rn = await import('./grants')
+    rn.__setVaultCloudForTests(cloudWith([{ id: 'vk_o', place: 'org', name: 'Organization', ref: 'vault://org.example', kind: 'api-key' }]))
+    const m = (await http('POST', '/api/vault/personal', { item: key })).json.meta
+    next()
+    hello.deny = true
+    expect((await http('POST', '/api/vault/personal/grants', {
+      sessionId: 'mixed-gesture', itemIds: [m.id], remoteKeyIds: ['vk_o'], remoteGrantId: G1,
+    })).json.ok).toBe(false)
+    expect(rn.grantOf('mixed-gesture')).toBeNull()
+    hello.deny = false
+    next()
+    expect((await http('POST', '/api/vault/personal/grants', {
+      sessionId: 'mixed-gesture', itemIds: [m.id], remoteKeyIds: ['vk_o'], remoteGrantId: G1,
+    })).json.ok).toBe(true)
+    expect(rn.grantOf('mixed-gesture')).toMatchObject({ refs: [{ itemId: m.id }], remote: [{ keyId: 'vk_o', grantId: G1 }] })
+  })
+
   // r3 (decision 13/12): ON THIS COMPUTER the Cloud pairing credential is SEALED by the personal vault, so org/ws keys
   // need it unlocked. These tests use the REAL sealed credential (cloudSealedStore + the real machine client) — no
   // `__setVaultCloudForTests` fake — and a counting fake Cloud at the network edge only.
