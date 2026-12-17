@@ -43,6 +43,8 @@ const LARGE = 128 * 1024
 export const USER_UI_PREF_REGISTRY = {
   // ---- legacy top-level keys: already in preferences.json, some read by the server itself ----
   theme: { machine: 'top', maxBytes: SMALL },
+  // Top-level beside the theme, which it sits next to on the Preferences page and in the document.
+  cursors: { machine: 'top', maxBytes: SMALL },
   lang: { machine: 'top', maxBytes: SMALL },
   currency: { machine: 'top', maxBytes: SMALL },
   textScale: { machine: 'top', maxBytes: SMALL },

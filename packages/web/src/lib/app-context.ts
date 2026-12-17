@@ -26,6 +26,8 @@ export type PwaPrompt = Event & { prompt(): Promise<void>; userChoice: Promise<{
 export interface PrefsDraft {
   lang: Lang
   theme: Theme
+  /** The agentistics cursor set in this dashboard; `false` hands the page back to the OS cursors. */
+  cursors: boolean
   currency: 'USD' | 'BRL'
   cardOrder: string[]
   cardPrecision: Record<string, boolean>
@@ -60,6 +62,8 @@ export interface AppContext {
   // preferences
   lang: Lang
   theme: Theme
+  /** Whether this dashboard draws the agentistics cursor set. Seeds the Preferences draft. */
+  cursors: boolean
   currency: 'USD' | 'BRL'
   setCurrency: (c: 'USD' | 'BRL') => void
   textScale: number
