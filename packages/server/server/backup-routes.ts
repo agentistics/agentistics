@@ -717,14 +717,16 @@ export async function remoteViewersDeps(): Promise<import('./remote-viewers-rout
     confirmHere: async (header, req, peer) => {
       if (!holder()) return null
       const { handleTunnelOp } = await import('./cloud/tunnel/service')
-      return handleTunnelOp(header, async () => {
+      const { withVaultPassword, passwordInput } = await import('./vault/password-context')
+      // Same as the /api/cloud/* routes: a vault whose presence is a PASSWORD reads it from this header (never logged or echoed).
+      return withVaultPassword(http.loopbackRequest(req, peer, { requireOrigin: true }) ? passwordInput(req.headers.get('x-vault-password')) : undefined, () => handleTunnelOp(header, async () => {
         const g = await gate.requireVaultStepUp('cloud-viewer-approve', {
           session: http.vaultHttpSession('local'),
           loopback: http.loopbackRequest(req, peer, { requireOrigin: true }),
           grant: req.headers.get('x-vault-grant'),
         })
         return g.ok ? { ok: true } : g
-      })
+      }))
     },
     loopback: (req, peer) => http.loopbackRequest(req, peer, { requireOrigin: false }),
   }

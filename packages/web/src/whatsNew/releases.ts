@@ -20,6 +20,13 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.265.0': {
+    features: [],
+    fixes: [{
+      pt: 'Correções no visor remoto.',
+      en: 'Remote viewer fixes.',
+    }],
+  },
   '2.264.0': {
     features: [{
       pt: 'Abra uma sessão em outro dos seus computadores a partir da Nuvem. Vem desligado: só o dono pode usar, e você liga nas configurações deste computador.',
