@@ -195,13 +195,32 @@ const CROSS_HARNESS_SECRETS: ExcludeRule[] = [
   {
     pattern: cloudBackupPrefix('identity'), match: 'prefix', reason: 'secret',
     restoreWith: 'agentop cloud login',
-    why: 'The machine keys paired with Agentistics Cloud (cloud/identity.ts, sealed by the vault). A copy '
-      + 'would let a second machine answer as this one; a new machine generates its own and pairs again.',
+    // The trailing dot covers BOTH formats: `cloud-identity.sealed` (the vault's data key, legacy) and
+    // `cloud-identity.machine.sealed` (the Cloud machine key), plus `.machine.sealed.tmp` leftovers.
+    why: 'The machine keys paired with Agentistics Cloud (cloud/identity.ts), sealed by the vault or, once '
+      + 'migrated, by this computer\'s own machine key (`.machine.sealed`). Tied to THIS computer: a copy '
+      + 'would let a second machine answer as this one, and a file sealed by another computer\'s key '
+      + 'cannot be opened here anyway. A restore elsewhere says to run `agentop cloud login` instead of failing '
+      + 'silently; the new machine generates its own keys and pairs again.',
   },
   {
     pattern: cloudBackupPrefix('credential'), match: 'prefix', reason: 'secret',
     restoreWith: 'agentop cloud login',
-    why: 'The Cloud refresh token (cloud/identity.ts, sealed by the vault), bound to this machine\'s key.',
+    why: 'The Cloud refresh token (cloud/identity.ts), sealed by the vault or, once migrated, by this '
+      + 'computer\'s machine key (`.machine.sealed`, and its `.tmp` leftovers). Tied to THIS computer: it '
+      + 'is never carried, and a restore elsewhere says to run `agentop cloud login` so the person pairs again.',
+  },
+  {
+    // `<vault>/cloud-machine/`: `meta.json` (key id + protector), `migrate.json` (the migration journal),
+    // `opt-out`, and the protector's own blob (`dek.dpapi`). It sits under `.agentistics/vault`, which is
+    // already a secret prefix; this row exists so the decision is NAMED, and ahead of the vault row so
+    // that the sentence a restore prints is this one. It never travels: the machine key is the very
+    // thing that binds the Cloud files to this computer, and the vault bundle carries only the DEK.
+    pattern: '.agentistics/vault/cloud-machine/', match: 'prefix', reason: 'secret',
+    restoreWith: 'agentop cloud login',
+    why: 'The Cloud machine key\'s own files (key id, migration journal, opt-out, protector blob). The key '
+      + 'is bound to THIS computer by its protector (keychain, DPAPI or systemd-creds), so a copy opens '
+      + 'nothing elsewhere; a restore on another computer creates a new key and says to run `agentop cloud login`.',
   },
   {
     pattern: cloudBackupPrefix('backup'), match: 'prefix', reason: 'secret',
@@ -212,8 +231,9 @@ const CROSS_HARNESS_SECRETS: ExcludeRule[] = [
   {
     pattern: cloudBackupPrefix('audit'), match: 'prefix', reason: 'secret',
     restoreWith: 'agentop cloud login',
-    why: 'Refusals waiting to reach the Cloud\'s audit (cloud/audit-outbox.ts, sealed by the vault), bound to this '
-      + 'pairing: another machine must never send them under its own.',
+    why: 'Refusals waiting to reach the Cloud\'s audit (cloud/audit-outbox.ts), sealed by the vault or, once '
+      + 'migrated, by this computer\'s machine key (`.machine.sealed`). Tied to THIS computer and this '
+      + 'pairing: another machine must never send them under its own; it pairs again (`agentop cloud login`).',
   },
   {
     pattern: cloudBackupPrefix('viewers'), match: 'prefix', reason: 'secret',
