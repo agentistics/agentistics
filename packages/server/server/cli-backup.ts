@@ -45,6 +45,7 @@ import {
 import { BACKUP_DOC_WORKFLOW_PATH, installGithubBackupWorkflow } from './backup/github-workflow'
 import type { ReleaseSummary } from './backup/backup-github'
 import type { GithubBackupConfig } from './backup/github-store'
+import { resolveCloudUrl } from './cloud/url'
 import { readToCloud, backupDestinations, type Destinations, type ToCloud } from './cloud/backup-mode'
 import { surfaceCloudNotices, syncBackupToCloud, type CloudAsk, type CloudSyncFiles } from './cloud/backup-destination'
 
@@ -417,7 +418,7 @@ export function parseBackupArgs(argv: string[]): BackupArgs {
 
 const USAGE = `Usage:
   agentop backup [--with-archive] [--with-raw] [--harness a,b] [--dest DIR]
-                 [--max-bundle MB] [--plan] [--to cloud|disk] [--confirm]
+                 [--max-bundle MB] [--plan]
   agentop backup schedule <off|daily|weekly|custom [hours]> [--at HOUR] [--days mon,wed,fri]
   agentop backup config [--layers a,b] [--schedule <off|daily|weekly|custom>] [--schedule-layers a,b]
                  [--at HOUR] [--days mon,wed,fri]
@@ -427,8 +428,6 @@ const USAGE = `Usage:
   agentop backup github install-workflow
   agentop restore <archive|repository-url> [--repos] [--only <repo>] [--release <tag>] [--from <machine>]
   agentop restore github --list <repository-url>
-  agentop restore cloud [--list] [--snapshot <id>] [--from <machine id>] [--repos] [--only <repo>]
-  agentop backup restore --from cloud …        (the same as agentop restore cloud …)
 
 Carry this machine's whole agentistics history to another one.
 
@@ -465,14 +464,7 @@ Carry this machine's whole agentistics history to another one.
   the ordinary restore above. \`--release <tag>\` restores a specific release instead of the newest,
   and \`--from <machine>\` takes the newest backup of ONE machine — needed whenever several machines
   version to the same repository, where "the newest" would otherwise be whichever ran last.
-  \`agentop restore github --list <url>\` shows what is there without downloading anything.
-
-  \`--to cloud\` also sends the backup to Agentistics Cloud, sealed on this machine first (the Cloud only
-  ever holds ciphertext). It needs \`agentop cloud login\` and a backup key (\`agentop cloud keys setup\`).
-  The first upload, and the first after the destination changes, asks for the vault's own confirmation;
-  \`--confirm\` asks again. After that, scheduled backups go there too until \`--to disk\`.
-  \`agentop restore cloud\` lists snapshots of all your machines and restores one; on a machine that
-  lost every device it asks for your 24 recovery words first.`
+  \`agentop restore github --list <url>\` shows what is there without downloading anything.`
 
 /**
  * Build the repository manifest: probe every directory the store knows, bundle, patch.
@@ -746,7 +738,7 @@ export async function runBackupCli(argv: string[]): Promise<number> {
   if (argv[0] === 'restore') {
     const rest = argv.slice(1)
     const fi = rest.indexOf('--from')
-    if (fi === -1 || rest[fi + 1] !== 'cloud') { console.error('usage: agentop backup restore --from cloud [--list] [--snapshot <id>] [--repos] [--only <repo>]'); return 1 }
+    if (fi === -1 || rest[fi + 1] !== 'cloud') { console.error('usage: agentop restore <archive|repository-url> [--repos] [--only <repo>] [--release <tag>] [--from <machine>]'); return 1 }
     return runRestoreCli(['cloud', ...rest.filter((_, i) => i !== fi && i !== fi + 1)])
   }
   const parsed = parseBackupArgs(argv)
@@ -904,17 +896,20 @@ export async function runBackupCli(argv: string[]): Promise<number> {
     log(st.kind === 'inactive-no-server'
       ? s.backupScheduleNoServer
       : st.kind === 'off' ? s.backupScheduleOff : `schedule: next at ${new Date(st.nextAtMs).toISOString()}`)
-    const dest = await resolveDestinations(prefs, cloudAsk)
-    log(dest.cloud
-      ? 'cloud: every backup is also sent to Agentistics Cloud (sealed on this machine); GitHub is not used while Cloud is active'
-      : `cloud: ${DISK_REASON[dest.reason ?? 'off']}`)
-    // The unsaved-words notice stays on (here, in the web app, on the TUI) until three of the words were typed back.
-    const keys = await cloudAsk({ op: 'cloud-keys-status' }).catch(() => null)
-    if (keys && keys.ok && keys.wordsPending) log(keys.wordsNotice === 'monthly'
-      ? 'cloud: reminder — your 24 recovery words are still not written down (run `agentop cloud keys words`).'
-      : 'cloud: WRITE DOWN your 24 recovery words — without them nobody can open your backups if you lose this computer. Run `agentop cloud keys words`.')
-    // Retention warnings the Cloud keeps for you appear where every other backup warning does, and are marked read once shown.
-    if (dest.cloud) await surfaceCloudNotices({ ask: cloudAsk, log }).catch(() => 0)
+    // The Cloud is internal until it launches: say nothing about it unless a Cloud URL is configured.
+    if (resolveCloudUrl(process.env, await readPreferences()).ok) {
+      const dest = await resolveDestinations(prefs, cloudAsk)
+      log(dest.cloud
+        ? 'cloud: every backup is also sent to Agentistics Cloud (sealed on this machine); GitHub is not used while Cloud is active'
+        : `cloud: ${DISK_REASON[dest.reason ?? 'off']}`)
+      // The unsaved-words notice stays on (here, in the web app, on the TUI) until three of the words were typed back.
+      const keys = await cloudAsk({ op: 'cloud-keys-status' }).catch(() => null)
+      if (keys && keys.ok && keys.wordsPending) log(keys.wordsNotice === 'monthly'
+        ? 'cloud: reminder — your 24 recovery words are still not written down (run `agentop cloud keys words`).'
+        : 'cloud: WRITE DOWN your 24 recovery words — without them nobody can open your backups if you lose this computer. Run `agentop cloud keys words`.')
+      // Retention warnings the Cloud keeps for you appear where every other backup warning does, and are marked read once shown.
+      if (dest.cloud) await surfaceCloudNotices({ ask: cloudAsk, log }).catch(() => 0)
+    }
     return 0
   }
 

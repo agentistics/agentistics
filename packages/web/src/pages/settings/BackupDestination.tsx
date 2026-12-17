@@ -4,6 +4,7 @@
  */
 import { useIsMobile } from '../../hooks/useIsMobile'
 import { setDestination, useCloud } from '../../lib/cloudStore'
+import { cloudLaunched } from '../../lib/cloudLaunch'
 import {
   bytesText, currentDestination, DESTINATIONS, destinationDisabled, destinationLabel, githubIdle, planName, scheduleText,
   type CloudStatus, type ToCloud,
@@ -26,7 +27,7 @@ export function BackupDestination({ lang }: { lang: 'pt' | 'en' }) {
   const { status } = useCloud()
   const isMobile = useIsMobile()
   const pt = lang === 'pt'
-  if (!status || !status.configured) return null
+  if (!cloudLaunched() || !status || !status.configured) return null
   const value = status.backup.toCloud
 
   return <div data-backup-destination>

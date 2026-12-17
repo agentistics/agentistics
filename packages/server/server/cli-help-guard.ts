@@ -64,13 +64,12 @@ Teach Claude Code to run work in parallel through agentop; explicit, idempotent,
   agentop journal status [--json]
   agentop journal import [--harness <id>…] [--from <yyyy-MM-dd>] [--dry-run] [--background] [--json]${MORE}`,
   backup: `Usage:
-  agentop backup [--with-archive] [--with-raw] [--harness a,b] [--dest DIR] [--max-bundle MB] [--plan] [--to cloud|disk] [--confirm]
+  agentop backup [--with-archive] [--with-raw] [--harness a,b] [--dest DIR] [--max-bundle MB] [--plan]
   agentop backup schedule <off|daily|weekly|custom [hours]> | config | status | github <setup|status|install-workflow>
   agentop restore <archive|repository-url> [--repos] [--only <repo>] [--release <tag>] [--from <machine>]${MORE}`,
   restore: `Usage:
   agentop restore <archive|repository-url> [--repos] [--only <repo>] [--release <tag>] [--from <machine>]
-  agentop restore github --list <repository-url>
-  agentop restore cloud [--list] [--snapshot <id>] [--from <machine id>] [--repos] [--only <repo>]${MORE}`,
+  agentop restore github --list <repository-url>${MORE}`,
   env: `Usage:
   agentop env status [--json] [--session [id]] [--project [key]] [--needs git,…] [--image key]
   agentop env use docker|namespace [--session [id] | --project [key] | --all]

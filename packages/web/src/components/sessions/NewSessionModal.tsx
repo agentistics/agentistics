@@ -70,6 +70,7 @@ import { useChatHarnesses } from '../../hooks/useChatHarnesses'
 import { useAway } from '../../lib/awayMode'
 import { PlanLimitBars } from '../PlanLimitMeter'
 import { useEscapeOwner } from '../../lib/overlayStack'
+import { cloudLaunched } from '../../lib/cloudLaunch'
 import {
   STEP_ORDER, modelDisplay, nextStep, prevStep, stepReady, toWizardHarness, unsetText,
   visibleQuestions, type HarnessAnswer, type MissingAnswer, type StepId, type WizardDraft,
@@ -228,7 +229,7 @@ export function NewSessionModal({
       fetch('/api/cloud/status').then(r => r.ok ? r.json() : null),
       fetch('/api/cloud/remote-sessions').then(r => r.ok ? r.json() : null),
     ]).then(([status, toggle]) => {
-      if (!live || !status?.connected || status.remote || toggle?.on !== true || !Array.isArray(status.computers)) return
+      if (!live || !cloudLaunched() || !status?.connected || status.remote || toggle?.on !== true || !Array.isArray(status.computers)) return
       setRunOnMachines(status.computers.filter((m: { id?: unknown; name?: unknown; thisMachine?: boolean }) => !m.thisMachine && typeof m.id === 'string' && typeof m.name === 'string'))
     }).catch(() => {})
     return () => { live = false }

@@ -68,10 +68,11 @@ import { MagnifierLayer } from './components/a11y/MagnifierLayer'
 import { HideLensesButton } from './components/a11y/HideLensesButton'
 import { MagnifierButton } from './components/a11y/MagnifierButton'
 import { NotificationBell } from './components/NotificationBell'
-import { CloudChip } from './components/cloud/CloudChrome'
+import { CloudChip } from './components/cloud/launchGated'
+import { cloudLaunched } from './lib/cloudLaunch'
 import { Cloud as CloudIcon } from 'lucide-react'
-import { CloudBanners } from './components/cloud/CloudBanners'
-import { CloudHost } from './components/cloud/CloudDialogs'
+import { CloudBanners } from './components/cloud/launchGated'
+import { CloudHost } from './components/cloud/launchGated'
 import { AgentisticsLoader } from './components/AgentisticsLoader'
 import { TopBarGroup } from './components/nav/TopBarGroup'
 import { AwayChip, AwayDialogHost, awayMenuItems } from './components/sessions/AwayChip'
@@ -4315,7 +4316,7 @@ export default function AppLayout() {
             { key: 'plan-usage', label: lang === 'pt' ? 'Uso dos planos' : 'Plan usage', icon: Gauge, onClick: requestPlanUsagePopup },
             { key: 'browser', label: lang === 'pt' ? 'Navegador' : 'Browser', icon: GlobeSearchIcon, onClick: () => setBrowserDrawerOpen(true) },
             // PV.9d: the phone's drawer entry for the Cloud (the desktop has the aside's footer block).
-            ...(hostSession?.capabilities?.localShell !== false ? [{ key: 'cloud', label: 'Cloud', icon: CloudIcon, onClick: () => navigate('/settings/cloud') }] : []),
+            ...(cloudLaunched() && hostSession?.capabilities?.localShell !== false ? [{ key: 'cloud', label: 'Cloud', icon: CloudIcon, onClick: () => navigate('/settings/cloud') }] : []),
             { key: 'hardware', label: 'Hardware', icon: Cpu, onClick: () => setHardwareOpen(true) },
             { key: 'theme', label: lang === 'pt' ? 'Tema' : 'Theme', icon: theme === 'dark' ? Sun : Moon, value: theme === 'dark' ? (lang === 'pt' ? 'Escuro' : 'Dark') : (lang === 'pt' ? 'Claro' : 'Light'),
               onClick: () => setTheme(theme === 'dark' ? 'light' : 'dark'), keepOpen: true },
