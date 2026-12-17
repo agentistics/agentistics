@@ -110,10 +110,13 @@ let inflight: Promise<void> | null = null
 let dirty = false
 function refresh(join = false): Promise<void> {
   if (inflight) { if (!join) dirty = true; return inflight }
-  inflight = fetchPlanLimits().finally(() => {
+  const mine = fetchPlanLimits().finally(() => {
+    // A reset (tests) may have dropped this request: it must not clear the one that replaced it.
+    if (inflight !== mine) return
     inflight = null
     if (dirty) { dirty = false; void refresh() }
   })
+  inflight = mine
   return inflight
 }
 
@@ -191,6 +194,20 @@ export function __setPlanLimitsForTest(limits: PlanLimits[] | null, now = Date.n
 
 /** Tests: put a failure in place (the panel's and the rows' wording for it). */
 export function __setPlanLimitsFailureForTest(failure: PlanLimitsFailure | null): void { emit({ failure }) }
+
+/**
+ * Tests: forget everything this module holds — the snapshot AND the request in flight. The store is module
+ * state shared by every test file of one `bun test` process, and a file whose `fetch` mock never answers
+ * (and ignores the abort signal) leaves `inflight` pending forever: every later subscriber then JOINS that
+ * request and never asks its own mocked `fetch`, so it reads whatever the previous file left behind.
+ */
+export function __resetPlanLimitsForTest(): void {
+  clearRetry()
+  attempts = 0
+  inflight = null
+  dirty = false
+  snap = { limits: null, registered: [], budgets: [], readings: [], accountLabels: {}, now: Date.now(), failure: null }
+}
 
 // ─── Words ────────────────────────────────────────────────────────────────────────────────────
 

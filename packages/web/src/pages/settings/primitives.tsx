@@ -791,12 +791,13 @@ export function Button({ write = false, kind = 'secondary', style, disabled, typ
 }
 
 /** The dialog footer row: right-aligned with an 8px gap; on mobile stacked, the primary on top. */
-export function DialogActions({ children, start }: { children: React.ReactNode; start?: React.ReactNode }) {
+export function DialogActions({ children, start, sticky = false }: { children: React.ReactNode; start?: React.ReactNode; sticky?: boolean }) {
   const isMobile = useIsMobile()
   return (
     <div data-dialog-actions style={{
       display: 'flex', gap: 8, marginTop: 14, alignItems: isMobile ? 'stretch' : 'center',
       justifyContent: 'flex-end', flexDirection: isMobile ? 'column-reverse' : 'row', flexWrap: isMobile ? 'nowrap' : 'wrap',
+      ...(sticky ? { position: 'sticky' as const, bottom: 0, flexShrink: 0, zIndex: 1, background: 'var(--bg-card)', padding: '8px 0 2px', boxShadow: '0 -8px 8px -8px rgba(0,0,0,0.35)' } : {}),
     }}>
       {start && <div style={{ marginRight: isMobile ? 0 : 'auto', display: 'flex', gap: 8, flexDirection: isMobile ? 'column' : 'row' }}>{start}</div>}
       {children}

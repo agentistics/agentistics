@@ -18,8 +18,8 @@
  */
 import type { Lang } from '../sentences'
 import {
-  bytes, firstLine, fromHex, probeValue, text, toHex,
-  type ProbeResult, type Protector, type ProtectorIo, type UnwrapResult, type WrapperRecord,
+  bytes, firstLine, fromHex, namingOf, probeValue, text, toHex,
+  type ProbeResult, type ProtectorNaming, type Protector, type ProtectorIo, type UnwrapResult, type WrapperRecord,
 } from './types'
 
 export const DPAPI_FILE = 'dek.dpapi'
@@ -48,18 +48,21 @@ export interface DpapiOptions {
   wsl: boolean
   /** `%SystemRoot%` on native Windows. */
   systemRoot?: string
+  /** Only `service` is used (the entropy prefix); absent = `agentistics-vault`, the vault's own. */
+  naming?: ProtectorNaming
 }
 
-function entropy(kid: string): string {
-  return Buffer.from(`agentistics-vault/v1/${kid}`).toString('base64')
+function entropy(kid: string, service = 'agentistics-vault'): string {
+  return Buffer.from(`${service}/v1/${kid}`).toString('base64')
 }
 
-export function dpapiStdin(verb: 'protect' | 'unprotect', kid: string, data: Uint8Array): Uint8Array {
-  return bytes(`${verb}\n${entropy(kid)}\n${Buffer.from(data).toString('base64')}\n`)
+export function dpapiStdin(verb: 'protect' | 'unprotect', kid: string, data: Uint8Array, service?: string): Uint8Array {
+  return bytes(`${verb}\n${entropy(kid, service)}\n${Buffer.from(data).toString('base64')}\n`)
 }
 
 export function dpapiProtector(o: DpapiOptions): Protector {
   const file = `${o.vaultDir}/${DPAPI_FILE}`
+  const { service } = namingOf(o.naming, { service: 'agentistics-vault', label: 'agentistics vault' })
 
   /** ABSOLUTE path first — a `powershell.exe` earlier on PATH would receive the key — and PATH only
    *  as the stated fallback for an install that moved it. */
@@ -82,7 +85,7 @@ export function dpapiProtector(o: DpapiOptions): Protector {
     }
     let r
     try {
-      r = await o.io.run(ps, POWERSHELL_ARGS, dpapiStdin(verb, kid, data), { timeoutMs: 30_000 })
+      r = await o.io.run(ps, POWERSHELL_ARGS, dpapiStdin(verb, kid, data, service), { timeoutMs: 30_000 })
     } catch (err) {
       return { ok: false, unavailable: true, reason: `powershell.exe could not be started` }
     }

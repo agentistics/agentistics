@@ -408,9 +408,8 @@ describe('ORQ.FORA approval mode flags', () => {
 })
 
 describe('--on <machine> (V1V.15)', () => {
-  it('is refused in words, never started here instead', () => {
+  it('parses a distinct remote command, never a local start', () => {
     const c = parseSessionArgs(['claude', '--on', 'laptop'])
-    expect(c.kind).toBe('error')
-    expect((c as { message: string }).message).toContain('will not start the session here')
+    expect(c).toEqual({ kind: 'run-on', harness: 'claude', machine: 'laptop' })
   })
 })

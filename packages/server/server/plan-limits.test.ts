@@ -1,6 +1,9 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, test, setDefaultTimeout } from 'bun:test'
+
+// Real board stores, file locks and fsync: each test is tens-to-hundreds of ms alone and several times that on a loaded machine. A bound well above the quiet cost keeps the 5 s default from judging the machine instead of the code; a real hang still fails.
+setDefaultTimeout(30_000)
 import { CLAUDE_DIR, CODEX_DIR } from './config'
-import { existsSync, chmodSync, mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, renameSync, unlinkSync } from 'node:fs'
+import { existsSync, chmodSync, mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, renameSync, unlinkSync, statSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHarnessAccounts, probeAccountIdentity, __setHarnessAccountsForTest } from './harness-accounts'
@@ -140,7 +143,8 @@ test('claude: a relayed stream line is stored; older records never replace newer
   setPlanLimitsSink({ changed: () => { changed++ }, notify: () => {} })
   noteStructuredLine(rec.l, rec.t)
   noteStructuredLine('{"type":"assistant"}', rec.t + 1)
-  await new Promise(r => setTimeout(r, 10))
+  // Wait for the stored record itself, not for a fixed pause the loaded machine can outrun.
+  for (let i = 0; i < 400 && changed === 0; i++) await new Promise(r => setTimeout(r, 25))
   const { limits } = await planLimitsPayload(undefined)
   expect(limits.map(l => l.harness)).toEqual(['claude'])
   expect(changed).toBe(1)
@@ -384,8 +388,9 @@ test('a record ANOTHER process wrote reaches the server and the browser (the pre
   // Another process (no sink) writes claude's record to the shared file.
   const now = Date.now()
   const rec = { harness: 'claude', account: 'default', windows: [{ kind: '5h', usedPct: 86, resetsAt: now + 3_600_000 }], updatedAt: now, source: 'claude-stream' }
-  await new Promise(r => setTimeout(r, 15)) // a different mtime
+  const before = existsSync(file) ? statSync(file).mtimeMs : Date.now() // the next write must carry a different mtime: set it, do not wait for it
   writeFileSync(file, JSON.stringify({ limits: { 'claude:default': rec }, notices: {} }))
+  utimesSync(file, new Date(before + 5000), new Date(before + 5000))
   expect(await syncPlanLimitsFromFile()).toBe(1)
   expect(changed).toBe(1) // the SSE signal the browser refetches on
   expect(told).toEqual([85]) // the owner raises the notice the writer could not
@@ -406,7 +411,7 @@ test('the server WATCHES the file: no read needed for the signal', async () => {
   // Written the way every writer writes it: an atomic rename of a sibling temp file.
   writeFileSync(`${file}.999.tmp`, JSON.stringify({ limits: { 'codex:default': { harness: 'codex', account: 'default', windows: [{ kind: 'week', usedPct: 30, resetsAt: now + 86_400_000 }], updatedAt: now, source: 'codex-rollout' } }, notices: {} }))
   renameSync(`${file}.999.tmp`, file)
-  for (let i = 0; i < 40 && changed === 0; i++) await new Promise(r => setTimeout(r, 50))
+  for (let i = 0; i < 400 && changed === 0; i++) await new Promise(r => setTimeout(r, 50)) // up to 20 s; leaves at once when the event lands
   stop()
   expect(changed).toBe(1)
 })

@@ -47,7 +47,7 @@ export interface BoardHostDeps {
 export interface BoardSyncSummary {
   /** `off`: not paired, or the Cloud's `boardSync` flow is off for this machine. */
   state: LoopState | 'off'
-  why: 'not_paired' | 'flow_off' | 'pairing_required' | 'unreachable' | null
+  why: 'not_paired' | 'flow_off' | 'pairing_required' | 'unreachable' | 'pull_stuck' | null
   workspaceId: string | null
   /** Local changes the Cloud refused or could not take (the "not sent" count). */
 }
@@ -71,6 +71,10 @@ export class BoardSyncHost {
   private wakeTimer: ReturnType<typeof setTimeout> | null = null
   private last: Pick<BoardSyncSummary, 'why' | 'workspaceId'> = { why: 'not_paired', workspaceId: null }
   private denied = false
+  /** A lone entity on /board/changes the client cannot read: the pull is stuck until one completes (surfaced as `why: 'pull_stuck'`). */
+  private pullStuck = false
+  /** The `retry` the loop emits right after a `stuck` event belongs to that same pull; a LATER failing pull (5xx…) clears `pull_stuck`. */
+  private stuckRetryPending = false
 
   constructor(private readonly d: BoardHostDeps) {}
 
@@ -89,7 +93,7 @@ export class BoardSyncHost {
     this.halt()
   }
 
-  private halt(): void { this.loop?.stop(); this.loop = null; this.key = '' }
+  private halt(): void { this.loop?.stop(); this.loop = null; this.key = ''; this.pullStuck = false; this.stuckRetryPending = false }
 
   /** `board.changed`, or a local write: run a cycle soon (debounced, so a burst of writes is one cycle). */
   wake(delayMs = 400): void {
@@ -145,7 +149,7 @@ export class BoardSyncHost {
           return
         }
         // unreachable: whatever is running keeps running; the next tick asks again
-        this.last = { ...this.last, why: this.loop ? null : 'unreachable', workspaceId: credential.workspaceId }
+        this.last = { ...this.last, why: this.loop ? this.stuckWhy() : 'unreachable', workspaceId: credential.workspaceId }
         return
       }
       if (!flows.boardSync) {
@@ -154,7 +158,7 @@ export class BoardSyncHost {
         this.last = { why: 'flow_off', workspaceId: credential.workspaceId }
         return
       }
-      this.last = { why: null, workspaceId: credential.workspaceId }
+      this.last = { why: this.stuckWhy(), workspaceId: credential.workspaceId }
       if (this.loop && this.key === key) return
       this.halt()
       const ports = this.d.workspace(credential.workspaceId)
@@ -199,6 +203,8 @@ export class BoardSyncHost {
     }
   }
 
+  private stuckWhy(): 'pull_stuck' | null { return this.loop && this.pullStuck ? 'pull_stuck' : null }
+
   private onLoopEvent(workspaceId: string, e: LoopEvent): void {
     if (e.type === 'adoption' && e.phase === 'prepared') void this.d.activate(workspaceId, 'adopted')
     if (e.type === 'state') {
@@ -210,6 +216,12 @@ export class BoardSyncHost {
       if (e.state === 'detached' && !this.denied) { this.denied = true; void this.d.activate(null, 'denied') }
       else if (this.denied && (e.state === 'idle' || e.state === 'read_only')) { this.denied = false; void this.d.activate(workspaceId, 'reattached') }
     }
+    if (e.type === 'reply_too_large' && e.what === 'pull' && e.outcome === 'stuck') { this.pullStuck = true; this.stuckRetryPending = true; this.last = { ...this.last, why: 'pull_stuck' } }
+    else if (e.type === 'retry' && e.what === 'pull' && this.pullStuck) {
+      if (this.stuckRetryPending) this.stuckRetryPending = false
+      else { this.pullStuck = false; if (this.last.why === 'pull_stuck') this.last = { ...this.last, why: null } }
+    }
+    else if (e.type === 'pulled' && this.pullStuck) { this.pullStuck = false; if (this.last.why === 'pull_stuck') this.last = { ...this.last, why: null } }
     try { this.d.onEvent?.(e) } catch { /* an observer never fails the loop */ }
   }
 }

@@ -9,6 +9,9 @@
  */
 import { release } from 'node:os'
 import type { MachineOs } from '@agentistics/contract'
+import { isRunIntentLink } from './run-intent'
+import { SAFE_URL } from './browser-url'
+export { SAFE_URL } from './browser-url'
 
 /** Without a callback after this long, the code path is offered beside the browser one. */
 export const CALLBACK_HINT_MS = 20_000
@@ -44,18 +47,25 @@ export function planLogin(e: LoginEnv, opts: { device: boolean }): LoginPlan {
   return { mode: 'loopback' }
 }
 
-/** Only a plain https/http URL made of URL characters is ever handed to a launcher (no shell, no quoting games). */
-export const SAFE_URL = /^https?:\/\/[A-Za-z0-9.:@_~/?=&%+-]+$/
+/**
+ * powershell.exe joins its arguments into one command text, so `$args` is empty and the URL would be parsed as code.
+ * The script is therefore built here, the URL single-quoted (every `'` doubled) and the whole thing passed as
+ * base64 of UTF-16LE. Only ever called with a URL that already passed SAFE_URL / isRunIntentLink.
+ */
+export function powerShellOpenScript(url: string): string {
+  return `Start-Process '${url.replace(/'/g, "''")}'`
+}
+export const encodePowerShellOpen = (url: string): string => Buffer.from(powerShellOpenScript(url), 'utf16le').toString('base64')
 
 /** The launchers to try, in order. Argv, never a shell string. */
 export function browserCandidates(e: LoginEnv, url: string): string[][] {
-  if (!SAFE_URL.test(url)) return []
+  if (!SAFE_URL.test(url) && !isRunIntentLink(url)) return []
   if (e.platform === 'darwin') return [['open', url]]
   if (e.platform === 'win32') return [['rundll32', 'url.dll,FileProtocolHandler', url]]
   if (isWsl(e)) {
     return [
       ['wslview', url],
-      ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', `Start-Process '${url}'`],
+      ['powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand', encodePowerShellOpen(url)],
       ['xdg-open', url],
     ]
   }
@@ -69,10 +79,11 @@ export type LaunchRun = (argv: string[]) => Promise<{ ok: boolean }>
  * Starts a launcher from `sh` and answers within 1.5 s: a launcher that cannot work exits non-zero at once; one
  * that worked may keep running with the browser, so it is left alone (never killed) with its output discarded.
  * The URL travels as a positional argument, never as shell text.
+ * The polling budget is injectable for tests; production uses 15 waits of 100 ms.
  */
-export const detachedLaunch = (argv: string[]): string[] => [
+export const detachedLaunch = (argv: string[], { iterations = 15, intervalMs = 100 }: { iterations?: number; intervalMs?: number } = {}): string[] => [
   'sh', '-c',
-  '"$@" </dev/null >/dev/null 2>&1 & p=$!; i=0; while [ "$i" -lt 15 ]; do kill -0 "$p" 2>/dev/null || { wait "$p"; exit $?; }; sleep 0.1; i=$((i+1)); done; exit 0',
+  `"$@" </dev/null >/dev/null 2>&1 & p=$!; i=0; while [ "$i" -lt ${iterations} ]; do kill -0 "$p" 2>/dev/null || { wait "$p"; exit $?; }; sleep ${intervalMs / 1000}; i=$((i+1)); done; exit 0`,
   'sh', ...argv,
 ]
 

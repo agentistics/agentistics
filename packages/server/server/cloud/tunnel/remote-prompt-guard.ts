@@ -61,7 +61,7 @@ export function remotePromptSentence(code: GuardCode, lang: 'pt' | 'en' = 'en'):
 /** The audit detail: the class and the line, never the text. */
 export const remotePromptAuditDetail = (code: GuardCode, line: number): string => `l4:${code}, line ${line}`
 
-const LEADING = /^[\p{White_Space}\p{Default_Ignorable_Code_Point}᠎ㅤﾠ﻿]+/u
+const LEADING = /^[\p{White_Space}\p{M}\p{Default_Ignorable_Code_Point}᠎ㅤﾠ﻿]+/u
 const FOLD: Record<string, string> = { '⁄': '/', '∕': '/', '⧸': '/', 'ǃ': '!', '−': '-' }
 
 function headOf(line: string): string | null {

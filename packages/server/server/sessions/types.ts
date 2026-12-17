@@ -469,6 +469,8 @@ export interface ManagedSession {
    * prepended to the first real prompt (`promptSession`), then cleared.
    */
   pendingContext?: string
+  /** Who wrote this session's FIRST prompt when a VERIFIED agentop session did (`@agentistics/core` `promptOrigin.ts`): the chat draws that turn as a system card, not as the owner's bubble. Absent = the owner's. */
+  promptOrigin?: import('@agentistics/core').PromptOrigin
   /**
    * The managed id of the session that STARTED this one (`AGENTOP_MANAGED_ID` of the caller, or an
    * explicit `parent` on the HTTP spawn). Recorded at spawn, the one moment it is a fact; a reopen

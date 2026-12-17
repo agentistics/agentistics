@@ -17,6 +17,10 @@ let NewSessionModal: typeof import('./NewSessionModal').NewSessionModal
 let rememberLastChoice: typeof import('../../lib/lastSessionChoice').rememberLastChoice
 const realFetch = globalThis.fetch
 let userPrefs: Record<string, unknown> = {}
+let runOnEnabled = false
+let cloudLinked = false
+let runOnRefusal: { code: string; sentence: string } | null = null
+const runOnPosts: { url: string; body: Record<string, unknown> }[] = []
 
 const CLAUDE = {
   id: 'claude', label: 'Claude Code', installed: true, supportsModel: true,
@@ -44,6 +48,12 @@ beforeAll(async () => {
   ;(globalThis as unknown as { EventSource: unknown }).EventSource = class { readyState = 1; onopen = null; onerror = null; onmessage = null; addEventListener() {} removeEventListener() {} close() {} }
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input)
+    if (init?.method === 'POST') runOnPosts.push({ url, body: JSON.parse(String(init.body ?? '{}')) })
+    if (url === '/api/cloud/status') return Response.json({ connected: cloudLinked, remote: false, computers: [
+      { id: 'origin', name: 'This computer', thisMachine: true }, { id: 'target', name: 'Laptop', thisMachine: false },
+    ] })
+    if (url === '/api/cloud/remote-sessions') return Response.json({ on: runOnEnabled })
+    if (url === '/api/cloud/run-intents') return runOnRefusal ? Response.json({ ok: false, ...runOnRefusal }, { status: 409 }) : Response.json({ ok: true, link: 'https://cloud.example/app/rodar#i=00000000-0000-4000-8000-000000000000&k=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', sentence: 'Nothing was started here.' })
     if (url === '/api/user-prefs') {
       if (init?.method === 'PUT') Object.assign(userPrefs, JSON.parse(String(init.body)))
       return Response.json(userPrefs)
@@ -53,7 +63,7 @@ beforeAll(async () => {
       manifest: { provides: { nativeRuntime: true } },
       nativeExperimental: true,
     })
-    if (url.startsWith('/api/fleet/new')) return Response.json({ harnesses: [CLAUDE, CODEX, OPENCODE], projects: [] })
+    if (url.startsWith('/api/fleet/new')) return Response.json({ harnesses: [CLAUDE, CODEX, OPENCODE], projects: runOnEnabled ? [{ path: '/home/owner/project', label: 'Project', detail: '/home/owner/project', source: 'project' }] : [] })
     if (url === '/api/opencode/auth') return Response.json({ installed: true, connected: [{ id: 'deepseek', label: 'DeepSeek', type: 'api' }], providers: [] })
     if (url.startsWith('/api/chat-harnesses')) return Response.json([
       { id: 'claude', label: 'Claude Code', installed: true, canInstall: true, authReady: true, ready: true, models: [], defaultModel: '', setup: {} },
@@ -71,7 +81,11 @@ afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
 beforeEach(async () => {
-  (await import('../../lib/newSessionWizardStore')).clearWizard()
+  runOnEnabled = false
+  cloudLinked = false
+  runOnRefusal = null
+  runOnPosts.length = 0
+  ;(await import('../../lib/newSessionWizardStore')).clearWizard()
   userPrefs = { newSessionDefaultModels: {} }
   await (await import('../../lib/sharedPref')).loadSharedPrefs()
   document.body.innerHTML = ''
@@ -79,17 +93,79 @@ beforeEach(async () => {
 
 const settle = () => act(async () => { await new Promise(r => setTimeout(r, 30)) })
 
-async function open(): Promise<{ root: ReturnType<typeof createRoot>; host: HTMLElement }> {
+async function open(lang: 'pt' | 'en' = 'pt'): Promise<{ root: ReturnType<typeof createRoot>; host: HTMLElement }> {
   const host = document.createElement('div')
   document.body.appendChild(host)
   const root = createRoot(host)
   await act(async () => {
     root.render(createElement(MemoryRouter, null,
-      createElement(NewSessionModal, { lang: 'pt', onClose: () => {}, onStarted: () => {} })))
+      createElement(NewSessionModal, { lang, onClose: () => {}, onStarted: () => {} })))
   })
   for (let i = 0; i < 6; i++) await settle()
   return { root, host }
 }
+
+for (const lang of ['pt', 'en'] as const) test(`Run on uses shared wizard pieces and only posts an intent (${lang})`, async () => {
+  runOnEnabled = true
+  cloudLinked = true
+  const { root, host } = await open(lang)
+  const find = (label: string) => Array.from(host.querySelectorAll('button')).find(b => b.textContent === label)!
+  try {
+    await click(find(lang === 'pt' ? 'Rodar em…' : 'Run on…'))
+    expect(host.textContent).not.toContain('This computer')
+    expect(host.querySelector('select')).toBeNull()
+    const submit = find(lang === 'pt' ? 'Continuar na Cloud' : 'Continue in Cloud')
+    expect(submit.disabled).toBe(true)
+    expect(submit.dataset.agxWrite).toBe('true')
+    await click(find('Laptop'))
+    const modeSentence = lang === 'pt'
+      ? 'Vai rodar em Perguntar — o máximo que o Laptop aceita de longe.'
+      : 'It will run in Ask — the most Laptop accepts remotely.'
+    expect(host.textContent).toContain(modeSentence)
+    expect(runOnPosts).toEqual([])
+    await click(Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('Claude Code'))!)
+    await click(Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('/home/owner/project'))!)
+    expect(host.querySelector('[data-mode="no-questions"]')).toBeNull()
+    expect(host.querySelector('[data-mode="accept-edits"]')).toBeNull()
+    expect(submit.disabled).toBe(false)
+    expect(host.querySelector('textarea')).toBeNull()
+    await click(submit)
+    await settle()
+    expect(runOnPosts).toEqual([{ url: '/api/cloud/run-intents', body: { machine: 'target', harness: 'claude', projectId: '-home-owner-project', mode: 'ask' } }])
+    expect(host.querySelector('a')?.getAttribute('href')).toContain('/app/rodar#i=')
+    expect(host.querySelector('a')?.getAttribute('rel')).toBe('noopener noreferrer')
+    expect(host.textContent).toContain('Nothing was started here.')
+    expect(host.textContent).toContain(modeSentence)
+    expect(find(lang === 'pt' ? 'Continuar na Cloud' : 'Continue in Cloud').disabled).toBe(true)
+  } finally { await act(async () => root.unmount()) }
+})
+
+for (const [linked, enabled] of [[false, false], [true, false], [false, true]]) test(`Run on is hidden with linked=${linked}, switch=${enabled}`, async () => {
+  cloudLinked = linked!
+  runOnEnabled = enabled!
+  const { root, host } = await open()
+  try { expect(host.textContent).not.toContain('Rodar em…') }
+  finally { await act(async () => root.unmount()) }
+})
+
+for (const lang of ['pt', 'en'] as const) for (const code of ['invalid_body', 'unknown_machine', 'intent_exists', 'too_many_intents', 'project_too_long']) test(`Run on displays ${code} inline with no link (${lang})`, async () => {
+  runOnEnabled = cloudLinked = true
+  runOnRefusal = { code, sentence: `${lang}: ${code}` }
+  const { root, host } = await open(lang)
+  const find = (label: string) => Array.from(host.querySelectorAll('button')).find(b => b.textContent === label)!
+  try {
+    await click(find(lang === 'pt' ? 'Rodar em…' : 'Run on…'))
+    await click(find('Laptop'))
+    await click(Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('Claude Code'))!)
+    await click(Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('/home/owner/project'))!)
+    await click(find(lang === 'pt' ? 'Continuar na Cloud' : 'Continue in Cloud'))
+    await settle()
+    expect(host.textContent).toContain(runOnRefusal.sentence)
+    expect(host.querySelector('a')).toBeNull()
+    expect(runOnPosts).toHaveLength(1)
+    expect(runOnPosts[0]!.url).toBe('/api/cloud/run-intents')
+  } finally { await act(async () => root.unmount()) }
+})
 
 test('the new-session modal shows NO uninstall control, even with an installed assistant chosen', async () => {
   const { root } = await open()

@@ -27,6 +27,9 @@ import { readToCloud, type ToCloud } from './cloud/backup-mode'
 import type { CloudReply, WebLogin, WebLoginView } from './cloud/web-login'
 import { passwordInput, withVaultPassword } from './vault/password-context'
 import { uiReply } from './vault/ui-sentence'
+import { initiateRunIntent, RUN_INTENT_TEXT } from './cloud/run-intent'
+import { displayText } from './cloud/display-text'
+import { MODE_LADDER, type LadderMode } from './cloud/tunnel/remote-open'
 
 export type CloudAsk = (req: { op: string } & Record<string, unknown>) => Promise<CloudReply | null>
 
@@ -134,7 +137,7 @@ export const forgetCloudStatus = (): void => { cache = null }
 type Account = Omit<CloudStatusJson, 'login' | 'remote' | 'backup' | 'configured' | 'configError'>
 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
-const text = (v: unknown, max = 120): string => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f-\u009f]/g, '').slice(0, max) : '')
+export const text = (v: unknown, max = 120): string => (typeof v === 'string' ? displayText(v).slice(0, max) : '')
 
 /** The part of the status the Cloud is asked for (cached briefly: every page polls this route). */
 /** (1.6) E-mail, usage and the computer list over the machine's own credential; each part only when it was answered. */
@@ -294,6 +297,23 @@ export async function handleCloudRoute(req: Request, url: URL, env: CloudRouteEn
   const bad = () => send({ ok: false, code: 'bad-request' }, 400)
 
   if (path === '/api/cloud/status' && req.method === 'GET') return send(await readCloudStatus(deps, !here))
+
+  if (path === '/api/cloud/run-intents' && req.method === 'POST') {
+    if (!here) return send(REMOTE_ONLY(deps.lang()), 403)
+    const b = await body()
+    if (Object.keys(b).some(k => !['machine', 'harness', 'projectId', 'mode'].includes(k))
+      || typeof b.machine !== 'string' || typeof b.harness !== 'string' || typeof b.projectId !== 'string'
+      || (b.mode !== undefined && !(MODE_LADDER as readonly unknown[]).includes(b.mode))) return bad()
+    const text = RUN_INTENT_TEXT[deps.lang()]
+    try {
+      const result = await initiateRunIntent({ machine: b.machine, harness: b.harness, projectId: b.projectId, ...(b.mode ? { mode: b.mode as LadderMode } : {}) }, {
+        enabled: () => deps.remoteSessions?.get() ?? Promise.resolve(false), ask: deps.ask,
+      })
+      if (!result.ok) return send({ ok: false, code: result.code, sentence: text[result.code], ...('machines' in result ? { machines: result.machines } : {}) }, 409)
+      const opened = await deps.openUrl(result.link).catch(() => false)
+      return send({ ok: true, link: result.link, opened, sentence: text.hint })
+    } catch { return send({ ok: false, code: 'intent_failed', sentence: text.failed }, 502) }
+  }
 
   if (path === '/api/cloud/login' && req.method === 'POST') {
     const b = await body()

@@ -7,6 +7,8 @@ import { Box, MAX_SUBS, type BoxPorts, type StreamEvent } from './box'
 import { decide, NEVER, REMOTE_ROUTES } from './routes'
 import { LOCAL_MAX_BYTES, loopbackApi } from './service'
 import { MAX_PLAINTEXT_BYTES } from './wire'
+import { isPurpose } from '@agentistics/vault'
+import { cloudPurpose } from '../../data-dir'
 import { regexSample } from './route-regex.testing'
 
 function rig(stream: BoxPorts['stream'], truncated?: BoxPorts['truncated']) {
@@ -76,6 +78,41 @@ describe('the local response ceiling (8 MiB)', () => {
     const over = await api(LOCAL_MAX_BYTES + 1).fetch('GET', '/api/fleet', {}, undefined)
     expect(over.status).toBe(502)
     expect(new TextDecoder().decode(over.body)).toBe('{"error":"too_large"}')
+  })
+})
+
+describe('the approved-viewers file seals under a purpose the vault knows (V1V.8)', () => {
+  test('cloudPurpose(\'viewers\') is a valid purpose, so approving a browser cannot fail with "not sealed under the human scope"', () => {
+    expect(cloudPurpose('viewers')).toBe('cloud-viewers')
+    expect(isPurpose(cloudPurpose('viewers'))).toBe(true)
+  })
+})
+
+describe('the local request asks for an UNCOMPRESSED body (V1V.8)', () => {
+  test('loopbackApi sends accept-encoding: identity, overriding a caller-supplied value, so a big /api/fleet is not refused as encoded', async () => {
+    const seen: (string | null)[] = []
+    const api = loopbackApi('http://127.0.0.1:1', async req => { seen.push(req.headers.get('accept-encoding')); return new Response('{}', { headers: { 'content-type': 'application/json' } }) })
+    await api.fetch('GET', '/api/fleet', {}, undefined)
+    await api.fetch('GET', '/api/fleet', { 'accept-encoding': 'gzip, br' }, undefined)
+    expect(seen).toEqual(['identity', 'identity'])
+  })
+  test('identity replaces every caller header casing without merging compression values', async () => {
+    const seen: (string | null)[] = []
+    const api = loopbackApi('http://127.0.0.1:1', async req => {
+      seen.push(req.headers.get('accept-encoding'))
+      expect(req.headers.get('x-test')).toBe('kept')
+      return new Response('{}')
+    })
+    const callers: Record<string, string>[] = [
+      { 'Accept-Encoding': 'gzip' },
+      { 'ACCEPT-ENCODING': 'br' },
+      { 'aCcEpT-EnCoDiNg': 'deflate' },
+      { 'Accept-Encoding': 'gzip', 'ACCEPT-ENCODING': 'br', 'accept-encoding': 'deflate' },
+    ]
+    for (const headers of callers) {
+      await api.fetch('GET', '/api/fleet', { ...headers, 'x-test': 'kept' }, undefined)
+    }
+    expect(seen).toEqual(['identity', 'identity', 'identity', 'identity'])
   })
 })
 

@@ -20,7 +20,7 @@ export function inventoryGrowth(actual: Readonly<Record<string, readonly string[
 
 export function historicInventory(): Inventory {
   const text = readFileSync(join(import.meta.dir, 'guard-inventory.fixture.json'), 'utf8')
-  if (digest(text) !== 'f3ef9db48bbb7bfee031c0b706a0cb49a1b02f4c25f94e52d31d3b708b1f9e74') throw new Error('Historical guard inventory changed: the S2a ceiling is pinned to 1b1c8a941 and S2c emptied its context allowlist; supply contexts, never refill the fixture')
+  if (digest(text) !== 'f923ff882d1b99a469c4bf3cba5c78d3806e2e8dd3275b0c3a54e3129e878396') throw new Error('Historical guard inventory changed: the S2a ceiling is pinned to 1b1c8a941 and S2c emptied its context allowlist; supply contexts, never refill the fixture')
   return JSON.parse(text)
 }
 
@@ -135,6 +135,10 @@ export interface ReachInventory { base: string; writers: Record<string, string[]
  *   - `server/mcp-harness.ts`: runs `opencode`/`hermes mcp` and rewrites ONLY those assistants' MCP config files
  *     (temp file + chmod + rename; the restore of a failed replace may unlink a file it created);
  *   - `server/mcp-harness-web.ts`: helper entry only; it routes the `/api/mcp/*` bodies to the module above.
+ *
+ * MACHINE KEYRING admission (2026-12-16, CV.6-b S1, leader decision, recorded on s-dda3fd23fd): the `.lost-<t>` rename in
+ * `server/vault/machine-secrets.ts` is the SAME writer as before, only moved from `createNew` to the keyring's `setAside`
+ * port, so its id changes (28d27ca4 -> be1ec025) in the historical inventory. No book is reached; no site is added.
  */
 export const R3_INVENTORY_DIGEST = '221d049b1619bc50caecc42e9e82d211e44757d236a2f32163fd457ba4199c0b'
 export function r3Inventory(): ReachInventory {

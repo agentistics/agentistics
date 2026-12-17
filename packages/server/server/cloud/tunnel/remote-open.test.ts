@@ -1,3 +1,4 @@
+import { hasRolePrefix } from '@agentistics/core'
 // V1V.15 · the machine side of `session.open` (04-runner §2, §4, §8): the ceiling, the ids resolved only against THIS
 // machine's own lists, every refusal, the owner-only rule, the machine-side fleet filter and the switch's default.
 import { describe, expect, test } from 'bun:test'
@@ -90,6 +91,32 @@ describe('session.open on the machine (§4.2)', () => {
     const m = machine()
     await m.open(req({ title: 'a\u001b[31mb\nc\u0007' }), viewer)
     expect(m.spawned[0]!.label).toBe('a [31mb c')
+  })
+  test('B9: a leader-prefixed title never makes a leader — the prefix is stripped, the rest kept, an empty rest falls back', async () => {
+    const m = machine()
+    await m.open(req({ title: '[ LÍDER ] - Meu trabalho' }), viewer)
+    await m.open(req({ title: '[ LEADER ] - [ LEADER ] - x' }), viewer)
+    await m.open(req({ title: '[ LÍDER ]' }), viewer)
+    expect(m.spawned.map((b) => b.label)).toEqual(['Meu trabalho', 'x', 'Remote · phone'])
+    for (const b of m.spawned) expect(hasRolePrefix(String(b.label))).toBe(false)
+  })
+  test('B9 (r2): the prefix repeated 5, 10 and up to 120 characters, mixed PT/EN and with controls between, never makes a leader (real planFleetSpawn)', async () => {
+    const { planFleetSpawn } = await import('../../sessions/fleet-spawn')
+    const rep = (p: string, n: number) => p.repeat(n)
+    const titles = [
+      rep('[LEADER]', 5) + ' x', rep('[ LÍDER ] - ', 10) + 'x', rep('[LIDER]', 9) + ' y',
+      rep('[ LEADER ] - [ LÍDER ] - ', 5) + 'z', rep('[L]'.replace('L', 'LEADER') + '\u0007', 8) + 'w',
+      rep('[LEADER]', 15), (rep('[ LÍDER ]', 13)).slice(0, 120), rep('[ LEADER ]\n', 11) + 'ok',
+    ]
+    const m = machine()
+    for (const title of titles) await m.open(req({ title }), viewer)
+    expect(m.spawned).toHaveLength(titles.length)
+    for (const b of m.spawned) {
+      expect(hasRolePrefix(String(b.label))).toBe(false)
+      const d = planFleetSpawn({ ...b } as never, [{ id: 'claude', supportsModel: true, efforts: [] }])
+      expect(d.ok && d.plan.role).not.toBe('leader')
+    }
+    expect(m.spawned.map((b) => b.label)).toEqual(['x', 'x', 'y', 'z', 'w', 'Remote · phone', 'Remote · phone', 'ok'])
   })
   test('the machine keeps its own complete log line (who, when, project, harness, asked, applied) and never the prompt', async () => {
     const m = machine()
@@ -201,6 +228,78 @@ describe('inside the box: the switch, the owner, the fleet', () => {
     expect(out.sessions[0]!.verbs.map((v) => v.action)).toEqual(['prompt', 'approve', 'interrupt'])
     expect(out.sessions[0]).not.toHaveProperty('attachCommand')
     expect(out.attention).toBe(1)
+  })
+  const BIDI = [0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069, 0x200e, 0x200f, 0x061c].map((n) => String.fromCodePoint(n))
+  test('MÉDIO-1: a viewer never receives bidi/control characters in a fleet row or a project list (the stored value is untouched)', async () => {
+    for (const c of BIDI) {
+      const hostile = `atlas${c}gnp.exe -- session kill --all`
+      const row = { id: 'a', title: `t${c}x`, project: hostile, cwd: `/home/u/${hostile}`, projectRoot: `/home/u/${hostile}`, verbs: [] }
+      const stored = JSON.stringify({ sessions: [row] })
+      const r = rig({ local: { async fetch(_m, path) { return path === '/api/fleet' ? json(200, { sessions: [row] }) : json(200, [{ name: hostile, path: `/home/u/${hostile}`, encodedDir: `-home-u-atlas${c}`, sessionCount: 1 }]) } } })
+      await r.call({ t: 'req', id: '1', method: 'GET', path: '/api/fleet' })
+      await r.call({ t: 'req', id: '2', method: 'GET', path: '/api/projects-list' })
+      expect(Buffer.from(r.sent[0]!.body as string, 'base64').toString()).not.toContain(c)
+      const shownList = JSON.parse(Buffer.from(r.sent[1]!.body as string, 'base64').toString()) as { name: string; path: string }[]
+      expect(shownList[0]!.name + shownList[0]!.path).not.toContain(c) // the id (encodedDir) alone keeps it
+      const fleet = JSON.parse(Buffer.from(r.sent[0]!.body as string, 'base64').toString()) as { sessions: typeof row[] }
+      expect(fleet.sessions[0]!.project).toBe('atlasgnp.exe -- session kill --all')
+      const list = JSON.parse(Buffer.from(r.sent[1]!.body as string, 'base64').toString()) as { name: string; path: string; encodedDir: string }[]
+      expect(list[0]!.name).toBe('atlasgnp.exe -- session kill --all')
+      expect(list[0]!.encodedDir).toBe(`-home-u-atlas${c}`) // the id is the raw one: session-open matches it against the raw list
+      expect(JSON.stringify({ sessions: [row] })).toBe(stored)
+    }
+  })
+  // Every viewer-facing JSON route, every field: no raw bidi reaches the viewer, identifiers stay identical.
+  const HOSTILE = String.fromCodePoint(0x202e)
+  const dirty = (s: string) => `${s}${HOSTILE}x`
+  const fleetRow = () => ({
+    id: dirty('sid'), sessionId: dirty('sid2'), conversationId: dirty('conv'), title: dirty('t'), project: dirty('p'), cwd: dirty('/c'), projectRoot: dirty('/r'),
+    task: dirty('task'), note: dirty('note'), model: dirty('m'), search: { n: dirty('n'), p: dirty('p') }, approvalLines: [dirty('l1')],
+    dialogOptions: [{ n: 1, label: dirty('opt') }], verbs: [],
+  })
+  const fleetBody = () => ({ rows: [fleetRow()], sessions: [fleetRow()], tasks: [dirty('tk')], finishedTasks: [dirty('ft')], view: { groups: [{ key: dirty('gk'), label: dirty('gl') }] } })
+  const routes: [string, string, () => unknown][] = [
+    ['fleet without format', '/api/fleet', fleetBody],
+    ['fleet compact-v1', '/api/fleet?format=compact-v1', fleetBody],
+    ['fleet closed', '/api/fleet/closed', fleetBody],
+    ['fleet/new', '/api/fleet/new', () => ({ projects: [{ name: dirty('n'), path: dirty('/p'), encodedDir: dirty('e') }], tasks: [dirty('tk')], newParent: dirty('/np') })],
+    ['projects-list', '/api/projects-list', () => [{ name: dirty('n'), path: dirty('/p'), encodedDir: dirty('e'), sessionCount: 1 }]],
+    ['live-sessions', '/api/live-sessions', () => ({ sessions: [{ id: dirty('x'), cwd: dirty('/c'), harness: 'claude' }] })],
+  ]
+  const ID_KEYS = new Set(['id', 'sessionId', 'conversationId', 'encodedDir', 'key'])
+  /** Every string in `v` that is not under an identifier key must be free of the hostile character; identifiers must keep it. */
+  function check(v: unknown, idKey = false, found = { ids: 0, text: 0 }): { ids: number; text: number } {
+    if (typeof v === 'string') {
+      if (idKey) { expect(v).toContain(HOSTILE); found.ids++ } else { expect(v).not.toContain(HOSTILE); if (v.length > 1) found.text++ }
+    } else if (Array.isArray(v)) v.forEach((x) => check(x, idKey, found))
+    else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) check(x, ID_KEYS.has(k), found)
+    return found
+  }
+  for (const [name, path, body] of routes) {
+    test(`MÉDIO-1/A2: ${name} — no raw bidi in any text field, identifiers untouched`, async () => {
+      const r = rig({ local: { async fetch() { return json(200, body()) } } })
+      await r.call({ t: 'req', id: '1', method: 'GET', path })
+      const out = JSON.parse(Buffer.from(r.sent[0]!.body as string, 'base64').toString())
+      const found = check(out)
+      expect(found.text).toBeGreaterThan(0)
+      expect(found.ids).toBeGreaterThan(0)
+    })
+  }
+  test('MÉDIO-1/A1: the fleet stream (snapshot and delta) neutralizes rows, rows[] and the payload text', () => {
+    const sent: Record<string, unknown>[] = []
+    let push: (e: { d: string; e?: string }) => void = () => {}
+    const m = machine()
+    const ports: BoxPorts = { local: m.local, stream: (_p, on) => { push = on; return () => {} }, remoteSessions: () => true, openSession: m.open, audit: () => {} }
+    const box = new Box(ports, { viewerId: 'v1', label: 'p', scope: 'interact', userId: 'o', ownerUserId: 'o' }, (x) => sent.push(x))
+    void box.handle(enc.encode(JSON.stringify({ t: 'sub', id: 's1', topic: 'fleet' })))
+    push({ e: 'snapshot', d: JSON.stringify({ seq: 1, ...fleetBody() }) })
+    push({ e: 'delta', d: JSON.stringify({ seq: 2, upsert: fleetBody() }) })
+    expect(sent).toHaveLength(2)
+    for (const s of sent) {
+      const found = check(JSON.parse((s.data as { d: string }).d))
+      expect(found.text).toBeGreaterThan(0)
+      expect(found.ids).toBeGreaterThan(0)
+    }
   })
   test('filterFleetVerbs leaves a body that is not a fleet untouched', () => {
     expect(filterFleetVerbs({ x: 1 })).toEqual({ x: 1 })

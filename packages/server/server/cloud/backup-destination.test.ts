@@ -16,7 +16,7 @@ import { cloudSealedStore } from '../vault/ops'
 import { realStreamFiles } from '../vault/io'
 import { readManifestOf } from '../backup/restore'
 import { SESSIONS_BACKUP_PREFIX } from '../data-dir'
-import { CREDENTIAL_FILE, saveCredential, type SealedStore } from './identity'
+import { CREDENTIAL_FILE, IDENTITY_FILE, saveCredential, type SealedStore } from './identity'
 import { handleCloudBackupOp, type CloudBackupDeps, type CloudBackupOp } from './backup-ops'
 import { BACKUP_FILE, readBackupState } from './backup-keys'
 import { surfaceCloudNotices, syncBackupToCloud, type CloudAsk } from './backup-destination'
@@ -72,6 +72,9 @@ beforeEach(async () => {
   store = cloudSealedStore()
   await rm(join(AGENTISTICS_DATA_DIR, BACKUP_FILE), { force: true })
   await rm(join(AGENTISTICS_DATA_DIR, CREDENTIAL_FILE), { force: true })
+  // The identity too: the data dir is shared by every file of the run, and one sealed under a vault an
+  // earlier file reset can never be opened again (wrong-machine) — every Cloud call here would fail on it.
+  await rm(join(AGENTISTICS_DATA_DIR, IDENTITY_FILE), { force: true })
   cloud = new FakeBackupCloud()
   work = await mkdtemp(join(tmpdir(), 'agentistics-pv4c-'))
   sleeps.length = 0

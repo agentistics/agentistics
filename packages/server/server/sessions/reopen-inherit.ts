@@ -34,6 +34,8 @@ export function inheritedIdentity(prev: ManagedSession | undefined): Partial<Man
   if (prev.handoffSeq !== undefined) out.handoffSeq = prev.handoffSeq
   if (prev.handoffFrom) out.handoffFrom = prev.handoffFrom
   if (prev.handoffTo) out.handoffTo = prev.handoffTo
+  // Same conversation, same first turn: a reopen must keep "the first prompt came from a verified session".
+  if (prev.promptOrigin) out.promptOrigin = prev.promptOrigin
   if (prev.away === true) out.away = true
   // PLAN.ACCOUNTS D3: immutable — the conversation's transcript exists only in that account's root.
   if (prev.accountId) out.accountId = prev.accountId

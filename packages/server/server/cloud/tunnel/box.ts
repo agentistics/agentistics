@@ -8,7 +8,7 @@
  */
 import { remoteModelGuard, remoteTitleGuard, remotePromptGuard, remotePromptAuditDetail, remotePromptSentence } from './remote-prompt-guard'
 import { SESSION_OPEN_REFUSE_CODES, MAX_PLAINTEXT_BYTES, type SessionOpenRefuseCode } from './wire'
-import { cleanHeaders, decide, FLEET_FILTERED_PATHS, filterFleetEventData, filterFleetVerbs, SESSION_OPEN_PATH, topicEventFilter, topicPath, type RemoteScope } from './routes'
+import { cleanHeaders, decide, FLEET_FILTERED_PATHS, filterFleetEventData, neutralizeJson, VIEWER_TEXT_PATHS, filterFleetVerbs, SESSION_OPEN_PATH, topicEventFilter, topicPath, type RemoteScope } from './routes'
 
 export interface LocalResponse { status: number; headers: Record<string, string>; body: Uint8Array }
 export interface LocalApi { fetch(method: string, path: string, headers: Record<string, string>, body: Uint8Array | undefined): Promise<LocalResponse> }
@@ -152,6 +152,12 @@ export class Box {
     if (d.route.path === '/api/fleet/act' && parsed && typeof parsed === 'object') {
       const b = parsed as Record<string, unknown>
       const verb = b.action === 'prompt' ? 'prompt' : b.action === 'approve' ? 'approve' : ''
+      // B3: a remote `prompt` may not name an outbox record to discard (`supersedes`); it never reaches the local handler.
+      if (verb === 'prompt' && 'supersedes' in b) {
+        this.ports.log?.('[remote-prompt] refused invalid (l4:supersedes) path=prompt')
+        const r = json(200, { ok: false, reason: 'invalid' })
+        return this.reply(id, 200, r.headers, r.body)
+      }
       if (verb) {
         // A text that is not a string is never forwarded (the local handler would throw on it); `approve` may have none.
         if (b.text !== undefined && typeof b.text !== 'string' || verb === 'prompt' && typeof b.text !== 'string') {
@@ -178,6 +184,9 @@ export class Box {
           const filtered = new TextEncoder().encode(JSON.stringify(filterFleetVerbs(JSON.parse(new TextDecoder().decode(r.body)))))
           return this.reply(id, r.status, r.headers, filtered)
         } catch { return this.refuse(id, 502, 'unavailable') }
+      }
+      if (r.status === 200 && r.body.length > 0 && VIEWER_TEXT_PATHS.includes(pathname)) {
+        try { return this.reply(id, r.status, r.headers, new TextEncoder().encode(JSON.stringify(neutralizeJson(JSON.parse(new TextDecoder().decode(r.body)))))) } catch { return this.refuse(id, 502, 'unavailable') }
       }
       this.reply(id, r.status, r.headers, r.body)
     } catch {
