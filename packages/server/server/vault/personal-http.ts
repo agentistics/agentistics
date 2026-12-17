@@ -103,18 +103,15 @@ export async function handlePersonalHttp(c: PersonalHttpCtx): Promise<Response |
   // CLOUD.COFRE §6: the remote half of the grant picker — what `GET /v1/vault/names` offers for this machine's
   // workspace. Names and ids only. Not paired → `unpaired` and nothing; a 401 → `no-access` and nothing.
   if (path === '/api/vault/personal/remote-names' && req.method === 'GET') {
-    const g = await step('personal-list', {})
-    if (!g.ok) return reply(g)
     const r = await grants.vaultCloud().names()
     return reply(r.ok
-      ? { ok: true, state: r.state, keys: r.keys.map(k => ({ id: k.id, place: k.place, name: k.name, ref: k.ref, kind: k.kind })), ...withGrant(g) }
-      : { ok: true, state: 'unavailable', keys: [], sentence: pt() ? 'Não foi possível ler as chaves da organização agora. As suas continuam disponíveis.' : 'The organization keys could not be read right now. Your own are still available.', ...withGrant(g) })
+      ? { ok: true, state: r.state, keys: r.keys.map(k => ({ id: k.id, place: k.place, name: k.name, ref: k.ref, kind: k.kind })) }
+      : { ok: true, state: 'unavailable', keys: [], sentence: pt() ? 'Não foi possível ler as chaves da organização agora. As suas continuam disponíveis.' : 'The organization keys could not be read right now. Your own are still available.' })
   }
   // COFRE.M3 (r3, §14): the organization and workspace places. The keys themselves are protected by the Cloud account
-  // and its KMS, but ON THIS COMPUTER the pairing credential that reaches the Cloud is sealed by the PERSONAL vault
-  // (`cloudSealedStore`), so a locked vault cannot read it and asks the Cloud nothing: `state: 'locked'`, no keys, no
-  // call (decision 13/12; the Cloud-served screen, CV.6, goes browser→Cloud and needs no local vault). No `step()`
-  // here — a read of names, ids, kinds and the Cloud's URL, never a value; `locked` is information, not a gesture.
+  // and its KMS. The OS-protected connection opens even with the personal vault locked; only the vault-sealed
+  // fallback answers `locked`. Both name routes read names, ids and kinds, never values, so neither needs a
+  // personal `step()`. Keychain waiting/reconnection states are information, not a pairing gesture.
   // `unpaired` = no Cloud login: the page stays exactly as today.
   if (path === '/api/vault/personal/places' && req.method === 'GET') {
     const r = await grants.vaultCloud().names()
@@ -377,7 +374,9 @@ export async function handlePersonalHttp(c: PersonalHttpCtx): Promise<Response |
     // Per secret: any chosen secret with "Sempre confirmar" ON (the default) asks Hello/biometrics. A remote key
     // asks nothing more here: the Cloud's step-up made its grant, and a grant id opens only what the Cloud
     // bound to this machine and this session.
-    const chosen = (await store.listItems()).filter(m => !m.deletedAt && (ids.includes(m.id) || (m.groupId !== null && gids.includes(m.groupId))))
+    const chosen = ids.length > 0 || gids.length > 0
+      ? (await store.listItems()).filter(m => !m.deletedAt && (ids.includes(m.id) || (m.groupId !== null && gids.includes(m.groupId))))
+      : []
     // COFRE.M3 (r3): a grant of organization/workspace keys ONLY is not the personal vault's — the Cloud grant took the
     // account's step-up and opens only what it bound to this machine and session — so a locked personal vault does not
     // stop it. Anything personal in the request still goes through the personal gate.
