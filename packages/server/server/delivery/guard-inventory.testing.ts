@@ -20,7 +20,7 @@ export function inventoryGrowth(actual: Readonly<Record<string, readonly string[
 
 export function historicInventory(): Inventory {
   const text = readFileSync(join(import.meta.dir, 'guard-inventory.fixture.json'), 'utf8')
-  if (digest(text) !== 'f923ff882d1b99a469c4bf3cba5c78d3806e2e8dd3275b0c3a54e3129e878396') throw new Error('Historical guard inventory changed: the S2a ceiling is pinned to 1b1c8a941 and S2c emptied its context allowlist; supply contexts, never refill the fixture')
+  if (digest(text) !== 'bdd65d571909d9303b14aeed5d06f8dbd3c76c7bf77f3dbd1c495fd115eaa3a9') throw new Error('Historical guard inventory changed: the S2a ceiling is pinned to 1b1c8a941 and S2c emptied its context allowlist; supply contexts, never refill the fixture')
   return JSON.parse(text)
 }
 
@@ -83,6 +83,8 @@ export interface ReachInventory { base: string; writers: Record<string, string[]
  * the rm of a leftover temp (module capabilities: fs, fs/promises). It reaches no book (reach growth: none).
  * The macOS relogin witness adds one argv-only `security find-generic-password` process in
  * `account-credentials.ts`, reading only metadata; it does not request a password or reach a book.
+ * SYNC.DEV 2.252.0 (main into dev): the r3 and module ceilings are the three-way union of what dev and main
+ * each admitted (a removal on either side stays removed); their digests were recomputed from that union only.
  *
  * UPDATE CHECK admission (2026-12-07, UPDATE.VERIFICACAO-FALHA, s-9bcd41d475): one REPLACED digest, no new site — the
  * argv-only `Bun.spawn` of the downloaded binary's `--version` in `server/upgrade.ts` now also pipes stderr, so the
@@ -139,8 +141,10 @@ export interface ReachInventory { base: string; writers: Record<string, string[]
  * MACHINE KEYRING admission (2026-12-16, CV.6-b S1, leader decision, recorded on s-dda3fd23fd): the `.lost-<t>` rename in
  * `server/vault/machine-secrets.ts` is the SAME writer as before, only moved from `createNew` to the keyring's `setAside`
  * port, so its id changes (28d27ca4 -> be1ec025) in the historical inventory. No book is reached; no site is added.
+ * SYNC.DEV 2.255.1, 2.259.0 and 2.262.2 (main into dev): both fixtures are again the union of dev and main; digests recomputed.
+ * SYNC.DEV 2.265.0 (release into dev): the historical fixture is the union of dev and the release; digest recomputed.
  */
-export const R3_INVENTORY_DIGEST = '221d049b1619bc50caecc42e9e82d211e44757d236a2f32163fd457ba4199c0b'
+export const R3_INVENTORY_DIGEST = '4ace5d9ad47fb4317740d6ae6f7745ea87d7be38b8704eee11116dd6d09458a9'
 export function r3Inventory(): ReachInventory {
   const text = readFileSync(join(import.meta.dir, 'guard-inventory-r3.fixture.json'), 'utf8')
   if (digest(text) !== R3_INVENTORY_DIGEST) throw new Error('Historical guard inventory changed: the S2a r3 ceiling is pinned; a writer or a book reference may disappear, never be added')
@@ -170,7 +174,7 @@ export function liveInventory(pkgs: string): { writers: Record<string, string[]>
 /** Independently pinned r3 source ceiling. Capability-bearing modules may disappear, never grow (one admission: VOICE TRANSCRIPTION, above). */
 export function moduleCeiling(): Record<string, string[]> {
   const text = readFileSync(join(import.meta.dir, 'guard-modules.fixture.json'), 'utf8')
-  if (digest(text) !== 'f0e0a274136309139a0e17f986510c7c52fd7208f36c709b18dd777d02f5fb8a') throw new Error('Historical module capability inventory changed: shrink only')
+  if (digest(text) !== '1a8e66c96195aabe5b42a1c3e3200f5dd34f114c640224eafb1e272f47627b01') throw new Error('Historical module capability inventory changed: shrink only')
   return JSON.parse(text).modules
 }
 
