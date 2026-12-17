@@ -14,8 +14,8 @@
  */
 import type { Lang } from '../sentences'
 import {
-  bytes, firstLine, fromHex, probeValue, text, toHex,
-  type ProbeResult, type Protector, type ProtectorIo, type UnwrapResult,
+  bytes, firstLine, fromHex, namingOf, probeValue, text, toHex,
+  type ProbeResult, type ProtectorNaming, type Protector, type ProtectorIo, type UnwrapResult,
 } from './types'
 
 export const KEYCHAIN_SERVICE = 'agentistics-vault'
@@ -29,25 +29,26 @@ function classify(stderr: string, code: number): { kind: 'missing' | 'denied' | 
   return { kind: 'unavailable', reason: firstLine(stderr) || `security exited ${code}` }
 }
 
-export function keychainAddCommand(kid: string, hex: string): string {
+export function keychainAddCommand(kid: string, hex: string, service: string = KEYCHAIN_SERVICE, label = 'agentistics vault'): string {
   // kid is [0-9a-f]{16} (or a probe's hex) and hex is [0-9a-f]{64}: no quoting can be broken.
-  return `add-generic-password -U -s ${KEYCHAIN_SERVICE} -a ${kid} -l "agentistics vault" -w ${hex}\n`
+  return `add-generic-password -U -s ${service} -a ${kid} -l "${label}" -w ${hex}\n`
 }
 
-export function keychainProtector(io: ProtectorIo): Protector {
+export function keychainProtector(io: ProtectorIo, naming?: ProtectorNaming): Protector {
+  const { service, label } = namingOf(naming, { service: KEYCHAIN_SERVICE, label: 'agentistics vault' })
   async function store(kid: string, value: Uint8Array): Promise<{ ok: true } | { ok: false; reason: string }> {
-    const r = await io.run(SECURITY, ['-i'], bytes(keychainAddCommand(kid, toHex(value))), { timeoutMs: 120_000 })
+    const r = await io.run(SECURITY, ['-i'], bytes(keychainAddCommand(kid, toHex(value), service, label)), { timeoutMs: 120_000 })
     if (r.code !== 0 || /error|could not/i.test(r.stderr)) return { ok: false, reason: classify(r.stderr, r.code).reason }
     return { ok: true }
   }
   async function load(kid: string): Promise<UnwrapResult> {
-    const r = await io.run(SECURITY, ['find-generic-password', '-s', KEYCHAIN_SERVICE, '-a', kid, '-w'], null, { timeoutMs: 120_000 })
+    const r = await io.run(SECURITY, ['find-generic-password', '-s', service, '-a', kid, '-w'], null, { timeoutMs: 120_000 })
     if (r.code !== 0) return { ok: false, ...classify(r.stderr, r.code) }
     const dek = fromHex(text(r.stdout))
     return dek ? { ok: true, dek } : { ok: false, kind: 'missing', reason: 'the Keychain entry is not this vault\'s key' }
   }
   async function del(kid: string): Promise<void> {
-    await io.run(SECURITY, ['delete-generic-password', '-s', KEYCHAIN_SERVICE, '-a', kid], null, { timeoutMs: 30_000 }).catch(() => {})
+    await io.run(SECURITY, ['delete-generic-password', '-s', service, '-a', kid], null, { timeoutMs: 30_000 }).catch(() => {})
   }
   return {
     id: 'keychain',
@@ -65,7 +66,7 @@ export function keychainProtector(io: ProtectorIo): Protector {
     },
     async wrap(dek, kid) {
       const s = await store(kid, dek)
-      return s.ok ? { ok: true, record: { type: 'keychain', createdAt: new Date().toISOString(), params: { service: KEYCHAIN_SERVICE } } } : s
+      return s.ok ? { ok: true, record: { type: 'keychain', createdAt: new Date().toISOString(), params: { service } } } : s
     },
     unwrap: (_r, kid) => load(kid),
     async remove(_r, kid) { await del(kid) },

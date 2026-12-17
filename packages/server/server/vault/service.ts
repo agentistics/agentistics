@@ -27,7 +27,7 @@ import {
   VaultRefusalError, bytesEqual, chooseProtector, checkedList, destroyVault, detectionOrder, initVault, isModeTooOpen,
   dpapiProtector, keychainProtector, libsecretProtector, systemdCredsProtector, passphraseProtector,
   memoryProtector, openRecord, openVault, refusalSentence, sealToBytes, writePrivateAtomic, initSentence,
-  type Lang, type OpenState, type Platform, type Protector, type ProtectorId, type ProtectorIo,
+  type Lang, type OpenState, type Platform, type Protector, type ProtectorId, type ProtectorNaming, type ProtectorIo,
   type SecretFs, type SentenceArgs, type VaultRefusal, type Checked, type VaultJson, type ScryptParams,
   makeHandle, parseVaultJson, RUNNER_VAULT_DIR, type RunnerHandle,
   helloProtector, fido2Protector, effectiveUnlockPolicy, unlockNeedsCode, finishRetirement, recoveryProtector, hasPresence, isPresenceId, presenceCode,
@@ -184,7 +184,7 @@ let _override: Protector[] | null = null
 /** Test seam: how auto-init chooses (`strict` = one protector, retried; else the candidates). */
 let _autoInit: { strict: Protector; delaysMs: number[] } | { candidates: Protector[] } | null = null
 
-export function protectorById(id: ProtectorId, passphrase?: string, dir: string = vaultDir()): Protector | null {
+export function protectorById(id: ProtectorId, passphrase?: string, dir: string = vaultDir(), naming?: ProtectorNaming): Protector | null {
   const o = id !== 'passphrase' ? _override?.find(p => p.id === id) : undefined
   if (o) return o
   // Under test, a REAL gesture protector is never built: it would raise a real dialog on the machine
@@ -192,10 +192,10 @@ export function protectorById(id: ProtectorId, passphrase?: string, dir: string 
   // wants one installs a fake. (The vault password needs no device and stays real, over a temp dir.)
   if (!realMode() && (id === 'hello' || id === 'fido2' || id === 'touchid')) return null
   switch (id) {
-    case 'keychain': return keychainProtector(io())
-    case 'dpapi': return dpapiProtector({ io: io(), vaultDir: dir, wsl: isWsl() })
-    case 'libsecret': return libsecretProtector(io())
-    case 'systemd-creds': return systemdCredsProtector(io(), dir)
+    case 'keychain': return keychainProtector(io(), naming)
+    case 'dpapi': return dpapiProtector({ io: io(), vaultDir: dir, wsl: isWsl(), naming })
+    case 'libsecret': return libsecretProtector(io(), naming)
+    case 'systemd-creds': return systemdCredsProtector(io(), dir, naming)
     case 'passphrase': return passphraseProtector({ io: io(), vaultDir: dir, passphrase, params: _scryptForTests })
     case 'memory': return realMode() ? null : memoryProtector()
     case 'hello': return platform() === 'win32' || isWsl() ? helloProtector({ io: io(), vaultDir: dir, wsl: isWsl() }) : null
@@ -271,10 +271,10 @@ export function candidateProtectors(): Protector[] {
  * Only the OS keystores: never a presence protector (Hello, FIDO2), a passphrase or the memory one — a key that must work
  * unattended cannot wait for a person. Empty under test unless a test overrides the protectors.
  */
-export function machineProtectorCandidates(dir: string): Protector[] {
+export function machineProtectorCandidates(dir: string, naming?: ProtectorNaming): Protector[] {
   if (_override) return _override.filter(p => p.id !== 'hello' && p.id !== 'fido2' && p.id !== 'passphrase' && p.id !== 'recovery')
   if (!realMode()) return []
-  return detectionOrder(platform(), isWsl()).map(id => protectorById(id, undefined, dir)).filter((p): p is Protector => p !== null)
+  return detectionOrder(platform(), isWsl()).map(id => protectorById(id, undefined, dir, naming)).filter((p): p is Protector => p !== null)
 }
 
 /** Interop can come up late at login: DPAPI is probed again after these pauses before giving up. */

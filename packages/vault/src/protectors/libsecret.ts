@@ -10,30 +10,31 @@
  */
 import type { Lang } from '../sentences'
 import {
-  firstLine, fromHex, probeValue, text, toHex, bytes,
-  type ProbeResult, type Protector, type ProtectorIo, type UnwrapResult,
+  firstLine, fromHex, namingOf, probeValue, text, toHex, bytes,
+  type ProbeResult, type ProtectorNaming, type Protector, type ProtectorIo, type UnwrapResult,
 } from './types'
 
 export const SECRET_SERVICE = 'agentistics-vault'
 export const SECRET_TOOL_PATHS = ['/usr/bin/secret-tool', '/bin/secret-tool'] as const
 
-export function libsecretProtector(io: ProtectorIo): Protector {
+export function libsecretProtector(io: ProtectorIo, naming?: ProtectorNaming): Protector {
+  const { service, label } = namingOf(naming, { service: SECRET_SERVICE, label: 'agentistics vault' })
   /** Absolute path first; PATH only as the stated fallback. */
   async function tool(): Promise<string | null> {
     return (await io.firstExisting(SECRET_TOOL_PATHS)) ?? (await io.which('secret-tool'))
   }
   async function store(bin: string, account: string, value: Uint8Array): Promise<{ ok: true } | { ok: false; reason: string }> {
-    const r = await io.run(bin, ['store', '--label=agentistics vault', 'service', SECRET_SERVICE, 'account', account], bytes(toHex(value)), { timeoutMs: 30_000 })
+    const r = await io.run(bin, ['store', `--label=${label}`, 'service', service, 'account', account], bytes(toHex(value)), { timeoutMs: 30_000 })
     return r.code === 0 ? { ok: true } : { ok: false, reason: reasonOf(r.stderr, r.code) }
   }
   async function lookup(bin: string, account: string): Promise<UnwrapResult> {
-    const r = await io.run(bin, ['lookup', 'service', SECRET_SERVICE, 'account', account], null, { timeoutMs: 30_000 })
+    const r = await io.run(bin, ['lookup', 'service', service, 'account', account], null, { timeoutMs: 30_000 })
     if (r.code !== 0 && r.stderr.trim() !== '') return { ok: false, kind: 'unavailable', reason: reasonOf(r.stderr, r.code) }
     const dek = fromHex(text(r.stdout))
     return dek ? { ok: true, dek } : { ok: false, kind: 'missing', reason: 'the Secret Service has no agentistics-vault entry for this vault' }
   }
   async function clear(bin: string, account: string): Promise<void> {
-    await io.run(bin, ['clear', 'service', SECRET_SERVICE, 'account', account], null, { timeoutMs: 30_000 }).catch(() => {})
+    await io.run(bin, ['clear', 'service', service, 'account', account], null, { timeoutMs: 30_000 }).catch(() => {})
   }
   return {
     id: 'libsecret',
@@ -54,7 +55,7 @@ export function libsecretProtector(io: ProtectorIo): Protector {
       const bin = await tool()
       if (!bin) return { ok: false, reason: 'secret-tool is not installed' }
       const s = await store(bin, kid, dek)
-      return s.ok ? { ok: true, record: { type: 'libsecret', createdAt: new Date().toISOString(), params: { service: SECRET_SERVICE } } } : s
+      return s.ok ? { ok: true, record: { type: 'libsecret', createdAt: new Date().toISOString(), params: { service } } } : s
     },
     async unwrap(_r, kid) {
       const bin = await tool()
