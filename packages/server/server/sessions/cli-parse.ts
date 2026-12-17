@@ -15,8 +15,10 @@ import { HARNESS_ORDER, type HarnessId, type SessionRole, type CanonicalMode, is
 // `HARNESS_SORT` follows: a second hand-written list here would accept a value the table cannot
 // draw, or refuse one it can, and TypeScript would accept both.
 import { GROUPINGS, type SessionGrouping } from '@agentistics/tui/control/sessions'
+import type { LadderMode } from '../cloud/tunnel/remote-open'
 
 export type SessionCommand =
+  | { kind: 'run-on'; harness: HarnessId; machine: string; cwd?: string; mode?: LadderMode }
   | {
       kind: 'start'
       harness: HarnessId
@@ -234,6 +236,8 @@ function isHarness(v: string): v is HarnessId {
 }
 
 export function parseSessionArgs(argv: string[]): SessionCommand {
+  // Separate command: no parsed remote request can ever reach a local spawn handler.
+  if (argv.includes('--on') || argv.some(a => a.startsWith('--on='))) return parseRunOn(argv)
   const head = argv[0]
   if (!head || head === '--help' || head === '-h' || head === 'help') return { kind: 'help' }
 
@@ -344,12 +348,6 @@ export function parseSessionArgs(argv: string[]): SessionCommand {
     // A hand-off is asked by a session from its own tool shell, where attaching a terminal would hang that
     // shell — and a no-questions successor only exists over the protocol — so it always starts detached.
     if (arg === '--handoff') { cmd.handoff = true; cmd.background = true; continue }
-    // `--on <machine>` (V1V.15): a session on ANOTHER of the person's computers is asked through the Cloud, as an
-    // end-to-end channel to that computer — this CLI is not one end of such a channel yet, so it says so instead
-    // of quietly starting the session here, on the wrong computer.
-    if (arg === '--on') {
-      return { kind: 'error', message: 'Opening a session on another computer (--on) is done from Agentistics Cloud, which holds the end-to-end channel to it. agentop cannot ask for it yet, and will not start the session here instead.' }
-    }
     if (arg === '--away') { cmd.away = true; continue }
     if (arg === '--no-away') { cmd.away = false; continue }
     if (arg === '--task') {
@@ -400,6 +398,30 @@ export function parseSessionArgs(argv: string[]): SessionCommand {
   }
 
   return cmd
+}
+
+function parseRunOn(argv: string[]): SessionCommand {
+  const harness = argv[0]
+  if (!harness || !isHarness(harness)) return { kind: 'error', message: 'Usage: agentop session <harness> --on <machine> [--cwd <path>] [--mode plan|ask|accept-edits|bypass]' }
+  let machine: string | undefined
+  let cwd: string | undefined
+  let mode: LadderMode | undefined
+  for (let i = 1; i < argv.length; i++) {
+    const flag = argv[i]!
+    if (!['--on', '--cwd', '--mode'].includes(flag)) return { kind: 'error', message: `Unsupported option with --on: ${flag}. Add the title and first message in the remote session after confirmation.` }
+    const value = argv[++i]
+    if (!value || value.startsWith('-')) return { kind: 'error', message: `Missing value for ${flag}` }
+    if (flag === '--on') {
+      if (machine !== undefined) return { kind: 'error', message: 'Only one --on machine is allowed.' }
+      machine = value
+    } else if (flag === '--cwd') cwd = value
+    else {
+      if (!['plan', 'ask', 'accept-edits', 'bypass'].includes(value)) return { kind: 'error', message: '--on --mode takes plan, ask, accept-edits or bypass.' }
+      mode = value as LadderMode
+    }
+  }
+  if (!machine) return { kind: 'error', message: 'Missing value for --on' }
+  return { kind: 'run-on', harness, machine, ...(cwd ? { cwd } : {}), ...(mode ? { mode } : {}) }
 }
 
 /**

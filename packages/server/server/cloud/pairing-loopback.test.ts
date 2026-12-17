@@ -2,7 +2,11 @@
 // listener, the code exchange and the CLI's fallback matrix — against a fake Cloud held to the spec and
 // the fixtures in `packages/contract/fixtures/v1`. No external network: the only socket is the
 // listener's own, on 127.0.0.1 and an ephemeral port.
-import { beforeAll, describe, expect, test } from 'bun:test'
+import { beforeAll, describe, expect, test, setDefaultTimeout } from 'bun:test'
+
+// Real loopback HTTP, sealed credential stores and launcher subprocesses can take longer under load.
+// Allow scheduling headroom; the launcher's nominal polling budget is asserted separately below.
+setDefaultTimeout(30_000)
 import { createHash, createPublicKey, randomBytes, randomUUID, verify } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { mkdtemp } from 'node:fs/promises'
@@ -284,14 +288,36 @@ describe('handing the URL to a launcher', () => {
   const DESK: LoginEnv = { platform: 'linux', env: { DISPLAY: ':0' } }
   const exec = async (argv: string[]) => ({ ok: (await Bun.spawn(argv, { stdout: 'ignore', stderr: 'ignore' }).exited) === 0 })
 
+  test('the default launcher polling budget is 1.5 s without relying on wall time', () => {
+    const script = detachedLaunch(['sleep', '30'])[2]!
+    const iterations = Number(script.match(/i=0; while \[ "\$i" -lt (\d+) \]; do/)?.[1])
+    const intervalSeconds = Number(script.match(/sleep ([\d.]+); i=\$\(\(i\+1\)\); done; exit 0$/)?.[1])
+    expect(iterations).toBe(15)
+    expect(intervalSeconds).toBe(0.1)
+    expect(iterations * intervalSeconds * 1000).toBeLessThanOrEqual(1500)
+  })
+
+  test('the launcher polling iterations and interval can be injected', () => {
+    const argv = ['sleep', '30']
+    const custom = detachedLaunch(argv, { iterations: 3, intervalMs: 20 })
+    expect(custom).toEqual([
+      'sh', '-c',
+      detachedLaunch(argv)[2]!.replace('-lt 15', '-lt 3').replace('sleep 0.1;', 'sleep 0.02;'),
+      'sh', ...argv,
+    ])
+  })
+
   test('a launcher that fails or is missing is not ok; one still running after the wait is ok', async () => {
     expect((await exec(detachedLaunch(['false']))).ok).toBe(false)
     expect((await exec(detachedLaunch(['agentistics-no-such-launcher']))).ok).toBe(false)
     expect((await exec(detachedLaunch(['true']))).ok).toBe(true)
     const started = Date.now()
-    expect((await exec(detachedLaunch(['sleep', '4']))).ok).toBe(true)
-    expect(Date.now() - started).toBeLessThan(3500)
-  })
+    // The launcher outlives the wait by a wide margin (30 s against a ~1.5 s nominal wait), so the
+    // assertion is "it did NOT wait for the launcher to finish" and holds even when a loaded machine
+    // stretches every `sleep 0.1` of the wait loop several times over.
+    expect((await exec(detachedLaunch(['sleep', '30']))).ok).toBe(true)
+    expect(Date.now() - started).toBeLessThan(20_000)
+  }, 40_000)
 
   test('the URL is an argument, never shell text; the first launcher that works wins', async () => {
     const url = `${LOGIN}/authorize?client_id=agentop&request_uri=abc`

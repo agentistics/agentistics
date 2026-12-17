@@ -322,3 +322,43 @@ describe('B5/B6: the leading `-` on open', () => {
     expect(code('claude', '⁻x', 'composer')).toBe('ok')
   })
 })
+
+describe('follow-ups (2.265.0): B1, B3, B7, B8', () => {
+  test('B1: leading combining marks are stripped before the trigger check', () => {
+    for (const t of ['\u0301/x', '\u0301\u0300!id', ' \u0301\u200b/x', '\u0301\u0301#x'])
+      for (const h of ['claude', 'kimi', 'somenew']) expect(code(h, t, 'composer')).toBe('trigger')
+    expect(code('claude', '\u0301-x', 'open')).toBe('trigger')
+    expect(code('claude', 'e\u0301/x', 'open')).toBe('ok') // a mark AFTER a letter is text, not a head
+  })
+  test('B3: a remote `prompt` act carrying `supersedes` is refused and never forwarded; local-shaped acts without it pass', async () => {
+    const r = rig()
+    await r.call({ t: 'req', id: '2', method: 'POST', path: '/api/fleet/act', body: b64({ action: 'prompt', id: 's-claude', text: 'ok', messageId: 'm1', supersedes: 'm0' }) })
+    expect(r.forwarded).toHaveLength(0)
+    expect(r.reply(0)).toEqual({ ok: false, reason: 'invalid' })
+    const r2 = rig()
+    await r2.call({ t: 'req', id: '2', method: 'POST', path: '/api/fleet/act', body: b64({ action: 'prompt', id: 's-claude', text: 'ok', messageId: 'm1' }) })
+    expect(r2.forwarded).toHaveLength(1)
+  })
+  test('B3 (r2): `supersedes` of ANY type (null, number, array, object, empty string) is refused on a remote prompt', async () => {
+    for (const supersedes of [null, 0, 7, [], ['m0'], {}, '', false, true]) {
+      const r = rig()
+      await r.call({ t: 'req', id: '2', method: 'POST', path: '/api/fleet/act', body: b64({ action: 'prompt', id: 's-claude', text: 'ok', messageId: 'm1', supersedes }) })
+      expect(r.forwarded).toHaveLength(0)
+      expect(r.reply(0)).toEqual({ ok: false, reason: 'invalid' })
+    }
+  })
+  test('B7: the model guard runs in the box for EVERY harness of the table and an unknown one', async () => {
+    for (const harness of [...Object.keys(REMOTE_PROMPT_TRIGGERS), 'somenew']) {
+      for (const model of ['--auto', '-c', 'a=b']) {
+        const r = rig()
+        await r.call({ t: 'req', id: '1', method: 'POST', path: SESSION_OPEN_PATH, body: b64({ idempotencyKey: UUID, projectId: 'p1', harness, model }) })
+        expect(r.sent[0]).toMatchObject({ status: 400 })
+        expect(r.opened).toHaveLength(0)
+        expect(r.audits).toEqual([{ o: 'refused', code: 'invalid', harness, detail: 'l4:model' }])
+      }
+    }
+  })
+  test('B8: `=` is outside the model charset', () => {
+    for (const m of ['a=b', '=x', 'x=', 'model=--auto']) expect(remoteModelGuard(m)).toBe(false)
+  })
+})

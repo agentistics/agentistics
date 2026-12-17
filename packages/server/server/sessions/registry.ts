@@ -28,7 +28,7 @@ import { alertQuarantined, durableWrite, emptiesExistingLedger, readLastGood, re
 import { dirname } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { MANAGED_SESSIONS_FILE } from '../config'
-import { CONVERSATION_LINK_REASONS as LINK_REASONS, KILL_END_REASONS, type ConversationLinkReason, type KillEndReason } from '@agentistics/core'
+import { CONVERSATION_LINK_REASONS as LINK_REASONS, KILL_END_REASONS, sanitizePromptOrigin, type ConversationLinkReason, type KillEndReason } from '@agentistics/core'
 import type { ManagedSession, RetireRequest } from './types'
 import { orphanEntryOf } from './orphan-worker-notice'
 import { withFileLock } from './file-lock'
@@ -262,6 +262,7 @@ function sanitize(raw: unknown): ManagedSession | null {
     // silent drop `conversationId` suffered above, and `TaskPatch` suffered for `shared`.
     ...(typeof s.subtaskId === 'string' ? { subtaskId: s.subtaskId } : {}),
     ...(typeof s.pendingContext === 'string' ? { pendingContext: s.pendingContext } : {}),
+    ...(sanitizePromptOrigin(s.promptOrigin) ? { promptOrigin: sanitizePromptOrigin(s.promptOrigin)! } : {}),
     // The parent link (SESSION.LINK). Missing here, it was written at spawn and wiped by the first
     // heartbeat rewrite ~20 s later, so "started by" never showed.
     ...(typeof s.parentSessionId === 'string' ? { parentSessionId: s.parentSessionId } : {}),

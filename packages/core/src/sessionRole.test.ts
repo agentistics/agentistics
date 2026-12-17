@@ -21,6 +21,10 @@ describe('role title prefix', () => {
     expect(stripRolePrefix('[LIDER]- x')).toBe('x')
     expect(stripRolePrefix('[ leader ] x')).toBe('x')
     expect(stripRolePrefix('[WIP] leader notes')).toBe('[WIP] leader notes')
+    // No pass cap: a title repeating the prefix more times than any fixed limit still loses all of them.
+    expect(stripRolePrefix('[LEADER] '.repeat(5) + 'x')).toBe('x')
+    expect(stripRolePrefix('[ LÍDER ] - '.repeat(40) + 'x')).toBe('x')
+    expect(hasRolePrefix(stripRolePrefix('[ LEADER ] - '.repeat(9)))).toBe(false)
     expect(hasRolePrefix('[ LEADER ] - x')).toBe(true)
     expect(hasRolePrefix('x')).toBe(false)
     expect(rolePrefix('en')).toBe('[ LEADER ] - ')

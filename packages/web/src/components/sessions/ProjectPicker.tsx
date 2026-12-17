@@ -132,7 +132,7 @@ export function ProjectPicker({
           value={query}
           onChange={e => onQueryChange(e.target.value)}
           placeholder={pt ? 'Buscar repositório, projeto ou pasta…' : 'Search repository, project or folder…'}
-          style={inputStyle}
+          style={{ ...inputStyle, minHeight: isMobile ? 44 : undefined }}
         />
         {/* THE SEARCH SAYS IT IS RUNNING. The field answers instantly and the list follows a
             debounce behind it, so without this the two disagree for a moment and the list reads as
@@ -173,7 +173,7 @@ export function ProjectPicker({
             const on = (projectDisk || projectDisks.find(x => x.install)?.id) === d.id
             return <button key={d.id} role="tab" aria-selected={on} onClick={() => onProjectDiskChange?.(d.id)} style={{
               display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5,
-              minHeight: 28, borderRadius: 7, border: 'none', cursor: 'pointer',
+              minHeight: isMobile ? 44 : 28, borderRadius: 7, border: 'none', cursor: 'pointer',
               background: on ? 'var(--bg-surface)' : 'transparent',
               color: on ? 'var(--anthropic-orange)' : 'var(--text-tertiary)',
               fontFamily: 'inherit', fontSize: 11, fontWeight: on ? 650 : 500,
@@ -203,7 +203,7 @@ export function ProjectPicker({
               onClick={() => setKindTab(id)}
               style={{
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
-                gap: 5, minHeight: 30, borderRadius: 7, border: 'none', cursor: 'pointer',
+                gap: 5, minHeight: isMobile ? 44 : 30, borderRadius: 7, border: 'none', cursor: 'pointer',
                 background: on ? 'var(--bg-surface)' : 'transparent',
                 color: on ? 'var(--anthropic-orange)' : 'var(--text-tertiary)',
                 fontFamily: 'inherit', fontSize: 11.5, fontWeight: on ? 650 : 500,
@@ -291,7 +291,7 @@ export function ProjectPicker({
               onClick={() => onChange(p.path)}
               style={{
                 display: 'flex', alignItems: 'center', gap: 10, textAlign: 'left',
-                padding: '8px 10px', borderRadius: 8, border: 'none', minWidth: 0,
+                padding: '8px 10px', borderRadius: 8, border: 'none', minWidth: 0, minHeight: isMobile ? 44 : undefined,
                 background: on ? 'var(--anthropic-orange-dim)' : 'transparent',
                 color: 'var(--text-primary)', cursor: 'pointer', fontFamily: 'inherit',
               }}
@@ -323,7 +323,7 @@ export function ProjectPicker({
           onClick={() => setBrowsing(true)}
           style={{
             display: 'flex', alignItems: 'center', gap: 10, textAlign: 'left',
-            padding: '8px 10px', borderRadius: 8, border: 'none', minWidth: 0,
+            padding: '8px 10px', borderRadius: 8, border: 'none', minWidth: 0, minHeight: isMobile ? 44 : undefined,
             background: 'transparent', color: 'var(--anthropic-orange)', cursor: 'pointer',
             fontFamily: 'inherit',
           }}

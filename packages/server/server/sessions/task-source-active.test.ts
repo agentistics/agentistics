@@ -27,6 +27,9 @@ beforeAll(async () => {
   __resetVaultForTests({ dir: join(dir, 'vault'), lang: 'en' })
 })
 afterAll(async () => {
+  // The credential lives in the run's SHARED data dir: left behind, a later file's Cloud ops would find a
+  // pairing nobody set up for them (and reach for the network with it).
+  await removeCredential(cloudSealedStore())
   await Promise.all((await readdir(dir)).filter(f => f.startsWith('tasks.')).map(f => rm(join(dir, f), { force: true })))
 })
 

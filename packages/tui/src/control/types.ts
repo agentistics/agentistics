@@ -956,6 +956,8 @@ export interface ControlSession {
   parentSessionId?: string
   /** The parent's conversation id — the link that survives the parent being reopened. */
   parentConversationId?: string
+  /** The first prompt came from a verified parent session (handoff / brief): the chat draws it as a system card. */
+  promptOrigin?: import('@agentistics/core').PromptOrigin
   /** Per-session AUTONOMOUS MODE (`ManagedSession.away`): on for this session alone. Absent = not on its own. */
   away?: boolean
   /** Leader hand-off generation (2 = first successor), shown in the ⓘ panel. Absent = never handed off. */

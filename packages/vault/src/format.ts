@@ -37,6 +37,8 @@ export type HostPurpose =
   | 'cloud-backup'
   /** The refusals queued for the Cloud's audit (CLOUD.U13b) — ids only, sealed because it is bound to the pairing. */
   | 'cloud-audit'
+  /** The remote viewers the person approved (V1V.8): sealed under the DEK like the other Cloud records (CV.6-b keeps them off the machine key). */
+  | 'cloud-viewers'
 export type EnginePurpose = `engine/${string}`
 /** SECRETS.4 §1.1 — the Cloud runner's own secrets, sealed ONLY under the runner scope's DEK. */
 export type RunnerPurpose = `cloud-runner/${string}`
@@ -48,7 +50,7 @@ export type Purpose = HostPurpose | EnginePurpose | HumanExtraPurpose | RunnerPu
 export type VaultScope = 'human' | 'cloud-runner'
 export const HUMAN_EXTRA_PURPOSES: readonly HumanExtraPurpose[] = ['attachment', 'vault/totp-seed', 'vault/personal']
 
-export const HOST_PURPOSES: readonly HostPurpose[] = ['github-backup', 'mobile-push-vapid', 'cloud-identity', 'cloud-credential', 'cloud-backup', 'cloud-audit']
+export const HOST_PURPOSES: readonly HostPurpose[] = ['github-backup', 'mobile-push-vapid', 'cloud-identity', 'cloud-credential', 'cloud-backup', 'cloud-audit', 'cloud-viewers']
 
 /** PURE. Is `p` a purpose this format accepts at all? */
 export function isPurpose(p: unknown): p is Purpose {

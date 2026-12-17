@@ -1,6 +1,7 @@
 /** M5 · the loop, with an INJECTED clock, transport and stores: no network, no disk, no timers (05-board-sync §3, §5.2, §5.4, 01 §1). */
 import { describe, expect, test } from 'bun:test'
 import type { TaskBook } from '../sessions/task-model'
+import { CappedBodyError } from '../cloud/capped-body'
 import { localHhmm } from './context'
 import { createBoardSyncLoop, PULL_INTERVAL_MS, type BoardTransport, type HttpReply, type LoopEvent, type LoopState } from './loop'
 import { editEntity, queueCreate, queueDelete } from './outbox'
@@ -423,5 +424,130 @@ describe('answers too large to read (response_too_large)', () => {
     expect(stuck.queries.map(q => q.limit).at(-1)).toBe(1)
     expect(stuck.events.some(e => e.type === 'reply_too_large' && e.what === 'pull' && e.outcome === 'stuck')).toBe(true)
     expect(delay).toBeGreaterThan(0)
+  })
+
+  test('B5: the halves of a cut batch go out after a pull + rebuild, so a label another machine removed is not added back', async () => {
+    const w = fakes()
+    w.local(st => {
+      seedTask(st as never, { labels: ['a'] })
+      st.side.fields[`task:${TASK}`] = { title: 4, priority: 5, labels: 6 }
+      st.side.sets[`task:${TASK}`] = { labels: { a: 6 } }
+      editEntity(w.ctx, st as never, 'task', TASK, (t: any) => { t.labels = ['a', 'b'] }, { person: true }, T0)
+      seedSubtask(st as never, {}, 's-bbbbbbbb00')
+      queueCreate(w.ctx, st as never, 'subtask', 's-bbbbbbbb00', { person: true }, T0)
+    })
+    const by = { userId: 'usr_bru', machineId: 'mch_bru01', actor: { kind: 'person' as const } }
+    // another machine removed `b` (and left `a`) AFTER our edit: the field is newer than the op
+    const theirs: Entity = { kind: 'task', id: TASK, rev: 20, createdRev: 1, createdBy: by, fields: { labels: { v: ['a'], rev: 20, at: '2099-01-01T00:00:00.000Z', by, items: { a: 6 } } } }
+    w.script.ops.push(() => TOO_LARGE)
+    w.script.changes.push({ status: 200, body: { cursor: 20, more: false, entities: [theirs] } })
+    await w.loop.cycle()
+    const sent = w.posted.flatMap(r => r.ops).filter(o => o.kind === 'task' && o.sets?.labels)
+    expect(sent.length).toBe(2)
+    expect(sent[0]!.sets!.labels!.add).toEqual(['b']) // the batch that was cut still carried it
+    expect(sent[1]!.sets!.labels!.add ?? []).toEqual([]) // the resent half no longer does
+    expect(w.calls.slice(0, 4)).toEqual(['board', 'ops', 'changes', 'ops'])
+  })
+
+  test('limit and opsCap recover: they double back after clean rounds, up to the original', async () => {
+    const w = fakes()
+    six(w)
+    w.script.ops.push(() => TOO_LARGE, () => TOO_LARGE, () => TOO_LARGE) // 6 -> 3 -> 2 -> 1
+    await w.loop.cycle()
+    const sizes = w.posted.map(r => r.ops.length)
+    expect(sizes.slice(0, 4)).toEqual([6, 3, 2, 1])
+    expect(Math.max(...sizes.slice(4))).toBeGreaterThan(1) // the cap grew back once batches read cleanly
+    const p = fakes()
+    p.script.changes.push(TOO_LARGE, TOO_LARGE, TOO_LARGE, TOO_LARGE)
+    const page = (more: boolean): HttpReply<any> => ({ status: 200, body: { cursor: 1, more, entities: [] } })
+    p.script.changes.push(page(true), page(true), page(true), page(true), page(false))
+    await p.loop.cycle()
+    expect(p.queries.map(q => q.limit)).toEqual([200, 100, 50, 25, 12, 12, 24, 24, 48])
+  })
+
+  test('B4: a lone unreadable entity surfaces as a stuck event the host can show', async () => {
+    const w = fakes()
+    for (let i = 0; i < 12; i++) w.script.changes.push(TOO_LARGE)
+    await w.loop.cycle()
+    expect(w.events.filter(e => e.type === 'reply_too_large' && e.what === 'pull' && e.outcome === 'stuck')).toHaveLength(1)
+  })
+  test('M1: a pull that cannot complete (stuck) does not freeze the cut batch: the halving goes on, the good ops go out, only the bad one is parked', async () => {
+    const w = fakes()
+    six(w)
+    const BAD = 's-bbbbbbbb03'
+    for (let i = 0; i < 200; i++) w.script.ops.push(req => (req.ops.some(o => o.id === BAD) ? TOO_LARGE : dup(req)))
+    for (let i = 0; i < 400; i++) w.script.changes.push(TOO_LARGE) // the same entity is unreadable on the pull too
+    for (let c = 0; c < 5; c++) { await w.loop.cycle(); w.advance(3_600_000) }
+    const goodSent = new Set(w.posted.filter(r => !r.ops.some(o => o.id === BAD)).flatMap(r => r.ops.map(o => o.id)))
+    expect(goodSent.size).toBe(5)
+    expect(w.posted.map(r => r.ops.length).slice(0, 7)).toEqual([6, 3, 3, 2, 1, 1, 1])
+    expect(w.side().inflight).toBeUndefined()
+    expect(queued(w)).toEqual([])
+    expect(w.side().notSent.filter(n => n.reason === 'response_too_large').map(n => n.id)).toEqual([BAD])
+  })
+
+  test('B6: a too-large NON-2xx answer (a proxy 502) applied nothing: the batch is retried as it was and the add is not dropped', async () => {
+    const w = fakes()
+    w.local(st => {
+      seedTask(st as never, { labels: ['a'] })
+      st.side.fields[`task:${TASK}`] = { title: 4, priority: 5, labels: 6 }
+      st.side.sets[`task:${TASK}`] = { labels: { a: 6 } }
+      editEntity(w.ctx, st as never, 'task', TASK, (t: any) => { t.labels = ['a', 'b'] }, { person: true }, T0)
+      seedSubtask(st as never, {}, 's-bbbbbbbb00')
+      queueCreate(w.ctx, st as never, 'subtask', 's-bbbbbbbb00', { person: true }, T0)
+    })
+    const by = { userId: 'usr_bru', machineId: 'mch_bru01', actor: { kind: 'person' as const } }
+    const theirs: Entity = { kind: 'task', id: TASK, rev: 20, createdRev: 1, createdBy: by, fields: { labels: { v: ['a'], rev: 20, at: '2099-01-01T00:00:00.000Z', by, items: { a: 6 } } } }
+    w.script.ops.push(() => ({ status: 502, tooLarge: true }))
+    w.script.changes.push({ status: 200, body: { cursor: 20, more: false, entities: [theirs] } })
+    await w.loop.cycle()
+    expect(w.calls).not.toContain('changes') // no rebuild: nothing was applied
+    expect(w.side().inflight).toBeDefined() // retried later, same batch
+    w.advance(3_600_000)
+    await w.loop.cycle()
+    expect(w.posted[1]!.batchId).toBe(w.posted[0]!.batchId)
+    expect(w.posted[1]!.ops.some(o => o.kind === 'task' && o.sets?.labels?.add?.includes('b'))).toBe(true)
+  })
+
+  // the real path: the transport THROWS a CappedBodyError that carries the HTTP status (not a pre-built `tooLarge` reply)
+  const capped = (status: number) => () => { throw new CappedBodyError('response_too_large', status) }
+
+  test('B6 (real path): a CappedBodyError carrying HTTP 502 is retried as it was, with no pull or rebuild and the add kept', async () => {
+    const w = fakes()
+    w.local(st => {
+      seedTask(st as never, { labels: ['a'] })
+      st.side.fields[`task:${TASK}`] = { title: 4, priority: 5, labels: 6 }
+      st.side.sets[`task:${TASK}`] = { labels: { a: 6 } }
+      editEntity(w.ctx, st as never, 'task', TASK, (t: any) => { t.labels = ['a', 'b'] }, { person: true }, T0)
+      seedSubtask(st as never, {}, 's-bbbbbbbb00')
+      queueCreate(w.ctx, st as never, 'subtask', 's-bbbbbbbb00', { person: true }, T0)
+    })
+    w.script.ops.push(capped(502) as never)
+    await w.loop.cycle()
+    expect(w.calls).not.toContain('changes')
+    w.advance(3_600_000)
+    await w.loop.cycle()
+    expect(w.posted[1]!.batchId).toBe(w.posted[0]!.batchId)
+    expect(w.posted[1]!.ops.length).toBe(w.posted[0]!.ops.length)
+    expect(w.posted[1]!.ops.some(o => o.kind === 'task' && o.sets?.labels?.add?.includes('b'))).toBe(true)
+  })
+
+  test('B6 (real path): a CappedBodyError carrying HTTP 200 still takes the applied path (pull, rebuild, halve)', async () => {
+    const w = fakes()
+    six(w)
+    w.script.ops.push(capped(200) as never)
+    await w.loop.cycle()
+    expect(w.calls).toContain('changes')
+    expect(w.posted.map(r => r.ops.length).slice(0, 2)).toEqual([6, 3])
+  })
+
+  test('B6 (real path): every POST a huge 502 means one POST per cycle (backoff), never a hot loop, and nothing is dropped', async () => {
+    const w = fakes()
+    six(w)
+    for (let i = 0; i < 100; i++) w.script.ops.push(capped(502) as never)
+    for (let c = 0; c < 4; c++) { await w.loop.cycle(); w.advance(3_600_000) }
+    expect(w.calls.filter(c => c === 'ops').length).toBe(4)
+    expect(w.side().notSent.length).toBe(0)
+    expect(w.side().inflight?.ops.length).toBe(6)
   })
 })

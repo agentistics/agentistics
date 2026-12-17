@@ -40,6 +40,25 @@ export interface ProtectorIo {
   which(cmd: string): Promise<string | null>
 }
 
+/**
+ * Optional naming for the entry a protector keeps in the OS keystore, so a second, separate key can live beside the
+ * vault's own without sharing its entry. Absent = the vault's own names, byte for byte. Both fields are checked
+ * (`namingOf`) because they reach an argv or a `security -i` command line.
+ */
+export interface ProtectorNaming {
+  /** Keystore service / DPAPI entropy prefix / systemd credential name prefix: `[a-z0-9-]`, starting alphanumeric. */
+  service?: string
+  /** The human label the keystore shows for the entry: printable, no quotes or backslashes. */
+  label?: string
+}
+export function namingOf(n: ProtectorNaming | undefined, defaults: { service: string; label: string }): { service: string; label: string } {
+  const service = n?.service ?? defaults.service
+  const label = n?.label ?? defaults.label
+  if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(service)) throw new Error('invalid protector service name')
+  if (!/^[^"\\\x00-\x1f]{1,64}$/.test(label)) throw new Error('invalid protector label')
+  return { service, label }
+}
+
 /** One wrapper as recorded in `vault.json`. `params` never holds the DEK or anything derived from it
  *  that would open it: a Keychain/libsecret entry lives in the OS store, a DPAPI or TPM blob lives in
  *  its own file, and the passphrase wrapper's file holds a scrypt-wrapped key. */

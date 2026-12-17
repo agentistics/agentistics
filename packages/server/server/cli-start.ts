@@ -46,7 +46,7 @@ import type { CodeStartLaunch } from './code-launch'
 import { homedir, platform } from 'node:os'
 import { accountHome } from './account-home'
 import {
-  followFleet, HARNESS_ORDER, repoShortName, sendNowDelivered,
+  followFleet, HARNESS_ORDER, promptOriginField, promptOriginOf, repoShortName, sendNowDelivered,
   type ConversationLinkReason, type HarnessId, type KillEndReason,
   CANONICAL_MODES, type CanonicalMode, CANONICAL_MODE_TEXT, canonicalOfTuiMode,
   hasRolePrefix, withAgentisticsRequest,
@@ -2034,8 +2034,10 @@ async function spawnRow(a: {
   /** PLAN.ACCOUNTS D3: the account this session runs on, stamped once (immutable). */
   accountId?: string
   bornLink: Partial<ManagedSession> | null | undefined
+  /** Who wrote the first prompt when a verified session did (`promptOrigin.ts`). */
+  promptOrigin?: import('@agentistics/core').PromptOrigin | undefined
 }): Promise<ManagedSession> {
-  const { id, spawnedAt, req, model, effort, bornLink, pendingContext, away, accountId } = a
+  const { id, spawnedAt, req, model, effort, bornLink, pendingContext, away, accountId, promptOrigin } = a
   return {
     id,
     harness: req.harness,
@@ -2059,6 +2061,7 @@ async function spawnRow(a: {
     ...(req.parentSessionId ? { parentSessionId: req.parentSessionId } : {}),
     ...(req.parentConversationId ? { parentConversationId: req.parentConversationId } : {}),
     ...(pendingContext ? { pendingContext } : {}),
+    ...promptOriginField(promptOrigin),
     // Resolved by the caller; `false` drops an `away` the replaced row carried (an explicit off).
     ...(away === true ? { away: true } : {}),
     ...(away === false ? { away: undefined } : {}),
@@ -2407,7 +2410,7 @@ export async function spawnManaged(req: {
     ...req, ...(mode ? { mode } : {}),
     ...(parentLink.parentSessionId ? { parentSessionId: parentLink.parentSessionId } : {}),
     ...(parentLink.parentConversationId ? { parentConversationId: parentLink.parentConversationId } : {}),
-  }, model, effort, bornLink, pendingContext: pendingContextFor(planned.plan, ctx), away, ...(accountId ? { accountId } : {}) }), bornRole, req.bookPassage === true), req.inherit && req.inherit.id !== id ? req.inherit.id : undefined))
+  }, model, effort, bornLink, pendingContext: pendingContextFor(planned.plan, ctx), away, ...(accountId ? { accountId } : {}), promptOrigin: req.resumeId ? undefined /* a reopen marks nothing new: the replaced row's origin arrives through inheritedIdentity */ : promptOriginOf({ prompt: req.prompt, parentSessionId: req.parentSessionId, verified: req.parentVerified === true, handoff: req.handoff }) }), bornRole, req.bookPassage === true), req.inherit && req.inherit.id !== id ? req.inherit.id : undefined))
   // A worker must be filed before its process can receive the first prompt.
   if (req.contextTaskId) {
     const { configureSpawn } = await import('./sessions/spawn-configuration')

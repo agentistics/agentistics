@@ -10,7 +10,7 @@ test('Codex effort follows the verified config key on fresh spawn and fallback r
 })
 
 test('Codex without effort retains the exact terminal argv', () => {
-  expect(planSpawn({ harness: 'codex', cwd: '/tmp', prompt: 'hello' }, { codexNoDaemon: true })).toEqual({ ok: true, plan: { argv: ['codex', '--no-daemon', 'hello'], initialPrompt: { mode: 'submit' } } })
+  expect(planSpawn({ harness: 'codex', cwd: '/tmp', prompt: 'hello' }, { codexNoDaemon: true })).toEqual({ ok: true, plan: { argv: ['codex', '--no-daemon', '--', 'hello'], initialPrompt: { mode: 'submit' } } })
 })
 
 test('older Codex preserves model and effort on fresh spawn and resume without --no-daemon', () => {

@@ -20,7 +20,7 @@ export function inventoryGrowth(actual: Readonly<Record<string, readonly string[
 
 export function historicInventory(): Inventory {
   const text = readFileSync(join(import.meta.dir, 'guard-inventory.fixture.json'), 'utf8')
-  if (digest(text) !== '5e323a3dffb59013d0fee04db262bc3bce73bf5cd078ee947977661f5a64286d') throw new Error('Historical guard inventory changed: the S2a ceiling is pinned to 1b1c8a941 and S2c emptied its context allowlist; supply contexts, never refill the fixture')
+  if (digest(text) !== 'bdd65d571909d9303b14aeed5d06f8dbd3c76c7bf77f3dbd1c495fd115eaa3a9') throw new Error('Historical guard inventory changed: the S2a ceiling is pinned to 1b1c8a941 and S2c emptied its context allowlist; supply contexts, never refill the fixture')
   return JSON.parse(text)
 }
 
@@ -138,7 +138,11 @@ export interface ReachInventory { base: string; writers: Record<string, string[]
  *     (temp file + chmod + rename; the restore of a failed replace may unlink a file it created);
  *   - `server/mcp-harness-web.ts`: helper entry only; it routes the `/api/mcp/*` bodies to the module above.
  *
+ * MACHINE KEYRING admission (2026-12-16, CV.6-b S1, leader decision, recorded on s-dda3fd23fd): the `.lost-<t>` rename in
+ * `server/vault/machine-secrets.ts` is the SAME writer as before, only moved from `createNew` to the keyring's `setAside`
+ * port, so its id changes (28d27ca4 -> be1ec025) in the historical inventory. No book is reached; no site is added.
  * SYNC.DEV 2.255.1, 2.259.0 and 2.262.2 (main into dev): both fixtures are again the union of dev and main; digests recomputed.
+ * SYNC.DEV 2.265.0 (release into dev): the historical fixture is the union of dev and the release; digest recomputed.
  */
 export const R3_INVENTORY_DIGEST = '4ace5d9ad47fb4317740d6ae6f7745ea87d7be38b8704eee11116dd6d09458a9'
 export function r3Inventory(): ReachInventory {

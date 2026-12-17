@@ -60,7 +60,7 @@ import { TypedModel } from './ModelSelect'
 import { approvalIdentity } from '../../lib/approvalQuestion'
 import { dialogAnswersToRetire } from '../../lib/dialogAnswerEcho'
 import { ChatBubble, type ChatTurn } from './ChatBubble'
-import { noticeReactions } from '../../lib/systemEvent'
+import { noticeReactions, promptOriginTurn } from '../../lib/systemEvent'
 import { ReasoningRow, useReasoningClock } from './ReasoningRow'
 import { enterSends } from '../../lib/composerEnter'
 import { WorkingNote } from './WorkingNote'
@@ -2334,6 +2334,7 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
   // A reaction to a notice from another session is not an answer to the person: it is read inside the notice's
   // own card (owner, 03/12), so in the flow those turns are blank — no bubble, no activity line.
   const noticeReplies = useMemo(() => noticeReactions(turns), [turns])
+  const promptOriginAt = useMemo(() => promptOriginTurn(session.promptOrigin, turns), [session.promptOrigin, turns])
   const inNotice = useMemo(() => new Set([...noticeReplies.values()].flat()), [noticeReplies])
   const flowTurns = useMemo(() => (inNotice.size === 0 ? turns : turns.map((t, i): ChatTurn => (inNotice.has(i) ? { role: 'assistant', text: '' } : t))), [turns, inNotice])
   const activityItems: ChatItem<ChatTurn>[] = useMemo(
@@ -2365,6 +2366,7 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
             <Fragment key={i}>
             {(placedAttention.before.get(i) ?? []).map((m, k) => <AttentionMarkLine key={`am-${i}-${k}`} mark={m} pt={pt} />)}
             {inNotice.has(i) ? null : <ChatBubble
+              {...(promptOriginAt?.index === i ? { promptEvent: promptOriginAt.event } : {})}
               turn={t}
               {...(noticeReplies.has(i) ? { reaction: <NoticeReaction turns={noticeReplies.get(i)!.map(j => turns[j]!)} grouped={chatActivityOn} sessionId={session.id} cwd={session.cwd} lang={lang} harness={session.harness} /> } : {})}
               sessionId={session.id}
