@@ -6,7 +6,7 @@
 import type { ReactNode } from 'react'
 import { Navigate, Route, useLocation } from 'react-router-dom'
 import { cloudSlot } from '../lib/cloudSlot'
-import { CloudAsideBlock } from './cloud/CloudChrome'
+import { CloudAsideBlock } from './cloud/launchGated'
 
 /** The aside foot's last block: the host's when it provides one, the app's own otherwise. */
 export function AsideFootBlock({ lang, collapsed }: { lang: 'pt' | 'en'; collapsed: boolean }) {

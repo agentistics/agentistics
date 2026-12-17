@@ -1,5 +1,6 @@
 import React, { lazy, Suspense, useState } from 'react'
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom'
+import { cloudLaunched } from './lib/cloudLaunch'
 import { legacyVaultTarget } from './pages/vault/vaultTabs'
 import AppLayout from './App'
 import { CenteredLoader } from './components/CenteredLoader'
@@ -138,7 +139,7 @@ export default function AppRouter() {
             <Route path="sessions" element={<Suspense fallback={<PageFallback />}><SessionsSettings /></Suspense>} />
             <Route path="data-sources" element={<Suspense fallback={<PageFallback />}><DataSourcesSettings /></Suspense>} />
             <Route path="backup" element={<Suspense fallback={<PageFallback />}><BackupSettings /></Suspense>} />
-            <Route path="cloud" element={<Suspense fallback={<PageFallback />}><CloudSettings /></Suspense>} />
+            <Route path="cloud" element={cloudLaunched() ? <Suspense fallback={<PageFallback />}><CloudSettings /></Suspense> : <Navigate to="/settings/preferences" replace />} />
             <Route path="harnesses" element={<Suspense fallback={<PageFallback />}><HarnessesSettings /></Suspense>} />
             <Route path="pricing" element={<Suspense fallback={<PageFallback />}><PricingSettings /></Suspense>} />
             <Route path="billing" element={<Suspense fallback={<PageFallback />}><BillingSettings /></Suspense>} />

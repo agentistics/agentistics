@@ -1,10 +1,20 @@
-import { test, expect } from 'bun:test'
+import { test, expect, beforeEach, afterEach } from 'bun:test'
 import { visibleSettingsSections, SETTINGS_SECTIONS } from './settingsSections'
+import { setCloudLaunchedForTests } from './cloudLaunch'
+
+beforeEach(() => setCloudLaunchedForTests(false))
+afterEach(() => setCloudLaunchedForTests(null))
 
 const ids = (v: Parameters<typeof visibleSettingsSections>[0]) => visibleSettingsSections(v).map(s => s.id)
 
 test('default viewer: the personal sections, no providers/memory until the native runtime is known', () => {
-  expect(ids({})).toEqual(['preferences', 'accessibility', 'notifications', 'sessions', 'data-sources', 'backup', 'cloud', 'harnesses', 'pricing', 'install', 'whatsnew', 'chat', 'browser'])
+  expect(ids({})).toEqual(['preferences', 'accessibility', 'notifications', 'sessions', 'data-sources', 'backup', 'harnesses', 'pricing', 'install', 'whatsnew', 'chat', 'browser'])
+})
+
+test('Settings → Cloud is hidden until the Cloud launches, and shown after', () => {
+  expect(ids({})).not.toContain('cloud')
+  setCloudLaunchedForTests(true)
+  try { expect(ids({})).toContain('cloud') } finally { setCloudLaunchedForTests(null) }
 })
 
 test('every section is personal', () => {
