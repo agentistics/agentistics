@@ -343,6 +343,29 @@ the host or from the engine through `host.audit` — is one line in `~/.agentist
 
 ### The Cloud connection on the machine key — the accepted limits
 
+The operating system's keychain protects the Cloud connection independently of the personal vault.
+Without a usable system protector, the connection stays sealed by the vault key. Names from the
+organization and workspace are metadata: `/places` and `remote-names` can list them while the
+personal vault is locked when the OS-protected connection opens.
+
+| Cloud machine key | Names while the personal vault is locked | Names while unlocked |
+| --- | --- | --- |
+| `os` | `cloud` | `cloud` |
+| `none` (vault-sealed fallback) | `locked` | `cloud` |
+| `unavailable` or `denied` | `keyring-waiting` | `keyring-waiting` |
+| `lost` | `reconnect` | `reconnect` |
+
+These states describe a paired connection; an absent credential remains `unpaired`. A verified
+legacy copy may still answer before migration confirmation; while the migration is pending, a
+connection still sealed by the vault answers `locked` when the vault is locked, whatever the key's
+state (`unavailable`, `denied` and `lost` keep their own answers). Reads never create or replace a
+machine key, and protector diagnostics do not enter the response. A remote-only grant can be
+registered while locked using its Cloud grant id; that id still binds its use to the machine and
+session in the Cloud. Any personal item or group keeps the vault unlock and personal gesture gate,
+including when it is requested together with remote keys. A lock during registration still
+interrupts a grant awaiting the Cloud's names; retrying a remote-only registration while locked
+works when the OS-protected connection opens.
+
 The Cloud identity, credential and audit queue move from the vault key to the Cloud machine key
 (`vault/cloud-machine-migrate.ts`). The vault copy (`cloud-*.sealed`) is kept until a later start
 confirms the machine copy, and a vault copy written AFTER the machine copy (an older agentop that

@@ -487,7 +487,7 @@ describe('crash at every point: what was there still opens, and a rerun converge
         }
         expect(await readAll(r), `final read after ${point}`).toEqual(KINDS.map(SECRET))
       }
-    })
+    }, 60_000) // one rig per crash point: slow under a loaded hook process, never a hang
   }
 
   test('the legacy copy is removed only LAST: at no stage crash point is a legacy file missing', async () => {

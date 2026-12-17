@@ -189,6 +189,6 @@ export interface RemoteName { id: string; place: 'org' | 'ws'; name: string; ref
  * The remote half of the grant picker. `unpaired` (no Cloud) and `no-access` (the person lost use) are an empty
  * list, not an error; `unavailable` says the Cloud could not be read (the personal half still works).
  */
-export const listRemoteNames = () => vaultGet<{ state: 'cloud' | 'unpaired' | 'no-access' | 'unavailable'; keys: RemoteName[]; sentence?: string }>(`${P}/remote-names`)
+export const listRemoteNames = () => vaultGet<{ state: 'cloud' | 'unpaired' | 'no-access' | 'unavailable' | 'locked' | 'keyring-waiting' | 'reconnect'; keys: RemoteName[]; sentence?: string }>(`${P}/remote-names`)
 /** Metadata only: current in-memory grants, never credential values. */
 export const listGrantRecords = () => vaultGet<{ grants: GrantRecord[] }>(`${P}/grants`)

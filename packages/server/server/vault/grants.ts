@@ -39,7 +39,8 @@ import { readRegistry } from '../sessions/registry'
 import { onCredentialChange } from '../cloud/identity'
 import { readCappedJson } from '../cloud/capped-body'
 import { AuditOutbox, bareRef, type AuditSeam, type Refusal } from '../cloud/audit-outbox'
-import { onVaultLock, runDir, vaultAudit, vaultConfirmEachUse } from './service'
+import { onVaultLock, runDir, vaultAudit, vaultConfirmEachUse, vaultIsOpen } from './service'
+import type { CloudMachineKey } from './cloud-machine-key'
 import { grantMarkerName } from './hook-rewrite'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -237,6 +238,9 @@ export async function grantSession(sessionId: string, itemIds: readonly string[]
   const wanted = remoteKeyIds.length > 0
   // Refused before it counts: a request that is no request must not supersede a good one in flight.
   if (wanted && (cloudGrantId === null || !CLOUD_GRANT_ID.test(cloudGrantId))) return { ok: false, code: 'remote-grant-required' }
+  // The Cloud's step-up covers ONLY the remote half. A personal item OR group still needs the open vault
+  // and the personal gate's gesture, even when its metadata cannot be read while locked.
+  if ((itemIds.length > 0 || groupIds.length > 0) && !vaultIsOpen()) return { ok: false, code: 'grant-interrupted' }
   const grantId = wanted ? cloudGrantId : null
   const seq = (_grantSeq.get(sessionId) ?? 0) + 1
   _grantSeq.set(sessionId, seq)
@@ -274,11 +278,12 @@ async function grantSessionIn(sessionId: string, seq: number, itemIds: readonly 
   const epoch = _epoch, revoked = _revocations.get(sessionId) ?? 0, signIn = _remoteGenAll
   const wanted = grantId !== null
   const refuse = <F extends GrantFail>(f: F): F => f
-  const live = (await listItems()).filter(m => !m.deletedAt)
+  const personalWanted = itemIds.length > 0 || groupIds.length > 0
+  const live = personalWanted ? (await listItems()).filter(m => !m.deletedAt) : []
   const chosen = live.filter(m => itemIds.includes(m.id) || (m.groupId !== null && groupIds.includes(m.groupId)))
   if (itemIds.some(id => !live.find(m => m.id === id))) return refuse({ ok: false, code: 'not-found' })
   const remote: RemoteGrantRef[] = []
-  let fromCloud = false // the remote half was read from the Cloud in THIS call (the network await below)
+  let fromCloud = false // the remote half was read from the Cloud in THIS call
   // B7 (M.3): the remote half this session ALREADY holds, carried as it is — same keys, same Cloud grant id — under
   // a personal grant that did not mention it. Not looked up again: a Cloud that cannot be read right now must not
   // turn a personal-only grant into a failure, and the Cloud already bound these keys to this grant.
@@ -288,6 +293,7 @@ async function grantSessionIn(sessionId: string, seq: number, itemIds: readonly 
     const names = await vaultCloud().names()
     if (!names.ok) return refuse({ ok: false, code: 'remote-unavailable' })
     if (names.state === 'locked') return refuse({ ok: false, code: 'remote-locked' })
+    if (names.state === 'keyring-waiting' || names.state === 'reconnect') return refuse({ ok: false, code: 'remote-unavailable' })
     for (const id of new Set(remoteKeyIds)) {
       const k = names.keys.find(x => x.id === id)
       if (!k) return refuse({ ok: false, code: 'not-found' })
@@ -296,7 +302,7 @@ async function grantSessionIn(sessionId: string, seq: number, itemIds: readonly 
     remote.sort((a, b) => (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0)) // ordinal: the same order in every locale
   }
   const superseded = () => _grantSeq.get(sessionId) !== seq
-  const interrupted = () => ((chosen.length > 0 || fromCloud) && _epoch !== epoch) || (_revocations.get(sessionId) ?? 0) !== revoked || (wanted && _remoteGenAll !== signIn)
+  const interrupted = () => ((personalWanted || fromCloud) && _epoch !== epoch) || (_revocations.get(sessionId) ?? 0) !== revoked || (wanted && _remoteGenAll !== signIn)
   if (superseded()) return refuse({ ok: false, code: 'grant-superseded' })
   if (interrupted()) return refuse({ ok: false, code: 'grant-interrupted' })
   if (chosen.length === 0 && remote.length === 0) return refuse({ ok: false, code: 'grant-empty' })
@@ -927,10 +933,8 @@ export const VAULT_USE_PATH = PATHS.vaultUse
 export const vaultGrantEndPath = (grantId: string) => PATHS.vaultGrantEnd.replace('{grantId}', grantId)
 
 export type VaultNamesResult =
-  // `locked` (COFRE.M3 r3): the pairing credential is SEALED by the personal vault, so with it locked this machine
-  // cannot read it, cannot sign for the Cloud and asks the Cloud nothing. Not an error and not "unpaired": the
-  // person is (or may be) logged in and must unlock to see the organization and workspace keys on THIS computer.
-  | { ok: true; state: 'cloud' | 'unpaired' | 'no-access' | 'locked'; keys: RemoteVaultName[]; cloudUrl?: string }
+  // `locked` is the vault-sealed fallback only. A temporarily refused OS keychain waits; a lost one reconnects.
+  | { ok: true; state: 'cloud' | 'unpaired' | 'no-access' | 'locked' | 'keyring-waiting' | 'reconnect'; keys: RemoteVaultName[]; cloudUrl?: string }
   | { ok: false; code: 'names-unavailable' }
 /**
  * One `POST /v1/vault/use`, opened. `revoked` (410), `not-found` (404) and `grant-ended` (403 `grant_ended`) are
@@ -979,7 +983,7 @@ export function useRefusalOf(status: number, error?: unknown): VaultUseRefusal {
 }
 
 /** The real client: the machine's own DPoP-bound pairing (cloud/client.ts); the workspace is the pairing's. */
-export function machineVaultCloud(deps: { fetch?: (req: Request) => Promise<Response>; now?: () => number; store?: import('../cloud/identity').SealedStore } = {}): VaultCloudClient {
+export function machineVaultCloud(deps: { fetch?: (req: Request) => Promise<Response>; now?: () => number; store?: import('../cloud/identity').SealedStore; machineKey?: () => CloudMachineKey } = {}): VaultCloudClient {
   const now = deps.now ?? (() => Date.now())
   type Client = InstanceType<typeof import('../cloud/client').MachineClient>
   let cached: { key: string; client: Client } | null = null
@@ -1000,8 +1004,17 @@ export function machineVaultCloud(deps: { fetch?: (req: Request) => Promise<Resp
     async names() {
       let p
       try { p = await paired() } catch (e) {
-        // A credential file that exists but the locked vault cannot open: say so, and make no Cloud call.
-        if (e instanceof VaultRefusalError && (e.code === 'locked' || e.code === 'auto-locked' || e.code === 'presence-required')) return { ok: true, state: 'locked', keys: [] }
+        // Classify only a refused credential read: a successful pre-confirmation legacy fallback still works.
+        // `look` never creates/replaces a key, and only closed states leave this boundary (no protector diagnostics).
+        if (e instanceof VaultRefusalError) {
+          const mk = deps.machineKey?.() ?? (await import('./machine-secrets-host')).cloudMachineKey()
+          const { state } = await mk.look()
+          if (state === 'unavailable' || state === 'denied') return { ok: true, state: 'keyring-waiting', keys: [] }
+          if (state === 'lost' || e.code === 'wrong-machine' || e.code === 'protector-lost') return { ok: true, state: 'reconnect', keys: [] }
+          // Whatever the key's state, a credential only the locked vault can open (fallback D, a pending migration
+          // or a newer legacy copy) is answered by unlocking: `locked`, after the key's own failures are ruled out.
+          if (e.code === 'locked' || e.code === 'auto-locked' || e.code === 'presence-required') return { ok: true, state: 'locked', keys: [] }
+        }
         return { ok: false, code: 'names-unavailable' }
       }
       if (!p) return { ok: true, state: 'unpaired', keys: [] }

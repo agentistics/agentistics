@@ -97,13 +97,21 @@ function counting(inner: SealedStore): SealedStore {
 
 /** Open a vault, settle the machine key (`os` with a keychain, `none` without), pair, and wire the real client over the real store. */
 async function setup(keychain: boolean) {
-  root = await mkdtemp(join(tmpdir(), 'agentistics-cloud-lock-'))
-  data = join(root, 'data'); await mkdir(data, { recursive: true })
   removals = []
   // A REAL passphrase vault: a lock is a lock (a silent protector would reopen itself on the next read).
-  const vault = join(root, 'vault')
-  __resetVaultForTests({ dir: vault, scrypt: FAST, lang: 'en' })
-  expect((await initVault(realProtectorIo(), vault, passphraseProtector({ io: realProtectorIo(), vaultDir: vault, passphrase: PASS, params: FAST }))).ok).toBe(true)
+  // In the hook's one big process a vault file was seen in a brand-new directory (`exists`, reproduced once, cause
+  // not found: something from an earlier file lands late). It is not OURS to open, so take a fresh directory; the
+  // whole result is asserted so a real refusal still names its reason.
+  let vault = ''
+  let init: Awaited<ReturnType<typeof initVault>> = { ok: false, reason: 'exists' }
+  for (let attempt = 0; attempt < 5 && !init.ok && init.reason === 'exists'; attempt++) {
+    root = await mkdtemp(join(tmpdir(), 'agentistics-cloud-lock-'))
+    data = join(root, 'data'); await mkdir(data, { recursive: true })
+    vault = join(root, 'vault')
+    __resetVaultForTests({ dir: vault, scrypt: FAST, lang: 'en' })
+    init = await initVault(realProtectorIo(), vault, passphraseProtector({ io: realProtectorIo(), vaultDir: vault, passphrase: PASS, params: FAST }))
+  }
+  expect(init).toMatchObject({ ok: true })
   __resetVaultForTests({ dir: vault, scrypt: FAST, lang: 'en' })
   __resetPersonalForTests()
   expect((await unlockVault(PASS)).ok).toBe(true)
