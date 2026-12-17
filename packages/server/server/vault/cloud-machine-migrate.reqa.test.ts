@@ -3,7 +3,7 @@
  * Written AS THE IDEAL by the QA; R1–R3 are tightened here to the behaviour r3 ships (the reversal SUCCEEDS and the newer
  * pairing is what stays), and Q2d waits a tick so the replayed copy is sealed strictly before the store's write.
  */
-import { describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, test } from 'bun:test'
 import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -78,6 +78,13 @@ async function rig() {
 type Rig = Awaited<ReturnType<typeof rig>>
 const read = async (r: Rig, k: string) => dec(await r.store.read(cloudSealedName(k as 'credential'), `cloud-${k}`))
 const tryRead = async (r: Rig, k: string) => { try { return await read(r, k) } catch (e) { return `refused:${(e as { code?: string }).code}` } }
+
+// Process-global state, one CI process for every file: leave a fresh, empty vault directory (never this file's locked
+// passphrase vault, which makes the next file's `ensureVaultOpen()` read `locked`) and no armed crash point.
+afterAll(async () => {
+  __resetCloudMkForTests()
+  __resetVaultForTests({ dir: join(await mkdtemp(join(tmpdir(), 'qa-s4-reqa-done-')), 'vault') })
+})
 
 describe('QA S4 r2 — A1 re-run', () => {
   test('Q1 staged → older binary re-pairs → restart: confirmation refuses, read answers the NEWER, the pass re-stages, then confirms', async () => {

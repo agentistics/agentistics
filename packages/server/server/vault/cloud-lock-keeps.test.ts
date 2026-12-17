@@ -10,7 +10,7 @@
  * Real pieces: the vault (memory protector), `cloudSealedStore` over a REAL keyring on a fake OS protector, the real
  * `machineVaultCloud` client, real HPKE deliveries. Faked: the Cloud at the network edge, and the OS keychain.
  */
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdir, mkdtemp, readdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -133,6 +133,9 @@ async function setup(keychain: boolean) {
 
 beforeEach(() => { removals = [] })
 afterEach(() => { __resetGrantsForTests(); __setVaultCloudForTests(null); mk?.dispose() })
+// The service is process-global and CI runs every file in one process: leave it on a fresh, empty vault directory, never on
+// this file's LOCKED passphrase vault — the next file's `ensureVaultOpen()` would read `locked` and refuse to seal.
+afterAll(async () => { __resetVaultForTests({ dir: join(await mkdtemp(join(tmpdir(), 'agentistics-cloud-lock-done-')), 'vault') }) })
 
 describe('machine key `os`: a lock does not cut the Cloud', () => {
   test('after a user lock, `names` and `use` of a live grant still answer, over the SAME client (no new token)', async () => {

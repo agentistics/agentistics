@@ -4,7 +4,7 @@
  *
  * The vault is a REAL passphrase vault, the machine key a REAL keyring on a fake OS protector (no keychain is ever probed).
  */
-import { describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { chmod, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
@@ -90,6 +90,13 @@ const snapshot = (...dirs: string[]) => dirs.map(d => listing(d).map(n => { try 
 const auditLines = (r: Rig) => (existsSync(join(r.vault, 'audit.jsonl')) ? readFileSync(join(r.vault, 'audit.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l) as Record<string, unknown>) : []).filter(l => String(l.type).startsWith('cloud.mk-'))
 const readAll = async (r: Rig) => Promise.all(KINDS.map(async k => dec(await r.store.read(cloudSealedName(k), `cloud-${k}`))))
 const SETTLED = ['cloud-identity.machine.sealed', 'cloud-credential.machine.sealed', 'cloud-audit.machine.sealed']
+
+// Process-global state, one CI process for every file: leave a fresh, empty vault directory (never this file's locked
+// passphrase vault, which makes the next file's `ensureVaultOpen()` read `locked`) and no armed crash point.
+afterAll(async () => {
+  __resetCloudMkForTests()
+  __resetVaultForTests({ dir: join(await mkdtemp(join(tmpdir(), 'cloud-mk-migrate-done-')), 'vault') })
+})
 
 describe('the pass', () => {
   test('stages every kind under the machine key, keeps the legacy copy, journals and audits once', async () => {

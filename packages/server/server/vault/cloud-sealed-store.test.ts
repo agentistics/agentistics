@@ -7,7 +7,7 @@
  * for reads, and the writes that follow from it. The vault is a REAL passphrase vault (unlocked / locked on demand), the
  * machine key a REAL keyring on a fake OS protector with a scripted behaviour.
  */
-import { describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, test } from 'bun:test'
 import { existsSync } from 'node:fs'
 import { chmod, mkdir, mkdtemp, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -97,6 +97,10 @@ async function place(r: Rig, kind: 'identity' | 'credential' | 'audit', what: 'l
 const names = async (r: Rig) => (await readdir(r.data)).filter(n => !n.endsWith('.fixture')).sort()
 
 const STATES: MkState[] = ['os', 'none', 'unavailable', 'denied']
+
+// The service is process-global and CI runs every file in one process: leave it on a fresh, empty vault directory, never on
+// this file's passphrase vault — the next file's `ensureVaultOpen()` would read `locked` and refuse to seal.
+afterAll(async () => { __resetVaultForTests({ dir: join(await mkdtemp(join(tmpdir(), 'cloud-sealed-store-done-')), 'vault') }) })
 
 describe('read — the matrix {machine key} × {vault} × {files}', () => {
   for (const state of STATES) for (const vault of ['open', 'locked'] as const) for (const files of ['legacy', 'new', 'both'] as const) {
