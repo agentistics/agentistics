@@ -20,7 +20,7 @@ import { HARNESS_LABELS } from '../lib/harness'
 import { HarnessMark } from './sessions/HarnessMark'
 import {
   currentUsedPct, forecastPhrase, LIMIT_WARN, limitTone, resetPhrase, ringResetPhrase, shortWhen, SOURCE_LABEL, stalePhrase,
-  updatedPhrase, warnForecast, windowLabel, windowShort, fmtWhen, limitLevel, limitLevelWord, subscriptionName, subscriptionRows, type RegisteredPlan,
+  updatedPhrase, warnForecast, windowLabel, windowShort, fmtWhen, limitLevel, limitLevelWord, subscriptionName, accountTitle, planSubline, subscriptionRows, type RegisteredPlan,
 } from '../lib/planLimits'
 import { ToggleSwitch } from './ToggleSwitch'
 import { useApiUsage } from '../lib/apiUsage'
@@ -124,14 +124,14 @@ export function PlanUsageRowCells({ harness, name, plan, limits: reading, now, l
   return <>
     <HarnessMark harness={harness} size={20} />
     <div style={{ minWidth: 0 }}>
-      <b style={{ ...text, fontSize: 13 }}>{name}</b>
+      <b data-plan-row-name style={{ display: 'block', overflowWrap: 'anywhere', fontSize: 13, color: 'var(--text-primary)' }}>{name}</b>
       {wrap
         ? <>
           <span style={{ ...text, fontSize: 11.5, color: 'var(--text-tertiary)' }}>{plan ?? (lang === 'pt' ? 'plano não registrado' : 'plan not registered')}</span>
           {tag && <span style={{ display: 'flex', marginTop: 2 }}>{tag}</span>}
           {!limits && <span style={{ ...text, fontSize: 11.5, color: 'var(--text-secondary)' }}>{waiting}</span>}
         </>
-        : <span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>{tag}<span style={{ ...text, minWidth: 0, fontSize: 11.5, color: 'var(--text-tertiary)' }}>{plan ?? (lang === 'pt' ? 'plano não registrado' : 'plan not registered')}</span></span>}
+        : <span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>{tag}<span data-plan-row-plan style={{ display: 'block', overflowWrap: 'anywhere', minWidth: 0, fontSize: 11.5, color: 'var(--text-tertiary)' }}>{plan ?? (lang === 'pt' ? 'plano não registrado' : 'plan not registered')}</span></span>}
       {note && <span style={{ display: 'block', fontSize: 11.5, color: 'var(--text-secondary)', overflowWrap: 'anywhere' }}>{note}</span>}
       {limits && <Unmeasured limits={limits} lang={lang} />}
     </div>
@@ -157,10 +157,10 @@ export function PlanUsageSummary({ limits, registered = [], accountLabels, now, 
     {sectioned && <SectionTitle>{accountsSectionTitle(lang)}</SectionTitle>}
     {rows.map((row, i) => {
       const control = agentUse?.(row.harness, row.account)
-      const who = subscriptionName(row.harness, row.accountLabel)
+      const who = accountTitle(row.harness, row.accountLabel)
       return <div key={`${row.harness}:${i}`} data-plan-scroll-item style={{ borderTop: '1px solid var(--border)', padding: '8px 4px' }}>
         <div data-plan-row={row.harness} style={PLAN_ROW_GRID}>
-          <PlanUsageRowCells compact harness={row.harness} name={who} plan={row.plan} limits={row.limits} now={now} lang={lang} loginBroken={control?.loginBroken === true} />
+          <PlanUsageRowCells compact harness={row.harness} name={who} plan={planSubline(row.harness, row.plan)} limits={row.limits} now={now} lang={lang} loginBroken={control?.loginBroken === true} />
         </div>
         {!control && agentUse && agentUse.loaded === false && row.account && <div data-plan-row-controls-loading style={{ marginTop: 6, fontSize: 11.5, color: 'var(--text-tertiary)' }}>…</div>}
         {control && <div data-plan-row-controls={control.accountId} style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 6, fontSize: 11.5, color: 'var(--text-secondary)' }}>
@@ -227,7 +227,7 @@ export function PlanUsageCard({ limits, pending, accountLabel, now, lang, embedd
   return <div data-plan-usage-card={harness} style={{ display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0, padding: embedded ? 0 : 12, borderRadius: 12, background: 'var(--bg-card)', border: embedded ? undefined : '1px solid var(--border)' }}>
     <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
       <HarnessMark harness={harness} size={24} />
-      <div style={{ minWidth: 0, flex: '1 1 140px', overflowWrap: 'anywhere' }}><b style={{ display: 'block', fontSize: 14 }}>{subscriptionName(harness, accountLabel)}</b>{showPlan && <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>{plan ?? (pt ? 'plano não registrado' : 'plan not registered')}</span>}</div>
+      <div style={{ minWidth: 0, flex: '1 1 140px', overflowWrap: 'anywhere' }}><b style={{ display: 'block', fontSize: 14 }}>{accountTitle(harness, accountLabel)}</b>{showPlan && <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>{planSubline(harness, plan) ?? (pt ? 'plano não registrado' : 'plan not registered')}</span>}</div>
       <div style={{ marginLeft: 'auto', display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end', gap: 8, maxWidth: '100%' }}>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, whiteSpace: 'nowrap', color: !limits || limits.unmeasuredReason ? 'var(--text-tertiary)' : level === 'critical' ? 'var(--accent-red)' : level === 'attention' ? 'var(--anthropic-orange)' : 'var(--accent-green)' }}><LimitLevelIcon pct={worst} level={level} size={14} lang={lang} />{state}</span>
       </div>

@@ -1538,6 +1538,9 @@
   "web/e2e/vault-expiry-fixture.tsx": [
     "raw-writer-helper"
   ],
+  "web/preview/voice-draft/main.tsx": [
+    "raw-writer-helper"
+  ],
   "web/preview/billing/main.tsx": [
     "raw-writer-helper"
   ],

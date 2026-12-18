@@ -203,10 +203,12 @@ test('a failed save after a concurrent lock discards the old proof instead of re
   expect((await ensureVaultOpen())?.vault.wrappers.map(w => w.type)).toEqual(['keychain'])
 })
 
-// audit.jsonl is the append-only log of what happened; it is not vault state.
+// audit.jsonl is the append-only log of what happened and migrate.lock is the transient lock of the
+// fire-and-forget `void runMigrations()` every open starts: neither is vault state, and the lock
+// appears or disappears depending on whether that pass is still in flight when the snapshot is read.
 function vaultFiles(): Record<string, string> {
   const out: Record<string, string> = {}
-  for (const n of readdirSync(vaultDir()).sort().filter(f => f !== 'audit.jsonl')) out[n] = readFileSync(join(vaultDir(), n)).toString('base64')
+  for (const n of readdirSync(vaultDir()).sort().filter(f => f !== 'audit.jsonl' && f !== 'migrate.lock')) out[n] = readFileSync(join(vaultDir(), n)).toString('base64')
   return out
 }
 
