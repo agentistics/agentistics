@@ -369,6 +369,9 @@
     "web/qa/terminal-provisioning.ts": [
       "a75cc5f106803c296e86e7537904086c3b8472ea04c769dcfc9eb95514a63ac9"
     ],
+    "web/qa/voice-draft-missing.ts": [
+      "5960697d8ee6498a5289d88288a1e5d898a12b416b45d2b8bfdaca69370f8f7e"
+    ],
     "web/scripts/gen-brand-assets.ts": [
       "16c224d12e25f514d3a53f616e9b77d192899a227481de667e60f16dce3dfcfd"
     ],
@@ -412,7 +415,8 @@
     ],
     "web/src/lib/voiceStore.ts": [
       "25682ffd2f6ce94046598ef18bc761fd8ae5395deba4ce748e3ae24dfdaa5929",
-      "3b11bbd78a9a0cee1c309b012e3df111050653d03f88f027cf19abf069df4f61"
+      "3b11bbd78a9a0cee1c309b012e3df111050653d03f88f027cf19abf069df4f61",
+      "a2ed8af6f49cf20e2223ad76bc0e1ec7b046800a8a8bbe2da2c7580f7e419998"
     ],
     "server/server/docker-env/docker-cli.ts": [
       "f977c42f73e33d2cca1d916dd3fe070b387cce4583651f8f115af8d838859bd2",
