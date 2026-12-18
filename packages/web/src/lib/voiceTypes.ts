@@ -19,6 +19,11 @@ export interface VoiceDraft {
   successorId?: string
   /** The position the person gave this block in the draft; unset = order of recording. */
   order?: number
+  /**
+   * COMPUTED by the controller, never stored: the record is here and its sound is not (a clip
+   * half-removed by an older version after it was sent). It cannot be sent, only removed.
+   */
+  missingAudio?: true
 }
 
 export interface VoiceRecording {
@@ -88,7 +93,8 @@ export interface VoiceRecorder {
   /** This session's recordings kept and not sent: the draft's audio blocks, in order. */
   drafts: VoiceDraft[]
   sendDraft: (d: VoiceDraft) => Promise<void>
-  sendMany: (ids: readonly string[], send: (recs: VoiceRecording[]) => Promise<boolean>) => Promise<boolean>
+  /** `onMissing` names the blocks whose sound is gone: then nothing is sent and nothing deleted. */
+  sendMany: (ids: readonly string[], send: (recs: VoiceRecording[]) => Promise<boolean>, onMissing?: (ids: string[]) => void) => Promise<boolean>
   reorder: (ids: readonly string[]) => Promise<void>
   discardDraft: (id: string) => Promise<void>
   blobOf: (d: VoiceDraft) => Promise<Blob>

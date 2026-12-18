@@ -9,6 +9,7 @@ import { Download, Trash2 } from 'lucide-react'
 import { ComposerIconButton, ComposerSendButton } from './ComposerShell'
 import { VoiceMessageBody } from './VoiceMessage'
 import { VoiceRecordBar, VoiceRecordToolbar } from './VoiceControls'
+import { MissingAudio } from './VoiceBlocks'
 import { ConfirmModal } from '../../pages/settings/primitives'
 import { voiceFileName } from '../../lib/voiceMessage'
 import { formatClock } from '../../lib/voiceRecorder'
@@ -48,7 +49,7 @@ function DraftClip({ draft, voice, pt, isMobile, canSend }: {
       <span role="status" style={{ fontSize: 11.5, color: 'var(--text-tertiary)' }}>
         {pt ? `Áudio não enviado (${clock})` : `Unsent audio (${clock})`}
       </span>
-      {src && (
+      {draft.missingAudio ? <MissingAudio draft={draft} voice={voice} pt={pt} isMobile={isMobile} /> : src && (
         <VoiceMessageBody
           message={{ audioPath: draft.id, durationSec: Math.round(draft.durationMs / 1000), transcript: draft.transcript }}
           src={src} pt={pt} isMobile={isMobile}
@@ -76,9 +77,9 @@ function DraftClip({ draft, voice, pt, isMobile, canSend }: {
         <span style={{ flex: 1 }} />
         <ComposerSendButton
           onClick={() => { void voice.sendDraft(draft) }}
-          disabled={!canSend}
+          disabled={!canSend || !!draft.missingAudio}
           sending={false}
-          active={canSend}
+          active={canSend && !draft.missingAudio}
           label={pt ? 'Enviar áudio guardado' : 'Send the kept audio'}
         />
       </div>

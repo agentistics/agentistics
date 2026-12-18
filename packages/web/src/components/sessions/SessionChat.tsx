@@ -42,7 +42,7 @@ import { VoiceBlocks } from '../chat/VoiceBlocks'
 import { composeVoiceBundle, type VoiceClip } from '../../lib/voiceBlocks'
 import { useVoiceRecorder, type VoiceRecording } from '../../lib/useVoiceRecorder'
 import { VoiceDrafts, VoiceInReach } from '../chat/VoiceDrafts'
-import { composeVoiceMessage, serverTranscript, noTranscriptNotice, voiceFileName, type NoTranscript } from '../../lib/voiceMessage'
+import { composeVoiceMessage, serverTranscript, noTranscriptNotice, missingAudioNotice, voiceFileName, type NoTranscript } from '../../lib/voiceMessage'
 import { AlertTriangle, ArrowDown, Bell, BellOff, ChevronDown, ChevronRight, ChevronUp, CornerUpLeft, Cpu, History, Loader, Mic, Paperclip, RotateCcw, Send, SlidersHorizontal, Square, X } from 'lucide-react'
 import { hasSomethingToSend, stopShown as isStopShown } from '../../lib/composerAction'
 import type { ControlSession } from '@agentistics/tui/control/session-fleet'
@@ -1980,6 +1980,18 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
     // CHAT.AUDIO-R2: Ctrl+R / Cmd+R records while this chat is the one in use.
     shortcut: { root: chatRootRef, enabled: canPrompt && !sending },
   })
+  /**
+   * The "nothing was sent: an audio lost its sound" notice is about blocks that are on screen; once
+   * none is left (removed, or the draft changed), it is no longer true and goes away by itself.
+   */
+  const missingNoticeRef = useRef<string | null>(null)
+  const anyMissingAudio = voice.drafts.some(d => d.missingAudio)
+  useEffect(() => {
+    if (anyMissingAudio || missingNoticeRef.current === null) return
+    const said = missingNoticeRef.current
+    missingNoticeRef.current = null
+    setNotice(n => (n === said ? null : n))
+  }, [anyMissingAudio])
   // F4.D — a STRUCTURED row lists the modes its protocol can set; those are chosen directly. A terminal
   // row has only the harness's cycle key, so its menu is the measured table and a choice is N cycles.
   const directModes = row?.modes && row.modes.length > 0 ? row.modes : null
@@ -2668,6 +2680,10 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
         clips.push({ path, durationMs: rec.durationMs, transcript: out.text, missing: out.missing })
       }
       return sendComposed([...clips, ...last], spoken)
+    }, ids => {
+      const said = missingAudioNotice(ids.length, pt)
+      missingNoticeRef.current = said
+      setNotice(said)
     })
   }
 
