@@ -66,7 +66,7 @@ export const CLOUD_MK_CODES = ['key-absent', 'key-none', 'key-unavailable', 'key
 export type CloudMkCode = (typeof CLOUD_MK_CODES)[number]
 
 /** The audit types of the Cloud key's migration (`vault/audit.jsonl`): a type, plus at most a `CloudMkCode`. */
-export type CloudMkAuditType = 'cloud.mk-migrated' | 'cloud.mk-skipped' | 'cloud.mk-confirmed' | 'cloud.mk-reverted'
+export type CloudMkAuditType = 'cloud.mk-migrated' | 'cloud.mk-skipped' | 'cloud.mk-confirmed' | 'cloud.mk-reverted' | 'cloud.mk-rotated' | 'cloud.mk-forgotten'
 
 export interface CloudKeyStatus { state: CloudKeyState; available: boolean }
 

@@ -130,6 +130,11 @@ const ALLOWED: Record<string, Record<string, string>> = {
     _cloudFiles: 'the tail of the in-process queue the migration steps and the Cloud store writes run behind (a promise; no value)',
     _unreadableAudited: '"<kind>:<sha256 of a CIPHERTEXT>" pairs already audited as unopenable — never a plaintext, a key or a path',
   },
+  'server/server/vault/cloud-machine-admin.ts': {
+    BLOB_PROTECTORS: 'the closed set of protector ids that keep ONE blob per directory (a constant of names; no value)',
+    _crashAt: 'a test seam: the name of a point to inject a crash at',
+    _seen: 'a test seam: the names of the crash points reached',
+  },
   'server/server/vault/rekey.ts': { SKIP_DIRS: 'directory names the rotation scan skips', _crashAt: 'a test seam: the name of a point to inject a crash at' },
   'server/server/vault/sleep-watch.ts': { _proc: 'the gdbus monitor child process handle', _winProc: 'the powershell.exe session-event child process handle (WSL)', _exitHooked: 'a flag: the exit hook that stops both is registered' },
   'server/server/vault/socket.ts': { _handler: 'the op dispatcher', _server: 'the listening socket' },

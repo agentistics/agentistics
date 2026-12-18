@@ -6,11 +6,12 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { EngineMachineSecrets } from '@agentistics/engine-api'
-import { createCloudMachineKeyOnDisk, createMachineSecrets } from './machine-secrets'
+import { createCloudMachineKeyOnDisk, createMachineSecrets, removeEmptyDir } from './machine-secrets'
 import { scrubFile } from '@agentistics/vault'
 import { resolvedDataDir } from '../data-dir'
 import { CLOUD_MK_DIR, CLOUD_MK_NAMING, type CloudMachineKey } from './cloud-machine-key'
 import { REVERT_SENTENCES, confirmPass, migratePass, revertPass, type MigrateDeps, type RevertResult } from './cloud-machine-migrate'
+import { ADMIN_SENTENCES, finishRotationPass, forgetPass, rotatePass, type AdminDeps, type AdminResult } from './cloud-machine-admin'
 import {
   machineProtectorCandidates, openBytes, registerVaultMigrator, sealBytes, secretFs, vaultAudit, vaultDir, vaultIsOpen, vaultLang, withMigrationLock, writeSealedBytes,
 } from './service'
@@ -69,18 +70,64 @@ export function defaultMigrateDeps(): MigrateDeps {
   }
 }
 
+// ── CV.6-b S9: forget this computer, renew the key (logic in `cloud-machine-admin.ts`) ─────────────────────────────────────
+
+/** The migration's deps plus what a rotation needs to make a SECOND key beside the live one and to clean up after it. */
+export function defaultAdminDeps(): AdminDeps {
+  const base = defaultMigrateDeps()
+  return {
+    ...base,
+    newKey: dir => createCloudMachineKeyOnDisk({ dir, protectors: (naming, d) => machineProtectorCandidates(d, naming), lang: vaultLang }),
+    protectorsAt: dir => machineProtectorCandidates(dir, CLOUD_MK_NAMING),
+    removeDir: removeEmptyDir,
+  }
+}
+
+const BUSY: AdminResult = { ok: false, code: 'busy', sentence: ADMIN_SENTENCES.busy.en }
+const busy = (d: AdminDeps): AdminResult => ({ ...BUSY, sentence: ADMIN_SENTENCES.busy[d.lang()] })
+
+/** `agentop cloud logout --forget` / Settings: everything of this computer's Cloud connection goes, the keystore entry last. Works with the Cloud unreachable, the vault locked and the key lost. */
+export async function forgetCloudMachine(d: AdminDeps = defaultAdminDeps()): Promise<AdminResult> {
+  return (await withMigrationLock(() => forgetPass(d))) ?? busy(d)
+}
+
+/** `agentop cloud machine-key rotate`: a new key, the three files re-sealed under it, the old entry removed last. */
+export async function rotateCloudMachineKey(d: AdminDeps = defaultAdminDeps()): Promise<AdminResult> {
+  return (await withMigrationLock(() => rotatePass(d))) ?? busy(d)
+}
+
+/** The shape `cloud/ops.ts` takes (it imports nothing from the vault): the three machine-key gestures. */
+export function cloudMachineAdmin(): { forget(): Promise<AdminResult>; rotate(): Promise<AdminResult>; revert(): Promise<AdminResult> } {
+  return {
+    forget: () => forgetCloudMachine(),
+    rotate: () => rotateCloudMachineKey(),
+    revert: () => revertCloudMachineKey(),
+  }
+}
+
+/** The default deps carry the admin members; a test's plain MigrateDeps does not. */
+const isAdminDeps = (d: MigrateDeps): d is AdminDeps => 'newKey' in d && 'protectorsAt' in d && 'removeDir' in d
+
 /** Service start, vault open or not: the confirmation needs only the key. Holds the migration lock; `false` when another process holds it. */
 export async function confirmCloudMachineMigration(d?: MigrateDeps): Promise<boolean> {
   try {
-    const r = await withMigrationLock(() => confirmPass(d ?? defaultMigrateDeps()))
+    const r = await withMigrationLock(async () => {
+      // a rotation a crash interrupted is settled first: the confirmation reads the live key
+      const dd = d ?? defaultAdminDeps()
+      if (isAdminDeps(dd)) await finishRotationPass(dd)
+      return confirmPass(dd)
+    })
     return r?.confirmed === true
   } catch { return false }
 }
 
 /** The explicit gesture (`agentop cloud machine-key revert`, Settings › Vault — S7/S9): under the migration lock. */
 export async function revertCloudMachineKey(d?: MigrateDeps): Promise<RevertResult> {
-  const dd = d ?? defaultMigrateDeps()
-  const r = await withMigrationLock(() => revertPass(dd))
+  const dd = d ?? defaultAdminDeps()
+  const r = await withMigrationLock(async () => {
+    if (isAdminDeps(dd)) await finishRotationPass(dd)
+    return revertPass(dd)
+  })
   return r ?? { ok: false, code: 'busy', sentence: REVERT_SENTENCES.busy[dd.lang()] }
 }
 
@@ -90,6 +137,7 @@ export async function revertCloudMachineKey(d?: MigrateDeps): Promise<RevertResu
  * pairing/unlock gesture; the pass only looks, and stages on the first run after the key exists.
  */
 export async function runCloudMkMigration(d: MigrateDeps): Promise<void> {
+  if ('newKey' in d) await finishRotationPass(d as AdminDeps)
   await confirmPass(d)
   await migratePass(d)
 }
@@ -99,7 +147,7 @@ registerVaultMigrator({
   // Nothing here is plaintext: this pass moves sealed files between two keys, so it never counts as a pending secret.
   async pending() { return 0 },
   async run() {
-    await runCloudMkMigration(defaultMigrateDeps())
+    await runCloudMkMigration(defaultAdminDeps())
     return { migrated: 0, lines: [] }
   },
 })
