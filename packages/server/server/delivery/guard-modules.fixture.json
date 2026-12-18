@@ -1201,6 +1201,9 @@
       "module:fs",
       "module:fs/promises"
     ],
+    "server/server/sessions/spawn-account-io.ts": [
+      "module:fs/promises"
+    ],
     "server/server/docker-env/docker-cli.ts": [
       "module:child_process"
     ],

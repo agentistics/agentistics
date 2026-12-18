@@ -1,3 +1,4 @@
+import { harnessScopeMessage } from './runtime-profile'
 import { hostWhich } from './host-which'
 import { INITIAL_SESSION_LIMIT, isInitialSnapshot } from './sessions/boot-fleet'
 import { sessionNotify, type ControlSession } from '@agentistics/tui/control/session-fleet'
@@ -46,7 +47,7 @@ import { homedir, platform } from 'node:os'
 import { accountHome } from './account-home'
 import {
   followFleet, HARNESS_ORDER, promptOriginField, promptOriginOf, repoShortName, sendNowDelivered,
-  type ConversationLinkReason, type HarnessId,
+  type ConversationLinkReason, type HarnessId, type KillEndReason,
   CANONICAL_MODES, type CanonicalMode, CANONICAL_MODE_TEXT, canonicalOfTuiMode,
   hasRolePrefix, withAgentisticsRequest,
 } from '@agentistics/core'
@@ -2200,6 +2201,10 @@ export async function spawnManaged(req: {
   /** PLAN.ACCOUNTS D3: a VERIFIED agent is asking (see `SpawnSessionRequest.callerVerified`). */
   callerVerified?: boolean
 }, s: CliStrings, lang: CliLang): Promise<SpawnSessionResult> {
+  // E-PUB-1 r2: the ONE point every start passes through (new, nay, hand-off, resume, reopen, fork,
+  // queued spawns, an engine's delegation) — the runtime's harness list is judged here, below them all.
+  const outOfScope = harnessScopeMessage(req.harness)
+  if (outOfScope) return { ok: false, message: outOfScope }
   const backend = await resolveBackend()
   const blocked = await backend.unavailable()
   if (blocked) return { ok: false, message: blocked }
@@ -3108,6 +3113,9 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
    */
   async function resumeSessionLocked(req: ResumeSessionRequest, host: StartHost): Promise<SpawnSessionResult> {
     const s = S()
+    // E-PUB-1 r2: before anything is ended — `spawnManaged` judges it too, but only after a holder may have been killed.
+    const outOfScope = harnessScopeMessage(req.harness)
+    if (outOfScope) return { ok: false, message: outOfScope }
     // What the old row knew about this work — its task and its note — comes with it. A reopen
     // that dropped them would file the recovered session nowhere and lose what someone wrote
     // about it, which is most of the reason the row was worth keeping across the reboot.
@@ -4240,6 +4248,9 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
       const backend = await resolveBackend()
       const row = (await readRegistry()).find(m => m.id === id)
       if (!row) return { ok: false, message: S().sessNoRegistryEntry }
+      // Before the live terminal is ended below: a refusal must leave the session exactly as it was.
+      const outOfScope = harnessScopeMessage(row.harness)
+      if (outOfScope) return { ok: false, message: outOfScope }
       if (backend.isStructured?.(id)) {
         return { ok: true, message: pt ? 'Esta sessão já roda no modo novo.' : 'This session already runs in the new mode.' }
       }
@@ -4251,7 +4262,7 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
       if (live?.alive) {
         // A mode migration ends the session first: never one something live is using (the guard inside the kill says so, in words).
         let held = false
-        const ended = await killAndRetireSession(id, () => backend.kill(id)).catch(e => { held = e instanceof HoldError; return false })
+        const ended = await killAndRetireSession(id, () => backend.kill(id), undefined, { endReason: 'mode-migration' }).catch(e => { held = e instanceof HoldError; return false })
         if (held) return { ok: false, message: pt ? 'Esta sessão está em uso agora: a mudança de modo espera terminar. Nada mudou.' : 'This session is in use right now: the mode change waits until that ends. Nothing changed.' }
         if (!ended) return { ok: false, message: pt ? 'Não foi possível encerrar a sessão no terminal. Nada mudou.' : 'The session could not be ended in the terminal. Nothing changed.' }
       }
@@ -4272,6 +4283,8 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
       const backend = await resolveBackend()
       const row = (await readRegistry()).find(m => m.id === id)
       if (!row) return { ok: false, message: S().sessNoRegistryEntry }
+      const outOfScope = harnessScopeMessage(row.harness)
+      if (outOfScope) return { ok: false, message: outOfScope }
       if (!backend.isStructured?.(id) || !row.conversationId) {
         return { ok: false, message: pt ? 'Só uma sessão em andamento no modo novo, com conversa vinculada, pode ser ramificada.' : 'Only a running session in the new mode, with a linked conversation, can be forked.' }
       }
@@ -4315,7 +4328,7 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
      * `force`: the person confirmed "end anyway" on a session something live is using. Without it the
      * first press is refused (`held: true`) and nothing happens — not even the hand-off flush below.
      */
-    async killSession(id: string, force = false, access: { localShell?: boolean } = {}): Promise<ActionResult> {
+    async killSession(id: string, force: boolean | undefined = false, endReason: KillEndReason, access: { localShell?: boolean } = {}): Promise<ActionResult> {
       // A NATIVE session has no pane to kill: ENDING it is the engine's verb (`native-fleet.ts`).
       if (isNativeSessionId(id)) return runNativeVerb(id, 'kill', lang)
       const s = S()
@@ -4335,7 +4348,7 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
         },
       })
       let ended: boolean
-      try { ended = await killAndRetireSession(id, () => backend.kill(id), undefined, { force }) } catch (e) { return heldAsRefusal(e, lang) }
+      try { ended = await killAndRetireSession(id, () => backend.kill(id), undefined, { force, endReason }) } catch (e) { return heldAsRefusal(e, lang) }
       if (!ended) return { ok: false, message: s.sessKillUnconfirmed(id) }
       // MARKED finished, never deleted — see `retireSession`'s own docstring. Removing the row
       // took with it the only record of which conversation this was — the store had not caught up,
@@ -4602,7 +4615,11 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
        * caller is acting on a list that has moved, and a count that quietly shrinks is what makes
        * somebody press again.
        */
-      const { chosen, unknown } = selectFell(group.entries, ids ?? null)
+      const picked = selectFell(group.entries, ids ?? null)
+      const { unknown } = picked
+      // E-PUB-1 r2: a row of a harness this runtime does not serve is left as it is (never reopened, never retired).
+      const chosen = picked.chosen.filter(e => harnessScopeMessage(e.harness) === null)
+      if (chosen.length === 0 && picked.chosen.length > 0) return { ok: false, message: harnessScopeMessage(picked.chosen[0]!.harness)! }
       if (chosen.length === 0) {
         return { ok: false, message: unknown.length > 0 ? s.sessFellGone(unknown.length) : s.sessFellNonePicked }
       }
