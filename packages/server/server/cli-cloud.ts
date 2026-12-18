@@ -20,6 +20,8 @@ export type CloudCommand =
   | { kind: 'login'; name?: string; device: boolean }
   | { kind: 'status' }
   | { kind: 'logout'; local: boolean }
+  | { kind: 'forget' }
+  | { kind: 'machine-key'; verb: 'rotate' | 'revert' }
   | { kind: 'tunnel'; verb: 'status' | 'on' | 'off' }
   | { kind: 'viewers'; verb: ViewersVerb; args: readonly string[] }
   | { kind: 'keys'; verb: 'setup' | 'recover' | 'status' | 'words' }
@@ -93,13 +95,33 @@ export const CLOUD_VERBS: readonly CloudVerb[] = [
   passkey('test', ' [<id>]', 'Prove that a recovery passkey opens your backup key.', ['id']),
 ]
 
-const HELP_WIDTH = Math.max(...CLOUD_VERBS.map((v) => v.usage.length))
-const USAGE = ['usage:', ...CLOUD_VERBS.map((v) => `  agentop cloud ${v.usage.padEnd(HELP_WIDTH)}  ${v.summary}`)].join('\n')
+/**
+ * Verbs that work whenever the service answers but are LISTED in `--help` only where a Cloud URL is configured: the Cloud is
+ * hidden from people until it launches, so a machine that never set one is not shown how to renew a key it does not have.
+ * `parseCloudArgs` accepts them either way (`agentop cloud logout --forget` must still work on a machine whose URL was removed).
+ */
+export const CLOUD_HIDDEN_VERBS: readonly CloudVerb[] = [
+  { words: ['logout', '--forget'], usage: 'logout --forget', summary: 'Forget this computer completely: the connection, its keys and its keychain entry, without asking the Cloud (works offline).', example: [], parse: bare({ kind: 'forget' }) },
+  { words: ['machine-key', 'rotate'], usage: 'machine-key rotate', summary: 'Renew the key that ties this computer to the Cloud; the connection stays and the old key is removed.', example: [], parse: bare({ kind: 'machine-key', verb: 'rotate' }) },
+  { words: ['machine-key', 'revert'], usage: 'machine-key revert', summary: 'Keep the Cloud connection in your vault again instead of the computer\'s keychain (the vault must be unlocked).', example: [], parse: bare({ kind: 'machine-key', verb: 'revert' }) },
+]
+
+const HELP_WIDTH = Math.max(...[...CLOUD_VERBS, ...CLOUD_HIDDEN_VERBS].map((v) => v.usage.length))
+const helpLine = (v: CloudVerb) => `  agentop cloud ${v.usage.padEnd(HELP_WIDTH)}  ${v.summary}`
+const USAGE = ['usage:', ...CLOUD_VERBS.map(helpLine)].join('\n')
+/** The help a machine with a Cloud URL gets: the public table, then the verbs that are listed only here. */
+const USAGE_CONFIGURED = [USAGE, ...CLOUD_HIDDEN_VERBS.map(helpLine)].join('\n')
+export const cloudUsage = (configured: boolean): string => (configured ? USAGE_CONFIGURED : USAGE)
 
 export function parseCloudArgs(args: readonly string[]): CloudCommand {
   if (args[0] === 'help' || args.includes('--help') || args.includes('-h')) return { kind: 'help' }
-  const verb = CLOUD_VERBS.find((v) => v.words.every((w, i) => args[i] === w))
-  return verb?.parse(args.slice(verb.words.length)) ?? { kind: 'error', message: USAGE }
+  // the longest spelling first (`logout --forget` before `logout`), and a verb whose arguments are not its own does not end the search
+  for (const v of [...CLOUD_HIDDEN_VERBS, ...CLOUD_VERBS]) {
+    if (!v.words.every((w, i) => args[i] === w)) continue
+    const parsed = v.parse(args.slice(v.words.length))
+    if (parsed) return parsed
+  }
+  return { kind: 'error', message: USAGE }
 }
 
 const NOT_SIGNED_IN = 'Not signed in to Agentistics Cloud.'
@@ -168,8 +190,13 @@ export async function runCloud(args: readonly string[], deps: CloudCliDeps): Pro
   const out = deps.out ?? ((l) => console.log(l))
   const err = deps.err ?? ((l) => console.error(l))
   const cmd = parseCloudArgs(args)
-  if (cmd.kind === 'help') { out(USAGE); return 0 }
-  if (cmd.kind === 'error') { err(cmd.message); return 2 }
+  if (cmd.kind === 'help' || cmd.kind === 'error') {
+    // The hidden verbs are listed only where a Cloud URL is configured.
+    const text = cloudUsage(resolveCloudUrl(deps.env ?? process.env, await deps.prefs()).ok)
+    if (cmd.kind === 'help') { out(text); return 0 }
+    err(cmd.message === USAGE ? text : cmd.message); return 2
+  }
+  if (cmd.kind === 'forget' || cmd.kind === 'machine-key') return runMachineKey(cmd, deps, out, err)
   if (cmd.kind === 'keys') return runKeys(cmd.verb, deps, out, err)
   if (cmd.kind === 'tunnel') return runTunnel(cmd.verb, deps, out, err)
   if (cmd.kind === 'viewers') return runViewers(cmd.verb, cmd.args, deps, out, err)
@@ -560,6 +587,30 @@ async function runViewers(verb: ViewersVerb, args: readonly string[], deps: Clou
   }
   if (verb === 'untrust') { out(r.removed === true ? 'No longer trusted.' : 'It was not trusted here.'); return 0 }
   out(r.cancelled === true ? 'Cancelled.' : 'No such pairing.')
+  return 0
+}
+
+/**
+ * `agentop cloud logout --forget` and `agentop cloud machine-key rotate|revert`. All three act on THIS computer only and
+ * never ask the Cloud for anything, so they work with it unreachable. What is printed comes from the service's closed answer.
+ */
+async function runMachineKey(cmd: { kind: 'forget' } | { kind: 'machine-key'; verb: 'rotate' | 'revert' }, deps: CloudCliDeps, out: (l: string) => void, err: (l: string) => void): Promise<number> {
+  const op = cmd.kind === 'forget' ? 'cloud-forget' : cmd.verb === 'rotate' ? 'cloud-mk-rotate' : 'cloud-mk-revert'
+  const r = await deps.ask({ op }) as CloudReply | null
+  if (!r) { err(deps.serviceDown); return 1 }
+  if (!r.ok) {
+    // An older running service does not know these ops and answers a bare `bad-request`.
+    err(r.code === 'bad-request' ? 'The running agentop service did not accept this command. Restart it (`agentop restart server`) and try again.' : cut(r.sentence, 2000) || clean(r.code))
+    return 1
+  }
+  if (cmd.kind === 'forget') {
+    out(r.already === true ? 'Nothing of this computer\'s Cloud connection was left here.' : 'This computer was forgotten: its Cloud connection, its keys and its keychain entry are gone.')
+    out('The Cloud was not told. When it is reachable, remove this computer under Cloud › Computers.')
+  } else if (cmd.verb === 'rotate') {
+    out('The key that ties this computer to the Cloud was renewed; the old one was removed.')
+  } else {
+    out(r.already === true ? 'The Cloud connection is already kept in your vault.' : 'The Cloud connection is kept in your vault again, and the keychain entry was removed.')
+  }
   return 0
 }
 

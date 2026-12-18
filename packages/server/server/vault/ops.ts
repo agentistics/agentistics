@@ -32,7 +32,7 @@ import {
 import { AGENTISTICS_DATA_DIR, DEFAULT_AGENTISTICS_DATA_DIR } from '../config'
 import { CLOUD_MACHINE_KINDS, type CloudMachineKind, cloudDownloadDir, cloudMachineSealedName, cloudSealedName, resolvedDataDir } from '../data-dir'
 import { CLOUD_MK_DIR, isCloudMkPurpose, type CloudMachineKey, type CloudMkPurpose } from './cloud-machine-key'
-import { cloudMachineKey } from './machine-secrets-host'
+import { cloudMachineAdmin, cloudMachineKey } from './machine-secrets-host'
 import { firstUnreadableLegacy, journalAfterMachineWrite, journalAllowsLegacy, migrateJournalPath, withCloudFiles } from './cloud-machine-migrate'
 import {
   adoptCreated, chooseAutoProtector, createVault, ensureVaultOpen, lockVault, protectorById, protectorLabel,
@@ -241,7 +241,14 @@ export function cloudSealedStore(dir = resolvedDataDir(), mk: () => CloudMachine
       }
       if (isModeTooOpen(st.mode)) return refuseOrRevert(new VaultRefusalError('tampered', sentence('tampered', { file: `${purpose}.machine.sealed (mode ${st.mode.toString(8)})`, restoreWith: '' })))
       const r = await mk().unseal(purpose, purpose, sealed)
-      if (!r.ok) return refuseOrRevert(refusal(r))
+      if (!r.ok) {
+        // A key rotation published its new key and has not swapped the files yet (`cloud-machine-admin.ts`): the staged copy,
+        // sealed by the new key and verified from disk, answers meanwhile — the same fallback `openFromFile` gives a rekey.
+        const staged = await secretFs().readFile(`${path}.rekey`)
+        const viaStaged = staged ? await mk().unseal(purpose, purpose, staged) : null
+        if (viaStaged?.ok) return viaStaged.plaintext
+        return refuseOrRevert(refusal(r))
+      }
       const newer = await legacyAnswers(true)
       if (!newer) return r.plaintext
       try { return await readLegacy(file, purpose) } catch (e) {
@@ -257,7 +264,18 @@ export function cloudSealedStore(dir = resolvedDataDir(), mk: () => CloudMachine
     write: (file, purpose, plaintext) => (isCloudMkPurpose(purpose) ? withCloudFiles(() => writeCloud(file, purpose, plaintext)) : sealToFile(join(dir, file), purpose, purpose, plaintext)),
     remove: file => withCloudFiles(async () => {
       await scrub(file)
-      for (const kind of CLOUD_MACHINE_KINDS) if (file === cloudSealedName(kind)) await scrub(cloudMachineSealedName(kind))
+      for (const kind of CLOUD_MACHINE_KINDS) {
+        if (file !== cloudSealedName(kind)) continue
+        const machine = cloudMachineSealedName(kind)
+        await scrub(machine)
+        // what a write or a rotation left beside the machine file (`.rekey`, `.prev`, a crashed `.tmp-…`): a staged copy left
+        // behind would bring the credential back on the next rotation pass
+        // and the same beside the vault-format file (`cloud-<kind>.sealed.rekey`, `.prev`, `.tmp-…`, `.scrub`): a vault key
+        // rotation interrupted before the removal would swap that copy back at the next unlock. The prefix keeps its dot, so a
+        // `cloud-<kind>.sealed.` name can never match another kind's file, nor the machine format (`….machine.sealed.`).
+        const leftovers = [`${machine}.`, `${file}.`]
+        for (const n of await secretFs().readdir(dir).catch(() => [] as string[])) if (leftovers.some(p => n.startsWith(p))) await scrub(n)
+      }
     }),
   }
   async function writeCloud(file: string, purpose: string, plaintext: Uint8Array): Promise<void> {
@@ -274,7 +292,11 @@ export function cloudSealedStore(dir = resolvedDataDir(), mk: () => CloudMachine
       const jPath = migrateJournalPath(mkDir ?? join(vaultDir(), CLOUD_MK_DIR))
       const next = journalAfterMachineWrite(await secretFs().readFile(jPath), purpose.slice('cloud-'.length) as CloudMachineKind, r.sealed)
       if (next) await writeSealedBytes(jPath, next)
+      // a rotation's staged copy of this kind is older than what was just written: it must never be swapped over it
+      await scrub(`${cloudMachineSealedName(purpose.slice('cloud-'.length) as CloudMachineKind)}.rekey`).catch(() => {})
       await scrub(file).catch(() => {}) // the machine copy is already the truth; a leftover legacy copy is never read first
+      // …and so is whatever sits beside it (`.rekey`, `.prev`, `.tmp-…`): a staged vault rotation of the superseded copy
+      for (const n of await secretFs().readdir(dir).catch(() => [] as string[])) if (n.startsWith(`${file}.`)) await scrub(n).catch(() => {})
       return
     }
     // No machine key answered (none, unavailable, denied, lost, still settling): keep the vault's file — but never
@@ -366,6 +388,14 @@ async function opAddPassphrase(h: Record<string, unknown>): Promise<OpResult> {
   })
 }
 
+/**
+ * DECISION (CV.6-b S9): a vault reset does NOT touch the Cloud machine key (`<vault>/cloud-machine`, its keystore entry, the
+ * `*.machine.sealed` files). That key is this computer's, not the vault's: it exists so the pairing opens with the vault
+ * locked, and a reset is about the person's own secrets — wiping the pairing as a side effect would silently disconnect the
+ * computer from the Cloud and orphan its entry there. What a reset DOES leave behind is nothing readable (the machine files
+ * open only by that key, and `destroyVault` removes only the vault's own file and wrappers); the way to end the connection
+ * is its own gesture, `agentop cloud logout --forget`, which removes the key too. Pinned by `cloud-forget.test.ts`.
+ */
 async function opReset(h: Record<string, unknown>): Promise<OpResult> {
   return gated('reset', h, async () => {
     const s = await vaultStatus()
@@ -562,13 +592,16 @@ export async function handleVaultOp(ctx: OpContext, deps: { fetch?: typeof fetch
     case 'cloud-login-poll':
     case 'cloud-status':
     case 'cloud-logout':
+    case 'cloud-forget':
+    case 'cloud-mk-rotate':
+    case 'cloud-mk-revert':
     case 'cloud-account':
     case 'cloud-run-intent':
     case 'cloud-consent-set':
     case 'cloud-tunnel': {
       const { handleCloudOp } = await import('../cloud/ops')
       const fetchImpl = deps.fetch
-      return { reply: await handleCloudOp(h.op, h, { store: cloudSealedStore(), remoteSessions: async () => (await (await import('../preferences')).readPreferences()).cloud?.remoteSessions === true, stepUp: hh => _gate('cloud-viewer-approve', hh), ...(fetchImpl ? { fetch: (req: Request) => fetchImpl(req) } : {}) }) }
+      return { reply: await handleCloudOp(h.op, h, { store: cloudSealedStore(), machine: cloudMachineAdmin(), remoteSessions: async () => (await (await import('../preferences')).readPreferences()).cloud?.remoteSessions === true, stepUp: hh => _gate('cloud-viewer-approve', hh), ...(fetchImpl ? { fetch: (req: Request) => fetchImpl(req) } : {}) }) }
     }
     case 'cloud-proxy': {
       // The answer's body is raw bytes in the frame: it does not fit a header.
@@ -628,7 +661,7 @@ export async function handleVaultOp(ctx: OpContext, deps: { fetch?: typeof fetch
 export const VAULT_OPS = [
   'fresh-spawn', 'status', 'lock', 'unlock', 'unlock-code', 'recover', 'authenticator-begin', 'authenticator-confirm',
   'recovery-begin', 'recovery-confirm', 'setup-code', 'presence-enroll', 'set-auto-lock', 'activity', 'seal', 'github-config', 'github-fetch',
-  'cloud-login-start', 'cloud-login-par', 'cloud-login-exchange', 'cloud-login-poll', 'cloud-status', 'cloud-logout', 'cloud-account', 'cloud-run-intent', 'cloud-consent-set', 'cloud-tunnel', 'cloud-proxy',
+  'cloud-login-start', 'cloud-login-par', 'cloud-login-exchange', 'cloud-login-poll', 'cloud-status', 'cloud-logout', 'cloud-forget', 'cloud-mk-rotate', 'cloud-mk-revert', 'cloud-account', 'cloud-run-intent', 'cloud-consent-set', 'cloud-tunnel', 'cloud-proxy',
   'cloud-keys-status', 'cloud-keys-setup-begin', 'cloud-keys-setup-commit', 'cloud-keys-recover',
   'cloud-backup-confirm', 'cloud-backup-upload', 'cloud-backup-list', 'cloud-backup-download', 'cloud-backup-notices',
   'cloud-keys-auto', 'cloud-keys-words-begin', 'cloud-keys-words-confirm', 'cloud-keys-words-toasted',

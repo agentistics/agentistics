@@ -23,7 +23,7 @@ import { __resetVaultForTests, lockVault, unlockVault } from './service'
 import { __resetPersonalForTests, createItem } from './personal'
 import {
   __resetGrantsForTests, __setConfirmEachUseForTests, __setGrantMarkerDirForTests, __setSessionLiveForTests, __setVaultCloudForTests,
-  authorizeUse, grantOf, grantSession, machineVaultCloud, scrubSync, vaultCloud,
+  authorizeUse, decideUse, grantOf, grantSession, machineVaultCloud, pendingUseRequests, scrubSync, vaultCloud,
 } from './grants'
 import { readdirSync, readFileSync } from 'node:fs'
 import { cloudSealedStore } from './ops'
@@ -204,6 +204,28 @@ describe('machine key `os`: a lock does not cut the Cloud', () => {
     lockVault('auto-lock')
     expect(grantOf('s2')).toBeNull()
     expect(await authorizeUse('s2', 'vault://mine', ctx)).toEqual({ ok: false, code: 'not-granted' })
+  })
+
+  // CV.6-b S9 follow-up: "confirm each use" and a lock. The question is the person's, and it does not depend on the vault being open.
+  test('confirm-each-use with the vault LOCKED: the use waits for the person; approve delivers, deny refuses', async () => {
+    await setup(true)
+    expect((await grantSession('s1', [], [], [ORG.id], GID)).ok).toBe(true)
+    __setConfirmEachUseForTests(true)
+    lockVault('user')
+    const pendingId = async () => {
+      for (let i = 0; i < 100; i++) { const p = pendingUseRequests()[0]; if (p) return p.id; await new Promise(r => setTimeout(r, 5)) }
+      throw new Error('no request was raised')
+    }
+    const first = authorizeUse('s1', ORG.ref, ctx)
+    expect(decideUse(await pendingId(), true, 0)).toEqual({ ok: true })
+    expect(await first).toEqual({ ok: true, value: ORG_VALUE })
+    // a refusal reaches the caller as a refusal, still without the vault
+    cloud.now += 61 * MIN
+    const second = authorizeUse('s1', ORG.ref, ctx)
+    expect(decideUse(await pendingId(), false)).toEqual({ ok: true })
+    const out = await second
+    expect(out.ok).toBe(false)
+    expect(removals).toEqual([])
   })
 })
 

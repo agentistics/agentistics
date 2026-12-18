@@ -125,7 +125,7 @@ export function withCloudFiles<T>(fn: () => Promise<T>): Promise<T> {
 
 /** The disk, as whole gestures; the host binds the vault's own `secretFs` writer. */
 export interface MigrateIo {
-  lstat(path: string): Promise<{ mode: number } | null>
+  lstat(path: string): Promise<{ mode: number; isSymlink?: boolean; isDir?: boolean } | null>
   read(path: string): Promise<Uint8Array | null>
   readdir(dir: string): Promise<string[]>
   /** Atomic private write: tmp + fsync + rename, 0600. */
@@ -440,6 +440,14 @@ async function forgetKey(d: MigrateDeps): Promise<void> {
 /** Move the Cloud connection back under the vault key and drop the machine key. The CALLER holds the lock. */
 export function revertPass(d: MigrateDeps): Promise<RevertResult> { return withCloudFiles(() => revertNow(d)) }
 
+/** A refusal is audited once per (kind, state of the two files) in a process: pressing the verb again must not grow the trail, and a refusal writes nothing to disk. */
+function firstTime(d: MigrateDeps, k: CloudMachineKind, why: string, ...bytes: (Uint8Array | undefined)[]): boolean {
+  const key = [d.dataDir, k, why, ...bytes.map(b => (b ? sha(b) : '-'))].join('|')
+  if (_unreadableAudited.has(key)) return false
+  _unreadableAudited.add(key)
+  return true
+}
+
 async function revertNow(d: MigrateDeps): Promise<RevertResult> {
   const say = (k: keyof typeof S) => S[k][d.lang()]
   if (!d.vaultOpen()) return { ok: false, code: 'locked', sentence: say('locked') }
@@ -466,14 +474,18 @@ async function revertNow(d: MigrateDeps): Promise<RevertResult> {
       // reversal rewrote it): it stays. It is the newer pairing (the machine file is still the journaled one and the legacy
       // copy was sealed no earlier): it stays and the machine copy goes. Otherwise there is no telling which is newer.
       if (lo?.ok && (same(lo.plaintext, o.plaintext) || (e && e.machine === sha(M.bytes) && legacyNotOlder(L.bytes, M.bytes)))) { plan.push({ kind: k }); continue }
-      if (!lo?.ok) { d.audit('cloud.mk-skipped', 'legacy-unreadable'); return { ok: false, code: 'not-reversible', sentence: say('notReversible') } }
+      if (!lo?.ok) {
+        // audited ONCE per change, like the conflict below: a person pressing the verb again must not grow the audit trail
+        if (firstTime(d, k, 'legacy-unreadable', M.bytes, L?.bytes)) d.audit('cloud.mk-skipped', 'legacy-unreadable')
+        return { ok: false, code: 'not-reversible', sentence: say('notReversible') }
+      }
       if (j.skips?.[k] !== 'conflict') { d.audit('cloud.mk-skipped', 'conflict'); await writeJournal(d, { ...j, skips: { ...j.skips, [k]: 'conflict' } }) }
       return { ok: false, code: 'conflict', sentence: say('conflict') }
     }
     // The key cannot open it: reversible only while the machine file is still the one the journal recorded and a legacy
     // copy opens — the migrated copy, a newer one, or the one a crashed reversal already rewrote from this very machine file.
     if (e && L && lo?.ok && e.machine === sha(M.bytes)) { plan.push({ kind: k }); continue }
-    d.audit('cloud.mk-skipped', 'not-reversible')
+    if (firstTime(d, k, 'not-reversible', M.bytes, L?.bytes)) d.audit('cloud.mk-skipped', 'not-reversible')
     return { ok: false, code: 'not-reversible', sentence: say('notReversible') }
   }
 
@@ -497,6 +509,10 @@ async function revertNow(d: MigrateDeps): Promise<RevertResult> {
     }
     await d.io.scrub(join(d.dataDir, cloudMachineSealedName(k)))
     crash(`revert:machine:${k}`)
+  }
+  // what a write or swap of a machine file left beside it (`.prev`, `.rekey`, a crashed tmp) goes with it: nothing of the key stays readable
+  for (const n of await d.io.readdir(d.dataDir).catch(() => [] as string[])) {
+    if (CLOUD_MACHINE_KINDS.some(k => n.startsWith(cloudMachineSealedName(k) + '.'))) await d.io.scrub(join(d.dataDir, n))
   }
   await forgetKey(d)
   crash('revert:forgot')

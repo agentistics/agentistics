@@ -62,6 +62,10 @@ describe('every vault.sock op, with marker secrets in the vault', () => {
     // The tunnel supervisor is not installed under test: it answers `tunnel_unavailable`, no network, no secret.
     'cloud-tunnel': { req: { op: 'cloud-tunnel', verb: 'status' } },
     'cloud-logout': { req: { op: 'cloud-logout' } },
+    // Machine-key admin: nothing paired here, so each answers a closed word and touches no secret.
+    'cloud-forget': { req: { op: 'cloud-forget' } },
+    'cloud-mk-rotate': { req: { op: 'cloud-mk-rotate' } },
+    'cloud-mk-revert': { req: { op: 'cloud-mk-revert' } },
     // No engine in this build: refused (`not_proxied`) before any credential is read.
     'cloud-proxy': { req: { op: 'cloud-proxy', method: 'GET', path: '/v1/me', search: '' } },
     // Not paired in this test: every Cloud backup op answers `not_paired` without a network call, and says no secret.

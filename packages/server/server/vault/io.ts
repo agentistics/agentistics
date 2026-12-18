@@ -58,7 +58,7 @@ export const realSecretFs: SecretFs = {
   async lstat(path) {
     try {
       const s = await lstat(path)
-      return { mode: s.mode & 0o777, size: s.size, mtimeMs: s.mtimeMs }
+      return { mode: s.mode & 0o777, size: s.size, mtimeMs: s.mtimeMs, isSymlink: s.isSymbolicLink(), isDir: s.isDirectory() }
     } catch { return null }
   },
   async readdir(dir) {

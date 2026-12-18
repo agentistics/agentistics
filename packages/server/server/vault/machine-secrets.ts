@@ -97,6 +97,9 @@ export function createMachineSecrets(o: MachineSecretsOptions): EngineMachineSec
 /** The Cloud's instance of the keyring on the real disk (see `cloud-machine-key.ts`). */
 export const createCloudMachineKeyOnDisk = (o: Omit<CloudMachineKeyOptions, 'io'>): CloudMachineKey => createCloudMachineKey({ ...o, io: keyringIo })
 
+/** Remove a directory only when it is EMPTY (`rmdir` refuses otherwise); a directory that is not there is not an error. */
+export async function removeEmptyDir(dir: string): Promise<void> { await rmdir(dir).catch(() => {}) }
+
 export async function removeMachineKeyForTests(dir: string): Promise<void> {
   for (const f of ['machine.json', 'machine.key']) await unlink(join(dir, f)).catch(() => {})
 }
