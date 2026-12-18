@@ -8,7 +8,7 @@
  */
 import { remoteModelGuard, remoteTitleGuard, remotePromptGuard, remotePromptAuditDetail, remotePromptSentence } from './remote-prompt-guard'
 import { SESSION_OPEN_REFUSE_CODES, MAX_PLAINTEXT_BYTES, type SessionOpenRefuseCode } from './wire'
-import { cleanHeaders, decide, FLEET_FILTERED_PATHS, filterFleetEventData, neutralizeJson, VIEWER_TEXT_PATHS, filterFleetVerbs, SESSION_OPEN_PATH, topicEventFilter, topicPath, type RemoteScope } from './routes'
+import { cleanHeaders, decide, FLEET_FILTERED_PATHS, filterFleetEventData, isJsonResponse, neutralizeEventData, neutralizeJson, neutralizesBody, filterFleetVerbs, SESSION_OPEN_PATH, topicEventFilter, topicPath, topicTextRule, type RemoteScope } from './routes'
 
 export interface LocalResponse { status: number; headers: Record<string, string>; body: Uint8Array }
 export interface LocalApi { fetch(method: string, path: string, headers: Record<string, string>, body: Uint8Array | undefined): Promise<LocalResponse> }
@@ -185,8 +185,9 @@ export class Box {
           return this.reply(id, r.status, r.headers, filtered)
         } catch { return this.refuse(id, 502, 'unavailable') }
       }
-      if (r.status === 200 && r.body.length > 0 && VIEWER_TEXT_PATHS.includes(pathname)) {
-        try { return this.reply(id, r.status, r.headers, new TextEncoder().encode(JSON.stringify(neutralizeJson(JSON.parse(new TextDecoder().decode(r.body)))))) } catch { return this.refuse(id, 502, 'unavailable') }
+      const rule = neutralizesBody(d.route.method, pathname)
+      if (rule && r.status === 200 && r.body.length > 0 && isJsonResponse(r.headers)) {
+        try { return this.reply(id, r.status, r.headers, new TextEncoder().encode(JSON.stringify(neutralizeJson(JSON.parse(new TextDecoder().decode(r.body)), false, rule)))) } catch { return this.refuse(id, 502, 'unavailable') }
       }
       this.reply(id, r.status, r.headers, r.body)
     } catch {
@@ -274,7 +275,7 @@ export class Box {
         const d = filterFleetEventData(ev.d)
         if (d === null) return
         ev = { ...ev, d }
-      }
+      } else ev = { ...ev, d: neutralizeEventData(ev.d, topicTextRule(m.topic as string, ev.e)) }
       const message = { t: 'evt', id, data: evtData(ev) }
       // `evt` has no chunking in the contract (only `res` does), so an event that cannot fit one sealed frame is
       // never sent half and never dropped silently: the viewer gets its name, id and size and can re-read it
