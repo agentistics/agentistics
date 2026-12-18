@@ -92,13 +92,27 @@ export function createVoiceStore(factory: IDBFactory | null = typeof indexedDB =
       for (const [key, data] of memChunks) if (key.startsWith(`${id}:`)) all.set(key, data)
       return new Blob([...all.keys()].sort().map(k => all.get(k)!), { type: mime })
     },
+    /**
+     * ONE transaction over both stores, so the audio and its record go together or not at all.
+     *
+     * It was two (chunks, then the record), and in the owner's own browser the second never
+     * committed after a clip was delivered (17/12): its 24 chunks were deleted and the record was
+     * not, which left a 0:24 draft card with no sound behind it that Send could not send.
+     */
     async remove(id) {
       memDrafts.delete(id)
       for (const key of [...memChunks.keys()]) if (key.startsWith(`${id}:`)) memChunks.delete(key)
       try {
-        await run('chunks', 'readwrite', s => s.delete(rangeOf(id)))
-        await run('recordings', 'readwrite', s => s.delete(id))
-      } catch { /* storage unavailable: nothing was written there */ }
+        const db = await open()
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction(['chunks', 'recordings'], 'readwrite')
+          tx.objectStore('chunks').delete(rangeOf(id))
+          tx.objectStore('recordings').delete(id)
+          tx.oncomplete = () => resolve()
+          tx.onabort = () => reject(tx.error)
+          tx.onerror = () => reject(tx.error)
+        })
+      } catch { /* storage unavailable or closing: nothing was removed there, the draft stays whole */ }
     },
   }
 }

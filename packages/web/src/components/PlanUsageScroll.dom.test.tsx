@@ -50,3 +50,14 @@ test('click advances a rounded number of visible items smoothly and caps at the 
   act(() => host.querySelector('button')!.click())
   expect(scroll).toHaveBeenLastCalledWith({ top: 50, behavior: 'smooth' })
 })
+
+test('a gradient band from the panel background sits behind the arrow and goes away at the end', () => {
+  const { host, el } = render()
+  const fade = host.querySelector<HTMLElement>('[data-plan-scroll-fade]')!
+  expect(fade.style.background).toContain('var(--bg-card)')
+  expect(fade.style.pointerEvents).toBe('none')
+  expect(fade.compareDocumentPosition(host.querySelector('button')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  el.scrollTop = 750
+  act(() => el.dispatchEvent(new Event('scroll', { bubbles: true })))
+  expect(host.querySelector('[data-plan-scroll-fade]')).toBeNull()
+})

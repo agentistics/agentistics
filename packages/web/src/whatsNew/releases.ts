@@ -21,6 +21,16 @@ export interface ReleaseNotes {
 
 export const RELEASES: Record<string, ReleaseNotes> = {
   // Nothing user-visible changes in this release: it only hardens how a credential is stored.
+  '2.266.1': {
+    features: [],
+    fixes: [{
+      pt: 'A lista de uso dos planos agora mostra o nome da conta em destaque e o tipo de plano logo abaixo.',
+      en: 'The plan usage list now shows the account name first, with the plan type below it.',
+    }, {
+      pt: 'Um rascunho de áudio cujo som foi perdido agora explica o que houve e pode ser removido, em vez de o botão Enviar não fazer nada.',
+      en: 'A voice draft whose sound was lost now explains why and can be removed, instead of the Send button doing nothing.',
+    }],
+  },
   '2.266.0': { features: [], fixes: [], internal: true },
   '2.265.1': { features: [], fixes: [], internal: true },
   '2.265.0': {

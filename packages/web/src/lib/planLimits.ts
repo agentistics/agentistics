@@ -382,6 +382,19 @@ export function subscriptionName(harness: PlanLimits['harness'], accountLabel?: 
   return accountLabel.startsWith(`${h} `) ? accountLabel : `${h} · ${accountLabel}`
 }
 
+/** The title of an account row: the NAME the owner gave it; with none, the assistant's own name. */
+export function accountTitle(harness: PlanLimits['harness'], accountLabel?: string): string {
+  return accountLabel && accountLabel !== (HARNESS_LABELS[harness] ?? harness) ? accountLabel : (HARNESS_LABELS[harness] ?? harness)
+}
+
+/** The line under the title: the plan with its product ("Claude Pro", "Codex · ChatGPT Plus"). */
+export function planSubline(harness: PlanLimits['harness'], plan: string | undefined): string | undefined {
+  if (!plan) return undefined
+  const h = HARNESS_LABELS[harness] ?? harness
+  const first = h.split(' ')[0] ?? h
+  return plan.toLowerCase().includes(first.toLowerCase()) ? plan : `${h} · ${plan}`
+}
+
 export { currentUsedPct, forecastWindow }
 
 // ─── The threshold notice (bell, toast and the Nay card share these words) ──────────────────
