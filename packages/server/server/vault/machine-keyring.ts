@@ -115,7 +115,7 @@ export interface KeyringOptions {
   /** The disk and crypto this instance runs on (see `KeyringIo`). */
   io: KeyringIo
   /** The SILENT OS protectors for this platform, best first, built with the instance's `service` naming. Never a presence protector. */
-  protectors: (naming?: KeyringNaming) => KeyringProtector[]
+  protectors: (naming?: KeyringNaming, dir?: string) => KeyringProtector[]
   /** The machine id for the weaker file mode; `null` = none (then that mode is unavailable). Not consulted when `allowFileStrength` is false. */
   machineId: () => string | null
   /** Which purposes this instance may seal and open. */
@@ -126,6 +126,14 @@ export interface KeyringOptions {
   deniedIsLost?: boolean
   /** An explicit `seal` after the key was lost for good starts a new key (true, default); false = only `recreate()`. */
   autoRecreate?: boolean
+  /** `seal` may create the key when none exists (true, default). false = only `ready()` creates (and `recreate()` replaces): `seal` settles without creating and refuses `uninitialized` when there is no key. */
+  createOnSeal?: boolean
+  /** Once `ready()` found no protector (`none`), `look()`/`recreate()`/`seal` keep saying `none` instead of falling back to `unsettled` (default false: the engine's behaviour). */
+  stickyNone?: boolean
+  /** Extra files of the instance directory set aside together with the meta by `recreate()` (the protectors' own blobs), so a new key never overwrites the old one's. */
+  asideFiles?: readonly string[]
+  /** The sentence for a key lost for good; default is the engine's ("Store the key again…"). */
+  lostSentence?: { en: string; pt: string }
   /** Naming of the entry kept in the OS keystore; absent = the vault's own names. */
   service?: KeyringNaming
   /** Instance tag stamped into the meta and required when reading it. */
@@ -172,19 +180,24 @@ function fileKek(machineId: string, salt: Uint8Array, kid: string): Uint8Array {
 const fileAad = (kid: string) => new TextEncoder().encode(`agentistics-machine-file/v1/${kid}`)
 
 export function createKeyring(o: KeyringOptions): Keyring {
+  // `asideFiles` are renamed inside `dir` by `recreate()`: a name that could leave it (`../dek.dpapi`) would set aside ANOTHER instance's key
+  for (const f of o.asideFiles ?? []) if (typeof f !== 'string' || f === '' || f.includes('/') || f.includes('\\') || f.includes('..')) throw new Error('asideFiles must be plain file names inside the instance directory')
   const { crypto: cr } = o.io
   const { disk } = o.io
   const { readOrNull, writeAtomic, publishNew } = disk
   const lang = () => o.lang?.() ?? 'en'
-  const say = (k: keyof typeof T) => T[k][lang()]
+  const say = (k: keyof typeof T) => (k === 'lost' && o.lostSentence ? o.lostSentence : T[k])[lang()]
+  const createOnSeal = o.createOnSeal !== false
+  const stickyNone = o.stickyNone === true
   const allowFile = o.allowFileStrength !== false
   const deniedIsLost = o.deniedIsLost !== false
   const autoRecreate = o.autoRecreate !== false
-  const protectors = () => o.protectors(o.service)
+  const protectors = () => o.protectors(o.service, o.dir)
   let mk: { key: Uint8Array; kid: string } | null = null
   let st: KeyringStatus = { available: false, protector: null, strength: null, sentence: null, state: 'unsettled' }
   let recovering: Promise<boolean> | null = null
   let settling: Promise<KeyringStatus> | null = null
+  let settlingCreates = false
   /** The refusal that explains why `mk` is missing, for seal/open. */
   let why: { code: VaultRefusal; sentence: string } | null = null
 
@@ -244,7 +257,7 @@ export function createKeyring(o: KeyringOptions): Keyring {
       const raw = await readOrNull(metaPath) // the winner may have finished between our check and our lock
       if (raw && (!force || await reopen(raw))) return !force ? reopen(raw) : true
       if (raw && why?.code !== 'protector-lost') return false // merely unreachable right now: never replace it
-      if (raw) await disk.setAside(o.dir, [META, FILE_KEY], Date.now())
+      if (raw) await disk.setAside(o.dir, [META, FILE_KEY, ...(o.asideFiles ?? [])], Date.now())
       return await createLocked()
     } finally { await disk.unlock(lock) }
   }
@@ -298,6 +311,9 @@ export function createKeyring(o: KeyringOptions): Keyring {
   /** Settle the machine key once (a failure is not cached: the next use tries again). */
   function settle(create: boolean): Promise<KeyringStatus> {
     if (mk) return Promise.resolve(st)
+    // a `ready()` that arrives while a non-creating settle (seal/look) is in flight must still create: wait for that one, then settle again with `create`
+    if (settling && create && !settlingCreates) return settling.then(() => settle(true))
+    if (!settling) settlingCreates = create
     return (settling ??= (async () => {
       try {
         const raw = await readOrNull(metaPath)
@@ -306,6 +322,7 @@ export function createKeyring(o: KeyringOptions): Keyring {
         if (raw && !meta) down('protector-lost', say('lost'))
         else if (meta) await openExisting(meta)
         else if (create) await createNew()
+        else if (stickyNone && st.state === 'none') { /* a look that finds nothing new keeps the earlier answer */ }
         else st = { available: false, protector: null, strength: null, sentence: null, state: 'unsettled' }
       } catch { down('uninitialized', noneSentence(), 'none') }
       return st
@@ -324,7 +341,7 @@ export function createKeyring(o: KeyringOptions): Keyring {
     async recreate() { await settle(false); await recreateNow(); return { ...st } },
     async seal(purpose, name, plaintext): Promise<SealResult> {
       if (!o.purposes(purpose) || typeof name !== 'string' || name === '') return refuse('purpose', (o.purposeSentence ?? T.purpose)[lang()])
-      await settle(true)
+      await settle(createOnSeal)
       // the old machine key is gone for good: an explicit seal starts a new one (what was sealed before is unrecoverable anyway and stays refused) — only when the instance says so
       if (autoRecreate) await recreateNow()
       if (!mk) return why ? refuse(why.code, why.sentence) : refuse('uninitialized', noneSentence())

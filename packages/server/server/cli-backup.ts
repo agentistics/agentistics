@@ -17,7 +17,8 @@ import { mkdir, mkdtemp, realpath, rm, stat, writeFile } from 'fs/promises'
 import { join, relative, isAbsolute, sep } from 'path'
 import { HARNESS_ORDER, type HarnessId } from '@agentistics/core'
 import { AGENTISTICS_DATA_DIR, HOME_DIR } from './config'
-import { cloudDownloadDir, SESSIONS_BACKUP_PREFIX } from './data-dir'
+import { cloudDownloadDir, cloudMachineSealedName, cloudSealedName, SESSIONS_BACKUP_PREFIX } from './data-dir'
+import { omittedSecretsBlock } from './backup/machine-key-hint'
 import { readPreferences, writePreferences, type Preferences } from './preferences'
 import { CURRENT_VERSION } from './version'
 import { cliStrings, resolveLang, type CliStrings } from './cli-i18n'
@@ -1065,8 +1066,13 @@ async function runRestorePhases(
     await stageVaultFromArchive(archive, log).catch(() => 'refused')
 
     log('')
-    log(s.backupSecretsOmitted)
-    for (const secret of manifest.omittedSecrets) log(`  ${secret.path.padEnd(38)} ${secret.restoreWith}`)
+    // Cloud lines (rows and the `agentop cloud login` hint) appear only where a Cloud URL is configured.
+    for (const l of omittedSecretsBlock({
+      header: s.backupSecretsOmitted, rows: manifest.omittedSecrets,
+      lang: await resolveLang(),
+      cloudConfigured: resolveCloudUrl(process.env, await readPreferences()).ok,
+      connectedHere: [cloudMachineSealedName('credential'), cloudSealedName('credential')].some(f => existsSync(join(AGENTISTICS_DATA_DIR, f))),
+    })) log(l)
 
     log('')
     // `restoreRepos` (restore.ts) reads its resume state from `restoreStateFile(homeDir)`. Reading

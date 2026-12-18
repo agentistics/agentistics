@@ -6,8 +6,14 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { EngineMachineSecrets } from '@agentistics/engine-api'
-import { createMachineSecrets } from './machine-secrets'
-import { machineProtectorCandidates, vaultDir, vaultLang } from './service'
+import { createCloudMachineKeyOnDisk, createMachineSecrets } from './machine-secrets'
+import { scrubFile } from '@agentistics/vault'
+import { resolvedDataDir } from '../data-dir'
+import { CLOUD_MK_DIR, CLOUD_MK_NAMING, type CloudMachineKey } from './cloud-machine-key'
+import { REVERT_SENTENCES, confirmPass, migratePass, revertPass, type MigrateDeps, type RevertResult } from './cloud-machine-migrate'
+import {
+  machineProtectorCandidates, openBytes, registerVaultMigrator, sealBytes, secretFs, vaultAudit, vaultDir, vaultIsOpen, vaultLang, withMigrationLock, writeSealedBytes,
+} from './service'
 
 /** The machine id of this host (Linux), or `null` when there is none to bind the weaker mode to. */
 export function readMachineId(read: (p: string) => string = p => readFileSync(p, 'utf8')): string | null {
@@ -27,3 +33,73 @@ export function engineMachineSecrets(): EngineMachineSecrets {
   }
   return cached.ms
 }
+
+let cloudCached: { dir: string; mk: CloudMachineKey } | null = null
+
+/** The Cloud's machine key: `<vault>/cloud-machine`, the silent protectors of this platform, one per process. */
+export function cloudMachineKey(): CloudMachineKey {
+  const dir = join(vaultDir(), CLOUD_MK_DIR)
+  if (cloudCached?.dir !== dir) {
+    cloudCached?.mk.dispose()
+    cloudCached = { dir, mk: createCloudMachineKeyOnDisk({ dir, protectors: (naming, d) => machineProtectorCandidates(d, naming), lang: vaultLang }) }
+  }
+  return cloudCached.mk
+}
+
+// ── CV.6-b S4: the move of the Cloud connection to the machine key (logic in `cloud-machine-migrate.ts`) ────────────────────
+
+/** The real disk (the vault's own `secretFs`), the real vault and the real audit, in the shape the migration asks for. */
+export function defaultMigrateDeps(): MigrateDeps {
+  const mkDir = join(vaultDir(), CLOUD_MK_DIR)
+  return {
+    io: {
+      lstat: p => secretFs().lstat(p),
+      read: p => secretFs().readFile(p),
+      readdir: p => secretFs().readdir(p),
+      put: (p, bytes) => writeSealedBytes(p, bytes),
+      scrub: p => scrubFile(secretFs(), p),
+    },
+    dataDir: resolvedDataDir(), mkDir, mk: cloudMachineKey(), vaultOpen: vaultIsOpen,
+    sealLegacy: (purpose, plaintext) => sealBytes(purpose, purpose, plaintext),
+    openLegacy: async (purpose, sealed) => { const r = await openBytes(purpose, purpose, sealed); return r.ok ? { ok: true, plaintext: r.plaintext } : { ok: false } },
+    protectors: () => machineProtectorCandidates(mkDir, CLOUD_MK_NAMING),
+    audit: (type, code) => vaultAudit(code ? { type, code } : { type }),
+    lang: vaultLang,
+    now: () => new Date().toISOString(),
+  }
+}
+
+/** Service start, vault open or not: the confirmation needs only the key. Holds the migration lock; `false` when another process holds it. */
+export async function confirmCloudMachineMigration(d?: MigrateDeps): Promise<boolean> {
+  try {
+    const r = await withMigrationLock(() => confirmPass(d ?? defaultMigrateDeps()))
+    return r?.confirmed === true
+  } catch { return false }
+}
+
+/** The explicit gesture (`agentop cloud machine-key revert`, Settings › Vault — S7/S9): under the migration lock. */
+export async function revertCloudMachineKey(d?: MigrateDeps): Promise<RevertResult> {
+  const dd = d ?? defaultMigrateDeps()
+  const r = await withMigrationLock(() => revertPass(dd))
+  return r ?? { ok: false, code: 'busy', sentence: REVERT_SENTENCES.busy[dd.lang()] }
+}
+
+/**
+ * The registered migrator's step, run by `runMigrations` (vault open, `migrate.lock` held): the confirmation FIRST (this may
+ * be a later process than the one that staged), then the pass. Neither creates the machine key — that is the person's
+ * pairing/unlock gesture; the pass only looks, and stages on the first run after the key exists.
+ */
+export async function runCloudMkMigration(d: MigrateDeps): Promise<void> {
+  await confirmPass(d)
+  await migratePass(d)
+}
+
+registerVaultMigrator({
+  id: 'cloud-machine-key',
+  // Nothing here is plaintext: this pass moves sealed files between two keys, so it never counts as a pending secret.
+  async pending() { return 0 },
+  async run() {
+    await runCloudMkMigration(defaultMigrateDeps())
+    return { migrated: 0, lines: [] }
+  },
+})

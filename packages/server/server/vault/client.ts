@@ -5,7 +5,7 @@
  * `service-down`, in words — never a quiet fallback to opening the vault here.
  */
 import { VaultRefusalError } from '@agentistics/vault'
-import { cloudSealedPath } from '../data-dir'
+import { cloudMachineSealedPath, cloudSealedPath } from '../data-dir'
 import { refusal, secretFs } from './service'
 import { askVault, type AskOptions } from './socket'
 
@@ -36,7 +36,8 @@ export function cloudCliIo() {
     ask: async (req: { op: string } & Record<string, unknown>) => (await askVault(req, { timeoutMs: 90_000 }))?.reply ?? null,
     serviceDown: refusal('service-down').message,
     // Presence only, never opened. A file that cannot be looked at counts as paired: `logout` then asks the service.
-    paired: async () => secretFs().readFile(cloudSealedPath('credential')).then(sealed => sealed !== null, () => true),
+    // Either place: the credential sealed by the Cloud machine key, or the legacy one sealed by the vault.
+    paired: async () => Promise.all([cloudMachineSealedPath('credential'), cloudSealedPath('credential')].map(p => secretFs().readFile(p).then(sealed => sealed !== null, () => true))).then(r => r.some(Boolean)),
   }
 }
 

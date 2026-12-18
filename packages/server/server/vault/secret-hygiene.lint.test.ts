@@ -69,7 +69,7 @@ const ALLOWED: Record<string, Record<string, string>> = {
     _recoverWrong: 'a wrong-words counter and a pause deadline for the page recovery (v2.98.1)',
     _liveDeliveryGrants: 'nonces (random, not derived from any credential) of the unspent single-use `delivery` grants, with their expiry (ms), so a spent or expired one is refused (ENTREGA.GARANTIDA §2.3.1); authorises one move, decrypts nothing',
   },
-  'server/server/vault/machine-secrets-host.ts': { cached: 'the one machine-secrets instance for the current vault directory; it holds the wrapping machine key in memory (zeroed on dispose), never a sealed value' },
+  'server/server/vault/machine-secrets-host.ts': { cached: 'the one machine-secrets instance for the current vault directory; it holds the wrapping machine key in memory (zeroed on dispose), never a sealed value', cloudCached: 'the one Cloud machine-key instance (the kept-secret-key keyring) for the current vault directory; it holds the wrapping machine key in memory (zeroed on dispose), never a sealed value' },
   'server/server/vault/http.ts': { LOOPBACK_HOSTS: 'host names that mean "this computer"' },
   'server/server/vault/grants.ts': {
     _auditJobs: 'pending promises of the Cloud audit queue (CLOUD.U13b); they resolve to nothing and hold no value',
@@ -122,6 +122,13 @@ const ALLOWED: Record<string, Record<string, string>> = {
     _now: 'a clock',
     _markerDir: 'test-only override of the directory for grant markers; a path, no value',
     _imports: 'a parsed .env import between its preview and its commit (VAULT.PERSONAL): <= 10 min, bound to one session, single use, every value blanked on commit/expiry',
+  },
+  'server/server/vault/cloud-machine-migrate.ts': {
+    NONCE: 'a random id of this process, so a confirmation never runs in the process that staged; no secret',
+    _crashAt: 'a test seam: the name of a point to inject a crash at',
+    _seen: 'a test seam: the names of the crash points reached',
+    _cloudFiles: 'the tail of the in-process queue the migration steps and the Cloud store writes run behind (a promise; no value)',
+    _unreadableAudited: '"<kind>:<sha256 of a CIPHERTEXT>" pairs already audited as unopenable — never a plaintext, a key or a path',
   },
   'server/server/vault/rekey.ts': { SKIP_DIRS: 'directory names the rotation scan skips', _crashAt: 'a test seam: the name of a point to inject a crash at' },
   'server/server/vault/sleep-watch.ts': { _proc: 'the gdbus monitor child process handle', _winProc: 'the powershell.exe session-event child process handle (WSL)', _exitHooked: 'a flag: the exit hook that stops both is registered' },
