@@ -39,6 +39,7 @@ import { currentVaultPassword } from './password-context'
 import { AGENTISTICS_DATA_DIR } from '../config'
 import { hostWhich } from '../host-which'
 import { cloudBackupPrefix, cloudPurpose, underTest } from '../data-dir'
+import type { CloudMkAuditType, CloudMkCode } from './cloud-machine-key'
 import { realProtectorIo, realSecretFs } from './io'
 import { applyHardening, loadLibc, readYamaFile, type HardeningPlatform, type HardeningReport } from './hardening'
 import { omittedSecrets } from '../backup/backup-plan'
@@ -448,6 +449,17 @@ export function vaultMigrators(): Migrator[] { return [..._migrators.values()] }
 
 let _migratedThisOpen = false
 let _migrating: Promise<MigrationReport> | null = null
+
+/**
+ * Run `fn` holding the SAME cross-process lock `runMigrations` holds (`<vault>/migrate.lock`), without waiting: `null` when
+ * another process holds it. For a migration step that is reached outside the pass (a confirmation at service start, an
+ * explicit reversal) and must never overlap the pass of another process on the same files.
+ */
+export async function withMigrationLock<T>(fn: () => Promise<T>): Promise<T | null> {
+  const release = await tryLock(join(vaultDir(), 'migrate.lock'), 5 * 60_000).catch(() => null)
+  if (!release) return null
+  try { return await fn() } finally { await release() }
+}
 
 /** Run every registered migration once for this open. Never throws. */
 export async function runMigrations(force = false): Promise<MigrationReport> {
@@ -1186,7 +1198,11 @@ function noteVaultUse(): void { try { _onUse() } catch { /* never breaks an open
  * any other way.
  */
 export async function sealToFile(path: string, purpose: string, name: string, plaintext: Uint8Array): Promise<void> {
-  const bytes = await sealBytes(purpose, name, plaintext)
+  await writeSealedBytes(path, await sealBytes(purpose, name, plaintext))
+}
+
+/** The ONE atomic writer of sealed bytes (tmp + fsync + rename + 0600): bytes already sealed by the vault or by the Cloud machine key. */
+export async function writeSealedBytes(path: string, bytes: Uint8Array): Promise<void> {
   const r = await writePrivateAtomic(secretFs(), path, bytes)
   if (r.chmodFailed) process.stderr.write(`agentop: could not set ${displayPath(path)} to mode 600 (${r.chmodFailed}) — it is encrypted, but check the directory's permissions.\n`)
 }
@@ -1231,10 +1247,11 @@ export type VaultAuditType =
   | 'vault.init' | 'vault.rekey' | 'vault.reset' | 'vault.add-passphrase'
   | 'vault.stepup-failed' | 'vault.stepup-frozen' | 'vault.auto-locked' | 'vault.auto-lock-extended' | 'vault.recovered' | 'vault.recover-failed'
   | 'vault.disable-presence' | 'vault.require-presence' | 'vault.enroll-authenticator' | 'vault.authenticator-retired' | 'vault.password-failed' | 'vault.rotate-recovery' | 'vault.enroll-presence' | 'vault.presence-held' | 'vault.local-proof' | 'vault.recover-page' | 'vault.set-auto-lock' | 'vault.set-confirm-each-use' | 'vault.set-unlock-policy' | 'vault.set-auth-policy' | 'vault.unlock' | 'vault.personal-create' | 'vault.personal-edit' | 'vault.personal-reveal' | 'vault.personal-reveal-refused' | 'vault.personal-trash' | 'vault.personal-restore' | 'vault.personal-restore-version' | 'vault.personal-purge' | 'vault.personal-group' | 'vault.personal-import' | 'vault.personal-passkey-add' | 'vault.personal-passkey-remove' | 'vault.personal-code-reveal' | 'vault.personal-grant' | 'vault.remote-grant' | 'vault.remote-use' | 'vault.remote-use-refused' | 'vault.remote-revoked' | 'vault.remote-grant-end' | 'vault.personal-use' | 'vault.personal-use-asked' | 'vault.personal-use-approved' | 'vault.personal-use-denied' | 'vault.personal-use-expired' | 'vault.personal-use-cancelled' | 'vault.bundle-staged' | 'vault.bundle-restored' | 'vault.bundle-built' | 'vault.bundle-wiped'
+  | CloudMkAuditType
   | 'vault.phone-enrol-request' | 'vault.phone-enrol-approve' | 'vault.phone-enrol-deny' | 'vault.phone-key-add' | 'vault.phone-key-remove' | 'vault.phone-unlock-failed'
 
 /** `device` is the label the owner gave a phone ('opened from Pixel') — never a key, an id or a secret. */
-export function vaultAudit(e: { type: VaultAuditType; purpose?: string; name?: string; protector?: string; source?: 'host' | 'engine'; device?: string }): void {
+export function vaultAudit(e: { type: VaultAuditType; purpose?: string; name?: string; protector?: string; source?: 'host' | 'engine'; device?: string; code?: CloudMkCode }): void {
   try {
     mkdirSync(vaultDir(), { recursive: true, mode: 0o700 })
     const file = join(vaultDir(), 'audit.jsonl')

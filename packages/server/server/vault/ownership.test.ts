@@ -42,7 +42,7 @@ describe('ONE OWNER PER FILE — the host never touches provider-keys (the engin
       }
     }
     expect(offenders).toEqual([])
-    expect(vaultMigrators().map(m => m.id).sort()).toEqual(['github-backup'])
+    expect(vaultMigrators().map(m => m.id).sort()).toEqual(['cloud-machine-key', 'github-backup'])
   })
 })
 

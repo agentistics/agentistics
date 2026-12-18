@@ -19,6 +19,7 @@ import {
   vaultStatus,
 } from './service'
 import { installVaultOps } from './ops'
+import { confirmCloudMachineMigration } from './machine-secrets-host'
 import { flushMachineAudit } from './grants'
 import { hardeningLines } from './hardening'
 import { GITHUB_BACKUP_SEALED_FILE } from '../backup/github-store'
@@ -32,6 +33,10 @@ export async function loadVaultConsumers(): Promise<void> {
  * The sealed files the HOST owns (for `vault status` and `vault reset`). ONE OWNER PER FILE: the
  * engine owns `provider-keys/` — its layout, its writes and the migration of its legacy plaintext
  * (S1, SECRETS.1) — so nothing here lists, migrates, scrubs or deletes anything under it.
+ *
+ * The Cloud's `*.machine.sealed` files are NOT listed, on purpose (CV.6-b S4 decision): they are sealed by the Cloud machine
+ * key, not by the vault's data key, so a `vault reset` — which destroys that data key — must not delete a connection that
+ * does not depend on it. Dropping them is the explicit reversal's and the "forget this computer" gesture's job.
  */
 export function sealedFiles(): string[] {
   return [
@@ -83,6 +88,8 @@ export async function bootVault(say: Say = (l) => process.stderr.write(`agentop:
   } catch {
     say('the vault could not be checked at start; secrets stay as they are and nothing is written in plain text.')
   }
+  // CV.6-b: the Cloud connection's move to the machine key is confirmed at the first start after it was staged — it needs the key, not the vault.
+  await confirmCloudMachineMigration()
   // CLOUD.U13b: refusals queued before a restart are still owed to the Cloud's audit.
   void flushMachineAudit()
 }

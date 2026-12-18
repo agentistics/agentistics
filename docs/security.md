@@ -341,6 +341,49 @@ Every migration event — `vault.migrated`, `vault.plaintext-pending`, `vault.mi
 the host or from the engine through `host.audit` — is one line in `~/.agentistics/vault/audit.jsonl`
 (0600), naming the purpose and the logical name and never a value, a length or a fragment.
 
+### The Cloud connection on the machine key — the accepted limits
+
+The operating system's keychain protects the Cloud connection independently of the personal vault.
+Without a usable system protector, the connection stays sealed by the vault key. Names from the
+organization and workspace are metadata: `/places` and `remote-names` can list them while the
+personal vault is locked when the OS-protected connection opens.
+
+| Cloud machine key | Names while the personal vault is locked | Names while unlocked |
+| --- | --- | --- |
+| `os` | `cloud` | `cloud` |
+| `none` (vault-sealed fallback) | `locked` | `cloud` |
+| `unavailable` or `denied` | `keyring-waiting` | `keyring-waiting` |
+| `lost` | `reconnect` | `reconnect` |
+
+These states describe a paired connection; an absent credential remains `unpaired`. A verified
+legacy copy may still answer before migration confirmation; while the migration is pending, a
+connection still sealed by the vault answers `locked` when the vault is locked, whatever the key's
+state (`unavailable`, `denied` and `lost` keep their own answers). Reads never create or replace a
+machine key, and protector diagnostics do not enter the response. A remote-only grant can be
+registered while locked using its Cloud grant id; that id still binds its use to the machine and
+session in the Cloud. Any personal item or group keeps the vault unlock and personal gesture gate,
+including when it is requested together with remote keys. A lock during registration still
+interrupts a grant awaiting the Cloud's names; retrying a remote-only registration while locked
+works when the OS-protected connection opens.
+
+The Cloud identity, credential and audit queue move from the vault key to the Cloud machine key
+(`vault/cloud-machine-migrate.ts`). The vault copy (`cloud-*.sealed`) is kept until a later start
+confirms the machine copy, and a vault copy written AFTER the machine copy (an older agentop that
+re-paired) is treated as the newer pairing. Two limits are accepted, not closed:
+
+- **"Newer" reads the vault copy's `sealedAt`, which is not authenticated.** Someone who can write
+  the data dir and holds an OLD vault copy sealed by this same vault can put it back with a future
+  `sealedAt` and so roll the current pairing back to that older one. That is the same power as
+  putting back an old `*.machine.sealed`: nothing is read or forged (the copy must still open under
+  this vault's key), and re-pairing with the Cloud recovers. The rule exists to tell a stale or
+  restored copy from a real re-pairing, not to stop a local writer.
+- **Between processes, the guarantee is the single vault holder.** The migration's steps take
+  `migrate.lock`, but the Cloud store's own writes do not; they are serialised with the steps only
+  inside one process. That holds because only the service opens the vault and writes these files
+  (clients seal through its socket). Two services over one data dir at once (an old and a new one
+  overlapping during a restart) are outside it: a write of one can be overwritten by a step of the
+  other.
+
 ### Backups
 
 **A backup never carries the data key, wrapped or not** (`.agentistics/vault` is a `secret` row). A

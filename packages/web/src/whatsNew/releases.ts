@@ -20,6 +20,8 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  // Nothing user-visible changes in this release: it only hardens how a credential is stored.
+  '2.266.0': { features: [], fixes: [], internal: true },
   // Nothing about the Cloud is announced until it launches (owner, 2026-12-17): this release only
   // carries the cloud-side hardening and hides the Cloud's entries, so it announces nothing.
   '2.265.1': { features: [], fixes: [], internal: true },

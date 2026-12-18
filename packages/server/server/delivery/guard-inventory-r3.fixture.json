@@ -624,6 +624,7 @@
       "text:.agentistics/auto-upgrade.log",
       "text:.agentistics/backups",
       "text:.agentistics/briefing-state.json",
+      "text:.agentistics/browser",
       "text:.agentistics/cache.db",
       "text:.agentistics/claude-chat",
       "text:.agentistics/composer-messages",
@@ -676,12 +677,12 @@
       "text:.agentistics/upgrade-progress.json",
       "text:.agentistics/upgrade.lock",
       "text:.agentistics/vault",
+      "text:.agentistics/vault/cloud-machine/",
       "text:.agentistics/version-cache.json",
       "text:.agentistics/workflows",
       "text:A legacy copy of the agentistics preferences that sits under the Claude directory and may still hold a legacy `team.token` bearer token written by an older version. The staged `.agentistics/preferences.json` travels instead (see ALWAYS); this copy is not staged, so it would carry the token verbatim.",
       "text:nothing — `.agentistics/preferences.json` is the authoritative copy",
-      "text:referring into `.agentistics/content`. Not carried either: that content is itself a `secret` ",
-      "text:.agentistics/browser"
+      "text:referring into `.agentistics/content`. Not carried either: that content is itself a `secret` "
     ],
     "server/server/backup/backup-store.ts": [
       "ident:AGENTISTICS_DATA_DIR",
@@ -738,6 +739,7 @@
       "ident:AGENTISTICS_DATA_DIR"
     ],
     "server/server/cli-backup.ts": [
+      "ident:AGENTISTICS_DATA_DIR",
       "ident:AGENTISTICS_DATA_DIR",
       "ident:AGENTISTICS_DATA_DIR",
       "ident:AGENTISTICS_DATA_DIR",
