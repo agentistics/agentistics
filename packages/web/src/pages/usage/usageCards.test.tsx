@@ -70,7 +70,8 @@ describe('usage account cards', () => {
       for (const lang of ['pt', 'en'] as const) for (const page of [<NayLimitsTab embedded lang={lang} isMobile />]) {
         const html = render(page, 390, lang)
         expect(html).not.toContain('Copilot · acc_e52704c55121')
-        if (accountLabel) expect(html).toContain('Copilot · Principal')
+        if (accountLabel) expect(html).toContain('>Principal<')
+        else expect(html).toContain('Copilot')
       }
     }
   })

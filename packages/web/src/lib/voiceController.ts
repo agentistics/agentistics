@@ -59,6 +59,9 @@ export function createVoiceController(store: VoiceStore = createVoiceStore(), op
   let mode: VoiceMode = 'audio'
   let all: VoiceDraft[] = []
   const busy = new Set<string>()
+  /** Drafts checked once for their sound: a kept draft's audio only ever leaves with its record. */
+  const withAudio = new Set<string>()
+  const noAudio = new Set<string>()
   const said = new Set<string>()
   let hint: string | null = null
   let hintTimer: ReturnType<typeof setTimeout> | null = null
@@ -100,13 +103,19 @@ export function createVoiceController(store: VoiceStore = createVoiceStore(), op
         }
         : null,
       hint,
-      drafts: sortDrafts(all.filter(d => d.status === 'draft' && !busy.has(d.id))),
+      drafts: sortDrafts(all.filter(d => d.status === 'draft' && !busy.has(d.id)))
+        .map(d => noAudio.has(d.id) ? { ...d, missingAudio: true as const } : d),
     }
     for (const l of listeners) l()
   }
 
   async function reload(): Promise<void> {
     all = await store.list()
+    // A draft with a record and no sound cannot be sent: say it on the block, never at Send in silence.
+    for (const d of all) {
+      if (d.status !== 'draft' || busy.has(d.id) || withAudio.has(d.id) || noAudio.has(d.id)) continue
+      ;((await store.blob(d.id, d.mime)).size > 0 ? withAudio : noAudio).add(d.id)
+    }
     publish()
   }
 
@@ -512,14 +521,16 @@ export function createVoiceController(store: VoiceStore = createVoiceStore(), op
       busy.add(d.id)
       publish()
       const blob = await store.blob(d.id, d.mime)
-      // Another tab already sent or deleted it: nothing to send, just stop showing it.
-      if (blob.size === 0) { busy.delete(d.id); await reload(); return }
+      // Another tab already sent or deleted it (it vanishes on reload), or its sound is gone (the
+      // block then says so and offers to remove it): nothing to send either way.
+      if (blob.size === 0) { noAudio.add(d.id); withAudio.delete(d.id); busy.delete(d.id); await reload(); return }
       await deliver(d.id, () => send({ blob, mime: d.mime, durationMs: d.durationMs, transcript: d.transcript }))
     },
 
     /** The person's explicit "delete". */
     async discard(id: string): Promise<void> {
       await store.remove(id)
+      withAudio.delete(id); noAudio.delete(id)
       await reload()
     },
 
@@ -568,8 +579,15 @@ export function createVoiceController(store: VoiceStore = createVoiceStore(), op
       await reload()
     },
 
-    /** Send several kept blocks as one message; their audio goes only when `send` answers `true`. */
-    async sendMany(ids: readonly string[], send: (recs: VoiceRecording[]) => Promise<boolean>): Promise<boolean> {
+    /**
+     * Send several kept blocks as one message; their audio goes only when `send` answers `true`.
+     *
+     * A block whose record is here and whose sound is not is NEVER skipped in silence: it was, so a
+     * message of only that block sent nothing and said nothing (owner 17/12, "n ta dando pra enviar
+     * esse audio"), and a message with text went out without the audio the draft showed. Then
+     * nothing is sent, nothing is deleted, and `onMissing` names those blocks for the composer to say.
+     */
+    async sendMany(ids: readonly string[], send: (recs: VoiceRecording[]) => Promise<boolean>, onMissing?: (ids: string[]) => void): Promise<boolean> {
       if (ids.some(id => busy.has(id))) return false
       for (const id of ids) busy.add(id)
       publish()
@@ -578,13 +596,20 @@ export function createVoiceController(store: VoiceStore = createVoiceStore(), op
         const stored = await store.list()
         const recs: VoiceRecording[] = []
         const used: string[] = []
+        const missing: string[] = []
         for (const id of ids) {
           const d = stored.find(x => x.id === id)
-          const blob = d ? await store.blob(d.id, d.mime) : null
           // Another tab already sent or deleted it.
-          if (!d || !blob || blob.size === 0) continue
+          if (!d) continue
+          const blob = await store.blob(d.id, d.mime)
+          if (blob.size === 0) { missing.push(id); continue }
           used.push(id)
           recs.push({ blob, mime: d.mime, durationMs: d.durationMs, transcript: d.transcript, mode: 'audio' })
+        }
+        if (missing.length > 0) {
+          for (const id of missing) { noAudio.add(id); withAudio.delete(id) }
+          onMissing?.(missing)
+          return false
         }
         ok = await send(recs)
         if (ok) for (const id of used) await store.remove(id)

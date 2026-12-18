@@ -5,7 +5,7 @@
  */
 
 import { useEffect, useState } from 'react'
-import { GripVertical, X } from 'lucide-react'
+import { AlertTriangle, GripVertical, X } from 'lucide-react'
 import { VoiceMessageBody } from './VoicePresentation'
 import { ConfirmModal } from '../../pages/settings/primitives'
 import { formatClock } from '../../lib/voiceRecorder'
@@ -45,7 +45,7 @@ function Block({ draft, index, total, voice, pt, isMobile, over, onGrip, onMove 
         <GripVertical size={14} />
       </button>
       <div style={{ flex: 1, minWidth: 0 }}>
-        {src && (
+        {draft.missingAudio ? <MissingAudio draft={draft} voice={voice} pt={pt} isMobile={isMobile} /> : src && (
           <VoiceMessageBody
             compact
             message={{ audioPath: draft.id, durationSec: Math.round(draft.durationMs / 1000), transcript: draft.transcript }}
@@ -73,6 +73,32 @@ function Block({ draft, index, total, voice, pt, isMobile, over, onGrip, onMove 
         onCancel={() => setAsking(false)}
         layer={400}
       />
+    </div>
+  )
+}
+
+/**
+ * A block whose record is here and whose sound is not (`VoiceDraft.missingAudio`): a player would
+ * play nothing and Send cannot send it, so it says why and offers the one thing to do. Removing it
+ * loses nothing — there is no sound left to lose — so it asks no confirmation.
+ */
+export function MissingAudio({ draft, voice, pt, isMobile }: { draft: VoiceDraft; voice: Pick<VoiceRecorder, 'discardDraft'>; pt: boolean; isMobile: boolean }) {
+  const clock = formatClock(draft.durationMs)
+  return (
+    <div role="status" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '6px 2px', fontSize: 12.5, color: 'var(--text-secondary)' }}>
+      <AlertTriangle size={14} style={{ color: 'var(--accent-amber)', flexShrink: 0 }} />
+      <span style={{ flex: 1, minWidth: 180 }}>
+        {pt
+          ? `Este áudio (${clock}) perdeu o som neste navegador — talvez já tenha sido enviado. Ele não pode ser enviado.`
+          : `This audio (${clock}) lost its sound in this browser — it may have been sent already. It cannot be sent.`}
+      </span>
+      <button data-agx-write data-voice-missing-remove
+        type="button"
+        onClick={() => { void voice.discardDraft(draft.id) }}
+        style={{ border: 'none', background: 'transparent', padding: '0 4px', minHeight: isMobile ? 44 : 28, cursor: 'pointer', fontFamily: 'inherit', fontSize: 12.5, fontWeight: 600, color: 'var(--anthropic-orange)' }}
+      >
+        {pt ? 'Remover este áudio' : 'Remove this audio'}
+      </button>
     </div>
   )
 }
@@ -106,10 +132,17 @@ export function VoiceBlocks({ voice, pt, isMobile, attachments, children }: { vo
     window.addEventListener('pointerup', end)
     window.addEventListener('pointercancel', end)
   }
+  // A block with no sound is not something "one send" sends: it is counted apart, and the line says
+  // what to do instead of promising it goes.
+  const silent = drafts.filter(d => d.missingAudio).length
+  const ready = drafts.length - silent
   const count = [
-    pt ? `${drafts.length} ${drafts.length === 1 ? 'áudio' : 'áudios'}` : `${drafts.length} audio${drafts.length === 1 ? '' : 's'}`,
+    ready > 0 ? (pt ? `${ready} ${ready === 1 ? 'áudio' : 'áudios'}` : `${ready} audio${ready === 1 ? '' : 's'}`) : '',
+    silent > 0 ? (pt ? `${silent} sem som` : `${silent} without sound`) : '',
     attachments > 0 ? (pt ? `${attachments} ${attachments === 1 ? 'anexo' : 'anexos'}` : `${attachments} attachment${attachments === 1 ? '' : 's'}`) : '',
-    pt ? 'sai tudo num envio só' : 'one send sends it all',
+    silent > 0
+      ? (pt ? `remova ${silent === 1 ? 'o áudio sem som' : 'os áudios sem som'} para enviar` : `remove ${silent === 1 ? 'the audio' : 'the audios'} without sound to send`)
+      : (pt ? 'sai tudo num envio só' : 'one send sends it all'),
   ].filter(Boolean).join(' · ')
   return (
     <div>

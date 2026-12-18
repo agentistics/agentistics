@@ -100,7 +100,7 @@ export function useVoiceRecorder({ lang, onSend, onAdd, onNotice, shortcut, orig
   const discardDraft = useCallback((id: string) => c.discard(id), [c])
   const blobOf = useCallback((d: VoiceDraft) => c.blobOf(d), [c])
 
-  const sendMany = useCallback<VoiceController['sendMany']>((ids, send) => c.sendMany(ids, send), [c])
+  const sendMany = useCallback<VoiceController['sendMany']>((ids, send, onMissing) => c.sendMany(ids, send, onMissing), [c])
   const reorder = useCallback((ids: readonly string[]) => c.reorder(ids), [c])
   const setMode = useCallback((m: VoiceMode) => c.setMode(m), [c])
   const other = snap.active && !active ? snap.active : null

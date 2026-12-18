@@ -1039,6 +1039,10 @@
       "global:Bun",
       "module:fs/promises"
     ],
+    "web/qa/voice-draft-missing.ts": [
+      "global:Bun",
+      "module:fs/promises"
+    ],
     "web/scripts/gen-brand-assets.ts": [
       "global:Bun",
       "module:fs"

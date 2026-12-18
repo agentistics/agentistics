@@ -183,6 +183,20 @@ export async function serverTranscript(
 }
 
 /** The notice after a voice message went without a transcription. */
+/**
+ * Send pressed with a draft block whose sound is gone (`VoiceDraft.missingAudio`): what happened and
+ * the one action that unblocks it. Nothing was sent and nothing was deleted.
+ */
+export function missingAudioNotice(count: number, pt: boolean): string {
+  return count === 1
+    ? (pt
+      ? 'Nada foi enviado: um áudio do rascunho perdeu o som neste navegador (talvez já tenha sido enviado antes). Remova esse áudio e envie de novo — o resto continua aqui.'
+      : 'Nothing was sent: one audio in the draft lost its sound in this browser (it may have been sent already). Remove that audio and send again — the rest is kept here.')
+    : (pt
+      ? `Nada foi enviado: ${count} áudios do rascunho perderam o som neste navegador (talvez já tenham sido enviados antes). Remova esses áudios e envie de novo — o resto continua aqui.`
+      : `Nothing was sent: ${count} audios in the draft lost their sound in this browser (they may have been sent already). Remove them and send again — the rest is kept here.`)
+}
+
 export function noTranscriptNotice(missing: NoTranscript, pt: boolean, detail?: string): string {
   if (missing === 'unavailable' && detail) {
     return pt ? `Mensagem de voz enviada sem transcrição: ${detail}` : `Voice message sent without a transcription: ${detail}`

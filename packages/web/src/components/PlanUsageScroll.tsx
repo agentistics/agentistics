@@ -29,11 +29,11 @@ export function PlanUsageScroll({ children, lang, embedded = false }: { children
   }
   return <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', ...(embedded ? {} : { flex: '1 1 auto', minHeight: 0, marginRight: -10 }) }}>
     <div ref={scrollRef} data-plan-usage-scroll className="ag-scroll" onScroll={measure} style={{ ...(embedded ? {} : { flex: '1 1 auto', minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }) }}>
-      <div ref={contentRef} style={{ display: 'flex', flexDirection: 'column', gap: 4, paddingRight: embedded ? 0 : 10, paddingBottom: embedded ? 0 : 26 }}>{children}</div>
+      <div ref={contentRef} style={{ display: 'flex', flexDirection: 'column', gap: 4, paddingRight: embedded ? 0 : 10 }}>{children}</div>
     </div>
-    {more && <button type="button" data-plan-scroll-more aria-label={lang === 'pt' ? 'Rolar para mais contas' : 'Scroll to more accounts'} onClick={advance}
-      style={{ position: 'absolute', bottom: 4, left: '50%', transform: 'translateX(-50%)', width: 44, height: 44, display: 'flex', alignItems: 'flex-end', justifyContent: 'center', padding: 0, border: 0, background: 'transparent', color: 'var(--anthropic-orange)', cursor: 'pointer' }}>
-      <ChevronDown size={16} aria-hidden style={{ background: 'var(--bg-card)', borderRadius: 8 }} />
+    {!embedded && <button type="button" data-plan-scroll-more aria-label={lang === 'pt' ? 'Rolar para mais contas' : 'Scroll to more accounts'} onClick={advance} tabIndex={more ? 0 : -1}
+      style={{ flex: '0 0 auto', alignSelf: 'center', width: 44, height: 44, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0, border: 0, background: 'transparent', color: 'var(--anthropic-orange)', cursor: 'pointer', visibility: more ? 'visible' : 'hidden' }}>
+      <ChevronDown size={16} aria-hidden />
     </button>}
   </div>
 }
