@@ -254,7 +254,9 @@ async function finishRotation(d: AdminDeps, j: RotateJournal): Promise<void> {
     const current = await d.io.read(target)
     // Only a file the live key does NOT open yet is swapped. One that already opens was written (or swapped) after the new key
     // went live: the staged copy is older than it, and replacing it would undo that write. One that is gone (a sign-out) stays gone.
-    const opens = current ? (await d.mk.unseal(purposeOf(k), purposeOf(k), current))?.ok === true : false
+    const probe = current ? await d.mk.unseal(purposeOf(k), purposeOf(k), current) : null
+    const opens = probe?.ok === true
+    if (probe?.ok) probe.plaintext.fill(0) // only whether it opens matters; the plaintext is not kept
     if (current && !opens) {
       await d.io.put(target, staged)
       crash(`rotate:swapped:${k}`)

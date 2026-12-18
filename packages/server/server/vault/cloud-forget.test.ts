@@ -9,7 +9,8 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rename, symlink, writeFile, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { destroyVault, initVault, passphraseProtector, type Protector, type UnwrapResult, type WrapperRecord } from '@agentistics/vault'
+import { randomBytes } from 'node:crypto'
+import { destroyVault, initVault, passphraseProtector, sealToBytes, type Protector, type UnwrapResult, type WrapperRecord } from '@agentistics/vault'
 import { CLOUD_MACHINE_KINDS, cloudMachineSealedName, cloudSealedName } from '../data-dir'
 import { handleCloudOp } from '../cloud/ops'
 import { loadCredential, loadOrCreateIdentity, saveCredential } from '../cloud/identity'
@@ -21,9 +22,10 @@ import { type CloudMachineKey } from './cloud-machine-key'
 import { __resetCloudMkForTests, revertPass } from './cloud-machine-migrate'
 import { defaultMigrateDeps } from './machine-secrets-host'
 import { createCloudMachineKeyOnDisk, removeEmptyDir } from './machine-secrets'
-import { realProtectorIo } from './io'
+import { realProtectorIo, realSecretFs } from './io'
+import type { SecretFs } from '@agentistics/vault'
 import { cloudSealedStore } from './ops'
-import { finishRekey } from './rekey'
+import { finishRekey, prepareRekey } from './rekey'
 import { __resetVaultForTests, lockVault, sealToFile, unlockVault } from './service'
 
 const FAST = { N: 2 ** 10, r: 8, p: 1 }
@@ -651,6 +653,69 @@ describe('after a crashed rotation, and never through a link (security QA of S9)
       expect(r.p.store.size, point).toBe(0)
       expect(existsSync(r.mkDir), point).toBe(false)
     }
+  })
+
+  test('F8 (R3-B2) sign-out racing the FINISH of a vault rekey (the rename lands at the first listing): the credential does not survive', async () => {
+    const r = await rig({ files: false })
+    const credential = { cloudUrl: 'https://cloud.example.test', machineId: 'm-1', workspaceId: 'w-1', refreshToken: 'rt-TEST-NOT-A-SECRET' }
+    await saveCredential(r.store, credential)
+    const legacy = join(r.data, cloudSealedName('credential'))
+    await writeFile(legacy + '.rekey', readFileSync(legacy), { mode: 0o600 })
+    let fired = false
+    const racing: SecretFs = { ...realSecretFs, async readdir(dir: string) {
+      if (!fired && dir === r.data && existsSync(legacy + '.rekey')) { fired = true; await rename(legacy + '.rekey', legacy) }
+      return realSecretFs.readdir(dir)
+    } }
+    __resetVaultForTests({ dir: r.vault, scrypt: FAST, lang: 'en', fs: racing })
+    try {
+      expect(await handleCloudOp('cloud-logout', { local: true }, { store: r.store, fetch: dropped })).toMatchObject({ ok: true })
+    } finally { __resetVaultForTests({ dir: r.vault, scrypt: FAST, lang: 'en' }) }
+    const left = readdirSync(r.data).filter(n => n.startsWith('cloud-credential.'))
+    const back = await unlockVault(PASS).then(() => loadCredential(r.store)).catch(() => 'refused')
+    expect({ fired, left, back }).toEqual({ fired: true, left: [], back: null })
+  })
+
+  test('M27 a look-alike `cloud-<kind>.sealedbak` survives a machine-format write (the sweep prefix keeps its dot)', async () => {
+    const r = await rig({ files: false })
+    expect((await r.restart().ready()).state).toBe('os')
+    const alike = KINDS.map(k => `${cloudSealedName(k)}bak`)
+    for (const n of alike) await writeFile(join(r.data, n), 'USER', { mode: 0o600 })
+    for (const k of KINDS) await r.store.write(cloudSealedName(k), `cloud-${k}`, enc(SECRET(k)))
+    const now = readdirSync(r.data)
+    expect(alike.filter(n => now.includes(n))).toEqual(alike)
+    expect(await readAll(r)).toEqual(SECRETS)
+  })
+
+  test('R4 a vault rekey prepared during logout --local never brings the credential back', async () => {
+    // state D: no keychain, so the credential lives only in the vault-format file (sealed with a 16-hex kid, or the sweep finds nothing)
+    const r = await rig({ files: false })
+    const mk = createCloudMachineKeyOnDisk({ dir: r.mkDir, protectors: () => [] })
+    const store = cloudSealedStore(r.data, () => mk, r.mkDir)
+    const legacy = join(r.data, cloudSealedName('credential'))
+    const machine = join(r.data, cloudMachineSealedName('credential'))
+    const old = { dek: new Uint8Array(randomBytes(32)), kid: 'a0a0a0a0a0a0a0a0' }, next = { dek: new Uint8Array(randomBytes(32)), kid: 'b1b1b1b1b1b1b1b1' }
+    await writeFile(legacy, sealToBytes({ dek: old.dek, kid: old.kid, purpose: 'cloud-credential', name: 'cloud-credential', plaintext: enc('{"refreshToken":"rt-TEST-NOT-A-SECRET"}') }), { mode: 0o600 })
+    let listed = false, fired = false
+    let prep: ReturnType<typeof prepareRekey> | null = null
+    const racing: SecretFs = { ...realSecretFs,
+      async readdir(dir: string) { if (dir === r.data) listed = true; return realSecretFs.readdir(dir) },
+      async lstat(p: string) {
+        if (listed && !fired && p === machine) {
+          fired = true
+          prep = prepareRekey(old, next) // a presence enrolment starting right now, in this same process
+          await Promise.race([prep, new Promise(res => setTimeout(res, 300))]) // never waits for a queued prepare forever
+        }
+        return realSecretFs.lstat(p)
+      } }
+    __resetVaultForTests({ dir: r.vault, scrypt: FAST, lang: 'en', fs: racing })
+    try {
+      expect(await handleCloudOp('cloud-logout', { local: true }, { store, fetch: dropped })).toMatchObject({ ok: true })
+      const p = await prep!
+      if (p.ok) await finishRekey(p.files) // the enrolment commits and finishes
+    } finally { __resetVaultForTests({ dir: r.vault, scrypt: FAST, lang: 'en' }) }
+    const left = readdirSync(r.data).filter(n => n.startsWith('cloud-credential.'))
+    expect({ fired, left }).toEqual({ fired: true, left: [] })
+    mk.dispose()
   })
 
   test('M05 removeEmptyDir leaves a directory that is not empty alone (a stray file, a sub-directory) and removes an empty one', async () => {

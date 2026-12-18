@@ -263,11 +263,12 @@ export function cloudSealedStore(dir = resolvedDataDir(), mk: () => CloudMachine
     // between a step's read and its write, where it would be overwritten by older content.
     write: (file, purpose, plaintext) => (isCloudMkPurpose(purpose) ? withCloudFiles(() => writeCloud(file, purpose, plaintext)) : sealToFile(join(dir, file), purpose, purpose, plaintext)),
     remove: file => withCloudFiles(async () => {
-      await scrub(file)
+      // The leftovers go FIRST and `file` LAST: a vault key rotation finishing in this same process renames `<file>.rekey` over
+      // `file`, and if that rename lands between a `file` scrub and the listing, the credential is back and no longer listed
+      // under `<file>.`. Scrubbing `file` after the sweep deletes it whichever side of the sweep the rename fell on.
       for (const kind of CLOUD_MACHINE_KINDS) {
         if (file !== cloudSealedName(kind)) continue
         const machine = cloudMachineSealedName(kind)
-        await scrub(machine)
         // what a write or a rotation left beside the machine file (`.rekey`, `.prev`, a crashed `.tmp-…`): a staged copy left
         // behind would bring the credential back on the next rotation pass
         // and the same beside the vault-format file (`cloud-<kind>.sealed.rekey`, `.prev`, `.tmp-…`, `.scrub`): a vault key
@@ -275,7 +276,9 @@ export function cloudSealedStore(dir = resolvedDataDir(), mk: () => CloudMachine
         // `cloud-<kind>.sealed.` name can never match another kind's file, nor the machine format (`….machine.sealed.`).
         const leftovers = [`${machine}.`, `${file}.`]
         for (const n of await secretFs().readdir(dir).catch(() => [] as string[])) if (leftovers.some(p => n.startsWith(p))) await scrub(n)
+        await scrub(machine)
       }
+      await scrub(file)
     }),
   }
   async function writeCloud(file: string, purpose: string, plaintext: Uint8Array): Promise<void> {
