@@ -21,7 +21,7 @@ import { confirmCloudMachineMigration, defaultMigrateDeps, revertCloudMachineKey
 import { createCloudMachineKeyOnDisk } from './machine-secrets'
 import { realProtectorIo } from './io'
 import { cloudSealedStore } from './ops'
-import { __resetVaultForTests, lockVault, openBytes, sealToFile, unlockVault, withMigrationLock } from './service'
+import { __resetVaultForTests, __vaultSettledForTests, lockVault, openBytes, sealToFile, unlockVault, withMigrationLock } from './service'
 
 const FAST = { N: 2 ** 10, r: 8, p: 1 }
 const PASS = 'a long test passphrase'
@@ -94,6 +94,7 @@ const SETTLED = ['cloud-identity.machine.sealed', 'cloud-credential.machine.seal
 // Process-global state, one CI process for every file: leave a fresh, empty vault directory (never this file's locked
 // passphrase vault, which makes the next file's `ensureVaultOpen()` read `locked`) and no armed crash point.
 afterAll(async () => {
+  await __vaultSettledForTests() // an open or migration this file left airborne ends HERE, not inside the next file's vault dir
   __resetCloudMkForTests()
   __resetVaultForTests({ dir: join(await mkdtemp(join(tmpdir(), 'cloud-mk-migrate-done-')), 'vault') })
 })

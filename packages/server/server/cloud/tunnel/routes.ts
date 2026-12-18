@@ -199,12 +199,19 @@ export const FLEET_FILTERED_PATHS: readonly string[] = ['/api/fleet', '/api/flee
  * session `id`), and the machine matches them against its own raw list — rewriting one would turn a hostile-looking
  * but valid id into an `unknown_project`/`no such session`. Everything else on a viewer-facing JSON route is text a
  * person or a tool wrote and is shown through `displayText`. Object KEYS are never rewritten.
- *  - id / sessionId / managedId / conversationId: a session's identities (fleet rows, deltas, `/api/live-sessions`).
- *  - encodedDir: the project id `/api/projects-list` and `/api/fleet/new` hand back and session-open sends.
- *  - key / groupKey / projectKey: the grouping keys a client indexes rows by (`view` groups).
- *  - taskId / subtaskId: the board identities a row is filed under.
+ *  - id / sessionId / conversationId: a session's identities (fleet rows, deltas, `/api/live-sessions`).
+ *  - handoffTo: the successor's managed id (a fleet row).
+ *  - parentSessionId / parentConversationId: a row's parent, matched by the client against `id`/`conversationId`.
+ *  - encodedDir: the project id `/api/projects-list` hands back and session-open sends.
+ *  - key: the grouping key a client indexes rows by (`view` groups).
+ *  - LISTS of ids, matched by the client against `id`: `ids` (compact `view` groups), `remove` / `order` (the stream
+ *    delta) and `liveSessionIds` (`/api/live-sessions`). A list that is cleaned while the id it names is not would
+ *    leave a stale row on the viewer's screen.
+ * Every name here is one a viewer-facing payload really carries AND matches back. managedId, groupKey and projectKey
+ * appear in no viewer-facing payload; taskId/subtaskId do appear (`rows[].taskId`, from ControlSession) but are always
+ * minted `t-`/`s-` + hex, which `displayText` leaves byte for byte, so they need no exemption.
  */
-export const IDENTIFIER_FIELDS: ReadonlySet<string> = new Set(['id', 'sessionId', 'managedId', 'conversationId', 'encodedDir', 'key', 'groupKey', 'projectKey', 'taskId', 'subtaskId'])
+export const IDENTIFIER_FIELDS: ReadonlySet<string> = new Set(['id', 'sessionId', 'conversationId', 'parentSessionId', 'parentConversationId', 'handoffTo', 'encodedDir', 'key', 'ids', 'remove', 'order', 'liveSessionIds'])
 
 /** Every string VALUE of a JSON document through `displayText`, except under an identifier key. Pure; returns a copy. */
 export function neutralizeJson(v: unknown, identifier = false): unknown {
@@ -212,7 +219,13 @@ export function neutralizeJson(v: unknown, identifier = false): unknown {
   if (Array.isArray(v)) return v.map((x) => neutralizeJson(x, identifier))
   if (v && typeof v === 'object') {
     const out: Record<string, unknown> = {}
-    for (const [k, x] of Object.entries(v as Record<string, unknown>)) out[k] = neutralizeJson(x, IDENTIFIER_FIELDS.has(k))
+    // A `__proto__` key from JSON.parse is an own property and must stay one: defineProperty only there, so every
+    // other key keeps the fast assignment path (defineProperty on every key measured 1.5–1.7x slower on a 4 MB fleet).
+    for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+      const y = neutralizeJson(x, IDENTIFIER_FIELDS.has(k))
+      if (k === '__proto__') Object.defineProperty(out, k, { value: y, enumerable: true, writable: true, configurable: true })
+      else out[k] = y
+    }
     return out
   }
   return v

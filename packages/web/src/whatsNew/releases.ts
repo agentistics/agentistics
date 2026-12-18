@@ -20,6 +20,13 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.267.0': {
+    features: [],
+    fixes: [{
+      pt: 'Melhorias internas de segurança e estabilidade.',
+      en: 'Internal security and stability improvements.',
+    }],
+  },
   // Nothing user-visible changes in this release: it only hardens how a credential is stored.
   '2.266.1': {
     features: [],

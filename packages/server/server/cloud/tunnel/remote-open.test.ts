@@ -4,7 +4,7 @@ import { hasRolePrefix } from '@agentistics/core'
 import { describe, expect, test } from 'bun:test'
 import { Box, type BoxPorts, type LocalApi, type SessionOpenRequest } from './box'
 import { clampMode, createRemoteOpener, LADDER_TO_CANONICAL, localCeiling, type LadderMode } from './remote-open'
-import { filterFleetVerbs, REMOTE_FLEET_VERBS, SESSION_OPEN_PATH } from './routes'
+import { filterFleetVerbs, IDENTIFIER_FIELDS, neutralizeJson, REMOTE_FLEET_VERBS, SESSION_OPEN_PATH } from './routes'
 
 const enc = new TextEncoder()
 const UUID = '0b6f3c1e-1111-4222-8333-444455556666'
@@ -255,18 +255,18 @@ describe('inside the box: the switch, the owner, the fleet', () => {
   const fleetRow = () => ({
     id: dirty('sid'), sessionId: dirty('sid2'), conversationId: dirty('conv'), title: dirty('t'), project: dirty('p'), cwd: dirty('/c'), projectRoot: dirty('/r'),
     task: dirty('task'), note: dirty('note'), model: dirty('m'), search: { n: dirty('n'), p: dirty('p') }, approvalLines: [dirty('l1')],
-    dialogOptions: [{ n: 1, label: dirty('opt') }], verbs: [],
+    dialogOptions: [{ n: 1, label: dirty('opt') }], verbs: [], handoffTo: dirty('succ'),
   })
-  const fleetBody = () => ({ rows: [fleetRow()], sessions: [fleetRow()], tasks: [dirty('tk')], finishedTasks: [dirty('ft')], view: { groups: [{ key: dirty('gk'), label: dirty('gl') }] } })
+  const fleetBody = () => ({ rows: [fleetRow()], sessions: [fleetRow()], tasks: [dirty('tk')], finishedTasks: [dirty('ft')], view: { groups: [{ key: dirty('gk'), label: dirty('gl'), ids: [dirty('sid')] }] }, remove: [dirty('gone')], order: [dirty('sid')] })
   const routes: [string, string, () => unknown][] = [
     ['fleet without format', '/api/fleet', fleetBody],
     ['fleet compact-v1', '/api/fleet?format=compact-v1', fleetBody],
     ['fleet closed', '/api/fleet/closed', fleetBody],
     ['fleet/new', '/api/fleet/new', () => ({ projects: [{ name: dirty('n'), path: dirty('/p'), encodedDir: dirty('e') }], tasks: [dirty('tk')], newParent: dirty('/np') })],
     ['projects-list', '/api/projects-list', () => [{ name: dirty('n'), path: dirty('/p'), encodedDir: dirty('e'), sessionCount: 1 }]],
-    ['live-sessions', '/api/live-sessions', () => ({ sessions: [{ id: dirty('x'), cwd: dirty('/c'), harness: 'claude' }] })],
+    ['live-sessions', '/api/live-sessions', () => ({ liveSessionIds: [dirty('x')], liveProcesses: [{ pid: 1, harness: 'claude', cwd: dirty('/c'), sessionId: dirty('x') }] })],
   ]
-  const ID_KEYS = new Set(['id', 'sessionId', 'conversationId', 'encodedDir', 'key'])
+  const ID_KEYS = new Set(['id', 'sessionId', 'conversationId', 'parentSessionId', 'parentConversationId', 'encodedDir', 'key', 'ids', 'remove', 'order', 'liveSessionIds', 'handoffTo'])
   /** Every string in `v` that is not under an identifier key must be free of the hostile character; identifiers must keep it. */
   function check(v: unknown, idKey = false, found = { ids: 0, text: 0 }): { ids: number; text: number } {
     if (typeof v === 'string') {
@@ -300,6 +300,36 @@ describe('inside the box: the switch, the owner, the fleet', () => {
       expect(found.text).toBeGreaterThan(0)
       expect(found.ids).toBeGreaterThan(0)
     }
+  })
+  test('B1: identifier LISTS keep the raw id byte for byte, text beside them is neutralized', () => {
+    const id = dirty('closed:proj/file')
+    const out = neutralizeJson({ sessions: [{ id, title: dirty('t') }], view: { groups: [{ ids: [id], label: dirty('l') }] }, remove: [id], order: [id], liveSessionIds: [id], handoffTo: id, other: [dirty('o')] }) as Record<string, any>
+    expect(out.sessions[0].id).toBe(id)
+    expect(out.view.groups[0].ids).toEqual([id])
+    expect(out.remove).toEqual([id])
+    expect(out.order).toEqual([id])
+    expect(out.liveSessionIds).toEqual([id])
+    expect(out.handoffTo).toBe(id)
+    expect(out.sessions[0].title).not.toContain(HOSTILE)
+    expect(out.view.groups[0].label).not.toContain(HOSTILE)
+    expect(out.other[0]).not.toContain(HOSTILE)
+  })
+  test('B1: a row keeps its raw parent ids, so "created by" still links to a parent whose id has a bidi char', () => {
+    const id = dirty('closed:proj/file')
+    const out = neutralizeJson({ rows: [{ id, conversationId: id, parentSessionId: id, parentConversationId: id, title: dirty('t') }] }) as Record<string, any>
+    expect(out.rows[0].parentSessionId).toBe(id)
+    expect(out.rows[0].parentConversationId).toBe(id)
+    expect(out.rows[0].title).not.toContain(HOSTILE)
+  })
+  test('B2: the allowlist holds only names a viewer-facing payload carries', () => {
+    expect([...IDENTIFIER_FIELDS].sort()).toEqual(['conversationId', 'encodedDir', 'handoffTo', 'id', 'ids', 'key', 'liveSessionIds', 'order', 'parentConversationId', 'parentSessionId', 'remove', 'sessionId'])
+  })
+  test('nit: a __proto__ key from JSON survives as an own property and serializes identically', () => {
+    const src = '{"__proto__":{"a":"x"},"b":"y"}'
+    const out = neutralizeJson(JSON.parse(src)) as object
+    expect(Object.prototype.hasOwnProperty.call(out, '__proto__')).toBe(true)
+    expect(Object.getPrototypeOf(out)).toBe(Object.prototype) // the prototype itself was not replaced
+    expect(JSON.stringify(out)).toBe(src)
   })
   test('filterFleetVerbs leaves a body that is not a fleet untouched', () => {
     expect(filterFleetVerbs({ x: 1 })).toEqual({ x: 1 })

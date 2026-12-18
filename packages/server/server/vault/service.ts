@@ -1419,6 +1419,16 @@ export function __resetVaultForTests(opts: {
   if (opts.lang) { const l = opts.lang; _lang = () => l }
 }
 
+/**
+ * Test seam: wait until nothing this process STARTED is still running against the current vault dir — an open in flight
+ * and the migration pass `ensureVaultOpen` schedules without awaiting. A file that ends with one of them airborne would
+ * otherwise finish it inside the NEXT file's vault dir (a stray `vault.json` there made that file's `initVault` answer
+ * `exists`, 2 runs in 8). Call it before pointing the service at a new directory.
+ */
+export async function __vaultSettledForTests(): Promise<void> {
+  for (let i = 0; i < 20 && (_inflight || _migrating); i++) await Promise.allSettled([_inflight, _migrating])
+}
+
 /** Test seam: the clock auto-lock and the pending-stepup expiry read. */
 export function __setVaultClockForTests(now: () => number): void { _now = now }
 
