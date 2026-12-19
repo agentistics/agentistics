@@ -52,6 +52,7 @@ export const PREFERENCE_SCOPE = {
   archiveSessions: 'host',
   sessionPollMs: 'host', // capture cost of the host's poller
   backup: 'host', // destination directory, schedule, cloud upload
+  diskCeiling: 'host', // disk floor that gates the host's worktrees
   sessionPresets: 'host', // a cwd + prompt that starts a session
   // ---- ui: how a person reads the product ----
   customLayout: 'ui',

@@ -109,6 +109,8 @@ async function managedSpawn(backend: SessionBackend, req: BackendSpawn): Promise
 const STARTABLE: HarnessId[] = HARNESS_ORDER.filter(h => SPAWN_SPECS[h] !== null)
 
 const USAGE = `Usage:
+  agentop session <harness> --on <machine> [--cwd <path>] [--mode plan|ask|accept-edits|bypass]
+                                  Create a Cloud browser confirmation request; nothing starts here.
   agentop session <harness> [-p "prompt"] [--bg] [--model <id>] [--effort <level>] [--mode <default|accept-edits|plan|no-questions>] [--cwd <path>] [--name "label"] [--notify on|off] [--folder <folder>] [--task <id|title>] [--subtask <id|title>] [--shared-cwd] [--away|--no-away] [--handoff] [--account <acc_…>] [--force]
   agentop session ls     [--all] [--group ${GROUPINGS.join('|')}] [--json]
   agentop session list
@@ -1789,7 +1791,7 @@ async function kill(ref: string, backend: SessionBackend, folder?: string, force
     confirmed = await killAndRetireSession(id, async () => {
       const killed = await backend.kill(id)
       return killed || statusBefore === 'lost' || statusBefore === 'exited'
-    }, undefined, { force })
+    }, undefined, { force, endReason: 'final' })
   } catch (e) {
     const { HoldError } = await import('./hold-guard')
     if (!(e instanceof HoldError)) throw e
