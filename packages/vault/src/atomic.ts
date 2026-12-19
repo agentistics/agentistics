@@ -20,6 +20,10 @@ export interface SecretStat {
   mode: number
   size: number
   mtimeMs: number
+  /** `lstat` saw a symbolic link (never followed). Optional: a fake that does not say is read as "not a link". */
+  isSymlink?: boolean
+  /** `lstat` saw a real directory. */
+  isDir?: boolean
 }
 
 export interface SecretFs {
@@ -94,7 +98,10 @@ export const SCRUB_SUFFIX = '.scrub'
  * on", never "the past is erased" — docs/security.md says so.
  */
 export async function scrubFile(fs: SecretFs, path: string): Promise<void> {
-  if (!(await fs.lstat(path))) return
+  const st = await fs.lstat(path)
+  if (!st) return
+  // A symbolic link holds no secret and its target is somebody else's file: the link is removed, nothing is ever written through it.
+  if (st.isSymlink) { await finishScrub(fs, path); return } // the link only: finishScrub never overwrites one
   const aside = path + SCRUB_SUFFIX
   await fs.rename(path, aside)
   await fs.fsyncDir(dirOf(path))
@@ -105,7 +112,7 @@ export async function scrubFile(fs: SecretFs, path: string): Promise<void> {
 export async function finishScrub(fs: SecretFs, aside: string): Promise<void> {
   const st = await fs.lstat(aside)
   if (!st) return
-  if (st.size > 0) {
+  if (st.size > 0 && !st.isSymlink) { // a link's size is its target's name, and its target is not ours to overwrite
     const h = await fs.openExisting(aside)
     try {
       await h.write(fs.randomBytes(st.size))

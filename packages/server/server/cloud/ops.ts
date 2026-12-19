@@ -10,6 +10,7 @@ import { CloudError, MachineClient, PairingRequiredError, readFlows, type CloudF
 import { isCode, isState } from './loopback'
 import { CloudStoreError, loadCredential, loadOrCreateIdentity, publicIdentity, removeCredential, type SealedStore } from './identity'
 import { normalizeCloudUrl } from './url'
+import { cloudSealedName } from '../data-dir'
 import { cloudFetch, readCappedObject, readCappedObjectOrEmpty, SMALL_BODY_MAX } from './capped-body'
 import { clampMode } from './tunnel/remote-open'
 import { RUN_INTENT_HTTP_CODES, validRunIntentBody } from './run-intent'
@@ -27,8 +28,18 @@ export type CloudReply =
       cloudUnreachable?: string
     }
 
+/** What the host offers for the Cloud machine key (vault/machine-secrets-host.ts); this module imports nothing from the vault. */
+export type CloudMachineResult = { ok: true; already?: boolean } | { ok: false; code: string; sentence: string }
+export interface CloudMachineAdmin {
+  forget(): Promise<CloudMachineResult>
+  rotate(): Promise<CloudMachineResult>
+  revert(): Promise<CloudMachineResult>
+}
+
 export interface CloudDeps {
   store: SealedStore
+  /** The machine-key gestures; absent = those ops answer `unsupported` (never a silent success). */
+  machine?: CloudMachineAdmin
   fetch?: CloudFetch
   now?: () => number
   remoteSessions?: () => Promise<boolean>
@@ -36,7 +47,7 @@ export interface CloudDeps {
   stepUp?: (header: Record<string, unknown>) => Promise<{ ok: true } | { ok: false; code?: string; sentence?: string }>
 }
 
-export const CLOUD_OPS = ['cloud-login-start', 'cloud-login-par', 'cloud-login-exchange', 'cloud-login-poll', 'cloud-status', 'cloud-logout', 'cloud-account', 'cloud-consent-set', 'cloud-tunnel', 'cloud-run-intent'] as const
+export const CLOUD_OPS = ['cloud-login-start', 'cloud-login-par', 'cloud-login-exchange', 'cloud-login-poll', 'cloud-status', 'cloud-logout', 'cloud-forget', 'cloud-mk-rotate', 'cloud-mk-revert', 'cloud-account', 'cloud-consent-set', 'cloud-tunnel', 'cloud-run-intent'] as const
 export type CloudOp = (typeof CLOUD_OPS)[number]
 
 /** Pairings waiting for the person's approval: in memory only, gone with the code or a restart. */
@@ -59,6 +70,11 @@ function failure(err: unknown, url: string): CloudReply {
   if (err instanceof CloudError) return refuse(err.code, `The Cloud at ${url} refused the request: ${err.message}.`)
   // Never the transport's own text: it can quote the request.
   return refuse('unreachable', `Cloud unreachable: the Cloud at ${url} could not be reached.`)
+}
+
+/** Sign out of this computer: the credential and the audit queue go (both formats of each); the identity keys stay. Idempotent, needs no key. */
+async function removeLocalConnection(store: SealedStore): Promise<void> {
+  try { await removeCredential(store) } finally { await store.remove(cloudSealedName('audit')) }
 }
 
 const PROBE_TIMEOUT_MS = 5_000
@@ -157,6 +173,33 @@ export async function handleCloudOp(op: CloudOp, header: Record<string, unknown>
       return { ok: true, ...r }
     }
 
+    if (op === 'cloud-mk-rotate' || op === 'cloud-mk-revert') {
+      // Local to this computer: no request to the Cloud is ever made, so these work with the network down.
+      if (!deps.machine) return refuse('unsupported', 'This build cannot change the Cloud connection key.')
+      const r = await (op === 'cloud-mk-rotate' ? deps.machine.rotate() : deps.machine.revert())
+      return r.ok ? { ok: true, ...(r.already ? { already: true } : {}) } : refuse(r.code, r.sentence)
+    }
+
+    if (op === 'cloud-forget') {
+      // Everything of this computer's Cloud connection, locally, with nothing asked of the Cloud, the vault or the key: the
+      // credential first (it cuts the leases and wipes the audit queue), then the machine key's own gesture. Idempotent.
+      if (!deps.machine) return refuse('unsupported', 'This build cannot forget this computer.')
+      pending.clear()
+      pendingLoopback.clear()
+      await removeLocalConnection(store).catch(() => {})
+      const r = await deps.machine.forget()
+      return r.ok ? { ok: true, forgotten: true, ...(r.already ? { already: true } : {}) } : refuse(r.code, r.sentence)
+    }
+
+    if (op === 'cloud-logout' && header.local === true) {
+      // Signing out of THIS computer needs no key and no network: a credential that cannot be opened (a lost key) is removed all the same.
+      let known: string | null | undefined
+      try { known = (await loadCredential(store))?.cloudUrl ?? null } catch { known = undefined }
+      if (known === null) return { ok: true, connected: false }
+      await removeLocalConnection(store)
+      return { ok: true, connected: true, cloudUrl: known ?? '', outcome: 'removed-locally' }
+    }
+
     const credential = await loadCredential(store)
     if (!credential) return { ok: true, connected: false }
     url = credential.cloudUrl
@@ -206,11 +249,9 @@ export async function handleCloudOp(op: CloudOp, header: Record<string, unknown>
       return refuse('refused', `The Cloud at ${url} refused the change (HTTP ${res.status}).`)
     }
 
-    if (header.local === true) {
-      await removeCredential(store)
-      return { ok: true, connected: true, cloudUrl: url, outcome: 'removed-locally' }
-    }
-    return { ok: true, connected: true, cloudUrl: url, outcome: await client(url).disconnect() }
+    const outcome = await client(url).disconnect()
+    await store.remove(cloudSealedName('audit')) // the queue is bound to the pairing: it goes with the credential, not on a listener's schedule
+    return { ok: true, connected: true, cloudUrl: url, outcome }
   } catch (err) {
     const reply = failure(err, url)
     // A vault that refuses stops a sign-in before any request, so the Cloud is checked on its own.

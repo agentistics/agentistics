@@ -32,6 +32,7 @@ import { readdir, lstat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { openRecord, parseSealed, sealToBytes, writePrivateAtomic } from '@agentistics/vault'
 import { secretFs, vaultDir } from './service'
+import { withCloudFiles } from './cloud-machine-migrate'
 
 export const REKEY_SUFFIX = '.rekey'
 const JOURNAL = 'rekey.json'
@@ -96,41 +97,47 @@ export async function prepareRekey(
   /** Files the CALLER will stage as `<file>.rekey` before the commit (the recovery wrapper): journaled now, so a crash at any point finishes or rolls them back with the rest. */
   extra: string[] = [],
 ): Promise<Prepared> {
-  let files: string[] = []
-  const staged: string[] = []
-  try {
-    files = await findSealedUnder(dataRoot(), old.kid)
-    await writeJournal({ v: 1, phase: 'prepared', oldKid: old.kid, newKid: next.kid, files: [...files, ...extra] })
-    for (const f of files) {
-      const raw = await secretFs().readFile(f)
-      const head = raw ? parseSealed(new TextDecoder().decode(raw)) : null
-      if (!raw || !head) return fail(`${f} could not be read`, 'rekey-read-failed')
-      const o = openRecord({ dek: old.dek, kid: old.kid, purpose: head.purpose, name: head.name, bytes: raw })
-      if (!o.ok) return fail(`${f} did not open under the current key (${o.code})`, 'rekey-open-failed')
-      try {
-        const sealed = sealToBytes({ dek: next.dek, kid: next.kid, purpose: head.purpose, name: head.name, plaintext: o.plaintext })
-        await writePrivateAtomic(secretFs(), f + REKEY_SUFFIX, sealed)
-        staged.push(f + REKEY_SUFFIX)
-        maybeCrash('prepare-mid')
-        const back = await secretFs().readFile(f + REKEY_SUFFIX)
-        const v = back ? openRecord({ dek: next.dek, kid: next.kid, purpose: head.purpose, name: head.name, bytes: back }) : null
-        const same = v?.ok === true && v.plaintext.length === o.plaintext.length && v.plaintext.every((b, i) => b === o.plaintext[i])
-        if (v?.ok) v.plaintext.fill(0)
-        if (!same) return fail(`${f} did not read back under the new key`, 'rekey-verify-failed')
-      } finally { o.plaintext.fill(0) }
+  // In the Cloud files' queue: a prepare that reads `cloud-<kind>.sealed` and stages its `.rekey` can never land
+  // inside a sign-out's `remove` (between its listing and its final scrub), where the staged copy would outlive the
+  // sweep and `finishRekey` would bring the credential back (R4). `finishRekey` stays OUT of the queue on purpose:
+  // it runs from `ensureVaultOpen`, which a queued cloud write can reach, and a nested queue never drains.
+  return withCloudFiles(async () => {
+    let files: string[] = []
+    const staged: string[] = []
+    try {
+      files = await findSealedUnder(dataRoot(), old.kid)
+      await writeJournal({ v: 1, phase: 'prepared', oldKid: old.kid, newKid: next.kid, files: [...files, ...extra] })
+      for (const f of files) {
+        const raw = await secretFs().readFile(f)
+        const head = raw ? parseSealed(new TextDecoder().decode(raw)) : null
+        if (!raw || !head) return fail(`${f} could not be read`, 'rekey-read-failed')
+        const o = openRecord({ dek: old.dek, kid: old.kid, purpose: head.purpose, name: head.name, bytes: raw })
+        if (!o.ok) return fail(`${f} did not open under the current key (${o.code})`, 'rekey-open-failed')
+        try {
+          const sealed = sealToBytes({ dek: next.dek, kid: next.kid, purpose: head.purpose, name: head.name, plaintext: o.plaintext })
+          await writePrivateAtomic(secretFs(), f + REKEY_SUFFIX, sealed)
+          staged.push(f + REKEY_SUFFIX)
+          maybeCrash('prepare-mid')
+          const back = await secretFs().readFile(f + REKEY_SUFFIX)
+          const v = back ? openRecord({ dek: next.dek, kid: next.kid, purpose: head.purpose, name: head.name, bytes: back }) : null
+          const same = v?.ok === true && v.plaintext.length === o.plaintext.length && v.plaintext.every((b, i) => b === o.plaintext[i])
+          if (v?.ok) v.plaintext.fill(0)
+          if (!same) return fail(`${f} did not read back under the new key`, 'rekey-verify-failed')
+        } finally { o.plaintext.fill(0) }
+      }
+      return { ok: true, files }
+    } catch (err) {
+      if (String((err as Error)?.message ?? '').startsWith('injected crash')) throw err
+      return fail((err as Error)?.message ?? 'the records could not be re-sealed')
     }
-    return { ok: true, files }
-  } catch (err) {
-    if (String((err as Error)?.message ?? '').startsWith('injected crash')) throw err
-    return fail((err as Error)?.message ?? 'the records could not be re-sealed')
-  }
 
-  async function fail(reason: string, code: RekeyFailure = 'vault-write-failed'): Promise<Prepared> {
-    for (const s of staged) await secretFs().unlink(s).catch(() => {})
-    for (const e of extra) await secretFs().unlink(e + REKEY_SUFFIX).catch(() => {})
-    await dropJournal()
-    return { ok: false, code, reason }
-  }
+    async function fail(reason: string, code: RekeyFailure = 'vault-write-failed'): Promise<Prepared> {
+      for (const s of staged) await secretFs().unlink(s).catch(() => {})
+      for (const e of extra) await secretFs().unlink(e + REKEY_SUFFIX).catch(() => {})
+      await dropJournal()
+      return { ok: false, code, reason }
+    }
+  })
 }
 
 /** Phase 3's journal mark (the caller has just written vault.json with the new kid). */
