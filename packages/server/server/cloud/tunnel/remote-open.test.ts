@@ -285,6 +285,167 @@ describe('inside the box: the switch, the owner, the fleet', () => {
       expect(found.ids).toBeGreaterThan(0)
     })
   }
+  // B3: the other viewer-readable GET routes. Text a person or a tool wrote is neutralized; the identifiers a viewer
+  // matches or sends back (session ids, group ids, paging tokens) stay byte for byte.
+  const ID2 = new Set([...ID_KEYS, 'parentId', 'leaderSessionId', 'authorSessionId', 'qaSessionId', 'before', 'snapshot', 'epoch', 'cursor'])
+  /** Walks the answer beside the body the machine produced: an identifier is byte-identical to its source, any other string is free of the hostile character. */
+  function check2(v: unknown, src: unknown, idKey = false, found = { ids: 0, text: 0 }): { ids: number; text: number } {
+    if (typeof v === 'string') {
+      if (idKey) { expect(v).toBe(src as string); if (String(src).includes(HOSTILE)) found.ids++ } else { expect(v).not.toContain(HOSTILE); if (v.length > 1) found.text++ }
+    } else if (Array.isArray(v)) v.forEach((x, i) => check2(x, (src as unknown[])[i], idKey, found))
+    else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) check2(x, (src as Record<string, unknown>)[k], ID2.has(k), found)
+    return found
+  }
+  const turn = () => ({ role: 'assistant', text: dirty('hello'), thinking: dirty('th'), system: dirty('sys'), systemRef: dirty('ref'), imagePaths: [dirty('/i.png')], tools: [{ name: dirty('Bash'), detail: dirty('ls'), writes: [dirty('/w')], output: dirty('out'), ref: dirty('toolu_1') }], task: { label: dirty('bg'), running: false }, shell: { command: dirty('cmd'), summary: dirty('s'), running: false, output: { stdout: dirty('o'), stderr: dirty('e') } } })
+  const taskRow = () => ({ task: { id: 't-aaaaaaaaaa', title: dirty('Task'), detail: dirty('desc'), status: 'todo', tags: [dirty('tag')], assignee: dirty('who'), comments: [{ id: 'c-bbbbbbbbbb', author: dirty('a'), text: dirty('c'), threadId: 'th-1' }], subtasks: [{ id: 's-cccccccccc', title: dirty('sub'), parentGroupId: 'g-dddddddddd' }], files: [{ id: 'f-eeeeeeeeee', name: dirty('shot.png') }] }, counts: { subtasks: 1 }, harnesses: ['claude'], repos: [dirty('github.com/o/r')], sessions: [{ id: dirty('sid'), conversationId: dirty('conv'), label: dirty('lab'), cwd: dirty('/cwd'), taskId: 't-aaaaaaaaaa', subtaskId: null }] })
+  const body2: [string, string, () => unknown][] = [
+    ['fleet/chat (with history paging tokens)', '/api/fleet/chat?id=a', () => ({ turns: [turn()], unavailable: dirty('why'), linkNote: dirty('note'), history: { status: 'ready', start: 0, total: 9, before: dirty('b-tok'), snapshot: dirty('s-tok'), epoch: dirty('e-tok') }, attention: [{ kind: 'x', text: dirty('att') }] })],
+    ['fleet/chat-search (cursor)', '/api/fleet/chat-search?id=a&q=hello', () => ({ query: dirty('hello'), total: 1, offset: 0, hits: [{ index: 0, role: 'user', text: dirty('t'), excerpt: dirty('ex'), highlights: [{ start: 0, end: 1 }], matches: 1 }], cursor: dirty('c-tok'), harness: 'claude' })],
+    ['fleet/conversation', '/api/fleet/conversation?id=a', () => ({ compactions: 1, unavailable: dirty('why'), title: dirty('conv title') })],
+    ['fleet/subagents', '/api/fleet/subagents?id=a', () => ({ agents: [{ id: dirty('ag'), agentType: dirty('Explore'), description: dirty('desc'), status: 'done' }] })],
+    ['fleet/artifacts', '/api/fleet/artifacts?id=a', () => ({ files: [{ path: dirty('/home/u/out.txt'), name: dirty('out.txt'), kind: 'text' }] })],
+    ['fleet/prs', '/api/fleet/prs?id=a', () => ({ pulls: [{ number: 1, title: dirty('PR title'), author: dirty('who'), branch: dirty('feat/x'), url: dirty('https://x/pr/1') }] })],
+    ['fleet/workflows', '/api/fleet/workflows?id=a', () => ({ runs: [{ id: dirty('run'), name: dirty('wf'), phases: [{ title: dirty('ph'), agents: [{ label: dirty('ag') }] }] }] })],
+    ['fleet/skills', '/api/fleet/skills?id=a', () => ({ skills: [{ name: dirty('sk'), description: dirty('d') }], reason: dirty('r') })],
+    ['tasks list', '/api/tasks', () => ({ tasks: [taskRow()], statuses: [{ id: 'todo', label: dirty('A fazer'), color: '#fff' }] })],
+    ['tasks detail', '/api/tasks/t-aaaaaaaaaa', () => ({ ...taskRow(), threads: [{ id: 'th-1', title: dirty('thr'), deliveries: [{ sessionId: dirty('sid'), text: dirty('x') }] }] })],
+    ['deliveries', '/api/deliveries', () => ({ deliveries: [{ subtaskId: 's-cccccccccc', phase: 'qa', leaderSessionId: dirty('lead'), authorSessionId: dirty('auth'), qaSessionId: dirty('qa'), notes: dirty('n'), verdict: { findings: dirty('f') } }] })],
+    ['deliveries/calendar', '/api/deliveries/calendar', () => ({ items: [{ title: dirty('cal'), at: '2026-01-01' }] })],
+    ['deliveries/integrity', '/api/deliveries/integrity', () => ({ problems: [{ message: dirty('prob') }] })],
+    ['session-groups', '/api/session-groups', () => ({ ok: true, groups: [{ id: 'grp-1', name: dirty('Folder'), parentId: 'grp-0', sessions: [{ key: dirty('closed:p/f'), id: dirty('sid'), title: dirty('t') }] }] })],
+    ['session-roles', '/api/session-roles', () => ({ roles: { [dirty('sid')]: 'leader' }, origins: { [dirty('sid')]: dirty('why') } })],
+    ['project-disks', '/api/project-disks', () => ({ disks: [{ path: dirty('/mnt/d'), kind: 'drive', label: dirty('Data') }] })],
+    ['flows/waits', '/api/flows/waits', () => ({ waits: [{ sessionId: dirty('sid'), waitId: 'w1', describe: dirty('waiting'), deadlineAt: '2026-01-01', status: 'registered' }] })],
+    ['checkin', '/api/checkin', () => [{ session: 'a1b2c3d4e5', headline: dirty('hl'), summary: dirty('sum'), needs: [{ text: dirty('need') }] }]],
+    ['checkin/defaults', '/api/checkin/defaults', () => ({ followers: [dirty('f')] })],
+    ['away', '/api/away', () => ({ on: true, notice: dirty('away msg') })],
+    ['chat-harnesses', '/api/chat-harnesses', () => ({ harnesses: [{ id: 'claude', label: dirty('Claude') }] })],
+  ]
+  for (const [name, path, body] of body2) {
+    test(`B3: ${name} — text neutralized, identifiers and paging tokens untouched`, async () => {
+      const r = rig({ local: { async fetch() { return json(200, body()) } } })
+      await r.call({ t: 'req', id: '1', method: 'GET', path })
+      const out = JSON.parse(Buffer.from(r.sent[0]!.body as string, 'base64').toString())
+      const found = check2(out, JSON.parse(JSON.stringify(body())))
+      expect(found.text).toBeGreaterThan(0)
+      // These routes carry a hostile-looking identifier or token that must have survived raw.
+      if (/fleet\/chat|deliveries$|^tasks list|session-groups|waits/.test(name)) expect(found.ids).toBeGreaterThan(0)
+    })
+  }
+  test('B3: a paging token taken from the chat answer is forwarded back byte for byte', async () => {
+    const tok = dirty('opaque')
+    const seen: string[] = []
+    const r = rig({ local: { async fetch(_m, path) { seen.push(path); return json(200, { turns: [], history: { before: tok, snapshot: tok, epoch: tok } }) } } })
+    await r.call({ t: 'req', id: '1', method: 'GET', path: '/api/fleet/chat?id=a' })
+    const h = (JSON.parse(Buffer.from(r.sent[0]!.body as string, 'base64').toString()) as { history: { before: string; snapshot: string } }).history
+    expect(h.before).toBe(tok)
+    await r.call({ t: 'req', id: '2', method: 'GET', path: `/api/fleet/chat?id=a&before=${encodeURIComponent(h.before)}&snapshot=${encodeURIComponent(h.snapshot)}` })
+    expect(seen[1]).toContain(encodeURIComponent(tok))
+  })
+  test('B3: multi-line text keeps its line breaks and tabs; only the controls go', async () => {
+    const text = `line one\n\tline two${HOSTILE}\r\n\u0007\u0085end`
+    const r = rig({ local: { async fetch() { return json(200, { turns: [{ role: 'assistant', text }], task: { detail: text } }) } } })
+    await r.call({ t: 'req', id: '1', method: 'GET', path: '/api/fleet/chat?id=a' })
+    const out = JSON.parse(Buffer.from(r.sent[0]!.body as string, 'base64').toString())
+    expect(out.turns[0].text).toBe('line one\n\tline two\nend')
+    expect(out.task.detail).toBe('line one\n\tline two\nend')
+  })
+  test('B3 (r3): single-line routes keep the single-line rule; only the body routes keep lines', async () => {
+    const run = async (path: string, body: unknown) => {
+      const r = rig({ local: { async fetch() { return json(200, body) } } })
+      await r.call({ t: 'req', id: '1', method: 'GET', path })
+      return JSON.parse(Buffer.from(r.sent[0]!.body as string, 'base64').toString())
+    }
+    const projects = await run('/api/projects-list', { projects: [{ encodedDir: 'a\nb', name: 'a\nb', path: '/x/a\nb' }] })
+    expect(projects.projects[0].name).toBe('ab')
+    expect(projects.projects[0].path).toBe('/x/ab')
+    expect(projects.projects[0].encodedDir).toBe('a\nb')
+    expect((await run('/api/fleet/new', { folders: [{ name: 'a\nb' }] })).folders[0].name).toBe('ab')
+    expect((await run('/api/live-sessions', { sessions: [{ cwd: 'a\nb' }] })).sessions[0].cwd).toBe('ab')
+    expect((await run('/api/fleet/prs?id=a', { pulls: [{ title: 'a\nb' }] })).pulls[0].title).toBe('ab')
+    expect((await run('/api/tasks/t-a', { task: { detail: 'a\nb' } })).task.detail).toBe('a\nb')
+    expect((await run('/api/fleet/chat?id=a', { turns: [{ text: 'a\nb' }] })).turns[0].text).toBe('a\nb')
+  })
+  test('B3 (r3 QA): every body route keeps lines — a subagent feed and a workflow agent included', async () => {
+    const run = async (path: string) => {
+      const r = rig({ local: { async fetch() { return json(200, { text: `a\nb${HOSTILE}` }) } } })
+      await r.call({ t: 'req', id: '1', method: 'GET', path })
+      return JSON.parse(Buffer.from(r.sent[0]!.body as string, 'base64').toString()).text
+    }
+    for (const p of ['/api/fleet/chat?id=a', '/api/fleet/chat-search?id=a&q=x', '/api/fleet/conversation?id=a', '/api/fleet/subagents?id=a&agent=g', '/api/fleet/workflows?id=a&run=r&agent=g', '/api/notifications', '/api/away', '/api/tasks', '/api/tasks/t-a', '/api/deliveries', '/api/deliveries/calendar', '/api/checkin', '/api/checkin/defaults']) {
+      expect({ p, text: await run(p) }).toEqual({ p, text: 'a\nb' })
+    }
+  })
+  test('B3 (r3 QA): the `checkin` event of the events topic keeps lines; the other events stay single-line', () => {
+    const sent: Record<string, unknown>[] = []
+    const pushes: ((e: { d: string; e?: string }) => void)[] = []
+    const m = machine()
+    const ports: BoxPorts = { local: m.local, stream: (_p, on) => { pushes.push(on); return () => {} }, remoteSessions: () => true, openSession: m.open, audit: () => {} }
+    const box = new Box(ports, { viewerId: 'v1', label: 'p', scope: 'read', userId: 'o', ownerUserId: 'o' }, (x) => sent.push(x))
+    void box.handle(enc.encode(JSON.stringify({ t: 'sub', id: 's1', topic: 'events' })))
+    pushes[0]!({ e: 'checkin', d: JSON.stringify({ session: 'a1b2c3', last: { summary: `l1\nl2${HOSTILE}`, needs: [{ text: 'n1\nn2' }] } }) })
+    pushes[0]!({ e: 'away', d: JSON.stringify({ notice: 'a\nb' }) })
+    const first = JSON.parse((sent[0]!.data as { d: string }).d)
+    expect(first.last).toEqual({ summary: 'l1\nl2', needs: [{ text: 'n1\nn2' }] })
+    expect(JSON.parse((sent[1]!.data as { d: string }).d).notice).toBe('ab')
+  })
+  test('B3 (r3): a POST answer crosses byte for byte (only GET bodies are neutralized)', async () => {
+    const raw = JSON.stringify({ ok: true, message: dirty('started\nok') })
+    const r = rig({ remoteSessions: () => true, local: { async fetch() { return { status: 200, headers: { 'content-type': 'application/json' }, body: new TextEncoder().encode(raw) } } } })
+    await r.call({ t: 'req', id: '1', method: 'POST', path: '/api/fleet/act', body: Buffer.from(JSON.stringify({ action: 'interrupt', id: 'sess-1' })).toString('base64') })
+    expect(r.sent[0]).toMatchObject({ status: 200 })
+    expect(Buffer.from(r.sent[0]!.body as string, 'base64').toString()).toBe(raw)
+  })
+  test('B3: a JSON content-type with a charset or odd casing is neutralized too', async () => {
+    for (const ct of ['application/json; charset=utf-8', 'Application/JSON;charset=UTF-8']) {
+      const r = rig({ local: { async fetch() { return { ...json(200, { title: dirty('t') }), headers: { 'content-type': ct } } } } })
+      await r.call({ t: 'req', id: '1', method: 'GET', path: '/api/tasks' })
+      expect(Buffer.from(r.sent[0]!.body as string, 'base64').toString()).not.toContain(HOSTILE)
+    }
+  })
+  test('B3: a non-200 JSON body crosses byte for byte', async () => {
+    const raw = JSON.stringify({ error: dirty('nope') })
+    for (const status of [400, 404, 500]) {
+      const r = rig({ local: { async fetch() { return { status, headers: { 'content-type': 'application/json' }, body: new TextEncoder().encode(raw) } } } })
+      await r.call({ t: 'req', id: '1', method: 'GET', path: '/api/tasks/t-x' })
+      expect(Buffer.from(r.sent[0]!.body as string, 'base64').toString()).toBe(raw)
+    }
+  })
+  test('B3: a session NAME under `session` (notification meta) is text, not an identifier', async () => {
+    const r = rig({ local: { async fetch() { return json(200, [{ id: 'n1', code: 'account.auto_failed', meta: { id: 'a1b2c3d4e5', session: dirty('My session') } }]) } } })
+    await r.call({ t: 'req', id: '1', method: 'GET', path: '/api/notifications' })
+    const out = JSON.parse(Buffer.from(r.sent[0]!.body as string, 'base64').toString())
+    expect(out[0].meta.session).not.toContain(HOSTILE)
+    expect(out[0].meta.id).toBe('a1b2c3d4e5')
+  })
+  test('B3: the chat topic (snapshot and delta) and the events topic are neutralized; a non-JSON event is cleaned as text', () => {
+    const sent: Record<string, unknown>[] = []
+    const pushes: ((e: { d: string; e?: string }) => void)[] = []
+    const m = machine()
+    const ports: BoxPorts = { local: m.local, stream: (_p, on) => { pushes.push(on); return () => {} }, remoteSessions: () => true, openSession: m.open, audit: () => {} }
+    const box = new Box(ports, { viewerId: 'v1', label: 'p', scope: 'read', userId: 'o', ownerUserId: 'o' }, (x) => sent.push(x))
+    void box.handle(enc.encode(JSON.stringify({ t: 'sub', id: 's1', topic: 'chat:abc' })))
+    void box.handle(enc.encode(JSON.stringify({ t: 'sub', id: 's2', topic: 'events' })))
+    pushes[0]!({ e: 'chat', d: JSON.stringify({ turns: [{ role: 'assistant', text: dirty('a\nb') }], history: { before: dirty('tok') } }) })
+    pushes[0]!({ e: 'chat-delta', d: JSON.stringify({ drop: 0, keep: 1, append: [{ role: 'user', text: dirty('hi') }] }) })
+    pushes[0]!({ e: 'chat', d: `not json ${HOSTILE}` })
+    pushes[1]!({ e: 'away', d: JSON.stringify({ notice: dirty('away') }) })
+    expect(sent).toHaveLength(4)
+    for (const s of sent.slice(1)) expect((s.data as { d: string }).d).not.toContain(HOSTILE)
+    expect((sent[2]!.data as { d: string }).d).toBe('not json ')
+    const first = JSON.parse((sent[0]!.data as { d: string }).d)
+    expect(first.turns[0].text).toBe('a\nbx')
+    expect(first.history.before).toBe(dirty('tok'))
+  })
+  test('B3: a non-JSON body and a non-200 status cross unchanged', async () => {
+    const raw = new TextEncoder().encode(`plain ${HOSTILE} text`)
+    const r = rig({ local: { async fetch() { return { status: 200, headers: { 'content-type': 'text/plain' }, body: raw } } } })
+    await r.call({ t: 'req', id: '1', method: 'GET', path: '/api/fleet/artifacts?id=a' })
+    expect(Buffer.from(r.sent[0]!.body as string, 'base64').toString()).toContain(HOSTILE)
+    const e = rig({ local: { async fetch() { return json(404, { error: dirty('nope') }) } } })
+    await e.call({ t: 'req', id: '1', method: 'GET', path: '/api/tasks/t-x' })
+    expect(e.sent[0]!.status).toBe(404)
+  })
   test('MÉDIO-1/A1: the fleet stream (snapshot and delta) neutralizes rows, rows[] and the payload text', () => {
     const sent: Record<string, unknown>[] = []
     let push: (e: { d: string; e?: string }) => void = () => {}
@@ -322,7 +483,7 @@ describe('inside the box: the switch, the owner, the fleet', () => {
     expect(out.rows[0].title).not.toContain(HOSTILE)
   })
   test('B2: the allowlist holds only names a viewer-facing payload carries', () => {
-    expect([...IDENTIFIER_FIELDS].sort()).toEqual(['conversationId', 'encodedDir', 'handoffTo', 'id', 'ids', 'key', 'liveSessionIds', 'order', 'parentConversationId', 'parentSessionId', 'remove', 'sessionId'])
+    expect([...IDENTIFIER_FIELDS].sort()).toEqual(['authorSessionId', 'before', 'conversationId', 'cursor', 'encodedDir', 'epoch', 'handoffTo', 'id', 'ids', 'key', 'leaderSessionId', 'liveSessionIds', 'order', 'parentConversationId', 'parentId', 'parentSessionId', 'qaSessionId', 'remove', 'sessionId', 'snapshot'])
   })
   test('nit: a __proto__ key from JSON survives as an own property and serializes identically', () => {
     const src = '{"__proto__":{"a":"x"},"b":"y"}'

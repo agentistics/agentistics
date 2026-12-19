@@ -27,7 +27,7 @@
  * The machine decides — the same answer whatever the Cloud or the viewer claims.
  */
 
-import { displayText } from '../display-text'
+import { displayBody, displayText } from '../display-text'
 
 export type RemoteScope = 'read' | 'interact'
 
@@ -198,7 +198,8 @@ export const FLEET_FILTERED_PATHS: readonly string[] = ['/api/fleet', '/api/flee
  * IDENTIFIER fields: a viewer sends them BACK (session-open's `projectId` is a project's `encodedDir`, an act names a
  * session `id`), and the machine matches them against its own raw list — rewriting one would turn a hostile-looking
  * but valid id into an `unknown_project`/`no such session`. Everything else on a viewer-facing JSON route is text a
- * person or a tool wrote and is shown through `displayText`. Object KEYS are never rewritten.
+ * person or a tool wrote and is shown through `displayText` (single-line) or, on the body routes
+ * (`neutralizesBody`, `topicTextRule`), `displayBody` (keeps `\n`/`\t`). Object KEYS are never rewritten.
  *  - id / sessionId / conversationId: a session's identities (fleet rows, deltas, `/api/live-sessions`).
  *  - handoffTo: the successor's managed id (a fleet row).
  *  - parentSessionId / parentConversationId: a row's parent, matched by the client against `id`/`conversationId`.
@@ -207,22 +208,44 @@ export const FLEET_FILTERED_PATHS: readonly string[] = ['/api/fleet', '/api/flee
  *  - LISTS of ids, matched by the client against `id`: `ids` (compact `view` groups), `remove` / `order` (the stream
  *    delta) and `liveSessionIds` (`/api/live-sessions`). A list that is cleaned while the id it names is not would
  *    leave a stale row on the viewer's screen.
+ *  - parentId: a session group's parent group id, matched against the groups' own `id`.
+ *  - leaderSessionId / authorSessionId / qaSessionId: the sessions a delivery record names, matched against fleet ids.
+ *  - before / snapshot / epoch / cursor: opaque paging tokens of the chat history and the chat search. The viewer
+ *    sends them back verbatim in the next request, so a cleaned token would page the wrong window (or none).
+ * Not here on purpose: task / subtask / thread / comment / file / group / wait ids are minted `<letter>-<hex>`
+ * (`task-model.ts mint`) and status / type ids are slugs, all of which `displayText` leaves byte for byte; artifact
+ * paths and names are text (the file routes that would take one back, `/api/fleet/artifact` and `/file`, are in
+ * `NEVER`), and a tool call's `ref` is only read by `/api/fleet/step`, which is not reachable from afar either.
  * Every name here is one a viewer-facing payload really carries AND matches back. managedId, groupKey and projectKey
  * appear in no viewer-facing payload; taskId/subtaskId do appear (`rows[].taskId`, from ControlSession) but are always
  * minted `t-`/`s-` + hex, which `displayText` leaves byte for byte, so they need no exemption.
  */
-export const IDENTIFIER_FIELDS: ReadonlySet<string> = new Set(['id', 'sessionId', 'conversationId', 'parentSessionId', 'parentConversationId', 'handoffTo', 'encodedDir', 'key', 'ids', 'remove', 'order', 'liveSessionIds'])
+export const IDENTIFIER_FIELDS: ReadonlySet<string> = new Set(['id', 'sessionId', 'conversationId', 'parentSessionId', 'parentConversationId', 'handoffTo', 'encodedDir', 'key', 'ids', 'remove', 'order', 'liveSessionIds', 'parentId', 'leaderSessionId', 'authorSessionId', 'qaSessionId', 'before', 'snapshot', 'epoch', 'cursor'])
 
-/** Every string VALUE of a JSON document through `displayText`, except under an identifier key. Pure; returns a copy. */
-export function neutralizeJson(v: unknown, identifier = false): unknown {
-  if (typeof v === 'string') return identifier ? v : displayText(v)
-  if (Array.isArray(v)) return v.map((x) => neutralizeJson(x, identifier))
+export type TextRule = (v: string) => string
+
+/** One SSE event of a non-fleet topic, neutralized: a JSON document value by value, anything else as one text. */
+export function neutralizeEventData(d: string, text: TextRule = displayText): string {
+  try { return JSON.stringify(neutralizeJson(JSON.parse(d), false, text)) } catch { return text(d) }
+}
+
+/**
+ * Does a topic event carry multi-line text? A conversation (`chat:<id>`) does, and so does the `checkin` event of
+ * `events`: it carries the whole CheckinState (`last` round, `needs[].text`), the same prose `/api/checkin` serves
+ * on the body rule. Every other listed `events` signal is an empty `{}`.
+ */
+export const topicTextRule = (topic: string, event?: string): TextRule => (topic.startsWith('chat:') || (topic === 'events' && event === 'checkin') ? displayBody : displayText)
+
+/** Every string VALUE of a JSON document through `text` (default `displayText`), except under an identifier key. Pure; returns a copy. */
+export function neutralizeJson(v: unknown, identifier = false, text: (s: string) => string = displayText): unknown {
+  if (typeof v === 'string') return identifier ? v : text(v)
+  if (Array.isArray(v)) return v.map((x) => neutralizeJson(x, identifier, text))
   if (v && typeof v === 'object') {
     const out: Record<string, unknown> = {}
     // A `__proto__` key from JSON.parse is an own property and must stay one: defineProperty only there, so every
     // other key keeps the fast assignment path (defineProperty on every key measured 1.5–1.7x slower on a 4 MB fleet).
     for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
-      const y = neutralizeJson(x, IDENTIFIER_FIELDS.has(k))
+      const y = neutralizeJson(x, IDENTIFIER_FIELDS.has(k), text)
       if (k === '__proto__') Object.defineProperty(out, k, { value: y, enumerable: true, writable: true, configurable: true })
       else out[k] = y
     }
@@ -231,8 +254,30 @@ export function neutralizeJson(v: unknown, identifier = false): unknown {
   return v
 }
 
-/** Viewer-facing JSON routes beyond the fleet: project list, new-session options, live sessions. */
-export const VIEWER_TEXT_PATHS: readonly string[] = ['/api/projects-list', '/api/fleet/new', '/api/live-sessions']
+/** The routes whose text is prose a person or a tool wrote over several lines: they keep `\n` and `\t` (`displayBody`). */
+const BODY_PATHS: readonly string[] = ['/api/fleet/chat', '/api/fleet/chat-search', '/api/fleet/conversation', '/api/fleet/subagents', '/api/fleet/workflows', '/api/notifications', '/api/away']
+const BODY_PREFIXES: readonly string[] = ['/api/tasks', '/api/deliveries', '/api/checkin']
+const isBodyPath = (p: string): boolean => BODY_PATHS.includes(p) || BODY_PREFIXES.some((x) => p === x || p.startsWith(`${x}/`))
+
+/**
+ * The text rule of a successful answer, or `null` when it is not neutralized here. Every allowed GET route is
+ * neutralized except the two the fleet filter already handles (it neutralizes after stripping verbs). The default is
+ * the SINGLE-LINE `displayText` — a name, a path or a label sits in one slot, so a `\n` in it would let it forge a
+ * line — and only the routes in `BODY_PATHS`/`BODY_PREFIXES` (conversation, board, deliveries, notices, check-ins)
+ * keep lines with `displayBody`. A per-path rule, not a per-field one: those routes hold prose in nearly every
+ * string, and a route added to `REMOTE_ROUTES` tomorrow starts on the safer single-line rule. Only a JSON body is
+ * touched (`isJsonResponse`); a file, a stream or any other content type crosses byte for byte.
+ */
+export const neutralizesBody = (method: string, pathname: string): TextRule | null => {
+  if (method !== 'GET' || FLEET_FILTERED_PATHS.includes(pathname)) return null
+  return isBodyPath(pathname) ? displayBody : displayText
+}
+
+export function isJsonResponse(headers: unknown): boolean {
+  if (!headers || typeof headers !== 'object') return false
+  for (const [k, v] of Object.entries(headers as Record<string, unknown>)) if (k.toLowerCase() === 'content-type') return typeof v === 'string' && /^application\/(?:[\w.+-]*\+)?json\b/i.test(v.trim())
+  return false
+}
 
 /** `/api/projects-list` as a viewer sees it: names and paths shown without bidi/control characters; `encodedDir` (the id) is untouched. */
 export const filterProjectsList = (payload: unknown): unknown => neutralizeJson(payload)
