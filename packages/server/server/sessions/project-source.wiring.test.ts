@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { emitIndexSnapshotForTest, findProjects, forgetProjects, newProjectParent, setHomeForTest } from './project-source'
+import { waitFor } from './wait-for.testing'
 
 // A REAL temporary HOME, wired through `findProjects` / `newProjectParent` (not pure units): the
 // folder is created AFTER the first index, exactly as the owner's `~/upx-workspace` was.
@@ -15,7 +16,7 @@ let dateSpy: ReturnType<typeof spyOn>
 const mk = (rel: string) => mkdirSync(join(home, rel), { recursive: true })
 const repo = (rel: string) => mk(`${rel}/.git`)
 const advance = (ms: number) => { clock += ms }
-const idle = async () => { for (let i = 0; i < 100; i++) { if (!(await findProjects('', home)).indexing) return; await new Promise(r => setTimeout(r, 20)) } }
+const idle = () => waitFor(async () => !(await findProjects('', home)).indexing, 'project index to become idle', 2000, 20)
 const paths = async (q: string) => (await findProjects(q, home, 100, 'all')).rows.map(r => r.path)
 
 beforeEach(async () => {
@@ -62,7 +63,7 @@ describe('folders created outside agentop, through the real lookup', () => {
   test('a disk-index tick does not renew the full-scan clock: the 60 s revalidation runs', async () => {
     mk('late-one')
     for (let i = 0; i < 40; i++) { advance(2_000); emitIndexSnapshotForTest() } // 80 s of ticks
-    for (let i = 0; i < 100 && !(await paths('')).includes(join(home, 'late-one')); i++) await new Promise(r => setTimeout(r, 20))
+    await waitFor(async () => (await paths('')).includes(join(home, 'late-one')), 'late-one in project index', 2000, 20)
     expect(await paths('')).toContain(join(home, 'late-one'))
   })
 

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { createInputChannel, type InputChannelDeps } from './input-channel'
 import type { InputAck } from './input-protocol'
+import { waitFor } from './wait-for.testing'
 
 /** A recording harness: what the channel sent, in what order, and every ack it emitted. */
 function harness(over: Partial<InputChannelDeps> = {}) {
@@ -21,23 +22,6 @@ function harness(over: Partial<InputChannelDeps> = {}) {
 const textMsg = (seq: number, data: string) => JSON.stringify({ seq, kind: 'text', data })
 const keyMsg = (seq: number, name: string) => JSON.stringify({ seq, kind: 'key', name })
 const pasteMsg = (seq: number, data: string) => JSON.stringify({ seq, kind: 'paste', data })
-
-/** One real-timer tick. */
-const tick = () => new Promise<void>(r => setTimeout(r, 1))
-
-/**
- * Wait until `done()` holds or the deadline passes. The bound is a wall-clock deadline and never a
- * loop count: a tick can resolve in well under a millisecond, so "N ticks" says nothing about how
- * long the channel's serial sends (each with a real timer delay) were given to finish.
- */
-async function waitFor(done: () => boolean, what: string, timeoutMs = 2000): Promise<void> {
-  // Well under Bun's 5 s test timeout, so a miss fails here with its own message instead of a bare timeout.
-  const deadline = performance.now() + timeoutMs
-  while (!done()) {
-    if (performance.now() >= deadline) throw new Error(`timed out after ${timeoutMs} ms waiting for ${what}`)
-    await tick()
-  }
-}
 
 describe('createInputChannel — ordering', () => {
   test('a burst of 40 one-char text messages is sent in exact order despite random send delays', async () => {
