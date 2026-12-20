@@ -111,7 +111,7 @@ const helpLine = (v: CloudVerb) => `  agentop cloud ${v.usage.padEnd(HELP_WIDTH)
 const USAGE = ['usage:', ...CLOUD_VERBS.map(helpLine)].join('\n')
 /** The help a machine with a Cloud URL gets: the public table, then the verbs that are listed only here. */
 const USAGE_CONFIGURED = [USAGE, ...CLOUD_HIDDEN_VERBS.map(helpLine)].join('\n')
-export const cloudUsage = (configured: boolean): string => (configured ? USAGE_CONFIGURED : USAGE)
+export const cloudUsage = (configured: boolean): string => (configured ? USAGE_CONFIGURED : 'agentop cloud: not available on this machine.')
 
 export function parseCloudArgs(args: readonly string[]): CloudCommand {
   if (args[0] === 'help' || args.includes('--help') || args.includes('-h')) return { kind: 'help' }
@@ -191,7 +191,7 @@ export async function runCloud(args: readonly string[], deps: CloudCliDeps): Pro
   const err = deps.err ?? ((l) => console.error(l))
   const cmd = parseCloudArgs(args)
   if (cmd.kind === 'help' || cmd.kind === 'error') {
-    // The hidden verbs are listed only where a Cloud URL is configured.
+    // The verb table is listed only where a Cloud URL is configured.
     const text = cloudUsage(resolveCloudUrl(deps.env ?? process.env, await deps.prefs()).ok)
     if (cmd.kind === 'help') { out(text); return 0 }
     err(cmd.message === USAGE ? text : cmd.message); return 2

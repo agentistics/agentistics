@@ -131,10 +131,10 @@ describe('logout on a machine that never paired is a no-op', () => {
   })
 })
 
-describe('--help lists every verb from the dispatcher’s table', () => {
-  test('every spelling exits 0 and asks nothing', async () => {
+describe('--help lists every verb from the dispatcher’s table only with a configured URL', () => {
+  test('every spelling with a URL exits 0 and asks nothing', async () => {
     for (const args of [['--help'], ['-h'], ['help'], ['login', '--help'], ['keys', '-h']]) {
-      const r = await run(args, emptyVault, down, { env: {} })
+      const r = await run(args, emptyVault, down)
       expect(r.code).toBe(0)
       expect(r.asked).toEqual([])
       for (const v of CLOUD_VERBS) {
@@ -157,9 +157,9 @@ describe('--help lists every verb from the dispatcher’s table', () => {
     }
   })
 
-  test('login --help explains the browser sign-in and --device', async () => {
+  test('login --help with a URL explains the browser sign-in and --device', async () => {
     for (const args of [['login', '--help'], ['login', '-h']]) {
-      const r = await run(args, emptyVault, down, { env: {} })
+      const r = await run(args, emptyVault, down)
       expect(r.code).toBe(0)
       const line = r.text.split('\n').find((l) => l.includes('agentop cloud login'))
       expect(line).toContain('browser')

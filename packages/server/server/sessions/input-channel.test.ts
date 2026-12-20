@@ -22,8 +22,22 @@ const textMsg = (seq: number, data: string) => JSON.stringify({ seq, kind: 'text
 const keyMsg = (seq: number, name: string) => JSON.stringify({ seq, kind: 'key', name })
 const pasteMsg = (seq: number, data: string) => JSON.stringify({ seq, kind: 'paste', data })
 
-/** Let the internal promise chain settle. */
-const settle = () => new Promise<void>(r => setTimeout(r, 0))
+/** One real-timer tick. */
+const tick = () => new Promise<void>(r => setTimeout(r, 1))
+
+/**
+ * Wait until `done()` holds or the deadline passes. The bound is a wall-clock deadline and never a
+ * loop count: a tick can resolve in well under a millisecond, so "N ticks" says nothing about how
+ * long the channel's serial sends (each with a real timer delay) were given to finish.
+ */
+async function waitFor(done: () => boolean, what: string, timeoutMs = 2000): Promise<void> {
+  // Well under Bun's 5 s test timeout, so a miss fails here with its own message instead of a bare timeout.
+  const deadline = performance.now() + timeoutMs
+  while (!done()) {
+    if (performance.now() >= deadline) throw new Error(`timed out after ${timeoutMs} ms waiting for ${what}`)
+    await tick()
+  }
+}
 
 describe('createInputChannel — ordering', () => {
   test('a burst of 40 one-char text messages is sent in exact order despite random send delays', async () => {
@@ -47,7 +61,7 @@ describe('createInputChannel — ordering', () => {
     chars.forEach((c, i) => ch.submit(textMsg(i, c)))
 
     // Wait for all 40 acks.
-    for (let i = 0; i < 200 && acks.length < 40; i++) await settle()
+    await waitFor(() => acks.length >= 40, 'acks.length >= 40')
 
     expect(sent).toEqual(chars)
     expect(acks.map(a => a.seq)).toEqual(chars.map((_, i) => i))
@@ -62,7 +76,7 @@ describe('createInputChannel — confirmations', () => {
     ch.submit(textMsg(10, 'a'))
     ch.submit(keyMsg(11, 'C-c'))
     ch.submit(textMsg(12, 'b'))
-    for (let i = 0; i < 50 && acks.length < 3; i++) await settle()
+    await waitFor(() => acks.length >= 3, 'acks.length >= 3')
     expect(acks).toEqual([
       { seq: 10, ok: true },
       { seq: 11, ok: true },
@@ -75,7 +89,7 @@ describe('createInputChannel — confirmations', () => {
     const ch = createInputChannel(deps)
     ch.submit(textMsg(1, 'x'))
     ch.submit(keyMsg(2, 'C-c'))
-    for (let i = 0; i < 50; i++) await settle()
+    await waitFor(() => sent.length >= 1 && keys.length >= 1, 'sent.length >= 1 && keys.length >= 1')
     expect(sent).toEqual(['x'])
     expect(keys).toEqual(['C-c'])
   })
@@ -84,7 +98,7 @@ describe('createInputChannel — confirmations', () => {
     const { deps, sent, pasted, acks } = harness()
     const ch = createInputChannel(deps)
     ch.submit(pasteMsg(1, 'line one\nline two\nline three'))
-    for (let i = 0; i < 50 && acks.length < 1; i++) await settle()
+    await waitFor(() => acks.length >= 1, 'acks.length >= 1')
     expect(pasted).toEqual(['line one\nline two\nline three'])
     expect(sent).toEqual([])
     expect(acks).toEqual([{ seq: 1, ok: true }])
@@ -96,7 +110,7 @@ describe('createInputChannel — honest failure', () => {
     const { deps, acks } = harness({ async sendText() { return false } })
     const ch = createInputChannel(deps)
     ch.submit(textMsg(1, 'a'))
-    for (let i = 0; i < 50 && acks.length < 1; i++) await settle()
+    await waitFor(() => acks.length >= 1, 'acks.length >= 1')
     expect(acks).toEqual([{ seq: 1, ok: false, reason: 'send_failed' }])
   })
 
@@ -112,7 +126,7 @@ describe('createInputChannel — honest failure', () => {
     const ch = createInputChannel(deps)
     ch.submit(textMsg(1, 'a')) // throws
     ch.submit(textMsg(2, 'b')) // must still be processed
-    for (let i = 0; i < 50 && acks.length < 2; i++) await settle()
+    await waitFor(() => acks.length >= 2, 'acks.length >= 2')
     expect(acks).toEqual([
       { seq: 1, ok: false, reason: 'send_failed' },
       { seq: 2, ok: true },
@@ -124,7 +138,7 @@ describe('createInputChannel — honest failure', () => {
     const ch = createInputChannel(deps)
     ch.submit('{not json')
     ch.submit(JSON.stringify({ seq: 4, kind: 'key', name: 'C-x' })) // outside the allowlist
-    for (let i = 0; i < 50 && acks.length < 2; i++) await settle()
+    await waitFor(() => acks.length >= 2, 'acks.length >= 2')
     expect(acks).toEqual([
       { seq: null, ok: false, reason: 'bad_json' },
       { seq: 4, ok: false, reason: 'bad_key' },
