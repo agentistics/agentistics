@@ -1,5 +1,6 @@
 import type { TaskEvent } from '../lib/tasks'
 import { HARNESS_LABELS } from '../lib/harness'
+import { knownActivitySentence } from '../components/tasks/activityText'
 
 type Lang = 'pt' | 'en'
 type Status = { id: string; label: string }
@@ -57,11 +58,15 @@ export function activitySentence(event: TaskEvent, lang: Lang, statuses: readonl
     type: ['Alterou o tipo da tarefa.', 'Changed the task type.'],
     shared: ['Alterou o compartilhamento da tarefa.', 'Changed task sharing.'],
     move: ['Reordenou a tarefa no quadro.', 'Reordered the task on the board.'],
-    checkin: ['Registrou uma rodada de acompanhamento.', 'Recorded a check-in round.'],
     subtask: ['Atualizou uma subtarefa.', 'Updated a subtask.'],
     edit: ['Atualizou a tarefa.', 'Updated the task.'],
     file: ['Atualizou os anexos da tarefa.', 'Updated task attachments.'],
     link: ['Atualizou os links da tarefa.', 'Updated task links.'],
   }
-  return sentences[event.kind]?.[pt ? 0 : 1] ?? (pt ? 'Atualizou a tarefa.' : 'Updated the task.')
+  const own = sentences[event.kind]?.[pt ? 0 : 1]
+  if (own) return own
+  // Every other kind reads the board's own words (activityText.ts): one kind→text source.
+  const shared = knownActivitySentence(event, lang)
+  if (shared) return `${shared.charAt(0).toUpperCase()}${shared.slice(1)}.`
+  return pt ? 'Atualizou a tarefa.' : 'Updated the task.'
 }

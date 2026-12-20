@@ -32,6 +32,19 @@ describe('board activity in human language', () => {
     expect(activitySentence(event({ kind: 'status', to: 's-12345678' }), 'pt')).toBe('Alterou o status da tarefa.')
     expect(activitySentence(event({ kind: 'internal_new_event', detail: '{"id":"s-12345678"}' }), 'en')).toBe('Updated the task.')
   })
+  test('kinds only the board sentence table knows reuse its words, capitalised', () => {
+    for (const [kind, pt, en] of [
+      ['criterion.met', 'Marcou um critério como cumprido.', 'Marked a criterion as met.'],
+      ['criterion.added', 'Adicionou um critério.', 'Added a criterion.'],
+      ['auto_deliver_held', 'Segurou a conclusão automática: há critérios em aberto.', 'Held the automatic delivery: some criteria are still open.'],
+      ['overdue', 'Registrou que a tarefa está atrasada.', 'Recorded the task as overdue.'],
+    ] as const) {
+      expect(activitySentence(event({ kind }), 'pt')).toBe(pt)
+      expect(activitySentence(event({ kind }), 'en')).toBe(en)
+    }
+    expect(activitySentence(event({ kind: 'step', to: '3' }), 'pt')).toBe('Avançou para o passo 3.')
+    expect(activitySentence(event({ kind: 'step', to: '3' }), 'en')).toBe('Moved to step 3.')
+  })
   test('machine actors have consistent readable names', () => {
     for (const lang of ['pt', 'en'] as const) {
       expect(activityActor('session:688c52cc', lang)).toBe(lang === 'pt' ? 'Sessão' : 'Session')
