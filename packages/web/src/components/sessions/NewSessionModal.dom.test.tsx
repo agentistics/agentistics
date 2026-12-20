@@ -15,10 +15,12 @@ import { NATIVE_HARNESS_ENABLED } from '@agentistics/core'
 let createRoot: typeof import('react-dom/client').createRoot
 let NewSessionModal: typeof import('./NewSessionModal').NewSessionModal
 let rememberLastChoice: typeof import('../../lib/lastSessionChoice').rememberLastChoice
+let useFleetNewOptions: typeof import('../../hooks/useFleetNewOptions').useFleetNewOptions
 const realFetch = globalThis.fetch
 let userPrefs: Record<string, unknown> = {}
 let runOnEnabled = false
 let cloudLinked = false
+let omitHarnesses = false
 let runOnRefusal: { code: string; sentence: string } | null = null
 const runOnPosts: { url: string; body: Record<string, unknown> }[] = []
 
@@ -63,7 +65,7 @@ beforeAll(async () => {
       manifest: { provides: { nativeRuntime: true } },
       nativeExperimental: true,
     })
-    if (url.startsWith('/api/fleet/new')) return Response.json({ harnesses: [CLAUDE, CODEX, OPENCODE], projects: runOnEnabled ? [{ path: '/home/owner/project', label: 'Project', detail: '/home/owner/project', source: 'project' }] : [] })
+    if (url.startsWith('/api/fleet/new')) return Response.json({ ...(omitHarnesses ? {} : { harnesses: [CLAUDE, CODEX, OPENCODE] }), projects: runOnEnabled ? [{ path: '/home/owner/project', label: 'Project', detail: '/home/owner/project', source: 'project' }] : [] })
     if (url === '/api/opencode/auth') return Response.json({ installed: true, connected: [{ id: 'deepseek', label: 'DeepSeek', type: 'api' }], providers: [] })
     if (url.startsWith('/api/chat-harnesses')) return Response.json([
       { id: 'claude', label: 'Claude Code', installed: true, canInstall: true, authReady: true, ready: true, models: [], defaultModel: '', setup: {} },
@@ -74,6 +76,7 @@ beforeAll(async () => {
   createRoot = (await import('react-dom/client')).createRoot
   NewSessionModal = (await import('./NewSessionModal')).NewSessionModal
   rememberLastChoice = (await import('../../lib/lastSessionChoice')).rememberLastChoice
+  useFleetNewOptions = (await import('../../hooks/useFleetNewOptions')).useFleetNewOptions
 })
 afterAll(async () => {
   ;(await import('../../lib/cloudLaunch')).setCloudLaunchedForTests(null)
@@ -85,6 +88,7 @@ beforeEach(async () => {
   ;(await import('../../lib/cloudLaunch')).setCloudLaunchedForTests(true)
   runOnEnabled = false
   cloudLinked = false
+  omitHarnesses = false
   runOnRefusal = null
   runOnPosts.length = 0
   ;(await import('../../lib/newSessionWizardStore')).clearWizard()
@@ -94,6 +98,27 @@ beforeEach(async () => {
 })
 
 const settle = () => act(async () => { await new Promise(r => setTimeout(r, 30)) })
+
+test('a 200 fleet answer without harnesses gives consumers an empty list', async () => {
+  omitHarnesses = true
+  let options: ReturnType<typeof useFleetNewOptions> | undefined
+  function Consumer() {
+    options = useFleetNewOptions('en')
+    return createElement('div', null, options.harnesses === null
+      ? 'loading' : JSON.stringify(options.harnesses.map(h => h.id)))
+  }
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  try {
+    await act(async () => { root.render(createElement(Consumer)) })
+    await settle()
+    expect(options?.harnesses).toEqual([])
+    expect(options?.retryable).toBe(false)
+    expect(options?.unavailable).toBeUndefined()
+    expect(host.textContent).toBe('[]')
+  } finally { await act(async () => root.unmount()) }
+})
 
 async function open(lang: 'pt' | 'en' = 'pt'): Promise<{ root: ReturnType<typeof createRoot>; host: HTMLElement }> {
   const host = document.createElement('div')
