@@ -15,6 +15,8 @@ export const NO_SECOND_ACCOUNT: ReadonlySet<HarnessId> = new Set<HarnessId>(['an
 
 /** Where an assistant is installed (Settings → AI assistants). The ONE name every pointer uses. */
 export const INSTALL_SETTINGS_PATH = '/settings/harnesses'
+/** The label the settings nav shows for that page, in both languages (one source for every sentence naming it). */
+export const INSTALL_SETTINGS_LABEL = { pt: 'Ajustes → Assistentes de IA', en: 'Settings → AI assistants' } as const
 
 /**
  * PURE. Every assistant the catalog says is NOT installed here, in the app's order — the same fact the
@@ -141,7 +143,7 @@ const REFUSALS: Record<string, { pt: string; en: string }> = {
   unsafe_path: { pt: 'A pasta de contas contém um atalho, então foi deixada como está.', en: 'The accounts folder contains a link, so it was left alone.' },
   login_unavailable: { pt: 'Não foi possível abrir o login deste assistente. Veja se ele está instalado.', en: 'Could not open this assistant\'s sign-in. Check that it is installed.' },
   disabled: { pt: 'Várias contas está desligada neste computador.', en: 'Multiple accounts is turned off on this computer.' },
-  harness_not_installed: { pt: 'Este assistente não está instalado neste computador. Instale-o e tente de novo.', en: 'This assistant is not installed on this computer. Install it and try again.' },
+  harness_not_installed: { pt: `Este assistente não está instalado neste computador. Instale-o em ${INSTALL_SETTINGS_LABEL.pt} e tente de novo.`, en: `This assistant is not installed on this computer. Install it in ${INSTALL_SETTINGS_LABEL.en} and try again.` },
   unknown_harness: { pt: 'Assistente desconhecido.', en: 'Unknown assistant.' },
   capability_disabled: { pt: 'Este computador não permite iniciar logins por esta tela (o perfil de exposição desliga o acesso local). Abra o agentistics no próprio computador ou ligue o acesso local nas configurações do servidor.', en: 'This computer does not allow starting sign-ins from this screen (its exposure profile turns local access off). Open agentistics on the computer itself, or turn local access on in the server settings.' },
   not_found: { pt: 'Este login já não está disponível. Comece de novo.', en: 'This sign-in is no longer available. Start again.' },
@@ -211,12 +213,12 @@ export const ADD_COPY = (pt: boolean) => ({
     ? `${labels.join(', ')}: ainda não ${labels.length === 1 ? 'permite' : 'permitem'} manter uma segunda conta separada.`
     : `${labels.join(', ')}: cannot keep a second account apart yet.`),
   notFound: (label: string) => pt
-    ? `${label} não foi encontrado neste computador. Se você acabou de instalar, procure de novo; senão instale em Ajustes → Assistentes de IA.`
-    : `${label} was not found on this computer. If you just installed it, look again; otherwise install it in Settings → AI assistants.`,
+    ? `${label} não foi encontrado neste computador. Se você acabou de instalar, procure de novo; senão instale em ${INSTALL_SETTINGS_LABEL.pt}.`
+    : `${label} was not found on this computer. If you just installed it, look again; otherwise install it in ${INSTALL_SETTINGS_LABEL.en}.`,
   notInstalled: (labels: readonly string[]) => (cloudCopy('usage.notInstalled', pt ? 'pt' : 'en')?.replace('{labels}', labels.join(', ')) ?? (pt
     ? `${labels.join(', ')} ${labels.length === 1 ? 'não está instalado' : 'não estão instalados'} neste computador. Instale em`
     : `${labels.join(', ')} ${labels.length === 1 ? 'is' : 'are'} not installed on this computer. Install in`)),
-  installSettings: pt ? 'Ajustes → Assistentes de IA' : 'Settings → AI assistants',
+  installSettings: pt ? INSTALL_SETTINGS_LABEL.pt : INSTALL_SETTINGS_LABEL.en,
   rescan: pt ? 'Procurar de novo' : 'Look again',
   flagOff: pt
     ? 'Várias contas é uma função experimental e está desligada neste computador.'
