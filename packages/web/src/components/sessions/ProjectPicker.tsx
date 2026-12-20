@@ -252,6 +252,8 @@ export function ProjectPicker({
               display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, border: 'none',
               background: 'transparent', cursor: 'pointer', color: 'var(--text-tertiary)', borderRadius: 6,
               width: 28, height: 28,
+              // 28 painted + 8 per side = a 44x44 phone target (the default 7 gave 42).
+              ['--ag-tap-grow' as string]: '8px',
             }}><X size={14} /></button>
           </div>
         )}

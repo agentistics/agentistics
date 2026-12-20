@@ -18,6 +18,7 @@ import { answerFits, structuredRegistry, stubDriver } from '@agentistics/engine-
 import { acpAsStructured, recordingSession, structuredSpawnOf, withStructured, type StructuredProvider } from './structured-backend'
 import { SessionNotice, sessionActionError } from './action-error'
 import { withProvisionTrace } from './provision-trace'
+import { waitFor } from './wait-for.testing'
 import { __setProviderEnvSource } from './harness-provider-env'
 import { isReplayCall } from './structured-replay'
 import { HERMES_STRUCTURED_ONLY_NOTICE, STRUCTURED_ROUTE_OFF, answerStructured, ownerStructuredIntent, reopenOrigin, routableDriver, routeSpawn, spawnOriginOf, structuredIntentOf } from './structured-route'
@@ -198,7 +199,7 @@ describe('public transport policy', () => {
     await backend.spawn(web('gemini', { localShell: inherited ? undefined : false }))
     if (inherited) expect(backend.requireStructured!('m-1')).toBe(true)
     eng.sessions[0]!.fail('fixture failure')
-    for (let n = 0; n < 50 && outcomes.length === 0; n++) await Bun.sleep(10)
+    await waitFor(() => outcomes.length > 0, 'failed driver fallback outcome for localShell request', 500, 10)
     expect(outcomes).toContainEqual(expect.objectContaining({ resumed: false, reason: expect.stringContaining('localShell') }))
     expect(base.calls.filter(([name]) => name === 'spawn')).toEqual([])
   })
@@ -236,7 +237,7 @@ describe('the exposure profile is the FLOOR of the transport policy', () => {
     const backend = withStructured(base, provider(eng.reg, { ...noShell, resumeSpawn: async req => req, onFallback: (_id, out) => { outcomes.push(out) } }))
     await backend.spawn(web('gemini'))
     eng.sessions[0]!.fail('fixture failure')
-    for (let n = 0; n < 50 && outcomes.length === 0; n++) await Bun.sleep(10)
+    await waitFor(() => outcomes.length > 0, 'failed driver fallback outcome for exposure profile', 500, 10)
     expect(outcomes).toContainEqual(expect.objectContaining({ resumed: false, reason: expect.stringContaining('localShell') }))
     expect(base.calls.filter(([name]) => name === 'spawn')).toEqual([])
   })

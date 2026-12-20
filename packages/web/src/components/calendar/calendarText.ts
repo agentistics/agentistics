@@ -58,6 +58,8 @@ export const TEXT = {
   dueWord: t('Prazo da tarefa', 'Task due'),
   late: t('atrasada', 'late'),
   overdue: t('atrasadas', 'overdue'),
+  /** The overdue word agreeing with its count (1 atrasada / 2 atrasadas). */
+  overdueFor: (n: number): L => t(n === 1 ? 'atrasada' : 'atrasadas', 'overdue'),
   overdueSince: t('atrasada desde', 'overdue since'),
   estimatePassedSince: t('estimativa vencida desde', 'estimate passed since'),
   legendPublished: t('publicada', 'published'),

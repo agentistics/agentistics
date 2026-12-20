@@ -10,6 +10,7 @@ import { relayEnv } from './structured-durable'
 import { tmuxBackend } from './backend-tmux'
 import { TMUX_SOCKET } from './tmux-socket'
 import { AGENTISTICS_DATA_DIR } from '../config'
+import { waitFor } from './wait-for.testing'
 
 const BINS = { opencode: 'opencode', hermes: 'hermes' }
 
@@ -142,7 +143,10 @@ describe.skipIf(!haveTmux)('r9 end to end: an OpenCode pane gets its key and no 
     // Absolute path: the login PATH may hold a real opencode; the harness is still recognised by its base name.
     await tmuxBackend.spawn({ id, cwd: '/tmp', argv: [join(bin, 'opencode')] })
     let got = ''
-    for (let i = 0; i < 100 && !got; i++) { await new Promise(r => setTimeout(r, 50)); try { got = readFileSync(out, 'utf8') } catch { /* not yet */ } }
+    await waitFor(() => {
+      try { got = readFileSync(out, 'utf8') } catch { /* not yet */ }
+      return got.length > 0
+    }, 'OpenCode child env capture', 5000, 50)
     expect(got).toBe(SENTINEL)
     const leaks: string[] = []
     const walk = (d: string) => { for (const e of readdirSync(d, { withFileTypes: true })) { const p = join(d, e.name); if (e.isDirectory()) walk(p); else if (e.isFile() && readFileSync(p, 'utf8').includes(SENTINEL)) leaks.push(p) } }

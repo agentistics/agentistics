@@ -25,6 +25,14 @@ describe('activity sentences in pt', () => {
       expect(k).toContain(want)
     }
   })
+  test('criterion, held-delivery and overdue kinds never fall to the raw kind', () => {
+    for (const kind of ['criterion.added', 'criterion.edited', 'criterion.met', 'criterion.failed', 'criterion.waived', 'criterion.reopened', 'auto_deliver_held', 'overdue']) {
+      expect(activitySentence({ kind }, 'en')).not.toBe(kind)
+      expect(activitySentence({ kind }, 'pt')).not.toBe('atualizou a tarefa')
+    }
+    expect(activitySentence({ kind: 'criterion.met' }, 'pt')).toBe('marcou um critério como cumprido')
+    expect(activitySentence({ kind: 'overdue' }, 'en')).toBe('recorded the task as overdue')
+  })
   test('step event is translated', () => {
     expect(activitySentence({ kind: 'step', to: '3', detail: 'passo 3' }, 'pt')).toBe('avançou para o passo 3')
   })

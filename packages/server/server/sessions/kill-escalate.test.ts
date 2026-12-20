@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import { collectOwnPids, escalateKill, isZombie, procIO, startTimeOf, type EscalateIO, type PidRef } from './kill-escalate'
+import { waitFor } from './wait-for.testing'
 
 /** A fake clock + a fake process table: nothing real is signalled and nothing is waited for. */
 function fake(opts: { dies: Record<number, 'on-hangup' | 'on-kill' | 'never'>; reused?: number[] }) {
@@ -68,10 +69,10 @@ describe.skipIf(process.platform !== 'linux')('against real processes', () => {
     const p = Bun.spawn(['sh', '-c', "trap '' HUP TERM; sleep 60 & wait"], { stdout: 'ignore', stderr: 'ignore', stdin: 'ignore' })
     try {
       let own: PidRef[] = []
-      for (let i = 0; i < 40 && own.length < 2; i++) {
-        await new Promise(r => setTimeout(r, 50))
+      await waitFor(async () => {
         own = await collectOwnPids(p.pid)
-      }
+        return own.length >= 2
+      }, 'shell and sleep process tree', 2000, 50)
       expect(own.length).toBeGreaterThanOrEqual(2) // the shell and its sleep
       process.kill(p.pid, 'SIGHUP') // what tmux kill-session sends: ignored
       const out = await escalateKill(own, procIO(), { graceMs: 300, killWaitMs: 1500, pollMs: 25 })

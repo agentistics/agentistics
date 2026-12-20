@@ -28,8 +28,12 @@ export function usageHeadline(rows: readonly UsageBudgetRow[], now: number, lang
   const over = rows.filter(r => ['hold', 'over'].includes(usagePaceState(r)))
   const pauses = over.map(r => r.pauseUntil).filter((p): p is number => p !== undefined && p > now)
   const latest = pauses.length ? Math.max(...pauses) : undefined
-  if (!over.length) return lang === 'pt' ? `Todos os ${rows.length} planos no ritmo.` : `All ${rows.length} plans on pace.`
-  const head = lang === 'pt' ? `${over.length} de ${rows.length} planos acima do ritmo.` : `${over.length} of ${rows.length} plans over pace.`
+  const one = rows.length === 1
+  if (!over.length) {
+    if (one) return lang === 'pt' ? 'O plano está no ritmo.' : 'The plan is on pace.'
+    return lang === 'pt' ? `Todos os ${rows.length} planos no ritmo.` : `All ${rows.length} plans on pace.`
+  }
+  const head = lang === 'pt' ? `${over.length} de ${rows.length} ${one ? 'plano acima' : 'planos acima'} do ritmo.` : `${over.length} of ${rows.length} ${one ? 'plan' : 'plans'} over pace.`
   if (latest === undefined) return head
   return head + (lang === 'pt' ? ` Não abra sessões novas até ${fmtWhen(latest, now, lang)}.` : ` Do not open new sessions until ${fmtWhen(latest, now, lang)}.`)
 }
