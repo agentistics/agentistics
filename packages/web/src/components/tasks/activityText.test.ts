@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, test } from 'bun:test'
 import type { TaskStatusDef } from '@agentistics/core'
@@ -6,17 +6,48 @@ import { activitySentence } from './activityText'
 import { statusViewItems } from './statusDefaults'
 import { liveStatusMap } from './board'
 
-/** Every `kind` the server can write into the activity log, read off its own sources. */
+/**
+ * Every `kind` the server can write into the activity log, read off its own sources: literal
+ * `event(id, actor, 'kind', …)` calls (dotted kinds included) and the `eventKind = 'kind'`
+ * assignments task-web.ts's criterion door passes through a variable.
+ */
+const SERVER_DIR = join(import.meta.dir, '../../../../server/server')
+/** Every file that writes a TaskEvent. A NEW writer file is caught by `finds every writer file` below. */
+const WRITERS = ['sessions/task-web.ts', 'sessions/task-store.ts', 'checkin.ts']
+/** `event(id, actor, 'kind', …)` — dotted kinds included. */
+const EVENT_CALL = /\bevent\([^,\n]+,[^\n]*?,\s*'([a-z_.-]+)'\s*[,)]/g
+/** `kind: 'kind', at:` — an event object written literally. */
+const KIND_AT = /\bkind:\s*'([a-z_.-]+)',\s*at:/g
+/** `eventKind = 'kind'` — the criterion door passes its kind through a variable. */
+const EVENT_KIND = /\beventKind\s*=\s*'([a-z_.-]+)'/g
+
+function kindsIn(src: string): string[] {
+  const out: string[] = []
+  for (const re of [EVENT_CALL, KIND_AT, EVENT_KIND]) for (const m of src.matchAll(re)) out.push(m[1]!)
+  return out
+}
+
 function serverEventKinds(): string[] {
-  const dir = join(import.meta.dir, '../../../../server/server/sessions')
   const kinds = new Set<string>()
-  for (const f of ['task-web.ts', 'task-store.ts']) {
-    const src = readFileSync(join(dir, f), 'utf8')
-    for (const m of src.matchAll(/\bevent\([^,\n]+,[^\n]*?,\s*'([a-z_-]+)'\s*[,)]/g)) kinds.add(m[1]!)
-    for (const m of src.matchAll(/event\([^)]*\),\s*subtaskId\s*\}|\bkind:\s*'([a-z_-]+)',\s*at:/g)) if (m[1]) kinds.add(m[1])
-  }
+  for (const f of WRITERS) for (const k of kindsIn(readFileSync(join(SERVER_DIR, f), 'utf8'))) kinds.add(k)
   return [...kinds].sort()
 }
+
+function serverTsFiles(dir = SERVER_DIR): string[] {
+  const out: string[] = []
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, e.name)
+    if (e.isDirectory()) out.push(...serverTsFiles(p))
+    else if (e.name.endsWith('.ts') && !e.name.endsWith('.test.ts') && !e.name.endsWith('.generated.ts')) out.push(p)
+  }
+  return out
+}
+
+/** Sanity floor: kinds that must be found by the scan (a regex change that loses one fails here). */
+const MUST_SCAN = [
+  'criterion.added', 'criterion.edited', 'criterion.met', 'criterion.failed', 'criterion.waived', 'criterion.reopened',
+  'auto_deliver_held', 'overdue', 'checkin',
+]
 
 describe('activity sentences in pt', () => {
   test('the server really writes the kinds this test expects to cover', () => {
@@ -25,6 +56,27 @@ describe('activity sentences in pt', () => {
       expect(k).toContain(want)
     }
   })
+  test('the scan finds the dotted and variable-passed kinds by itself', () => {
+    for (const k of MUST_SCAN) expect(serverEventKinds()).toContain(k)
+  })
+  test('the scan itself sees dotted kinds the server writes literally', () => {
+    const src = WRITERS.map(f => readFileSync(join(SERVER_DIR, f), 'utf8')).join('\n')
+    const literal = [...src.matchAll(/'(criterion\.[a-z]+)'/g)].map(m => m[1]!)
+    for (const k of new Set(literal)) expect(serverEventKinds()).toContain(k)
+  })
+  test('each scan regex works on its own, dotted kinds included', () => {
+    const only = (re: RegExp, src: string) => [...src.matchAll(re)].map(m => m[1])
+    expect(only(EVENT_CALL, `event(taskId, author, 'criterion.met', { to: 'x' })`)).toEqual(['criterion.met'])
+    expect(only(KIND_AT, `{ kind: 'criterion.waived', at: now }`)).toEqual(['criterion.waived'])
+    expect(only(EVENT_KIND, `eventKind = 'criterion.reopened'`)).toEqual(['criterion.reopened'])
+  })
+  test('finds every writer file: a server file writing task events is in WRITERS', () => {
+    const writers = serverTsFiles().filter(p => {
+      const src = readFileSync(p, 'utf8')
+      return /\btaskId\b/.test(src) && (/\bevent\([^,\n]+,[^\n]*?,\s*'[a-z_.-]+'\s*[,)]/.test(src) || /\bkind:\s*'[a-z_.-]+',\s*at:/.test(src) || /\beventKind\s*=\s*'/.test(src))
+    }).map(p => p.slice(SERVER_DIR.length + 1))
+    for (const w of writers) expect(WRITERS).toContain(w)
+  })
   test('criterion, held-delivery and overdue kinds never fall to the raw kind', () => {
     for (const kind of ['criterion.added', 'criterion.edited', 'criterion.met', 'criterion.failed', 'criterion.waived', 'criterion.reopened', 'auto_deliver_held', 'overdue']) {
       expect(activitySentence({ kind }, 'en')).not.toBe(kind)
@@ -32,6 +84,10 @@ describe('activity sentences in pt', () => {
     }
     expect(activitySentence({ kind: 'criterion.met' }, 'pt')).toBe('marcou um critério como cumprido')
     expect(activitySentence({ kind: 'overdue' }, 'en')).toBe('recorded the task as overdue')
+  })
+  test('check-in has its own sentence on the board in both languages', () => {
+    expect(activitySentence({ kind: 'checkin' }, 'pt')).toBe('registrou uma rodada de acompanhamento')
+    expect(activitySentence({ kind: 'checkin' }, 'en')).toBe('recorded a check-in round')
   })
   test('step event is translated', () => {
     expect(activitySentence({ kind: 'step', to: '3', detail: 'passo 3' }, 'pt')).toBe('avançou para o passo 3')

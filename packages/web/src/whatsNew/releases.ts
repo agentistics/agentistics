@@ -20,6 +20,16 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.267.3': {
+    features: [],
+    fixes: [{
+      pt: 'Textos de atividade mais claros.',
+      en: 'Clearer activity texts.',
+    }, {
+      pt: 'Correções internas de estabilidade.',
+      en: 'Internal stability fixes.',
+    }],
+  },
   '2.267.2': {
     features: [],
     fixes: [{

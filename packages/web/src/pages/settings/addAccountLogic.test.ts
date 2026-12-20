@@ -170,7 +170,7 @@ describe('not installed here / no second account are two separate questions', ()
 describe('harness_not_installed refusal', () => {
   test('a 409 harness_not_installed shows the pt sentence in pt and the en one in en', () => {
     const body = { error: 'harness_not_installed', message: 'claude is not installed.' }
-    expect(addErrorText(body, true)).toBe('Este assistente não está instalado neste computador. Instale-o e tente de novo.')
-    expect(addErrorText(body, false)).toBe('This assistant is not installed on this computer. Install it and try again.')
+    expect(addErrorText(body, true)).toBe('Este assistente não está instalado neste computador. Instale-o em Ajustes → Assistentes de IA e tente de novo.')
+    expect(addErrorText(body, false)).toBe('This assistant is not installed on this computer. Install it in Settings → AI assistants and try again.')
   })
 })
