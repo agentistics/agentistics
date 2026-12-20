@@ -111,7 +111,7 @@ export function useFleetNewOptions(lang: 'pt' | 'en'): FleetNewOptions {
     const load = async () => {
       try {
         const json = await fetchFleetNewWithRetry<{
-          harnesses: HarnessAnswer[]; projects: FleetProjectOption[]
+          harnesses?: HarnessAnswer[]; projects: FleetProjectOption[]
           projectTotals?: Record<ProjectKind, number>
           projectIndexing?: boolean
           projectIndexProgress?: { root: string; visited: number; queued: number; complete: boolean }[]
@@ -121,7 +121,7 @@ export function useFleetNewOptions(lang: 'pt' | 'en'): FleetNewOptions {
           unavailable?: string
         }>(`/api/fleet/new?lang=${lang}&q=${encodeURIComponent(debouncedQuery)}${projectDisk ? `&disk=${encodeURIComponent(projectDisk)}` : ''}`, { signal: controller.signal })
         if (!alive) return
-        setHarnesses(json.harnesses)
+        setHarnesses(json.harnesses ?? [])
         setProjects(json.projects)
         setProjectTotals(json.projectTotals)
         setNewProjectParent(json.newProjectParent)
