@@ -54,6 +54,8 @@ export interface ActivityStep {
   status: StepStatus
   /** What the step printed (a command's output), when the source carried it. Shown collapsed under the row. */
   output?: string
+  /** `object` is the tool's own NAME (no detail carried), so a surface shows `stepObject(step, pt)` instead. */
+  byName?: true
 }
 
 export interface ActivityGroup {
@@ -166,6 +168,38 @@ function memoryTitle(p: string): string {
   return base ? base[0]!.toUpperCase() + base.slice(1) : p
 }
 
+/** Tool names a person should never read raw → [pt, en]. Keys are the harness's own names, lowercase. */
+const TOOL_LABEL: Record<string, [string, string]> = {
+  exec_command: ['Comando', 'Command'], exec: ['Comando', 'Command'], shell: ['Comando', 'Command'], bash: ['Comando', 'Command'],
+  local_shell: ['Comando', 'Command'], run_command: ['Comando', 'Command'], execute: ['Comando', 'Command'],
+  write_stdin: ['Entrada do comando', 'Command input'], read_bash: ['Saída do comando', 'Command output'],
+  apply_patch: ['Edição', 'Edit'], read_file: ['Leitura de arquivo', 'File read'], write_file: ['Escrita de arquivo', 'File write'],
+  update_plan: ['Plano', 'Plan'], web_search: ['Busca na web', 'Web search'], view_image: ['Imagem', 'Image'],
+  agentistics_task: ['Tarefa', 'Task'], agentistics_tasks: ['Tarefas', 'Tasks'],
+  agentistics_task_comment: ['Comentário na tarefa', 'Task comment'], agentistics_task_status: ['Status da tarefa', 'Task status'],
+  agentistics_task_subtask: ['Subtarefa', 'Subtask'], agentistics_task_create: ['Nova tarefa', 'New task'],
+  agentistics_task_edit: ['Edição da tarefa', 'Task edit'], agentistics_task_session: ['Sessão da tarefa', 'Task session'],
+  agentistics_task_evidence: ['Evidência da tarefa', 'Task evidence'], agentistics_task_phase: ['Etapa da tarefa', 'Task step'],
+  agentistics_session_message: ['Mensagem à sessão', 'Session message'], agentistics_sessions: ['Sessões', 'Sessions'],
+  agentistics_session_notify: ['Aviso', 'Notification'],
+}
+
+/** A tool's name a person can read: the table above, else `mcp__x__` stripped and `_` as spaces. PURE. */
+export function toolLabel(name: string, pt: boolean): string {
+  const bare = name.replace(/^mcp__[^_]+(?:_[^_]+)*?__/i, '').replace(/^mcp_[a-z0-9-]+?_/i, '')
+  const hit = TOOL_LABEL[bare.toLowerCase()] ?? TOOL_LABEL[name.toLowerCase()]
+  if (hit) return pt ? hit[0] : hit[1]
+  const plain = bare.replace(/[_-]+/g, ' ').trim()
+  return plain ? plain[0]!.toUpperCase() + plain.slice(1) : name
+}
+
+/** The object text a surface shows, in the reader's language (`step.object` stays language-neutral). */
+export function stepObject(step: ActivityStep, pt: boolean): string {
+  if (!step.byName) return step.object
+  const label = toolLabel(step.name, pt)
+  return step.detail && step.kind !== 'mcp' ? `${label} · ${clip(step.detail, 48)}` : label
+}
+
 export function objectOf(call: ToolCallLike, kind: ActivityKind): string {
   const d = call.detail?.trim() ?? ''
   switch (kind) {
@@ -174,20 +208,20 @@ export function objectOf(call: ToolCallLike, kind: ActivityKind): string {
       const patched = [...d.matchAll(/^\*\*\* (?:Update|Add|Delete) File:[ \t]*(.+?)\r?$/gm)]
         .map(match => match[1]!.trim()).filter(Boolean)
       const targets = [...new Set(patched)]
-      return targets.length ? targets.map(basename).join(', ') : d ? basename(d.split(/\s+/)[0]!) : call.name
+      return targets.length ? targets.map(basename).join(', ') : d ? basename(d.split(/\s+/)[0]!) : toolLabel(call.name, true)
     }
     case 'memory':
-      return d ? memoryTitle(d) : call.name
+      return d ? memoryTitle(d) : toolLabel(call.name, true)
     case 'run': case 'search': case 'web': case 'delegate': case 'plan': case 'skill':
-      return d ? clip(d) : call.name
+      return d ? clip(d) : toolLabel(call.name, true)
     case 'mcp': {
       const m = MCP.exec(call.name)
       const server = m?.[1] ?? m?.[3] ?? ''
-      const tool = m?.[2] ?? m?.[4] ?? call.name
+      const tool = toolLabel(m?.[2] ?? m?.[4] ?? call.name, true)
       return server ? `${server} · ${tool}` : tool
     }
     default:
-      return d ? `${call.name} · ${clip(d, 48)}` : call.name
+      return d ? `${toolLabel(call.name, true)} · ${clip(d, 48)}` : toolLabel(call.name, true)
   }
 }
 
@@ -335,12 +369,18 @@ export function fmtSpan(ms: number | null): string | null {
   return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`
 }
 
-/** The run's duration: start → end (or → `now` while running). `null` when the transcript has no times. */
+/**
+ * The run's duration: start → end (or → `now` while running). `null` when the transcript has no times, and when the
+ * span is under a second (one call in one turn has no measurable span — never print `0 s`). `endedAt` is the last
+ * tool turn, or the assistant sentence that followed it — NEVER the person's next message, which is idle waiting.
+ */
 export function groupSpanMs(g: ActivityGroup, now: number): number | null {
   if (!g.startedAt) return null
   const a = Date.parse(g.startedAt)
   const b = g.running ? now : g.endedAt ? Date.parse(g.endedAt) : NaN
-  return Number.isFinite(a) && Number.isFinite(b) ? Math.max(0, b - a) : null
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return null
+  const ms = Math.max(0, b - a)
+  return ms < 1000 ? null : ms
 }
 
 // ── steps ───────────────────────────────────────────────────────────────────────────────────────
@@ -351,8 +391,11 @@ export function stepsOfTurn(turn: TurnLike): ActivityStep[] {
   return calls.map((c, i) => {
     const kind = kindOf(c)
     const running = turn.pending === true && i === calls.length - 1
+    const object = objectOf(c, kind)
+    const d = c.detail?.trim() ?? ''
+    const byName = !d || kind === 'other' || kind === 'mcp'
     return {
-      kind, name: c.name, object: objectOf(c, kind),
+      kind, name: c.name, object, ...(byName ? { byName: true as const } : {}),
       ...(c.detail ? { detail: c.detail } : {}), ...(c.ref ? { ref: c.ref } : {}),
       ...(c.output ? { output: c.output } : {}),
       status: c.failed ? 'error' : running ? 'running' : 'done',
@@ -382,7 +425,8 @@ export function groupConsecutive<T extends TurnLike>(turns: readonly T[]): ChatI
   turns.forEach((t, index) => {
     const said = t.text.trim() !== ''
     if (said || t.role === 'user') {
-      close(t.at)
+      // A PERSON's message closes the run but is not part of it: the wait for them is idle, not execution.
+      close(t.role === 'assistant' ? t.at : undefined)
       out.push({ type: 'turn', turn: t, index })
     }
     if (t.role === 'assistant' && (t.tools?.length ?? 0) > 0) {
@@ -415,7 +459,7 @@ export function groupPerExchange<T extends TurnLike>(turns: readonly T[]): ChatI
   }
   let lastAt: string | undefined
   turns.forEach((t, index) => {
-    if (t.role === 'user') { flush(lastAt ?? t.at); out.push({ type: 'turn', turn: t, index }); slot = index; lastAt = undefined; return }
+    if (t.role === 'user') { flush(lastAt); out.push({ type: 'turn', turn: t, index }); slot = index; lastAt = undefined; return }
     // The exchange lasts until the assistant's LAST turn in it — its closing sentence included.
     if (t.at) lastAt = t.at
     if (t.text.trim() !== '') said.push({ type: 'turn', turn: t, index })
