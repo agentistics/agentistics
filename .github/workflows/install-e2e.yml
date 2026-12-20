@@ -124,6 +124,8 @@ jobs:
         timeout-minutes: 8
         env:
           AGENTOP_INSTALL_BASE_URL: http://127.0.0.1:28193
+          # Same reason as skip_tmux above: install.sh would brew-compile tmux on Intel macOS.
+          AGENTOP_INSTALL_SKIP_TMUX: ${{ matrix.skip_tmux == true && '1' || '' }}
           AGENTOP_INSTALL_START: yes
           AGENTOP_INSTALL_AUTOSTART: no
           AGENTOP_INSTALL_TTY: /dev/null
