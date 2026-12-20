@@ -3,6 +3,7 @@ import { agentisticsMcpLaunch, CANONICAL_MCP_NAME, sameMcpLaunch, staleAgentisti
 import { mkdir, writeFile } from 'node:fs/promises'
 import { HOME_DIR } from './config'
 import { mayRegisterHarnessMcp } from './mcp-registration'
+import { SERVICES } from './runtime-profile'
 
 
 export const NAY_CHAT_DIR = path.join(HOME_DIR, '.agentistics', 'nay-chat')
@@ -309,7 +310,12 @@ export interface StreamViaClaudioOpts {
   thinkingBudget?: number
   attachments?: ChatAttachment[]
   signal?: AbortSignal
+  /** Test seam; defaults to the process's runtime profile. */
+  terminals?: boolean
 }
+
+/** The refusal the edge runtime gives for anything that would start a host process for a person. */
+const EDGE_NO_HOST_PROCESS = 'This is not available in the edge runtime: it starts no host processes for chat or commands.'
 
 export async function streamViaClaude(
   message: string,
@@ -363,6 +369,8 @@ export async function streamViaClaude(
   }
 
   const cwd = opts?.cwd ?? NAY_CHAT_DIR
+
+  if (!(opts?.terminals ?? SERVICES.terminals)) { onError(EDGE_NO_HOST_PROCESS); return }
 
   try {
     const proc = Bun.spawn(args, { stdout: 'pipe', stderr: 'pipe', stdin: 'pipe', cwd })
@@ -457,7 +465,9 @@ export async function execCommand(
   onChunk: (text: string, isStderr: boolean) => void,
   onDone: (exitCode: number) => void,
   onError: (err: string) => void,
+  opts?: { terminals?: boolean },
 ): Promise<void> {
+  if (!(opts?.terminals ?? SERVICES.terminals)) { onError(EDGE_NO_HOST_PROCESS); return }
   try {
     const proc = Bun.spawn(['bash', '-c', command], {
       stdout: 'pipe',

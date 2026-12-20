@@ -63,7 +63,7 @@ const killScript = `
   const sent: string[] = [], killed: string[] = []
   __setSessionBackendForTest({ id: 'tmux', unavailable: async () => undefined, list: async () => [{ id: 'succ', alive: true }], isStructured: () => false, capture: async () => [], sendText: async (_: string, text: string) => { sent.push(text); return true }, kill: async (s: string) => { killed.push(s); return true } } as never)
   const host = createControlHost('en', { suspend: async fn => fn() })
-  const out = await host.killSession!('pred')
+  const out = await host.killSession!('pred', true, 'final')
   console.log('RESULT ' + JSON.stringify({ ok: out.ok, sent: sent.length, killed }))
   process.exit(0)
 `
