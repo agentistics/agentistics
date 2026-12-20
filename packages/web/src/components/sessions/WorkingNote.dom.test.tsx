@@ -56,6 +56,13 @@ test('a tool is named by the shared label map, never by its raw wire name', () =
   expect(host.querySelector<HTMLElement>('[role="status"]')!.textContent ?? '').toContain('Subtask')
 })
 
+test('an mcp tool keeps its server, like the activity row, and common tools read in portuguese', () => {
+  act(() => root.render(createElement(mods.WorkingNote, { lang: 'pt', tools: [{ name: 'mcp__agentistics__agentistics_task_subtask' }] })))
+  expect(host.querySelector<HTMLElement>('[role="status"]')!.textContent ?? '').toContain('agentistics · Subtarefa')
+  act(() => root.render(createElement(mods.WorkingNote, { lang: 'pt', tools: [{ name: 'Grep' }, { name: 'Read' }] })))
+  expect(host.querySelector<HTMLElement>('[role="status"]')!.textContent ?? '').toContain('Busca, Leitura')
+})
+
 test('the busy line and the tool row share one left edge', () => {
   const group = { key: 'k', steps: mods.stepsOfTurn({ role: 'assistant', text: '', tools: [{ name: 'Bash' }] }), running: false }
   act(() => root.render(createElement('div', null,

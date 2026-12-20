@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { fmtSpan, groupConsecutive, silentToolRuns, groupPerExchange, groupSpanMs, kindOf, stepObject, toolLabel, markTrailingRunning, objectOf, stepVerb, stepsOfTurn, summarize, type ActivityKind, type ActivityStep, type TurnLike } from './toolActivity'
+import { fmtSpan, groupConsecutive, silentToolRuns, groupPerExchange, groupSpanMs, kindOf, stepObject, toolLabel, toolDisplayName, markTrailingRunning, objectOf, stepVerb, stepsOfTurn, summarize, type ActivityKind, type ActivityStep, type TurnLike } from './toolActivity'
 
 describe('kindOf — one rule for every harness', () => {
   test.each([
@@ -340,6 +340,21 @@ describe('CHAT.TOOL-TEMPO — execution time, not idle waiting; readable names',
     ]
     const g = groupPerExchange(turns).find(i => i.type === 'activity')!
     expect(g.type === 'activity' && fmtSpan(groupSpanMs(g.group, 0))).toBe('30 s')
+  })
+  test('the shared Claude-vocabulary names read in portuguese, and an mcp tool keeps its server', () => {
+    const pt: Record<string, string> = {
+      Read: 'Leitura', view_file: 'Leitura', Edit: 'Edição', MultiEdit: 'Edição', NotebookEdit: 'Edição', Write: 'Escrita',
+      Grep: 'Busca', Glob: 'Arquivos', LS: 'Arquivos', TodoWrite: 'Lista de tarefas', WebFetch: 'Página web',
+      WebSearch: 'Busca na web', Task: 'Subagente', Agent: 'Subagente', Skill: 'Habilidade',
+    }
+    for (const [name, label] of Object.entries(pt)) {
+      expect(toolLabel(name, true)).toBe(label)
+      expect(toolLabel(name, true)).not.toBe(name)
+    }
+    expect(toolLabel('Read', false)).toBe('Read')
+    expect(toolDisplayName('mcp__agentistics__agentistics_task', true)).toBe('agentistics · Tarefa')
+    expect(toolDisplayName('mcp_playwright_browser_click', false)).toBe('playwright · Browser click')
+    expect(toolDisplayName('Grep', true)).toBe('Busca')
   })
   test('readable names for internal tool names, pt and en, with a generic fallback', () => {
     expect(toolLabel('exec_command', true)).toBe('Comando')

@@ -190,6 +190,14 @@ const TOOL_LABEL: Record<string, [string, string]> = {
   agentistics_set_active_layout: ['Ativar layout', 'Activate layout'], agentistics_delete_layout: ['Excluir layout', 'Delete layout'],
   agentistics_build_layout: ['Montar layout', 'Build layout'], agentistics_component_catalog: ['Catálogo de componentes', 'Component catalog'],
   agentistics_export_pdf: ['Exportar PDF', 'Export PDF'], agentistics_live_delivery: ['Entregas ao vivo', 'Live deliveries'],
+  // The names every harness shares (Claude's vocabulary) — a PT reader saw these raw before.
+  read: ['Leitura', 'Read'], view_file: ['Leitura', 'Read'], notebookread: ['Leitura', 'Read'],
+  edit: ['Edição', 'Edit'], multiedit: ['Edição', 'Edit'], notebookedit: ['Edição', 'Edit'],
+  write: ['Escrita', 'Write'], grep: ['Busca', 'Search'], glob: ['Arquivos', 'Files'], ls: ['Arquivos', 'Files'],
+  toolsearch: ['Busca de ferramentas', 'Tool search'],
+  todowrite: ['Lista de tarefas', 'To-do list'], webfetch: ['Página web', 'Web page'], websearch: ['Busca na web', 'Web search'],
+  task: ['Subagente', 'Subagent'], agent: ['Subagente', 'Subagent'], skill: ['Habilidade', 'Skill'],
+  bashoutput: ['Saída do comando', 'Command output'], killshell: ['Comando', 'Command'],
   web_search_call: ['Busca na web', 'Web search'], exec_command_call: ['Comando', 'Command'], apply_patch_call: ['Edição', 'Edit'],
   local_shell_call: ['Comando', 'Command'], custom_tool_call: ['Ferramenta', 'Custom tool'],
 }
@@ -209,6 +217,13 @@ function mcpServerOf(name: string): string {
   return m?.[1] ?? m?.[3] ?? ''
 }
 
+/** A tool as a person reads it: an MCP tool keeps its server ("agentistics · Task comment"), any other is its label. PURE. */
+export function toolDisplayName(name: string, pt: boolean): string {
+  const label = toolLabel(name, pt)
+  const server = mcpServerOf(name)
+  return server ? `${server} · ${label}` : label
+}
+
 /**
  * The object text a surface shows, in the reader's language. `step.object` is the neutral form: detail text
  * (a file, a command), or — for a step known only by its tool's NAME (`byName`) — that name in ENGLISH. The
@@ -217,11 +232,8 @@ function mcpServerOf(name: string): string {
  */
 export function stepObject(step: ActivityStep, pt: boolean): string {
   if (!step.byName) return step.object
+  if (step.kind === 'mcp') return toolDisplayName(step.name, pt)
   const label = toolLabel(step.name, pt)
-  if (step.kind === 'mcp') {
-    const server = mcpServerOf(step.name)
-    return server ? `${server} · ${label}` : label
-  }
   return step.detail ? `${label} · ${clip(step.detail, 48)}` : label
 }
 
