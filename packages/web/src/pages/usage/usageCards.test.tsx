@@ -49,7 +49,7 @@ describe('usage account cards', () => {
     seed([row({ paceStatus: 'under' })])
     for (const lang of ['pt', 'en'] as const) {
       const html = render(<UsageNowContent lang={lang} accounts={false} />, 390, lang)
-      expect(html).toContain(lang === 'pt' ? 'Todos os 1 planos no ritmo.' : 'All 1 plans on pace.')
+      expect(html).toContain(lang === 'pt' ? 'O plano está no ritmo.' : 'The plan is on pace.')
     }
   })
   test('overage retains the reported percentage with no negative remainder', () => {
