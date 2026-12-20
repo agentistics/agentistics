@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import type { BillingSettings } from '@agentistics/core'
 import { planLimitsTool } from '../../mcp/plan-limits-tool'
 import { handleAccountsRequest } from './accounts-web'
+import { harnessNotInstalledMessage } from './sessions/spawn-account'
 import { createHarnessAccounts, __setHarnessAccountsForTest } from './harness-accounts'
 import { __resetPlanLimitsForTest, __setLiveTranscriptPathForTest, __setManagedLookupForTest, __settlePersistForTest, ingestPlanLimits, planLimitsPayload } from './plan-limits'
 import { resetHarnessAvailability } from './sessions/harness-available'
@@ -129,6 +130,22 @@ test('the sign-in path refuses an assistant that is not installed, before any ac
   }), ['claude', 'kimi'])
   expect(res.status).toBe(409)
   expect(await res.json()).toMatchObject({ error: 'harness_not_installed' })
+})
+
+for (const lang of ['pt', 'en']) test(`sign-in refusals answer in the asked language (${lang})`, async () => {
+  const post = (harness: string) => handleAccountsRequest(new Request('http://localhost/api/accounts/roots', {
+    method: 'POST', headers: { 'content-type': 'application/json', 'accept-language': lang }, body: JSON.stringify({ harness }),
+  }), ['claude', 'kimi'])
+  const notInstalled = await post('kimi')
+  expect(notInstalled.status).toBe(409)
+  const a = await notInstalled.json() as { error: string; message: string }
+  expect(a.error).toBe('harness_not_installed')
+  expect(a.message).toBe(harnessNotInstalledMessage('kimi', lang as 'pt' | 'en'))
+  const unknown = await post('nope')
+  expect(unknown.status).toBe(400)
+  const b = await unknown.json() as { error: string; message: string }
+  expect(b.error).toBe('unknown_harness')
+  expect(b.message).toBe(lang === 'pt' ? 'Escolha um assistente válido para entrar na conta.' : 'Choose a valid assistant to sign in to.')
 })
 
 for (const lang of ['pt', 'en']) test(`unknown installation refuses sign-in before creating a root (${lang})`, async () => {
