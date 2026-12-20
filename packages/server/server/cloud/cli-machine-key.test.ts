@@ -1,7 +1,7 @@
 // CV.6-b S9 — the CLI half: `logout --forget` and `machine-key rotate|revert` parse, ask the right op, print closed
 // sentences, and appear in the help ONLY once a Cloud URL is configured (the Cloud stays hidden until it launches).
 import { describe, expect, test } from 'bun:test'
-import { parseCloudArgs, runCloud, type CloudCliDeps } from '../cli-cloud'
+import { CLOUD_VERBS, CLOUD_HIDDEN_VERBS, parseCloudArgs, runCloud, type CloudCliDeps } from '../cli-cloud'
 
 async function run(args: string[], reply: unknown, env: Record<string, string> = { AGENTISTICS_CLOUD_URL: 'https://cloud.example.test' }) {
   const lines: string[] = []
@@ -30,20 +30,37 @@ describe('parse', () => {
 })
 
 describe('help: hidden until a Cloud URL is configured', () => {
-  test('without a URL the help names none of the three', async () => {
-    const r = await run(['--help'], null, {})
-    expect(r.text).not.toContain('--forget')
-    expect(r.text).not.toContain('machine-key')
+  test('without a URL every help spelling and usage error prints only a neutral line', async () => {
+    for (const args of [['--help'], ['-h'], ['help'], ['login', '--help'], ['keys', '-h'], [], ['nope'], ['keys'], ['status', 'x']]) {
+      const r = await run(args, null, {})
+      expect(r.code).toBe(parseCloudArgs(args).kind === 'help' ? 0 : 2)
+      expect(r.text).toBe('agentop cloud: not available on this machine.')
+      for (const word of ['login', 'status', 'logout', 'keys', 'tunnel', 'viewers', 'backup', '--forget', 'machine-key']) {
+        expect(r.text).not.toContain(word)
+      }
+      expect(r.asked).toEqual([])
+    }
   })
-  test('with a URL the help lists them', async () => {
-    const r = await run(['--help'], null)
-    expect(r.text).toContain('logout --forget')
-    expect(r.text).toContain('machine-key rotate')
-    expect(r.text).toContain('machine-key revert')
+  test('with a URL help and usage errors retain the entire public and hidden table', async () => {
+    for (const args of [['--help'], ['nope']]) {
+      const r = await run(args, null)
+      expect(r.code).toBe(args[0] === '--help' ? 0 : 2)
+      const lines = r.text.split('\n')
+      const verbs = [...CLOUD_VERBS, ...CLOUD_HIDDEN_VERBS]
+      const width = Math.max(...verbs.map((v) => v.usage.length))
+      expect(lines).toEqual(['usage:', ...verbs.map((v) => `  agentop cloud ${v.usage.padEnd(width)}  ${v.summary}`)])
+      expect(r.asked).toEqual([])
+    }
   })
 })
 
 describe('the verbs', () => {
+  test('logout --forget still dispatches after the configured URL is removed', async () => {
+    const r = await run(['logout', '--forget'], { ok: true, forgotten: true }, {})
+    expect(r.asked).toEqual(['cloud-forget'])
+    expect(r.code).toBe(0)
+    expect(r.text).toContain('forgotten')
+  })
   test('forget asks cloud-forget, says the Cloud was not told, and is idempotent in words', async () => {
     const a = await run(['logout', '--forget'], { ok: true, forgotten: true })
     expect(a.asked).toEqual(['cloud-forget'])

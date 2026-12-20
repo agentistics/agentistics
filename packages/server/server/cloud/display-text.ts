@@ -7,3 +7,10 @@
 const UNSAFE = /[\u{0}-\u{1f}\u{7f}-\u{9f}\u{61c}\u{200e}\u{200f}\u{202a}-\u{202e}\u{2066}-\u{2069}]/gu
 
 export const displayText = (v: string): string => v.replace(UNSAFE, '')
+
+/**
+ * The same rule for BODY text a viewer reads as several lines (a chat turn, a tool's output, a task description, a
+ * comment): tab and line feed are layout, not controls, and removing them joins every line of a message into one.
+ */
+const UNSAFE_BODY = /[\u{0}-\u{8}\u{b}-\u{1f}\u{7f}-\u{9f}\u{61c}\u{200e}\u{200f}\u{202a}-\u{202e}\u{2066}-\u{2069}]/gu
+export const displayBody = (v: string): string => v.replace(UNSAFE_BODY, '')
