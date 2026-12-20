@@ -23,6 +23,7 @@ import { sessionPath } from '../../lib/sessionRoute'
 import { CenteredLoader } from '../CenteredLoader'
 import { PRIORITY, button, field, microLabel, surface } from './board'
 import { ChipSelect } from './ChipSelect'
+import { activityActor } from './activityText'
 import { statusLabel, type Lang } from './copy'
 import { priorityWord } from './LivePriorityChip'
 import { StagedSessionCompose } from './StagedSessionCompose'
@@ -136,7 +137,7 @@ export function TaskQueueTab({ taskId, detail, lang, reload, onOpenNotes, queueS
           {queue.recent.map(x => (
             <div key={x.subtaskId} style={{ ...surface, padding: '8px 12px', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: 12.5 }}>
               <span style={{ fontWeight: 600, minWidth: 0, overflowWrap: 'anywhere' }}>{x.title}</span>
-              <span style={{ color: MUTED, fontSize: 11.5 }}>{statusLabel(x.phase === 'executando' ? 'in_progress' : x.phase, lang, statuses)} · {x.auto ? t.auto : t.by(x.actor)}</span>
+              <span style={{ color: MUTED, fontSize: 11.5 }}>{statusLabel(x.phase === 'executando' ? 'in_progress' : x.phase, lang, statuses)} · {x.auto ? t.auto : t.by(activityActor(x.actor, lang))}</span>
               {x.sessionId && (
                 <a href={sessionPath(x.sessionId)} data-queue-session-link style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--anthropic-orange-light)', fontSize: 12, minHeight: mobile ? 44 : undefined }}>
                   <ExternalLink size={12} aria-hidden />{t.openSession}
