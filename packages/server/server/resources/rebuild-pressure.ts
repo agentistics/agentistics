@@ -32,7 +32,11 @@ export function samplePressure(): PressureSample {
 /** Even under pressure a rebuild happens at least this often: a stale panel for hours is worse than one build. */
 export const MAX_PRESSURE_DEFER_MS = 5 * 60_000
 /** Scheduler retry preserves the previous payload and the pending change. Foreground reads are unchanged. */
-export const deferRebuildForPressure = (): number => pressureDelay(samplePressure())
+/**
+ * `AGENTISTICS_NO_PRESSURE_DEFER=1` turns the deferral off for a test child: the host's free memory is not part of
+ * what such a test asserts, and a machine under 4 GiB available otherwise defers every rebuild by 30 s.
+ */
+export const deferRebuildForPressure = (): number => process.env.AGENTISTICS_NO_PRESSURE_DEFER === '1' ? 0 : pressureDelay(samplePressure())
 function cgroupBytes(path: string): number | null {
   const raw = read(path).trim()
   return /^\d+$/.test(raw) ? Number(raw) : null
