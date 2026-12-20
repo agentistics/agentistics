@@ -72,6 +72,10 @@ jobs:
             asset: agentop-darwin-x64
             # Long runner queue: advisory only, never blocks a release.
             optional: true
+            # Homebrew builds no bottles for Intel macOS any more: `brew install tmux` compiles
+            # tmux + openssl + libevent from source and blows the step timeout. tmux is only a
+            # diagnostics aid here, so this leg does not install it.
+            skip_tmux: true
           - name: Ubuntu x64
             os: ubuntu-latest
             shell: bash
@@ -102,10 +106,16 @@ jobs:
           HOMEBREW_NO_AUTO_UPDATE: '1'
           HOMEBREW_NO_INSTALL_CLEANUP: '1'
           HOMEBREW_NO_ENV_HINTS: '1'
+          SKIP_TMUX: ${{ matrix.skip_tmux == true && '1' || '' }}
         run: |
           if command -v brew >/dev/null 2>&1; then
             missing=""
-            for t in jq tmux; do command -v "$t" >/dev/null 2>&1 || missing="$missing $t"; done
+            tools="jq tmux"
+            if [ -n "$SKIP_TMUX" ]; then
+              tools="jq"
+              echo "Skipping tmux on ${{ matrix.name }}: brew would compile it from source (no bottles for this configuration). Only diagnostics capture and the advisory OAuth check use it."
+            fi
+            for t in $tools; do command -v "$t" >/dev/null 2>&1 || missing="$missing $t"; done
             if [ -n "$missing" ]; then brew install $missing || true; fi
           fi
           command -v jq >/dev/null
