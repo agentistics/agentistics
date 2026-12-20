@@ -56,3 +56,13 @@ export function journalLoadingNotification(b: JournalBackfillSummary | null | un
     meta: { notificationKey: 'loading.journal', loadingKind: 'journal', state: b.state },
   }
 }
+
+/**
+ * The "finished" notice of a load. It carries a CODE and no text: the finish usually lands right
+ * after the page opens, before the person's saved language has arrived (`lang` is still the default
+ * `en`), and a title/message baked in at that moment stayed English forever (2.267.4). The text is
+ * resolved at render time from `NOTIFICATION_TEXT`, so it follows the language whenever it is read.
+ */
+export function loadingDoneNotification(kind: 'startup' | 'journal'): { type: 'success'; code: string; meta: Record<string, unknown> } {
+  return { type: 'success', code: `loading.${kind}.done`, meta: { notificationKey: `loading.${kind}`, loadingKind: kind, state: 'done' } }
+}
