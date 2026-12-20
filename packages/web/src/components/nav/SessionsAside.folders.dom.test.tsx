@@ -56,6 +56,7 @@ beforeAll(async () => {
     if (init?.method && init.method !== 'GET') return Response.json({ ok: true })
     if (String(input) === '/api/user-prefs') return Response.json(prefs, { headers: { 'X-Prefs-Writable': 'false' } })
     if (String(input) === '/api/session-roles') return Response.json({ roles: {} })
+    if (String(input).startsWith('/api/fleet/new')) return Response.json({ harnesses: [], projects: [] })
     return Response.json({ rows: [], sessions: [], options: [] })
   }) as typeof fetch
   createRoot = (await import('react-dom/client')).createRoot

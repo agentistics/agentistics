@@ -31,7 +31,7 @@ import {
 } from 'lucide-react'
 import { commentThread, type ChatAttachmentRef } from '@agentistics/core'
 import { CommentAttachments, CommentComposer } from './CommentComposer'
-import { activitySentence } from './activityText'
+import { activitySentence, activityActor } from './activityText'
 import { commentAnchor, commentCandidates, sessionCandidateForMention, sessionCandidates } from './commentMention'
 import { sessionMentionTokens } from '../../lib/sessionMention'
 import { useIsMobile } from '../../hooks/useIsMobile'
@@ -66,7 +66,7 @@ import {
   patchSubtask, removeComment, removeSubtask, saveStagedSession,
   uploadFile, useTaskActivity, useTaskStatuses,
   type AttemptRollup, type AttemptView, type Subtask, type TaskDetail, type TaskSessionRow,
-  type TaskFile, type TaskListRow, groupActivity, type ActivityFilter, type GroupedActivity,
+  type TaskFile, type TaskListRow, type TaskEvent, groupActivity, type ActivityFilter, type GroupedActivity,
 } from '../../lib/tasks'
 import { Link2 } from 'lucide-react'
 import { ChipSelect } from './ChipSelect'
@@ -92,6 +92,11 @@ import { taskPath } from '../../lib/sessionTaskLink'
  */
 function ActivityTab({ id, lang }: { id: string; lang: Lang }) {
   const { events, loading } = useTaskActivity(id, 100)
+  return <ActivityTabView events={events} loading={loading} lang={lang} />
+}
+
+/** The log itself, given its events — exported so the actor wording can be tested without a fetch. */
+export function ActivityTabView({ events, loading, lang }: { events: TaskEvent[]; loading: boolean; lang: Lang }) {
   // `?filter=checkins` (the ⓘ panel's "Ver registro") opens the log already narrowed to check-ins.
   const [params] = useSearchParams()
   const [filter, setFilter] = useState<ActivityFilter>(() => params.get('filter') === 'checkins' ? 'only-checkins' : 'all')
@@ -132,13 +137,13 @@ function ActivityTab({ id, lang }: { id: string; lang: Lang }) {
       const links = [...(e.actions ?? []).filter(a => a.link).map(a => link(a.link!.kind, a.link!.id, a.text, a.link!.taskId)), ...(e.needs ?? []).filter(n => n.link).map(n => link(n.link!.kind, n.link!.id, n.text, n.link!.taskId, n.critical === true))]
       const body = [...(e.actions ?? []).filter(a => !a.link).map(a => ({ text: a.text, critical: false })), ...(e.needs ?? []).filter(n => !n.link).map(n => ({ text: n.text, critical: n.critical === true }))]
       return <div key={e.id} style={{ display: 'grid', gap: 6, padding: '8px 10px', borderRadius: 8, background: tone.bg, border: `1px solid ${tone.border}` }}>
-        <div style={{ display: 'flex', gap: 9, alignItems: 'baseline', fontSize: 12 }}><span style={{ ...microLabel, fontSize: 10, whiteSpace: 'nowrap' }}>{time(e.at)}</span>{dot(run ? 'ok' : e.state)}<span style={{ color: 'var(--text-secondary)', flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}><strong style={{ color: 'var(--text-primary)', fontWeight: 650 }}>{label}</strong>{!run && <span style={{ color: 'var(--text-tertiary)' }}>{' · '}{e.actor}</span>}</span>{run && <button aria-label={pt ? 'Recolher' : 'Collapse'} onClick={() => setOpenRuns(prev => { const next = new Set(prev); next.delete(e.id); return next })} style={{ border: 0, background: 'none', color: 'var(--text-tertiary)', cursor: 'pointer' }}>⌃</button>}</div>
+        <div style={{ display: 'flex', gap: 9, alignItems: 'baseline', fontSize: 12 }}><span style={{ ...microLabel, fontSize: 10, whiteSpace: 'nowrap' }}>{time(e.at)}</span>{dot(run ? 'ok' : e.state)}<span style={{ color: 'var(--text-secondary)', flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}><strong style={{ color: 'var(--text-primary)', fontWeight: 650 }}>{label}</strong>{!run && <span style={{ color: 'var(--text-tertiary)' }}>{' · '}{activityActor(e.actor, lang)}</span>}</span>{run && <button aria-label={pt ? 'Recolher' : 'Collapse'} onClick={() => setOpenRuns(prev => { const next = new Set(prev); next.delete(e.id); return next })} style={{ border: 0, background: 'none', color: 'var(--text-tertiary)', cursor: 'pointer' }}>⌃</button>}</div>
         {body.map(b => <div key={b.text} style={{ fontSize: 12, color: b.critical ? 'var(--accent-red)' : 'var(--text-secondary)', paddingLeft: 52, overflowWrap: 'anywhere' }}>{b.critical && <b>{pt ? 'crítico: ' : 'critical: '}</b>}{b.text}</div>)}
         {links.length > 0 && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, paddingLeft: 52 }}>{links}</div>}
         {run && children.map(child => <div key={child.id} style={{ ...microLabel, paddingLeft: 52 }}>{time(child.at)} · {child.summary ?? (pt ? 'sem novidade' : 'no news')}</div>)}
       </div>
     }
-    return <div key={e.id} style={{ display: 'flex', gap: 9, alignItems: 'baseline', fontSize: 12 }}><span style={{ ...microLabel, fontSize: 10, whiteSpace: 'nowrap' }}>{time(e.at)}</span><span style={{ color: 'var(--text-secondary)' }}><strong style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{e.actor}</strong>{' '}{activitySentence(e, lang)}</span></div>
+    return <div key={e.id} style={{ display: 'flex', gap: 9, alignItems: 'baseline', fontSize: 12 }}><span style={{ ...microLabel, fontSize: 10, whiteSpace: 'nowrap' }}>{time(e.at)}</span><span style={{ color: 'var(--text-secondary)' }}><strong style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{activityActor(e.actor, lang)}</strong>{' '}{activitySentence(e, lang)}</span></div>
   }
   if (loading) {
     return <div style={{ ...surface, padding: 14, fontSize: 12.5, color: 'var(--text-tertiary)' }}>Loading…</div>
