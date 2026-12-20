@@ -40,6 +40,7 @@ export const COMMAND_USAGE: Readonly<Record<string, string>> = {
   agentop task evidence …  |  agentop task stage …    the delivery verbs (their own --help lists them)${MORE}`,
   session: `Usage:
   agentop session <harness> [-p "<prompt>"] [--bg] [--model M] [--effort E] [--cwd D] [--name N] [--task T]
+  agentop session <harness> --on <machine> [--cwd D] [--mode plan|ask|accept-edits|bypass]
   agentop session ls | list | attach <id> | kill <id> | rename <id> "label" | note <id> "text" | open | batch | retire | folders | leads | switch-account
   Everything after a bare \`--\` is handed to the harness untouched.${MORE}`,
   hooks: `Usage:
