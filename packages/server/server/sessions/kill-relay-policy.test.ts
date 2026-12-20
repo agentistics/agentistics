@@ -30,7 +30,7 @@ test('chat off: the owed relay is not delivered, it is copied onto the task, and
   __setSessionBackendForTest({ id: 'tmux', unavailable: async () => undefined, list: async () => [{ id: next, alive: true }], isStructured: () => true, chatOf: () => ({}), sendText: async (_id: string, text: string) => { sent.push(text); return true }, kill: async () => true } as unknown as SessionBackend)
   const host = createControlHost('en', { suspend: async fn => fn() })
   try {
-    expect((await host.killSession!(id)).ok).toBe(true)
+    expect((await host.killSession!(id, false, 'final')).ok).toBe(true)
     expect(sent).toEqual([])
     const comments = (await loadTaskWorld()).book.comments.filter(c => c.taskId === task!.id)
     expect(comments.map(c => c.body).join('\n')).toContain('owed owner question')
@@ -43,8 +43,8 @@ test('chat off: the owed relay is not delivered, it is copied onto the task, and
 
 test('fleet kill passes caller access to the host', async () => {
   let access: unknown
-  __setFleetHostForTest('en', { sessions: async () => ({ sessions: [{ id: 'access-test', state: 'working', harness: 'codex' }] }), killSession: async (_id: string, _force: boolean, value: unknown) => { access = value; return { ok: true, message: 'ended' } } } as never)
-  expect((await runFleetAction('en', { id: 'access-test', action: 'kill' }, {}, { localShell: false })).ok).toBe(true)
+  __setFleetHostForTest('en', { sessions: async () => ({ sessions: [{ id: 'access-test', state: 'working', harness: 'codex' }] }), killSession: async (_id: string, _force: boolean, _reason: unknown, value: unknown) => { access = value; return { ok: true, message: 'ended' } } } as never)
+  expect((await runFleetAction('en', { id: 'access-test', action: 'kill' }, 'final', { localShell: false })).ok).toBe(true)
   expect(access).toEqual({ localShell: false })
 })
 
@@ -65,7 +65,7 @@ for (const mode of ['disabled', 'public', 'enabled'] as const) test(`kill handle
   const host = createControlHost('en', { suspend: async fn => fn() })
   __setFleetHostForTest('en', { sessions: async () => ({ sessions: [{ id, state: 'working', harness: 'codex' }] }), killSession: host.killSession?.bind(host) } as never)
   try {
-    const result = await runFleetAction('en', { id, action: 'kill' }, {}, { localShell: mode !== 'public' })
+    const result = await runFleetAction('en', { id, action: 'kill' }, 'final', { localShell: mode !== 'public' })
     expect(result.ok).toBe(true)
     if (mode !== 'enabled') expect(result.message).toContain('relay')
     expect(killed).toEqual([id])
