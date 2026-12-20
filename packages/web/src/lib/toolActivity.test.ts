@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { fmtSpan, groupConsecutive, silentToolRuns, groupPerExchange, groupSpanMs, kindOf, stepObject, toolLabel, markTrailingRunning, objectOf, stepVerb, stepsOfTurn, summarize, type ActivityKind, type ActivityStep, type TurnLike } from './toolActivity'
+import { fmtSpan, groupConsecutive, silentToolRuns, groupPerExchange, groupSpanMs, kindOf, stepObject, toolLabel, toolDisplayName, markTrailingRunning, objectOf, stepVerb, stepsOfTurn, summarize, type ActivityKind, type ActivityStep, type TurnLike } from './toolActivity'
 
 describe('kindOf — one rule for every harness', () => {
   test.each([
@@ -245,7 +245,7 @@ describe('CHAT.ACTIVITY P3 — patch targets across harnesses', () => {
     ['apply_patch', undefined, '*** Begin Patch\n*** Delete File: src/old.ts\n*** End Patch', 'old.ts'],
     ['apply_patch', undefined, '*** Begin Patch\r\n*** Update File: src/a.ts\r\n*** Add File: src/b.ts\r\n*** Delete File: src/c.ts\r\n*** Update File: src/a.ts\r\n*** End Patch', 'a.ts, b.ts, c.ts'],
     ['exec', undefined, "apply_patch <<'PATCH'\n*** Begin Patch\n*** Update File: src/a.ts\n*** Add File: src/b.ts\n*** End Patch\nPATCH", 'a.ts, b.ts'],
-    ['apply_patch', undefined, undefined, 'Edição'],
+    ['apply_patch', undefined, undefined, 'Edit'],
     ['Edit', undefined, '/repo/src/plain.ts', 'plain.ts'],
   ] as const)('%s / %s extracts %s', (name, canonical, detail, expected) => {
     const step = stepsOfTurn({ role: 'assistant', text: '', tools: [{ name, canonical, detail }] })[0]!
@@ -341,6 +341,21 @@ describe('CHAT.TOOL-TEMPO — execution time, not idle waiting; readable names',
     const g = groupPerExchange(turns).find(i => i.type === 'activity')!
     expect(g.type === 'activity' && fmtSpan(groupSpanMs(g.group, 0))).toBe('30 s')
   })
+  test('the shared Claude-vocabulary names read in portuguese, and an mcp tool keeps its server', () => {
+    const pt: Record<string, string> = {
+      Read: 'Leitura', view_file: 'Leitura', Edit: 'Edição', MultiEdit: 'Edição', NotebookEdit: 'Edição', Write: 'Escrita',
+      Grep: 'Busca', Glob: 'Arquivos', LS: 'Arquivos', TodoWrite: 'Lista de tarefas', WebFetch: 'Página web',
+      WebSearch: 'Busca na web', Task: 'Subagente', Agent: 'Subagente', Skill: 'Habilidade',
+    }
+    for (const [name, label] of Object.entries(pt)) {
+      expect(toolLabel(name, true)).toBe(label)
+      expect(toolLabel(name, true)).not.toBe(name)
+    }
+    expect(toolLabel('Read', false)).toBe('Read')
+    expect(toolDisplayName('mcp__agentistics__agentistics_task', true)).toBe('agentistics · Tarefa')
+    expect(toolDisplayName('mcp_playwright_browser_click', false)).toBe('playwright · Browser click')
+    expect(toolDisplayName('Grep', true)).toBe('Busca')
+  })
   test('readable names for internal tool names, pt and en, with a generic fallback', () => {
     expect(toolLabel('exec_command', true)).toBe('Comando')
     expect(toolLabel('exec_command', false)).toBe('Command')
@@ -353,5 +368,22 @@ describe('CHAT.TOOL-TEMPO — execution time, not idle waiting; readable names',
     expect(JSON.stringify(stepObject(s!, true))).not.toContain('_')
     const [c] = stepsOfTurn({ role: 'assistant', text: '', tools: [{ name: 'exec_command', canonical: 'Bash' }] })
     expect(stepObject(c!, false)).toBe('Command')
+  })
+  test('an MCP step shows its server beside the readable tool, in both languages', () => {
+    const [m] = stepsOfTurn({ role: 'assistant', text: '', tools: [{ name: 'mcp__agentistics__agentistics_task_comment' }] })
+    expect(stepObject(m!, true)).toBe('agentistics · Comentário na tarefa')
+    expect(stepObject(m!, false)).toBe('agentistics · Task comment')
+    const [c] = stepsOfTurn({ role: 'assistant', text: '', tools: [{ name: 'mcp_notion_fetch' }] })
+    expect(stepObject(c!, false)).toBe('notion · Fetch')
+  })
+  test('step.object is language-neutral: English at rest, Portuguese only through stepObject', () => {
+    const [s] = stepsOfTurn({ role: 'assistant', text: '', tools: [{ name: 'exec_command', canonical: 'Bash' }] })
+    expect(s!.object).toBe('Command')
+    expect(stepObject(s!, true)).toBe('Comando')
+  })
+  test('KillShell reads as stopping a command, not as a command', () => {
+    const [k] = stepsOfTurn({ role: 'assistant', text: '', tools: [{ name: 'KillShell' }] })
+    expect(stepObject(k!, true)).toBe('Encerrar comando')
+    expect(stepObject(k!, false)).toBe('Stop command')
   })
 })

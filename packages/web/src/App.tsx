@@ -84,7 +84,7 @@ import { subscribeUsagePage } from './lib/usagePageRequests'
 import { CleanDialog } from './components/CleanDialog'
 import { useNotificationStream } from './hooks/useNotificationStream'
 import { pushNotification } from './lib/notifications'
-import { startupLoadingNotification, journalLoadingNotification } from './lib/loadingNotifications'
+import { startupLoadingNotification, journalLoadingNotification, loadingDoneNotification } from './lib/loadingNotifications'
 import { RecentSessions } from './components/RecentSessions'
 import { HighlightsBoard } from './components/HighlightsBoard'
 import { InfoModal } from './components/InfoModal'
@@ -1876,7 +1876,7 @@ export default function AppLayout() {
       loadingNoticeSeen.current.startup = true
       pushNotification(startupNotice)
     } else if (loadingNoticeSeen.current.startup) {
-      pushNotification({ type: 'success', title: lang === 'pt' ? 'Carregamento concluído' : 'Loading complete', message: lang === 'pt' ? 'Os dados estão atualizados.' : 'The data is up to date.', meta: { notificationKey: 'loading.startup', loadingKind: 'startup', state: 'done' } })
+      pushNotification(loadingDoneNotification('startup'))
       loadingNoticeSeen.current.startup = false
     }
     const journalNotice = journalLoadingNotification(hostSession?.journalBackfill, lang === 'pt' ? 'pt' : 'en')
@@ -1884,7 +1884,7 @@ export default function AppLayout() {
       loadingNoticeSeen.current.journal = true
       pushNotification(journalNotice)
     } else if (loadingNoticeSeen.current.journal) {
-      pushNotification({ type: 'success', title: lang === 'pt' ? 'Importação concluída' : 'Import complete', message: lang === 'pt' ? 'O histórico foi importado.' : 'The history was imported.', meta: { notificationKey: 'loading.journal', loadingKind: 'journal', state: 'done' } })
+      pushNotification(loadingDoneNotification('journal'))
       loadingNoticeSeen.current.journal = false
     }
   }, [startup, hostSession?.journalBackfill, lang, inSessionsWorkspace])

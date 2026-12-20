@@ -21,3 +21,18 @@ describe('loading notification mapping', () => {
     expect(journalLoadingNotification({ state: 'failed', written: 2, harness: null, done: null, total: null }, 'en')?.meta.state).toBe('failed')
   })
 })
+
+test('the finished notice stores a code and reads in the language asked at display time', async () => {
+  const { loadingDoneNotification } = await import('./loadingNotifications')
+  const { resolveNotification } = await import('./notifications')
+  for (const kind of ['startup', 'journal'] as const) {
+    const n = loadingDoneNotification(kind)
+    expect('title' in n || 'message' in n).toBe(false)
+    const stored = { id: 'x', ts: 0, read: false, ...n } as Parameters<typeof resolveNotification>[0]
+    const pt = resolveNotification(stored, 'pt')
+    const en = resolveNotification(stored, 'en')
+    expect(pt.title).not.toBe(en.title)
+    expect(pt.message).not.toContain('The ')
+  }
+  expect(resolveNotification({ id: 'x', ts: 0, read: false, ...loadingDoneNotification('startup') } as never, 'pt').message).toBe('Os dados estão atualizados.')
+})
