@@ -7,6 +7,7 @@ import { stopVaultSocket } from '../vault/socket'
 import { bootstrapServer } from '../server-bootstrap'
 import { handleVaultOp, installVaultOps } from '../vault/ops'
 import { harnessSpawnability, resetHarnessSpawnability } from './harness-spawnable'
+import { waitFor } from './wait-for.testing'
 
 const probe = join(import.meta.dir, '__fixtures__', 'spawn-report-client.ts')
 let dir: string | undefined
@@ -84,11 +85,12 @@ test('direct server entry point receives production CLI startup reports without 
   try {
     const url = `http://127.0.0.1:${port}/api/plan-limits`
     let ready = false
-    for (let i = 0; i < 200; i++) {
-      try { if ((await fetch(url)).ok) { ready = true; break } } catch { /* still booting */ }
+    await waitFor(async () => {
+      try { ready = (await fetch(url)).ok } catch { /* still booting */ }
+      if (ready) return true
       if (server.exitCode !== null) throw new Error(await errors)
-      await Bun.sleep(50)
-    }
+      return false
+    }, 'direct server plan-limits endpoint', 10_000, 50)
     expect(ready).toBe(true)
     const path = join(dir, 'data', 'run', 'vault.sock')
     await cli(path, 'production-failure')

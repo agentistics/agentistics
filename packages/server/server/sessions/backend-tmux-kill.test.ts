@@ -2,6 +2,7 @@ import { afterAll, describe, expect, it } from 'bun:test'
 import { tmuxBackend } from './backend-tmux'
 import { collectOwnPids, procIO } from './kill-escalate'
 import { TMUX_SOCKET } from './tmux-socket'
+import { waitFor } from './wait-for.testing'
 
 // Real tmux, on the throwaway socket `bun test`'s isolated data dir gives this process
 // (`tmux-socket.ts`) — never the owner's `agentop` fleet. The guard below makes that a precondition.
@@ -19,10 +20,10 @@ describe.skipIf(!haveTmux)('tmuxBackend.kill — a harness that ignores the hang
     // Ignores SIGHUP and SIGTERM, and `exec`s so the pane process IS the stubborn one — gemini's shape.
     await tmuxBackend.spawn({ id, cwd: '/tmp', argv: ['sh', '-c', "trap '' HUP TERM; exec sleep 120"] })
     let own: Awaited<ReturnType<typeof collectOwnPids>> = []
-    for (let i = 0; i < 40 && own.length === 0; i++) {
-      await new Promise(r => setTimeout(r, 50))
+    await waitFor(async () => {
       own = await collectOwnPids((await tmuxBackend.listPanePids?.())?.get(id))
-    }
+      return own.length > 0
+    }, 'tmux pane process tree', 2000, 50)
     expect(own.length).toBeGreaterThan(0)
 
     expect(await tmuxBackend.kill(id)).toBe(true)

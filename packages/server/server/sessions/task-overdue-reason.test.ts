@@ -217,15 +217,16 @@ test('production wiring (no override): a late item sends no prompt, rings no bel
 
 test("the server wiring: the hub's poll reaches the sweep, which prompts the task's live leader and marks the item", async () => {
   const out = await run(`
+    const { waitFor } = await import(${JSON.stringify(join(SESSIONS_DIR, 'wait-for.testing.ts'))})
     ${wired(session('lead1', "leader: true, taskId: 't1',"))}
-    for (let i = 0; i < 100 && !(await marked()); i++) await Bun.sleep(50)
+    await waitFor(async () => (await marked()) !== null, 'overdue notice mark from hub poll', 5000, 50)
     console.log(JSON.stringify({ sent, marked: await marked() }))
     process.exit(0)
   `) as { sent: Array<{ action: string; id: string; text: string }>; marked: string | null }
   expect(out.sent.map(b => [b.action, b.id])).toEqual([['prompt', 'lead1']])
   expect(out.sent[0]!.text).toContain('agentistics_task_edit')
   expect(out.marked).not.toBeNull()
-})
+}, 10_000)
 
 test("the owner's bell is awaited: a notification that could not be stored leaves no mark; a stored one marks", async () => {
   for (const broken of [true, false]) {

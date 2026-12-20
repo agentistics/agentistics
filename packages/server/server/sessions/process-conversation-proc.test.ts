@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { kimiTranscriptFromFds } from './process-transcript'
 import { resolveHolderFile } from './process-conversation'
+import { waitFor } from './wait-for.testing'
 
 const linux = process.platform === 'linux'
 const root = mkdtempSync(join(tmpdir(), 'proc-holder-'))
@@ -81,12 +82,11 @@ async function pane(script: string, env: Record<string, string>, holderExe = 'sl
   const c = spawn('/bin/sh', ['-c', script], { env: { ...process.env, ...env }, stdio: 'ignore', detached: true })
   started.push(c)
   const wanted = Object.values(env)
-  for (let i = 0; i < 250; i++) {
+  await waitFor(async () => {
     const tree = await descendants(c.pid!)
-    if (wanted.every(f => tree.some(d => d.exe === holderExe && d.files.has(f)))) return c.pid!
-    await new Promise(r => setTimeout(r, 20))
-  }
-  throw new Error(`the pane never reached its shape: ${JSON.stringify(env)} held by ${holderExe}`)
+    return wanted.every(f => tree.some(d => d.exe === holderExe && d.files.has(f)))
+  }, `pane shape: ${JSON.stringify(env)} held by ${holderExe}`, 5000, 20)
+  return c.pid!
 }
 
 describe.skipIf(!linux)('resolveHolderFile on the real /proc', () => {
@@ -104,7 +104,7 @@ describe.skipIf(!linux)('resolveHolderFile on the real /proc', () => {
     const got = await resolveHolderFile(pid, ['sleep'], kimiTranscriptFromFds)
     expect(got?.file).toBe(F1)
     expect(got?.holder).not.toBe(pid)
-  })
+  }, 10_000)
 
   it('stops AT a holder: the holder’s own descriptors are read, never its children’s', async () => {
     // The pane itself is the "holder" here and holds nothing; its child holds the session file —
@@ -112,7 +112,7 @@ describe.skipIf(!linux)('resolveHolderFile on the real /proc', () => {
     const pid = await pane(HOLD('$F') + '; true', { F: F1 })
     const sh = basename(await readlink(`/proc/${pid}/exe`))
     expect(await resolveHolderFile(pid, [sh], kimiTranscriptFromFds)).toBeNull()
-  })
+  }, 10_000)
 
   it('follows a holder into a child that is a holder too — a self-updated CLI relaunching itself', async () => {
     // Measured on kimi: after an in-place update the old process stays as a wrapper holding nothing
@@ -125,12 +125,12 @@ describe.skipIf(!linux)('resolveHolderFile on the real /proc', () => {
     expect(got?.file).toBe(F1)
     expect(got?.holder).not.toBe(pid)
     expect(basename(await readlink(`/proc/${got!.holder}/exe`))).toBe(sh)
-  })
+  }, 10_000)
 
   it('refuses when two holders under one pane each name a session', async () => {
     const pid = await pane(HOLD('$F1') + ' & ' + HOLD('$F2') + '; wait', { F1, F2 })
     expect(await resolveHolderFile(pid, ['sleep'], kimiTranscriptFromFds)).toBeNull()
-  })
+  }, 10_000)
 
   it('answers null for a pid that does not exist', async () => {
     expect(await resolveHolderFile(2 ** 30, ['sleep'], kimiTranscriptFromFds)).toBeNull()
