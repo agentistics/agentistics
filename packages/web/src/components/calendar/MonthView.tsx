@@ -169,7 +169,7 @@ function WeekRow({ week, last, today, nowMs, versions, pieces, marks, pt, select
         {week.map((c, i) => shownOverdue[i]!.length > 0 && (
           <button key={`${c.day}-overdue`} type="button" data-cal-overdue={c.day} onClick={() => onPickDay(c.day)} title={pick(TEXT.overdue, pt)}
             style={{ gridColumn: i + 1, gridRow: 2 + shownLanes + shownDues[i]!.length + shownStarted[i]!.length + shownExpected[i]!.length, margin: '0 4px', height: RIBBON_H, display: 'flex', alignItems: 'center', padding: '0 5px', minWidth: 0, border: 0, borderRadius: 4, cursor: 'pointer', font: 'inherit', fontSize: 10.5, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', color: 'var(--accent-red)', background: 'var(--accent-red-dim)' }}>
-            {overdue[i]!.length} {pick(TEXT.overdue, pt)}
+            {overdue[i]!.length} {pick(TEXT.overdueFor(overdue[i]!.length), pt)}
           </button>
         ))}
         {week.map((c, i) => fit.more[i]! > 0 && (

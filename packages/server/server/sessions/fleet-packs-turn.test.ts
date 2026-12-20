@@ -7,6 +7,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import { __setFleetHostForTest, runFleetAction } from './fleet-web'
 import { addSession, removeSession } from './registry'
+import { waitFor } from './wait-for.testing'
 import { annotatePackTurns, packAnswers, packCatalogPayload, packLineLookup, packSessionPayload } from './packs-web'
 
 const CANARY = 'AGX-CANARY-d00d'
@@ -157,7 +158,7 @@ describe('J.7 packs metadata on the prompt path', () => {
     expect(out.ok).toBe(true)
     const { pendingFor } = await import('./pending-prompts')
     let held = pendingFor(conversation, [])
-    for (let i = 0; i < 100 && held.length === 0; i++) { await Bun.sleep(10); held = pendingFor(conversation, []) }
+    await waitFor(() => { held = pendingFor(conversation, []); return held.length > 0 }, 'pending message with pack chips', 1000, 10)
     expect(held.map(p => ({ text: p.text, packs: p.packs }))).toEqual([{ text: 'pending with chips', packs: ['site-builder'] }])
     const { finishChatRead } = await import('./chat-web')
     const payload = await finishChatRead(s.id, conversation, { turns: [{ role: 'assistant', text: 'busy' }] }, true, 'en', s.id, t => t)
@@ -182,7 +183,7 @@ describe('J.7 packs metadata on the prompt path', () => {
     await runFleetAction('en', { action: 'prompt', id: s.id, text: 'plain pending' } as never)
     const { pendingFor } = await import('./pending-prompts')
     let held = pendingFor(conversation, [])
-    for (let i = 0; i < 100 && held.length === 0; i++) { await Bun.sleep(10); held = pendingFor(conversation, []) }
+    await waitFor(() => { held = pendingFor(conversation, []); return held.length > 0 }, 'pending message without pack chips', 1000, 10)
     expect(held).toHaveLength(1)
     expect('packs' in held[0]!).toBe(false)
   })

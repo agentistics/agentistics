@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { collectorPass, readReapProcs, reapClosedSessions, stopSessionProcesses } from './session-reaper-io'
 import type { EscalateIO } from './kill-escalate'
+import { waitFor } from './wait-for.testing'
 
 const linux = process.platform === 'linux'
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
@@ -24,17 +25,14 @@ async function tree(id: string): Promise<number[]> {
     env: { ...process.env, AGENTOP_MANAGED_ID: id }, stdio: 'ignore', detached: true,
   })
   spawned.push(sh.pid!)
-  for (let i = 0; i < 100; i++) {
+  await waitFor(() => {
     const mine = (readReapProcs() ?? []).filter(p => p.managedId === id).map(p => p.pid)
-    if (mine.length >= 4) {
-      await sleep(200) // let the last fork land
-      const all = (readReapProcs() ?? []).filter(p => p.managedId === id).map(p => p.pid)
-      spawned.push(...all)
-      return all
-    }
-    await sleep(20)
-  }
-  throw new Error('the tree did not come up')
+    return mine.length >= 4
+  }, 'marked session process tree', 2000, 20)
+  await sleep(200) // let the last fork land
+  const all = (readReapProcs() ?? []).filter(p => p.managedId === id).map(p => p.pid)
+  spawned.push(...all)
+  return all
 }
 const uid = () => `t${Math.random().toString(36).slice(2, 10)}`
 
@@ -121,7 +119,7 @@ describe.if(linux)('the structured fixture', () => {
     await sleep(500)
     expect(alive(pid)).toBe(true)
     process.kill(sh.pid!, 'SIGKILL')
-    for (let i = 0; i < 60 && alive(pid); i++) await sleep(50)
+    await waitFor(() => !alive(pid), 'structured fixture to exit after parent dies', 3000, 50)
     expect(alive(pid)).toBe(false)
     sh.stdin!.end()
   }, 15_000)

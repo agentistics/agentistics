@@ -2,6 +2,7 @@ import { describe, it, expect } from 'bun:test'
 import { spawn } from 'node:child_process'
 import { HARNESS_ORDER } from '@agentistics/core'
 import { workChildren, readProcTree, usableMcpCommand, HELPER_PROCESSES, type ProcNode } from './work-children'
+import { waitFor } from './wait-for.testing'
 
 const n = (pid: number, ppid: number, exe: string | null, argv: string): ProcNode => ({ pid, ppid, exe, argv })
 const kids = (r: ReturnType<typeof workChildren>): number[] => (r.checked ? r.children.map((c) => c.pid) : [-1])
@@ -201,13 +202,13 @@ describe('readProcTree (real /proc)', () => {
     const child = spawn('sh', ['-c', 'true & exec sleep 30'], { stdio: 'ignore' })
     try {
       let zombie = 0
-      for (let i = 0; i < 40 && !zombie; i++) {
-        await new Promise((r) => setTimeout(r, 50))
+      await waitFor(async () => {
         try {
           const ids = (await Bun.file(`/proc/${child.pid}/task/${child.pid}/children`).text()).trim().split(/\s+/).filter(Boolean)
           zombie = Number(ids[0] ?? 0)
         } catch { /* not ready */ }
-      }
+        return zombie > 0
+      }, 'zombie grandchild pid', 2000, 50)
       expect(zombie).toBeGreaterThan(0) // the zombie really exists, so the assertion below can fail
       const t = await readProcTree(process.pid)
       expect(t!.some((p) => p.pid === child.pid)).toBe(true)

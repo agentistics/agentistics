@@ -81,7 +81,7 @@ export function AgendaView({ mode, anchor, nowMs, versions, pieces, marks, pt, s
                 {overduePiecesOfDay(d, pieces, nowMs).length > 0 && (
                   <div data-cal-overdue={d} title={pick(TEXT.overdue, pt)}
                     style={{ flexShrink: 0, height: 22, display: 'flex', alignItems: 'center', padding: '0 7px', borderRadius: 4, fontSize: 11, fontWeight: 600, color: 'var(--accent-red)', background: 'var(--accent-red-dim)' }}>
-                    {overduePiecesOfDay(d, pieces, nowMs).length} {pick(TEXT.overdue, pt)}
+                    {overduePiecesOfDay(d, pieces, nowMs).length} {pick(TEXT.overdueFor(overduePiecesOfDay(d, pieces, nowMs).length), pt)}
                   </div>
                 )}
                 {list.map((e, k) => (

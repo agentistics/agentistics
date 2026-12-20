@@ -22,16 +22,22 @@ describe('usageHeadline', () => {
     expect(usageHeadline(rows, at('12:00'), 'en')).toBe('2 of 3 plans over pace. Do not open new sessions until 02:20 PM.')
   })
   test('all on pace', () => {
-    expect(usageHeadline([row()], 0, 'en')).toBe('All 1 plans on pace.')
-    expect(usageHeadline([row()], 0, 'pt')).toBe('Todos os 1 planos no ritmo.')
+    expect(usageHeadline([row()], 0, 'en')).toBe('The plan is on pace.')
+    expect(usageHeadline([row()], 0, 'pt')).toBe('O plano está no ritmo.')
+    expect(usageHeadline([row(), row({ account: 'b' })], 0, 'pt')).toBe('Todos os 2 planos no ritmo.')
+    expect(usageHeadline([row(), row({ account: 'b' })], 0, 'en')).toBe('All 2 plans on pace.')
+  })
+  test('one plan over pace reads singular', () => {
+    expect(usageHeadline([row({ paceStatus: 'over' })], 0, 'pt')).toBe('1 de 1 plano acima do ritmo.')
+    expect(usageHeadline([row({ paceStatus: 'over' })], 0, 'en')).toBe('1 of 1 plan over pace.')
   })
   test('no rows means no headline', () => {
     expect(usageHeadline([], 0, 'pt')).toBeNull()
   })
   test('hold counts once and expired or absent pauses are omitted', () => {
     expect(usageHeadline([row({ status: 'hold', paceStatus: 'over', pauseUntil: at('12:00') })], at('12:00'), 'pt'))
-      .toBe('1 de 1 planos acima do ritmo.')
-    expect(usageHeadline([row({ status: 'hold' })], at('12:00'), 'en')).toBe('1 of 1 plans over pace.')
+      .toBe('1 de 1 plano acima do ritmo.')
+    expect(usageHeadline([row({ status: 'hold' })], at('12:00'), 'en')).toBe('1 of 1 plan over pace.')
   })
 })
 

@@ -69,13 +69,15 @@ export async function handleAccountsRequest(
       let body: { harness?: unknown } | null
       try { body = await req.json() } catch { return json({ error: 'Invalid request' }, 400) }
       const harness = body && typeof body.harness === 'string' ? body.harness as HarnessId : null
-      if (!harness || !HARNESS_ORDER.includes(harness)) return json({ error: 'Expected a harness' }, 400)
+      const pt = req.headers.get('accept-language')?.toLowerCase().startsWith('pt') === true
+      if (!harness || !HARNESS_ORDER.includes(harness)) return json({ error: 'unknown_harness', message: pt
+        ? 'Escolha um assistente válido para entrar na conta.' : 'Choose a valid assistant to sign in to.' }, 400)
       // No sign-in for an assistant that is not here, whatever history or saved account names it.
       const installation = rootsDeps?.installed ? { known: true, installed: rootsDeps.installed() } : harnessInstallation()
-      if (!installation.known) return json({ error: 'harness_install_unverified', message: req.headers.get('accept-language')?.startsWith('pt')
+      if (!installation.known) return json({ error: 'harness_install_unverified', message: pt
         ? `${harness}: instalação não verificada. Tente verificar novamente antes de entrar na conta.`
         : `${harness}: install not verified. Check the installation again before signing in.` }, 409)
-      if (!installation.installed.includes(harness)) return json({ error: 'harness_not_installed', message: harnessNotInstalledMessage(harness, 'en') }, 409)
+      if (!installation.installed.includes(harness)) return json({ error: 'harness_not_installed', message: harnessNotInstalledMessage(harness, pt ? 'pt' : 'en') }, 409)
       const out = await roots.addRoot(harness, req.signal)
       return out.ok ? json(out) : json({ error: out.reason, message: out.message }, out.reason === 'unsupported' || out.reason === 'unsafe_path' ? 422 : out.reason === 'disabled' ? 404 : 502)
     }
