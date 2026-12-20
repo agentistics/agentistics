@@ -20,6 +20,13 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.267.5': {
+    features: [],
+    fixes: [{
+      pt: 'Tempo das ferramentas no chat mais fiel e nomes legíveis.',
+      en: 'More accurate tool timing in chat and readable tool names.',
+    }],
+  },
   '2.267.4': {
     features: [],
     fixes: [{
