@@ -12,7 +12,7 @@
  */
 
 import { Loader } from 'lucide-react'
-import { formatToolName } from '@agentistics/core'
+import { toolDisplayName } from '../../lib/toolActivity'
 
 /** Left inset of the busy line. Zero: it starts where the chat's tool-activity rows start. */
 export const WORKING_NOTE_INSET = 0
@@ -33,8 +33,8 @@ export interface WorkingNoteProps {
 export function WorkingNote({ lang, tools, thinking, composing }: WorkingNoteProps) {
   const pt = lang === 'pt'
   // A person reads "agentistics task subtask", not the wire's `mcp__agentistics__agentistics_task_subtask`:
-  // the shared tool-label map (`formatToolName`, `@agentistics/core`'s chatUtils) names the tool.
-  const names = (tools ?? []).map(t => formatToolName(t.name))
+  // `toolDisplayName` (the same table and format the activity rows use, PT/EN) names the tool, MCP server included.
+  const names = (tools ?? []).map(t => toolDisplayName(t.name, pt))
 
   const what = composing === 'question'
     ? (pt ? 'formulando perguntas…' : 'formulating questions…')

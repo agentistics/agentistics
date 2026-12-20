@@ -182,6 +182,24 @@ const TOOL_LABEL: Record<string, [string, string]> = {
   agentistics_task_evidence: ['Evidência da tarefa', 'Task evidence'], agentistics_task_phase: ['Etapa da tarefa', 'Task step'],
   agentistics_session_message: ['Mensagem à sessão', 'Session message'], agentistics_sessions: ['Sessões', 'Sessions'],
   agentistics_session_notify: ['Aviso', 'Notification'],
+  // The Nay agent's own tools (they were only named by core's English `formatToolName` before).
+  agentistics_summary: ['Resumo de métricas', 'Metrics summary'], agentistics_projects: ['Projetos', 'Projects'],
+  agentistics_costs: ['Análise de custos', 'Cost analysis'], agentistics_benchmark_observed: ['Leitura do Benchmark', 'Benchmark reading'],
+  agentistics_get_layouts: ['Layouts', 'Layouts'], agentistics_create_layout: ['Novo layout', 'New layout'],
+  agentistics_add_component: ['Adicionar componente', 'Add component'], agentistics_remove_component: ['Remover componente', 'Remove component'],
+  agentistics_set_active_layout: ['Ativar layout', 'Activate layout'], agentistics_delete_layout: ['Excluir layout', 'Delete layout'],
+  agentistics_build_layout: ['Montar layout', 'Build layout'], agentistics_component_catalog: ['Catálogo de componentes', 'Component catalog'],
+  agentistics_export_pdf: ['Exportar PDF', 'Export PDF'], agentistics_live_delivery: ['Entregas ao vivo', 'Live deliveries'],
+  // The names every harness shares (Claude's vocabulary) — a PT reader saw these raw before.
+  read: ['Leitura', 'Read'], view_file: ['Leitura', 'Read'], notebookread: ['Leitura', 'Read'],
+  edit: ['Edição', 'Edit'], multiedit: ['Edição', 'Edit'], notebookedit: ['Edição', 'Edit'],
+  write: ['Escrita', 'Write'], grep: ['Busca', 'Search'], glob: ['Arquivos', 'Files'], ls: ['Arquivos', 'Files'],
+  toolsearch: ['Busca de ferramentas', 'Tool search'],
+  todowrite: ['Lista de tarefas', 'To-do list'], webfetch: ['Página web', 'Web page'], websearch: ['Busca na web', 'Web search'],
+  task: ['Subagente', 'Subagent'], agent: ['Subagente', 'Subagent'], skill: ['Habilidade', 'Skill'],
+  bashoutput: ['Saída do comando', 'Command output'], killshell: ['Encerrar comando', 'Stop command'],
+  web_search_call: ['Busca na web', 'Web search'], exec_command_call: ['Comando', 'Command'], apply_patch_call: ['Edição', 'Edit'],
+  local_shell_call: ['Comando', 'Command'], custom_tool_call: ['Ferramenta', 'Custom tool'],
 }
 
 /** A tool's name a person can read: the table above, else `mcp__x__` stripped and `_` as spaces. PURE. */
@@ -193,11 +211,30 @@ export function toolLabel(name: string, pt: boolean): string {
   return plain ? plain[0]!.toUpperCase() + plain.slice(1) : name
 }
 
-/** The object text a surface shows, in the reader's language (`step.object` stays language-neutral). */
+/** The MCP server a call names (`mcp__<server>__<tool>`, or Copilot's `mcp_<server>_<tool>`), else ''. */
+function mcpServerOf(name: string): string {
+  const m = MCP.exec(name)
+  return m?.[1] ?? m?.[3] ?? ''
+}
+
+/** A tool as a person reads it: an MCP tool keeps its server ("agentistics · Task comment"), any other is its label. PURE. */
+export function toolDisplayName(name: string, pt: boolean): string {
+  const label = toolLabel(name, pt)
+  const server = mcpServerOf(name)
+  return server ? `${server} · ${label}` : label
+}
+
+/**
+ * The object text a surface shows, in the reader's language. `step.object` is the neutral form: detail text
+ * (a file, a command), or — for a step known only by its tool's NAME (`byName`) — that name in ENGLISH. The
+ * Portuguese is made here, at display time, and never stored on the step. An MCP step keeps its server
+ * ("agentistics · Task comment"): the same server name `objectOf` has always carried.
+ */
 export function stepObject(step: ActivityStep, pt: boolean): string {
   if (!step.byName) return step.object
+  if (step.kind === 'mcp') return toolDisplayName(step.name, pt)
   const label = toolLabel(step.name, pt)
-  return step.detail && step.kind !== 'mcp' ? `${label} · ${clip(step.detail, 48)}` : label
+  return step.detail ? `${label} · ${clip(step.detail, 48)}` : label
 }
 
 export function objectOf(call: ToolCallLike, kind: ActivityKind): string {
@@ -208,20 +245,20 @@ export function objectOf(call: ToolCallLike, kind: ActivityKind): string {
       const patched = [...d.matchAll(/^\*\*\* (?:Update|Add|Delete) File:[ \t]*(.+?)\r?$/gm)]
         .map(match => match[1]!.trim()).filter(Boolean)
       const targets = [...new Set(patched)]
-      return targets.length ? targets.map(basename).join(', ') : d ? basename(d.split(/\s+/)[0]!) : toolLabel(call.name, true)
+      return targets.length ? targets.map(basename).join(', ') : d ? basename(d.split(/\s+/)[0]!) : toolLabel(call.name, false)
     }
     case 'memory':
-      return d ? memoryTitle(d) : toolLabel(call.name, true)
+      return d ? memoryTitle(d) : toolLabel(call.name, false)
     case 'run': case 'search': case 'web': case 'delegate': case 'plan': case 'skill':
-      return d ? clip(d) : toolLabel(call.name, true)
+      return d ? clip(d) : toolLabel(call.name, false)
     case 'mcp': {
       const m = MCP.exec(call.name)
       const server = m?.[1] ?? m?.[3] ?? ''
-      const tool = toolLabel(m?.[2] ?? m?.[4] ?? call.name, true)
+      const tool = toolLabel(m?.[2] ?? m?.[4] ?? call.name, false)
       return server ? `${server} · ${tool}` : tool
     }
     default:
-      return d ? `${toolLabel(call.name, true)} · ${clip(d, 48)}` : toolLabel(call.name, true)
+      return d ? `${toolLabel(call.name, false)} · ${clip(d, 48)}` : toolLabel(call.name, false)
   }
 }
 

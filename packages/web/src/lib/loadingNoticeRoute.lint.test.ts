@@ -17,3 +17,11 @@ test('the loading notices are not pushed while the Sessions workspace is open', 
   // ...and the effect re-runs when the person leaves the Sessions page.
   expect(effect).toContain('lang, inSessionsWorkspace])')
 })
+
+test('the finished notices carry a code, never language-baked text', () => {
+  const effect = app.slice(app.indexOf('const loadingNoticeSeen'))
+  const body = effect.slice(0, effect.indexOf('}, [startup, hostSession?.journalBackfill'))
+  expect(body).toContain("loadingDoneNotification('startup')")
+  expect(body).toContain("loadingDoneNotification('journal')")
+  expect(body).not.toContain('Loading complete')
+})

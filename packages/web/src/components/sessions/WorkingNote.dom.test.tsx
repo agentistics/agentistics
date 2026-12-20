@@ -48,10 +48,19 @@ test('the busy line has no left inset of its own, like the tool-activity row (ev
 test('a tool is named by the shared label map, never by its raw wire name', () => {
   act(() => root.render(createElement(mods.WorkingNote, { lang: 'pt', tools: [{ name: 'mcp__agentistics__agentistics_task_subtask' }, { name: 'agentistics_summary' }] })))
   const text = host.querySelector<HTMLElement>('[role="status"]')!.textContent ?? ''
-  expect(text).toContain('agentistics task subtask')
-  expect(text).toContain('Reading metrics')
+  expect(text).toContain('Subtarefa')
+  expect(text).toContain('Resumo de métricas')
   expect(text).not.toContain('agentistics_task_subtask')
   expect(text).not.toContain('mcp__')
+  act(() => root.render(createElement(mods.WorkingNote, { lang: 'en', tools: [{ name: 'mcp__agentistics__agentistics_task_subtask' }] })))
+  expect(host.querySelector<HTMLElement>('[role="status"]')!.textContent ?? '').toContain('Subtask')
+})
+
+test('an mcp tool keeps its server, like the activity row, and common tools read in portuguese', () => {
+  act(() => root.render(createElement(mods.WorkingNote, { lang: 'pt', tools: [{ name: 'mcp__agentistics__agentistics_task_subtask' }] })))
+  expect(host.querySelector<HTMLElement>('[role="status"]')!.textContent ?? '').toContain('agentistics · Subtarefa')
+  act(() => root.render(createElement(mods.WorkingNote, { lang: 'pt', tools: [{ name: 'Grep' }, { name: 'Read' }] })))
+  expect(host.querySelector<HTMLElement>('[role="status"]')!.textContent ?? '').toContain('Busca, Leitura')
 })
 
 test('the busy line and the tool row share one left edge', () => {

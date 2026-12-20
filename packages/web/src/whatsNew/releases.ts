@@ -20,6 +20,13 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.267.6': {
+    features: [],
+    fixes: [
+      { pt: 'Nomes das ferramentas em português no chat.', en: 'Tool names in your language in chat.' },
+      { pt: 'Aviso de carregamento no idioma da interface.', en: 'Loading notice follows the interface language.' },
+    ],
+  },
   '2.267.5': {
     features: [],
     fixes: [{
