@@ -26,6 +26,14 @@ export function activitySentence(e: ActivityEventLike, lang: Lang): string {
     case 'type': return pt ? 'mudou o tipo' : 'changed the type'
     case 'repo': return pt ? `mudou o repositório ${e.from || '—'} → ${e.to || '—'}` : `set repository ${e.from || '—'} → ${e.to || '—'}`
     case 'create': return pt ? 'criou a tarefa' : 'created the task'
+    case 'criterion.added': return pt ? 'adicionou um critério' : 'added a criterion'
+    case 'criterion.edited': return pt ? 'editou um critério' : 'edited a criterion'
+    case 'criterion.met': return pt ? 'marcou um critério como cumprido' : 'marked a criterion as met'
+    case 'criterion.failed': return pt ? 'marcou um critério como não cumprido' : 'marked a criterion as failed'
+    case 'criterion.waived': return pt ? 'dispensou um critério' : 'waived a criterion'
+    case 'criterion.reopened': return pt ? 'reabriu um critério' : 'reopened a criterion'
+    case 'auto_deliver_held': return pt ? 'segurou a conclusão automática: há critérios em aberto' : 'held the automatic delivery: some criteria are still open'
+    case 'overdue': return pt ? 'registrou que a tarefa está atrasada' : 'recorded the task as overdue'
     // Never a raw kind in pt: a kind this board has no words for still gets a sentence.
     default: return pt ? 'atualizou a tarefa' : e.kind
   }
