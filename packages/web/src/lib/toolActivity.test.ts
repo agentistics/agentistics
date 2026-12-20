@@ -245,7 +245,7 @@ describe('CHAT.ACTIVITY P3 — patch targets across harnesses', () => {
     ['apply_patch', undefined, '*** Begin Patch\n*** Delete File: src/old.ts\n*** End Patch', 'old.ts'],
     ['apply_patch', undefined, '*** Begin Patch\r\n*** Update File: src/a.ts\r\n*** Add File: src/b.ts\r\n*** Delete File: src/c.ts\r\n*** Update File: src/a.ts\r\n*** End Patch', 'a.ts, b.ts, c.ts'],
     ['exec', undefined, "apply_patch <<'PATCH'\n*** Begin Patch\n*** Update File: src/a.ts\n*** Add File: src/b.ts\n*** End Patch\nPATCH", 'a.ts, b.ts'],
-    ['apply_patch', undefined, undefined, 'Edição'],
+    ['apply_patch', undefined, undefined, 'Edit'],
     ['Edit', undefined, '/repo/src/plain.ts', 'plain.ts'],
   ] as const)('%s / %s extracts %s', (name, canonical, detail, expected) => {
     const step = stepsOfTurn({ role: 'assistant', text: '', tools: [{ name, canonical, detail }] })[0]!
@@ -353,5 +353,17 @@ describe('CHAT.TOOL-TEMPO — execution time, not idle waiting; readable names',
     expect(JSON.stringify(stepObject(s!, true))).not.toContain('_')
     const [c] = stepsOfTurn({ role: 'assistant', text: '', tools: [{ name: 'exec_command', canonical: 'Bash' }] })
     expect(stepObject(c!, false)).toBe('Command')
+  })
+  test('an MCP step shows its server beside the readable tool, in both languages', () => {
+    const [m] = stepsOfTurn({ role: 'assistant', text: '', tools: [{ name: 'mcp__agentistics__agentistics_task_comment' }] })
+    expect(stepObject(m!, true)).toBe('agentistics · Comentário na tarefa')
+    expect(stepObject(m!, false)).toBe('agentistics · Task comment')
+    const [c] = stepsOfTurn({ role: 'assistant', text: '', tools: [{ name: 'mcp_notion_fetch' }] })
+    expect(stepObject(c!, false)).toBe('notion · Fetch')
+  })
+  test('step.object is language-neutral: English at rest, Portuguese only through stepObject', () => {
+    const [s] = stepsOfTurn({ role: 'assistant', text: '', tools: [{ name: 'exec_command', canonical: 'Bash' }] })
+    expect(s!.object).toBe('Command')
+    expect(stepObject(s!, true)).toBe('Comando')
   })
 })
