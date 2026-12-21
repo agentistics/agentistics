@@ -6,16 +6,22 @@
  * itself throw.
  */
 import { unlockOffers, type UnlockOffer } from '@agentistics/core'
-import { b64urlBytes, b64urlEncode } from './passkey'
+import { b64urlBytes, b64urlEncode, holdsLocalPasskey, localFirst, readLocalPasskeyId, writeLocalPasskeyId } from './passkey'
 import { vaultGet, vaultPost, type Reply } from './vaultApi'
 
 export interface PhoneFacts {
   state: string; loopback: boolean; secure: boolean
   passkeys: number; devices: string[]; stale: number
+  /** Opaque credential ids of the passkeys that can open the vault here (absent on an older service). */
+  passkeyIds?: string[]
   codeOnly: boolean | null; enrolKinds: Array<'passkey' | 'device'>
 }
-export function lockedPhoneBox(facts: Pick<PhoneFacts, 'loopback' | 'passkeys' | 'devices' | 'secure'> | null): 'none' | 'register' | 'insecure' {
-  if (!facts || facts.loopback || facts.passkeys > 0 || facts.devices.length > 0) return 'none'
+/** PURE. Is this browser already registered? Its OWN credential counts; another device's does not. */
+export function registeredHere(f: Pick<PhoneFacts, 'passkeys' | 'passkeyIds'>, localId: string | null): boolean {
+  return f.passkeyIds ? holdsLocalPasskey(f.passkeyIds, localId) : f.passkeys > 0
+}
+export function lockedPhoneBox(facts: Pick<PhoneFacts, 'loopback' | 'passkeys' | 'passkeyIds' | 'devices' | 'secure'> | null, localId: string | null = readLocalPasskeyId()): 'none' | 'register' | 'insecure' {
+  if (!facts || facts.loopback || registeredHere(facts, localId) || facts.devices.length > 0) return 'none'
   return facts.secure ? 'register' : 'insecure'
 }
 export const phoneFacts = () => vaultGet<PhoneFacts>('/api/vault/phone')
@@ -93,7 +99,7 @@ async function assertWithPrf(challenge: string, rpId: string, allow: { id: strin
 export async function unlockWithPasskey(): Promise<Reply<{ state: string }>> {
   const b = await vaultPost<{ challengeId: string; challenge: string; rpId: string; allow: { id: string; salt: string }[] }>('/api/vault/phone/unlock/begin', {})
   if (!b.ok) return b
-  const a = await assertWithPrf(b.challenge, b.rpId, b.allow)
+  const a = await assertWithPrf(b.challenge, b.rpId, localFirst(b.allow, readLocalPasskeyId()))
   if (!a) return cancelled()
   // A device key left by an older version opens nothing any more: forget it.
   if (readDeviceKey()) writeDeviceKey(null)
@@ -133,6 +139,7 @@ export async function enrolPasskey(requestId: string): Promise<Reply<{ unlockabl
     publicKey: b64urlEncode(pk), alg: r.getPublicKeyAlgorithm(), credentialId: b64urlEncode(cred.rawId),
   })
   if (!f.ok) return f
+  writeLocalPasskeyId(f.id)
   const a = await assertWithPrf(f.prf.challenge, o.rp.id, [{ id: f.id, salt: f.prf.salt }])
   if (!a) return cancelled()
   return vaultPost<{ unlockable: boolean; sentence?: string }>('/api/vault/phone/enrol/passkey-key', { challengeId: f.prf.challengeId, ...a, ...(a.prf ? { prf: a.prf } : {}) })

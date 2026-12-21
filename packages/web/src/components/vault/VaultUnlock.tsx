@@ -22,9 +22,10 @@ import { confirmsWithPasswordOnly, createVault, loadVault, unlockGesture, type U
 import { vt, type VaultKey } from '../../lib/vaultText'
 import { PHONE_APPROVE_POLL_MS, PHONE_APPROVE_WAIT_MS, helloFallback } from '../../lib/helloFallback'
 import {
-  decidePhoneRequest, enrolPasskey, enrolStatus, offersHere, phoneFacts, phoneRequests, requestEnrol,
+  decidePhoneRequest, enrolPasskey, enrolStatus, offersHere, phoneFacts, registeredHere, phoneRequests, requestEnrol,
   unlockWithPasskey, type PhoneFacts, type PhoneRequest,
 } from '../../lib/phoneVault'
+import { readLocalPasskeyId } from '../../lib/passkey'
 import { VaultPasswordInput } from './VaultPassword'
 import { cloudCopy } from '../../lib/cloudSlot'
 
@@ -228,7 +229,7 @@ function PhoneUnlock({ facts, lang, isMobile, onOpened }: { facts: PhoneFacts; l
           </button>
         </form>
       )}
-      {offers.includes('enrol') && <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.6 }}><Smartphone size={14} style={{ verticalAlign: '-2px' }} /> {tx(facts.stale > 0 ? 'phoneStale' : 'phoneEnrolLocked', lang)}</div>}
+      {(offers.includes('enrol') || (offers.includes('passkey') && !registeredHere(facts, readLocalPasskeyId()))) && <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.6 }}><Smartphone size={14} style={{ verticalAlign: '-2px' }} /> {tx(facts.stale > 0 ? 'phoneStale' : 'phoneEnrolLocked', lang)}</div>}
       {offers.includes('https') && <div style={{ fontSize: 12, color: 'var(--text-tertiary)', lineHeight: 1.55 }}>{tx('phoneHttps', lang)}</div>}
       {error && <Err text={error} />}
     </div>

@@ -41,3 +41,14 @@ describe('a locked vault, as other parts of the product say it', () => {
     for (const c of ['vault_uninitialized', 'stepup-required', '', null, undefined]) expect(isVaultLockedRefusal(c)).toBe(false)
   })
 })
+
+import { lockedPhoneBox, registeredHere } from './phoneVault'
+describe('registered here, per device', () => {
+  const f = { loopback: false, secure: true, devices: [], passkeys: 1, passkeyIds: ['phone-cred'] }
+  test('the Mac is not registered because the phone is', () => {
+    expect(registeredHere(f, null)).toBe(false)
+    expect(lockedPhoneBox(f, null)).toBe('register')
+    expect(registeredHere(f, 'phone-cred')).toBe(true)
+    expect(lockedPhoneBox(f, 'phone-cred')).toBe('none')
+  })
+})

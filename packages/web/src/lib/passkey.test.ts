@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { b64urlBytes, b64urlEncode, hasPasskeyHere, passkeySupport } from './passkey'
+import { b64urlBytes, b64urlEncode, deviceKind, hasPasskeyHere, holdsLocalPasskey, localFirst, passkeySupport } from './passkey'
 import { PERSONAL_TEXT } from './personalText'
 
 describe('the phone passkey, browser side', () => {
@@ -17,8 +17,30 @@ describe('the phone passkey, browser side', () => {
   })
   test('a passkey answers only on its own host', () => {
     const s = { passkeys: [{ id: 'a', label: 'p', rpId: 'box.ts.net', createdAt: '' }], codeReveal: false, loopback: false }
-    expect(hasPasskeyHere(s, 'box.ts.net')).toBe(true)
-    expect(hasPasskeyHere(s, '192.168.0.10')).toBe(false)
-    expect(hasPasskeyHere(null, 'box.ts.net')).toBe(false)
+    expect(hasPasskeyHere(s, 'box.ts.net', 'a')).toBe(true)
+    expect(hasPasskeyHere(s, '192.168.0.10', 'a')).toBe(false)
+    expect(hasPasskeyHere(null, 'box.ts.net', 'a')).toBe(false)
+  })
+  test('two devices on the same host: only the one that enrolled is "here"', () => {
+    const s = { passkeys: [{ id: 'phone-cred', label: 'Celular', rpId: 'box.ts.net', createdAt: '' }], codeReveal: false, loopback: false }
+    expect(hasPasskeyHere(s, 'box.ts.net', 'phone-cred')).toBe(true)
+    // the Mac: same host, a passkey exists, but not its own
+    expect(hasPasskeyHere(s, 'box.ts.net', null)).toBe(false)
+    expect(hasPasskeyHere(s, 'box.ts.net', 'mac-cred')).toBe(false)
+    const two = { ...s, passkeys: [...s.passkeys, { id: 'mac-cred', label: 'Mac', rpId: 'box.ts.net', createdAt: '' }] }
+    expect(hasPasskeyHere(two, 'box.ts.net', 'mac-cred')).toBe(true)
+    expect(holdsLocalPasskey(['x'], 'removed')).toBe(false)
+  })
+  test('unlock offers this browser\'s own credential first', () => {
+    const allow = [{ id: 'phone' }, { id: 'mac' }, { id: 'pc' }]
+    expect(localFirst(allow, 'mac').map(a => a.id)).toEqual(['mac', 'phone', 'pc'])
+    expect(localFirst(allow, null).map(a => a.id)).toEqual(['phone', 'mac', 'pc'])
+  })
+  test('device kind comes from the platform, not from loopback', () => {
+    expect(deviceKind({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Safari/605.1' })).toBe('computer')
+    expect(deviceKind({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Mobile/15E148' })).toBe('phone')
+    expect(deviceKind({ userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Mobile Safari/537.36' })).toBe('phone')
+    expect(deviceKind({ userAgent: 'x', userAgentData: { mobile: true } })).toBe('phone')
+    expect(deviceKind({ userAgent: 'iPhone', userAgentData: { mobile: false } })).toBe('computer')
   })
 })
