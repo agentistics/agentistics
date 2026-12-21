@@ -559,27 +559,46 @@ export function peekApiResponse(): Promise<ApiResponse | null> {
   return _status === 'done' && _promise ? _promise : Promise.resolve(null)
 }
 
-let _absorbMirror = false
-/** Set only by `absorbArchiveMirrorOnce`: the builds it runs also read the retired raw mirror. */
+/** Results of builds that really read the retired raw mirror (set by the core, after its reads). */
+const MIRROR_READ = new WeakSet<object>()
+
+/** Wait until no build is running or scheduled: a build already in flight started WITHOUT the mirror. */
+async function settleBuilds(): Promise<void> {
+  for (let i = 0; i < 1000; i++) {
+    const pending: Promise<unknown>[] = []
+    if (_inflight) pending.push(_inflight.done)
+    if (_status === 'computing' && _promise) pending.push(_promise)
+    if (_onDemand) pending.push(_onDemand)
+    if (pending.length === 0 && !_revalidating) return
+    if (pending.length === 0) await new Promise(r => setTimeout(r, 50))
+    else await Promise.allSettled(pending)
+  }
+}
 
 /**
  * METRICAS.CONSOLIDAR-SEMPRE: a machine that ran `full` keeps its raw mirror on disk, and the mirror
  * stops being read. This is the ONE build that reads it a last time, so whatever only the mirror
- * still holds reaches the consolidated store BEFORE it stops being read. Idempotent (the
- * `archiveMirror` marker flips to `absorbed`; a second boot does nothing), never deletes the mirror,
- * and a failed build leaves the marker `pending` so the next boot tries again. Lives here (not in a
- * module of its own) because it only flips the flag the build above reads.
+ * still holds reaches the consolidated store BEFORE it stops being read. It never reuses a build
+ * ready or in flight (those started without the mirror): it waits for them to settle, then runs its
+ * OWN build with the mirror roots passed as a parameter. `absorbed` is only recorded when that build
+ * really read the mirror; otherwise (or on failure) the marker stays `pending` and the next boot
+ * retries. Idempotent, never deletes the mirror.
  */
-export async function absorbArchiveMirrorOnce(build: () => Promise<unknown> = buildApiResponse): Promise<'absorbed' | 'skipped' | 'failed'> {
+export async function absorbArchiveMirrorOnce(
+  build: () => Promise<unknown> = () => _buildApiResponseCore(() => {}, true),
+): Promise<'absorbed' | 'skipped' | 'failed'> {
   if (!(await archiveMirrorPending())) return 'skipped'
-  _absorbMirror = true
   try {
-    await build()
+    await settleBuilds()
+    const result = await build()
+    if (!result || typeof result !== 'object' || !MIRROR_READ.has(result)) {
+      console.warn('[archive] mirror absorption build did not read the mirror, will retry next boot')
+      return 'failed'
+    }
   } catch (err) {
     console.warn('[archive] mirror absorption failed, will retry next boot:', String(err))
     return 'failed'
   } finally {
-    _absorbMirror = false
     // The result just built read the mirror: mark it stale so the next reader gets the normal one.
     invalidateCache()
   }
@@ -1215,7 +1234,7 @@ export function applyArchivedStats(statsCache: StatsCache, snap: StatsCache): vo
 
 type ProgressFn = (stage: string, progress: number, detail?: string) => void
 
-async function _buildApiResponseCore(onProgress: ProgressFn): Promise<ApiResponse> {
+async function _buildApiResponseCore(onProgress: ProgressFn, withMirror = false): Promise<ApiResponse> {
   // This build reads the files as they are now: it covers every change counted up to this line (a change that lands
   // after it is a newer generation, owed to the readers that arrive after it).
   const gen = _changeGen
@@ -1238,8 +1257,8 @@ async function _buildApiResponseCore(onProgress: ProgressFn): Promise<ApiRespons
     // The ONE exception is the single absorbing build a former `full` machine runs at boot
     // (`absorbArchiveMirrorOnce`): it reads the old mirror too, so its consolidated store holds
     // everything the mirror held BEFORE the mirror stops being read.
-    const metaRoots = _absorbMirror ? [SESSION_META_DIR, ARCHIVE_SESSION_META_DIR] : [SESSION_META_DIR]
-    const projectRoots = _absorbMirror ? [PROJECTS_DIR, ARCHIVE_PROJECTS_DIR] : [PROJECTS_DIR]
+    const metaRoots = withMirror ? [SESSION_META_DIR, ARCHIVE_SESSION_META_DIR] : [SESSION_META_DIR]
+    const projectRoots = withMirror ? [PROJECTS_DIR, ARCHIVE_PROJECTS_DIR] : [PROJECTS_DIR]
 
     // PERF.SERVIDOR-OCIOSO: the three reads are timed apart — a Mac reported `read 61602` and nothing said which.
     const readStart = performance.now()
@@ -1573,6 +1592,7 @@ async function _buildApiResponseCore(onProgress: ProgressFn): Promise<ApiRespons
       // Adopted HERE, before anyone awaiting this build resumes: a reader woken by it must find the result it covers
       // already in `_promise` (each caller adopts again; it is idempotent).
       BUILD_GEN.set(result, gen)
+      if (withMirror) MIRROR_READ.add(result)
       adoptBuild(result)
       return result
     })

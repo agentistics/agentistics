@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { mkdirSync, rmSync, writeFileSync, existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { absorbArchiveMirrorOnce } from './data'
+import { absorbArchiveMirrorOnce, buildApiResponse, setBuildDelayForTest, rebuildNow, peekApiResponse } from './data'
 import { PREFERENCES_FILE, readPreferences, writePreferences, migrateArchiveMode } from './preferences'
 import { SESSION_META_DIR, ARCHIVE_SESSION_META_DIR } from './config'
 import { loadConsolidated, clearConsolidateMemo } from './consolidate'
@@ -103,4 +103,47 @@ describe('R4 — the first-run wizard survives the boot writing archiveMode', ()
     }
     reset()
   })
+})
+
+describe('R3 — the absorbing build starts WITH the mirror, whatever was already running', () => {
+  const live = ['r3-live-1', 'r3-live-2']
+  const mirrored = ['r3-mirror-1', 'r3-mirror-2', 'r3-mirror-3']
+  const files = [
+    ...live.map(id => join(SESSION_META_DIR, `${id}.json`)),
+    ...mirrored.map(id => join(ARCHIVE_SESSION_META_DIR, `${id}.json`)),
+  ]
+  const cleanup = () => { for (const f of files) rmSync(f, { force: true }) }
+  const seed = async () => {
+    cleanup(); reset()
+    mkdirSync(SESSION_META_DIR, { recursive: true })
+    mkdirSync(ARCHIVE_SESSION_META_DIR, { recursive: true })
+    for (const id of live) writeFileSync(join(SESSION_META_DIR, `${id}.json`), JSON.stringify(meta(id)))
+    for (const id of mirrored) writeFileSync(join(ARCHIVE_SESSION_META_DIR, `${id}.json`), JSON.stringify(meta(id)))
+    await writePreferences({ archiveMode: 'full' })
+    await migrateArchiveMode()
+  }
+
+  test('(a) a build already in flight (started without the mirror) does not cost the mirror sessions', async () => {
+    await seed()
+    setBuildDelayForTest(400)
+    try {
+      const early = buildApiResponse() // what the telemetry schedule / an early client does
+      early.catch(() => undefined)
+      expect(await absorbArchiveMirrorOnce()).toBe('absorbed')
+      await early
+    } finally { setBuildDelayForTest(0) }
+    expect((await readPreferences()).archiveMirror).toBe('absorbed')
+    for (const id of mirrored) rmSync(join(ARCHIVE_SESSION_META_DIR, `${id}.json`), { force: true })
+    clearConsolidateMemo()
+    const stored = await loadConsolidated()
+    expect([...live, ...mirrored].filter(id => stored.has(id)).length).toBe(5)
+    cleanup(); reset()
+  }, 60_000)
+
+  test('(b) a build that did not read the mirror never marks `absorbed`', async () => {
+    await seed()
+    expect(await absorbArchiveMirrorOnce(async () => { await rebuildNow(); return peekApiResponse() })).toBe('failed')
+    expect((await readPreferences()).archiveMirror).toBe('pending')
+    cleanup(); reset()
+  }, 60_000)
 })
