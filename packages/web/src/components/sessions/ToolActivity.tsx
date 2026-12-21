@@ -19,7 +19,7 @@ import { SystemLine, SYS_LINK, SYS_TEXT } from './ChatBubble'
 import { ActivityIcon } from './ActivityIcon'
 import { openArtifacts } from '../../lib/artifactsStore'
 import { useIsMobile } from '../../hooks/useIsMobile'
-import { fmtSpan, groupSpanMs, outputLabel, outputLines, stepVerb, summarize, type ActivityGroup, type ActivityStep } from '../../lib/toolActivity'
+import { fmtSpan, groupSpanMs, outputLabel, outputLines, stepObject, stepVerb, summarize, type ActivityGroup, type ActivityStep } from '../../lib/toolActivity'
 
 export type ToolActivityVariant = 'divider' | 'inline' | 'live'
 
@@ -40,6 +40,7 @@ function useNow(active: boolean): number {
 
 function StepRow({ step, pt }: { step: ActivityStep; pt: boolean }) {
   const isMobile = useIsMobile()
+  const object = stepObject(step, pt)
   const icon = step.status === 'running'
     ? <Loader size={12} className="ag-working-spin" style={{ color: SYS_TEXT }} />
     : step.status === 'error'
@@ -53,11 +54,11 @@ function StepRow({ step, pt }: { step: ActivityStep; pt: boolean }) {
       <span style={{ color: step.status === 'error' ? 'var(--accent-red)' : 'var(--text-tertiary)', flexShrink: 0, whiteSpace: 'nowrap' }}>
         {stepVerb(step, pt)}
       </span>
-      <span title={step.detail ?? step.object} style={{
+      <span title={step.detail ?? object} style={{
         color: 'var(--text-primary)', fontWeight: 500, minWidth: 0,
         overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
         ...(CODEY.has(step.kind) ? { fontFamily: MONO, fontSize: 11, fontWeight: 400 } : {}),
-      }}>{step.object}</span>
+      }}>{object}</span>
       {step.ref && <ArrowUpRight className="ag-act-go" size={12} style={{ marginLeft: 'auto', flexShrink: 0, color: SYS_LINK }} />}
     </>
   )
@@ -69,11 +70,11 @@ function StepRow({ step, pt }: { step: ActivityStep; pt: boolean }) {
   }
   const main = step.ref
     ? <button type="button" className="ag-act-row" onClick={() => openArtifacts('live', step.ref)}
-        aria-label={`${stepVerb(step, pt)} ${step.object} — ${pt ? 'abrir no Live' : 'open in Live'}`}
+        aria-label={`${stepVerb(step, pt)} ${object} — ${pt ? 'abrir no Live' : 'open in Live'}`}
         style={{ ...row, cursor: 'pointer', borderRadius: 6 }}>{body}</button>
     : <div style={row}>{body}</div>
   if (!step.output) return main
-  return <StepWithOutput step={step} pt={pt} isMobile={isMobile} main={main} />
+  return <StepWithOutput step={step} pt={pt} isMobile={isMobile} main={main} object={object} />
 }
 
 /**
@@ -81,7 +82,7 @@ function StepRow({ step, pt }: { step: ActivityStep; pt: boolean }) {
  * a quiet "output" toggle beside it that opens the output below — collapsed by default, its own scroll, the tail already
  * trimmed by the source. The toggle is a sibling of the row, never inside it (the row is itself a button when it has a ref).
  */
-function StepWithOutput({ step, pt, isMobile, main }: { step: ActivityStep; pt: boolean; isMobile: boolean; main: React.ReactNode }) {
+function StepWithOutput({ step, pt, isMobile, main, object }: { step: ActivityStep; pt: boolean; isMobile: boolean; main: React.ReactNode; object: string }) {
   const [open, setOpen] = useState(false)
   const label = outputLabel(step.kind, pt)
   const diff = step.output ? outputLines(step.kind, step.output) : null
@@ -90,7 +91,7 @@ function StepWithOutput({ step, pt, isMobile, main }: { step: ActivityStep; pt: 
       <div style={{ display: 'flex', alignItems: 'center', minWidth: 0 }}>
         <div style={{ flex: 1, minWidth: 0, display: 'flex' }}>{main}</div>
         <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}
-          aria-label={`${open ? (pt ? 'Ocultar' : 'Hide') : (pt ? 'Mostrar' : 'Show')} ${label}: ${step.object}`}
+          aria-label={`${open ? (pt ? 'Ocultar' : 'Hide') : (pt ? 'Mostrar' : 'Show')} ${label}: ${object}`}
           style={{
             display: 'inline-flex', alignItems: 'center', gap: 3, flexShrink: 0,
             border: 'none', background: 'none', font: 'inherit', fontSize: 11, color: SYS_LINK, cursor: 'pointer',

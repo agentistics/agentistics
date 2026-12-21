@@ -45,6 +45,15 @@ export const RETIRE_REASON_TEXT: Record<string, { pt: string; en: string }> = {
 /** Localized copy for server- and client-emitted notification codes. Resolved at
  *  render time by resolveNotification so switching the language re-translates. */
 export const NOTIFICATION_TEXT: Record<string, { pt: Localized; en: Localized }> = {
+  // The end of the initial load / history import (lib/loadingNotifications.ts `loadingDoneNotification`).
+  'loading.startup.done': {
+    pt: { title: 'Carregamento concluído', message: 'Os dados estão atualizados.' },
+    en: { title: 'Loading complete', message: 'The data is up to date.' },
+  },
+  'loading.journal.done': {
+    pt: { title: 'Importação concluída', message: 'O histórico foi importado.' },
+    en: { title: 'Import complete', message: 'The history was imported.' },
+  },
   // A piece waited in leader review for over 24 h with no live leader on its task (sessions/orphan-review-notice.ts).
   'delivery.orphan-review': {
     pt: { title: 'Entrega esperando revisão sem líder', message: '"{title}" está em revisão há mais de {hours} h e nenhum líder vivo a acompanha. Ação: revisar e concluir, ou abandonar.' },
