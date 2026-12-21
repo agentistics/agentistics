@@ -1,7 +1,104 @@
 {
   "base": "1b1c8a941",
   "contexts": {},
+  "note": "S2c: the context allowlist is EMPTY. It may never be refilled; the compiler (required GuardContext parameter) and guard-context.lint.test.ts are the inventory.",
   "writers": {
+    "../scripts/composer-task-engine-qa.ts": [
+      "64066934c973962c9a355872f555d63e673013e985493dc1d408edba83db5033",
+      "3b84b168d19fdf959788f30c199c24acfd0e270526d49d1d84dc69b994ebb696"
+    ],
+    "../scripts/dev/chat-activity-shots.mjs": [
+      "ed42e01160ed2ed9f305b755e39ef96d478fa1701a315965d503e997233b5558"
+    ],
+    "../scripts/dev/fila-prioridade-shots.mjs": [
+      "dae95840075e81c26288794599da0d815e95d7949e2a2be28b5b648b6b476ab1"
+    ],
+    "../scripts/dev/vidro-real-shots.mjs": [
+      "2a2c8bdc5d754bf66172b467b330ae15ab86fa9c6d846218ce872ff2cd0e3fa3",
+      "2bf071f3d7107853194ea21ce579a6e12685a149d692180af90bbd2460452309",
+      "a9ac0878cffa521d21d225dac91419627637af74b3c7ffa977495c75215a0215",
+      "70ecf2a66d1d77194048198d9151413348b308d5b6eee87ec54b6df700045d96",
+      "9129b3a0128b205067f74742c4513cba1df5b5090dbde2f048a756243f2b2a9a",
+      "a4d255c3ed6fd0a83c119a7d993f169929265da6b3e398e2a6c3c9b1af99e803"
+    ],
+    "../scripts/metrics-journal-probe.ts": [
+      "c47c568df1fd8dd5e72bb381b1c5f2fada7dc8a982fcb84541279de64ffbea6d",
+      "5b12b4a49c86fe51e156ef0584a9379d5597157102095863b283a8004fb3b372",
+      "bd6a6cf0bc4224d65d2c3b05ee54fbc45588d256bb45620641d69b06cf076fc6"
+    ],
+    "../scripts/perf/baseline.ts": [
+      "8958c77ee3c1a1fbd51a424539450e292ac33f5e940fa7e2ab2c38ae7b6e9628",
+      "6b155c6639f9cba1df178c614ba54eb2c54491ee783045fb664b6be0a3fa1b1a",
+      "359a40753ed680c97b85146397f18fd6484a4a07e8dc413a8d9fdb3355ce602f",
+      "a1fc59b3f88d9b553d255ac7c6afb00fa32c978a41d6aff0d00ebff5c1d2da88"
+    ],
+    "../scripts/perf/budget.ts": [
+      "8958c77ee3c1a1fbd51a424539450e292ac33f5e940fa7e2ab2c38ae7b6e9628",
+      "1fdd04b87e164d5d31f65d3d011ae0989e0066baa23d9d66b79ee6c75c5d5b97",
+      "63b90a59fc4df5785a67f05ffc7c7fd37a4148e5d7b0278932be5445e9f90e96"
+    ],
+    "../scripts/perf/clients.ts": [
+      "fc1dc5b8a10a01ad22b4a55e73c579046abf75961c34eb59147a994177229e3b"
+    ],
+    "../scripts/perf/engine-map/bench.ts": [
+      "440440d0b8bed7a9aa7c360d7e0f283fa03a6cf885a5ef631f264b0c9dd669b4",
+      "7ea230f0088c731968064c8a70387df56a36de2980161629916d4346a8401dbe"
+    ],
+    "../scripts/perf/engine-map/check.ts": [
+      "fa9dcb7cff82229d533f6885ec34e5437587cc86eacba96a106fb25fccbae303"
+    ],
+    "../scripts/perf/engine-map/sync.ts": [
+      "525ef4e394c0dda0004ce802afedb32faa121bbb1fad085f5583419a0b0a30a5"
+    ],
+    "../scripts/perf/fake-claude.ts": [
+      "d7597d12d63468d37f009506997e9de7786445b56c26a740f06a15ed564fb0cb",
+      "596b7a460c4cd1559a39de3a883ddc42f4fee226f1836747118427579e284478"
+    ],
+    "../scripts/perf/fleet.ts": [
+      "1742f16265dab38c626af9c2b6d1458b0975be300c588332e11f1ed25bf10d1d"
+    ],
+    "../scripts/perf/idle-cpu.ts": [
+      "025af96d511dc66753de46da859f0e7c134bb002196e52ab53a519c6f4efb128"
+    ],
+    "../scripts/perf/profile-server.ts": [
+      "4093b0749213bf375ffeaa899931b73146d9584e2f9f0cbb292211d8c07647d9",
+      "4180464a70c89a0bb4a2ec01bfdf5b9d94c6a5750140812e39268bd3f7a8f3d3"
+    ],
+    "../scripts/perf/qa-browser.ts": [
+      "63b90a59fc4df5785a67f05ffc7c7fd37a4148e5d7b0278932be5445e9f90e96",
+      "57fbf3deb3bee0ae871e7e374d18abd2bfb01124f483bb5a00656dda85662bb5"
+    ],
+    "../scripts/perf/qa-profile.ts": [
+      "63b90a59fc4df5785a67f05ffc7c7fd37a4148e5d7b0278932be5445e9f90e96",
+      "57fbf3deb3bee0ae871e7e374d18abd2bfb01124f483bb5a00656dda85662bb5",
+      "131c18794077a3ae4e0214c604b2299a50d36bd5148b0418b066663c6ae34485"
+    ],
+    "../scripts/perf/rebuild-bench.ts": [
+      "5f699d0f843b6356a18ae4deaf830caaf0e72300b2254c093fcd03bf192279c7",
+      "efef1a0ca5948471b326a60a9a72f55065ba2af9ebf9ab83f53403e232848647",
+      "c7c16b0c9d5210417d98fa51c2b9fd275cfcbf299bfa05fd2a88203d55f1b0a6"
+    ],
+    "../scripts/perf/soak.ts": [
+      "ab812fe7817ca5ffdd445b832bd004d30840837f7b91f299ddd5a9f6b0d7f9c2"
+    ],
+    "../scripts/perf/startup.ts": [
+      "73b6d8629778592e93c3e96566ab5cd15d90183d8acd784fd29a0ddc0fe81de5",
+      "de5a18f28e60ef99252eeb8d713670edcd353075334384f22b7ac61d971a3dbd",
+      "e7119cbccd7e24f8aaf3863b557443570556becfeff4b83bf04edbff5aa2c8c5",
+      "5e4c83b191f73abf34bd8dc1a0d4b217c21387023cbc88968a60dd84d64ebea0",
+      "3355251327a24934a4ae34d599daa4f34cd2eb78260536164f556de5d8fd2ac1"
+    ],
+    "../scripts/perf/storm.ts": [
+      "578715fdd461336071a977dfe2da3cc2645965ee15fc12338c79d6c88446ab2b",
+      "33e0105ff5394d7f4bace420eaa3dbd2fb62b67bcc2336413370d0801b5cc693",
+      "ce92a22c9ad510aaeb1d8053f7001eda77d266b294771417dc611742a83f5de0"
+    ],
+    "../scripts/perf/ui-budget.ts": [
+      "8958c77ee3c1a1fbd51a424539450e292ac33f5e940fa7e2ab2c38ae7b6e9628",
+      "977c763b9fed0bc6538d5b1f6e72557f723830ab201814ba4fccfa475e0b73e7",
+      "63b90a59fc4df5785a67f05ffc7c7fd37a4148e5d7b0278932be5445e9f90e96",
+      "32b933050abc7c3da532858233bfee7595bcd7fd5029351e86a9d675361857a4"
+    ],
     "agentop/scripts/postinstall.js": [
       "a7481a24bfa197ff26f32221a374f4f856f9f088c0fb1195851e134e019730bf"
     ],
@@ -66,8 +163,8 @@
     ],
     "server/scripts/record-web.ts": [
       "742e507e744cb1111cdad022a574f295b60eefe7e72d1aac155739c144ccf658",
-      "ffeb364b66f3d1dbfecb7fed77a7c4fc44aaf3a3baec7d6a9695b4ae3412ccc0",
-      "742e507e744cb1111cdad022a574f295b60eefe7e72d1aac155739c144ccf658"
+      "742e507e744cb1111cdad022a574f295b60eefe7e72d1aac155739c144ccf658",
+      "ffeb364b66f3d1dbfecb7fed77a7c4fc44aaf3a3baec7d6a9695b4ae3412ccc0"
     ],
     "server/scripts/seed-demo.ts": [
       "94a79a55c5ebb40997fb650f82e3bdcbcc2bdad89e3cf025b6b5d462b2bd39f8",
@@ -135,10 +232,10 @@
     ],
     "server/server/backup/restore.ts": [
       "67583f7521abc079df1eb223fed6c2d76875595eb8b87ef9594a6361edcc742a",
+      "67583f7521abc079df1eb223fed6c2d76875595eb8b87ef9594a6361edcc742a",
       "5fd015482655a1854154c0dfffafb7ccf934b032a8bea28877dfc47e456069e5",
       "38ea64ce4c6eea556a3f6d635392afcfde173d551e45b2f247d40398ce84f193",
       "52471f1eb1594bc84c0c7ddcf1ea7173825d459653c7fefeccba315a5402d1df",
-      "67583f7521abc079df1eb223fed6c2d76875595eb8b87ef9594a6361edcc742a",
       "26a70fd38ba546f81d418ed6edd31984e7f46883d62e8c8164b64dc2b6733696",
       "629c7a96e2f52116ba9a2a6c005acf1127758916566151a0d631896f6a84c85f",
       "629c7a96e2f52116ba9a2a6c005acf1127758916566151a0d631896f6a84c85f",
@@ -195,8 +292,8 @@
       "c1db70b50e603139f401eb73038f070d66e219a79fdc8b8a0265dd42aa99809f",
       "ff8c8464d4e0b966a0438c2016d4ac74f7048f400719eba675b6093a7973f7bc",
       "3be0b497337cf3f43dea15fa244368c25108783568d8a9491fd9a6b368faf2ca",
-      "580a6ab3a158e8ea4f34e181b879866a379c2ebeafe27e8b7514253fba450613",
       "3be0b497337cf3f43dea15fa244368c25108783568d8a9491fd9a6b368faf2ca",
+      "580a6ab3a158e8ea4f34e181b879866a379c2ebeafe27e8b7514253fba450613",
       "35b0d7bcb9cb748b62871bd48c90b280d99703ec0f11e158c194d3eb30c3b852",
       "74c1d2abab7c0d1e0475aed8e09e0ec2cc9b469afe947624f5e3129229bcae71",
       "07f772ea00d47a78eb3181c9d65313299b633accbcbd70a6f258d4de28a519f5",
@@ -360,12 +457,12 @@
     ],
     "server/server/resources/heavy-io.ts": [
       "dd8580d25e2e1844a96604a2fd19bb2bf983c35032aadbd778d480066a4df968",
+      "dd8580d25e2e1844a96604a2fd19bb2bf983c35032aadbd778d480066a4df968",
       "34f6bdf5440aad1945d320bda9ae57c2e4a3d9fbfe4a75f4bf4d6b8a067953a2",
       "d4331fab426edd7adfb0fec293e51e09b9e6958fd8c5113adec433320b097eec",
       "551b62ddb24c70c416a8176004ec72fe66a8125a5263d5114e039428d09974f2",
       "d33b8d41e7aef8a9ca73bc87465e075c6b623c4f71f6c4cbe108ce0e1717a28a",
-      "5133033dd06d3e80ed2ce8c42e0c4e15c232b85819ccb1d5d768477f890feece",
-      "dd8580d25e2e1844a96604a2fd19bb2bf983c35032aadbd778d480066a4df968"
+      "5133033dd06d3e80ed2ce8c42e0c4e15c232b85819ccb1d5d768477f890feece"
     ],
     "server/server/resources/helpers.ts": [
       "13a987f24d8e8852f906a1b31fd1c4fdd366e174f48fadd9cacef308213d957b",
@@ -409,9 +506,9 @@
     "server/server/sessions/claude-trust.ts": [
       "9fc718ce4e054dfc9850d37ef665b9c6f807cdc4f5fae2a095354438783fcac1",
       "47bc501c7e85db6090f72923768c9428af078c888e0718e98bd871b833f7569e",
+      "47bc501c7e85db6090f72923768c9428af078c888e0718e98bd871b833f7569e",
       "aca211b38838019732a6a2a80cdd2b0d578fe82d87efb15067d82ac9a7ce5f28",
       "b2b6d27794130d124cd0144cc9f2cd4e13b8b2a88257a495095b79e3ba4cff32",
-      "47bc501c7e85db6090f72923768c9428af078c888e0718e98bd871b833f7569e",
       "313c66f1ac6b0ddc7d80defec23fc7ca951a03246b12bfad08f31b1a175decc2",
       "d8cd54a8dcaf88332a8a97a6d9c161614ce03eaec71499352db76d8add34f55e"
     ],
@@ -424,10 +521,10 @@
     "server/server/sessions/conversation-resume-lock.ts": [
       "b617d0edf00897ba6503d71250054eed4c3e12cf0c97f80b940c107eed12a1ba",
       "c57c03dfaeff471cc7c97822dc03b641c52ffd91e289e5e4e3ddb9c368d8d6eb",
+      "c57c03dfaeff471cc7c97822dc03b641c52ffd91e289e5e4e3ddb9c368d8d6eb",
       "f7cab2de07a7ed9287c7ef0f4cd56818f04f0dea30d08ede1f4b409c98facef8",
       "870d5b59b59a85a1c3846ccd773146b5c7b1d2f6b2b7d18c4bc146a8a7f1132a",
-      "61dd7f768600f70a4413369df56d1037fcefe4f968398d0d63e08a93b0989391",
-      "c57c03dfaeff471cc7c97822dc03b641c52ffd91e289e5e4e3ddb9c368d8d6eb"
+      "61dd7f768600f70a4413369df56d1037fcefe4f968398d0d63e08a93b0989391"
     ],
     "server/server/sessions/disk-index.ts": [
       "777c9c753ebb113da5c9ce45215e1b04a55579da566c481970d31a84f974e38c",
@@ -530,8 +627,8 @@
       "613b6de2a01cda2d1ec356650c34dbbb6b25db2827c1b7846cbc9924f4be3cc4",
       "2a275e1f776670ee240cf6142ce1aedb5da756e9a0a64e9f8d41a5f31bfdaf4f",
       "64a2bec046a8048425d688bd00cf3426bba8d96f07b86604c803ce41a15e5eab",
-      "207345116b95b720f8fabfe7d766eb6adf5686c7306bd2d78d4f497d150e4a6b",
       "64a2bec046a8048425d688bd00cf3426bba8d96f07b86604c803ce41a15e5eab",
+      "207345116b95b720f8fabfe7d766eb6adf5686c7306bd2d78d4f497d150e4a6b",
       "d159916412395c3d61c075e94818e32e43684110fad19430c5a49cc1aac276fb"
     ],
     "server/server/sessions/task-files.ts": [
@@ -580,8 +677,8 @@
       "02dffc1d44eca99bcc49cc2570c5dd39c72f69d3c000c434434d53db0603a08d",
       "69b01d5e800c97655c1f8ed3c14172286f1aec1709aa9f33d025f4f0a3184854",
       "89d3ef19188f2701dd9ac4b87fc89f80e06b70f1fb0be761b3b67c5de7d1a84e",
-      "f49dabe71acecc01ff12064ce62ba731cf19bf49a119a4be837059e6c60ec877",
       "89d3ef19188f2701dd9ac4b87fc89f80e06b70f1fb0be761b3b67c5de7d1a84e",
+      "f49dabe71acecc01ff12064ce62ba731cf19bf49a119a4be837059e6c60ec877",
       "0f052442024509e070a1c600d45d303ba3659b02999073852a468dee9ac19c7f",
       "cc454900c47ddc18619e90a56df64d701321e7e3d47264693200864cac315024",
       "600bbbe91ede639d443fcfe798f175dc679e7ff0f77497f5bcc71c9f21c86c81",
@@ -591,14 +688,14 @@
       "ed7abb09297b87d89f961866b949a551f0d602e91eeb42d9011fa978f06de8f0",
       "1fdc49c93809dbc7e7290d80e5ba1c45299b98df767b2e66ced02cf658b5caaa",
       "1fdc49c93809dbc7e7290d80e5ba1c45299b98df767b2e66ced02cf658b5caaa",
+      "1fdc49c93809dbc7e7290d80e5ba1c45299b98df767b2e66ced02cf658b5caaa",
+      "1fdc49c93809dbc7e7290d80e5ba1c45299b98df767b2e66ced02cf658b5caaa",
       "84143f29c6013d2f9eaab0ac9e302ea75789499e37bd112573e43ca988a1d070",
       "211e999dd296e9de1428f9f22ebeac53d6afee59f62bf8e688bba9a52f020a76",
-      "1fdc49c93809dbc7e7290d80e5ba1c45299b98df767b2e66ced02cf658b5caaa",
       "67767e6c7473fe301c973e8d0806a818dc030972f254e1e13af76639ccb3ca97",
       "6d18ee619d5a3a241404ee6db3c7577cf26044072395948ed7eda7892b2794ce",
-      "1fdc49c93809dbc7e7290d80e5ba1c45299b98df767b2e66ced02cf658b5caaa",
-      "d940177f324a24ba6aa92e455dd4e5d2fb44d2db4527d0993a031a01776662d3",
-      "6d18ee619d5a3a241404ee6db3c7577cf26044072395948ed7eda7892b2794ce"
+      "6d18ee619d5a3a241404ee6db3c7577cf26044072395948ed7eda7892b2794ce",
+      "d940177f324a24ba6aa92e455dd4e5d2fb44d2db4527d0993a031a01776662d3"
     ],
     "server/server/vault/bundle-io.ts": [
       "4bdd1ec183f336c43150769128e4a98e35892862becdefe0ce449e97e46c5340",
@@ -750,8 +847,8 @@
     ],
     "tui/src/control/tabs/Services.tsx": [
       "e3b8c776a7861cd021fb4d5474384845654a8df01c2167a09c56cc39feedb984",
-      "e785224ded3c830257f4602d460fcaa5a6a305311396a54058e0d873eedca966",
       "e3b8c776a7861cd021fb4d5474384845654a8df01c2167a09c56cc39feedb984",
+      "e785224ded3c830257f4602d460fcaa5a6a305311396a54058e0d873eedca966",
       "cfede90c0f5a823ffe0b55ce3a7c82a18e16997dc67a5505bc88430dbe53bc89",
       "20a3d5654d998f1a3231d3ec20c7e5e5d60e9c55a2c552ee649b251c0d0ab8f4",
       "381180b44c45f7b18bb895369f44442e551ed2b3a134329476635a7e17f35394",
@@ -794,11 +891,11 @@
       "edc653850c80f30cd15c8d1328f56ec2ab61699783f8fb63bffdb3651dd48aec",
       "bcbf3437ae5616d2f1c7465596a2845673c47b125c8e7099cfaf0f4404944d19",
       "34f222f2ce3ebcafdacb3ac5c6fc71e148658105f5c3154645b109b63cebd127",
+      "34f222f2ce3ebcafdacb3ac5c6fc71e148658105f5c3154645b109b63cebd127",
       "b3dbf7f7393d6c7c818e16b0022754b13cabf845fefbe3df3d69b541f49d318f",
       "160d75392a5a1f2a51eba23fb5625ff7d53bfb4629a8145ed3a97e6f4b14c873",
       "70bf7e864e0db407800b643bb596103074af9ed47e9b69cb8b490a22606f231d",
       "2f913f76941f04198a8dbc0595d34f68f2110e5ca3b694a2002adc1a61f96597",
-      "34f222f2ce3ebcafdacb3ac5c6fc71e148658105f5c3154645b109b63cebd127",
       "67ae98c28a944741ac500eea47261ec1f14d7d4258e0d4ff19f025918f34a082",
       "68c4d71c8cad7541dbc5e2cf4a31286ba1383f585870e3326c4f67d354633516",
       "256d1d36fa9ff3a5ac6b06e195a71b9e52aeb62603464263a13d6f4ed05924e4",
@@ -940,103 +1037,6 @@
     ],
     "web/src/pages/settings/InstallSettings.tsx": [
       "49ebc954a856eef89a48abfed8b24407a63d416a83f303f3b628afc639e72b42"
-    ],
-    "../scripts/composer-task-engine-qa.ts": [
-      "64066934c973962c9a355872f555d63e673013e985493dc1d408edba83db5033",
-      "3b84b168d19fdf959788f30c199c24acfd0e270526d49d1d84dc69b994ebb696"
-    ],
-    "../scripts/dev/chat-activity-shots.mjs": [
-      "ed42e01160ed2ed9f305b755e39ef96d478fa1701a315965d503e997233b5558"
-    ],
-    "../scripts/dev/fila-prioridade-shots.mjs": [
-      "dae95840075e81c26288794599da0d815e95d7949e2a2be28b5b648b6b476ab1"
-    ],
-    "../scripts/dev/vidro-real-shots.mjs": [
-      "2a2c8bdc5d754bf66172b467b330ae15ab86fa9c6d846218ce872ff2cd0e3fa3",
-      "2bf071f3d7107853194ea21ce579a6e12685a149d692180af90bbd2460452309",
-      "a9ac0878cffa521d21d225dac91419627637af74b3c7ffa977495c75215a0215",
-      "70ecf2a66d1d77194048198d9151413348b308d5b6eee87ec54b6df700045d96",
-      "9129b3a0128b205067f74742c4513cba1df5b5090dbde2f048a756243f2b2a9a",
-      "a4d255c3ed6fd0a83c119a7d993f169929265da6b3e398e2a6c3c9b1af99e803"
-    ],
-    "../scripts/metrics-journal-probe.ts": [
-      "c47c568df1fd8dd5e72bb381b1c5f2fada7dc8a982fcb84541279de64ffbea6d",
-      "5b12b4a49c86fe51e156ef0584a9379d5597157102095863b283a8004fb3b372",
-      "bd6a6cf0bc4224d65d2c3b05ee54fbc45588d256bb45620641d69b06cf076fc6"
-    ],
-    "../scripts/perf/baseline.ts": [
-      "8958c77ee3c1a1fbd51a424539450e292ac33f5e940fa7e2ab2c38ae7b6e9628",
-      "6b155c6639f9cba1df178c614ba54eb2c54491ee783045fb664b6be0a3fa1b1a",
-      "359a40753ed680c97b85146397f18fd6484a4a07e8dc413a8d9fdb3355ce602f",
-      "a1fc59b3f88d9b553d255ac7c6afb00fa32c978a41d6aff0d00ebff5c1d2da88"
-    ],
-    "../scripts/perf/budget.ts": [
-      "8958c77ee3c1a1fbd51a424539450e292ac33f5e940fa7e2ab2c38ae7b6e9628",
-      "1fdd04b87e164d5d31f65d3d011ae0989e0066baa23d9d66b79ee6c75c5d5b97",
-      "63b90a59fc4df5785a67f05ffc7c7fd37a4148e5d7b0278932be5445e9f90e96"
-    ],
-    "../scripts/perf/clients.ts": [
-      "fc1dc5b8a10a01ad22b4a55e73c579046abf75961c34eb59147a994177229e3b"
-    ],
-    "../scripts/perf/engine-map/bench.ts": [
-      "440440d0b8bed7a9aa7c360d7e0f283fa03a6cf885a5ef631f264b0c9dd669b4",
-      "7ea230f0088c731968064c8a70387df56a36de2980161629916d4346a8401dbe"
-    ],
-    "../scripts/perf/engine-map/check.ts": [
-      "fa9dcb7cff82229d533f6885ec34e5437587cc86eacba96a106fb25fccbae303"
-    ],
-    "../scripts/perf/engine-map/sync.ts": [
-      "525ef4e394c0dda0004ce802afedb32faa121bbb1fad085f5583419a0b0a30a5"
-    ],
-    "../scripts/perf/fake-claude.ts": [
-      "d7597d12d63468d37f009506997e9de7786445b56c26a740f06a15ed564fb0cb",
-      "596b7a460c4cd1559a39de3a883ddc42f4fee226f1836747118427579e284478"
-    ],
-    "../scripts/perf/fleet.ts": [
-      "1742f16265dab38c626af9c2b6d1458b0975be300c588332e11f1ed25bf10d1d"
-    ],
-    "../scripts/perf/idle-cpu.ts": [
-      "025af96d511dc66753de46da859f0e7c134bb002196e52ab53a519c6f4efb128"
-    ],
-    "../scripts/perf/profile-server.ts": [
-      "4093b0749213bf375ffeaa899931b73146d9584e2f9f0cbb292211d8c07647d9",
-      "4180464a70c89a0bb4a2ec01bfdf5b9d94c6a5750140812e39268bd3f7a8f3d3"
-    ],
-    "../scripts/perf/qa-browser.ts": [
-      "63b90a59fc4df5785a67f05ffc7c7fd37a4148e5d7b0278932be5445e9f90e96",
-      "57fbf3deb3bee0ae871e7e374d18abd2bfb01124f483bb5a00656dda85662bb5"
-    ],
-    "../scripts/perf/qa-profile.ts": [
-      "63b90a59fc4df5785a67f05ffc7c7fd37a4148e5d7b0278932be5445e9f90e96",
-      "57fbf3deb3bee0ae871e7e374d18abd2bfb01124f483bb5a00656dda85662bb5",
-      "131c18794077a3ae4e0214c604b2299a50d36bd5148b0418b066663c6ae34485"
-    ],
-    "../scripts/perf/rebuild-bench.ts": [
-      "5f699d0f843b6356a18ae4deaf830caaf0e72300b2254c093fcd03bf192279c7",
-      "efef1a0ca5948471b326a60a9a72f55065ba2af9ebf9ab83f53403e232848647",
-      "c7c16b0c9d5210417d98fa51c2b9fd275cfcbf299bfa05fd2a88203d55f1b0a6"
-    ],
-    "../scripts/perf/soak.ts": [
-      "ab812fe7817ca5ffdd445b832bd004d30840837f7b91f299ddd5a9f6b0d7f9c2"
-    ],
-    "../scripts/perf/startup.ts": [
-      "73b6d8629778592e93c3e96566ab5cd15d90183d8acd784fd29a0ddc0fe81de5",
-      "de5a18f28e60ef99252eeb8d713670edcd353075334384f22b7ac61d971a3dbd",
-      "e7119cbccd7e24f8aaf3863b557443570556becfeff4b83bf04edbff5aa2c8c5",
-      "5e4c83b191f73abf34bd8dc1a0d4b217c21387023cbc88968a60dd84d64ebea0",
-      "3355251327a24934a4ae34d599daa4f34cd2eb78260536164f556de5d8fd2ac1"
-    ],
-    "../scripts/perf/storm.ts": [
-      "578715fdd461336071a977dfe2da3cc2645965ee15fc12338c79d6c88446ab2b",
-      "33e0105ff5394d7f4bace420eaa3dbd2fb62b67bcc2336413370d0801b5cc693",
-      "ce92a22c9ad510aaeb1d8053f7001eda77d266b294771417dc611742a83f5de0"
-    ],
-    "../scripts/perf/ui-budget.ts": [
-      "8958c77ee3c1a1fbd51a424539450e292ac33f5e940fa7e2ab2c38ae7b6e9628",
-      "977c763b9fed0bc6538d5b1f6e72557f723830ab201814ba4fccfa475e0b73e7",
-      "63b90a59fc4df5785a67f05ffc7c7fd37a4148e5d7b0278932be5445e9f90e96",
-      "32b933050abc7c3da532858233bfee7595bcd7fd5029351e86a9d675361857a4"
     ]
-  },
-  "note": "S2c: the context allowlist is EMPTY. It may never be refilled; the compiler (required GuardContext parameter) and guard-context.lint.test.ts are the inventory."
+  }
 }
