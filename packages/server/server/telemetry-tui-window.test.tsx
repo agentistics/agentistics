@@ -16,7 +16,7 @@ test('TUI keys in the next five-minute window extend active time without adding 
   const pending:Promise<unknown>[]=[]
   const done=async()=>({ok:true,message:''})
   const status={mode:'solo',modeLabel:'solo',version:'1.0.0',sessionView:{grouping:'repo',showClosed:false,showExited:false,showUnfiled:true,showDone:false,onlyActive:true,layout:'list'},services:[{id:'agentistics',label:'agentistics',state:'up',runtimes:[],running:['native'],active:{id:'native',kind:'native',state:'up',available:true,apiUrl:'http://telemetry.invalid:1'},startOptions:[],restartOptions:[],bootOptions:[],stopOptions:[]}]}
-  const host={refresh:async()=>status,lastStatus:()=>status,start:done,restart:done,stop:done,setMode:done,upgrade:done,pendingArchiveMode:async()=>null,setArchiveMode:done,enableBoot:done,setLang:async()=>{},setSessionView:async()=>{},setMouse:async()=>{},setSessionPollMs:async()=>{},onOutput:()=>()=>{},readLog:async()=>[],sessions:async()=>({sessions:[],attention:0,rang:[]})}
+  const host={refresh:async()=>status,lastStatus:()=>status,start:done,restart:done,stop:done,setMode:done,upgrade:done,enableBoot:done,setLang:async()=>{},setSessionView:async()=>{},setMouse:async()=>{},setSessionPollMs:async()=>{},onOutput:()=>()=>{},readLog:async()=>[],sessions:async()=>({sessions:[],attention:0,rang:[]})}
   globalThis.fetch=(async(url,init)=>{
     if(String(url).includes('/api/telemetry/track')) for(const e of JSON.parse(String(init?.body)).events) pending.push(store.track(e.name,e.surface,e.count,e.activeOnly))
     return Response.json({ok:true})

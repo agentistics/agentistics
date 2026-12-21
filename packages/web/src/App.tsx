@@ -108,9 +108,7 @@ import { releasesBetween, MANUAL_OPEN_COUNT } from './whatsNew/select'
 import { settleWhatsNew, autoOpenStore } from './whatsNew/seen'
 import { InstallModal } from './components/InstallModal'
 import { isNoticeSnoozed, snoozeNotice } from './lib/noticeSnooze'
-import { ArchiveConsentModal, type ArchiveMode } from './components/ArchiveConsentModal'
 import { UsageConsent } from './components/UsageConsentModal'
-import { resolveArchiveChoice } from './lib/archive'
 import { useEngineCaps } from './hooks/useEngineCaps'
 import { visibleSettingsSections } from './lib/settingsSections'
 import { cloudCopy, filterExtraWidth, isPlainChrome as hostPlainChrome, keepFoot } from './lib/cloudSlot'
@@ -1895,11 +1893,10 @@ export default function AppLayout() {
   }, [])
   const updateSnooze = useUpdateSnooze()
   const upgradeFlow = useUpgradeFlow()
-  // First-run archive consent gate: undefined = prefs not loaded, null = loaded but
-  // not yet chosen (blocks the app), ArchiveMode = chosen.
-  const [archiveChoice, setArchiveChoice] = useState<ArchiveMode | null | undefined>(undefined)
+  // Whether the preferences have loaded at all (the boot loader waits on it).
+  const [prefsLoaded, setPrefsLoaded] = useState(false)
   // Task 13 — the hidden-repo badge: canonical repo key -> labels of the connections hiding it.
-  // Populated from the same /api/preferences load `archiveChoice` uses below; empty map (never
+  // Populated from the same /api/preferences load `prefsLoaded` uses below; empty map (never
   // undefined) so every consumer can read it without an extra "not loaded yet" branch.
   /** Re-reads the connection list so the hidden-repo badge follows the rules instead of freezing at
    *  whatever they were on page load. The preferences effect below is mount-only and this is an
@@ -1922,16 +1919,6 @@ export default function AppLayout() {
     }
   }, [])
 
-  const chooseArchive = useCallback((mode: ArchiveMode) => {
-    setArchiveChoice(mode)
-    fetch('/api/preferences', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ archiveMode: mode }),
-    })
-      .then(() => refetch())
-      .catch(() => {})
-  }, [refetch])
 
   type PwaPrompt = Event & { prompt(): Promise<void>; userChoice: Promise<{ outcome: string }> }
   const [pwaPrompt, setPwaPrompt] = useState<PwaPrompt | null>(null)
@@ -2016,13 +2003,12 @@ export default function AppLayout() {
 
   useEffect(() => {
     // Load preferences resiliently. CRITICAL: a failed load (network hiccup, 5xx, server
-    // still booting) must NEVER be collapsed into the "not chosen yet" sentinel — doing so
-    // re-shows the first-run archive gate AND the install prompt on every transient failure,
-    // even though the user already chose. `archiveChoice === null` means "genuinely unset";
-    // only a real 200 response with no archiveMode may set it. On failure we retry with
+    // still booting) must NEVER be collapsed into "loaded" — doing so re-shows the install prompt on
+    // every transient failure. On failure we retry with backoff and leave `prefsLoaded` false
+    // (neutral loading bg) so nothing false-gates.
     // backoff and leave state at `undefined` (neutral loading bg) so nothing false-gates.
     let cancelled = false
-    const apply = (prefs: { cardPrecision?: Record<string, boolean>; lang?: Lang; theme?: Theme; currency?: 'USD' | 'BRL'; textScale?: number; cardOrder?: string[]; monthlyBudgetUSD?: number | null; chatModel?: string; chatSoundEnabled?: boolean; editorAutosave?: boolean; archiveMode?: ArchiveMode; archiveSessions?: boolean; installDismissed?: boolean; telemetryEnabled?: boolean; telemetryNoticeDismissed?: boolean; billing?: unknown }) => {
+    const apply = (prefs: { cardPrecision?: Record<string, boolean>; lang?: Lang; theme?: Theme; currency?: 'USD' | 'BRL'; textScale?: number; cardOrder?: string[]; monthlyBudgetUSD?: number | null; chatModel?: string; chatSoundEnabled?: boolean; editorAutosave?: boolean; installDismissed?: boolean; telemetryEnabled?: boolean; telemetryNoticeDismissed?: boolean; billing?: unknown }) => {
       if (prefs.cardPrecision) setCardPrecisionState(prefs.cardPrecision)
       // Total and never throws: a hand-edited preferences.json must not blank the dashboard.
       const nextBilling = normalizeBillingSettings(prefs.billing)
@@ -2053,9 +2039,8 @@ export default function AppLayout() {
       setEditorAutosave(prefs.editorAutosave === true)
       setInstallDismissedPref(prefs.installDismissed === true)
       if ((prefs as Record<string, unknown>).chatSoundId) setChatSoundId((prefs as Record<string, unknown>).chatSoundId as string)
-      // Resolve the archive mode (migrates the legacy archiveSessions boolean). Only reached on
-      // a successful load — a failed fetch is retried in `load`, never funneled through here.
-      setArchiveChoice(resolveArchiveChoice(prefs))
+      // Only reached on a successful load — a failed fetch is retried in `load`, never funneled through here.
+      setPrefsLoaded(true)
     }
     const load = async (attempt = 0) => {
       try {
@@ -2091,7 +2076,7 @@ export default function AppLayout() {
         apply(merged as Parameters<typeof apply>[0])
       } catch {
         if (cancelled) return
-        // Keep archiveChoice/installDismissedPref at their loading values and retry with
+        // Keep prefsLoaded/installDismissedPref at their loading values and retry with
         // capped backoff, so a transient failure never wipes the user's saved choice.
         const delay = bootRetryDelayMs(attempt)
         setTimeout(() => { if (!cancelled) void load(attempt + 1) }, delay)
@@ -2423,7 +2408,6 @@ export default function AppLayout() {
   const showBillingIntro =
     !billingIntroSeen
     && !isNoticeSnoozed(BILLING_INTRO_SNOOZE_KEY)
-    && archiveChoice !== null
     && billing.introDismissed !== true
     && Object.keys(billing.profiles).length === 0
     && Object.keys(billing.accountProfiles ?? {}).length === 0
@@ -2874,7 +2858,7 @@ export default function AppLayout() {
   // AND the first-run prefs (archive choice) resolved. `loading` alone flipped false the instant
   // /api/data resolved, and the gaps here used to return a SILENT BLANK — the loader vanishing
   // before the data was ready. `bootLoading` is the single predicate deciding this.
-  if (bootLoading({ loading, hasData: !!data, hasDerived: !!derived, prefsLoaded: archiveChoice !== undefined })) {
+  if (bootLoading({ loading, hasData: !!data, hasDerived: !!derived, prefsLoaded })) {
     return <LoadingScreen lang={lang} />
   }
   // `bootLoading` already guaranteed both are present; this explicit guard is what narrows them for
@@ -2911,21 +2895,6 @@ export default function AppLayout() {
     (filters.models.length > 0 ? 1 : 0) +
     (harnessFilterActive ? 1 : 0)
 
-  // Block the app until the user makes the first-run archive choice. `archiveChoice` is guaranteed
-  // resolved here (undefined would have kept `bootLoading` on the loader above) and `hostSession` is
-  // non-undefined since the auth gate at the top — so `null` is the one remaining case: "loaded, not
-  // yet chosen", which is the consent prompt, never a silent blank.
-  if (archiveChoice === null) {
-    return (
-      <ArchiveConsentModal
-        lang={lang}
-        onChoose={chooseArchive}
-        onLangChange={(l) => {
-          setLang(l)
-        }}
-      />
-    )
-  }
 
   // The journal's first import, one muted line above the page while it runs: the figures on the page
   // come from /api/data until it completes (the server refuses the projections until then).

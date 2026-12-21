@@ -266,18 +266,16 @@ export interface LayerEditorRow {
   caveat: string | null
 }
 
-/** `archive` only grows while `archiveMode === 'full'`. Anything else — `undefined` (never
- *  chosen), `'consolidate'`, `'off'` — means the layer is frozen, and the caveat says so by
- *  naming the mode in the CLI's own untranslated vocabulary, same convention as `native`/`docker`. */
-function layerCaveat(layer: BackupLayer, archiveMode: ArchiveMode | undefined, s: ControlStrings): string | null {
+/** The `archive` layer is always frozen: the raw-transcript mirror is retired (`consolidate` is the only
+ *  metrics mode), so the row says so rather than showing a size that will never grow as if it were live. */
+function layerCaveat(layer: BackupLayer, s: ControlStrings): string | null {
   if (layer === 'metrics') return s.backupMetricsNoResume
-  if (layer === 'archive' && archiveMode !== 'full') return s.backupArchiveFrozen(archiveMode ?? s.archiveUnset)
+  if (layer === 'archive') return s.backupArchiveFrozen('consolidate')
   return null
 }
 
 export function layerEditorRows(
   draft: BackupLayer[], sizes: Record<BackupLayer, string | null>, s: ControlStrings,
-  archiveMode?: ArchiveMode,
 ): LayerEditorRow[] {
   return BACKUP_LAYER_ORDER.map(layer => ({
     layer,
@@ -286,7 +284,7 @@ export function layerEditorRows(
     sizeLabel: sizes[layer] ?? s.backupLayerSizeUnknown,
     fixed: layer === 'metrics',
     description: s.backupLayerDescription[layer],
-    caveat: layerCaveat(layer, archiveMode, s),
+    caveat: layerCaveat(layer, s),
   }))
 }
 

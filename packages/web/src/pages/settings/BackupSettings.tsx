@@ -96,9 +96,6 @@ interface BackupStatusJson {
      *  recomputed by the server on every read — see `backup-github.ts`. */
     githubFit: GithubFitVerdict
     scheduleGithubFit: GithubFitVerdict
-    /** This machine's history-preservation mode, when chosen. Absent reads the same as anything
-     *  other than `'full'` — the `archive` layer is frozen either way. */
-    archiveMode?: 'off' | 'consolidate' | 'full'
     last?: { at: string; bytesLabel: string; skipped?: number }
   }
   history: BackupHistoryJson[]
@@ -405,22 +402,22 @@ function metricsNoResumeText(pt: boolean): string {
     : 'This alone does not let you resume a session — it holds no conversation text.'
 }
 
-/** `archive` only grows while `archiveMode === 'full'`. Named on the row when it is anything
- *  else (including never chosen), so a frozen layer does not look live. `mode` is the CLI's own
+/** The `archive` layer is always frozen: the raw-transcript mirror is retired (`consolidate` is the
+ *  only metrics mode). The row says so, so a frozen layer does not look live. `mode` is the CLI's own
  *  untranslated word, same convention as `native`/`docker`. */
 function archiveFrozenText(mode: string, pt: boolean): string {
   return pt
-    ? `congelado nesta máquina — a preservação de histórico está em \`${mode}\`, não em \`full\``
-    : `frozen on this machine — history preservation is set to \`${mode}\`, not \`full\``
+    ? `congelado nesta máquina — o espelho dos transcritos brutos foi aposentado; as métricas são sempre salvas (\`${mode}\`)`
+    : `frozen on this machine — the raw-transcript mirror is retired; metrics are always saved (\`${mode}\`)`
 }
 
 /** One row's own legend — description, plus a caveat in parentheses when it has one. */
 function layerLegendText(
-  layer: BackupLayer, archiveMode: BackupStatusJson['config']['archiveMode'], pt: boolean,
+  layer: BackupLayer, pt: boolean,
 ): string {
   const description = pt ? LAYER_DESCRIPTION[layer].pt : LAYER_DESCRIPTION[layer].en
   const caveat = layer === 'metrics' ? metricsNoResumeText(pt)
-    : layer === 'archive' && archiveMode !== 'full' ? archiveFrozenText(archiveMode ?? (pt ? 'ainda não escolhido' : 'not chosen yet'), pt)
+    : layer === 'archive' ? archiveFrozenText('consolidate', pt)
     : null
   return caveat ? `${description} ${caveat}` : description
 }
@@ -1185,7 +1182,6 @@ export default function BackupSettings() {
           <LayerPicker
             layers={status.config.layers}
             sizes={status.config.layerSizes}
-            archiveMode={status.config.archiveMode}
             pt={pt}
             disabled={savingConfig}
             onToggle={(layer, checked) => toggleLayer('layers', layer, checked)}
@@ -1214,7 +1210,6 @@ export default function BackupSettings() {
           <LayerPicker
             layers={status.config.scheduleLayers}
             sizes={status.config.layerSizes}
-            archiveMode={status.config.archiveMode}
             pt={pt}
             disabled={savingConfig}
             onToggle={(layer, checked) => toggleLayer('scheduleLayers', layer, checked)}
@@ -1512,12 +1507,9 @@ function HistoryBadge({ presence, pt }: { presence: BackupPresence; pt: boolean 
  * the same as saying why. Used for BOTH the manual `layers` set and the SCHEDULE's own
  * `scheduleLayers` — the caller decides which one `onToggle` writes to.
  */
-function LayerPicker({ layers, sizes, archiveMode, pt, disabled, onToggle }: {
+function LayerPicker({ layers, sizes, pt, disabled, onToggle }: {
   layers: BackupLayer[]
   sizes: BackupStatusJson['config']['layerSizes']
-  /** Absent reads the same as anything other than `'full'` — the `archive` row's caveat covers
-   *  both cases identically, never a confident "it's fine". */
-  archiveMode: BackupStatusJson['config']['archiveMode']
   pt: boolean
   disabled: boolean
   onToggle: (layer: BackupLayer, checked: boolean) => void
@@ -1551,7 +1543,7 @@ function LayerPicker({ layers, sizes, archiveMode, pt, disabled, onToggle }: {
                 resume a session; archive: frozen outside `full` mode) — the legend this whole fix
                 exists to put beside every checked box. */}
             <p style={{ fontSize: 11, color: 'var(--text-tertiary)', lineHeight: 1.45, margin: '2px 0 0 24px' }}>
-              {layerLegendText(layer, archiveMode, pt)}
+              {layerLegendText(layer, pt)}
             </p>
           </div>
         )

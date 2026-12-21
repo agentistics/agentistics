@@ -91,7 +91,7 @@ import { DEFAULT_SESSION_VIEW, TAB_ORDER } from '@agentistics/tui/control'
 import { AGENTISTICS_DATA_DIR, PORT, WEB_PORT, serverLockFile } from './config'
 import { probeInstanceLock } from './single-instance'
 import {
-  readPreferences, writePreferences, resolveArchiveMode, type ArchiveMode,
+  readPreferences, writePreferences,
   clampSessionPollMs, sessionPollMsOrDefault, SESSION_POLL_DEFAULT_MS,
 } from './preferences'
 import {
@@ -114,7 +114,6 @@ import {
 // The pure line decoder, by its own subpath: `@agentistics/tui/control` pulls in Ink and React, and
 // this module is loaded by every `agentop` subcommand.
 import { createLineDecoder } from '@agentistics/tui/control/stream'
-import { ensureArchiveModeChosen } from './cli-setup'
 import {
   disableAutostart,
   enableAutostart,
@@ -1571,7 +1570,7 @@ export interface StartHost extends ControlHost {
 async function isUnconfigured(): Promise<boolean> {
   try {
     const prefs = await readPreferences()
-    return resolveArchiveMode(prefs) === undefined
+    return prefs.archiveMode === undefined && prefs.archiveSessions === undefined
   } catch {
     return false
   }
@@ -2932,15 +2931,6 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
    */
   let dismissedFallMs: number | null = null
 
-  /** Has the archive consent never been answered? Used only to append a hint, so it fails open. */
-  const archivePending = async (): Promise<boolean> => {
-    try {
-      return resolveArchiveMode(await readPreferences()) === undefined
-    } catch {
-      return false
-    }
-  }
-
   /**
    * The parallel-sessions budget, or `{}` when this machine cannot be measured.
    *
@@ -2964,15 +2954,6 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
       // Best-effort, exactly like every other reader on this object: a gauge that throws must not
       // take the whole status down with it.
       return {}
-    }
-  }
-
-  /** The setting in force, for the Setup tab to state. `undefined` while it is still unanswered. */
-  const currentArchiveMode = async (): Promise<ArchiveMode | undefined> => {
-    try {
-      return resolveArchiveMode(await readPreferences())
-    } catch {
-      return undefined
     }
   }
 
@@ -3305,7 +3286,6 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
         // reads in `memory-probe.ts`, and the answer arrives already decided — including `red`,
         // which depends on swap pressure the screen has no way to know about.
         ...(await memoryStatus()),
-        archiveMode: await currentArchiveMode(),
         ...(await cockpitCloud(lang === 'pt' ? 'pt' : 'en').then(cloud => (cloud ? { cloud } : {})).catch(() => ({}))),
         ...(await sessionViewPref()),
         mouse,
@@ -3354,20 +3334,17 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
         if (await serviceOwnsServerHere()) {
           const r = await startServerUnit()
           if (r.ok) {
-            const hint = (await archivePending()) ? ` · ${s.archiveUnsetHint}` : ''
-            return { ok: true, message: `${s.startedBg} http://localhost:${WEB_PORT}${hint}` }
+            return { ok: true, message: `${s.startedBg} http://localhost:${WEB_PORT}` }
           }
           // The service manager could not be asked at all (none installed here, no user bus): run
           // the server detached instead of showing the person a raw "executable not found".
           if (!r.unreachable) return { ok: false, message: r.message }
           startBackground()
-          const hint = (await archivePending()) ? ` · ${s.archiveUnsetHint}` : ''
-          return { ok: true, message: `${s.startedBg} http://localhost:${WEB_PORT} · ${s.startedDetachedNoManager}${hint}` }
+          return { ok: true, message: `${s.startedBg} http://localhost:${WEB_PORT} · ${s.startedDetachedNoManager}` }
         }
       }
       startBackground()
-      const hint = (await archivePending()) ? ` · ${s.archiveUnsetHint}` : ''
-      return { ok: true, message: `${s.startedBg} http://localhost:${WEB_PORT}${hint}` }
+      return { ok: true, message: `${s.startedBg} http://localhost:${WEB_PORT}` }
     },
 
     /**
@@ -3434,17 +3411,6 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
       return { ok: true, message: S().soloSet }
     },
 
-    async pendingArchiveMode(): Promise<ArchiveMode | null> {
-      // `null` is "nothing left to ask" — the same rule as `ensureArchiveModeChosen()`, which
-      // never re-asks. Otherwise the recommended default comes back as the preselected answer.
-      try {
-        return resolveArchiveMode(await readPreferences()) === undefined ? 'consolidate' : null
-      } catch {
-        // Unreadable preferences are not consent; ask rather than assume.
-        return 'consolidate'
-      }
-    },
-
     async upgrade(): Promise<ActionResult> {
       const s = S()
       // A CHILD process, not `runUpgrade()` in here. That command prints — a lot, for minutes —
@@ -3458,15 +3424,6 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
         : { ok: false, message: s.upgradeFailed(code) }
     },
 
-    async setArchiveMode(mode: ArchiveMode): Promise<ActionResult> {
-      const s = S()
-      try {
-        await writePreferences({ archiveMode: mode })
-        return { ok: true, message: s.archiveSet(mode) }
-      } catch {
-        return { ok: false, message: s.prefsWriteFailed }
-      }
-    },
 
     async enableBoot(service: ServiceId, runtime?: RuntimeId): Promise<ActionResult> {
       // `agentistics` boots as the native server by default — the manual "enable boot" action row
@@ -3759,7 +3716,6 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
           secretsCount: omittedSecrets().length,
           layerSizes,
           layerBytes,
-          ...(resolveArchiveMode(p) ? { archiveMode: resolveArchiveMode(p) } : {}),
           ...(last
             ? { last: { at: last.at, bytesLabel: formatBytes(last.archiveBytes), skipped: last.skipped } }
             : {}),
@@ -5856,12 +5812,11 @@ async function runControlLoop(
     tab = 'sessions'
   }
 
-  // The terminal is ours again, so the two questions the foreground start has always asked can be
-  // asked the way they always were — and in the same order: free the port first (a refusal aborts
-  // the start), then the archive consent, which must not be answered for a server that never runs.
+  // The terminal is ours again, so the question the foreground start has always asked can be
+  // asked the way it always was: free the port first (a refusal aborts
+  // the start).
   const s = cliStrings(host.lang)
   if (!(await clearPortOrAbort(s, await isServerRunning()))) return 0
-  await ensureArchiveModeChosen()
   return 'foreground'
 }
 

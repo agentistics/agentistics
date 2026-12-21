@@ -152,8 +152,7 @@ import {
   notifySseClients,
   onSseClientConnected,
 } from './sse'
-import { fullSync } from './archive'
-import { getArchiveMode } from './preferences'
+import { migrateArchiveMode } from './preferences'
 import { handleAccessibility } from './a11y-routes'
 import { handleUserUiPrefs } from './user-ui-prefs-routes'
 import { stateFor as checkinState, putState as putCheckin, reportFromIdentity as reportCheckin, runNow as runCheckin, startCheckinTimer, validateCheckinRound } from './checkin'
@@ -248,17 +247,14 @@ const serverProcStatsMap = new Map<number, ProcStatSample>()
   process.on('SIGTERM', () => stop(143))
 }
 
-// Preserve history before Claude's next cleanup (transcripts > cleanupPeriodDays,
-// default 30 days). 'full' mirrors raw files; both modes warm a build that persists
-// the consolidated per-session metrics store.
+// Preserve history before Claude's next cleanup (transcripts > cleanupPeriodDays, default 30 days):
+// every build persists the consolidated per-session metrics store — the ONE metrics mode.
 void (async () => {
-  const mode = await getArchiveMode()
-  if (mode === 'full') {
-    fullSync().catch(err => console.warn('[archive] startup sync failed:', String(err)))
-  }
+  // METRICAS.CONSOLIDAR-SEMPRE: an older `off`/`full` (or the legacy boolean) moves onto `consolidate`, once.
+  // Files an old `full` mirror already wrote are left exactly where they are.
+  await migrateArchiveMode().catch(err => console.warn('[archive] mode migration failed:', String(err)))
   // Warm the response cache at boot so the FIRST user request is served instantly instead of paying
-  // the full cold build (tens of seconds on a busy machine). Runs for every mode — non-'off' modes
-  // also persist the consolidated per-session store as a side effect; 'off' just warms the cache.
+  // the full cold build (tens of seconds on a busy machine); it persists the consolidated store too.
   const warmStart = performance.now()
   // Read the previous run's snapshot NOW, so the first `/api/data?partial=1` finds it parsed — and
   // when there is none (a fresh install), have the quick subset ready before the full build starts
@@ -1140,7 +1136,6 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
           },
           forgetProjects,
           invalidateCache,
-          fullSync,
           rebuild: buildApiResponse,
           clearTelemetry: () => usageTelemetry.clear(),
         })

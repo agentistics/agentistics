@@ -256,11 +256,9 @@ export interface Preferences {
    * relative `cwd` or a blank prompt).
    */
   sessionPresets?: SessionPreset[]
-  /** How the app preserves session history past Claude's 30-day cleanup.
-   *  `undefined` = not chosen yet (the blocking consent gate is shown).
-   *    - 'consolidate' = store computed per-session metrics only (~KB, recommended)
-   *    - 'full'        = mirror raw transcripts too (heavy, lets you re-read chats)
-   *    - 'off'         = do nothing, use Claude's default folder */
+  /** @deprecated METRICAS.CONSOLIDAR-SEMPRE: there is ONE metrics mode, `consolidate`, for everybody.
+   *  The key survives only so an older file still parses: `migrateArchiveMode()` rewrites it to
+   *  `'consolidate'` once at boot and `resolveArchiveMode` ignores whatever is stored. */
   archiveMode?: 'off' | 'consolidate' | 'full'
   /**
    * How often the cockpit refreshes the fleet list and the session detail pane, in milliseconds.
@@ -383,19 +381,32 @@ export interface Preferences {
   tuiKeys?: Record<string, string>
 }
 
-export type ArchiveMode = 'off' | 'consolidate' | 'full'
+/** The only metrics mode there is: every session's computed metrics are always saved. */
+export type ArchiveMode = 'consolidate'
 
-/** Resolve the effective mode, migrating the legacy `archiveSessions` boolean.
- *  Returns undefined when the user has never chosen (gate must be shown). */
-export function resolveArchiveMode(p: Preferences): ArchiveMode | undefined {
-  if (p.archiveMode) return p.archiveMode
-  if (p.archiveSessions === true) return 'full'
-  if (p.archiveSessions === false) return 'off'
-  return undefined
+/** The one mode. Whatever an older file stored (`off`, `full`, the legacy boolean, nothing) is ignored. */
+export function resolveArchiveMode(_p?: Preferences): ArchiveMode {
+  return 'consolidate'
 }
 
-export async function getArchiveMode(): Promise<ArchiveMode | undefined> {
-  return resolveArchiveMode(await readPreferences())
+export async function getArchiveMode(): Promise<ArchiveMode> {
+  return 'consolidate'
+}
+
+/**
+ * PURE: the patch that moves an older preferences file onto the single mode, or `undefined` when it
+ * already is there. `off` becomes `consolidate` (consolidating starts from then on); `full` becomes
+ * `consolidate` — the raw mirror it already wrote on disk is NOT touched, this only changes a value.
+ * The deprecated `archiveSessions` boolean goes with it.
+ */
+export function archiveModeMigration(p: Preferences): Preferences | undefined {
+  if (p.archiveMode === 'consolidate' && p.archiveSessions === undefined) return undefined
+  return { archiveMode: 'consolidate', archiveSessions: undefined }
+}
+
+/** One-time migration at boot, inside the write chain (a no-op, and no write, once it has run). */
+export async function migrateArchiveMode(): Promise<void> {
+  await updatePreferences(archiveModeMigration)
 }
 
 /** The cockpit's built-in refresh cadence — unchanged from what the feature shipped with. */

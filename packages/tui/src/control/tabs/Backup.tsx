@@ -214,7 +214,7 @@ export function Backup({
   }, [status])
 
   const editorRows = useMemo(
-    () => (status ? layerEditorRows(draft, status.config.layerSizes, s, status.config.archiveMode) : []),
+    () => (status ? layerEditorRows(draft, status.config.layerSizes, s) : []),
     [status, draft, s],
   )
   const toggleRows = useMemo(() => editorRows.filter(r => !r.fixed), [editorRows])

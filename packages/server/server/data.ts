@@ -4,8 +4,8 @@ import { readFile } from 'fs/promises'
 import type { HistoricalUsage, StatsCache, SessionMeta, ProjectGitStats, HealthIssue, SurfaceHarnessId, WorkflowRun } from '@agentistics/core'
 import { mergeStatsCaches, sessionDay, sanitizeStatsCache, normalizeSessionTimes, sessionTokenTotal, coerceLanguages, withoutHiddenNative } from '@agentistics/core'
 import { nativeExperimentalOn } from './native-gate'
-import { AGENTISTICS_DATA_DIR, PROJECTS_DIR, SESSION_META_DIR, ARCHIVE_PROJECTS_DIR, ARCHIVE_SESSION_META_DIR, STATS_CACHE_FILE, ARCHIVE_STATS_DIR, ARCHIVE_ENABLED, HOME_DIR, PARSE_CACHE_ENABLED, JOURNAL_ENABLED, harnessRoots } from './config'
-import { getArchiveMode } from './preferences'
+import { AGENTISTICS_DATA_DIR, PROJECTS_DIR, SESSION_META_DIR, STATS_CACHE_FILE, ARCHIVE_STATS_DIR, ARCHIVE_ENABLED, HOME_DIR, PARSE_CACHE_ENABLED, JOURNAL_ENABLED, harnessRoots } from './config'
+
 import { writeConsolidated, loadConsolidated } from './consolidate'
 import { shadowIngest } from './journal/shadow'
 import { engineIntegrations, loadEngine } from './engine/load'
@@ -919,8 +919,8 @@ export function fromOtherClaudeRoot(s: SessionMeta, defaultAccount: string | und
 
 async function buildQuickResponse(): Promise<ApiResponse> {
   const t0 = performance.now()
-  const mode = (ARCHIVE_ENABLED ? await getArchiveMode() : 'off') ?? 'off'
-  const metaRoots = mode === 'full' ? [SESSION_META_DIR, ARCHIVE_SESSION_META_DIR] : [SESSION_META_DIR]
+  const mode = ARCHIVE_ENABLED ? 'consolidate' as const : 'off' as const
+  const metaRoots = [SESSION_META_DIR]
   const [rawStats, metaMap, stored] = await Promise.all([
     safeReadJson<StatsCache>(STATS_CACHE_FILE),
     loadSessionMetas(metaRoots),
@@ -1203,12 +1203,11 @@ async function _buildApiResponseCore(onProgress: ProgressFn): Promise<ApiRespons
     onProgress('sessions', 0)
     onProgress('health', 0)
 
-    // Resolve archive mode. 'full' reads the raw mirror (union live+archive);
-    // 'consolidate' reads live only and gap-fills from the metrics store later.
-    const mode = (ARCHIVE_ENABLED ? await getArchiveMode() : 'off') ?? 'off'
-    const fullMode = mode === 'full'
-    const metaRoots = fullMode ? [SESSION_META_DIR, ARCHIVE_SESSION_META_DIR] : [SESSION_META_DIR]
-    const projectRoots = fullMode ? [PROJECTS_DIR, ARCHIVE_PROJECTS_DIR] : [PROJECTS_DIR]
+    // The one metrics mode: live files only (the raw mirror is retired); the
+    // metrics store gap-fills what Claude already deleted.
+    const mode = ARCHIVE_ENABLED ? 'consolidate' as const : 'off' as const
+    const metaRoots = [SESSION_META_DIR]
+    const projectRoots = [PROJECTS_DIR]
 
     // PERF.SERVIDOR-OCIOSO: the three reads are timed apart — a Mac reported `read 61602` and nothing said which.
     const readStart = performance.now()
@@ -1218,7 +1217,7 @@ async function _buildApiResponseCore(onProgress: ProgressFn): Promise<ApiRespons
       timedRead('statsCache', safeReadJson<StatsCache>(STATS_CACHE_FILE)
         .then(async v => {
           const sc = sanitizeStatsCache(v ?? ({} as StatsCache))
-          await mergeArchivedStatsCache(sc, fullMode)
+          await mergeArchivedStatsCache(sc, false)
           onProgress('statsCache', 1)
           return sc
         })),
