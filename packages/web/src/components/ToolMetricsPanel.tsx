@@ -4,6 +4,7 @@ import type { Lang } from '@agentistics/core'
 import { fmt, t } from '@agentistics/core'
 import { useIsMobile } from '../hooks/useIsMobile'
 import { MetricNote } from './MetricNote'
+import { toolDisplayName } from '../lib/toolActivity'
 
 interface Props {
   toolCounts: Record<string, number>
@@ -109,7 +110,7 @@ export function ToolMetricsPanel({ toolCounts, toolOutputTokens, agentFileReads,
 
             return (
               <div key={name} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <div style={{
+                <div title={name} style={{
                   width: isMobile ? 100 : 90,
                   fontSize: 11,
                   fontWeight: isVillain ? 700 : 500,
@@ -119,7 +120,7 @@ export function ToolMetricsPanel({ toolCounts, toolOutputTokens, agentFileReads,
                   overflowWrap: 'anywhere',
                   flexShrink: 0,
                 }}>
-                  {name}
+                  {toolDisplayName(name, pt)}
                 </div>
                 <div style={{
                   flex: 1,
@@ -166,7 +167,7 @@ export function ToolMetricsPanel({ toolCounts, toolOutputTokens, agentFileReads,
         </MetricNote>
       )}
 
-      {/* Agent file reads section */}
+      {/* Agent file reads section — these names are file paths, not tools. */}
       {!hideAgentReads && totalAgentReads > 0 && (
         <div style={{
           marginTop: 8,
@@ -202,6 +203,7 @@ export function ToolMetricsPanel({ toolCounts, toolOutputTokens, agentFileReads,
             {agentEntries.map(([name, count]) => (
               <div
                 key={name}
+                title={name}
                 style={{
                   padding: '3px 9px',
                   borderRadius: 16,
