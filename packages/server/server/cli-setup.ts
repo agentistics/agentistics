@@ -1,5 +1,5 @@
 /** The local first-run wizard: the optional server boot offer and the Claude Code hooks hint. */
-import { readPreferencesOrExit, writePreferences, archiveModeMigration } from './preferences'
+import { readPreferencesOrExit, writePreferences, archiveModeMigration, type Preferences } from './preferences'
 import { enableAutostart } from './autostart'
 import { confirm } from './cli-ui'
 import { suggestHooksLine } from './cli-hooks'
@@ -17,8 +17,10 @@ const R = `${ESC}[0m`
  */
 export async function applyRecommendedDefaults(): Promise<string> {
   const prefs = await readPreferencesOrExit()
-  const patch = archiveModeMigration(prefs)
-  if (patch === undefined) return 'metrics are always saved (consolidated) — nothing to change.'
+  // The installer's path is a completed setup: the first-run wizard must not greet the machine after it.
+  const patch: Preferences = { ...archiveModeMigration(prefs) }
+  if (prefs.setupDone !== true) patch.setupDone = true
+  if (Object.keys(patch).length === 0) return 'metrics are always saved (consolidated) — nothing to change.'
   await writePreferences(patch)
   return 'metrics are always saved (consolidated).'
 }
@@ -52,5 +54,6 @@ export async function runSetup(args: string[] = []): Promise<number> {
   }
   const line = await suggestHooksLine()
   if (line) process.stdout.write(`\n  ${D}${line}${R}\n`)
+  await writePreferences({ setupDone: true })
   return 0
 }

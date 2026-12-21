@@ -260,6 +260,12 @@ export interface Preferences {
    *  The key survives only so an older file still parses: `migrateArchiveMode()` rewrites it to
    *  `'consolidate'` once at boot and `resolveArchiveMode` ignores whatever is stored. */
   archiveMode?: 'off' | 'consolidate' | 'full'
+  /** The setup wizard has been completed (or the machine was configured before this key existed). The
+   *  boot always writes `archiveMode` now, so that key can no longer say "never configured". */
+  setupDone?: boolean
+  /** A former `full` machine's raw mirror: `pending` until ONE boot build has read it into the
+   *  consolidated store, `absorbed` after. The mirror itself is never deleted. */
+  archiveMirror?: 'pending' | 'absorbed'
   /**
    * How often the cockpit refreshes the fleet list and the session detail pane, in milliseconds.
    *
@@ -401,7 +407,24 @@ export async function getArchiveMode(): Promise<ArchiveMode> {
  */
 export function archiveModeMigration(p: Preferences): Preferences | undefined {
   if (p.archiveMode === 'consolidate' && p.archiveSessions === undefined) return undefined
-  return { archiveMode: 'consolidate', archiveSessions: undefined }
+  const patch: Preferences = { archiveMode: 'consolidate', archiveSessions: undefined }
+  // A file with NO answer is a machine nobody has set up: say so explicitly, because this very write is
+  // about to make `archiveMode` look like an answer. A file that already held one stays as it is — an
+  // absent `setupDone` next to a saved mode is a machine configured before this key existed.
+  if (p.archiveMode === undefined && p.archiveSessions === undefined && p.setupDone === undefined) patch.setupDone = false
+  // A former `full` machine owes ONE build that also reads the raw mirror (see `archiveMirror`).
+  if ((p.archiveMode === 'full' || p.archiveSessions === true) && p.archiveMirror === undefined) patch.archiveMirror = 'pending'
+  return patch
+}
+
+/** Has a former `full` machine still to read its raw mirror once? (`archiveMirror` marker.) */
+export async function archiveMirrorPending(): Promise<boolean> {
+  return (await readPreferences()).archiveMirror === 'pending'
+}
+
+/** The absorbing build finished: the marker flips, the mirror itself is left alone. */
+export async function markArchiveMirrorAbsorbed(): Promise<void> {
+  await updatePreferences(() => ({ archiveMirror: 'absorbed' }))
 }
 
 /** One-time migration at boot, inside the write chain (a no-op, and no write, once it has run). */

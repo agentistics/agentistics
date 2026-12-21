@@ -1566,10 +1566,14 @@ export interface StartHost extends ControlHost {
   readonly lang: CliLang
 }
 
-/** Neither question the setup wizard asks has an answer yet. Fails closed: unreadable ≠ fresh. */
-async function isUnconfigured(): Promise<boolean> {
+/** The setup wizard has never been completed. Fails closed: unreadable ≠ fresh. The boot always writes
+ *  `archiveMode` now, so it cannot say "never configured"; `setupDone` is the wizard's own mark (the boot
+ *  migration writes `false` on an empty file, the wizard and `agentop setup` write `true`). */
+export async function isUnconfigured(): Promise<boolean> {
   try {
     const prefs = await readPreferences()
+    if (prefs.setupDone !== undefined) return !prefs.setupDone
+    // No mark: configured before the mark existed exactly when a mode was already saved.
     return prefs.archiveMode === undefined && prefs.archiveSessions === undefined
   } catch {
     return false
@@ -3406,8 +3410,9 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
       return { ok: true, message: target === 'all' ? s.stoppedAll : s.stoppedDone }
     },
 
-    // Solo is the only mode left, so there is nothing to persist.
+    // Solo is the only mode left: answering the wizard only records that it was answered.
     async setMode(): Promise<ActionResult> {
+      await writePreferences({ setupDone: true })
       return { ok: true, message: S().soloSet }
     },
 

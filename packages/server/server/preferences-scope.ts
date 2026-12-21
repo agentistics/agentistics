@@ -49,6 +49,8 @@ export const PREFERENCE_SCOPE = {
   editorEnabled: 'host',
   autoSwitchAccounts: 'host', // moves sessions between accounts
   archiveMode: 'host',
+  setupDone: 'host',
+  archiveMirror: 'host',
   archiveSessions: 'host',
   sessionPollMs: 'host', // capture cost of the host's poller
   backup: 'host', // destination directory, schedule, cloud upload

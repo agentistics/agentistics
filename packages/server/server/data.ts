@@ -4,8 +4,9 @@ import { readFile } from 'fs/promises'
 import type { HistoricalUsage, StatsCache, SessionMeta, ProjectGitStats, HealthIssue, SurfaceHarnessId, WorkflowRun } from '@agentistics/core'
 import { mergeStatsCaches, sessionDay, sanitizeStatsCache, normalizeSessionTimes, sessionTokenTotal, coerceLanguages, withoutHiddenNative } from '@agentistics/core'
 import { nativeExperimentalOn } from './native-gate'
-import { AGENTISTICS_DATA_DIR, PROJECTS_DIR, SESSION_META_DIR, STATS_CACHE_FILE, ARCHIVE_STATS_DIR, ARCHIVE_ENABLED, HOME_DIR, PARSE_CACHE_ENABLED, JOURNAL_ENABLED, harnessRoots } from './config'
+import { AGENTISTICS_DATA_DIR, PROJECTS_DIR, SESSION_META_DIR, ARCHIVE_PROJECTS_DIR, ARCHIVE_SESSION_META_DIR, STATS_CACHE_FILE, ARCHIVE_STATS_DIR, ARCHIVE_ENABLED, HOME_DIR, PARSE_CACHE_ENABLED, JOURNAL_ENABLED, harnessRoots } from './config'
 
+import { archiveMirrorPending, markArchiveMirrorAbsorbed } from './preferences'
 import { writeConsolidated, loadConsolidated } from './consolidate'
 import { shadowIngest } from './journal/shadow'
 import { engineIntegrations, loadEngine } from './engine/load'
@@ -556,6 +557,34 @@ let _revalidating = false
 /** Read an already completed build without starting or waiting for a rebuild. */
 export function peekApiResponse(): Promise<ApiResponse | null> {
   return _status === 'done' && _promise ? _promise : Promise.resolve(null)
+}
+
+let _absorbMirror = false
+/** Set only by `absorbArchiveMirrorOnce`: the builds it runs also read the retired raw mirror. */
+
+/**
+ * METRICAS.CONSOLIDAR-SEMPRE: a machine that ran `full` keeps its raw mirror on disk, and the mirror
+ * stops being read. This is the ONE build that reads it a last time, so whatever only the mirror
+ * still holds reaches the consolidated store BEFORE it stops being read. Idempotent (the
+ * `archiveMirror` marker flips to `absorbed`; a second boot does nothing), never deletes the mirror,
+ * and a failed build leaves the marker `pending` so the next boot tries again. Lives here (not in a
+ * module of its own) because it only flips the flag the build above reads.
+ */
+export async function absorbArchiveMirrorOnce(build: () => Promise<unknown> = buildApiResponse): Promise<'absorbed' | 'skipped' | 'failed'> {
+  if (!(await archiveMirrorPending())) return 'skipped'
+  _absorbMirror = true
+  try {
+    await build()
+  } catch (err) {
+    console.warn('[archive] mirror absorption failed, will retry next boot:', String(err))
+    return 'failed'
+  } finally {
+    _absorbMirror = false
+    // The result just built read the mirror: mark it stale so the next reader gets the normal one.
+    invalidateCache()
+  }
+  await markArchiveMirrorAbsorbed()
+  return 'absorbed'
 }
 
 export function invalidateCache(): void {
@@ -1206,8 +1235,11 @@ async function _buildApiResponseCore(onProgress: ProgressFn): Promise<ApiRespons
     // The one metrics mode: live files only (the raw mirror is retired); the
     // metrics store gap-fills what Claude already deleted.
     const mode = ARCHIVE_ENABLED ? 'consolidate' as const : 'off' as const
-    const metaRoots = [SESSION_META_DIR]
-    const projectRoots = [PROJECTS_DIR]
+    // The ONE exception is the single absorbing build a former `full` machine runs at boot
+    // (`absorbArchiveMirrorOnce`): it reads the old mirror too, so its consolidated store holds
+    // everything the mirror held BEFORE the mirror stops being read.
+    const metaRoots = _absorbMirror ? [SESSION_META_DIR, ARCHIVE_SESSION_META_DIR] : [SESSION_META_DIR]
+    const projectRoots = _absorbMirror ? [PROJECTS_DIR, ARCHIVE_PROJECTS_DIR] : [PROJECTS_DIR]
 
     // PERF.SERVIDOR-OCIOSO: the three reads are timed apart — a Mac reported `read 61602` and nothing said which.
     const readStart = performance.now()

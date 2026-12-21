@@ -253,6 +253,8 @@ void (async () => {
   // METRICAS.CONSOLIDAR-SEMPRE: an older `off`/`full` (or the legacy boolean) moves onto `consolidate`, once.
   // Files an old `full` mirror already wrote are left exactly where they are.
   await migrateArchiveMode().catch(err => console.warn('[archive] mode migration failed:', String(err)))
+  // A former `full` machine: one build reads the old raw mirror into the consolidated store first.
+  await import('./data').then(m => m.absorbArchiveMirrorOnce()).catch(err => console.warn('[archive] mirror absorption failed:', String(err)))
   // Warm the response cache at boot so the FIRST user request is served instantly instead of paying
   // the full cold build (tens of seconds on a busy machine); it persists the consolidated store too.
   const warmStart = performance.now()
