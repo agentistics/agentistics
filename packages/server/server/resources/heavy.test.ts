@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { FLOCK_BUSY_CODE, HEAVY_BLOCK_WAIT_S, HEAVY_LOCK_DIR_ENV, heavyAttempts, heavyFlockArgs, heavyLockDir, heavyLockPath, heavyMarkerPath, heavyWaitLine, mergeHeavyJobs, queuePosition } from './heavy'
+import { FLOCK_BUSY_CODE, HEAVY_BLOCK_WAIT_S, HEAVY_LOCK_DIR_ENV, heavyAttempts, heavyFlockArgs, heavyLockDir, heavyLockDirRefusal, heavyLockPath, heavyMarkerPath, heavyWaitLine, mergeHeavyJobs, queuePosition } from './heavy'
 
 test('runHeavy argv probes without waiting and blocks only on the final slot-zero attempt', () => {
   const attempts = heavyAttempts(1, 2)
@@ -63,4 +63,12 @@ test('a marker wraps the job: the marker is the first argument, the lock stays t
   const args = heavyFlockArgs({ slot: 0, blocking: false }, ['echo', 'ok'], '/private', marker)
   expect(args.slice(0, 4)).toEqual(['-n', '-E', String(FLOCK_BUSY_CODE), '/private/agentistics-heavy.lock'])
   expect(args.slice(-3)).toEqual([marker, 'echo', 'ok'])
+})
+
+test('a relative AGENTISTICS_HEAVY_LOCK_DIR is refused in words; absolute and unset are fine', () => {
+  expect(heavyLockDirRefusal({})).toBeNull()
+  expect(heavyLockDirRefusal({ [HEAVY_LOCK_DIR_ENV]: '' })).toBeNull()
+  expect(heavyLockDirRefusal({ [HEAVY_LOCK_DIR_ENV]: '/abs/locks' })).toBeNull()
+  expect(heavyLockDirRefusal({ [HEAVY_LOCK_DIR_ENV]: 'locks' })).toContain('absolute')
+  expect(heavyLockDirRefusal({ [HEAVY_LOCK_DIR_ENV]: './locks' })).toContain(HEAVY_LOCK_DIR_ENV)
 })

@@ -16,7 +16,7 @@ import { writeFileSynced } from '../durable-file'
 import { mkdir, readdir, readFile, readlink, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { AGENTISTICS_DATA_DIR } from '../config'
-import { FLOCK_BUSY_CODE, HEAVY_BLOCK_WAIT_S, HEAVY_LOCK_DIR_ENV, flockHolders, heavyAttempts, heavyFlockArgs, heavyLockDir, heavyMarkerPath, heavyWaitLine, heavyLockPath, heavySlots, heavyTreePids, mergeHeavyJobs, parseFlockArgv, queuePosition, type HeavyRunning, type HeavyWaiter } from './heavy'
+import { FLOCK_BUSY_CODE, HEAVY_BLOCK_WAIT_S, HEAVY_LOCK_DIR_ENV, flockHolders, heavyAttempts, heavyFlockArgs, heavyLockDir, heavyLockDirRefusal, heavyMarkerPath, heavyWaitLine, heavyLockPath, heavySlots, heavyTreePids, mergeHeavyJobs, parseFlockArgv, queuePosition, type HeavyRunning, type HeavyWaiter } from './heavy'
 import { stat } from 'node:fs/promises'
 import { pidAlive, readProcTable, type ProcStatRow } from './proc-read'
 import { parseMeminfo } from '../sessions/memory-budget'
@@ -29,20 +29,21 @@ const STATE_REFRESH_MS = 2000
 
 // Exec keeps flock's PID (and therefore queue accounting). The detached group also contains this
 // watchdog and the wrapped command. Reparenting means the owner died without running its handlers; the
-// watchdog then removes the owner's queue files (an exit handler cannot do it: no sync unlink is inventoried) and kills the group.
+// watchdog then removes the owner's queue files and this attempt's marker (a SIGKILLed caller cannot) (an exit handler cannot do it: no sync unlink is inventoried) and kills the group.
 // The watchdog opens no lock FD; a normal flock exit lets it leave without holding the slot open.
 const PARENT_WATCHDOG = `
 owner=$1
 wait=$2
 run=$3
-shift 3
+marker=$4
+shift 4
 group=$$
 (
   while :; do
     read -r pid comm state parent rest < /proc/$group/stat 2>/dev/null || exit 0
     [ "$state" = Z ] && exit 0
     if [ "$parent" != "$owner" ]; then
-      rm -f -- "$wait" "$run"
+      rm -f -- "$wait" "$run" "$marker"
       kill -KILL -"$group"
       exit 0
     fi
@@ -63,7 +64,7 @@ lock=$1; block=$2; busy=$3; fds=$4; marker=$5
 shift 5
 exec 3<>"$lock" || exit 1
 if [ "$block" != 0 ]; then flock -w "$block" -E "$busy" 3 || exit $?; else flock -n -E "$busy" 3 || exit $?; fi
-mkdir -p -- "\${marker%/*}" && : > "$marker" || exit 1
+mkdir -p -m 700 -- "\${marker%/*}" && : > "$marker" || exit 1
 "$@" 3<&- &
 p=$!
 for f in $fds; do case "$f" in [4-9]) eval "exec $f<&-";; esac; done
@@ -227,6 +228,8 @@ export async function runHeavy(argv: string[], say: (line: string) => void, dir 
   const setsid = hostWhich('setsid')
   const command = job.join(' ').slice(0, 200)
   const slotted = Boolean(flock && setsid) && process.platform === 'linux'
+  const refusal = slotted ? heavyLockDirRefusal({ [HEAVY_LOCK_DIR_ENV]: lockDir }) : null
+  if (refusal) { say(`agentop heavy: ${refusal}`); return 2 }
   if (slotted && !await stat(lockDir).then(() => true, () => false)) { say(`agentop heavy: the lock directory ${lockDir} does not exist (${HEAVY_LOCK_DIR_ENV}).`); return 2 }
   if (!slotted) say('agentop heavy: no flock here — running without the slot.')
   const me: HeavyWaiter = { pid: process.pid, sinceMs: Date.now(), command }
@@ -299,7 +302,7 @@ export async function runHeavy(argv: string[], say: (line: string) => void, dir 
         const locked = passFds.length
           ? ['sh', '-c', PASS_FD_LOCK_SHELL, 'agentop-heavy-lock', heavyLockPath(slot, lockDir), blocking ? HEAVY_BLOCK_WAIT_S : '0', String(FLOCK_BUSY_CODE), passFds.join(' '), marker, ...job]
           : [flock!, ...heavyFlockArgs({ slot, blocking }, job, lockDir, marker)]
-        const cmd = slotted ? [setsid!, 'sh', '-c', PARENT_WATCHDOG, 'agentop-heavy-watch', String(process.pid), waitFile, runFile, ...locked] : job
+        const cmd = slotted ? [setsid!, 'sh', '-c', PARENT_WATCHDOG, 'agentop-heavy-watch', String(process.pid), waitFile, runFile, marker, ...locked] : job
         const child = activeChild = Bun.spawn(cmd, { stdio: stdio as ['inherit', 'inherit', 'inherit'] })
         if (blocking) {
           // Keep the parent at the head until the child really acquires the lock. Readers use

@@ -400,3 +400,70 @@ describe('heavy job resident memory', () => {
     )
   }
 })
+
+// A cancel must not leave the attempt's marker behind: the job is still running (its marker exists) when the signal lands.
+for (const passFd of [false, true]) {
+  test.skipIf(process.platform !== 'linux' || !Bun.which('flock'))(`cancelling a running job removes its acquisition marker${passFd ? ' (--pass-fd)' : ''}`, async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'heavy-cancelmark-'))
+    const ready = join(dir, 'ready')
+    const acquired = join(dir, 'state', 'acquired')
+    let parent: ReturnType<typeof Bun.spawn> | undefined
+    try {
+      parent = Bun.spawn([process.execPath, '-e',
+        `import { runHeavy } from ${JSON.stringify(join(import.meta.dir, 'heavy-io.ts'))}; process.exit(await runHeavy([${passFd ? "'--pass-fd', '4', " : ''}'sh', '-c', ': > "$0"; sleep 30', process.argv[1]], () => {}, process.argv[2], process.argv[3], { slots: 1 }))`,
+        ready, join(dir, 'state'), dir], { stdout: 'ignore', stderr: 'inherit', stdio: ['ignore', 'ignore', 'inherit', 'ignore', 'ignore'] })
+      await until(() => Bun.file(ready).exists(), 'the job did not start')
+      expect((await fs.readdir(acquired)).length).toBe(1) // held: the marker exists while the job runs
+      parent.kill('SIGTERM')
+      const timer = setTimeout(() => parent!.kill('SIGKILL'), 8000)
+      expect(await parent.exited).toBe(143)
+      clearTimeout(timer)
+      expect(await fs.readdir(acquired)).toEqual([])
+    } finally {
+      if (parent) { try { parent.kill('SIGKILL') } catch { /* exited */ } await parent.exited }
+      await rm(dir, { recursive: true, force: true })
+    }
+  }, 20000)
+}
+
+// The caller dies without running a handler (SIGKILL): the watchdog removes its queue files AND the marker, and the job's group goes.
+test.skipIf(process.platform !== 'linux' || !Bun.which('flock'))('a SIGKILLed caller leaves no marker: the watchdog removes it', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'heavy-killmark-'))
+  const ready = join(dir, 'ready')
+  const acquired = join(dir, 'state', 'acquired')
+  let parent: ReturnType<typeof Bun.spawn> | undefined
+  try {
+    parent = Bun.spawn([process.execPath, '-e',
+      `import { runHeavy } from ${JSON.stringify(join(import.meta.dir, 'heavy-io.ts'))}; process.exit(await runHeavy(['sh', '-c', ': > "$0"; sleep 30', process.argv[1]], () => {}, process.argv[2], process.argv[3], { slots: 1 }))`,
+      ready, join(dir, 'state'), dir], { stdout: 'ignore', stderr: 'inherit' })
+    await until(() => Bun.file(ready).exists(), 'the job did not start')
+    expect((await fs.readdir(acquired)).length).toBe(1)
+    parent.kill('SIGKILL')
+    await parent.exited
+    await until(async () => (await fs.readdir(acquired)).length === 0, 'the watchdog did not remove the marker')
+  } finally {
+    if (parent) { try { parent.kill('SIGKILL') } catch { /* exited */ } await parent.exited }
+    await rm(dir, { recursive: true, force: true })
+  }
+}, 20000)
+
+test.skipIf(process.platform !== 'linux' || !Bun.which('flock'))('a relative AGENTISTICS_HEAVY_LOCK_DIR makes runHeavy exit 2 with a message', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'heavy-rel-'))
+  try {
+    const lines: string[] = []
+    expect(await runHeavy(['true'], l => lines.push(l), join(dir, 'state'), 'relative/locks')).toBe(2)
+    expect(lines.join('\n')).toContain('absolute')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test.skipIf(process.platform !== 'linux' || !Bun.which('flock'))('the marker directory is created private (0700)', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'heavy-mode-'))
+  try {
+    expect(await runHeavy(['true'], () => {}, join(dir, 'state'), dir)).toBe(0)
+    expect((await fs.stat(join(dir, 'state', 'acquired'))).mode & 0o777).toBe(0o700)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})

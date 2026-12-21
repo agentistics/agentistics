@@ -36,6 +36,12 @@ export function heavyLockDir(env: Record<string, string | undefined> = process.e
   return dir ? dir.replace(/\/+$/, '') || '/' : '/tmp'
 }
 
+/** A relative override would resolve against each process's own cwd (reader and runner could disagree): refused in words, or null when fine. */
+export function heavyLockDirRefusal(env: Record<string, string | undefined> = process.env): string | null {
+  const dir = env[HEAVY_LOCK_DIR_ENV]?.trim()
+  return dir && !dir.startsWith('/') ? `${HEAVY_LOCK_DIR_ENV} must be an absolute path (got "${dir}").` : null
+}
+
 /** Slot 0 is the lock sessions already use by hand; the rest are numbered beside it. */
 export function heavyLockPath(slot: number, dir = heavyLockDir()): string {
   return slot === 0 ? `${dir}/agentistics-heavy.lock` : `${dir}/agentistics-heavy.${slot}.lock`
@@ -126,7 +132,7 @@ export function heavyFlockArgs(attempt: { slot: number; blocking: boolean }, cmd
  * SHARED, and the next holder truncates it), then become the job with its exit code untouched. The caller looks for the marker
  * instead of trusting an exit code, and removes it.
  */
-export const HEAVY_MARK_SHELL = 'mkdir -p -- "${1%/*}" && : > "$1" || exit 1\nshift\nexec "$@"'
+export const HEAVY_MARK_SHELL = 'mkdir -p -m 700 -- "${1%/*}" && : > "$1" || exit 1\nshift\nexec "$@"'
 
 /** Where one attempt's marker lives: its own file in the heavy state directory, named by the attempt's token. */
 export function heavyMarkerPath(stateDir: string, token: string): string {
