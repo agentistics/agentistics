@@ -19,6 +19,8 @@
  * Darwin-safe: memory is the machine's AVAILABLE memory (`/proc/meminfo` on Linux, `vm_stat` on macOS), git/gh are plain argv.
  */
 import type { DeliveryCi, DeliveryRecord, GateName } from './machine'
+import { normalizeGitRemote } from '@agentistics/core'
+import { checkoutOfCwd } from './classify-host'
 import { reconcileSessions } from '../sessions/session-ref'
 import { hasEffortConcept } from '../sessions/live-runtime'
 import { ISOLATION_ENV } from '../account-isolation'
@@ -395,12 +397,17 @@ export function pickMergedPr(cands: readonly PrCandidate[], shas: readonly strin
 /** Where gh is asked about a piece: the author's checkout, else the repository the piece (or the default) names. */
 async function repoOf(r: DeliveryRecord, f: GateFacts, author: SessionFact | null): Promise<{ cwd: string; slug: string | null } | null> {
   if (r.releaseRepo) return { cwd: (await f.repoCwd?.().catch(() => null)) ?? author?.rootPath ?? author?.cwd ?? '.', slug: r.releaseRepo }
-  const cwd = author?.rootPath ?? author?.cwd
-  if (cwd) return { cwd, slug: null }
+  const sessionCwd = author?.cwd || author?.rootPath
+  if (sessionCwd) {
+    const cwd = await checkoutOfCwd(f, sessionCwd).catch(() => sessionCwd)
+    const remote = await f.git(cwd, ['config', '--get', 'remote.origin.url']).catch(() => '')
+    const slug = /^github\.com\/([^/]+\/[^/]+)$/.exec(normalizeGitRemote(remote))?.[1] ?? null
+    return { cwd, slug }
+  }
   const fallback = await f.repoCwd?.().catch(() => null)
   return fallback ? { cwd: fallback, slug: DEFAULT_RELEASE_REPO } : null
 }
-const repoArgs = (slug: string | null) => (slug ? ['-R', slug] : [])
+const repoArgs = (slug: string | null) => (slug ? ['--repo', slug] : [])
 const repoPath = (slug: string | null) => slug ?? '{owner}/{repo}'
 const PR_FIELDS = 'number,state,headRefOid,headRefName,baseRefName,mergeCommit,mergedAt'
 type PrJson = { number?: number; state?: string; headRefOid?: string; headRefName?: string; baseRefName?: string; mergeCommit?: { oid?: string } | null; mergedAt?: string }
