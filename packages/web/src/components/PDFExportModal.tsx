@@ -10,6 +10,7 @@ import { useDerivedStats, blendedCostPerToken, blendedSessionCost, type BlendedR
 import { HARNESS_LABELS, HARNESS_COLORS, capable } from '../lib/harness'
 import { brandAsset } from '../lib/brand'
 import { trackWeb } from '../lib/usageActions'
+import { toolDisplayName } from '../lib/toolActivity'
 
 // Types
 
@@ -404,7 +405,7 @@ function MiniModelBars({ modelUsage, c, currency, brlRate }: {
   )
 }
 
-function MiniTagCloud({ data, color, c }: { data: Record<string, number>; color: string; c: Colors }) {
+function MiniTagCloud({ data, color, c, labelOf }: { data: Record<string, number>; color: string; c: Colors; labelOf?: (name: string) => string }) {
   const entries = Object.entries(data).sort((a, b) => b[1] - a[1]).slice(0, 15)
   const max = Math.max(...entries.map(([, v]) => v), 1)
   if (entries.length === 0) return <div style={{ color: c.textTer, fontSize: 11 }}>No data</div>
@@ -413,14 +414,14 @@ function MiniTagCloud({ data, color, c }: { data: Record<string, number>; color:
       {entries.map(([name, count]) => {
         const pct = count / max
         return (
-          <div key={name} style={{
+          <div key={name} title={name} style={{
             padding: '3px 8px', borderRadius: 20,
             background: `${color}18`,
             border: `1px solid ${color}${Math.round((0.2 + pct * 0.4) * 255).toString(16).padStart(2, '0')}`,
             fontSize: 9 + pct * 2, fontWeight: pct > 0.5 ? 600 : 400, color: c.textSec,
             display: 'flex', alignItems: 'center', gap: 4,
           }}>
-            {name}<span style={{ opacity: 0.5, fontSize: 8 }}>{count}</span>
+            {labelOf ? labelOf(name) : name}<span style={{ opacity: 0.5, fontSize: 8 }}>{count}</span>
           </div>
         )
       })}
@@ -1303,7 +1304,7 @@ export function PDFContent({ pdfTheme, sectionOrder, derived, pdfFilters, lang, 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 20 }}>
                 <div>
                   <div style={{ fontSize: 10, fontWeight: 600, color: c.textSec, marginBottom: 8 }}>{pt ? 'Ferramentas mais usadas' : 'Most used tools'}</div>
-                  <MiniTagCloud data={derived.toolCounts} color={c.green} c={c} />
+                  <MiniTagCloud data={derived.toolCounts} color={c.green} c={c} labelOf={name => toolDisplayName(name, lang === 'pt')} />
                 </div>
                 <div>
                   <div style={{ fontSize: 10, fontWeight: 600, color: c.textSec, marginBottom: 8 }}>{pt ? 'Linguagens' : 'Languages'}</div>

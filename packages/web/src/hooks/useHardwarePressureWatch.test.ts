@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { pressureWatchStep, ramUnderPressure } from './useHardwarePressureWatch'
 import { RAM_CRITICAL_PCT, RAM_WARN_PCT, type HardwarePressureInput } from '../lib/hardwarePressure'
+import { resolveNotification, type AppNotification } from '../lib/notifications'
 
 /**
  * useHardwarePressureWatch.test.ts — rail-loose-ends item 3 ("the hardware turns red" branch).
@@ -111,12 +112,32 @@ describe('pressureWatchStep — the notification fires ONCE, exactly on the cros
 
   test('the notification NAMES what it measured — never a generic sentence', () => {
     const step = pressureWatchStep(false, ramSnapshot(92), 'en')
-    expect(step.notify?.meta?.detail).toBe('RAM at 92%')
+    expect(step.notify?.meta).toEqual({ pressures: [{ resource: 'ram', pct: 92, level: 'critical' }] })
+    const n: AppNotification = { id: 'pressure', ts: 0, read: false, ...step.notify! }
+    expect(resolveNotification(n, 'en').message).toBe('RAM at 92%.')
   })
 
-  test('in Portuguese too, localized at the moment of the transition', () => {
+  test('stores the same raw facts in either language and translates when displayed', () => {
     const step = pressureWatchStep(false, ramSnapshot(92), 'pt')
-    expect(step.notify?.meta?.detail).toBe('memória RAM em 92%')
+    expect(step.notify).toEqual(pressureWatchStep(false, ramSnapshot(92), 'en').notify)
+    const n: AppNotification = JSON.parse(JSON.stringify({ id: 'pressure', ts: 0, read: false, ...step.notify! }))
+    expect(resolveNotification(n, 'pt').message).toBe('memória RAM em 92%.')
+    expect(resolveNotification(n, 'en').message).toBe('RAM at 92%.')
+  })
+
+  test('translates every resource in a stored sample and retains the legacy detail fallback', () => {
+    const sample = ramSnapshot(92)
+    sample.host.disk = { usedBytes: 95, totalBytes: 100, available: true }
+    sample.host.loadavg = [1.8]
+    sample.host.cpuCores = 1
+    const step = pressureWatchStep(false, sample, 'en')
+    const n: AppNotification = JSON.parse(JSON.stringify({ id: 'pressure', ts: 0, read: false, ...step.notify! }))
+    expect(resolveNotification(n, 'pt').message).toBe('CPU em carga 1.8× · disco em 95% · memória RAM em 92%.')
+    expect(resolveNotification(n, 'en').message).toBe('CPU at load 1.8× · disk at 95% · RAM at 92%.')
+    const legacy = { ...n, meta: { detail: 'RAM at 92%' } }
+    expect(resolveNotification(legacy, 'pt').message).toBe('RAM at 92%.')
+    // A merge with a legacy record must prefer the new raw sample over its stale sentence.
+    expect(resolveNotification({ ...n, meta: { ...legacy.meta, ...n.meta } }, 'pt').message).toContain('memória RAM')
   })
 
   test('below critical (only warn) never fires, even repeatedly', () => {

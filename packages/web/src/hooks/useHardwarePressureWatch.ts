@@ -25,7 +25,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useHardwareSnapshot } from '../components/HardwareModal'
 import {
-  anyCritical, pressureRecommendation, pressureTransition, resourcesPressure,
+  anyCritical, pressureTransition, resourcesPressure,
   type HardwarePressureInput,
 } from '../lib/hardwarePressure'
 import { pushNotification, type NotificationType } from '../lib/notifications'
@@ -67,8 +67,8 @@ export interface PressureWatchResult {
 /**
  * ONE POLL'S WORTH OF DECISION, taking the machine out of the picture entirely: given the LAST
  * known critical fact and this poll's own reading (or `null` — the machine could not be read this
- * time), decide the icon's colour and whether to notify. `resourcesPressure`/`anyCritical`/
- * `pressureTransition`/`pressureRecommendation` are `hardwarePressure.ts`'s own pure layer, already
+ * time), decide the icon's colour and whether to notify. `resourcesPressure`, `anyCritical` and
+ * `pressureTransition` are `hardwarePressure.ts`'s own pure layer, already
  * tested there — this is only their composition into one step, so a hook that DOES render (a real
  * browser, or a future jsdom pass) and this test suite can never read the arithmetic two different
  * ways.
@@ -76,23 +76,19 @@ export interface PressureWatchResult {
 export function pressureWatchStep(
   prevCritical: boolean | null,
   hardware: HardwarePressureInput | null,
-  lang: 'pt' | 'en',
+  _lang: 'pt' | 'en',
 ): PressureWatchResult {
   // No reading this poll — the same "nothing to check, nothing changes" the hook's own
   // `if (!hardware) return` already encoded: neither the remembered fact nor the icon moves.
   if (!hardware) return { prevCritical, critical: prevCritical ?? false, notify: null }
   const pressures = resourcesPressure(hardware)
   const next = anyCritical(pressures)
-  const detail = pressureTransition(prevCritical, next) ? pressureRecommendation(pressures, lang) : null
   const notify: NotificationPayload | null = pressureTransition(prevCritical, next)
     ? {
       type: 'warning',
       code: 'hardware.pressure',
-      // `detail` is already the fully-localized recommendation sentence (`pressureRecommendation`
-      // took `lang` itself) — carried as `meta` so the notification's own EN/PT copy interpolates
-      // it at render time like every other placeholder in `NOTIFICATION_TEXT`, never baked into a
-      // raw title/message that would freeze in whichever language was active at the moment.
-      ...(detail ? { meta: { detail } } : {}),
+      // The client computes these facts; wording belongs to the viewer's language at render time.
+      meta: { pressures },
     }
     : null
   return { prevCritical: next, critical: next, notify }
