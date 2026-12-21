@@ -139,6 +139,12 @@ nothing.
 
 ## Gates — the evidence each edge needs (checked by the host, never passed by the caller)
 
+Evidence HEAD and cleanliness come from the checkout resolved by `git rev-parse --show-toplevel`
+in the filed session's cwd. A linked worktree keeps its own HEAD and index; the session's
+`rootPath` identifies the main checkout and does not replace it. PR discovery reads that
+checkout's `origin` and passes its GitHub `owner/name` explicitly to `gh --repo` (and API paths).
+An explicitly declared release repository still takes precedence.
+
 | edge | gates / evidence |
 |---|---|
 | fila → executando | `predispatch` (staged session with prompt, harness, model, effort, account) + `vaga` (fresh plan_limits: 5 h < 85 %, week < 95 %; < 4 workers on the machine; the provider's top-tier cap; ≥ 3 GB free) |
