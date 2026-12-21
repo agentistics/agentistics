@@ -105,6 +105,26 @@ test.skipIf(process.platform !== 'linux' || !Bun.which('flock'))('a waiter takes
   }
 }, 15000)
 
+// flock cannot tell its own busy code (254) from a job that exits 254: "acquired" must come from inside the lock.
+for (const passFd of [false, true]) {
+  test.skipIf(process.platform !== 'linux' || !Bun.which('flock'))(`a job that itself exits 254 runs exactly once and the caller sees 254${passFd ? ' (--pass-fd)' : ''}`, async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'heavy-254-'))
+    const runs = join(dir, 'runs')
+    try {
+      const parent = Bun.spawn([process.execPath, '-e',
+        `import { runHeavy } from ${JSON.stringify(join(import.meta.dir, 'heavy-io.ts'))}; process.exit(await runHeavy([${passFd ? "'--pass-fd', '4', " : ''}'sh', '-c', 'echo x >> "$0"; exit 254', process.argv[1]], () => {}, process.argv[2], process.argv[3], { slots: 2 }))`,
+        runs, join(dir, 'state'), dir], { stdout: 'ignore', stderr: 'inherit', stdio: ['ignore', 'ignore', 'inherit', 'ignore', 'ignore'] })
+      const timer = setTimeout(() => parent.kill('SIGKILL'), 8000)
+      const code = await parent.exited
+      clearTimeout(timer)
+      expect(code).toBe(254)
+      expect((await Bun.file(runs).text()).trim().split('\n')).toEqual(['x'])
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  }, 15000)
+}
+
 test.skipIf(process.platform !== 'linux' || !Bun.which('flock'))('normal completion removes its queue files and every lifecycle handler', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'heavy-handlers-'))
   const events = ['exit', 'SIGTERM', 'SIGINT', 'SIGHUP'] as const

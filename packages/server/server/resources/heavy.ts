@@ -102,9 +102,19 @@ export const FLOCK_BUSY_CODE = 254
 export const HEAVY_BLOCK_WAIT_S = '0.5'
 
 /** The actual flock argv used by runHeavy, shared by quick probes and the blocking head. */
-export function heavyFlockArgs(attempt: { slot: number; blocking: boolean }, cmd: string[], lockDir = '/tmp'): string[] {
-  return [...(attempt.blocking ? ['-w', HEAVY_BLOCK_WAIT_S, '-E', String(FLOCK_BUSY_CODE)] : ['-n', '-E', String(FLOCK_BUSY_CODE)]), heavyLockPath(attempt.slot, lockDir), ...cmd]
+export function heavyFlockArgs(attempt: { slot: number; blocking: boolean }, cmd: string[], lockDir = '/tmp', token?: string): string[] {
+  // With a token the job is wrapped: the token is appended to the lock file INSIDE the lock, so "the slot was taken" never
+  // depends on the exit code (flock's own busy/timeout 254 is indistinguishable from a job that exits 254).
+  const lock = heavyLockPath(attempt.slot, lockDir)
+  const wrapped = token ? ['sh', '-c', HEAVY_MARK_SHELL, 'agentop-heavy-mark', lock, token, ...cmd] : cmd
+  return [...(attempt.blocking ? ['-w', HEAVY_BLOCK_WAIT_S, '-E', String(FLOCK_BUSY_CODE)] : ['-n', '-E', String(FLOCK_BUSY_CODE)]), lock, ...wrapped]
 }
+
+/**
+ * Runs under the lock: leave the attempt's token in the lock file (kept short: only the holder rewrites it), then become the
+ * job with its exit code untouched. The caller reads the token back instead of trusting an exit code.
+ */
+export const HEAVY_MARK_SHELL = '[ "$(wc -c < "$1")" -gt 4096 ] && : > "$1"\nprintf \'%s\\n\' "$2" >> "$1" || exit 1\nshift 2\nexec "$@"'
 
 /** Only the agentop head joins the kernel waiters after a quick pass over the allowed slots (a timed wait, then it loops). */
 export function heavyAttempts(position: number, slots: number): { slot: number; blocking: boolean }[] {
