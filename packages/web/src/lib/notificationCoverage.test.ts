@@ -61,6 +61,15 @@ const emitted = (): Set<string> => {
 }
 
 describe('notification coverage', () => {
+  it('client loading and recovered-audio codes have text in both languages', () => {
+    for (const code of ['loading.startup.running', 'loading.journal.running', 'loading.startup.done', 'loading.journal.done', 'voice.recovered']) {
+      for (const lang of ['pt', 'en'] as const) {
+        expect(NOTIFICATION_TEXT[code]?.[lang].title, code).toBeTruthy()
+        expect(NOTIFICATION_TEXT[code]?.[lang].message, code).toBeTruthy()
+      }
+    }
+  })
+
   it('plan codes do not ship unreachable notification copy', () => {
     for (const code of PLAN_CODES) {
       expect(emitted().has(code)).toBe(false)

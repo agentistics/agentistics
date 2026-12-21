@@ -1,60 +1,55 @@
-import type { StartupStripState } from './startupLoad'
-import type { JournalBackfillSummary } from './journalBackfill'
+import { startupStripText, type StartupStripState } from './startupLoad'
+import { journalBackfillText, type JournalBackfillSummary } from './journalBackfill'
 
 export interface LoadingNotification {
   type: 'info' | 'success' | 'warning'
-  title: string
-  message: string
+  code: string
   meta: Record<string, unknown>
 }
 
-export function startupLoadingNotification(s: StartupStripState, lang: 'pt' | 'en'): LoadingNotification | null {
-  const pt = lang === 'pt'
+/** Store facts, not the language active before the saved preferences arrive. */
+export function startupLoadingNotification(s: StartupStripState): LoadingNotification | null {
   if (!s.partial && !(s.deferredRepos && s.deferredRepos > 0)) return null
-  const pct = s.projects !== undefined && s.projects > 0 && s.projects < 1 ? ` — ${Math.floor(s.projects * 100)}%` : ''
-  const message = s.partial
-    ? s.partialReason === 'snapshot'
-      ? (pt ? `Mostrando os dados da última vez — atualizando${pct}…` : `Showing your data from last time — refreshing${pct}…`)
-      : (pt ? `Ainda carregando projetos, sessões e repositórios${pct}. Pode usar o app enquanto isso.` : `Still loading projects, sessions and repositories${pct}. You can use the app meanwhile.`)
-    : (() => {
-        const n = s.deferredRepos!
-        return pt
-          ? `${n} ${n === 1 ? 'repositório está' : 'repositórios estão'} demorando para responder; os números de git ${n === 1 ? 'dele aparecem' : 'deles aparecem'} quando ${n === 1 ? 'ele terminar' : 'terminarem'}.`
-          : `${n} ${n === 1 ? 'repository is' : 'repositories are'} slow to read; ${n === 1 ? 'its' : 'their'} git figures appear when ${n === 1 ? 'it finishes' : 'they finish'}.`
-      })()
   return {
     type: 'info',
-    title: pt ? 'Carregamento em andamento' : 'Loading in progress',
-    message,
-    meta: { notificationKey: 'loading.startup', loadingKind: 'startup', state: 'running' },
+    code: 'loading.startup.running',
+    meta: { ...s, notificationKey: 'loading.startup', loadingKind: 'startup', state: 'running' },
   }
 }
 
-export function journalLoadingNotification(b: JournalBackfillSummary | null | undefined, lang: 'pt' | 'en'): LoadingNotification | null {
+export function journalLoadingNotification(b: JournalBackfillSummary | null | undefined): LoadingNotification | null {
   if (!b) return null
-  const pt = lang === 'pt'
-  const n = b.written.toLocaleString(pt ? 'pt-BR' : 'en-US')
-  const where = b.harness ? ` · ${b.harness}${b.done !== null && b.total !== null ? ` ${b.done}/${b.total}` : ''}` : ''
-  const tail = pt ? ' — parte do histórico ainda pode estar faltando.' : ' — some history may still be missing.'
-  const message = pt
-    ? b.state === 'pending' ? `O histórico desta máquina será atualizado em segundo plano${tail}`
-      : b.state === 'paused' ? `Importação do histórico pausada: a máquina está sem memória folgada${where} · ${n} eventos${tail}`
-        : b.state === 'interrupted' ? `Importação do histórico interrompida${where} · ${n} eventos; ela continua no próximo início do servidor${tail}`
-          : b.state === 'failed' ? `A importação do histórico falhou.`
-            : b.state === 'done' ? 'A importação do histórico foi concluída.'
-              : `Atualizando o histórico desta máquina${where} · ${n} registros${tail}`
-    : b.state === 'pending' ? `This machine's history will be updated in the background${tail}`
-      : b.state === 'paused' ? `History import paused: the machine is short on memory${where} · ${n} events${tail}`
-        : b.state === 'interrupted' ? `History import interrupted${where} · ${n} events; it resumes on the next server start${tail}`
-          : b.state === 'failed' ? 'The history import failed.'
-            : b.state === 'done' ? 'The history import is complete.'
-              : `Updating this machine's history${where} · ${n} records${tail}`
+  if (b.state === 'done') return loadingDoneNotification('journal')
   return {
-    type: b.state === 'failed' ? 'warning' : b.state === 'done' ? 'success' : 'info',
-    title: pt ? 'Importação do histórico' : 'History import',
-    message,
-    meta: { notificationKey: 'loading.journal', loadingKind: 'journal', state: b.state },
+    type: b.state === 'failed' ? 'warning' : 'info',
+    code: 'loading.journal.running',
+    meta: { ...b, notificationKey: 'loading.journal', loadingKind: 'journal' },
   }
+}
+
+/** Dynamic progress copy, resolved from stored facts in the viewer's current language. */
+export function loadingNotificationDetail(code: string, meta: Record<string, unknown> | undefined, lang: 'pt' | 'en'): string | null {
+  if (code === 'loading.startup.running') {
+    return startupStripText({
+      partial: meta?.partial === true,
+      partialReason: meta?.partialReason === 'snapshot' ? 'snapshot' : 'quick',
+      projects: typeof meta?.projects === 'number' ? meta.projects : undefined,
+      deferredRepos: typeof meta?.deferredRepos === 'number' ? meta.deferredRepos : undefined,
+    }, lang)
+  }
+  if (code === 'loading.journal.running') {
+    // Notifications have no inline retry button, unlike the journal strip.
+    if (meta?.state === 'failed') return lang === 'pt' ? 'A importação do histórico falhou.' : 'The history import failed.'
+    const state = meta?.state
+    return journalBackfillText({
+      state: state === 'pending' || state === 'paused' || state === 'interrupted' ? state : 'running',
+      written: typeof meta?.written === 'number' ? meta.written : 0,
+      harness: typeof meta?.harness === 'string' ? meta.harness : null,
+      done: typeof meta?.done === 'number' ? meta.done : null,
+      total: typeof meta?.total === 'number' ? meta.total : null,
+    }, lang)
+  }
+  return null
 }
 
 /**

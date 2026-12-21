@@ -20,7 +20,8 @@ for (const width of [390, 1440]) for (const lang of ['pt', 'en'] as const) test(
     expect(highlights).not.toContain('-webkit-line-clamp')
     const tool = 'mcp__claude-in-chrome__javascript_tool'
     const tools = renderToStaticMarkup(<ToolMetricsPanel toolCounts={{ [tool]: 4 }} toolOutputTokens={{}} agentFileReads={{}} lang={lang} forcedMode="calls" />)
-    expect(tools).toContain(tool)
+    expect(tools).toContain(`title="${tool}"`)
+    expect(tools.replace(/<[^>]*>/g, '')).toContain('claude-in-chrome · Javascript tool')
     expect(tools).toContain('white-space:normal;overflow-wrap:anywhere')
     expect(tools).not.toContain('text-overflow:ellipsis')
   } finally { if (previous === undefined) delete root.window; else root.window = previous }

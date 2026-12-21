@@ -20,6 +20,13 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.267.7': {
+    features: [],
+    fixes: [
+      { pt: 'Avisos de carregamento, áudio recuperado e memória no idioma da interface.', en: 'Loading, recovered audio and memory notices follow the interface language.' },
+      { pt: 'Nomes legíveis das ferramentas nas Métricas.', en: 'Readable tool names in Metrics.' },
+    ],
+  },
   '2.267.6': {
     features: [],
     fixes: [

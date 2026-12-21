@@ -9,6 +9,15 @@
 
 import type { VoiceDraft } from './voiceStore'
 
+/** Restoring a draft can precede the saved language; translate only when the notice is read. */
+export function voiceRecoveredNotification(draft: Pick<VoiceDraft, 'durationMs' | 'sessionId'>) {
+  return {
+    type: 'info' as const,
+    code: 'voice.recovered',
+    meta: { localAction: true, id: draft.sessionId, durationMs: draft.durationMs },
+  }
+}
+
 export interface RecoveryRow {
   id: string
   conversationId?: string

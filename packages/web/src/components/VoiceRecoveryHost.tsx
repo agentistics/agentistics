@@ -9,7 +9,7 @@ import { useNavigate } from 'react-router-dom'
 import { ConfirmModal } from '../pages/settings/primitives'
 import { downloadVoiceDraft } from './chat/VoiceDrafts'
 import { voiceController, type VoiceController } from '../lib/voiceController'
-import { planRecovery, type RecoveryOffer, type RecoveryRow } from '../lib/voiceRecovery'
+import { planRecovery, voiceRecoveredNotification, type RecoveryOffer, type RecoveryRow } from '../lib/voiceRecovery'
 import { formatClock } from '../lib/voiceRecorder'
 import { scratchKey } from '../lib/sessionScratch'
 import { sessionPath } from '../lib/sessionRoute'
@@ -47,15 +47,8 @@ export function VoiceRecoveryHost({ lang, controller, rows = fleetRows }: {
     if (running.current) return
     running.current = true
     try {
-      const en = langRef.current === 'en'
       for (const d of await c.restore()) {
-        const clock = formatClock(d.durationMs)
-        pushLocalNotification({
-          type: 'info',
-          title: en ? `Recovered audio (${clock})` : `Áudio recuperado (${clock})`,
-          message: en ? 'It is kept as an unsent clip in its chat.' : 'Ele está guardado, sem enviar, na conversa dele.',
-          meta: { localAction: true, id: d.sessionId },
-        })
+        pushLocalNotification(voiceRecoveredNotification(d))
       }
       const active = c.getSnapshot().active
       const drafts = c.getSnapshot().drafts

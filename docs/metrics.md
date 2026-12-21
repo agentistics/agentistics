@@ -259,6 +259,12 @@ git -C <project_path> log --numstat --after="<start>" --before="<end>"
 
 ## Tool token attribution
 
+Tool names in the Home and Tools metrics panels, Home tool rankings (including the latest active
+day), session drilldowns, and PDF reports use the same localized labels as the chat. MCP labels
+retain the server (`server · tool label`). Raw names remain the aggregation keys and are available in tooltips;
+tools with the same display label still have separate counts. Agent instruction file names retain
+their original spelling.
+
 Output tokens are attributed to tools using a fair-split algorithm:
 
 ```
