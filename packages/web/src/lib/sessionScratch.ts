@@ -42,6 +42,7 @@ export interface CachedChat {
   liveText?: string
   liveReasoning?: string
   working?: boolean
+  commands?: import('@agentistics/engine-api').HarnessCommand[]
   /** ADAPTER.ESSENTIALS-B: what the assistant is formulating right now (a question card on its way). */
   composing?: 'question' | null
   turns: unknown[]

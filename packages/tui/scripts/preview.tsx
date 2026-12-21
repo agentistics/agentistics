@@ -352,7 +352,6 @@ function fakeStatus(opts: Options, apiUrl?: string): ControlStatus {
     // The parallel-sessions budget, so the width sweep exercises the header WITH it. A calm one:
     // the red case gives way later than this does, so a frame that fits this fits that too.
     memory: { used: 3, max: 17, red: false, percent: 62 },
-    archiveMode: 'consolidate',
     // The wizard's blocked row, stated whenever the fake container is up: it is the case the fold
     // exists for, and a preview that only ever drew three selectable modes would never show it.
     // `--group` arrives as a stored arrangement, exactly as a real machine's preferences would —
@@ -457,10 +456,7 @@ function fakeHost(opts: Options, apiUrl?: string): ControlHost {
     restart: act,
     stop: done,
     setMode: done,
-    // `null` is "already answered", so the preview only opens on the consent gate when asked to.
-    pendingArchiveMode: async () => (opts.pending ? 'consolidate' : null),
     upgrade: done,
-    setArchiveMode: done,
     enableBoot: done,
     disableBoot: done,
     setLang: async () => {},
@@ -550,7 +546,6 @@ const FAKE_BACKUP: ControlBackupStatus = {
     secretsCount: 5,
     layerSizes: { metrics: '3.4 MB', repos: null, archive: '12 MB', raw: '953 MB' },
     layerBytes: { metrics: 3_400_000, repos: null, archive: 12_000_000, raw: 953_000_000 },
-    archiveMode: 'consolidate',
     last: { at: new Date(Date.now() - 6 * 60 * 60_000).toISOString(), bytesLabel: '4.1 MB', skipped: 0 },
   },
   // A real mix: several PRESENT, several PRUNED by retention (neutral — expected after a week of

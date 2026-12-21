@@ -105,8 +105,6 @@ function rig(): Rig {
     stop: done,
     setMode: done,
     upgrade: done,
-    pendingArchiveMode: async () => null,
-    setArchiveMode: done,
     enableBoot: done,
     setLang: async () => {},
     setSessionView: async (view: Partial<SessionViewPrefs>) => { written.push(view) },

@@ -81,8 +81,6 @@ import {
 } from '../nav'
 import { Menu } from '../Menu'
 import { OutputView } from '../Output'
-import { ArchiveChoice } from '../ArchiveChoice'
-import { archiveGateOnOpen } from '../archive-gate'
 import { nextSessionPollMs } from '../session-poll'
 import { ConfirmPrompt, TextPrompt } from '../Prompt'
 import type { ControlStrings } from '../i18n'
@@ -109,7 +107,7 @@ import type { RunAction, TabChrome, TaskView } from '../ControlCenter'
  * `cockpit` is the three panes; every other variant is a question, and while one is up it OWNS the
  * detail region (or, when the layout has stacked, the whole body) and the keyboard. The cockpit
  * itself never renders a question inline: the flow is a state machine here, and the drawing of each
- * step is one `Menu` / `Prompt` / `ArchiveChoice` handed to `overlayFor` below.
+ * step is one `Menu` / `Prompt` handed to `overlayFor` below.
  *
  * That function is the seam. It is the only place that maps a `View` to something drawn, it returns
  * `{ title, node }` and nothing else, and every step's outcome comes back through the callbacks
@@ -120,13 +118,6 @@ type View =
   | { kind: 'cockpit' }
   /** A server already holds the port — stop it and take over, or leave it alone. */
   | { kind: 'kill'; option: StartOption }
-  /** `then` is why it was asked: the gate in front of a detached start still has a server to
-   *  start afterwards, while the config row was only ever changing a setting. */
-  /** `gate` marks the one nobody asked for: the question raised on OPEN, because a machine enabled
-   *  at boot never crosses the start path that used to be the only place it was asked. Only that
-   *  one may be skipped — see `archive-gate.ts`. */
-  /** `thenBoot` is the wizard's tail: after the consent, the wizard offers the boot unit. */
-  | { kind: 'archive'; suggested: ArchiveMode; then: StartOption | null; gate?: boolean; thenBoot?: ServiceId }
   /** `runtime` is the one that just started, when this came from a fresh start's boot question —
    *  `enableBoot` needs it to write the matching unit. Absent for the manual "enable boot" action
    *  row (offered while the service is down, with nothing running yet to name). */
@@ -288,29 +279,6 @@ export function Services({
 
   const back = useCallback(() => setView({ kind: 'cockpit' }), [])
 
-  /**
-   * The history question, asked on OPEN when it has never been answered.
-   *
-   * `pendingArchiveMode()` is the host's record, so a machine whose owner already chose is never
-   * asked again — including across restarts, which is the whole point. The ref is the second half of
-   * `archiveGateOnOpen`: a skip has to hold for the rest of this run, or declining would re-open the
-   * question on the next repaint and the skip would be a lie.
-   *
-   * It runs once, on mount, and only ever REPLACES the cockpit — never a question already up.
-   */
-  const archiveAsked = useRef(false)
-  useEffect(() => {
-    let alive = true
-    void (async () => {
-      const pending = await host.pendingArchiveMode().catch(() => null)
-      const gate = archiveGateOnOpen(pending, archiveAsked.current)
-      if (!alive || !gate.ask) return
-      archiveAsked.current = true
-      setView(v => (v.kind === 'cockpit' ? { kind: 'archive', suggested: gate.suggested, then: null, gate: true } : v))
-    })()
-    return () => { alive = false }
-  }, [host])
-
   // -------------------------------------------------------------------------
   // actions — every one of them a single host call, none of them decided here
   // -------------------------------------------------------------------------
@@ -338,36 +306,8 @@ export function Services({
     })
   }, [host, run])
 
-  /**
-   * The consent gate in front of a background start.
-   *
-   * `runStart()` has always asked it before starting a server, and a detached one is the path where
-   * it matters most: nothing later in the session will ask, so a machine started this way would run
-   * for weeks preserving nothing while the user believes they were never asked.
-   */
-  /**
-   * The consent gate at the END of the wizard — `ensureArchiveModeChosen()`'s rule, enforced by the
-   * host: `pendingArchiveMode()` answers `null` when there is nothing left to ask, and we move
-   * straight on rather than putting the same question in front of someone who already answered it.
-   *
-   * `thenBoot` is what follows it, when there is one: the wizard's last step offers to bring the
-   * machine back on boot. Carried through the view rather than held in a ref, so a question the user
-   * escapes out of takes its tail with it.
-   */
-  const askArchive = useCallback(async (thenBoot?: ServiceId) => {
-    const pending = await host.pendingArchiveMode().catch(() => null)
-    if (pending === null) {
-      return setView(thenBoot ? { kind: 'boot', service: thenBoot } : { kind: 'cockpit' })
-    }
-    setView({ kind: 'archive', suggested: pending, then: null, thenBoot })
-  }, [host])
-
-  const archiveThen = useCallback(async (option: StartOption) => {
-    if (!option.asksArchive) return startNow(option)
-    const pending = await host.pendingArchiveMode().catch(() => null)
-    if (pending === null) return startNow(option)
-    setView({ kind: 'archive', suggested: pending, then: option })
-  }, [host, startNow])
+  // There is no history question to put in front of a start any more: the metrics mode is fixed.
+  const archiveThen = useCallback(async (option: StartOption) => startNow(option), [startNow])
 
   /**
    * One start option, taken.
@@ -579,20 +519,6 @@ export function Services({
       },
     ]
     rows.push({
-      key: 'history',
-      label: s.historyLabel,
-      value: status?.archiveMode ?? s.archiveUnset,
-      short: status?.archiveMode ?? s.archiveUnset,
-      // Deliberately NOT `pendingArchiveMode()`: that answers `null` once the question has been
-      // settled, which is the right rule for the automatic gate and the wrong one for a user who
-      // has just asked to change the setting.
-      action: {
-        label: s.actHistory,
-        // `then: null` — this row was only ever changing a setting; nothing is waiting to start.
-        run: () => setView({ kind: 'archive', suggested: status?.archiveMode ?? 'consolidate', then: null }),
-      },
-    })
-    rows.push({
       key: 'language',
       label: s.languageLabel,
       value: s.languageValue,
@@ -666,10 +592,10 @@ export function Services({
    */
   const machine = useMemo(() => ({
     rows: [
-      { label: s.historyLabel, value: status?.archiveMode ?? s.archiveUnset },
+      { label: s.historyLabel, value: s.historyAlways },
       ...(status?.endpoint ? [{ label: s.endpointLabel, value: status.endpoint }] : []),
     ],
-  }), [s, status?.archiveMode, status?.endpoint])
+  }), [s, status?.endpoint])
 
   const detail = useMemo(
     () => (selected ? detailContent(selected, s, now, machine) : null),
@@ -1262,24 +1188,6 @@ export function Services({
           ),
         }
 
-      case 'archive':
-        return {
-          title: s.historyLabel,
-          node: (
-            <ArchiveChoice
-              strings={s}
-              suggested={view.suggested}
-              onPick={mode => onArchive(mode, view.then, view.thenBoot)}
-              onSkip={view.gate ? onArchiveSkip : undefined}
-              onCancel={view.gate ? onArchiveSkip : back}
-              width={body}
-              height={rows}
-              isActive={questionsLive}
-              origin={origin}
-            />
-          ),
-        }
-
       case 'boot':
         return {
           title: s.paneConfig,
@@ -1363,25 +1271,6 @@ export function Services({
     })
   }
 
-  /**
-   * The consent answered. What follows it is whatever raised it: a start that was waiting, the
-   * wizard's boot offer, or nothing at all.
-   */
-  function onArchive(mode: ArchiveMode, then: StartOption | null, thenBoot?: ServiceId) {
-    void run(() => host.setArchiveMode(mode)).then(() => {
-      if (then) return startNow(then)
-      if (thenBoot) return setView({ kind: 'boot', service: thenBoot })
-      return back()
-    })
-  }
-
-  /** Skipping the opening gate. It writes NOTHING — the setting stays unanswered on purpose — and
-   *  says so, because a question that vanishes silently reads as one that was answered. */
-  function onArchiveSkip() {
-    back()
-    void run(async () => ({ ok: true, message: s.archiveLaterMessage }))
-  }
-
   function onBoot(service: ServiceId, runtime: RuntimeId | undefined, yes: boolean) {
     if (!yes) return back()
     return void run(() => host.enableBoot(service, runtime)).then(back)
@@ -1405,8 +1294,7 @@ export function Services({
    */
   function onSetupMode(mode: TeamMode) {
     return void run(() => host.setMode('solo'), s.setupMode.solo).then(res => {
-      if (res.ok) void askArchive()
-      else back()
+      back()
     })
   }
 }

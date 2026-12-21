@@ -155,6 +155,14 @@ describe('streamHealthy (PERF.1: no interval reads while the push stream carries
 })
 
 describe('adapter chat signals', () => {
+  it('keeps the latest command list across ordinary states and clears an explicit empty list', async () => {
+    const { applyChatSignal } = await import('./chatFeed')
+    const commands = [{ name: 'review', description: 'Review changes' }]
+    const announced = applyChatSignal({ turns: [] }, 'state', { working: false, commands })
+    expect(announced.commands).toEqual(commands)
+    expect(applyChatSignal(announced, 'state', { working: true }).commands).toEqual(commands)
+    expect(applyChatSignal(announced, 'state', { working: false, commands: [] }).commands).toEqual([])
+  })
   it('replaces structured partial text and retires it at turn end', async () => {
     const { applyChatSignal } = await import('./chatFeed')
     const held = { turns: [], source: 'adapter' as const, live: true }
