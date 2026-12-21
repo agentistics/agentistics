@@ -20,6 +20,13 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.267.9': {
+    features: [],
+    fixes: [
+      { pt: 'Trabalhos pesados entram na primeira vaga livre.', en: 'Heavy jobs take the first free slot.' },
+      { pt: 'Evidências de entrega olham o repositório certo da sessão.', en: "Delivery evidence reads the session's own repository." },
+    ],
+  },
   '2.267.8': {
     features: [],
     fixes: [
