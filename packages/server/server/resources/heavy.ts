@@ -93,12 +93,20 @@ export function queuePosition(waiters: HeavyWaiter[], pid: number, alive: (pid: 
 /** The exit code `flock -n -E <code>` returns when the slot is busy. Chosen high and unusual. */
 export const FLOCK_BUSY_CODE = 254
 
+/**
+ * How long the head's blocking attempt on slot zero waits before it gives the other slots another look.
+ * A wait with no end pinned the head to slot zero for good: with every slot busy it joined the kernel queue
+ * of slot 0 only, so a slot 1 that emptied meanwhile stayed idle while the head kept waiting (Cloud saw two
+ * runs wait 18 minutes behind slot 0 with slot 1 empty). The bound is what lets it take the FIRST slot to free.
+ */
+export const HEAVY_BLOCK_WAIT_S = '0.5'
+
 /** The actual flock argv used by runHeavy, shared by quick probes and the blocking head. */
 export function heavyFlockArgs(attempt: { slot: number; blocking: boolean }, cmd: string[], lockDir = '/tmp'): string[] {
-  return [...(attempt.blocking ? [] : ['-n', '-E', String(FLOCK_BUSY_CODE)]), heavyLockPath(attempt.slot, lockDir), ...cmd]
+  return [...(attempt.blocking ? ['-w', HEAVY_BLOCK_WAIT_S, '-E', String(FLOCK_BUSY_CODE)] : ['-n', '-E', String(FLOCK_BUSY_CODE)]), heavyLockPath(attempt.slot, lockDir), ...cmd]
 }
 
-/** Only the agentop head joins the kernel waiters after a quick pass over the allowed slots. */
+/** Only the agentop head joins the kernel waiters after a quick pass over the allowed slots (a timed wait, then it loops). */
 export function heavyAttempts(position: number, slots: number): { slot: number; blocking: boolean }[] {
   if (position !== 1) return []
   return [...Array.from({ length: slots }, (_, slot) => ({ slot, blocking: false })), { slot: 0, blocking: true }]

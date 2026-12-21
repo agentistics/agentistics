@@ -16,7 +16,7 @@ import { writeFileSynced } from '../durable-file'
 import { mkdir, readdir, readFile, readlink, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { AGENTISTICS_DATA_DIR } from '../config'
-import { FLOCK_BUSY_CODE, flockHolders, heavyAttempts, heavyFlockArgs, heavyWaitLine, heavyLockPath, heavySlots, heavyTreePids, mergeHeavyJobs, parseFlockArgv, queuePosition, type HeavyRunning, type HeavyWaiter } from './heavy'
+import { FLOCK_BUSY_CODE, HEAVY_BLOCK_WAIT_S, flockHolders, heavyAttempts, heavyFlockArgs, heavyWaitLine, heavyLockPath, heavySlots, heavyTreePids, mergeHeavyJobs, parseFlockArgv, queuePosition, type HeavyRunning, type HeavyWaiter } from './heavy'
 import { stat } from 'node:fs/promises'
 import { pidAlive, readProcTable, type ProcStatRow } from './proc-read'
 import { parseMeminfo } from '../sessions/memory-budget'
@@ -24,6 +24,8 @@ import { parseMeminfo } from '../sessions/memory-budget'
 export const HEAVY_DIR = join(AGENTISTICS_DATA_DIR, 'heavy')
 /** How long a `--term-grace` job has to clean up after TERM before the group is killed. */
 export const TERM_GRACE_MS = 30_000
+/** How long a read of the machine state is reused by the head's laps. */
+const STATE_REFRESH_MS = 2000
 
 // Exec keeps flock's PID (and therefore queue accounting). The detached group also contains this
 // watchdog and the wrapped command. Reparenting means the owner died without running its handlers; the
@@ -54,13 +56,13 @@ exec "$@"
 /**
  * D·R1.1 M2: with `--pass-fd`, `flock <file> <cmd>` would keep the passed descriptors open in its waiting parent for the whole job.
  * This shell takes the same slot on a descriptor of its own (3), starts the job without it, then closes ITS copies of the passed
- * descriptors and waits; the lock lives as long as this shell holds 3. Args: lock file, blocking (1/0), busy code, passed fds, job.
+ * descriptors and waits; the lock lives as long as this shell holds 3. Args: lock file, wait seconds (0 = do not wait), busy code, passed fds, job.
  */
 export const PASS_FD_LOCK_SHELL = `
 lock=$1; block=$2; busy=$3; fds=$4
 shift 4
 exec 3<>"$lock" || exit 1
-if [ "$block" = 1 ]; then flock 3 || exit 1; else flock -n -E "$busy" 3 || exit $?; fi
+if [ "$block" != 0 ]; then flock -w "$block" -E "$busy" 3 || exit $?; else flock -n -E "$busy" 3 || exit $?; fi
 "$@" 3<&- &
 p=$!
 for f in $fds; do case "$f" in [4-9]) eval "exec $f<&-";; esac; done
@@ -203,7 +205,7 @@ export async function readHeavyState(dir = HEAVY_DIR, lockDir = '/tmp'): Promise
  * `agentop heavy [--] <cmd…>` — run one heavy job through the slot. Returns the command's exit code.
  * `say` prints the queue state to stderr (stdout belongs to the command).
  */
-export async function runHeavy(argv: string[], say: (line: string) => void, dir = HEAVY_DIR, lockDir = '/tmp'): Promise<number> {
+export async function runHeavy(argv: string[], say: (line: string) => void, dir = HEAVY_DIR, lockDir = '/tmp', opts: { slots?: number } = {}): Promise<number> {
   // `--pass-fd n` (4-9): descriptors `agentop run --pass-fd` wants the command to inherit; a spawn drops every one it does not name.
   let rest = argv
   const passFds: number[] = []
@@ -272,16 +274,23 @@ export async function runHeavy(argv: string[], say: (line: string) => void, dir 
     const key = JSON.stringify([position, of, state.slots, state.running.map(r => [r.pid, r.manual]), state.waiting.filter(w => w.manual).length])
     if (key !== lastLine) { lastLine = key; say(heavyWaitLine(state, position, of)) }
   }
+  let state: HeavyState | undefined
+  let stateAt = 0
   try {
     for (;;) {
-      const state = slotted ? await readHeavyState(dir, lockDir) : undefined
+      // The head laps every HEAVY_BLOCK_WAIT_S; the full /proc read is reused for STATE_REFRESH_MS so the lap stays cheap.
+      if (slotted && (!state || Date.now() - stateAt >= STATE_REFRESH_MS)) {
+        state = await readHeavyState(dir, lockDir)
+        if (opts.slots !== undefined) state.slots = opts.slots
+        stateAt = Date.now()
+      }
       const { position } = state ? queuePosition(state.waiting, process.pid, pidAlive) : { position: 1 }
       const attempts = state ? heavyAttempts(position, state.slots) : [{ slot: 0, blocking: false }]
       for (const { slot, blocking } of attempts) {
         if (blocking && state) reportWaiting(state)
         // One spawn site for both paths: the slotted argv wraps the job in setsid + the parent watchdog + flock.
         const locked = passFds.length
-          ? ['sh', '-c', PASS_FD_LOCK_SHELL, 'agentop-heavy-lock', heavyLockPath(slot, lockDir), blocking ? '1' : '0', String(FLOCK_BUSY_CODE), passFds.join(' '), ...job]
+          ? ['sh', '-c', PASS_FD_LOCK_SHELL, 'agentop-heavy-lock', heavyLockPath(slot, lockDir), blocking ? HEAVY_BLOCK_WAIT_S : '0', String(FLOCK_BUSY_CODE), passFds.join(' '), ...job]
           : [flock!, ...heavyFlockArgs({ slot, blocking }, job, lockDir)]
         const cmd = slotted ? [setsid!, 'sh', '-c', PARENT_WATCHDOG, 'agentop-heavy-watch', String(process.pid), waitFile, runFile, ...locked] : job
         const child = activeChild = Bun.spawn(cmd, { stdio: stdio as ['inherit', 'inherit', 'inherit'] })
@@ -310,13 +319,15 @@ export async function runHeavy(argv: string[], say: (line: string) => void, dir 
         activeChild = undefined
         // A cancel's own cleanup is async; exiting here first would leave the queue files behind.
         if (signalExit !== undefined) { await cleanup(); process.exit(signalExit) }
-        if (!slotted || blocking || code !== FLOCK_BUSY_CODE) return code
-        // Busy: back in the queue at the same place, and the next slot is tried.
+        if (!slotted || code !== FLOCK_BUSY_CODE) return code
+        // Busy (or the timed wait on slot zero ran out): back in the queue at the same place, and the next slot is tried.
+        delete me.flockPid
         await unlink(runFile).catch(() => {})
         await writeFile(waitFile, JSON.stringify(me))
       }
       if (state) reportWaiting(state)
-      await Bun.sleep(2000)
+      // The head's timed wait already spent HEAVY_BLOCK_WAIT_S; only a waiter with nothing to try sleeps.
+      if (attempts.length === 0 || !slotted) await Bun.sleep(2000)
     }
   } finally {
     await cleanup()
