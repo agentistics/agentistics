@@ -277,6 +277,15 @@ export const NOTIFICATION_TEXT: Record<string, { pt: Localized; en: Localized }>
     pt: { title: 'Quadro ocupado', message: 'Outro processo do agentistics está gravando o quadro agora. Tente de novo em instantes.' },
     en: { title: 'Board busy', message: 'Another agentistics process is writing the board right now. Try again in a moment.' },
   },
+  // E-PUB-1 — the edge runtime's refusals (`runtime-profile.ts`).
+  harness_out_of_scope: {
+    pt: { title: 'Assistente não disponível', message: 'Este servidor não inicia esse assistente: só os do perfil de execução dele.' },
+    en: { title: 'Assistant not available', message: 'This server does not start that assistant: only the ones its runtime profile serves.' },
+  },
+  service_disabled: {
+    pt: { title: 'Recurso desligado neste servidor', message: 'O perfil de execução deste servidor não oferece este recurso.' },
+    en: { title: 'Feature off on this server', message: 'This server\'s runtime profile does not offer this feature.' },
+  },
   no_such_evidence: {
     pt: { title: 'Evidência não encontrada', message: 'Não há essa evidência nesta peça.' },
     en: { title: 'Evidence not found', message: 'There is no such evidence on this piece.' },
@@ -317,7 +326,15 @@ export const NOTIFICATION_TEXT: Record<string, { pt: Localized; en: Localized }>
     pt: { title: 'Há espaço para liberar', message: '{count} item(ns) concluído(s) ou parado(s) podem ser removido(s). Veja o que dá para limpar.' },
     en: { title: 'You can free some space', message: '{count} completed or idle item(s) can be removed. See what can be cleaned.' },
   },
-  'clean.started': { pt: { title: 'Limpeza em andamento', message: 'Verificando novamente antes de remover. Nada em andamento será tocado.' }, en: { title: 'Cleanup started', message: 'Checking again before removal. Nothing in progress will be touched.' } },
+  'clean.disk-low': {
+    pt: { title: 'Pouco espaço em disco', message: '{free} livres (limite {floor}). A limpeza segura pode liberar {freed} ({count} item(ns)). Veja a lista e confirme o que deseja limpar.' },
+    en: { title: 'Disk space is low', message: '{free} free (floor {floor}). A safe cleanup can free {freed} ({count} item(s)). See the list and confirm what to clean.' },
+  },
+  'clean.disk-low-wsl': {
+    pt: { title: 'Pouco espaço em disco', message: '{free} livres (limite {floor}). A limpeza segura pode liberar {freed} ({count} item(ns)). No WSL, o espaço só volta para o Windows com o VHD esparso ligado ou depois de compactar o disco virtual.' },
+    en: { title: 'Disk space is low', message: '{free} free (floor {floor}). A safe cleanup can free {freed} ({count} item(s)). On WSL the space returns to Windows only with sparse VHD on, or after compacting the virtual disk.' },
+  },
+  'clean.started':{ pt: { title: 'Limpeza em andamento', message: 'Verificando novamente antes de remover. Nada em andamento será tocado.' }, en: { title: 'Cleanup started', message: 'Checking again before removal. Nothing in progress will be touched.' } },
   'clean.failed': { pt: { title: 'Não foi possível iniciar a limpeza', message: 'Tente novamente.' }, en: { title: 'Cleanup could not start', message: 'Try again.' } },
   'clean.done': { pt: { title: 'Limpeza concluída', message: '{freed} liberados. {worktrees} worktree(s) e {nodeModules} pasta(s) de dependências removidos.' }, en: { title: 'Cleanup complete', message: '{freed} freed. Removed {worktrees} worktree(s) and {nodeModules} dependency folder(s).' } },
   'clean.partial': { pt: { title: 'Limpeza concluída com itens mantidos', message: '{freed} liberados. {skipped} item(ns) foram mantidos por segurança; {errors} erro(s).' }, en: { title: 'Cleanup finished with items kept', message: '{freed} freed. {skipped} item(s) were kept for safety; {errors} error(s).' } },
