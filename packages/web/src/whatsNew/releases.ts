@@ -20,6 +20,12 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.267.10': {
+    features: [],
+    fixes: [
+      { pt: 'Fila de trabalhos pesados mais robusta e testável em ambiente isolado.', en: 'Sturdier heavy-job queue that can be tested in isolation.' },
+    ],
+  },
   '2.267.9': {
     features: [],
     fixes: [

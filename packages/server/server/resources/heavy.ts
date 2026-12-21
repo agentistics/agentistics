@@ -25,8 +25,25 @@ export const HEAVY_FLOOR_BYTES = 2 * GB
 /** More slots than this is never useful on a laptop, whatever the arithmetic says. */
 export const MAX_HEAVY_SLOTS = 4
 
+/**
+ * Where the slot lock files live — `AGENTISTICS_HEAVY_LOCK_DIR` when set (an isolated run can queue on its own private slots
+ * instead of taking the real ones), otherwise `/tmp`, unchanged. Read on every call: every caller that computes a lock path goes
+ * through `heavyLockPath`, so none of them can keep a stale or hardcoded copy.
+ */
+export const HEAVY_LOCK_DIR_ENV = 'AGENTISTICS_HEAVY_LOCK_DIR'
+export function heavyLockDir(env: Record<string, string | undefined> = process.env): string {
+  const dir = env[HEAVY_LOCK_DIR_ENV]?.trim()
+  return dir ? dir.replace(/\/+$/, '') || '/' : '/tmp'
+}
+
+/** A relative override would resolve against each process's own cwd (reader and runner could disagree): refused in words, or null when fine. */
+export function heavyLockDirRefusal(env: Record<string, string | undefined> = process.env): string | null {
+  const dir = env[HEAVY_LOCK_DIR_ENV]?.trim()
+  return dir && !dir.startsWith('/') ? `${HEAVY_LOCK_DIR_ENV} must be an absolute path (got "${dir}").` : null
+}
+
 /** Slot 0 is the lock sessions already use by hand; the rest are numbered beside it. */
-export function heavyLockPath(slot: number, dir = '/tmp'): string {
+export function heavyLockPath(slot: number, dir = heavyLockDir()): string {
   return slot === 0 ? `${dir}/agentistics-heavy.lock` : `${dir}/agentistics-heavy.${slot}.lock`
 }
 
@@ -102,19 +119,25 @@ export const FLOCK_BUSY_CODE = 254
 export const HEAVY_BLOCK_WAIT_S = '0.5'
 
 /** The actual flock argv used by runHeavy, shared by quick probes and the blocking head. */
-export function heavyFlockArgs(attempt: { slot: number; blocking: boolean }, cmd: string[], lockDir = '/tmp', token?: string): string[] {
-  // With a token the job is wrapped: the token is appended to the lock file INSIDE the lock, so "the slot was taken" never
+export function heavyFlockArgs(attempt: { slot: number; blocking: boolean }, cmd: string[], lockDir = heavyLockDir(), marker?: string): string[] {
+  // With a marker the job is wrapped: the attempt's own marker file is created INSIDE the lock, so "the slot was taken" never
   // depends on the exit code (flock's own busy/timeout 254 is indistinguishable from a job that exits 254).
   const lock = heavyLockPath(attempt.slot, lockDir)
-  const wrapped = token ? ['sh', '-c', HEAVY_MARK_SHELL, 'agentop-heavy-mark', lock, token, ...cmd] : cmd
+  const wrapped = marker ? ['sh', '-c', HEAVY_MARK_SHELL, 'agentop-heavy-mark', marker, ...cmd] : cmd
   return [...(attempt.blocking ? ['-w', HEAVY_BLOCK_WAIT_S, '-E', String(FLOCK_BUSY_CODE)] : ['-n', '-E', String(FLOCK_BUSY_CODE)]), lock, ...wrapped]
 }
 
 /**
- * Runs under the lock: leave the attempt's token in the lock file (kept short: only the holder rewrites it), then become the
- * job with its exit code untouched. The caller reads the token back instead of trusting an exit code.
+ * Runs under the lock: create the attempt's own marker file (a path nobody else writes, truncates or reuses — the lock file is
+ * SHARED, and the next holder truncates it), then become the job with its exit code untouched. The caller looks for the marker
+ * instead of trusting an exit code, and removes it.
  */
-export const HEAVY_MARK_SHELL = '[ "$(wc -c < "$1")" -gt 4096 ] && : > "$1"\nprintf \'%s\\n\' "$2" >> "$1" || exit 1\nshift 2\nexec "$@"'
+export const HEAVY_MARK_SHELL = 'mkdir -p -m 700 -- "${1%/*}" && : > "$1" || exit 1\nshift\nexec "$@"'
+
+/** Where one attempt's marker lives: its own file in the heavy state directory, named by the attempt's token. */
+export function heavyMarkerPath(stateDir: string, token: string): string {
+  return `${stateDir}/acquired/${token}`
+}
 
 /** Only the agentop head joins the kernel waiters after a quick pass over the allowed slots (a timed wait, then it loops). */
 export function heavyAttempts(position: number, slots: number): { slot: number; blocking: boolean }[] {

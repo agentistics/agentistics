@@ -10,7 +10,7 @@ import { applySeed, buildSeed, ensureNoStructured, heavyLockFds, SEED_ALLOW } fr
 import { blockedPorts, containmentRoots, createCtlDir, netnsHardening, hostAddresses, forwardPorts, netnsArgv, netnsNotice, pathId, planContainment, pollHostAddresses, probeNetns, removeCtlDir, repoCarveOuts, startSlirp, stopSlirp, homeOf, submountsUnder, toolchainBinds, TOOLCHAIN_ROOTS, PASS_FD_MIN, PASS_FD_MAX, SETUP_STATUS_FD, type ContainBind, type HiddenRoot, type NetnsDecision, type ArtifactMounts, type RoBind } from './run-netns'
 import { insideHeavyLock, runMinAvailableBytes, runWaitMaxMs, shouldAnnounceWait, shouldWaitForMemory, shouldWrapHeavy } from './resources/mem-guard'
 import { scopeStatsLine, watchScope, type ScopeIo } from './run-scope-stats'
-import { heavyLockPath, MAX_HEAVY_SLOTS } from './resources/heavy'
+import { heavyLockDir, heavyLockDirRefusal, heavyLockPath, HEAVY_LOCK_DIR_ENV, MAX_HEAVY_SLOTS } from './resources/heavy'
 import { featureOn } from '@agentistics/core'
 
 /** The run's DEFAULT memory cap (systemd `MemoryMax`); `--memory-max` picks another between 256M and 2G. */
@@ -275,6 +275,7 @@ export const THROWAWAY_ENV_KEEP: Readonly<Record<string, string>> = {
  */
 export const THROWAWAY_ENV_ALLOW: Readonly<Record<string, string>> = {
   AGENTISTICS_HEAVY_JOB: 'the machine heavy-lock marker; a nested agentop heavy/run must not take the lock again',
+  [HEAVY_LOCK_DIR_ENV]: 'where the heavy slot locks live; the inner `agentop heavy` must queue on the SAME directory the launcher bound (a name the run drops would silently run with no queue); a path, no behaviour switch',
   AGENTISTICS_RUN_TMP_TAG: 'test seam that names the run tmp dir; touches nothing real',
   AGENTISTICS_RUN_NO_WAIT: 'run memory-guard knob; only shortens the launcher wait',
   AGENTISTICS_RUN_MIN_AVAILABLE_MB: 'run memory-guard knob; a threshold, no behaviour switch',
@@ -955,10 +956,11 @@ export type OwnerContainment = { contain: HiddenRoot[]; readOnlyOutside: string[
  * real slots. A slot file nobody has created yet is not created here (the runner adds no writer): a nested `agentop heavy` that picks such
  * a slot locks a private copy, which is stated in the help.
  */
-function heavyLockBinds(): ContainBind[] {
+export function heavyLockBinds(env: Record<string, string | undefined> = process.env): ContainBind[] {
+  const dir = heavyLockDir(env)
   const out: ContainBind[] = []
   for (let slot = 0; slot < MAX_HEAVY_SLOTS; slot++) {
-    const p = heavyLockPath(slot)
+    const p = heavyLockPath(slot, dir)
     try {
       const st = lstatSync(p)
       if (st.isFile() && st.uid === process.getuid?.()) out.push({ path: p, mode: 'rw', kind: 'file', id: pathId(p) })
@@ -1022,6 +1024,8 @@ export function ownerContainment(i: OwnerContainmentInput): OwnerContainment {
 }
 
 async function startRun(options: RunOptions, deps: RunDeps = {}): Promise<number> {
+  const lockRefusal = heavyLockDirRefusal(process.env)
+  if (lockRefusal) { console.error(`agentop run: ${lockRefusal}`); return 2 }
   const plan = planRun(options, deps)
   const serveBuildNoticeResult = options.serve ? serveBuildNotice(options.cwd, options.command) : null
   if (options.serve) {
