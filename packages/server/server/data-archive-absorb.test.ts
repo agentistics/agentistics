@@ -6,6 +6,8 @@ import { PREFERENCES_FILE, readPreferences, writePreferences, migrateArchiveMode
 import { SESSION_META_DIR, ARCHIVE_SESSION_META_DIR } from './config'
 import { loadConsolidated, clearConsolidateMemo } from './consolidate'
 import { isUnconfigured } from './cli-start'
+import { sseClients } from './sse'
+import { settleBuilds } from './data'
 
 const reset = () => rmSync(PREFERENCES_FILE, { force: true })
 
@@ -146,4 +148,47 @@ describe('R3 — the absorbing build starts WITH the mirror, whatever was alread
     expect((await readPreferences()).archiveMirror).toBe('pending')
     cleanup(); reset()
   }, 60_000)
+})
+
+describe('R4 — clients are told, and the wait for other builds has a ceiling', () => {
+  test('(a) after absorbing, a subscribed SSE client receives the change notice', async () => {
+    reset()
+    await writePreferences({ archiveMode: 'full' })
+    await migrateArchiveMode()
+    const got: string[] = []
+    const ctrl = { enqueue: (b: Uint8Array) => { got.push(new TextDecoder().decode(b)) } } as unknown as Parameters<typeof sseClients.add>[0]
+    sseClients.add(ctrl)
+    try {
+      expect(await absorbArchiveMirrorOnce(async () => { await rebuildNow(); return peekApiResponse() })).toBe('failed')
+      expect(got.length).toBe(0) // a failed absorption announces nothing
+      await migrateArchiveMode()
+      expect(await absorbArchiveMirrorOnce()).toBe('absorbed')
+      expect(got.some(c => c.includes('event: change'))).toBe(true)
+    } finally { sseClients.delete(ctrl); reset() }
+  }, 60_000)
+
+  test('(b) builds that follow each other without a gap do not hold the settle past the ceiling', async () => {
+    let t = 0
+    const warns: string[] = []
+    const orig = console.warn
+    console.warn = (...a: unknown[]) => { warns.push(a.join(' ')) }
+    try {
+      const r = await settleBuilds({
+        maxMs: 30_000,
+        now: () => t,
+        // every look finds yet another build, and the clock moves 10 s per look
+        pending: () => { t += 10_000; return { promises: [Promise.resolve()], revalidating: false } },
+        sleep: async () => undefined,
+      })
+      expect(r.timedOut).toBe(true)
+      expect(r.waitedMs).toBe(30_000)
+    } finally { console.warn = orig }
+    expect(warns.length).toBe(1)
+    expect(warns[0]).toContain('30000 ms')
+  })
+
+  test('(c) when nothing is running the settle returns at once', async () => {
+    const r = await settleBuilds({ pending: () => ({ promises: [], revalidating: false }) })
+    expect(r.timedOut).toBe(false)
+  })
 })

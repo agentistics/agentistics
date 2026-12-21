@@ -562,17 +562,46 @@ export function peekApiResponse(): Promise<ApiResponse | null> {
 /** Results of builds that really read the retired raw mirror (set by the core, after its reads). */
 const MIRROR_READ = new WeakSet<object>()
 
-/** Wait until no build is running or scheduled: a build already in flight started WITHOUT the mirror. */
-async function settleBuilds(): Promise<void> {
+/** Ceiling on how long the absorption waits for other builds: builds that keep following each other
+ *  without a gap must not hold it forever (its OWN build, with the mirror, is what guarantees the result). */
+export const SETTLE_MAX_MS = 30_000
+
+interface SettleSeams {
+  maxMs?: number
+  now?: () => number
+  /** What is running or scheduled right now. Defaults to the module's own build state. */
+  pending?: () => { promises: Promise<unknown>[]; revalidating: boolean }
+  sleep?: (ms: number) => Promise<void>
+}
+
+/** Wait until no build is running or scheduled (a build already in flight started WITHOUT the mirror),
+ *  but never longer than `maxMs`: on timeout it warns how long it waited and returns. */
+export async function settleBuilds(seams: SettleSeams = {}): Promise<{ waitedMs: number; timedOut: boolean }> {
+  const maxMs = seams.maxMs ?? SETTLE_MAX_MS
+  const now = seams.now ?? Date.now
+  const sleep = seams.sleep ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)))
+  const pendingNow = seams.pending ?? (() => {
+    const promises: Promise<unknown>[] = []
+    if (_inflight) promises.push(_inflight.done)
+    if (_status === 'computing' && _promise) promises.push(_promise)
+    if (_onDemand) promises.push(_onDemand)
+    return { promises, revalidating: _revalidating }
+  })
+  const start = now()
   for (let i = 0; i < 1000; i++) {
-    const pending: Promise<unknown>[] = []
-    if (_inflight) pending.push(_inflight.done)
-    if (_status === 'computing' && _promise) pending.push(_promise)
-    if (_onDemand) pending.push(_onDemand)
-    if (pending.length === 0 && !_revalidating) return
-    if (pending.length === 0) await new Promise(r => setTimeout(r, 50))
-    else await Promise.allSettled(pending)
+    const { promises, revalidating } = pendingNow()
+    if (promises.length === 0 && !revalidating) return { waitedMs: now() - start, timedOut: false }
+    if (now() - start >= maxMs) {
+      const waitedMs = now() - start
+      console.warn(`[archive] gave up waiting for running builds after ${waitedMs} ms; absorbing with its own build`)
+      return { waitedMs, timedOut: true }
+    }
+    if (promises.length === 0) await sleep(50)
+    else await Promise.allSettled(promises)
   }
+  const waitedMs = now() - start
+  console.warn(`[archive] gave up waiting for running builds after ${waitedMs} ms (turn limit); absorbing with its own build`)
+  return { waitedMs, timedOut: true }
 }
 
 /**
@@ -586,10 +615,11 @@ async function settleBuilds(): Promise<void> {
  */
 export async function absorbArchiveMirrorOnce(
   build: () => Promise<unknown> = () => _buildApiResponseCore(() => {}, true),
+  seams: { settle?: SettleSeams; notify?: () => void } = {},
 ): Promise<'absorbed' | 'skipped' | 'failed'> {
   if (!(await archiveMirrorPending())) return 'skipped'
   try {
-    await settleBuilds()
+    await settleBuilds(seams.settle)
     const result = await build()
     if (!result || typeof result !== 'object' || !MIRROR_READ.has(result)) {
       console.warn('[archive] mirror absorption build did not read the mirror, will retry next boot')
@@ -603,6 +633,11 @@ export async function absorbArchiveMirrorOnce(
     invalidateCache()
   }
   await markArchiveMirrorAbsorbed()
+  // Clients hold the reduced history until something changes: tell them the store grew.
+  try {
+    if (seams.notify) seams.notify()
+    else await (await import('./sse')).notifySseClients()
+  } catch { /* the store is already written; clients recover at their next poll */ }
   return 'absorbed'
 }
 
