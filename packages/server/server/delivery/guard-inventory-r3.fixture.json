@@ -1004,7 +1004,10 @@
       "ident:AGENTISTICS_DATA_DIR",
       "ident:AGENTISTICS_DATA_DIR",
       "ident:AGENTISTICS_DATA_DIR",
-      "ident:AGENTISTICS_DATA_DIR"
+      "ident:AGENTISTICS_DATA_DIR",
+      "ident:AGENTISTICS_DATA_DIR",
+      "ident:TASKS_FILE",
+      "ident:TASKS_FILE"
     ],
     "server/server/live-sessions.ts": [
       "ident:AGENTISTICS_DATA_DIR",
