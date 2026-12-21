@@ -93,12 +93,30 @@ export function queuePosition(waiters: HeavyWaiter[], pid: number, alive: (pid: 
 /** The exit code `flock -n -E <code>` returns when the slot is busy. Chosen high and unusual. */
 export const FLOCK_BUSY_CODE = 254
 
+/**
+ * How long the head's blocking attempt on slot zero waits before it gives the other slots another look.
+ * A wait with no end pinned the head to slot zero for good: with every slot busy it joined the kernel queue
+ * of slot 0 only, so a slot 1 that emptied meanwhile stayed idle while the head kept waiting (Cloud saw two
+ * runs wait 18 minutes behind slot 0 with slot 1 empty). The bound is what lets it take the FIRST slot to free.
+ */
+export const HEAVY_BLOCK_WAIT_S = '0.5'
+
 /** The actual flock argv used by runHeavy, shared by quick probes and the blocking head. */
-export function heavyFlockArgs(attempt: { slot: number; blocking: boolean }, cmd: string[], lockDir = '/tmp'): string[] {
-  return [...(attempt.blocking ? [] : ['-n', '-E', String(FLOCK_BUSY_CODE)]), heavyLockPath(attempt.slot, lockDir), ...cmd]
+export function heavyFlockArgs(attempt: { slot: number; blocking: boolean }, cmd: string[], lockDir = '/tmp', token?: string): string[] {
+  // With a token the job is wrapped: the token is appended to the lock file INSIDE the lock, so "the slot was taken" never
+  // depends on the exit code (flock's own busy/timeout 254 is indistinguishable from a job that exits 254).
+  const lock = heavyLockPath(attempt.slot, lockDir)
+  const wrapped = token ? ['sh', '-c', HEAVY_MARK_SHELL, 'agentop-heavy-mark', lock, token, ...cmd] : cmd
+  return [...(attempt.blocking ? ['-w', HEAVY_BLOCK_WAIT_S, '-E', String(FLOCK_BUSY_CODE)] : ['-n', '-E', String(FLOCK_BUSY_CODE)]), lock, ...wrapped]
 }
 
-/** Only the agentop head joins the kernel waiters after a quick pass over the allowed slots. */
+/**
+ * Runs under the lock: leave the attempt's token in the lock file (kept short: only the holder rewrites it), then become the
+ * job with its exit code untouched. The caller reads the token back instead of trusting an exit code.
+ */
+export const HEAVY_MARK_SHELL = '[ "$(wc -c < "$1")" -gt 4096 ] && : > "$1"\nprintf \'%s\\n\' "$2" >> "$1" || exit 1\nshift 2\nexec "$@"'
+
+/** Only the agentop head joins the kernel waiters after a quick pass over the allowed slots (a timed wait, then it loops). */
 export function heavyAttempts(position: number, slots: number): { slot: number; blocking: boolean }[] {
   if (position !== 1) return []
   return [...Array.from({ length: slots }, (_, slot) => ({ slot, blocking: false })), { slot: 0, blocking: true }]

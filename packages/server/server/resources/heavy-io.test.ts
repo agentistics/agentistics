@@ -67,6 +67,64 @@ for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP', 'SIGKILL', 'exit'] as const
   }, 15000)
 }
 
+// The defect: with both slots busy the head blocked on slot 0 ONLY, so a slot 1 that freed first stayed idle.
+test.skipIf(process.platform !== 'linux' || !Bun.which('flock'))('a waiter takes slot 1 as soon as it frees, even while slot 0 stays busy', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'heavy-first-free-'))
+  const marker = join(dir, 'ran-on-lane')
+  const hold = (slot: number) => {
+    const lock = slot === 0 ? join(dir, 'agentistics-heavy.lock') : join(dir, `agentistics-heavy.${slot}.lock`)
+    const release = join(dir, `release-${slot}`)
+    const ready = join(dir, `ready-${slot}`)
+    const proc = Bun.spawn(['flock', lock, process.execPath, '-e',
+      'await Bun.write(process.argv[1], "ready"); while (!await Bun.file(process.argv[2]).exists()) await Bun.sleep(10)', ready, release], { stdout: 'ignore', stderr: 'ignore' })
+    return { proc, release, ready }
+  }
+  const lane0 = hold(0)
+  const lane1 = hold(1)
+  let parent: ReturnType<typeof Bun.spawn> | undefined
+  try {
+    await until(async () => await Bun.file(lane0.ready).exists() && await Bun.file(lane1.ready).exists(), 'holders did not acquire their lanes')
+    parent = Bun.spawn([process.execPath, '-e',
+      `import { runHeavy } from ${JSON.stringify(join(import.meta.dir, 'heavy-io.ts'))}; process.exit(await runHeavy([process.execPath, '-e', 'await Bun.write(process.argv[1], "ran")', process.argv[1]], () => {}, process.argv[2], process.argv[3], { slots: 2 }))`,
+      marker, join(dir, 'state'), dir], { stdout: 'ignore', stderr: 'inherit' })
+    // Let the waiter reach its blocking wait with both lanes busy, then free ONLY lane 1.
+    await Bun.sleep(1500)
+    expect(await Bun.file(marker).exists()).toBe(false)
+    const freedAt = Date.now()
+    await writeFile(lane1.release, 'release')
+    await until(() => Bun.file(marker).exists(), 'the waiter never took the freed slot 1')
+    expect(Date.now() - freedAt).toBeLessThan(2000)
+    expect(await parent.exited).toBe(0)
+  } finally {
+    await writeFile(lane0.release, 'release').catch(() => {})
+    await writeFile(lane1.release, 'release').catch(() => {})
+    if (parent) { try { parent.kill('SIGKILL') } catch { /* exited */ } await parent.exited }
+    await lane0.proc.exited
+    await lane1.proc.exited
+    await rm(dir, { recursive: true, force: true })
+  }
+}, 15000)
+
+// flock cannot tell its own busy code (254) from a job that exits 254: "acquired" must come from inside the lock.
+for (const passFd of [false, true]) {
+  test.skipIf(process.platform !== 'linux' || !Bun.which('flock'))(`a job that itself exits 254 runs exactly once and the caller sees 254${passFd ? ' (--pass-fd)' : ''}`, async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'heavy-254-'))
+    const runs = join(dir, 'runs')
+    try {
+      const parent = Bun.spawn([process.execPath, '-e',
+        `import { runHeavy } from ${JSON.stringify(join(import.meta.dir, 'heavy-io.ts'))}; process.exit(await runHeavy([${passFd ? "'--pass-fd', '4', " : ''}'sh', '-c', 'echo x >> "$0"; exit 254', process.argv[1]], () => {}, process.argv[2], process.argv[3], { slots: 2 }))`,
+        runs, join(dir, 'state'), dir], { stdout: 'ignore', stderr: 'inherit', stdio: ['ignore', 'ignore', 'inherit', 'ignore', 'ignore'] })
+      const timer = setTimeout(() => parent.kill('SIGKILL'), 8000)
+      const code = await parent.exited
+      clearTimeout(timer)
+      expect(code).toBe(254)
+      expect((await Bun.file(runs).text()).trim().split('\n')).toEqual(['x'])
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  }, 15000)
+}
+
 test.skipIf(process.platform !== 'linux' || !Bun.which('flock'))('normal completion removes its queue files and every lifecycle handler', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'heavy-handlers-'))
   const events = ['exit', 'SIGTERM', 'SIGINT', 'SIGHUP'] as const

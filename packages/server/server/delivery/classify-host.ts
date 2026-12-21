@@ -2,8 +2,9 @@
  * delivery/classify-host.ts — the IO half of classification (spec §3.2): which checkout is the piece's, and what git says
  * about it. The pure verdict is `classify.ts`'s `classifyPiece`.
  *
- * The checkout is the `cwd` of the sessions filed under the piece (newest first); a worktree, a removed directory or a
- * folder that is not a repository is skipped. HEAD, `git status`, the release line and its merge-base are read on EVERY
+ * The checkout is the `cwd` of the sessions filed under the piece (newest first); a removed directory or a
+ * folder that is not a repository is skipped. Linked worktrees use their own checkout, not `rootPath` (the main checkout).
+ * HEAD, `git status`, the release line and its merge-base are read on EVERY
  * call — the guard runs at every guarded move, and a commit, a dirty file or a moved base between two moves must be seen.
  * Only the diff is cached, by (repository, HEAD, merge-base, dirty hash): a pure function of exactly those.
  *
@@ -30,6 +31,13 @@ export function execGit(cwd: string, args: string[]): Promise<string> {
     // Never inherit GIT_DIR / GIT_INDEX_FILE / GIT_WORK_TREE (set inside a git hook): `-C cwd` must be what decides the repository.
     execFile('git', ['-C', cwd, ...args], { cwd, timeout: 20_000, maxBuffer: 16 * 1024 * 1024, env: gitSpawnEnv() }, (err, stdout) => (err ? reject(err) : resolve(stdout)))
   })
+}
+
+/** Resolve from the session directory: `rootPath` identifies the main checkout, not a linked worktree's HEAD/index. */
+export async function checkoutOfCwd(deps: Pick<ClassifyDeps, 'git'>, cwd: string): Promise<string> {
+  const top = (await deps.git(cwd, ['rev-parse', '--show-toplevel'])).trim()
+  if (!top) throw new Error('git did not resolve the session checkout')
+  return top
 }
 
 /** The rows filed under the piece (a task-level piece = rows with no subtask), newest first, unique cwds, non-empty. */
@@ -105,7 +113,7 @@ export async function gatherFacts(deps: ClassifyDeps, piece: { taskId: string; s
   let sawRepo = none.everHadRepoCwd
   for (const cwd of cwds) {
     let top: string
-    try { top = (await deps.git(cwd, ['rev-parse', '--show-toplevel'])).trim() } catch { continue } // gone, or not a repository
+    try { top = await checkoutOfCwd(deps, cwd) } catch { continue } // gone, or not a repository
     sawRepo = true
     let head: string; let status: string
     try {
