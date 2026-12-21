@@ -5,7 +5,8 @@ import type { HistoricalUsage, StatsCache, SessionMeta, ProjectGitStats, HealthI
 import { mergeStatsCaches, sessionDay, sanitizeStatsCache, normalizeSessionTimes, sessionTokenTotal, coerceLanguages, withoutHiddenNative } from '@agentistics/core'
 import { nativeExperimentalOn } from './native-gate'
 import { AGENTISTICS_DATA_DIR, PROJECTS_DIR, SESSION_META_DIR, ARCHIVE_PROJECTS_DIR, ARCHIVE_SESSION_META_DIR, STATS_CACHE_FILE, ARCHIVE_STATS_DIR, ARCHIVE_ENABLED, HOME_DIR, PARSE_CACHE_ENABLED, JOURNAL_ENABLED, harnessRoots } from './config'
-import { getArchiveMode } from './preferences'
+
+import { archiveMirrorPending, markArchiveMirrorAbsorbed } from './preferences'
 import { writeConsolidated, loadConsolidated } from './consolidate'
 import { shadowIngest } from './journal/shadow'
 import { engineIntegrations, loadEngine } from './engine/load'
@@ -558,6 +559,88 @@ export function peekApiResponse(): Promise<ApiResponse | null> {
   return _status === 'done' && _promise ? _promise : Promise.resolve(null)
 }
 
+/** Results of builds that really read the retired raw mirror (set by the core, after its reads). */
+const MIRROR_READ = new WeakSet<object>()
+
+/** Ceiling on how long the absorption waits for other builds: builds that keep following each other
+ *  without a gap must not hold it forever (its OWN build, with the mirror, is what guarantees the result). */
+export const SETTLE_MAX_MS = 30_000
+
+interface SettleSeams {
+  maxMs?: number
+  now?: () => number
+  /** What is running or scheduled right now. Defaults to the module's own build state. */
+  pending?: () => { promises: Promise<unknown>[]; revalidating: boolean }
+  sleep?: (ms: number) => Promise<void>
+}
+
+/** Wait until no build is running or scheduled (a build already in flight started WITHOUT the mirror),
+ *  but never longer than `maxMs`: on timeout it warns how long it waited and returns. */
+export async function settleBuilds(seams: SettleSeams = {}): Promise<{ waitedMs: number; timedOut: boolean }> {
+  const maxMs = seams.maxMs ?? SETTLE_MAX_MS
+  const now = seams.now ?? Date.now
+  const sleep = seams.sleep ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)))
+  const pendingNow = seams.pending ?? (() => {
+    const promises: Promise<unknown>[] = []
+    if (_inflight) promises.push(_inflight.done)
+    if (_status === 'computing' && _promise) promises.push(_promise)
+    if (_onDemand) promises.push(_onDemand)
+    return { promises, revalidating: _revalidating }
+  })
+  const start = now()
+  for (let i = 0; i < 1000; i++) {
+    const { promises, revalidating } = pendingNow()
+    if (promises.length === 0 && !revalidating) return { waitedMs: now() - start, timedOut: false }
+    if (now() - start >= maxMs) {
+      const waitedMs = now() - start
+      console.warn(`[archive] gave up waiting for running builds after ${waitedMs} ms; absorbing with its own build`)
+      return { waitedMs, timedOut: true }
+    }
+    if (promises.length === 0) await sleep(50)
+    else await Promise.allSettled(promises)
+  }
+  const waitedMs = now() - start
+  console.warn(`[archive] gave up waiting for running builds after ${waitedMs} ms (turn limit); absorbing with its own build`)
+  return { waitedMs, timedOut: true }
+}
+
+/**
+ * METRICAS.CONSOLIDAR-SEMPRE: a machine that ran `full` keeps its raw mirror on disk, and the mirror
+ * stops being read. This is the ONE build that reads it a last time, so whatever only the mirror
+ * still holds reaches the consolidated store BEFORE it stops being read. It never reuses a build
+ * ready or in flight (those started without the mirror): it waits for them to settle, then runs its
+ * OWN build with the mirror roots passed as a parameter. `absorbed` is only recorded when that build
+ * really read the mirror; otherwise (or on failure) the marker stays `pending` and the next boot
+ * retries. Idempotent, never deletes the mirror.
+ */
+export async function absorbArchiveMirrorOnce(
+  build: () => Promise<unknown> = () => _buildApiResponseCore(() => {}, true),
+  seams: { settle?: SettleSeams; notify?: () => void } = {},
+): Promise<'absorbed' | 'skipped' | 'failed'> {
+  if (!(await archiveMirrorPending())) return 'skipped'
+  try {
+    await settleBuilds(seams.settle)
+    const result = await build()
+    if (!result || typeof result !== 'object' || !MIRROR_READ.has(result)) {
+      console.warn('[archive] mirror absorption build did not read the mirror, will retry next boot')
+      return 'failed'
+    }
+  } catch (err) {
+    console.warn('[archive] mirror absorption failed, will retry next boot:', String(err))
+    return 'failed'
+  } finally {
+    // The result just built read the mirror: mark it stale so the next reader gets the normal one.
+    invalidateCache()
+  }
+  await markArchiveMirrorAbsorbed()
+  // Clients hold the reduced history until something changes: tell them the store grew.
+  try {
+    if (seams.notify) seams.notify()
+    else await (await import('./sse')).notifySseClients()
+  } catch { /* the store is already written; clients recover at their next poll */ }
+  return 'absorbed'
+}
+
 export function invalidateCache(): void {
   // Mark the cached result stale rather than dropping it, so the NEXT request serves the (stale)
   // cache immediately and refreshes in the background instead of blocking on a full rebuild. A true
@@ -919,8 +1002,8 @@ export function fromOtherClaudeRoot(s: SessionMeta, defaultAccount: string | und
 
 async function buildQuickResponse(): Promise<ApiResponse> {
   const t0 = performance.now()
-  const mode = (ARCHIVE_ENABLED ? await getArchiveMode() : 'off') ?? 'off'
-  const metaRoots = mode === 'full' ? [SESSION_META_DIR, ARCHIVE_SESSION_META_DIR] : [SESSION_META_DIR]
+  const mode = ARCHIVE_ENABLED ? 'consolidate' as const : 'off' as const
+  const metaRoots = [SESSION_META_DIR]
   const [rawStats, metaMap, stored] = await Promise.all([
     safeReadJson<StatsCache>(STATS_CACHE_FILE),
     loadSessionMetas(metaRoots),
@@ -1186,7 +1269,7 @@ export function applyArchivedStats(statsCache: StatsCache, snap: StatsCache): vo
 
 type ProgressFn = (stage: string, progress: number, detail?: string) => void
 
-async function _buildApiResponseCore(onProgress: ProgressFn): Promise<ApiResponse> {
+async function _buildApiResponseCore(onProgress: ProgressFn, withMirror = false): Promise<ApiResponse> {
   // This build reads the files as they are now: it covers every change counted up to this line (a change that lands
   // after it is a newer generation, owed to the readers that arrive after it).
   const gen = _changeGen
@@ -1203,12 +1286,14 @@ async function _buildApiResponseCore(onProgress: ProgressFn): Promise<ApiRespons
     onProgress('sessions', 0)
     onProgress('health', 0)
 
-    // Resolve archive mode. 'full' reads the raw mirror (union live+archive);
-    // 'consolidate' reads live only and gap-fills from the metrics store later.
-    const mode = (ARCHIVE_ENABLED ? await getArchiveMode() : 'off') ?? 'off'
-    const fullMode = mode === 'full'
-    const metaRoots = fullMode ? [SESSION_META_DIR, ARCHIVE_SESSION_META_DIR] : [SESSION_META_DIR]
-    const projectRoots = fullMode ? [PROJECTS_DIR, ARCHIVE_PROJECTS_DIR] : [PROJECTS_DIR]
+    // The one metrics mode: live files only (the raw mirror is retired); the
+    // metrics store gap-fills what Claude already deleted.
+    const mode = ARCHIVE_ENABLED ? 'consolidate' as const : 'off' as const
+    // The ONE exception is the single absorbing build a former `full` machine runs at boot
+    // (`absorbArchiveMirrorOnce`): it reads the old mirror too, so its consolidated store holds
+    // everything the mirror held BEFORE the mirror stops being read.
+    const metaRoots = withMirror ? [SESSION_META_DIR, ARCHIVE_SESSION_META_DIR] : [SESSION_META_DIR]
+    const projectRoots = withMirror ? [PROJECTS_DIR, ARCHIVE_PROJECTS_DIR] : [PROJECTS_DIR]
 
     // PERF.SERVIDOR-OCIOSO: the three reads are timed apart — a Mac reported `read 61602` and nothing said which.
     const readStart = performance.now()
@@ -1218,7 +1303,7 @@ async function _buildApiResponseCore(onProgress: ProgressFn): Promise<ApiRespons
       timedRead('statsCache', safeReadJson<StatsCache>(STATS_CACHE_FILE)
         .then(async v => {
           const sc = sanitizeStatsCache(v ?? ({} as StatsCache))
-          await mergeArchivedStatsCache(sc, fullMode)
+          await mergeArchivedStatsCache(sc, false)
           onProgress('statsCache', 1)
           return sc
         })),
@@ -1542,6 +1627,7 @@ async function _buildApiResponseCore(onProgress: ProgressFn): Promise<ApiRespons
       // Adopted HERE, before anyone awaiting this build resumes: a reader woken by it must find the result it covers
       // already in `_promise` (each caller adopts again; it is idempotent).
       BUILD_GEN.set(result, gen)
+      if (withMirror) MIRROR_READ.add(result)
       adoptBuild(result)
       return result
     })

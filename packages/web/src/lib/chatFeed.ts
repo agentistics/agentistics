@@ -321,14 +321,14 @@ async function read(e: LiveEntry): Promise<void> {
 }
 
 /** PURE: structured text replaces the previous partial; a completed turn retires it. */
-export function applyChatSignal(held: CachedChat, kind: 'live' | 'state' | 'composing', signal: { text?: string; reasoning?: string; working?: boolean; what?: unknown }): CachedChat {
+export function applyChatSignal(held: CachedChat, kind: 'live' | 'state' | 'composing', signal: { text?: string; reasoning?: string; working?: boolean; what?: unknown; commands?: CachedChat['commands'] }): CachedChat {
   if (kind === 'live' && (typeof signal.text !== 'string' || (signal.reasoning !== undefined && typeof signal.reasoning !== 'string'))) throw new Error('Invalid live chat frame')
   if (kind === 'state' && typeof signal.working !== 'boolean') throw new Error('Invalid chat state')
   if (kind === 'composing' && signal.what !== null && signal.what !== 'question') throw new Error('Invalid composing frame')
   if (kind === 'live') return { ...held, source: 'adapter', liveText: signal.text ?? '', liveReasoning: signal.reasoning ?? '' }
   // What the assistant is FORMULATING (a question card on its way) — until the card or the turn's end.
   if (kind === 'composing') return { ...held, source: 'adapter', composing: signal.what as 'question' | null }
-  return { ...held, source: 'adapter', working: signal.working, ...(signal.working === false ? { liveText: '', liveReasoning: '', ...(held.composing ? { composing: null } : {}) } : {}) }
+  return { ...held, source: 'adapter', working: signal.working, ...(signal.commands !== undefined ? { commands: signal.commands } : {}), ...(signal.working === false ? { liveText: '', liveReasoning: '', ...(held.composing ? { composing: null } : {}) } : {}) }
 }
 
 /** One answer, from a read or from the stream: the same bytes keep the same instance. */

@@ -3,6 +3,12 @@ export type { Lang }
 
 export const translations: Record<Lang, Record<string, string>> = {
   pt: {
+    'composer.commands': 'Comandos do assistente',
+    'composer.skills': 'Skills instaladas',
+    'composer.command_picker': 'Comandos e skills',
+    'composer.reading_commands': 'Lendo comandos e skills…',
+    'composer.no_commands': 'Nenhum comando ou skill disponível para esta sessão.',
+    'composer.no_command_match': 'Nenhum comando ou skill corresponde à busca.',
     // App
     'app.title': 'Claude Stats',
     'app.subtitle': 'Estatísticas de uso do Claude Code',
@@ -290,6 +296,12 @@ export const translations: Record<Lang, Record<string, string>> = {
   },
 
   en: {
+    'composer.commands': 'Assistant commands',
+    'composer.skills': 'Installed skills',
+    'composer.command_picker': 'Commands and skills',
+    'composer.reading_commands': 'Reading commands and skills…',
+    'composer.no_commands': 'No commands or skills available for this session.',
+    'composer.no_command_match': 'No commands or skills match the search.',
     // App
     'app.title': 'Claude Stats',
     'app.subtitle': 'Claude Code usage statistics',

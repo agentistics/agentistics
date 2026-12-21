@@ -325,33 +325,24 @@ test('a measured layer shows its size; the unmeasurable repos layer shows the ho
 // -----------------------------------------------------------------------------
 
 test('every layer states what it actually saves, in the vocabulary CLAUDE.md pins', () => {
-  const rows = layerEditorRows(['metrics', 'repos', 'archive', 'raw'], SIZES, s, 'full')
+  const rows = layerEditorRows(['metrics', 'repos', 'archive', 'raw'], SIZES, s)
   for (const layer of BACKUP_LAYER_ORDER) {
     expect(rows.find(r => r.layer === layer)!.description).toBe(s.backupLayerDescription[layer])
   }
 })
 
 test('metrics ALWAYS carries the "cannot resume" caveat — the one fact its name does not carry', () => {
-  const rows = layerEditorRows(['metrics'], SIZES, s, 'full')
+  const rows = layerEditorRows(['metrics'], SIZES, s)
   expect(rows.find(r => r.layer === 'metrics')!.caveat).toBe(s.backupMetricsNoResume)
 })
 
-test('archive carries no caveat in full mode — it is actually growing', () => {
-  const rows = layerEditorRows(['metrics', 'archive'], SIZES, s, 'full')
-  expect(rows.find(r => r.layer === 'archive')!.caveat).toBeNull()
-})
-
-test('archive names the machine\'s own mode when it is not full, so a frozen layer never looks live', () => {
-  const consolidate = layerEditorRows(['metrics', 'archive'], SIZES, s, 'consolidate')
-  expect(consolidate.find(r => r.layer === 'archive')!.caveat).toBe(s.backupArchiveFrozen('consolidate'))
-
-  // Never chosen at all reads the same as anything other than full — never a confident "it's fine".
-  const unset = layerEditorRows(['metrics', 'archive'], SIZES, s, undefined)
-  expect(unset.find(r => r.layer === 'archive')!.caveat).toBe(s.backupArchiveFrozen(s.archiveUnset))
+test('archive is always frozen — the raw mirror is retired, and the row says metrics are always saved', () => {
+  const rows = layerEditorRows(['metrics', 'archive'], SIZES, s)
+  expect(rows.find(r => r.layer === 'archive')!.caveat).toBe(s.backupArchiveFrozen('consolidate'))
 })
 
 test('repos and raw carry no caveat, whatever the archive mode is', () => {
-  const rows = layerEditorRows(['metrics', 'repos', 'raw'], SIZES, s, 'off')
+  const rows = layerEditorRows(['metrics', 'repos', 'raw'], SIZES, s)
   expect(rows.find(r => r.layer === 'repos')!.caveat).toBeNull()
   expect(rows.find(r => r.layer === 'raw')!.caveat).toBeNull()
 })

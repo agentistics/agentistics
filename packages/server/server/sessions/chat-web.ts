@@ -102,6 +102,8 @@ export interface ChatHistoryMeta {
 }
 
 export interface ChatPayload {
+  /** Optional protocol announcement; absent on older engines and transcript-only sources. */
+  commands?: import('@agentistics/engine-api').HarnessCommand[]
   /** The turns, oldest first. Empty with no `unavailable` means a conversation with nothing in it. */
   turns: ChatTurn[]
   /**

@@ -1,5 +1,5 @@
 import { describe, expect, it, test } from 'bun:test'
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { HARNESS_SKILLS, parseSkillFrontmatter, readHarnessSkills, skillLine, skillNameFromDir, skillsReason } from './harness-skills'
@@ -73,6 +73,49 @@ describe('skillLine', () => {
 })
 
 describe('readHarnessSkills', () => {
+  it('reads OpenCode user/project files and nested Hermes categories from selected roots', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'command-skills-'))
+    try {
+      const fixtures = [
+        ['opencode-config/skill/user-only', 'user-only', 'User command'],
+        ['project/.opencode/skills/project-only', 'project-only', 'Project command'],
+        ['hermes/skills/development/review', 'review', 'Review a change'],
+        ['hermes/skills/writing/edit', 'edit', 'Edit prose'],
+      ] as const
+      for (const [dir, name, description] of fixtures) {
+        await mkdir(join(home, dir), { recursive: true })
+        await writeFile(join(home, dir, 'SKILL.md'), `---\nname: ${name}\ndescription: ${description}\n---\n`)
+      }
+      const roots = { home, opencodeConfig: join(home, 'opencode-config'), hermes: join(home, 'hermes') }
+      const opencode = await readHarnessSkills('opencode', join(home, 'project'), roots)
+      expect(opencode.map(s => [s.name, s.description, s.scope, s.line])).toEqual([
+        ['project-only', 'Project command', 'project', 'Use the project-only skill.'],
+        ['user-only', 'User command', 'user', 'Use the user-only skill.'],
+      ])
+      expect((await readHarnessSkills('hermes', join(home, 'project'), roots)).map(s => [s.name, s.description])).toEqual([
+        ['edit', 'Edit prose'], ['review', 'Review a change'],
+      ])
+      expect(skillsReason('hermes', 'pt')).toBeNull()
+      expect(skillLine('hermes', 'review')).toBe('/review')
+    } finally { await rm(home, { recursive: true, force: true }) }
+  })
+  it('does not descend into a Hermes skill directory, nor deeper than three levels', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'hermes-depth-'))
+    try {
+      const fixtures = [
+        ['hermes/skills/cat/real', 'real'],
+        ['hermes/skills/cat/real/references', 'inside-skill'],
+        ['hermes/skills/a/b/ok', 'ok'],
+        ['hermes/skills/a/b/c/d/too-deep', 'too-deep'],
+      ] as const
+      for (const [dir, name] of fixtures) {
+        await mkdir(join(home, dir), { recursive: true })
+        await writeFile(join(home, dir, 'SKILL.md'), `---\nname: ${name}\ndescription: d\n---\n`)
+      }
+      const names = (await readHarnessSkills('hermes', join(home, 'p'), { home, hermes: join(home, 'hermes') })).map(s => s.name)
+      expect(names).toEqual(['ok', 'real'])
+    } finally { await rm(home, { recursive: true, force: true }) }
+  })
   it('is empty for a harness with no source, without touching the disk', async () => {
     expect(await readHarnessSkills('codex', '/nowhere')).toEqual([])
     expect(await readHarnessSkills('not-a-harness', '/nowhere')).toEqual([])

@@ -181,6 +181,26 @@ processes: relay + fake protocol peer), as the throwaway harnesses had no usable
 
 ## What the host reads from a structured session
 
+ACP `available_commands_update.availableCommands` replaces the session's advertised slash commands.
+The engine keeps this list independently of conversation turns, including announcements during
+`session/new` or `session/load`, and includes it in the initial and subsequent chat `state` deltas.
+The additive, optional `HarnessChatDelta.commands` field carries `name`, `description` and optional
+`input.hint`; omission means no announcement, while `[]` explicitly clears a previous list. Older
+engines and transcript sources can omit it. The host forwards it through chat SSE and includes the
+snapshot in one-shot chat reads; the browser keeps it across ordinary state updates.
+
+For OpenCode and Hermes, the composer groups these entries as **Assistant commands** and installed
+`SKILL.md` entries as **Installed skills**, localized in Portuguese and English. Selecting a command
+completes `/<name> ` in the draft; the ordinary Send action submits `/<name> <args>` through ACP
+`session/prompt`. Hermes's held opening context waits for the next ordinary prompt so it cannot
+hide the command's leading slash. OpenCode file skills retain their existing plain request
+(`Use the <name> skill.`); an advertised command with the same name remains a separate slash entry.
+Claude and Codex retain their existing package grouping.
+
+The installed-file reader includes OpenCode's singular/plural skill directories, its project
+`.agents/skills`, and Hermes's category directories under `$HERMES_HOME/skills` (default
+`~/.hermes/skills`). OpenCode config directories honor `XDG_CONFIG_HOME`.
+
 | Host need | Verb | Source |
 |---|---|---|
 | Row state | `activityOf` | `session.activity()` (the poller trusts a stated activity) |

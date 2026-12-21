@@ -14,7 +14,7 @@ import { existsSync } from 'fs'
 import { join } from 'path'
 import { HARNESS_ORDER, type HarnessId } from '@agentistics/core'
 import { AGENTISTICS_DATA_DIR, HOME_DIR } from './config'
-import { readPreferences, resolveArchiveMode, type ArchiveMode } from './preferences'
+import { readPreferences } from './preferences'
 import {
   readBackupPrefs, performBackup, layerSizesNow,
   writeBackupLayers, writeBackupScheduleLayers, writeBackupSchedule,
@@ -94,10 +94,6 @@ export interface BackupStatusJson {
     githubFit: GithubFitVerdict
     /** The same verdict for the SCHEDULED run's own layer set. */
     scheduleGithubFit: GithubFitVerdict
-    /** This machine's history-preservation mode, when chosen — see `preferences.ts`'s
-     *  `resolveArchiveMode`. Absent reads the same as anything other than `'full'`: the `archive`
-     *  layer is frozen either way. */
-    archiveMode?: ArchiveMode
   }
   /** Newest first. */
   history: BackupHistoryJson[]
@@ -149,7 +145,6 @@ export async function readBackupStatus(): Promise<BackupStatusJson> {
         raw: layerTotal(measured.sizes, 'raw'),
       }
     : { metrics: null, repos: null, archive: null, raw: null }
-  const archiveMode = resolveArchiveMode(p)
   const perHarnessLast = lastPerHarness(entries)
 
   const harnesses: BackupHarnessJson[] = HARNESS_ORDER.map(id => {
@@ -203,7 +198,6 @@ export async function readBackupStatus(): Promise<BackupStatusJson> {
       layerSizes,
       githubFit: githubFitVerdict(prefs.layers, layerBytes),
       scheduleGithubFit: githubFitVerdict(prefs.scheduleLayers, layerBytes),
-      ...(archiveMode ? { archiveMode } : {}),
       ...(last
         ? { last: { at: last.at, bytesLabel: formatBytes(last.archiveBytes), skipped: last.skipped } }
         : {}),

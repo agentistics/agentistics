@@ -24,6 +24,11 @@ const info: SwitchInfo = {
   ],
 }
 
+test('a response without options is an empty list, never a crash', () => {
+  const bare = { ok: true, supported: true, limit: null, current: info.current } as unknown as SwitchInfo
+  expect(pickerRows(bare, null, now, 'en').map(r => r.kind)).toEqual(['current'])
+})
+
 describe('pickerRows', () => {
   const limits = [lim('claude', 'acc_a', 40, 10), lim('claude', 'acc_b', 100, 30), lim('claude', 'acc_c', 10, 100), lim('codex', 'default', 5, 5, 'Plus')]
   const rows = pickerRows(info, limits, now, 'en')

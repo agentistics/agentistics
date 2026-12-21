@@ -292,7 +292,7 @@ export function adapterChatResponse(
         return
       }
       case 'state': {
-        const data = JSON.stringify({ working: d.working, ...(d.attention ? { attention: d.attention } : {}) })
+        const data = JSON.stringify({ working: d.working, ...(d.attention ? { attention: d.attention } : {}), ...(d.commands !== undefined ? { commands: d.commands } : {}) })
         if (approved === gen) send('state', data); else heldState = { gen, data }
         return
       }
@@ -457,7 +457,7 @@ export async function readAdapterChat(o: {
     if (!await allowed(src)) return null
     const window = await firstWindow(o.chat, src, o.max, o.timeoutMs, allowed)
     if (!window) return null
-    return adapterPayload(await o.finish(window, live), o.row.link)
+    return { ...adapterPayload(await o.finish(window, live), o.row.link), ...(window.commands !== undefined ? { commands: window.commands } : {}) }
   } catch {
     return null
   }
@@ -474,11 +474,12 @@ export function firstWindow(
   timeoutMs: number = ADAPTER_FIRST_WINDOW_MS,
   /** Asked of every source a `fork` moves to before the window arrives; `false` makes the read `null`. */
   forkAllowed?: (to: ChatSourceRef) => Promise<boolean>,
-): Promise<{ turns: ChatTurn[]; older: boolean } | null> {
+): Promise<{ turns: ChatTurn[]; older: boolean; commands?: ChatPayload['commands'] } | null> {
   return new Promise(resolve => {
     let done = false
     let unfollow: (() => void) | null = null
-    const finish = (v: { turns: ChatTurn[]; older: boolean } | null) => {
+    let commandState: { commands?: ChatPayload['commands'] } = {}
+    const finish = (v: { turns: ChatTurn[]; older: boolean; commands?: ChatPayload['commands'] } | null) => {
       if (done) return
       done = true
       clearTimeout(timer)
@@ -494,13 +495,16 @@ export function firstWindow(
     unfollow = chat.follow(src, max, d => {
       if (done) return
       if (d.kind === 'fork') {
+        commandState = {}
         const to = d.to
         gate = gate.then(ok => ok && (forkAllowed ? forkAllowed(to).catch(() => false) : true))
         return
       }
+      if (d.kind === 'state' && d.commands !== undefined) { commandState.commands = d.commands; return }
       if (d.kind !== 'window') return
       const w = applyHarnessChatDeltas({ turns: [], older: false }, [d], max)
-      void gate.then(ok => finish(ok ? w : null))
+      const state = commandState
+      void gate.then(ok => finish(ok ? { ...w, ...(state.commands !== undefined ? { commands: state.commands } : {}) } : null))
     })
   })
 }

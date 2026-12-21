@@ -85,8 +85,8 @@ import { MAX_ATTACHMENTS, attachmentRoom, planPaste } from '../../lib/pastePlan'
 import { appendDictation, dictationSupport, insecureAlternative } from '../../lib/dictation'
 import { modelSwitchLine, modelSwitchReason } from '../../lib/modelSwitch'
 import {
-  applySkill, emptyPickerReason, filterSkills, flattenGroups, groupSkills, slashMisplaced,
-  slashQuery, stepSkill,
+  applySkill, emptyPickerReason, filterSkills, flattenGroups, groupSkills, groupSessionCommands, slashMisplaced,
+  slashQuery, stepSkill, type MenuSkill,
 } from '../../lib/skillMenu'
 import {
   applyAtServer, applyAtTool, atLevel, atQuery, atServerStatusText, atToolViewReason,
@@ -99,7 +99,7 @@ import {
   composeQuoted, locateExcerpt,
 } from '../../lib/quoteCards'
 import { ROW_FLASH } from '../../lib/noteFocus'
-import { detectSecrets, findModel, isNayCwd, modelLabel, pendingEchoes, redactSecrets, sessionIdentityKey } from '@agentistics/core'
+import { detectSecrets, findModel, isNayCwd, modelLabel, pendingEchoes, redactSecrets, sessionIdentityKey, t } from '@agentistics/core'
 import { personQueuedCount, queuedBubbleActions, sendNowPillOffered, shouldRestoreDraft, strandedCards, visibleQueued, mergeQueued } from '../../lib/queuedCards'
 import { StrandedList } from './StrandedList'
 import { SendNowControl, type SendNowRun } from './SendNowControl'
@@ -177,6 +177,7 @@ interface ChatPayload {
   liveText?: string
   liveReasoning?: string
   working?: boolean
+  commands?: import('@agentistics/engine-api').HarnessCommand[]
   /** ADAPTER.ESSENTIALS-B: a question card is being formulated (the structured stream says so). */
   composing?: 'question' | null
   /** The model the session is on now (server `effective-model.ts`); outranks the metrics' first one. */
@@ -653,8 +654,11 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
    * none" — the same distinction the fleet's own pollers keep between a failed read and an empty
    * one. `skillsNote` carries the server's sentence when there is one.
    */
-  const [skills, setSkills] = useState<{ name: string; description: string }[] | null>(null)
+  const [skills, setSkills] = useState<MenuSkill[] | null>(null)
   const [skillsNote, setSkillsNote] = useState<string | null>(null)
+  useEffect(() => { setSkills(null); setSkillsNote(null) }, [session.id, pt])
+  const acpCommands = payload?.commands ?? []
+  const groupedCommands = session.harness === 'opencode' || session.harness === 'hermes'
 
   /**
    * TYPING `/` OPENS THE PICKER. Every decision it can get wrong is in `skillMenu.ts` — when the
@@ -679,9 +683,11 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
   // happens to sit at that position now, which is not the one anybody was looking at.
   useEffect(() => { setSlashIndex(0) }, [slashText])
   const slashGroups = useMemo(() => {
-    if (slashText === null || skills === null) return []
+    if (slashText === null) return []
+    if (groupedCommands) return groupSessionCommands(acpCommands, skills ?? [], slashText, pt ? 'pt' : 'en')
+    if (skills === null) return []
     return groupSkills(filterSkills(skills, slashText), pt ? 'pt' : 'en')
-  }, [skills, slashText, pt])
+  }, [skills, slashText, pt, groupedCommands, payload?.commands])
   const slashFlat = useMemo(() => flattenGroups(slashGroups), [slashGroups])
   // Keep the highlighted entry in view. The list scrolls internally, so a cursor stepped past the
   // fold is invisible and still the thing enter acts on — the same defect the cockpit's own lists
@@ -716,7 +722,7 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
     let alive = true
     fetch(`/api/fleet/skills?id=${encodeURIComponent(session.id)}&lang=${pt ? 'pt' : 'en'}`)
       .then(r => (r.ok ? r.json() : null))
-      .then((d: { skills?: { name: string; description: string }[]; reason?: string } | null) => {
+      .then((d: { skills?: MenuSkill[]; reason?: string } | null) => {
         if (!alive) return
         setSkills(d?.skills ?? [])
         setSkillsNote(d?.reason ?? null)
@@ -1218,9 +1224,9 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
    * The caret is restored on the NEXT frame because React has to have written the new value into
    * the field before a selection range inside it means anything.
    */
-  const insertSkill = useCallback((name: string) => {
+  const insertSkill = useCallback((entry: MenuSkill) => {
     const at = textareaRef.current?.selectionStart ?? caret
-    const out = applySkill(draft, at, name)
+    const out = applySkill(draft, at, entry.name, groupedCommands ? entry.line : undefined)
     editDraft(out.text)
     setCaret(out.caret)
     requestAnimationFrame(() => {
@@ -1229,7 +1235,7 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
       node.focus()
       node.setSelectionRange(out.caret, out.caret)
     })
-  }, [draft, caret, editDraft])
+  }, [draft, caret, editDraft, groupedCommands])
 
   /**
    * A different session is a different conversation — but "different" is not "unknown".
@@ -1571,7 +1577,9 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
    * `knownCommands` carries `skills === null` through as `null` rather than an empty set, which is
    * what keeps a session's first command from being painted `missing` before the list has answered.
    */
-  const cmdToken = useMemo(() => commandToken(draft, knownCommands(skills)), [draft, skills])
+  const cmdToken = useMemo(() => commandToken(draft, knownCommands(groupedCommands
+    ? skills === null && payload?.commands === undefined ? null : [...acpCommands, ...(skills ?? [])]
+    : skills)), [draft, skills, groupedCommands, payload?.commands])
   /**
    * A `/` typed where a command cannot be — see `slashMisplaced`.
    *
@@ -3239,7 +3247,7 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
             <div
               ref={skillPickerRef}
               role="listbox"
-              aria-label="Skills"
+              aria-label={groupedCommands ? t('composer.command_picker', pt ? 'pt' : 'en') : 'Skills'}
               style={{
                 position: 'absolute', bottom: '100%', left: 0, right: 0, zIndex: 60,
                 marginBottom: 8, padding: 4, borderRadius: 12,
@@ -3248,11 +3256,11 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
                 maxHeight: isMobile ? 'calc(50vh / var(--ui-zoom, 1))' : 300, overflowY: 'auto', overscrollBehavior: 'contain',
               }}
             >
-              {skills === null ? (
+              {skills === null && slashFlat.length === 0 ? (
                 <p style={{ margin: 0, padding: '8px 10px', fontSize: 11.5, color: 'var(--text-tertiary)' }}>
-                  {pt ? 'Lendo as skills…' : 'Reading the skills…'}
+                  {groupedCommands ? t('composer.reading_commands', pt ? 'pt' : 'en') : pt ? 'Lendo as skills…' : 'Reading the skills…'}
                 </p>
-              ) : skillsNote ? (
+              ) : skillsNote && slashFlat.length === 0 ? (
                 /* The PERMANENT fact, in the machine's own words: a harness that can never take a
                    skill is told so rather than shown an empty list it will read as a broken
                    install. */
@@ -3261,7 +3269,7 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
                 </p>
               ) : slashFlat.length === 0 ? (
                 <p style={{ margin: 0, padding: '8px 10px', fontSize: 11.5, lineHeight: 1.45, color: 'var(--text-tertiary)' }}>
-                  {emptyPickerReason(skills.length, slashText ?? '', pt ? 'pt' : 'en')}
+                  {groupedCommands ? t(acpCommands.length + (skills?.length ?? 0) === 0 ? 'composer.no_commands' : 'composer.no_command_match', pt ? 'pt' : 'en') : emptyPickerReason(skills?.length ?? 0, slashText ?? '', pt ? 'pt' : 'en')}
                 </p>
               ) : (
                 <>
@@ -3290,7 +3298,7 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
                             // insertion writes against.
                             onMouseDown={e => e.preventDefault()}
                             onMouseEnter={() => setSlashIndex(at)}
-                            onClick={() => insertSkill(sk.name)}
+                            onClick={() => insertSkill(sk)}
                             style={{
                               display: 'block', width: '100%', textAlign: 'left',
                               minHeight: isMobile ? 44 : 34, padding: '6px 8px', borderRadius: 8,
@@ -3950,7 +3958,7 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
                       if (isPickerSelectKey({ key: e.key, shiftKey: e.shiftKey, isMobile })) {
                         e.preventDefault()
                         const picked = slashFlat[Math.min(slashIndex, slashFlat.length - 1)]
-                        if (picked) insertSkill(picked.name)
+                        if (picked) insertSkill(picked)
                         return
                       }
                     }
