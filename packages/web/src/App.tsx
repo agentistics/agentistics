@@ -1871,7 +1871,7 @@ export default function AppLayout() {
     // 2026-11-06): there the one place partial data matters — Encerradas — says so itself, once, as a
     // quick notice. Everywhere else (the Metrics page and the rest) it stays while the load is running.
     if (inSessionsWorkspace) return
-    const startupNotice = startupLoadingNotification(startup, lang === 'pt' ? 'pt' : 'en')
+    const startupNotice = startupLoadingNotification(startup)
     if (startupNotice) {
       loadingNoticeSeen.current.startup = true
       pushNotification(startupNotice)
@@ -1879,7 +1879,7 @@ export default function AppLayout() {
       pushNotification(loadingDoneNotification('startup'))
       loadingNoticeSeen.current.startup = false
     }
-    const journalNotice = journalLoadingNotification(hostSession?.journalBackfill, lang === 'pt' ? 'pt' : 'en')
+    const journalNotice = journalLoadingNotification(hostSession?.journalBackfill)
     if (journalNotice) {
       loadingNoticeSeen.current.journal = true
       pushNotification(journalNotice)

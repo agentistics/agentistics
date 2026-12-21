@@ -33,6 +33,7 @@ import { buildWorkflowSteps } from '../lib/workflowSteps'
 import { fmt as fmtShort, fmtFull, workflowTokens } from '@agentistics/core'
 import { PrecisionToggle } from './PrecisionToggle'
 import { useIsMobile } from '../hooks/useIsMobile'
+import { toolDisplayName } from '../lib/toolActivity'
 
 /** The statsCache's per-model volume, used only when a session names no model of its own. */
 export type GlobalModelUsage = Record<string, {
@@ -361,8 +362,8 @@ export function SessionDrilldownBody({ session, globalModelUsage, currency, brlR
                   alignItems: 'center',
                   fontSize: 11,
                 }}>
-                  <span style={{ color: 'var(--text-primary)', fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {tool}
+                  <span title={tool} style={{ color: 'var(--text-primary)', fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {toolDisplayName(tool, pt)}
                   </span>
                   <div style={{ position: 'relative', height: 5, background: 'var(--bg-elevated)', borderRadius: 3, overflow: 'hidden' }}>
                     <div style={{

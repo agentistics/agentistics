@@ -9,6 +9,7 @@ import {
 } from '../lib/homeTop'
 import { HARNESS_COLORS, HARNESS_LABELS } from '../lib/harness'
 import { useIsMobile } from '../hooks/useIsMobile'
+import { toolDisplayName } from '../lib/toolActivity'
 
 interface Props {
   sessions: SessionMeta[]
@@ -73,7 +74,7 @@ function Bar({ share, color }: { share: number; color: string }) {
 }
 
 function Rows({
-  board, metric, colorOf, format: formatValue, onPick, emptyText,
+  board, metric, colorOf, format: formatValue, onPick, emptyText, labelOf,
 }: {
   board: Board
   metric: TopMetric | 'calls'
@@ -81,6 +82,7 @@ function Rows({
   format: (e: Leader) => string
   onPick?: (e: Leader) => void
   emptyText: string
+  labelOf?: (e: Leader) => string
 }) {
   if (board.entries.length === 0) {
     return <div style={{ fontSize: 11.5, color: 'var(--text-tertiary)', padding: '6px 0' }}>{emptyText}</div>
@@ -104,7 +106,7 @@ function Rows({
                 overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 0,
               }}
             >
-              {e.label}
+              {labelOf ? labelOf(e) : e.label}
             </span>
             <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>
               {formatValue(e)}
@@ -128,7 +130,7 @@ function Rows({
  * says "nothing led" while a `0` claims a measurement was taken and came back empty.
  */
 function BoardCard({
-  title, help, board, dayBoard, dayLabel, metric, colorOf, format: formatValue, onPick, lang, emptyText,
+  title, help, board, dayBoard, dayLabel, metric, colorOf, format: formatValue, onPick, lang, emptyText, labelOf,
 }: {
   title: string
   help: string
@@ -141,6 +143,7 @@ function BoardCard({
   onPick?: (e: Leader) => void
   lang: 'en' | 'pt'
   emptyText: string
+  labelOf?: (e: Leader) => string
 }) {
   const dayLeader = dayBoard?.entries[0] ?? null
   return (
@@ -167,7 +170,7 @@ function BoardCard({
         {help}
       </div>
       <div style={{ flex: 1 }}>
-        <Rows board={board} metric={metric} colorOf={colorOf} format={formatValue} onPick={onPick} emptyText={emptyText} />
+        <Rows board={board} metric={metric} colorOf={colorOf} format={formatValue} onPick={onPick} emptyText={emptyText} labelOf={labelOf} />
       </div>
       {dayLabel && (
         <div style={{ borderTop: '1px solid var(--border-subtle)', marginTop: 10, paddingTop: 8, display: 'flex', alignItems: 'baseline', gap: 6, minWidth: 0 }}>
@@ -178,7 +181,7 @@ function BoardCard({
                 title={dayLeader.label}
                 style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 0 }}
               >
-                {dayLeader.label}
+                {labelOf ? labelOf(dayLeader) : dayLeader.label}
               </span>
               <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>
                 {formatValue(dayLeader)}
@@ -400,6 +403,7 @@ export function TopBoards({ sessions, historicalUsage = [], lang, currency, brlR
           title={pt ? 'Top ferramentas' : 'Top tools'}
           help={BOARD_HELP.tools![l]}
           board={boards.tools} dayBoard={dayBoards.tools} dayLabel={dayLabel}
+          labelOf={e => toolDisplayName(e.key, pt)}
           metric="calls" colorOf={rank} format={calls} lang={l} emptyText={empty}
         />
         <HoursCard

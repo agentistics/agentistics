@@ -5,6 +5,9 @@ import { liveDeepLink } from './liveDeepLink'
 import { idleSessionNoun } from './idleExecution'
 import { notificationMuted } from './notificationCategories'
 import { limitNoticeMeta, limitNoticeText, segmentNoticeText } from './planLimits'
+import { loadingNotificationDetail } from './loadingNotifications'
+import { pressureRecommendation, type ResourcePressure } from './hardwarePressure'
+import { formatClock } from './voiceRecorder'
 
 export type NotificationType = 'error' | 'warning' | 'info' | 'success'
 
@@ -45,6 +48,19 @@ export const RETIRE_REASON_TEXT: Record<string, { pt: string; en: string }> = {
 /** Localized copy for server- and client-emitted notification codes. Resolved at
  *  render time by resolveNotification so switching the language re-translates. */
 export const NOTIFICATION_TEXT: Record<string, { pt: Localized; en: Localized }> = {
+  // Progress facts are stored in meta; the full detail is composed at display time.
+  'loading.startup.running': {
+    pt: { title: 'Carregamento em andamento', message: 'Ainda carregando projetos, sessões e repositórios. Pode usar o app enquanto isso.' },
+    en: { title: 'Loading in progress', message: 'Still loading projects, sessions and repositories. You can use the app meanwhile.' },
+  },
+  'loading.journal.running': {
+    pt: { title: 'Importação do histórico', message: 'Atualizando o histórico desta máquina — parte do histórico ainda pode estar faltando.' },
+    en: { title: 'History import', message: "Updating this machine's history — some history may still be missing." },
+  },
+  'voice.recovered': {
+    pt: { title: 'Áudio recuperado ({clock})', message: 'Ele está guardado, sem enviar, na conversa dele.' },
+    en: { title: 'Recovered audio ({clock})', message: 'It is kept as an unsent clip in its chat.' },
+  },
   // The end of the initial load / history import (lib/loadingNotifications.ts `loadingDoneNotification`).
   'loading.startup.done': {
     pt: { title: 'Carregamento concluído', message: 'Os dados estão atualizados.' },
@@ -528,9 +544,8 @@ export const NOTIFICATION_TEXT: Record<string, { pt: Localized; en: Localized }>
   },
   // The rail's own Hardware icon turning red (right-icon-rail spec, addendum item 6) — client-
   // originated, from `useHardwarePressureWatch`, on the crossing into critical only (never once per
-  // poll). `{detail}` is `hardwarePressure.ts`'s own `pressureRecommendation`, already localized and
-  // already naming the specific resource and figure ("RAM at 92%") — never a generic "machine is
-  // under pressure" a reader cannot act on.
+  // poll). Raw `meta.pressures` is localized through `pressureRecommendation` at display time,
+  // naming the specific resource and figure ("RAM at 92%"). Old `meta.detail` remains a fallback.
   'hardware.pressure': {
     pt: { title: 'Hardware sob pressão', message: '{detail}.' },
     en: { title: 'Hardware under pressure', message: '{detail}.' },
@@ -661,6 +676,13 @@ export function resolveNotification(n: AppNotification, lang: 'pt' | 'en'): Loca
   }
   if (n.code === 'plan.segment' && typeof n.meta?.harness === 'string') return segmentNoticeText(n.meta.harness, lang)
   const loc = n.code ? NOTIFICATION_TEXT[n.code]?.[lang] : undefined
+  if (loc && (n.code === 'loading.startup.running' || n.code === 'loading.journal.running')) {
+    return { title: loc.title, message: loadingNotificationDetail(n.code, n.meta, lang) ?? loc.message }
+  }
+  if (loc && n.code === 'voice.recovered') {
+    const duration = typeof n.meta?.durationMs === 'number' ? n.meta.durationMs : 0
+    return { title: loc.title.replace('{clock}', formatClock(duration)), message: loc.message }
+  }
   // A refused/unanswered board write names WHY: the server's own refusal, or that it could not be reached.
   if (n.code === 'tasks.status_failed' && loc && typeof n.meta?.reason === 'string' && n.meta.reason !== 'write_failed') {
     const pt = lang === 'pt'
@@ -687,6 +709,13 @@ export function resolveNotification(n: AppNotification, lang: 'pt' | 'en'): Loca
   // Titles carry placeholders too ("Agentistics atualizado para {version}") — fill them like messages.
   if (title && n.meta?.version) title = title.replace('{version}', `v${String(n.meta.version).replace(/^v/, '')}`)
   let message = loc?.message ?? n.message
+  if (message && n.code === 'hardware.pressure' && Array.isArray(n.meta?.pressures)) {
+    const pressures = n.meta.pressures.filter((p): p is ResourcePressure => p !== null && typeof p === 'object'
+      && ['ram', 'disk', 'cpu'].includes(p.resource) && typeof p.pct === 'number' && Number.isFinite(p.pct)
+      && ['ok', 'warn', 'critical'].includes(p.level))
+    const detail = pressureRecommendation(pressures, lang)
+    if (detail) message = message.replace('{detail}', detail)
+  }
   // Interpolate {version} from meta (e.g. "A new version ({version}) is available").
   if (message && n.meta?.version) {
     message = message.replace('{version}', `v${String(n.meta.version).replace(/^v/, '')}`)

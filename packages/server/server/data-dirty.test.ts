@@ -127,7 +127,7 @@ test('dirty data: a REST read builds first (once for concurrent readers); the po
     writeFileSync(join(home, '.agentistics', 'preferences.json'), JSON.stringify({ archiveMode: 'consolidate' }))
     writeFileSync(script, SCRIPT)
     const out = join(home, 'out.json')
-    run([process.execPath, script, out], { HOME: home, AGENTISTICS_DIR: join(home, '.agentistics'), AGENTISTICS_TELEMETRY: '0', AGENTISTICS_JOURNAL: '0' })
+    run([process.execPath, script, out], { HOME: home, AGENTISTICS_DIR: join(home, '.agentistics'), AGENTISTICS_TELEMETRY: '0', AGENTISTICS_JOURNAL: '0', AGENTISTICS_NO_PRESSURE_DEFER: '1' })
     const r = JSON.parse(readFileSync(out, 'utf-8')) as Record<string, number | boolean>
     expect(r.cleanSame).toBe(true)
     expect(r.cleanBuilds).toBe(0)
