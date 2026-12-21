@@ -54,8 +54,6 @@ function probingHost(known: ControlStatus | null): ControlHost {
     stop: done,
     setMode: done,
     upgrade: done,
-    pendingArchiveMode: async () => null,
-    setArchiveMode: done,
     enableBoot: done,
     setLang: async () => {},
     setSessionView: async () => {},

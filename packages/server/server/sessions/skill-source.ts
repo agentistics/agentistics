@@ -16,6 +16,8 @@ export interface HarnessSkill {
   /** The INVOCATION name, prefix included — what `skillLine` turns into a typed line. */
   name: string
   description: string
+  /** The harness's invocation text when it is not a slash command. */
+  line?: string
   scope: 'user' | 'plugin' | 'project'
   /**
    * The `SKILL.md` this was read from.
@@ -61,8 +63,12 @@ export const HARNESS_SKILLS: Record<HarnessId, SkillSource | null> = {
   gemini: null,
   copilot: null,
   kimi: null,
-  // hermes: declared, not probed — no terminal-UI behaviour has been measured, so none is claimed.
-  hermes: null,
+  hermes: {
+    userDirs: ['.hermes/skills'],
+    pluginRoots: [],
+    projectDirs: [],
+    line: '/{name}',
+  },
   // MEASURED 2026-10-30, opencode 1.17.9, `opencode debug skill` in a throwaway HOME: it lists SKILL.md
   // directories from ~/.config/opencode/{skills,skill}, ~/.opencode/skills, ~/.claude/skills and
   // ~/.agents/skills, and per project from .opencode/skills and .claude/skills (+ the built-in
@@ -70,9 +76,9 @@ export const HARNESS_SKILLS: Record<HarnessId, SkillSource | null> = {
   // name, so the line is a plain request. That the request makes a model load it was not driven
   // end to end (no provider credentials in a throwaway) — the listing is what is verified.
   opencode: {
-    userDirs: ['.config/opencode/skills', '.opencode/skills', '.claude/skills', '.agents/skills'],
+    userDirs: ['.config/opencode/skills', '.config/opencode/skill', '.opencode/skills', '.claude/skills', '.agents/skills'],
     pluginRoots: [],
-    projectDirs: ['.opencode/skills', '.claude/skills'],
+    projectDirs: ['.opencode/skills', '.opencode/skill', '.claude/skills', '.agents/skills'],
     line: 'Use the {name} skill.',
   },
 }

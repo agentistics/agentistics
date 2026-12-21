@@ -195,6 +195,33 @@ describe('adapterChatResponse', () => {
     expect(f.counts().unfollows).toBe(1)
   })
 
+  test('the public stream forwards command announcements and explicit empty replacements', async () => {
+    const f = fakeChat()
+    const s = open(f)
+    try {
+      await Bun.sleep(20)
+      const commands = [{ name: 'customize-opencode', description: 'Customize OpenCode', input: { hint: 'preferences' } }]
+      f.emit({ kind: 'state', working: false, commands })
+      const announced = await events(s.res, e => e.some(x => x.event === 'state'))
+      expect(JSON.parse(announced.find(x => x.event === 'state')!.data)).toEqual({ working: false, commands })
+      f.emit({ kind: 'state', working: false, commands: [] })
+      const cleared = await events(s.res, e => e.some(x => x.event === 'state'))
+      expect(JSON.parse(cleared.find(x => x.event === 'state')!.data).commands).toEqual([])
+    } finally { s.ctl.abort() }
+  })
+
+  test('the public one-shot read includes the command snapshot emitted with the window', async () => {
+    const commands = [{ name: 'review', description: 'Review changes' }]
+    const f = fakeChat()
+    const chat = { ...f.chat, follow(_src: ChatSourceRef, _max: number, on: (d: HarnessChatDelta) => void) {
+      on({ kind: 'window', turns: [], older: false })
+      on({ kind: 'state', working: false, commands })
+      return () => {}
+    } }
+    const out = await readAdapterChat({ conversationId: 'c1', chat, row: row(), pending: [], max: 20, finish })
+    expect(out?.commands).toEqual(commands)
+  })
+
   test('window → `chat` with source adapter; append → `chat-delta`; live and state pass through', async () => {
     const f = fakeChat()
     const s = open(f)

@@ -20,6 +20,13 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.267.8': {
+    features: [],
+    fixes: [
+      { pt: 'Métricas sempre salvas, sem modo para escolher.', en: 'Metrics are always saved; no mode to choose.' },
+      { pt: 'Comandos e skills do OpenCode e do Hermes na barra "/".', en: 'OpenCode and Hermes commands and skills in the "/" menu.' },
+    ],
+  },
   '2.267.7': {
     features: [],
     fixes: [

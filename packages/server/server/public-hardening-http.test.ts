@@ -67,7 +67,7 @@ const put = (s: Booted, path: string, body: unknown) =>
   fetch(`${s.base}${path}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
 const stored = (s: Booted) => JSON.parse(readFileSync(s.prefs, 'utf8')) as Record<string, unknown>
 
-const SEED = { archiveMode: 'off', scanRoots: ['/seed'], chatEnabled: false, chatWorkingDir: '/tmp', theme: 'dark', backup: { schedule: 'off' } }
+const SEED = { archiveMode: 'consolidate', scanRoots: ['/seed'], chatEnabled: false, chatWorkingDir: '/tmp', theme: 'dark', backup: { schedule: 'off' } }
 
 describe('public: PUT /api/preferences', () => {
   test('changing a host field is a 403 localShell and NOTHING is written', async () => {
@@ -90,7 +90,7 @@ describe('public: PUT /api/preferences', () => {
     expect(doc.scanRoots).toEqual(['/seed'])
     const res = await put(s, '/api/preferences', { ...doc, theme: 'light', lang: 'pt' })
     expect(res.status).toBe(200)
-    expect(stored(s)).toMatchObject({ theme: 'light', lang: 'pt', scanRoots: ['/seed'], chatEnabled: false, archiveMode: 'off' })
+    expect(stored(s)).toMatchObject({ theme: 'light', lang: 'pt', scanRoots: ['/seed'], chatEnabled: false, archiveMode: 'consolidate' })
   }, 60_000)
 
   test('/api/user-prefs: the host keys it carries (chatWorkingDir, chatMcpEnabled) are refused, theme is not', async () => {
@@ -187,7 +187,7 @@ for (const profile of ['public', 'local'] as const) {
 
 describe('the switch back on', () => {
   test('with chatEnabled absent the same verbs are not refused by the switch', async () => {
-    const s = await boot('local', { archiveMode: 'off' })
+    const s = await boot('local', { archiveMode: 'consolidate' })
     const res = await post(s, '/api/fleet/act', { action: 'prompt', id: 'nobody', text: 'hi' })
     expect((await res.json() as { message?: string }).message).not.toBe('chat_disabled')
   }, 60_000)

@@ -1,16 +1,13 @@
 import HandoffSettings from './HandoffSettings'
 import React, { useState, useEffect } from 'react'
 import { useOutletContext } from 'react-router-dom'
-import { Check, HardDrive, FolderClock, ExternalLink, DatabaseZap } from 'lucide-react'
 import type { AppContext } from '../../lib/app-context'
-import type { ArchiveMode } from '../../components/ArchiveConsentModal'
 import { Divider, PrefRow, SectionHeader, Toggle } from './primitives'
 import AwaySection from './AwaySection'
 import CheckinDefaultsSection from './CheckinDefaultsSection'
 import { useIdlePrefs, setIdlePrefs } from '../../lib/idleSessionsPrefs'
 import { useIsMobile } from '../../hooks/useIsMobile'
 
-const ARCHIVE_DOCS_URL = 'https://code.claude.com/docs/en/settings'
 
 // The two idle-session minute fields (`After` / `Under memory pressure`) share one commit rule
 // (round, accept only >= 1, revert the draft on anything else) and one style — collapsed here so
@@ -54,9 +51,6 @@ export default function SessionsSettings() {
   const ctx = useOutletContext<AppContext>()
   const pt = ctx.lang === 'pt'
   const isMobile = useIsMobile()
-  const [mode, setMode] = useState<ArchiveMode | null>(null)
-  const [saving, setSaving] = useState<ArchiveMode | null>(null)
-  const [savedAt, setSavedAt] = useState<number>(0)
 
   // The utility shell's own switch. `shellEnabled` is null until the preferences answer — a toggle
   // rendered from a guess would flick to its real position a moment later.
@@ -132,13 +126,10 @@ export default function SessionsSettings() {
     fetch('/api/preferences')
       .then(r => (r.ok ? r.json() : null))
       .then((p: {
-        archiveMode?: ArchiveMode; archiveSessions?: boolean
+
         shellEnabled?: boolean; editorEnabled?: boolean; editorAutosave?: boolean; autoSwitchAccounts?: boolean
         taskMessageSuggestions?: boolean
       } | null) => {
-        const m: ArchiveMode =
-          p?.archiveMode ?? (p?.archiveSessions === true ? 'full' : p?.archiveSessions === false ? 'off' : 'off')
-        setMode(m)
         // ABSENT READS AS ON when the profile is capable (owner decision, 2026-09-14) — only an
         // EXPLICIT `false` reads as off. `shellCapable`/`editorCapable` below are what actually
         // decide whether the toggle can be pressed at all; this is the preference's own value.
@@ -155,8 +146,8 @@ export default function SessionsSettings() {
       .catch(() => {
         // A failed read is not a person answering "off" to either question — it is not knowing,
         // and each switch's own "absent" reading applies exactly as it would to a present-but-empty
-        // preferences file. `archiveMode` keeps its own conservative 'off' default; unrelated.
-        setMode('off'); setShellEnabled(true); setEditorEnabled(true); setEditorAutosave(false); setAutoSwitch(true)
+        // preferences file.
+        setShellEnabled(true); setEditorEnabled(true); setEditorAutosave(false); setAutoSwitch(true)
       })
   }, [])
 
@@ -229,49 +220,6 @@ export default function SessionsSettings() {
       })
       .finally(() => setAutosaveSaving(false))
   }
-
-  const choose = (m: ArchiveMode) => {
-    if (m === mode || saving) return
-    const prev = mode
-    setMode(m)
-    setSaving(m)
-    fetch('/api/preferences', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ archiveMode: m }),
-    })
-      .then(r => { if (!r.ok) throw new Error('save failed'); setSavedAt(Date.now()) })
-      .catch(() => setMode(prev))
-      .finally(() => setSaving(null))
-  }
-
-  const OPTIONS: { id: ArchiveMode; icon: React.ReactNode; title: string; desc: string; tag?: string }[] = [
-    {
-      id: 'consolidate',
-      icon: <DatabaseZap size={18} />,
-      title: pt ? 'Consolidar métricas' : 'Consolidate metrics',
-      desc: pt
-        ? 'Guarda as métricas calculadas de cada sessão (~KB). Preserva todos os números + agent metrics para sempre, sem duplicar arquivos.'
-        : 'Stores each session’s computed metrics (~KB). Preserves all numbers + agent metrics forever, without duplicating files.',
-      tag: pt ? 'Recomendado' : 'Recommended',
-    },
-    {
-      id: 'full',
-      icon: <HardDrive size={18} />,
-      title: pt ? 'Cópia fiel completa' : 'Full faithful copy',
-      desc: pt
-        ? 'Espelha os transcripts crus também, para reler conversas antigas. Usa muito mais disco e cresce com o tempo.'
-        : 'Also mirrors the raw transcripts so you can re-read old conversations. Uses much more disk and grows over time.',
-    },
-    {
-      id: 'off',
-      icon: <FolderClock size={18} />,
-      title: pt ? 'Pasta padrão do Claude' : 'Claude’s default folder',
-      desc: pt
-        ? 'Não preserva nada. Sessões com mais de 30 dias continuam sumindo.'
-        : 'Preserves nothing. Sessions older than 30 days keep disappearing.',
-    },
-  ]
 
   return (
     <div>
@@ -474,66 +422,11 @@ export default function SessionsSettings() {
       <Divider />
 
       <SectionHeader label={pt ? 'Preservação de histórico' : 'History preservation'} />
-      <p style={{ fontSize: 12.5, color: 'var(--text-tertiary)', lineHeight: 1.55, margin: '0 0 14px' }}>
+      <p style={{ fontSize: 12.5, color: 'var(--text-tertiary)', lineHeight: 1.55, margin: 0 }}>
         {pt
-          ? 'O Claude Code apaga transcripts com mais de 30 dias a cada inicialização. Escolha como o Agentistics preserva seu histórico (tudo fica local em ~/.agentistics).'
-          : 'Claude Code deletes transcripts older than 30 days on every startup. Choose how Agentistics preserves your history (everything stays local in ~/.agentistics).'}
+          ? 'O Claude Code apaga transcripts com mais de 30 dias a cada inicialização. O Agentistics sempre guarda as métricas calculadas de cada sessão (consolidadas), então seus números continuam depois disso. Não há o que escolher; tudo fica neste computador.'
+          : 'Claude Code deletes transcripts older than 30 days on every startup. Agentistics always saves each session’s computed metrics (consolidated), so your numbers outlive that. There is nothing to choose; everything stays on this computer.'}
       </p>
-
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-        {OPTIONS.map(opt => {
-          const active = mode === opt.id
-          return (
-            <button data-agx-write
-              key={opt.id}
-              onClick={() => choose(opt.id)}
-              disabled={saving !== null}
-              style={{
-                display: 'flex', alignItems: 'flex-start', gap: 11, textAlign: 'left',
-                padding: '13px 15px', borderRadius: 'var(--radius-lg)',
-                border: active ? '1.5px solid var(--anthropic-orange)' : '1px solid var(--border)',
-                background: active ? 'var(--anthropic-orange-dim)' : 'var(--bg-card)',
-                cursor: saving !== null ? 'default' : 'pointer',
-                fontFamily: 'inherit',
-                transition: 'border-color 0.15s, background 0.15s',
-              }}
-            >
-              <span style={{ color: active ? 'var(--anthropic-orange)' : 'var(--text-tertiary)', flexShrink: 0, marginTop: 1 }}>
-                {opt.icon}
-              </span>
-              <div style={{ flex: 1 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--text-primary)' }}>{opt.title}</span>
-                  {opt.tag && (
-                    <span style={{
-                      fontSize: 9.5, fontWeight: 700, textTransform: 'uppercase',
-                      color: 'var(--accent-green)', border: '1px solid var(--accent-green)',
-                      padding: '1px 6px', borderRadius: 10,
-                    }}>{opt.tag}</span>
-                  )}
-                </div>
-                <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 3, lineHeight: 1.5 }}>{opt.desc}</div>
-              </div>
-              {active && <Check size={16} style={{ color: 'var(--anthropic-orange)', flexShrink: 0, marginTop: 2 }} />}
-            </button>
-          )
-        })}
-      </div>
-
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 14 }}>
-        <a
-          href={ARCHIVE_DOCS_URL}
-          target="_blank"
-          rel="noopener noreferrer"
-          style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, color: 'var(--anthropic-orange)', textDecoration: 'none' }}
-        >
-          <ExternalLink size={13} />
-          {pt ? 'Documentação oficial' : 'Official documentation'}
-        </a>
-        {savedAt > 0 && saving === null && (
-          <span style={{ fontSize: 11.5, color: 'var(--accent-green)' }}>{pt ? 'Salvo' : 'Saved'}</span>
-        )}
-      </div>
     </div>
   )
 }

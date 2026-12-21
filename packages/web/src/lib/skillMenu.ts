@@ -29,10 +29,13 @@
  *    not change here.
  */
 
+import { t } from '@agentistics/core'
+
 /** One skill as the server reports it. Structural, so this module imports no view. */
 export interface MenuSkill {
   name: string
   description: string
+  line?: string
 }
 
 /** One package's worth of skills, under the heading the UI prints. */
@@ -92,6 +95,15 @@ export function groupSkills(skills: readonly MenuSkill[], lang: 'pt' | 'en'): Sk
   return out
 }
 
+/** ACP commands and installed skills are two groups; a skill sharing a command's name is shown once, as the command (the assistant itself knows how to run it). */
+export function groupSessionCommands(commands: readonly MenuSkill[], skills: readonly MenuSkill[], query: string, lang: 'pt' | 'en'): SkillGroup[] {
+  const announced = new Set(commands.map(c => c.name))
+  return [
+    { pkg: 'commands', label: t('composer.commands', lang), skills: filterSkills(commands, query) },
+    { pkg: 'skills', label: t('composer.skills', lang), skills: filterSkills(skills.filter(s => !announced.has(s.name)), query) },
+  ].filter(g => g.skills.length > 0)
+}
+
 /**
  * Narrow the list by what was typed after the `/`.
  *
@@ -143,18 +155,18 @@ export interface SkillInsertion {
  * only be dismissed between the click and this call by something the user did, and losing their
  * pick to that race would be the worse of the two answers.
  */
-export function applySkill(draft: string, caret: number, name: string): SkillInsertion {
+export function applySkill(draft: string, caret: number, name: string, line = `/${name}`): SkillInsertion {
   const at = Math.max(0, Math.min(caret, draft.length))
   const before = draft.slice(0, at)
   const after = draft.slice(at)
   const query = slashQuery(before)
   if (query === null) {
     const head = draft.replace(/\s+$/, '')
-    const text = head === '' ? `/${name} ` : `${head} /${name} `
+    const text = head === '' ? `${line} ` : `${head} ${line} `
     return { text, caret: text.length }
   }
   const start = before.length - query.length - 1
-  const inserted = `/${name} `
+  const inserted = `${line} `
   return { text: draft.slice(0, start) + inserted + after, caret: start + inserted.length }
 }
 

@@ -94,6 +94,13 @@ export interface ChatAttention {
   options?: string[]
 }
 
+/** A slash command advertised by the session protocol; arguments remain part of the prompt. */
+export interface HarnessCommand {
+  name: string
+  description: string
+  input?: { hint: string }
+}
+
 /**
  * What changed. A receiver keeps the last `max` turns it was asked for:
  *
@@ -118,7 +125,7 @@ export type HarnessChatDelta =
   | { kind: 'append'; turns: EngineChatTurn[] }
   | { kind: 'grow'; turn: EngineChatTurn; back?: number }
   | { kind: 'live'; text: string; reasoning?: string }
-  | { kind: 'state'; working: boolean; attention?: ChatAttention }
+  | { kind: 'state'; working: boolean; attention?: ChatAttention; commands?: HarnessCommand[] }
   | { kind: 'fork'; to: ChatSourceRef }
 
 /** One capability of a chat channel: where it comes from, or the one sentence why there is none. */

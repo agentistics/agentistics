@@ -5,10 +5,8 @@
  * adding a harness breaks the build here rather than silently shipping a control that does
  * nothing, and every `null` is a FINDING with its own sentence rather than an omission.
  *
- * ONLY CLAUDE IS WIRED. Its skills are files on disk with a documented frontmatter, and the way to
- * run one is the slash command the CLI itself resolves. For the other five there is no discovered
- * format and no verified command, and a guessed slash command does not fail loudly — it types a
- * line of nonsense into a live session.
+ * Sources and invocation forms are declared per harness in skill-source.ts. Protocol-advertised
+ * commands arrive separately through structured chat state; this reader only lists installed files.
  *
  * PATHS COME FROM `HOME_DIR`, never `CLAUDE_DIR`. The two differ exactly where it matters: a
  * container can mount somebody else's `~/.claude` read-only, and reading skills out of it would
@@ -34,14 +32,14 @@
 
 import { join } from 'node:path'
 import type { HarnessId } from '@agentistics/core'
-import { HARNESS_SKILLS, type HarnessSkill, parseSkillFrontmatter } from './skill-source'
-import { HOME_DIR } from '../config'
+import { HARNESS_SKILLS, type HarnessSkill, parseSkillFrontmatter, skillLine } from './skill-source'
+import { HOME_DIR, HERMES_DIR } from '../config'
 
 // The PURE half lives in `skill-source.ts` and is re-exported, so every existing importer of this
 // module is untouched. See that file's header for why the split exists.
 export * from './skill-source'
 
-export async function readHarnessSkills(harness: string, cwd: string): Promise<HarnessSkill[]> {
+export async function readHarnessSkills(harness: string, cwd: string, roots: { home?: string; hermes?: string; opencodeConfig?: string } = {}): Promise<HarnessSkill[]> {
   const spec = HARNESS_SKILLS[harness as HarnessId]
   if (!spec) return []
   const { readdir, readFile } = await import('node:fs/promises')
@@ -52,7 +50,8 @@ export async function readHarnessSkills(harness: string, cwd: string): Promise<H
   }
 
   /** One directory of skill directories. `prefix` is a plugin's, empty for user and project. */
-  const walk = async (root: string, scope: HarnessSkill['scope'], prefix: string) => {
+  const walk = async (root: string, scope: HarnessSkill['scope'], prefix: string, depth = 0) => {
+    const notSkills = new Set<string>()
     for (const entry of await dirs(root)) {
       try {
         const text = await readFile(join(root, entry, 'SKILL.md'), 'utf8')
@@ -63,15 +62,32 @@ export async function readHarnessSkills(harness: string, cwd: string): Promise<H
         if (!found.has(name)) {
           found.set(name, {
             name, description: fm.description ?? '', scope, path: join(root, entry, 'SKILL.md'),
+            ...(harness === 'opencode' ? { line: skillLine(harness, name)! } : {}),
           })
         }
-      } catch { /* not a skill directory, or unreadable */ }
+      } catch { notSkills.add(entry) /* not a skill directory, or unreadable */ }
+    }
+    // Hermes groups installed skills in category directories (category/skill, at most 3 levels).
+    // Never enter a directory that is itself a skill (its references/ and scripts/ are not skills),
+    // and descend only real directories so a symlink to an ancestor cannot recurse forever.
+    if (harness === 'hermes' && depth < 2) {
+      try {
+        for (const entry of await readdir(root, { withFileTypes: true })) {
+          if (entry.isDirectory() && !entry.name.startsWith('.') && notSkills.has(entry.name)) await walk(join(root, entry.name), scope, prefix, depth + 1)
+        }
+      } catch { /* missing or unreadable root */ }
     }
   }
 
-  for (const d of spec.userDirs) await walk(join(HOME_DIR, d), 'user', '')
+  const home = roots.home ?? HOME_DIR
+  for (const d of spec.userDirs) {
+    const root = harness === 'hermes' ? join(roots.hermes ?? (roots.home ? join(home, '.hermes') : HERMES_DIR), 'skills')
+      : d.startsWith('.config/opencode/') ? join(roots.opencodeConfig ?? join(process.env.XDG_CONFIG_HOME ?? join(home, '.config'), 'opencode'), d.slice('.config/opencode/'.length))
+      : join(home, d)
+    await walk(root, 'user', '')
+  }
   for (const r of spec.pluginRoots) {
-    const root = join(HOME_DIR, r)
+    const root = join(home, r)
     for (const marketplace of await dirs(root)) {
       for (const plugin of await dirs(join(root, marketplace))) {
         for (const version of await dirs(join(root, marketplace, plugin))) {
@@ -84,4 +100,3 @@ export async function readHarnessSkills(harness: string, cwd: string): Promise<H
 
   return [...found.values()].sort((a, b) => a.name.localeCompare(b.name))
 }
-

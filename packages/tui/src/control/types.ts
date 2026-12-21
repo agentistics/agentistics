@@ -544,14 +544,6 @@ export interface ControlBackupConfig {
    * for it would be a guess wearing a measurement's clothes.
    */
   layerBytes: Record<BackupLayer, number | null>
-  /**
-   * This machine's history-preservation mode, when it has been chosen at all — see
-   * `preferences.ts`'s `resolveArchiveMode`. Absent means never chosen (the consent gate has not
-   * run), which reads the same as anything other than `'full'`: the `archive` layer is frozen
-   * either way, and the layers editor says so on that row rather than showing a size that will
-   * never grow as if it were still live.
-   */
-  archiveMode?: ArchiveMode
   /** The newest backup on disk, or absent when there has never been one. */
   last?: ControlBackupLast
 }
@@ -1237,7 +1229,7 @@ export interface ControlSessions {
 
 export type TeamMode = 'solo'
 
-export type ArchiveMode = 'consolidate' | 'full' | 'off'
+export type ArchiveMode = 'consolidate'
 
 export interface ControlStatus {
   /** PV.9d: Agentistics Cloud on this machine, already worded by the host. Absent where no Cloud is set up. */
@@ -1281,8 +1273,6 @@ export interface ControlStatus {
      */
     percent: number
   }
-  /** The history-preservation setting in force, or `undefined` while it is still unanswered. */
-  archiveMode?: ArchiveMode
   /** How the fleet list was last arranged. Absent on a machine that has never chosen. */
   sessionView?: SessionViewPrefs
   /**
@@ -1471,8 +1461,6 @@ export interface ControlHost {
    */
   upgrade(): Promise<ActionResult>
 
-  pendingArchiveMode(): Promise<ArchiveMode | null>
-  setArchiveMode(mode: ArchiveMode): Promise<ActionResult>
 
   /**
    * Install the systemd user service that brings a logical service up on every boot.

@@ -1,7 +1,6 @@
 import { join, dirname } from 'path'
 import { mkdir, copyFile, writeFile, readFile } from 'fs/promises'
 import {
-  ARCHIVE_ENABLED,
   ARCHIVE_PROJECTS_DIR,
   ARCHIVE_SESSION_META_DIR,
   ARCHIVE_STATS_DIR,
@@ -10,15 +9,13 @@ import {
   STATS_CACHE_FILE,
 } from './config'
 import { createLimiter, safeReadDir, safeStat } from './utils'
-import { getArchiveMode } from './preferences'
 
 const copyLimit = createLimiter(20)
 
-/** The raw-transcript mirror runs only in 'full' mode (and only when the env
- *  kill-switch allows it). 'consolidate'/'off'/unset never copy raw files. */
+/** The raw-transcript mirror is RETIRED (METRICAS.CONSOLIDAR-SEMPRE: `consolidate` is the only mode),
+ *  so nothing new is ever copied. What an old `full` mode already mirrored stays on disk untouched. */
 export async function archiveEnabled(): Promise<boolean> {
-  if (!ARCHIVE_ENABLED) return false
-  return (await getArchiveMode()) === 'full'
+  return false
 }
 
 /** Copy src → dest only when the archive copy is missing or stale.

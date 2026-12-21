@@ -113,7 +113,7 @@ export function pickerRows(info: SwitchInfo, limits: readonly PlanLimits[] | nul
       ...(plan ? { plan } : {}), limits: l, kind: 'current', handoff: false,
     })
   }
-  for (const o of info.options) {
+  for (const o of info.options ?? []) {
     const l = limitsFor(limits, o.harness, o.id)
     const until = spentUntil(l, now)
     const plan = planDisplayName(o.harness, o.plan, l)

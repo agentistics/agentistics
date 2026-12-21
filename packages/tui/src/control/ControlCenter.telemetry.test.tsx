@@ -14,7 +14,7 @@ const host = (): ControlHost => {
   const done = async () => ({ ok: true, message: '' })
   return {
     refresh: async () => STATUS, lastStatus: () => STATUS, start: done, restart: done, stop: done, setMode: done, upgrade: done,
-    pendingArchiveMode: async () => null, setArchiveMode: done, enableBoot: done, setLang: async () => {}, setSessionView: async () => {},
+    enableBoot: done, setLang: async () => {}, setSessionView: async () => {},
     setMouse: async () => {}, setSessionPollMs: async () => {}, onOutput: () => () => {}, readLog: async () => [],
     sessions: async () => ({ sessions: [], attention: 0, rang: [] }),
   } as unknown as ControlHost

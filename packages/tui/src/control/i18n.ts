@@ -131,6 +131,7 @@ export interface ControlStrings {
 
   modeLabel: string
   historyLabel: string
+  historyAlways: string
   endpointLabel: string
   languageLabel: string
   /** The language currently in force, named in itself — `English` in EN, `Português` in PT. */
@@ -179,7 +180,6 @@ export interface ControlStrings {
   actUpgrade: (version: string) => string
   actConnect: string
   actDisconnect: string
-  actHistory: string
   actLanguage: string
   actMouse: string
   /**
@@ -220,7 +220,6 @@ export interface ControlStrings {
   setupQuestion: string
   setupMode: Record<'solo', string>
   setupModeHint: Record<'solo', string>
-  archiveUnset: string
   archiveQuestion: string
   archiveWhy: string
   archiveConsolidate: string
@@ -232,7 +231,6 @@ export interface ControlStrings {
   /** The opening gate's fourth option, and what it costs. Absent from the other callers' menus. */
   archiveLater: string
   archiveLaterHint: string
-  archiveLaterMessage: string
   bootQuestion: string
 
   /** Logs tab. */
@@ -758,7 +756,7 @@ export interface ControlStrings {
   backupMetricsNoResume: string
   /** `archive` only grows while this machine's history-preservation mode is `full` — named on the
    *  row when it is anything else, so a frozen layer does not look live. `mode` is the CLI's own
-   *  untranslated word (`consolidate`/`off`/`archiveUnset`), same convention as `native`/`docker`. */
+   *  untranslated word (`consolidate`), same convention as `native`/`docker`. */
   backupArchiveFrozen: (mode: string) => string
   /** The GitHub-fit indicator beside the format picker — NOT the upload feature itself, which does
    *  not exist yet. Reasoned only from the measured UNCOMPRESSED total; see `githubFitVerdict`. */
@@ -946,6 +944,7 @@ const EN: ControlStrings = {
   // section headers over one. SETUP stays uppercase because it still heads a section.
   modeLabel: 'mode',
   historyLabel: 'history',
+  historyAlways: 'always saved',
   endpointLabel: 'endpoint',
   languageLabel: 'language',
   languageValue: 'English',
@@ -974,7 +973,6 @@ const EN: ControlStrings = {
   actUpgrade: (v) => `Upgrade to v${v} & restart`,
   actConnect: 'Connect',
   actDisconnect: 'Disconnect',
-  actHistory: 'Change',
   actLanguage: 'Switch',
   actMouse: 'Switch',
   actSetup: 'Change…',
@@ -995,7 +993,6 @@ const EN: ControlStrings = {
   setupModeHint: {
     solo: 'local only — nothing leaves this machine',
   },
-  archiveUnset: 'not chosen yet',
   archiveQuestion: 'Preserve session history?',
   archiveWhy: 'Claude deletes session transcripts older than 30 days.',
   archiveConsolidate: 'consolidate',
@@ -1006,7 +1003,6 @@ const EN: ControlStrings = {
   archiveOffHint: "do nothing — use Claude's default 30-day cleanup",
   archiveLater: 'decide later',
   archiveLaterHint: 'the dashboard will require an answer before it opens',
-  archiveLaterMessage: 'History left unset — the dashboard will ask before it opens.',
   bootQuestion: 'Start it on every boot (systemd user service)?',
 
   logSource: 'SOURCE',
@@ -1441,7 +1437,7 @@ const EN: ControlStrings = {
       + 'after a restore. Gigabytes.',
   },
   backupMetricsNoResume: 'This alone does not let you resume a session — it holds no conversation text.',
-  backupArchiveFrozen: mode => `frozen on this machine — history preservation is set to \`${mode}\`, not \`full\``,
+  backupArchiveFrozen: mode => `frozen on this machine — the raw-transcript mirror is retired; metrics are always saved (\`${mode}\`)`,
   backupGithubFits: 'fits a GitHub Release, for certain',
   backupGithubMayNotFit: 'might not fit a GitHub Release (2 GB per file) — the real size is only known after compressing',
   backupScheduleReposNote: 'a scheduled run never carries this — it is built by `agentop backup`, not on a schedule',
@@ -1582,6 +1578,7 @@ const PT: ControlStrings = {
 
   modeLabel: 'modo',
   historyLabel: 'histórico',
+  historyAlways: 'sempre salvo',
   endpointLabel: 'endpoint',
   languageLabel: 'idioma',
   languageValue: 'Português',
@@ -1610,7 +1607,6 @@ const PT: ControlStrings = {
   actUpgrade: (v) => `Atualizar para v${v} e reiniciar`,
   actConnect: 'Conectar',
   actDisconnect: 'Desconectar',
-  actHistory: 'Mudar',
   actLanguage: 'Trocar',
   actMouse: 'Trocar',
   actSetup: 'Mudar…',
@@ -1631,7 +1627,6 @@ const PT: ControlStrings = {
   setupModeHint: {
     solo: 'só local — nada sai desta máquina',
   },
-  archiveUnset: 'ainda não escolhido',
   archiveQuestion: 'Preservar o histórico de sessões?',
   archiveWhy: 'O Claude apaga transcrições de sessão com mais de 30 dias.',
   archiveConsolidate: 'consolidate',
@@ -1642,7 +1637,6 @@ const PT: ControlStrings = {
   archiveOffHint: 'não fazer nada — usar a limpeza padrão de 30 dias do Claude',
   archiveLater: 'decidir depois',
   archiveLaterHint: 'a interface vai exigir a resposta antes de abrir',
-  archiveLaterMessage: 'Histórico sem definição — a interface vai perguntar antes de abrir.',
   bootQuestion: 'Iniciar também no boot (serviço systemd de usuário)?',
 
   logSource: 'FONTE',
@@ -2064,7 +2058,7 @@ const PT: ControlStrings = {
       + 'depois de um restore. Gigabytes.',
   },
   backupMetricsNoResume: 'Isto sozinho não permite retomar uma sessão — não guarda texto de conversa.',
-  backupArchiveFrozen: mode => `congelado nesta máquina — a preservação de histórico está em \`${mode}\`, não em \`full\``,
+  backupArchiveFrozen: mode => `congelado nesta máquina — o espelho dos transcritos brutos foi aposentado; as métricas são sempre salvas (\`${mode}\`)`,
   backupGithubFits: 'cabe num release do GitHub, com certeza',
   backupGithubMayNotFit: 'pode não caber num release do GitHub (limite de 2 GB por arquivo) — o tamanho real só é conhecido depois de comprimir',
   backupScheduleReposNote: 'uma execução agendada nunca carrega isto — é construído por `agentop backup`, não numa agenda',

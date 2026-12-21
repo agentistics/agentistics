@@ -5,12 +5,31 @@ import {
   filterSkills,
   flattenGroups,
   groupSkills,
+  groupSessionCommands,
   looseGroupLabel,
   skillPackage,
   slashQuery,
   stepSkill, slashMisplaced } from './skillMenu'
 
 const sk = (name: string, description = '') => ({ name, description })
+
+test('a skill sharing a command name is shown once, as the ACP command', () => {
+  const commands = [sk('review', 'Review through ACP')]
+  const groups = groupSessionCommands(commands, [sk('review', 'Review installed files')], '', 'en')
+  expect(groups.map(g => g.label)).toEqual(['Assistant commands'])
+  expect(groups[0]!.skills).toEqual(commands)
+})
+
+test('ACP commands and installed skills have separate localized groups when names differ', () => {
+  const commands = [sk('review', 'Review through ACP')]
+  const skills = [sk('audit', 'Review installed files')]
+  expect(groupSessionCommands(commands, skills, '', 'en').map(g => g.label)).toEqual(['Assistant commands', 'Installed skills'])
+  expect(groupSessionCommands(commands, skills, '', 'pt').map(g => g.label)).toEqual(['Comandos do assistente', 'Skills instaladas'])
+  expect(groupSessionCommands(commands, skills, 'ACP', 'en').flatMap(g => g.skills)).toEqual(commands)
+  expect(groupSessionCommands(commands, skills, '', 'en').flatMap(g => g.skills.map(s => s.name))).toEqual(['review', 'audit'])
+  expect(applySkill('/rev', 4, 'review').text).toBe('/review ')
+  expect(applySkill('/rev', 4, 'review', 'Use the review skill.').text).toBe('Use the review skill. ')
+})
 
 test('a package is everything before the FIRST colon', () => {
   expect(skillPackage('superpowers:brainstorming')).toBe('superpowers')

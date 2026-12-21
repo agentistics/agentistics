@@ -490,7 +490,6 @@ export interface CliStrings {
   /** What a rebuild MEANS, per runtime: recompile the binary, or rebuild the image. */
   optRebuildNativeHint: string
   optRebuildDockerHint: string
-  archiveUnsetHint: string
   dockerStartFailed: string
   /** A local (native) restart/rebuild whose health check never came back — the old process is
    *  gone but the new one never bound the port (crash on boot, port already taken, …). */
@@ -508,7 +507,6 @@ export interface CliStrings {
   stoppedAll: string
   stoppedDone: string
   soloSet: string
-  archiveSet: (mode: string) => string
   prefsWriteFailed: string
   upgradeDone: string
   upgradeFailed: (code: number) => string
@@ -934,7 +932,6 @@ const EN: CliStrings = {
   optRebuildRuntime: (runtime) => `Rebuild & restart (${runtime})`,
   optRebuildNativeHint: 'recompile the binary first (bun run bin), then restart',
   optRebuildDockerHint: 'rebuild the image and recreate the container',
-  archiveUnsetHint: 'history preservation is still unset — the config pane can set it',
   dockerStartFailed: 'the machine container did not start.',
   localStartFailed: 'the local server did not come back up.',
   restartManagerUnreachable: (unit, detail) =>
@@ -959,7 +956,6 @@ const EN: CliStrings = {
   stoppedAll: 'stopped every running service.',
   stoppedDone: 'service stopped.',
   soloSet: 'solo mode set — nothing leaves this machine.',
-  archiveSet: (mode) => `history preservation set to ${mode}.`,
   prefsWriteFailed: 'could not write preferences.',
   upgradeDone: 'upgraded, and everything that was running was restarted onto the new version.',
   upgradeFailed: (code) => `upgrade exited ${code} — see the output above.`,
@@ -1372,7 +1368,6 @@ const PT: CliStrings = {
   optRebuildRuntime: (runtime) => `Reconstruir & reiniciar (${runtime})`,
   optRebuildNativeHint: 'recompila o binário (bun run bin) e depois reinicia',
   optRebuildDockerHint: 'reconstrói a imagem e recria o container',
-  archiveUnsetHint: 'a preservação do histórico ainda não foi definida — o painel de config define',
   dockerStartFailed: 'o container da máquina não subiu.',
   localStartFailed: 'o server local não voltou a rodar.',
   restartManagerUnreachable: (unit, detail) =>
@@ -1397,7 +1392,6 @@ const PT: CliStrings = {
   stoppedAll: 'todos os serviços no ar foram parados.',
   stoppedDone: 'serviço parado.',
   soloSet: 'modo solo definido — nada sai desta máquina.',
-  archiveSet: (mode) => `preservação do histórico definida como ${mode}.`,
   upgradeDone: 'atualizado, e tudo o que estava no ar foi reiniciado na versão nova.',
   upgradeFailed: (code) => `o upgrade saiu com ${code} — veja a saída acima.`,
   prefsWriteFailed: 'não consegui gravar as preferências.',

@@ -11,6 +11,9 @@
  */
 import { changedHostKeys } from './preferences-scope'
 
+export const ARCHIVE_MODE_FIXED_EN = 'There is no metrics mode to choose: your usage metrics are always saved (consolidated).'
+export const ARCHIVE_MODE_FIXED_PT = 'Não existe mais modo de métricas para escolher: as métricas de uso são sempre salvas (consolidadas).'
+
 export interface PreferencesPutDeps {
   /** Does this server give the caller host power (`CAPS.localShell`)? */
   localShell: boolean
@@ -21,7 +24,6 @@ export interface PreferencesPutDeps {
   denied(fields: string[]): Response
   forgetProjects(): void
   invalidateCache(): void
-  fullSync(): Promise<unknown>
   rebuild(): Promise<unknown>
   /** Drops the local usage counts when telemetry is (still) off. */
   clearTelemetry?(): Promise<unknown>
@@ -54,6 +56,14 @@ export async function handlePreferencesPut(
   // ENTREGA.GARANTIDA: `delivery.ownerProof` moves only through the owner's fresh proof (vault door), so a
   // whole-document PUT (the page echoes the document it read) can neither flip the mode nor erase it.
   delete body.delivery
+  // METRICAS.CONSOLIDAR-SEMPRE: there is one metrics mode. Anything else is refused in a sentence, before a write
+  // (a caller without host power gets the capability refusal below instead, like every host field).
+  if (deps.localShell && body.archiveMode !== undefined && body.archiveMode !== 'consolidate') {
+    return new Response(JSON.stringify({ error: 'archive_mode_fixed', message: ARCHIVE_MODE_FIXED_EN, message_pt: ARCHIVE_MODE_FIXED_PT }), {
+      status: 422,
+      headers: { ...cors, 'Content-Type': 'application/json' },
+    })
+  }
   // What the visitor SENT is what gets compared: normalizing first would make an echo of an older stored shape
   // look like a change.
   const sent = { ...body }
@@ -72,17 +82,11 @@ export async function handlePreferencesPut(
 
   const changed = new Set(changedHostKeys(before, body))
   if (changed.has('scanRoots')) deps.forgetProjects()
-  // On an archive-mode change, refresh the cache and immediately persist:
-  // 'full' also mirrors raw files; any non-off mode warms a build that
-  // writes the consolidated metrics store.
+  // A stored value that moved onto `consolidate` (an older file being migrated): refresh the cache and warm a
+  // build, which writes the consolidated metrics store.
   if (changed.has('archiveMode')) {
     deps.invalidateCache()
-    if (body.archiveMode === 'full') {
-      deps.fullSync().catch(err => console.warn('[archive] post-consent sync failed:', String(err)))
-    }
-    if (body.archiveMode !== 'off') {
-      deps.rebuild().catch(err => console.warn('[archive] post-consent consolidation failed:', String(err)))
-    }
+    deps.rebuild().catch(err => console.warn('[archive] post-migration consolidation failed:', String(err)))
   }
 
   // Redacted on the way out too — the response is the same document the GET returns.
