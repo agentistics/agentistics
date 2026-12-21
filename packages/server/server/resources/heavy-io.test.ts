@@ -125,6 +125,104 @@ for (const passFd of [false, true]) {
   }, 15000)
 }
 
+// The shared lock file is truncated by whoever holds the slot next. The proof of "this attempt held the slot" must not live in it.
+for (const passFd of [false, true]) {
+  test.skipIf(process.platform !== 'linux' || !Bun.which('flock'))(`the next holder truncating the shared lock file cannot erase the acquisition proof${passFd ? ' (--pass-fd)' : ''}`, async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'heavy-trunc-'))
+    const runs = join(dir, 'runs')
+    const lock = join(dir, 'agentistics-heavy.lock')
+    try {
+      // The job truncates the lock file itself on its way out (the deterministic stand-in for the next owner) and exits 254.
+      const parent = Bun.spawn([process.execPath, '-e',
+        `import { runHeavy } from ${JSON.stringify(join(import.meta.dir, 'heavy-io.ts'))}; process.exit(await runHeavy([${passFd ? "'--pass-fd', '4', " : ''}'sh', '-c', 'echo x >> "$0"; : > "$1"; exit 254', process.argv[1], process.argv[4]], () => {}, process.argv[2], process.argv[3], { slots: 2 }))`,
+        runs, join(dir, 'state'), dir, lock], { stdout: 'ignore', stderr: 'inherit', stdio: ['ignore', 'ignore', 'inherit', 'ignore', 'ignore'] })
+      const timer = setTimeout(() => parent.kill('SIGKILL'), 8000)
+      const code = await parent.exited
+      clearTimeout(timer)
+      expect(code).toBe(254)
+      expect((await Bun.file(runs).text()).trim().split('\n')).toEqual(['x'])
+      expect(await fs.readdir(join(dir, 'state', 'acquired'))).toEqual([]) // the marker is the caller's to remove
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  }, 15000)
+}
+
+// A busy slot must not count as acquired: nothing may be written before the lock is held (the pass-fd shell takes it on its own descriptor).
+for (const passFd of [false, true]) {
+  test.skipIf(process.platform !== 'linux' || !Bun.which('flock'))(`a busy slot is retried, never counted as acquired, until the job really runs once${passFd ? ' (--pass-fd)' : ''}`, async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'heavy-busy-'))
+    const runs = join(dir, 'runs')
+    const ready = join(dir, 'ready')
+    const release = join(dir, 'release')
+    const holder = Bun.spawn(['flock', join(dir, 'agentistics-heavy.lock'), process.execPath, '-e',
+      'await Bun.write(process.argv[1], "ready"); while (!await Bun.file(process.argv[2]).exists()) await Bun.sleep(10)', ready, release], { stdout: 'ignore', stderr: 'ignore' })
+    let parent: ReturnType<typeof Bun.spawn> | undefined
+    try {
+      await until(() => Bun.file(ready).exists(), 'holder did not take the slot')
+      parent = Bun.spawn([process.execPath, '-e',
+        `import { runHeavy } from ${JSON.stringify(join(import.meta.dir, 'heavy-io.ts'))}; process.exit(await runHeavy([${passFd ? "'--pass-fd', '4', " : ''}'sh', '-c', 'echo x >> "$0"', process.argv[1]], () => {}, process.argv[2], process.argv[3], { slots: 1 }))`,
+        runs, join(dir, 'state'), dir], { stdout: 'ignore', stderr: 'inherit', stdio: ['ignore', 'ignore', 'inherit', 'ignore', 'ignore'] })
+      await Bun.sleep(1800) // several quick and blocking attempts, all busy
+      expect(await Bun.file(runs).exists()).toBe(false)
+      expect(parent.exitCode).toBeNull()
+      await writeFile(release, 'release')
+      const timer = setTimeout(() => parent!.kill('SIGKILL'), 8000)
+      expect(await parent.exited).toBe(0)
+      clearTimeout(timer)
+      expect((await Bun.file(runs).text()).trim().split('\n')).toEqual(['x'])
+    } finally {
+      await writeFile(release, 'release').catch(() => {})
+      if (parent) { try { parent.kill('SIGKILL') } catch { /* exited */ } await parent.exited }
+      await holder.exited
+      await rm(dir, { recursive: true, force: true })
+    }
+  }, 20000)
+}
+
+// An isolated run queues on private slots through AGENTISTICS_HEAVY_LOCK_DIR; unset, the lock stays under /tmp.
+test.skipIf(process.platform !== 'linux' || !Bun.which('flock'))('AGENTISTICS_HEAVY_LOCK_DIR moves the slots of agentop heavy and its state reader', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'heavy-envdir-'))
+  const lockDir = join(dir, 'locks')
+  await mkdir(lockDir)
+  try {
+    const env = { ...process.env, AGENTISTICS_HEAVY_LOCK_DIR: lockDir }
+    const script = `import { runHeavy } from ${JSON.stringify(join(import.meta.dir, 'heavy-io.ts'))}; process.exit(await runHeavy(['true'], () => {}, process.argv[1], undefined, { slots: 1 }))`
+    const run = Bun.spawn([process.execPath, '-e', script, join(dir, 'state')], { env, stdout: 'ignore', stderr: 'inherit' })
+    expect(await run.exited).toBe(0)
+    expect(await Bun.file(join(lockDir, 'agentistics-heavy.lock')).exists()).toBe(true) // created under the override…
+    // …and a holder of that private lock is what the reader sees, with the real /tmp lock untouched by this run.
+    const ready = join(dir, 'ready'); const release = join(dir, 'release')
+    const holder = Bun.spawn(['flock', join(lockDir, 'agentistics-heavy.lock'), process.execPath, '-e',
+      'await Bun.write(process.argv[1], "ready"); while (!await Bun.file(process.argv[2]).exists()) await Bun.sleep(10)', ready, release], { stdout: 'ignore', stderr: 'ignore' })
+    try {
+      await until(() => Bun.file(ready).exists(), 'holder did not take the private slot')
+      const reader = Bun.spawn([process.execPath, '-e',
+        `import { readHeavyState } from ${JSON.stringify(join(import.meta.dir, 'heavy-io.ts'))}; console.log(JSON.stringify((await readHeavyState(process.argv[1])).running.map(r => r.pid)))`, join(dir, 'state')], { env, stdout: 'pipe', stderr: 'inherit' })
+      expect(JSON.parse(await new Response(reader.stdout).text())).toContain(holder.pid)
+      await reader.exited
+      // Default unchanged: with the variable unset the reader looks at /tmp and does not see this private holder.
+      const plain = { ...process.env }; delete plain.AGENTISTICS_HEAVY_LOCK_DIR
+      const other = Bun.spawn([process.execPath, '-e',
+        `import { readHeavyState } from ${JSON.stringify(join(import.meta.dir, 'heavy-io.ts'))}; console.log(JSON.stringify((await readHeavyState(process.argv[1])).running.map(r => r.pid)))`, join(dir, 'state')], { env: plain, stdout: 'pipe', stderr: 'inherit' })
+      expect(JSON.parse(await new Response(other.stdout).text())).not.toContain(holder.pid)
+      await other.exited
+    } finally {
+      await writeFile(release, 'release')
+      await holder.exited
+    }
+    // A directory that does not exist is refused in words, never silently replaced by /tmp.
+    const lines: string[] = []
+    const saved = process.env.AGENTISTICS_HEAVY_LOCK_DIR
+    process.env.AGENTISTICS_HEAVY_LOCK_DIR = join(dir, 'missing')
+    try { expect(await runHeavy(['true'], l => lines.push(l), join(dir, 'state2'))).toBe(2) }
+    finally { if (saved === undefined) delete process.env.AGENTISTICS_HEAVY_LOCK_DIR; else process.env.AGENTISTICS_HEAVY_LOCK_DIR = saved }
+    expect(lines.join('\n')).toContain('does not exist')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+}, 20000)
+
 test.skipIf(process.platform !== 'linux' || !Bun.which('flock'))('normal completion removes its queue files and every lifecycle handler', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'heavy-handlers-'))
   const events = ['exit', 'SIGTERM', 'SIGINT', 'SIGHUP'] as const

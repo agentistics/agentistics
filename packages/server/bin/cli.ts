@@ -133,7 +133,9 @@ Commands:
   watch         Start the background metrics daemon only
   heavy         Run a heavy job (tsc -b, a full test suite, a build) through the machine-wide slot:
                 'agentop heavy -- <cmd>' waits its turn, shows its queue position, runs, exits with
-                the command's code. Slot 1 is /tmp/agentistics-heavy.lock (the manual flock)
+                the command's code. Slot 1 is /tmp/agentistics-heavy.lock (the manual flock);
+                AGENTISTICS_HEAVY_LOCK_DIR=<existing dir> moves every slot lock there, so an
+                isolated run can queue on private slots without taking the real ones
   run           Run a command or throwaway server with isolated HOME, ports and process scope
                 ('run --rm'; 'run ls' and 'run stop <name>' manage active throwaways).
                 TMPDIR is a short /tmp/agr-<id> (sockets stay under 108 bytes). A command run holds

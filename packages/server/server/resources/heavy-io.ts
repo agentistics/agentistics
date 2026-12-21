@@ -16,7 +16,7 @@ import { writeFileSynced } from '../durable-file'
 import { mkdir, readdir, readFile, readlink, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { AGENTISTICS_DATA_DIR } from '../config'
-import { FLOCK_BUSY_CODE, HEAVY_BLOCK_WAIT_S, flockHolders, heavyAttempts, heavyFlockArgs, heavyWaitLine, heavyLockPath, heavySlots, heavyTreePids, mergeHeavyJobs, parseFlockArgv, queuePosition, type HeavyRunning, type HeavyWaiter } from './heavy'
+import { FLOCK_BUSY_CODE, HEAVY_BLOCK_WAIT_S, HEAVY_LOCK_DIR_ENV, flockHolders, heavyAttempts, heavyFlockArgs, heavyLockDir, heavyMarkerPath, heavyWaitLine, heavyLockPath, heavySlots, heavyTreePids, mergeHeavyJobs, parseFlockArgv, queuePosition, type HeavyRunning, type HeavyWaiter } from './heavy'
 import { stat } from 'node:fs/promises'
 import { pidAlive, readProcTable, type ProcStatRow } from './proc-read'
 import { parseMeminfo } from '../sessions/memory-budget'
@@ -56,15 +56,14 @@ exec "$@"
 /**
  * D·R1.1 M2: with `--pass-fd`, `flock <file> <cmd>` would keep the passed descriptors open in its waiting parent for the whole job.
  * This shell takes the same slot on a descriptor of its own (3), starts the job without it, then closes ITS copies of the passed
- * descriptors and waits; the lock lives as long as this shell holds 3. Args: lock file, wait seconds (0 = do not wait), busy code, passed fds, attempt token (appended to the lock file once the slot is held), job.
+ * descriptors and waits; the lock lives as long as this shell holds 3. Args: lock file, wait seconds (0 = do not wait), busy code, passed fds, attempt marker file (created once the slot is held), job.
  */
 export const PASS_FD_LOCK_SHELL = `
-lock=$1; block=$2; busy=$3; fds=$4; token=$5
+lock=$1; block=$2; busy=$3; fds=$4; marker=$5
 shift 5
 exec 3<>"$lock" || exit 1
 if [ "$block" != 0 ]; then flock -w "$block" -E "$busy" 3 || exit $?; else flock -n -E "$busy" 3 || exit $?; fi
-[ "$(wc -c < "$lock")" -gt 4096 ] && : > "$lock"
-printf '%s\n' "$token" >> "$lock" || exit 1
+mkdir -p -- "\${marker%/*}" && : > "$marker" || exit 1
 "$@" 3<&- &
 p=$!
 for f in $fds; do case "$f" in [4-9]) eval "exec $f<&-";; esac; done
@@ -190,7 +189,7 @@ async function manualJobs(table: readonly ProcStatRow[], lockDir: string): Promi
 }
 
 /** What is running and waiting right now — dead entries dropped, manual `flock` jobs included. */
-export async function readHeavyState(dir = HEAVY_DIR, lockDir = '/tmp'): Promise<HeavyState> {
+export async function readHeavyState(dir = HEAVY_DIR, lockDir = heavyLockDir()): Promise<HeavyState> {
   const ours = (await readDirJson<HeavyRunning>(join(dir, 'running'))).filter(r => pidAlive(r.pid))
   const queued = (await readDirJson<HeavyWaiter>(join(dir, 'waiting'))).filter(w => pidAlive(w.pid))
   const table = readProcTable(Date.now(), true) ?? []
@@ -207,7 +206,7 @@ export async function readHeavyState(dir = HEAVY_DIR, lockDir = '/tmp'): Promise
  * `agentop heavy [--] <cmd…>` — run one heavy job through the slot. Returns the command's exit code.
  * `say` prints the queue state to stderr (stdout belongs to the command).
  */
-export async function runHeavy(argv: string[], say: (line: string) => void, dir = HEAVY_DIR, lockDir = '/tmp', opts: { slots?: number } = {}): Promise<number> {
+export async function runHeavy(argv: string[], say: (line: string) => void, dir = HEAVY_DIR, lockDir = heavyLockDir(), opts: { slots?: number } = {}): Promise<number> {
   // `--pass-fd n` (4-9): descriptors `agentop run --pass-fd` wants the command to inherit; a spawn drops every one it does not name.
   let rest = argv
   const passFds: number[] = []
@@ -228,6 +227,7 @@ export async function runHeavy(argv: string[], say: (line: string) => void, dir 
   const setsid = hostWhich('setsid')
   const command = job.join(' ').slice(0, 200)
   const slotted = Boolean(flock && setsid) && process.platform === 'linux'
+  if (slotted && !await stat(lockDir).then(() => true, () => false)) { say(`agentop heavy: the lock directory ${lockDir} does not exist (${HEAVY_LOCK_DIR_ENV}).`); return 2 }
   if (!slotted) say('agentop heavy: no flock here — running without the slot.')
   const me: HeavyWaiter = { pid: process.pid, sinceMs: Date.now(), command }
   const waitFile = join(dir, 'waiting', `${process.pid}.json`)
@@ -238,12 +238,13 @@ export async function runHeavy(argv: string[], say: (line: string) => void, dir 
     await writeFile(waitFile, JSON.stringify(me))
   }
   let activeChild: ReturnType<typeof Bun.spawn> | undefined
+  let currentMarker: string | undefined
   let signalExit: number | undefined
   const cleanup = () => {
     if (activeChild) {
       try { process.kill(-activeChild.pid, 'SIGKILL') } catch { /* already exited */ }
     }
-    return Promise.all([unlink(waitFile).catch(() => {}), unlink(runFile).catch(() => {})])
+    return Promise.all([unlink(waitFile).catch(() => {}), unlink(runFile).catch(() => {}), ...(currentMarker ? [unlink(currentMarker).catch(() => {})] : [])])
   }
   let drained: Promise<void> = Promise.resolve()
   /** TERM the job's process group and wait for EVERY member to leave, up to the grace. */
@@ -292,11 +293,12 @@ export async function runHeavy(argv: string[], say: (line: string) => void, dir 
       for (const { slot, blocking } of attempts) {
         if (blocking && state) reportWaiting(state)
         // One spawn site for both paths: the slotted argv wraps the job in setsid + the parent watchdog + flock.
-        // "Acquired" is decided by this token, written from inside the lock, never by the exit code (a job may exit 254 itself).
+        // "Acquired" is decided by this attempt's marker file, created from inside the lock, never by the exit code (a job may exit 254 itself).
         const token = `${process.pid}:${++attemptNo}:${Date.now()}`
+        const marker = currentMarker = heavyMarkerPath(dir, token)
         const locked = passFds.length
-          ? ['sh', '-c', PASS_FD_LOCK_SHELL, 'agentop-heavy-lock', heavyLockPath(slot, lockDir), blocking ? HEAVY_BLOCK_WAIT_S : '0', String(FLOCK_BUSY_CODE), passFds.join(' '), token, ...job]
-          : [flock!, ...heavyFlockArgs({ slot, blocking }, job, lockDir, token)]
+          ? ['sh', '-c', PASS_FD_LOCK_SHELL, 'agentop-heavy-lock', heavyLockPath(slot, lockDir), blocking ? HEAVY_BLOCK_WAIT_S : '0', String(FLOCK_BUSY_CODE), passFds.join(' '), marker, ...job]
+          : [flock!, ...heavyFlockArgs({ slot, blocking }, job, lockDir, marker)]
         const cmd = slotted ? [setsid!, 'sh', '-c', PARENT_WATCHDOG, 'agentop-heavy-watch', String(process.pid), waitFile, runFile, ...locked] : job
         const child = activeChild = Bun.spawn(cmd, { stdio: stdio as ['inherit', 'inherit', 'inherit'] })
         if (blocking) {
@@ -324,9 +326,10 @@ export async function runHeavy(argv: string[], say: (line: string) => void, dir 
         activeChild = undefined
         // A cancel's own cleanup is async; exiting here first would leave the queue files behind.
         if (signalExit !== undefined) { await cleanup(); process.exit(signalExit) }
-        if (!slotted || code !== FLOCK_BUSY_CODE) return code
-        // 254 is flock's busy code AND a legal exit code of the job: only a token left inside the lock says which it was.
-        if ((await Bun.file(heavyLockPath(slot, lockDir)).text().catch(() => '')).includes(token)) return code
+        // 254 is flock's busy code AND a legal exit code of the job: only this attempt's own marker (created inside the lock) says which it was.
+        const acquired = slotted && await Bun.file(marker).exists()
+        if (slotted) await unlink(marker).catch(() => {})
+        if (!slotted || code !== FLOCK_BUSY_CODE || acquired) return code
         // Busy (or the timed wait on slot zero ran out): back in the queue at the same place, and the next slot is tried.
         delete me.flockPid
         await unlink(runFile).catch(() => {})
