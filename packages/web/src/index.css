@@ -1079,7 +1079,9 @@ button:focus-within .ag-row-pin,
    work at every width, keeping the count and history in their own space. */
 .ag-composer-status-left { flex: 1 1 0; overflow: hidden; }
 .ag-composer-status-left .ag-composer-status-button { flex-shrink: 1; min-width: 0; }
-.ag-composer-status-right { margin-left: auto; flex-shrink: 0; }
+.ag-composer-status-right { margin-left: auto; }
+/* The character count and history never give way: composerStatusFooter.lint.test.ts pins this rule. */
+.ag-composer-status-right { flex-shrink: 0; }
 .ag-composer-status-button {
   display: inline-flex;
   align-items: center;
