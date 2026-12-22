@@ -180,7 +180,7 @@ const TOOL_LABEL: Record<string, [string, string]> = {
   agentistics_task_subtask: ['Subtarefa', 'Subtask'], agentistics_task_create: ['Nova tarefa', 'New task'],
   agentistics_task_edit: ['Edição da tarefa', 'Task edit'], agentistics_task_session: ['Sessão da tarefa', 'Task session'],
   agentistics_task_evidence: ['Evidência da tarefa', 'Task evidence'], agentistics_task_phase: ['Etapa da tarefa', 'Task step'],
-  agentistics_session_message: ['Mensagem à sessão', 'Session message'], agentistics_sessions: ['Sessões', 'Sessions'],
+  agentistics_session_message: ['Mensagem à sessão', 'Session message'], agentistics_chat_image: ['Imagem no chat', 'Chat image'], agentistics_sessions: ['Sessões', 'Sessions'],
   agentistics_session_notify: ['Aviso', 'Notification'],
   // The Nay agent's own tools (they were only named by core's English `formatToolName` before).
   agentistics_summary: ['Resumo de métricas', 'Metrics summary'], agentistics_projects: ['Projetos', 'Projects'],

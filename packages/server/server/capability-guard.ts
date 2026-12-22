@@ -95,6 +95,7 @@ const EXACT: ReadonlyMap<string, keyof Capabilities> = new Map<string, keyof Cap
  */
 const BY_METHOD: ReadonlyMap<string, Readonly<Record<string, keyof Capabilities>>> = new Map([
   ['/api/fleet/attach', { POST: 'localChat' }],
+  ['/api/fleet/chat-image', { POST: 'localChat' }],
 ])
 
 /** `/api/fleet/act` verbs that are NOT chat: they open a terminal or write the task board. */

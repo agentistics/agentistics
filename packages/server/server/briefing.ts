@@ -12,7 +12,7 @@ export const BRIEFING_VERSION = 7
 export const MANAGED_OPEN = '<!-- agentistics-managed-briefing: v'
 export const MANAGED_CLOSE = '<!-- /agentistics-managed-briefing -->'
 export const PLAN_LIMITS_TOOL = 'agentistics_plan_limits'
-const IMAGE_INSTRUCTION = 'To show an image inline in agentistics chat, save it inside the session working directory and write standard Markdown: `![alt](image.png)` or `![alt](/absolute/path/in/workspace/image.png)`. Images outside the workspace may appear as text instead.'
+const IMAGE_INSTRUCTION = 'To show an image inline in agentistics chat, save it inside the session working directory and write standard Markdown: `![alt](image.png)` or `![alt](/absolute/path/in/workspace/image.png)`. For an image outside the workspace, call the `agentistics_chat_image` MCP tool with its absolute path and paste the Markdown it returns.'
 
 export type BriefingSkill = {
   name: string
