@@ -733,7 +733,10 @@ export function buildSessionViews(o: {
     // session's `/rename` name lives only in the registry copy — without this fallback the title
     // flipped to a different source on finish and `CTRL+F` stopped finding the row by the name it
     // wore a second earlier. A title is an identity; it must not change because the process died.
-    const ownName = chosenName(own) ?? r.managed?.harnessName ?? o.structuredTitles?.get(r.id)
+    // Protocol titles can be generated automatically. Like transcript titles, they are a fallback
+    // for unnamed rows, never a competing user /rename passed to pickTitle.
+    const ownName = chosenName(own) ?? r.managed?.harnessName
+      ?? (r.managed?.label?.trim() ? undefined : o.structuredTitles?.get(r.id))
     // The recency stamp travels with whichever name won: the live file's `nameSince` while alive,
     // the persisted mirror once it is gone. `pickTitle` then settles the label-vs-harness contest
     // identically in both states.

@@ -1075,7 +1075,11 @@ button:focus-within .ag-row-pin,
   gap: 6px;
   min-width: 0;
 }
-.ag-composer-status-right { margin-left: auto; }
+/* A side panel narrows the composer even on a wide viewport. Let the existing label ellipsis
+   work at every width, keeping the count and history in their own space. */
+.ag-composer-status-left { flex: 1 1 0; overflow: hidden; }
+.ag-composer-status-left .ag-composer-status-button { flex-shrink: 1; min-width: 0; }
+.ag-composer-status-right { margin-left: auto; flex-shrink: 0; }
 .ag-composer-status-button {
   display: inline-flex;
   align-items: center;
@@ -1143,9 +1147,6 @@ button:focus-within .ag-row-pin,
   .ag-composer-status-left, .ag-composer-status-right { gap: 3px; }
   .ag-composer-status-button { max-width: 145px; padding: 0 8px; }
   /* The model and mode labels give way (ellipsis) before they can run under the character count. */
-  .ag-composer-status-left { flex: 1 1 0; min-width: 0; overflow: hidden; }
-  .ag-composer-status-left .ag-composer-status-button { flex-shrink: 1; min-width: 0; }
-  .ag-composer-status-right { flex-shrink: 0; }
   /* The character count is the one thing here that is never cut: a clipped "0 caracte…" reads as a fault. The left group (model and mode) gives way instead. */
   .ag-composer-status-count { flex-shrink: 0; overflow: visible; text-overflow: clip; }
 }

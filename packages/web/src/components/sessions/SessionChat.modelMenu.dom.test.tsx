@@ -5,6 +5,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { act, createElement } from 'react'
+import { readFileSync } from 'node:fs'
 import type { ControlSession } from '@agentistics/tui/control/session-fleet'
 import type { FleetRow } from '../../lib/fleet'
 
@@ -19,6 +20,7 @@ let listStatus = 200
 
 const realFetch = globalThis.fetch
 const realEventSource = (globalThis as { EventSource?: unknown }).EventSource
+const composerCss = readFileSync(new URL('../../index.css', import.meta.url), 'utf8')
 
 beforeAll(async () => {
   GlobalRegistrator.register({ width: 1200, height: 800 })
@@ -49,6 +51,8 @@ afterEach(async () => {
   host?.remove()
   host = undefined
   document.body.innerHTML = ''
+  document.querySelector('[data-composer-test-css]')?.remove()
+  ;(window as unknown as { happyDOM: { setViewport(v: { width: number; height: number }): void } }).happyDOM.setViewport({ width: 1200, height: 800 })
 })
 
 afterAll(async () => {
@@ -84,6 +88,33 @@ const buttons = (el: HTMLElement) => allButtons(el).map(b => b.textContent?.trim
 const press = async (el: HTMLElement, label: string) => {
   await act(async () => { allButtons(el).find(b => b.textContent?.trim() === label)!.click() })
 }
+
+describe('composer footer in a narrow pane', () => {
+  for (const width of [1280, 390]) {
+    test(`${width}px viewport: the model label yields space to the character counter`, async () => {
+      ;(window as unknown as { happyDOM: { setViewport(v: { width: number; height: number }): void } }).happyDOM.setViewport({ width, height: 800 })
+      const style = document.createElement('style')
+      style.setAttribute('data-composer-test-css', '')
+      style.textContent = composerCss
+      document.head.appendChild(style)
+      await openMenu('claude')
+      host!.style.width = '320px'
+      const left = host!.querySelector<HTMLElement>('.ag-composer-status-left')!
+      const button = left.querySelector<HTMLElement>('.ag-composer-status-button')!
+      const label = button.querySelector<HTMLElement>('.ag-composer-status-button-label')!
+      const right = host!.querySelector<HTMLElement>('.ag-composer-status-right')!
+      const count = right.querySelector<HTMLElement>('.ag-composer-status-count')!
+      expect(count.textContent).toBe('0 characters')
+      expect(getComputedStyle(left).flexShrink).toBe('1')
+      expect(parseFloat(getComputedStyle(left).minWidth)).toBe(0)
+      expect(getComputedStyle(left).overflow).toBe('hidden')
+      expect(getComputedStyle(button).flexShrink).toBe('1')
+      expect(parseFloat(getComputedStyle(button).minWidth)).toBe(0)
+      expect(getComputedStyle(label).textOverflow).toBe('ellipsis')
+      expect(getComputedStyle(right).flexShrink).toBe('0')
+    })
+  }
+})
 
 describe('composer model menu', () => {
   test('a structured Claude session without a protocol list keeps the /model switch', async () => {

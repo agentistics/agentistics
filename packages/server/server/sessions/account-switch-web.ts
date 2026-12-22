@@ -25,6 +25,7 @@ import { reloginSupported } from '../account-roots'
 import type { SwitchUnavailableReason } from './account-switch'
 import { fleetLang, hostForFleet, kickFleet } from './fleet-web'
 import { readOpencodeLimit } from './opencode-limit'
+import { ISOLATION_ENV } from '../account-isolation'
 
 
 /** The GET's answer. `limit` is `null` unless the conversation's last turn was refused by a limit. */
@@ -106,7 +107,7 @@ export async function handleAccountSwitchRoute(req: Request, url: URL, cors: Rec
     const none: SwitchInfo = { ok: true, supported: false, options: [], unavailable: [], limit: null, auth: null }
     if (!id) return json(none)
     // CONTA.IDENTIDADE: the same rule the composer chip and plan_limits read (`session-account.ts`).
-    const registry = await readRegistry()
+    const registry = await (deps.readRows ?? readRegistry)()
     const found = sessionAccountRow(registry, { id, conversationId: id })
     if (!found || found.endedAt) return json(none)
     // OpenCode has no account to switch to, but its limit is still a fact the session panel states (QA
@@ -115,7 +116,8 @@ export async function handleAccountSwitchRoute(req: Request, url: URL, cors: Rec
       const hit = found.conversationId ? readOpencodeLimit(found.conversationId) : null
       return json({ ...none, limitWatch: true, limit: hit ? { at: hit.at, message: hit.message } : null })
     }
-    if (!featureOn('multi-account')) return json(none)
+    // The same capability that permits isolated login roots controls both switch surfaces.
+    if (ISOLATION_ENV[found.harness] === null || !featureOn('multi-account')) return json(none)
     const accounts = await readAccounts().catch(() => null)
     const accountId = resolveSessionAccount(registry, { id: found.id }, accounts ?? undefined)
     const row = found
