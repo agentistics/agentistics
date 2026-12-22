@@ -6,16 +6,22 @@
  * itself throw.
  */
 import { unlockOffers, type UnlockOffer } from '@agentistics/core'
-import { b64urlBytes, b64urlEncode } from './passkey'
+import { b64urlBytes, b64urlEncode, holdsLocalPasskey, localFirst, readLocalPasskeyId, rememberLocalCredential, writeLocalPasskeyId } from './passkey'
 import { vaultGet, vaultPost, type Reply } from './vaultApi'
 
 export interface PhoneFacts {
   state: string; loopback: boolean; secure: boolean
   passkeys: number; devices: string[]; stale: number
+  /** Opaque credential ids of the passkeys that can open the vault here (absent on an older service). */
+  passkeyIds?: string[]
   codeOnly: boolean | null; enrolKinds: Array<'passkey' | 'device'>
 }
-export function lockedPhoneBox(facts: Pick<PhoneFacts, 'loopback' | 'passkeys' | 'devices' | 'secure'> | null): 'none' | 'register' | 'insecure' {
-  if (!facts || facts.loopback || facts.passkeys > 0 || facts.devices.length > 0) return 'none'
+/** PURE. Is this browser already registered? Its OWN credential counts; another device's does not. */
+export function registeredHere(f: Pick<PhoneFacts, 'passkeys' | 'passkeyIds'>, localId: string | null): boolean {
+  return f.passkeyIds ? holdsLocalPasskey(f.passkeyIds, localId) : f.passkeys > 0
+}
+export function lockedPhoneBox(facts: Pick<PhoneFacts, 'loopback' | 'passkeys' | 'passkeyIds' | 'devices' | 'secure'> | null, localId: string | null = readLocalPasskeyId()): 'none' | 'register' | 'insecure' {
+  if (!facts || facts.loopback || registeredHere(facts, localId) || facts.devices.length > 0) return 'none'
   return facts.secure ? 'register' : 'insecure'
 }
 export const phoneFacts = () => vaultGet<PhoneFacts>('/api/vault/phone')
@@ -61,7 +67,7 @@ export function isVaultLockedRefusal(code: string | null | undefined): boolean {
 
 const cancelled = (): { ok: false; code: string; sentence: string; status: number } => ({ ok: false, code: 'passkey-cancelled', sentence: '', status: 0 })
 
-type Assertion = { credentialId: string; clientDataJSON: string; authenticatorData: string; signature: string; prf: string | null }
+type Assertion = { credentialId: string; clientDataJSON: string; authenticatorData: string; signature: string; prf: string | null; attachment: string | null }
 async function assertWithPrf(challenge: string, rpId: string, allow: { id: string; salt: string }[]): Promise<Assertion | null> {
   let cred: PublicKeyCredential | null
   try {
@@ -80,7 +86,7 @@ async function assertWithPrf(challenge: string, rpId: string, allow: { id: strin
   return {
     credentialId: b64urlEncode(cred.rawId), clientDataJSON: b64urlEncode(r.clientDataJSON),
     authenticatorData: b64urlEncode(r.authenticatorData), signature: b64urlEncode(r.signature),
-    prf: prfFirst(cred.getClientExtensionResults()),
+    prf: prfFirst(cred.getClientExtensionResults()), attachment: cred.authenticatorAttachment ?? null,
   }
 }
 
@@ -93,11 +99,15 @@ async function assertWithPrf(challenge: string, rpId: string, allow: { id: strin
 export async function unlockWithPasskey(): Promise<Reply<{ state: string }>> {
   const b = await vaultPost<{ challengeId: string; challenge: string; rpId: string; allow: { id: string; salt: string }[] }>('/api/vault/phone/unlock/begin', {})
   if (!b.ok) return b
-  const a = await assertWithPrf(b.challenge, b.rpId, b.allow)
+  const a = await assertWithPrf(b.challenge, b.rpId, localFirst(b.allow, readLocalPasskeyId()))
   if (!a) return cancelled()
   // A device key left by an older version opens nothing any more: forget it.
   if (readDeviceKey()) writeDeviceKey(null)
-  return vaultPost<{ state: string }>('/api/vault/phone/unlock', { kind: 'passkey', challengeId: b.challengeId, ...a, prf: a.prf ?? '' })
+  const { attachment, ...proof } = a
+  const result = await vaultPost<{ state: string }>('/api/vault/phone/unlock', { kind: 'passkey', challengeId: b.challengeId, ...proof, prf: a.prf ?? '' })
+  const localId = rememberLocalCredential({ passkeyIds: b.allow.map(p => p.id) }, a.credentialId, attachment)
+  if (result.ok && localId) writeLocalPasskeyId(localId)
+  return result
 }
 
 // ── registering this phone: ask here, approve on the computer ─────────────────────────────────
@@ -110,7 +120,7 @@ export const enrolStatus = (id: string) =>
 
 /** After the computer approved: create the passkey, then ask it for its PRF output (the way to OPEN). */
 export async function enrolPasskey(requestId: string): Promise<Reply<{ unlockable: boolean; sentence?: string }>> {
-  type Begin = { options: { challengeId: string; challenge: string; rp: { id: string; name: string }; user: { id: string; name: string; displayName: string }; pubKeyCredParams: { type: 'public-key'; alg: number }[] } }
+  type Begin = { options: { challengeId: string; challenge: string; rp: { id: string; name: string }; user: { id: string; name: string; displayName: string }; pubKeyCredParams: { type: 'public-key'; alg: number }[]; excludeCredentials: { type: 'public-key'; id: string }[] } }
   const b = await vaultPost<Begin>('/api/vault/personal/mobile/register/begin', { requestId })
   if (!b.ok) return b
   const o = b.options
@@ -119,11 +129,17 @@ export async function enrolPasskey(requestId: string): Promise<Reply<{ unlockabl
     cred = await navigator.credentials.create({
       publicKey: {
         challenge: b64urlBytes(o.challenge), rp: o.rp, user: { ...o.user, id: b64urlBytes(o.user.id) }, pubKeyCredParams: o.pubKeyCredParams,
-        authenticatorSelection: { userVerification: 'required', residentKey: 'preferred' }, attestation: 'none', timeout: 60_000,
+        excludeCredentials: o.excludeCredentials.map(c => ({ ...c, id: b64urlBytes(c.id) })),
+        // This device's own authenticator: a security key or another phone must not become "this device".
+        authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'preferred' }, attestation: 'none', timeout: 60_000,
+        hints: ['client-device'],
         extensions: { prf: {} } as AuthenticationExtensionsClientInputs,
-      },
+      } as PublicKeyCredentialCreationOptions,
     }) as PublicKeyCredential | null
-  } catch { cred = null }
+  } catch (error) {
+    if (error instanceof Error && error.name === 'InvalidStateError') return { ok: false, code: 'passkey-already-registered', sentence: '', status: 0 }
+    cred = null
+  }
   if (!cred) return cancelled()
   const r = cred.response as AuthenticatorAttestationResponse
   const pk = r.getPublicKey?.()
@@ -133,9 +149,12 @@ export async function enrolPasskey(requestId: string): Promise<Reply<{ unlockabl
     publicKey: b64urlEncode(pk), alg: r.getPublicKeyAlgorithm(), credentialId: b64urlEncode(cred.rawId),
   })
   if (!f.ok) return f
+  // Only a platform authenticator is THIS device; absent/null/cross-platform is never remembered.
+  if (cred.authenticatorAttachment === 'platform') writeLocalPasskeyId(f.id)
   const a = await assertWithPrf(f.prf.challenge, o.rp.id, [{ id: f.id, salt: f.prf.salt }])
   if (!a) return cancelled()
-  return vaultPost<{ unlockable: boolean; sentence?: string }>('/api/vault/phone/enrol/passkey-key', { challengeId: f.prf.challengeId, ...a, ...(a.prf ? { prf: a.prf } : {}) })
+  const { attachment: _attachment, ...proof } = a
+  return vaultPost<{ unlockable: boolean; sentence?: string }>('/api/vault/phone/enrol/passkey-key', { challengeId: f.prf.challengeId, ...proof, ...(a.prf ? { prf: a.prf } : {}) })
 }
 
 // ── the computer's side ───────────────────────────────────────────────────────────────────────

@@ -242,6 +242,8 @@ export const PERSONAL_TEXT = {
   setupNow: { en: 'Set up', pt: 'Configurar' },
   dev_thisPc: { en: 'This computer', pt: 'Este PC' },
   dev_thisPc_d: { en: 'In use now · opens the vault here', pt: 'Usado agora · abre o cofre aqui' },
+  dev_thisDevice: { en: 'This device', pt: 'Este aparelho' },
+  deviceReady: { en: 'This device is registered: it opens the vault with its own fingerprint, face or PIN, and seeing or changing a secret asks for it again.', pt: 'Este aparelho está registrado: abre o cofre com a própria digital, rosto ou PIN, e ver ou mudar um segredo pede de novo.' },
   dev_thisPhone: { en: 'This phone', pt: 'Este celular' },
   dev_passkey_d: { en: 'Biometrics · {rp}', pt: 'Digital · {rp}' },
   dev_device_d: { en: 'An old phone key, no longer used — remove it', pt: 'Chave antiga de celular, não é mais usada — remova' },

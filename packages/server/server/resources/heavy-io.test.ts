@@ -467,3 +467,13 @@ test.skipIf(process.platform !== 'linux' || !Bun.which('flock'))('the marker dir
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test.skipIf(process.platform !== 'linux' || !Bun.which('flock'))('the marker directory is created private (0700) on the --pass-fd path too', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'heavy-mode-fd-'))
+  try {
+    expect(await runHeavy(['--pass-fd', '4', 'true'], () => {}, join(dir, 'state'), dir)).toBe(0)
+    expect((await fs.stat(join(dir, 'state', 'acquired'))).mode & 0o777).toBe(0o700)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})

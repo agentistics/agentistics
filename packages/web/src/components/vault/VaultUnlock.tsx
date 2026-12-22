@@ -22,9 +22,10 @@ import { confirmsWithPasswordOnly, createVault, loadVault, unlockGesture, type U
 import { vt, type VaultKey } from '../../lib/vaultText'
 import { PHONE_APPROVE_POLL_MS, PHONE_APPROVE_WAIT_MS, helloFallback } from '../../lib/helloFallback'
 import {
-  decidePhoneRequest, enrolPasskey, enrolStatus, offersHere, phoneFacts, phoneRequests, requestEnrol,
+  decidePhoneRequest, enrolPasskey, enrolStatus, offersHere, phoneFacts, registeredHere, phoneRequests, requestEnrol,
   unlockWithPasskey, type PhoneFacts, type PhoneRequest,
 } from '../../lib/phoneVault'
+import { readLocalPasskeyId, recoverLocalPasskey } from '../../lib/passkey'
 import { VaultPasswordInput } from './VaultPassword'
 import { cloudCopy } from '../../lib/cloudSlot'
 
@@ -50,6 +51,8 @@ const TEXT = {
   enrolExpired: { en: 'The request expired. Ask again.', pt: 'O pedido expirou. Peça de novo.' },
   enrolCreating: { en: 'Approved. Now confirm with this phone\'s biometrics (twice: to create the passkey and to make its key).', pt: 'Aprovado. Agora confirme com a digital deste celular (duas vezes: para criar a passkey e para gerar a chave dela).' },
   enrolDone: { en: 'This phone can now open the vault.', pt: 'Este celular agora abre o cofre.' },
+  enrolAlreadyRegistered: { en: 'This device is already registered. Tap again and confirm with your fingerprint or face to recognise it here.', pt: 'Este aparelho já está cadastrado. Toque de novo e confirme com a digital ou o rosto para reconhecê-lo aqui.' },
+  enrolRecognised: { en: 'This device is recognised here.', pt: 'Este aparelho foi reconhecido aqui.' },
   enrolNothing: { en: 'Nothing to register from this address: biometrics need https.', pt: 'Nada a registrar deste endereço: a digital precisa de https.' },
   // requests (computer)
   reqTitle: { en: 'A phone asks to open the vault', pt: 'Um celular pede para abrir o cofre' },
@@ -228,7 +231,7 @@ function PhoneUnlock({ facts, lang, isMobile, onOpened }: { facts: PhoneFacts; l
           </button>
         </form>
       )}
-      {offers.includes('enrol') && <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.6 }}><Smartphone size={14} style={{ verticalAlign: '-2px' }} /> {tx(facts.stale > 0 ? 'phoneStale' : 'phoneEnrolLocked', lang)}</div>}
+      {(offers.includes('enrol') || (offers.includes('passkey') && !registeredHere(facts, readLocalPasskeyId()))) && <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.6 }}><Smartphone size={14} style={{ verticalAlign: '-2px' }} /> {tx(facts.stale > 0 ? 'phoneStale' : 'phoneEnrolLocked', lang)}</div>}
       {offers.includes('https') && <div style={{ fontSize: 12, color: 'var(--text-tertiary)', lineHeight: 1.55 }}>{tx('phoneHttps', lang)}</div>}
       {error && <Err text={error} />}
     </div>
@@ -289,30 +292,40 @@ export function PhoneEnrol({ lang, isMobile, onDone }: { lang: Lang; isMobile: b
   const [match, setMatch] = useState('')
   const [note, setNote] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const asking = useRef(false)
+  const [isAsking, setIsAsking] = useState(false)
   useEffect(() => { void phoneFacts().then(f => { if (f.ok) setFacts(f) }) }, [])
 
   const finish = useCallback(async (id: string) => {
     setPhase('finishing')
     setNote(tx('enrolCreating', lang))
     const r = await enrolPasskey(id)
-    if (!r.ok) { setPhase('form'); setNote(null); if (r.code !== 'passkey-cancelled') setError(r.sentence || tx('network', lang)); return }
+    if (!r.ok) { setPhase('form'); setNote(null); if (r.code !== 'passkey-cancelled') setError(r.code === 'passkey-already-registered' ? tx('enrolAlreadyRegistered', lang) : r.sentence || tx('network', lang)); return }
     setPhase('done'); setNote(r.unlockable ? tx('enrolDone', lang) : (r.sentence ?? '')); onDone?.()
   }, [lang, onDone])
 
   const ask = async () => {
+    if (!facts || asking.current) return
+    asking.current = true
+    setIsAsking(true)
     setError(null)
-    const r = await requestEnrol('passkey', label.trim() || tx('enrolDefault', lang))
-    if (!r.ok) { setError(r.sentence || tx('network', lang)); return }
-    setMatch(r.match); setPhase('waiting')
-    const until = Date.now() + r.expiresInMs
-    const poll = async () => {
-      const s = await enrolStatus(r.id)
-      if (s.ok && s.status === 'approved') { void finish(r.id); return }
-      if (s.ok && (s.status === 'denied' || s.status === 'expired')) { setPhase('form'); setError(tx(s.status === 'denied' ? 'enrolDenied' : 'enrolExpired', lang)); return }
-      if (Date.now() > until) { setPhase('form'); setError(tx('enrolExpired', lang)); return }
-      setTimeout(() => { void poll() }, 2000)
-    }
-    setTimeout(() => { void poll() }, 1500)
+    try {
+      const recovery = await recoverLocalPasskey(facts, window.location.hostname)
+      if (recovery === 'cancelled') return
+      if (recovery === 'remembered') { setPhase('done'); setNote(tx('enrolRecognised', lang)); onDone?.(); return }
+      const r = await requestEnrol('passkey', label.trim() || tx('enrolDefault', lang))
+      if (!r.ok) { setError(r.sentence || tx('network', lang)); return }
+      setMatch(r.match); setPhase('waiting')
+      const until = Date.now() + r.expiresInMs
+      const poll = async () => {
+        const s = await enrolStatus(r.id)
+        if (s.ok && s.status === 'approved') { void finish(r.id); return }
+        if (s.ok && (s.status === 'denied' || s.status === 'expired')) { setPhase('form'); setError(tx(s.status === 'denied' ? 'enrolDenied' : 'enrolExpired', lang)); return }
+        if (Date.now() > until) { setPhase('form'); setError(tx('enrolExpired', lang)); return }
+        setTimeout(() => { void poll() }, 2000)
+      }
+      setTimeout(() => { void poll() }, 1500)
+    } finally { asking.current = false; setIsAsking(false) }
   }
 
   if (!facts) return null
@@ -328,7 +341,7 @@ export function PhoneEnrol({ lang, isMobile, onDone }: { lang: Lang; isMobile: b
             <span style={{ display: 'block', fontSize: 12, color: 'var(--text-secondary)', marginBottom: 4 }}>{tx('enrolName', lang)}</span>
             <input value={label} onChange={e => setLabel(e.target.value.slice(0, 60))} style={{ ...input, marginBottom: 0, letterSpacing: 'normal' }} />
           </label>
-          <button data-agx-write type="submit" style={hotBtn(isMobile)}>{tx('enrolAsk', lang)}</button>
+          <button data-agx-write type="submit" disabled={isAsking} style={hotBtn(isMobile)}>{tx('enrolAsk', lang)}</button>
         </form>
       )}
       {phase === 'waiting' && (

@@ -203,3 +203,20 @@ describe('QA 2.225.0 R1: a copied store cannot switch the flows back on', () => 
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 })
+
+describe('HEAVY.TESTES-RESTANTES: the launcher refuses a relative AGENTISTICS_HEAVY_LOCK_DIR', () => {
+  test('`agentop run` exits 2 saying "must be an absolute path", before any lock, state or bind', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'run-rel-lock-'))
+    try {
+      const code = `const { runRun } = await import(${JSON.stringify(join(import.meta.dir, 'cli-run.ts'))}); process.exit(await runRun(['--rm', '--name', 'rel-lock-${process.pid}', '--', 'true'], { containment: 1 }))`
+      const proc = Bun.spawn([process.execPath, '-e', code], {
+        stdout: 'pipe', stderr: 'pipe',
+        env: { ...process.env, HOME: home, AGENTISTICS_FLOWS: '', AGENTISTICS_RUN_NO_WAIT: '1', AGENTISTICS_HEAVY_JOB: '1', AGENTISTICS_HEAVY_LOCK_DIR: 'relative/locks' },
+      })
+      const [err, exit] = await Promise.all([new Response(proc.stderr).text(), proc.exited])
+      expect(exit).toBe(2)
+      expect(err).toContain('must be an absolute path')
+      expect(err).toContain('relative/locks')
+    } finally { rmSync(home, { recursive: true, force: true }) }
+  }, 30000)
+})

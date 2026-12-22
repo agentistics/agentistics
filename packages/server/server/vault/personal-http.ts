@@ -441,7 +441,9 @@ export async function handlePersonalHttp(c: PersonalHttpCtx): Promise<Response |
     const requestId = typeof b.requestId === 'string' ? b.requestId : ''
     const label = phone.approvalLabel(session, requestId, 'passkey')
     if (!label) return reply(fail('not-approved', 'The computer has not approved this phone yet (or the approval expired). Ask again and approve it on the computer.', 'O computador ainda não aprovou este celular (ou a aprovação expirou). Peça de novo e aprove no computador.'))
-    return reply({ ok: true, options: { ...mobile.beginRegistration(session, rpId, origin, label), extensions: { prf: {} } } })
+    const excludeCredentials = (await mobile.mobileView()).passkeys.filter(p => p.rpId === rpId)
+      .map(p => ({ type: 'public-key' as const, id: p.id }))
+    return reply({ ok: true, options: { ...mobile.beginRegistration(session, rpId, origin, label), excludeCredentials, extensions: { prf: {} } } })
   }
   if (path === '/api/vault/personal/mobile/register/finish') {
     const requestId = typeof b.requestId === 'string' ? b.requestId : ''

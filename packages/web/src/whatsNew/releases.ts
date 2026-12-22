@@ -20,6 +20,12 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.268.1': {
+    features: [],
+    fixes: [
+      { pt: 'No cofre, cada aparelho é reconhecido pelo seu próprio cadastro (o Mac não aparece mais como celular).', en: 'In the vault, each device is recognised by its own enrolment (a Mac no longer shows up as the phone).' },
+    ],
+  },
   '2.268.0': {
     features: [
       { pt: 'O agente pode mostrar no chat uma imagem de fora da pasta de trabalho, com proteção para arquivos sensíveis.', en: 'The agent can show an image from outside the workspace in the chat, with sensitive files protected.' },
