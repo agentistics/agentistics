@@ -42,12 +42,13 @@ async function currentKid(): Promise<string | null> {
 }
 
 /** What a page needs to choose its offers (core `unlockOffers`) — counts and opaque ids, no labels. */
-export async function phoneUnlockFacts(rpId: string): Promise<{ passkeys: number; devices: string[]; stale: number }> {
+export async function phoneUnlockFacts(rpId: string): Promise<{ passkeys: number; passkeyIds: string[]; devices: string[]; stale: number }> {
   const kid = await currentKid()
   const all = await readPhoneWraps()
   const live = all.filter(w => w.kid === kid)
   return {
     passkeys: live.filter(w => w.kind === 'passkey' && w.passkey?.rpId === rpId).length,
+    passkeyIds: live.filter(w => w.kind === 'passkey' && w.passkey?.rpId === rpId).map(w => w.id),
     devices: live.filter(w => w.kind === 'device').map(w => w.id),
     stale: all.length - live.length,
   }
