@@ -17,7 +17,7 @@ import { AuthPolicyTable } from '../../components/vault/AuthPolicyTable'
 import { methodNameKey, vt, vtf } from '../../lib/vaultText'
 import { pt_, type PKey } from '../../lib/personalText'
 import { wipeBackupHistory } from '../../lib/vaultPersonal'
-import { hasPasskeyHere, passkeySupport, removePasskey, type MobileState } from '../../lib/passkey'
+import { deviceKind, hasPasskeyHere, passkeySupport, removePasskey, type MobileState } from '../../lib/passkey'
 import { clearStalePhones, phoneFacts, removeDevice } from '../../lib/phoneVault'
 import type { VaultControls } from './useVaultControls'
 import { CustomTypesRow } from '../../components/vault/KindTypes'
@@ -159,6 +159,7 @@ export function DevicesArea({ lang, isMobile, mobile, isPhone, host, gated, onCh
   const run = (p: Promise<Reply<unknown>>) => { setError(null); void p.then(r => { if (r.ok) onChanged(); else setError(r.sentence || t('network')) }) }
   const support = typeof window !== 'undefined' ? passkeySupport(window) : 'unsupported'
   const here = mobile ? hasPasskeyHere(mobile, host) : false
+  const kind = typeof navigator !== 'undefined' ? deviceKind(navigator) : 'computer'
 
   if (isPhone) {
     // §10: register through the request the computer approves; once this phone works, say so.
@@ -167,7 +168,7 @@ export function DevicesArea({ lang, isMobile, mobile, isPhone, host, gated, onCh
         <AreaHead title={t('tab_devices')} desc={t('area_devices_d')} isMobile={isMobile} />
         <Rows>
           {here
-            ? <VaultRow data="this-phone" isMobile={isMobile} icon={<Smartphone size={16} />} title={t('dev_thisPhone')} desc={t('phoneReady')} status={<Pill tone="ok" text={t('st_trusted')} />} />
+            ? <VaultRow data="this-phone" isMobile={isMobile} icon={kind === 'phone' ? <Smartphone size={16} /> : <Laptop size={16} />} title={kind === 'phone' ? t('dev_thisPhone') : t('dev_thisDevice')} desc={kind === 'phone' ? t('phoneReady') : t('deviceReady')} status={<Pill tone="ok" text={t('st_trusted')} />} />
             : <PhoneEnrol lang={lang} isMobile={isMobile} onDone={onChanged} />}
         </Rows>
         {support === 'unsupported' && <div style={{ fontSize: 12, color: 'var(--text-tertiary)', marginTop: 10 }}>{t('phoneUnsupported')}</div>}

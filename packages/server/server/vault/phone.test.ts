@@ -155,6 +155,27 @@ describe('Windows Hello is never offered off loopback', () => {
 })
 
 describe('registering a phone: the phone asks, the computer approves with its own proof', () => {
+  test('registration begins with no exclusions when no credential exists', async () => {
+    const id = await approvedRequest('passkey')
+    const b = await http('POST', '/api/vault/personal/mobile/register/begin', { requestId: id }, PHONE)
+    expect(b.json.options.excludeCredentials).toEqual([])
+    expect((await http('GET', '/api/vault/personal/mobile')).json.passkeys).toEqual([])
+  })
+  test('registration excludes every credential for this rp, including one without a PRF wrap', async () => {
+    await enrolPasskey(phone(), false)
+    await enrolPasskey()
+    const existing = (await http('GET', '/api/vault/personal/mobile')).json.passkeys
+    expect(existing).toHaveLength(2)
+    const id = await approvedRequest('passkey')
+    const b = await http('POST', '/api/vault/personal/mobile/register/begin', { requestId: id }, PHONE)
+    expect(b.json.options.excludeCredentials).toEqual(existing.map((p: { id: string }) => ({ type: 'public-key', id: p.id })))
+    expect((await http('GET', '/api/vault/personal/mobile')).json.passkeys).toEqual(existing)
+    // The same approved attempt must not exclude credentials belonging to another rp.
+    const otherRp = { ...PHONE, host: 'other.tail1234.ts.net', origin: 'https://other.tail1234.ts.net' }
+    const other = await http('POST', '/api/vault/personal/mobile/register/begin', { requestId: id }, otherRp)
+    expect(other.json.ok).toBe(true)
+    expect(other.json.options.excludeCredentials).toEqual([])
+  })
   test('a request alone enrols nothing: no approval, no registration', async () => {
     const q = await http('POST', '/api/vault/phone/enrol/request', { kind: 'passkey' }, PHONE)
     expect(q.json.ok).toBe(true)
