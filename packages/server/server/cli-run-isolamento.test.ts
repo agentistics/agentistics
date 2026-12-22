@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { applyExperimentalFromDisk } from './experimental-boot'
-import { buildThrowawayEnv, isThrowawayEnvDrop, isThrowawaySwitch, keptEnvOf, parseArgs, throwawayFetchRefusal, THROWAWAY_ENV_ALLOW } from './cli-run'
+import { heavyLockBinds, buildThrowawayEnv, isThrowawayEnvDrop, isThrowawaySwitch, keptEnvOf, parseArgs, throwawayFetchRefusal, THROWAWAY_ENV_ALLOW } from './cli-run'
 
 const REAL = { HOME: '/real', PATH: '/bin' }
 const build = (source: Record<string, string>, opts: { keep?: string[]; serve?: boolean } = {}) =>
@@ -51,6 +51,25 @@ describe('RUN.ISOLAMENTO r2: env rules', () => {
     const env2 = buildThrowawayEnv('/tmp/h', 'iso', 48100, 48101, { ...REAL, AGENTISTICS_DIR: '/real/.agentistics' }, { tmp: '/tmp/agr-x', keep: ['AGENTISTICS_DIR'] })
     expect(keptEnvOf(env2, { ...REAL, AGENTISTICS_DIR: '/real/.agentistics' }, ['AGENTISTICS_DIR'])).toEqual([])
     expect(env2.AGENTISTICS_DIR).not.toBe('/real/.agentistics')
+  })
+})
+
+describe('HEAVY.MARCADOR r2: AGENTISTICS_HEAVY_LOCK_DIR reaches the inner command and binds the same slots', () => {
+  test('the override survives the throwaway environment (it is an allowed path, not a behaviour switch)', () => {
+    expect(isThrowawaySwitch('AGENTISTICS_HEAVY_LOCK_DIR')).toBe(false)
+    expect(build({ AGENTISTICS_HEAVY_LOCK_DIR: '/priv/locks' }).AGENTISTICS_HEAVY_LOCK_DIR).toBe('/priv/locks')
+    expect(build({}).AGENTISTICS_HEAVY_LOCK_DIR).toBeUndefined()
+  })
+  test('heavyLockBinds follows the override: the launcher binds the files the inner agentop heavy will lock', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'heavy-binds-'))
+    try {
+      writeFileSync(join(dir, 'agentistics-heavy.lock'), '')
+      writeFileSync(join(dir, 'agentistics-heavy.1.lock'), '')
+      const paths = heavyLockBinds({ AGENTISTICS_HEAVY_LOCK_DIR: dir }).map(b => b.path)
+      expect(paths.sort()).toEqual([join(dir, 'agentistics-heavy.1.lock'), join(dir, 'agentistics-heavy.lock')])
+      expect(heavyLockBinds({ AGENTISTICS_HEAVY_LOCK_DIR: join(dir, 'empty') })).toEqual([])
+      expect(heavyLockBinds({}).every(b => b.path.startsWith('/tmp/agentistics-heavy'))).toBe(true)
+    } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 })
 

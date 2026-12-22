@@ -152,8 +152,13 @@ export interface ReachInventory { base: string; writers: Record<string, string[]
  * `web/qa/voice-draft-missing.ts` is a developer QA script that writes screenshots, the same kind as
  * `web/qa/terminal-provisioning.ts` above, and is never imported by production; `web/preview/voice-draft/main.tsx` (helpers
  * ceiling) is the preview page of that script and imports `voiceStore`, like the other `web/preview/*` pages.
+ *
+ * HEAVY MARKER admission (2026-12-21, HEAVY.MARCADOR-POR-TENTATIVA, s-54dc4ab6cd, QA r2 caveat 1): `server/resources/heavy-io.ts` proves
+ * "this attempt held the slot" with a per-attempt marker file in the heavy state directory instead of a token in the shared lock
+ * file (the next holder truncates that one). The shell creates the marker inside the lock; the two sites added are the caller's
+ * `unlink` of that marker (after the attempt, and in the cancel cleanup). Its own private state directory only; no book reached. The same piece documents `AGENTISTICS_HEAVY_LOCK_DIR` in the `agentop heavy` help, so the pinned help text in `server/bin/cli.ts` (reach) is REPLACED by its new wording, not added to.
  */
-export const R3_INVENTORY_DIGEST = 'c8e445ec1921af7501b95a1555d1d395db91980fb87a3ecad6d50809f33427ba'
+export const R3_INVENTORY_DIGEST = 'eba44ac7038a60a45fb413fe2a497a16ba1ec85593841363098eb6fa13728466'
 export function r3Inventory(): ReachInventory {
   const text = readFileSync(join(import.meta.dir, 'guard-inventory-r3.fixture.json'), 'utf8')
   if (digest(text) !== R3_INVENTORY_DIGEST) throw new Error('Historical guard inventory changed: the S2a r3 ceiling is pinned; a writer or a book reference may disappear, never be added')
