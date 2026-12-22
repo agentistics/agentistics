@@ -864,6 +864,19 @@ const TOOLS: Tool[] = [
     },
   },
   {
+    name: "agentistics_chat_image",
+    description:
+      "Show the owner an IMAGE that lives outside your workspace, inline in YOUR chat. Pass the absolute `path` of a png, jpeg, gif or webp file (max 8 MB; the type is checked by its bytes, not its name); the server copies it into the chat's attachment store and returns a Markdown line — put that line in your reply and the image renders in the conversation. Use it instead of curl-ing the attach endpoint. Images inside your workspace need no tool: write ![alt](path). Refused, with a plain sentence, for a file that is not a real image, over the size cap, in a protected place (agentistics' own data, vault, ~/.ssh, ~/.gnupg, other harnesses' credential folders — symlinks are followed), and from a process that is not a verified agentistics session. It only ever shows in the caller's OWN chat.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Absolute path of the image file." },
+        alt: { type: "string", description: "Optional alt text / caption for the image." },
+      },
+      required: ["path"],
+    },
+  },
+  {
     name: "agentistics_wait",
     description:
       "EXPERIMENTAL (AGENTISTICS_FLOWS) — a DURABLE wait the SERVER keeps for YOU: instead of polling or running a background command, register what you wait for and a deadline; when the condition is met (or the deadline passes, once) the server types a wake message into your own session, headed `[from flow wait · nudge]`, naming the wait id and generation. Conditions are a closed set: `{kind:'handback', from:<session id>, since?:ISO, match?:text}` (a handback FROM that session; `match` = case-insensitive substring its text must contain, so another subject does not wake you), `{kind:'memory', minAvailableMB}` (free memory, two stable readings), `{kind:'time', at:ISO}`, `{kind:'gate', gate:'sessao-parada'|'arvore-limpa'|'trabalho-salvo', sessionId}`. action=register needs `condition` + `deadlineAt` (ISO UTC, ≤30 days; pass `requestId` to make a retry the same wait); action=ack (`waitId`, `generation`) confirms you RECEIVED the wake — without it the wake is sent again (at most 3 times), so ack every wake, and treat a repeated wake for the same id+generation as already handled; action=cancel (`waitId`) before it fires; action=list your open waits; action=handoff (`from`: the previous leader on the same task) moves its waits to you. A wait is never 'working' nor an approval.",
@@ -2131,6 +2144,11 @@ async function callTool(
           awaiting: a?.awaiting,
           session: sessionProof(process.env),
         });
+        return { content: [{ type: "text", text: JSON.stringify(body, null, 2) }] };
+      }
+      case "agentistics_chat_image": {
+        const a = args as any;
+        const body = await apiSend("POST", "/api/fleet/chat-image", { path: a?.path, alt: a?.alt, session: sessionProof(process.env) });
         return { content: [{ type: "text", text: JSON.stringify(body, null, 2) }] };
       }
       case "agentistics_wait": {

@@ -2232,6 +2232,22 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
       if (answer.status === 504) console.warn(`[sessions] session message to ${String(body.to ?? '')} did not finish in ${SESSION_MESSAGE_DEADLINE_MS} ms`)
       return json(answer.body, answer.status)
     }
+    // CHAT.IMAGEM-MCP — `agentistics_chat_image`: a VERIFIED session shows an image from outside its workspace in
+    // its own chat. Reads the file, refuses non-images / protected places / oversize, and hands the bytes to the ONE
+    // attachment writer (`storeAttachment`). Same chat switch as `/api/fleet/attach`.
+    if (url.pathname === '/api/fleet/chat-image' && req.method === 'POST') {
+      if (!chatAllowed(CAPS.localChat, (await readPreferences()).chatEnabled)) return chatDisabledResponse(CORS_HEADERS)
+      const body = await req.json().catch(() => ({})) as { path?: unknown; alt?: unknown; sessionId?: unknown; session?: { id?: unknown; token?: unknown } }
+      const { verifySessionIdentity } = await import('./sessions/session-identity')
+      const sender = body.session ? await verifySessionIdentity(body.session.id, body.session.token) : null
+      const { attachChatImage } = await import('./sessions/chat-image')
+      const { storeAttachment, ATTACHMENT_DIR } = await import('./sessions/attachment-web')
+      const cfg = await import('./config')
+      const { tmpdir: osTmpdir } = await import('node:os')
+      // agentop's own directory is the parent of the attachments one — named without a second reference to it.
+      const out = await attachChatImage(sender, body, { fs: await import('node:fs/promises').then(m => ({ realpath: m.realpath, stat: m.stat, openReadOnly: m.open, constants: m.constants, scratch: { makeDir: m.mkdtemp, makeSub: m.mkdir, makeLink: m.symlink, dispose: m.rm }, tmpdir: osTmpdir })), home: cfg.HOME_DIR, dataDir: (await import('node:path')).dirname(ATTACHMENT_DIR), extraDirs: [cfg.CLAUDE_DIR], store: storeAttachment })
+      return json(out.ok ? out : { ok: false, message: out.message }, out.ok ? 200 : out.status)
+    }
     // LEADER CHECK-INS — agenda state, immediate run, and the MCP report share this server store.
     if (url.pathname === '/api/checkin/defaults' && req.method === 'GET') {
       return json(await (await import('./checkin')).checkinDefaultFollowers())
