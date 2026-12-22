@@ -242,6 +242,14 @@ advertise the cycle key.
 
 ## The composer
 
+The model and mode labels shrink with ellipsis when a side panel narrows the composer, including
+on desktop. The character count keeps its own space beside them.
+
+User labels take precedence over automatic protocol titles (including Hermes); unnamed sessions
+can still use the protocol title. Account switching in both the session menu and Metrics is absent
+for harnesses without isolated login roots. OpenCode continues to report its usage limit without
+offering a switch.
+
 Messages delivered by the web composer keep their ordinary chat rendering even when the harness
 wraps a long message in `pasted_content`. The server stores only SHA-256 fingerprints under
 `<AGENTISTICS_DATA_DIR>/composer-messages/`, included in backups. These records have no ten-minute

@@ -242,6 +242,10 @@ describe('fleetRow — fork (V-OPENCODE.2)', () => {
     expect(has(r)).toBe(true)
     expect(verb(fleetRow(row({ harness: 'opencode', structured: true, conversationId: 'ses_a' }), controlStrings('pt')), 'fork' as never).label).toBe('Ramificar esta conversa')
   })
+  it('is offered on a structured, linked hermes row too (its driver declares fork)', () => {
+    expect(has(fleetRow(row({ harness: 'hermes', structured: true, conversationId: 'h-uuid' }), S))).toBe(true)
+    expect(has(fleetRow(row({ harness: 'hermes', structured: true }), S))).toBe(false)
+  })
   it('is absent without a linked conversation, off the protocol, on a row not hosted, or on a harness whose driver declares no fork', () => {
     expect(has(fleetRow(row({ harness: 'opencode', structured: true }), S))).toBe(false)
     expect(has(fleetRow(row({ harness: 'opencode', conversationId: 'ses_a' }), S))).toBe(false)

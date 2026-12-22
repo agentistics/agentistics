@@ -1,5 +1,6 @@
-import { parseHarnessVersion } from './harness-install-plan'
+import { HERMES_PINNED_COMMIT, hermesManagedDir, parseHarnessVersion } from './harness-install-plan'
 import { userSearchPath } from './user-path'
+import { homedir } from 'node:os'
 
 const TTL_MS = 30_000
 const cache = new Map<string, { at: number; version: string | undefined }>()
@@ -31,4 +32,26 @@ export async function readHarnessVersion(bin: string, now = Date.now()): Promise
 /** Forget a cached answer — called after an install/update so the badge reads the new version. */
 export function forgetHarnessVersion(bin?: string): void {
   if (bin) cache.delete(bin); else cache.clear()
+}
+
+/**
+ * HERMES, MANAGED — is there an update to offer? agentistics pins ONE commit (`HERMES_PINNED_COMMIT`) and the install
+ * script records it in `<managed dir>/pin` as its last step. A managed copy whose pin is not the current one (or has
+ * none: an older agentistics installed it) is offered the same pinned reinstall (`planHermesManagedInstall`); a copy
+ * installed some other way is not ours to replace, and every other harness keeps its own updater (no update here).
+ * PURE over what was read: the managed binary exists, and the pin recorded beside it (or `null`).
+ */
+export function hermesNeedsUpdate(managedBinExists: boolean, recordedPin: string | null): boolean {
+  if (!managedBinExists) return false
+  return (recordedPin ?? '').trim() !== HERMES_PINNED_COMMIT
+}
+
+export async function hermesUpdateAvailable(home: string = homedir()): Promise<boolean> {
+  const dir = hermesManagedDir(home)
+  const pin = await Bun.file(`${dir}/pin`).text().catch(() => null)
+  return hermesNeedsUpdate(await Bun.file(`${dir}/bin/hermes`).exists(), pin)
+}
+
+export async function harnessUpdateAvailable(harness: string, installed: boolean, home?: string): Promise<boolean> {
+  return harness === 'hermes' && installed && await hermesUpdateAvailable(home)
 }
