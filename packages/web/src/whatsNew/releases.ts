@@ -20,6 +20,12 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.268.0': {
+    features: [
+      { pt: 'O agente pode mostrar no chat uma imagem de fora da pasta de trabalho, com proteção para arquivos sensíveis.', en: 'The agent can show an image from outside the workspace in the chat, with sensitive files protected.' },
+    ],
+    fixes: [],
+  },
   '2.267.10': {
     features: [],
     fixes: [

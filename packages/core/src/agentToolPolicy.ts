@@ -93,6 +93,7 @@ export const AGENT_TOOL_NAMES = [
   // Session notifications (1)
   'agentistics_session_notify',
   'agentistics_session_message',
+  'agentistics_chat_image',
   'agentistics_wait',
   'agentistics_checkin_report',
   'agentistics_session_role',
@@ -289,6 +290,10 @@ export const AGENT_TOOL_POLICY: Record<AgentToolName, AgentToolPolicy> = {
   agentistics_task_queue_answer: {
     ...TASKS, risk: 'W', routes: ['POST /api/deliveries/:subtask', 'POST /api/deliveries/queue-next'],
     reason: 'answers the queue question (sim opens the session through the same claim-guarded stage run; nao/agendar keep the piece queued with a recorded reason); leader of the task or owner only, every decision is a comment on the subtask',
+  },
+  agentistics_chat_image: {
+    ...GROUPS, risk: 'W', routes: ['POST /api/fleet/chat-image'],
+    reason: 'copies one real image (magic bytes, 8 MB, no protected paths) into the caller\'s OWN chat attachments through the one attachment writer; sender verified',
   },
   agentistics_wait: {
     ...GROUPS, risk: 'W', routes: ['POST /api/flows/wait'],
