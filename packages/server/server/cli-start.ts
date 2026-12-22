@@ -5157,10 +5157,16 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
         const viaProtocol = structured && routableDriver(id, structured.driverFor(id)) ? structured.declares(id)?.startModes ?? [] : []
         return CANONICAL_MODES.filter(m => tuiStartModes(id).includes(m) || viaProtocol.includes(m))
       }
+      const { effortsOffered } = await import('./sessions/effort-offer')
+      const { readHarnessVersion } = await import('./sessions/harness-version')
+      // The version is read only for a harness whose efforts exist from one on (`effortSince`).
+      const versions = new Map(await Promise.all(ids.flatMap(id => SPAWN_SPECS[id]?.effortSince ? [id] : [])
+        .map(async id => [id, await readHarnessVersion(SPAWN_SPECS[id]!.bin)] as const)))
       return ids.flatMap(id => {
         const spec = SPAWN_SPECS[id]
         if (!spec) return []
         const modes = modesOf(id)
+        const efforts = effortsOffered(spec, versions.get(id))
         return [{
           ...(modes.length > 1 ? { modes } : {}),
           id,
@@ -5170,8 +5176,8 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
           // same in TypeScript and differently once JSON.stringify has been over them.
           ...(spec.defaultModel ? { defaultModel: spec.defaultModel } : {}),
           supportsModel: spec.modelFlag !== undefined,
-          efforts: spec.efforts ?? [],
-          ...(spec.defaultEffort ? { defaultEffort: spec.defaultEffort } : {}),
+          efforts,
+          ...(spec.defaultEffort && efforts.length > 0 ? { defaultEffort: spec.defaultEffort } : {}),
         }]
       })
     },

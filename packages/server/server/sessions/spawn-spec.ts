@@ -380,6 +380,13 @@ export const SPAWN_SPECS: Record<HarnessId, SpawnSpec | null> = {
     // description `opencode acp` states for its `plan` mode, 1.17.9). `accept-edits` and `no-questions` have no flag: the
     // permission rules live in the user's opencode.json, and the TUI cannot carry them (the sentence says so).
     modeArgs: { plan: ['--agent', 'plan'] },
+    // OPENCODE.V2 — the effort is the protocol's `effort` select (low | medium | high; `default` = nothing chosen), stated by
+    // `session/new` from opencode 2.2.5 on (measured 2026-11-05 by the engine's `acp-opencode`; 1.x states none). The TUI has no
+    // such flag (`opencode --help`: only `run --variant`), so the argv adds nothing and the effort rides the structured route.
+    // `effortSince` hides the picker on a build that would ignore it.
+    efforts: ['low', 'medium', 'high'],
+    effortArgs: () => [],
+    effortSince: '2.2.5',
     // OPENCODE.PAPÉIS — the briefing reaches the model from the first moment, prompt or not: a file in the session's
     // context dir named by `instructions` inside `OPENCODE_CONFIG_CONTENT` (opencode's inline config, the
     // highest-precedence layer). MEASURED 2026-10-31 on opencode 1.19.5 against a mock OpenAI-compatible
