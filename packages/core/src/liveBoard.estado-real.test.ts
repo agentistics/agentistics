@@ -8,7 +8,7 @@ import { liveActiveBreakdown, liveTabCounts, type LiveTabbable } from './liveBoa
 const NOW = Date.parse('2026-11-29T17:26:13.207Z')
 const many = (n: number, c: LiveTabbable): LiveTabbable[] => Array.from({ length: n }, () => ({ ...c }))
 
-test('the 29/11 board: 98 in progress = 14 working + 66 awaiting + 18 publishing', () => {
+test('the 29/11 board without the leader columns (LIVE.SEM-COLUNAS-LIDER): 32 in progress = 14 working + 0 awaiting + 18 publishing', () => {
   const cards = [
     ...many(1, { stage: 'queue' }), ...many(5, { stage: 'running' }), ...many(9, { stage: 'adjust' }),
     ...many(66, { stage: 'leader' }), ...many(9, { stage: 'merge' }), ...many(9, { stage: 'ci' }),
@@ -17,8 +17,8 @@ test('the 29/11 board: 98 in progress = 14 working + 66 awaiting + 18 publishing
   ]
   const counts = liveTabCounts(cards, '24h', NOW)
   const b = liveActiveBreakdown(cards, '24h', NOW)
-  expect(counts.active).toBe(98)
-  expect(b).toEqual({ working: 14, awaiting: 66, publishing: 18 })
+  expect(counts.active).toBe(32) // the 66 leader-stage pieces are in no column, so in no count
+  expect(b).toEqual({ working: 14, awaiting: 0, publishing: 18 })
   expect(b.working + b.awaiting + b.publishing).toBe(counts.active)
   expect(counts.all).toBe(counts.active + counts.queue + counts.published)
 })

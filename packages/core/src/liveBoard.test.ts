@@ -24,11 +24,15 @@ describe('the tabs and the Publicado period (filtros v2)', () => {
     const t = (x: LiveTabbable) => liveTabMatches('active', x, '24h', NOW)
     expect(t(c('running', { liveState: 'working' }))).toBe(true)
     expect(t(c('qa', { liveState: 'waiting' }))).toBe(true)
-    expect(t(c('leader', { liveState: 'needs-you' }))).toBe(true)
     expect(t(c('running', { liveState: 'down' }))).toBe(true)
     expect(t(c('blocked'))).toBe(true)
     expect(t(c('adjust'))).toBe(true)
-    expect(t(c('leader'))).toBe(true)
+    // LIVE.SEM-COLUNAS-LIDER: the leader stage has no column, so it is in NO tab (and so in no count).
+    for (const tab of ['active', 'queue', 'published', 'all'] as const) {
+      expect(liveTabMatches(tab, c('leader', { liveState: 'needs-you' }), '24h', NOW)).toBe(false)
+      expect(liveTabMatches(tab, c('leader'), 'all', NOW)).toBe(false)
+    }
+    expect(liveTabCounts([c('leader'), c('leader', { liveState: 'working' }), c('running')], '24h', NOW)).toEqual({ active: 1, queue: 0, published: 0, all: 1 })
     expect(t(c('completed', { deliveredAtMs: NOW }))).toBe(false)
     expect(t(c('queue', { liveState: 'working' }))).toBe(false)
     expect(t(c('leader', { liveState: 'working', old: true }))).toBe(false)

@@ -61,12 +61,17 @@ for (const route of ['live', 'calendar'] as const) {
     let deadline: (() => void) | undefined
     let calls = 0
     let finish: ((response: Response) => void) | undefined
+    // Other modules in the same test process also arm 60 s timers (planLimits' tick, a board's clock),
+    // and which of them registers last depends on the order the files ran in. Capture only the
+    // route's own heartbeat and its request's hard deadline, recognised by the module that armed them.
+    const armedBy = (file: string) => (new Error().stack ?? '').includes(file)
+    const beatModule = route === 'live' ? 'useLiveDeliveries' : 'useDeliveryCalendar'
     globalThis.setInterval = ((callback: () => void, ms?: number) => {
-      if (ms === 60_000) heartbeat = callback
+      if (ms === 60_000 && armedBy(beatModule)) heartbeat = callback
       return realInterval(callback, ms)
     }) as typeof setInterval
     globalThis.setTimeout = ((callback: () => void, ms?: number) => {
-      if (ms === ROUTE_HARD_TIMEOUT_MS) deadline = callback
+      if (ms === ROUTE_HARD_TIMEOUT_MS && armedBy('routeTransport')) deadline = callback
       return realTimeout(callback, ms)
     }) as typeof setTimeout
     globalThis.fetch = ((_url: unknown, init?: RequestInit) => {

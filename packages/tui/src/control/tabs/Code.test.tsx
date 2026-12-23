@@ -17,6 +17,11 @@ import type { CodeAsk, CodeDraftEditor, CodeEvent, CodeHost, CodeLaunch, CodeSes
 const ESC = '\x1b'
 const plain = (f: string | undefined) => (f ?? '').replace(/\x1b\[[0-9;:?]*[ -/]*[@-~]/g, '')
 const tick = (ms = 80) => new Promise(r => setTimeout(r, ms))
+/** Polls until the frame holds `text` (ceiling 5 s): a fixed tick is a guess about load, and the full suite loses it. */
+const waitForFrame = async (frame: () => string | undefined, text: string, ceilingMs = 5000) => {
+  const until = Date.now() + ceilingMs
+  while (Date.now() < until && !plain(frame()).includes(text)) await tick(25)
+}
 
 const FACTS: CodeSessionFacts = {
   sessionId: 'ses_abcd', shortId: 'abcd', title: 'parser fix',
@@ -102,7 +107,7 @@ describe('Code tab — wiring', () => {
   test('a resume launch opens the session and subscribes', async () => {
     const { host, calls } = fakeHost()
     const { app } = mount(host, { resume: 'ses_abcd' })
-    await tick()
+    await waitForFrame(() => (calls.resume && calls.subscribe ? app.lastFrame() : ''), 'session parser fix')
     expect(calls.resume).toEqual([['ses_abcd']])
     expect(calls.subscribe).toEqual([['ses_abcd']])
     expect(plain(app.lastFrame())).toContain('session parser fix')
@@ -112,7 +117,7 @@ describe('Code tab — wiring', () => {
   test('digits answer with the option picked; esc answers the policy’s own Deny', async () => {
     const { host, calls } = fakeHost([{ kind: 'ask', ask: ASK }])
     const { app } = mount(host, { resume: 'ses_abcd' })
-    await tick(150)
+    await waitForFrame(() => app.lastFrame(), 'permission · shell')
     expect(plain(app.lastFrame())).toContain('permission · shell')
     app.stdin.write('2')
     await tick()
@@ -345,7 +350,7 @@ describe('Code tab — the engine-api 1.8 port', () => {
   test('a permission the port raises is answered through the port, esc with the policy’s Deny', async () => {
     const { port, calls } = requiredOnly([{ kind: 'ask', ask: ASK }])
     const { app } = mount(port, { resume: 'ses_abcd' })
-    await tick(150)
+    await waitForFrame(() => app.lastFrame(), 'permission · shell')
     expect(plain(app.lastFrame())).toContain('permission · shell')
     app.stdin.write('1')
     await tick()

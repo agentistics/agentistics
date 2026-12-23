@@ -42,3 +42,11 @@ export function notificationMuted(code: string | undefined, muted: ReadonlySet<s
   const c = categoryOf(code)
   return c !== null && muted.has(c)
 }
+
+/**
+ * Cloud notices (`account.*`, `backup.cloud_*`) name Settings → Cloud, which does not exist before the
+ * launch (owner order, 2026-12-17): until then they are not shown, whatever the server broadcast.
+ */
+export function cloudNoticeHidden(code: string | undefined, launched: boolean): boolean {
+  return !launched && !!code && (code.startsWith('account.') || code.startsWith('backup.cloud_'))
+}

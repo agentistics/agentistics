@@ -15,7 +15,8 @@ import type { FleetRow } from '../../lib/fleet'
 import { modelDisplay } from '../../lib/modelDisplay'
 
 export type LiveStage = 'queue' | 'blocked' | 'running' | 'qa' | 'adjust' | 'leader' | 'no-leader' | 'merge' | 'ci' | 'completed' | 'published'
-export const LIVE_STAGES: readonly LiveStage[] = ['queue', 'blocked', 'running', 'qa', 'adjust', 'leader', 'no-leader', 'merge', 'ci', 'completed', 'published']
+/** The board's COLUMNS: the delivery pipeline end to end. `leader` / `no-leader` are stages of the data but never columns (LIVE.SEM-COLUNAS-LIDER). */
+export const LIVE_STAGES: readonly LiveStage[] = ['queue', 'blocked', 'running', 'qa', 'adjust', 'merge', 'ci', 'completed', 'published']
 
 export type LiveEta =
   | {
@@ -229,7 +230,7 @@ export function filterCards(cards: readonly LiveCard[], f: LiveFilters): LiveCar
 
 export function byStage(cards: readonly LiveCard[]): Record<LiveStage, LiveCard[]> {
   const out = Object.fromEntries(LIVE_STAGES.map(s => [s, [] as LiveCard[]])) as Record<LiveStage, LiveCard[]>
-  for (const c of cards) out[c.displayStage ?? c.d.stage].push(c)
+  for (const c of cards) out[c.displayStage ?? c.d.stage]?.push(c) // a leader / no-leader piece has no column
   return out
 }
 

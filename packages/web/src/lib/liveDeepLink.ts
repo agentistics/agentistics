@@ -4,7 +4,7 @@
  *  - `?card=<key>`   one piece (`<taskId>/<subtaskId>`, or `<taskId>` for a task-level piece): the Live opens on that piece.
  *  - `?orphans=1`    the pieces waiting for review with no leader: the Live opens filtered on them.
  *
- * Both are what a notice's click does, so the action it names ("review and finish, or abandon") is one click away.
+ * `?orphans=1` opens the dialog by URL alone: no notice exists that links to it, so it is reached by the URL itself.
  */
 import { pathOfView } from './tasksViewRoute'
 
