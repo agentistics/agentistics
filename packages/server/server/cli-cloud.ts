@@ -11,7 +11,8 @@ import { hostname } from 'node:os'
 import { pollUntilFinal } from './cloud/client'
 import { CALLBACK_HINT_MS, detectOs, planLogin, type LoginEnv } from './cloud/login-env'
 import type { LoopbackListener } from './cloud/loopback'
-import { resolveCloudUrl } from './cloud/url'
+import { resolveAccountUrl, resolveCloudUrl } from './cloud/url'
+import { cloudVisible } from './cloud/launch'
 import type { CloudReply } from './cloud/ops'
 import { parsePasskeyArgs, recoverWithChoice, runPasskey, stdinLines, type PasskeyCommand } from './cli-passkey'
 
@@ -149,7 +150,7 @@ export interface CloudCliDeps {
   /** Where the browser sign-in can work (defaults to this machine). */
   loginEnv?: LoginEnv
   /** The one-shot loopback listener (defaults to a real one on 127.0.0.1). */
-  listen?: (state: string) => LoopbackListener | Promise<LoopbackListener>
+  listen?: (state: string, opts: { accountOrigin: string }) => LoopbackListener | Promise<LoopbackListener>
   /** Hands a URL to the desktop browser; false when nothing took it. Without it, the code path is used. */
   openBrowser?: (url: string) => Promise<boolean>
   /** After this long without a callback the code path is offered too. */
@@ -191,10 +192,12 @@ export async function runCloud(args: readonly string[], deps: CloudCliDeps): Pro
   const err = deps.err ?? ((l) => console.error(l))
   const cmd = parseCloudArgs(args)
   if (cmd.kind === 'help' || cmd.kind === 'error') {
-    // The verb table is listed only where a Cloud URL is configured.
-    const text = cloudUsage(resolveCloudUrl(deps.env ?? process.env, await deps.prefs()).ok)
+    // The verb table is listed only once the Cloud has launched or the person set a Cloud URL themselves; the error
+    // path never carries it either (a wrong verb on a machine without the Cloud learns nothing about it).
+    const visible = cloudVisible(deps.env ?? process.env, await deps.prefs())
+    const text = cloudUsage(visible)
     if (cmd.kind === 'help') { out(text); return 0 }
-    err(cmd.message === USAGE ? text : cmd.message); return 2
+    err(visible ? (cmd.message === USAGE ? text : cmd.message) : text); return 2
   }
   if (cmd.kind === 'forget' || cmd.kind === 'machine-key') return runMachineKey(cmd, deps, out, err)
   if (cmd.kind === 'keys') return runKeys(cmd.verb, deps, out, err)
@@ -204,7 +207,12 @@ export async function runCloud(args: readonly string[], deps: CloudCliDeps): Pro
     try { return await runPasskey(cmd.cmd, await passkeyDeps(deps, out, err)) } catch (e) { if (!(e instanceof Refused)) throw e; err(e.message); return 1 }
   }
   if (cmd.kind === 'logout' && await deps.paired?.() === false) { out(NOT_SIGNED_IN); return 0 }
-  const configured = resolveCloudUrl(deps.env ?? process.env, await deps.prefs())
+  // A machine already paired keeps its own Cloud unless something is configured; otherwise the default account page.
+  const pairedUrl = cmd.kind === 'logout' || (await deps.paired?.()) !== true
+    ? null
+    : await deps.ask({ op: 'cloud-status' }).then((r) => { const x = r as { ok?: boolean; cloudUrl?: unknown } | null; return x?.ok && typeof x.cloudUrl === 'string' ? x.cloudUrl : null }).catch(() => null)
+  // `logout` names no default: the credential knows which Cloud issued it.
+  const configured = cmd.kind === 'logout' ? resolveCloudUrl(deps.env ?? process.env, await deps.prefs()) : resolveAccountUrl(deps.env ?? process.env, await deps.prefs(), pairedUrl)
   // `logout` needs no configured URL: the credential names the Cloud that issued it.
   if (!configured.ok && cmd.kind !== 'logout') { err(configured.sentence); return 1 }
   const cloudUrl = configured.ok ? configured.url : ''
@@ -272,7 +280,7 @@ export async function runCloud(args: readonly string[], deps: CloudCliDeps): Pro
     const state = newState()
     let listener: LoopbackListener
     try {
-      listener = await (deps.listen ?? (await import('./cloud/loopback')).startLoopbackListener)(state)
+      listener = await (deps.listen ?? (await import('./cloud/loopback')).startLoopbackListener)(state, { accountOrigin: cloudUrl })
     } catch {
       out('Could not open a local address for the browser to come back to: using a code instead.')
       return viaDevice()
@@ -286,6 +294,8 @@ export async function runCloud(args: readonly string[], deps: CloudCliDeps): Pro
         out('Signing in through the browser is not offered by this Cloud right now: using a code instead.')
         return viaDevice()
       }
+      // The code is redeemed before the browser is answered; the browser then lands on the account page.
+      listener.onCode?.(async (code) => (await deps.ask({ op: 'cloud-login-exchange', handle: par.handle, code })) as CloudReply | null)
       const launched = await (deps.openBrowser?.(String(par.authorizationUrl)) ?? false)
       if (!launched) {
         out('No browser could be opened on this machine: using a code instead.')
@@ -312,6 +322,12 @@ export async function runCloud(args: readonly string[], deps: CloudCliDeps): Pro
         cancelled.value = true
       }
       if (outcome.status === 'timeout') { err('The sign-in was not finished in time. Run `agentop cloud login` again.'); return 1 }
+      if (outcome.status === 'exchanged') {
+        const r = outcome.reply as CloudReply | null
+        if (!r) throw new Refused(deps.serviceDown)
+        if (!r.ok) throw new Refused(clean(r.sentence) || clean(r.code))
+        return paired(r as Record<string, unknown>)
+      }
       if (outcome.status === 'error') {
         err(outcome.error === 'access_denied' ? 'The sign-in was declined in the browser. Nothing was connected.' : 'The Cloud could not finish the sign-in. Run `agentop cloud login` again.')
         return 1

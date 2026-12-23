@@ -3,7 +3,7 @@
  * tool switch so the projected path (`projected-analytics.ts`) can be checked against exactly what the
  * surface emits (`surface-parity.ts`). Pure: data in, the tool's JSON value out.
  */
-import { calcStreak, canonicalProjectPath, costState } from "@agentistics/core";
+import { calcStreak, canonicalProjectPath, costState, tokenImpact, IMPACT_SOURCES } from "@agentistics/core";
 import { filterSessions, sessionHarness, sessionMessages, sessionTokens, statsCacheTotals, type AnySession } from "./session-tokens.js";
 
 export function legacySummary(data: any, harness?: string): unknown {
@@ -68,6 +68,17 @@ export function legacySummary(data: any, harness?: string): unknown {
     estimatedCostUSD:      allUnpriced ? null : Math.round((totalCostUSD || (claudeFallback ? totals.cost : 0)) * 100) / 100,
     // PRICE.UNKNOWN: tokens of models with no price are counted above but not priced; the cost is a floor.
     ...(totalUnpriced > 0 ? { unpricedTokens: totalUnpriced, costNote: "estimatedCostUSD excludes usage of models with no price (+ unpriced usage)" } : {}),
+    // Playful equivalents of the four-counter total (same factors as the Home card; rough, for fun).
+    playfulImpact: (() => {
+      const i = tokenImpact({
+        input: totalInput || (claudeFallback ? totals.input : 0),
+        output: totalOutput || (claudeFallback ? totals.output : 0),
+        cacheRead: totalCacheRead || (claudeFallback ? totals.cacheRead : 0),
+        cacheWrite: totalCacheWrite || (claudeFallback ? totals.cacheWrite : 0),
+      })
+      return { litresOfWater: Math.round(i.litres * 100) / 100, trees: Math.round(i.trees * 1000) / 1000, kWh: Math.round(i.kwh * 100) / 100,
+        note: "Just for fun: a very rough estimate, not a measurement. Cache reads count 10%.", sources: IMPACT_SOURCES }
+    })(),
     totalSessions: allSessions.length,
     topModel,
     topProject,

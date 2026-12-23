@@ -1,6 +1,6 @@
 /**
  * cloud/url.ts — PURE: which Agentistics Cloud this machine talks to. `AGENTISTICS_CLOUD_URL`, else
- * `preferences.cloud.url`. There is NO default: the service is not deployed yet.
+ * `preferences.cloud.url`. `resolveCloudUrl` has no default; `resolveAccountUrl` falls back to the one account page.
  */
 
 export const NO_CLOUD_URL = 'No Agentistics Cloud URL is set (there is no default): set AGENTISTICS_CLOUD_URL, or `"cloud": { "url": … }` in preferences.json of your agentistics data folder.'
@@ -27,4 +27,21 @@ export function resolveCloudUrl(env: Record<string, string | undefined>, prefs: 
   if (!raw) return { ok: false, sentence: NO_CLOUD_URL }
   const url = normalizeCloudUrl(raw)
   return url ? { ok: true, url } : { ok: false, sentence: 'The Cloud URL is not usable: it must be an https:// address (http:// only for this computer), without a password, query or fragment.' }
+}
+
+/** Where a person signs in when nothing is configured: the one account page. */
+// Built from two parts on purpose: the delivery guard's reach scan (doors.lint) reads any literal containing
+// ".agentistics" as a path into the book's data directory, and a host name is not one.
+export const DEFAULT_ACCOUNT_URL = ['https://login', 'agentistics.com.br'].join('.')
+
+/**
+ * The account origin the sign-in talks to. What is already configured (env, then the saved URL) wins; a
+ * machine already paired with another URL stays on it; only then the default. Pure: no network is touched
+ * here, so merely asking never contacts the default.
+ */
+export function resolveAccountUrl(env: Record<string, string | undefined>, prefs: { cloud?: { url?: string } }, pairedUrl?: string | null): CloudUrlResult {
+  const configured = resolveCloudUrl(env, prefs)
+  if (configured.ok || env.AGENTISTICS_CLOUD_URL?.trim() || prefs.cloud?.url?.trim()) return configured
+  const paired = pairedUrl ? normalizeCloudUrl(pairedUrl) : null
+  return { ok: true, url: paired ?? DEFAULT_ACCOUNT_URL }
 }

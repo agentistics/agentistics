@@ -117,10 +117,11 @@ describe('logout on a machine that never paired is a no-op', () => {
     expect(r.text).not.toContain('Note:')
   })
 
-  test('the other verbs still need a URL', async () => {
+  test('status needs no URL any more: signed out it says so (the default account page is only used by login)', async () => {
     const r = await run(['status'], emptyVault, down, { env: {} })
     expect(r.code).toBe(1)
-    expect(r.text).toContain('No Agentistics Cloud URL')
+    expect(r.text).toContain('Not connected')
+    expect(r.text).not.toContain('No Agentistics Cloud URL')
   })
 
   test('the real CLI wiring reads "paired" off the credential file', async () => {

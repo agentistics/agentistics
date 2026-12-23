@@ -79,9 +79,9 @@ describe('MED: an old legacy review does not bury the live ones', () => {
   // position 238. Same priority ties on "longest in the stage", and an old one is old BY DEFINITION (over 72 h).
   test('in a column, every current card comes before the old ones, under the default sort', () => {
     const cards = joinLive([
-      { ...piece({ key: 'current', stage: 'leader', stageSinceMs: NOW - H }) },
-      { ...piece({ key: 'antiga', stage: 'leader', old: true, stageSinceMs: NOW - 800 * H }) },
+      { ...piece({ key: 'current', stage: 'qa', stageSinceMs: NOW - H }) },
+      { ...piece({ key: 'antiga', stage: 'qa', old: true, stageSinceMs: NOW - 800 * H }) },
     ] as unknown as LiveDeliveryRecord[], [])
-    expect(orderColumns(byStage(cards), 'priority').leader.map(c => c.d.key)).toEqual(['current', 'antiga'])
+    expect(orderColumns(byStage(cards), 'priority').qa.map(c => c.d.key)).toEqual(['current', 'antiga'])
   })
 })

@@ -12,7 +12,7 @@ import {
   closeSignIn, confirmCloudWords, openCloudDialog, openSignInPage, recoverWithWords, refreshCloud, showWords, signOut, startSignIn,
   useCloud, useDeviceCode, useNow, type WordsHandout,
 } from '../../lib/cloudStore'
-import { countdown, planName, prettyCode, signInStep, type CloudStatus } from '../../lib/cloudView'
+import { backupOffered, countdown, signInDialogTitle, planName, prettyCode, signInStep, type CloudStatus } from '../../lib/cloudView'
 
 const note = { fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.55, margin: 0 } as const
 const errorStyle = { fontSize: 12.5, color: '#ef4444', margin: 0, lineHeight: 1.5 } as const
@@ -38,10 +38,7 @@ function SignInDialog({ lang }: { lang: 'pt' | 'en' }) {
   const btn = (kind: 'secondary' | 'primary') => dialogButtonStyle(kind, isMobile)
   const close = () => void closeSignIn()
 
-  const title = step === 'code' ? (pt ? 'Entrar com um código' : 'Sign in with a code')
-    : step === 'connected' ? (pt ? 'Conectado à Cloud' : 'Signed in to Cloud')
-      : step === 'denied' || step === 'expired' || step === 'failed' ? (pt ? 'Não foi possível entrar' : 'Sign-in did not finish')
-        : pt ? 'Entrar na Cloud' : 'Sign in to Cloud'
+  const title = signInDialogTitle(step, status, pt)
 
   const footer = (() => {
     if (step === 'code') {
@@ -119,8 +116,10 @@ function SignInDialog({ lang }: { lang: 'pt' | 'en' }) {
 
 export function connectedLine(s: CloudStatus | null, lang: 'pt' | 'en'): string {
   const pt = lang === 'pt'
-  const plan = s?.plan ? (pt ? ` · plano ${planName(s.plan.id)}` : ` · ${planName(s.plan.id)} plan`) : ''
-  const backup = s && s.backup.schedule === 'daily' && s.backup.atHour !== null
+  // An account server without backups says nothing about plan or backups.
+  const offers = backupOffered(s)
+  const plan = s?.plan && offers ? (pt ? ` · plano ${planName(s.plan.id)}` : ` · ${planName(s.plan.id)} plan`) : ''
+  const backup = s && offers && s.backup.schedule === 'daily' && s.backup.atHour !== null
     ? (pt ? ` · backup diário às ${s.backup.atHour}h` : ` · daily backup at ${s.backup.atHour}:00`) : ''
   const who = s?.account?.email
   const head = who ? (pt ? `Conectado como ${who}` : `Signed in as ${who}`) : pt ? 'Este computador está conectado' : 'This computer is signed in'

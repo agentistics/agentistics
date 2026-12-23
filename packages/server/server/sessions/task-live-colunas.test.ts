@@ -77,7 +77,11 @@ describe('C2 — "antigas" are not drawn nor counted in Tudo, but still reach th
     const v = describeLive({ reply: live(), rows: [], leaderIds: new Set(), nowMs, filters: { tab: 'all', period: 'all' } })
     const old = v.deliveries.filter(d => d.old === true)
     expect(old.length).toBeGreaterThan(100)
-    expect(v.view.counts.all).toBe(v.deliveries.length - old.length)
+    // LIVE.SEM-COLUNAS-LIDER: the leader-stage pieces ride the reply too (data kept) but have no column, so they are not counted either.
+    const leaderStage = v.deliveries.filter(d => d.stage === 'leader' && d.old !== true)
+    expect(leaderStage.length).toBeGreaterThan(0)
+    expect(v.view.counts.all).toBe(v.deliveries.length - old.length - leaderStage.length)
+    expect(v.view.counts.active).toBe(v.deliveries.filter(d => !d.old && d.stage !== 'leader' && !['queue', 'published', 'completed'].includes(d.stage)).length)
   })
 })
 

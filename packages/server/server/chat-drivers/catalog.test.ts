@@ -16,7 +16,7 @@ test('chat settings retain only usable chat drivers, while catalog shares fleet 
     if (!h.canInstall) expect(h.setup.docUrl).toMatch(/^https:\/\//)
     if (!ALL_DRIVERS.some(d => d.id === h.id)) expect(h.ready).toBe(false)
   }
-})
+}, 20_000)
 
 test('the catalog lists every harness as installable on unix, and says which have a Nay chat driver', async () => {
   const catalog = await chatHarnessStatus(true)

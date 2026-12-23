@@ -35,11 +35,11 @@ beforeEach(() => { localStorage.clear(); localStorage.setItem('agentistics.live.
 afterEach(async () => { await act(async () => root?.unmount()); root = undefined; document.body.innerHTML = '' })
 afterAll(async () => GlobalRegistrator.unregister())
 
-test('draws the ten stages, the cards in them, the summary and an honest "no estimate"', async () => {
+test('draws the nine pipeline columns (no leader column), the cards in them, the summary and an honest "no estimate"', async () => {
   const host = document.createElement('div'); document.body.append(host); root = createRoot(host)
   await act(async () => { root!.render(createElement(Router, null, createElement(Live, props('en')))) })
   await act(async () => { await new Promise(r => setTimeout(r, 20)) })
-  expect(document.querySelectorAll('[data-live-column]').length).toBe(10)
+  expect(document.querySelectorAll('[data-live-column]').length).toBe(9)
   expect(document.querySelector('[data-live-column="running"] [data-live-card="t/a"]')).not.toBeNull()
   expect(document.querySelector('[data-live-column="qa"] [data-live-card="t/b"]')).not.toBeNull()
   expect(document.querySelector('[data-live-summary]')!.textContent).toContain('2 active deliveries')
@@ -50,26 +50,30 @@ test('draws the ten stages, the cards in them, the summary and an honest "no est
   expect(document.querySelector('[data-live-card="t/a"]')!.getAttribute('data-alert')).toBeNull()
 })
 
-test('projects an absent leader into a visible No leader column with a one-line reason', async () => {
-  const host = document.createElement('div'); document.body.append(host); root = createRoot(host)
-  const review = { ...reply, deliveries: [{ ...reply.deliveries[0]!, stage: 'leader', leaderAvailability: 'absent', leaderAvailabilityReason: 'no live leader is filed on this task', sessionIds: [] }] }
-  await act(async () => { root!.render(createElement(Router, null, createElement(Live, { ...props('en'), reply: review as never }))) })
-  await act(async () => { await new Promise(r => setTimeout(r, 20)) })
-  expect(document.querySelector('[data-live-column="no-leader"]')).not.toBeNull()
-  expect(document.querySelector('[data-live-no-leader]')!.textContent).toContain('No leader')
-  expect(document.querySelector('[data-live-no-leader]')!.textContent).toContain('no live leader')
+test('LIVE.SEM-COLUNAS-LIDER: a leader-stage piece (reviewed or with no leader) is in NO column and in NO tab count', async () => {
+  const mk = (key: string, extra: object) => ({ ...reply.deliveries[0]!, key, subtaskId: key, stage: 'leader', sessionIds: [], ...extra })
+  const mixed = { ...reply, deliveries: [
+    reply.deliveries[0]!, reply.deliveries[1]!,
+    mk('t/rev', { leaderAvailability: 'available' }), mk('t/abs', { leaderAvailability: 'absent', leaderAvailabilityReasonCode: 'no-live-leader' }), mk('t/unk', { leaderAvailability: 'unknown' }),
+  ] }
+  for (const lang of ['pt', 'en'] as const) {
+    for (const tab of ['active', 'all'] as const) {
+      localStorage.setItem('agentistics.live.view.v2', JSON.stringify({ tab }))
+      const host = document.createElement('div'); document.body.append(host); root = createRoot(host)
+      await act(async () => { root!.render(createElement(Router, null, createElement(Live, { ...props(lang), reply: mixed as never }))) })
+      await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+      expect(document.querySelector('[data-live-column="leader"]')).toBeNull()
+      expect(document.querySelector('[data-live-column="no-leader"]')).toBeNull()
+      expect(document.querySelectorAll('[data-live-column]').length).toBe(9)
+      expect(Array.from(document.querySelectorAll('[data-live-card]')).map(c => c.getAttribute('data-live-card')).sort()).toEqual(['t/a', 't/b'])
+      expect(document.body.textContent).not.toMatch(/Revisão do líder|Sem líder|Leader review|No leader/)
+      // the numbers the tabs print are the cards the columns hold: 2, not 5
+      expect(Array.from(document.querySelectorAll('[data-live-tabs] [role="tab"]')).map(t => t.textContent!.replace(/\D/g, ''))).toEqual(['2', '0', '0', '2'])
+      await act(async () => root!.unmount()); root = undefined; document.body.innerHTML = ''
+    }
+  }
 })
 
-test('localizes the leader reason in the Live card', async () => {
-  const host = document.createElement('div'); document.body.append(host); root = createRoot(host)
-  const review = { ...reply, deliveries: [{ ...reply.deliveries[0]!, stage: 'leader', leaderAvailability: 'absent', leaderAvailabilityReasonCode: 'no-live-leader', sessionIds: [] }] }
-  await act(async () => { root!.render(createElement(Router, null, createElement(Live, { ...props('pt'), reply: review as never }))) })
-  await act(async () => { await new Promise(r => setTimeout(r, 20)) })
-  expect(document.querySelector('[data-live-no-leader]')!.textContent).toContain('nenhum líder vivo')
-  await act(async () => { root!.unmount(); root = undefined; document.body.innerHTML = ''; const h = document.createElement('div'); document.body.append(h); root = createRoot(h); root.render(createElement(Router, null, createElement(Live, { ...props('en'), reply: review as never }))) })
-  await act(async () => { await new Promise(r => setTimeout(r, 20)) })
-  expect(document.querySelector('[data-live-no-leader]')!.textContent).toContain('no live leader is filed')
-})
 
 test('opens on "Em andamento" (agents working or waiting, 2 here); "Na fila" is empty and the choice is remembered', async () => {
   localStorage.clear()
@@ -202,13 +206,13 @@ test('opened from a session: filtered by its task as a removable chip; other tas
 })
 
 test('state words: an idle worker is not "waiting for you"; the reason says what it waits for', async () => {
-  const idle = { ...reply, deliveries: [{ ...reply.deliveries[1]!, stage: 'leader', sessionIds: ['s3'] }] }
+  const idle = { ...reply, deliveries: [{ ...reply.deliveries[1]!, stage: 'qa', sessionIds: ['s3'] }] }
   const fleet = [{ ...rows[0]!, id: 's3', state: 'waiting' } as FleetRow]
   const host = document.createElement('div'); document.body.append(host); root = createRoot(host)
   await act(async () => { root!.render(createElement(Router, null, createElement(Live, { ...props('pt'), reply: idle as never, fleet }))) })
   const card = document.querySelector('[data-live-card="t/b"]')!
-  expect(card.querySelector('[data-live-state]')!.textContent).toBe('aguardando revisão')
-  expect(card.querySelector('[data-live-reason]')!.textContent).toContain('esperando revisão do líder')
+  expect(card.querySelector('[data-live-state]')!.textContent).toBe('entregou')
+  expect(card.querySelector('[data-live-reason]')!.textContent).toContain('esperando a QA')
   expect(card.textContent).not.toContain('esperando você')
   expect(card.querySelector('[data-live-role]')!.textContent).toContain('Worker')
 })
@@ -550,5 +554,27 @@ test('MED 6 (live worker fixture): clicking a worker in the leaders strip scroll
     proto.scrollTo = had.st
     window.scrollTo = realWinScroll
     Element.prototype.scrollIntoView = realIntoView
+  }
+})
+
+test('LIVE.SEM-COLUNAS-LIDER r2: ?orphans=1 opens the Antigas dialog listing the fresh orphan pieces AND the old ones (PT and EN)', async () => {
+  const mk = (key: string, extra: object) => ({ ...reply.deliveries[0]!, key, subtaskId: key, title: `Peça ${key}`, stage: 'leader', sessionIds: [], ...extra })
+  const r = { ...reply, deliveries: [
+    reply.deliveries[0]!,
+    mk('o1', { leaderAvailability: 'absent', leaderAvailabilityReasonCode: 'no-live-leader' }),
+    mk('o2', { leaderAvailability: 'absent', leaderAvailabilityReasonCode: 'no-live-leader' }),
+    mk('old1', { old: true }),
+    mk('rev', { leaderAvailability: 'available' }),
+  ] }
+  for (const lang of ['pt', 'en'] as const) {
+    const host = document.createElement('div'); document.body.append(host); root = createRoot(host)
+    await act(async () => { root!.render(createElement(Router, { initialEntries: ['/tasks/live?orphans=1'] }, createElement(Live, { ...props(lang), reply: r as never }))) })
+    await act(async () => { await new Promise(res => setTimeout(res, 20)) })
+    const group = document.querySelector('[data-live-antigas]')!
+    expect(group).not.toBeNull()
+    expect(Array.from(group.querySelectorAll('[data-live-archived]')).map(x => x.getAttribute('data-live-archived')).sort()).toEqual(['o1', 'o2', 'old1'])
+    expect(group.querySelector('[data-live-antiga-publish]')).not.toBeNull()
+    expect(document.body.textContent).toContain(lang === 'pt' ? 'Sem líder · 3' : 'No leader · 3')
+    await act(async () => root!.unmount()); root = undefined; document.body.innerHTML = ''
   }
 })

@@ -6,6 +6,8 @@
  * The wire shapes mirror `server/cloud-routes.ts` / `server/cloud/web-login.ts`; the web bundle cannot import them.
  */
 
+import { CLOUD_CAPABILITY, cloudOffers, pendingRecoveryUntil } from '@agentistics/core'
+
 export type ToCloud = 'auto' | 'on' | 'off'
 export type LoginPhase = 'browser' | 'code' | 'connected' | 'denied' | 'expired' | 'failed'
 
@@ -34,7 +36,7 @@ export interface CloudStatus {
   plan?: { id: string; usedBytes: number | null; quotaBytes: number | null }
   key?: { local: boolean; cloud: boolean; waitingForKey: boolean; wordsPending: boolean; wordsToastAt: string | null; unconfirmed: boolean }
   backup: { toCloud: ToCloud; schedule: string; atHour: number | null; lastAt: string | null; cloudActive: boolean; reason: string | null; githubRepo: string | null }
-  account?: { email: string | null; signInMethods: string[] }
+  account?: { email: string | null; signInMethods: string[]; capabilities?: string[]; recoveryPendingUntil?: string | null }
   computers: { id: string; name: string; os: string | null; lastBackupAt: string | null; thisMachine: boolean }[]
   manageUrl?: string
   paired: { id: string; name: string; os: string | null; at: string }[]
@@ -54,8 +56,41 @@ export const switchValue = (on: boolean): ToCloud => (on ? 'auto' : 'off')
 
 export const DESTINATIONS: ToCloud[] = ['auto', 'on', 'off']
 
+/**
+ * Does the account server offer Cloud backup (and the history that rides on it)? Absent capabilities = an older server =
+ * yes, as before; a list without `backup` = the account page alone: no backup, no history, no words about either.
+ * Before sign-in nothing is known, so nothing is withdrawn.
+ */
+export const backupOffered = (s: Pick<CloudStatus, 'connected' | 'account'> | null): boolean =>
+  !s || !s.connected || !s.account || cloudOffers(s.account.capabilities, CLOUD_CAPABILITY.backup)
+
+/**
+ * The sign-in dialog's title for a step. A signed-in account server without backups is "your account", not
+ * "Cloud": the product name is only used where the backup service is on offer.
+ */
+export function signInDialogTitle(step: string, s: Pick<CloudStatus, 'connected' | 'account'> | null, pt: boolean): string {
+  if (step === 'code') return pt ? 'Entrar com um código' : 'Sign in with a code'
+  if (step === 'connected') {
+    return backupOffered(s) ? (pt ? 'Conectado à Cloud' : 'Signed in to Cloud') : (pt ? 'Conectado à sua conta' : 'Signed in to your account')
+  }
+  if (step === 'denied' || step === 'expired' || step === 'failed') return pt ? 'Não foi possível entrar' : 'Sign-in did not finish'
+  return pt ? 'Entrar na Cloud' : 'Sign in to Cloud'
+}
+
+/** ISO time a pending account-recovery wait ends, only while still ahead of now. */
+export const recoveryUntil = (s: Pick<CloudStatus, 'connected' | 'account'> | null, nowMs: number): string | null =>
+  s?.connected ? pendingRecoveryUntil(s.account?.recoveryPendingUntil, nowMs) : null
+
+/**
+ * The account page's waitlist question (`<account origin>/lista`). Only an account server has that page, and only it
+ * states `capabilities`: an older Cloud (no list) is never sent to a `/lista` it does not serve.
+ */
+export function waitlistUrl(s: Pick<CloudStatus, 'cloudUrl' | 'account'> | null): string | null {
+  return s?.cloudUrl && Array.isArray(s.account?.capabilities) ? `${s.cloudUrl.replace(/\/+$/, '')}/lista` : null
+}
+
 /** "Cloud" (explicit) needs a signed-in machine; the others are always choosable. */
-export const destinationDisabled = (v: ToCloud, s: Pick<CloudStatus, 'connected'>): boolean => v === 'on' && !s.connected
+export const destinationDisabled = (v: ToCloud, s: Pick<CloudStatus, 'connected' | 'account'>): boolean => v === 'on' && (!s.connected || !backupOffered(s))
 
 export function destinationLabel(v: ToCloud, l: L): string {
   return v === 'auto' ? t(l, 'Automático', 'Automatic') : v === 'on' ? 'Cloud' : t(l, 'Só no disco', 'This disk only')
@@ -64,6 +99,7 @@ export function destinationLabel(v: ToCloud, l: L): string {
 /** The line under the radios: where backups go right now. */
 export function currentDestination(s: CloudStatus, l: L): string {
   const disk = t(l, 'disco', 'disk')
+  if (!backupOffered(s)) return s.backup.githubRepo ? `GitHub + ${disk}` : t(l, 'Só no disco', 'This disk only')
   if (s.backup.cloudActive) return `Cloud + ${disk}`
   if (s.backup.reason === 'waiting-for-key') return t(l, 'Só no disco (a Cloud espera a sua chave)', 'This disk only (Cloud is waiting for your key)')
   if (s.backup.githubRepo && s.backup.reason !== 'off') return `GitHub + ${disk}`
@@ -111,6 +147,7 @@ export function cloudState(s: CloudStatus | null): CloudState {
   if (!s.configured) return 'hidden'
   if (s.login && (s.login.phase === 'browser' || s.login.phase === 'code')) return 'signing-in'
   if (!s.connected) return s.problem ? 'unknown' : 'signed-out'
+  if (!backupOffered(s)) return 'connected'
   if (s.key?.waitingForKey) return 'waiting-for-key'
   if (isFull(s)) return 'full'
   return 'connected'
@@ -131,6 +168,7 @@ export function chipFor(s: CloudStatus | null, l: L): { label: string; tone: Chi
 }
 
 export function backupStateWord(s: CloudStatus, l: L): { text: string; tone: ChipTone } {
+  if (!backupOffered(s)) return { text: t(l, 'conta conectada', 'account connected'), tone: 'ok' }
   if (s.key?.waitingForKey) return { text: t(l, 'esperando chave', 'waiting for key'), tone: 'warn' }
   if (isFull(s)) return { text: t(l, 'cheia', 'full'), tone: 'danger' }
   if (s.backup.cloudActive) return { text: t(l, 'backup ativo', 'backup on'), tone: 'ok' }
@@ -161,7 +199,7 @@ export function signInMethodsText(methods: readonly string[], l: L): string {
 }
 
 /** The name the account goes by on screen: its e-mail, else the plain "signed in" words. */
-export const accountTitle = (s: CloudStatus, l: L): string => s.account?.email ?? t(l, 'Conectado à Cloud', 'Signed in to Cloud')
+export const accountTitle = (s: CloudStatus, l: L): string => s.account?.email ?? (backupOffered(s) ? t(l, 'Conectado à Cloud', 'Signed in to Cloud') : t(l, 'Conectado à sua conta', 'Signed in to your account'))
 
 /** The "Cloud backup" switch: on only when this machine sends AND its backup consent is on. */
 export const backupSwitchOn = (s: CloudStatus): boolean => switchOn(s.backup.toCloud) && s.machine?.flows.backup !== false
@@ -202,7 +240,7 @@ export function wordsBannerVisible(s: CloudStatus | null, n: CloudNotices, nowMs
   return s.key.wordsToastAt !== later.toastAt
 }
 
-export type CloudBannerKind = 'words' | 'key' | 'full' | 'migration' | 'left' | 'newpc'
+export type CloudBannerKind = 'recovery' | 'words' | 'key' | 'full' | 'migration' | 'left' | 'newpc'
 
 /** Every banner to draw, most urgent first. */
 export function banners(s: CloudStatus | null, n: CloudNotices, nowMs: number): CloudBannerKind[] {
@@ -212,7 +250,9 @@ export function banners(s: CloudStatus | null, n: CloudNotices, nowMs: number): 
     if (s.pairAgain) out.push('left')
     return out
   }
+  if (recoveryUntil(s, nowMs) !== null) out.push('recovery')
   if (newComputers(s, n).length) out.push('newpc')
+  if (!backupOffered(s)) return out
   if (s.key?.waitingForKey) out.push('key')
   if (isFull(s)) out.push('full')
   if (wordsBannerVisible(s, n, nowMs)) out.push('words')

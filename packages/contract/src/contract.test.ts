@@ -119,18 +119,25 @@ describe('@agentistics/contract', () => {
       email: 'owner@example.com',
       emailMasked: 'o***@example.com',
       plan: 'account',
+      planDetail: { id: 'account', status: null, validUntil: null, graceUntil: null },
       usage: null,
       signInMethods: ['google'],
     }
     const fresh: C.MachineAccount = { ...base, capabilities: ['account', 'bugreport'], recoveryPendingUntil: null }
     const older: C.MachineAccount = base
-    // The spec copy here predates the two fields (and is closed), so only the older answer is checked against it.
+    // The spec describes both fields as optional (1.16): the older answer and the fresh one both validate against it.
     expect(validate(spec, schema, older, 'older')).toEqual([])
+    expect(validate(spec, schema, fresh, 'fresh')).toEqual([])
     expect(fresh.capabilities).toEqual(['account', 'bugreport'])
     expect(older.capabilities).toBeUndefined()
-    // How a client reads them: absence is today's behaviour, never "nothing is offered".
-    const offers = (a: C.MachineAccount, name: string) => a.capabilities === undefined || a.capabilities.includes(name)
-    expect(offers(older, 'bugreport')).toBe(true)
+    // How a client reads them: absence is an older server, which offered only what already existed (backup, history);
+    // a NEW capability is never inferred from silence, and a present list is exactly what it names.
+    const LEGACY = ['backup', 'history']
+    const offers = (a: C.MachineAccount, name: string) => (a.capabilities === undefined ? LEGACY.includes(name) : a.capabilities.includes(name))
+    expect(offers(older, 'backup')).toBe(true)
+    expect(offers(older, 'history')).toBe(true)
+    expect(offers(older, 'bugreport')).toBe(false)
+    expect(offers(fresh, 'bugreport')).toBe(true)
     expect(offers(fresh, 'backup')).toBe(false)
     expect(((a: C.MachineAccount) => a.recoveryPendingUntil ?? null)(older)).toBeNull()
   })

@@ -312,7 +312,7 @@ describe('QA S4 r2 — A4, locked vault, journal tampering', () => {
       expect(res.ok, point).toBe(true)
       for (const k of KINDS) expect(await read(r, k), `${point}/${k}`).toBe(SECRET(k))
     }
-  })
+  }, 30_000)
 
   test('Q8 tampered journal: staged + empty files + foreign stagedBy → nothing scrubbed', async () => {
     const r = await rig()

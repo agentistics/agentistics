@@ -46,7 +46,7 @@ import {
 import { BACKUP_DOC_WORKFLOW_PATH, installGithubBackupWorkflow } from './backup/github-workflow'
 import type { ReleaseSummary } from './backup/backup-github'
 import type { GithubBackupConfig } from './backup/github-store'
-import { resolveCloudUrl } from './cloud/url'
+import { cloudVisible } from './cloud/launch'
 import { readToCloud, backupDestinations, type Destinations, type ToCloud } from './cloud/backup-mode'
 import { surfaceCloudNotices, syncBackupToCloud, type CloudAsk, type CloudSyncFiles } from './cloud/backup-destination'
 
@@ -255,7 +255,7 @@ function parseLayerList(raw: string): BackupLayer[] | { error: string } {
   return list as BackupLayer[]
 }
 
-export function parseBackupArgs(argv: string[]): BackupArgs {
+export function parseBackupArgs(argv: string[], cloudShown = true): BackupArgs {
   const [first, ...rest] = argv
 
   if (first === 'help' || first === '--help' || first === '-h') return { kind: 'help' }
@@ -393,7 +393,7 @@ export function parseBackupArgs(argv: string[]): BackupArgs {
   const ti = args.indexOf('--to')
   if (ti !== -1) {
     const v = args[ti + 1]
-    if (v !== 'cloud' && v !== 'disk' && v !== 'auto') return { kind: 'error', message: '--to takes `cloud` (send to Agentistics Cloud), `disk` (stop sending) or `auto` (Cloud whenever you are signed in and it is on, the default)' }
+    if (v !== 'cloud' && v !== 'disk' && v !== 'auto') return { kind: 'error', message: !cloudShown ? '--to is not available on this machine.' : '--to takes `cloud` (send to Agentistics Cloud), `disk` (stop sending) or `auto` (Cloud whenever you are signed in and it is on, the default)' }
     to = v
   }
 
@@ -742,7 +742,8 @@ export async function runBackupCli(argv: string[]): Promise<number> {
     if (fi === -1 || rest[fi + 1] !== 'cloud') { console.error('usage: agentop restore <archive|repository-url> [--repos] [--only <repo>] [--release <tag>] [--from <machine>]'); return 1 }
     return runRestoreCli(['cloud', ...rest.filter((_, i) => i !== fi && i !== fi + 1)])
   }
-  const parsed = parseBackupArgs(argv)
+  // `--to` is the only Cloud word in the arguments; its error names the Cloud only where the Cloud may be named.
+  const parsed = parseBackupArgs(argv, argv.includes('--to') ? cloudVisible(process.env, await readPreferences()) : true)
   const log = (l: string) => console.log(l)
 
   // The early returns come BEFORE any preference read. `resolveLang()` calls `readPreferences()`,
@@ -898,7 +899,7 @@ export async function runBackupCli(argv: string[]): Promise<number> {
       ? s.backupScheduleNoServer
       : st.kind === 'off' ? s.backupScheduleOff : `schedule: next at ${new Date(st.nextAtMs).toISOString()}`)
     // The Cloud is internal until it launches: say nothing about it unless a Cloud URL is configured.
-    if (resolveCloudUrl(process.env, await readPreferences()).ok) {
+    if (cloudVisible(process.env, await readPreferences())) {
       const dest = await resolveDestinations(prefs, cloudAsk)
       log(dest.cloud
         ? 'cloud: every backup is also sent to Agentistics Cloud (sealed on this machine); GitHub is not used while Cloud is active'
@@ -1070,7 +1071,7 @@ async function runRestorePhases(
     for (const l of omittedSecretsBlock({
       header: s.backupSecretsOmitted, rows: manifest.omittedSecrets,
       lang: await resolveLang(),
-      cloudConfigured: resolveCloudUrl(process.env, await readPreferences()).ok,
+      cloudConfigured: cloudVisible(process.env, await readPreferences()),
       connectedHere: [cloudMachineSealedName('credential'), cloudSealedName('credential')].some(f => existsSync(join(AGENTISTICS_DATA_DIR, f))),
     })) log(l)
 

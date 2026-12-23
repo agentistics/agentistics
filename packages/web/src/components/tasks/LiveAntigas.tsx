@@ -27,6 +27,8 @@ export interface LiveAntigasProps {
   items: readonly LiveAntigaItem[]
   pt: boolean
   mobile: boolean
+  /** 'orphans': opened from the "waiting without a leader" notice — lists those pieces too, fresh or old. */
+  variant?: 'old' | 'orphans'
   onClose: () => void
   onOpen: (taskId: string) => void
 }
@@ -39,6 +41,8 @@ export const ANTIGAS_CHUNK = 5
 
 const T = (pt: boolean) => pt ? {
   title: (n: number) => `Antigas sem registro · ${n}`,
+  orphansTitle: (n: number) => `Sem líder · ${n}`,
+  orphansNote: 'Peças esperando revisão sem nenhum líder vivo (e as antigas sem registro). Decida cada uma: nada é apagado e nada sai daqui sozinho.',
   note: 'Sem prova de publicação, sem sessão viva e paradas há mais de 24 h. Decida cada uma: nada é apagado e nada sai daqui sozinho.',
   publish: 'Marcar concluído', archive: 'Arquivar', all: (n: number) => `Todas (${n})`, version: 'versão (opcional)', reason: 'motivo (opcional)',
   failed: (s: string) => `Recusada: ${s}`, busy: (a: number, b: number) => `Enviando ${a} de ${b}…`, stop: 'Parar', close: 'Fechar', cancel: 'Cancelar', openTask: 'Abrir a tarefa',
@@ -60,6 +64,8 @@ const T = (pt: boolean) => pt ? {
   whyFewer: (shown: number, n: number) => `${shown} ${shown === 1 ? 'peça' : 'peças'} na lista, mas "Todas" age em ${n}: ${shown - n === 1 ? 'a outra é uma tarefa' : `as outras ${shown - n} são tarefas`} sem subtarefas, e essas só se decidem abrindo a tarefa.`,
 } : {
   title: (n: number) => `Old, no record · ${n}`,
+  orphansTitle: (n: number) => `No leader · ${n}`,
+  orphansNote: 'Pieces waiting for review with no live leader (and the old ones with no record). Decide each one: nothing is deleted and nothing leaves here by itself.',
   note: 'No proof of release, no live session and untouched for over 24 h. Decide each one: nothing is deleted and nothing leaves here by itself.',
   publish: 'Mark completed', archive: 'Archive', all: (n: number) => `All (${n})`, version: 'version (optional)', reason: 'reason (optional)',
   failed: (s: string) => `Refused: ${s}`, busy: (a: number, b: number) => `Sending ${a} of ${b}…`, stop: 'Stop', close: 'Close', cancel: 'Cancel', openTask: 'Open the task',
@@ -81,7 +87,7 @@ const T = (pt: boolean) => pt ? {
   whyFewer: (shown: number, n: number) => `${shown} ${shown === 1 ? 'piece' : 'pieces'} listed, but "All" acts on ${n}: ${shown - n === 1 ? 'the other one is a task' : `the other ${shown - n} are tasks`} with no subtasks, and those can only be decided by opening the task.`,
 }
 
-export function LiveAntigas({ open, items, pt, mobile, onClose, onOpen }: LiveAntigasProps) {
+export function LiveAntigas({ open, items, pt, mobile, variant = 'old', onClose, onOpen }: LiveAntigasProps) {
   const L = T(pt)
   const [version, setVersion] = useState('')
   const [reason, setReason] = useState('')
@@ -180,7 +186,7 @@ export function LiveAntigas({ open, items, pt, mobile, onClose, onOpen }: LiveAn
   return (
     <>
       <ConfirmModal
-        open={open} title={visible.length === 1 ? shortTitle(visible[0]!.title, 60) : L.title(visible.length)} message={L.note} tone="default" confirmLabel={L.close} cancelLabel={L.close}
+        open={open} title={visible.length === 1 ? shortTitle(visible[0]!.title, 60) : variant === 'orphans' ? L.orphansTitle(visible.length) : L.title(visible.length)} message={variant === 'orphans' ? L.orphansNote : L.note} tone="default" confirmLabel={L.close} cancelLabel={L.close}
         onConfirm={onClose} onCancel={onClose} maxWidth={720} mobileSheet focusPanel layer={mobile ? 2000 : 300} footer={footer}
       >
         <div data-live-antigas style={{ display: 'grid', gap: 10, fontSize: 12, minWidth: 0 }}>

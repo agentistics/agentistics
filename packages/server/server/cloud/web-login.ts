@@ -22,8 +22,14 @@ import { randomUUID } from 'node:crypto'
 export type CloudReply =
   | ({ ok: true } & Record<string, unknown>)
   | { ok: false; code: string; sentence: string }
-export type LoopbackOutcome = { status: 'code'; code: string } | { status: 'error'; error: string } | { status: 'timeout' }
-export interface LoopbackListener { readonly port: number; wait(timeoutMs: number): Promise<LoopbackOutcome>; close(): void }
+export type LoopbackOutcome = { status: 'code'; code: string } | { status: 'exchanged'; reply: ({ ok: boolean } & Record<string, unknown>) | null } | { status: 'error'; error: string } | { status: 'timeout' }
+export interface LoopbackListener {
+  readonly port: number
+  /** Runs the code's redemption before the browser is answered (see `cloud/loopback.ts`). */
+  onCode?(exchange: (code: string) => Promise<({ ok: boolean } & Record<string, unknown>) | null>): void
+  wait(timeoutMs: number): Promise<LoopbackOutcome>
+  close(): void
+}
 
 export type WebLoginPhase = 'browser' | 'code' | 'connected' | 'denied' | 'expired' | 'failed'
 export type DeviceReason = 'remote' | 'ssh' | 'headless' | 'unavailable' | 'asked'
@@ -56,7 +62,7 @@ export interface WebLoginDeps<Env = unknown> {
   hostname: () => string
   loginEnv: () => Env | Promise<Env>
   /** The one-shot 127.0.0.1 listener (`cloud/loopback.ts` resolves once it is bound). */
-  listen: (state: string) => LoopbackListener | Promise<LoopbackListener>
+  listen: (state: string, opts: { accountOrigin: string }) => LoopbackListener | Promise<LoopbackListener>
   /** Runs once after a successful sign-in (the automatic backup set-up). */
   afterPaired?: () => Promise<void>
   now?: () => number
@@ -119,7 +125,7 @@ export function createWebLogin<Env>(deps: WebLoginDeps<Env>) {
     const state = deps.newState()
     let listener: LoopbackListener
     try {
-      listener = await deps.listen(state)
+      listener = await deps.listen(state, { accountOrigin: f.url })
     } catch {
       return runDevice(f, 'unavailable')
     }
@@ -139,9 +145,16 @@ export function createWebLogin<Env>(deps: WebLoginDeps<Env>) {
       id: f.view.id, phase: 'browser', startedAt: f.view.startedAt, expiresAt: now() + total,
       hintAt: now() + deps.hintMs, authorizationUrl: str(par.authorizationUrl, 2048),
     }
+    // The browser is held until this finishes, then sent to the account page that says "connected".
+    listener.onCode?.((code) => deps.ask({ op: 'cloud-login-exchange', handle: par.handle, code }))
     void listener.wait(total).then(async (outcome) => {
       if (f.cancelled || f.listener !== listener) return
       if (outcome.status === 'timeout') return finish(f, 'expired')
+      if (outcome.status === 'exchanged') {
+        const r = outcome.reply
+        if (!r || !r.ok) return finish(f, 'failed', r ? str(r.sentence) : NO_SERVICE)
+        return paired(f)
+      }
       if (outcome.status === 'error') return outcome.error === 'access_denied' ? finish(f, 'denied') : finish(f, 'failed')
       const r = await deps.ask({ op: 'cloud-login-exchange', handle: par.handle, code: outcome.code })
       if (f.cancelled) return

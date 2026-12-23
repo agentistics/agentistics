@@ -25,7 +25,9 @@ mock.module('../preferences', () => ({
 }))
 const { findProjects, forgetProjects } = await import('./project-source')
 
-const BUDGET_MS = 300
+// 300 ms on an idle machine, x3 for the pre-commit full suite, which runs this beside thousands of other tests; a walk that
+// really blocked on the filesystem takes seconds, so the guard still catches it.
+const BUDGET_MS = 300 * 3
 const DISKS = 5
 const DIRS_PER_DISK = 1500
 

@@ -42,9 +42,9 @@ describe('LIVE.COLUNAS-PRESAS C4: a review / PR card nobody is on says it waits,
     expect(waitingReason({ ...review, displayStage: 'no-leader' }, [], true)).toBeNull()
     expect(waitingReason(card({ stage: 'leader', status: 'in_review', step: 2 }), [], true)).toBeNull()
   })
-  test('Tudo does not draw the antigas in its columns (C2)', () => {
-    const cards = [card({ key: 't/old', stage: 'leader', old: true }), card({ key: 't/new', stage: 'leader' })]
-    expect(filterCards(cards, { taskIds: [], tab: 'all', period: 'all', nowMs: NOW }).map(c => c.d.key)).toEqual(['t/new'])
+  test('Tudo does not draw the antigas in its columns (C2), nor any leader-stage piece (LIVE.SEM-COLUNAS-LIDER)', () => {
+    const cards = [card({ key: 't/old', stage: 'leader', old: true }), card({ key: 't/new', stage: 'leader' }), card({ key: 't/qa', stage: 'qa' })]
+    expect(filterCards(cards, { taskIds: [], tab: 'all', period: 'all', nowMs: NOW }).map(c => c.d.key)).toEqual(['t/qa'])
   })
 })
 
