@@ -160,7 +160,14 @@ jobs:
               sleep 1
             done
             test "$ready" = 1
-            web_status=$(curl --silent --show-error --max-time 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:${WEB_PORT}/")
+            # The web port is polled like the health check above: on 2026-12-23 a cold macOS arm64
+            # runner answered /api/health and then held every request for ~6 s while the first
+            # build ran, and one 5 s probe failed the job. "It answers" is still required, within 60 s.
+            web_status=000
+            for _ in $(seq 1 12); do
+              web_status=$(curl --silent --max-time 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:${WEB_PORT}/" || true)
+              if [ "$web_status" != 000 ]; then break; fi
+            done
             echo "web status: $web_status"
             test "$web_status" != 000
             roots=$(curl --silent --show-error "http://127.0.0.1:${API_PORT}/api/accounts/roots")
@@ -299,7 +306,12 @@ jobs:
             sleep 1
           done
           test "$ready" = 1
-          web_status=$(curl --silent --show-error --max-time 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:${WEB_PORT}/")
+          # Polled like the health check (see the macOS step above): one slow first answer is not a failure.
+          web_status=000
+          for _ in $(seq 1 12); do
+            web_status=$(curl --silent --max-time 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:${WEB_PORT}/" || true)
+            if [ "$web_status" != 000 ]; then break; fi
+          done
           echo "web status: $web_status"
           test "$web_status" != 000
           roots=$(curl --silent --show-error "http://127.0.0.1:${API_PORT}/api/accounts/roots")

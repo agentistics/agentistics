@@ -13,8 +13,8 @@ import { useIsMobile } from '../../hooks/useIsMobile'
 import { ToggleSwitch } from '../../components/ToggleSwitch'
 import { confirmDestination, openCloudDialog, openManagePage, readRemoteSessions, setDestination, setFlow, setRemoteSessions, startSignIn, useCloud, useCloudNotices } from '../../lib/cloudStore'
 import {
-  accountTitle, backupSwitchOn, bytesText, cloudState, isFull, newComputers, OS_LABEL, planName, retentionText, scheduleText, signedOutBackupLine,
-  signInMethodsText, switchValue, usageFraction, type CloudStatus,
+  accountTitle, backupOffered, backupSwitchOn, bytesText, cloudState, isFull, newComputers, OS_LABEL, planName, retentionText, scheduleText, signedOutBackupLine,
+  signInMethodsText, switchValue, usageFraction, waitlistUrl, type CloudStatus,
 } from '../../lib/cloudView'
 import { UsageBar } from '../../components/cloud/CloudChrome'
 import { dialogButtonStyle, SectionHeader } from './primitives'
@@ -118,6 +118,8 @@ function SignedIn({ s, lang }: { s: CloudStatus; lang: 'pt' | 'en' }) {
     e.preventDefault()
     void openManagePage().then((ok) => setFlowError(ok ? null : pt ? `Abra no navegador: ${s.manageUrl}` : `Open in your browser: ${s.manageUrl}`))
   }
+  const offersBackup = backupOffered(s)
+  const waitlist = waitlistUrl(s)
   const fresh = new Set(newComputers(s, notices).map((c) => c.id))
   const icon = <Monitor size={13} style={{ marginRight: 7, verticalAlign: -2 }} aria-hidden />
 
@@ -128,9 +130,15 @@ function SignedIn({ s, lang }: { s: CloudStatus; lang: 'pt' | 'en' }) {
         line={<span style={{ overflowWrap: 'anywhere' }}>{signInMethodsText(s.account?.signInMethods ?? [], lang) || s.cloudUrl}</span>}
         control={<button data-agx-write type="button" onClick={() => openCloudDialog('signout')}
           style={{ ...dialogButtonStyle('secondary', isMobile), color: '#ef4444', flexShrink: 0 }}>{pt ? 'Sair da Cloud' : 'Sign out'}</button>} />
+      {waitlist && (
+        <Row title={pt ? 'Entrar na lista de espera da Cloud' : 'Join the Cloud waitlist'}
+          line={pt ? 'Abre a sua conta no navegador, onde você escolhe. Nada é inscrito daqui.' : 'Opens your account in the browser, where you choose. Nothing is signed up from here.'}
+          control={<a href={waitlist} target="_blank" rel="noreferrer noopener" data-waitlist-link
+            style={{ ...dialogButtonStyle('secondary', isMobile), textDecoration: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>{pt ? 'Abrir' : 'Open'}</a>} />
+      )}
     </Card>
 
-    {s.plan && (
+    {offersBackup && s.plan && (
       <Card title={pt ? 'Plano e armazenamento' : 'Plan and storage'} testId="plan">
         <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 10 }}>
           {planName(s.plan.id)} <span style={{ ...sub, fontSize: 12.5, fontWeight: 400 }}>· {retentionText(s.plan.id, lang)}</span>
@@ -152,19 +160,19 @@ function SignedIn({ s, lang }: { s: CloudStatus; lang: 'pt' | 'en' }) {
       <Row title={pt ? 'Títulos das sessões' : 'Session titles'}
         line={pt ? 'Desligar apaga os títulos já guardados.' : 'Switching off deletes the stored titles.'}
         control={flowSwitch('sessionTitles', pt ? 'Títulos das sessões' : 'Session titles')} />
-      <Row title={pt ? 'Backup na Cloud' : 'Cloud backup'}
+      {offersBackup && <Row title={pt ? 'Backup na Cloud' : 'Cloud backup'}
         line={!on
           ? (pt ? 'Desligado: os backups ficam no disco (e no GitHub, se configurado). Nada é apagado da Cloud.' : 'Off: backups stay on disk (and GitHub, if configured). Nothing is deleted from Cloud.')
           : s.key?.waitingForKey
             ? (pt ? 'Esperando sua chave: os backups ficam só no disco.' : 'Waiting for your key: backups stay on this disk.')
             : (pt ? `${scheduleText(s, lang).replace(/^./, (c) => c.toUpperCase())} · cifrado neste computador antes de sair.` : `${scheduleText(s, lang)} · encrypted on this computer before it leaves.`)}
-        control={<ToggleSwitch on={on} tap={isMobile ? 44 : undefined} label={pt ? 'Backup na Cloud' : 'Cloud backup'} onToggle={toggleBackup} />} />
+        control={<ToggleSwitch on={on} tap={isMobile ? 44 : undefined} label={pt ? 'Backup na Cloud' : 'Cloud backup'} onToggle={toggleBackup} />} />}
       {flowError && <div style={{ ...sub, color: '#ef4444', overflowWrap: 'anywhere' }}>{flowError}</div>}
     </Card>
 
     <RemoteSessionsCard pt={pt} isMobile={isMobile} remote={s.remote} />
 
-    {s.key?.waitingForKey && (
+    {offersBackup && s.key?.waitingForKey && (
       <Card title={pt ? 'Como abrir a chave' : 'How to unlock the key'} testId="keywait">
         <Row first title={pt ? 'Usar minhas 24 palavras' : 'Use my 24 words'}
           line={pt ? 'As que você anotou ao entrar no primeiro computador. Abrir pede a confirmação do cofre, no mesmo passo.' : 'The ones you wrote down on your first computer. Unlocking asks the vault to confirm, in the same step.'}
@@ -172,7 +180,7 @@ function SignedIn({ s, lang }: { s: CloudStatus; lang: 'pt' | 'en' }) {
       </Card>
     )}
 
-    {s.key?.unconfirmed && !s.key.waitingForKey && (
+    {offersBackup && s.key?.unconfirmed && !s.key.waitingForKey && (
       <Card title={pt ? 'Confirmar o destino' : 'Confirm the destination'} testId="confirm">
         <Row first title={pt ? 'Os backups ainda não foram confirmados para esta conta' : 'Backups are not confirmed for this account yet'}
           line={pt ? 'O cofre pede sua confirmação antes de mandar backups para um destino novo.' : 'The vault asks you to confirm before backups go to a new destination.'}
@@ -190,7 +198,7 @@ function SignedIn({ s, lang }: { s: CloudStatus; lang: 'pt' | 'en' }) {
           title={<>{icon}{c.name}
             {c.thisMachine && <span style={{ marginLeft: 8, fontSize: 10.5, fontWeight: 700, color: '#10b981', border: '1px solid color-mix(in srgb, #10b981 40%, transparent)', borderRadius: 999, padding: '1px 7px', whiteSpace: 'nowrap' }}>{pt ? 'este computador' : 'this computer'}</span>}
             {fresh.has(c.id) && <span style={{ marginLeft: 8, fontSize: 10.5, fontWeight: 700, color: '#f59e0b' }}>{pt ? 'novo' : 'new'}</span>}</>}
-          line={[c.os ? OS_LABEL[c.os] ?? c.os : '', c.lastBackupAt
+          line={[c.os ? OS_LABEL[c.os] ?? c.os : '', !offersBackup ? '' : c.lastBackupAt
             ? `${pt ? 'último backup' : 'last backup'} ${new Date(c.lastBackupAt).toLocaleDateString(pt ? 'pt-BR' : 'en')}`
             : pt ? 'sem backup' : 'no backup yet'].filter(Boolean).join(' · ')}
           control={!c.thisMachine && s.manageUrl

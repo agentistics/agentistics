@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import {
-  byStage, orderColumns, queuePosition, etaText, filterCards, fmtSpan, joinLive, liveStateOf, summarize, tabCounts,
+  LIVE_STAGES, byStage, orderColumns, queuePosition, etaText, filterCards, fmtSpan, joinLive, liveStateOf, summarize, tabCounts,
   type LiveCard, type LiveDeliveryRecord,
 } from './liveDeliveryModel'
 import type { FleetRow } from '../../lib/fleet'
@@ -40,13 +40,23 @@ describe('joinLive', () => {
     const [c] = joinLive([rec({ stage: 'adjust', blockedReason: 'waiting for codex' })], [])
     expect(c!.alert).toBe(true)
   })
-  test('absence projects a review into No leader without changing its real stage; unknown stays in review', () => {
+  test('LIVE.SEM-COLUNAS-LIDER: a leader / no-leader piece keeps its real stage but has NO column and NO count, in any tab and period', () => {
+    expect(LIVE_STAGES as readonly string[]).not.toContain('leader')
+    expect(LIVE_STAGES as readonly string[]).not.toContain('no-leader')
     const [absent] = joinLive([rec({ stage: 'leader', leaderAvailability: 'absent' })], [])
     expect(absent!.d.stage).toBe('leader')
     expect(absent!.displayStage).toBe('no-leader')
-    expect(byStage([absent!])['no-leader']).toHaveLength(1)
     const [unknown] = joinLive([rec({ stage: 'leader', leaderAvailability: 'unknown' })], [])
     expect(unknown!.displayStage).toBe('leader')
+    const cards = joinLive([rec({ key: 'a', stage: 'leader', leaderAvailability: 'absent' }), rec({ key: 'u', stage: 'leader', leaderAvailability: 'unknown' }), rec({ key: 'r', stage: 'running' })], [])
+    for (const tab of ['active', 'queue', 'published', 'all'] as const) {
+      const shown = filterCards(cards, { taskIds: [], tab, period: 'all', nowMs: 1_000 * 3600_000 })
+      expect(shown.map(c => c.d.key).filter(k => k !== 'r')).toEqual([])
+      expect(Object.values(byStage(shown)).flat().map(c => c.d.key).filter(k => k !== 'r')).toEqual([])
+    }
+    // byStage is total over the cards it is handed: a leader-stage card handed to it directly is dropped, never thrown on.
+    expect(Object.values(byStage(cards)).flat().map(c => c.d.key)).toEqual(['r'])
+    expect(tabCounts(cards, { taskIds: [], period: 'all', nowMs: 1_000 * 3600_000 })).toEqual({ active: 1, queue: 0, published: 0, all: 1 })
   })
 })
 
@@ -63,13 +73,13 @@ describe('liveStateOf', () => {
 describe('filters, grouping, summary', () => {
   const cards = joinLive([
     rec({ key: '1', taskId: 'A', sessionIds: ['a'], stage: 'running', eta: { kind: 'estimate', atMs: 5000, plusMinusMs: 1, confidence: 'high', basis: { n: 5, scope: 'harness', harness: 'claude', model: null, medianMs: 1 } } }),
-    rec({ key: '2', taskId: 'B', sessionIds: [], stage: 'leader' }),
+    rec({ key: '2', taskId: 'B', sessionIds: [], stage: 'qa' }),
     rec({ key: '3', taskId: 'B', sessionIds: ['c'], stage: 'published', deliveredAtMs: 1 }),
   ], [row('a', 'working'), row('c', 'exited')])
   const NOWMS = 1_000 * 3600_000
   const f = (over: Partial<Parameters<typeof filterCards>[1]> = {}) => ({ taskIds: [], tab: 'all' as const, period: '24h' as const, nowMs: NOWMS, ...over })
   test('"Em andamento" is every open stage — a card with nobody on it is still in progress', () => {
-    // Piece '1' has a working agent; '2' (leader review, no agent) is open work too.
+    // Piece '1' has a working agent; '2' (QA, no agent) is open work too.
     expect(filterCards(cards, f({ tab: 'active' })).map(c => c.d.key)).toEqual(['1', '2'])
     // "Tudo" keeps every piece in its real column; Publicado is inside its period ('3' was published at t=1 ms: long ago).
     expect(filterCards(cards, f({ tab: 'all' })).map(c => c.d.key)).toEqual(['1', '2'])
@@ -86,13 +96,13 @@ describe('filters, grouping, summary', () => {
       mk('p1', 'published', { deliveredAtMs: NOWMS - 2 * H }), mk('p3', 'published', { deliveredAtMs: NOWMS - 3 * 24 * H }), mk('p40', 'published', { deliveredAtMs: NOWMS - 40 * 24 * H }),
     ], [row('w', 'working')])
     const keys = (tab: 'active' | 'queue' | 'published' | 'all', period: '24h' | '7d' | '30d' | 'all') => filterCards(all, f({ tab, period })).map(c => c.d.key)
-    expect(keys('active', '24h')).toEqual(['r', 'l'])                    // not the queue, not published, not the old review
+    expect(keys('active', '24h')).toEqual(['r'])                         // not the queue, not published, not the old review, not the leader-stage piece (no column)
     expect(keys('queue', '24h')).toEqual(['q'])
     expect(keys('published', '24h')).toEqual(['p1'])
     expect(keys('published', '7d')).toEqual(['p1', 'p3'])
     expect(keys('published', '30d')).toEqual(['p1', 'p3'])
     expect(keys('published', 'all')).toEqual(['p1', 'p3', 'p40'])
-    expect(keys('all', '24h')).toEqual(['q', 'r', 'l', 'p1'])
+    expect(keys('all', '24h')).toEqual(['q', 'r', 'p1'])
   })
   test('THE COUNTS MATCH THE COLUMNS: each tab prints exactly the number of cards its columns hold, for every period and task filter', () => {
     const H = 3600_000
@@ -112,7 +122,7 @@ describe('filters, grouping, summary', () => {
         }
       }
     }
-    expect(tabCounts(all, { taskIds: [], period: '24h', nowMs: NOWMS })).toEqual({ active: 4, queue: 2, published: 1, all: 7 })
+    expect(tabCounts(all, { taskIds: [], period: '24h', nowMs: NOWMS })).toEqual({ active: 3, queue: 2, published: 1, all: 6 })
   })
   test('a queued piece NEVER has an agent and still belongs to "Na fila" and "Tudo"', () => {
     const q = joinLive([rec({ key: 'q', stage: 'queue', sessionIds: [] })], [])
@@ -121,7 +131,7 @@ describe('filters, grouping, summary', () => {
     expect(filterCards(q, f({ tab: 'active' }))).toHaveLength(0)
   })
   test('stages group and the summary ignores published', () => {
-    expect(byStage(cards).leader).toHaveLength(1)
+    expect(byStage(cards).qa).toHaveLength(1)
     const s = summarize(cards, 1000)
     expect(s).toEqual({ deliveries: 2, agentsWorking: 1, nextEtaMs: 5000 })
   })

@@ -20,6 +20,14 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.269.0': {
+    features: [
+      { pt: 'Visão geral: o card de tokens mostra, de brincadeira, quanto isso daria em água, árvores e energia.', en: 'Overview: the tokens card playfully shows what that adds up to in water, trees and energy.' },
+      { pt: 'Contas dos assistentes são reconhecidas sozinhas (inclusive Gemini e Kimi com chave).', en: 'Assistant accounts are detected on their own (including Gemini and Kimi with a key).' },
+      { pt: 'Live mais limpo: saem as colunas Revisão do líder e Sem líder.', en: 'A cleaner Live: the Leader review and No leader columns are gone.' },
+    ],
+    fixes: [],
+  },
   '2.268.2': {
     features: [],
     fixes: [

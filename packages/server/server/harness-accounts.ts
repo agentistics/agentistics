@@ -1,7 +1,7 @@
 /** Non-secret identities only. Credential objects never cross the probe boundary. */
 import { opencodePaths } from './opencode-paths'
 import { createHash, randomBytes } from 'node:crypto'
-import { readFile, mkdir, writeFile, rename, realpath } from 'node:fs/promises'
+import { readFile, mkdir, writeFile, rename, realpath, readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { HARNESS_ORDER, type AccountAvailabilityState, type AgentDayBaseline,type AgentManual, type AgentSchedule, type HarnessId } from '@agentistics/core'
@@ -13,6 +13,8 @@ import { runClaudeInLoginContext, runClaudeOutsideTmux } from './account-login'
 import { claudeSignedOut, probeClaudeStatus } from './claude-probe'
 import { overridesInDir } from './claude-auth-override'
 import { durableWrite } from './durable-file'
+import { readJwtClaim } from './billing-detect'
+import { autoDetectHere, codexEmailClaim, connectedLabel, geminiAdcInEnv, geminiKeyInDotenv, geminiKeyInEnv, kimiProviderKeyInConfig, geminiActiveAccount, ghHostsLogin, hasLoginMarker } from './account-auto-detect'
 
 export interface HarnessAccount {
   id: string
@@ -118,9 +120,22 @@ export function codexIdentity(raw: unknown): AccountIdentity {
   return key ? { key, label: key } : fallback()
 }
 
+/**
+ * CONTAS.LOGIN-AUTO: where autodetection is on, the ChatGPT login is named by the `email` claim of its id
+ * token (one claim; the key is untouched, so no account changes id), an API-key login says so, and a
+ * token without the claim keeps the account-id prefix. Elsewhere this is `codexIdentity` exactly.
+ */
+export function codexIdentityNamed(raw: unknown): AccountIdentity {
+  const base = codexIdentity(raw)
+  if (!autoDetectHere() || base.key === 'default') return base
+  const email = codexEmailClaim(raw, readJwtClaim)
+  if (email) return { ...base, label: email }
+  return base.key === 'apikey' ? { ...base, label: 'Chave de API' } : base
+}
+
 /** Parsing stays inside this boundary; only whitelisted strings leave it, never the document. */
 async function readCodexIdentity(file: string): Promise<AccountIdentity> {
-  return codexIdentity(JSON.parse(await readFile(file, 'utf8')))
+  return codexIdentityNamed(JSON.parse(await readFile(file, 'utf8')))
 }
 
 /**
@@ -140,14 +155,39 @@ async function readAntigravityIdentity(file: string): Promise<AccountIdentity> {
   return antigravityIdentity(JSON.parse(await readFile(file, 'utf8')))
 }
 
-async function readCopilotIdentity(file: string): Promise<AccountIdentity> {
+async function readCopilotIdentity(file: string, root: string | null = null): Promise<AccountIdentity> {
+  const own = await readCopilotConfigIdentity(file).catch(error => error as Error)
+  if (!(own instanceof Error) && own.key !== 'default') return own
+  // CONTAS.LOGIN-AUTO: a Copilot signed in through `gh` leaves no `lastLoggedInUser`. Only the default
+  // folder falls back to gh's own hosts file (gh is not per account root).
+  if (root === null && autoDetectHere()) {
+    const gh = await readGhLogin().catch(() => null)
+    if (gh) return gh
+  }
+  if (own instanceof Error) throw own
+  return own
+}
+
+async function readCopilotConfigIdentity(file: string): Promise<AccountIdentity> {
   // Copilot writes full-line JSONC comments. Anchoring at line start preserves // inside strings.
   const raw = JSON.parse((await readFile(file, 'utf8')).replace(/^[\t ]*\/\/[^\r\n]*/gm, '')) as {
     lastLoggedInUser?: { login?: unknown; host?: unknown }
+    last_logged_in_user?: { login?: unknown; host?: unknown }
   }
-  const login = text(raw.lastLoggedInUser?.login)
-  const host = text(raw.lastLoggedInUser?.host) ?? process.env.GH_HOST ?? 'github.com'
+  // Copilot 0.0.409 writes snake_case, older/other builds camelCase: read both.
+  const last = raw.lastLoggedInUser ?? raw.last_logged_in_user
+  const login = text(last?.login)
+  const host = text(last?.host) ?? process.env.GH_HOST ?? 'github.com'
   return login ? { key: `${host}:${login}`, label: login } : fallback()
+}
+
+/** `gh`'s hosts file: only the login of a host. The token that may sit beside it is never captured. */
+async function readGhLogin(): Promise<AccountIdentity | null> {
+  const dir = process.env.GH_CONFIG_DIR ?? (process.env.XDG_CONFIG_HOME ? join(process.env.XDG_CONFIG_HOME, 'gh') : join(homedir(), '.config', 'gh'))
+  const found = ghHostsLogin(await readFile(join(dir, 'hosts.yml'), 'utf8'), process.env.GH_HOST ?? 'github.com')
+  // The key uses the host the way Copilot writes it (`https://github.com`), so a later Copilot /login is the SAME account.
+  const host = /^https?:\/\//.test(found?.host ?? '') ? found!.host : `https://${found?.host}`
+  return found ? { key: `${host}:${found.login}`, label: found.login } : null
 }
 
 export { ISOLATION_ENV }
@@ -196,7 +236,7 @@ export const IDENTITY_PROBES: Record<HarnessId, ((root: string | null) => Promis
     throw new Error('Account probe failed')
   }),
   codex: root => readCodexIdentity(join(root ?? DEFAULT_ROOTS.codex(), 'auth.json')),
-  copilot: root => readCopilotIdentity(join(root ?? DEFAULT_ROOTS.copilot(), 'config.json')),
+  copilot: root => readCopilotIdentity(join(root ?? DEFAULT_ROOTS.copilot(), 'config.json'), root),
   gemini: null,
   kimi: null,
   antigravity: root => readAntigravityIdentity(join(root ?? DEFAULT_ROOTS.antigravity(), 'antigravity-oauth-token')),
@@ -204,8 +244,48 @@ export const IDENTITY_PROBES: Record<HarnessId, ((root: string | null) => Promis
   hermes: null,
 }
 
+/**
+ * CONTAS.LOGIN-AUTO: gemini and kimi gain a probe ONLY where autodetection is on. It answers "signed out"
+ * unless `LOGIN_MARKER` shows a login (names only), names gemini's active Google account from
+ * `google_accounts.json` (never `oauth_creds.json`), and otherwise says "<Harness> · conectado" under the
+ * SAME `root:<hash>` key the probe-less code minted — so an existing account keeps its id.
+ */
+const AUTO_PROBES: Partial<Record<HarnessId, (root: string | null) => Promise<AccountIdentity>>> = {
+  gemini: root => autoProbe('gemini', root),
+  kimi: root => autoProbe('kimi', root),
+}
+async function autoProbe(harness: 'gemini' | 'kimi', root: string | null): Promise<AccountIdentity> {
+  // gemini's isolation variable is a HOME (the `.gemini` folder lives inside it), kimi's is the folder itself.
+  const base = root ?? (harness === 'gemini' ? process.env.GEMINI_CLI_HOME ?? homedir() : DEFAULT_ROOTS[harness]())
+  const signedIn = await hasLoginMarker(harness, base, { stat, readdir })
+  // A key (env of this process, or the account folder's own `.gemini/.env`) is a login too: PRESENCE only.
+  // gemini's own `findEnvFile` falls back to `<home>/.gemini/.env` and then `<home>/.env`.
+  const dotenv = (path: string) => readFile(path, 'utf8').then(geminiKeyInDotenv, () => false)
+  const keyed = harness === 'gemini' && !signedIn
+    && (geminiKeyInEnv(process.env) || await dotenv(join(base, '.gemini', '.env')) || await dotenv(join(base, '.env')))
+  const cloud = harness === 'gemini' && !signedIn && !keyed && geminiAdcInEnv(process.env)
+  const kimiKey = harness === 'kimi' && !signedIn
+    && await readFile(join(base, 'config.toml'), 'utf8').then(kimiProviderKeyInConfig, () => false)
+  if (cloud || kimiKey) {
+    const path = await realpath(root ?? DEFAULT_ROOTS[harness]())
+    return { key: `root:${createHash('sha256').update(path).digest('hex').slice(0, 12)}`, label: connectedLabel(harness) }
+  }
+  if (!signedIn && !keyed) throw new SignedOutError()
+  if (harness === 'gemini' && signedIn) {
+    let email: string | null = null
+    try { email = geminiActiveAccount(JSON.parse(await readFile(join(base, '.gemini', 'google_accounts.json'), 'utf8'))) } catch { /* no name, never a throw */ }
+    if (email) return { key: email, label: email }
+  }
+  const path = await realpath(root ?? DEFAULT_ROOTS[harness]())
+  return { key: `root:${createHash('sha256').update(path).digest('hex').slice(0, 12)}`, label: keyed ? 'Gemini · chave de API' : connectedLabel(harness) }
+}
+/** The probe a harness has HERE: the table above, plus the autodetected ones where `autoDetectHere()`. */
+export function identityProbeFor(harness: HarnessId): ((root: string | null) => Promise<AccountIdentity>) | null {
+  return (autoDetectHere() ? AUTO_PROBES[harness] : undefined) ?? IDENTITY_PROBES[harness]
+}
+
 export function hasIdentityProbe(harness: HarnessId): boolean {
-  return IDENTITY_PROBES[harness] !== null
+  return identityProbeFor(harness) !== null
 }
 
 /** The directories object is retained for callers of the slice-1 probes. */
@@ -217,7 +297,7 @@ export async function probeAccountIdentity(harness: HarnessId, root: string | nu
     ? { codex: root.codexHome, copilot: root.copilotHome } : {}
   const selectedRoot = ISOLATION_ENV[harness] === null ? null
     : typeof root === 'string' ? root : directories[harness] ?? null
-  const probe = IDENTITY_PROBES[harness]
+  const probe = identityProbeFor(harness)
   if (probe) return probe(selectedRoot)
   const path = await realpath(selectedRoot ?? DEFAULT_ROOTS[harness]())
   return { key: `root:${createHash('sha256').update(path).digest('hex').slice(0, 12)}`, label: 'Default account' }
@@ -359,11 +439,14 @@ function foldAccount(data: AccountsFile, keep: HarnessAccount, drop: HarnessAcco
  * login and shows as a second, never-read plan beside the real one.
  */
 function foldPlaceholder(data: AccountsFile, account: HarnessAccount, displaced?: HarnessAccount): boolean {
-  if (account.key === 'default' || IDENTITY_PROBES[account.harness] === null) return false
+  if (account.key === 'default' || identityProbeFor(account.harness) === null) return false
+  // `root:<hash>` is a placeholder where the harness minted it while it had no probe (antigravity always;
+  // gemini and kimi once autodetection gives them one).
+  const rootPlaceholder = account.harness === 'antigravity' || (autoDetectHere() && (account.harness === 'gemini' || account.harness === 'kimi'))
   const bound = new Set(Object.values(data.bindings))
   // `displaced` was bound to this root a moment ago; `adopt` has already cleared its root.
   const placeholders = data.accounts.filter(a => a !== account && a.harness === account.harness
-    && (a.key === 'default' || (a.harness === 'antigravity' && a.key.startsWith('root:')))
+    && (a.key === 'default' || (rootPlaceholder && a.key.startsWith('root:')))
     && !bound.has(a.id) && (a === displaced || sameRoot(account.harness, a.root, account.root)))
   if (placeholders.length !== 1) return false
   // The identified login takes the placeholder's id: Billing profiles, session rows and nicknames the

@@ -3,7 +3,8 @@ import { accountName, noticeSubject, switchFailureSentence } from '@agentistics/
 import { refusalSentence } from './ownerProof'
 import { liveDeepLink } from './liveDeepLink'
 import { idleSessionNoun } from './idleExecution'
-import { notificationMuted } from './notificationCategories'
+import { cloudNoticeHidden, notificationMuted } from './notificationCategories'
+import { cloudLaunched } from './cloudLaunch'
 import { limitNoticeMeta, limitNoticeText, segmentNoticeText } from './planLimits'
 import { loadingNotificationDetail } from './loadingNotifications'
 import { pressureRecommendation, type ResourcePressure } from './hardwarePressure'
@@ -470,6 +471,10 @@ export const NOTIFICATION_TEXT: Record<string, { pt: Localized; en: Localized }>
     pt: { title: 'Conectado à Cloud', message: 'Este computador está conectado. Veja em Configurações → Cloud.' },
     en: { title: 'Signed in to Cloud', message: 'This computer is signed in. See Settings → Cloud.' },
   },
+  'account.signed_in': {
+    pt: { title: 'Conectado à sua conta', message: 'Este computador está conectado à sua conta. Veja em Configurações → Cloud.' },
+    en: { title: 'Signed in to your account', message: 'This computer is signed in to your account. See Settings → Cloud.' },
+  },
   'backup.cloud_words_unsaved': {
     pt: { title: 'Anote suas 24 palavras', message: 'Seus backups já estão indo para a Cloud. Falta uma coisa: anote suas 24 palavras de recuperação (`agentop cloud keys words`). Sem elas, se você perder este computador, ninguém abre esses backups — nem nós.' },
     en: { title: 'Write down your 24 words', message: 'Your backups are already going to Cloud. One thing left: write down your 24 recovery words (`agentop cloud keys words`). Without them, if you lose this computer, nobody can open these backups — not even us.' },
@@ -842,7 +847,8 @@ let muted: ReadonlySet<string> = new Set()
 const listeners = new Set<() => void>()
 
 function emit() {
-  visible = muted.size === 0 ? items : items.filter(n => !notificationMuted(n.code, muted))
+  const launched = cloudLaunched()
+  visible = items.filter(n => !notificationMuted(n.code, muted) && !cloudNoticeHidden(n.code, launched))
   for (const l of listeners) l()
 }
 

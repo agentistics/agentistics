@@ -22,7 +22,8 @@ import {
   isProxyMethod, proxyPath, proxyResponseHeaders, MAX_PROXY_QUERY, MAX_REQUEST_BYTES, PROXY_PREFIX,
   type ProxyRequest, type ProxyResult,
 } from './cloud/proxy'
-import { resolveCloudUrl } from './cloud/url'
+import { CLOUD_CAPABILITY, cloudOffers, readCloudCapabilities } from '@agentistics/core'
+import { resolveAccountUrl } from './cloud/url'
 import { readToCloud, type ToCloud } from './cloud/backup-mode'
 import type { CloudReply, WebLogin, WebLoginView } from './cloud/web-login'
 import { passwordInput, withVaultPassword } from './vault/password-context'
@@ -40,7 +41,7 @@ export interface CloudRouteEnv {
 }
 
 export interface CloudStatusJson {
-  /** A Cloud URL is configured (there is no default). */
+  /** A Cloud URL is configured (`resolveAccountUrl` adds the default account page). */
   configured: boolean
   configError?: string
   connected: boolean
@@ -72,7 +73,7 @@ export interface CloudStatusJson {
     githubRepo: string | null
   }
   /** (1.6) The owner's account; absent where the Cloud does not offer it. */
-  account?: { email: string | null; signInMethods: string[] }
+  account?: { email: string | null; signInMethods: string[]; capabilities?: string[]; recoveryPendingUntil?: string | null }
   /** (1.6) The owner's computers, this one included (read-only: removing is done at `manageUrl`). */
   computers: { id: string; name: string; os: string | null; lastBackupAt: string | null; thisMachine: boolean }[]
   /** (1.6) The Cloud's own page where a computer is removed. */
@@ -142,9 +143,12 @@ export const text = (v: unknown, max = 120): string => (typeof v === 'string' ? 
 /** The part of the status the Cloud is asked for (cached briefly: every page polls this route). */
 /** (1.6) E-mail, usage and the computer list over the machine's own credential; each part only when it was answered. */
 function applyAccount(out: Account, reply: Record<string, unknown>): void {
-  const acc = reply.account as { email?: unknown; plan?: unknown; usage?: { bytes?: unknown; quotaBytes?: unknown } | null; signInMethods?: unknown } | null | undefined
+  const acc = reply.account as { email?: unknown; plan?: unknown; usage?: { bytes?: unknown; quotaBytes?: unknown } | null; signInMethods?: unknown; capabilities?: unknown; recoveryPendingUntil?: unknown } | null | undefined
   if (acc) {
+    const capabilities = readCloudCapabilities(acc.capabilities)
     out.account = {
+      ...(capabilities ? { capabilities } : {}),
+      ...(typeof acc.recoveryPendingUntil === 'string' ? { recoveryPendingUntil: text(acc.recoveryPendingUntil, 40) } : {}),
       email: typeof acc.email === 'string' ? text(acc.email, 320) : null,
       signInMethods: Array.isArray(acc.signInMethods) ? acc.signInMethods.map((m) => text(m, 32)).filter(Boolean) : [],
     }
@@ -205,14 +209,18 @@ export async function readCloudAccount(ask: CloudAsk, destinationOf: CloudRoutes
 }
 
 export async function readCloudStatus(deps: CloudRoutesDeps, remote: boolean, now = Date.now()): Promise<CloudStatusJson> {
-  const url = resolveCloudUrl(process.env, await deps.preferences())
   if (!cache || now - cache.at > CACHE_MS) cache = { at: now, value: await readCloudAccount(deps.ask, deps.destinationOf) }
   const account = cache.value
+  // Reading the status never touches the network of the default account URL: only a credential does.
+  const url = resolveAccountUrl(process.env, await deps.preferences(), account.connected ? account.cloudUrl : null)
+  const backup = await deps.backup(account.connected, deps.ask)
+  // An account server that does not offer backups is never a destination, whatever the saved choice says.
+  const noBackup = account.connected && account.account !== undefined && !cloudOffers(account.account.capabilities, CLOUD_CAPABILITY.backup)
   return {
     ...account,
     configured: url.ok || account.connected,
     ...(url.ok || account.connected ? {} : { configError: url.sentence }),
-    backup: await deps.backup(account.connected, deps.ask),
+    backup: noBackup ? { ...backup, cloudActive: false, reason: 'no-capability' } : backup,
     login: deps.login.get(),
     remote,
   }
@@ -317,7 +325,8 @@ export async function handleCloudRoute(req: Request, url: URL, env: CloudRouteEn
 
   if (path === '/api/cloud/login' && req.method === 'POST') {
     const b = await body()
-    const resolved = resolveCloudUrl(process.env, await deps.preferences())
+    const paired = await deps.ask({ op: 'cloud-status' }).catch(() => null)
+    const resolved = resolveAccountUrl(process.env, await deps.preferences(), paired && paired.ok && paired.connected ? String(paired.cloudUrl ?? '') : null)
     if (!resolved.ok) return send({ ok: false, code: 'no-cloud-url', sentence: resolved.sentence }, 409)
     return send({ ok: true, login: await deps.login.start({ url: resolved.url, remote: !here, device: b.device === true }) })
   }

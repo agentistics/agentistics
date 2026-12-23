@@ -620,6 +620,11 @@ async function buildCloudDeps(): Promise<CloudRoutesDeps> {
     hintMs: env.CALLBACK_HINT_MS,
     afterPaired: async () => {
       routes.forgetCloudStatus()
+      if (!(await auto.accountOffersBackup(ask))) {
+        // The account page only: connected, with nothing said about backups.
+        sse.broadcastNotification({ type: 'success', code: 'account.signed_in', meta: {} })
+        return
+      }
       sse.broadcastNotification({ type: 'success', code: 'backup.cloud_signed_in', meta: {} })
       await auto.autoBackupAfterLogin({
         ...autoIo.autoBackupIo(autoHost, ask, {

@@ -67,3 +67,21 @@ describe("legacy MCP harnesses/projects: unpriced usage is a null cost", () => {
     expect(r.unpricedTokens).toBe(6);
   });
 });
+
+describe("legacy MCP summary: playfulImpact", () => {
+  test("carries litres, trees, kWh, note and sources, cache reads at 10%", () => {
+    const data = {
+      sessions: [{ session_id: "w", harness: "claude", project_path: "/w", model: "claude-sonnet-4-6", start_time: "2026-09-01T10:00:00Z",
+        input_tokens: 1e8, output_tokens: 1e8, cache_read_input_tokens: 7e8, cache_creation_input_tokens: 1e8 }],
+      statsCache: {},
+    };
+    const p = (legacySummary(data) as any).playfulImpact;
+    // weighted tokens = 1e8 + 1e8 + 1e8 + 7e8 * 0.1 = 3.7e8 -> 222 kWh
+    expect(p.kWh).toBe(222);
+    expect(p.litresOfWater).toBeCloseTo(240.5, 1);
+    expect(p.trees).toBeCloseTo(1.275, 3);
+    expect(typeof p.note).toBe("string");
+    expect(p.note).toContain("Just for fun");
+    expect(Object.keys(p.sources).sort()).toEqual(["energy", "tree", "waterCo2"]);
+  });
+});

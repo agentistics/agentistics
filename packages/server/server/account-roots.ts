@@ -42,6 +42,10 @@ import { claudeProbeNote, OVERRIDE_NOTE } from './claude-probe'
 import { sanitizeAccountRoot, serverAuthOverrides } from './claude-auth-override'
 import { claudeKeychainService,launchLoginProcess, loginLog, LOGIN_ADAPTERS, LOGIN_MESSAGES, LoginFailure, startAccountLogin, type LoginError, type LoginHandle, type LoginInfo, type LoginOptions } from './account-login'
 import { applyAccountToPlan } from './sessions/account-plan'
+import { LOGIN_MARKER, hasLoginMarker as markerShows } from './account-auto-detect'
+
+/** Does the root show a login? Existence (and, for a folder marker, entry NAMES) only — never content. */
+const hasLoginMarker = (harness: HarnessId, root: string) => markerShows(harness, root, { stat, readdir })
 
 export { applyAccountToPlan }
 
@@ -72,32 +76,7 @@ export const ROOT_CONFIG_SUBDIR: Record<HarnessId, string> = {
  */
 export const LOGIN_START = LOGIN_ADAPTERS
 
-/**
- * A file whose EXISTENCE (never its content) shows a harness without an identity probe has been
- * signed in. A harness with neither a probe nor a marker never binds a root by itself: "the login
- * session ended" is not a login (someone can close the pane). Being on disk, the evidence survives a
- * server restart.
- */
-const LOGIN_MARKER: Record<HarnessId, { path: string; anyEntryBut?: string[] } | null> = {
-  claude: null, codex: null, copilot: null, antigravity: null, opencode: null, hermes: null,
-  // kimi writes `config.toml` with its DEFAULT text on first start (so it is no evidence of a login)
-  // and keeps the device-code login's token in `<KIMI_CODE_HOME>/credentials/` (its toolkit's
-  // `FileTokenStorage(join(homeDir, 'credentials'))`, read from the kimi 0.41 bundle, 2026-10-16).
-  // That folder also holds MCP OAuth state under `mcp/`, which is not a kimi login, so the marker is
-  // "credentials/ has an entry other than mcp". Names only; no file in it is ever read.
-  kimi: { path: 'credentials', anyEntryBut: ['mcp'] },
-  gemini: { path: join('.gemini', 'oauth_creds.json') },
-}
-
-/** Does the root show a login? Existence (and, for a folder marker, entry NAMES) only — never content. */
-async function hasLoginMarker(harness: HarnessId, root: string): Promise<boolean> {
-  const marker = LOGIN_MARKER[harness]
-  if (!marker) return false
-  const at = join(root, marker.path)
-  if (!marker.anyEntryBut) return stat(at).then(() => true, () => false)
-  const names = await readdir(at).catch(() => [] as string[])
-  return names.some(n => !marker.anyEntryBut!.includes(n))
-}
+export { LOGIN_MARKER }
 
 const DEFAULT_CONFIG_DIR: Record<HarnessId, () => string> = {
   claude: () => defaultClaudeConfigDir(process.env, AGENTISTICS_DATA_DIR) ?? join(homedir(), '.claude'),

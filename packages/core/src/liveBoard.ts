@@ -57,6 +57,10 @@ export const hasSomeoneOn = (c: LiveTabbable): boolean => c.liveState === 'worki
 
 /** PURE: does a piece belong to the tab (a published one also has to be inside the period)? */
 export function liveTabMatches(tab: LiveTab, c: LiveTabbable, period: LivePeriod, nowMs: number): boolean {
+  // LIVE.SEM-COLUNAS-LIDER (owner 22/12): the board is the delivery pipeline end to end — there is no "Revisão do líder" /
+  // "Sem líder" column, so a piece in the leader stage is in NO tab and in NO count. The stage stays in the data (leaders and
+  // check-ins read it); only the board and its numbers stop drawing it.
+  if (c.stage === 'leader') return false
   // Concluído (no release proof) rides the same period as Publicado: 495 of them in "Tudo" made the board render ~2.4 s slower (r9).
   if ((c.stage === 'published' || c.stage === 'completed') && !inPublishedPeriod(c.deliveredAtMs, period, nowMs)) return false
   switch (tab) {
@@ -90,8 +94,7 @@ export function liveActiveBreakdown(cards: readonly LiveTabbable[], period: Live
   const out: LiveActiveBreakdown = { working: 0, awaiting: 0, publishing: 0 }
   for (const c of cards) {
     if (!liveTabMatches('active', c, period, nowMs)) continue
-    if (c.stage === 'leader') out.awaiting += 1
-    else if (c.stage === 'merge' || c.stage === 'ci') out.publishing += 1
+    if (c.stage === 'merge' || c.stage === 'ci') out.publishing += 1
     else out.working += 1
   }
   return out

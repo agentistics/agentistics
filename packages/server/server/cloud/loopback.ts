@@ -57,11 +57,43 @@ export function judgeCallback(method: string, path: string, query: string, expec
   return (PUSHED_AUTHORIZATION.callbackErrors as readonly string[]).includes(error) ? { result: 'error', error } : { result: 'refused', status: 400 }
 }
 
-export type LoopbackOutcome = { status: 'code'; code: string } | { status: 'error'; error: string } | { status: 'timeout' }
+/**
+ * `exchanged` is what a listener with an exchange hook settles with: the code was redeemed BEFORE the browser was
+ * answered, and `reply` is whatever the hook returned (the service's reply). `code` is the legacy shape, for a
+ * listener started without a hook.
+ */
+export type ExchangeReply = ({ ok: boolean } & Record<string, unknown>) | null
+export type LoopbackOutcome =
+  | { status: 'code'; code: string }
+  | { status: 'exchanged'; reply: ExchangeReply }
+  | { status: 'error'; error: string }
+  | { status: 'timeout' }
+
+/**
+ * The fixed set of `?erro=` values the browser can be sent back with: never text from anywhere else. A refusal in the
+ * browser keeps its OAuth name (`access_denied` / `server_error`), which is what an account page already reads.
+ */
+export const CONNECTED_ERRORS = ['exchange_failed', 'exchange_timeout', 'access_denied', 'server_error'] as const
+export type ConnectedError = (typeof CONNECTED_ERRORS)[number]
+/** How long the browser is held waiting for the exchange. */
+export const EXCHANGE_CEILING_MS = 10_000
+
+/** The 303 target: the account origin (already normalised by the app) + `/conectado`, plus a fixed-list `?erro=`. */
+export function connectedLocation(origin: string, error?: ConnectedError): string {
+  return `${origin}/conectado${error ? `?erro=${error}` : ''}`
+}
+
+export interface ListenerOptions {
+  /** The account origin the browser is sent back to; from the app, never from the request. Without it the listener answers with its own page. */
+  accountOrigin?: string
+  exchangeCeilingMs?: number
+}
 
 export interface LoopbackListener {
   readonly port: number
   readonly redirectUri: string
+  /** Sets the redemption the listener runs on the code BEFORE it answers the browser (needs `accountOrigin`). */
+  onCode?(exchange: (code: string) => Promise<ExchangeReply>): void
   /** Resolves with the first valid callback, or `timeout`. Callable once. */
   wait(timeoutMs: number): Promise<LoopbackOutcome>
   close(): void
@@ -93,7 +125,14 @@ const refusePage = (res: ServerResponse, status: number): void => reply(res, sta
  * Binds 127.0.0.1 on an ephemeral port (never the agentistics ports: the OS picks a free one).
  * `node:http` on purpose: this module is imported by pure ones, so it holds no process or file capability.
  */
-export async function startLoopbackListener(state: string): Promise<LoopbackListener> {
+export async function startLoopbackListener(state: string, opts: ListenerOptions = {}): Promise<LoopbackListener> {
+  const origin = opts.accountOrigin
+  const ceiling = opts.exchangeCeilingMs ?? EXCHANGE_CEILING_MS
+  let exchange: ((code: string) => Promise<ExchangeReply>) | null = null
+  /** One valid callback is ever acted on: a repeated code or a second visit is refused, never exchanged again. */
+  let used = false
+  /** An exchange already running: the overall wait never gives up on it (the machine may be paired by it). */
+  let inFlight: Promise<unknown> | null = null
   let settle: (o: LoopbackOutcome) => void = () => {}
   const done = new Promise<LoopbackOutcome>((resolve) => { settle = resolve })
   let port = 0
@@ -104,10 +143,38 @@ export async function startLoopbackListener(state: string): Promise<LoopbackList
     const cut = target.indexOf('?')
     const verdict = judgeCallback(req.method ?? '', cut < 0 ? target : target.slice(0, cut), cut < 0 ? '' : target.slice(cut + 1), state)
     if (verdict.result === 'refused') return refusePage(res, verdict.status)
+    if (used) return refusePage(res, 400)
+    if (origin) {
+      used = true
+      const see = (error?: ConnectedError) => {
+        res.writeHead(303, { ...HEADERS, location: connectedLocation(origin, error) })
+        res.end()
+      }
+      if (verdict.result === 'error') {
+        see(verdict.error === 'access_denied' ? 'access_denied' : 'server_error')
+        return settle({ status: 'error', error: verdict.error })
+      }
+      if (!exchange) {
+        see('exchange_failed')
+        return settle({ status: 'code', code: verdict.code })
+      }
+      const run = exchange(verdict.code).catch(() => null)
+      inFlight = run
+      let answered = false
+      const timer = setTimeout(() => { answered = true; see('exchange_timeout') }, ceiling)
+      void run.then((r) => {
+        clearTimeout(timer)
+        if (!answered) see(r && r.ok ? undefined : 'exchange_failed')
+        settle({ status: 'exchanged', reply: r })
+      })
+      return
+    }
     if (verdict.result === 'code') {
+      used = true
       reply(res, 200, 'You are signed in', 'You can close this tab and go back to the agentistics app.')
       return settle({ status: 'code', code: verdict.code })
     }
+    used = true
     reply(res, 200, 'Sign-in stopped', 'Nothing was connected. You can close this tab and go back to the agentistics app.')
     settle({ status: 'error', error: verdict.error })
   })
@@ -127,11 +194,15 @@ export async function startLoopbackListener(state: string): Promise<LoopbackList
   return {
     port,
     redirectUri: redirectUriFor(port),
+    onCode(fn) { exchange = fn },
     async wait(timeoutMs) {
       let timer: ReturnType<typeof setTimeout> | undefined
       const timeout = new Promise<LoopbackOutcome>((resolve) => { timer = setTimeout(() => resolve({ status: 'timeout' }), timeoutMs) })
       try {
-        return await Promise.race([done, timeout])
+        const first = await Promise.race([done, timeout])
+        // A code that arrived in time is redeemed to the end: a timeout here would call "expired" a machine the
+        // exchange then pairs.
+        return first.status === 'timeout' && inFlight ? await done : first
       } finally {
         clearTimeout(timer)
       }

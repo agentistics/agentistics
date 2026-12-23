@@ -151,10 +151,11 @@ export function LiveDeliveryView({ lang, reply, replyPeriod, error, slow, onRetr
   const { search } = useLocation()
   const deep = useMemo(() => parseLiveDeepLink(search), [search])
   const [onlyCard, setOnlyCard] = useState<string | null>(null)
+  const [orphansOpen, setOrphansOpen] = useState(false)
   useEffect(() => {
     if (!deep) return
     setView(v => ({ ...v, tab: 'all' }))
-    if (deep.kind === 'card') { setTaskIds([deep.taskId]); setOnlyCard(deep.key) } else { setStageFilter('no-leader'); setOnlyCard(null) }
+    if (deep.kind === 'card') { setTaskIds([deep.taskId]); setOnlyCard(deep.key); setOrphansOpen(false) } else { setOnlyCard(null); setOrphansOpen(true) }
     setShowAntigas(true)
   }, [deep])
   const [clock, setClock] = useState(() => Date.now())
@@ -166,7 +167,7 @@ export function LiveDeliveryView({ lang, reply, replyPeriod, error, slow, onRetr
   const counts = useMemo(() => tabCounts(cards, { taskIds, period, nowMs }), [cards, taskIds, period, nowMs])
   const columns = useMemo(() => orderColumns(byStage(shown), sort), [shown, sort])
   const visibleStages = stageFilter === 'all'
-    ? LIVE_STAGES.filter(s => s !== 'no-leader' || columns[s].length > 0)
+    ? LIVE_STAGES
     : LIVE_STAGES.filter(s => s === stageFilter)
   const sum = useMemo(() => summarize(shown, nowMs), [shown, nowMs])
   const options = useMemo(() => taskOptions(cards, nowMs), [cards, nowMs])
@@ -235,7 +236,7 @@ export function LiveDeliveryView({ lang, reply, replyPeriod, error, slow, onRetr
     return () => { window.removeEventListener('resize', measure); ro?.disconnect(); release() }
   }, [compact, isMobile, reply === null])
   // A chosen stage that emptied (a tab change, a poll) is not a screen to be left on: back to every step.
-  useEffect(() => { if (stageFilter !== 'all' && columns[stageFilter].length === 0) setStageFilter('all') }, [stageFilter, columns])
+  useEffect(() => { if (stageFilter !== 'all' && !(columns[stageFilter]?.length > 0)) setStageFilter('all') }, [stageFilter, columns])
   useEffect(() => {
     const el = chipRowRef.current?.querySelector<HTMLElement>(`[data-chip="${stageFilter}"]`)
     el?.scrollIntoView?.({ inline: 'center', block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' })
@@ -518,8 +519,8 @@ export function LiveDeliveryView({ lang, reply, replyPeriod, error, slow, onRetr
       {periodLoading && !error && <CenteredLoader size={40} label={L.loading} testId="agentask-live-period-loading" />}
       {capNote && <span role="status" data-live-capped style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>{capNote}</span>}
       <LiveAntigas
-        open={showAntigas} pt={pt} mobile={isMobile} onClose={() => { setShowAntigas(false); setOnlyCard(null) }}
-        items={(onlyCard ? cards.filter(c => c.d.key === onlyCard) : oldCards).map(c => ({ key: c.d.key, taskId: c.d.taskId, subtaskId: c.d.subtaskId, title: c.d.title, ...(c.d.suggestion ? { suggestion: c.d.suggestion } : {}) }))}
+        open={showAntigas} pt={pt} mobile={isMobile} variant={orphansOpen && !onlyCard ? 'orphans' : 'old'} onClose={() => { setShowAntigas(false); setOnlyCard(null); setOrphansOpen(false) }}
+        items={(onlyCard ? cards.filter(c => c.d.key === onlyCard) : orphansOpen ? cards.filter(c => c.d.old === true || c.displayStage === 'no-leader') : oldCards).map(c => ({ key: c.d.key, taskId: c.d.taskId, subtaskId: c.d.subtaskId, title: c.d.title, ...(c.d.suggestion ? { suggestion: c.d.suggestion } : {}) }))}
         onOpen={id => navigate(`/tasks/${encodeURIComponent(id)}`)}
       />
       {showGone && (

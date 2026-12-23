@@ -8,7 +8,7 @@ import { AlertTriangle, Cloud, KeyRound, Monitor } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { useIsMobile } from '../../hooks/useIsMobile'
 import { cloudNoticesStore, openCloudDialog, startSignIn, useCloud, useCloudNotices } from '../../lib/cloudStore'
-import { banners, bytesText, newComputers, OS_LABEL, planName, retentionText, type CloudBannerKind } from '../../lib/cloudView'
+import { banners, bytesText, newComputers, OS_LABEL, planName, recoveryUntil, retentionText, type CloudBannerKind } from '../../lib/cloudView'
 
 export function Banner({ kind, tone, icon, title, text, actions }: {
   /** `machine`: the hosted Cloud's own state of the person's machine (cloudSlot.PageBanner). */
@@ -63,6 +63,16 @@ export function CloudBanners({ lang }: { lang: 'pt' | 'en' }) {
   return <div data-cloud-banners>
     {list.map((kind) => {
       switch (kind) {
+        case 'recovery': {
+          const until = recoveryUntil(status, Date.now())
+          const when = until ? new Date(until).toLocaleString(pt ? 'pt-BR' : 'en', { dateStyle: 'short', timeStyle: 'short' }) : ''
+          return <Banner key={kind} kind={kind} tone="#f59e0b" icon={<AlertTriangle size={16} />}
+            title={pt ? 'Alguém pediu para recuperar esta conta.' : 'Someone asked to recover this account.'}
+            text={pt
+              ? `O pedido passa a valer em ${when}, e nessa hora os computadores conectados precisam entrar de novo. Não foi você? Abra sua conta e use "Não fui eu".`
+              : `The request takes effect on ${when}, and then connected computers must sign in again. Wasn't you? Open your account and use "It wasn't me".`}
+            actions={status.cloudUrl ? [{ label: pt ? 'Abrir minha conta' : 'Open my account', href: `${status.cloudUrl.replace(/\/+$/, '')}/conta`, primary: true }] : []} />
+        }
         case 'words':
           return <Banner key={kind} kind={kind} tone="#f59e0b" icon={<KeyRound size={16} />}
             title={pt ? 'Seus backups já estão indo para a Cloud.' : 'Your backups are already going to Cloud.'}

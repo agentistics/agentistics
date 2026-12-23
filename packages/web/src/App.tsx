@@ -48,7 +48,7 @@ import type { TagDef } from './lib/tagMatch'
 import { canCreateTagFromFilters, filtersToTagDraft } from './lib/filtersToTag'
 import type { BillingSettings, CostBasis, Filters, SurfaceHarnessId, HealthIssue, SavedComparison } from '@agentistics/core'
 import type { Lang, Theme } from '@agentistics/core'
-import { costCellText, totalTokens as sumAllTokens, isAdapterHarness, billingReadiness, normalizeBillingSettings, normalizeComparisons, planAllocation, formatProjectName, MODEL_PRICING, distinctHarnesses, fmtCost, surfaceHarnesses, NATIVE_HARNESS_ID, fmt, totalTokens, totalTokensExplained, isNayCwd } from '@agentistics/core'
+import { costCellText, totalTokens as sumAllTokens, isAdapterHarness, billingReadiness, normalizeBillingSettings, normalizeComparisons, planAllocation, formatProjectName, MODEL_PRICING, distinctHarnesses, fmtCost, surfaceHarnesses, NATIVE_HARNESS_ID, fmt, totalTokens, totalTokensExplained, tokenImpactExplained, isNayCwd } from '@agentistics/core'
 import { StatCard } from './components/StatCard'
 import { StreakBreakdownButton } from './components/StreakBreakdownButton'
 import { ActivityHeatmap } from './components/ActivityHeatmap'
@@ -2826,9 +2826,11 @@ export default function AppLayout() {
           ? 'São quatro preços diferentes, não um só: leitura de cache custa ~10× menos que entrada nova, '
             + 'e escrita custa um prêmio. Numa máquina real a leitura de cache é ~96% do volume — por isso '
             + `um total de bilhões de tokens convive com uma conta modesta. ${CLAUDE_ONLY}`
+            + `\n\n${tokenImpactExplained(lang)}`
           : 'These are four different prices, not one: a cache read costs ~10× less than fresh input, '
             + 'and a write pays a premium. On a real machine cache reads are ~96% of the volume — which is '
-            + `why a total in the billions sits next to a modest bill. ${CLAUDE_ONLY}`,
+            + `why a total in the billions sits next to a modest bill. ${CLAUDE_ONLY}`
+          + `\n\n${tokenImpactExplained(lang)}`,
       },
     ]
   }, [filters.projects.length, filters.repos?.length, filters.models.length,

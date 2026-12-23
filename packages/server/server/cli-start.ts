@@ -1388,14 +1388,14 @@ async function captureOutput<T>(fn: () => Promise<T>): Promise<{ value: T; text:
 const CLOUD_TTL_MS = 60_000
 let cloudCache: { at: number; lang: string; value: import('./cloud/cockpit').CockpitCloud | undefined } | null = null
 
-/** Undefined where no Cloud URL is set (there is no default): the cockpit then draws no row. */
+/** Undefined before the Cloud launches, or where the URL is unusable: the cockpit then draws no row. */
 async function cockpitCloud(lang: 'en' | 'pt', now = Date.now()): Promise<import('./cloud/cockpit').CockpitCloud | undefined> {
   if (cloudCache && cloudCache.lang === lang && now - cloudCache.at < CLOUD_TTL_MS) return cloudCache.value
-  const { resolveCloudUrl } = await import('./cloud/url')
-  const { cockpitCloudLine } = await import('./cloud/cockpit')
+  const { cockpitCloudLine, cockpitCloudUrl } = await import('./cloud/cockpit')
   const { cloudCliIo } = await import('./vault/client')
-  const url = resolveCloudUrl(process.env, await readPreferences())
-  const value = url.ok
+  // Launch flag and the default account page are decided in the pure cockpitCloudUrl. No network.
+  const url = cockpitCloudUrl(process.env, await readPreferences())
+  const value = url?.ok
     ? cockpitCloudLine(await cloudCliIo().ask({ op: 'cloud-status' }).catch(() => null) as Parameters<typeof cockpitCloudLine>[0], lang)
     : undefined
   cloudCache = { at: now, lang, value }

@@ -13,9 +13,10 @@ const detail = (subtasks: object[], sessions: object[] = []) => buildTaskDetail(
   task, subtasks, rows: sessions, metas: new Map(), attempts: [], comments: [], files: [], costOf: () => 0,
 } as never)
 const rec = (extra = {}) => ({ phase: 'revisao_lider', ...extra })
-const live = (subtasks: object[], deliveries: Map<string, object>, sessions: object[] = [], extra = {}) => {
+// `tab`: Em andamento draws no leader column (LIVE.SEM-COLUNAS-LIDER); only Tudo still CARRIES leader-stage pieces (data kept).
+const live = (subtasks: object[], deliveries: Map<string, object>, sessions: object[] = [], extra = {}, tab = 'active') => {
   const reply = buildLive({ details: [detail(subtasks, sessions)], nowMs, events: [], deliveries: deliveries as never, ...extra })
-  return describeLive({ reply, rows: [], leaderIds: new Set(), nowMs, filters: { period: 'all', tab: 'active' } as never }).deliveries
+  return describeLive({ reply, rows: [], leaderIds: new Set(), nowMs, filters: { period: 'all', tab } as never }).deliveries
 }
 
 test('abandoned subtask with a leader-phase record leaves the active columns', () => {
@@ -50,7 +51,7 @@ test('blocked from a review record keeps its originStage (leader); an owner wait
 })
 
 test('a real in_review subtask with a leader-phase record stays in leader review (control)', () => {
-  const out = live([sub('s-ok')], new Map([['s-ok', rec()]]))
+  const out = live([sub('s-ok')], new Map([['s-ok', rec()]]), [], {}, 'all')
   expect(out.find(x => x.subtaskId === 's-ok')?.stage).toBe('leader')
 })
 
@@ -128,5 +129,5 @@ test('a leader-phase piece with an open question in the task queue shows as wait
 
 test('an answered gate returns the piece to leader review', () => {
   const r = rec({ humanGates: ['revisao_lider'], revision: 3, asked: { revisao_lider: 3 }, approvals: { revisao_lider: { revision: 3, decision: 'yes' } } })
-  expect(live([sub('s-done-gate')], new Map([['s-done-gate', r]])).find(x => x.subtaskId === 's-done-gate')?.stage).toBe('leader')
+  expect(live([sub('s-done-gate')], new Map([['s-done-gate', r]]), [], {}, 'all').find(x => x.subtaskId === 's-done-gate')?.stage).toBe('leader')
 })

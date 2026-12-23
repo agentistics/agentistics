@@ -1,9 +1,9 @@
 import React from 'react'
-import { Coins, Info } from 'lucide-react'
+import { Coins, Droplets, Info, TreePine, Zap } from 'lucide-react'
 import type { Lang, TokenBreakdown } from '@agentistics/core'
 import {
   TOKEN_COLORS, TOKEN_PARTS, fmt, fmtFull, tokenHelp, tokenLabel, tokenSharePct,
-  totalTokens, totalTokensExplained,
+  totalTokens, totalTokensExplained, tokenImpactLabels, tokenImpactExplained,
 } from '@agentistics/core'
 import { useIsMobile } from '../hooks/useIsMobile'
 import { PrecisionToggle } from './PrecisionToggle'
@@ -64,6 +64,7 @@ export function TokenStatCard({
   const total = totalTokens(tokens)
   const n = (v: number) => (fullPrecision ? fmtFull(v) : fmt(v))
   const headline = n(total)
+  const impact = tokenImpactLabels(tokens, lang)
 
   return (
     <div
@@ -166,6 +167,26 @@ export function TokenStatCard({
           </div>
         ))}
       </div>
+
+      {total > 0 && (
+        <div
+          className="ag-tok-impact"
+          data-testid="token-impact"
+          title={tokenImpactExplained(lang)}
+          style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: isMobile ? '4px 12px' : '4px 16px', fontSize: 11, color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}
+        >
+          {([
+            [Droplets, impact.water, 'var(--accent-blue)'],
+            [TreePine, impact.trees, 'var(--accent-green)'],
+            [Zap, impact.energy, 'var(--accent-orange, #f59e0b)'],
+          ] as const).map(([Icon, text, color]) => (
+            <span key={text} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, whiteSpace: 'nowrap' }}>
+              <Icon size={13} style={{ color, flexShrink: 0 }} />
+              {text}
+            </span>
+          ))}
+        </div>
+      )}
 
       {sub && (
         <div className="ag-stat-sub" style={{ fontSize: 11, color: 'var(--text-tertiary)', lineHeight: 1.4 }}>{sub}</div>

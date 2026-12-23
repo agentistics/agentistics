@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import {
   backupStateWord, backupSwitchOn, banners, chipFor, cloudState, currentDestination, destinationDisabled, readCloudNotices, signInStep,
-  switchOn, switchValue, usageFraction, wordsBannerVisible, WORDS_SNOOZE_MS, type CloudStatus,
+  signInDialogTitle, switchOn, switchValue, usageFraction, wordsBannerVisible, WORDS_SNOOZE_MS, type CloudStatus,
 } from './cloudView'
 
 const base: CloudStatus = {
@@ -88,4 +88,80 @@ test('the sign-in dialog offers the code only after the hint time', () => {
   expect(signInStep(login, 19)).toBe('opening')
   expect(signInStep(login, 20)).toBe('waiting')
   expect(signInStep({ ...login, phase: 'denied' }, 0)).toBe('denied')
+})
+
+// What the account server offers decides what the app shows.
+import { accountTitle, backupOffered, recoveryUntil, waitlistUrl } from './cloudView'
+
+describe('capabilities in the screens', () => {
+  const accountOnly: CloudStatus = { ...base, account: { email: 'a@b.test', signInMethods: ['google'], capabilities: ['account', 'bugreport'], recoveryPendingUntil: null } }
+  const older: CloudStatus = { ...base, account: { email: 'a@b.test', signInMethods: [] } }
+
+  test('absent capabilities = an older server = backup as before; a list without it = no backup anywhere', () => {
+    expect(backupOffered(older)).toBe(true)
+    expect(backupOffered(base)).toBe(true)
+    expect(backupOffered(out)).toBe(true)
+    expect(backupOffered(null)).toBe(true)
+    expect(backupOffered({ ...base, account: { email: null, signInMethods: [], capabilities: ['account', 'backup'] } })).toBe(true)
+    expect(backupOffered(accountOnly)).toBe(false)
+  })
+
+  test('without backup: no key/full/words banners, no Cloud destination, no backup words in the chip or aside', () => {
+    const loud: CloudStatus = {
+      ...accountOnly, key: { local: true, cloud: true, waitingForKey: true, wordsPending: true, wordsToastAt: 'x', unconfirmed: true },
+      plan: { id: 'free', usedBytes: 20, quotaBytes: 20 }, backup: { ...base.backup, githubRepo: 'a/b' },
+    }
+    expect(banners(loud, {}, 0)).toEqual([])
+    expect(cloudState(loud)).toBe('connected')
+    expect(chipFor(loud, 'en')).toEqual({ label: 'Cloud', tone: 'ok' })
+    expect(backupStateWord(loud, 'pt').text).toBe('conta conectada')
+    expect(destinationDisabled('on', loud)).toBe(true)
+    expect(currentDestination(loud, 'en')).toBe('GitHub + disk')
+    // The same machine on an older server keeps every one of them.
+    expect(banners({ ...loud, account: older.account }, {}, 0).length).toBeGreaterThan(0)
+  })
+
+  test('the recovery notice shows only while pending, first of all, and only when signed in', () => {
+    const now = Date.parse('2026-12-07T12:00:00Z')
+    const pending: CloudStatus = { ...accountOnly, account: { ...accountOnly.account!, recoveryPendingUntil: '2026-12-08T12:00:00Z' } }
+    expect(recoveryUntil(pending, now)).toBe('2026-12-08T12:00:00Z')
+    expect(banners(pending, {}, now)[0]).toBe('recovery')
+    expect(banners(accountOnly, {}, now)).toEqual([])
+    expect(recoveryUntil({ ...pending, account: { ...pending.account!, recoveryPendingUntil: '2026-12-01T00:00:00Z' } }, now)).toBeNull()
+    expect(recoveryUntil({ ...pending, connected: false }, now)).toBeNull()
+    expect(recoveryUntil(older, now)).toBeNull()
+  })
+
+  test('without backup nothing is titled "Cloud" when there is no e-mail to show', () => {
+    expect(accountTitle({ ...accountOnly, account: { ...accountOnly.account!, email: null } }, 'pt')).toBe('Conectado à sua conta')
+    expect(accountTitle({ ...older, account: { ...older.account!, email: null } }, 'en')).toBe('Signed in to Cloud')
+  })
+
+  test('the waitlist item opens <account origin>/lista', () => {
+    const acc = { email: null, signInMethods: [], capabilities: ['account'] }
+    expect(waitlistUrl({ cloudUrl: 'https://login.agentistics.com.br', account: acc })).toBe('https://login.agentistics.com.br/lista')
+    expect(waitlistUrl({ cloudUrl: 'https://login.example/', account: acc })).toBe('https://login.example/lista')
+    // An older Cloud (no capabilities) has no waitlist page: no item.
+    expect(waitlistUrl({ cloudUrl: 'https://cloud.example', account: { email: null, signInMethods: [] } })).toBeNull()
+    expect(waitlistUrl({ cloudUrl: 'https://login.example' })).toBeNull()
+    expect(waitlistUrl({})).toBeNull()
+    expect(waitlistUrl(null)).toBeNull()
+  })
+})
+
+describe('the sign-in dialog title', () => {
+  const noBackup = { connected: true, account: { signInMethods: [], capabilities: ['account'] } } as unknown as Pick<CloudStatus, 'connected' | 'account'>
+  test('a connected account without backups is "your account", never "Cloud"', () => {
+    expect(signInDialogTitle('connected', noBackup, false)).toBe('Signed in to your account')
+    expect(signInDialogTitle('connected', noBackup, true)).toBe('Conectado à sua conta')
+  })
+  test('with backups on offer (or nothing known yet) it stays "Cloud"', () => {
+    expect(signInDialogTitle('connected', base, false)).toBe('Signed in to Cloud')
+    expect(signInDialogTitle('connected', null, true)).toBe('Conectado à Cloud')
+  })
+  test('the other steps', () => {
+    expect(signInDialogTitle('code', null, false)).toBe('Sign in with a code')
+    for (const step of ['denied', 'expired', 'failed']) expect(signInDialogTitle(step, null, false)).toBe('Sign-in did not finish')
+    expect(signInDialogTitle('waiting', null, true)).toBe('Entrar na Cloud')
+  })
 })
