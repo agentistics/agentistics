@@ -96,6 +96,16 @@ if (command === '__structured-relay') {
 }
 
 /**
+ * `agentop cloud-runner` — the headless mode of a remote runner (server/remote-runner/main.ts). HIDDEN: it is in no `--help`, no
+ * release note and no screen; it is started by a launcher that sets its environment, never typed. Dispatched before the rest so
+ * nothing prints or prompts, and it never falls through to the default of an unknown command (the help).
+ */
+if (command === 'cloud-runner') {
+  const { runCloudRunner } = await import('../server/remote-runner/main.ts')
+  process.exit(await runCloudRunner(args))
+}
+
+/**
  * `agentop mcp` — the agentistics MCP server over stdio, served from inside the binary.
  *
  * Dispatched FIRST and before anything else runs, because stdout is the protocol here: one banner,

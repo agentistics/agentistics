@@ -1,5 +1,5 @@
 /**
- * cloud/tunnel/wire.ts — PURE: the machine's side of the relay frames (tunnel contract 1.4.0).
+ * cloud/tunnel/wire.ts — PURE: the machine's side of the relay frames (tunnel contract 1.5.0).
  *
  * Builders for what the machine sends and a strict-enough reader for what it receives. Unknown frame
  * types are ignored (tolerant reader); a known one with a bad shape is reported so the caller can
@@ -7,8 +7,11 @@
  */
 
 /** The tunnel contract this client speaks, and the header that says so before the upgrade. */
-/** 1.4.0 (E12.MITM): this machine shows the code back (§5.5) and pins the candidate key it read in step 1. No new frame. */
-export const TUNNEL_CONTRACT = '1.4.0'
+/**
+ * 1.4.0 (E12.MITM): this machine shows the code back (§5.5) and pins the candidate key it read in step 1. No new frame.
+ * 1.5.0 (RN.5): the optional `runnerCert` of a `hello`, which only a remote runner's ephemeral machine sends.
+ */
+export const TUNNEL_CONTRACT = '1.5.0'
 export const TUNNEL_VERSION_HEADER = 'agentistics-tunnel'
 export const MACHINE_TUNNEL_PATH = '/v1/machine/tunnel'
 
@@ -103,7 +106,8 @@ export function compareSemver(a: string, b: string): number {
 }
 
 // ── what the machine sends ─────────────────────────────────────────────────────────────────────
-export const hello = (agent: string, caps: readonly string[]) => ({ t: 'hello', contract: TUNNEL_CONTRACT, agent, caps: [...caps] })
+export const hello = (agent: string, caps: readonly string[], runnerCert?: unknown) =>
+  ({ t: 'hello', contract: TUNNEL_CONTRACT, agent, caps: [...caps], ...(runnerCert !== undefined ? { runnerCert } : {}) })
 export const accept = (ch: string, hs: unknown) => ({ t: 'accept', ch, hs })
 export const refuse = (ch: string, code: RefuseCode) => ({ t: 'refuse', ch, code })
 export const dataFrame = (ch: string, n: number, box: string) => ({ t: 'data', ch, n, box })

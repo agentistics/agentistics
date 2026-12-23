@@ -32,11 +32,11 @@ afterEach(() => installTunnelSupervisor(null))
 
 // ── 1. the contract and the Cloud's vectors (T list item 7, item 9) ───────────────────────────────────────────────
 
-describe('contract 1.25.0 / tunnel 1.4.0', () => {
+describe('contract 1.26.0 / tunnel 1.5.0', () => {
   test('the constants this machine uses are the spec\'s', () => {
     const K = SPEC['x-agentistics-constants']
-    expect(CONTRACT_VERSION).toBe('1.25.0')
-    expect(TUNNEL_CONTRACT).toBe('1.4.0')
+    expect(CONTRACT_VERSION).toBe('1.26.0')
+    expect(TUNNEL_CONTRACT).toBe('1.5.0')
     expect(K.tunnel.contract).toBe(TUNNEL_CONTRACT)
     expect(K.viewerApproval.confirmLabel).toBe(CONFIRM_LABEL)
     expect(K.viewerApproval.confirmEntries).toBe(CONFIRM_ENTRIES)

@@ -109,7 +109,7 @@ describe('QA: the supervisor runs the tunnel only when it should', () => {
     expect(d.dials).toHaveLength(1)
     expect(d.dials[0]!.url).toBe('wss://cloud.example.test/v1/machine/tunnel')
     expect(d.dials[0]!.headers.authorization).toBe(`DPoP ${ACCESS}`)
-    expect(d.dials[0]!.headers['agentistics-tunnel']).toBe('1.4.0')
+    expect(d.dials[0]!.headers['agentistics-tunnel']).toBe('1.5.0')
     expect(on).toMatchObject({ enabled: true, running: true, why: null })
     secretFree(on)
     // A second reconcile with nothing changed does not dial again.

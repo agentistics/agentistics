@@ -68,6 +68,8 @@ export interface TunnelDeps {
   /** `board.changed {rev}` (tunnel 1.2.0): the board moved on the Cloud — wake the sync loop. A throwing callback never breaks the tunnel. */
   onBoardChanged?: (rev: number) => void
   agent: string
+  /** (tunnel 1.5.0) The per-execution certificate a remote runner's ephemeral machine presents in `hello`. Read at each connection. */
+  runnerCert?: () => unknown
   label?: (viewerId: string) => string
   backoff?: (attempt: number) => number
   now?: () => number
@@ -196,7 +198,7 @@ export class TunnelClient {
     try { sock = this.d.connect(this.wsUrl(), headers) } catch { return this.afterFailure(headers, replacing, false) }
     conn.socket = sock
     this.conns.add(conn)
-    sock.onopen = () => { opened = true; sock.send(JSON.stringify(hello(this.d.agent, CAPS))) }
+    sock.onopen = () => { opened = true; sock.send(JSON.stringify(hello(this.d.agent, CAPS, this.d.runnerCert?.()))) }
     sock.onmessage = (data) => { if (typeof data === 'string') void this.onFrame(conn, data, replacing); else this.teardown(conn, CLOSE.protocolError, 'binary frame', false) }
     sock.onerror = () => {}
     sock.onclose = (code, reason) => { void this.onClosed(conn, opened, code, reason, headers, replacing) }
