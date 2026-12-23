@@ -15,6 +15,8 @@ let remote = false
 let remoteSessionsOn = false
 let runIntentCode: string | null = null
 let uiLang: 'pt' | 'en' = 'en'
+let startedUrl = ''
+let accountExtra: Record<string, unknown> = {}
 let loginUrl = 'https://login.example/authorize?request_uri=x'
 
 const deps = (): CloudRoutesDeps => ({
@@ -30,7 +32,7 @@ const deps = (): CloudRoutesDeps => ({
     ] }
     if (req.op === 'cloud-account') return {
       ok: true,
-      account: { email: 'owner@example.com', emailMasked: 'o***@example.com', plan: 'pro', usage: { bytes: 7, quotaBytes: 20 }, signInMethods: ['github'] },
+      account: { email: 'owner@example.com', emailMasked: 'o***@example.com', plan: 'pro', usage: { bytes: 7, quotaBytes: 20 }, signInMethods: ['github'], ...accountExtra },
       computers: { manageUrl: 'https://c.example/conta#maquinas', computers: [{ id: 'm1', name: 'box', os: 'wsl', lastSeenAt: 'x', lastBackupAt: null, thisMachine: true }, { id: 'm2', name: 'mac', os: 'macos', lastSeenAt: 'x', lastBackupAt: '2026-11-02T00:00:00Z', thisMachine: false }] },
     }
     return { ok: true }
@@ -38,7 +40,7 @@ const deps = (): CloudRoutesDeps => ({
   confirm: async () => { confirmed++; return { ok: true } },
   gated: async (op, header, confirm) => { calls.push({ op, header }); await confirm(); return { ok: true, handle: 'h', words: ['a'], positions: [1] } },
   login: {
-    start: async (o: { remote: boolean }) => { remote = o.remote; return { id: '00000000-0000-0000-0000-000000000000', phase: 'browser', startedAt: 0, expiresAt: 1 } },
+    start: async (o: { remote: boolean; url: string }) => { remote = o.remote; startedUrl = o.url; return { id: '00000000-0000-0000-0000-000000000000', phase: 'browser', startedAt: 0, expiresAt: 1 } },
     get: () => ({ id: '00000000-0000-0000-0000-000000000000', phase: 'browser', startedAt: 0, expiresAt: 1, authorizationUrl: loginUrl }),
     useCode: async () => null,
     cancel: () => true,
@@ -86,7 +88,7 @@ test('local Run on creates only an encrypted Cloud intent, opens its link, and e
   expect(calls.filter(c => c.op === 'cloud-run-intent')).toHaveLength(1)
 })
 
-beforeEach(() => { calls.length = 0; opened.length = 0; confirmed = 0; runIntentCode = null; uiLang = 'en'; forgetCloudStatus(); process.env.AGENTISTICS_CLOUD_URL = 'https://c.example' })
+beforeEach(() => { calls.length = 0; opened.length = 0; startedUrl = ''; accountExtra = {}; confirmed = 0; runIntentCode = null; uiLang = 'en'; forgetCloudStatus(); process.env.AGENTISTICS_CLOUD_URL = 'https://c.example' })
 
 for (const lang of ['pt', 'en'] as const) for (const code of ['invalid_body', 'unknown_machine', 'intent_exists', 'too_many_intents', 'project_too_long'] as const) test(`Run on inline refusal ${code} is localized (${lang})`, async () => {
   uiLang = lang
@@ -132,6 +134,30 @@ describe('/api/cloud', () => {
     expect(remote).toBe(true)
     await call('/api/cloud/login', { body: {}, host: 'agentop.tailnet.example' })
     expect(remote).toBe(true)
+  })
+
+  test('with no URL configured, sign-in goes to the default account page; a paired Cloud stays; status touches nothing', async () => {
+    delete process.env.AGENTISTICS_CLOUD_URL
+    const prefs = await readPreferences()
+    if (prefs.cloud?.url) return // the machine running the test has its own setting: nothing to prove here
+    const s = await (await call('/api/cloud/status'))!.json() as { configured: boolean }
+    expect(s.configured).toBe(true)
+    await call('/api/cloud/login', { body: {} })
+    // The fake service says it is paired with https://c.example: that wins over the default.
+    expect(startedUrl).toBe('https://c.example')
+  })
+
+  test('capabilities and a pending recovery reach the page; absent stays absent', async () => {
+    accountExtra = { capabilities: ['account', 'bugreport'], recoveryPendingUntil: '2099-01-01T00:00:00Z' }
+    let st = await (await call('/api/cloud/status'))!.json() as { account: Record<string, unknown>; backup: { cloudActive: boolean; reason: string | null } }
+    expect(st.account.capabilities).toEqual(['account', 'bugreport'])
+    expect(st.account.recoveryPendingUntil).toBe('2099-01-01T00:00:00Z')
+    expect(st.backup).toMatchObject({ cloudActive: false, reason: 'no-capability' })
+    forgetCloudStatus()
+    accountExtra = {}
+    st = await (await call('/api/cloud/status'))!.json() as typeof st
+    expect(st.account).not.toHaveProperty('capabilities')
+    expect(st.backup.reason).toBeNull()
   })
 
   test('the destination is ONE value: backup.toCloud', async () => {

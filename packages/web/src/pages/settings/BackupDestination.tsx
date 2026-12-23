@@ -6,7 +6,7 @@ import { useIsMobile } from '../../hooks/useIsMobile'
 import { setDestination, useCloud } from '../../lib/cloudStore'
 import { cloudLaunched } from '../../lib/cloudLaunch'
 import {
-  bytesText, currentDestination, DESTINATIONS, destinationDisabled, destinationLabel, githubIdle, planName, scheduleText,
+  backupOffered, bytesText, currentDestination, DESTINATIONS, destinationDisabled, destinationLabel, githubIdle, planName, scheduleText,
   type CloudStatus, type ToCloud,
 } from '../../lib/cloudView'
 import { Card } from './CloudSettings'
@@ -17,6 +17,7 @@ function describe(v: ToCloud, s: CloudStatus, lang: 'pt' | 'en'): string {
     ? 'Cloud quando você está conectado; sem Cloud, GitHub (se configurado); sempre uma cópia no disco.'
     : 'Cloud while you are signed in; without Cloud, GitHub (if configured); always a copy on this disk.'
   if (v === 'off') return pt ? 'Nada sai deste computador para a Cloud. Equivale a agentop backup --to disk.' : 'Nothing leaves this computer for Cloud. Same as agentop backup --to disk.'
+  if (s.connected && !backupOffered(s)) return pt ? 'Esta conta não oferece backup na Cloud.' : 'This account does not offer Cloud backup.'
   if (!s.connected) return pt ? 'Entre na Cloud para usar este destino.' : 'Sign in to Cloud to use this destination.'
   const plan = s.plan && s.plan.usedBytes !== null
     ? `${planName(s.plan.id)} · ${bytesText(s.plan.usedBytes, lang)} ${pt ? 'de' : 'of'} ${bytesText(s.plan.quotaBytes, lang)} · ` : ''

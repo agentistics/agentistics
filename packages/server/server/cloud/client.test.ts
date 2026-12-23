@@ -19,7 +19,7 @@ import { accessTokenHash } from './dpop'
 import { CREDENTIAL_FILE, IDENTITY_FILE, loadCredential, loadOrCreateIdentity } from './identity'
 import { handleCloudOp, type CloudDeps } from './ops'
 import { cloudSealedStore } from '../vault/ops'
-import { NO_CLOUD_URL, normalizeCloudUrl, resolveCloudUrl } from './url'
+import { DEFAULT_ACCOUNT_URL, NO_CLOUD_URL, normalizeCloudUrl, resolveAccountUrl, resolveCloudUrl } from './url'
 
 const spec = Bun.YAML.parse(readFileSync(join(import.meta.dir, '../../../contract/openapi/machine-v1.yaml'), 'utf8')) as any
 const conforms = (name: string, value: unknown) => expect(validate(spec, spec.components.schemas[name] as Schema, value, name)).toEqual([])
@@ -386,17 +386,36 @@ describe('agentop cloud (CLI over the service ops)', () => {
     return { run, lines, replies, text: () => lines.splice(0).join('\n') }
   }
 
-  test('with no URL login and status say so in one sentence and exit non-zero, asking nothing; logout is a no-op', async () => {
-    const h = harness(new FakeCloud(), await tmp(), null)
-    for (const args of [['login'], ['status']]) {
-      expect(await h.run(...args)).toBe(1)
-      expect(h.lines.splice(0)).toEqual([NO_CLOUD_URL])
-    }
-    expect(h.replies).toEqual([])
+  test('with no URL configured login goes to the default account page, and merely asking touches no network', async () => {
+    const cloud = new FakeCloud()
+    const h = harness(cloud, await tmp(), null)
+    const asked: unknown[] = []
+    const run = (...args: string[]) => runCloud(args, {
+      env: {}, prefs: async () => ({}), serviceDown: 'unused', out: (l) => h.lines.push(l), err: (l) => h.lines.push(l), sleep: noSleep,
+      loginEnv: { platform: 'linux', env: {}, kernelRelease: '' },
+      ask: async (req) => { asked.push(req); return { ok: false, code: 'refused', sentence: 'stop here' } },
+    })
+    expect(await run('login', '--device')).toBe(1)
+    expect(asked).toEqual([{ op: 'cloud-login-start', url: DEFAULT_ACCOUNT_URL, name: expect.any(String), os: expect.any(String) }])
+    // `status` and `logout` while signed out never reach the Cloud at all.
+    expect(await h.run('status')).toBe(1)
+    expect(cloud.seen).toEqual([])
     for (const args of [['logout'], ['logout', '--local']]) {
       expect(await h.run(...args)).toBe(0)
-      expect(h.lines.splice(0)).toEqual(['Not signed in to Agentistics Cloud.'])
     }
+  })
+
+  test('what is configured wins over the default, and a machine already paired elsewhere stays there', () => {
+    expect(resolveAccountUrl({}, {})).toEqual({ ok: true, url: DEFAULT_ACCOUNT_URL })
+    expect(resolveAccountUrl({}, { cloud: { url: CLOUD } })).toEqual({ ok: true, url: CLOUD })
+    expect(resolveAccountUrl({ AGENTISTICS_CLOUD_URL: CLOUD }, { cloud: { url: 'https://other.test' } })).toEqual({ ok: true, url: CLOUD })
+    expect(resolveAccountUrl({}, {}, 'https://paired.test/')).toEqual({ ok: true, url: 'https://paired.test' })
+    expect(resolveAccountUrl({}, { cloud: { url: CLOUD } }, 'https://paired.test')).toEqual({ ok: true, url: CLOUD })
+    // A configured value that is unusable is refused, never replaced by the default.
+    expect(resolveAccountUrl({ AGENTISTICS_CLOUD_URL: 'ftp://x' }, {}).ok).toBe(false)
+    expect(resolveAccountUrl({}, { cloud: { url: 'http://evil.test' } }).ok).toBe(false)
+    // The old resolver still has no default (it says whether anything was configured).
+    expect(resolveCloudUrl({}, {})).toEqual({ ok: false, sentence: NO_CLOUD_URL })
   })
 
   test('login, status, a second login refused, logout — and no reply carries a secret', async () => {

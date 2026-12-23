@@ -20,6 +20,7 @@ export * from './activeTime'
 // still waiting.
 export * from './echoMatch'
 export * from './comparison'
+export * from './cloudCapabilities'
 export * from './billing'
 export * from './experimental'
 export * from './dockerEnv'

@@ -9,6 +9,7 @@
  *
  * Every side effect is a dependency, so the whole rule is a test and this module reaches no socket or file itself.
  */
+import { CLOUD_CAPABILITY, cloudOffers, readCloudCapabilities } from '@agentistics/core'
 import type { CloudReply } from './ops'
 
 export interface AutoBackupDeps {
@@ -34,7 +35,19 @@ export type AutoBackupResult = 'created' | 'existing' | 'waiting-for-key' | 'ski
 
 const PLAN_LINE: Record<string, string> = { free: 'up to 15 days or 2 GB, whichever comes first', pro: '30 daily + 12 monthly backups, up to 20 GB' }
 
+/**
+ * Does the account server offer backups? Absent capabilities (an older server) or an account it did not answer: yes, as
+ * before. A list without `backup` (the account page) means no backup and no history: nothing here may be set up or claimed.
+ */
+export async function accountOffersBackup(ask: AutoBackupDeps['ask']): Promise<boolean> {
+  const r = await ask({ op: 'cloud-account' }).catch(() => null)
+  const account = r && r.ok ? (r.account as { capabilities?: unknown } | null | undefined) : null
+  return !account || cloudOffers(readCloudCapabilities(account.capabilities), CLOUD_CAPABILITY.backup)
+}
+
 export async function autoBackupAfterLogin(d: AutoBackupDeps): Promise<AutoBackupResult> {
+  // No backup capability: nothing is created, scheduled or said (no "backups to Cloud" line, no consent assumed).
+  if (!(await accountOffersBackup(d.ask))) return 'skipped'
   const auto = await d.ask({ op: 'cloud-keys-auto' })
   if (!auto || !auto.ok) {
     d.out(`Backups to Cloud were not set up: ${auto ? String(auto.sentence) : 'the agentop service did not answer'}. Run \`agentop cloud keys status\` to see what is missing.`)
