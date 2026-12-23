@@ -266,6 +266,8 @@ export interface Preferences {
   /** A former `full` machine's raw mirror: `pending` until ONE boot build has read it into the
    *  consolidated store, `absorbed` after. The mirror itself is never deleted. */
   archiveMirror?: 'pending' | 'absorbed'
+  /** Disk floor for the volume holding the worktrees: the LARGER of the two (default 15 % and 30 GB). */
+  diskCeiling?: { freePct?: number; freeGB?: number }
   /**
    * How often the cockpit refreshes the fleet list and the session detail pane, in milliseconds.
    *
