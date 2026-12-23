@@ -9,10 +9,15 @@ import { runClaudeInLoginContext } from './account-login'
 import { handleAccountsRequest } from './accounts-web'
 import { routeCapability } from './capability-guard'
 import { SHELL_SOCKET } from './sessions/tmux-cli'
+import { __setAutoDetectForTest } from './account-auto-detect'
 
 let dir: string
-beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'accounts-test-')) })
-afterEach(async () => { await rm(dir, { recursive: true, force: true }) })
+// These tests pin the gate-OFF (WSL) account behaviour. `autoDetectHere()` otherwise reads the
+// host, so the same file asserted one thing on a WSL laptop and another on a plain Linux CI runner
+// (codex API-key label, gemini/kimi probes, root placeholders folding). The gate-ON behaviour is
+// covered by account-auto-detect.test.ts and account-auto-detect-regress.test.ts.
+beforeEach(async () => { __setAutoDetectForTest(false); dir = await mkdtemp(join(tmpdir(), 'accounts-test-')) })
+afterEach(async () => { __setAutoDetectForTest(undefined); await rm(dir, { recursive: true, force: true }) })
 const identity = { key: 'sample-account', label: 'Sample account', plan: 'Plus' }
 
 test('registers identities, caches probes for 60 seconds, preserves availability after refresh and restart', async () => {

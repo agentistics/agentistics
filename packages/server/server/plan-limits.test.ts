@@ -7,6 +7,7 @@ import { existsSync, chmodSync, mkdtempSync, mkdirSync, rmSync, writeFileSync, r
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHarnessAccounts, probeAccountIdentity, __setHarnessAccountsForTest } from './harness-accounts'
+import { __setAutoDetectForTest } from './account-auto-detect'
 import { planLimitsTool } from '../../mcp/plan-limits-tool'
 import { HARNESS_ORDER, routeRecommendation } from '@agentistics/core'
 import { noteFreshSpawn, resetHarnessSpawnability } from './sessions/harness-spawnable'
@@ -31,6 +32,10 @@ const allBins = (): string[] => startableHarnessIds().map(h => SPAWN_SPECS[h]!.b
 const forgetPath = (): void => { resetHostWhich(); resetHarnessAvailability() }
 const uninstall = (...bins: string[]): void => { for (const bin of bins) unlinkSync(join(dir, bin)); forgetPath() }
 beforeEach(() => {
+  // Pin the gate-OFF (WSL) account behaviour: with it ON (macOS, plain Linux such as the CI runner)
+  // gemini and kimi gain an identity probe, so a `default` gemini account stops being "meterless"
+  // and the fixtures below mean something else. account-auto-detect*.test.ts cover the gate ON.
+  __setAutoDetectForTest(false)
   __resetPlanLimitsForTest()
   resetHarnessSpawnability()
   // Attribution reads the managed-session registry: a test never reads the owner's real one.
@@ -56,6 +61,7 @@ beforeEach(() => {
   __setHarnessAccountsForTest(createHarnessAccounts({ file: join(dir, 'accounts.json'), probe: async () => ({ key: 'default', label: 'Conta padrão' }) }))
 })
 afterEach(() => {
+  __setAutoDetectForTest(undefined)
   process.env.PATH = savedPath
   process.env.HOME = savedHome
   if (savedClaudeConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR
