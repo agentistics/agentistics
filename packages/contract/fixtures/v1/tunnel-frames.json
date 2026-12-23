@@ -1,7 +1,7 @@
 {
-  "contract": "1.11.0",
+  "contract": "1.26.0",
   "kind": "tunnel-frames",
-  "description": "(1.9) Tunnel relay frames (02-tunnel.md \u00a73). (1.11) Tunnel 1.1: `capacity` may carry `harnesses`, `projects` (opaque salted hashes) and `remoteSessions`; `audit` (machine only) says what a channel did, without content. `from` is the side that sends. `accept`: the relay takes it; `ignore`: unknown type, dropped, never relayed; `reject`: closes the socket with 4400.",
+  "description": "(1.9) Tunnel relay frames (02-tunnel.md \u00a73). (1.11) Tunnel 1.1: `capacity` may carry `harnesses`, `projects` (opaque salted hashes) and `remoteSessions`; `audit` (machine only) says what a channel did, without content. `from` is the side that sends. `accept`: the relay takes it; `ignore`: unknown type, dropped, never relayed; `reject`: closes the socket with 4400. (1.26) Tunnel 1.5: a machine's `hello` may carry `runnerCert` (the Nuvem's per-execution certificate, fixture `runner-cert.json`); a viewer's may not, and a malformed one is refused.",
   "accept": [
     {
       "from": "machine",
@@ -12,6 +12,25 @@
         "caps": [
           "http/1"
         ]
+      }
+    },
+    {
+      "from": "machine",
+      "frame": {
+        "t": "hello",
+        "contract": "1.5.0",
+        "agent": "agentop/2.300.0",
+        "caps": [
+          "http/1",
+          "run/1"
+        ],
+        "runnerCert": {
+          "v": 1,
+          "alg": "Ed25519",
+          "kid": "_4EJ7yHcAiLj5GVWT8G2_85ZlaOvd37HA7x_xLqWzmw",
+          "body": "eyJwZXJzb25JZCI6IjBmNmIyZDFlLTdhNDQtNGMxYi05YjdlLTJmM2E0YzVkNmU3ZiIsIndvcmtzcGFjZUlkIjoiOWE4YjdjNmQtNWU0Zi00YTNiLThjMmQtMWUwZjlhOGI3YzZkIiwicnVubmVyU2Vzc2lvbklkIjoicnNfZml4dHVyZTAxIiwiZXhlY3V0aW9uSWQiOiJleF9maXh0dXJlMDEiLCJtYWNoaW5lSWQiOiIzYzFlOWE3Yi0yZDRmLTRhNmItOGMwZC0xZTJmM2E0YjVjNmQiLCJ4MjU1MTlQdWIiOiJNQ293QlFZREsyVnVBeUVBKzlmQ0Z3RUR1UGZicEI1NHFrdHhOMlZnUE82KytWMzVVVkhrb1RKbUxRUT0iLCJub3RCZWZvcmUiOiIyMDI2LTEyLTIzVDA4OjAwOjAwLjAwMFoiLCJub3RBZnRlciI6IjIwMjYtMTItMjRUMDg6MDA6MDAuMDAwWiJ9",
+          "sig": "ImCM2HaW8FDeYKrIcNW6QwP05KavuyMeYQbWQtyRO2yA_jN0ZW1-POZU8m6_P7gUG59ASHHXQaM8mOcbtb6fDA"
+        }
       }
     },
     {
@@ -457,6 +476,16 @@
         "outcome": "opened",
         "prompt": "fix the bug"
       }
+    },
+    {
+      "from": "viewer",
+      "why": "runnerCert is a machine's word only (1.5)",
+      "raw": "{\"t\":\"hello\",\"contract\":\"1.5.0\",\"agent\":\"web/1.2.3\",\"caps\":[\"http/1\"],\"viewerId\":\"5f1d2c3b-aaaa-bbbb-cccc-0123456789ab\",\"runnerCert\":{\"v\":1,\"alg\":\"Ed25519\",\"kid\":\"_4EJ7yHcAiLj5GVWT8G2_85ZlaOvd37HA7x_xLqWzmw\",\"body\":\"eyJwZXJzb25JZCI6IjBmNmIyZDFlLTdhNDQtNGMxYi05YjdlLTJmM2E0YzVkNmU3ZiIsIndvcmtzcGFjZUlkIjoiOWE4YjdjNmQtNWU0Zi00YTNiLThjMmQtMWUwZjlhOGI3YzZkIiwicnVubmVyU2Vzc2lvbklkIjoicnNfZml4dHVyZTAxIiwiZXhlY3V0aW9uSWQiOiJleF9maXh0dXJlMDEiLCJtYWNoaW5lSWQiOiIzYzFlOWE3Yi0yZDRmLTRhNmItOGMwZC0xZTJmM2E0YjVjNmQiLCJ4MjU1MTlQdWIiOiJNQ293QlFZREsyVnVBeUVBKzlmQ0Z3RUR1UGZicEI1NHFrdHhOMlZnUE82KytWMzVVVkhrb1RKbUxRUT0iLCJub3RCZWZvcmUiOiIyMDI2LTEyLTIzVDA4OjAwOjAwLjAwMFoiLCJub3RBZnRlciI6IjIwMjYtMTItMjRUMDg6MDA6MDAuMDAwWiJ9\",\"sig\":\"ImCM2HaW8FDeYKrIcNW6QwP05KavuyMeYQbWQtyRO2yA_jN0ZW1-POZU8m6_P7gUG59ASHHXQaM8mOcbtb6fDA\"}}"
+    },
+    {
+      "from": "machine",
+      "why": "malformed runnerCert (1.5)",
+      "raw": "{\"t\":\"hello\",\"contract\":\"1.5.0\",\"agent\":\"agentop/2.300.0\",\"caps\":[\"http/1\"],\"runnerCert\":{\"v\":1,\"alg\":\"Ed25519\",\"kid\":\"_4EJ7yHcAiLj5GVWT8G2_85ZlaOvd37HA7x_xLqWzmw\",\"body\":\"eyJwZXJzb25JZCI6IjBmNmIyZDFlLTdhNDQtNGMxYi05YjdlLTJmM2E0YzVkNmU3ZiIsIndvcmtzcGFjZUlkIjoiOWE4YjdjNmQtNWU0Zi00YTNiLThjMmQtMWUwZjlhOGI3YzZkIiwicnVubmVyU2Vzc2lvbklkIjoicnNfZml4dHVyZTAxIiwiZXhlY3V0aW9uSWQiOiJleF9maXh0dXJlMDEiLCJtYWNoaW5lSWQiOiIzYzFlOWE3Yi0yZDRmLTRhNmItOGMwZC0xZTJmM2E0YjVjNmQiLCJ4MjU1MTlQdWIiOiJNQ293QlFZREsyVnVBeUVBKzlmQ0Z3RUR1UGZicEI1NHFrdHhOMlZnUE82KytWMzVVVkhrb1RKbUxRUT0iLCJub3RCZWZvcmUiOiIyMDI2LTEyLTIzVDA4OjAwOjAwLjAwMFoiLCJub3RBZnRlciI6IjIwMjYtMTItMjRUMDg6MDA6MDAuMDAwWiJ9\",\"sig\":\"ImCM2HaW8FDeYKrIcNW6QwP05KavuyMeYQbWQtyR\"}}"
     }
   ]
 }

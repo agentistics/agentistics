@@ -11,7 +11,7 @@
  * status class. Response types below list what v1.5.0 sends; a MINOR may add fields.
  */
 
-export const CONTRACT_VERSION = '1.25.0'
+export const CONTRACT_VERSION = '1.26.0'
 
 // ── pairing and tokens ──────────────────────────────────────────────────────────────────────
 
@@ -390,7 +390,31 @@ export interface MailboxAckResponse { removed: number }
 /** (1.23, tunnel 1.2.0) Frames of the tunnel a machine receives beyond the relay's own. */
 export const TUNNEL_FRAMES = {
   'board.changed': { direction: 'cloud-to-machine', since: 'tunnel 1.2.0', body: { rev: 'integer' } },
+  'hello.runnerCert': { direction: 'machine-to-cloud', since: 'tunnel 1.5.0', body: { runnerCert: 'RunnerCert' } },
+  'presence.runnerCert': { direction: 'cloud-to-viewer', since: 'tunnel 1.5.0', body: { runnerCert: 'RunnerCert' } },
 } as const
+
+/**
+ * (1.26, tunnel 1.5.0, RN.5) The per-execution certificate of the Nuvem (Cloud `rn5-identidade.md` §2). The verifier is
+ * `@agentistics/contract/runner-cert` (isomorphic, WebCrypto); the vectors are `fixtures/v1/runner-cert.json`.
+ */
+export const RUNNER_CERT = {
+  version: 1,
+  alg: 'Ed25519',
+  domain: 'agentistics-runner-cert/v1.',
+  bodyFields: ['personId', 'workspaceId', 'runnerSessionId', 'executionId', 'machineId', 'x25519Pub', 'notBefore', 'notAfter'],
+  maxValidityS: 86400,
+  skewS: 60,
+  refusals: ['malformed', 'unpinned', 'bad_signature', 'wrong_person', 'too_long', 'not_yet_valid', 'expired', 'wrong_machine'],
+} as const
+
+/** (1.26) Only on the ephemeral machine of one Nuvem execution; absent on every paired machine. */
+export interface CloudRunner {
+  runnerSessionId: string
+  executionId: string
+  certFingerprint: string
+  expiresAt: string
+}
 
 /** (1.23) Who may read and write the board, by role. */
 export const PERMISSIONS = {
@@ -443,6 +467,8 @@ export interface MachineComputer {
   lastSeenAt: string
   lastBackupAt: string | null
   thisMachine: boolean
+  /** (1.26) The Nuvem's ephemeral machine only. */
+  cloudRunner?: CloudRunner
 }
 export interface MachineComputers {
   computers: MachineComputer[]
@@ -549,6 +575,8 @@ export interface MachineSelf {
   lastRefreshAt: string
   revokedAt: null
   workspaceId: string
+  /** (1.26) The Nuvem's ephemeral machine only. */
+  cloudRunner?: CloudRunner
 }
 
 // ── encrypted backup (1.1) ──────────────────────────────────────────────────────────────────
