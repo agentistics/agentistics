@@ -20,7 +20,8 @@ let inFlight: Promise<Record<string, RuntimeFacts>> | null = null
 /** Does this harness take a reasoning effort? Pure over the spawn table. */
 export function hasEffortConcept(harness: string): boolean {
   const spec = (SPAWN_SPECS as Record<string, { efforts?: string[]; effortFlag?: string; effortArgs?: unknown } | null | undefined>)[harness]
-  return !!spec && ((spec.efforts?.length ?? 0) > 0 || !!spec.effortFlag || !!spec.effortArgs)
+  // A harness whose efforts exist only from some installed version on (`effortSince`) is not a given: the gate cannot ask for it.
+  return !!spec && !(spec as { effortSince?: string }).effortSince && ((spec.efforts?.length ?? 0) > 0 || !!spec.effortFlag || !!spec.effortArgs)
 }
 
 export async function liveRuntimeFacts(nowMs = Date.now()): Promise<Record<string, RuntimeFacts>> {

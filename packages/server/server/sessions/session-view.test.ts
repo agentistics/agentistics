@@ -5,6 +5,8 @@ import type { HarnessProcess } from '../live-sessions'
 import type { ManagedSession, SessionActivity } from './types'
 import type { ReconciledSession } from './session-ref'
 import { toConversation } from './conversations'
+import { toControlSession } from './control-session'
+import { cliStrings } from '../cli-i18n'
 import type { SessionMeta } from '@agentistics/core'
 import {
   attentionCount, bellTransitions, buildSessionViews, collapseSupersededSessions,
@@ -37,6 +39,29 @@ describe('needsAttention', () => {
 })
 
 describe('buildSessionViews', () => {
+  for (const harness of ['hermes', 'opencode', 'claude'] as const) {
+    it(`${harness}: a typed title wins over a changing protocol auto-title before and after reopening`, () => {
+      for (const id of ['first', 'reopened']) {
+        for (const autoTitle of ['Automatic summary', 'Updated automatic summary']) {
+          const [v] = buildSessionViews({
+            reconciled: [row(id, { managed: managed(id, { harness, label: 'My session' }) })],
+            activity: new Map(), processes: [], structured: new Set([id]),
+            structuredTitles: new Map([[id, autoTitle]]),
+          })
+          expect(toControlSession(v!, cliStrings('en')).title).toBe('My session')
+        }
+      }
+    })
+
+    it(`${harness}: an unnamed session still uses the protocol title`, () => {
+      const [v] = buildSessionViews({
+        reconciled: [row('a', { managed: managed('a', { harness }) })],
+        activity: new Map(), processes: [], structuredTitles: new Map([['a', 'Automatic summary']]),
+      })
+      expect(toControlSession(v!, cliStrings('en')).title).toBe('Automatic summary')
+    })
+  }
+
   it('carries the registry metadata onto the view', () => {
     const reconciled = [row('a', { managed: managed('a', { label: 'auth', note: 'wip', model: 'opus' }) })]
     const [v] = buildSessionViews({ reconciled, activity: new Map([['a', 'waiting']]), processes: [] })

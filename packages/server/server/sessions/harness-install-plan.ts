@@ -223,7 +223,7 @@ export function planHermesManagedInstall(facts: HarnessInstallFacts, pins: Herme
   const script = [
     'set -eu',
     'if command -v sha256sum >/dev/null 2>&1; then HASH="sha256sum"; else HASH="shasum -a 256"; fi',
-    `rm -f "${dir}/bin/hermes"`,
+    `rm -f "${dir}/bin/hermes" "${dir}/pin"`,
     `trap 'rm -rf "${dir}/venv" "${dir}/src" "${dir}/src.tar.gz" "${dir}/uv.tar.gz"' EXIT`,
     `mkdir -p "${dir}/uv" "${dir}/bin"`,
     `curl -fsSL "${pin.url}" -o "${dir}/uv.tar.gz"`,
@@ -240,6 +240,7 @@ export function planHermesManagedInstall(facts: HarnessInstallFacts, pins: Herme
     `${uv} venv --clear --python ${HERMES_PYTHON} "${dir}/venv" || { echo "${HERMES_NO_PYTHON_MESSAGE}" >&2; exit 1; }`,
     `${uv} pip install --python "${dir}/venv/bin/python" -e "${dir}/src[${HERMES_EXTRAS.join(',')}]"`,
     `"${dir}/venv/bin/python" -c "import acp, mcp"`,
+    `echo "${HERMES_PINNED_COMMIT}" > "${dir}/pin"`,
     `ln -sf "${dir}/venv/bin/hermes" "${dir}/bin/hermes"`,
     'trap - EXIT',
   ].join('\n')

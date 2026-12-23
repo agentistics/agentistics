@@ -6,7 +6,7 @@ import { geminiDriver } from './gemini'
 import { copilotDriver } from './copilot'
 import { modelCatalog } from '../model-catalog'
 import { readHarnessDefaults } from '../sessions/harness-defaults'
-import { readHarnessVersion } from '../sessions/harness-version'
+import { readHarnessVersion, harnessUpdateAvailable } from '../sessions/harness-version'
 import { harnessInstallation } from '../sessions/harness-available'
 import { hostLibc } from '../sessions/harness-install'
 import { HARNESS_INSTALLERS, hermesManagedDir } from '../sessions/harness-install-plan'
@@ -62,7 +62,7 @@ export async function chatHarnessStatus(all = false): Promise<HarnessChatStatus[
         authReady: false,
         ready: false,
         ...(version ? { version } : {}),
-        updateAvailable: false,
+        updateAvailable: await harnessUpdateAvailable(id, installed),
         models: shownModels(id, catalog.models, await chatDefaultModel(id)),
         modelsSource: catalog.source,
         modelFreeText: catalog.freeText,
@@ -85,7 +85,7 @@ export async function chatHarnessStatus(all = false): Promise<HarnessChatStatus[
       authReady,
       ready: installed && authReady,
       ...(version ? { version } : {}),
-      updateAvailable: false,
+      updateAvailable: await harnessUpdateAvailable(id, installed),
       models: shownModels(id, catalog.models, defaultModel),
       modelsSource: catalog.source,
       modelFreeText: catalog.freeText,

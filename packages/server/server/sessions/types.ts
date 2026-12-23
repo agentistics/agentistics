@@ -61,6 +61,12 @@ export interface SpawnSpec {
   modeArgs?: Partial<Record<Exclude<CanonicalMode, 'default'>, readonly string[]>>
   /** A genuine closed enum, printed by the CLI itself — so this one IS validated. */
   efforts?: string[]
+  /**
+   * The first installed version whose protocol STATES the effort (opencode 2.2.5's ACP `effort` select). Below it —
+   * or when the version cannot be read — the efforts are not offered at all (`effortsOffered`), never shown and ignored.
+   * Absent = the efforts are offered whatever the version.
+   */
+  effortSince?: string
   /** The effort used when `--effort` is not passed, under exactly `defaultModel`'s rule. */
   defaultEffort?: string
   /**

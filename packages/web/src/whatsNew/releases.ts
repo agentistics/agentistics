@@ -20,6 +20,12 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.268.2': {
+    features: [],
+    fixes: [
+      { pt: 'Sessões do Hermes e do OpenCode: o título digitado não some mais, o rodapé não se sobrepõe, dá para duplicar a sessão do Hermes e atualizar o Hermes, e o OpenCode 2.2.5 ou mais novo ganha a escolha de esforço.', en: 'Hermes and OpenCode sessions: a typed title no longer disappears, the footer no longer overlaps, Hermes sessions can be forked and Hermes updated, and OpenCode 2.2.5 or newer gets the effort picker.' },
+    ],
+  },
   '2.268.1': {
     features: [],
     fixes: [

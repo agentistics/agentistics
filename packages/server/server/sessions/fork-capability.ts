@@ -27,7 +27,7 @@ export const FORK_CAPABILITIES: Record<HarnessId, ForkCapability> = {
   // (exact, no guessing), the fork is titled `<title> (fork #1)`, lists under the same cwd, and a prompt to it recalls
   // what the parent was told. So the successor is named by the protocol, not inferred from a transcript.
   opencode: { follow: true, probe: 'ACP session/fork returns the successor sessionId; history carried (opencode 1.19.5)' },
-  hermes: { follow: false, absent: 'Hermes fork continuation is declared in the ACP profile but not verified: no live probe has run.', probe: 'not verified' },
+  hermes: { follow: true, probe: 'ACP session/fork returns the successor sessionId (recorded against a live hermes 2026.9.24, engine acp-hermes-recorded fixture)' },
 }
 
 export function forkCapabilityFor(harness: string | undefined): ForkCapability {
@@ -49,4 +49,4 @@ export function forkCapabilitySentence(harness: string | undefined, lang: 'pt' |
  * may OFFER "Fork this conversation" for. Distinct from `follow` above — that is about recognising a
  * successor, this is about being able to ASK for one. Claude follows forks but its driver declares none.
  */
-export const FORK_ACTION_HARNESSES: ReadonlySet<string> = new Set(['opencode'])
+export const FORK_ACTION_HARNESSES: ReadonlySet<string> = new Set(['opencode', 'hermes'])

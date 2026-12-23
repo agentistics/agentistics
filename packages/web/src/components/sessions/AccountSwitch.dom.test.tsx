@@ -68,11 +68,26 @@ describe('lib/accountSwitch', () => {
     expect(lib.showLimitNotice({ ...limited, supported: false })).toBe(false)
     expect(lib.canSwitch({ ...limited, limit: null })).toBe(true)
     expect(lib.canSwitch(null)).toBe(false)
+    expect(lib.canSwitch({ ...limited, supported: false })).toBe(false)
   })
   test('the router pick is the default target; the title names a single option', () => {
     expect(lib.defaultTarget(limited.options)).toBe('acc_b')
     expect(lib.noticeTitle({ ...limited, options: [limited.options[1]!] }, true)).toBe('Esta conta bateu o limite — continuar na c@x.com?')
     expect(lib.noticeTitle(limited, false)).toBe('This account hit its limit — continue on another account?')
+  })
+})
+
+describe('single-account harness metrics', () => {
+  test('Hermes keeps the metrics content without offering an account switch', async () => {
+    getBody = { ok: true, supported: false, options: [], limit: null }
+    const { host, root } = await mount(createElement(mod.AccountSwitchInline, {
+      sessionId: 'hermes-single-account', lang: 'pt', onSwitched: () => {},
+      children: createElement('span', null, 'Session metrics'),
+    }))
+    expect(host.textContent).toContain('Session metrics')
+    expect(host.querySelector('[data-account-switch-open]')).toBeNull()
+    await act(async () => { root.unmount() })
+    host.remove()
   })
 })
 
