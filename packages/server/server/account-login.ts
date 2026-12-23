@@ -9,6 +9,7 @@ import { isSessionGoneError, SHELL_SOCKET } from './sessions/tmux-cli'
 import { findHarnessBinary, harnessSearchPath } from './sessions/user-path'
 import { AGENTISTICS_DATA_DIR } from './config'
 import { defaultClaudeConfigDir } from './default-claude-root'
+import { SERVICES, type Services } from './runtime-profile'
 import { claudeProbeNote } from './claude-probe'
 
 export type LoginKind = 'paste' | 'device'
@@ -363,7 +364,9 @@ async function makeLoginEnvironment(root: string, extra: Record<string, string> 
   if (process.env.VOLTA_HOME && !env.VOLTA_HOME) env.VOLTA_HOME = process.env.VOLTA_HOME
   return { bin, env }
 }
-async function tmux(args: string[], input?: string, missingOkay = false) {
+export async function tmux(args: string[], input?: string, missingOkay = false, services: Pick<Services, 'terminals'> = SERVICES) {
+  // The edge runtime starts no terminal multiplexer, login included.
+  if (!services.terminals) throw new LoginFailure('login_failed')
   const child = Bun.spawn(['tmux', '-L', SHELL_SOCKET, ...args], { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' })
   if (input !== undefined) child.stdin.write(input)
   child.stdin.end()
@@ -382,7 +385,13 @@ function probeConfigDir(root: string | null): string | undefined {
  * macOS keychain visibility is tied to that process/session boundary, so a direct child of the
  * LaunchAgent is not an equivalent probe. Output stays in memory and is never logged.
  */
-export async function runClaudeInLoginContext(root: string | null, argv: string[]): Promise<{ stdout: string; code: number }> {
+export async function runClaudeInLoginContext(
+  root: string | null,
+  argv: string[],
+  services: Pick<Services, 'terminals'> = SERVICES,
+): Promise<{ stdout: string; code: number }> {
+  // Edge: no tmux and no direct Claude child either (127 = "cannot run here", as for a missing binary).
+  if (!services.terminals) return { stdout: '', code: 127 }
   const executable = await resolveExecutable(argv[0]!)
   if (!executable) return { stdout: '', code: 127 }
   const name = `account-probe-${randomBytes(6).toString('hex')}`

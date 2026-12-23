@@ -25,7 +25,7 @@ import { normalizeHandoffConfig, handoffCut } from '@agentistics/core'
 import { bounded } from './bounded'
 import { sessionActionError } from './action-error'
 import { PROMPT_ACK_MS, withDeadline } from './prompt-deadline'
-import type { CanonicalMode, HarnessId, ProjectKind } from '@agentistics/core'
+import type { CanonicalMode, HarnessId, KillEndReason, ProjectKind } from '@agentistics/core'
 import type { StartHost } from '../cli-start'
 import type { CliLang } from '../cli-lang'
 import { recordPrompt } from './pending-prompts'
@@ -70,6 +70,7 @@ import type { SessionSnapshot } from './sessions-host'
 import type { ManagedSession } from './types'
 import { computeHandoffWhy, findHandoffFile, HANDOFF_RAMP_CALLS, hintCandidates, isLeaderRow, sendHandoffHints, type HandoffHintRow } from './handoff-hint'
 import { startFailureSentence } from './account-switch'
+import { harnessOutOfScope, type RuntimeProfile, type Services } from '../runtime-profile'
 import { provisionMark, withProvisionTrace } from './provision-trace'
 
 // The REQUEST shape lives in the leaf `fleet-row.ts` so `index.ts` can name it without naming
@@ -762,16 +763,23 @@ export interface PromptOrigin { from?: string; kind?: string }
  * page was shown. A row whose reopen target cannot be resolved is refused by name rather than
  * spawning a session against a guess.
  */
+/**
+ * `sent` is who typed the prompt and as what, for the last-message record. A SERVER-side argument on purpose: it is
+ * never read from the request body, so a browser cannot call its own message a notice.
+ */
+export function runFleetAction(lang: CliLang, req: FleetActionRequest & { action: Exclude<FleetActionRequest['action'], 'kill'> }, sent?: PromptOrigin, access?: { localShell?: boolean }): Promise<FleetActionResponse>
+/** Anything that may be a `kill` states WHY the session ends — said by the SERVER's caller, never read from the request body. */
+export function runFleetAction(lang: CliLang, req: FleetActionRequest, endReason: KillEndReason, access?: { localShell?: boolean }): Promise<FleetActionResponse>
 export async function runFleetAction(
   lang: CliLang,
   req: FleetActionRequest,
-  /**
-   * Who typed the prompt and as what, for the last-message record. A SERVER-side argument on purpose: it is never read
-   * from the request body, so a browser cannot call its own message a notice.
-   */
-  sent: PromptOrigin = {},
+  endReasonOrSent?: KillEndReason | PromptOrigin,
+  /** The request's host powers, from the SERVER's exposure — never from the body. Without localShell only structured transports start. */
   access: { localShell?: boolean } = {},
 ): Promise<FleetActionResponse> {
+  // A kill's reason is a string; a prompt's origin is an object. The overloads keep each to its own verb.
+  const endReason = typeof endReasonOrSent === 'string' ? endReasonOrSent : undefined
+  const sent = typeof endReasonOrSent === 'object' && endReasonOrSent !== null ? endReasonOrSent : {}
   try {
     const ownerComposer = req.messageId && (await import('../flows/owner-message')).isOwnerComposerRequest(req)
     const out = req.action === 'prompt' && req.messageId && ownerComposer && !sent.from && !req.handoff && !req.packAnswer
@@ -783,8 +791,8 @@ export async function runFleetAction(
           return promptEligibility({ external: isExternalRowId(req.id), explicit, row, running: sessionRunning,
             conversationId: row ? conversationOfRow(row) : '' })
         },
-        () => runFleetActionOnce(lang, req, sent, access, true))
-      : await runFleetActionOnce(lang, req, sent, access)
+        () => runFleetActionOnce(lang, req, endReason, sent, access, true))
+      : await runFleetActionOnce(lang, req, endReason, sent, access)
     if (!out || typeof out.ok !== 'boolean') throw new Error('Session action returned no result')
     // Every verb that worked changed something a row shows (a state, a label, a dialog that closed).
     if (out.ok) kickFleet(req.id)
@@ -814,7 +822,8 @@ export async function drainPromptOutbox(localShell: boolean): Promise<void> {
   try {
     const work = Promise.allSettled(promptOutbox.queued().map(async entry => {
       if ((await readPreferences()).chatEnabled === false || (entry.localShell && !localShell)) return
-      await runFleetAction(entry.lang, entry.request!, {}, { localShell: entry.localShell && localShell })
+      // The outbox stores only prompts (`promptOutbox.submit` rebuilds every request as one), never a kill.
+      await runFleetAction(entry.lang, entry.request! as FleetActionRequest & { action: Exclude<FleetActionRequest['action'], 'kill'> }, {}, { localShell: entry.localShell && localShell })
     }))
     // A hung pane must not hold every other row's recovery pass. Active IDs still join the same job.
     await withDeadline(work, 5000, () => {})
@@ -824,6 +833,7 @@ export async function drainPromptOutbox(localShell: boolean): Promise<void> {
 async function runFleetActionOnce(
   lang: CliLang,
   req: FleetActionRequest,
+  endReason: KillEndReason | undefined,
   origin: PromptOrigin,
   access: { localShell?: boolean },
   sameSessionOnly = false,
@@ -1014,7 +1024,9 @@ async function runFleetActionOnce(
         return { ok, message: ok ? cliStrings(lang).sessKilled(name) : cliStrings(lang).sessKillUnconfirmed(name) }
       }
       if (!host.killSession) return { ok: false, message: s.sessionsNoHost }
-      return await host.killSession(req.id, req.force === true, access)
+      // The overloads make a reason mandatory; this only answers a caller that lied to them.
+      if (!endReason) throw new Error('a kill must say why the session ends')
+      return await host.killSession(req.id, req.force === true, endReason, access)
     // Only a NATIVE session has a store to archive or delete from (`native-fleet.ts`); any other id is
     // refused in words rather than reaching a host verb that does not exist.
     case 'archive':
@@ -1600,7 +1612,9 @@ export interface FleetSpawnResponse {
    * `force: true`) without composing its own sentence. `index.ts` answers this shape with HTTP 409.
    * See `spawn-admission.ts`'s `AdmissionRefusalBody`.
    */
-  code?: 'memory_budget' | SpawnAccountRefusal
+  code?: 'memory_budget' | 'harness_out_of_scope' | SpawnAccountRefusal
+  /** Set with `code: 'harness_out_of_scope'`: the harness that was asked for. */
+  harness?: string
   refusal?: AdmissionRefusal
   /**
    * `ok: true` and this is set exactly when the request carried `force: true` and the budget had, in
@@ -1637,7 +1651,7 @@ export async function runFleetSpawn(
   lang: CliLang,
   body: FleetSpawnBody,
   /** In-process only (never read from a request body): engine-api 1.31 — the OWNER's own session an engine opens, see `SpawnSessionRequest.ownerSession`. */
-  extra?: { ownerSession?: SpawnSessionRequest['ownerSession']; localShell?: boolean },
+  extra?: { ownerSession?: SpawnSessionRequest['ownerSession']; localShell?: boolean; services?: Services; profile?: RuntimeProfile },
 ): Promise<FleetSpawnResponse> {
   // SESSAO.PROVISIONAMENTO-VISIVEL — every browser spawn is timed step by step (`provision-trace.ts`).
   return withProvisionTrace(
@@ -1650,9 +1664,20 @@ export async function runFleetSpawn(
 async function runFleetSpawnTraced(
   lang: CliLang,
   body: FleetSpawnBody,
-  extra?: { ownerSession?: SpawnSessionRequest['ownerSession']; localShell?: boolean },
+  extra?: { ownerSession?: SpawnSessionRequest['ownerSession']; localShell?: boolean; services?: Services; profile?: RuntimeProfile },
 ): Promise<FleetSpawnResponse> {
   const s = controlStrings(lang)
+  // E-PUB-1: the runtime's harness list gates EVERY start (`/api/fleet/new`, Nay, a hand-off), at the
+  // one function they all pass through — the route checks it too, this is the layer that cannot be skipped.
+  if (harnessOutOfScope(body.harness, extra?.services, extra?.profile)) {
+    const asked = typeof body.harness === 'string' ? body.harness : ''
+    return {
+      ok: false, code: 'harness_out_of_scope', harness: asked,
+      message: lang === 'pt'
+        ? `Este servidor não inicia o assistente "${asked}": só os do seu perfil de execução.`
+        : `This server does not start the "${asked}" assistant: only the ones its runtime profile serves.`,
+    }
+  }
   const host = await hostFor(lang)
   if (!host.spawnSession || !host.startableHarnesses) return { ok: false, message: s.sessionsNoHost }
 

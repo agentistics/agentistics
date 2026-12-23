@@ -45,6 +45,7 @@ import { decodeProjectDir } from './git'
 import { getEnabledAdapters } from './adapters/types'
 import { handleSession } from './session-info'
 import { routeCapability, capabilityDenied, fleetActNeeds } from './capability-guard'
+import { routeServiceDenied, serviceForRoute, harnessOutOfScope } from './runtime-profile'
 import { RESERVED_PREFIXES } from '@agentistics/engine-api'
 import { startEngineBook } from './engine/start-book'
 import { disposeEngine,reservedPrefixMiss, engine, engineStatus, loadEngine } from './engine/load'
@@ -276,6 +277,8 @@ void import('./mem-log').then(m => m.startMemLog())
   void Promise.all([import('./clean/clean-suggest'), import('./cli-lang')])
     .then(async ([m, l]) => m.startCleanSuggestions(AGENTISTICS_DATA_DIR, await l.resolveLang()))
     .catch(() => {})
+  // DISCO.WORKTREES: warn the person and the live leaders when the worktrees' volume is nearly full.
+  void import('./clean/clean-suggest').then(m => m.startDiskCeilingWatch()).catch(() => {})
 }
 void setupFileWatcher()
 // PLAN.LIMITS: wire the notices and the SSE signal, then read the newest records once.
@@ -310,6 +313,7 @@ maybeSpawnWatcher()
 // the first request that happens to reach a reserved prefix. `loadEngine` never throws.
 // DSL.TIPO-SESSAO: temp files of the role document left by a process killed mid-write (older than 1 h).
 void import('./sessions/session-roles').then(m => m.cleanStaleRoleTmps(AGENTISTICS_DATA_DIR)).catch(() => {})
+void import('./durable-file').then(async m => { const { TASKS_FILE, MANAGED_SESSIONS_FILE } = await import('./config'); const { dirname } = await import('node:path'); for (const d of new Set([AGENTISTICS_DATA_DIR, dirname(TASKS_FILE), dirname(MANAGED_SESSIONS_FILE)])) await m.sweepStaleDurableTmps(d) }).catch(() => {})
 void loadEngine().then(st => {
   if (st.present) console.log(`[engine] ${st.manifest.name} ${st.manifest.version} (api ${st.manifest.apiVersion})`)
   // Event-triggered flows (DSL.GATILHOS): their timers run in the SERVER process only, never in a CLI
@@ -640,6 +644,20 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     // whenever the exposure profile revokes the capability (see exposure.ts). Checked
     // BEFORE every route handler on purpose.
     // ---------------------------------------------------------------------------
+    // Runtime-profile guard (E-PUB-1): a route that would start a service this runtime does not run
+    // (browser, terminals, other assistants, STT, housekeeping, update) answers 403 `service_disabled`,
+    // BEFORE the capability check so the refusal names the service. It covers the WebSocket
+    // handshakes too, which are upgraded further down. `full` runs every service: a no-op there.
+    {
+      const off = routeServiceDenied(url.pathname, req.method)
+      if (off) {
+        void writeAudit({ action: 'capability.denied', ip: clientIp, meta: { path: url.pathname, kind: 'service', service: serviceForRoute(url.pathname, req.method), reason: 'service_disabled' } })
+        return new Response(off.body, {
+          status: off.status,
+          headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+        })
+      }
+    }
     {
       const needed = routeCapability(url.pathname, req.method)
       if (needed) {
@@ -833,6 +851,9 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
         // is never a reason to create or wake the hub — see `hardware-sessions.ts`.
         const { processSessionHub } = await import('./sessions/session-hub')
         const snapshot = await getHardwareSnapshot(serverProcStatsMap, () => processSessionHub()?.last())
+        // Machine health guard (G1, observe only): the governor's last state, or one sample read now.
+        const { healthForApi } = await import('./resources/governor-daemon')
+        snapshot.health = await healthForApi().catch(() => undefined)
         return new Response(JSON.stringify(snapshot), {
           status: 200,
           headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
@@ -967,6 +988,12 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
       try {
         const result = await cleanPlanResponse()
         return json(result)
+      } catch (err) { return json({ error: String(err) }, 500) }
+    }
+    if (url.pathname === '/api/clean/disk' && req.method === 'GET') {
+      try {
+        const [{ diskStatus }, { diskDeps }] = await Promise.all([import('./clean/disk-watch'), import('./clean/clean-suggest')])
+        return json(await diskStatus(diskDeps))
       } catch (err) { return json({ error: String(err) }, 500) }
     }
     if (url.pathname === '/api/clean/scan' && req.method === 'GET') return json(cleanScanState())
@@ -3427,7 +3454,8 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
             }
           }
         }
-        const out = await runFleetAction(fleetLang(url.searchParams.get('lang')), body.value, {}, { localShell: CAPS.localShell })
+        // A `kill` that arrives here is the person's (or a leader's) own end of the session.
+        const out = await runFleetAction(fleetLang(url.searchParams.get('lang')), body.value, 'final', { localShell: CAPS.localShell })
         // An account refusal (reopen, group reopen, external continuation) keeps its status.
         const { spawnAccountStatus } = await import('./sessions/spawn-account')
         return new Response(JSON.stringify(out), {
@@ -3614,6 +3642,11 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
         const out = await startNaySession(fleetLang(url.searchParams.get('lang')), defaultNayDeps(PORT), {
           harness: body?.harness, model: body?.model, effort: body?.effort,
         }, { callerVerified, localShell: CAPS.localShell })
+        if (out.code === 'harness_out_of_scope') {
+          const refused = harnessOutOfScope(out.harness ?? '')!
+          void writeAudit({ action: 'capability.denied', ip: clientIp, meta: { path: url.pathname, kind: 'harness', harness: out.harness ?? '', reason: 'harness_out_of_scope' } })
+          return new Response(refused.body, { status: refused.status, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } })
+        }
         return new Response(JSON.stringify(out), {
           status: out.code === 'memory_budget' ? 409 : out.code ? spawnAccountStatus(out.code) : 200,
           headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
@@ -3651,6 +3684,10 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
         // `parentVerified` is the SERVER's statement, never the wire's: overwrite whatever arrived, then set
         // it only when the body's `session` proof is valid and names the `parent` it claims.
         const spawnBody = body.value as FleetSpawnBody & { session?: { id?: unknown; token?: unknown } }
+        // E-PUB-1: the runtime's harness list, before any other work (the edge serves hermes only).
+        const outOfScope = harnessOutOfScope(spawnBody.harness)
+        if (outOfScope) void writeAudit({ action: 'capability.denied', ip: clientIp, meta: { path: url.pathname, kind: 'harness', harness: String(spawnBody.harness ?? ''), reason: 'harness_out_of_scope' } })
+        if (outOfScope) return new Response(outOfScope.body, { status: outOfScope.status, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } })
         const { markParentVerified, markCallerVerified } = await import('./sessions/session-roles')
         const { verifySessionIdentity } = await import('./sessions/session-identity')
         delete spawnBody.bookPassage // only the book host states a passage, never the wire
@@ -3662,6 +3699,11 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
         // `planFleetSpawn` refusal answers with (an unknown harness, a relative path, …) — 409
         // Conflict, because the request is well-formed and refused only by the state of the machine
         // right now, which a retry with `force: true` or fewer sessions can resolve.
+        if (out.code === 'harness_out_of_scope') {
+          const refused = harnessOutOfScope(out.harness ?? '')!
+          void writeAudit({ action: 'capability.denied', ip: clientIp, meta: { path: url.pathname, kind: 'harness', harness: out.harness ?? '', reason: 'harness_out_of_scope' } })
+          return new Response(refused.body, { status: refused.status, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } })
+        }
         return new Response(JSON.stringify(out), {
           status: out.code === 'memory_budget' ? 409 : out.code ? spawnAccountStatus(out.code) : 200,
           headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
@@ -5221,6 +5263,8 @@ void import('./server-ports').then(m => m.recordServerPorts(AGENTISTICS_DATA_DIR
         dataDir: AGENTISTICS_DATA_DIR,
         routes,
         guard: pathname => {
+          const off = routeServiceDenied(pathname)
+          if (off) return off
           const needed = routeCapability(pathname)
           const denied = needed ? capabilityDenied(needed) : null
           return denied
