@@ -11,7 +11,7 @@
  */
 
 /** The levels seen across the CLIs, weakest first. Anything else keeps the order it arrived in. */
-const KNOWN = ['minimal', 'low', 'medium', 'standard', 'high', 'max', 'maximum', 'ultra'] as const
+const KNOWN = ['minimal', 'low', 'medium', 'standard', 'high', 'xhigh', 'max', 'maximum', 'ultra'] as const
 
 /** Weakest → strongest, then anything unrecognised in the order the harness gave it. */
 export function orderEfforts(efforts: readonly string[]): string[] {

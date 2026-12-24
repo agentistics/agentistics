@@ -8,8 +8,6 @@
  * the modal on the same answers. Closing or starting clears everything, so a finished wizard never
  * comes back. In memory only: a reload is a fresh wizard.
  */
-import type { StepId } from './wizardSteps'
-
 export interface WizardSnapshot {
   harnessId: string
   nativeProvider: string
@@ -21,7 +19,6 @@ export interface WizardSnapshot {
   prompt: string
   label: string
   attachments: { name: string; path: string }[]
-  step: StepId
   dirty: boolean
 }
 

@@ -20,6 +20,12 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.270.0': {
+    features: [
+      { pt: 'Nova sessão em uma tela só: escreva o pedido, confira assistente, modelo, permissões, pasta e tarefa numa linha e comece. O título sai da mensagem, a folga do plano aparece em cada conta e Enter inicia.', en: 'New session on a single screen: write the request, check assistant, model, permissions, folder and task on one line and start. The title comes from the message, plan headroom shows on each account and Enter starts.' },
+    ],
+    fixes: [],
+  },
   '2.269.0': {
     features: [
       { pt: 'Visão geral: o card de tokens mostra, de brincadeira, quanto isso daria em água, árvores e energia.', en: 'Overview: the tokens card playfully shows what that adds up to in water, trees and energy.' },
