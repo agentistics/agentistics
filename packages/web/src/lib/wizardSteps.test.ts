@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import {
-  STEP_ORDER, clearForHarness, modelDisplay, nextStep, prevStep, stepReady, toWizardHarness,
+  clearForHarness, modelDisplay, newSessionReady, toWizardHarness,
   unsetAnswer, unsetText, visibleQuestions, type HarnessAnswer, type WizardDraft,
 } from './wizardSteps'
 
@@ -14,45 +14,36 @@ const empty: WizardDraft = {
   harness: '', cwd: '', task: '', model: '', effort: '', prompt: '', label: '', attachments: [],
 }
 
-describe('STEP_ORDER', () => {
-  it('is assistant, where, message, review', () => {
-    expect(STEP_ORDER).toEqual(['assistant', 'where', 'message', 'review'])
-  })
-})
-
-describe('stepReady', () => {
-  it('blocks step 1 until an assistant is chosen, and says what is missing', () => {
-    const out = stepReady('assistant', empty, null)
+describe('newSessionReady', () => {
+  const ok = { ...empty, harness: 'claude', cwd: '/home/u/p' }
+  it('blocks until an assistant is chosen, and says what is missing', () => {
+    const out = newSessionReady({ ...empty, cwd: '/home/u/p' }, null)
     expect(out.ok).toBe(false)
     expect(out.missing).toBe('assistant')
   })
-  it('still blocks step 1 once an assistant is chosen but no title is written', () => {
-    const out = stepReady('assistant', { ...empty, harness: 'claude' }, claude)
+  it('blocks an assistant that is not installed', () => {
+    const out = newSessionReady(ok, { ...claude, installed: false })
     expect(out.ok).toBe(false)
-    expect(out.missing).toBe('title')
+    expect(out.missing).toBe('assistant')
   })
-  it('accepts step 1 with an assistant and a title — model and effort stay optional', () => {
-    expect(stepReady('assistant', { ...empty, harness: 'claude', label: 'Wizard polish' }, claude).ok).toBe(true)
-  })
-  it('does not accept whitespace as a title', () => {
-    const out = stepReady('assistant', { ...empty, harness: 'claude', label: '   ' }, claude)
+  it('blocks until a folder is chosen', () => {
+    const out = newSessionReady({ ...ok, cwd: '' }, claude)
     expect(out.ok).toBe(false)
-    expect(out.missing).toBe('title')
+    expect(out.missing).toBe('cwd')
   })
-  it('asks for the assistant BEFORE the title — one sentence at a time', () => {
-    expect(stepReady('assistant', { ...empty, label: 'Wizard polish' }, null).missing).toBe('assistant')
+  it('NEVER blocks on the title — it comes from the message, or from assistant · folder', () => {
+    expect(newSessionReady({ ...ok, label: '' }, claude).ok).toBe(true)
+    expect(newSessionReady({ ...ok, label: '   ', prompt: '' }, claude).ok).toBe(true)
   })
-  it('blocks step 2 until a directory is chosen', () => {
-    expect(stepReady('where', { ...empty, harness: 'claude', label: 'n' }, claude).ok).toBe(false)
-    expect(stepReady('where', { ...empty, harness: 'claude', label: 'n', cwd: '/home/u/p' }, claude).ok).toBe(true)
+  it('never blocks on the message, the model or the effort', () => {
+    expect(newSessionReady({ ...ok, prompt: '', model: '', effort: '' }, claude).ok).toBe(true)
   })
-  it('never blocks step 3 — the first message is optional', () => {
-    expect(stepReady('message', { ...empty, harness: 'claude', label: 'n', cwd: '/home/u/p' }, claude).ok).toBe(true)
+  it('blocks a missing model only where the assistant requires one', () => {
+    expect(newSessionReady(ok, { ...claude, modelRequired: true }).missing).toBe('model')
+    expect(newSessionReady({ ...ok, model: 'opus' }, { ...claude, modelRequired: true }).ok).toBe(true)
   })
-  it('accepts review only when every earlier step does', () => {
-    expect(stepReady('review', { ...empty, harness: 'claude', label: 'n' }, claude).ok).toBe(false)
-    expect(stepReady('review', { ...empty, harness: 'claude', cwd: '/home/u/p' }, claude).missing).toBe('title')
-    expect(stepReady('review', { ...empty, harness: 'claude', label: 'n', cwd: '/home/u/p' }, claude).ok).toBe(true)
+  it('asks for the assistant before the folder — one sentence at a time', () => {
+    expect(newSessionReady({ ...empty }, null).missing).toBe('assistant')
   })
 })
 
@@ -110,15 +101,6 @@ describe('unsetAnswer', () => {
   it('treats a blank as absent — an empty field is nobody naming a default', () => {
     expect(unsetAnswer('')).toEqual({ known: false })
     expect(unsetAnswer('   ')).toEqual({ known: false })
-  })
-})
-
-describe('navigation', () => {
-  it('walks forward and back without falling off either end', () => {
-    expect(nextStep('assistant')).toBe('where')
-    expect(nextStep('review')).toBe('review')
-    expect(prevStep('assistant')).toBe('assistant')
-    expect(prevStep('review')).toBe('message')
   })
 })
 

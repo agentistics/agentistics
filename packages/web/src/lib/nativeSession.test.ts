@@ -16,7 +16,7 @@ import {
   withNativeHarness,
 } from './nativeSession'
 import { isNativeSessionId } from './sessionRoute'
-import { stepReady, toWizardHarness, type WizardDraft } from './wizardSteps'
+import { newSessionReady, toWizardHarness, type WizardDraft } from './wizardSteps'
 
 describe('nativeRuntimeFrom — the engine gate (GET /api/engine)', () => {
   test('only a present engine that provides the native runtime, with the experimental flag on, opens it', () => {
@@ -55,8 +55,8 @@ describe('the native harness in the wizard', () => {
     const h = nativeHarnessAnswer([{ id: 'claude-x', label: 'claude-x' }])
     expect(h).toMatchObject({ id: 'agentistics', label: 'Agentistics', supportsModel: true, modelFreeText: true, modelRequired: true, efforts: [] })
     const draft: WizardDraft = { harness: 'agentistics', cwd: '/w', task: '', model: '', effort: '', prompt: '', label: 'T', attachments: [] }
-    expect(stepReady('assistant', draft, toWizardHarness(h))).toEqual({ ok: false, missing: 'model' })
-    expect(stepReady('assistant', { ...draft, model: 'claude-x' }, toWizardHarness(h))).toEqual({ ok: true })
+    expect(newSessionReady({ ...draft, cwd: '/p' }, toWizardHarness(h))).toEqual({ ok: false, missing: 'model' })
+    expect(newSessionReady({ ...draft, cwd: '/p', model: 'claude-x' }, toWizardHarness(h))).toEqual({ ok: true })
   })
 
   test('configuredProviders: only providers with a usable credential (or keyless)', () => {

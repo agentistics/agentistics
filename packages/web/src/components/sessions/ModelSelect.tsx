@@ -32,6 +32,7 @@ import { inputStyle } from './formBits'
 import { typedModelId } from '../../lib/chatModel'
 import { groupModels, trainsOnData } from '../../lib/modelGroups'
 import { Button } from '../../pages/settings/primitives'
+import { ChipButton, ChipMenu } from './ChipMenu'
 
 export interface ModelSelectProps {
   lang: 'pt' | 'en'
@@ -51,9 +52,19 @@ export interface ModelSelectProps {
   defaultModel?: string
   onDefaultChange?: (id: string) => void
   assistantLabel?: string
+  /**
+   * `chip` (the New session control row): a composer-style chip opening the list in a popover (a
+   * sheet on a phone). The ★ default lives in each ROW of that list — the standalone "★ Padrão"
+   * button and its two-line explanation are the field variant's, and are not drawn.
+   */
+  variant?: 'field' | 'chip'
+  fill?: boolean
+  /** Chip variant only: half of the joined model · effort pill. */
+  joined?: boolean
 }
 
-export function ModelSelect({ lang, open, onOpenChange, value, onChange, options, unsetLabel, freeText, ariaLabel, defaultModel, onDefaultChange, assistantLabel }: ModelSelectProps) {
+export function ModelSelect({ lang, open, onOpenChange, value, onChange, options, unsetLabel, freeText, ariaLabel, defaultModel, onDefaultChange, assistantLabel, variant = 'field', fill, joined }: ModelSelectProps) {
+  const chip = variant === 'chip'
   const pt = lang === 'pt'
   const isMobile = useIsMobile()
   const wrapRef = useRef<HTMLDivElement>(null)
@@ -73,7 +84,8 @@ export function ModelSelect({ lang, open, onOpenChange, value, onChange, options
   }, [open, isMobile, onDefaultChange])
 
   useEffect(() => {
-    if (!open) return
+    // The chip's popover is portalled out of `wrapRef`; `ChipMenu` owns outside-click there.
+    if (!open || chip) return
     const onDown = (e: MouseEvent) => {
       if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) onOpenChange(false)
     }
@@ -147,6 +159,60 @@ export function ModelSelect({ lang, open, onOpenChange, value, onChange, options
     </div>
   )
 
+  const listBody = (
+    <>
+      {/* The unset row FIRST, and named — "no model" is a decision the CLI acts on, not a
+          blank. It is also the row the picker opens on, so it may never be hard to find. */}
+      {row('', value === '', unsetLabel, null, () => onChange(''))}
+      <div style={{ height: 1, background: 'var(--border)', margin: '4px 0' }} />
+      {(groups ?? [{ provider: '', options }]).map(g => (
+        <div key={g.provider || '_'} role="group" aria-label={g.provider || undefined}>
+          {groups && g.provider && (
+            <div style={{ padding: '6px 10px 2px', fontSize: 10.5, letterSpacing: 0.4, color: 'var(--text-tertiary)', textTransform: 'uppercase' }}>
+              {g.provider}
+            </div>
+          )}
+          {g.options.map(o => {
+            const shown = modelDisplay(options, o.id)!
+            return row(o.id, findModel(options, value)?.id === o.id, shown.label, shown.id, () => onChange(o.id), trainsOnData(o.id) ? trainsLabel : undefined)
+          })}
+        </div>
+      ))}
+      {freeText && (
+        <TypedModel lang={lang} onPick={id => { onChange(id); onOpenChange(false) }} />
+      )}
+    </>
+  )
+
+  if (chip) {
+    return (
+      <div ref={wrapRef} style={{ minWidth: 0, maxWidth: '100%', ...(fill ? { width: '100%' } : {}) }}>
+        <ChipMenu
+          fill={fill}
+          open={open}
+          onOpenChange={onOpenChange}
+          lang={lang}
+          title={ariaLabel ?? (pt ? 'Modelo' : 'Model')}
+          minWidth={340}
+          trigger={({ open: isOpen, toggle }) => (
+            <ChipButton
+              open={isOpen}
+              joined={joined}
+              onClick={toggle}
+              aria-label={ariaLabel ?? (pt ? 'Modelo' : 'Model')}
+              style={{ fontWeight: chosen ? 650 : 500, color: chosen ? 'var(--text-primary)' : 'var(--text-tertiary)' }}
+            >
+              <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{chosen ? chosen.label : unsetLabel}</span>
+              {starred && <span style={{ fontSize: 10, fontWeight: 500, color: 'var(--anthropic-orange-light)' }}>{pt ? 'padrão' : 'default'}</span>}
+            </ChipButton>
+          )}
+        >
+          <div role="listbox" aria-label={ariaLabel ?? (pt ? 'Modelo' : 'Model')}>{listBody}</div>
+        </ChipMenu>
+      </div>
+    )
+  }
+
   return (
     <div ref={wrapRef}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, position: 'relative' }}>
@@ -188,26 +254,7 @@ export function ModelSelect({ lang, open, onOpenChange, value, onChange, options
             boxSizing: 'border-box', padding: 6,
           }}
         >
-          {/* The unset row FIRST, and named — "no model" is a decision the CLI acts on, not a
-              blank. It is also the row the picker opens on, so it may never be hard to find. */}
-          {row('', value === '', unsetLabel, null, () => onChange(''))}
-          <div style={{ height: 1, background: 'var(--border)', margin: '4px 0' }} />
-          {(groups ?? [{ provider: '', options }]).map(g => (
-            <div key={g.provider || '_'} role="group" aria-label={g.provider || undefined}>
-              {groups && g.provider && (
-                <div style={{ padding: '6px 10px 2px', fontSize: 10.5, letterSpacing: 0.4, color: 'var(--text-tertiary)', textTransform: 'uppercase' }}>
-                  {g.provider}
-                </div>
-              )}
-              {g.options.map(o => {
-                const shown = modelDisplay(options, o.id)!
-                return row(o.id, findModel(options, value)?.id === o.id, shown.label, shown.id, () => onChange(o.id), trainsOnData(o.id) ? trainsLabel : undefined)
-              })}
-            </div>
-          ))}
-          {freeText && (
-            <TypedModel lang={lang} onPick={id => { onChange(id); onOpenChange(false) }} />
-          )}
+          {listBody}
         </div>
       )}
       </div>

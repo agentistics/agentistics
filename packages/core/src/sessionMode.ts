@@ -30,16 +30,16 @@ export function isCanonicalMode(v: unknown): v is CanonicalMode {
 /** The words for each canonical mode, EN + PT: the field's option, its one-line hint. */
 export const CANONICAL_MODE_TEXT: Record<CanonicalMode, { en: { label: string; hint: string }; pt: { label: string; hint: string } }> = {
   default: {
-    en: { label: "Harness's default", hint: 'Whatever this harness is configured to do — usually it asks before acting.' },
-    pt: { label: 'Padrão do harness', hint: 'O que a configuração deste harness disser — em geral ele pede antes de agir.' },
+    en: { label: 'Asks first', hint: "Whatever this assistant is configured to do — usually it asks before acting." },
+    pt: { label: 'Pergunta antes', hint: 'O que a configuração deste assistente disser — em geral ele pede antes de agir.' },
   },
   'accept-edits': {
-    en: { label: 'Accept edits', hint: 'Edits files without asking; commands still ask.' },
-    pt: { label: 'Aceitar edições', hint: 'Edita arquivos sem pedir; comandos ainda pedem.' },
+    en: { label: 'Edits without asking', hint: 'Edits files without asking; commands still ask.' },
+    pt: { label: 'Edita sem pedir', hint: 'Edita arquivos sem pedir; comandos ainda pedem.' },
   },
   plan: {
-    en: { label: 'Plan', hint: 'Reads and plans only — changes nothing until you say so.' },
-    pt: { label: 'Plano', hint: 'Só lê e planeja — não altera nada até você mandar.' },
+    en: { label: 'Plan only', hint: 'Reads and plans only — changes nothing until you say so.' },
+    pt: { label: 'Só planeja', hint: 'Só lê e planeja — não altera nada até você mandar.' },
   },
   'no-questions': {
     en: { label: 'No questions', hint: 'Runs everything without asking.' },

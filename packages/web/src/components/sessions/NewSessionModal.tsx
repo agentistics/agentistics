@@ -1,21 +1,27 @@
 import { fleetLiveRows, fleetLiveUrl } from '../../lib/fleetLiveGet'
+import { overlayPadding } from '../../lib/mobileOverlay'
 import { AgentisticsLoader } from '../../components/AgentisticsLoader'
 /**
- * NewSessionModal — starting a session from the dashboard, as a FOUR-STEP WIZARD.
+ * NewSessionModal — starting a session from the dashboard, on ONE SCREEN (NOVA-SESSAO, option A).
  *
- * It was one long scrolling form. Four questions in a column is a form; a form that starts a real
- * assistant, in a real directory, spending real money, is a DECISION — and a decision is walked
- * through and then reviewed. The last step shows every answer together, because that is the only
- * moment somebody catches "wrong folder" before it costs them a session.
+ * It was a four-step wizard (assistant, where, message, review) and the commonest start — same
+ * assistant, same folder, write the request — cost three "Continue" presses before the message could
+ * even be typed. It now opens like the chat composer: the MESSAGE first (attachments and dictation
+ * included), then one row of chips that arrive already chosen — assistant, model · effort,
+ * permissions, folder, task — then "More options" (closed) and a footer that says whether it is
+ * ready. Enter starts, Shift+Enter breaks the line (a phone breaks the line on Enter, like the chat).
  *
- * What may ADVANCE is not decided here: `wizardSteps.ts` owns it, so "can I continue" and "what is
- * missing" are answerable without a DOM. A wizard whose gating lives in JSX is a wizard nothing can
- * check, and this one gates the most powerful act the server performs.
+ * What may START is not decided here: `wizardSteps.ts`'s `newSessionReady` owns it (an assistant that
+ * is installed, and a folder), so "can I start" and "what is missing" are answerable without a DOM.
+ * THE TITLE NEVER BLOCKS: it is derived from the message (`sessionTitle.ts`) and edited on the
+ * header's pencil.
  *
- * It asks the FULL path the terminal wizard asks — assistant, where, task, model, effort, first
- * message, title — not a reduced form. What the web adds is that each answer is SHOWN rather than
- * spelled: a mark per assistant, a repository distinguished from a plain folder, and effort as a
- * coloured scale.
+ * It still asks the FULL path the terminal wizard asks — assistant, where, task, model, effort,
+ * permissions, first message. What the web adds is that each answer is SHOWN rather than spelled: a
+ * mark per assistant with its plan's room, and effort and permissions in plain words.
+ *
+ * Not here yet (later pieces of the same redesign, no dead buttons meanwhile): "Start like" recents
+ * and saved templates, the full More-options set, the queue offered before starting, the Docker line.
  *
  * TWO RULES CARRIED OVER FROM THE TERMINAL WIZARD, both load-bearing:
  *
@@ -29,13 +35,22 @@ import { AgentisticsLoader } from '../../components/AgentisticsLoader'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { unlockIfLocked } from '../vault/VaultUnlockHost'
-import { ChevronDown, ChevronLeft, ChevronRight, Check, ClipboardList, Lock, Paperclip, X } from 'lucide-react'
+import { AlertTriangle, ChevronDown, ChevronRight, ClipboardList, Folder, Lock, Pencil, Play, X } from 'lucide-react'
 import { attachmentRoom, MAX_ATTACHMENTS, planPaste } from '../../lib/pastePlan'
 import { Field, Muted, inputStyle } from './formBits'
-import { ModePicker, NoQuestionsWarning } from './ModePicker'
+import { ModePicker } from './ModePicker'
 import { PillPicker } from './PillPicker'
 import { CANONICAL_MODE_TEXT, findModel, surfaceHarnesses, type CanonicalMode } from '@agentistics/core'
 import { HarnessPicker, withMissingHarnesses } from './HarnessPicker'
+import { ChipButton, ChipMenu } from './ChipMenu'
+import { AssistantChip, EffortChip, ModeChip } from './NewSessionChips'
+import { ComposerAttachButton, ComposerAttachments, ComposerMicButton, ComposerShell, ComposerToolbar, composerFieldStyle, fitComposerField } from '../chat/ComposerShell'
+import { attachmentUrl } from '../../lib/attachmentUrl'
+import { AttachmentLightbox } from './AttachmentLightbox'
+import { appendDictation } from '../../lib/dictation'
+import { isImageAttachment } from '../../lib/messageAttachments'
+import { useDictation } from '../../lib/useDictation'
+import { derivedTitle, effectiveTitle, folderName } from '../../lib/sessionTitle'
 import { HarnessInstallDialog } from '../HarnessInstallDialog'
 import { isProviderHarness } from '../../lib/accountSignIn'
 import ConnectProviderFor from '../../pages/settings/harnessProviders/ConnectProviderFor'
@@ -51,7 +66,6 @@ import { OPENCODE_HARNESS_ID, firstModelOf, opencodeAccounts, withOpencodeAccoun
 import { CREATE_URL, NATIVE_HARNESS_ID, createBody, filingSentence, messagesUrl, refusalSentence, withNativeHarness } from '../../lib/nativeSession'
 import { useIsMobile } from '../../hooks/useIsMobile'
 import { clearWizard, orphanWizard, readWizardSnapshot, saveWizardSnapshot } from '../../lib/newSessionWizardStore'
-import { HarnessMark } from './HarnessMark'
 import { readLastChoice, rememberLastChoice, usableLastChoice } from '../../lib/lastSessionChoice'
 import { offeredDefaultModel, setDefaultModel, useDefaultModels } from '../../lib/defaultModels'
 import { TaskPicker } from '../tasks/TaskPicker'
@@ -65,15 +79,14 @@ import { Button, ConfirmModal, DialogActions } from '../../pages/settings/primit
 import { forceOfferOf, forcedNote } from '../../lib/spawnAdmission'
 import { pushNotification } from '../../lib/notifications'
 import { setSessionRole, type SessionRole } from '../../lib/sessionRoles'
-import { usePlanLimits } from '../../lib/planLimits'
+import { accountDisplayName, limitTone, usePlanLimits } from '../../lib/planLimits'
 import { useChatHarnesses } from '../../hooks/useChatHarnesses'
 import { useAway } from '../../lib/awayMode'
-import { PlanLimitBars } from '../PlanLimitMeter'
 import { useEscapeOwner } from '../../lib/overlayStack'
 import { cloudLaunched } from '../../lib/cloudLaunch'
 import {
-  STEP_ORDER, modelDisplay, nextStep, prevStep, stepReady, toWizardHarness, unsetText,
-  visibleQuestions, type HarnessAnswer, type MissingAnswer, type StepId, type WizardDraft,
+  modelDisplay, newSessionReady, toWizardHarness, unsetText,
+  visibleQuestions, type HarnessAnswer, type MissingAnswer, type WizardDraft,
   type WizardHarness,
 } from '../../lib/wizardSteps'
 
@@ -217,6 +230,12 @@ export interface NewSessionModalProps {
   initialSubtaskId?: string
 }
 
+/** The one-line form of `NO_QUESTIONS_WARNING` for this screen's notice (the full sentence stays in the chat's confirm). */
+const NO_QUESTIONS_SHORT = {
+  en: 'edits, deletes and runs commands without asking.',
+  pt: 'vai editar, apagar e rodar comandos sem pedir.',
+} as const
+
 export function NewSessionModal({
   lang, onClose: closeProp, onStarted: startedProp, initialTask, initialTaskId, initialSubtaskId, initialPreset,
 }: NewSessionModalProps) {
@@ -292,6 +311,8 @@ export function NewSessionModal({
       if (last.model && !initialPreset?.model) setModel(last.model)
       if (last.effort && !initialPreset?.effort) setEffort(last.effort)
       if (last.mode !== 'default') { setMode(last.mode); setModePicked(true) }
+      // "Same as last" includes the folder; a task opened from the board brings its own context.
+      if (last.cwd && !initialTaskId && !initialTask) setCwd(c => c || last.cwd!)
     }
     setHarness(h => h
       ?? (restored?.harnessId ? harnesses.find(x => x.id === restored.harnessId) ?? null : null)
@@ -401,14 +422,18 @@ export function NewSessionModal({
   const [providerOffer, setProviderOffer] = useState<HpHarness | null>(null)
   const [connecting, setConnecting] = useState(false)
 
-  /** Which question is on screen. The ORDER and the gating are `wizardSteps.ts`'s, not this file's. */
-  const [step, setStep] = useState<StepId>(restored?.step ?? 'assistant')
   /**
-   * The model picker's own open state, held HERE rather than inside it, because the modal owns the
-   * keyboard: `esc` has to close the picker before it closes the wizard, and two listeners racing
-   * for one key is how a dropdown takes the whole dialog down with it.
+   * Which chip's list is open — ONE at a time, held HERE because the modal owns the keyboard: `esc`
+   * has to close an open list before it closes the screen, and two listeners racing for one key is
+   * how a dropdown takes the whole dialog down with it (and the message with it).
    */
-  const [modelOpen, setModelOpen] = useState(false)
+  const [menu, setMenu] = useState<null | 'assistant' | 'model' | 'effort' | 'mode' | 'folder'>(null)
+  const menuOpen = (id: NonNullable<typeof menu>) => menu === id
+  const setMenuOf = (id: NonNullable<typeof menu>) => (open: boolean) => setMenu(open ? id : m => (m === id ? null : m))
+  /** The account of the chosen assistant this session runs on (`''` = let the server's router decide). */
+  const [accountId, setAccountId] = useState('')
+  const [moreOpen, setMoreOpen] = useState(false)
+  const [editingTitle, setEditingTitle] = useState(false)
   /**
    * Files already uploaded to this machine, as `{name, path}`.
    *
@@ -456,8 +481,8 @@ export function NewSessionModal({
 
   useEffect(() => {
     if (!persists) return
-    saveWizardSnapshot({ harnessId: harness?.id ?? '', nativeProvider, cwd, task, subtaskTarget, model, effort, prompt, label, attachments, step, dirty })
-  }, [persists, harness, nativeProvider, cwd, task, subtaskTarget, model, effort, prompt, label, attachments, step, dirty])
+    saveWizardSnapshot({ harnessId: harness?.id ?? '', nativeProvider, cwd, task, subtaskTarget, model, effort, prompt, label, attachments, dirty })
+  }, [persists, harness, nativeProvider, cwd, task, subtaskTarget, model, effort, prompt, label, attachments, dirty])
 
   // The "start anyway" override is a DELIBERATE act on ONE attempt — editing any answer means this
   // is no longer the request the machine refused, so the override is cleared rather than carried
@@ -486,24 +511,35 @@ export function NewSessionModal({
   const modeFromAutonomous = !modePicked && mode === 'default' && (awayOn || awayGlobal.active)
   const effectiveMode: CanonicalMode = modeFromAutonomous && wizardHarness?.modes?.includes('no-questions') ? 'no-questions' : mode
 
-  const ready = stepReady(step, draft, wizardHarness)
-  const canStart = stepReady('review', draft, wizardHarness).ok && !busy
-  const stepIndex = STEP_ORDER.indexOf(step)
+  const ready = newSessionReady(draft, wizardHarness)
+  const canStart = ready.ok && !busy
+  const [lightbox, setLightbox] = useState<number | null>(null)
+  const [promptFocused, setPromptFocused] = useState(false)
+  /** The images among the attachments, in the order the strip draws them — what the viewer steps through. */
+  const attachmentImages = attachments.filter(a => isImageAttachment(a.path)).map(a => a.path)
 
   /**
-   * What a blocked step is waiting for, IN WORDS. A disabled button that says nothing is a bug.
+   * What a blocked start is waiting for, IN WORDS. A disabled button that says nothing is a bug.
    *
    * One sentence per `MissingAnswer`, and the mapping is exhaustive on purpose: the pure module
    * decides WHAT is missing, this file only says it, so a new gate over there cannot land here as
    * a silent fallback to the wrong sentence.
    */
   const BLOCKED_BECAUSE: Record<MissingAnswer, string> = {
-    assistant: pt ? 'Escolha um assistente para continuar.' : 'Pick an assistant to continue.',
-    model: pt ? 'Escolha um modelo para continuar.' : 'Pick a model to continue.',
-    title: pt ? 'Dê um título à sessão para continuar.' : 'Give the session a title to continue.',
-    cwd: pt ? 'Escolha uma pasta para continuar.' : 'Pick a folder to continue.',
+    assistant: pt ? 'Escolha um assistente para começar.' : 'Pick an assistant to start.',
+    model: pt ? 'Escolha um modelo para começar.' : 'Pick a model to start.',
+    cwd: pt ? 'Escolha uma pasta para começar.' : 'Pick a folder to start.',
   }
   const blockedBecause = ready.ok || !ready.missing ? null : BLOCKED_BECAUSE[ready.missing]
+  /** The session's name: what was typed on the pencil, else what the message (or the place) says. */
+  const derived = derivedTitle({ prompt, harnessLabel: harness ? ((HARNESS_LABELS as Record<string, string>)[harness.id] ?? harness.label) : '', cwd, pt })
+  const title = effectiveTitle(label, derived)
+  const promptRef = useRef(prompt)
+  promptRef.current = prompt
+  const dictation = useDictation(lang, text => { setPrompt(appendDictation(promptRef.current, text)); setDirty(true) })
+  const promptRefEl = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => { if (promptRefEl.current) fitComposerField(promptRefEl.current, isMobile ? 220 : 180) }, [prompt, isMobile])
+  const [dropping, setDropping] = useState(false)
 
   // WHAT HAPPENS IF YOU LEAVE IT ALONE — named where the CLI publishes it, vague where it does not.
   // See `unsetText`'s own note, shared with `StagedSessionCompose`.
@@ -512,19 +548,13 @@ export function NewSessionModal({
   const modelUnset = isNative ? (pt ? 'Escolha um modelo' : 'Choose a model') : unsetText(current?.defaultModel, pt, current?.defaultModelStale)
   const effortUnset = unsetText(harness?.defaultEffort, pt)
 
-  const STEP_TITLE: Record<StepId, string> = {
-    assistant: pt ? 'Assistente' : 'Assistant',
-    where: pt ? 'Onde' : 'Where',
-    message: pt ? 'Mensagem' : 'Message',
-    review: pt ? 'Revisão' : 'Review',
-  }
-
-  // Innermost first: each open dropdown is an owner above the wizard's, so a keypress meant for
-  // it never closes the whole wizard and loses every answer already given.
+  // Innermost first: each open dropdown is an owner above the screen's, so a keypress meant for
+  // it never closes the whole screen and loses every answer already given.
   useEscapeOwner(true, requestClose)
   useEscapeOwner(providerOpen, () => setProviderOpen(false))
   useEscapeOwner(ocAccountOpen, () => setOcAccountOpen(false))
-  useEscapeOwner(modelOpen, () => setModelOpen(false))
+  useEscapeOwner(menu !== null, () => setMenu(null))
+  useEscapeOwner(editingTitle, () => setEditingTitle(false))
   useEscapeOwner(connecting, () => setConnecting(false))
 
   /**
@@ -624,92 +654,6 @@ export function NewSessionModal({
     }
   }
 
-  /**
-   * THE REVIEW — every answer in one place, and the honest word for each one left unset.
-   *
-   * "Padrão do assistente" is not the same as blank: one says a decision was deferred to the CLI,
-   * the other reads as a field somebody forgot. A question the harness never asked (a model on a
-   * harness that names none) is ABSENT here rather than shown as unset, for the same reason it was
-   * skipped in step 1 — reporting "Model: default" for a harness with no model flag describes a
-   * choice nobody was offered.
-   */
-  const reviewPane = (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-      <ReviewRow label={pt ? 'Assistente' : 'Assistant'} value={
-        harness ? (
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
-            <HarnessMark harness={harness.id} size={16} />
-            {(HARNESS_LABELS as Record<string, string>)[harness.id] ?? harness.label}
-          </span>
-        ) : null
-      } />
-      {isNative && <ReviewRow label={pt ? 'Provedor' : 'Provider'} value={nativeOptions.providers?.find(p => p.id === nativeProvider)?.label ?? (nativeProvider || null)} />}
-      {isOpencode && ocAccount && <ReviewRow label={pt ? 'Conta (provedor)' : 'Account (provider)'} value={ocAccounts.find(a => a.id === ocAccount)?.label ?? ocAccount} />}
-      {visibleQuestions(wizardHarness).model && (() => {
-        // The SAME pure rule the picker renders, so the review cannot name the choice differently
-        // one step after it was made.
-        const shown = modelDisplay(wizardHarness!.models, model)
-        return (
-          <ReviewRow label={pt ? 'Modelo' : 'Model'}
-            value={shown ? (
-              // Wraps: at 390px the review's value column is ~165px, and a name plus its id is
-              // wider than that on several of agy's models. Wrapping keeps the page from scrolling
-              // sideways, which is the one thing no screen here may do.
-              <span style={{ display: 'inline-flex', flexWrap: 'wrap', alignItems: 'baseline', gap: 7 }}>
-                {shown.label}
-                {shown.id && <ModelId id={shown.id} />}
-              </span>
-            ) : null}
-            muted={modelUnset} />
-        )
-      })()}
-      {visibleQuestions(wizardHarness).effort && (
-        <ReviewRow label={pt ? 'Esforço' : 'Effort'} value={effort || null} muted={effortUnset} />
-      )}
-      {visibleQuestions(wizardHarness).mode && (
-        <ReviewRow label={pt ? 'Modo' : 'Mode'} value={
-          <span style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            {CANONICAL_MODE_TEXT[effectiveMode][pt ? 'pt' : 'en'].label}
-            {modeFromAutonomous && effectiveMode === 'no-questions' && <span data-testid="mode-from-autonomous" style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>{pt ? 'definido pelo modo autônomo' : 'set by autonomous mode'}</span>}
-            {effectiveMode === 'no-questions' && <NoQuestionsWarning lang={pt ? 'pt' : 'en'} compact />}
-          </span>
-        } />
-      )}
-      {/* No `muted` fallback: the title is required, so the review can never reach this row with
-          nothing in it — and offering a sentence for a state the gate forbids would describe a
-          choice nobody was allowed to make. */}
-      {/* PLAN.LIMITS: the chosen harness's windows — on a phone the only place they are read (no hover). */}
-      {(() => {
-        const l = harness ? planSnap.limits?.find(x => x.harness === harness.id) : undefined
-        return l ? <ReviewRow label={pt ? 'Limites' : 'Limits'} value={<span style={{ display: 'block', maxWidth: 260 }}><PlanLimitBars limits={l} now={planSnap.now} lang={lang} /></span>} /> : null
-      })()}
-      {harness && harness.id !== NATIVE_HARNESS_ID && (awayOn || awayGlobal.active) && (
-        <ReviewRow label={pt ? 'Modo autônomo' : 'Autonomous mode'} value={awayOn ? (pt ? 'Ligado nesta sessão' : 'On for this session') : (pt ? 'Ligado (global)' : 'On (global)')} />
-      )}
-      <ReviewRow label={pt ? 'Título' : 'Title'} value={label || null} />
-      <ReviewRow label={pt ? 'Onde' : 'Where'} value={cwd || null} mono />
-      <ReviewRow label={pt ? 'Tarefa' : 'Task'} value={task || null}
-        muted={task === '' ? (pt ? 'Nenhuma' : 'None') : undefined} />
-      <ReviewRow label={pt ? 'Primeira mensagem' : 'First message'} value={prompt || null}
-        muted={prompt === '' ? (pt ? 'Nenhuma — a sessão abre esperando você' : 'None — the session opens waiting for you') : undefined} />
-      {attachments.length > 0 && (
-        <ReviewRow label={pt ? 'Anexos' : 'Attachments'} value={
-          <span style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-            {attachments.map(a => (
-              <span key={a.path} style={{
-                display: 'inline-flex', alignItems: 'center', gap: 5, padding: '2px 8px',
-                borderRadius: 6, background: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)',
-                fontSize: 11.5,
-              }}>
-                <Paperclip size={11} /> {a.name}
-              </span>
-            ))}
-          </span>
-        } />
-      )}
-    </div>
-  )
-
   /** The first message as it will be TYPED: the attachment paths, then the words. */
   const promptWithAttachments = [...attachments.map(a => a.path), prompt].filter(x => x !== '').join('\n')
 
@@ -743,6 +687,7 @@ export function NewSessionModal({
     rememberLastChoice({
       harnessId: harness.id, nativeProvider: isNative ? nativeProvider : '', model, effort,
       mode: modePicked ? mode : 'default',
+      ...(cwd ? { cwd } : {}),
     })
   }
 
@@ -754,7 +699,7 @@ export function NewSessionModal({
       const res = await fetch(CREATE_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(createBody({ cwd, model, provider: nativeProvider, title: label, filing })),
+        body: JSON.stringify(createBody({ cwd, model, provider: nativeProvider, title, filing })),
       })
       const json = await res.json().catch(() => null) as { session?: { sessionId: string }; filing?: unknown } | null
       const id = json?.session?.sessionId
@@ -784,7 +729,7 @@ export function NewSessionModal({
       const unfiled = filingSentence(json.filing, lang)
       if (unfiled) pushNotification({ type: 'warning', code: 'sessions.native_unfiled', meta: { note: unfiled } })
       setBusy(false)
-      onStarted(id, { harness: NATIVE_HARNESS_ID, ...(label ? { label } : {}) })
+      onStarted(id, { harness: NATIVE_HARNESS_ID, label: title })
       if (sessionRole && id) setSessionRole(id, sessionRole)
     } catch {
       setBusy(false)
@@ -837,7 +782,10 @@ export function NewSessionModal({
           // composer uses. An assistant reads the files it is pointed at, and a path buried inside
           // a sentence is one it can miss.
           ...(promptWithAttachments ? { prompt: promptWithAttachments } : {}),
-          ...(label ? { label } : {}),
+          // Never empty: what the pencil says, else what the message says (`sessionTitle.ts`).
+          label: title,
+          // Only when the person picked one of the assistant's accounts; absent = the router decides.
+          ...(accountId ? { account: accountId } : {}),
           ...(force ? { force: true as const } : {}),
         }),
       })
@@ -859,7 +807,7 @@ export function NewSessionModal({
           if (sessionRole && json.id) setSessionRole(json.id, sessionRole)
           onStarted(json.id, {
             ...(harness ? { harness: harness.id } : {}),
-            ...(label ? { label } : {}),
+            label: title,
           })
         }
 
@@ -910,7 +858,7 @@ export function NewSessionModal({
       setSubtaskBlocked(null)
       onStarted(subtaskBlocked.sessionId, {
         ...(harness ? { harness: harness.id } : {}),
-        ...(label ? { label } : {}),
+        label: title,
       })
     }
     return (
@@ -937,6 +885,16 @@ export function NewSessionModal({
   if (runOn && runOnMachines) return <RunOnSession lang={lang} machines={runOnMachines} onBack={() => setRunOn(false)} onClose={onClose}
     projectPicker={{ lang, isMobile, projects, projectTotals, query, onQueryChange: setQuery, searching, value: cwd, onChange: setCwd }} />
 
+  const q = visibleQuestions(wizardHarness)
+  const hasTitle = prompt.trim() !== '' || label.trim() !== ''
+  const modeOptions = wizardHarness?.modes
+  const unsetNote = prompt.trim() === '' && attachments.length === 0
+  const tap = isMobile ? 44 : undefined
+  const footerButton = {
+    display: 'flex', alignItems: 'center', gap: 6, padding: '9px 14px', borderRadius: 9,
+    minHeight: tap, boxSizing: 'border-box', background: 'transparent', fontFamily: 'inherit', fontSize: 13,
+  } as const
+
   return (
     <div
       role="dialog"
@@ -946,128 +904,63 @@ export function NewSessionModal({
       style={{
         position: 'fixed', inset: 0, zIndex: 400,
         background: 'var(--ag-scrim)', backdropFilter: 'blur(3px)',
-        display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20,
+        display: 'flex', alignItems: isMobile ? 'stretch' : 'center', justifyContent: 'center', padding: overlayPadding(isMobile, 20),
       }}
     >
-      <div style={{
-        background: 'var(--bg-surface)', border: '1px solid var(--border)',
-        borderRadius: 16, width: '100%', maxWidth: 620, maxHeight: 'calc(86vh / var(--ui-zoom, 1))',
+      <div data-new-session style={{
+        background: 'var(--bg-surface)', border: isMobile ? 'none' : '1px solid var(--border)',
+        borderRadius: isMobile ? 0 : 16, width: '100%', maxWidth: 720,
+        maxHeight: isMobile ? undefined : 'calc(90vh / var(--ui-zoom, 1))',
         display: 'flex', flexDirection: 'column', overflow: 'hidden',
       }}>
         <header style={{
           display: 'flex', alignItems: 'center', gap: 10,
-          padding: '16px 20px', borderBottom: '1px solid var(--border)',
+          padding: isMobile ? '12px 16px' : '16px 20px', borderBottom: '1px solid var(--border)',
         }}>
-          <h2 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: 'var(--text-primary)', flex: 1 }}>
-            {pt ? 'Nova sessão' : 'New session'}
-          </h2>
+          {/* THE TITLE comes from the message and never blocks Start. The pencil overrides it; leaving
+              the field empty goes back to the derived one. */}
+          <div style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
+            {editingTitle ? (
+              <input
+                autoFocus
+                value={label}
+                onChange={e => { setLabel(e.target.value); setDirty(true) }}
+                onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); setEditingTitle(false) } }}
+                onBlur={() => setEditingTitle(false)}
+                placeholder={derived}
+                aria-label={pt ? 'Título' : 'Title'}
+                style={{ ...inputStyle, paddingLeft: 12, minHeight: tap }}
+              />
+            ) : (<>
+              <h2 data-session-title style={{ margin: 0, fontSize: 15, fontWeight: 700, color: 'var(--text-primary)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {hasTitle ? title : (pt ? 'Nova sessão' : 'New session')}
+              </h2>
+              {!hasTitle && !isMobile && (
+                <span style={{ fontSize: 11.5, color: 'var(--text-tertiary)', whiteSpace: 'nowrap' }}>
+                  {pt ? '— o título sai da mensagem' : '— the title comes from the message'}
+                </span>
+              )}
+              <button data-agx-write type="button" onClick={() => setEditingTitle(true)} aria-label={pt ? 'Editar o título' : 'Edit the title'} title={pt ? 'Editar o título' : 'Edit the title'}
+                style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: tap ?? 26, height: tap ?? 26, flexShrink: 0, border: 'none', background: 'transparent', cursor: 'pointer', color: 'var(--text-tertiary)', borderRadius: 6 }}>
+                <Pencil size={13} />
+              </button>
+            </>)}
+          </div>
           {runOnMachines && <Button onClick={() => setRunOn(true)}>{pt ? 'Rodar em…' : 'Run on…'}</Button>}
           <button
             onClick={requestClose}
             aria-label={pt ? 'Fechar' : 'Close'}
             style={{
-              display: 'flex', width: 30, height: 30, alignItems: 'center', justifyContent: 'center',
+              display: 'flex', width: tap ?? 30, height: tap ?? 30, alignItems: 'center', justifyContent: 'center',
               borderRadius: 8, border: 'none', background: 'transparent',
-              color: 'var(--text-tertiary)', cursor: 'pointer',
+              color: 'var(--text-tertiary)', cursor: 'pointer', flexShrink: 0,
             }}
           >
             <X size={16} />
           </button>
         </header>
 
-        {/* WHERE YOU ARE, in a band of its own.
-            It was a row of pills crammed beside the title, which is why it read as clutter: four
-            labelled controls competing with the heading for one line. A wizard's progress is not a
-            control group — it is a TRACK you move along, so it is drawn as one, full width, with
-            the line between two steps carrying the state of the passage between them.
-            A step already PASSED is clickable: going back to change one answer is ordinary, and
-            making it cost three presses of Back is the wizard being pleased with itself. A step
-            AHEAD is not — it may be gated by an answer this one has not given, which `stepReady`
-            decides. */}
-        <nav aria-label={pt ? 'Etapas' : 'Steps'} style={{
-          display: 'flex', alignItems: 'flex-start',
-          padding: '16px 24px 14px', borderBottom: '1px solid var(--border)',
-        }}>
-          {STEP_ORDER.map((id, i) => {
-            const done = i < stepIndex
-            const here = id === step
-            const reachable = done
-            return (
-              <div key={id} style={{ display: 'flex', alignItems: 'flex-start', flex: i === STEP_ORDER.length - 1 ? '0 0 auto' : 1, minWidth: 0 }}>
-                <button
-                  onClick={() => { if (reachable) setStep(id) }}
-                  disabled={!reachable && !here}
-                  aria-current={here ? 'step' : undefined}
-                  style={{
-                    display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6,
-                    border: 'none', background: 'transparent', padding: 0, flexShrink: 0,
-                    cursor: reachable ? 'pointer' : 'default', fontFamily: 'inherit',
-                  }}
-                >
-                  <span style={{
-                    display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                    width: 26, height: 26, borderRadius: 999, fontSize: 12, fontWeight: 700,
-                    boxSizing: 'border-box',
-                    background: done ? 'var(--anthropic-orange)'
-                      : here ? 'var(--anthropic-orange-dim)' : 'var(--bg-elevated)',
-                    border: here ? '1.5px solid var(--anthropic-orange)' : '1.5px solid transparent',
-                    color: done ? '#fff' : here ? 'var(--anthropic-orange)' : 'var(--text-tertiary)',
-                    transition: 'background 0.18s, color 0.18s, border-color 0.18s',
-                  }}>
-                    {done ? <Check size={13} strokeWidth={3} /> : i + 1}
-                  </span>
-                  <span style={{
-                    fontSize: 11, whiteSpace: 'nowrap',
-                    fontWeight: here ? 700 : 500,
-                    color: here ? 'var(--text-primary)' : done ? 'var(--text-secondary)' : 'var(--text-tertiary)',
-                  }}>
-                    {STEP_TITLE[id]}
-                  </span>
-                </button>
-                {/* The line BETWEEN two steps carries the state of the passage between them: filled
-                    once you have crossed it. It sits on the dot's centre line, not the label's. */}
-                {i < STEP_ORDER.length - 1 && (
-                  <span aria-hidden style={{
-                    flex: 1, height: 2, margin: '12px 8px 0', borderRadius: 2, minWidth: 12,
-                    background: done ? 'var(--anthropic-orange)' : 'var(--border)',
-                    opacity: done ? 0.55 : 1,
-                    transition: 'background 0.18s',
-                  }} />
-                )}
-              </div>
-            )
-          })}
-        </nav>
-
-        <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: 20, display: 'flex', flexDirection: 'column', gap: 20 }}>
-          {/* STEP 1 — WHO. The assistant, and the two answers that only exist once one is
-              chosen: a model and an effort. The TITLE is here too — it is what you will look
-              for in the list later, so it is asked while you are deciding what this IS, and it
-              is the one answer on this step that is REQUIRED. */}
-          {step === 'assistant' && (<>
-          <Field label={pt ? 'Assistente' : 'Assistant'}>
-            <HarnessPicker
-              lang={lang}
-              harnesses={pickerHarnesses}
-              value={harness?.id ?? ''}
-              onChange={id => { modelPicked.current = false; setHarness(harnesses?.find(h => h.id === id) ?? null); setDirty(true) }}
-              {...(unavailable ? { notice: unavailable } : {})}
-              {...(retryable ? { onRetry: retry } : {})}
-              onInstall={id => setInstalling(id)}
-              planLimits={planSnap.limits}
-              now={planSnap.now}
-            />
-            {/* No uninstall here (owner, 30/11): removing an assistant is not part of starting a
-                session. It lives in Settings → Assistants (`HarnessesSettings.tsx`). */}
-          </Field>
-          <HarnessInstallDialog
-            target={installing ? { id: installing, label: chatHarnesses.find(h => h.id === installing)?.label ?? harnesses?.find(h => h.id === installing)?.label ?? installing } : null}
-            pt={pt}
-            onClose={() => setInstalling(null)}
-            onDone={() => retry()}
-            onSignIn={() => closeProp()}
-          />
-
+        <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: isMobile ? 16 : 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
           {isNative && (
             <Field label={pt ? 'Provedor' : 'Provider'} hint={nativeOptions.unavailable ?? (pt
               ? 'Onde o modelo roda, com a chave guardada nesta máquina.'
@@ -1085,12 +978,211 @@ export function NewSessionModal({
               {/* VAULT.PERSONAL §10: a key the locked vault keeps unreadable — unlock right here. */}
               {nativeOptions.locked && (
                 <button data-agx-write type="button" onClick={() => { void unlockIfLocked().then(ok => { if (ok) nativeOptions.reload() }) }}
-                  style={{ marginTop: 8, padding: isMobile ? '10px 14px' : '6px 12px', minHeight: isMobile ? 44 : undefined, borderRadius: 8, fontSize: 12.5, border: '1px solid var(--border)', background: 'var(--bg-elevated)', color: 'var(--text-primary)', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6, fontFamily: 'inherit' }}>
+                  style={{ marginTop: 8, padding: isMobile ? '10px 14px' : '6px 12px', minHeight: tap, borderRadius: 8, fontSize: 12.5, border: '1px solid var(--border)', background: 'var(--bg-elevated)', color: 'var(--text-primary)', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6, fontFamily: 'inherit' }}>
                   <Lock size={13} /> {pt ? 'O cofre está trancado — destrancar para usar as chaves guardadas' : 'The vault is locked — unlock to use the stored keys'}
                 </button>
               )}
             </Field>
           )}
+
+          {/* THE MESSAGE FIRST — the composer's own box: attachments inside, dictation, paste rules. */}
+          <div
+            data-new-session-message
+            onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDropping(true) } }}
+            onDragLeave={() => setDropping(false)}
+            onDrop={e => {
+              setDropping(false)
+              if (e.dataTransfer.files.length === 0) return
+              e.preventDefault()
+              void pick(e.dataTransfer.files)
+            }}
+            style={{ borderRadius: 14, outline: dropping ? '1px dashed var(--anthropic-orange)' : 'none' }}
+          >
+            <ComposerShell focused={promptFocused}>
+              <input data-agx-write ref={fileRef} type="file" multiple onChange={e => void pick(e.target.files)} style={{ display: 'none' }} />
+              <ComposerAttachments
+                items={attachments}
+                pt={pt}
+                isImage={isImageAttachment}
+                imageSrc={attachmentUrl}
+                onOpenImage={path => setLightbox(attachmentImages.indexOf(path))}
+                onRemove={path => { setAttachments(list => list.filter(x => x.path !== path)); setDirty(true) }}
+              />
+              <textarea
+                ref={promptRefEl}
+                data-new-session-prompt
+                rows={3}
+                autoFocus={!isMobile}
+                value={prompt}
+                aria-label={pt ? 'O que esta sessão deve fazer' : 'What this session should do'}
+                placeholder={pt ? 'O que esta sessão deve fazer? Escreva, cole um print ou dite…' : 'What should this session do? Write, paste a screenshot or dictate…'}
+                onChange={e => { setPrompt(e.target.value); setDirty(true) }}
+                onPaste={onPastePrompt}
+                onFocus={() => setPromptFocused(true)}
+                onBlur={() => setPromptFocused(false)}
+                onKeyDown={e => {
+                  // The chat composer's rule: Enter starts, Shift+Enter breaks the line, and a phone
+                  // (no shift key) breaks the line on Enter. An EMPTY message does nothing: the box
+                  // opens focused, and a stray Enter must not start a paid assistant — the
+                  // "Start session" button is the way to start without a message.
+                  if (e.key === 'Enter' && !e.shiftKey && !isMobile && !e.nativeEvent.isComposing) {
+                    e.preventDefault()
+                    if (canStart && (prompt.trim() !== '' || attachments.length > 0)) { dictation.stop(); void start() }
+                  }
+                }}
+                style={{ ...composerFieldStyle, color: 'var(--text-primary)', minHeight: 72, maxHeight: 220, ...(isMobile ? { fontSize: 16 } : {}) }}
+              />
+              <ComposerToolbar>
+                <ComposerAttachButton onClick={() => fileRef.current?.click()} disabled={busy} uploading={uploading} label={pt ? 'Anexar arquivo' : 'Attach file'} />
+                {dictation.support.state === 'ready' && (
+                  <ComposerMicButton
+                    onClick={dictation.toggle}
+                    disabled={busy}
+                    listening={dictation.listening}
+                    size={isMobile ? 44 : 34}
+                    label={dictation.listening ? (pt ? 'Parar de ouvir' : 'Stop listening') : (pt ? 'Ditar' : 'Dictate')}
+                  />
+                )}
+                <span style={{ flex: 1 }} />
+                {!isMobile && (
+                  <span data-send-hint style={{ fontSize: 11, color: 'var(--text-tertiary)', paddingRight: 6 }}>
+                    {pt ? '⏎ inicia · ⇧⏎ nova linha' : '⏎ starts · ⇧⏎ new line'}
+                  </span>
+                )}
+              </ComposerToolbar>
+            </ComposerShell>
+            {dictation.heard && <div style={{ marginTop: 6, fontSize: 12, color: 'var(--text-tertiary)', fontStyle: 'italic' }}>{dictation.heard}</div>}
+            {dictation.error && <div role="status" style={{ marginTop: 6, fontSize: 11.5, color: 'var(--text-tertiary)' }}>{dictation.error}</div>}
+          </div>
+
+          {/* ONE ROW OF CHIPS, already chosen. Wraps on a desktop; stacks on a phone, 44px each. */}
+          <div data-chip-row style={isMobile
+            ? { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 8 }
+            : { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+            <div style={isMobile ? { gridColumn: '1 / -1', display: 'flex' } : { display: 'flex', minWidth: 0 }}>
+              <AssistantChip
+                fill={isMobile}
+                lang={lang}
+                open={menuOpen('assistant')}
+                onOpenChange={setMenuOf('assistant')}
+                harnesses={pickerHarnesses}
+                value={harness?.id ?? ''}
+                accountId={accountId}
+                onChange={(id, account) => { modelPicked.current = false; setAccountId(account); setHarness(harnesses?.find(h => h.id === id) ?? null); setDirty(true) }}
+                onInstall={id => setInstalling(id)}
+                planLimits={planSnap.limits}
+                accountName={(h, a) => accountDisplayName(planSnap.accountLabels, h, a)}
+                tone={limitTone}
+                now={planSnap.now}
+                {...(readLastChoice()?.harnessId ? { lastId: readLastChoice()!.harnessId } : {})}
+                {...(unavailable ? { notice: unavailable } : {})}
+                {...(retryable ? { onRetry: retry } : {})}
+                defaultModelOf={id => {
+                  const h = harnesses?.find(x => x.id === id)
+                  const m = h?.defaultModel
+                  return m ? (modelDisplay(h.models ?? h.modelSuggestions.map(s => ({ id: s, label: s })), m)?.label ?? m) : ''
+                }}
+              />
+            </div>
+            {(q.model || q.effort) && (
+              <div className="ag-composer-task-control" style={{ display: 'inline-flex', alignItems: 'center', padding: 0, minWidth: 0, maxWidth: '100%', overflow: 'hidden' }}>
+                {q.model && (
+                  <ModelSelect
+                    variant="chip"
+                    joined
+                    lang={lang}
+                    open={menuOpen('model')}
+                    onOpenChange={setMenuOf('model')}
+                    value={model}
+                    onChange={v => { modelPicked.current = true; setModel(v); setDirty(true) }}
+                    options={wizardHarness!.models}
+                    unsetLabel={modelUnset}
+                    freeText={wizardHarness!.modelFreeText === true}
+                    defaultModel={defaultModels[wizardHarness!.id] ?? ''}
+                    onDefaultChange={id => setDefaultModel(wizardHarness!.id, id)}
+                    assistantLabel={harness!.label}
+                  />
+                )}
+                {q.model && q.effort && <span aria-hidden style={{ color: 'var(--text-tertiary)' }}>·</span>}
+                {q.effort && (
+                  <EffortChip
+                    joined
+                    lang={lang}
+                    open={menuOpen('effort')}
+                    onOpenChange={setMenuOf('effort')}
+                    efforts={wizardHarness!.efforts}
+                    value={effort}
+                    onChange={v => { setEffort(v); setDirty(true) }}
+                    unsetText={effortUnset}
+                  />
+                )}
+                <ChevronDown size={13} aria-hidden style={{ flexShrink: 0, color: 'var(--text-tertiary)', margin: '0 8px 0 -2px' }} />
+              </div>
+            )}
+            {q.mode && (
+              <div style={{ display: 'flex', minWidth: 0 }}>
+                <ModeChip
+                  fill={isMobile}
+                  lang={lang}
+                  open={menuOpen('mode')}
+                  onOpenChange={setMenuOf('mode')}
+                  modes={modeOptions!}
+                  value={effectiveMode}
+                  fromAutonomous={modeFromAutonomous && effectiveMode === 'no-questions'}
+                  onChange={v => { setMode(v); setModePicked(true); setDirty(true) }}
+                />
+              </div>
+            )}
+            <div style={isMobile ? { gridColumn: '1 / -1', display: 'flex' } : { display: 'flex', minWidth: 0 }}>
+              <ChipMenu
+                fill={isMobile}
+                open={menuOpen('folder')}
+                onOpenChange={setMenuOf('folder')}
+                lang={lang}
+                title={creatingProject ? (pt ? 'Novo projeto' : 'New project') : (pt ? 'Pasta' : 'Folder')}
+                minWidth={480}
+                maxWidth={620}
+                trigger={({ open, toggle }) => (
+                  <ChipButton open={open} needed={!cwd} onClick={toggle} aria-label={pt ? 'Pasta' : 'Folder'} title={cwd || undefined}
+                    style={{ color: cwd ? 'var(--text-primary)' : 'var(--text-tertiary)', fontWeight: cwd ? 650 : 500 }}>
+                    <Folder size={14} aria-hidden style={{ flexShrink: 0, color: 'var(--text-tertiary)' }} />
+                    <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{cwd ? (folderName(cwd) || cwd) : (pt ? 'Escolher pasta' : 'Pick a folder')}</span>
+                  </ChipButton>
+                )}
+              >
+                <div style={{ padding: 6 }}>
+                  <ProjectPicker
+                    lang={lang}
+                    isMobile={isMobile}
+                    projects={projects}
+                    projectTotals={projectTotals}
+                    projectIndexing={projectIndexing}
+                    projectIndexProgress={projectIndexProgress}
+                    projectDisks={projectDisks}
+                    projectDisk={projectDisk}
+                    onProjectDiskChange={setProjectDisk}
+                    query={query}
+                    onQueryChange={setQuery}
+                    searching={searching}
+                    value={cwd}
+                    onChange={v => { setCwd(v); setDirty(true); setMenu(null) }}
+                    {...(newProjectParent ? { newProjectParent } : {})}
+                    onCreatingChange={setCreatingProject}
+                  />
+                </div>
+              </ChipMenu>
+            </div>
+            {/* The delivery this session is filed under — the PRIMARY door for filing, asked before
+                the session exists. A PICKER, never free text (a typo made a second delivery). */}
+            <div style={isMobile ? { gridColumn: '1 / -1', display: 'flex' } : { display: 'flex', minWidth: 0 }}>
+              <ChipButton plain onClick={() => setPickingTask(true)} aria-label={pt ? 'Tarefa' : 'Task'} title={task || undefined}
+                style={{ color: task ? 'var(--text-primary)' : 'var(--text-tertiary)', fontWeight: task ? 650 : 500 }}>
+                <ClipboardList size={14} aria-hidden style={{ flexShrink: 0, color: 'var(--text-tertiary)' }} />
+                <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{task || (pt ? 'Sem tarefa' : 'No task')}</span>
+                <ChevronDown size={13} aria-hidden style={{ flexShrink: 0, color: 'var(--text-tertiary)' }} />
+              </ChipButton>
+            </div>
+          </div>
 
           {isOpencode && ocAccounts.length > 1 && (
             <Field label={pt ? 'Conta (provedor)' : 'Account (provider)'} hint={pt
@@ -1114,278 +1206,101 @@ export function NewSessionModal({
             </Field>
           )}
 
-          {/* SKIPPED, not disabled, when the CLI has no such flag — see the header. Skipped for the
-              same reason when the harness offers NO names: `modelSuggestions` is empty exactly
-              where that CLI publishes no list of its own (see `spawn-spec.ts`), and a closed
-              dropdown whose only entry is "the assistant's default" is a control that cannot be
-              used. An absent picker says "we cannot name these for you"; a one-option one says
-              nothing at all. */}
-          {visibleQuestions(wizardHarness).model && (
-            <Field label={wizardHarness?.modelRequired ? (pt ? 'Modelo' : 'Model') : (pt ? 'Modelo (opcional)' : 'Model (optional)')}>
-              {/* CLOSED where the list is the CLI's own set; it takes a typed id only where the
-                  list is the server's fallback table, which cannot name every id the CLI accepts
-                  (see `ModelSelect`'s header and `server/model-catalog.ts`).
-
-                  It was a bare `<select>`, which on every platform draws the OS's own menu — a
-                  control that ignores this application's palette and its 44px mobile target, and
-                  the only one in the wizard that did. `ModelSelect` is the same shape as the value
-                  pickers in `FiltersBar`: a trigger, a popover, one checked row per value. */}
-              <ModelSelect
-                lang={lang}
-                open={modelOpen}
-                onOpenChange={setModelOpen}
-                value={model}
-                onChange={v => { modelPicked.current = true; setModel(v); setDirty(true) }}
-                options={wizardHarness!.models}
-                unsetLabel={modelUnset}
-                freeText={wizardHarness!.modelFreeText === true}
-                defaultModel={defaultModels[wizardHarness!.id] ?? ''}
-                onDefaultChange={id => setDefaultModel(wizardHarness!.id, id)}
-                assistantLabel={harness!.label}
-              />
-            </Field>
-          )}
-
-          {visibleQuestions(wizardHarness).effort && (
-            <Field label={pt ? 'Esforço (opcional)' : 'Effort (optional)'} hint={pt
-              ? `Mais esforço pensa por mais tempo e custa mais. Sem escolha: ${effortUnset}.`
-              : `More effort thinks for longer and costs more. Left unset: ${effortUnset}.`}>
-              <EffortPicker efforts={wizardHarness!.efforts} value={effort} onChange={v => { setEffort(v); setDirty(true) }} />
-            </Field>
-          )}
-
-          {/* MODE.EVERYWHERE — the same four modes for every harness, narrowed to what THIS one can
-              start in here. The composer's mode chip is the same control once the session runs. */}
-          {visibleQuestions(wizardHarness).mode && (
-            <Field label={pt ? 'Modo' : 'Mode'}>
-              <ModePicker modes={wizardHarness!.modes!} value={effectiveMode} lang={pt ? 'pt' : 'en'} onChange={v => { setMode(v); setModePicked(true); setDirty(true) }} />
-              {modeFromAutonomous && effectiveMode === 'no-questions' && (
-                <div data-testid="mode-from-autonomous" style={{ fontSize: 12, color: 'var(--text-tertiary)', marginTop: 4 }}>
-                  {pt ? 'Definido pelo modo autônomo — escolha outro modo para sobrescrever.' : 'Set by autonomous mode — pick another mode to override.'}
-                </div>
-              )}
-            </Field>
-          )}
-
-          <Field label={pt ? 'Tipo da sessão' : 'Session type'} hint={pt
-            ? 'Líder coordena e workers executam. Automático deixa o sistema decidir.'
-            : 'Leaders coordinate and workers execute. Automatic lets the system decide.'}>
-            <PillPicker
-              items={[
-                { key: '', label: pt ? 'Não sei (automático)' : 'Not sure (automatic)', color: 'var(--text-tertiary)' },
-                { key: 'leader', label: pt ? 'Líder' : 'Leader', color: '#a78bfa' },
-                { key: 'worker', label: 'Worker', color: '#22d3ee' },
-              ]}
-              value={sessionRole}
-              onPick={v => { setSessionRoleChoice(v as SessionRole | ''); setDirty(true) }}
-            />
-          </Field>
-
-          {/* PER-SESSION AUTONOMOUS MODE — the same PillPicker row as the session type. A native session is
-              the engine's, not a managed row, so it has no flag to carry it. */}
-          {wizardHarness && wizardHarness.id !== NATIVE_HARNESS_ID && (
-            <Field label={pt ? 'Modo autônomo' : 'Autonomous mode'} hint={awayGlobal.active
-              ? (pt ? 'O modo autônomo global já está ligado: esta sessão já nasce sem perguntas e decide sozinha.' : 'Global autonomous mode is already on: this session is born with no questions and decides on its own.')
-              : (pt ? 'Ligado, só esta sessão é autônoma: nasce sem perguntas, não pede permissão, decide e registra (ou reporta a quem a abriu). As sessões que ela abrir herdam.'
-                : 'On, only this session is autonomous: born with no questions, asks no permission, decides and records (or reports to whoever started it). Sessions it starts inherit it.')}>
-              <PillPicker
-                radioLabel={pt ? 'Modo autônomo' : 'Autonomous mode'}
-                items={[
-                  { key: 'off', label: pt ? 'Desligado' : 'Off', color: 'var(--text-tertiary)' },
-                  { key: 'on', label: pt ? 'Ligado — não me pergunte' : "On — don't ask me", color: 'var(--anthropic-orange)', data: { away: 'on' } },
-                ]}
-                value={awayOn ? 'on' : 'off'}
-                onPick={v => { setAwayOn(v === 'on'); setDirty(true) }}
-              />
-            </Field>
-          )}
-
-          {/* REQUIRED, and the gate is `stepReady('assistant')`'s — see `wizardSteps.ts`. It is
-              asked here rather than at the end because a title is what this session IS, and that
-              is the thing you know while you are deciding to start it. */}
-          <Field label={pt ? 'Título' : 'Title'} hint={pt
-            ? 'É por ele que você acha esta sessão na lista depois.'
-            : 'It is how you find this session in the list later.'}>
-            <input
-              value={label}
-              onChange={e => { setLabel(e.target.value); setDirty(true) }}
-              placeholder={pt ? 'O que esta sessão é…' : 'What this session is…'}
-              aria-label={pt ? 'Título' : 'Title'}
-              aria-required
-              style={{ ...inputStyle, paddingLeft: 12 }}
-            />
-          </Field>
-          </>)}
-
-          {/* STEP 2 — WHERE. The directory, and the task that files this session with its
-              siblings. Both are about the WORK rather than about the assistant. */}
-          {step === 'where' && (<>
-          <Field label={creatingProject ? (pt ? 'Novo projeto' : 'New project') : (pt ? 'Onde' : 'Where')}>
-            <ProjectPicker
-              lang={lang}
-              isMobile={isMobile}
-              projects={projects}
-              projectTotals={projectTotals}
-              projectIndexing={projectIndexing}
-              projectIndexProgress={projectIndexProgress}
-              projectDisks={projectDisks}
-              projectDisk={projectDisk}
-              onProjectDiskChange={setProjectDisk}
-              query={query}
-              onQueryChange={setQuery}
-              searching={searching}
-              value={cwd}
-              onChange={v => { setCwd(v); setDirty(true) }}
-              {...(newProjectParent ? { newProjectParent } : {})}
-              onCreatingChange={setCreatingProject}
-            />
-          </Field>
-
-          {/*
-            * The delivery. This is the PRIMARY door for filing a session: the field is here, filled
-            * in, before the session exists — every other surface is a repair afterwards.
-            *
-            * It is a PICKER and not a text field. It used to be an input with a datalist, which
-            * meant typing "ALM Board" where "ALM board" existed created a SECOND delivery with the
-            * metrics split between the two and nothing on screen saying so. The row menu had
-            * already been fixed this way; the form that files most sessions had not.
-            */}
-          {/* A native session is filed like a fleet one (UI follow-up 2) — the engine files it on create. */}
-          <Field label={pt ? 'Tarefa (opcional)' : 'Task (optional)'} hint={pt
-            ? 'Agrupa várias sessões como um trabalho só, e é o que permite reabrir todas de uma vez.'
-            : 'Groups several sessions as one piece of work, and is what lets you reopen them all at once.'}>
+          {/* The hint. The field NEVER fills itself in — see `deliveryHint`: a click, exactly like
+              picking it from `TaskPicker`. */}
+          {hint && (
             <button
               type="button"
-              onClick={() => setPickingTask(true)}
+              onClick={() => acceptHint(hint)}
               style={{
-                ...inputStyle, paddingLeft: 12, display: 'flex', alignItems: 'center', gap: 8,
-                textAlign: 'left', cursor: 'pointer',
-                color: task ? 'var(--text-primary)' : 'var(--text-tertiary)',
+                display: 'flex', alignItems: 'center', gap: 6, width: '100%',
+                padding: '5px 8px', borderRadius: 6, textAlign: 'left', cursor: 'pointer',
+                background: 'var(--bg-elevated)', border: '1px dashed var(--border-subtle)',
+                fontSize: 11, color: 'var(--text-secondary)', fontFamily: 'inherit',
+                minHeight: tap, boxSizing: 'border-box',
               }}
             >
-              <ClipboardList size={14} style={{ color: 'var(--text-tertiary)', flexShrink: 0 }} />
+              <ClipboardList size={12} style={{ color: 'var(--text-tertiary)', flexShrink: 0 }} />
               <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {task || (pt ? 'Nenhuma — escolher ou criar…' : 'None — pick or create…')}
+                {pt
+                  ? `Usar "${hint.title}" — ${hint.sameFolder} ${hint.sameFolder === 1 ? 'sessão desta pasta está' : 'sessões desta pasta estão'} nesta tarefa`
+                  : `Use "${hint.title}" — ${hint.sameFolder} session${hint.sameFolder === 1 ? '' : 's'} in this folder ${hint.sameFolder === 1 ? 'is' : 'are'} filed here`}
               </span>
-              <ChevronDown size={14} style={{ color: 'var(--text-tertiary)', flexShrink: 0 }} />
             </button>
-            {/*
-              * The hint. The field NEVER fills itself in — see `deliveryHint` — so this is the
-              * only way the suggestion reaches the field at all: a click, exactly like picking it
-              * from `TaskPicker`. It disappears the moment the field holds anything, chosen or
-              * typed, which is also why there is no [×] to dismiss it any more — there is nothing
-              * here that was ever applied without being asked for.
-              */}
-            {hint && (
+          )}
+
+          {effectiveMode === 'no-questions' && (
+            <div role="note" data-no-questions-warning style={{
+              display: 'flex', gap: 8, alignItems: 'flex-start', padding: '8px 10px', borderRadius: 8,
+              border: '1px solid color-mix(in srgb, var(--accent-red) 40%, transparent)',
+              background: 'color-mix(in srgb, var(--accent-red) 9%, transparent)',
+              color: 'var(--text-primary)', fontSize: 12, lineHeight: 1.45,
+            }}>
+              <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 1, color: 'var(--accent-red)' }} />
+              <span style={{ minWidth: 0 }}>
+                <b>{CANONICAL_MODE_TEXT['no-questions'][lang].label}:</b> {NO_QUESTIONS_SHORT[lang]}
+                {modeFromAutonomous && <span data-testid="mode-from-autonomous" style={{ color: 'var(--text-tertiary)' }}> {pt ? 'Veio do modo autônomo.' : 'Came from autonomous mode.'}</span>}
+                {' '}
+                <button type="button" className="ag-tap" onClick={() => { setMode('default'); setModePicked(true); setDirty(true) }}
+                  style={{ border: 'none', background: 'none', padding: 0, cursor: 'pointer', fontFamily: 'inherit', fontSize: 12, fontWeight: 650, color: 'var(--anthropic-orange)', ['--ag-tap-grow' as string]: '15px' }}>
+                  {pt ? 'Trocar' : 'Change'}
+                </button>
+              </span>
+            </div>
+          )}
+
+          {/* MORE OPTIONS, closed. Only what already works lives here; the rest of the set (account,
+              copy, list folder, notices, templates) arrives with its own piece — never as a dead row. */}
+          {(
+            <div>
               <button
                 type="button"
-                onClick={() => acceptHint(hint)}
-                style={{
-                  display: 'flex', alignItems: 'center', gap: 6, marginTop: 6, width: '100%',
-                  padding: '5px 8px', borderRadius: 6, textAlign: 'left', cursor: 'pointer',
-                  background: 'var(--bg-elevated)', border: '1px dashed var(--border-subtle)',
-                  fontSize: 11, color: 'var(--text-secondary)', fontFamily: 'inherit',
-                  minHeight: isMobile ? 44 : undefined, boxSizing: 'border-box',
-                }}
+                data-more-options
+                aria-expanded={moreOpen}
+                onClick={() => setMoreOpen(o => !o)}
+                style={{ display: 'flex', alignItems: 'center', gap: 6, minHeight: tap, border: 'none', background: 'none', padding: 0, cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left' }}
               >
-                <ClipboardList size={12} style={{ color: 'var(--text-tertiary)', flexShrink: 0 }} />
-                <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {pt
-                    ? `Usar "${hint.title}" — ${hint.sameFolder} ${hint.sameFolder === 1 ? 'sessão desta pasta está' : 'sessões desta pasta estão'} nesta tarefa`
-                    : `Use "${hint.title}" — ${hint.sameFolder} session${hint.sameFolder === 1 ? '' : 's'} in this folder ${hint.sameFolder === 1 ? 'is' : 'are'} filed here`}
+                {moreOpen ? <ChevronDown size={14} style={{ color: 'var(--text-tertiary)' }} /> : <ChevronRight size={14} style={{ color: 'var(--text-tertiary)' }} />}
+                <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--text-secondary)' }}>{pt ? 'Mais opções' : 'More options'}</span>
+                <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
+                  · {isNative ? (pt ? 'tipo da sessão' : 'session type') : (pt ? 'tipo da sessão, modo autônomo' : 'session type, autonomous mode')}
                 </span>
               </button>
-            )}
-          </Field>
-
-          {pickingTask && (
-            <TaskPicker
-              title={boardCopy(lang).fileUnder}
-              lang={lang}
-              onPick={pick => {
-                setTask(pick.taskTitle); setDirty(true)
-                setSubtaskTarget({ taskId: pick.taskId, subtaskId: pick.subtaskId })
-                setPickingTask(false)
-              }}
-              onClose={() => setPickingTask(false)}
-            />
-          )}
-          </>)}
-
-          {/* STEP 3 — WHAT. The first message, and the files it points at. */}
-          {step === 'message' && (<>
-          <Field
-            label={pt ? 'Primeira mensagem (opcional)' : 'First message (optional)'}
-            hint={pt
-              ? 'Cole (Ctrl+V) ou arraste arquivos aqui para anexá-los.'
-              : 'Paste (Ctrl+V) or drop files here to attach them.'}
-          >
-            <textarea
-              value={prompt}
-              onChange={e => { setPrompt(e.target.value); setDirty(true) }}
-              onPaste={onPastePrompt}
-              onDragOver={e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault() }}
-              onDrop={e => {
-                if (e.dataTransfer.files.length === 0) return
-                e.preventDefault()
-                void pick(e.dataTransfer.files)
-              }}
-              rows={3}
-              placeholder={pt ? 'O que a sessão deve fazer…' : 'What the session should do…'}
-              style={{ ...inputStyle, paddingLeft: 12, resize: 'vertical', minHeight: 68 }}
-            />
-          </Field>
-
-          <Field label={pt ? 'Anexos (opcional)' : 'Attachments (optional)'} hint={pt
-            ? 'Os arquivos ficam nesta máquina; a primeira mensagem carrega o caminho de cada um.'
-            : 'The files stay on this machine; the first message carries the path of each one.'}>
-            <input data-agx-write
-              ref={fileRef}
-              type="file"
-              multiple
-              onChange={e => void pick(e.target.files)}
-              style={{ display: 'none' }}
-            />
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-              {attachments.map(a => (
-                <span key={a.path} style={{
-                  display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 6px 4px 9px',
-                  borderRadius: 8, background: 'var(--bg-elevated)',
-                  border: '1px solid var(--border-subtle)', fontSize: 12,
-                }}>
-                  <Paperclip size={11} style={{ flexShrink: 0, color: 'var(--text-tertiary)' }} />
-                  <span style={{ maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.name}</span>
-                  <button data-agx-write
-                    onClick={() => { setAttachments(list => list.filter(x => x.path !== a.path)); setDirty(true) }}
-                    aria-label={pt ? `Remover ${a.name}` : `Remove ${a.name}`}
-                    style={{
-                      display: 'flex', border: 'none', background: 'transparent', cursor: 'pointer',
-                      color: 'var(--text-tertiary)', padding: 2,
-                    }}
-                  >
-                    <X size={11} />
-                  </button>
-                </span>
-              ))}
-              <button data-agx-write
-                onClick={() => fileRef.current?.click()}
-                disabled={uploading}
-                style={{
-                  display: 'inline-flex', alignItems: 'center', gap: 6, padding: '6px 11px',
-                  borderRadius: 8, cursor: uploading ? 'default' : 'pointer',
-                  border: '1px dashed var(--border)', background: 'transparent',
-                  color: 'var(--text-secondary)', fontFamily: 'inherit', fontSize: 12,
-                }}
-              >
-                {uploading ? <AgentisticsLoader size={12} /> : <Paperclip size={12} />}
-                {uploading ? (pt ? 'Enviando…' : 'Uploading…') : (pt ? 'Anexar arquivo' : 'Attach file')}
-              </button>
+              {moreOpen && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 16, marginTop: 10, padding: 12, border: '1px solid var(--border-subtle)', borderRadius: 12 }}>
+                  <Field label={pt ? 'Tipo da sessão' : 'Session type'} hint={pt
+                    ? 'Líder coordena e workers executam. Automático deixa o sistema decidir.'
+                    : 'Leaders coordinate and workers execute. Automatic lets the system decide.'}>
+                    <PillPicker
+                      items={[
+                        { key: '', label: pt ? 'Automático' : 'Automatic', color: 'var(--text-tertiary)' },
+                        { key: 'leader', label: pt ? 'Líder' : 'Leader', color: '#a78bfa' },
+                        { key: 'worker', label: 'Worker', color: '#22d3ee' },
+                      ]}
+                      value={sessionRole}
+                      onPick={v => { setSessionRoleChoice(v as SessionRole | ''); setDirty(true) }}
+                    />
+                  </Field>
+                  {wizardHarness && wizardHarness.id !== NATIVE_HARNESS_ID && (
+                    <Field label={pt ? 'Modo autônomo' : 'Autonomous mode'} hint={awayGlobal.active
+                      ? (pt ? 'O modo autônomo global já está ligado: esta sessão já nasce sem perguntas e decide sozinha.' : 'Global autonomous mode is already on: this session is born with no questions and decides on its own.')
+                      : (pt ? 'Ligado, só esta sessão é autônoma: nasce sem perguntas, não pede permissão, decide e registra (ou reporta a quem a abriu). As sessões que ela abrir herdam.'
+                        : 'On, only this session is autonomous: born with no questions, asks no permission, decides and records (or reports to whoever started it). Sessions it starts inherit it.')}>
+                      <PillPicker
+                        radioLabel={pt ? 'Modo autônomo' : 'Autonomous mode'}
+                        items={[
+                          { key: 'off', label: pt ? 'Desligado' : 'Off', color: 'var(--text-tertiary)' },
+                          { key: 'on', label: pt ? 'Ligado — não me pergunte' : "On — don't ask me", color: 'var(--anthropic-orange)', data: { away: 'on' } },
+                        ]}
+                        value={awayOn ? 'on' : 'off'}
+                        onPick={v => { setAwayOn(v === 'on'); setDirty(true) }}
+                      />
+                    </Field>
+                  )}
+                </div>
+              )}
             </div>
-          </Field>
-          </>)}
-
-          {/* STEP 4 — the REVIEW, rendered by `reviewRows` below. */}
-          {step === 'review' && reviewPane}
+          )}
 
           {notice && (
             <p role="status" style={{ margin: 0, fontSize: 12, lineHeight: 1.55, color: 'var(--anthropic-orange)' }}>
@@ -1394,138 +1309,103 @@ export function NewSessionModal({
           )}
         </div>
 
+        <HarnessInstallDialog
+          target={installing ? { id: installing, label: chatHarnesses.find(h => h.id === installing)?.label ?? harnesses?.find(h => h.id === installing)?.label ?? installing } : null}
+          pt={pt}
+          onClose={() => setInstalling(null)}
+          onDone={() => retry()}
+          onSignIn={() => closeProp()}
+        />
+        {pickingTask && (
+          <TaskPicker
+            title={boardCopy(lang).fileUnder}
+            lang={lang}
+            onPick={pick => {
+              setTask(pick.taskTitle); setDirty(true)
+              setSubtaskTarget({ taskId: pick.taskId, subtaskId: pick.subtaskId })
+              setPickingTask(false)
+            }}
+            onClose={() => setPickingTask(false)}
+          />
+        )}
+
         <footer style={{
           display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap',
-          padding: '14px 20px', borderTop: '1px solid var(--border)',
+          padding: isMobile ? '12px 16px calc(12px + env(safe-area-inset-bottom, 0px))' : '14px 20px', borderTop: '1px solid var(--border)',
         }}>
-          {/* WHY THE STEP IS BLOCKED, beside the button that will not move. A disabled control
-              with no sentence next to it is indistinguishable from a broken one — the rule this
-              product applies to every refusal, applied to a wizard. */}
-          {blockedBecause && (
-            <span role="status" style={{ marginRight: 'auto', fontSize: 12, color: 'var(--text-tertiary)' }}>
-              {blockedBecause}
-            </span>
-          )}
+          {/* WHY IT CANNOT START, or that it can — beside the button. A disabled control with no
+              sentence next to it is indistinguishable from a broken one. */}
+          <span role="status" data-ready-line style={{ marginRight: 'auto', fontSize: 12, color: 'var(--text-tertiary)', ...(isMobile ? { flex: '1 0 100%' } : {}) }}>
+            {blockedBecause ?? (unsetNote
+              ? (pt ? 'Sem mensagem, a sessão abre e espera você.' : 'With no message, the session opens and waits for you.')
+              : (pt ? 'Pronto para começar.' : 'Ready to start.'))}
+          </span>
           <button
-            onClick={() => (stepIndex === 0 ? requestClose() : setStep(prevStep(step)))}
+            onClick={requestClose}
+            style={{ ...footerButton, border: '1px solid var(--border-subtle)', color: 'var(--text-secondary)', cursor: 'pointer', ...(isMobile ? { flex: 1, justifyContent: 'center' } : {}) }}
+          >
+            {pt ? 'Cancelar' : 'Cancel'}
+          </button>
+          {/*
+            * "Start anyway" — a DELIBERATE second click, offered only while `forceable` is true (a
+            * prior submit came back as the machine's own memory-budget refusal). Never automatic,
+            * and cleared the moment any answer changes (see the effect on `draft` above) or the
+            * dialog is reopened — the override applies to THIS exact request, never to whatever
+            * gets submitted next.
+            */}
+          {updateOffer && (
+            <button data-agx-write type="button" onClick={() => setUpdating(true)} disabled={busy}
+              style={{ ...footerButton, cursor: busy ? 'default' : 'pointer', border: '1px solid var(--anthropic-orange)', color: 'var(--anthropic-orange)' }}>
+              {pt ? `Atualizar o ${(HARNESS_LABELS as Record<string, string>)[updateOffer] ?? updateOffer}` : `Update ${(HARNESS_LABELS as Record<string, string>)[updateOffer] ?? updateOffer}`}
+            </button>
+          )}
+          <HarnessInstallDialog
+            target={updating && updateOffer ? { id: updateOffer, label: (HARNESS_LABELS as Record<string, string>)[updateOffer] ?? updateOffer, installed: true } : null}
+            pt={pt}
+            onClose={() => setUpdating(false)}
+            onDone={() => { setUpdateOffer(null); setNotice(pt ? 'Atualizado. Agora é só iniciar a sessão.' : 'Updated. You can start the session now.'); retry() }}
+          />
+          {providerOffer && providerOffer === harness?.id && (
+            <button data-agx-write type="button" data-connect-provider onClick={() => setConnecting(true)} disabled={busy}
+              style={{ ...footerButton, cursor: busy ? 'default' : 'pointer', border: '1px solid var(--anthropic-orange)', color: 'var(--anthropic-orange)' }}>
+              {pt ? 'Conectar provedor' : 'Connect a provider'}
+            </button>
+          )}
+          {connecting && providerOffer && (
+            <ConnectProviderFor
+              harness={providerOffer}
+              lang={lang}
+              onClose={() => setConnecting(false)}
+              onSaved={() => { setProviderOffer(null); setNotice(pt ? 'Provedor conectado. Agora é só iniciar a sessão.' : 'Provider connected. You can start the session now.') }}
+            />
+          )}
+          {forceable && (
+            <button data-agx-write data-start-anyway onClick={() => setConfirmForce(true)} disabled={busy}
+              style={{ ...footerButton, cursor: busy ? 'default' : 'pointer', border: '1px solid var(--accent-red)', color: 'var(--accent-red)' }}>
+              {busy ? (pt ? 'Iniciando…' : 'Starting…') : (pt ? 'Iniciar mesmo assim' : 'Start anyway')}
+            </button>
+          )}
+          <button data-agx-write data-start-session
+            onClick={() => void start()}
+            disabled={!canStart}
             style={{
-              display: 'flex', alignItems: 'center', gap: 6,
-              padding: '9px 14px', borderRadius: 9, cursor: 'pointer',
-              border: '1px solid var(--border-subtle)', background: 'transparent',
-              color: 'var(--text-secondary)', fontFamily: 'inherit', fontSize: 13,
+              ...footerButton, gap: 7, padding: '9px 16px', border: 'none',
+              background: canStart ? 'var(--anthropic-orange)' : 'var(--bg-elevated)',
+              color: canStart ? '#fff' : 'var(--text-tertiary)',
+              cursor: canStart ? 'pointer' : 'default', fontWeight: 650,
+              ...(isMobile ? { flex: 1.6, justifyContent: 'center' } : {}),
             }}
           >
-            {stepIndex > 0 && <ChevronLeft size={14} />}
-            {stepIndex === 0 ? (pt ? 'Cancelar' : 'Cancel') : (pt ? 'Voltar' : 'Back')}
+            {busy ? <AgentisticsLoader size={14} /> : <Play size={13} aria-hidden />}
+            {busy
+              ? (pt ? 'Iniciando…' : 'Starting…')
+              : (pt ? 'Iniciar sessão' : 'Start session')}
           </button>
-          {step !== 'review' ? (
-            <button
-              onClick={() => { if (ready.ok) setStep(nextStep(step)) }}
-              disabled={!ready.ok}
-              style={{
-                display: 'flex', alignItems: 'center', gap: 6,
-                padding: '9px 16px', borderRadius: 9, border: 'none',
-                background: ready.ok ? 'var(--anthropic-orange)' : 'var(--bg-elevated)',
-                color: ready.ok ? '#fff' : 'var(--text-tertiary)',
-                cursor: ready.ok ? 'pointer' : 'default',
-                fontFamily: 'inherit', fontSize: 13, fontWeight: 650,
-              }}
-            >
-              {pt ? 'Continuar' : 'Continue'}
-              <ChevronRight size={14} />
-            </button>
-          ) : (<>
-            {/*
-              * "Start anyway" — a DELIBERATE second click, offered only while `forceable` is true (a
-              * prior submit came back as the machine's own memory-budget refusal). Never automatic,
-              * and cleared the moment any answer changes (see the effect on `draft` above) or the
-              * dialog is reopened — the override applies to THIS exact request, never to whatever
-              * gets submitted next. Same secondary (bordered) shape the Back button already uses, so
-              * "Start session" stays the one button that reads as the ordinary, unconditional action.
-              */}
-            {updateOffer && (
-              <button data-agx-write
-                type="button"
-                onClick={() => setUpdating(true)}
-                disabled={busy}
-                style={{
-                  display: 'flex', alignItems: 'center', gap: 6,
-                  padding: '9px 14px', borderRadius: 9, cursor: busy ? 'default' : 'pointer',
-                  minHeight: isMobile ? 44 : undefined, boxSizing: 'border-box',
-                  border: '1px solid var(--anthropic-orange)', background: 'transparent',
-                  color: 'var(--anthropic-orange)', fontFamily: 'inherit', fontSize: 13,
-                }}
-              >
-                {pt ? `Atualizar o ${(HARNESS_LABELS as Record<string, string>)[updateOffer] ?? updateOffer}` : `Update ${(HARNESS_LABELS as Record<string, string>)[updateOffer] ?? updateOffer}`}
-              </button>
-            )}
-            <HarnessInstallDialog
-              target={updating && updateOffer ? { id: updateOffer, label: (HARNESS_LABELS as Record<string, string>)[updateOffer] ?? updateOffer, installed: true } : null}
-              pt={pt}
-              onClose={() => setUpdating(false)}
-              onDone={() => { setUpdateOffer(null); setNotice(pt ? 'Atualizado. Agora é só iniciar a sessão.' : 'Updated. You can start the session now.'); retry() }}
-            />
-            {providerOffer && providerOffer === harness?.id && (
-              <button data-agx-write
-                type="button"
-                data-connect-provider
-                onClick={() => setConnecting(true)}
-                disabled={busy}
-                style={{
-                  display: 'flex', alignItems: 'center', gap: 6,
-                  padding: '9px 14px', borderRadius: 9, cursor: busy ? 'default' : 'pointer',
-                  minHeight: isMobile ? 44 : undefined, boxSizing: 'border-box',
-                  border: '1px solid var(--anthropic-orange)', background: 'transparent',
-                  color: 'var(--anthropic-orange)', fontFamily: 'inherit', fontSize: 13,
-                }}
-              >
-                {pt ? 'Conectar provedor' : 'Connect a provider'}
-              </button>
-            )}
-            {connecting && providerOffer && (
-              <ConnectProviderFor
-                harness={providerOffer}
-                lang={lang}
-                onClose={() => setConnecting(false)}
-                onSaved={() => { setProviderOffer(null); setNotice(pt ? 'Provedor conectado. Agora é só iniciar a sessão.' : 'Provider connected. You can start the session now.') }}
-              />
-            )}
-            {forceable && (
-              <button data-agx-write
-                data-start-anyway
-                onClick={() => setConfirmForce(true)}
-                disabled={busy}
-                style={{
-                  display: 'flex', alignItems: 'center', gap: 6,
-                  padding: '9px 14px', borderRadius: 9, cursor: busy ? 'default' : 'pointer',
-                  minHeight: isMobile ? 44 : undefined, boxSizing: 'border-box',
-                  border: '1px solid var(--accent-red)', background: 'transparent',
-                  color: 'var(--accent-red)', fontFamily: 'inherit', fontSize: 13,
-                }}
-              >
-                {busy ? (pt ? 'Iniciando…' : 'Starting…') : (pt ? 'Iniciar mesmo assim' : 'Start anyway')}
-              </button>
-            )}
-            <button data-agx-write
-              onClick={() => void start()}
-              disabled={!canStart}
-              style={{
-                display: 'flex', alignItems: 'center', gap: 7,
-                padding: '9px 16px', borderRadius: 9, border: 'none',
-                background: canStart ? 'var(--anthropic-orange)' : 'var(--bg-elevated)',
-                color: canStart ? '#fff' : 'var(--text-tertiary)',
-                cursor: canStart ? 'pointer' : 'default',
-                fontFamily: 'inherit', fontSize: 13, fontWeight: 650,
-              }}
-            >
-              {busy && <AgentisticsLoader size={14} />}
-              {busy
-                ? (pt ? 'Iniciando…' : 'Starting…')
-                : (pt ? 'Iniciar sessão' : 'Start session')}
-            </button>
-          </>)}
         </footer>
       </div>
+      {lightbox !== null && lightbox >= 0 && lightbox < attachmentImages.length && (
+        <AttachmentLightbox paths={attachmentImages} index={lightbox} onIndexChange={setLightbox} onClose={() => setLightbox(null)} lang={lang} />
+      )}
       <ConfirmModal
         open={confirmForce}
         title={pt ? 'Iniciar mesmo assim?' : 'Start anyway?'}
@@ -1555,39 +1435,6 @@ export function NewSessionModal({
         onConfirm={() => { setConfirmClose(false); onClose() }}
         focusCancel
       />
-    </div>
-  )
-}
-
-/**
- * One line of the review: what was asked, and what will be used.
- *
- * `muted` is the answer for a question left unset, and it is a SENTENCE rather than a blank — "the
- * assistant's default" and "none" are decisions, while an empty cell reads as a field somebody
- * forgot to fill in and sends the reader back through the steps looking for it.
- */
-function ReviewRow({ label, value, muted, mono }: {
-  label: string
-  value: React.ReactNode | null
-  muted?: string
-  mono?: boolean
-}) {
-  return (
-    <div style={{
-      display: 'flex', alignItems: 'flex-start', gap: 12,
-      padding: '9px 0', borderBottom: '1px solid var(--border-subtle)',
-    }}>
-      <span style={{
-        minWidth: 132, flexShrink: 0, fontSize: 11, fontWeight: 700, letterSpacing: 0.3,
-        textTransform: 'uppercase', color: 'var(--text-tertiary)', paddingTop: 1,
-      }}>{label}</span>
-      <span style={{
-        flex: 1, minWidth: 0, fontSize: 13, lineHeight: 1.5,
-        color: value ? 'var(--text-primary)' : 'var(--text-tertiary)',
-        fontStyle: value ? 'normal' : 'italic',
-        fontFamily: mono && value ? 'var(--font-mono, ui-monospace, monospace)' : 'inherit',
-        wordBreak: 'break-word', whiteSpace: 'pre-wrap',
-      }}>{value ?? muted ?? '—'}</span>
     </div>
   )
 }

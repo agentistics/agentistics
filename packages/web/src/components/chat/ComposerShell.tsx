@@ -13,7 +13,9 @@ import { forwardRef, useLayoutEffect, useRef, type ButtonHTMLAttributes, type Re
 import { Loader, Mic, Paperclip, Send, X } from 'lucide-react'
 
 /** The box: field column + attachments + text + toolbar. `hidden` keeps the caller's reopen state. */
-export function ComposerShell({ hidden, dimmed, recording, children }: {
+export function ComposerShell({ hidden, dimmed, recording, focused, children }: {
+  /** The field holds the caret and the caller wants it said: an accent border (the New session box). */
+  focused?: boolean
   hidden?: boolean
   dimmed?: boolean
   /** A voice message is being recorded: the field's border turns red (see `VoiceMessage.tsx`). */
@@ -28,7 +30,8 @@ export function ComposerShell({ hidden, dimmed, recording, children }: {
       flexDirection: 'column', alignItems: 'stretch', gap: 2,
       // THE FIELD. A rounded, bordered, inset box — the shape a person recognises as somewhere to type.
       background: 'var(--bg-input)',
-      border: recording ? '1px solid color-mix(in srgb, var(--accent-red) 45%, var(--border))' : '1px solid var(--border)',
+      border: recording ? '1px solid color-mix(in srgb, var(--accent-red) 45%, var(--border))' : focused ? '1px solid var(--anthropic-orange)' : '1px solid var(--border)',
+      boxShadow: focused && !recording ? '0 0 0 3px color-mix(in srgb, var(--anthropic-orange) 16%, transparent)' : undefined,
       borderRadius: 14,
       padding: '5px 6px 5px 8px',
       opacity: dimmed ? 0.55 : 1,
@@ -156,8 +159,10 @@ export function ComposerAttachButton({ onClick, disabled, uploading, label }: {
   )
 }
 
-export function ComposerMicButton({ onClick, disabled, listening, label, untitled }: {
+export function ComposerMicButton({ onClick, disabled, listening, label, untitled, size = 34 }: {
   onClick: () => void; disabled: boolean; listening: boolean; label: string
+  /** Side in px; a touch layout passes 44. */
+  size?: number
   /** A richer tooltip (`ComposerTip`) wraps the button, so the native title would repeat it. */
   untitled?: boolean
 }) {
@@ -171,7 +176,7 @@ export function ComposerMicButton({ onClick, disabled, listening, label, untitle
       title={untitled ? undefined : label}
       style={{
         display: 'flex', alignItems: 'center', justifyContent: 'center',
-        width: 34, height: 34, borderRadius: 9, border: 'none', flexShrink: 0,
+        width: size, height: size, borderRadius: 9, border: 'none', flexShrink: 0,
         background: listening ? 'color-mix(in srgb, var(--accent-red) 14%, transparent)' : 'transparent',
         color: listening ? 'var(--accent-red)' : 'var(--text-tertiary)',
         cursor: disabled ? 'default' : 'pointer',
