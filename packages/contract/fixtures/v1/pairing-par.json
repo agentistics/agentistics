@@ -258,6 +258,16 @@
       }
     },
     {
+      "name": "kind cloud-runner: the Nuvem is registered by the Cloud, never paired (1.26)",
+      "form": {
+        "kind": "cloud-runner"
+      },
+      "expect": {
+        "status": 400,
+        "error": "invalid_request"
+      }
+    },
+    {
       "name": "another client",
       "form": {
         "client_id": "someone-else"
