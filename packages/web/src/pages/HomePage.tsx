@@ -4,7 +4,7 @@ import { useIsMobile } from '../hooks/useIsMobile'
 import { format } from 'date-fns'
 import { fmtDateLocalized } from '../lib/dateFormat'
 import {
-  MessageSquare, Zap, Clock, Flame, GitCommit,
+  MessageSquare, Zap, Clock, Flame, GitCommit, Coins,
   Wrench, FileCode, TrendingUp, BarChart2,
   Trophy, Bot, Target,
   Calendar, Receipt, Crown,
@@ -38,6 +38,8 @@ import { PlanValuePanel } from '../components/PlanValuePanel'
 import { HomeComparisons } from '../components/HomeComparisons'
 import { modelCostByHarness, planCostSubtitle, planScopeHarnesses, planScopeNote } from '../lib/costBasis'
 import { costEstimateNote } from '../lib/costEstimateNote'
+import { isSubsetPayload } from '../lib/subsetPayload'
+import { CenteredLoader } from '../components/CenteredLoader'
 
 import type { CardId } from '../lib/cardOrder'
 
@@ -54,6 +56,10 @@ export default function HomePage() {
   } = ctx
   const d = derived
   const isMobile = useIsMobile()
+  // The payload on screen is the first-screen SUBSET (see `isSubsetPayload`): every figure below would
+  // be a sum over the newest sessions only. Skeletons until the full payload lands — never a number
+  // that is about to change.
+  const subset = isSubsetPayload(data)
 
   function costCardSub(activeLang: Lang, harness: SurfaceHarnessId | undefined): string {
     if (!harness) return t('card.est_cost_sub_generic', activeLang)
@@ -203,7 +209,7 @@ export default function HomePage() {
          d.gitPushes > 0 ? `${fmt(d.gitPushes)} pushes` : ''].filter(Boolean).join(' · '),
         d.repoGit ? `· ${fmt(d.repoGit.commits)} ${lang === 'pt' ? 'no repositório' : 'in the repository'}` : '',
       ].filter(Boolean).join('\n')
-      card = <StatCard label="Commits" value={d.gitCommits} sub={commitsSub} icon={<GitCommit size={15} />} accent="var(--accent-cyan)" info={infoItems[6]} onInfoClick={() => setInfoModalIndex(6)} />
+      card = <StatCard label="Commits" value={fmtFull(d.gitCommits)} sub={commitsSub} icon={<GitCommit size={15} />} accent="var(--accent-cyan)" info={infoItems[6]} onInfoClick={() => setInfoModalIndex(6)} />
     } else if (id === 'files') {
       const canGitLines = gitLinesReported(filters)
       const filesSub = canGitLines && d.linesAdded + d.linesRemoved > 0
@@ -211,7 +217,21 @@ export default function HomePage() {
         : canGitLines
           ? (lang === 'pt' ? 'por assistentes' : 'by assistants')
           : (lang === 'pt' ? 'linhas adicionadas/removidas não disponíveis' : 'lines added/removed not available')
-      card = <StatCard label={lang === 'pt' ? 'Arquivos' : 'Files'} value={canGitLines ? d.filesModified : 'N/A'} sub={filesSub} icon={<FileCode size={15} />} accent="var(--accent-green)" info={infoItems[7]} onInfoClick={() => setInfoModalIndex(7)} />
+      card = <StatCard label={lang === 'pt' ? 'Arquivos' : 'Files'} value={canGitLines ? fmtFull(d.filesModified) : 'N/A'} sub={filesSub} icon={<FileCode size={15} />} accent="var(--accent-green)" info={infoItems[7]} onInfoClick={() => setInfoModalIndex(7)} />
+    }
+
+    if (subset && React.isValidElement<{ label?: string; icon?: React.ReactNode; accent?: string }>(card)) {
+      const p = card.props
+      card = (
+        <StatCard
+          loading
+          lang={lang}
+          label={p.label ?? ''}
+          value=""
+          icon={p.icon ?? <Coins size={15} />}
+          {...(p.accent ? { accent: p.accent } : {})}
+        />
+      )
     }
 
     return (
@@ -245,7 +265,7 @@ export default function HomePage() {
       )}
 
       {/* Session date range */}
-      {derived.firstSessionDate && derived.lastSessionDate && (
+      {!subset && derived.firstSessionDate && derived.lastSessionDate && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-tertiary)', flexWrap: 'wrap' }}>
           <Calendar size={12} style={{ flexShrink: 0, opacity: 0.6 }} />
           <span style={{ fontSize: 11, opacity: 0.7 }}>{lang === 'pt' ? '1ª sessão' : 'first session'}</span>
@@ -276,6 +296,15 @@ export default function HomePage() {
       <div className="ag-grid cols-5 ag-dense">
         {cardOrder.map(id => renderCard(id))}
       </div>
+
+      {subset ? (
+        <CenteredLoader
+          placement="area"
+          size={40}
+          testId="home-full-history-loader"
+          label={lang === 'pt' ? 'Carregando o histórico completo…' : 'Loading the full history…'}
+        />
+      ) : (<>
 
       {/* Highlights */}
       <Section flashId="highlights" title={<><Trophy size={14} /> {lang === 'pt' ? 'Recordes' : 'Highlights'}</>}>
@@ -386,6 +415,7 @@ export default function HomePage() {
           surface that can offer what to DO with a session — the live fleet, its state and its
           verbs. Home listing them too meant the same rows in two places, one of them inert, and
           the page that owns them one click away. */}
+      </>)}
     </>
   )
 }

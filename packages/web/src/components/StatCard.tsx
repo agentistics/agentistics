@@ -34,12 +34,33 @@ interface StatCardProps {
   fullPrecision?: boolean
   onTogglePrecision?: () => void
   lang?: string
+  /**
+   * The figure is not known YET: draw a skeleton block where the value and its sub-line go, never a
+   * number. The home KPIs are computed from the payload on screen, and the first one is a SUBSET
+   * (`partialReason: 'slim' | 'quick'` — the newest sessions only, no git): a sum over it is a real
+   * number that is simply wrong (commits, files, the streak), which then changes under the reader.
+   */
+  loading?: boolean
 }
 
-export function StatCard({ label, value, sub, icon, accent = 'var(--anthropic-orange)', info, onInfoClick, valueTitle, sizeBasis, action, fullPrecision, onTogglePrecision, lang }: StatCardProps) {
-  const isMobile = useIsMobile()
+/** The skeleton block — the same grey rounded mask the app paints over a hidden name, pulsing. */
+function SkeletonBlock({ width, height }: { width: string; height: number }) {
   return (
-    <div className="ag-stat-card" style={{
+    <span
+      aria-hidden
+      className="ag-name-mask ag-upd-shimmer"
+      style={{ display: 'block', width, height, borderRadius: 6 }}
+    />
+  )
+}
+
+export function StatCard({ label, value, sub, icon, accent = 'var(--anthropic-orange)', info, onInfoClick, valueTitle, sizeBasis, action, fullPrecision, onTogglePrecision, lang, loading = false }: StatCardProps) {
+  const isMobile = useIsMobile()
+  // A skeleton offers nothing to act on: no precision toggle, no breakdown for a figure not known.
+  const shownAction = loading ? undefined : action
+  const togglePrecision = loading ? undefined : onTogglePrecision
+  return (
+    <div className="ag-stat-card" aria-busy={loading || undefined} data-loading={loading ? 'true' : undefined} style={{
       background: 'var(--bg-card)',
       border: '1px solid var(--border)',
       borderRadius: 'var(--radius-lg)',
@@ -77,12 +98,12 @@ export function StatCard({ label, value, sub, icon, accent = 'var(--anthropic-or
           {label}
         </span>
         <div className="ag-stat-ctrl" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-          {action}
-          {onTogglePrecision && !isMobile && (
+          {shownAction}
+          {togglePrecision && !isMobile && (
             <PrecisionToggle
               full={fullPrecision ?? false}
               accent={accent}
-              onToggle={onTogglePrecision}
+              onToggle={togglePrecision}
               lang={lang}
             />
           )}
@@ -120,6 +141,15 @@ export function StatCard({ label, value, sub, icon, accent = 'var(--anthropic-or
         </div>
       </div>
 
+      {loading ? (
+        <div data-testid="stat-card-skeleton" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>
+            {lang === 'pt' ? 'carregando' : 'loading'}
+          </span>
+          <SkeletonBlock width="55%" height={Math.round(valueFontSize('0000') * 1.05)} />
+          <SkeletonBlock width="80%" height={12} />
+        </div>
+      ) : (
       <div>
         <div
           title={valueTitle}
@@ -147,6 +177,7 @@ export function StatCard({ label, value, sub, icon, accent = 'var(--anthropic-or
           </div>
         )}
       </div>
+      )}
     </div>
   )
 }
