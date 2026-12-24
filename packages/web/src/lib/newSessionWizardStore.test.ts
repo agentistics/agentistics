@@ -3,7 +3,7 @@ import { onWizardOrphaned, claimOrphanWizard, clearWizard, orphanWizard, readWiz
 
 const snap: WizardSnapshot = {
   harnessId: 'claude', nativeProvider: '', cwd: '/work/x', task: 'T', subtaskTarget: null,
-  model: 'opus', effort: 'high', prompt: 'hello', label: 'my title', attachments: [], step: 'review', dirty: true,
+  model: 'opus', effort: 'high', prompt: 'hello', label: 'my title', attachments: [], dirty: true,
 }
 
 describe('new-session wizard store', () => {

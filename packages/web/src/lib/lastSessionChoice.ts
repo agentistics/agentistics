@@ -2,7 +2,8 @@
  * lastSessionChoice.ts — what the person picked on step 1 of the LAST session they created.
  *
  * Owner 2026-11-23: opening "new session" should come with the previous creation's assistant, model,
- * effort and mode already chosen — step 1 ONLY. The later steps and the title always start empty.
+ * effort and mode already chosen. NOVA-SESSAO (2026-12-23) adds the folder — the one-screen layout
+ * opens "same as last" — while the message, the task and the title always start empty.
  *
  * A CHOICE, so it lives in the person's own preferences (`/api/user-prefs`, key `newSessionLast`).
  * It is written from ONE place — the wizard's own successful create — so a session started by an
@@ -20,6 +21,8 @@ export interface LastSessionChoice {
   model: string
   effort: string
   mode: CanonicalMode
+  /** The folder it ran in: the one-screen New session opens with it chosen ("same as last"). Absent in older records. */
+  cwd?: string
 }
 
 const doc = createPersonalDoc('agentistics-new-session-last-v1', 'newSessionLast')
@@ -33,7 +36,8 @@ export function parseLastChoice(stored: unknown): LastSessionChoice | null {
   const harnessId = str(o.harnessId)
   if (!harnessId) return null
   const mode = (CANONICAL_MODES as readonly string[]).includes(str(o.mode)) ? (o.mode as CanonicalMode) : 'default'
-  return { harnessId, nativeProvider: str(o.nativeProvider), model: str(o.model), effort: str(o.effort), mode }
+  const cwd = str(o.cwd)
+  return { harnessId, nativeProvider: str(o.nativeProvider), model: str(o.model), effort: str(o.effort), mode, ...(cwd ? { cwd } : {}) }
 }
 
 /**

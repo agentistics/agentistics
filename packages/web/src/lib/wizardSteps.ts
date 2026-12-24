@@ -15,17 +15,13 @@
  *   assistant's default" is a control that cannot be used, while an absent one says "we cannot name
  *   these for you".
  *
- * THE TITLE IS REQUIRED, and it is the one answer of step 1 that is. A session is found again by
- * what it is CALLED — in the fleet list, in the search field, in `agentop session ls` — and the
- * harness-derived fallback names the conversation rather than the work ("Fixing the build" against
- * whatever Claude decided to call itself). Everything else on that step has a defensible unset
- * state the CLI resolves; a session nobody can pick out of a list of forty does not.
+ * ONE SCREEN, ONE VALIDATION. The four-step wizard is gone: `newSessionReady` answers "may this
+ * start" in one place — an assistant that is installed here and a folder to run in (and a model, where
+ * the harness has no default). THE TITLE NEVER BLOCKS (leader decision, 2026-12-23): it is derived
+ * from the message (`sessionTitle.ts`), editable on the header's pencil, and a session is found again
+ * by what it is called — but a button greyed out over a field below the fold was the defect.
  */
 import { findModel, isCanonicalMode, type CanonicalMode } from '@agentistics/core'
-
-export type StepId = 'assistant' | 'where' | 'message' | 'review'
-
-export const STEP_ORDER: StepId[] = ['assistant', 'where', 'message', 'review']
 
 export interface WizardHarness {
   id: string
@@ -47,6 +43,8 @@ export interface WizardHarness {
   defaultEffort?: string
   /** MODE.EVERYWHERE — the permission modes a session of it can start in here (default included). */
   modes?: CanonicalMode[]
+  /** `false` = the machine knows the assistant but it is not on PATH here: it cannot be started. */
+  installed?: boolean
 }
 
 export interface WizardDraft {
@@ -57,7 +55,7 @@ export interface WizardDraft {
   effort: string
   prompt: string
   /**
-   * The session's TITLE, and REQUIRED — see the header.
+   * The session's TITLE — optional here (derived when blank; see the header).
    *
    * The field keeps the server's own name for it: `ManagedSession.label` is what
    * `POST /api/fleet/new` takes and what every verb renames. "Title" is what a person reads; a
@@ -68,8 +66,8 @@ export interface WizardDraft {
   attachments: { name: string; path: string }[]
 }
 
-/** What a blocked step is waiting for. A closed set: the footer owns a sentence for each. */
-export type MissingAnswer = 'assistant' | 'model' | 'title' | 'cwd'
+/** What a blocked start is waiting for. A closed set: the footer owns a sentence for each. */
+export type MissingAnswer = 'assistant' | 'model' | 'cwd'
 
 export interface StepState {
   ok: boolean
@@ -89,26 +87,11 @@ export function visibleQuestions(harness: WizardHarness | null): { model: boolea
   }
 }
 
-export function stepReady(step: StepId, draft: WizardDraft, harness: WizardHarness | null): StepState {
-  switch (step) {
-    case 'assistant':
-      if (!harness || draft.harness === '') return { ok: false, missing: 'assistant' }
-      if (harness.modelRequired && draft.model.trim() === '') return { ok: false, missing: 'model' }
-      // Trimmed: a title of spaces is a title nobody can search for, and it would pass a bare
-      // emptiness test while reading as blank everywhere it is drawn.
-      return draft.label.trim() !== '' ? { ok: true } : { ok: false, missing: 'title' }
-    case 'where':
-      return draft.cwd !== '' ? { ok: true } : { ok: false, missing: 'cwd' }
-    // The first message is optional: a session started with none is a session waiting for you,
-    // which is a perfectly ordinary thing to want.
-    case 'message':
-      return { ok: true }
-    case 'review': {
-      const a = stepReady('assistant', draft, harness)
-      if (!a.ok) return a
-      return stepReady('where', draft, harness)
-    }
-  }
+/** The single validation: may this session start now, and if not, what is missing. */
+export function newSessionReady(draft: WizardDraft, harness: WizardHarness | null): StepState {
+  if (!harness || draft.harness === '' || harness.installed === false) return { ok: false, missing: 'assistant' }
+  if (harness.modelRequired && draft.model.trim() === '') return { ok: false, missing: 'model' }
+  return draft.cwd !== '' ? { ok: true } : { ok: false, missing: 'cwd' }
 }
 
 /**
@@ -207,6 +190,7 @@ export function toWizardHarness(h: HarnessAnswer): WizardHarness {
     ...(h.defaultModelStale ? { defaultModelStale: true } : {}),
     ...(h.defaultEffort ? { defaultEffort: h.defaultEffort } : {}),
     ...(h.modes && h.modes.filter(isCanonicalMode).length > 1 ? { modes: h.modes.filter(isCanonicalMode) } : {}),
+    ...(h.installed === false ? { installed: false } : {}),
   }
 }
 
@@ -222,16 +206,6 @@ export function unsetText(published: string | undefined, pt: boolean, stale = fa
       ? (pt ? `Padrão (${answer.value}) — o modelo salvo não existe mais` : `Default (${answer.value}) — the saved model no longer exists`)
       : (pt ? `Padrão (${answer.value})` : `Default (${answer.value})`))
     : (pt ? 'Padrão do assistente' : "The assistant's default")
-}
-
-export function nextStep(step: StepId): StepId {
-  const i = STEP_ORDER.indexOf(step)
-  return STEP_ORDER[Math.min(i + 1, STEP_ORDER.length - 1)]!
-}
-
-export function prevStep(step: StepId): StepId {
-  const i = STEP_ORDER.indexOf(step)
-  return STEP_ORDER[Math.max(i - 1, 0)]!
 }
 
 /**
