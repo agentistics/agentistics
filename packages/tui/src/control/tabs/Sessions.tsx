@@ -1405,9 +1405,13 @@ export function Sessions({
    * so this can never fight a change the user makes afterwards.
    */
   const restored = useRef(false)
+  /** The persist effect below runs in the SAME commit as the restore, still holding the defaults of
+   *  the first render; this makes it sit that one out instead of writing them. */
+  const justRestored = useRef(false)
   useEffect(() => {
     if (restored.current || !view) return
     restored.current = true
+    justRestored.current = true
     setGrouping(groupingOf(view.grouping))
     setCascade(view.cascade ?? view.grouping === 'tree')
     // Absent reads as OFF, which is the point of finishing a task at all.
@@ -1445,6 +1449,7 @@ export function Sessions({
     if (index >= 0) moveTo(index)
   }, [cards, view?.cardAnchor, moveTo])
 
+  const lastWritten = useRef<string | null>(null)
   // Written whenever any part of the arrangement moves, rather than at each call site: four setters
   // that each had to remember to persist is four places for one to be forgotten. It waits for the
   // restore, so the defaults of a first render never overwrite what was stored.
@@ -1456,7 +1461,8 @@ export function Sessions({
     // stored arrangement was read, and the arrangement was gone. `sessionViewPref` now always
     // answers, so an absent `view` means "not loaded yet" and nothing else.
     if (!restored.current) return
-    onView({
+    if (justRestored.current) { justRestored.current = false; return }
+    const next = {
       grouping,
       // The filters and their derived-on-write copies, in one place — an older binary reading this
       // file still comes up filtered rather than with everything lifted.
@@ -1471,7 +1477,15 @@ export function Sessions({
       // The persisted shape is the canonical scope ARRAY (server contract, #240), derived from this
       // screen's toggles at the edge so the object never crosses the boundary.
       searchScopes: selectionToScopes(scopes),
-    } as SessionViewPrefs)
+    } as SessionViewPrefs
+    // Only a CHANGE is written. `onView` is a new function on every render of the shell and `view`
+    // moves on every refresh, so this effect fires far more often than the arrangement does — and each
+    // write is a read-modify-write of the whole preferences file (1,3 MB on a real machine), four of
+    // them in the cockpit's first seconds, competing with the first screen for the one JS thread.
+    const key = JSON.stringify(next)
+    if (key === lastWritten.current) return
+    lastWritten.current = key
+    onView(next)
   }, [grouping, cascade, filters, showNamed, showDone, hideDetail,
       layout, cardAnchor, order, marked, scopes, onView, view])
 

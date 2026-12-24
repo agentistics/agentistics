@@ -80,28 +80,34 @@ export async function readSpawnBudget(): Promise<SpawnBudget | null> {
   if (!sample) return null
 
   // RES.1 — the heavy-job reserve, the CPU load and the biggest consumer, read beside the memory.
-  const heavyReserveBytes = await import('../resources/heavy-io')
+  // The five reads are independent, so they run TOGETHER: one after another, each await also waited
+  // its turn behind whatever else held the event loop, and on the cockpit's opening (the first fleet
+  // read parsing the whole store beside it) the gauge measured 4,3 s for 0,4 s of its own work —
+  // the services list, which waits for the same `refresh()`, with it.
+  const heavyReserveP = import('../resources/heavy-io')
     .then(async m => {
       const st = await m.readHeavyState()
       const { heavyReserveBytes } = await import('../resources/heavy')
       return heavyReserveBytes(st.running.reduce((n, r) => n + (r.usedBytes ?? 0), 0), st.running.length)
     })
     .catch(() => 0)
-  const load = await readLoad()
-  const hog = await readBiggestConsumer().catch(() => null)
+  const loadP = readLoad()
+  const hogP = readBiggestConsumer().catch(() => null)
 
-  const pidsFromProc = await import('../live-sessions')
+  const pidsFromProcP = import('../live-sessions')
     .then(m => m.scanProcesses('memory'))
     .then(scan => scan.procs.map(p => p.pid).filter((pid): pid is number => pid !== undefined))
     .catch(() => [] as number[])
 
-  const pidsFromHarness = await import('./harness-sessions')
+  const pidsFromHarnessP = import('./harness-sessions')
     .then(m => m.loadHarnessSessions())
     .then(index => [...index.byConversation.values()]
       .filter(f => f.alive === true && f.pid !== undefined)
       .map(f => f.pid!))
     .catch(() => [] as number[])
 
+  const [heavyReserveBytes, load, hog, pidsFromProc, pidsFromHarness] =
+    await Promise.all([heavyReserveP, loadP, hogP, pidsFromProcP, pidsFromHarnessP])
   const pids = Array.from(new Set([...pidsFromProc, ...pidsFromHarness]))
   const { bytes, read } = await readRss(pids)
   return {

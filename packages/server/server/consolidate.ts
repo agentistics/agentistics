@@ -194,8 +194,15 @@ export async function loadConsolidated(opts: { skipIds?: ReadonlySet<string> } =
   }
   // stderr: a timing diagnostic, and this runs inside CLI verbs whose STDOUT is their output
   // (`agentop session ls --json`, every out-of-process test that parses its last stdout line).
-  if (cold) console.error(`[boot-history] consolidated: ${map.size} records in ${Math.round(performance.now() - started)} ms`)
+  if (cold && bootDiagnostics) console.error(`[boot-history] consolidated: ${map.size} records in ${Math.round(performance.now() - started)} ms`)
   return byId
+}
+
+/** The cold-load timing line goes to stderr, which is the SCREEN while the cockpit holds the alternate
+ *  buffer: it was drawn over the first frame of `agentop` on every start. The cockpit turns it off. */
+let bootDiagnostics = true
+export function quietBootDiagnostics(): void {
+  bootDiagnostics = false
 }
 
 /** Exact stored identity for a bookmarked chat: no full-store scan on the recent boot window. */

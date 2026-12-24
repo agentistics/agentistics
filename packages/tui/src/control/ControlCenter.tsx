@@ -309,7 +309,7 @@ export function ControlCenter({ host, lang: initialLang, initial, onExit, mouse 
    * reads as a list that ignored you.
    */
   const fleetEpoch = useRef(0)
-  const pollFleet = useCallback(async () => {
+  const readFleetOnce = useCallback(async () => {
     const epoch = fleetEpoch.current
     const read = host.sessions
     if (!read) return
@@ -331,6 +331,31 @@ export function ControlCenter({ host, lang: initialLang, initial, onExit, mouse 
     // `writeFrame` because nothing may write to the alternate buffer around Ink.
     if (next.rang.length > 0) writeFrame(BEL)
   }, [host])
+
+  /**
+   * ONE read in flight. The interval effect below is re-armed whenever the status lands (its poll
+   * interval and `showClosed` come from it), and each re-arm used to start a read of its own — so the
+   * cockpit's opening ran TWO cold fleet reads side by side (measured on a real store: 6,5 s and 2,0 s,
+   * the second starting while the first was still parsing), each slowing the other and the first
+   * screen's `refresh()` with them. A tick or a re-arm that finds one running joins it; an ACTION
+   * (`queue`) still gets a read that starts after it, or a kill it just made could be missed.
+   */
+  const fleetFlight = useRef<{ running: Promise<void> | null; again: boolean }>({ running: null, again: false })
+  const pollFleet = useCallback(async (opts: { queue?: boolean } = {}): Promise<void> => {
+    const flight = fleetFlight.current
+    if (flight.running) {
+      if (opts.queue) flight.again = true
+      return flight.running
+    }
+    const run = (async () => {
+      do {
+        flight.again = false
+        await readFleetOnce()
+      } while (flight.again)
+    })()
+    flight.running = run
+    try { await run } finally { flight.running = null }
+  }, [readFleetOnce])
 
   /**
    * The native session's open questions, as the `code` tab reports them (GL-02). They count toward
@@ -1035,7 +1060,7 @@ export function ControlCenter({ host, lang: initialLang, initial, onExit, mouse 
               onExit={onExit}
               // An action the user just took must be visible before the next tick, or the screen
               // looks like it ignored them.
-              onRefreshFleet={() => { void pollFleet() }}
+              onRefreshFleet={() => { void pollFleet({ queue: true }) }}
               // Remembered across runs by the HOST, like the language and the mouse: the control
               // center owns no persistence, so a setting it can toggle is a setting the host stores.
               view={status?.sessionView}

@@ -104,7 +104,7 @@ import { omittedSecrets } from './backup/backup-plan'
 import { formatBytes, layerTotal, retainedTotal } from './backup/backup-size'
 import { lastBackup, lastPerHarness, lastBackupRun, loadBackupHistory } from './backup/backup-store'
 import { scheduleStatus } from './backup/schedule'
-import { loadConsolidated } from './consolidate'
+import { loadConsolidated, quietBootDiagnostics } from './consolidate'
 import { fleetBaseline, resetBaselineCache } from './sessions/fleet-baseline'
 import { onOutputLine, publishLines, streamCommand } from './cli-stream'
 import {
@@ -3287,6 +3287,11 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
       const s = S()
       const [{ mouse, sessionPollMs }, services] =
         await Promise.all([loadState(), serviceRows()])
+      // Three independent reads; each used to wait for the one before it.
+      const memP = memoryStatus()
+      const cloudP = cockpitCloud(lang === 'pt' ? 'pt' : 'en').then(cloud => (cloud ? { cloud } : {})).catch(() => ({}))
+      const viewP = sessionViewPref()
+      await Promise.all([memP, cloudP, viewP])
       return remember({
         mode: 'solo',
         modeLabel: s.configSolo,
@@ -3297,9 +3302,9 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
         // on this object: the arithmetic lives in the pure `memory-budget.ts` and the two `/proc`
         // reads in `memory-probe.ts`, and the answer arrives already decided — including `red`,
         // which depends on swap pressure the screen has no way to know about.
-        ...(await memoryStatus()),
-        ...(await cockpitCloud(lang === 'pt' ? 'pt' : 'en').then(cloud => (cloud ? { cloud } : {})).catch(() => ({}))),
-        ...(await sessionViewPref()),
+        ...(await memP),
+        ...(await cloudP),
+        ...(await viewP),
         mouse,
         sessionPollMs,
       })
@@ -5356,6 +5361,7 @@ export interface CodeStart extends CodeStartLaunch {
 export async function runStart(codeStart?: CodeStart): Promise<StartResult> {
   if (!process.stdin.isTTY) return 'foreground'
 
+  quietBootDiagnostics()
   const lang = await resolveLang()
   const [{ runControlCenter }, { altScreen }] = await Promise.all([
     import('@agentistics/tui/control'),
