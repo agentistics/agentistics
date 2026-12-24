@@ -97,11 +97,11 @@ export default function HomePage() {
 
     let card: React.ReactNode = null
     if (id === 'messages') {
-      card = <StatCard lang={lang} label={lang === 'pt' ? 'Mensagens' : 'Messages'} value={full ? fmtFull(d.totalMessages) : fmt(d.totalMessages)} sub={lang === 'pt' ? 'no período selecionado' : 'in selected period'} icon={<MessageSquare size={15} />} accent="var(--anthropic-orange)" info={infoItems[0]} onInfoClick={() => setInfoModalIndex(0)} fullPrecision={full} onTogglePrecision={tog(d.totalMessages)} />
+      card = <StatCard lang={lang} label={lang === 'pt' ? 'Mensagens' : 'Messages'} value={full ? fmtFull(d.totalMessages, lang) : fmt(d.totalMessages)} sub={lang === 'pt' ? 'no período selecionado' : 'in selected period'} icon={<MessageSquare size={15} />} accent="var(--anthropic-orange)" info={infoItems[0]} onInfoClick={() => setInfoModalIndex(0)} fullPrecision={full} onTogglePrecision={tog(d.totalMessages)} />
     } else if (id === 'sessions') {
-      card = <StatCard lang={lang} label={lang === 'pt' ? 'Sessões' : 'Sessions'} value={full ? fmtFull(d.totalSessions) : fmt(d.totalSessions)} sub={`${lang === 'pt' ? 'média de' : 'avg'} ${d.totalSessions > 0 ? Math.round(d.totalMessages / d.totalSessions) : 0} ${lang === 'pt' ? 'msgs/sessão' : 'msgs/session'}`} icon={<Zap size={15} />} accent="var(--accent-blue)" info={infoItems[1]} onInfoClick={() => setInfoModalIndex(1)} fullPrecision={full} onTogglePrecision={tog(d.totalSessions)} />
+      card = <StatCard lang={lang} label={lang === 'pt' ? 'Sessões' : 'Sessions'} value={full ? fmtFull(d.totalSessions, lang) : fmt(d.totalSessions)} sub={`${lang === 'pt' ? 'média de' : 'avg'} ${d.totalSessions > 0 ? Math.round(d.totalMessages / d.totalSessions) : 0} ${lang === 'pt' ? 'msgs/sessão' : 'msgs/session'}`} icon={<Zap size={15} />} accent="var(--accent-blue)" info={infoItems[1]} onInfoClick={() => setInfoModalIndex(1)} fullPrecision={full} onTogglePrecision={tog(d.totalSessions)} />
     } else if (id === 'tool-calls') {
-      card = <StatCard lang={lang} label={lang === 'pt' ? 'Tool calls' : 'Tool calls'} value={full ? fmtFull(d.totalToolCalls) : fmt(d.totalToolCalls)} sub={lang === 'pt' ? 'execuções totais' : 'total executions'} icon={<Wrench size={15} />} accent="var(--accent-green)" info={infoItems[2]} onInfoClick={() => setInfoModalIndex(2)} fullPrecision={full} onTogglePrecision={tog(d.totalToolCalls)} />
+      card = <StatCard lang={lang} label={lang === 'pt' ? 'Tool calls' : 'Tool calls'} value={full ? fmtFull(d.totalToolCalls, lang) : fmt(d.totalToolCalls)} sub={lang === 'pt' ? 'execuções totais' : 'total executions'} icon={<Wrench size={15} />} accent="var(--accent-green)" info={infoItems[2]} onInfoClick={() => setInfoModalIndex(2)} fullPrecision={full} onTogglePrecision={tog(d.totalToolCalls)} />
     } else if (id === 'tokens') {
       // ONE card carrying all four billed counters and their total, in place of the two that
       // showed input and output alone — 0,34 % of the volume on a real machine, with the cache
@@ -209,7 +209,7 @@ export default function HomePage() {
          d.gitPushes > 0 ? `${fmt(d.gitPushes)} pushes` : ''].filter(Boolean).join(' · '),
         d.repoGit ? `· ${fmt(d.repoGit.commits)} ${lang === 'pt' ? 'no repositório' : 'in the repository'}` : '',
       ].filter(Boolean).join('\n')
-      card = <StatCard label="Commits" value={fmtFull(d.gitCommits)} sub={commitsSub} icon={<GitCommit size={15} />} accent="var(--accent-cyan)" info={infoItems[6]} onInfoClick={() => setInfoModalIndex(6)} />
+      card = <StatCard label="Commits" value={fmtFull(d.gitCommits, lang)} sub={commitsSub} icon={<GitCommit size={15} />} accent="var(--accent-cyan)" info={infoItems[6]} onInfoClick={() => setInfoModalIndex(6)} />
     } else if (id === 'files') {
       const canGitLines = gitLinesReported(filters)
       const filesSub = canGitLines && d.linesAdded + d.linesRemoved > 0
@@ -217,7 +217,7 @@ export default function HomePage() {
         : canGitLines
           ? (lang === 'pt' ? 'por assistentes' : 'by assistants')
           : (lang === 'pt' ? 'linhas adicionadas/removidas não disponíveis' : 'lines added/removed not available')
-      card = <StatCard label={lang === 'pt' ? 'Arquivos' : 'Files'} value={canGitLines ? fmtFull(d.filesModified) : 'N/A'} sub={filesSub} icon={<FileCode size={15} />} accent="var(--accent-green)" info={infoItems[7]} onInfoClick={() => setInfoModalIndex(7)} />
+      card = <StatCard label={lang === 'pt' ? 'Arquivos' : 'Files'} value={canGitLines ? fmtFull(d.filesModified, lang) : 'N/A'} sub={filesSub} icon={<FileCode size={15} />} accent="var(--accent-green)" info={infoItems[7]} onInfoClick={() => setInfoModalIndex(7)} />
     }
 
     if (subset && React.isValidElement<{ label?: string; icon?: React.ReactNode; accent?: string }>(card)) {

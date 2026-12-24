@@ -62,7 +62,7 @@ export function TokenStatCard({
   const isMobile = useIsMobile()
   const pt = lang === 'pt'
   const total = totalTokens(tokens)
-  const n = (v: number) => (fullPrecision ? fmtFull(v) : fmt(v))
+  const n = (v: number) => (fullPrecision ? fmtFull(v, lang) : fmt(v))
   const headline = n(total)
   const impact = tokenImpactLabels(tokens, lang)
 

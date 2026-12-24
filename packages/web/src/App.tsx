@@ -49,7 +49,8 @@ import { canCreateTagFromFilters, filtersToTagDraft } from './lib/filtersToTag'
 import type { BillingSettings, CostBasis, Filters, SurfaceHarnessId, HealthIssue, SavedComparison } from '@agentistics/core'
 import type { Lang, Theme } from '@agentistics/core'
 import { costCellText, totalTokens as sumAllTokens, isAdapterHarness, billingReadiness, normalizeBillingSettings, normalizeComparisons, planAllocation, formatProjectName, MODEL_PRICING, distinctHarnesses, fmtCost, surfaceHarnesses, NATIVE_HARNESS_ID, fmt, totalTokens, totalTokensExplained, tokenImpactExplained, isNayCwd } from '@agentistics/core'
-import { SkeletonBlock, StatCard } from './components/StatCard'
+import { StatCard } from './components/StatCard'
+import { HeaderTotals } from './components/HeaderTotals'
 import { isSubsetPayload } from './lib/subsetPayload'
 import { StreakBreakdownButton } from './components/StreakBreakdownButton'
 import { ActivityHeatmap } from './components/ActivityHeatmap'
@@ -2469,14 +2470,6 @@ export default function AppLayout() {
   // sessions only, and the full build replaces them seconds later. Same rule as the Overview's cards:
   // a placeholder, never a number that is about to change.
   const headerSubset = isSubsetPayload(data)
-  const headerTotalsLoading = (
-    <span aria-busy="true" data-testid="header-totals-loading" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-      <SkeletonBlock inline width="52px" height={10} />
-      <SkeletonBlock inline width="64px" height={10} />
-      <SkeletonBlock inline width="44px" height={10} />
-      <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>{lang === 'pt' ? 'carregando' : 'loading'}</span>
-    </span>
-  )
 
   const models = useMemo(() => {
     if (!data) return []
@@ -3337,13 +3330,7 @@ export default function AppLayout() {
         <span style={{ textTransform: 'uppercase', fontSize: '0.5938rem', fontWeight: 700, letterSpacing: 0.4, opacity: 0.75 }}>
           {lang === 'pt' ? 'No filtro' : 'In view'}
         </span>
-        {headerSubset ? headerTotalsLoading : (<>
-        <span><strong style={{ color: 'var(--text-secondary)', fontWeight: 700 }}>{derived.totalSessions.toLocaleString()}</strong> {lang === 'pt' ? (derived.totalSessions === 1 ? 'sessão' : 'sessões') : (derived.totalSessions === 1 ? 'session' : 'sessions')}</span>
-        <span style={{ opacity: 0.35 }}>·</span>
-        <span style={{ color: 'var(--anthropic-orange)', fontWeight: 600 }} title={headerCostTitle}>{headerCostText}</span>
-        <span style={{ opacity: 0.35 }}>·</span>
-        <span title={headerTokensTitle}><strong style={{ color: 'var(--text-secondary)', fontWeight: 700 }}>{fmt(headerTokens)}</strong> tok</span>
-        </>)}
+        <HeaderTotals subset={headerSubset} lang={lang} sessions={derived.totalSessions} costText={headerCostText} costTitle={headerCostTitle} tokens={headerTokens} tokensTitle={headerTokensTitle} singular />
       </span>
       {sep}
       <span>{lang === 'pt' ? 'Atualizado em' : 'Updated'} <span style={{ color: 'var(--text-secondary)' }}>{fleetUpdated}</span></span>
@@ -4023,13 +4010,7 @@ export default function AppLayout() {
                   color: 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums',
                 }}
               >
-                {headerSubset ? headerTotalsLoading : (<>
-                <span><strong style={{ color: 'var(--text-secondary)', fontWeight: 700 }}>{derived.totalSessions.toLocaleString()}</strong> {lang === 'pt' ? 'sessões' : 'sessions'}</span>
-                <span style={{ opacity: 0.35 }}>·</span>
-                <span style={{ color: 'var(--anthropic-orange)', fontWeight: 600 }} title={headerCostTitle}>{headerCostText}</span>
-                <span style={{ opacity: 0.35 }}>·</span>
-                <span title={headerTokensTitle}><strong style={{ color: 'var(--text-secondary)', fontWeight: 700 }}>{fmt(headerTokens)}</strong> tok</span>
-                </>)}
+                <HeaderTotals subset={headerSubset} lang={lang} sessions={derived.totalSessions} costText={headerCostText} costTitle={headerCostTitle} tokens={headerTokens} tokensTitle={headerTokensTitle} />
                 <ChevronDown size={16} style={{ marginLeft: 'auto', opacity: 0.6, transform: fleetOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s' }} />
               </button>
               {fleetOpen && (() => {

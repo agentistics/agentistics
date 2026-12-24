@@ -53,12 +53,12 @@ const full: AppData = { statsCache: emptyStatsCache(), sessions: all, projects: 
 const slim: AppData = { ...full, sessions: all.slice(0, 60), partial: true, partialReason: 'slim' } as AppData
 const filters: Filters = { dateRange: 'all', customStart: '', customEnd: '', projects: [], models: [] }
 
-function ctxFor(data: AppData) {
+function ctxFor(data: AppData, lang: 'pt' | 'en') {
   const derived = computeDerivedStats(data, filters)
   const noop = () => {}
   return {
     data, derived, statsCache: data.statsCache, filters, setFilters: noop,
-    lang: 'pt', theme: 'dark', currency: 'USD', setCurrency: noop, brlRate: 5,
+    lang, theme: 'dark', currency: 'USD', setCurrency: noop, brlRate: 5,
     monthlyBudgetUSD: 0, updateBudget: noop, setExpandedChart: noop, setSelectedSession: noop,
     setInfoModalIndex: noop, infoItems: [], cardOrder: DEFAULT_CARD_ORDER, cardPrecision: {}, setCardPrecision: noop,
     costBasis: 'api', setCostBasis: noop, planBasis: { basis: null }, billingReady: { ready: false },
@@ -66,11 +66,11 @@ function ctxFor(data: AppData) {
   }
 }
 
-async function render(data: AppData) {
+async function render(data: AppData, lang: 'pt' | 'en' = 'pt') {
   const host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
-  const ctx = ctxFor(data)
+  const ctx = ctxFor(data, lang)
   await act(async () => root!.render(
     <MemoryRouter>
       <Routes>
@@ -97,46 +97,61 @@ function cardValue(host: HTMLElement, label: string): { loading: boolean; value:
   }
 }
 
+const quick: AppData = { ...slim, partialReason: 'quick' } as AppData
+/** A partial payload that is NOT a subset: the previous run's full build, served while the new one runs. */
+const snapshot: AppData = { ...full, partial: true, partialReason: 'snapshot' } as AppData
+
+const WORDS = {
+  pt: { commits: 'Commits', files: 'Arquivos', streak: 'Sequência', messages: 'Mensagens', sessions: 'Sessões', thousands: ['1.500', '3.000'] },
+  en: { commits: 'Commits', files: 'Files', streak: 'Streak', messages: 'Messages', sessions: 'Sessions', thousands: ['1,500', '3,000'] },
+} as const
+
 describe('Overview first paint: a SUBSET payload never shows a number the full one will change', () => {
   test('the pair really disagrees — the bug this guards against is reachable', () => {
     expect(isSubsetPayload(slim)).toBe(true)
+    expect(isSubsetPayload(quick)).toBe(true)
     expect(isSubsetPayload(full)).toBe(false)
-    expect(isSubsetPayload({ ...full, partial: true, partialReason: 'snapshot' } as AppData)).toBe(false)
+    expect(isSubsetPayload(snapshot)).toBe(false)
     const a = computeDerivedStats(slim, filters)!
     const b = computeDerivedStats(full, filters)!
     expect(a.gitCommits).not.toBe(b.gitCommits)
     expect(a.filesModified).not.toBe(b.filesModified)
   })
 
-  test('slim payload: commits, files and streak are skeletons, and the subset sums appear nowhere', async () => {
-    const { host, derived } = await render(slim)
-    for (const label of ['Commits', 'Arquivos', 'Sequência', 'Mensagens', 'Sessões']) {
-      const v = cardValue(host, label)
-      expect(v.loading).toBe(true)
-      expect(v.value).toBeNull()
+  for (const lang of ['pt', 'en'] as const) {
+    const w = WORDS[lang]
+    for (const [name, payload] of [['slim', slim], ['quick', quick]] as const) {
+      test(`[${lang}] ${name} payload: commits, files and streak are skeletons, and the subset sums appear nowhere`, async () => {
+        const { host, derived } = await render(payload, lang)
+        for (const label of [w.commits, w.files, w.streak, w.messages, w.sessions]) {
+          const v = cardValue(host, label)
+          expect(v.loading).toBe(true)
+          expect(v.value).toBeNull()
+        }
+        expect(host.querySelectorAll('[data-testid="stat-card-skeleton"]').length).toBe(DEFAULT_CARD_ORDER.length)
+        // What a person reads — the page's text without the inline <style> block (which has a `60%` keyframe).
+        const copy = host.cloneNode(true) as HTMLElement
+        copy.querySelectorAll('style').forEach(n => n.remove())
+        const text = copy.textContent ?? ''
+        expect(text).not.toContain(`${derived.streak}d`)
+        expect(text).not.toMatch(new RegExp(`\\b${derived.gitCommits}\\b`))
+        expect(text).not.toMatch(new RegExp(`\\b${derived.filesModified}\\b`))
+        // The sections below wait too, said in words.
+        expect(host.querySelector('[data-testid="home-full-history-loader"]')).not.toBeNull()
+      })
     }
-    expect(host.querySelectorAll('[data-testid="stat-card-skeleton"]').length).toBe(DEFAULT_CARD_ORDER.length)
-    // The numbers the old first frame printed: none of them is on screen in any form.
-    // What a person reads — the page's text without the inline <style> block (which has a `60%` keyframe).
-    const copy = host.cloneNode(true) as HTMLElement
-    copy.querySelectorAll('style').forEach(n => n.remove())
-    const text = copy.textContent ?? ''
-    expect(text).not.toContain(`${derived.streak}d`)
-    expect(text).not.toMatch(new RegExp(`\\b${derived.gitCommits}\\b`))
-    expect(text).not.toMatch(new RegExp(`\\b${derived.filesModified}\\b`))
-    // The sections below wait too, said in words.
-    expect(host.querySelector('[data-testid="home-full-history-loader"]')).not.toBeNull()
-  })
 
-  test('full payload: the real values, commits and files with the thousands separator', async () => {
-    const { host, derived } = await render(full)
-    expect(derived.gitCommits).toBe(1500)
-    expect(derived.filesModified).toBe(3000)
-    expect(cardValue(host, 'Commits')).toEqual({ loading: false, value: '1.500' })
-    expect(cardValue(host, 'Arquivos')).toEqual({ loading: false, value: '3.000' })
-    expect(cardValue(host, 'Sequência').value).toBe(`${derived.streak}d`)
-    expect(host.querySelector('[data-testid="stat-card-skeleton"]')).toBeNull()
-    expect(host.querySelector('[data-testid="home-full-history-loader"]')).toBeNull()
-  })
+    for (const [name, payload] of [['full', full], ['snapshot (a previous FULL build)', snapshot]] as const) {
+      test(`[${lang}] ${name}: the real values, commits and files with the UI locale's thousands separator`, async () => {
+        const { host, derived } = await render(payload, lang)
+        expect(derived.gitCommits).toBe(1500)
+        expect(derived.filesModified).toBe(3000)
+        expect(cardValue(host, w.commits)).toEqual({ loading: false, value: w.thousands[0] })
+        expect(cardValue(host, w.files)).toEqual({ loading: false, value: w.thousands[1] })
+        expect(cardValue(host, w.streak).value).toBe(`${derived.streak}d`)
+        expect(host.querySelector('[data-testid="stat-card-skeleton"]')).toBeNull()
+        expect(host.querySelector('[data-testid="home-full-history-loader"]')).toBeNull()
+      })
+    }
+  }
 })
-

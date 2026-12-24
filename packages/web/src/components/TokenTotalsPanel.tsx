@@ -42,7 +42,7 @@ export function TokenTotalsPanel({ tokens, filters, lang }: Props) {
   const total = totalTokens(tokens)
   const read = readTokens(tokens)
   const conversation = tokens.input + tokens.output
-  const n = (v: number) => (full ? fmtFull(v) : fmt(v))
+  const n = (v: number) => (full ? fmtFull(v, lang) : fmt(v))
 
   /** The four counters, then the readings derived from them. */
   const derived = [
