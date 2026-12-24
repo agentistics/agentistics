@@ -44,12 +44,14 @@ interface StatCardProps {
 }
 
 /** The skeleton block — the same grey rounded mask the app paints over a hidden name, pulsing. */
-function SkeletonBlock({ width, height }: { width: string; height: number }) {
+/** A shimmering placeholder for a figure that is not known yet. `inline` sits inside a line of text. */
+export function SkeletonBlock({ width, height, inline = false }: { width: string; height: number; inline?: boolean }) {
   return (
     <span
       aria-hidden
+      data-testid="skeleton-block"
       className="ag-name-mask ag-upd-shimmer"
-      style={{ display: 'block', width, height, borderRadius: 6 }}
+      style={{ display: inline ? 'inline-block' : 'block', width, height, borderRadius: inline ? 4 : 6, verticalAlign: 'middle' }}
     />
   )
 }
