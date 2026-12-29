@@ -12,6 +12,7 @@ import { emitEvent } from './host'
 import { GuardRefused } from './guard'
 import { deliveryRequest } from './web'
 import { unattributedContext } from './guard'
+import { createGuaranteesStore, type ActivationFacts } from './activation'
 
 /** What a legacy piece's delivery declared: the commit that is the head of each of these PRs (the fakes' `head<n>000…`), the only way a batch PR proves anything. */
 const DECLARED = (...prs: number[]) => async () => ({ branches: [], shas: [], heads: prs.map(n => ({ branch: `fix/p${n}`, sha: `head${n}`.padEnd(12, '0') })) })
@@ -3067,5 +3068,96 @@ describe('B.2 S1 — AC-24: the piece criteria are gated at the ENTRY to pr_merg
     const h = harness()
     await toPrMerge(h)
     expect((await h.svc.get('s1'))!.phase).toBe('pr_merge')
+  })
+})
+
+describe('BENCH.FIX C7 — a record stuck in executando follows the board', () => {
+  /** A record the flow only ADOPTED (board In progress when it first saw it). */
+  const stuck = async (over: Partial<World> = {}) => {
+    const h = harness({ status: 'in_progress', ...over })
+    const made = await h.svc.ensure('s1')
+    expect((made as DeliveryRecord).phase).toBe('executando')
+    return h
+  }
+  const synced = (r: { actions: string[] }) => r.actions.filter(a => a.startsWith('board-sync'))
+
+  test('board in_review → revisao_lider, once; the board is not written', async () => {
+    const h = await stuck()
+    h.w.status = 'in_review'
+    expect(synced(await h.svc.tick())).toEqual(['board-sync s1'])
+    const rec = (await h.svc.get('s1'))!
+    expect(rec.phase).toBe('revisao_lider')
+    expect(rec.history.at(-1)).toMatchObject({ from: 'executando', to: 'revisao_lider', actor: 'flow:reconcile' })
+    expect(synced(await h.svc.tick())).toEqual([])
+    expect((await h.svc.get('s1'))!.revision).toBe(rec.revision)
+    expect(h.calls.status).toEqual([])
+  })
+
+  test('board done → revisao_lider without a nudge, then publicado only through the release proof', async () => {
+    const sha = 'abcdef1234567'.padEnd(40, '0')
+    const h = await stuck({
+      prList: { '*': [{ number: 7, state: 'MERGED', headRefOid: 'abc123', headRefName: 'feat/x', baseRefName: 'main', mergeCommit: { oid: sha } }] },
+      tags: [{ name: 'v2.201.1', commit: { sha: 'tag2011' } }],
+      releaseRuns: [{ databaseId: 3, status: 'completed', conclusion: 'success', headSha: 'tag2011', updatedAt: '2026-11-07T04:00:00Z' }],
+    })
+    h.w.status = 'done'
+    // The sync lands on the review; the same tick's ordinary merge detection then finds the PR (the allowed path onwards).
+    expect((await h.svc.tick()).actions).toContain('board-sync s1')
+    h.advance(3 * 3600_000)
+    expect((await h.svc.tick()).actions.filter(a => a.startsWith('review-nudge'))).toEqual([])
+    const rec = (await h.svc.get('s1'))!
+    expect(rec.phase).toBe('publicado')
+    expect(rec.history.map(m => m.to)).toEqual(['executando', 'revisao_lider', 'ci', 'publicado'])
+    expect(h.calls.session.filter(c => c.text.includes('[entrega revisão]'))).toEqual([])
+  })
+
+  test.each(['todo', 'in_progress', 'blocked', 'abandoned'])('board %s → untouched', async status => {
+    const h = await stuck()
+    h.w.status = status
+    expect(synced(await h.svc.tick())).toEqual([])
+    expect((await h.svc.get('s1'))!.phase).toBe('executando')
+  })
+
+  test('a board that cannot be read → untouched', async () => {
+    const h = await stuck()
+    h.facts.subtask = async () => { throw new Error('board down') }
+    expect(synced(await h.svc.tick())).toEqual([])
+    expect((await h.svc.get('s1'))!.phase).toBe('executando')
+  })
+
+  test('a piece the flow really carries keeps its QA edge, whatever the board says', async () => {
+    const h = harness({ status: 'in_progress' })
+    await h.svc.configure('s1', { leaderSessionId: 'leader' }, 'leader')
+    await h.svc.gate('s1', 'salvo', 'author')
+    h.w.status = 'in_review'
+    await h.svc.tick()
+    expect((await h.svc.get('s1'))!.phase).toBe('executando')
+  })
+
+  test('the dry run reports what would move and writes nothing', async () => {
+    const h = await stuck()
+    h.w.status = 'in_review'
+    const before = JSON.stringify(await h.svc.list())
+    const plan = await h.svc.boardSyncPlan()
+    expect(plan).toMatchObject({ total: 1, executando: 1, move: { in_review: 1, done: 0 }, guardRule: 'off' })
+    expect(JSON.stringify(await h.svc.list())).toBe(before)
+  })
+
+  test('with rule A on a refused move stays refused and is not retried every tick', async () => {
+    const h = await stuck()
+    const guarantees = createGuaranteesStore(join(dir, 'guarantees.json'))
+    const check = async () => ({ ok: true as const, via: 'legacy-browser' as const })
+    const facts = (now: number): ActivationFacts => ({ now: new Date(now).toISOString(), build: 'test', capabilities: ['S0', 'S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', 'S8'], migrated: ['a'], unexplainedWouldRefuse: 0 })
+    expect(await guarantees.setState('a', 'shadow', { check, facts: facts(Date.now() - 25 * 3600_000) })).toEqual({ ok: true })
+    expect(await guarantees.setState('a', 'on', { check, facts: facts(Date.now()) })).toEqual({ ok: true })
+    h.w.status = 'in_review'
+    const first = await h.svc.tick()
+    expect(synced(first)).toEqual([])
+    expect(first.actions.some(a => a.startsWith('guard-refused s1'))).toBe(true)
+    const rec = (await h.svc.get('s1'))!
+    expect(rec.phase).toBe('executando')
+    expect(rec.tickNote?.failed).toBe(true)
+    expect((await h.svc.tick()).actions.filter(a => a.includes('s1') && a.startsWith('guard-refused'))).toEqual([])
+    expect((await h.svc.boardSyncPlan()).skipped.refused_recently).toBe(1)
   })
 })

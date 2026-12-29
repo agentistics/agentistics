@@ -30,6 +30,7 @@ import { DEFAULT_RELEASE_REPO, FIVE_HOUR_CEILING, MIN_FREE_BYTES, WEEK_CEILING, 
 import { MERGE_PHASES, MERGE_SCAN_PER_TICK, currentNote, mergeScanDue, mergeScanOrder, planReviewNudges, type ReconcileEntry } from './ciclo'
 import { AUTO_RUN_GH_BUDGET, ENGINE_REPO, MANUAL_RUN_GH_BUDGET, PROOF_REFRESH_MS, findEnginePinTag, findPublicTag, hydrateProofCache, loadBatchPrs, matchBatchPr, meterFacts, serializeProofCache, type AutoRunReport, type BatchMatch, type BatchPr, type DeclaredHead, type ProofCache } from './batch-proof'
 import { antigaComment, inReconcileScope, isAntiga, type AntigaAction } from './antigas'
+import { BOARD_SYNC_PER_TICK, boardSyncBlocker, boardSyncTarget, boardSynced, planBoardSync, type BoardSyncReport, type BoardSyncStatus } from './board-sync'
 import { DeliveryStoreUnreadable, type DeliveryStore } from './store'
 import { sharedQueueArea } from './queue-fit'
 import { gatherFacts, type ClassifyDeps } from './classify-host'
@@ -1779,6 +1780,50 @@ export function createDeliveryService(deps: DeliveryDeps) {
     return true
   }, { guard: flowContext() })
 
+  const boardStatusOf = (id: string): Promise<string | null | undefined> =>
+    (d.facts.pieceStatus ? d.facts.pieceStatus(id) : d.facts.subtask(id).then(s => s?.status ?? null)).catch(() => undefined)
+
+  /** BENCH.FIX C7 — the dry run of the board sync: what the next ticks would move and what stays, without writing a byte. */
+  const boardSyncPlan = async (): Promise<BoardSyncReport & { guardRule: string }> => {
+    const report = await planBoardSync(Object.values((await d.store.read()).deliveries), boardStatusOf, d.now())
+    return { ...report, guardRule: await ruleAState(dirname(d.store.path)).catch(() => 'unreadable') }
+  }
+
+  /**
+   * BENCH.FIX C7 — a record still mirroring the board (`board-sync.ts`) follows it out of `executando`. Record only: the board is
+   * never written here. Rule A off: one write for the batch; otherwise one write per piece, so a refusal stays that piece's.
+   */
+  const syncWithBoard = async (actions: string[]): Promise<void> => {
+    const nowMs = d.now()
+    const due: Array<{ r: DeliveryRecord; status: BoardSyncStatus }> = []
+    for (const r of Object.values((await d.store.read()).deliveries)) {
+      if (due.length >= BOARD_SYNC_PER_TICK) break
+      if (boardSyncBlocker(r, nowMs)) continue
+      const target = boardSyncTarget(await boardStatusOf(r.subtaskId))
+      if (target.ok) due.push({ r, status: target.status })
+    }
+    if (due.length === 0) return
+    const at = iso(d)
+    const move = (batch: typeof due) => d.store.update(doc => {
+      const done: string[] = []
+      for (const { r, status } of batch) {
+        const c = doc.deliveries[r.subtaskId]
+        if (!c || c.revision !== r.revision || boardSyncBlocker(c, nowMs)) continue
+        doc.deliveries[r.subtaskId] = boardSynced(c, status, at)
+        done.push(r.subtaskId)
+      }
+      return done
+    }, { guard: flowContext() })
+    if (await ruleAState(dirname(d.store.path)) === 'off') {
+      for (const id of await move(due)) actions.push(`board-sync ${id}`)
+      return
+    }
+    for (const one of due) {
+      try { for (const id of await move([one])) actions.push(`board-sync ${id}`) }
+      catch (e) { await tickRefusal(e, actions, { id: one.r.subtaskId, taskId: one.r.taskId }) }
+    }
+  }
+
   /** A refusal belongs to one piece, never to the fleet. IO/lock failures retain the tick's outer handling. */
   const tickRefusal = async (e: unknown, actions: string[], piece?: { id: string; taskId: string }) => {
     if (!(e instanceof GuardRefused)) throw e
@@ -2329,6 +2374,7 @@ export function createDeliveryService(deps: DeliveryDeps) {
     await reconcileAdopted(blocked, actions).catch(e => tickRefusal(e, actions))
     await retryDeferredBoard(blocked, actions).catch(e => tickRefusal(e, actions))
     await adoptOrphans(blocked ?? [], sessions, actions).catch(e => tickRefusal(e, actions))
+    await syncWithBoard(actions).catch(e => tickRefusal(e, actions))
     let doc = await d.store.read()
     // A blocked piece with no leader picks one up as soon as one exists, and one whose leader DIED is handed to the live one
     // (the same rule as adoption). With no live candidate the recorded leader stays: the wake is tried and its failure stamped.
@@ -2507,6 +2553,7 @@ export function createDeliveryService(deps: DeliveryDeps) {
         throw e
       }
     },
+    boardSyncPlan,
     /** What the last automatic run did and the last run concluded per piece (the Live's suggestion beside an old card). */
     proofOutcomes: async () => { const c = await loadProof(); return { outcomes: c.outcomes, auto: c.auto } },
     antigas: async (o: { action: unknown; preview?: unknown; ids?: unknown; all?: unknown; version?: unknown; reason?: unknown; expect?: unknown }, actor: string, signal?: AbortSignal): Promise<AntigasReply> => {

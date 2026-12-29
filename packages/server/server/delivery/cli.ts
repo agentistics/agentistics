@@ -46,6 +46,7 @@ export const DELIVERY_FLOW_HELP = `agentop flow — the DELIVERY verbs (one subt
   agentop flow approve --subtask S --phase P --decision approve|reject [--note …]   (the owner only — the answer to a human gate)
   agentop flow release --version <x.y.z> --merge-sha <main sha> [--repo <owner/name>] --subtask S1 --subtask S2 …   declare what the release contains (→ ci, → publicado when release.yml is green and the tag exists)
   agentop flow reconcile --release [--apply] [--json]  backfill: every piece in revisao_lider/pr_merge/ci matched to its merged PR and the first release tag containing it (dry-run unless --apply)
+  agentop flow reconcile --board [--json]             dry run: how many records stuck in executando the tick would move because the board already says in_review/done
   agentop flow antigas publish|archive (--subtask S[,S…] | --all [--expect N]) [--version x.y.z] [--reason …]   the "Antigas sem registro" group: mark published / archive (abandoned) — never deletes; --expect refuses if the group is not that size
   agentop flow classify <piece> --repo <path|remote> --head <sha>   a LEADER names where to look for a piece whose checkout cannot be resolved; the server derives the category from that commit (pushed commits only)
   agentop flow tick                                   the minute watch (blocks, merged PR → ci, ci → publicado, reminders to the leader)
@@ -218,8 +219,16 @@ export async function runDeliveryCli(
       return 0
     }
     case 'reconcile': {
-      // FLUXO.CICLO-COMPLETO backfill: `--release` is the only reconciliation there is; dry-run unless `--apply`.
-      if (flags.release !== 'true') { io.err('usage: agentop flow reconcile --release [--apply] [--json]'); return 2 }
+      // BENCH.FIX C7: `--board` only COUNTS what the tick's board sync would move; the tick is what applies it.
+      if (flags.board === 'true') {
+        if (flags.apply === 'true') { io.err('--board is a dry run: the flow tick applies it'); return 2 }
+        const p = await svc.boardSyncPlan()
+        if (flags.json === 'true') { io.out(JSON.stringify(p, null, 2)); return 0 }
+        io.out(`simulação (nada foi escrito): ${p.total} registros · ${p.executando} em executando · → revisao_lider ${p.move.in_review + p.move.done} (quadro in_review ${p.move.in_review}, done ${p.move.done}) · ficam: já passaram por portão/QA ${p.skipped.flow_activity}, quadro não avançou ${p.skipped.board_not_ahead}, quadro sem status ${p.skipped.board_unknown}, portão humano ${p.skipped.human_gate}, recusados pelo guarda ${p.skipped.refused_recently} · guarda A: ${p.guardRule}`)
+        return 0
+      }
+      // FLUXO.CICLO-COMPLETO backfill: `--release` is the only reconciliation with the releases; dry-run unless `--apply`.
+      if (flags.release !== 'true') { io.err('usage: agentop flow reconcile --release [--apply] [--json] | --board [--json]'); return 2 }
       const r = await svc.reconcile({ apply: flags.apply === 'true' }, actor)
       if (!r.ok) return report(r, io)
       if (flags.json === 'true') { io.out(JSON.stringify(r, null, 2)); return 0 }
