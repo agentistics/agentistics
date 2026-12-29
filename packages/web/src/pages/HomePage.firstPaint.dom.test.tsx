@@ -1,13 +1,18 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { act } from 'react'
-import { createRoot, type Root } from 'react-dom/client'
-import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom'
+import type { Root } from 'react-dom/client'
 import { emptyStatsCache, type AppData, type Filters, type SessionMeta } from '@agentistics/core'
 import { computeDerivedStats } from '../hooks/useData'
 import { DEFAULT_CARD_ORDER } from '../lib/cardOrder'
 import { isSubsetPayload } from '../lib/subsetPayload'
-import HomePage from './HomePage'
+
+// `react-dom` (and what pulls it in: the router, the page) is imported AFTER the DOM is registered.
+// A static import evaluates it with no `window`, and every later test file in the same process then
+// gets that copy, with input events that never fire.
+let createRoot: typeof import('react-dom/client').createRoot
+let Router: typeof import('react-router-dom')
+let HomePage: typeof import('./HomePage').default
 
 // PERF.VISAO-GERAL (owner, 2026-12-23): "when I open the Overview, some items like the streak, commits
 // and other values show a different value and only load after a while. And the number of commits and
@@ -20,12 +25,15 @@ import HomePage from './HomePage'
 
 let root: Root | undefined
 
-beforeAll(() => {
+beforeAll(async () => {
   GlobalRegistrator.register({ width: 1280, height: 900 })
   Object.defineProperty(Element.prototype, 'animate', { configurable: true, value: undefined, writable: true })
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   // Charts measure themselves; happy-dom has no layout.
   ;(globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} }
+  createRoot = (await import('react-dom/client')).createRoot
+  Router = await import('react-router-dom')
+  HomePage = (await import('./HomePage')).default
 })
 afterEach(async () => {
   await act(async () => root?.unmount())
@@ -71,6 +79,7 @@ async function render(data: AppData, lang: 'pt' | 'en' = 'pt') {
   document.body.append(host)
   root = createRoot(host)
   const ctx = ctxFor(data, lang)
+  const { MemoryRouter, Outlet, Route, Routes } = Router
   await act(async () => root!.render(
     <MemoryRouter>
       <Routes>
