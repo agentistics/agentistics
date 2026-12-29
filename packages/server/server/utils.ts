@@ -29,6 +29,11 @@ export function createLimiter(concurrency: number) {
   }
 }
 
+/** The file's text, read-only; rejects like `readFile` (the caller decides what a failure means). */
+export function readUtf8(filePath: string): Promise<string> {
+  return readFile(filePath, 'utf-8')
+}
+
 export async function safeReadJson<T>(filePath: string): Promise<T | null> {
   try {
     const content = await readFile(filePath, 'utf-8')

@@ -9,8 +9,8 @@ type DerivedStats = NonNullable<ReturnType<typeof useDerivedStats>>
 
 export interface InfoItem {
   label: string
-  source: string
-  formula: string
+  how: string
+  example?: string
   note?: string
 }
 

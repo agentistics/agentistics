@@ -27,3 +27,16 @@ test('servers without host startup health preserve usage rows', () => {
   const rows = [{ harness: 'codex', totalTokens: 1000 }];
   expect(harnessesTool(rows, {})).toEqual(rows);
 });
+
+test('the catalog\'s version and update fields reach the tool when present, and only then', () => {
+  const catalog = [
+    { id: 'hermes', label: 'Hermes', installed: true, canInstall: true, version: '0.9.2', updateAvailable: true, latestVersion: '0.10.0' },
+    { id: 'codex', label: 'Codex', installed: true, canInstall: true, version: '0.161.0', updateAvailable: false },
+  ];
+  const out = harnessesTool([], {}, catalog) as Array<Record<string, unknown>>;
+  expect(out.find(r => r.harness === 'hermes')).toMatchObject({ version: '0.9.2', updateAvailable: true, latestVersion: '0.10.0' });
+  const codex = out.find(r => r.harness === 'codex')!;
+  expect(codex.version).toBe('0.161.0');
+  expect(codex).not.toHaveProperty('updateAvailable');
+  expect(codex).not.toHaveProperty('latestVersion');
+});

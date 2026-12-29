@@ -12,7 +12,6 @@ import { dataDirty, invalidateCache, markDataDirty, noteDataChange, rebuildNow, 
 import { createRebuildScheduler } from './rebuild-scheduler'
 import { MAX_PRESSURE_DEFER_MS, deferRebuildForPressure } from './resources/rebuild-pressure'
 import { rebuildRoute, UNWATCHED_DEBOUNCE_MS, UNWATCHED_LOAD_FACTOR, UNWATCHED_MAX_GAP_MS, UNWATCHED_MIN_GAP_MS } from './sse-route'
-import { mirrorFile } from './archive'
 import { onBookWrite } from './sessions/task-store'
 import { harnessEnabled } from './adapters/types'
 import { LATE_WATCH_INTERVAL_MS, planLateWatches, type WatchWant } from './watch-plan'
@@ -182,11 +181,8 @@ const HARNESS_SESSION_DIRS: Record<HarnessId, string | null> = {
   hermes: HERMES_DIR,
 }
 
-/** Mirror a new/changed source file into the archive, then tell the rebuild scheduler. */
-function onSourceChange(path: string | undefined, isWrite: boolean): void {
-  // Mirror new/changed source files into the archive before notifying clients,
-  // so deleted-by-cleanup history is preserved as it is written.
-  if (typeof path === 'string' && isWrite && path !== OPENCODE_DB_PATH && path !== `${OPENCODE_DB_PATH}-wal` && path !== HERMES_DB_PATH && path !== `${HERMES_DB_PATH}-wal`) void mirrorFile(path)
+/** A source file changed or was written: tell whoever follows it, then the rebuild scheduler. */
+function onSourceChange(path: string | undefined): void {
   // Tell whoever links conversations that this harness is writing RIGHT NOW: kimi holds its session
   // files open only while it writes, so this is the moment its process can be caught naming its
   // conversation (`transcript-activity.ts`, `process-transcript.ts`).
@@ -211,8 +207,8 @@ function watchNative(dir: string, ignored: RegExp): boolean {
     const w = fsWatch(dir, { recursive: true, persistent: true }, (event, file) => {
       const rel = typeof file === 'string' ? file : file == null ? null : String(file)
       if (!watchedEvent(rel, ignored, WATCH_DEPTH)) return
-      // `rename` is a create or a delete; mirroring a path that is gone is a no-op in `mirrorFile`.
-      onSourceChange(rel ? join(dir, rel) : undefined, true)
+      // `rename` is a create or a delete; a path that is gone is harmless to `onSourceChange`.
+      onSourceChange(rel ? join(dir, rel) : undefined)
     })
     w.on('error', (err: unknown) => console.warn(`[watcher] Could not watch ${dir}:`, String(err)))
     console.log(`[watcher] Watching ${dir} (native, recursive)`)
@@ -236,7 +232,7 @@ export async function setupFileWatcher(opts: { lateIntervalMs?: number } = {}) {
       depth: 6,
       ignored: (p: string) => ignored.test(p) || (!allowSqlite && /\.sqlite/.test(p)),
     })
-    watcher.on('all', (event: string, path: string) => onSourceChange(path, event === 'add' || event === 'change'))
+    watcher.on('all', (_event: string, path: string) => onSourceChange(path))
     watcher.on('error', (err: unknown) => {
       console.warn(`[watcher] Could not watch ${dir}:`, String(err))
     })

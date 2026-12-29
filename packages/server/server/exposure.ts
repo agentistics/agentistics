@@ -32,7 +32,7 @@ export interface ExposureEnv {
 }
 
 export interface Capabilities {
-  /** Host shell and direct CLI execution, including POST /api/chat-tty. */
+  /** Host shell and direct CLI execution, including POST /api/exec. */
   localShell: boolean
   /** The chat: start/resume a session, send text and attachments, read the conversation, answer a
    *  permission prompt, cancel (`/api/fleet` chat operations). */

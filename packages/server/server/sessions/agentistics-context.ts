@@ -163,6 +163,7 @@ export function contextText(i: ContextInput): string {
   // A brief exists when the person gave one or a leader started this session (it passes the spec in the prompt).
   const hasBrief = i.hasBrief ?? !!i.parentId
   const planLimits = i.toolNames?.includes(PLAN_LIMITS_TOOL) === true
+  const rl = i.lang === 'pt' ? 'pt' : 'en'
   const lines = [
     CONTEXT_HEADER,
     ...(i.ownerRequests && i.role === 'leader' ? [i.ownerRequests] : []),
@@ -178,7 +179,7 @@ export function contextText(i: ContextInput): string {
     ...(i.packsBriefing ? [i.packsBriefing[i.lang === 'pt' ? 'pt' : 'en']] : []),
     roleLine(i.role),
     // The leader's mandatory rules, once; a session with no role yet may become leader and gets them up front.
-    ...(planLimits && !worker ? [i.role === 'leader' ? leaderRulesText() : `If you are or become the leader. ${leaderRulesText()}`] : []),
+    ...(planLimits && !worker ? [i.role === 'leader' ? leaderRulesText(rl) : `${i.lang === 'pt' ? 'Se você é ou virar o líder.' : 'If you are or become the leader.'} ${leaderRulesText(rl)}`] : []),
     ...awayBriefingLines(i.away, i.role, now, { planLimitsInBriefing: planLimits, ruleInBriefing: true, lang: i.lang }),
     ...flowLines(i.lang ?? 'en', i.role, !!i.taskId),
   ]

@@ -179,7 +179,10 @@
   "server/server/chat-drivers/types.ts": [
     "raw-writer-helper"
   ],
-  "server/server/chat-tty.ts": [
+  "server/server/chat-harnesses.ts": [
+    "raw-writer-helper"
+  ],
+  "server/server/nay-chat.ts": [
     "raw-writer-helper"
   ],
   "server/server/checkin.ts": [

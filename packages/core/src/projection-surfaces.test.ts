@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { PROJECTION_SURFACES_ENV, projectionSurfaceOn, projectionSurfaces, sessionsSurfaceOn } from './projection-surfaces'
+import { PROJECTION_SURFACES_ENV, projectionSurfaceOn, projectionSurfaces, retiredSurfacesFlagWarning, sessionsSurfaceOn } from './projection-surfaces'
 
 describe('projection surfaces (per-surface rollout of the projected read path)', () => {
   test('absent or blank: every surface reads the projections (the default since the backfill item)', () => {
@@ -8,11 +8,20 @@ describe('projection surfaces (per-surface rollout of the projected read path)',
     expect(projectionSurfaceOn('tui', { [PROJECTION_SURFACES_ENV]: '  ' })).toBe(true)
   })
 
-  test('"legacy" (the fallback flag, kept for one bundle) puts every surface back on /api/data', () => {
-    expect(projectionSurfaces({ [PROJECTION_SURFACES_ENV]: 'legacy' })).toEqual([])
-    expect(projectionSurfaceOn('web', { [PROJECTION_SURFACES_ENV]: ' LEGACY ' })).toBe(false)
-    // "none" is the same answer, spelled the other way.
-    expect(projectionSurfaces({ [PROJECTION_SURFACES_ENV]: 'none' })).toEqual([])
+  test('"legacy" / "none" (the retired flag) change nothing: projections stay on, and a warning is produced', () => {
+    const all: ('mcp' | 'vscode' | 'tui' | 'web')[] = ['mcp', 'vscode', 'tui', 'web']
+    expect(projectionSurfaces({ [PROJECTION_SURFACES_ENV]: 'legacy' })).toEqual(all)
+    expect(projectionSurfaceOn('web', { [PROJECTION_SURFACES_ENV]: ' LEGACY ' })).toBe(true)
+    expect(projectionSurfaces({ [PROJECTION_SURFACES_ENV]: 'none' })).toEqual(all)
+    expect(projectionSurfaces({ [PROJECTION_SURFACES_ENV]: 'legacy,mcp' })).toEqual(['mcp'])
+    expect(retiredSurfacesFlagWarning({ [PROJECTION_SURFACES_ENV]: 'legacy' })).toContain('no longer does anything')
+    expect(retiredSurfacesFlagWarning({ [PROJECTION_SURFACES_ENV]: ' None ' })).not.toBeNull()
+  })
+
+  test('no warning when the flag is absent or names real surfaces', () => {
+    expect(retiredSurfacesFlagWarning({})).toBeNull()
+    expect(retiredSurfacesFlagWarning({ [PROJECTION_SURFACES_ENV]: 'mcp,web' })).toBeNull()
+    expect(retiredSurfacesFlagWarning({ [PROJECTION_SURFACES_ENV]: 'sessions' })).toBeNull()
   })
 
   test('a comma list names the surfaces, trimmed and case-insensitive', () => {

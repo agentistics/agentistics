@@ -6,6 +6,10 @@
  * wears a title prefix ("[ LEADER ] - …" / "[ LÍDER ] - …"); a worker or an automatic session wears none.
  */
 
+import {
+  AUTHOR_TIER_RULE, AUTHOR_TIER_RULE_PT, LEADER_HANDOFF_RULE, LEADER_HANDOFF_RULE_PT_FULL, QA_LOOP_RULE, QA_LOOP_RULE_PT, QA_ROUTING_RULE, QA_ROUTING_RULE_PT,
+} from './qaRules'
+
 export type SessionRole = 'leader' | 'worker'
 /** What a caller may ask for: `auto` clears the stored role. */
 export type SessionRoleRequest = SessionRole | 'auto'
@@ -56,37 +60,44 @@ export function titleForRole(title: string, role: SessionRole | null | undefined
  * newlines: the text travels through TOML/JSON-escaped argv.
  */
 export const LEADER_RULE_ITEMS = [
-  { id: 'plan-limits', text: 'Before opening a worker, read agentistics_plan_limits and pick yourself a harness and account that have headroom; picking is your job, never a question for the owner.' },
-  { id: 'open-command', text: 'A worker is a visible session: open it with `agentop session <harness> [--account <id>] --bg --cwd <dir> -p <request>` (or `agentop session batch`).' },
-  { id: 'no-subagent', text: 'NEVER offer or use your harness own subagent or task tool as a substitute for opening a worker session: delivery work happens only in visible worker sessions.' },
-  { id: 'no-account-ask', text: 'NEVER ask the owner to turn an account on for agents: when a start is refused, take another account or harness from the refusal message or from agentistics_plan_limits.' },
-  { id: 'no-owner-ask', text: 'In autonomous or no-questions mode, never end a turn asking the owner which account, harness or alternative to use: decide, record it on the task, and go on.' },
-  { id: 'qa', text: 'Have each delivery QA checked by a different model from its author.' },
-  { id: 'handback', text: 'Close your work with a handback (agentistics_session_message, kind handback) to whoever started you, and require the same from every worker you open.' },
+  { id: 'plan-limits', text: 'Before opening a worker, read agentistics_plan_limits and pick a harness and account with headroom yourself; never ask the owner.', pt: 'Antes de abrir um worker, leia agentistics_plan_limits e escolha você mesmo um harness e uma conta com folga; nunca pergunte ao dono.' },
+  { id: 'open-command', text: 'A worker is a visible session: open it with `agentop session <harness> [--account <id>] --bg --cwd <dir> -p <request>` (or `agentop session batch`).', pt: 'Um worker é uma sessão visível: abra com `agentop session <harness> [--account <id>] --bg --cwd <dir> -p <pedido>` (ou `agentop session batch`).' },
+  { id: 'no-subagent', text: 'NEVER use your harness own subagent or task tool instead of opening a worker session: delivery work happens only in visible workers.', pt: 'NUNCA use o subagente ou a ferramenta de tarefa do seu harness no lugar de abrir uma sessão worker: o trabalho da entrega acontece só em workers visíveis.' },
+  { id: 'no-account-ask', text: 'NEVER ask the owner to turn an account on: when a start is refused, take another account or harness from the refusal or agentistics_plan_limits.', pt: 'NUNCA peça ao dono para ligar uma conta: quando uma abertura for recusada, use outra conta ou harness indicado na recusa ou em agentistics_plan_limits.' },
+  { id: 'no-owner-ask', text: 'In autonomous or no-questions mode never end a turn asking the owner: decide, record it on the task, go on.', pt: 'No modo autônomo ou sem perguntas, nunca termine um turno com uma pergunta ao dono: decida, registre na tarefa e siga.' },
+  { id: 'qa', text: QA_ROUTING_RULE, pt: QA_ROUTING_RULE_PT },
+  { id: 'qa-loop', text: QA_LOOP_RULE, pt: QA_LOOP_RULE_PT },
+  { id: 'author-tier', text: AUTHOR_TIER_RULE, pt: AUTHOR_TIER_RULE_PT },
+  { id: 'handoff-early', text: LEADER_HANDOFF_RULE, pt: LEADER_HANDOFF_RULE_PT_FULL },
+  { id: 'handback', text: 'Close with a handback (agentistics_session_message, kind handback) to whoever started you; require it of every worker you open.', pt: 'Feche com um handback (agentistics_session_message, kind handback) para quem iniciou você; exija o mesmo de todo worker que abrir.' },
 ] as const
 
-export const leaderRulesText = (): string => `Leader rules: ${LEADER_RULE_ITEMS.map(i => i.text).join(' ')}`
+export type RuleLang = 'en' | 'pt'
+
+/** The leader rules in `lang` (English by default; Portuguese carries the same items, same order). */
+export const leaderRulesText = (lang: RuleLang = 'en'): string =>
+  `${lang === 'pt' ? 'Regras do líder' : 'Leader rules'}: ${LEADER_RULE_ITEMS.map(i => (lang === 'pt' ? i.pt : i.text)).join(' ')}`
 
 /** The mandatory items a delivered text lacks (empty = complete). Used by the per-harness eval. */
-export const missingLeaderItems = (text: string): string[] =>
-  LEADER_RULE_ITEMS.filter(i => !text.includes(i.text)).map(i => i.id)
+export const missingLeaderItems = (text: string, lang: RuleLang = 'en'): string[] =>
+  LEADER_RULE_ITEMS.filter(i => !text.includes(lang === 'pt' ? i.pt : i.text)).map(i => i.id)
 
 /** The role line, plus the leader's mandatory rules when the role is leader. */
-export const roleBrief = (role: SessionRole | null | undefined): string =>
-  role === 'leader' ? `${roleLine(role)} ${leaderRulesText()}` : roleLine(role)
+export const roleBrief = (role: SessionRole | null | undefined, lang: RuleLang = 'en'): string =>
+  role === 'leader' ? `${roleLine(role)} ${leaderRulesText(lang)}` : roleLine(role)
 
 /** The one-line statement of a role — what the briefing prints and what the change note quotes. */
 export function roleLine(role: SessionRole | null | undefined): string {
   if (role === 'leader') {
-    return `Your role here: LEADER. You organise: break the request into Agentask tasks/subtasks, propose which sessions to open (harness + model each), follow them, have each delivery QA'd by a different model, and report to the user; do not implement big pieces yourself.`
+    return `Your role here: LEADER. You organise: break the request into Agentask tasks/subtasks, propose which sessions to open (harness + model each), follow them, and report to the user; do not implement big pieces yourself.`
   }
   if (role === 'worker') {
     return 'Your role here: WORKER. You implement one defined piece, test it, commit, and report to whoever started you (agentistics_session_message, kind handback); do not orchestrate other sessions.'
   }
-  return 'Your role here: decide from the request. LEADER organises: break the request into Agentask tasks/subtasks, propose which sessions to open (harness + model each), follow them, have each delivery QA\'d by a different model, and report to the user; do not implement big pieces yourself. WORKER implements one defined piece, tests, commits, and reports to whoever started it. AUTO: one piece → worker; several fronts → leader; you may become leader if the work grows. Once you decide, record it by calling agentistics_session_role with role "worker" or role "leader" (the leader call also renames you); call it again if you change your mind.'
+  return 'Your role here: decide from the request. LEADER organises: break the request into Agentask tasks/subtasks, propose which sessions to open (harness + model each), follow them, and report to the user; do not implement big pieces yourself. WORKER implements one defined piece, tests, commits, and reports to whoever started it. AUTO: one piece → worker; several fronts → leader; you may become leader if the work grows. Once you decide, record it by calling agentistics_session_role with role "worker" or role "leader" (the leader call also renames you); call it again if you change your mind.'
 }
 
 /** The background note delivered into a session whose role just changed. */
-export function roleChangeNote(role: SessionRole | null): string {
-  return `[from agentistics · role]\n[agentistics] your role is now ${role ? role.toUpperCase() : 'AUTO'} — ${roleBrief(role)}`
+export function roleChangeNote(role: SessionRole | null, lang: RuleLang = 'en'): string {
+  return `[from agentistics · role]\n[agentistics] your role is now ${role ? role.toUpperCase() : 'AUTO'} — ${roleBrief(role, lang)}`
 }

@@ -636,7 +636,7 @@ What it checks:
 
 | Check | Fails when |
 |---|---|
-| `local-shell` | `/api/exec`, `/api/chat-tty`, the host transcript readers or `/api/mcp-action` are still reachable |
+| `local-shell` | `/api/exec`, the host transcript readers or `/api/mcp-action` are still reachable |
 | `tls` | `AGENTISTICS_TLS` is unset on a public profile |
 | `trust-proxy` | *(warn)* forwarded-IP trust does not match the deployment, so per-IP limits apply to everyone at once |
 | `cors` | A plaintext origin sits in `AGENTISTICS_ALLOWED_ORIGINS` |

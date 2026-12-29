@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { readFile } from 'node:fs/promises'
 import { PROJECTS_DIR } from './config'
-import { NAY_CHAT_DIR } from './chat-tty'
+import { NAY_CHAT_DIR } from './nay-chat'
 import { safeReadDir } from './utils'
 import { UUID_RE } from './git'
 

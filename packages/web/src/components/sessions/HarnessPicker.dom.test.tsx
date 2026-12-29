@@ -20,21 +20,13 @@ beforeAll(async () => {
 afterAll(async () => { await GlobalRegistrator.unregister() })
 
 describe('HarnessPicker + withMissingHarnesses', () => {
-  for (const lang of ['pt', 'en'] as const) test(`unknown catalog keeps its third state in Accounts and Settings (${lang})`, async () => {
-    const { AccountsHarnesses } = await import('../../pages/settings/AccountsHarnesses')
-    const { HarnessStatusBadge } = await import('../../pages/settings/HarnessesSettings')
+  for (const lang of ['pt', 'en'] as const) test(`unknown catalog keeps its third state (${lang})`, async () => {
+    const { HarnessStatusBadge } = await import('../HarnessStatusBadge')
     const unknown = { id: 'kimi', label: 'Kimi', installed: false, installUnverified: true as const, canInstall: true, authReady: false, ready: false, models: [], defaultModel: '', setup: {}, chat: false }
     const host = document.createElement('div')
     document.body.appendChild(host)
     const root = createRoot(host)
     const note = lang === 'pt' ? 'instalação não verificada' : 'install not verified'
-    await act(async () => root.render(createElement(AccountsHarnesses, { lang, catalog: [unknown], onChanged() {} })))
-    const chip = host.querySelector('[data-harness-card="kimi"]') as HTMLButtonElement
-    expect(chip.textContent).toContain(note)
-    expect(chip.title).toContain(note)
-    expect(chip.disabled).toBe(true)
-    expect(chip.textContent).not.toContain(lang === 'pt' ? 'Instalar' : 'Install')
-    expect(chip.title).not.toContain(lang === 'pt' ? 'não está instalado' : 'is not installed')
     expect(mod.withMissingHarnesses([], [unknown])?.[0]?.installUnverified).toBe(true)
     await act(async () => root.render(createElement(HarnessStatusBadge, { h: unknown, pt: lang === 'pt' })))
     expect(host.textContent).toContain(note)

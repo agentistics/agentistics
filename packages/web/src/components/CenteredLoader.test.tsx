@@ -41,7 +41,6 @@ test('fixed loading surfaces all use the shared centering container', async () =
     ['AppRouter.tsx', 'route-loading'],
     ['pages/VaultPage.tsx', 'vault-loading'],
     ['pages/settings/ProvidersSettings.tsx', 'providers-loading'],
-    ['pages/settings/HarnessesSettings.tsx', 'harnesses-loading'],
     ['pages/settings/MemorySettings.tsx', 'memory-loading'],
     ['pages/TasksPage.tsx', 'agentask-loading'],
     ['pages/TagDetailPage.tsx', 'tag-loading'],

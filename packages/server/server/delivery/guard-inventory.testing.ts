@@ -20,7 +20,7 @@ export function inventoryGrowth(actual: Readonly<Record<string, readonly string[
 
 export function historicInventory(): Inventory {
   const text = readFileSync(join(import.meta.dir, 'guard-inventory.fixture.json'), 'utf8')
-  if (digest(text) !== 'f923ff882d1b99a469c4bf3cba5c78d3806e2e8dd3275b0c3a54e3129e878396') throw new Error('Historical guard inventory changed: the S2a ceiling is pinned to 1b1c8a941 and S2c emptied its context allowlist; supply contexts, never refill the fixture')
+  if (digest(text) !== '8d58c6147796fbb3521679a602f26e97e1a0a8a3655107b29d8563ac88c64bc4') throw new Error('Historical guard inventory changed: the S2a ceiling is pinned to 1b1c8a941 and S2c emptied its context allowlist; supply contexts, never refill the fixture')
   return JSON.parse(text)
 }
 
@@ -155,8 +155,15 @@ export interface ReachInventory { base: string; writers: Record<string, string[]
  * "this attempt held the slot" with a per-attempt marker file in the heavy state directory instead of a token in the shared lock
  * file (the next holder truncates that one). The shell creates the marker inside the lock; the two sites added are the caller's
  * `unlink` of that marker (after the attempt, and in the cancel cleanup). Its own private state directory only; no book reached. The same piece documents `AGENTISTICS_HEAVY_LOCK_DIR` in the `agentop heavy` help, so the pinned help text in `server/bin/cli.ts` (reach) is REPLACED by its new wording, not added to.
+ *
+ * LEGADO L11 admission (2026-12-23, s-203853be0f, leader decision): the old Nay chat route and its streaming code were deleted
+ * and `server/chat-tty.ts` was split. The sites that stay are the SAME code under a new name: `nay-chat.ts` (the Nay workspace
+ * files, the MCP registration; the `streamViaClaude` site is gone, one fewer), `exec-command.ts` (the `/api/exec` spawn, the
+ * `execCommand` that used to share the file) and `chat-harnesses.ts` (the install catalog, which imports the driver helpers
+ * and is a helper importer exactly as it was inside `chat-drivers/index.ts`). Only key renames, one site fewer, and these two
+ * new module names; no site is added and no book is reached (reach growth: none).
  */
-export const R3_INVENTORY_DIGEST = '477670ec88f600cfb67cb3a44d9eff9d8136d949b88f2096af05f29afd9168c6'
+export const R3_INVENTORY_DIGEST = '0a2370ccae1ace63c6fe403972dd3de619840e838df4bbf13f2ea1e94af727c9'
 export function r3Inventory(): ReachInventory {
   const text = readFileSync(join(import.meta.dir, 'guard-inventory-r3.fixture.json'), 'utf8')
   if (digest(text) !== R3_INVENTORY_DIGEST) throw new Error('Historical guard inventory changed: the S2a r3 ceiling is pinned; a writer or a book reference may disappear, never be added')
@@ -186,7 +193,7 @@ export function liveInventory(pkgs: string): { writers: Record<string, string[]>
 /** Independently pinned r3 source ceiling. Capability-bearing modules may disappear, never grow (one admission: VOICE TRANSCRIPTION, above). */
 export function moduleCeiling(): Record<string, string[]> {
   const text = readFileSync(join(import.meta.dir, 'guard-modules.fixture.json'), 'utf8')
-  if (digest(text) !== '0a1caa5ad10f8b695b888fa7f02ee2025bcd7a432afe494aaecb9dd7256d4711') throw new Error('Historical module capability inventory changed: shrink only')
+  if (digest(text) !== '8c5992344e980e2c81541852e7ce7987e3a56ddae28a3278fefcd9d1a6b15a48') throw new Error('Historical module capability inventory changed: shrink only')
   return JSON.parse(text).modules
 }
 
@@ -217,6 +224,6 @@ export function helperInventory(sources: Readonly<Record<string, string>>, base 
 /** r5 pins existing helper reuse independently; new importers must never be added to this ceiling (one admission: VOICE TRANSCRIPTION, above). */
 export function helperCeiling(): Record<string, string[]> {
   const text = readFileSync(join(import.meta.dir, 'guard-helpers.fixture.json'), 'utf8')
-  if (digest(text) !== 'd859c6f1023c7a3f45ff0ff81543eac3e88de7fe04e2520fa489ba1d21adc192') throw new Error('Historical raw-writer helper inventory changed: shrink only')
+  if (digest(text) !== '6893e5212cc712362c3ac197cdfc9b1e1296139651911f3ee9b45869eeed3e66') throw new Error('Historical raw-writer helper inventory changed: shrink only')
   return JSON.parse(text)
 }

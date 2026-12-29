@@ -769,6 +769,8 @@ export interface HealthIssue {
   title: string
   description: string
   guide?: string
+  /** The same words in Portuguese, when the server wrote them; read through `localizeHealthIssue`. */
+  pt?: { title: string; description: string; guide?: string }
   auto_fixed?: boolean
 }
 

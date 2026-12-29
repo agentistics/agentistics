@@ -2,7 +2,7 @@ import React from 'react'
 import { describe, expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom'
-import { buildComparisons, taskSides, type Covered, type Gap, type Interval, type Observed } from '@agentistics/core/benchmark'
+import { buildComparisons, buildReworkCost, taskSides, type Covered, type Gap, type Interval, type Observed } from '@agentistics/core/benchmark'
 import { BenchmarkContent, BenchmarkHowItWorksPage } from './BenchmarkPage'
 import { benchmarkQuery, cardHeadline, dayLabel, formulaText, fmtValue, harnessState, METRIC_ORDER } from '../lib/benchmarkFormat'
 
@@ -415,7 +415,7 @@ describe('per-piece history from the server fills the blocks with real rows', ()
     expect(second).not.toContain('— → —')
     expect(second).not.toContain('sem dados')
     expect(second.match(/data-testid="benchmark-task-unmeasured"[^>]*>sem medição</g)!.length).toBe(6)     // a task whose pieces fall on neither side: Custo and Tempo too
-    expect(second.match(/data-testid="benchmark-task-verdict-unmeasured"[^>]*>sem medição</g)!.length).toBe(1)   // + its verdict cell
+    expect(second.match(/data-testid="benchmark-task-verdict-unmeasured"[^>]*>sem veredito — qualidade não medida</g)!.length).toBe(1)   // + its verdict cell
     expect(second.split('data-l="Custo"')[1]!.split('</td>')[0]).toContain('benchmark-task-unmeasured')
     expect(second.split('data-l="Tempo"')[1]!.split('</td>')[0]).toContain('benchmark-task-unmeasured')
     expect(second).not.toContain('US$ 0')
@@ -434,15 +434,12 @@ describe('per-piece history from the server fills the blocks with real rows', ()
     expect(head.match(/aria-sort="(ascending|descending)"/g)!.length).toBe(1)
   })
 
-  test('M5: selecting "1 sessão × 5+" makes Por tarefa read the SESSIONS sides, and the QA comparison reads the QA sides', () => {
+  test('M5: the cost-of-rework card makes Por tarefa read the QA sides (not the sessions ones)', () => {
     const sent = (key: 'qa' | 'sessions', sess: [number, number], qa: [number, number]) => ({ key, nA: 1, nB: 1, sessions: sess, costUSD: [1, 2], wallMs: [H, 2 * H], qaRounds: qa, costPartial: [false, false], defects: [null, null], accepted: [null, null] })
     const h = { ...history, comparisons: buildComparisons([...Array.from({ length: 4 }, (_, i) => sub(`o${i}`, 'o', { sessions: 1 })), ...Array.from({ length: 4 }, (_, i) => sub(`m${i}`, 'm', { qaRounds: 3, reworked: true, sessions: 5 }))] as never), tasks: [{ ...history.tasks[0]!, sides: { qa: sent('qa', [11, 12], [21, 22]), sessions: sent('sessions', [31, 32], [41, 42]) } }] }
     const o = { ...observed, history: h } as unknown as Observed
     const row = (id: string) => render('pt', o, { initialSelected: id }).split('data-task="T1"')[1]!.split('</tr>')[0]!
-    const sessions = row('sessions'), qa = row('qa')
-    expect(sessions).toContain('31 → 32')
-    expect(sessions).toContain('41 → 42')
-    expect(sessions).not.toMatch(/11 → 12|21 → 22/)
+    const qa = row('rework')   // C5: the QA and sessions cards are one "cost of rework" card, which reads the QA sides
     expect(qa).toContain('11 → 12')
     expect(qa).toContain('21 → 22')
     expect(qa).not.toMatch(/31 → 32|41 → 42/)
@@ -512,57 +509,48 @@ describe('Retrabalho is one line under the cards, not a card', () => {
 describe('phase 3: the list holds observed comparisons, the hero is one sentence', () => {
   const mk = (id: string, o: Record<string, unknown>) => ({ id, title: id, status: 'done', size: 'M', sessions: 1, costUSD: 2, costPartial: false, wallMs: H, activeMs: null, qaRounds: 1, reworked: false, lines: 200, ...o })
   const subs = [...Array.from({ length: 4 }, (_, i) => mk(`o${i}`, {})), ...Array.from({ length: 4 }, (_, i) => mk(`m${i}`, { qaRounds: 3, reworked: true, costUSD: 5, wallMs: 4 * H, sessions: 5 }))]
-  const history = { pieces: 8, comparisons: buildComparisons(subs as never), tasks: [{ id: 'T', title: 'Tarefa real', status: 'done', size: 'M', pieces: 8, sessions: 24, costUSD: 28, costPartial: false, wallMs: H, activeMs: null, qaRounds: 16, reworkedPieces: 4, lines: 1600, subtasks: subs, sides: { qa: taskSides(subs as never, 'qa'), sessions: taskSides(subs as never, 'sessions') } }],
+  const history = { pieces: 8, comparisons: buildComparisons(subs as never), reworkCost: buildReworkCost(subs as never), tasks: [{ id: 'T', title: 'Tarefa real', status: 'done', size: 'M', pieces: 8, sessions: 24, costUSD: 28, costPartial: false, wallMs: H, activeMs: null, qaRounds: 16, reworkedPieces: 4, lines: 1600, subtasks: subs, sides: { qa: taskSides(subs as never, 'qa'), sessions: taskSides(subs as never, 'sessions') } }],
     buckets: [{ label: '1', pieces: 4, costMedianUSD: 2, nCost: 4, wallMedianMs: H, nWall: 4, reworkRate: 0, nRework: 4 }, { label: '2', pieces: 0, costMedianUSD: null, nCost: 0, wallMedianMs: null, nWall: 0, reworkRate: null, nRework: 0 }, { label: '3-4', pieces: 4, costMedianUSD: 5, nCost: 4, wallMedianMs: 4 * H, nWall: 4, reworkRate: 1, nRework: 4 }, { label: '5+', pieces: 0, costMedianUSD: null, nCost: 0, wallMedianMs: null, nWall: 0, reworkRate: null, nRework: 0 }],
     coverage: { pieces: 8, withCost: 8, withWall: 8, withQa: 8, withSize: 8, withoutDuration: 0, withActive: 0, pctWithCost: 100, harnessesWithoutCost: [], harnessesPartialCost: [] } }
   const html = render('pt', { ...observed, history } as unknown as Observed)
 
   test('items are the comparisons with their score, a coloured bar and the verdict word; only the two unmeasured ones keep the seal and have no bar', () => {
-    expect(html.match(/data-testid="benchmark-item"/g)!.length).toBe(4)       // the prototype's four cards
-    // cost and time are 2 of the 4 dimensions: like the hero, the comparison cards keep the d3 score and bar, neutral, with "sem dados suficientes"
-    expect(html.match(/data-testid="benchmark-item-bar"/g)!.length).toBe(2)
-    expect(html.match(/data-testid="benchmark-item-score"/g)!.length).toBe(2)
-    expect(html.match(/data-testid="benchmark-item-bar" data-tone="none"/g)!.length).toBe(2)
-    expect(html).toContain('1 rodada de QA × 2+ rodadas')
-    expect(html).toContain('1 sessão × 5+ sessões')
+    // C5: "cost of rework" replaces the 1×2+ rounds and 1×5+ sessions cards; models/harnesses are the two unmeasured slots
+    expect(html.match(/data-testid="benchmark-item"/g)!.length).toBe(3)
+    expect(html.match(/data-testid="benchmark-item-bar"/g)).toBeNull()        // no score, no bar, anywhere in the list
+    expect(html.match(/data-testid="benchmark-item-score"/g)).toBeNull()
+    expect(html).toContain('Custo do retrabalho')
     const list = html.split('data-testid="benchmark-list"')[1]!.split('</nav>')[0]!
+    expect(list).not.toContain('1 rodada de QA × 2+ rodadas')
+    expect(list).not.toContain('1 sessão × 5+ sessões')
     const items = list.split('data-testid="benchmark-item"').slice(1)
-    expect(items[0]).toContain('sem dados suficientes')
+    expect(items[0]).toContain('sem veredito')
     expect(items[0]).not.toContain('Não compensou')
-    for (const un of items.slice(2)) { expect(un).not.toContain('role="img"'); expect(un).toContain('sem medição') }
+    for (const un of items.slice(1)) { expect(un).not.toContain('role="img"'); expect(un).toContain('sem medição') }
   })
 
-  test('the bars are back, in each state, with the colour of their result', () => {
-    const hero = html.split('data-testid="benchmark-hero"')[1]!.split('data-testid="benchmark-parts"')[0]!
-    // 2 of 4 dimensions measured: no verdict word; the approved hero structure stays (partial score, bar, 0/50/100 scale) and the badge says what IS measured
-    expect(hero).toContain('Sem dados suficientes')
-    expect(hero).toContain('Só custo e tempo medidos')
-    expect(hero).not.toContain('Resultado firme')
-    expect(hero).toContain('de 100')
-    expect(hero).toContain('0 · não compensou')
-    expect(hero).toContain('50 · empate')
-    expect(hero).toContain('100 · compensou')
-    expect(hero).toContain('role="img"')
-    const parts = html.split('data-testid="benchmark-parts"')[1]!.split('data-testid="benchmark-tasks"')[0]!
-    expect(parts).toContain('De onde vêm os')
-    expect(parts).toContain('conta só o que foi medido')
-    for (const t of ['cost', 'time']) {
-      const tile = html.split(`data-testid="part-${t}"`)[1]!.split('data-testid="part-')[0]!
-      expect(tile).toContain(`data-testid="bar-${t}" data-tone="bad"`)
-      expect(tile).toContain('background:var(--accent-red)')
-      expect(tile).toContain('Não compensou ·')
-      expect(tile).toMatch(/pontos/)
-    }
-    for (const t of ['quality', 'reliability']) {            // no data: a grey empty bar and no points, outside the sum
-      const tile = html.split(`data-testid="part-${t}"`)[1]!.split('data-testid="part-')[0]!
-      expect(tile).toContain(`data-testid="bar-${t}"`)
-      expect(tile).toContain('width:0%')
-      expect(tile).not.toContain('pontos')
-    }
+  test('C5: the hero of the cost-of-rework card has no score, no bar, no verdict scale; the panel replaces the parts tiles; every row says why it has no verdict', () => {
+    const hero = html.split('data-testid="benchmark-hero"')[1]!.split('data-testid="benchmark-rework"')[0]!
+    expect(hero).toContain('Custo do retrabalho')
+    expect(hero).not.toContain('de 100')
+    expect(hero).not.toContain('0 · não compensou')
+    expect(hero).not.toContain('role="img"')
+    expect(html).not.toContain('data-testid="benchmark-parts"')
+    expect(html).not.toContain('data-testid="part-cost"')
+    const panel = html.split('data-testid="benchmark-rework"')[1]!.split('data-testid="benchmark-tasks"')[0]!
+    expect(panel).toContain('Custo por rodada a mais')
+    expect(panel).toContain('data-testid="benchmark-rework-row"')
+    expect(panel).toContain('4 × 4')                      // n per bucket
+    expect(panel).toContain('US$ 1,50')                   // (5 − 2) ÷ 2 extra rounds
     const tasks = html.split('data-testid="benchmark-tasks"')[1]!.split('data-testid="benchmark-buckets"')[0]!
     expect(tasks).toContain('Compensou?')
-    expect(tasks).toContain('class="bm-cp" data-testid="benchmark-task-verdict" data-tone="bad"')
-    expect(render('en', { ...observed, history } as unknown as Observed)).toContain('Only cost and time measured')
+    expect(tasks).toContain('class="bm-cp" data-testid="benchmark-task-verdict" data-tone="none"')
+    expect(tasks).toContain('sem veredito — qualidade não medida')
+    expect(tasks).not.toContain('data-tone="bad"')
+    const en = render('en', { ...observed, history } as unknown as Observed)
+    expect(en).toContain('Cost of rework')
+    expect(en).toContain('Cost per extra round')
+    expect(en).toContain('no verdict — quality not measured')
   })
 
   test('list: the two slots with no data yet say "sem medição" and why; "Novo benchmark" sits where the prototype has it, active; clicking says why nothing is created yet', () => {
@@ -688,34 +676,25 @@ describe('phase 3: the list holds observed comparisons, the hero is one sentence
     }
   })
 
-  test('hero: short title, ONE sentence, a caption, no bar, and the reasons folded in a closed disclosure', () => {
-    const hero = html.split('data-testid="benchmark-hero"')[1]!.split('data-testid="benchmark-parts"')[0]!
-    expect(hero).not.toContain('Indício, não prova')       // the prototype has no honesty caption under the sentence
-    expect(hero).toContain('2,5× mais custo, 4× mais tempo')
-    expect(hero).not.toContain('benchmark-caption')
-    expect(hero).toContain('25<small')        // the partial score keeps the hero structure; the verdict word and colour stay off
-    expect(hero).toContain('Por que esse resultado?')
+  test('hero: short title, ONE sentence, no score, the reasons folded in a closed disclosure', () => {
+    const hero = html.split('data-testid="benchmark-hero"')[1]!.split('data-testid="benchmark-rework"')[0]!
+    expect(hero).toContain('Uma rodada de QA a mais custou, por peça: M US$ 1,50.')
+    expect(hero).toContain('Por que não há nota?')
     expect(hero).not.toMatch(/<details[^>]* open/)
-    // the prototype's disclosure: exactly three paragraphs, no facts list, "Baseado em" last
-    const open = hero.split('Por que esse resultado?')[1]!.split('</details>')[0]!
-    expect(open).not.toContain('benchmark-facts')
-    expect(open.match(/<p[ >]/g)).toHaveLength(2)        // the measured-dimensions line, then "Baseado em"
-    expect(open.lastIndexOf('Baseado em')).toBeGreaterThan(open.indexOf('2 de 4 dimensões medidas'))
-    expect(open).not.toMatch(/Cobertura por harness|experimento controlado|Qualidade final/)
+    expect(hero).not.toMatch(/Não compensou|Compensou \d/)
   })
 
-  test('Partes show the observed multiplier per type; "sem dados" only for quality and reliability, in one line each', () => {
-    const tile = (t: string) => html.split(`data-testid="part-${t}"`)[1]!.split('data-testid="part-')[0]!
-    expect(tile('cost')).toContain('2,5× pior')
-    expect(tile('cost')).toContain('Não compensou · 2,5× pior')
-    expect(tile('time')).toContain('4×')
-    expect(html.match(/data-testid="part-/g)!.length).toBe(4)       // "Sessões por peça" left Partes: "Por quantidade de sessões" already holds it
-    expect(html).not.toContain('data-testid="part-rework"')
-    expect(html.split('data-testid="benchmark-parts"')[1]!.split('data-testid="benchmark-tasks"')[0]).not.toContain('Sessões por peça')
-    expect(tile('quality')).toContain('>sem dados<')
-    expect(tile('quality')).toContain('title="defeito escapado e peça reaberta não são registrados"')
-    expect(tile('quality')).not.toContain('não são registrados</')
-    expect(tile('reliability')).toContain('title="nenhuma tarefa foi repetida"')
+  test('C5(c): a model / harness comparison shows tiles with no verdict word and says history is not an experiment', () => {
+    const mkp = (n: number, o: Record<string, unknown>) => Array.from({ length: n }, (_, i) => mk(`${o.model}${i}`, o))
+    const ms = [...mkp(3, { model: 'sonnet', costUSD: 2 }), ...mkp(3, { model: 'opus', costUSD: 8 })]
+    const hm = { ...history, comparisons: buildComparisons(ms as never) }
+    const page = render('pt', { ...observed, history: hm } as unknown as Observed, { initialSelected: 'models' })
+    expect(page).toContain('sem veredito — histórico não é experimento')
+    expect(page).toContain('Sem veredito')
+    const hero = page.split('data-testid="benchmark-hero"')[1]!.split('data-testid="benchmark-tasks"')[0]!
+    expect(hero).not.toMatch(/Não compensou|>Compensou<|de 100|Resultado firme/)
+    expect(hero).not.toContain('data-state="scored"')
+    expect(render('en', { ...observed, history: hm } as unknown as Observed, { initialSelected: 'models' })).toContain('no verdict — history is not an experiment')
   })
 
   test('Por tarefa and the buckets still show the real rows', () => {
@@ -724,13 +703,11 @@ describe('phase 3: the list holds observed comparisons, the hero is one sentence
     expect(html).toContain('3–4 sessões')
   })
 
-  test('selecting the second comparison changes the hero and the third tile', () => {
-    const second = render('pt', { ...observed, history } as unknown as Observed, { initialSelected: 'sessions' })
-    expect(second).toContain('retrabalho 0% → 100%')
-    expect(second).toContain('data-bench="sessions"')
-    expect(second.split('data-testid="benchmark-tasks"')[1]!.split('</thead>')[0]).toContain('Sessões')
-    expect(second).not.toContain('Lados:')   // (b) one footer line, the prototype's
-    expect(second).not.toContain('Cobertura: custo em')
+  test('the 1 session × 5+ sessions side lives inside the cost-of-rework panel, one line, from the same server numbers', () => {
+    const panel = html.split('data-testid="benchmark-rework-sessions"')[1]!.split('</div>')[0]!
+    expect(panel).toContain('M US$ 2,00 → US$ 5,00 · 4 × 4')
+    expect(html).not.toContain('Lados:')
+    expect(html).not.toContain('Cobertura: custo em')
   })
 })
 

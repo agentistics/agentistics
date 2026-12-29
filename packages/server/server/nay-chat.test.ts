@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'bun:test'
 import path from 'node:path'
 import { rm, readFile } from 'node:fs/promises'
 import os from 'node:os'
-import { buildNaySettings, ensureNayChat } from './chat-tty'
+import { buildNaySettings, ensureNayChat } from './nay-chat'
 
 describe('buildNaySettings', () => {
   it('allows the whole agentistics MCP server, not a hand-kept subset', () => {

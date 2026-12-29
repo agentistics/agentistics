@@ -215,7 +215,10 @@
       "global:Bun",
       "module:fs"
     ],
-    "server/server/chat-tty.ts": [
+    "server/server/exec-command.ts": [
+      "global:Bun"
+    ],
+    "server/server/nay-chat.ts": [
       "global:Bun",
       "module:fs/promises"
     ],

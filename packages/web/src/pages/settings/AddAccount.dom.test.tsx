@@ -88,21 +88,13 @@ const open = async (lang: 'pt' | 'en') => {
 for (const width of [390, 1440]) for (const lang of ['pt', 'en'] as const) {
   const t = ADD_COPY(lang === 'pt')
   describe(`Add account lifecycle ${lang} ${width}`, () => {
-    test('assistants not installed are named in one line that links to Settings → AI assistants', async () => {
+    test('the not-installed list is NOT repeated here (Usage → Assistants already shows it); only the no-second-account line stays', async () => {
       await render(width, lang)
-      const line = host.querySelector('[data-add-account] [data-not-installed]')!
-      expect(line).not.toBeNull()
-      // every assistant but gemini is missing, the three with no second account included
-      const missing = ['Claude Code', 'Codex', 'Copilot', 'Antigravity', 'Kimi', 'OpenCode', 'Hermes']
-      for (const name of missing) expect(line.textContent).toContain(name)
-      expect(line.textContent).not.toContain('Gemini CLI')
-      expect(line.textContent!.endsWith(` ${t.installSettings}.`)).toBe(true)
+      expect(host.querySelector('[data-add-account] [data-not-installed]')).toBeNull()
       const note = host.querySelector('[data-add-account] [data-no-second]')!
       for (const name of ['Antigravity', 'OpenCode', 'Hermes']) expect(note.textContent).toContain(name)
       expect(note.textContent).not.toContain('Claude Code')
-      const link = line.querySelector('a')!
-      expect(link.getAttribute('href')).toBe('/settings/harnesses')
-      expect(link.textContent).toBe(lang === 'pt' ? 'Ajustes → Assistentes de IA' : 'Settings → AI assistants')
+      expect(host.querySelector('[data-add-account] a[href="/usage#assistentes"]')).toBeNull()
     })
     test('an uninstalled assistant with a saved account gets the install line, never a login button', async () => {
       await act(async () => {
@@ -113,8 +105,7 @@ for (const width of [390, 1440]) for (const lang of ['pt', 'en'] as const) {
       })
       expect(host.querySelector(`[aria-label="${t.addTo('Gemini CLI')}"]`)).not.toBeNull()
       expect(host.querySelector(`[aria-label="${t.addTo('Kimi')}"]`)).toBeNull()
-      expect(host.querySelector('[data-add-account] [data-not-installed]')!.textContent).toContain('Kimi')
-      expect(host.querySelector('[data-add-account] [data-not-installed] a')!.getAttribute('href')).toBe('/settings/harnesses')
+      expect(host.querySelector('[data-add-account] [data-not-installed]')).toBeNull()
     })
     test('active pending card has only status; Cancel closes before slow deletion and never expires', async () => {
       await render(width, lang); await open(lang)

@@ -42,6 +42,8 @@ export interface HarnessChatStatus {
   ready: boolean
   version?: string
   updateAvailable?: boolean
+  /** The version an update would install, when the server knows it. */
+  latestVersion?: string
   /** From the server's ONE model catalog — the CLI's own list where it publishes one. */
   models: ChatDriverModel[]
   /** `cli`: the harness's own list. `table`: the incomplete fallback. Absent on an older server. */

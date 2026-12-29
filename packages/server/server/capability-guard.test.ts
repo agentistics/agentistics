@@ -98,9 +98,6 @@ describe('routeCapability', () => {
   })
 
   it('maps the local chat routes', () => {
-    expect(routeCapability('/api/chat-tty')).toBe('localShell')
-    expect(capabilityDenied(routeCapability('/api/chat-tty')!, publicCaps)?.status).toBe(403)
-    expect(capabilityDenied(routeCapability('/api/chat-tty')!, localCaps)).toBeNull()
     expect(routeCapability('/api/chat-harnesses')).toBe('localChat')
   })
 

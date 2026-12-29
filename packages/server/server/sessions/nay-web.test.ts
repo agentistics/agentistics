@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { startNaySession, type NaySpawnDeps } from './nay-web'
-import { NAY_CHAT_DIR } from '../chat-tty'
+import { NAY_CHAT_DIR } from '../nay-chat'
 
 function deps(over: Partial<NaySpawnDeps> = {}) {
   const calls: { spawned?: unknown; filed?: string } = {}
