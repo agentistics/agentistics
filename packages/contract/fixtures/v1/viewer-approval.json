@@ -1,5 +1,5 @@
 {
-  "contract": "1.25.0",
+  "contract": "1.26.0",
   "kind": "viewer-approval",
   "description": "Viewer approval over the Cloud (02-tunnel.md §5, tunnel 1.4.0, machine HTTP 1.25.0): the SAS vector, the confirmation code (E12.MITM) with the malicious-offer case, one exchange of each machine route and the browser steps, and the plaintexts inside the envelopes. Every key here is X25519 from SHA-256 of \"agentistics/test-vectors/viewer-approval/<label>\" and every nonce is the first 16 bytes of such a hash: test vectors, not secrets. The envelopes are well-formed envelope-crypto v2 HEADERS around placeholder bytes: the Cloud never opens one, so they only show what it checks (sender, sender key, recipient, instanceId) and what it relays byte for byte.",
   "sas": {
