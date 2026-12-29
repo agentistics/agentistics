@@ -1,4 +1,7 @@
 {
+  "vault/src/checkpoint/checkpoint.ts": ["raw-writer-helper"],
+  "vault/src/checkpoint/index.ts": ["raw-writer-helper"],
+  "vault/src/checkpoint/vectors.ts": ["raw-writer-helper"],
   "server/server/resources/rebuild-pressure.ts": ["raw-writer-helper"],
   "server/server/sessions/prompt-outbox.ts": ["raw-writer-helper"],
   "web/src/hooks/useComposerDelivery.ts": ["raw-writer-helper"],
@@ -179,7 +182,10 @@
   "server/server/chat-drivers/types.ts": [
     "raw-writer-helper"
   ],
-  "server/server/chat-tty.ts": [
+  "server/server/chat-harnesses.ts": [
+    "raw-writer-helper"
+  ],
+  "server/server/nay-chat.ts": [
     "raw-writer-helper"
   ],
   "server/server/checkin.ts": [

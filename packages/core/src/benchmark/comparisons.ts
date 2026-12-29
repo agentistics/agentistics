@@ -24,9 +24,20 @@ export interface Compared {
   /** The per-size medians the ratio is made of; the pooled median pair is deliberately NOT carried. */
   sizes: SizePair[]
 }
+/**
+ * What a comparison may claim. `rework`: the two sides are DEFINED BY THE OUTCOME (pieces that needed 2+ QA rounds / 5+ sessions are
+ * the ones that were hard or went wrong), so side B holds exactly the reworked pieces and "worse" is structural, not a finding: it is
+ * never a verdict, only the cost of the rework. `history`: the sides are who did the work (model, harness), which history did not
+ * randomise: numbers, never a verdict until a randomised-at-dispatch experiment exists.
+ */
+export type ComparisonNature = 'rework' | 'history'
+export const COMPARISON_NATURE: Record<ComparisonKey, ComparisonNature> = { qa: 'rework', sessions: 'rework', models: 'history', harnesses: 'history' }
+
 export interface HistoryComparison {
   /** Not `id`: the MCP tool strips every `id` key from the history, and this one is not an identifier of work. */
   key: ComparisonKey
+  /** Why this comparison can never carry a verdict from history alone (see ComparisonNature). */
+  nature: ComparisonNature
   nA: number; nB: number
   cost: Compared | null; wall: Compared | null
   /** QA comparison: how many more sessions; sessions comparison: the rework rate of each side. */
@@ -107,7 +118,7 @@ export function buildComparisons(subs: readonly HistorySubtaskRow[]): HistoryCom
     const third: HistoryComparison['third'] = key === 'sessions'
       ? { kind: 'rework', rateA: rate(A), rateB: rate(B) }
       : { kind: 'sessions', sessions: matched(subs, inA, inB, s => s.sessions) }
-    return { key, nA: A.length, nB: B.length, cost, wall, third }
+    return { key, nature: COMPARISON_NATURE[key], nA: A.length, nB: B.length, cost, wall, third }
   }
   return [
     mk('qa', COMPARISON_SIDES.qa.a, COMPARISON_SIDES.qa.b),
@@ -115,4 +126,40 @@ export function buildComparisons(subs: readonly HistorySubtaskRow[]): HistoryCom
     mk('models', COMPARISON_SIDES.models.a, COMPARISON_SIDES.models.b),
     mk('harnesses', COMPARISON_SIDES.harnesses.a, COMPARISON_SIDES.harnesses.b),
   ].filter((c): c is HistoryComparison => c !== null)
+}
+
+/** One size of the "cost of rework" panel: what a piece that went through extra QA rounds cost over one that passed the first time. */
+export interface ReworkBucket {
+  size: PieceSize
+  /** Pieces with exactly 1 QA round / with 2+ rounds, of this size. */
+  nA: number; nB: number
+  /** Median extra rounds of the 2+ side (rounds − 1). */
+  extraRounds: number | null
+  /** Median cost / wall of each side, and the difference per extra round (B − A) ÷ extra rounds. Null = fewer than GROUP_MIN measured pieces on a side. */
+  costA: number | null; costB: number | null; costPerRound: number | null; nCost: [number, number]
+  wallA: number | null; wallB: number | null; wallPerRoundMs: number | null; nWall: [number, number]
+}
+export interface ReworkCost { sizes: ReworkBucket[] }
+
+/** The cost of one extra QA round by piece size, with n per bucket. An association within a size, not a cause: "no verdict" by construction. */
+export function buildReworkCost(subs: readonly HistorySubtaskRow[]): ReworkCost | null {
+  const sizes: ReworkBucket[] = []
+  for (const size of ['S', 'M', 'L'] as const) {
+    const A = subs.filter(s => s.size === size && COMPARISON_SIDES.qa.a(s)), B = subs.filter(s => s.size === size && COMPARISON_SIDES.qa.b(s))
+    if (!A.length && !B.length) continue
+    const col = (val: (s: HistorySubtaskRow) => number | null) => {
+      const a = A.map(val).filter((v): v is number => v !== null), b = B.map(val).filter((v): v is number => v !== null)
+      return { a, b, ok: a.length >= GROUP_MIN && b.length >= GROUP_MIN }
+    }
+    const rounds = B.map(s => s.qaRounds! - 1)
+    const extra = rounds.length >= GROUP_MIN ? med(rounds) : null
+    const c = col(s => s.costUSD), w = col(s => s.wallMs)
+    const per = (x: { a: number[]; b: number[]; ok: boolean }) => x.ok && extra !== null && extra > 0 ? (med(x.b)! - med(x.a)!) / extra : null
+    sizes.push({
+      size, nA: A.length, nB: B.length, extraRounds: extra,
+      costA: c.ok ? med(c.a) : null, costB: c.ok ? med(c.b) : null, costPerRound: per(c), nCost: [c.a.length, c.b.length],
+      wallA: w.ok ? med(w.a) : null, wallB: w.ok ? med(w.b) : null, wallPerRoundMs: per(w), nWall: [w.a.length, w.b.length],
+    })
+  }
+  return sizes.length ? { sizes } : null
 }

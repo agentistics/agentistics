@@ -10,7 +10,7 @@
  */
 import type { Compared, HistoryBucket, HistoryComparison, HistorySubtaskRow, HistoryTaskRow, Observed, ObservedHistory, ScoreType, Verdict, VerdictResult } from '@agentistics/core/benchmark'
 import { HARNESS_LABELS, percentile } from '@agentistics/core'
-import { COMPARISON_SIDES, type ComparisonKey, type TaskSides } from '@agentistics/core/benchmark'
+import { COMPARISON_NATURE, COMPARISON_SIDES, type ComparisonKey, type ComparisonNature, type TaskSides } from '@agentistics/core/benchmark'
 import { MIN_MEASURED_TYPES, measuredTypes, pointTone, scoreOf, scoreTone, taskScore, vezes, firmness, type Ratios, type ScoreTypeKey } from './benchmarkScore'
 import { METRIC_LABEL, fmtInterval, fmtValue, harnessState, nf, cardCoverage, cardHeadline, cardSubline, type Lang, type MetricKey, type Money } from './benchmarkFormat'
 
@@ -74,7 +74,7 @@ export const wordOf = (t: Tone, lang: Lang): string => {
 }
 
 export interface Entry {
-  id: string; kind: 'history' | 'comparison' | 'experiment' | 'unmeasured'; name: string; sample: string
+  id: string; kind: 'history' | 'comparison' | 'experiment' | 'unmeasured' | 'rework'; name: string; sample: string
   /** An `unmeasured` slot (a card the approved prototype has and the product has no data for yet): why, in one sentence. */
   reason?: string
   /** 0–100 score, only for an experiment that has one. */
@@ -92,15 +92,15 @@ export function sampleOf(r: VerdictResult | null, lang: Lang): string {
 export function entriesOf(observed: Observed | null, experiments: readonly ExperimentView[], lang: Lang): Entry[] {
   const pt = lang === 'pt'
   const cmp = observed?.history ? comparisonsOf(observed.history, lang) : []
-  if (cmp.length) {
-    const seals: Entry[] = cmp.map(c => {
-      // like the hero: while ANY dimension has points the card keeps score and bar; below 3 of 4 they are neutral (no verdict colour or word)
-      const verdict = comparisonVerdictScore(c), score = comparisonScore(c).score, tone: Tone = verdict === null ? 'none' : pointTone(verdict)
-      const word = !comparisonEnough(c) ? (pt ? 'sem dados suficientes' : 'not enough data') : score === null ? (pt ? 'observado' : 'observed') : wordOf(tone, lang)
-      return { id: c.id, kind: 'comparison', name: c.name, sample: c.sample, score, tone, word, experiment: null, comparison: c }
-    })
+  const rework = observed?.history ? reworkEntry(observed.history, lang) : null
+  if (cmp.length || rework) {
+    // The two comparisons DEFINED BY THE OUTCOME (1 × 2+ rounds, 1 × 5+ sessions) are one "cost of rework" panel, never a verdict;
+    // model / harness comparisons come from a history nobody randomised: numbers, and the reason there is no verdict.
+    const seals: Entry[] = cmp.filter(c => c.nature === 'history').map(c => ({
+      id: c.id, kind: 'comparison', name: c.name, sample: c.sample, score: null, tone: 'none', word: noVerdictHistory(lang), experiment: null, comparison: c,
+    }))
     const have = new Set(cmp.map(c => c.id))
-    return [...seals, ...experiments.map(e => experimentEntry(e, lang)), ...unmeasuredEntries(lang, observed?.history ?? null, have)]
+    return [...(rework ? [rework] : []), ...seals, ...experiments.map(e => experimentEntry(e, lang)), ...unmeasuredEntries(lang, observed?.history ?? null, have)]
   }
   const list: Entry[] = [{
     id: 'observed', kind: 'history', name: pt ? 'Histórico observado' : 'Observed history',
@@ -109,6 +109,43 @@ export function entriesOf(observed: Observed | null, experiments: readonly Exper
   }]
   for (const e of experiments) list.push(experimentEntry(e, lang))
   return list
+}
+
+export const noVerdictHistory = (lang: Lang): string => lang === 'pt' ? 'sem veredito — histórico não é experimento' : 'no verdict — history is not an experiment'
+export const noVerdictQuality = (lang: Lang): string => lang === 'pt' ? 'sem veredito — qualidade não medida' : 'no verdict — quality not measured'
+
+/** The "cost of rework" card: the home of the two outcome-defined comparisons (1 × 2+ QA rounds, 1 × 5+ sessions). */
+function reworkEntry(h: ObservedHistory, lang: Lang): Entry | null {
+  const pt = lang === 'pt'
+  const sizes = h.reworkCost?.sizes ?? []
+  const nRework = sizes.reduce((a, s) => a + s.nB, 0)
+  if (!sizes.length && !(h.comparisons ?? []).some(c => (c.nature ?? COMPARISON_NATURE[c.key]) === 'rework')) return null
+  return {
+    id: 'rework', kind: 'rework', name: pt ? 'Custo do retrabalho' : 'Cost of rework',
+    sample: pt ? `${nRework} peças com 2+ rodadas` : `${nRework} pieces with 2+ rounds`,
+    score: null, tone: 'none', word: pt ? 'sem veredito — é custo, não comparação' : 'no verdict — it is a cost, not a comparison', experiment: null,
+  }
+}
+
+export interface ReworkRow {
+  size: string; pieces: string; costA: string | null; costB: string | null; rounds: string | null; costPerRound: string | null; wallPerRound: string | null
+  /** n per bucket, e.g. "4 × 6". */
+  n: string
+}
+/** The second face of rework: a piece that took 5+ sessions against one session, per size, as the server computed it (`comparisons.sessions`). */
+export function sessionReworkRows(h: ObservedHistory | null, lang: Lang, money: Money): { size: string; cost: string; n: string }[] {
+  const c = (h?.comparisons ?? []).find(x => x.key === 'sessions')
+  return (c?.cost?.sizes ?? []).map(p => ({ size: sizeWord(p.size, lang), cost: `${moneyText(p.medA, lang, money)} → ${moneyText(p.medB, lang, money)}`, n: `${p.nA} × ${p.nB}` }))
+}
+
+/** The rows of the "cost of rework" panel (one per size, with n); every cell is null when that size has too few measured pieces on a side. */
+export function reworkRows(h: ObservedHistory | null, lang: Lang, money: Money): ReworkRow[] {
+  const f = (v: number | null, g: (n: number) => string) => v === null ? null : g(v)
+  return (h?.reworkCost?.sizes ?? []).map(s => ({
+    size: sizeWord(s.size, lang), n: `${s.nA} × ${s.nB}`, pieces: lang === 'pt' ? `${s.nA} de 1 rodada · ${s.nB} de 2+` : `${s.nA} with 1 round · ${s.nB} with 2+`,
+    costA: f(s.costA, n => moneyText(n, lang, money)), costB: f(s.costB, n => moneyText(n, lang, money)),
+    rounds: f(s.extraRounds, n => nf(n, lang, 1)), costPerRound: f(s.costPerRound, n => moneyText(n, lang, money)), wallPerRound: f(s.wallPerRoundMs, n => durationText(Math.max(0, n), lang)),
+  }))
 }
 
 /**
@@ -182,6 +219,20 @@ export function heroOf(entry: Entry, observed: Observed | null, lang: Lang, mone
       ? (pt ? `Nenhum harness é comparado ainda: ${why}.` : `No harness is compared yet: ${why}.`)
       : (pt ? `Ainda não há comparação por modelo: ${why}.` : `There is no comparison by model yet: ${why}.`),
     [])
+  }
+  if (entry.kind === 'rework') {
+    const rows = reworkRows(observed?.history ?? null, lang, money).filter(r => r.costPerRound !== null)
+    return {
+      tone: 'none', word: pt ? 'Custo do retrabalho' : 'Cost of rework', delta: null, score: null, firm: null, range: null,
+      disclosure: pt ? 'Por que não há nota?' : 'Why is there no score?',
+      say: rows.length
+        ? (pt ? `Uma rodada de QA a mais custou, por peça: ${rows.map(r => `${r.size} ${r.costPerRound}`).join(' · ')}.` : `One extra QA round cost, per piece: ${rows.map(r => `${r.size} ${r.costPerRound}`).join(' · ')}.`)
+        : (pt ? 'Ainda não há peças suficientes, do mesmo tamanho, com e sem rodadas extras de QA para dizer quanto uma rodada custa.' : 'There are not yet enough pieces of the same size with and without extra QA rounds to say what a round costs.'),
+      why: [
+        pt ? 'Peças com 2+ rodadas de QA e com 5+ sessões são as que deram trabalho: o lado "pior" é definido pelo resultado, então compará-las com as que passaram de primeira sempre sai "pior". Por isso aqui não há nota nem "compensou": é só quanto o retrabalho custou.' : 'Pieces with 2+ QA rounds or 5+ sessions are the ones that gave trouble: the "worse" side is defined by the outcome, so setting them against first-pass pieces always reads "worse". That is why there is no score or "paid off" here: only what the rework cost.',
+        pt ? 'É uma associação dentro do mesmo tamanho, não uma causa: peça difícil custa mais por si só.' : 'It is an association within a size, not a cause: a hard piece costs more by itself.',
+      ],
+    }
   }
   if (entry.kind === 'comparison' && entry.comparison && observed?.history) return comparisonHero(entry.comparison, observed, lang, money)
   const min = pt
@@ -264,6 +315,7 @@ const idLabel = (id: string) => id.replace(/[_-]+/g, ' ')
 
 export function partsOf(entry: Entry, observed: Observed | null, lang: Lang, money: Money): Part[] {
   const pt = lang === 'pt'
+  if (entry.kind === 'rework') return []
   if (entry.kind === 'unmeasured') return TYPE_ORDER.map((type): Part => ({ type, name: pt ? TYPE_META[type].pt : TYPE_META[type].en, question: pt ? TYPE_META[type].qpt : TYPE_META[type].qen, pct: null, points: null, max: null, tone: 'none', state: 'none', word: pt ? 'sem dados' : 'no data', hint: entry.reason, rows: [] }))
   if (entry.kind === 'comparison' && entry.comparison) return partsOfComparison(entry.comparison, lang, money, observed?.history?.coverage.withoutDuration ?? 0)
   return TYPE_ORDER.map((type): Part => {
@@ -368,8 +420,11 @@ export type HistorySortKey = 'title' | 'cost' | 'wall' | 'qa' | 'sessions' | 'sc
 /** A task row of the history with its two sides, as the SERVER sent them (an older server sent none: every cell is then "—"). */
 export interface HistoryPairRow { task: HistoryTaskRow; sides: TaskSides }
 const NO_SIDES = (key: ComparisonKey): TaskSides => ({ key, nA: 0, nB: 0, sessions: [null, null], costUSD: [null, null], wallMs: [null, null], qaRounds: [null, null], costPartial: [false, false], defects: [null, null], accepted: [null, null] })
-/** A task row's own 0–100 score from the median piece of each side (A = reference, B = candidate); null when neither cost nor time has both sides. */
+/** Quality is measured for a row only when defects are recorded on BOTH sides (today nothing records them: always false). */
+export const rowQualityMeasured = (sd: TaskSides): boolean => sd.defects[0] !== null && sd.defects[1] !== null
+/** A task row's own 0–100 score from the median piece of each side (A = reference, B = candidate); null unless quality AND cost/time were measured: cost and time alone are not a verdict. */
 export function historyRowScore(sd: TaskSides): number | null {
+  if (!rowQualityMeasured(sd)) return null
   const ratio = (p: readonly [number | null, number | null]) => p[0] !== null && p[1] !== null && p[0] > 0 && p[1] > 0 ? p[0] / p[1] : null
   return taskScore({ cost: ratio(sd.costUSD), time: ratio(sd.wallMs) })
 }
@@ -400,6 +455,8 @@ function experimentEntry(e: ExperimentView, lang: Lang): Entry {
 export type { Compared }
 export interface Comparison {
   id: ComparisonKey; name: string; aShort: string; bShort: string; sample: string
+  /** `rework`: sides defined by the outcome (cost of rework, never a verdict); `history`: who did the work, never randomised (no verdict until an experiment). */
+  nature: ComparisonNature
   nA: number; nB: number
   cost: Compared | null; wall: Compared | null
   /** QA comparison: how many more sessions; sessions comparison: the rework rate of each side. */
@@ -423,7 +480,7 @@ export function comparisonsOf(h: ObservedHistory, lang: Lang): Comparison[] {
   const pt = lang === 'pt'
   const words = comparisonWords(lang)
   return (h.comparisons ?? []).map(c => ({
-    id: c.key, name: words[c.key].name, aShort: words[c.key].a, bShort: words[c.key].b,
+    id: c.key, nature: c.nature ?? COMPARISON_NATURE[c.key], name: words[c.key].name, aShort: words[c.key].a, bShort: words[c.key].b,
     sample: pt ? `${c.nA} × ${c.nB} peças` : `${c.nA} × ${c.nB} pieces`, nA: c.nA, nB: c.nB, cost: c.cost, wall: c.wall, third: c.third,
   }))
 }
@@ -477,12 +534,12 @@ function comparisonHero(c: Comparison, observed: Observed, lang: Lang, money: Mo
   const nMeasured = measuredTypes(comparisonRatios(c)).length
   const alt = { equal: pt ? 'pesos iguais' : 'equal weights', quality: pt ? 'Qualidade valendo mais' : 'Quality weighted higher', costTime: pt ? 'Custo e Tempo valendo mais' : 'Cost and Time weighted higher' }
   return {
-    tone, word: !enough ? (pt ? 'Sem dados suficientes' : 'Not enough data') : sc === null ? (pt ? 'Sem dados ainda' : 'No data yet') : wordOf(tone, lang), delta: null,
+    tone, word: !enough ? (pt ? 'Sem veredito' : 'No verdict') : sc === null ? (pt ? 'Sem dados ainda' : 'No data yet') : wordOf(tone, lang), delta: null,
     // the hero keeps the approved structure while ANY dimension has points: the partial score is shown as it is (no verdict colour, no verdict word)
-    score: comparisonScore(c).score,
+    score: enough ? comparisonScore(c).score : null,
     firm: !enough ? (nMeasured === 0 ? null : { ok: false, text: measuredBadge(c, lang) }) : sc === null ? null : fm.changes.length === 0 ? { ok: true, text: pt ? 'Resultado firme' : 'Firm result' } : { ok: false, text: pt ? 'Depende do que você valoriza' : 'Depends on what you value' },
     range: null,
-    say: comparisonSentence(c, lang),
+    say: `${comparisonSentence(c, lang)} ${(c.nature === 'history' ? noVerdictHistory(lang) : noVerdictQuality(lang)).replace(/^./, ch => ch.toUpperCase())}.`,
     disclosure: pt ? 'Por que esse resultado?' : 'Why this result?',
     // The approved prototype's disclosure: why the verdict, the firmness sentence, then "Baseado em". Nothing else.
     why: [
@@ -516,7 +573,8 @@ function partsOfComparison(c: Comparison, lang: Lang, money: Money, withoutDurat
   const tile = (type: TypeKey, k: Compared | null, f: (n: number) => string, rowLabel: string): Part => {
     if (!k) return none(type, pt ? 'sem dados suficientes' : 'not enough data')
     const base = { type, name: pt ? TYPE_META[type].pt : TYPE_META[type].en, question: pt ? TYPE_META[type].qpt : TYPE_META[type].qen, rows: pair(k, f, rowLabel) }
-    const t = type === 'cost' || type === 'time' ? sc.types[type] : undefined
+    // no tile is scored while quality is unmeasured: the figures stay as observed, never "did not pay off"
+    const t = comparisonEnough(c) && (type === 'cost' || type === 'time') ? sc.types[type] : undefined
     if (!t) return { ...base, pct: null, points: null, max: null, tone: 'none', state: 'history', big: ratioText(k.ratio, lang), word: sameSize }
     const tone = toneOfScore(t.nr)
     return { ...base, pct: Math.round(t.nr), points: t.points, max: t.max, tone, state: 'scored', big: ratioText(k.ratio, lang), word: `${wordOf(tone, lang)} · ${vezes(t.ratio, lang)}` }
@@ -540,7 +598,7 @@ function partsOfComparison(c: Comparison, lang: Lang, money: Money, withoutDurat
 }
 
 /** Which comparison's sides the per-task pairs read: the selected comparison, else the QA one (the history entry of an older server). */
-export const comparisonLabel = (e: Entry): ComparisonKey => e.kind === 'comparison' && (e.id === 'qa' || e.id === 'sessions' || e.id === 'models' || e.id === 'harnesses') ? e.id : 'qa'
+export const comparisonLabel = (e: Entry): ComparisonKey => e.kind === 'rework' ? 'qa' : e.kind === 'comparison' && (e.id === 'qa' || e.id === 'sessions' || e.id === 'models' || e.id === 'harnesses') ? e.id : 'qa'
 
 /** The history's session buckets in the prototype's seven columns: what no record carries yet (escaped defects, accepted first try, not reopened) stays null. */
 export function bucketsOfHistory(buckets: readonly HistoryBucket[], lang: Lang): BucketRow[] {

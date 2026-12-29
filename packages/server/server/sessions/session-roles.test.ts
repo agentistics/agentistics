@@ -229,6 +229,15 @@ describe('spawn role assignment and delivery', () => {
     expect(result).toBe(true)
   })
 
+  test('delivers the leader rules in the UI language on reopen/takeover', async () => {
+    const rows = [{ id: 'm1', conversationId: 'c1', title: 'T' }]
+    const { deps, prompts } = fake(rows, { uiLang: async () => 'pt' })
+    await writeRolesDoc(dir, { version: 1, migrated: true, roles: { c1: 'leader' }, lastDeliveredRole: {} })
+    expect(await deliverStoredRole('m1', 'c1', deps)).toBe(true)
+    expect(prompts[0]![1]).toContain('Regras do líder')
+    expect(prompts[0]![1]).not.toContain('Leader rules')
+  })
+
   test('waits for input before recording an acknowledged delivery', async () => {
     const rows = [{ id: 'm1', conversationId: 'c1', title: 'T' }]
     const { deps } = fake(rows)
@@ -320,6 +329,19 @@ describe('roleOp (the agentistics_session_role handler)', () => {
     expect(prompts).toHaveLength(0)
     expect(renames).toEqual([['m1', '[ LEADER ] - Me']])
     expect(out.ok && out.line).toContain('LEADER')
+  })
+  test('reading a role states the brief in the asked language, or the UI language when none is asked', async () => {
+    const { deps } = fake([{ id: 'm1', title: 'T' }])
+    await roleOp(null, { ref: 'm1', role: 'leader', lang: 'en' }, deps)
+    const en = await roleOp(null, { ref: 'm1', lang: 'en' }, deps)
+    const pt = await roleOp(null, { ref: 'm1', lang: 'pt' }, deps)
+    expect(en.ok && en.line).toContain('Leader rules')
+    expect(pt.ok && pt.line).toContain('Regras do líder')
+    expect(pt.ok && pt.line).not.toBe(en.ok && en.line)
+    const { deps: ptDeps } = fake([{ id: 'm1', title: 'T' }], { uiLang: async () => 'pt' })
+    await roleOp(null, { ref: 'm1', role: 'leader', lang: 'pt' }, ptDeps)
+    const viaUi = await roleOp(null, { ref: 'm1' }, ptDeps)
+    expect(viaUi.ok && viaUi.line).toContain('Regras do líder')
   })
   test('reading reports the role and changes nothing', async () => {
     const { deps, renames } = fake([{ id: 'm1', title: 'T' }])

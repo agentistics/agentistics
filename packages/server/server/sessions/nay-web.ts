@@ -14,7 +14,7 @@ import { nayTitle, planNayFiling, planNayPlacement, nayPlacementRows as corePlac
 import { sessionRunning } from '@agentistics/tui/control/session-dimensions'
 import type { ControlSession } from '@agentistics/tui/control/session-fleet'
 import type { CliLang } from '../cli-lang'
-import { NAY_CHAT_DIR } from '../chat-tty'
+import { NAY_CHAT_DIR } from '../nay-chat'
 import { readPreferences, updatePreferences } from '../preferences'
 import { runFleetSpawn, type FleetSpawnResponse } from './fleet-web'
 import { readRegistry } from './registry'
@@ -77,7 +77,7 @@ export function defaultNayDeps(port: number): NaySpawnDeps {
   return {
     ensureDir: async () => {
       if (existsSync(join(NAY_CHAT_DIR, 'CLAUDE.md'))) return
-      const { ensureNayChat } = await import('../chat-tty')
+      const { ensureNayChat } = await import('../nay-chat')
       await ensureNayChat(port)
     },
     spawn: runFleetSpawn,

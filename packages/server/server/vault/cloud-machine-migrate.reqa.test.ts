@@ -3,7 +3,7 @@
  * Written AS THE IDEAL by the QA; R1–R3 are tightened here to the behaviour r3 ships (the reversal SUCCEEDS and the newer
  * pairing is what stays), and Q2d waits a tick so the replayed copy is sealed strictly before the store's write.
  */
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect } from 'bun:test'
 import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -18,6 +18,7 @@ import { defaultMigrateDeps } from './machine-secrets-host'
 import { createCloudMachineKeyOnDisk } from './machine-secrets'
 import { cloudSealedStore } from './ops'
 import { __resetVaultForTests, lockVault, sealToFile, unlockVault } from './service'
+import { serialLane } from '../testing/serial-lane.testing'
 
 const FAST = { N: 2 ** 10, r: 8, p: 1 }
 const PASS = 'a long test passphrase'
@@ -79,9 +80,17 @@ type Rig = Awaited<ReturnType<typeof rig>>
 const read = async (r: Rig, k: string) => dec(await r.store.read(cloudSealedName(k as 'credential'), `cloud-${k}`))
 const tryRead = async (r: Rig, k: string) => { try { return await read(r, k) } catch (e) { return `refused:${(e as { code?: string }).code}` } }
 
+// Every test here resets and drives PROCESS-GLOBAL state (the vault service, the Cloud machine key, crash points), and
+// bun's timeout does not cancel a body: one that overran kept running into the next test's vault (FLAKE.VAULT-Q7B). The
+// lane runs the bodies one at a time, never abandons one, and fails an overrun inside the test that caused it.
+const lane = serialLane()
+const test = lane.test
+
 // Process-global state, one CI process for every file: leave a fresh, empty vault directory (never this file's locked
-// passphrase vault, which makes the next file's `ensureVaultOpen()` read `locked`) and no armed crash point.
+// passphrase vault, which makes the next file's `ensureVaultOpen()` read `locked`) and no armed crash point. The last body
+// has settled first, so nothing of this file runs against the next file's vault.
 afterAll(async () => {
+  await lane.drain()
   __resetCloudMkForTests()
   __resetVaultForTests({ dir: join(await mkdtemp(join(tmpdir(), 'qa-s4-reqa-done-')), 'vault') })
 })
@@ -312,7 +321,7 @@ describe('QA S4 r2 — A4, locked vault, journal tampering', () => {
       expect(res.ok, point).toBe(true)
       for (const k of KINDS) expect(await read(r, k), `${point}/${k}`).toBe(SECRET(k))
     }
-  }, 30_000)
+  }, 30_000) // ten full rigs (vault init + unlock each): ~3.7 s idle, past 5 s under a loaded pre-commit
 
   test('Q8 tampered journal: staged + empty files + foreign stagedBy → nothing scrubbed', async () => {
     const r = await rig()

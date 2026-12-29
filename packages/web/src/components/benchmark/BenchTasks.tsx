@@ -18,9 +18,9 @@ const SIZES: readonly SizeFilter[] = ['all', 'S', 'M', 'L']
 const sizeLabel = (s: SizeFilter, lang: Lang) => s === 'all' ? (lang === 'pt' ? 'Todas' : 'All') : s === 'L' ? (lang === 'pt' ? 'G' : 'L') : s === 'S' ? (lang === 'pt' ? 'P' : 'S') : s
 
 /** The prototype's "Compensou?" cell: the word, the task's own 0–100 score and a small bar in the tone; no score = a plain "sem nota". */
-export function TaskVerdictCell({ score, lang }: { score: number | null; lang: Lang }) {
+export function TaskVerdictCell({ score, lang, noScore }: { score: number | null; lang: Lang; /** Why there is no score when the plain unmeasured pill is not the answer (the "no verdict" sentences of benchmarkView). */ noScore?: string }) {
   const pt = lang === 'pt'
-  if (score === null) return <td className="bm-cp" data-testid="benchmark-task-verdict" data-tone="none"><UnmeasuredPill lang={lang} testId="benchmark-task-verdict-unmeasured" /></td>
+  if (score === null) return <td className="bm-cp" data-testid="benchmark-task-verdict" data-tone="none"><UnmeasuredPill lang={lang} testId="benchmark-task-verdict-unmeasured" label={noScore} style={noScore ? { whiteSpace: 'normal', display: 'inline-block' } : undefined} /></td>
   const n = Math.round(score), tone = scoreTone(score), c = tone === 'good' ? 'var(--accent-green)' : tone === 'bad' ? 'var(--accent-red)' : 'var(--accent-amber, #fbbf24)'
   return <td className="bm-cp" data-testid="benchmark-task-verdict" data-tone={tone}>
     <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 11.5, fontWeight: 700, marginBottom: 4 }}><span className="bm-nw" style={{ color: c }}>{wordOf(tone, lang)}</span><span>{n}</span></div>

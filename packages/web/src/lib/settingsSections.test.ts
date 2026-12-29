@@ -8,7 +8,7 @@ afterEach(() => setCloudLaunchedForTests(null))
 const ids = (v: Parameters<typeof visibleSettingsSections>[0]) => visibleSettingsSections(v).map(s => s.id)
 
 test('default viewer: the personal sections, no providers/memory until the native runtime is known', () => {
-  expect(ids({})).toEqual(['preferences', 'accessibility', 'notifications', 'sessions', 'data-sources', 'backup', 'harnesses', 'pricing', 'install', 'whatsnew', 'chat', 'browser'])
+  expect(ids({})).toEqual(['preferences', 'accessibility', 'notifications', 'sessions', 'data-sources', 'backup', 'pricing', 'install', 'whatsnew', 'chat', 'browser'])
 })
 
 test('Settings → Cloud is hidden until the Cloud launches, and shown after', () => {

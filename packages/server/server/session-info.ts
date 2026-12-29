@@ -16,8 +16,7 @@ import { featureOn, projectionSurfaceOn } from '@agentistics/core'
 const JSON_CT = { 'Content-Type': 'application/json' } as const
 
 /**
- * The web's projected read path is on when the web surface reads the projections (the default;
- * `AGENTISTICS_PROJECTIONS_SURFACES=legacy` is the fallback), the projections themselves are on
+ * The web's projected read path is on when the web surface reads the projections (the default), the projections themselves are on
  * (`AGENTISTICS_PROJECTIONS`), and the profile may read local transcripts (the route's capability).
  */
 export function projectionsWebOn(env: Record<string, string | undefined>, localTranscripts: boolean): boolean {

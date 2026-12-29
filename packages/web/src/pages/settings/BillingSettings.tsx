@@ -69,7 +69,6 @@ import { useOpencodeAccounts } from '../../hooks/useOpencodeAccounts'
 import { useProviderBalanceAnswer } from '../../hooks/useProviderBalances'
 import { opencodeProviderRows } from './opencodeProviderRows'
 import AddAccount from './AddAccount'
-import { AccountsHarnesses } from './AccountsHarnesses'
 import type { HarnessChatStatus } from '../../hooks/useChatHarnesses'
 import OpenCodeProviders from './OpenCodeProviders'
 import HarnessProvidersSection from './harnessProviders/HarnessProvidersSection'
@@ -109,7 +108,7 @@ export const ACCOUNTS_ANCHOR = 'contas'
 /** What `GET /api/accounts` answers. */
 interface AccountsBody { accounts?: BillingAccount[]; notInstalled?: string[]; unverified?: string[] }
 
-export function BillingAccountsPanel({ catalog, onCatalogChanged }: { catalog?: readonly HarnessChatStatus[]; /** Given, the "Harnesses" section (install / uninstall) is drawn beside "Add account". */ onCatalogChanged?: () => void } = {}) {
+export function BillingAccountsPanel({ catalog }: { catalog?: readonly HarnessChatStatus[] } = {}) {
   const ctx = useOutletContext<AppContext>()
   const pt = ctx.lang === 'pt'
   const isMobile = useIsMobile()
@@ -495,7 +494,6 @@ export function BillingAccountsPanel({ catalog, onCatalogChanged }: { catalog?: 
           onClose={() => { setRelogin(null); reloadAccounts() }} onDone={() => reloadAccounts()} />
       )}
       <AddAccount lang={ctx.lang} harnesses={harnesses} catalog={catalog} onBound={reloadAccounts} />
-      {onCatalogChanged && catalog && <AccountsHarnesses lang={ctx.lang} catalog={catalog} onChanged={onCatalogChanged} />}
       <HarnessProvidersSection lang={ctx.lang} fallback={<OpenCodeProviders lang={ctx.lang} show={harnesses.includes('opencode')} onChanged={reloadAccounts} />} />
       {removeError && <div role="alert" style={{ margin: '0 0 10px', fontSize: 12, color: 'var(--accent-red)' }}>{removeError}</div>}
 

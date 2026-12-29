@@ -11,8 +11,8 @@ const NOTES: Record<string, Record<Lang, string>> = {
     en: 'Requires a GitHub Copilot subscription. After installing, use the Sign in button.',
   },
   gemini: {
-    pt: 'O acesso gratuito foi encerrado para algumas contas e migrou para o Antigravity. Se aparecer um aviso de elegibilidade, confira sua conta pelo link abaixo.',
-    en: 'Free-tier access has been discontinued for some accounts and migrated to Antigravity. If you see an eligibility warning, check your account with the link below.',
+    pt: 'O acesso gratuito foi encerrado para algumas contas e migrou para o Antigravity. Se aparecer um aviso de elegibilidade, confira sua conta no link “Saiba mais”.',
+    en: 'Free-tier access has been discontinued for some accounts and migrated to Antigravity. If you see an eligibility warning, check your account with the “Learn more” link.',
   },
 }
 
@@ -24,6 +24,6 @@ export function harnessSetupNote(id: string, lang: Lang): string | undefined {
 /** One sentence pointing at the action itself, for any place that used to print a command. */
 export function harnessActionHint(installed: boolean, lang: Lang): string {
   return installed
-    ? (lang === 'pt' ? 'Use o botão Entrar em Ajustes → Assistentes de IA.' : 'Use the Sign in button in Settings → AI assistants.')
-    : (lang === 'pt' ? 'Use o botão Instalar em Ajustes → Assistentes de IA.' : 'Use the Install button in Settings → AI assistants.')
+    ? (lang === 'pt' ? 'Use o botão Entrar em Uso → Assistentes.' : 'Use the Sign in button in Usage → Assistants.')
+    : (lang === 'pt' ? 'Use o botão Instalar em Uso → Assistentes.' : 'Use the Install button in Usage → Assistants.')
 }

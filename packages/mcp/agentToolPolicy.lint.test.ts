@@ -159,6 +159,11 @@ describe('agent tool policy table', () => {
     expect(hits).toEqual([])
   })
 
+  it('the deleted legacy chat routes stay on the NEVER list, so they cannot come back through the MCP', () => {
+    expect(neverRouteFor('POST', '/api/chat-tty')?.prefix).toBe('/api/chat-tty')
+    expect(neverRouteFor('POST', '/api/claude-chat')?.prefix).toBe('/api/claude-chat')
+  })
+
   it('the MCP never names a security preference key', () => {
     for (const k of NEVER_PREFERENCE_KEYS) expect(new RegExp(`\\b${k}\\b`).test(MCP_SOURCE), k).toBe(false)
   })

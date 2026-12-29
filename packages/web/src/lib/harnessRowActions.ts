@@ -1,5 +1,5 @@
 /**
- * harnessRowActions.ts — PURE. Which verbs one row of Settings → AI assistants offers.
+ * harnessRowActions.ts — PURE. Which verbs one row of Usage → Assistants offers.
  *
  * One answer for every harness in the catalog, with or without a Nay chat driver: a harness agentistics cannot
  * install here gets the official link (never a dead Install button), a harness whose sign-in state cannot be read
@@ -26,6 +26,7 @@ export function harnessRowActions(h: Row): HarnessRowActions {
     return { primary: installable ? 'install' : 'link', signIn: false, uninstall: false }
   }
   if (h.authKnown === false) return { primary: h.updateAvailable ? 'update' : null, signIn: true, uninstall }
-  if (!h.authReady) return { primary: 'sign-in', signIn: false, uninstall }
+  // An update that is waiting is the row's state (pill, header, notice), so it is the button too; sign-in stays in the "⋯" menu.
+  if (!h.authReady && !h.updateAvailable) return { primary: 'sign-in', signIn: false, uninstall }
   return { primary: h.updateAvailable ? 'update' : null, signIn: false, uninstall }
 }

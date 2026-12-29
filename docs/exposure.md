@@ -128,8 +128,8 @@ preference routes. Other `ui` choices (the floating-panel layout included) and a
 remain writable. `mutedSessions`, `sessionGroups` and `finishedTasks` are host fields too: they silence
 messages to a leader, choose a delivery's custody project and seed board tasks.
 
-**`chatEnabled=false` closes the fleet chat.** The owner's switch used to close only `/api/fleet/nay`,
-`/api/chat-tty` and `/api/chat-harnesses`. It now also refuses, with 403 `chat_disabled` and a reason
+**`chatEnabled=false` closes the fleet chat.** The owner's switch used to close only `/api/fleet/nay`
+and `/api/chat-harnesses`. It now also refuses, with 403 `chat_disabled` and a reason
 sentence, every verb that opens or continues a conversation: `POST /api/fleet/new`, `/api/fleet/spawn`,
 `/api/fleet/nay`, the attachment upload `POST /api/fleet/attach`, and `/api/fleet/act` with `prompt`,
 `sendNow`, `broadcast`, `resume`, `reopenFell`, `fork`, `structured` or `terminal`, and an `approve`
@@ -144,7 +144,6 @@ The host's periodic `flushAllHandoffRelays` continues independently when `chatEn
 What `public` revokes, and why each mattered:
 
 - `POST /api/exec` — runs `bash -c` with the caller's string.
-- `POST /api/chat-tty` — launches a harness directly on the host outside structured chat.
 - The utility shell (`/api/shell/*`) and every live terminal: the screen stream, the keystroke
   socket, the pane resize and the attach command (`GET /api/fleet/attach`).
 - `GET /api/{claude,codex,gemini,copilot,nay}-sessions` — returns the **host's own raw
@@ -227,7 +226,23 @@ tailscale serve --bg 47292             # HTTPS on https://<host>.<tailnet>.ts.ne
 tailscale serve status
 ```
 
-Open the **MagicDNS URL with no port**. Undo with `tailscale serve reset`.
+Open the **address Settings shows** (the MagicDNS URL with no port). Undo with `tailscale serve reset`.
+
+**An old `serve` entry can point to a port nothing listens on any more** (the browser then shows a 502
+on the URL with no port). Check where port 443 points with `tailscale serve status`; if the target is not
+`http://127.0.0.1:47292`, replace it:
+
+```bash
+tailscale serve --https=443 off && tailscale serve --bg --https=443 http://127.0.0.1:47292
+```
+
+**On WSL, other devices may connect and then hang** (a small page loads, a big one never finishes). WSL can
+start its network card with an MTU of 1280, too small for a full Tailscale packet (tunnel MTU + 60 bytes
+of WireGuard overhead), so large answers are fragmented and may be lost. The health panel
+(and `agentistics_summary` → `healthWarnings` over MCP) says so, in English or Portuguese, with the fix:
+`sudo ip link set dev eth0 mtu 1500` (temporary, until WSL restarts), or `TS_DEBUG_MTU=1220` in
+`/etc/default/tailscaled` followed by `sudo systemctl restart tailscaled` (lasting). Both need `sudo`
+and run in the WSL terminal, not PowerShell.
 
 With `tailscale serve` the reach is your tailnet, so `AGENTISTICS_EXPOSURE=lan` is defensible — the
 network is authenticated and encrypted. Set `AGENTISTICS_TLS=1` either way, because TLS really does

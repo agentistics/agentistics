@@ -22,7 +22,7 @@ export function isManagedInstall(id: string): boolean {
 }
 
 /**
- * The ONE install flow: Settings → AI assistants and the new-session picker both open this. It explains
+ * The ONE install flow: Usage → Assistants and the new-session picker both open this. It explains
  * what will run, asks, then streams the official installer's progress inside the app's own
  * ConfirmModal. Nothing starts before the confirm button.
  */

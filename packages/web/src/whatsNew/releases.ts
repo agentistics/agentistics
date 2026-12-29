@@ -20,6 +20,15 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.271.0': {
+    features: [
+      { pt: 'O agentop abre mais rápido e a Visão geral não mostra mais números provisórios antes de carregar; commits e arquivos aparecem formatados.', en: 'agentop opens faster and the Overview no longer shows provisional numbers before loading; commits and files are formatted.' },
+      { pt: 'A tela Assistentes de IA foi para Uso, com instalar, atualizar e entrar à vista, e Ajustes › Dados e fontes ficou mais clara. No chat, as ações do assistente aparecem numa linha viva que vira um resumo com a sequência de passos.', en: 'The AI assistants screen moved into Usage, with install, update and sign-in in view, and Settings › Data and sources is clearer. In the chat, the assistant\'s actions show as a live line that turns into a summary with the sequence of steps.' },
+    ],
+    fixes: [
+      { pt: 'Correções do Benchmark e aviso quando o acesso pelo Tailscale falha.', en: 'Benchmark fixes and a notice when access over Tailscale fails.' },
+    ],
+  },
   '2.270.0': {
     features: [
       { pt: 'Nova sessão em uma tela só: escreva o pedido, confira assistente, modelo, permissões, pasta e tarefa numa linha e comece. O título sai da mensagem, a folga do plano aparece em cada conta e Enter inicia.', en: 'New session on a single screen: write the request, check assistant, model, permissions, folder and task on one line and start. The title comes from the message, plan headroom shows on each account and Enter starts.' },

@@ -361,7 +361,7 @@ const CROSS_HARNESS_SECRETS: ExcludeRule[] = [
   {
     pattern: '.agentistics/nay-chat', match: 'prefix', reason: 'regenerable',
     restoreWith: 'nothing — the server rewrites it on every start',
-    why: 'A scratch working directory for the chat feature. `chat-tty.ts` writes its CLAUDE.md and '
+    why: 'A scratch working directory for the chat feature. `nay-chat.ts` writes its CLAUDE.md and '
       + '.claude/ on EVERY server start, so a restored copy would be overwritten within seconds.',
   },
   {

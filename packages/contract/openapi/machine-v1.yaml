@@ -19,7 +19,10 @@
 # `history_deletion` in the feed and `402 upgrade_required` on writing a session past the Free window; 1.15 describes `402 budget_exceeded`,
 # a budget of the organization refusing a backup or a synced object, with its figures only for who may read that level; 1.16 adds two OPTIONAL fields to `MachineAccount`, `capabilities` and `recoveryPendingUntil`, absent = an older server = today's behaviour; 1.17 adds the shared vault's delivery, `POST /v1/vault/use`:
 # `{grantId, keyId}` → the value sealed (HPKE) to the machine's envelope key, and the tunnel frame `vault.revoked`; 1.18 adds `GET /v1/vault/names`, what the machine's person may grant in its workspace, by id and name, never a value; 1.19 adds `POST /v1/vault/grants/{grantId}/end`, the machine saying that a granted session is over, and `403 grant_ended` on `use` after it; 1.20 adds `POST /v1/machine/person-token`, a token of at most 300 s that acts as the machine's owner on the Cloud's own screens, `x-agentistics-constants.personToken`, 07-person-token.md; 1.21 adds `POST /v1/machine/audit`, 06-machine-audit.md 0.1.0: the shared keys the machine refused itself, for the organization's Audit; 1.22 adds `GET` and `PUT /v1/me/prefs` to the routes of the person token;
-# 1.23 adds the board sync of the workspace, `/v1/machine/board*` (05-board-sync.md), the `boardSync` flow, off by default, and the tunnel 1.2.0 frame `board.changed {rev}`). Browser routes (sign-in, `/authorize`, the
+# 1.23 adds the board sync of the workspace, `/v1/machine/board*` (05-board-sync.md), the `boardSync` flow, off by default, and the tunnel 1.2.0 frame `board.changed {rev}`;
+# 1.26 (RN.5, rn5-identidade.md) adds the OPTIONAL `cloudRunner` to `MachineSelf` and `MachineComputer` — only on the ephemeral machine of one Nuvem
+# execution, registered by the Cloud and never by pairing, `kind` stays `server` — and moves the tunnel to 1.5.0: the optional `runnerCert` of a machine's
+# `hello` and of each `presence` entry, the per-execution certificate signed by the person's Nuvem key (`x-agentistics-constants.runnerCert`, fixture `runner-cert.json`). Browser routes (sign-in, `/authorize`, the
 # pairing approval screen, the consent switches of another computer, removing a computer, API tokens, approving a recovery passkey) are the Cloud's
 # own product surface and are NOT part of this contract; the loopback redirect's SHAPE is (fixture
 # `pairing-callback.json`), because the machine's listener checks it. The relay (`/v1/prf-relay/*`) is: the static keys page calls it, with no credentials.
@@ -38,7 +41,7 @@
 openapi: 3.1.0
 info:
   title: Agentistics machine contract
-  version: 1.25.0
+  version: 1.26.0
   description: |
     Machine ↔ Agentistics Cloud. All paths are relative to the Cloud's public URL (the `cloudUrl`
     the machine was paired against). A DPoP proof's `htu` is that public URL plus the path, without
@@ -50,7 +53,7 @@ info:
   license:
     name: Same licence as the public agentistics repository
 x-agentistics-constants:
-  contractVersion: 1.25.0
+  contractVersion: 1.26.0
   # 1.21 (06-machine-audit.md 0.1.0): what only the machine knows, for the organization's Audit — a shared key it
   # refused itself. Ids only: never a value, a key name or reference, or anything of the personal vault. A batch holds
   # at most `maxBatch` events and `maxBodyBytes` bytes of uncompressed JSON; at most one batch per `minIntervalS`; one
@@ -120,7 +123,7 @@ x-agentistics-constants:
   tunnel:
     path: /v1/machine/tunnel
     versionHeader: agentistics-tunnel
-    contract: 1.4.0
+    contract: 1.5.0
     min: 1.0.0
     maxFrameBytes: 262144
     heartbeatS: 20
@@ -250,6 +253,20 @@ x-agentistics-constants:
     rateLimits: { perPersonPer15Min: 600 }
   tunnelFrames:
     board.changed: { direction: cloud-to-machine, since: tunnel 1.2.0, body: { rev: integer } }
+    hello.runnerCert: { direction: machine-to-cloud, since: tunnel 1.5.0, body: { runnerCert: RunnerCert } }
+    presence.runnerCert: { direction: cloud-to-viewer, since: tunnel 1.5.0, body: { runnerCert: RunnerCert } }
+  # 1.26 (RN.5): the per-execution certificate of the Nuvem (rn5-identidade.md §2). Signed bytes: ASCII `domain` + `body`
+  # (`body` = base64url of the JSON with `bodyFields`); `sig` = Ed25519 by the person's Nuvem key `kid` = base64url(sha256(SPKI DER)).
+  # A machine with `cloudRunner` must present it in `hello` (fingerprint = base64url(sha256(body + "." + sig))); any other machine
+  # that does is closed with 4403. The viewer verifies it against the key it pinned, in the order of `refusals`, before opening.
+  runnerCert:
+    version: 1
+    alg: Ed25519
+    domain: 'agentistics-runner-cert/v1.'
+    bodyFields: [personId, workspaceId, runnerSessionId, executionId, machineId, x25519Pub, notBefore, notAfter]
+    maxValidityS: 86400
+    skewS: 60
+    refusals: [malformed, unpinned, bad_signature, wrong_person, too_long, not_yet_valid, expired, wrong_machine]
   permissions:
     workspace: { board.read: [viewer, member, admin], board.write: [member, admin], board.manage: [admin] }
     organization: { board.org.read: [owner, admin] }
@@ -1317,6 +1334,17 @@ components:
         lastRefreshAt: { $ref: '#/components/schemas/IsoOut' }
         revokedAt: { type: 'null', description: 'Always null here: a revoked machine cannot authenticate.' }
         workspaceId: { $ref: '#/components/schemas/Uuid' }
+        cloudRunner: { $ref: '#/components/schemas/CloudRunner' }
+    CloudRunner:
+      description: (1.26) Only on the ephemeral machine of one Nuvem execution (rn5-identidade.md §4); absent on every paired machine.
+      type: object
+      required: [runnerSessionId, executionId, certFingerprint, expiresAt]
+      additionalProperties: false
+      properties:
+        runnerSessionId: { type: string, pattern: '^[A-Za-z0-9_-]{1,128}$' }
+        executionId: { type: string, pattern: '^[A-Za-z0-9_-]{1,128}$' }
+        certFingerprint: { type: string, pattern: '^[A-Za-z0-9_-]{43}$', description: 'base64url(sha256(body + "." + sig)) of the certificate the relay demands in `hello`.' }
+        expiresAt: { $ref: '#/components/schemas/IsoOut' }
 
     # ── account, computers, consent (1.6) ─────────────────────────────────────────────────
     PersonToken:
@@ -1416,6 +1444,7 @@ components:
             - { type: 'null' }
             - { $ref: '#/components/schemas/IsoOut' }
         thisMachine: { type: boolean }
+        cloudRunner: { $ref: '#/components/schemas/CloudRunner' }
     MachineComputers:
       type: object
       required: [computers, manageUrl]

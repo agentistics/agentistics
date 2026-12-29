@@ -134,7 +134,11 @@ export function Backup({
     try { setStatus(await readStatus.call(host)) } catch { /* stale beats blank */ }
   }, [host, readStatus])
 
-  useEffect(() => { void refreshStatus() }, [refreshStatus, nonce])
+  // Read only while this tab is ON SCREEN. Every tab stays mounted, and this read walks the whole
+  // consolidate store plus the metrics layer: run at mount it cost ~4 s of the cockpit's opening on a
+  // real store (7 327 records) for a tab nobody had opened, competing with the very `refresh()` the
+  // first screen waits on — and it ran again on every `r` pressed on any other tab.
+  useEffect(() => { if (isActive) void refreshStatus() }, [refreshStatus, nonce, isActive])
 
   // The clock, so a relative age ("2h14m ago") moves rather than freezing at whatever it was when
   // the host last answered — the same reason `chrome.ts`'s `formatUptime` is recomputed every tick

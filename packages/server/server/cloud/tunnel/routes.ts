@@ -107,7 +107,7 @@ export const REMOTE_ROUTES: readonly RemoteRoute[] = [
 export const NEVER: readonly string[] = [
   '/api/vault', '/api/accounts', '/api/preferences', '/api/user-prefs', '/api/cloud', '/api/shell', '/api/fs', '/api/editor',
   '/api/fleet/input', '/api/fleet/terminal', '/api/fleet/attach', '/api/fleet/spawn', '/api/fleet/nay', '/api/fleet/transcribe', '/api/browser',
-  '/api/backup', '/api/mcp', '/api/chat-tty', '/api/fleet/tree', '/api/fleet/artifact',
+  '/api/backup', '/api/mcp', '/api/fleet/tree', '/api/fleet/artifact',
   // V1V.8 additions: approvals are never remote, the terminal frame stream, file bytes, credentials-adjacent reads, packs.
   '/api/remote-viewers', '/api/fleet/stream', '/api/fleet/file', '/api/fleet/attachment', '/api/fleet/media', '/api/task-files',
   '/api/harness-providers', '/api/provider', '/api/opencode', '/api/billing/detect', '/api/memory', '/api/fleet/packs', '/api/fleet/switch-account',

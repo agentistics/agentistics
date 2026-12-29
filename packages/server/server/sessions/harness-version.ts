@@ -55,3 +55,12 @@ export async function hermesUpdateAvailable(home: string = homedir()): Promise<b
 export async function harnessUpdateAvailable(harness: string, installed: boolean, home?: string): Promise<boolean> {
   return harness === 'hermes' && installed && await hermesUpdateAvailable(home)
 }
+
+/**
+ * The version an update would install, when one is KNOWN. Hermes is pinned to a commit (`HERMES_PINNED_COMMIT`),
+ * and no release number has been verified for that tree (the nearest tag predates it), so it states none: a made-up
+ * "v0.10.0" would be worse than the pill saying only the version you are on. Every other harness updates itself.
+ */
+export function harnessLatestVersion(_harness: string): string | undefined {
+  return undefined
+}

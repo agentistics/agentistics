@@ -14,7 +14,7 @@ import { BetaTag } from '../components/BetaTag'
 import { Pill } from '../components/Pill'
 import { Bar, BenchStyle, TONE_VAR, UnmeasuredPill } from '../components/benchmark/BenchStyle'
 import { BenchBuckets, BenchTasks } from '../components/benchmark/BenchTasks'
-import { BenchHistoryTasks } from '../components/benchmark/BenchHistory'
+import { BenchHistoryTasks, BenchRework } from '../components/benchmark/BenchHistory'
 
 export { BenchmarkHowItWorksPage } from './BenchmarkHowItWorks'
 
@@ -92,7 +92,8 @@ export function BenchmarkContent({ lang, observed, status = observed ? 'ready' :
         </nav>
         <div style={{ minWidth: 0 }}>
           <Hero hero={hero} lang={L} entryId={cur.id} basis={unmeasured ? '' : basisText} />
-          {!unmeasured && <section aria-label={pt ? 'Partes' : 'Parts'} data-testid="benchmark-parts">
+          {cur.kind === 'rework' && <BenchRework history={observed.history ?? null} lang={L} money={money} />}
+          {!unmeasured && cur.kind !== 'rework' && <section aria-label={pt ? 'Partes' : 'Parts'} data-testid="benchmark-parts">
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', margin: '4px 0 8px' }}>
               {sumLine
                 ? <><h3 style={{ margin: 0, fontSize: 14, fontWeight: 700 }} data-testid="benchmark-parts-title">{pt ? `De onde vêm os ${sumLine.n} pontos` : `Where the ${sumLine.n} points come from`}</h3>
@@ -135,7 +136,7 @@ function BenchItem({ e, on, onPick, lang }: { e: Entry; on: boolean; onPick: () 
     <span style={{ fontSize: 12.5, fontWeight: 600 }}>{e.name}</span>
     {e.kind !== 'unmeasured' && e.score !== null && <span data-testid="benchmark-item-score" style={{ fontWeight: 800, fontSize: 15, fontVariantNumeric: 'tabular-nums', color: TONE_VAR[e.tone] }}>{e.score === null ? '—' : Math.round(e.score)}</span>}
     {e.score !== null && <div data-testid="benchmark-item-bar" data-tone={e.tone} style={{ gridColumn: '1/3' }}><Bar value={e.score} tone={e.tone} /></div>}
-    {e.kind === 'unmeasured' || (e.kind === 'comparison' && e.score === null) ? <UnmeasuredPill lang={lang} label={e.word} style={{ gridColumn: '1/3', justifySelf: 'start' }} />
+    {e.kind === 'unmeasured' || (e.kind === 'comparison' && e.score === null) ? <UnmeasuredPill lang={lang} label={e.word} style={{ gridColumn: '1/3', justifySelf: 'start', whiteSpace: 'normal', borderRadius: 12 }} />
       : <span style={{ gridColumn: '1/3', fontSize: 11.5, fontWeight: 700, color: e.tone === 'none' ? 'var(--text-tertiary)' : TONE_VAR[e.tone] }}>{e.word}</span>}
     <small style={{ gridColumn: '1/3', color: 'var(--text-tertiary)', fontSize: 11 }}>{e.sample}</small>
   </button>

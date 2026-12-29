@@ -10,6 +10,7 @@ import { getOpencodeReadIssue } from './adapters/opencode-status'
 import { getHermesReadIssue } from './adapters/hermes-status'
 import { opencodeV2Status, type OpencodeV2Status } from './sessions/opencode-v2-api'
 import type { JournalStatus, JournalDisabledReason } from './journal/types'
+import { analyzeTailnetMtu, readTailnetMtuFacts, type TailnetMtuFacts } from './tailnet-mtu'
 
 const execAsync = promisify(exec)
 
@@ -215,9 +216,18 @@ export function runHealthChecksCached(nowMs: number = Date.now(), run: () => Pro
 /** Test seam. */
 export function resetHealthCache(): void { _health = null; _healthRefreshing = false }
 
+const TAILNET_IO = { platform: process.platform, readFile: (p: string) => readFile(p, 'utf8') }
+let _tailnetProbe: () => Promise<TailnetMtuFacts> = () => readTailnetMtuFacts(TAILNET_IO)
+/** Test seam: what the tailnet probe reads (null restores the real one). */
+export function setTailnetProbe(fn: (() => Promise<TailnetMtuFacts>) | null): void {
+  _tailnetProbe = fn ?? (() => readTailnetMtuFacts(TAILNET_IO))
+}
+
 export async function runHealthChecks(): Promise<HealthIssue[]> {
   const issues: HealthIssue[] = []
   analyzeOpencodeV2Status(opencodeV2Status(), Date.now(), issues)
+  // TAILNET.REMOTO: WSL's uplink too small for a full Tailscale packet = other devices hang (tailnet-mtu.ts).
+  try { analyzeTailnetMtu(await _tailnetProbe(), issues) } catch { /* a health check never breaks the others */ }
   // ENTREGA.GARANTIDA: the owner is unproven while `delivery.ownerProof` is `legacy` (the default).
   try {
     const [{ readOwnerModeState }, { analyzeOwnerProof, analyzeOwnerModeTamper }, gate, service] = await Promise.all([

@@ -41,7 +41,7 @@ engine:
   owner decision 2026-09-29). So Nay is unavailable on a
   any profile where host power is off.
 
-The old one-shot `claude --print` path (`/api/chat-tty` driving `TtyChat.tsx`) is gone for Nay; the
+The old one-shot `claude --print` path (a chat route driving `TtyChat.tsx`) is gone for Nay; the
 component was deleted in #780.
 
 ## The panel
@@ -83,7 +83,7 @@ Nay's own sessions are tracked like any other: they are the project at `~/.agent
 
 ## Workspace setup
 
-On every server start, `ensureNayChat()` (`chat-tty.ts`) writes two files to
+On every server start, `ensureNayChat()` (`nay-chat.ts`) writes two files to
 `~/.agentistics/nay-chat/` (and `/api/fleet/nay` writes them first if `CLAUDE.md` is missing):
 
 | File | Purpose |

@@ -45,7 +45,6 @@ const SessionsSettings = lazy(() => import('./pages/settings/SessionsSettings'))
 const DataSourcesSettings = lazy(() => import('./pages/settings/DataSourcesSettings'))
 const BackupSettings = lazy(() => import('./pages/settings/BackupSettings'))
 const CloudSettings = lazy(() => import('./pages/settings/CloudSettings'))
-const HarnessesSettings = lazy(() => import('./pages/settings/HarnessesSettings'))
 const InstallSettings = lazy(() => import('./pages/settings/InstallSettings'))
 const WhatsNewSettings = lazy(() => import('./pages/settings/WhatsNewSettings'))
 const ChatSettings = lazy(() => import('./pages/settings/ChatSettings'))
@@ -140,7 +139,8 @@ export default function AppRouter() {
             <Route path="data-sources" element={<Suspense fallback={<PageFallback />}><DataSourcesSettings /></Suspense>} />
             <Route path="backup" element={<Suspense fallback={<PageFallback />}><BackupSettings /></Suspense>} />
             <Route path="cloud" element={cloudLaunched() ? <Suspense fallback={<PageFallback />}><CloudSettings /></Suspense> : <Navigate to="/settings/preferences" replace />} />
-            <Route path="harnesses" element={<Suspense fallback={<PageFallback />}><HarnessesSettings /></Suspense>} />
+            {/* Install / update / uninstall moved to Usage → Assistants; an old bookmark lands there. */}
+            <Route path="harnesses" element={<Navigate to={{ pathname: '/usage', hash: '#assistentes' }} replace />} />
             <Route path="pricing" element={<Suspense fallback={<PageFallback />}><PricingSettings /></Suspense>} />
             <Route path="billing" element={<Suspense fallback={<PageFallback />}><BillingSettings /></Suspense>} />
             <Route path="install" element={<Suspense fallback={<PageFallback />}><InstallSettings /></Suspense>} />

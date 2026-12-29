@@ -119,7 +119,7 @@ export const CANONICAL_MCP_NAME = 'agentistics'
 
 export interface RootMcpRegistration {
   /**
-   * Run FIRST: `mcp add` refuses a name that already exists (claude's, see `chat-tty.ts`), so without
+   * Run FIRST: `mcp add` refuses a name that already exists (claude's, see `nay-chat.ts`), so without
    * it a stale entry (old launch path or port) in a root could never be repaired at boot. Read from
    * each CLI's `mcp remove --help`; its failure (nothing to remove) is expected and ignored.
    */

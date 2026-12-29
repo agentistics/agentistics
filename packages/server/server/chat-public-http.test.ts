@@ -235,17 +235,15 @@ describe('public: the chat works as it does locally', () => {
 })
 
 describe('public: every host door stays shut', () => {
-  test('direct tty chat is refused on public and starts on local', async () => {
+  test('the old direct chat route is gone: it starts nothing on public or on local', async () => {
     const before = readFileSync(s!.received, 'utf8')
-    expect(await capabilityRefusal(await json('/api/chat-tty', { message: 'tty probe', harness: 'claude' })))
-      .toEqual({ error: 'capability_disabled', capability: 'localShell' })
+    expect((await json('/api/chat-tty', { message: 'tty probe', harness: 'claude' })).status).not.toBe(200)
     expect(readFileSync(s!.received, 'utf8')).toBe(before)
     const local = await boot('local')
     try {
       const res = await fetch(`${local.base}/api/chat-tty`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: 'tty probe', harness: 'claude' }) })
-      expect(res.status).toBe(200)
-      expect(await res.text()).toContain('done')
-      expect(readFileSync(local.received, 'utf8')).toContain('tty-print-start')
+      expect(res.status).toBe(404)
+      expect(readFileSync(local.received, 'utf8')).not.toContain('tty-print-start')
     } finally { await shutdown(local) }
   }, 90_000)
   test('prompt with task registration requires shell capability', async () => {

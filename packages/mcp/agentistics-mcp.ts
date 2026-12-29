@@ -36,6 +36,7 @@ import { fetchLiveStates, sessionsInState } from "./session-state";
 import { planLimitsTool } from "./plan-limits-tool.js";
 import { benchmarkObservedTool, benchmarkQueryFromArgs } from "./benchmark-tool.js";
 import { harnessesTool } from "./harnesses-tool.js";
+import { withHealthWarnings } from "./health-warnings.js";
 import { holdAnswer } from "./session-hold.js";
 import { deliveryIntegrityOf, grantRequestBody, vaultPlacesTool, vaultStatusTool } from "./vault-tool.js";
 import { listQuery, listView, MCP_SERVER_ASSISTANTS, removeBody, testBody } from "./mcp-servers-tool";
@@ -163,8 +164,7 @@ interface AnalyticsSources {
 }
 
 /**
- * One analytics tool's answer. Projected (A4.4) by default (`AGENTISTICS_PROJECTIONS_SURFACES=legacy`
- * is the fallback) whenever the server serves projections — a refusal
+ * One analytics tool's answer. Projected (A4.4) by default whenever the server serves projections — a refusal
  * (the server's `AGENTISTICS_PROJECTIONS` gate off, no reader) answers from `/api/data`.
  */
 async function analytics(tool: ProjectedTool, harness: string | undefined, from: AnalyticsSources): Promise<unknown> {
@@ -1043,7 +1043,7 @@ const TOOLS: Tool[] = [
   {
     name: "agentistics_summary",
     description:
-      `Get an overview of AI coding usage metrics (across all tracked harnesses — ${surfaceHarnesses(false).map(h => HARNESS_LABELS[h]).join(", ")} — or scoped to one): total tokens, estimated cost, sessions, streak, most used model, and top project. Good starting point for any metrics question.`,
+      `Get an overview of AI coding usage metrics (across all tracked harnesses — ${surfaceHarnesses(false).map(h => HARNESS_LABELS[h]).join(", ")} — or scoped to one): total tokens, estimated cost, sessions, streak, most used model, and top project. Also carries healthWarnings: the dashboard's health warnings (id, severity, title, description and fix guide in English and Portuguese), such as other devices being unable to open the app over Tailscale. Good starting point for any metrics question.`,
     inputSchema: { type: "object", properties: { harness: HARNESS_PARAM }, required: [] },
   },
   {
@@ -2170,10 +2170,13 @@ async function callTool(
       }
       case "agentistics_summary": {
         const harness = (args as any)?.harness as string | undefined;
-        return text(await analytics("agentistics_summary", harness, {
+        const summary = await analytics("agentistics_summary", harness, {
           legacy: () => apiGet("/api/data"),
           metrics: (q) => apiFetch(`${API}/api/runtime/metrics?${q}`),
-        }));
+        });
+        // The dashboard's health warnings (e.g. other devices cannot reach the app), best effort.
+        const data = await apiGet("/api/data").catch(() => null);
+        return text(withHealthWarnings(summary, data));
       }
 
       case "agentistics_harnesses": {

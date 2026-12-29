@@ -54,6 +54,8 @@ export interface ActivityStep {
   status: StepStatus
   /** What the step printed (a command's output), when the source carried it. Shown collapsed under the row. */
   output?: string
+  /** ISO of the turn that carried the call — the only clock a step has; per-step durations are differences of it. */
+  at?: string
   /** `object` is the tool's own NAME (no detail carried), so a surface shows `stepObject(step, pt)` instead. */
   byName?: true
 }
@@ -157,7 +159,7 @@ export function kindOf(call: ToolCallLike): ActivityKind {
 
 const basename = (p: string) => p.replace(/\/+$/, '').split('/').pop() ?? p
 
-function clip(s: string, max = 72): string {
+function clip(s: string, max = 140): string {
   const line = s.trim().split('\n')[0]?.trim() ?? ''
   return line.length > max ? `${line.slice(0, max - 1)}…` : line
 }
@@ -232,6 +234,8 @@ export function toolDisplayName(name: string, pt: boolean): string {
  */
 export function stepObject(step: ActivityStep, pt: boolean): string {
   if (!step.byName) return step.object
+  // A tool with its own verb ("Comentou na tarefa") names only where it ran — `agentistics · task_comment` — so the verb is not said twice.
+  if (hasMcpVerb(step)) { const server = mcpServerOf(step.name); const tool = mcpToolOf(step.name); return `${server} · ${tool.startsWith(`${server.toLowerCase()}_`) ? tool.slice(server.length + 1) : tool}` }
   if (step.kind === 'mcp') return toolDisplayName(step.name, pt)
   const label = toolLabel(step.name, pt)
   return step.detail ? `${label} · ${clip(step.detail, 48)}` : label
@@ -252,6 +256,7 @@ export function objectOf(call: ToolCallLike, kind: ActivityKind): string {
     case 'run': case 'search': case 'web': case 'delegate': case 'plan': case 'skill':
       return d ? clip(d) : toolLabel(call.name, false)
     case 'mcp': {
+      if (d && browserAction(call.name)) return clip(d)
       const m = MCP.exec(call.name)
       const server = m?.[1] ?? m?.[3] ?? ''
       const tool = toolLabel(m?.[2] ?? m?.[4] ?? call.name, false)
@@ -315,11 +320,49 @@ export const ACTIVITY_WORDS: Record<ActivityKind, Words> = {
 
 const L = (pair: [string, string], pt: boolean) => (pt ? pair[0] : pair[1])
 
+/** The built-in browser's tools (`agentistics_browser_<action>`) → [doing pt, doing en, done pt, done en]. */
+const BROWSER_VERBS: Record<string, [string, string, string, string]> = {
+  navigate: ['Abrindo', 'Opening', 'Abriu', 'Opened'], snapshot: ['Lendo a página', 'Reading the page', 'Leu a página', 'Read the page'],
+  click: ['Clicando em', 'Clicking', 'Clicou em', 'Clicked'], type: ['Digitando em', 'Typing in', 'Digitou em', 'Typed in'],
+  evaluate: ['Script da página', 'Page script', 'Script da página', 'Page script'], screenshot: ['Capturando a tela', 'Capturing the screen', 'Capturou a tela', 'Captured the screen'],
+  press: ['Pressionando', 'Pressing', 'Pressionou', 'Pressed'], scroll: ['Rolando a página', 'Scrolling', 'Rolou a página', 'Scrolled'],
+  select: ['Selecionando', 'Selecting', 'Selecionou', 'Selected'], wait_for: ['Esperando', 'Waiting for', 'Esperou', 'Waited for'],
+}
+/** The browser action a tool name carries (`navigate`, `click`…), else undefined. */
+export function browserAction(name: string): string | undefined {
+  const m = /browser_([a-z_]+)$/i.exec(name)
+  return m && BROWSER_VERBS[m[1]!.toLowerCase()] ? m[1]!.toLowerCase() : undefined
+}
+
+/**
+ * MCP tools whose action a person can name — by the tool's own name WITHOUT the server prefix → [doing pt, doing en, done pt, done en].
+ * Any MCP tool not listed keeps the generic "Used" verb: a guessed verb is worse than a plain one.
+ */
+const MCP_VERBS: Record<string, [string, string, string, string]> = {
+  agentistics_task_comment: ['Comentando na tarefa', 'Commenting on task', 'Comentou na tarefa', 'Commented on task'],
+  agentistics_task_status: ['Mudando o status da tarefa', 'Changing the task status', 'Mudou o status da tarefa', 'Changed the task status'],
+  agentistics_task_create: ['Criando uma tarefa', 'Creating a task', 'Criou uma tarefa', 'Created a task'],
+  agentistics_task_subtask: ['Mexendo numa subtarefa', 'Working on a subtask', 'Mexeu numa subtarefa', 'Worked on a subtask'],
+  agentistics_session_message: ['Escrevendo a uma sessão', 'Messaging a session', 'Escreveu a uma sessão', 'Messaged a session'],
+}
+/** The bare tool name of an MCP call (`agentistics_task_comment` from `mcp__agentistics__agentistics_task_comment`), lowercase. */
+function mcpToolOf(name: string): string {
+  const m = MCP.exec(name)
+  return (m?.[2] ?? m?.[4] ?? '').toLowerCase()
+}
+/** True for an MCP step (not the browser) whose tool has a specific verb — its row reads "Comentou na tarefa › agentistics · task_comment". */
+export function hasMcpVerb(step: ActivityStep): boolean {
+  return step.kind === 'mcp' && !isBrowserStep(step) && mcpToolOf(step.name) in MCP_VERBS
+}
+
 /** The grey verb of one step row. */
 export function stepVerb(step: ActivityStep, pt: boolean): string {
   const w = ACTIVITY_WORDS[step.kind]
   if (step.status === 'error') return pt ? 'Falhou' : 'Failed'
   if (step.status === 'unfinished') return pt ? 'Sem resultado' : 'No result'
+  const act = step.kind === 'mcp' ? browserAction(step.name) : undefined
+  if (act) { const v = BROWSER_VERBS[act]!; return step.status === 'running' ? (pt ? v[0] : v[1]) : (pt ? v[2] : v[3]) }
+  if (hasMcpVerb(step)) { const v = MCP_VERBS[mcpToolOf(step.name)]!; return step.status === 'running' ? (pt ? v[0] : v[1]) : (pt ? v[2] : v[3]) }
   return L(step.status === 'running' ? w.doing : w.done, pt)
 }
 
@@ -327,7 +370,12 @@ export function stepVerb(step: ActivityStep, pt: boolean): string {
  * OPENCODE.SESSAO — what the folded text under a step IS, named for it: an edit carries its diff, a todo list its checklist,
  * a subagent its answer, a read the file's contents. "output" under all of them made a diff read as something a command printed.
  */
-export function outputLabel(kind: ActivityKind, pt: boolean): string {
+export function outputLabel(kind: ActivityKind, pt: boolean, output?: string): string {
+  // A command whose output carries a parseable pass count says it ("2 passaram"); anything else keeps the plain word.
+  if (kind === 'run' && output) {
+    const m = /(?:^|\s)(\d+)\s+(?:pass(?:ed|ing)?|passaram)\b/im.exec(output)
+    if (m) return pt ? (m[1] === '1' ? '1 passou' : `${m[1]} passaram`) : `${m[1]} passed`
+  }
   switch (kind) {
     case 'edit': case 'write': case 'memory': return pt ? 'alterações' : 'changes'
     case 'plan': return pt ? 'lista' : 'list'
@@ -349,6 +397,24 @@ export function outputLines(kind: ActivityKind, output: string): Array<{ text: s
   return lines.map(text => ({ text, mark: text.startsWith('@@') ? 'hunk' : text.startsWith('+') ? 'add' : text.startsWith('-') ? 'del' : null }))
 }
 
+/**
+ * PURE. The "+12 −3" an edit line carries: how many lines the change added and removed, counted from the step's own
+ * diff output (file headers `+++`/`---` excluded). null when the step is not a change, carries no diff, or the diff has
+ * no added/removed line — no count is never drawn as "+0 −0".
+ */
+export function diffCounts(step: Pick<ActivityStep, 'kind' | 'output'>): { added: number; removed: number } | null {
+  if (step.kind !== 'edit' || !step.output) return null
+  const lines = outputLines(step.kind, step.output)
+  if (!lines) return null
+  let added = 0
+  let removed = 0
+  for (const l of lines) {
+    if (l.mark === 'add' && !l.text.startsWith('+++')) added++
+    else if (l.mark === 'del' && !l.text.startsWith('---')) removed++
+  }
+  return added + removed > 0 ? { added, removed } : null
+}
+
 /** At most this many phrases before "and N more" — the line must stay ONE line. */
 export const MAX_PHRASES = 3
 
@@ -365,26 +431,38 @@ export const IMPACT: readonly ActivityKind[] = ['write', 'memory', 'edit', 'dele
  * reads in the gerund (the owner's own wording); a finished run reads in the past.
  */
 export function summarize(steps: readonly ActivityStep[], running: boolean, pt: boolean): string {
-  const order: ActivityKind[] = []
-  const count = new Map<ActivityKind, number>()
+  // The built-in browser is named as ONE thing ("usou o navegador (4 ações)") — it is a place, not a tool count.
+  type Key = ActivityKind | 'browser'
+  const order: Key[] = []
+  const count = new Map<Key, number>()
   let unfinished = 0
   for (const s of steps) {
     if (s.status === 'unfinished') { unfinished++; continue }
-    if (!count.has(s.kind)) order.push(s.kind)
-    count.set(s.kind, (count.get(s.kind) ?? 0) + 1)
+    const k: Key = isBrowserStep(s) ? 'browser' : s.kind
+    if (!count.has(k)) order.push(k)
+    count.set(k, (count.get(k) ?? 0) + 1)
   }
-  const phrase = (k: ActivityKind) => {
+  const phrase = (k: Key) => {
     const n = count.get(k)!
+    if (k === 'browser') {
+      return running ? (pt ? `usando o navegador (${n} ${n === 1 ? 'ação' : 'ações'})` : `using the browser (${n} ${n === 1 ? 'action' : 'actions'})`)
+        : (pt ? `usou o navegador (${n} ${n === 1 ? 'ação' : 'ações'})` : `used the browser (${n} ${n === 1 ? 'action' : 'actions'})`)
+    }
     const w = ACTIVITY_WORDS[k]
     const pair = running ? (n === 1 ? w.gerund1 : w.gerundN) : (n === 1 ? w.past1 : w.pastN)
     return L(pair, pt).replace('#', String(n))
   }
-  order.sort((a, b) => IMPACT.indexOf(a) - IMPACT.indexOf(b))
+  const rank = (k: Key) => (k === 'browser' ? IMPACT.indexOf('web') + 0.5 : IMPACT.indexOf(k))
+  order.sort((a, b) => rank(a) - rank(b))
   // A generic tool alongside named activity adds a count, not another "used a tool" clause.
   const other = order.length > 1 ? (count.get('other') ?? 0) : 0
   if (other) order.splice(order.indexOf('other'), 1)
-  const shown = order.slice(0, MAX_PHRASES).map(phrase)
-  const rest = order.slice(MAX_PHRASES).reduce((a, k) => a + count.get(k)!, 0)
+  // The browser is a PLACE the person watches: it is always named, even when the IMPACT order would fold it into "N more"
+  // (it then makes a fourth phrase rather than disappearing). Everything else keeps the cut at MAX_PHRASES.
+  const named = new Set<Key>(order.slice(0, MAX_PHRASES))
+  if (count.has('browser')) named.add('browser')
+  const shown = order.filter(k => named.has(k)).map(phrase)
+  const rest = order.filter(k => !named.has(k)).reduce((a, k) => a + count.get(k)!, 0)
   if (rest > 0) shown.push(pt ? `mais ${rest} ${rest === 1 ? 'ação' : 'ações'}` : `${rest} more ${rest === 1 ? 'action' : 'actions'}`)
   if (other > 0) shown.push(pt ? `mais ${other} ${other === 1 ? 'ferramenta' : 'ferramentas'}` : `${other} other ${other === 1 ? 'tool' : 'tools'}`)
   const joined = shown.length <= 1 ? (shown[0] ?? '')
@@ -410,6 +488,8 @@ export function fmtSpan(ms: number | null): string | null {
  * The run's duration: start → end (or → `now` while running). `null` when the transcript has no times, and when the
  * span is under a second (one call in one turn has no measurable span — never print `0 s`). `endedAt` is the last
  * tool turn, or the assistant sentence that followed it — NEVER the person's next message, which is idle waiting.
+ * The threshold here (1 s, a WHOLE run printed in seconds) is deliberately coarser than `MIN_STEP_MS` (100 ms, one step
+ * printed in ms): the headline says "46 s", a step bar can honestly say "400 ms".
  */
 export function groupSpanMs(g: ActivityGroup, now: number): number | null {
   if (!g.startedAt) return null
@@ -430,14 +510,129 @@ export function stepsOfTurn(turn: TurnLike): ActivityStep[] {
     const running = turn.pending === true && i === calls.length - 1
     const object = objectOf(c, kind)
     const d = c.detail?.trim() ?? ''
-    const byName = !d || kind === 'other' || kind === 'mcp'
+    const byName = !d || kind === 'other' || (kind === 'mcp' && !browserAction(c.name))
     return {
       kind, name: c.name, object, ...(byName ? { byName: true as const } : {}),
       ...(c.detail ? { detail: c.detail } : {}), ...(c.ref ? { ref: c.ref } : {}),
       ...(c.output ? { output: c.output } : {}),
+      ...(turn.at ? { at: turn.at } : {}),
       status: c.failed ? 'error' : running ? 'running' : 'done',
     }
   })
+}
+
+// ── runs: the opened detail (CHAT.LINHA-DE-ACOES, owner 2026-12-23: "A outside, the C detail inside") ──
+
+/** A step with how long it took, `null` when the transcript's clock cannot say. */
+export interface TimedStep { step: ActivityStep; ms: number | null }
+
+/** CONSECUTIVE steps of one kind, in chronological order. A kind that comes back later is a NEW run. */
+export interface ActivityRun {
+  kind: ActivityKind
+  /** An MCP run made of the built-in browser's tools — its own run, never merged with another MCP server's. */
+  browser: boolean
+  /** The MCP server when the run is MCP and every step names the same one. */
+  server?: string
+  steps: TimedStep[]
+  /** Sum of the known step durations; `null` when no step has one. */
+  ms: number | null
+}
+
+/**
+ * PURE. The group's steps as runs of one kind each. A step's duration is the gap to the NEXT step's turn (the last
+ * one ends where the group does — `endedAt`, or `now` while running); a gap under `MIN_STEP_MS` or with no clock is
+ * `null`, never `0`. Calls that share ONE timestamp (several tools in one turn) have no clock of their own: the
+ * transcript cannot say how the turn's time splits between them, so NONE of them gets a time — never a fake split.
+ */
+export const MIN_STEP_MS = 100
+
+export function runsOf(g: ActivityGroup, now: number): ActivityRun[] {
+  const end = g.running ? now : g.endedAt ? Date.parse(g.endedAt) : NaN
+  const sharedAt = new Map<string, number>()
+  for (const s of g.steps) if (s.at) sharedAt.set(s.at, (sharedAt.get(s.at) ?? 0) + 1)
+  const timed: TimedStep[] = g.steps.map((step, i) => {
+    const a = step.at ? Date.parse(step.at) : NaN
+    const nextAt = g.steps[i + 1]?.at
+    const b = i + 1 < g.steps.length ? (nextAt ? Date.parse(nextAt) : NaN) : end
+    const alone = !step.at || sharedAt.get(step.at) === 1
+    const ms = alone && Number.isFinite(a) && Number.isFinite(b) && b - a >= MIN_STEP_MS ? b - a : null
+    return { step, ms }
+  })
+  const runs: ActivityRun[] = []
+  for (const t of timed) {
+    const last = runs[runs.length - 1]
+    const browser = isBrowserStep(t.step)
+    if (last && last.kind === t.step.kind && last.browser === browser) last.steps.push(t)
+    else runs.push({ kind: t.step.kind, browser, steps: [t], ms: null })
+  }
+  for (const r of runs) {
+    const known = r.steps.filter(t => t.ms !== null)
+    r.ms = known.length ? known.reduce((a, t) => a + t.ms!, 0) : null
+    if (r.kind === 'mcp') {
+      const servers = new Set(r.steps.map(t => mcpServerOf(t.step.name).toLowerCase()))
+      if (servers.size === 1 && [...servers][0]) r.server = [...servers][0]!
+    }
+  }
+  return runs
+}
+
+/** One segment of the strip under the summary: a step, in order, `weight` = its share of the width. */
+export interface StripSegment { kind: ActivityKind; browser: boolean; status: StepStatus; weight: number }
+
+/**
+ * PURE. The strip under the closed summary: ONE segment per step, coloured by kind (the surface reads `kind`/`browser`),
+ * as wide as the step lasted. A step with no time (no clock, a shared turn, under `MIN_STEP_MS`) still gets a segment of
+ * a minimum width — it happened, and a missing segment would read as a step that did not — never a width of its own invention
+ * beyond that floor (5 % of the longest known step, at least 1).
+ */
+export function stripOf(g: ActivityGroup, now: number): StripSegment[] {
+  const timed = runsOf(g, now).flatMap(r => r.steps)
+  const longest = Math.max(0, ...timed.map(t => t.ms ?? 0))
+  const floor = longest > 0 ? longest * 0.05 : 1
+  return timed.map(t => ({
+    kind: t.step.kind, browser: isBrowserStep(t.step), status: t.step.status,
+    weight: t.ms !== null ? Math.max(t.ms, floor) : floor,
+  }))
+}
+
+/** The label of a run's header: the kind's own word (NAVEGADOR is a `web` run of browser tools; see `runLabel`). */
+const RUN_LABEL: Record<ActivityKind, [string, string]> = {
+  read: ['Leitura', 'Reading'], edit: ['Edição', 'Editing'], write: ['Criação', 'Creating'], run: ['Comando', 'Command'],
+  search: ['Busca', 'Search'], web: ['Web', 'Web'], memory: ['Memória', 'Memory'], delegate: ['Worker', 'Worker'],
+  plan: ['Plano', 'Plan'], skill: ['Skill', 'Skill'], mcp: ['MCP', 'MCP'], other: ['Outros', 'Other'],
+}
+
+/** True for a run made only of the built-in browser's MCP tools. */
+export function isBrowserRun(run: ActivityRun): boolean {
+  return run.browser
+}
+
+/** A step made by the built-in browser (`agentistics_browser_*`). */
+export function isBrowserStep(step: ActivityStep): boolean {
+  // Only an action the browser VOCABULARY knows: an unknown `…browser_frobnicate` would otherwise head a NAVEGADOR run with a raw verb.
+  return step.kind === 'mcp' && browserAction(step.name) !== undefined
+}
+
+/** A run's header text, upper-cased by the surface. A browser run (the `agentistics_browser_*` tools) says NAVEGADOR. */
+export function runLabel(run: ActivityRun, pt: boolean): string {
+  if (isBrowserRun(run)) return pt ? 'Navegador' : 'Browser'
+  const base = L(RUN_LABEL[run.kind], pt)
+  return run.kind === 'mcp' && run.server ? `${base} ${run.server}` : base
+}
+
+/** "N ações · 2,4 s" — the right side of a run's header. */
+export function runCounts(run: ActivityRun, pt: boolean): string {
+  const n = run.steps.length
+  const span = fmtMs(run.ms, pt)
+  return `${n} ${pt ? (n === 1 ? 'ação' : 'ações') : (n === 1 ? 'action' : 'actions')}${span ? ` · ${span}` : ''}`
+}
+
+/** "400 ms", "1,2 s" (dot in English), "41,0 s", "1 min 20 s"; `null` when unknown. */
+export function fmtMs(ms: number | null, pt = false): string | null {
+  if (ms === null || !Number.isFinite(ms) || ms < 0) return null
+  if (ms < 1000) return `${Math.round(ms)} ms`
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}`.replace('.', pt ? ',' : '.') + ' s'
+  return fmtSpan(ms)
 }
 
 // ── groupings (the options) ─────────────────────────────────────────────────────────────────────

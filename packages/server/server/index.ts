@@ -9,7 +9,7 @@ import { readFile } from 'node:fs/promises'
 import { PORT, WEB_PORT } from './config'
 import type { Server, ServerWebSocket } from 'bun'
 import type { LiveProcess, LiveUnavailableReason, SessionMeta } from '@agentistics/core'
-import { featureOn, LIVE_PERIODS, LIVE_TABS, parseLiveSort, type LivePeriod, type LiveTab } from '@agentistics/core'
+import { featureOn, retiredSurfacesFlagWarning, LIVE_PERIODS, LIVE_TABS, parseLiveSort, type LivePeriod, type LiveTab } from '@agentistics/core'
 import { getRates } from './rates'
 import { getVersionInfo, startVersionRecheck } from './version'
 import { sendTelemetry, usageTelemetry } from './telemetry'
@@ -28,10 +28,10 @@ import {
   readStoredNotifications, addStoredNotification, markStoredNotificationsRead,
   dismissStoredNotification, clearStoredNotifications, type NotificationInput,
 } from './notifications-store'
-import { streamViaClaude, execCommand, ensureNayChat, type ChatMessage, type ChatAttachment } from './chat-tty'
-import { getChatDriver, chatHarnessStatus, chatDefaultModel } from './chat-drivers/index'
-import { modelCatalog } from './model-catalog'
-import { resolveChatModel } from './model-catalog-parse'
+import { ensureNayChat } from './nay-chat'
+import { execCommand } from './exec-command'
+import { chatDefaultModel } from './chat-drivers/index'
+import { chatHarnessStatus } from './chat-harnesses'
 import { listNaySessions, getNaySessionMessages } from './nay-sessions'
 import { listClaudeSessions, getClaudeSessionMessages, type ClaudeSessionSummary, type ClaudeSessionMessage } from './claude-sessions'
 import { listCodexSessions, getCodexSessionMessages, type CodexSessionSummary, type CodexSessionMessage } from './codex-sessions'
@@ -235,6 +235,8 @@ const serverProcStatsMap = new Map<number, ProcStatSample>()
   // behind by a hard kill (or a reboot) is still reclaimed as stale by the next start —
   // `claimInstanceLock` checks that the holder is the process that WROTE it, not merely a live pid.
   console.log(`[boot] +${Math.round(performance.now())} ms data dir claimed`)
+  const retiredFlag = retiredSurfacesFlagWarning(process.env)
+  if (retiredFlag) console.warn(retiredFlag)
   const release = () => { lock.releaseSync() }
   process.on('exit', release)
   // The engine is disposed on the way out (its sockets close 1001), bounded so a stuck dispose
@@ -4702,7 +4704,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     // profile forbids them; this is the user's own switch on top, and it can only narrow further
     // (chat-gate.ts). Enforced HERE, not only in the UI, because a hidden button is not a closed
     // door — the endpoint is what actually spawns the CLI.
-    if (url.pathname === '/api/chat-harnesses' || url.pathname === '/api/chat-tty') {
+    if (url.pathname === '/api/chat-harnesses') {
       if (!chatAllowed(CAPS.localChat, (await readPreferences()).chatEnabled)) {
         return new Response(JSON.stringify({ error: 'chat_disabled' }), {
           status: 403,
@@ -4729,95 +4731,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
       return handleHarnessUninstallRoute(req, decodeURIComponent(harnessUninstall[1]!))
     }
 
-    if (url.pathname === '/api/chat-tty' && req.method === 'POST') {
-      try {
-        const body = await req.json() as { message: string; history?: ChatMessage[]; model?: string; sessionId?: string | null; thinkingBudget?: number; attachments?: ChatAttachment[]; harness?: string }
-        const { message, history = [], model: requestedModel, sessionId = null, thinkingBudget, attachments, harness } = body
-
-        // Resolve the requested driver.
-        // - If harness explicitly provided but not installed → stream an error (no silent Claude fallback)
-        // - If harness not provided → default to claude
-        // - Installed-but-not-authed harnesses still route to their driver
-        const requestedDriver = harness ? getChatDriver(harness as import('@agentistics/core').HarnessId) : undefined
-        if (harness && requestedDriver && !requestedDriver.isAvailable()) {
-          const label = (await import('@agentistics/core')).HARNESS_LABELS[requestedDriver.id]
-          const errBody = new TextEncoder().encode(`data: ${JSON.stringify({ error: `${label} is not installed. Install it to use it as a Nay backend.` })}
-
-`)
-          return new Response(new ReadableStream({
-            start(ctrl) { ctrl.enqueue(errBody); ctrl.close() },
-          }), {
-            status: 200,
-            headers: {
-              ...CORS_HEADERS,
-              'Content-Type': 'text/event-stream',
-              'Cache-Control': 'no-cache',
-              'X-Accel-Buffering': 'no',
-            },
-          })
-        }
-        const driver = (requestedDriver?.isAvailable() ? requestedDriver : undefined) ?? getChatDriver('claude')!
-
-        // The model MUST belong to the resolved driver — a model from another harness would be
-        // rejected by that CLI. A listed id is taken as asked; an unlisted one only where the list
-        // is the incomplete fallback table AND it is a safe argv value; otherwise the machine's
-        // configured default, and `''` means no --model at all (the CLI's own default).
-        const model = resolveChatModel(requestedModel, await modelCatalog(driver.id), await chatDefaultModel(driver.id))
-
-        // Ensure MCP is registered for the selected driver
-        await driver.ensureMcp(PORT)
-
-        const enc = new TextEncoder()
-        const stream = new ReadableStream<Uint8Array>({
-          start(ctrl) {
-            void driver.stream(
-              message,
-              history,
-              model,
-              {
-                onChunk(text) {
-                  ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ text })}\n\n`))
-                },
-                onTool(tool) {
-                  ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ tool })}\n\n`))
-                },
-                onDone() {
-                  ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ done: true })}\n\n`))
-                  ctrl.close()
-                },
-                onError(err) {
-                  ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ error: err })}\n\n`))
-                  ctrl.close()
-                },
-                onSessionId(id) {
-                  ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ sessionId: id })}\n\n`))
-                },
-              },
-              sessionId,
-              { thinkingBudget, attachments, signal: req.signal },
-            )
-          },
-        })
-        return new Response(stream, {
-          status: 200,
-          headers: {
-            ...CORS_HEADERS,
-            'Content-Type': 'text/event-stream',
-            'Cache-Control': 'no-cache',
-            'X-Accel-Buffering': 'no',
-          },
-        })
-      } catch (err) {
-        const safe = safeError(err, { verbose: PROFILE === 'local' })
-        console.error(safe.logLine)
-        return new Response(JSON.stringify(safe.body), {
-          status: 400,
-          headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
-        })
-      }
-    }
-
-    // POST /api/claude-chat — REMOVED. An older, Claude-only duplicate of /api/chat-tty that no
+    // POST /api/claude-chat — REMOVED. An older, Claude-only chat route that no
     // client called once Nay became real sessions, and it spawned `claude` on the host with no
     // capability-guard entry and no chat switch. It now falls through to the 404 like any unknown
     // path; `claude-chat-removed.test.ts` pins that.

@@ -3,7 +3,7 @@ import { cloudSlot, onCloudSlotFill } from './cloudSlot'
 import { cloudLaunched } from './cloudLaunch'
 
 export type SettingsSectionId =
-  | 'preferences' | 'accessibility' | 'sessions' | 'data-sources' | 'harnesses' | 'pricing' | 'install' | 'whatsnew'
+  | 'preferences' | 'accessibility' | 'sessions' | 'data-sources' | 'pricing' | 'install' | 'whatsnew'
   | 'chat' | 'browser' | 'providers' | 'memory' | 'notifications' | 'backup' | 'cloud'
   /** A section an optional host-provided slot adds (`cloudSlot.ts`), namespaced so it never shadows the app's own. */
   | `x-${string}`
@@ -36,7 +36,6 @@ const BASE_SECTIONS: readonly SettingsSection[] = [
   { id: 'data-sources', labelEn: 'Data & sources', labelPt: 'Dados & fontes', group: 'personal' },
   { id: 'backup', labelEn: 'Backup', labelPt: 'Backup', group: 'personal' },
   { id: 'cloud', labelEn: 'Cloud', labelPt: 'Cloud', group: 'personal' },
-  { id: 'harnesses', labelEn: 'AI assistants', labelPt: 'Assistentes de IA', group: 'personal' },
   { id: 'pricing', labelEn: 'Pricing', labelPt: 'Preços', group: 'personal' },
   { id: 'install', labelEn: 'Install', labelPt: 'Instalação', group: 'personal' },
   { id: 'whatsnew', labelEn: "What's new", labelPt: 'Novidades', group: 'personal' },

@@ -8,17 +8,9 @@ import { MetricNote } from '../../components/MetricNote'
 import { dialogButtonStyle } from './primitives'
 import { AccountLoginModal, PendingLoginCard } from './AccountLoginModal'
 import { accountSignInStore } from '../../lib/accountSignIn'
-import { Link, useInRouterContext } from 'react-router-dom'
-import { ADD_COPY, INSTALL_SETTINGS_PATH, MANUAL_SIGN_IN, addAccountView, notInstalledHere, withoutSecondAccount, NO_SECOND_ACCOUNT, offeredHarnesses, signInOutcome, addErrorText, alreadyGone, failureText, anyResolved, attemptIsOver, pendingRoots, refusalCode, type Lang, type LoginInfoView, type RootRowView } from './addAccountLogic'
+import { ADD_COPY, MANUAL_SIGN_IN, addAccountView, notInstalledHere, withoutSecondAccount, NO_SECOND_ACCOUNT, offeredHarnesses, signInOutcome, addErrorText, alreadyGone, failureText, anyResolved, attemptIsOver, pendingRoots, refusalCode, type Lang, type LoginInfoView, type RootRowView } from './addAccountLogic'
 
 interface ActiveLogin { harness: HarnessId; pendingId?: string; login?: LoginInfoView; bound?: RootRowView; errorCode?: string }
-/** In-app navigation to Settings → AI assistants; a plain link where no router is mounted (isolated renders). */
-function InstallSettingsLink({ children }: { children: React.ReactNode }) {
-  const style: React.CSSProperties = { color: 'var(--anthropic-orange)', fontWeight: 600 }
-  return useInRouterContext()
-    ? <Link to={INSTALL_SETTINGS_PATH} style={style}>{children}</Link>
-    : <a href={INSTALL_SETTINGS_PATH} style={style}>{children}</a>
-}
 
 export default function AddAccount({ lang, harnesses, catalog = [], onBound, onSignInUnavailable }: {
   lang: Lang; harnesses: readonly HarnessId[]; onBound: () => void
@@ -231,7 +223,6 @@ export default function AddAccount({ lang, harnesses, catalog = [], onBound, onS
     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
       {view.addable.map(h => <button data-agx-write key={h} type="button" style={button} aria-label={t.addTo(label(h))} onClick={() => { void begin(h) }}><HarnessMark harness={h} size={16} />{label(h)}</button>)}
     </div>
-    {missing.length > 0 && <MetricNote><span data-not-installed>{t.notInstalled(missing.map(label))} <InstallSettingsLink>{t.installSettings}</InstallSettingsLink>.</span></MetricNote>}
     {noSecond.length > 0 && <MetricNote><span data-no-second>{t.noSecond(noSecond.map(label))}</span></MetricNote>}
     {active && <AccountLoginModal key={`${active.harness}:${active.pendingId ?? 'starting'}`} harness={active.harness} lang={lang} login={active.login} bound={active.bound}
       busy={busy} submitted={submitted} error={error} expired={expired} onSubmit={code => { void submit(code) }} onCancel={() => { void close() }}
