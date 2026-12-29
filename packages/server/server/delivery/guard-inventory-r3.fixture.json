@@ -1,6 +1,12 @@
 {
   "base": "01981f49d",
   "writers": {
+    "vault/src/checkpoint/envelope.ts": [
+      "c042dd61b31d037e159057f144f0e8ad944c8143cca5e33102dc8d74ca18aaeb"
+    ],
+    "vault/src/checkpoint/vectors.ts": [
+      "101f3e8da9ff43639acf7b3bc3414a3bc596be3da84d86a9d6cbe9f3fe97c2ab"
+    ],
     "server/server/sessions/prompt-outbox.ts": [
       "f18e8dc2ad4d698cac685380ea5993131f64817d52d97cd21fa57e96f057f2d5"
     ],
