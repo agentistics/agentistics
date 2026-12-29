@@ -11,7 +11,8 @@ test('every reqa test timing out: each fails inside itself, no error between tes
   const file = join(import.meta.dir, 'cloud-machine-migrate.reqa.test.ts')
   const proc = Bun.spawn([process.execPath, 'test', '--timeout', '300', file], {
     cwd: join(import.meta.dir, '..', '..', '..', '..'),
-    env: { ...process.env, AGENTISTICS_TEST_LANE_BUDGET_MS: '1' },
+    // GITHUB_ACTIONS off: on CI bun repeats every error as an `::error` annotation, which doubled the budget count.
+    env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'GITHUB_ACTIONS')), AGENTISTICS_TEST_LANE_BUDGET_MS: '1' },
     stdout: 'pipe', stderr: 'pipe',
   })
   const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()])
