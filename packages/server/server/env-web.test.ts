@@ -9,7 +9,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { EnvBackend, EnvBackendPrefs } from '@agentistics/core'
 import { detectDocker } from './flows/host-ops'
-import { envGrant, envInstall, envStatus, envUse, handleEnvRequest, platformOf, type EnvDeps } from './env-web'
+import { newSteps, type CleanupRecord } from './env-lifecycle/record'
+import { envClean, envGrant, envInstall, envStatus, envUse, handleEnvRequest, platformOf, type EnvDeps } from './env-web'
 
 const root = mkdtempSync(join(tmpdir(), 'env-web-test-'))
 const withDocker = join(root, 'with-docker')
@@ -262,5 +263,101 @@ describe('the HTTP door (`handleEnvRequest`)', () => {
     expect((await call('POST', '/api/env/use', { backend: 'docker' }, d))?.status).toBe(200)
     expect(await call('GET', '/api/env/nope', undefined, d)).toBeNull()
     expect(await call('DELETE', '/api/env/use', undefined, d)).toBeNull()
+  })
+})
+
+describe('cleanups: never behind the flag, a dry run unless told, and only the person or a leader removes', () => {
+  const record = (id: string, target: CleanupRecord['target'], over: Partial<CleanupRecord> = {}): CleanupRecord => ({
+    id, target, trigger: 'sweep', startedAt: '2026-12-29T10:00:00.000Z', state: 'done', cleaner: { pid: 1, start: 1, boot: null, ns: null }, refusals: [], steps: newSteps(), ...over,
+  })
+  const world = (w: World = {}) => {
+    const asked: boolean[] = []
+    const d: EnvDeps = {
+      ...deps({ flag: false, ...w }),
+      cleanups: () => [record('a', { kind: 'run', id: 'r1', label: 'qa' }), record('b', { kind: 'session', id: 's1' }, { refusals: [{ code: 'x', detail: 'dirty' }], state: 'refused' })],
+      sweep: async dryRun => { asked.push(dryRun); return { dryRun, targets: [{ kind: 'run', path: '/h' }], kept: [], cleaned: dryRun ? [] : [record('a', { kind: 'run', id: 'r1' })] } },
+    }
+    return { d, asked }
+  }
+  const get = async (path: string, d: EnvDeps) => handleEnvRequest(new Request('http://x' + path), new URL('http://x' + path), d)
+  test('the list carries the shared line and progress, narrows to a session, and works with the flag off', async () => {
+    const { d } = world()
+    const all = (await get('/api/env/cleanups', d))!
+    expect(all.status).toBe(200)
+    expect((all.body as any).cleanups[0]).toMatchObject({ id: 'a', progress: 100, line: 'run qa: clean' })
+    const one = (await get('/api/env/cleanups?session=s1', d))!.body as any
+    expect(one.cleanups.map((c: any) => c.id)).toEqual(['b'])
+    expect(one.cleanups[0].line).toContain('kept — x: dirty')
+    expect(((await get('/api/env/cleanups?kind=session', d))!.body as any).cleanups.map((c: any) => c.id)).toEqual(['b'])
+    expect(((await get('/api/env/cleanups?limit=1', d))!.body as any)).toMatchObject({ total: 2, cleanups: [{ id: 'a' }] })
+  })
+  test('without apply it only looks, even for a worker; `apply` must be exactly true', async () => {
+    const { d, asked } = world({ caller: 'session' })
+    expect(await envClean({ target: 'leftovers' }, d)).toMatchObject({ ok: true, dryRun: true, targets: [{ path: '/h' }] })
+    expect(await envClean({ target: 'leftovers', apply: 'true' }, d)).toMatchObject({ ok: true, dryRun: true })
+    expect(asked).toEqual([true, true])
+  })
+  test('apply: an unproven caller, an unverified session and a worker are refused before anything runs', async () => {
+    const a = world({ caller: 'unknown' }), b = world({ verified: false, role: 'leader' }), c = world({ role: 'worker' })
+    expect(await envClean({ target: 'leftovers', apply: true }, a.d)).toEqual({ ok: false, error: 'person_unproven' })
+    expect(await envClean({ target: 'leftovers', apply: true, session: { id: 's', token: 'ok' } }, b.d)).toEqual({ ok: false, error: 'unverified_sender' })
+    expect(await envClean({ target: 'leftovers', apply: true, session: { id: 's', token: 'ok' } }, c.d)).toEqual({ ok: false, error: 'leader_only' })
+    expect([...a.asked, ...b.asked, ...c.asked]).toEqual([])
+  })
+  test('apply by the person or a leader removes and returns the records', async () => {
+    const a = world(), b = world({ role: 'leader', caller: 'session' })
+    expect(await envClean({ target: 'leftovers', apply: true }, a.d)).toMatchObject({ ok: true, dryRun: false, cleanups: [{ line: 'run r1: clean' }] })
+    expect(await envClean({ target: 'leftovers', apply: true, session: { id: 's', token: 'ok' } }, b.d)).toMatchObject({ ok: true, dryRun: false })
+    expect([...a.asked, ...b.asked]).toEqual([false, false])
+  })
+  test('no target is refused', async () => {
+    expect(await envClean({}, world().d)).toEqual({ ok: false, error: 'bad_target' })
+  })
+})
+
+describe('one session\'s environment', () => {
+  const rec: CleanupRecord = { id: 'c1', target: { kind: 'session', id: 's1' }, trigger: 'sweep', startedAt: '2026-12-29T10:00:00.000Z', state: 'done', cleaner: { pid: 1, start: 1, boot: null, ns: null }, refusals: [], steps: newSteps() }
+  test('a session target asks about THAT session, looks unless told, and never sweeps', async () => {
+    const asked: unknown[] = []
+    const d: EnvDeps = { ...deps({ flag: false }), sweep: async () => { throw new Error('swept') }, cleanSession: async (ref, apply) => { asked.push([ref, apply]); return { dryRun: !apply, targets: [], kept: [{ path: ref, why: 'nao_enviado: x' }], cleaned: apply ? [rec] : [] } } }
+    expect(await envClean({ target: 's1' }, d)).toMatchObject({ ok: true, dryRun: true, kept: [{ why: 'nao_enviado: x' }] })
+    expect(await envClean({ target: 's1', apply: true }, d)).toMatchObject({ ok: true, dryRun: false, cleanups: [{ id: 'c1' }] })
+    expect(asked).toEqual([['s1', false], ['s1', true]])
+    expect(await envClean({ target: 's1', apply: true }, { ...d, caller: async () => 'session' as const })).toEqual({ ok: false, error: 'person_unproven' })
+    expect(asked).toHaveLength(2)
+    expect(await envClean({ target: 's1' }, deps())).toEqual({ ok: false, error: 'clean_not_available' })
+  })
+  test('the status says where a named session stands and how it was last cleaned; unnamed, nothing about sessions', async () => {
+    fake({ running: true })
+    const run: CleanupRecord = { ...rec, id: 'r', target: { kind: 'run', id: 's1' } }
+    const d: EnvDeps = { ...deps(), cleanups: () => [run, rec, { ...rec, id: 'older' }], environment: id => (id === 's1' ? 'removed' : 'none') }
+    expect((await envStatus({ session: 's1' }, d)).session).toMatchObject({ id: 's1', environment: 'removed', lastCleanup: { id: 'c1' } })
+    expect((await envStatus({ session: 's2' }, d)).session).toEqual({ id: 's2', environment: 'none' })
+    expect((await envStatus({}, d)).session).toBeUndefined()
+  })
+})
+
+describe('what the screen asks for', () => {
+  const app = { key: '/r/app', name: 'app' }
+  test('a session is decided by its own project even when nobody named one', async () => {
+    fake({ running: true })
+    const d: EnvDeps = { ...deps({ prefs: { projects: { '/r/app': 'docker' } } }), projectOf: async id => (id === 's1' ? app : undefined) }
+    const s = await envStatus({ session: 's1' }, d)
+    expect([s.choice, s.session?.project, s.projects]).toEqual([{ backend: 'docker', source: 'project' }, app, undefined])
+    expect((await envStatus({ session: 's2' }, d)).choice.source).toBe('none')
+  })
+  test('with no session: the projects used, then any other already chosen, and when somebody last chose', async () => {
+    fake({ running: true })
+    const d = { ...deps({ prefs: { projects: { '/r/app': 'docker', '/r/old': 'namespace' } } }), projects: async () => [app] }
+    d.stored.envBackendChosenAt = '2026-11-25T00:00:00.000Z'
+    const s = await envStatus({}, d)
+    expect([s.projects, s.chosenAt]).toEqual([[app, { key: '/r/old', name: 'old' }], '2026-11-25T00:00:00.000Z'])
+  })
+  test('inherit forgets a refusal without recording a new one', async () => {
+    fake({ running: true })
+    const d = deps({ prefs: { all: 'namespace' } })
+    expect(await envUse({ backend: 'inherit' }, d)).toMatchObject({ ok: true, scope: 'all', backend: 'inherit', prefs: {} })
+    expect([d.stored.envBackend, d.stored.envBackendOfferedFor]).toEqual([{}, undefined])
+    expect((await envStatus({}, d)).decision.suggest).toBe('use-docker')
   })
 })

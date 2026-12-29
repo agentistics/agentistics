@@ -106,7 +106,7 @@ const TOOL_GROUPS = {
   RemoteViewers: ['agentistics_remote_viewers', 'agentistics_remote_viewer_revoke', 'agentistics_remote_viewer_pair'],
   // DOCKER.AMBIENTES S1: where a worker's environment runs (status, scoped choice, install hint) — behind the
   // `docker-env` flag, so not listed in the briefing; the tools stay discoverable through the MCP.
-  Env: ['agentistics_env_status', 'agentistics_env_use', 'agentistics_env_install_hint'],
+  Env: ['agentistics_env_status', 'agentistics_env_use', 'agentistics_env_install_hint', 'agentistics_env_cleanups', 'agentistics_env_clean'],
   // HARNESS.CONFIG: model providers of OpenCode/Hermes (catalog, connect, custom endpoint, test, models, remove, OAuth) —
   // a person's setup screen, so not listed in the briefing; the tools stay discoverable through the MCP.
   HarnessProviders: [

@@ -10,6 +10,7 @@ import { useNotificationPanelOpen } from '../lib/notificationPanel'
 import { NotificationBell } from './NotificationBell'
 import { SESSION_MUTED_CODE } from '../lib/notifyMenu'
 import { useAway } from '../lib/awayMode'
+import { EnvToastActions, envToastStyle } from './env/EnvToast'
 import { emptyToastQueue, enqueueToasts, removeToast, summaryToast, SUMMARY_ID, type ToastQueue } from '../lib/toastQueue'
 
 // How long a toast lingers before it auto-dismisses (ms). Errors/warnings stay longer
@@ -193,7 +194,7 @@ export function NotificationToasts({ lang }: Props) {
       maxWidth: 'min(360px, calc(100vw / var(--ui-zoom, 1) - 32px))', pointerEvents: 'none',
     }}>
       {toasts.map(n => {
-        const { color, Icon } = STYLE[n.type]
+        const { color, Icon } = envToastStyle(n) ?? STYLE[n.type]
         const { title, message } = resolveNotification(n, lang)
         const isLeaving = leaving.has(n.id)
         // Same opt-in handoff as the bell row (see NotificationBell.tsx): the update check is
@@ -234,6 +235,7 @@ export function NotificationToasts({ lang }: Props) {
                   {message}
                 </div>
               )}
+              <EnvToastActions note={n} lang={lang} done={() => startLeave(n.id)} />
             </div>
             {isMuted && (
               <button data-agx-write

@@ -1,8 +1,12 @@
 {
   "base": "c5e28cd6336e7a975d735e3122b675024a8ea204",
   "modules": {
-    "server/server/resources/rebuild-pressure.ts": ["module:fs"],
-    "server/server/sessions/prompt-outbox.ts": ["module:fs"],
+    "server/server/resources/rebuild-pressure.ts": [
+      "module:fs"
+    ],
+    "server/server/sessions/prompt-outbox.ts": [
+      "module:fs"
+    ],
     "agentop/bin/agentop.js": [
       "module:child_process",
       "module:fs"
@@ -1231,6 +1235,21 @@
       "global:Bun",
       "module:fs",
       "module:fs/promises"
+    ],
+    "server/server/docker-env/session-clean.ts": [
+      "module:child_process",
+      "module:fs",
+      "module:fs/promises"
+    ],
+    "server/server/env-lifecycle/runs.ts": [
+      "module:fs"
+    ],
+    "server/server/env-lifecycle/store.ts": [
+      "module:fs",
+      "module:fs/promises"
+    ],
+    "server/server/env-lifecycle/session.ts": [
+      "module:fs"
     ]
   }
 }

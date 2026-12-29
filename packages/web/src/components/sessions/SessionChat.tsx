@@ -60,6 +60,7 @@ import { TypedModel } from './ModelSelect'
 import { approvalIdentity } from '../../lib/approvalQuestion'
 import { dialogAnswersToRetire } from '../../lib/dialogAnswerEcho'
 import { ChatBubble, type ChatTurn } from './ChatBubble'
+import { DockerCleanNote } from '../env/DockerEnv'
 import { noticeReactions, promptOriginTurn } from '../../lib/systemEvent'
 import { ReasoningRow, useReasoningClock } from './ReasoningRow'
 import { enterSends } from '../../lib/composerEnter'
@@ -3148,6 +3149,8 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
               {...(composing ? { composing } : {})}
             />
           )}
+
+          <DockerCleanNote id={session.id} lang={lang} />
 
           {/* The question, at the BOTTOM of the conversation, where the next thing to happen goes.
               It is not in the transcript — a dialog lives on the screen and is never written to the

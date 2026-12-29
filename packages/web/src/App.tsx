@@ -76,6 +76,8 @@ import { CloudHost } from './components/cloud/launchGated'
 import { AgentisticsLoader } from './components/AgentisticsLoader'
 import { TopBarGroup } from './components/nav/TopBarGroup'
 import { AwayChip, AwayDialogHost, awayMenuItems } from './components/sessions/AwayChip'
+import { DockerChip, DockerDialogHost } from './components/env/DockerEnv'
+import { setEnvNotifier, useDockerEnvOn } from './lib/dockerEnv'
 import { useAway } from './lib/awayMode'
 import { LivePipHost } from './components/tasks/LivePipHost'
 import { HardwareModal } from './components/HardwareModal'
@@ -83,7 +85,7 @@ import { usePlanLimits } from './lib/planLimits'
 import { subscribeUsagePage } from './lib/usagePageRequests'
 import { CleanDialog } from './components/CleanDialog'
 import { useNotificationStream } from './hooks/useNotificationStream'
-import { pushNotification } from './lib/notifications'
+import { pushLocalNotification, pushNotification } from './lib/notifications'
 import { startupLoadingNotification, journalLoadingNotification, loadingDoneNotification } from './lib/loadingNotifications'
 import { RecentSessions } from './components/RecentSessions'
 import { HighlightsBoard } from './components/HighlightsBoard'
@@ -188,6 +190,8 @@ import { sinceUpdate, useFinaleActive } from './lib/finaleGate'
 import { bootReleased, scheduleBootRelease, setBootStatus, useBootHold } from './lib/bootSplash'
 import { ASIDE_Z } from './lib/zLayers'
 import { GlobeSearchIcon } from './lib/panelIcons'
+
+setEnvNotifier(pushLocalNotification)
 
 /**
  * What the SESSIONS filter bar may filter by — narrower than the dashboard's on purpose: a fleet
@@ -607,9 +611,10 @@ function SideNav({
   const [dragging, setDragging] = useState(false)
 
   const { nativeRuntime } = useEngineCaps()
+  const dockerEnv = useDockerEnvOn()
   const visibleSettings = useMemo(() => new Set(visibleSettingsSections({
-    ...(nativeRuntime !== null ? { nativeRuntime } : {}),
-  }).map(x => x.id)), [nativeRuntime])
+    ...(nativeRuntime !== null ? { nativeRuntime } : {}), dockerEnv,
+  }).map(x => x.id)), [nativeRuntime, dockerEnv])
   // The rail/tree badges read the plan store the Uso page reads, so its badge matches the page.
   const planLimits = usePlanLimits()
   const areaBadgeCounts = useMemo(() => areaBadges({ attention, usageRows: planLimits.budgets }), [attention, planLimits.budgets])
@@ -1654,7 +1659,9 @@ export default function AppLayout() {
   const { sessionId: selectedSessionId } = useParams()
   const mobilePlanLimits = usePlanLimits()
   const { nativeRuntime: mobileNativeRuntime } = useEngineCaps()
+  const mobileDockerEnv = useDockerEnvOn()
   const mobileVisibleSettings = new Set(visibleSettingsSections({
+    dockerEnv: mobileDockerEnv,
     ...(mobileNativeRuntime !== null ? { nativeRuntime: mobileNativeRuntime } : {}),
   }).map(section => section.id))
   /**
@@ -3021,6 +3028,7 @@ export default function AppLayout() {
             {headerSession.title}
           </span>
           {headerSession.actionable && <AwayChip id={headerSession.id} away={headerSession.away === true} pt={lang === 'pt'} />}
+          <DockerChip id={headerSession.id} lang={lang === 'pt' ? 'pt' : 'en'} />
           <EngineSurfaceButtons placement="session-header" sessionId={headerSession.id}
             sessionKind={isNayCwd(headerSession.cwd) ? 'nay' : 'session'} lang={lang === 'pt' ? 'pt' : 'en'} />
           {headerMuted && (
@@ -4337,6 +4345,7 @@ export default function AppLayout() {
       <LivePipHost lang={lang === 'pt' ? 'pt' : 'en'} />
       <CheckinModalHost lang={lang === 'pt' ? 'pt' : 'en'} />
       <AwayDialogHost />
+      <DockerDialogHost lang={lang === 'pt' ? 'pt' : 'en'} />
       <EngineSurfaceHost />
       <BrowserDrawer lang={lang === 'pt' ? 'pt' : 'en'} />
       {/* NAVEGADOR S11: the floating browsers (A1/B1) belong to the app, so they follow the person across pages. */}

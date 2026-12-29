@@ -6,19 +6,31 @@
  * against it); the state's `tamper` knobs make it lie the way a misbehaving daemon would. It reproduces P11:
  * `volume create` over an existing name succeeds silently and keeps the old labels.
  */
+import { spawnSync } from 'node:child_process'
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 
 const argv = process.argv.slice(2)
 const logPath = process.env.AGENTISTICS_FAKE_DOCKER_LOG!
 const statePath = process.env.AGENTISTICS_FAKE_DOCKER_STATE!
 appendFileSync(logPath, JSON.stringify(argv) + '\n')
-const st: any = (() => { try { return JSON.parse(readFileSync(statePath, 'utf8')) } catch { return {} } })()
+let st: any = (() => { try { return JSON.parse(readFileSync(statePath, 'utf8')) } catch { return {} } })()
 st.images ??= {}; st.volumes ??= {}; st.containers ??= {}
 const save = () => writeFileSync(statePath, JSON.stringify(st))
 const out = (s: string) => process.stdout.write(s + '\n')
 const fail = (msg: string, code = 1): never => { process.stderr.write(msg + '\n'); save(); process.exit(code) }
 
+/** The end of a `start`: other calls wrote the state meanwhile, so it is read again before saying the `--rm` happened. */
+const finish = (id: string, code: number): never => {
+  try { st = JSON.parse(readFileSync(statePath, 'utf8')) } catch { /* as it was */ }
+  if (st.containers?.[id] && !st.keepExited) st.containers[id].gone = true
+  save(); process.exit(code)
+}
+/** The filters the runtime uses: `label=k=v` and `volume=name`. */
+const filters = (): [string, string][] => argv.flatMap((x, i) => { if (x !== '--filter') return []; const v = argv[i + 1]!; return [[v.slice(0, v.indexOf('=')), v.slice(v.indexOf('=') + 1)] as [string, string]] })
+const has = (labels: Record<string, string>, kv: string) => labels[kv.slice(0, kv.indexOf('='))] === kv.slice(kv.indexOf('=') + 1)
+
 const [sub, a1] = argv
+if (st.down) { process.stderr.write('Cannot connect to the Docker daemon\n'); process.exit(1) }
 /**
  * `signalAt: {stage, kind, signal}` — the daemon call of that stage, for a container of that kind, signals the
  * LAUNCHER (this process's parent) while the launcher is still waiting on it.
@@ -52,10 +64,10 @@ if (sub === 'volume') {
     if (!st.volumes[name]) st.volumes[name] = { labels: st.foreignOnCreate ? { ...labels, 'agentistics.attempt': 'someone-else' } : labels, createdAt: st.createdAtOverride ?? new Date().toISOString(), marker: null }
     out(name); save(); process.exit(0)
   }
-  if (a1 === 'rm') { delete st.volumes[name]; save(); process.exit(0) }
-  if (a1 === 'ls') { out(''); process.exit(0) }
+  if (a1 === 'rm') { if (st.volumeRmFails) fail('Error response from daemon: volume is in use'); delete st.volumes[name]; save(); process.exit(0) }
+  if (a1 === 'ls') { for (const [n, v] of Object.entries<any>(st.volumes)) if (filters().every(([k, x]) => k === 'label' && has(v.labels, x))) out(n); process.exit(0) }
 }
-if (sub === 'system') { out(JSON.stringify({ Volumes: Object.entries(st.volumes).map(([n, v]: any) => ({ Name: n, Size: st.sizeAll ?? v.size ?? '0B' })) })); process.exit(0) }
+if (sub === 'system') { out(JSON.stringify({ Volumes: Object.entries(st.volumes).filter(([, v]: any) => v.size !== 'unknown').map(([n, v]: any) => ({ Name: n, Size: st.sizeAll ?? v.size ?? '0B' })) })); process.exit(0) }
 if (sub === 'create') {
   const c: any = { Path: '', Config: { User: '', Labels: {} }, HostConfig: { NetworkMode: 'default', ReadonlyRootfs: false, CapDrop: null, CapAdd: null, Memory: 0, MemorySwap: 0, SecurityOpt: null, PortBindings: {}, Mounts: [] }, Mounts: [], argv }
   let i = 1
@@ -99,18 +111,23 @@ if (sub === 'start') {
   if (!c) fail('no such container')
   const cmd: string[] = c.cmd.slice(1) // [ttl, ...argv]
   const vol = (c.Mounts.find((m: any) => m.Destination === '/v') ?? {}).Name
-  if (cmd[0] === 'cat' && cmd[1] === '/v/.agentistics-volume') { const v = st.volumes[vol]; if (v?.marker) process.stdout.write(st.markerOverride ?? v.marker); save(); process.exit(v?.marker ? 0 : 1) }
+  if (cmd[0] === 'cat' && cmd[1] === '/v/.agentistics-volume') { const v = st.volumes[vol]; if (v?.marker) process.stdout.write(st.markerOverride ?? v.marker); finish(id, v?.marker ? 0 : 1) }
+  // The copy of a volume runs for real over the host folder (`dir`) that stands in for it.
+  if (cmd[0] === 'sh' && cmd[2]!.startsWith('cd /v &&')) {
+    const r = spawnSync('sh', ['-c', cmd[2]!.replace('cd /v', `cd '${st.volumes[vol]?.dir}'`)], { stdio: 'inherit' })
+    finish(id, r.status ?? 1)
+  }
   if (cmd[0] === 'sh' && /agentistics-volume/.test(cmd[2] ?? '')) {
     const m = /printf %s '([^']*)' >/.exec(cmd[2]!)
-    if (st.volumes[vol]) st.volumes[vol].marker = m?.[1] ?? null
-    save(); process.exit(0)
+    if (st.volumes[vol]) { st.volumes[vol].marker = m?.[1] ?? null; save() }
+    finish(id, 0)
   }
   // `start -a` that never begins the command: the signal arrives and the client just sits until it is stopped.
   if (signalAt('start', nameOf(c))) {
     // With `notRunning`, `kill` refuses (nothing runs yet), so only the removal lets the client go.
     const stopped = () => readFileSync(logPath, 'utf8').includes(JSON.stringify(st.notRunning ? ['rm', '-f', id] : ['kill', '--signal', 'TERM', id]))
     for (const end = Date.now() + 20_000; !stopped() && Date.now() < end;) await Bun.sleep(25)
-    save(); process.exit(stopped() ? 143 : 0)
+    finish(id, stopped() ? 143 : 0)
   }
   out(`FAKE-RUN ${cmd.join(' ')}`)
   if (st.sleepMs) await Bun.sleep(st.sleepMs)
@@ -119,10 +136,23 @@ if (sub === 'start') {
   if (st.untilKilled) {
     const killed = () => readFileSync(logPath, 'utf8').includes(JSON.stringify(['kill', '--signal', 'TERM', id]))
     for (const end = Date.now() + 30_000; !killed() && Date.now() < end;) await Bun.sleep(25)
-    save(); process.exit(killed() ? 143 : 0)
+    finish(id, killed() ? 143 : 0)
   }
-  save(); process.exit(st.exitCode ?? 0)
+  finish(id, st.exitCode ?? 0)
 }
 if (sub === 'kill' && st.notRunning) fail(`Error response from daemon: cannot kill container: ${argv.at(-1)}: container is not running`)
-if (sub === 'kill' || sub === 'rm'|| sub === 'ps' || sub === 'wait' || sub === 'logs') { process.exit(0) }
+if (sub === 'ps') {
+  for (const [id, c] of Object.entries<any>(st.containers)) {
+    if (c.gone || !filters().every(([k, x]) => k === 'label' ? has(c.Config.Labels, x) : c.Mounts.some((m: any) => m.Name === x))) continue
+    out(argv.includes('-q') ? id : `${id}\t${c.running ? 'running' : 'exited'}\t${c.Config.Labels['agentistics.attempt'] ?? ''}`)
+  }
+  process.exit(0)
+}
+if (sub === 'rm') {
+  const ref = argv.at(-1)!
+  const hit = Object.entries<any>(st.containers).find(([id, c]) => !c.gone && (id === ref || nameOf(c) === ref))
+  if (!hit) fail(`Error response from daemon: No such container: ${ref}`)
+  hit![1].gone = true; save(); process.exit(0)
+}
+if (sub === 'kill' || sub === 'wait' || sub === 'logs') { process.exit(0) }
 fail(`fake docker: unsupported ${argv.join(' ')}`, 2)

@@ -17,6 +17,12 @@ test('Settings → Cloud is hidden until the Cloud launches, and shown after', (
   try { expect(ids({})).toContain('cloud') } finally { setCloudLaunchedForTests(null) }
 })
 
+test('Environment appears only where the experiment is on and this profile has host power', () => {
+  expect(ids({})).not.toContain('environment')
+  expect(ids({ dockerEnv: true })).toContain('environment')
+  expect(ids({ dockerEnv: true, localShell: false })).not.toContain('environment')
+})
+
 test('every section is personal', () => {
   for (const section of SETTINGS_SECTIONS) expect(section.group).toBe('personal')
 })

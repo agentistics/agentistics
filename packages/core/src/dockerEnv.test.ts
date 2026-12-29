@@ -124,6 +124,15 @@ describe('preference scope — session > project > all (most specific wins)', ()
     expect(applyEnvChoice(base, { scope: 'galaxy', backend: 'docker' })).toEqual({ ok: false, error: 'bad_scope' })
     expect(applyEnvChoice(base, { scope: 'all', backend: 'podman' })).toEqual({ ok: false, error: 'bad_backend' })
   })
+  test('inherit forgets the choice at its own scope and no other', () => {
+    const base = { all: 'docker' as const, projects: { '/r': 'namespace' as const, '/x': 'docker' as const }, sessions: { s1: 'docker' as const } }
+    const frozen = JSON.stringify(base)
+    expect(applyEnvChoice(base, { scope: 'all', backend: 'inherit' })).toEqual({ ok: true, prefs: { projects: base.projects, sessions: base.sessions } })
+    expect(applyEnvChoice(base, { scope: 'project', backend: 'inherit', target: '/r' })).toEqual({ ok: true, prefs: { ...base, projects: { '/x': 'docker' } } })
+    expect(applyEnvChoice(base, { scope: 'session', backend: 'inherit', target: 's1' })).toEqual({ ok: true, prefs: { all: 'docker', projects: base.projects } })
+    expect(applyEnvChoice(base, { scope: 'project', backend: 'inherit' })).toEqual({ ok: false, error: 'target_required' })
+    expect(JSON.stringify(base)).toBe(frozen)
+  })
 })
 
 describe('install hint per operating system (SPEC §2.4)', () => {

@@ -103,6 +103,8 @@ export const AGENT_TOOL_NAMES = [
   'agentistics_env_status',
   'agentistics_env_use',
   'agentistics_env_install_hint',
+  'agentistics_env_cleanups',
+  'agentistics_env_clean',
   'agentistics_session_hold',
   'agentistics_nay_call',
   'agentistics_session_switch_account',
@@ -314,6 +316,14 @@ export const AGENT_TOOL_POLICY: Record<AgentToolName, AgentToolPolicy> = {
   agentistics_env_install_hint: {
     ...GROUPS, risk: 'R', routes: ['GET /api/env/install-hint'],
     reason: 'returns the per-system steps, cost and official page for installing Docker; it installs nothing and runs nothing',
+  },
+  agentistics_env_cleanups: {
+    ...GROUPS, risk: 'R', routes: ['GET /api/env/cleanups'],
+    reason: 'reads what each environment cleanup removed, step by step, or why it kept the environment; changes nothing',
+  },
+  agentistics_env_clean: {
+    ...GROUPS, risk: 'W', routes: ['POST /api/env/clean'],
+    reason: 'removes environments agentop itself created and that nothing uses any more; a dry run unless apply is true; the server accepts apply only from the person or a verified LEADER session and re-checks every gate',
   },
   agentistics_env_use: {
     ...GROUPS, risk: 'W', routes: ['POST /api/env/use'],

@@ -155,8 +155,17 @@ export interface ReachInventory { base: string; writers: Record<string, string[]
  * "this attempt held the slot" with a per-attempt marker file in the heavy state directory instead of a token in the shared lock
  * file (the next holder truncates that one). The shell creates the marker inside the lock; the two sites added are the caller's
  * `unlink` of that marker (after the attempt, and in the cancel cleanup). Its own private state directory only; no book reached. The same piece documents `AGENTISTICS_HEAVY_LOCK_DIR` in the `agentop heavy` help, so the pinned help text in `server/bin/cli.ts` (reach) is REPLACED by its new wording, not added to.
+ *
+ * ENVIRONMENT CLEANUP admission (2026-12-29, DOCKER.AMBIENTES slice 0, s-072b26eace, approved by leader 8cfe3f002d with conditions
+ * recorded on the subtask): what agentop creates to run work in is removed by agentop. No book reached. Every path goes through
+ * `confined()` (base resolved, any symlink on the way refused; `env-lifecycle/store.test.ts`, `docker-env/session-clean.test.ts`).
+ * `env-lifecycle/store.ts` writes and prunes `<dataDir>/cleanups/*.json` and holds the one removal helper; `env-lifecycle/runs.ts`
+ * (importer) removes homes and temp dirs of runs proven dead; `docker-env/session-clean.ts` spawns docker behind `argvRefusal`,
+ * writes the verified copy under `docker/snapshots/<sid>`, and removes only containers and volumes whose labels AND ledger record
+ * are this session's; `cli-run.ts` removes a run's own registration, home and temp dirs. `env-lifecycle/session.ts` (importer, reads
+ * `existsSync`) decides when a session's environment may end; its worktree goes only through `applyClean`, never with --force.
  */
-export const R3_INVENTORY_DIGEST = '477670ec88f600cfb67cb3a44d9eff9d8136d949b88f2096af05f29afd9168c6'
+export const R3_INVENTORY_DIGEST = '4817f01a71eec1ed7dd221d3d2289b9939a61accd2e4d2d00fa975a84324a98d'
 export function r3Inventory(): ReachInventory {
   const text = readFileSync(join(import.meta.dir, 'guard-inventory-r3.fixture.json'), 'utf8')
   if (digest(text) !== R3_INVENTORY_DIGEST) throw new Error('Historical guard inventory changed: the S2a r3 ceiling is pinned; a writer or a book reference may disappear, never be added')
@@ -186,7 +195,7 @@ export function liveInventory(pkgs: string): { writers: Record<string, string[]>
 /** Independently pinned r3 source ceiling. Capability-bearing modules may disappear, never grow (one admission: VOICE TRANSCRIPTION, above). */
 export function moduleCeiling(): Record<string, string[]> {
   const text = readFileSync(join(import.meta.dir, 'guard-modules.fixture.json'), 'utf8')
-  if (digest(text) !== '0a1caa5ad10f8b695b888fa7f02ee2025bcd7a432afe494aaecb9dd7256d4711') throw new Error('Historical module capability inventory changed: shrink only')
+  if (digest(text) !== '127b2e5fb6e2295f11b826cb8c4808955a630a9463a949957ce595a042d01ddb') throw new Error('Historical module capability inventory changed: shrink only')
   return JSON.parse(text).modules
 }
 
@@ -217,6 +226,6 @@ export function helperInventory(sources: Readonly<Record<string, string>>, base 
 /** r5 pins existing helper reuse independently; new importers must never be added to this ceiling (one admission: VOICE TRANSCRIPTION, above). */
 export function helperCeiling(): Record<string, string[]> {
   const text = readFileSync(join(import.meta.dir, 'guard-helpers.fixture.json'), 'utf8')
-  if (digest(text) !== 'd859c6f1023c7a3f45ff0ff81543eac3e88de7fe04e2520fa489ba1d21adc192') throw new Error('Historical raw-writer helper inventory changed: shrink only')
+  if (digest(text) !== '5addbb5daf565688f723271a6bc307210f300a035cf06bf9fba5f76e7382e851') throw new Error('Historical raw-writer helper inventory changed: shrink only')
   return JSON.parse(text)
 }

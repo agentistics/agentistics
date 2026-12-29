@@ -20,8 +20,9 @@ async function setup(extra: UsageOptions = {}) {
   const store = createUsageTelemetry({ dataDir: dir, tmpDir: '/not-this-test-temp', env: {}, isCompiled: true, now: () => now, preferences: async () => prefs, fetchFn: (async (_url: unknown, init: RequestInit) => { sent.push(JSON.parse(String(init.body ?? '{}'))); return Response.json({ ok: true }) }) as typeof fetch, ...extra })
   return { store, sent, dir, now: (value: string) => { now = new Date(value) }, prefs: (value: typeof prefs) => { prefs = value } }
 }
-test('catalogue matches r2: 233 unique keys, 19 areas', () => {
-  expect(CATALOG).toHaveLength(233); expect(new Set(CATALOG.map(f => f.key)).size).toBe(233); expect(AREAS).toHaveLength(19)
+// 233 of r2 + env_cleanups + env_clean (DOCKER.AMBIENTES slice 0).
+test('catalogue: 235 unique keys, 19 areas', () => {
+  expect(CATALOG).toHaveLength(235); expect(new Set(CATALOG.map(f => f.key)).size).toBe(235); expect(AREAS).toHaveLength(19)
 })
 test('no notice, old notice, disabled preference and every environment switch write nothing', async () => {
   const s = await setup()

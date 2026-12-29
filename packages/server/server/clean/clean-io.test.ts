@@ -121,8 +121,8 @@ describe('clean io (real git)', () => {
   })
 
   test('isRegenerable only forgives the known rebuildable outputs', () => {
-    for (const p of ['node_modules/', 'dist/', 'packages/a/build/', '.turbo/', '.next/', 'coverage/', '.cache/', 'tsconfig.tsbuildinfo', 'out/']) expect(isRegenerable(p)).toBe(true)
-    for (const p of ['.env.local', 'creds.secret', 'secrets/', '"odd name"', 'src/dist/keys.secret', 'app/out/creds.secret', 'dist/keys.secret', 'node_modules/x/y.secret']) expect(isRegenerable(p)).toBe(false)
+    for (const p of ['node_modules/', 'dist/', 'packages/a/build/', '.turbo/', '.next/', 'coverage/', '.cache/', 'tsconfig.tsbuildinfo', 'out/', '.husky/_/', 'web/.husky/_/']) expect(isRegenerable(p)).toBe(true)
+    for (const p of ['.env.local', 'x.husky/_/', '_/', '.husky/_/h', 'creds.secret', 'secrets/', '"odd name"', 'src/dist/keys.secret', 'app/out/creds.secret', 'dist/keys.secret', 'node_modules/x/y.secret']) expect(isRegenerable(p)).toBe(false)
   })
 
   test('a loose ignored file inside dist/ or out/ is kept, never removed with the worktree', async () => {

@@ -99,7 +99,7 @@ export function defaultAmbienteDeps(): AmbienteDeps {
     runOwned: h => runOwnedPids(h),
     pidsWithLock: pidsHoldingHeavyLock,
     readState,
-    stopRun: stopState,
+    stopRun: async state => { await stopState(state) },
     launch: (argv, env, logPath) => {
       mkdirSync(dirname(logPath), { recursive: true, mode: 0o700 })
       const fd = openSync(logPath, 'a', 0o600)

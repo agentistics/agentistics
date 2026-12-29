@@ -10,6 +10,7 @@
  */
 import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
+import type { ProcIdentity } from '../env-lifecycle/record'
 import { join } from 'node:path'
 
 export type SessionState = 'ausente' | 'preparando' | 'pronto' | 'limpando' | 'removido'
@@ -32,6 +33,11 @@ export interface SessionEntry {
   /** Generations reserved for an install in flight (`g<n>` in use + `g<n+1>`), and `g<n>` volumes whose removal is pending (r4 #6). */
   reservedGens?: number[]
   pendingGens?: string[]
+  /** The worktree it was made for, the launcher that owns a per-run one, and who is cleaning it right now. */
+  root?: string
+  owner?: ProcIdentity
+  cleaner?: ProcIdentity
+  removedAt?: string
 }
 
 export interface Ledger { version: 1; installId: string; sessions: Record<string, SessionEntry> }

@@ -32,6 +32,8 @@ import { EXEC_WRAP_SH, FWD_MJS, exitWords } from './scripts'
 import { signalExitCode, signalLatch, type LatchSignal, type SignalLatch } from './signal-latch'
 import { proposedSessionId, procReader, proveAncestry, structuredRoots, tmuxRoots, type ProcReader } from './session-proof'
 import { afterCreate, beforeCreate, markerMatches } from './volume-identity'
+import { CleanupLog, ownIdentity } from '../env-lifecycle/store'
+import { describeRecord } from '../env-lifecycle/record'
 import { DISK_WATCH_EVERY_MS, diskVerdict, SESSION_DISK_MAX_BYTES, DOCKER_FREE_FLOOR_BYTES, volumeSizes } from './disk-watch'
 
 export const GIB = 1024 ** 3
@@ -160,6 +162,7 @@ export function admitWorktree(dataDir: string, sid: string, perRun: boolean, roo
   if (!a.ok) return `nm_host_nao_vazio: ${a.path} has content on the host and a volume would hide it. This worktree stays in the isolated namespace.`
   if (a.created.length) withLedger(dataDir, l => {
     const s = l.sessions[sid] ??= emptySession(perRun, new Date().toISOString())
+    s.root = root
     s.mountpoints = [...new Set([...(s.mountpoints ?? []), ...a.created])]
   })
   return null
@@ -235,7 +238,7 @@ export function identify(i: DockerRunInput): { sid: string; perRun: boolean; not
 
 export interface Ctx { prefix: string; inst: string; inst8: string; dataDir: string; env: Record<string, string | undefined>; image: EnvImage; uid: number; gid: number; optDir: string; scratchEnvFile: string; log: (s: string) => void }
 
-const labelsFor = (c: Ctx, sid: string, kind: string, attempt: string): Record<string, string> =>
+export const labelsFor = (c: Ctx, sid: string, kind: string, attempt: string): Record<string, string> =>
   ({ 'agentistics.install': c.inst, 'agentistics.session': sid, 'agentistics.kind': kind, 'agentistics.attempt': attempt })
 
 /** `docker rm -f` by id (or our own name). Already gone is success; anything else is said. */
@@ -428,6 +431,8 @@ async function runLatched(i: DockerRunInput, latch: SignalLatch): Promise<Docker
     if (nmRefusal) return { ran: false, fallback: true, reason: nmRefusal }
     const early = await latch.check()
     if (early) return interrupted(early)
+    // Written before any volume exists, so a launcher that dies in between is told from one still working.
+    withLedger(i.dataDir, l => { const s = l.sessions[who.sid] ??= emptySession(who.perRun, new Date().toISOString()); s.root = root; if (who.perRun) s.owner = ownIdentity() })
     // The per-run cleanup covers the volume creation too: a signal there must not leave volumes behind.
     try {
       const vols = ensureVolumes(c, who.sid, who.perRun, slots)
@@ -438,9 +443,11 @@ async function runLatched(i: DockerRunInput, latch: SignalLatch): Promise<Docker
       return await runCommand(c, i, who, root, gitDirInTree, slots, volumes, i.memoryBytes ? Math.min(i.memoryBytes, mem.bytes) : mem.bytes, prof.profile.env)
     } finally {
       if (who.perRun) {
-        const entry = readLedger(i.dataDir).sessions[who.sid]
-        for (const v of entry?.volumes ?? []) removeOwnVolume(c, who.sid, v)
-        withLedger(i.dataDir, l => { const e = l.sessions[who.sid]; if (e) e.state = 'removido' })
+        const { cleanDockerSession } = await import('./session-clean')
+        const rec = new CleanupLog(i.dataDir, { kind: 'run', id: who.sid }, 'run-end', { gates: 'a throwaway keeps nothing', worktree: 'the run never owns one' })
+        await cleanDockerSession({ dataDir: i.dataDir, sid: who.sid, env: i.env, log: rec }).catch(e => rec.step('verify', { state: 'failed', detail: String((e as Error).message).slice(0, 160) }))
+        const done = rec.finish()
+        if (done.state !== 'done') log(`agentop run: ${describeRecord(done)}; the next sweep tries again`)
       }
     }
   } catch (e) {
@@ -454,7 +461,7 @@ export function liveMemory(dataDir: string): number {
   for (const s of Object.values(readLedger(dataDir).sessions)) for (const e of Object.values(s.execs)) if (e.memoryBytes && launcherAlive(e)) sum += e.memoryBytes
   return sum
 }
-function launcherAlive(e: { launcherPid: number; launcherStart: number | null }): boolean {
+export function launcherAlive(e: { launcherPid: number; launcherStart: number | null }): boolean {
   const l = procReader()(e.launcherPid)
   return !!l && (e.launcherStart === null || l.start === e.launcherStart)
 }

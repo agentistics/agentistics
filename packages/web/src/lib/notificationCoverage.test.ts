@@ -26,6 +26,9 @@ const PLAN_CODES = new Set([
   // DOCKER.AMBIENTES S2 verdicts: printed on stderr by `agentop run` / `agentop env install`, never notified.
   'disco_cheio', 'disco_sessao', 'install_exige_arquivo_do_repo', 'nm_host_nao_vazio', 'volume_create_failed', 'volume_init_failed',
   'volume_nao_nosso', 'volume_preexistente',
+  // Environment cleanup refusals (docker-env/session-clean.ts, env-lifecycle/session.ts): kept in the cleanup record with their own detail, never notified.
+  'descartavel_grande', 'docker_inacessivel', 'execucao_em_andamento', 'limpeza_em_andamento', 'nm_contaminado', 'orfao_sem_registro',
+  'sem_imagem', 'tamanho_desconhecido', 'nao_enviado', 'remoto_inacessivel', 'sem_remoto',
   // Cloud machine-key revert results (vault/cloud-machine-migrate.ts, machine-secrets-host.ts): returned to the caller
   // WITH their own pt/en `sentence`, never notified.
   'busy', 'conflict', 'locked',

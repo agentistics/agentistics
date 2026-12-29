@@ -1,4 +1,8 @@
 {
+  "server/server/env-lifecycle/session.ts": ["raw-writer-helper"],
+  "server/server/env-lifecycle/store.ts": ["raw-writer-helper"],
+  "server/server/env-lifecycle/runs.ts": ["raw-writer-helper"],
+  "server/server/docker-env/session-clean.ts": ["raw-writer-helper"],
   "server/server/resources/rebuild-pressure.ts": ["raw-writer-helper"],
   "server/server/sessions/prompt-outbox.ts": ["raw-writer-helper"],
   "web/src/hooks/useComposerDelivery.ts": ["raw-writer-helper"],

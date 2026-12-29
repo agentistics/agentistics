@@ -204,6 +204,8 @@ export function isRegenerable(entry: string): boolean {
   if (entry.startsWith('"')) return false // git quoted an unusual name: do not guess
   // Only a directory git collapsed whole (trailing `/`) is a build output; a loose file inside
   // `dist/` (`src/dist/keys.secret`) is listed by its own path and belongs to the user.
+  // husky writes `.husky/_/` on every install.
+  if (entry === '.husky/_/' || entry.endsWith('/.husky/_/')) return true
   if (entry.endsWith('/')) return REGENERABLE.has(entry.replace(/\/+$/, '').split('/').pop() ?? '')
   return entry.endsWith('.tsbuildinfo')
 }
