@@ -1921,10 +1921,14 @@ export function createDeliveryService(deps: DeliveryDeps) {
     const doc = await d.store.read()
     const planned = planReviewNudges(Object.values(doc.deliveries), d.now())
     if (planned.length === 0) return
-    // What the board says NOW: a piece it already closed or dropped waits on nobody. An unreadable board keeps the reminder.
+    // What the board says NOW: a piece it already closed or dropped waits on nobody. A status that cannot be read, or a piece
+    // the board does not have, is never due: it is not stamped either, so the reminder goes out once the board can say.
     const statusOf = await boardStatusReader()
     const due: typeof planned = []
-    for (const n of planned) if (!['done', 'abandoned'].includes((await statusOf(n.subtaskId)) ?? '')) due.push(n)
+    for (const n of planned) {
+      const status = await statusOf(n.subtaskId)
+      if (typeof status === 'string' && status !== 'done' && status !== 'abandoned') due.push(n)
+    }
     if (due.length === 0) return
     const batches = new Map<string, typeof due>()
     const nobody: string[] = []

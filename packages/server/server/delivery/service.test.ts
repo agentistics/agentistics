@@ -3213,6 +3213,45 @@ describe('BENCH.FIX C7 — a record stuck in executando follows the board', () =
     expect((await h.svc.tick()).actions.some(a => a.startsWith('review-nudge'))).toBe(true)
   })
 
+  /** The host's read-only board reader, which the test can break. */
+  const breakable = (h: ReturnType<typeof harness>) => {
+    const board = { readable: true }
+    h.facts.boardStatuses = async () => {
+      if (!board.readable) throw new Error('board unreadable')
+      return new Map([['s1', h.w.status!]])
+    }
+    return board
+  }
+  const reminded = (h: ReturnType<typeof harness>) => h.calls.session.filter(c => c.text.includes('[entrega revisão]'))
+
+  test.each(['done', 'in_review'])('P2c: synced from %s, then the board cannot be read → no reminder', async status => {
+    const h = await stuck()
+    const board = breakable(h)
+    h.w.status = status
+    expect(synced(await h.svc.tick())).toEqual(['board-sync s1'])
+    board.readable = false
+    h.advance(3 * 3600_000)
+    expect((await h.svc.tick()).actions.filter(a => a.startsWith('review-nudge'))).toEqual([])
+    expect(reminded(h)).toEqual([])
+  })
+
+  test('P2c: the board turns unreadable between two ticks → no reminder until it can be read again', async () => {
+    const h = await stuck()
+    const board = breakable(h)
+    h.w.status = 'in_review'
+    await h.svc.tick()
+    h.advance(3 * 3600_000)
+    await h.svc.tick()
+    expect(reminded(h)).toHaveLength(1)
+    board.readable = false
+    h.advance(3 * 3600_000)
+    await h.svc.tick()
+    expect(reminded(h)).toHaveLength(1)
+    board.readable = true
+    await h.svc.tick()
+    expect(reminded(h)).toHaveLength(2)
+  })
+
   test('P2b/P2c: a done piece whose release is refused is neither reopened nor nudged', async () => {
     const h = await stuck({ ...merged('failure'), projectPhaseStatus: true })
     h.w.status = 'done'
