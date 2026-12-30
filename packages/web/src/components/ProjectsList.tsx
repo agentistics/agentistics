@@ -6,9 +6,11 @@ import { FolderOpen } from 'lucide-react'
 interface Props {
   projectStats: Record<string, { sessions: number; messages: number; tools: number }>
   onFilter?: (project: string) => void
+  /** What a row is called (the full path stays in its tooltip). The path itself when omitted. */
+  name?: (project: string) => string
 }
 
-export function ProjectsList({ projectStats, onFilter }: Props) {
+export function ProjectsList({ projectStats, onFilter, name = formatProjectName }: Props) {
   const entries = Object.entries(projectStats)
     .sort((a, b) => b[1].sessions - a[1].sessions)
     .slice(0, 12)
@@ -33,6 +35,7 @@ export function ProjectsList({ projectStats, onFilter }: Props) {
         return (
           <div
             key={path}
+            title={formatProjectName(path)}
             onClick={() => onFilter?.(path)}
             style={{
               display: 'flex',
@@ -63,7 +66,7 @@ export function ProjectsList({ projectStats, onFilter }: Props) {
                 fontSize: 11, fontWeight: 600, color: 'var(--text-primary)',
                 overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
               }}>
-                {formatProjectName(path)}
+                {name(path)}
               </span>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>

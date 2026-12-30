@@ -3,7 +3,7 @@
  * does not: agent hours per day and per assistant, the weekday × hour grid, the board's deliveries
  * in the period, and the same numbers for the period right before it.
  */
-import { addDays, format, parseISO, subDays } from 'date-fns'
+import { addDays, differenceInCalendarDays, format, parseISO, subDays } from 'date-fns'
 import { sessionTokenTotal, type SessionMeta } from '@agentistics/core'
 
 /** One thing the board concluded (`GET /api/tasks/deliveries`). */
@@ -13,7 +13,6 @@ export interface Racer { harness: string; hours: number; sessions: number; token
 
 export interface Range { start: Date; end: Date }
 
-const DAY_MS = 86_400_000
 /** A guard against a corrupt date, not a product limit. */
 const MAX_DAYS = 3660
 
@@ -46,13 +45,17 @@ export function agentMinutesByDay(s: SessionMeta): Map<string, number> {
 export const delta = (now: number, before: number | undefined | null): number | null =>
   before && before > 0 ? ((now - before) / before) * 100 : null
 
+/** The day counts the period buttons are named after. */
+const PRESET_DAYS: Record<string, number> = { '7d': 7, '30d': 30, '90d': 90 }
+
 /**
- * The equally long window that ends the day before `range` begins. `null` for an unbounded range
- * ("all time" starts at the epoch), which has nothing before it.
+ * The window that ends the day before `range` begins: as long as the period's own name ("30d" is
+ * compared with 30 days), otherwise as many calendar days as `range` covers. `null` for an unbounded
+ * range ("all time" starts at the epoch), which has nothing before it.
  */
-export function previousRange(range: Range): { start: string; end: string; days: number } | null {
+export function previousRange(range: Range, preset?: string): { start: string; end: string; days: number } | null {
   if (range.start.getTime() <= 0) return null
-  const days = Math.max(1, Math.round((range.end.getTime() - range.start.getTime()) / DAY_MS))
+  const days = (preset ? PRESET_DAYS[preset] : undefined) ?? Math.max(1, differenceInCalendarDays(range.end, range.start) + 1)
   return { start: dayKey(subDays(range.start, days)), end: dayKey(subDays(range.start, 1)), days }
 }
 

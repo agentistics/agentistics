@@ -39,6 +39,12 @@ describe('the period before', () => {
     expect(previousRange({ start: new Date(0), end: range.end })).toBeNull()
   })
 
+  test('a named period is compared with as many days as its name says', () => {
+    // "30d" opens 30 days ago and runs through today: 31 calendar days, compared with 30.
+    const thirty = { start: new Date('2026-11-30T00:00:00'), end: new Date('2026-12-30T10:00:00') }
+    expect(previousRange(thirty, '30d')).toEqual({ start: '2026-10-31', end: '2026-11-29', days: 30 })
+  })
+
   test('delta is null when there is nothing to compare with', () => {
     expect(delta(12, 10)).toBeCloseTo(20)
     expect(delta(12, 0)).toBeNull()

@@ -76,7 +76,8 @@ export default function HomePage() {
     [filters.dateRange, filters.customStart, filters.customEnd],
   )
   // "Running now" has no period before it.
-  const earlier = React.useMemo(() => (ctx.activeOnly ? null : previousRange(range)), [ctx.activeOnly, range])
+  const preset = filters.customStart || filters.customEnd ? undefined : filters.dateRange
+  const earlier = React.useMemo(() => (ctx.activeOnly ? null : previousRange(range, preset)), [ctx.activeOnly, range, preset])
   const prevFilters = React.useMemo(
     () => (earlier ? { ...filters, dateRange: 'all' as const, customStart: earlier.start, customEnd: earlier.end } : filters),
     [filters, earlier],
@@ -450,7 +451,7 @@ export default function HomePage() {
             </button>
           ) : null}
         >
-          <ProjectsList projectStats={projectGroups} onFilter={root => setFilters(f => ({ ...f, projects: projectGroups[root]?.paths ?? [root] }))} />
+          <ProjectsList projectStats={projectGroups} name={projectFolder} onFilter={root => setFilters(f => ({ ...f, projects: projectGroups[root]?.paths ?? [root] }))} />
         </Section>
         <Section flashId="delivered-tasks" style={{ height: '100%' }} title={<><CheckCircle2 size={14} /> {pt ? 'Onde saíram as entregas' : 'Where the deliveries came from'}</>}>
           <DeliveredByTask scope={scope} lang={lg} />
