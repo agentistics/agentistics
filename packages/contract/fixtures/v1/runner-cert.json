@@ -1,5 +1,5 @@
 {
-  "contract": "1.27.0",
+  "contract": "1.28.0",
   "kind": "runner-cert",
   "description": "(1.26, RN.5) The per-execution certificate of the Nuvem (rn5-identidade.md §2), checked by the viewer against the Nuvem key it pinned, as `personId` at `now` (and, when a case names it, for `machineId`). Every case is checked by both repositories; `expect` is `ok` or the first refusal. Test keys only, derived from public labels.",
   "cloudKey": {
