@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 
 /**
  * pricing-sources.lint — the automatic price path reads OFFICIAL STRUCTURED contracts and nothing else.
@@ -98,13 +98,24 @@ function resolveImport(from: string, spec: string): string | null {
 const CONFIG_MODULE = 'config.ts'
 const isConfigModule = (dir: string, file: string) => file === join(dir, CONFIG_MODULE)
 
+/**
+ * The build's own outputs, where the closure STOPS (neither scanned nor followed). Both are gitignored and hold
+ * whatever the build put there, not price logic:
+ *   - `embedded-dist.generated.ts` is the whole web bundle (`sse.ts` imports it): React, DOMParser, model names…
+ *   - `engine-slot.generated.ts` points the official build at the engine checkout (`engine/load.ts` imports it),
+ *     which drags the entire engine in. Nothing on the price path calls it.
+ * They are stubs on a dev machine and real in release.yml, so following them passed everywhere but the release
+ * (2.272.0). Named one by one, never by the `.generated.ts` suffix: a scraper cannot hide behind a file name.
+ */
+const BUILD_OUTPUTS = new Set(['embedded-dist.generated.ts', 'engine-slot.generated.ts'])
+
 /** Relative imports, re-exports, `require` and dynamic imports of one file, resolved to files on disk. */
 function importsOf(file: string): string[] {
   const code = stripComments(readFileSync(file, 'utf8'))
   const out: string[] = []
   for (const m of code.matchAll(/(?:from|import|require)\s*\(?\s*['"](\.[^'"]*)['"]/g)) {
     const r = resolveImport(file, m[1]!)
-    if (r) out.push(r)
+    if (r && !BUILD_OUTPUTS.has(basename(r))) out.push(r)
   }
   return out
 }
@@ -292,6 +303,33 @@ describe('negative fixture: a scraper hidden in a helper module (the QA mutant)'
     expect(found.some(f => f.startsWith('vendor-prices.ts: docs-scrape'))).toBe(true)
     const d2 = fixture({ 'rates.ts': "import './config'\n", 'config.ts': "export * from './vendor-prices'\n", 'vendor-prices.ts': SCRAPER })
     expect(scanPricePath(d2).some(f => f.startsWith('vendor-prices.ts: '))).toBe(true)
+  })
+  test('the build outputs are not on the price path, whatever the build put in them (the 2.272.0 release failure)', () => {
+    const d = fixture({
+      'rates.ts': "import './config'\nimport './pricing-helper'\n",
+      'pricing-helper.ts': 'export const a = 1\n',
+      'config.ts': "import './sse'\nimport './load'\n",
+      'sse.ts': "import { dist } from './embedded-dist.generated'\nexport const d = dist\n",
+      'load.ts': "import { createEngine } from './engine-slot.generated'\nexport const e = createEngine\n",
+      'embedded-dist.generated.ts': "export const dist = 'new DOMParser(); litellm <table> https://react.dev/docs/x'\n",
+      'engine-slot.generated.ts': "import { c } from './engine/index'\nexport const createEngine = c\n",
+      'engine/index.ts': SCRAPER,
+    })
+    expect(scanPricePath(d)).toEqual([])
+  })
+  test('cutting at the build outputs keeps the teeth: a scraper beside them, or in another *.generated.ts, FAILS', () => {
+    const d = fixture({
+      'rates.ts': "import './embedded-dist.generated'\nimport './pricing-helper'\nimport './table.generated'\n",
+      'pricing-helper.ts': SCRAPER, 'table.generated.ts': SCRAPER, 'embedded-dist.generated.ts': 'export const a = 1\n',
+    })
+    const found = scanPricePath(d)
+    expect(found.some(f => f.startsWith('pricing-helper.ts: docs-scrape'))).toBe(true)
+    expect(found.some(f => f.startsWith('table.generated.ts: docs-scrape'))).toBe(true)
+  })
+  test('every generated file .gitignore names under the server is a known build output', () => {
+    const ignored = readFileSync(join(SERVER, '..', '..', '..', '.gitignore'), 'utf8')
+      .split('\n').filter(l => l.startsWith('packages/server/') && l.endsWith('.generated.ts')).map(l => basename(l))
+    expect(ignored.sort()).toEqual([...BUILD_OUTPUTS].sort())
   })
   test('a named import of a network client (undici request, node:https get) to an unlisted host via config FAILS', () => {
     const viaConfig = (body: string) => fixture({
