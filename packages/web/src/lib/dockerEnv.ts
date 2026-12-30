@@ -58,6 +58,8 @@ export function chipView(s: EnvStatusView | null, lang: Lang): EnvChipView | nul
   if (!s?.flag) return null
   const pt = isPt(lang), last = s.session?.lastCleanup
   if (last?.state === 'running') return { text: pt ? `Docker · limpando ${last.progress}%` : `Docker · cleaning ${last.progress}%`, color: 'var(--accent-cyan)', icon: 'dot' }
+  // Docker is still there and the last cleanup did not take it: say so, never plain "Docker".
+  if (last && last.state !== 'done' && s.session?.environment === 'docker') return { text: last.state === 'refused' ? (pt ? 'Docker · mantido' : 'Docker · kept') : pt ? 'Docker · limpeza incompleta' : 'Docker · cleanup unfinished', color: 'var(--anthropic-orange)', icon: 'alert' }
   if (s.session?.environment === 'removed') return { text: pt ? 'Docker · limpo' : 'Docker · cleaned', color: 'var(--accent-green)', icon: 'check' }
   if (s.decision.docker) return { text: 'Docker', color: 'var(--accent-cyan)', icon: 'dot' }
   const base = pt ? 'Isolamento padrão' : 'Default isolation'
@@ -98,12 +100,13 @@ export function stepRows(c: CleanupView | null, lang: Lang, short = false): Step
   if (!c) return REMOVED.map(id => ({ id, label: words(id)[0], sub: words(id)[1], value: '', state: 'pending' }))
   return c.steps.filter(s => !short || REMOVED.includes(s.id) || s.state === 'failed').map(s => {
     const value = [s.count !== undefined ? String(s.count) : '', s.bytes !== undefined ? bytesText(s.bytes, lang) : ''].filter(Boolean).join(' · ')
-    const off = s.state === 'skipped' ? (isPt(lang) ? 'não se aplica' : 'not needed') : s.state === 'failed' ? (isPt(lang) ? 'falhou' : 'failed') : ''
+    const off = c.state === 'refused' && s.id === 'gates' ? (isPt(lang) ? 'não passou' : 'did not pass') : c.state === 'refused' && (s.state === 'skipped' || s.state === 'pending') ? (isPt(lang) ? 'não executado' : 'not run') : s.state === 'skipped' ? (isPt(lang) ? 'não se aplica' : 'not needed') : s.state === 'failed' ? (isPt(lang) ? 'falhou' : 'failed') : ''
     return { id: s.id, label: words(s.id)[0], sub: words(s.id)[1], value: off || value, state: s.state }
   })
 }
 
-const REFUSED: Record<string, [string, string]> = {
+/** Every reason the server keeps an environment for (`dockerEnv.test.ts` reads them off its source). */
+export const REFUSED: Record<string, [string, string]> = {
   nao_commitado: ['há mudanças não commitadas', 'there are uncommitted changes'],
   nao_enviado: ['há commit que não foi enviado', 'a commit was not pushed'],
   sem_remoto: ['o projeto não tem um repositório remoto', 'the project has no remote repository'],
@@ -112,6 +115,28 @@ const REFUSED: Record<string, [string, string]> = {
   descartavel_grande: ['o que precisa ser copiado é grande demais', 'what must be copied is too big'],
   docker_inacessivel: ['o Docker não respondeu', 'Docker did not answer'],
   execucao_em_andamento: ['um comando ainda está rodando', 'a command is still running'],
+  processo_vivo: ['um programa da sessão ainda está rodando', 'a program of the session is still running'],
+  processos_ilegiveis: ['não deu para ver todos os programas em execução', 'not every running program could be read'],
+  sessao_viva: ['a sessão ainda está ativa', 'the session is still active'],
+  sessao_aberta: ['a sessão ainda está aberta', 'the session is still open'],
+  sessao_desconhecida: ['a sessão não foi encontrada', 'the session was not found'],
+  sessao_invalida: ['a identificação da sessão não é válida', 'the session id is not valid'],
+  encerrada_agora: ['a sessão acabou de encerrar; aguardando um pouco', 'the session has just ended; waiting a little'],
+  limpeza_em_andamento: ['outra limpeza já está em andamento', 'another cleanup is already running'],
+  pasta_ausente: ['a pasta de trabalho não existe mais e ainda há itens do Docker', 'the working folder is gone and Docker items remain'],
+  pasta_mantida: ['a pasta de trabalho precisa ficar', 'the working folder has to stay'],
+  pasta_insegura: ['uma pasta aponta para fora do lugar esperado', 'a folder points outside its expected place'],
+  pasta_ilegivel: ['não deu para ler a pasta de trabalho', 'the working folder could not be read'],
+  pasta_nao_verificada: ['a pasta de trabalho não pôde ser conferida', 'the working folder could not be verified'],
+  sem_prova: ['não há prova de que isto foi criado pelo agentistics', 'nothing proves agentistics created this'],
+  registro_invalido: ['o registro do ambiente está ilegível', 'the environment record is unreadable'],
+  orfao_sem_registro: ['há itens do Docker sem registro', 'there are Docker items with no record'],
+  volume_nao_nosso: ['um volume não foi criado pelo agentistics', 'a volume was not created by agentistics'],
+  volume_preexistente: ['um volume já existia antes', 'a volume already existed'],
+  nm_host_nao_vazio: ['a pasta de dependências tem arquivos seus', 'the dependencies folder holds files of yours'],
+  nm_contaminado: ['as dependências foram alteradas por fora', 'the dependencies were changed from outside'],
+  tamanho_desconhecido: ['não deu para medir o que precisa ser copiado', 'what must be copied could not be measured'],
+  sem_imagem: ['a imagem usada na cópia não está disponível', 'the image used for the copy is not available'],
 }
 /** The one sentence of a cleanup: the chat note, the toast and the report's title line. */
 export function cleanupSentence(c: CleanupView, lang: Lang): string {
@@ -120,9 +145,8 @@ export function cleanupSentence(c: CleanupView, lang: Lang): string {
   if (c.state === 'interrupted') return pt ? 'A limpeza foi interrompida; ela continua sozinha' : 'The cleanup was interrupted; it resumes by itself'
   if (c.state === 'failed') return pt ? 'A limpeza não terminou; ela será tentada de novo' : 'The cleanup did not finish; it will be tried again'
   if (c.state === 'refused') {
-    const r = c.refusals[0]
-    const why = r && REFUSED[r.code]?.[pt ? 0 : 1]
-    return `${pt ? 'Ambiente mantido' : 'Environment kept'}: ${why ?? (pt ? 'algo ainda não pôde ser conferido' : 'something could not be verified')}`
+    const why = [...new Set(c.refusals.map(r => REFUSED[r.code]?.[pt ? 0 : 1]).filter(Boolean))].join('; ')
+    return `${pt ? 'Ambiente mantido' : 'Environment kept'}: ${why || (pt ? 'algo ainda não pôde ser conferido' : 'something could not be verified')}`
   }
   const of = (id: StepId) => c.steps.find(s => s.id === id && s.state === 'done')
   const n = (id: StepId, one: string, many: string) => { const k = of(id)?.count; return k ? `${k} ${k === 1 ? one : many}` : '' }

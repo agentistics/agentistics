@@ -35,12 +35,16 @@ export interface CleanupRecord {
 export interface ProcIdentity { pid: number; start: number | null; boot: string | null; ns: string | null }
 export type ProcVerdict = 'alive' | 'dead' | 'unknown'
 
-/** PURE. `now` is what this reader sees at that pid (`null` = no such process). */
-export function procVerdict(p: ProcIdentity | undefined, here: { boot: string | null; ns: string | null }, now: { start: number | null } | null): ProcVerdict {
+/** What a reader sees at a pid: a process, nothing there (`null`), or something it could not read. */
+export type ProcNow = { start: number | null } | null | 'unreadable'
+
+/** PURE. Only "no such process" proves a death; a read that failed for any other reason is `unknown`, never `dead`. */
+export function procVerdict(p: ProcIdentity | undefined, here: { boot: string | null; ns: string | null }, now: ProcNow): ProcVerdict {
   if (!p || !Number.isInteger(p.pid) || p.pid <= 0) return 'unknown'
   // Another boot: whatever it was, it is gone. Same boot, another pid namespace: its pids mean nothing here.
   if (p.boot && here.boot && p.boot !== here.boot) return 'dead'
   if (p.ns && here.ns && p.ns !== here.ns) return 'unknown'
+  if (now === 'unreadable') return 'unknown'
   if (!now) return 'dead'
   if (p.start !== null && now.start !== null && p.start !== now.start) return 'dead'
   return 'alive'

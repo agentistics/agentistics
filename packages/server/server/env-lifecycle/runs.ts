@@ -1,20 +1,21 @@
 /**
  * DOCKER.AMBIENTES slice 0 — the sweep of what `agentop run` left behind when it could not clean up itself (SIGKILL,
- * OOM, a machine that went down). Runs when the server starts and periodically, not only when another run begins.
+ * OOM, a machine that went down). Runs when the server starts and periodically, only with `docker-env` on.
  *
  * What may be removed, and the proof that it is ours and unused:
- *  - a REGISTERED run whose launcher is provably dead (pid + start time + boot + pid namespace). Its processes are
- *    found by the run's own HOME in their environment, never by name;
- *  - a home under the run registry that no registration names, older than a day, that no process uses;
- *  - `/tmp/agr-*` and `agr-ctl-*` directories of this user that no registration names, older than a day, whose path
- *    appears in no process's environment or arguments.
- * "Could not tell" keeps. Inside a throwaway nothing is removed at all: its /tmp and pids are not the machine's.
+ *  - a REGISTERED run whose launcher is provably dead (pid + start time + boot + pid namespace) and whose home carries
+ *    the mark its launcher wrote (`RUN_MARKER`: run id, name, inode). Its processes are found by the run's own HOME;
+ *  - a run's home, temp or control directory that no registration names: the same mark, its launcher dead, older than a
+ *    day, and its path in no process's cwd, environment or arguments.
+ * A name, an age or an owner is never the proof. "Could not tell" and "could not read" keep, and the reason goes to the
+ * history. Inside a throwaway nothing is removed at all: its /tmp and pids are not the machine's.
  */
-import { lstatSync, readdirSync, readFileSync, readlinkSync } from 'node:fs'
+import { lstatSync, readdirSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
-import { launcherVerdict, readStates, realDataDir, stateRoot, stopState } from '../cli-run'
+import { featureOn } from '@agentistics/core'
+import { launcherVerdict, readStates, realDataDir, runKept, runPaths, runTmpRoots, stateRoot, stopState } from '../cli-run'
 import type { CleanupRecord } from './record'
-import { CleanupLog, readCleanups, removeConfined } from './store'
+import { CleanupLog, mayBelong, processVerdict, processView, readCleanups, readRunMarker, recordRefusal, removeConfined, type ProcView } from './store'
 
 export const ORPHAN_MIN_AGE_MS = 24 * 3600_000
 
@@ -31,26 +32,18 @@ export interface RunSweepDeps {
   env: Record<string, string | undefined>
   now: number
   dataDir: string | null
+  /** `docker-env`. Off, the sweep does not exist: nothing is read, listed or removed. */
+  flag: boolean
   /** Where the short per-run temp and control directories live. */
   tmpRoots: string[]
-  /** `cwd`, `environ` and `cmdline` of every process of this user, or null when they cannot be read. */
-  processText: () => string[] | null
+  /** This user's processes, and which of them could not be read; null = there is no reading them here. */
+  processes: () => ProcView | null
   uid: number
-}
-
-function linuxProcessText(): string[] | null {
-  if (process.platform !== 'linux') return null
-  let pids: string[]
-  try { pids = readdirSync('/proc').filter(n => /^\d+$/.test(n)) } catch { return null }
-  const out: string[] = []
-  for (const pid of pids) try { out.push(readlinkSync(`/proc/${pid}/cwd`)) } catch { /* gone or another user's */ }
-  for (const pid of pids) for (const f of ['environ', 'cmdline']) { try { out.push(readFileSync(`/proc/${pid}/${f}`, 'utf8')) } catch { /* gone or another user's */ } }
-  return out
 }
 
 export function defaultRunSweepDeps(dataDir: string | null): RunSweepDeps {
   const uid = process.getuid?.() ?? -1
-  return { env: process.env, now: Date.now(), dataDir, tmpRoots: ['/tmp', ...(uid >= 0 ? [`/run/user/${uid}`] : [])], processText: linuxProcessText, uid }
+  return { env: process.env, now: Date.now(), dataDir, flag: featureOn('docker-env'), tmpRoots: runTmpRoots(uid), processes: () => processView(uid), uid }
 }
 
 export const cleanupsNow = (): CleanupRecord[] => readCleanups(realDataDir())
@@ -72,36 +65,55 @@ const list = (dir: string): string[] => { try { return readdirSync(dir) } catch 
 
 export async function sweepRuns(opts: { dryRun?: boolean } = {}, d: RunSweepDeps = defaultRunSweepDeps(null)): Promise<RunSweep> {
   const out: RunSweep = { dryRun: opts.dryRun === true || !!d.env.AGENTISTICS_THROWAWAY, cleaned: [], targets: [], kept: [] }
+  if (!d.flag) return out
+  let seen: ProcView | null | undefined
+  const view = () => seen === undefined ? (seen = d.processes()) : seen
   const root = stateRoot()
   const named = new Set<string>()
   for (const s of readStates()) {
-    if (!s || typeof s.name !== 'string' || typeof s.home !== 'string') continue
-    for (const p of [s.home, s.tmp, s.ctl]) if (p) named.add(p)
-    if (!s.home.startsWith(root + '/') || s.home.slice(root.length + 1).includes('/') || s.home.includes('..')) { out.kept.push({ path: s.home, why: 'the home is not in the run registry' }); continue }
-    if (s.unit && !/^agentistics-throwaway-[A-Za-z0-9_.-]+\.scope$/.test(s.unit)) { out.kept.push({ path: s.home, why: 'the systemd unit is not a run unit' }); continue }
-    const verdict = launcherVerdict(s)
-    if (verdict !== 'dead') { out.kept.push({ path: s.home, why: verdict === 'alive' ? 'the run is alive' : 'cannot tell whether its launcher is alive' }); continue }
-    out.targets.push({ kind: 'run', path: s.home })
-    if (!out.dryRun) out.cleaned.push(await stopState(s, 'sweep'))
+    for (const p of [s.home, s.tmp, s.ctl]) if (typeof p === 'string') named.add(p)
+    const p = runPaths(s, d.tmpRoots)
+    const why = 'refused' in p ? p.refused : runKept(s, p, view())
+    if ('refused' in p || why) {
+      const path = 'refused' in p ? String(s.home) : p.home
+      out.kept.push({ path, why: why! })
+      // A run that is simply alive is not news; one that is over and stays is.
+      if (!out.dryRun && launcherVerdict(s) === 'dead') recordRefusal(d.dataDir, { kind: 'run', id: basename(path).slice(0, 60), label: String(s.name).slice(0, 60) }, 'sweep', [{ code: 'sem_prova', detail: why! }])
+      continue
+    }
+    out.targets.push({ kind: 'run', path: p.home })
+    if (!out.dryRun) { const r = await stopState(s, 'sweep'); if (r) out.cleaned.push(r) }
   }
   const homes = list(root).filter(n => /-[A-Za-z0-9]{6}$/.test(n) && !n.endsWith('.json')).map(n => join(root, n))
   const temps = d.tmpRoots.flatMap(r => list(r).filter(n => /^agr-(ctl-)?([A-Za-z0-9]{1,12}-)?[A-Za-z0-9]{6}$/.test(n)).map(n => join(r, n)))
   const old = [...homes.map(path => ({ kind: 'home' as const, path })), ...temps.map(path => ({ kind: 'tmp' as const, path }))]
     .filter(t => !named.has(t.path) && oldOwnDir(t.path, d))
-  if (!old.length) return out
-  const text = d.processText()
-  if (!text) { for (const t of old) out.kept.push({ path: t.path, why: 'cannot read which processes use it' }); return out }
-  const free = old.filter(t => { const used = text.some(x => x.includes(t.path)); if (used) out.kept.push({ path: t.path, why: 'a process still uses it' }); return !used })
+  const why = (t: { kind: 'home' | 'tmp'; path: string }): string | null => {
+    const m = readRunMarker(t.path, d.uid)
+    if (!m || (m.kind === 'home') !== (t.kind === 'home')) return 'it does not carry the mark of a run of ours'
+    const verdict = processVerdict(m.launcher)
+    if (verdict !== 'dead') return verdict === 'alive' ? 'the run that made it is alive' : 'cannot tell whether the run that made it is alive'
+    const v = view()
+    if (!v) return 'cannot read which processes use it'
+    if (v.readable.some(x => x.text.includes(t.path))) return 'a process still uses it'
+    const hidden = mayBelong(v, m.launcher)
+    return hidden ? `${hidden} process(es) could not be read and may be using it` : null
+  }
+  const free = old.filter(t => { const w = why(t); if (w) out.kept.push({ path: t.path, why: w }); return !w })
+  const stay = out.kept.filter(k => old.some(t => t.path === k.path))
+  const target = { kind: 'run' as const, id: 'leftovers', label: 'leftovers of runs that crashed' }
   out.targets.push(...free)
-  if (out.dryRun || !free.length) return out
-  const log = new CleanupLog(d.dataDir, { kind: 'run', id: 'leftovers', label: 'leftovers of runs that crashed' }, 'sweep', {
+  if (out.dryRun) return out
+  const refusals = [...new Set(stay.map(k => k.why))].map(w => ({ code: 'sem_prova', detail: `${stay.filter(k => k.why === w).map(k => basename(k.path)).sort().slice(0, 5).join(', ')}: ${w}` }))
+  if (!free.length) { recordRefusal(d.dataDir, target, 'sweep', refusals); return out }
+  const log = new CleanupLog(d.dataDir, target, 'sweep', {
     gates: 'a throwaway keeps nothing', snapshot: 'a throwaway keeps nothing', processes: 'none uses them', containers: 'not a Docker environment',
     volumes: 'not a Docker environment', network: 'none was held', worktree: 'the run never owns one',
   })
   log.step('cache', { state: 'running' })
   const failed: string[] = []
   for (const t of free) await removeConfined(dirname(t.path), basename(t.path)).catch(() => { failed.push(t.path) })
-  log.step('cache', failed.length ? { state: 'failed', count: free.length - failed.length, detail: `could not remove ${failed.length}` } : { state: 'done', count: free.length })
+  log.step('cache', failed.length ? { state: 'failed', count: free.length - failed.length, detail: `could not remove ${failed.length}` } : { state: 'done', count: free.length, ...(refusals.length ? { detail: `kept ${stay.length}: ${refusals.map(r => r.detail).join('; ')}`.slice(0, 300) } : {}) })
   log.step('verify', { state: failed.length ? 'failed' : 'done' })
   out.cleaned.push(log.finish())
   return out

@@ -229,6 +229,7 @@ export async function runEnv(args: readonly string[], deps: EnvCliDeps = {}): Pr
   }
   if (cmd.kind === 'cleanups') {
     const r = await call('GET', `/api/env/cleanups${cmd.session ? `?session=${encodeURIComponent(cmd.session)}` : ''}`)
+    if (r.body?.error === 'flag_off') { log('docker-env flag: off (agentop experimental enable, or AGENTISTICS_DOCKER_ENV=1)'); return 0 }
     if (r.status !== 200) { error(`refused: ${r.body?.error ?? r.status}`); return 1 }
     if (cmd.json) { log(JSON.stringify(r.body, null, 2)); return 0 }
     for (const line of describeCleanups(r.body.cleanups)) log(line)

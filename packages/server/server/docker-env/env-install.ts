@@ -14,16 +14,17 @@
  *
  * Only a PROVEN session installs (a per-run environment would throw the result away).
  */
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { EGRESS_MAX_ALLOW } from './egress-policy'
 import { startEgressProxy } from './egress-proxy'
 import { imageForProfile, PROFILE_REL } from './env-profile'
-import { admitWorktree, createVolume, ensureImage, ensureVolumes, identify, liveMemory, makeCtx, memoryAdmission, readMem, removeOwnVolume, runCommand, verifyMarker, workspaceSlots, worktreeOf, type Ctx, type DockerRunInput } from './docker-run'
-import { dockerDir, emptySession, generationRemoval, readLedger, releaseGenerations, reserveGenerations, withLedger } from './ledger'
+import { admitWorktree, createVolume, dropCtx, ensureImage, ensureVolumes, identify, liveMemory, makeCtx, memoryAdmission, readMem, removeOwnVolume, runCommand, verifyMarker, workspaceSlots, worktreeOf, type Ctx, type DockerRunInput } from './docker-run'
+import { dockerPath, emptySession, generationRemoval, readLedger, releaseGenerations, reserveGenerations, withLedger } from './ledger'
 import { buildStaging } from './staging'
 import { nmSubdirs } from './plans'
+import { dropConfined } from '../env-lifecycle/store'
 import { docker } from './docker-cli'
 
 export const MACHINE_SID = '_machine'
@@ -67,13 +68,14 @@ export async function envInstall(i: Omit<DockerRunInput, 'command' | 'ttlSec'> &
     const nmRefusal = admitWorktree(i.dataDir, who.sid, false, root, slots)
     if (nmRefusal) return { code: 2, message: nmRefusal }
     // r4 #2: the staging the download mounts instead of the worktree; a lockfile that needs a repo file stops here.
-    const execStage = join(dockerDir(i.dataDir), 'run', who.sid, `staging-${randomBytes(4).toString('hex')}`)
+    const stageRel = `run/${who.sid}/staging-${randomBytes(4).toString('hex')}`
+    const execStage = dockerPath(i.dataDir, stageRel)
     const staged = buildStaging(root, slots, execStage)
-    if (!staged.ok) { rmSync(execStage, { recursive: true, force: true }); return { code: 2, message: staged.reason } }
+    if (!staged.ok) { dropConfined(i.dataDir, `docker/${stageRel}`); return { code: 2, message: staged.reason } }
     try {
       return await installGeneration(c, i, who, { root, gitDirInTree, slots, manager, prof, stage: execStage })
-    } finally { rmSync(execStage, { recursive: true, force: true }) }
-  } finally { rmSync(c.scratchEnvFile, { force: true }) }
+    } finally { dropConfined(i.dataDir, `docker/${stageRel}`) }
+  } finally { dropCtx(c) }
 }
 
 type InstallEnv = { root: string; gitDirInTree: boolean; slots: ReturnType<typeof workspaceSlots>; manager: string; prof: Extract<ReturnType<typeof imageForProfile>, { ok: true }>; stage: string }
@@ -97,14 +99,15 @@ async function installGeneration(c: Ctx, i: Omit<DockerRunInput, 'command' | 'tt
     const dropNext = () => { const r = readLedger(i.dataDir).sessions[who.sid]?.volumes.find(v => v.name === next); if (r) removeOwnVolume(c, who.sid, r) }
     const argv = managerArgv(manager, prof.image.tools.includes('bun') ? 'bun' : 'node')
     // 1. download, through the egress proxy
-    const sockDir = join(dockerDir(i.dataDir), 'run', who.sid, `egress-${randomBytes(4).toString('hex')}`)
+    const sockRel = `run/${who.sid}/egress-${randomBytes(4).toString('hex')}`
+    const sockDir = dockerPath(i.dataDir, sockRel)
     mkdirSync(sockDir, { recursive: true, mode: 0o700 })
     const allow = (prof.profile.network.allow.length ? prof.profile.network.allow : ['registry.npmjs.org']).filter(h => EGRESS_MAX_ALLOW.includes(h))
-    const proxy = await startEgressProxy({ socketPath: join(sockDir, 'egress.sock'), allow, journal: join(dockerDir(i.dataDir), 'egress.jsonl') })
+    const proxy = await startEgressProxy({ socketPath: join(sockDir, 'egress.sock'), allow, journal: dockerPath(i.dataDir, 'egress.jsonl') })
     let dl
     try {
       dl = await runCommand(c, { ...i, command: ['sh', '-c', `${argv.runtime} /opt/agentistics/fwd.mjs out 3128 /run/agentistics/egress.sock & sleep 0.5; ${argv.download}`], ttlSec: i.ttlSec ?? 900, kind: 'install-download', sockDir, stagingDir: e.stage }, who, root, gitDirInTree, slots, { ...vols.volumes, nm: next, cache: cache.name }, mem.bytes, prof.profile.env)
-    } finally { proxy.close(); rmSync(sockDir, { recursive: true, force: true }) }
+    } finally { proxy.close(); dropConfined(i.dataDir, `docker/${sockRel}`) }
     if (!dl.ran || dl.code !== 0) { dropNext(); return { code: 1, message: `download failed (${dl.ran ? `exit ${dl.code}` : dl.reason}); node_modules unchanged (g${gen - 1})` } }
     // 2. lifecycle scripts, no network, no cache, no grant
     const sc = await runCommand(c, { ...i, command: ['sh', '-c', argv.scripts], ttlSec: i.ttlSec ?? 900, kind: 'install-scripts' }, who, root, gitDirInTree, slots, { ...vols.volumes, nm: next }, mem.bytes, prof.profile.env)

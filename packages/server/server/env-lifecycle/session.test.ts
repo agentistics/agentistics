@@ -1,13 +1,13 @@
 /** DOCKER.AMBIENTES slice 0c — when a session's environment may end. Real git (a bare "remote", a linked worktree), no Docker. */
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gitTestEnv } from '@agentistics/core/gitTestEnv'
 import { worktreeTarget } from '../flows/host-ops'
 import { treeState } from '../clean/clean-io'
-import { emptySession, withLedger, type SessionEntry } from '../docker-env/ledger'
+import { emptySession, readLedger, withLedger, type SessionEntry } from '../docker-env/ledger'
 import type { CleanupRecord } from './record'
 import { cleanedNotice, cleanSession, deliveryOf, forgetWaiting, planSession, resolveSession, sweepSessions, type Delivery, type SessionCleanDeps } from './session'
 import { readCleanups } from './store'
@@ -16,7 +16,7 @@ setDefaultTimeout(60_000)
 const NOW = Date.parse('2026-12-29T12:00:00Z'), LONG_AGO = '2026-12-28T12:00:00Z'
 const DEAD = { pid: 2 ** 22 - 3, start: 1, boot: null, ns: null }
 let dir: string, data: string, repo: string, remote: string, wt: string, removals: string[], procs: string[] | null
-let rows: any[], delivery: Record<string, Delivery>, forge: string, env: Record<string, string | undefined>, lsFails: boolean
+let rows: any[], delivery: Record<string, Delivery>, forge: string, env: Record<string, string | undefined>, lsFails: boolean, hidden: number, dockerLog: string, dockerState: string
 
 const git = (cwd: string, ...a: string[]) => {
   const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-C', cwd, ...a], { encoding: 'utf8', env: gitTestEnv({ PATH: process.env.PATH, HOME: dir, GIT_CONFIG_NOSYSTEM: '1' }) })
@@ -27,10 +27,12 @@ const commit = (cwd: string, name: string) => { writeFileSync(join(cwd, name), n
 const deps = (): SessionCleanDeps => {
   const g = async (cwd: string, args: string[]) => args[0] === 'remote' ? forge : args[0] === 'ls-remote' && lsFails ? Promise.reject(new Error('no network')) : git(cwd, ...args)
   return {
-    env, now: NOW, dataDir: data, rows: async () => rows, git: g,
+    flag: true, env, now: NOW, dataDir: data,
+    processes: async inside => procs && { live: procs.filter(inside).length, unreadable: hidden }, rows: async () => rows, git: g,
     target: id => worktreeTarget(id, { registry: async () => rows, git: g, procCwds: async () => procs }),
     delivery: async r => delivery[r.id] ?? { settled: false, handedBack: false },
-    tree: p => treeState(p, {}),
+    // Never the inherited environment: under a git hook GIT_DIR / GIT_INDEX_FILE name the outer checkout.
+    tree: p => treeState(p, { env: gitTestEnv({ PATH: process.env.PATH, HOME: dir, GIT_CONFIG_NOSYSTEM: '1' }) }),
     removeWorktree: async (r, p) => { removals.push(p); try { git(r, 'worktree', 'remove', p); return [] } catch (e) { return [String(e)] } },
   }
 }
@@ -49,10 +51,14 @@ beforeEach(() => {
   git(repo, 'worktree', 'add', '-q', '-b', 'feat/w1', wt); commit(wt, 'work'); git(wt, 'push', '-q', 'origin', 'feat/w1')
   rows = [row(), { id: 'boss', cwd: repo, repo: { rootPath: repo, worktree: false } }]
   delivery = { w1: { settled: true, handedBack: true } }
-  removals = []; procs = []; forge = 'https://github.com/o/r.git\n'; env = { PATH: process.env.PATH, HOME: dir }; lsFails = false
+  removals = []; procs = []; hidden = 0; forge = 'https://github.com/o/r.git\n'; dockerLog = join(dir, 'docker.log'); dockerState = join(dir, 'state.json')
+  // A fake Docker always: nothing here may ever reach the machine's own daemon.
+  writeFileSync(join(dir, 'docker'), `#!/bin/sh\nexec '${process.execPath}' '${join(import.meta.dir, '../docker-env/fake-docker.testing.ts')}' "$@"\n`, { mode: 0o755 }); writeFileSync(dockerState, '{}')
+  env = { PATH: process.env.PATH, HOME: dir, AGENTISTICS_DOCKER_BIN: join(dir, 'docker'), AGENTISTICS_FAKE_DOCKER_LOG: dockerLog, AGENTISTICS_FAKE_DOCKER_STATE: dockerState }; lsFails = false
   forgetWaiting()
 })
-afterEach(() => rmSync(dir, { recursive: true, force: true }))
+const FLAG = process.env.AGENTISTICS_DOCKER_ENV
+afterEach(() => { if (FLAG === undefined) delete process.env.AGENTISTICS_DOCKER_ENV; else process.env.AGENTISTICS_DOCKER_ENV = FLAG; rmSync(dir, { recursive: true, force: true }) })
 
 describe('a delivered session', () => {
   test('its worktree goes, the branch stays, the record says each step', async () => {
@@ -91,6 +97,7 @@ describe('never while the work is unfinished or unsaved', () => {
     ['another open session inside', () => rows.push({ id: 'x', cwd: join(wt, 'node_modules') }), 'sessao_viva'],
     ['a process inside', () => { procs = [wt] }, 'processo_vivo'],
     ['processes unreadable', () => { procs = null }, 'processos_ilegiveis'],
+    ['a process that could not be read', () => { hidden = 1 }, 'processos_ilegiveis'],
     ['locked worktree', () => git(repo, 'worktree', 'lock', wt), 'pasta_nao_verificada'],
   ]
   for (const [name, arrange, code] of cases) test(`${name} → ${code}, even when a person asks`, async () => {
@@ -98,6 +105,8 @@ describe('never while the work is unfinished or unsaved', () => {
     expect(await codes(true)).toEqual([code])
     const r = await cleanSession('w1', { apply: true, requested: true }, deps())
     expect([r.cleaned.length, r.kept[0]!.why.startsWith(code), existsSync(wt), removals.length]).toEqual([0, true, true, 0])
+    // What stayed, and why, is in the history the screen reads.
+    expect(readCleanups(data).map(x => [x.state, x.refusals[0]!.code, x.target.id])).toEqual([['refused', code, 'w1']])
   })
   test('the sweep also waits for the handback and for the session to settle; a person may ask sooner', async () => {
     delivery = {}
@@ -122,6 +131,7 @@ describe('the worktree stays, with the reason', () => {
   test('handed back but not published', async () => { delivery = { w1: { settled: false, handedBack: true } }; expect(await why()).toContain('not published') })
   test('another ended session of the folder has unfinished work', async () => { rows.push(row({ id: 'w2' })); expect(await why()).toContain('another session') })
   test('an ignored file no build brings back; a hook folder is not one', async () => {
+    process.env.AGENTISTICS_DOCKER_ENV = '1'
     mkdirSync(join(wt, '.husky/_'), { recursive: true }); writeFileSync(join(wt, '.husky/_/h'), '')
     expect((await planSession('w1', true, deps())).worktree).not.toBeNull()
     writeFileSync(join(wt, '.env.local'), 'K=1'); expect(await why()).toContain('ignored')
@@ -181,4 +191,62 @@ test('only a finished SESSION cleanup becomes a notice, with what it freed', () 
   expect(cleanedNotice(rec)).toEqual({ type: 'success', code: 'env.cleaned', meta: { session: 'w1', name: 'My work', freed: 5, copy: true, record: 'c1' } })
   expect(cleanedNotice({ ...rec, snapshot: undefined })!.meta.copy).toBe(false)
   for (const over of [{ state: 'failed' as const }, { state: 'refused' as const }, { target: { kind: 'run' as const, id: 'r' } }]) expect(cleanedNotice({ ...rec, ...over })).toBeNull()
+})
+
+describe('the Docker environment of a folder that is not a worktree of its own', () => {
+  const VOL = 'agentistics-x-scratch-w1'
+  const calls = (): string[][] => existsSync(dockerLog) ? readFileSync(dockerLog, 'utf8').trim().split('\n').map(l => JSON.parse(l)) : []
+  const removals_ = () => calls().filter(a => a[0] === 'rm' || a[0] === 'kill' || (a[0] === 'volume' && a[1] === 'rm'))
+  const state = () => readLedger(data).sessions.w1!.state
+  /** A ready environment with one volume, proven ours, that nothing ever ran in. */
+  const docker = (root: string, sid = 'w1') => {
+    ledger(sid, { state: 'pronto', root, volumes: [{ name: VOL, kind: 'scratch', attemptId: 'a', nonce: 'n', createdAfter: LONG_AGO }] })
+    writeFileSync(dockerState, JSON.stringify({ volumes: { [VOL]: { createdAt: LONG_AGO, labels: { 'agentistics.install': readLedger(data).installId, 'agentistics.session': sid, 'agentistics.kind': 'scratch', 'agentistics.attempt': 'a' }, size: '1MB' } } }))
+  }
+  const main = () => { rows = [row({ cwd: repo, repo: { rootPath: repo, worktree: false } })]; docker(repo) }
+
+  const held: [string, () => void, string][] = [
+    ['uncommitted work', () => writeFileSync(join(repo, 'new'), 'x'), 'nao_commitado'],
+    ['a commit that was not pushed', () => commit(repo, 'later'), 'nao_enviado'],
+    ['another open session', () => { rows.push({ id: 'other', cwd: join(repo, 'packages') }) }, 'sessao_viva'],
+    ['a process at work', () => { procs = [repo] }, 'processo_vivo'],
+    ['a process that could not be read', () => { hidden = 1 }, 'processos_ilegiveis'],
+  ]
+  for (const [name, arrange, code] of held) test(`the main checkout with ${name}: refused, nothing of Docker goes`, async () => {
+    main(); arrange()
+    for (const o of [auto, { apply: true, requested: true }]) expect((await cleanSession('w1', o, deps())).kept[0]!.why).toStartWith(code)
+    expect([removals_(), state(), readCleanups(data)[0]!.refusals[0]!.code]).toEqual([[], 'pronto', code])
+  })
+  test('the main checkout with everything saved: its Docker goes, the folder is never touched, not even an empty one we made', async () => {
+    main(); mkdirSync(join(repo, 'node_modules')); withLedger(data, l => { l.sessions.w1!.mountpoints = [join(repo, 'node_modules')] })
+    // Another agent's worktree below the checkout is another folder's business.
+    rows.push({ id: 'other', cwd: wt }); procs = [wt]
+    const r = await cleanSession('w1', auto, deps())
+    expect([r.cleaned[0]!.state, state(), existsSync(join(repo, 'node_modules')), existsSync(wt), removals]).toEqual(['done', 'removido', true, true, []])
+    expect(removals_()).toEqual([['volume', 'rm', VOL]])
+  })
+  test('made for another folder than the session\'s own: that folder is asked too', async () => {
+    const other = join(repo, '.worktrees', 'w9'); git(repo, 'worktree', 'add', '-q', '-b', 'feat/w9', other); docker(other)
+    commit(other, 'only-here')
+    expect((await cleanSession('w1', auto, deps())).kept[0]!.why).toStartWith('nao_enviado')
+    expect([removals_(), existsSync(wt)]).toEqual([[], true])
+  })
+  for (const registered of [true, false]) test(`the folder is gone (${registered ? 'registered' : 'forgotten'} session): what is left in Docker stays; with nothing left only the row closes`, async () => {
+    git(repo, 'worktree', 'remove', '--force', wt); docker(wt)
+    if (!registered) rows = []
+    const go = () => cleanSession('w1', { apply: true, requested: true }, deps())
+    expect((await go()).kept[0]!.why).toStartWith('pasta_ausente')
+    const s = JSON.parse(readFileSync(dockerState, 'utf8')); writeFileSync(dockerState, JSON.stringify({ ...s, down: true }))
+    expect((await go()).kept[0]!.why).toStartWith('docker_inacessivel')
+    expect(state()).toBe('pronto')
+    writeFileSync(dockerState, '{}')
+    expect((await go()).cleaned).toEqual([])
+    expect([state(), removals_()]).toEqual(['removido', []])
+  })
+  test('with docker-env off nothing is judged, recorded or removed', async () => {
+    docker(wt); delivery = { w1: { settled: true, handedBack: true } }
+    const off = { ...deps(), flag: false }
+    for (const f of [() => cleanSession('w1', { apply: true, requested: true }, off), () => sweepSessions({}, off)]) expect(await f()).toEqual({ dryRun: true, targets: [], kept: [], cleaned: [] })
+    expect([existsSync(wt), state(), calls(), readCleanups(data)]).toEqual([true, 'pronto', [], []])
+  })
 })

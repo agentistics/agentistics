@@ -2,18 +2,18 @@ import { hostWhich } from './host-which'
 import { execFileSync, spawn, spawnSync, type StdioOptions } from 'node:child_process'
 import { closeSync, copyFileSync, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { freemem, homedir, hostname, tmpdir } from 'node:os'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { createServer } from 'node:net'
 import { gitEnv } from './backup/repo-probe'
 import { CURRENT_VERSION } from './version'
 import { applySeed, buildSeed, ensureNoStructured, heavyLockFds, SEED_ALLOW } from './run-seed'
-import { blockedPorts, containmentRoots, createCtlDir, netnsHardening, hostAddresses, forwardPorts, netnsArgv, netnsNotice, pathId, planContainment, pollHostAddresses, probeNetns, removeCtlDir, repoCarveOuts, startSlirp, stopSlirp, homeOf, submountsUnder, toolchainBinds, TOOLCHAIN_ROOTS, PASS_FD_MIN, PASS_FD_MAX, SETUP_STATUS_FD, type ContainBind, type HiddenRoot, type NetnsDecision, type ArtifactMounts, type RoBind } from './run-netns'
+import { blockedPorts, containmentRoots, createCtlDir, netnsHardening, hostAddresses, forwardPorts, netnsArgv, netnsNotice, pathId, planContainment, pollHostAddresses, probeNetns, removeCtlDir, repoCarveOuts, runtimeDirOf, startSlirp, stopSlirp, homeOf, submountsUnder, toolchainBinds, TOOLCHAIN_ROOTS, PASS_FD_MIN, PASS_FD_MAX, SETUP_STATUS_FD, type ContainBind, type HiddenRoot, type NetnsDecision, type ArtifactMounts, type RoBind } from './run-netns'
 import { insideHeavyLock, runMinAvailableBytes, runWaitMaxMs, shouldAnnounceWait, shouldWaitForMemory, shouldWrapHeavy } from './resources/mem-guard'
 import { scopeStatsLine, watchScope, type ScopeIo } from './run-scope-stats'
 import { heavyLockDir, heavyLockDirRefusal, heavyLockPath, HEAVY_LOCK_DIR_ENV, MAX_HEAVY_SLOTS } from './resources/heavy'
 import { featureOn } from '@agentistics/core'
-import { CleanupLog, ownIdentity, processVerdict, removeConfined } from './env-lifecycle/store'
-import type { CleanupRecord, ProcIdentity, ProcVerdict } from './env-lifecycle/record'
+import { CleanupLog, confined, dropConfined, markRunDir, mayBelong, ourPath, ownIdentity, processVerdict, processView, readRunMarker, removeConfined, type MarkedKind, type ProcView } from './env-lifecycle/store'
+import { describeRecord, type CleanupRecord, type ProcIdentity, type ProcVerdict } from './env-lifecycle/record'
 
 /** The run's DEFAULT memory cap (systemd `MemoryMax`); `--memory-max` picks another between 256M and 2G. */
 export const RUN_MEMORY_MAX = '2G'
@@ -184,6 +184,8 @@ export type ThrowawayState = {
   unit?: string
   /** The `agentop run` that owns this run. Dead launcher ⇒ the run is a leftover, whatever of it still lives (`sweepRuns`). */
   launcher?: ProcIdentity
+  /** The process this run started, so its group is signalled only while it still is that process. */
+  child?: ProcIdentity
   /** Set from registration until the command starts: the ports and the home are not usable yet. */
   starting?: boolean
   startedAt: string
@@ -653,22 +655,16 @@ async function portIsFree(port: number): Promise<boolean> {
   })
 }
 
+/**
+ * DOCKER.AMBIENTES: early registration, provenance markers, cleanup records and the sweep exist only with `docker-env` on.
+ * Off, a run is created, listed, pruned and ended by the code 2.270.0 had, branch by branch.
+ */
+const lifecycleOn = (): boolean => featureOn('docker-env')
+
 /** A registered run is live while its pid answers or anything still carries its HOME (relays outlive the launcher). */
 function runIsLive(state: ThrowawayState): boolean {
-  if (state.launcher && processVerdict(state.launcher) !== 'dead') return true
   if (typeof state.pid === 'number' && alive(state.pid)) return true
   return process.platform === 'linux' && runOwnedPids(state.home).length > 0
-}
-
-/** Who still answers for this run. A state written before `launcher` existed is judged by what of it is alive. */
-export function launcherVerdict(state: ThrowawayState): ProcVerdict {
-  return state.launcher ? processVerdict(state.launcher) : runIsLive(state) ? 'alive' : 'dead'
-}
-
-/** Forget a run, unless its name was already taken by a NEWER run (another home): that one's state is not ours to delete. */
-function dropState(state: ThrowawayState): void {
-  try { if ((JSON.parse(readFileSync(statePath(state.name), 'utf8')) as ThrowawayState).home !== state.home) return } catch { /* unreadable: ours to clear */ }
-  rmSync(statePath(state.name), { force: true })
 }
 
 /**
@@ -677,6 +673,7 @@ function dropState(state: ThrowawayState): void {
  * ports held by LIVE registered runs so the picker can skip them.
  */
 export function pruneStaleRuns(): Set<number> {
+  if (lifecycleOn()) return pruneProvenRuns()
   const held = new Set<number>()
   for (const state of readStates()) {
     if (!state || typeof state.name !== 'string' || typeof state.home !== 'string') continue
@@ -687,7 +684,121 @@ export function pruneStaleRuns(): Set<number> {
     removeRunTmp(state.tmp)
     removeCtlDir(state.ctl)
     releaseThrowawayPorts(state.reservationPaths ?? state.reservationPath)
-    dropState(state)
+    rmSync(statePath(state.name), { force: true })
+  }
+  return held
+}
+
+/** Who still answers for this run. A state written before `launcher` existed is judged by what of it is alive. */
+export function launcherVerdict(state: ThrowawayState): ProcVerdict {
+  if (state.launcher) return processVerdict(state.launcher)
+  return runIsLive(state) ? 'alive' : 'unknown'
+}
+
+/** Directories THIS process created, by inode: a run whose command deleted its own marker is still ours to end. */
+const created = new Map<string, number>()
+const inode = (path: string): number | null => { try { const st = lstatSync(path); return st.isDirectory() ? st.ino : null } catch { return null } }
+function signRunDir(path: string, kind: MarkedKind, run: string): void {
+  created.set(path, lstatSync(path).ino)
+  markRunDir(path, kind, run)
+}
+/** The proof that a directory is this run's: the marker we wrote in it, or this very process having created that inode. */
+const provenDir = (path: string, kind: MarkedKind, run: string): boolean => {
+  if (created.get(path) === inode(path) && created.has(path)) return true
+  const m = readRunMarker(path)
+  return m?.run === run && m.kind === kind
+}
+
+/** Where the short per-run temp and control directories live. */
+export const runTmpRoots = (uid = process.getuid?.() ?? -1): string[] => { const rt = uid >= 0 ? runtimeDirOf(uid, process.env) : null; return ['/tmp', ...(rt ? [rt] : [])] }
+const TMP_NAME = /^agr-([A-Za-z0-9]{1,12}-)?[A-Za-z0-9]{6}$/
+const CTL_NAME = /^agr-ctl-[A-Za-z0-9]{6}$/
+
+export interface RunPaths {
+  /** The run's id: the name of its home, `<name>-XXXXXX`. */
+  id: string
+  home: string
+  tmp?: { root: string; name: string }
+  ctl?: { root: string; name: string }
+  ports: number[]
+  /** The registration names a temp folder that is not at one of our places: never touched, and said. */
+  foreign: boolean
+}
+/**
+ * Every path a run may be ended at, computed from OUR roots. What the registration says is used only as a name to look up
+ * (validated: one path piece, the shape we generate) and must agree with the result; a path in it is never used.
+ */
+export function runPaths(state: ThrowawayState, roots: string[] = runTmpRoots()): RunPaths | { refused: string } {
+  if (typeof state?.name !== 'string' || typeof state.home !== 'string' || safeName(state.name) !== state.name.slice(0, 48) || !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(state.name)) return { refused: 'the registration has no valid name' }
+  const id = basename(state.home), prefix = `${safeName(state.name)}-`
+  if (!id.startsWith(prefix) || !/^[A-Za-z0-9]{6}$/.test(id.slice(prefix.length))) return { refused: 'the home is not one this run could have made' }
+  const home = confined(stateRoot(), id)
+  if (!home || (resolve(state.home) !== resolve(join(stateRoot(), id)) && resolve(state.home) !== home)) return { refused: 'the home is not in the run registry' }
+  if (state.unit !== undefined && state.unit !== `agentistics-throwaway-${state.name}.scope`) return { refused: 'the systemd unit is not this run\'s' }
+  const place = (p: string | undefined, shape: RegExp) => {
+    const name = p ? basename(p) : '', root = roots.find(r => p === join(r, name))
+    return root && shape.test(name) ? { root, name } : undefined
+  }
+  const tmp = place(state.tmp, TMP_NAME), ctl = place(state.ctl, CTL_NAME)
+  const ports = [state.apiPort, state.webPort].filter(p => Number.isInteger(p) && p >= 1024 && p <= 65535 && !isRealAgentopPort(p))
+  return { id, home, ...(tmp ? { tmp } : {}), ...(ctl ? { ctl } : {}), ports, foreign: (!!state.tmp && !tmp) || (!!state.ctl && !ctl) }
+}
+
+/** Release the ports of ONE run: only a reservation under our own root that names this run, or whose holder is this process. */
+function releaseRunPorts(p: RunPaths): void {
+  for (const port of p.ports) {
+    const file = confined(stateRoot(), `ports/${port}/reservation.json`)
+    if (!file) continue
+    try {
+      const r = JSON.parse(readFileSync(file, 'utf8')) as { pid?: number; run?: string }
+      if (r.run === undefined ? r.pid === process.pid : r.run === p.id) dropConfined(stateRoot(), `ports/${port}`)
+    } catch { /* no reservation, or one still being written */ }
+  }
+}
+/** Say whose reservations these are: the pid alone names a launcher, not a run. */
+function nameReservations(ports: ThrowawayPorts, run: string): void {
+  for (const port of [ports.apiPort, ports.webPort]) writeFileSync(ourPath(stateRoot(), `ports/${port}/reservation.json`), JSON.stringify({ pid: process.pid, run }), { mode: 0o600 })
+}
+
+/** Remove one marked directory. True when nothing is left there; a directory not proven ours stays. */
+const dropRunDir = (at: { root: string; name: string } | undefined, kind: MarkedKind, run: string): boolean => {
+  if (!at) return true
+  const path = join(at.root, at.name)
+  if (!existsSync(path)) return true
+  return provenDir(path, kind, run) && dropConfined(at.root, at.name)
+}
+
+/** Forget a run, unless its name was already taken by a NEWER run (another home): that one's state is not ours to delete. */
+function dropState(state: ThrowawayState): void {
+  const file = confined(stateRoot(), `${state.name}.json`)
+  if (!file) return
+  try { if ((JSON.parse(readFileSync(file, 'utf8')) as ThrowawayState).home !== state.home) return } catch { return }
+  rmSync(file, { force: true })
+}
+
+/** Why a registered run may not be swept, or null: its launcher is proven dead, the home is proven ours, nothing hidden may use it. */
+export function runKept(state: ThrowawayState, p: RunPaths, view: ProcView | null): string | null {
+  const verdict = launcherVerdict(state)
+  if (verdict !== 'dead') return verdict === 'alive' ? 'the run is alive' : 'cannot tell whether its launcher is alive'
+  if (inode(p.home) !== null && !provenDir(p.home, 'home', p.id)) return 'the home does not carry the mark of the run that made it'
+  if (!view) return 'cannot read which processes use it'
+  const hidden = mayBelong(view, state.launcher!)
+  return hidden ? `${hidden} process(es) could not be read and may be using it` : null
+}
+
+/** `pruneStaleRuns` with the lifecycle on: the same question, answered only with proof. Ports of every run not removed stay held. */
+function pruneProvenRuns(): Set<number> {
+  const held = new Set<number>()
+  let view: ProcView | null | undefined
+  for (const state of readStates()) {
+    const p = runPaths(state)
+    if (!('refused' in p) && launcherVerdict(state) === 'dead' && runKept(state, p, view ??= processView()) === null && !runOwnedPids(p.home).length) {
+      stopSlirp(state.slirpPid, p.ctl?.name ?? '')
+      dropRunDir(p.tmp, 'tmp', p.id); dropRunDir(p.ctl, 'ctl', p.id); releaseRunPorts(p)
+      if (dropConfined(stateRoot(), p.id)) { dropState(state); continue }
+    }
+    if (Number.isInteger(state?.apiPort)) held.add(state.apiPort)
+    if (Number.isInteger(state?.webPort)) held.add(state.webPort)
   }
   return held
 }
@@ -744,7 +855,10 @@ export function releaseThrowawayPorts(reservationPaths: string[] | string | unde
 
 export function readStates(): ThrowawayState[] {
   try { return readdirSync(stateRoot()).flatMap(file => {
-    try { return [JSON.parse(readFileSync(join(stateRoot(), file), 'utf8')) as ThrowawayState] } catch { return [] }
+    try {
+      const state = JSON.parse(readFileSync(join(stateRoot(), file), 'utf8')) as ThrowawayState
+      return lifecycleOn() && file !== `${state?.name}.json` ? [] : [state]
+    } catch { return [] }
   }) } catch { return [] }
 }
 
@@ -792,44 +906,71 @@ function residentBytes(pids: readonly number[]): number {
   return n
 }
 
-/**
- * End a run: its processes, then everything it had on disk, then a look that nothing is left. Each step goes to the
- * cleanup record (`env-lifecycle/`). `sweep` = the launcher is gone: its recorded pid may already name somebody
- * else's process, so nothing is signalled by pid — only the run's own systemd unit and what carries its HOME.
- */
-export async function stopState(state: ThrowawayState, trigger: 'run-end' | 'sweep' = 'run-end'): Promise<CleanupRecord> {
-  const dataDir = realDataDir()
-  const log = new CleanupLog(existsSync(dataDir) ? dataDir : null, { kind: 'run', id: state.home.slice(state.home.lastIndexOf(sep) + 1), label: state.name }, trigger, {
-    gates: 'a throwaway keeps nothing', snapshot: 'a throwaway keeps nothing', containers: 'not a Docker environment', volumes: 'not a Docker environment', worktree: 'the run never owns one',
-  })
-  log.step('processes', { state: 'running' })
-  const owned = process.platform === 'linux' ? runOwnedPids(state.home) : []
-  const memory = residentBytes(owned)
+/** End a run. `sweep` = nobody asked and its launcher is gone. The record is null with `docker-env` off, which keeps none. */
+export async function stopState(state: ThrowawayState, trigger: 'run-end' | 'sweep' = 'run-end'): Promise<CleanupRecord | null> {
+  if (lifecycleOn()) return endRun(state, trigger)
+
   if (state.unit && process.platform === 'linux' && existsSync('/run/systemd/system')) {
     const result = spawn('systemctl', ['--user', 'stop', state.unit], { stdio: 'ignore' })
     await new Promise<void>(resolve => { result.once('exit', () => resolve()); result.once('error', () => resolve()) })
-  } else if (state.pid && trigger !== 'sweep') {
+  } else if (state.pid) {
     try { process.kill(-state.pid, 'SIGTERM') } catch { try { process.kill(state.pid, 'SIGTERM') } catch {} }
   }
   // Backstop for the detached relays/tmux the group kill and (off systemd) the scope never reach.
   if (process.platform === 'linux') await reapRunOwned(state.home)
-  log.step('processes', { state: 'done', count: owned.length, ...(owned.length ? { detail: `${Math.round(memory / 1024 ** 2)} MB of memory` } : {}) })
-  log.step('network', { state: 'running' })
+  rmSync(state.home, { recursive: true, force: true })
+  removeRunTmp(state.tmp)
   removeCtlDir(state.ctl)
   stopSlirp(state.slirpPid)
   releaseThrowawayPorts(state.reservationPaths ?? state.reservationPath)
-  log.step('network', { state: 'done', count: state.apiPort ? 2 : 0, detail: 'ports released' })
+  rmSync(statePath(state.name), { force: true })
+  console.log(`removed ${state.home}`)
+  return null
+}
+
+/**
+ * End a run with a record of it: its processes, then everything it had on disk, then a look that nothing is left. Nothing
+ * is signalled by a bare pid (each is checked to still be the process we started) and nothing is removed at a path the
+ * registration dictates (`runPaths`) or without the mark of the run that made it (`provenDir`); what stays says why.
+ */
+async function endRun(state: ThrowawayState, trigger: 'run-end' | 'sweep'): Promise<CleanupRecord> {
+  const dataDir = realDataDir()
+  const p = runPaths(state)
+  const log = new CleanupLog(existsSync(dataDir) ? dataDir : null, { kind: 'run', id: 'refused' in p ? String(state?.name).slice(0, 60) : p.id, label: String(state?.name) }, trigger, {
+    gates: 'a throwaway keeps nothing', snapshot: 'a throwaway keeps nothing', containers: 'not a Docker environment', volumes: 'not a Docker environment', worktree: 'the run never owns one',
+  })
+  if ('refused' in p) { log.refuse('registro_invalido', p.refused); return log.finish() }
+  const linux = process.platform === 'linux'
+  log.step('processes', { state: 'running' })
+  const owned = linux ? runOwnedPids(p.home) : []
+  const memory = residentBytes(owned)
+  if (state.unit && linux && existsSync('/run/systemd/system')) {
+    const result = spawn('systemctl', ['--user', 'stop', state.unit], { stdio: 'ignore' })
+    await new Promise<void>(resolve => { result.once('exit', () => resolve()); result.once('error', () => resolve()) })
+  } else if (state.child && processVerdict(state.child) === 'alive') {
+    try { process.kill(-state.child.pid, 'SIGTERM') } catch { try { process.kill(state.child.pid, 'SIGTERM') } catch {} }
+  }
+  // Backstop for the detached relays/tmux the group kill and (off systemd) the scope never reach.
+  if (linux) await reapRunOwned(p.home)
+  log.step('processes', { state: 'done', count: owned.length, ...(owned.length ? { detail: `${Math.round(memory / 1024 ** 2)} MB of memory` } : {}) })
+  log.step('network', { state: 'running' })
+  stopSlirp(state.slirpPid, p.ctl?.name ?? '')
+  const ctlGone = dropRunDir(p.ctl, 'ctl', p.id)
+  releaseRunPorts(p)
+  log.step('network', { state: 'done', count: p.ports.length, detail: 'ports released' })
   log.step('cache', { state: 'running' })
-  let why = ''
-  await removeConfined(stateRoot(), state.home.startsWith(stateRoot() + sep) ? state.home.slice(stateRoot().length + 1) : '..').catch(e => { why = String((e as Error).message).slice(0, 160) })
-  removeRunTmp(state.tmp)
-  log.step('cache', why ? { state: 'failed', detail: why } : { state: 'done', count: 1 + (state.tmp ? 1 : 0) })
-  const left = process.platform === 'linux' ? runOwnedPids(state.home).length : 0
-  const homeLeft = existsSync(state.home)
+  const left = linux ? runOwnedPids(p.home).length : 0
+  const mine = inode(p.home) === null || provenDir(p.home, 'home', p.id)
+  let why = left ? `${left} process(es) of the run would not end` : mine ? '' : 'the home does not carry the mark of the run that made it: kept'
+  if (!why) await removeConfined(stateRoot(), p.id).catch(e => { why = String((e as Error).message).slice(0, 160) })
+  if (p.foreign) why ||= 'a temp folder of the registration is not one a run makes: kept'
+  if (!dropRunDir(p.tmp, 'tmp', p.id) || !ctlGone) why ||= 'a temp folder does not carry the mark of the run that made it: kept'
+  log.step('cache', why ? { state: 'failed', detail: why } : { state: 'done', count: 1 + (p.tmp ? 1 : 0) })
+  const homeLeft = existsSync(p.home)
   // The registration goes last, and only when nothing is left: a run that could not be removed is found by the next sweep.
   if (!homeLeft && !left) dropState(state)
   log.step('verify', homeLeft || left ? { state: 'failed', detail: `${left} process(es)${homeLeft ? ' and the home' : ''} left` } : { state: 'done' })
-  if (trigger === 'run-end') console.log(`removed ${state.home}`)
+  if (trigger === 'run-end') console.log(homeLeft ? `kept ${p.home}: ${why}` : `removed ${p.home}`)
   return log.finish()
 }
 
@@ -1088,12 +1229,13 @@ async function startRun(options: RunOptions, deps: RunDeps = {}): Promise<number
   mkdirSync(stateRoot(), { recursive: true, mode: 0o700 })
   if (existsSync(statePath(options.name))) throw new Error(`a throwaway run named ${options.name} already exists`)
   const home = mkdtempSync(join(stateRoot(), `${safeName(options.name)}-`))
-  // Registered BEFORE anything else exists: a launcher killed while it seeds or reserves ports used to leave a home nobody
-  // knew about. `pid` is this launcher until the command starts, so an older agentop's prune also reads the run as alive.
-  const state: ThrowawayState = { name: options.name, home, apiPort: 0, webPort: 0, pid: process.pid, launcher: ownIdentity(), starting: true, startedAt: new Date().toISOString(), command: options.command }
-  const saveState = () => writeFileSync(statePath(options.name), JSON.stringify(state, null, 2), { mode: 0o600 })
-  const abandon = () => { releaseThrowawayPorts(state.reservationPaths); rmSync(home, { recursive: true, force: true }); dropState(state) }
-  saveState()
+  // With the lifecycle on, registered and signed BEFORE anything else exists: a launcher killed while it seeds or reserves
+  // ports used to leave a home nobody knew about. `pid` is this launcher until the command starts, so an older agentop's
+  // prune also reads the run as alive. Off, the registration is written when the command starts, as in 2.270.0.
+  const runId = basename(home), tracked = lifecycleOn()
+  const early: ThrowawayState = { name: options.name, home, apiPort: 0, webPort: 0, pid: process.pid, launcher: ownIdentity(), starting: true, startedAt: new Date().toISOString(), command: options.command }
+  const saveEarly = () => { if (tracked) writeFileSync(ourPath(stateRoot(), `${options.name}.json`), JSON.stringify(early, null, 2), { mode: 0o600 }) }
+  if (tracked) { signRunDir(home, 'home', runId); saveEarly() }
   const agentistics = join(home, '.agentistics')
   mkdirSync(agentistics, { recursive: true, mode: 0o700 })
   for (const dir of ['.claude', '.codex', '.gemini', '.copilot']) mkdirSync(join(home, dir), { recursive: true, mode: 0o700 })
@@ -1104,21 +1246,24 @@ async function startRun(options: RunOptions, deps: RunDeps = {}): Promise<number
       throw new Error(`--port-offset ${options.portOffset} would land on the real agentop ports ${REAL_API_PORT}/${REAL_WEB_PORT}; refused`)
     }
     ports = await reserveThrowawayPorts(preferred)
+    if (tracked) nameReservations(ports, runId)
   } catch (error) {
-    abandon()
+    if (tracked) dropState(early)
+    rmSync(home, { recursive: true, force: true })
     throw error
   }
-  const { apiPort, webPort } = ports
-  Object.assign(state, ports)
-  saveState()
+  const { apiPort, webPort, reservationPaths } = ports
+  Object.assign(early, ports); saveEarly()
+  const cleanupSeed = () => { releaseThrowawayPorts(reservationPaths); rmSync(home, { recursive: true, force: true }); if (tracked) dropState(early) }
   // R3: a SIGTERM/SIGINT that lands while the (synchronous) seed copy runs is honoured the moment it ends: the half-built home and the port reservations go.
   const seeded = await guardedSeed(() => {
     if (options.seedFrom !== null) applySeed(join(seedSourceOk(options.seedFrom)!, '.agentistics'), agentistics)
     // B4: the allow-list copy of the REAL store runs HERE, in the run's own launcher process, never inside the real server's event loop.
     if (options.seedReal) buildSeed(realDataDir(), agentistics)
     ensureNoStructured(agentistics)
-  }, abandon)
+  }, cleanupSeed)
   if (seeded === 'interrupted') return 143
+  const state: ThrowawayState = tracked ? early : { name: options.name, home, apiPort, webPort, reservationPaths, startedAt: new Date().toISOString(), command: options.command }
   const script = process.argv[1]
   const inside = insideHeavyLock(process.env, (deps.ancestorCmdlines ?? ancestorCmdlines)())
   // An artefact run never queues behind the heavy lock: the engine's ceiling bounds how many run at once.
@@ -1132,10 +1277,12 @@ async function startRun(options: RunOptions, deps: RunDeps = {}): Promise<number
   if (notice) console.error(notice)
   const tmp = createRunTmp()
   state.tmp = tmp
+  if (tracked) signRunDir(tmp, 'tmp', runId)
   // N4: the slirp API socket (add_hostfwd on 0.0.0.0, ...) lives where the run cannot see it: inside the runtime dir the run replaces with an empty tmpfs.
   const ctl = netns.mode === 'netns' ? createCtlDir(process.getuid!()) : null
   if (ctl) state.ctl = ctl.dir
-  saveState()
+  if (ctl && tracked) signRunDir(ctl.dir, 'ctl', runId)
+  saveEarly()
   let child: ReturnType<typeof spawn>
   let systemd = false
   let memoryCapOff: string | null = null
@@ -1185,12 +1332,13 @@ async function startRun(options: RunOptions, deps: RunDeps = {}): Promise<number
     for (const fd of options.passFds) { try { closeSync(fd) } catch {} }
     state.pid = child.pid
     if (systemd) state.unit = unit
+    if (tracked && child.pid) state.child = ownIdentity(child.pid)
     delete state.starting
-    saveState()
+    writeFileSync(statePath(options.name), JSON.stringify(state, null, 2), { mode: 0o600 })
   } catch (error) {
     removeRunTmp(tmp)
     removeCtlDir(ctl?.dir)
-    abandon()
+    if (tracked) cleanupSeed()
     throw error
   }
   console.log(`throwaway ${options.name}`)
@@ -1213,7 +1361,7 @@ async function startRun(options: RunOptions, deps: RunDeps = {}): Promise<number
       const watch = setInterval(() => { if (child.exitCode !== null || child.signalCode !== null) return clearInterval(watch); pollHostAddresses(child.pid!, known) }, 1000)
       watch.unref?.()
       child.once('exit', () => clearInterval(watch))
-      saveState()
+      writeFileSync(statePath(options.name), JSON.stringify(state, null, 2), { mode: 0o600 })
       if (options.serve) {
         const failed = await forwardPorts(slirp.socket, [apiPort, webPort])
         if (failed.length) console.error(`agentop run: could not forward port(s) ${failed.join(', ')} to the host; the served URL is reachable only from inside the run`)
@@ -1306,7 +1454,8 @@ export async function runRun(args: string[], deps: RunDeps = {}): Promise<number
       const stateFile = statePath(parsed.name)
       if (!existsSync(stateFile)) throw new Error(`no throwaway run named ${parsed.name}`)
       const state = JSON.parse(readFileSync(stateFile, 'utf8')) as ThrowawayState
-      await stopState(state, launcherVerdict(state) === 'dead' ? 'sweep' : 'run-end')
+      const ended = await stopState(state)
+      if (ended && ended.state !== 'done') { console.error(`agentop run: ${describeRecord(ended)}`); return 1 }
       return 0
     }
     const docker = await maybeDockerRun(parsed, args, deps)

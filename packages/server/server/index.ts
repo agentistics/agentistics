@@ -5249,14 +5249,16 @@ void import('./resources/rebuild-pressure').then(m => m.startResourceDiagnostics
 // in once it can take a prompt — a reopen, a dialog answered. Never where the profile denies host power. One book read per tick when nothing is queued;
 // the fleet is read only when something is. See `task-threads.ts`.
 if (CAPS.localShell) {
-  // DOCKER.AMBIENTES slice 0: what a crash left of our own environments goes shortly after boot, then every 30 min: runs
-  // with a provably dead launcher, unused day-old leftovers and, with `docker-env` on, ended sessions whose work is
-  // delivered and on the remote. Inside a throwaway it only looks.
+  // DOCKER.AMBIENTES slice 0: with `docker-env` on, what a crash left of our own environments goes shortly after boot,
+  // then every 30 min: runs with a provably dead launcher, their marked leftovers, and ended sessions whose work is
+  // delivered and on the remote. Off, there is no sweep and no timer. Inside a throwaway it only looks.
   const sweepEnvironments = () => void import('./env-lifecycle/session').then(m => m.sweepNow()).then(r => {
     if (r.cleaned.length) console.log(`[env] removed ${r.targets.length} environment(s) that were finished with`)
   }).catch(err => console.warn('[env] sweep:', err instanceof Error ? err.message : String(err)))
-  setTimeout(sweepEnvironments, 60_000).unref()
-  setInterval(sweepEnvironments, 30 * 60_000).unref()
+  if (featureOn('docker-env')) {
+    setTimeout(sweepEnvironments, 60_000).unref()
+    setInterval(sweepEnvironments, 30 * 60_000).unref()
+  }
   let flushing = false
   setInterval(() => {
     if (flushing) return

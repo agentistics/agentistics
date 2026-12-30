@@ -24,11 +24,20 @@ const canBindLocalhost = await new Promise<boolean>(resolve => {
 const integration = canBindLocalhost ? test : test.skip
 
 /** A base whose NEXT port is also bindable, so a test can expect the pair to be chosen. */
+/**
+ * A free pair BELOW the kernel's ephemeral range (32768+): a port the kernel hands out for outgoing
+ * connections can be taken by any process on the machine between this probe and the reservation.
+ */
 async function availablePair(): Promise<number> {
-  for (let i = 0; i < 20; i++) {
-    const base = await availablePort()
-    const ok = await new Promise<boolean>(resolve => { const s = createServer(); s.once('error', () => resolve(false)); s.listen(base + 1, '0.0.0.0', () => s.close(() => resolve(true))) })
-    if (ok && !existsSync(join(testHome, '.cache', 'agentistics-throwaway', 'ports', String(base + 1)))) return base
+  const free = (port: number) => new Promise<boolean>(resolve => {
+    const s = createServer()
+    s.once('error', () => resolve(false))
+    s.listen(port, '0.0.0.0', () => s.close(() => resolve(true)))
+  })
+  for (let i = 0; i < 50; i++) {
+    const base = 20_000 + Math.floor(Math.random() * 10_000)
+    const reserved = [base, base + 1].some(port => existsSync(join(testHome, '.cache', 'agentistics-throwaway', 'ports', String(port))))
+    if (!reserved && await free(base) && await free(base + 1)) return base
   }
   throw new Error('no free port pair')
 }
@@ -253,6 +262,20 @@ describe('agentop run --rm', () => {
     expect(result.out).toContain('web:')
   }, 30_000)
 
+  // The environment lifecycle (`docker-env`): what a run signs, records and ends with it on, and none of it with it off.
+  for (const on of [true, false]) integration(`with docker-env ${on ? 'on, its folders are signed and its end is recorded' : 'off, it signs and records nothing'}`, async () => {
+    const home = mkdtempSync(join(tmpdir(), 'agentop-run-mark-')), data = join(home, '.agentistics')
+    mkdirSync(data)
+    // The command deletes the mark of its own home: this launcher made that very directory, so it still ends it.
+    const result = await runCli(home, ['--rm', '--name', uniqueName('test-mark'), '--ttl', '30s', '--', 'sh', '-c', 'for d in "$HOME" "$TMPDIR"; do test -f "$d/.agentop-run" && echo signed || echo bare; done; rm -f "$HOME/.agentop-run"'], { AGENTISTICS_DIR: data, AGENTISTICS_DOCKER_ENV: on ? '1' : '0' })
+    expect([result.code, result.out.match(/^(signed|bare)$/gm)]).toEqual([0, on ? ['signed', 'signed'] : ['bare', 'bare']])
+    expect(readdirSync(join(home, '.cache', 'agentistics-throwaway')).filter(n => n !== 'ports')).toEqual([])
+    expect(readdirSync(join(home, '.cache', 'agentistics-throwaway', 'ports'))).toEqual([])
+    const records = existsSync(join(data, 'cleanups')) ? readdirSync(join(data, 'cleanups')).map(f => JSON.parse(readFileSync(join(data, 'cleanups', f), 'utf8')).state) : null
+    expect(records).toEqual(on ? ['done'] : null)
+    rmSync(home, { recursive: true, force: true })
+  }, 30_000)
+
   integration('TTL kills a command and still removes its home', async () => {
     const home = mkdtempSync(join(tmpdir(), 'agentop-run-ttl-'))
     const result = await runCli(home, ['--rm', '--name', uniqueName('test-ttl'), '--ttl', '1s', '--', 'sleep', '30'])
@@ -281,7 +304,9 @@ describe('agentop run --rm', () => {
     mkdirSync(stateDir, { recursive: true })
     const deadHome = mkdtempSync(join(stateDir, 'dead-'))
     writeFileSync(join(stateDir, 'dead-run.json'), JSON.stringify({ name: 'dead-run', home: deadHome, apiPort: base, webPort: base + 1, pid: 999_999_999, startedAt: '', command: [] }))
-    const ports = await reserveThrowawayPorts(base)
+    const flag = process.env.AGENTISTICS_DOCKER_ENV
+    delete process.env.AGENTISTICS_DOCKER_ENV // the 2.270.0 path: with the flag on, a run without proof is kept (runs.test.ts)
+    const ports = await reserveThrowawayPorts(base).finally(() => { if (flag !== undefined) process.env.AGENTISTICS_DOCKER_ENV = flag })
     try {
       expect(ports.apiPort).toBe(base)
       expect(existsSync(join(stateDir, 'dead-run.json'))).toBe(false)

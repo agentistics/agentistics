@@ -21,6 +21,10 @@ describe('procVerdict: a process is itself only with the same start time, boot a
     expect(procVerdict(me, { boot: 'b2', ns: 'n1' }, { start: 5 })).toBe('dead')
     expect(procVerdict(me, { boot: 'b1', ns: 'n2' }, null)).toBe('unknown')
   })
+  test('a pid that could not be read is unknown, never dead', () => {
+    expect(procVerdict(me, here, 'unreadable')).toBe('unknown')
+    expect(procVerdict(me, { boot: 'b2', ns: 'n1' }, 'unreadable')).toBe('dead') // the machine restarted since
+  })
   test('nothing recorded or an impossible pid is unknown', () => {
     expect(procVerdict(undefined, here, null)).toBe('unknown')
     expect(procVerdict({ ...me, pid: 0 }, here, null)).toBe('unknown')

@@ -3,14 +3,14 @@
  * The copy is real: `sha256sum` and `tar` run over a host folder standing in for the `scratch` volume.
  */
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { createReadStream, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createReadStream, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ENV_IMAGES } from '@agentistics/core'
 import { CleanupLog, ownIdentity } from '../env-lifecycle/store'
-import { abandonedRun, cleanDockerSession, expireDocker, ledgerRefusals, SNAPSHOT_KEEP_MS, unrecorded } from './session-clean'
-import { dockerDir, emptySession, readLedger, withLedger, type SessionEntry } from './ledger'
+import { abandonedRun, cleanDockerSession, expireDocker, ledgerRefusals, settleInstalls, SNAPSHOT_KEEP_MS, unrecorded } from './session-clean'
+import { dockerDir, emptySession, readLedger, RESERVATION_LEGACY_MS, reservationHeld, reserveGenerations, withLedger, type SessionEntry } from './ledger'
 import { copyProblem, parseManifest, tarDigests } from './tar-verify'
 
 const digests = (p: string) => tarDigests(createReadStream(p))
@@ -34,7 +34,7 @@ function container(id: string, attempt: string, lab: Record<string, string>, ove
 }
 const clean = async (over: Partial<Parameters<typeof cleanDockerSession>[0]> = {}) => {
   const rec = new CleanupLog(data, { kind: 'session', id: SID }, 'request')
-  const ok = await cleanDockerSession({ dataDir: data, sid: SID, env: env(), log: rec, ...over })
+  const ok = await cleanDockerSession({ dataDir: data, sid: SID, env: env(), log: rec, root: repo, ...over })
   return { ok, rec: rec.finish() }
 }
 const step = (r: { steps: { id: string; state: string }[] }, id: string) => r.steps.find(s => s.id === id)!
@@ -127,7 +127,8 @@ describe('what keeps an environment: nothing is removed, the state is given back
   const live = () => ({ execId: 'e', kind: 'cmd', launcherPid: process.pid, launcherStart: ownIdentity().start, containerAttempt: 'ac', startedAt: '', ttlSec: 1 })
 
   test('a command is running', async () => { setEntry(e => { e.execs.e = live() }); await kept('execucao_em_andamento') })
-  test('an install is in flight', async () => { setEntry(e => { e.reservedGens = [0, 1] }); await kept('execucao_em_andamento') })
+  test('an install is in flight', async () => { setEntry(e => { e.reservedGens = [0, 1]; e.reservedBy = ownIdentity() }); await kept('execucao_em_andamento') })
+  test('an install nobody is named for, seen for the first time', async () => { setEntry(e => { e.reservedGens = [0, 1] }); await kept('execucao_em_andamento') })
   test('another live process is cleaning it', async () => { setEntry(e => { e.state = 'limpando'; e.cleaner = ownIdentity(process.ppid) }); await kept('limpeza_em_andamento') })
   test('files on the host under a mount point', async () => { writeFileSync(join(repo, 'node_modules', 'mine'), 'x'); await kept('nm_host_nao_vazio') })
   test('a command could write node_modules', async () => { setEntry(e => { e.containers[1]!.nmWritable = true }); await kept('nm_contaminado') })
@@ -190,7 +191,29 @@ describe('paths stay inside our folders', () => {
     expect(readdirSync(out)).toEqual([])
     expect(Object.keys(st().volumes)).toContain(scratch)
   })
-  test('a mount point replaced by a link is left alone, and another live run over the same worktree keeps it', async () => {
+  test('a mount point that became a link, one no slot of the worktree has, and one of an unverified folder are left alone', async () => {
+    const out = join(dir, 'outside'); mkdirSync(out)
+    rmSync(join(repo, 'node_modules'), { recursive: true }); symlinkSync(out, join(repo, 'node_modules'))
+    setEntry(e => { e.mountpoints = [join(repo, 'node_modules'), out] })
+    expect((await clean()).ok).toBe(true)
+    expect(existsSync(out)).toBe(true)
+  })
+  test('without a verified worktree no folder of the project is touched', async () => {
+    expect((await clean({ root: undefined })).ok).toBe(true)
+    expect(existsSync(join(repo, 'node_modules'))).toBe(true)
+  })
+  for (const at of ['docker', 'docker/run', 'docker/opt', 'docker/ledger.json', 'docker/install-id']) test(`${at} replaced by a link: refused before Docker or the target is touched`, async () => {
+    const out = join(dir, 'outside'), p = join(data, at)
+    if (existsSync(p)) renameSync(p, out); else mkdirSync(out)
+    symlinkSync(out, p)
+    const shot = () => spawnSync('sh', ['-c', `if [ -d '${out}' ]; then cd '${out}' && find . -type f -exec sha256sum {} + | sort; else sha256sum '${out}'; fi; ls -lR '${out}'`], { encoding: 'utf8' }).stdout
+    const before = shot()
+    const rec = new CleanupLog(data, { kind: 'session', id: SID }, 'request')
+    expect(await cleanDockerSession({ dataDir: data, sid: SID, env: env(), log: rec, root: repo }).catch(() => false)).toBe(false)
+    expect(shot()).toBe(before)
+    expect(removed()).toEqual([])
+  })
+  test('another live run over the same worktree keeps the mount point', async () => {
     withLedger(data, l => { l.sessions.other = { ...emptySession(false, ''), state: 'pronto', root: repo, execs: { e: { execId: 'e', kind: 'cmd', launcherPid: process.pid, launcherStart: ownIdentity().start, containerAttempt: 'x', startedAt: '', ttlSec: 1 } } } })
     expect((await clean()).ok).toBe(true)
     expect(existsSync(join(repo, 'node_modules'))).toBe(true)
@@ -261,5 +284,56 @@ describe('tar-verify: only a whole, matching archive is a copy', () => {
     expect(copyProblem(m, new Map([...m, ['c', '4']]))).toContain('not in the volume')
     expect(copyProblem(m, m)).toBeNull()
     expect(() => parseManifest(Buffer.from('junk'))).toThrow()
+  })
+})
+
+describe('a container is removed only by proof of who made it', () => {
+  const theirs = () => st().containers['f0f0f0f0f0f0']
+  for (const [name, lab] of [['no labels', {}], ['our session, another attempt', null]] as const) test(`the name of our reader was taken by a container with ${name}: it stays, and the cleanup says so`, async () => {
+    setState(s => { s.nameTaken = 'read'; s.takenLabels = lab ?? labels('read', 'somebody') })
+    const { ok, rec } = await clean()
+    expect(ok).toBe(false)
+    expect(theirs().gone).toBeUndefined()
+    expect(calls().some(a => a[0] === 'rm' && a.at(-1) === 'f0f0f0f0f0f0')).toBe(false)
+    expect(rec.refusals[0]!.detail).toContain('not proven ours')
+  })
+  test('the id Docker answers belongs to another attempt: never started, never removed', async () => {
+    setState(s => { s.tamper = { attempt: 'somebody', kind: 'read' } })
+    const { ok } = await clean()
+    expect(ok).toBe(false)
+    expect(calls().filter(a => a[0] === 'rm' || a[0] === 'start')).toEqual([])
+  })
+})
+
+describe('the reservation of an install ends with the install', () => {
+  const RESERVE = `import { reserveGenerations } from ${JSON.stringify(join(import.meta.dir, 'ledger.ts'))}; console.log(JSON.stringify(reserveGenerations(process.argv[1], process.argv[2], [1, 2]))); setInterval(() => {}, 1000)`
+  const install = async (sid: string) => {
+    const p = Bun.spawn([process.execPath, '-e', RESERVE, data, sid], { stdout: 'pipe', stderr: 'inherit' })
+    const { value } = await p.stdout.getReader().read()
+    expect(JSON.parse(new TextDecoder().decode(value))).toEqual({ ok: true })
+    return p
+  }
+  test('killed mid-install: held while it lives, free once it is gone, for the envelope and for the cleanup', async () => {
+    const a = await install(SID), b = await install('b')
+    try {
+      expect(entry().reservedBy!.pid).toBe(a.pid)
+      expect(reserveGenerations(data, 'c', [1, 2])).toMatchObject({ ok: false })
+      expect((await clean()).rec.refusals[0]).toMatchObject({ code: 'execucao_em_andamento', detail: 'an install is in flight' })
+      a.kill('SIGKILL'); await a.exited
+      expect(reserveGenerations(data, 'c', [1, 2])).toEqual({ ok: true })
+      expect([entry().reservedGens, entry('b').reservedGens]).toEqual([[], [1, 2]])
+      expect((await clean()).ok).toBe(true)
+    } finally { a.kill('SIGKILL'); b.kill('SIGKILL'); await b.exited }
+  })
+  test('one whose owner cannot be judged is held; one that names nobody is dated and lasts a day', () => {
+    const now = Date.now(), e = { ...emptySession(false, ''), reservedGens: [1, 2] }
+    expect(reservationHeld({ ...e, reservedBy: { ...DEAD, ns: 'pid:[1]' } }, now)).toBe(true)
+    setEntry(x => { x.reservedGens = [1, 2] })
+    settleInstalls(data, now)
+    expect(entry().reservedAt).toBe(new Date(now).toISOString())
+    settleInstalls(data, now + RESERVATION_LEGACY_MS - 1000)
+    expect(entry().reservedGens).toEqual([1, 2])
+    settleInstalls(data, now + RESERVATION_LEGACY_MS)
+    expect([entry().reservedGens, entry().reservedAt]).toEqual([[], undefined])
   })
 })

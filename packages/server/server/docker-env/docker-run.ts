@@ -14,10 +14,10 @@
  * Signals are caught from before the first container is created (`signal-latch.ts`), and every path out removes
  * the command container with `docker rm -f` — one created and never started included.
  */
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import type { EnvImage } from '@agentistics/core'
 import { gitEnv } from '../backup/repo-probe'
 import { buildCreateArgv, type ContainerPlan, type MountSpec } from './docker-argv'
@@ -25,14 +25,14 @@ import { docker, dockerAttached, parseJson, DockerRefusal } from './docker-cli'
 import { containerEnv, envFileText } from './container-env'
 import { imageForProfile, PROFILE_REL } from './env-profile'
 import { containerProblems, imageProblems, nmWritableRefusal } from './inspect-check'
-import { admissionRefusal, dockerDir, emptySession, installId, newAttemptId, readLedger, withLedger, type SessionEntry, type VolumeRecord } from './ledger'
+import { admissionRefusal, dockerPath, emptySession, installId, isSid, newAttemptId, readLedger, withLedger, type SessionEntry, type VolumeRecord } from './ledger'
 import { maskMounts, MASK_TEXT_LIMIT, type WorktreeEntry } from './masks'
 import { containerPlan, initPlan, nmSlots, nmSubdirs, readMarkerPlan, scratchSubdirs, type NmSlot, type SessionVolumes } from './plans'
 import { EXEC_WRAP_SH, FWD_MJS, exitWords } from './scripts'
 import { signalExitCode, signalLatch, type LatchSignal, type SignalLatch } from './signal-latch'
 import { proposedSessionId, procReader, proveAncestry, structuredRoots, tmuxRoots, type ProcReader } from './session-proof'
-import { afterCreate, beforeCreate, markerMatches } from './volume-identity'
-import { CleanupLog, ownIdentity } from '../env-lifecycle/store'
+import { afterCreate, beforeCreate, containerOurs, markerMatches } from './volume-identity'
+import { CleanupLog, dropConfined, ourPath, ownIdentity, processVerdict } from '../env-lifecycle/store'
 import { describeRecord } from '../env-lifecycle/record'
 import { DISK_WATCH_EVERY_MS, diskVerdict, SESSION_DISK_MAX_BYTES, DOCKER_FREE_FLOOR_BYTES, volumeSizes } from './disk-watch'
 
@@ -187,11 +187,11 @@ export function workspaceSlots(root: string): NmSlot[] {
 
 /** Write agentop's own helpers (exec-wrap, fwd.mjs) to `<dataDir>/docker/opt`, mounted read-only. */
 export function ensureOpt(dataDir: string): string {
-  const dir = join(dockerDir(dataDir), 'opt')
+  const dir = dockerPath(dataDir, 'opt')
   mkdirSync(dir, { recursive: true, mode: 0o755 })
   chmodSync(dir, 0o755)
   for (const [name, body] of [['exec-wrap', EXEC_WRAP_SH], ['fwd.mjs', FWD_MJS]] as const) {
-    const p = join(dir, name)
+    const p = ourPath(dir, name)
     let same = false
     try { same = readFileSync(p, 'utf8') === body } catch {}
     if (!same) { try { chmodSync(p, 0o644) } catch {}; writeFileSync(p, body) }
@@ -241,9 +241,17 @@ export interface Ctx { prefix: string; inst: string; inst8: string; dataDir: str
 export const labelsFor = (c: Ctx, sid: string, kind: string, attempt: string): Record<string, string> =>
   ({ 'agentistics.install': c.inst, 'agentistics.session': sid, 'agentistics.kind': kind, 'agentistics.attempt': attempt })
 
-/** `docker rm -f` by id (or our own name). Already gone is success; anything else is said. */
-function removeContainer(c: Ctx, ref: string) {
-  const r = docker(['rm', '-f', ref], { env: c.env })
+/**
+ * Remove the container of ONE attempt. `ref` (an id, or the plan's name when `create` failed) only FINDS it: what is
+ * removed is the id the daemon reports for a container carrying exactly this attempt's labels. Already gone is success;
+ * a container that is not proven ours stays, and that is said.
+ */
+function removeContainer(c: Ctx, ref: string, labels: Record<string, string>) {
+  const ins = docker(['inspect', ref], { env: c.env })
+  if (ins.code !== 0 && /no such/i.test(ins.stderr)) return
+  const ours = containerOurs(parseJson<any[]>(ins.stdout)?.[0] ?? null, labels)
+  if (!ours.ok) { c.log(`agentop run: kept container ${ref}: it is not proven ours (${ours.detail})`); return }
+  const r = docker(['rm', '-f', ours.id], { env: c.env })
   if (r.code !== 0 && !/no such container|already in progress/i.test(r.stderr)) c.log(`agentop run: could not remove container ${ref}: ${r.stderr.trim().slice(0, 160)}`)
 }
 
@@ -252,16 +260,18 @@ function createChecked(c: Ctx, plan: ContainerPlan, sid: string): { id: string }
   const nm = nmWritableRefusal(plan, `${c.prefix}-${c.inst8}-nm-`)
   if (nm) return { error: nm }
   const r = docker(buildCreateArgv(plan), { env: c.env })
-  // A client that died mid-create may still have left the container behind: it is removed by our own unique name.
-  if (r.code !== 0) { removeContainer(c, plan.name); return { error: `docker create failed: ${r.stderr.trim().slice(0, 300)}` } }
+  // A client that died mid-create may still have left the container behind; a name collision left somebody else's.
+  if (r.code !== 0) { removeContainer(c, plan.name, plan.labels); return { error: `docker create failed: ${r.stderr.trim().slice(0, 300)}` } }
   const id = r.stdout.trim().split('\n').pop()!.trim()
-  if (!/^[0-9a-f]{12,64}$/.test(id)) { removeContainer(c, plan.name); return { error: 'docker create returned no container id' } }
+  if (!/^[0-9a-f]{12,64}$/.test(id)) { removeContainer(c, plan.name, plan.labels); return { error: 'docker create returned no container id' } }
   withLedger(c.dataDir, l => { const s = l.sessions[sid]; const rec = s?.containers.find(x => x.name === plan.name); if (rec) rec.id = id })
   const ins = docker(['inspect', id], { env: c.env })
-  const problems = containerProblems(parseJson<any[]>(ins.stdout)?.[0] ?? null, plan)
+  const seen = parseJson<any[]>(ins.stdout)?.[0] ?? null
+  const ours = containerOurs(seen, plan.labels)
+  const problems = [...(ours.ok ? [] : [ours.detail]), ...containerProblems(seen, plan)]
   if (problems.length) {
-    removeContainer(c, id)
-    return { error: `the container did not match its plan, removed: ${problems.join('; ')}` }
+    removeContainer(c, id, plan.labels)
+    return { error: `the container did not match its plan${ours.ok ? ', removed' : ' and is not proven ours, kept'}: ${problems.join('; ')}` }
   }
   return { id }
 }
@@ -278,7 +288,7 @@ function runHelper(c: Ctx, sid: string, plan: ContainerPlan, attempt: string): {
   const made = createChecked(c, plan, sid)
   if ('error' in made) return { code: 1, stdout: '', error: made.error }
   const r = docker(['start', '-a', made.id], { env: c.env, timeoutMs: 120_000 })
-  if (r.code !== 0) removeContainer(c, made.id) // `--rm` only covers a container that actually started
+  if (r.code !== 0) removeContainer(c, made.id, plan.labels) // `--rm` only covers a container that actually started
   return { code: r.code, stdout: r.stdout, error: r.code === 0 ? undefined : r.stderr.trim().slice(0, 300) }
 }
 
@@ -393,12 +403,14 @@ function hostAndDockerDisk(c: Ctx, names: SessionVolumes, bindDirs: string[]): {
 
 export function makeCtx(dataDir: string, env: Record<string, string | undefined>, image: EnvImage, log: (s: string) => void): Ctx {
   const inst = installId(dataDir)
-  const runDir = join(dockerDir(dataDir), 'run')
-  mkdirSync(runDir, { recursive: true, mode: 0o700 })
-  const scratchEnvFile = join(runDir, `helper-${process.pid}.env`)
-  writeFileSync(scratchEnvFile, envFileText({ HOME: '/tmp', CI: '1' }), { mode: 0o600 })
+  mkdirSync(dockerPath(dataDir, 'run'), { recursive: true, mode: 0o700 })
+  const scratchEnvFile = dockerPath(dataDir, `run/helper-${process.pid}-${hex(4)}.env`)
+  writeFileSync(scratchEnvFile, envFileText({ HOME: '/tmp', CI: '1' }), { flag: 'wx', mode: 0o600 })
   return { prefix: prefixOf(env), inst, inst8: inst.slice(0, 8), dataDir, env, image, uid: process.getuid?.() ?? 1000, gid: process.getgid?.() ?? 1000, optDir: ensureOpt(dataDir), scratchEnvFile, log }
 }
+
+/** The env file `makeCtx` wrote, found again under our own run folder (never by the path a caller holds). */
+export const dropCtx = (c: Ctx): boolean => dropConfined(c.dataDir, `docker/run/${basename(c.scratchEnvFile)}`)
 
 /** A signal arrived before the command could start: nothing runs, and never the namespace fallback either. */
 const interrupted = (sig: LatchSignal): DockerRunOutcome => ({ ran: false, fallback: false, code: signalExitCode(sig), reason: `interrupted by ${sig}: the command did not start` })
@@ -422,7 +434,6 @@ async function runLatched(i: DockerRunInput, latch: SignalLatch): Promise<Docker
   const mem = memoryAdmission((i.memAvailable ?? readMem('MemAvailable'))(), (i.memTotal ?? readMem('MemTotal'))(), liveMemory(i.dataDir))
   if (!mem.ok) return { ran: false, fallback: false, code: 3, reason: mem.reason }
   const c = makeCtx(i.dataDir, i.env, prof.image, log)
-  const cleanupCtx = () => rmSync(c.scratchEnvFile, { force: true })
   try {
     const imgErr = ensureImage(c)
     if (imgErr) return { ran: false, fallback: true, reason: `${imgErr}. This run uses the isolated namespace.` }
@@ -445,7 +456,7 @@ async function runLatched(i: DockerRunInput, latch: SignalLatch): Promise<Docker
       if (who.perRun) {
         const { cleanDockerSession } = await import('./session-clean')
         const rec = new CleanupLog(i.dataDir, { kind: 'run', id: who.sid }, 'run-end', { gates: 'a throwaway keeps nothing', worktree: 'the run never owns one' })
-        await cleanDockerSession({ dataDir: i.dataDir, sid: who.sid, env: i.env, log: rec }).catch(e => rec.step('verify', { state: 'failed', detail: String((e as Error).message).slice(0, 160) }))
+        await cleanDockerSession({ dataDir: i.dataDir, sid: who.sid, env: i.env, log: rec, root }).catch(e => rec.step('verify', { state: 'failed', detail: String((e as Error).message).slice(0, 160) }))
         const done = rec.finish()
         if (done.state !== 'done') log(`agentop run: ${describeRecord(done)}; the next sweep tries again`)
       }
@@ -453,7 +464,7 @@ async function runLatched(i: DockerRunInput, latch: SignalLatch): Promise<Docker
   } catch (e) {
     if (e instanceof DockerRefusal) return { ran: false, fallback: false, code: 5, reason: `refused: ${e.message}` }
     throw e
-  } finally { cleanupCtx() }
+  } finally { dropCtx(c) }
 }
 
 export function liveMemory(dataDir: string): number {
@@ -461,9 +472,9 @@ export function liveMemory(dataDir: string): number {
   for (const s of Object.values(readLedger(dataDir).sessions)) for (const e of Object.values(s.execs)) if (e.memoryBytes && launcherAlive(e)) sum += e.memoryBytes
   return sum
 }
+/** False only when the launcher is PROVEN gone; a process that could not be read counts as running. */
 export function launcherAlive(e: { launcherPid: number; launcherStart: number | null }): boolean {
-  const l = procReader()(e.launcherPid)
-  return !!l && (e.launcherStart === null || l.start === e.launcherStart)
+  return processVerdict({ pid: e.launcherPid, start: e.launcherStart, boot: null, ns: null }) !== 'dead'
 }
 
 export async function runCommand(c: Ctx, i: DockerRunInput, who: { sid: string; perRun: boolean }, root: string, gitDirInTree: boolean, slots: readonly NmSlot[], volumes: SessionVolumes, memoryBytes: number, profileEnv: Record<string, string>): Promise<DockerRunOutcome> {
@@ -490,14 +501,16 @@ async function commandContainer(latch: SignalLatch, c: Ctx, i: DockerRunInput, w
     }
   }
   const execId = hex(8)
-  const execDir = join(dockerDir(c.dataDir), 'run', who.sid, execId)
+  if (!isSid(who.sid)) return { ran: false, fallback: false, code: 4, reason: 'refused: not a session id' }
+  const execRel = `docker/run/${who.sid}/${execId}`
+  const execDir = ourPath(c.dataDir, execRel)
   mkdirSync(execDir, { recursive: true, mode: 0o700 })
-  const saidaDir = join(dockerDir(c.dataDir), 'saida', who.sid)
+  const saidaDir = dockerPath(c.dataDir, `saida/${who.sid}`)
   mkdirSync(saidaDir, { recursive: true, mode: 0o700 })
   if (masks.masked.length) c.log(`agentop run: masked ${masks.masked.length} credential-shaped file(s) or nested repositor(ies) of the worktree`)
-  const envFile = join(execDir, 'env')
+  const envFile = ourPath(execDir, 'env')
   const extra: Record<string, string> = download ? { BUN_INSTALL_CACHE_DIR: '/cache/bun', npm_config_cache: '/cache/npm' } : {}
-  writeFileSync(envFile, envFileText(containerEnv({ host: i.env, sid: who.sid, profile: profileEnv, extra, proxy: kind === 'install-download' ? 'http://127.0.0.1:3128' : undefined })), { mode: 0o600 })
+  writeFileSync(envFile, envFileText(containerEnv({ host: i.env, sid: who.sid, profile: profileEnv, extra, proxy: kind === 'install-download' ? 'http://127.0.0.1:3128' : undefined })), { flag: 'wx', mode: 0o600 })
   const attempt = newAttemptId()
   const plan = containerPlan({
     kind, name: `${c.prefix}-${c.inst8}-${who.sid}-${kind}-${hex(3)}`, image: c.image.ref, uid: c.uid, gid: c.gid, memoryBytes,
@@ -511,14 +524,14 @@ async function commandContainer(latch: SignalLatch, c: Ctx, i: DockerRunInput, w
   })
   recordContainer(c, who.sid, plan, attempt)
   const dropExec = () => withLedger(c.dataDir, l => { delete l.sessions[who.sid]?.execs[execId] })
-  const discard = () => { dropExec(); rmSync(execDir, { recursive: true, force: true }) }
+  const discard = () => { dropExec(); dropConfined(c.dataDir, execRel) }
   const before = await latch.check()
   if (before) { discard(); return interrupted(before) }
   let made: { id: string } | { error: string }
-  try { made = createChecked(c, plan, who.sid) } finally { rmSync(envFile, { force: true }) }
+  try { made = createChecked(c, plan, who.sid) } finally { dropConfined(c.dataDir, `${execRel}/env`) }
   // The window between create and start: a container that exists and will never start is removed here.
   const between = await latch.check()
-  if (between) { if (!('error' in made)) removeContainer(c, made.id); discard(); return interrupted(between) }
+  if (between) { if (!('error' in made)) removeContainer(c, made.id, plan.labels); discard(); return interrupted(between) }
   if ('error' in made) { discard(); return { ran: false, fallback: false, code: 4, reason: made.error } }
   const id = made.id
   // From here on, every way out (a throw included) removes the container.
@@ -534,7 +547,7 @@ async function commandContainer(latch: SignalLatch, c: Ctx, i: DockerRunInput, w
     stopping = true
     const term = docker(['kill', '--signal', 'TERM', id], { env: c.env })
     // Not running yet (`start -a` has not begun it): there is nothing to wait for, so it goes now.
-    if (term.code !== 0 && /is not running/i.test(term.stderr)) { neverRan = true; removeContainer(c, id) }
+    if (term.code !== 0 && /is not running/i.test(term.stderr)) { neverRan = true; removeContainer(c, id, plan.labels) }
     // Under 10 s, so a command that ignores TERM is gone within 10 s of the signal.
     killTimer = setTimeout(() => { docker(['kill', id], { env: c.env }) }, STOP_GRACE_MS)
     killTimer.unref?.()
@@ -560,7 +573,7 @@ async function commandContainer(latch: SignalLatch, c: Ctx, i: DockerRunInput, w
   return { ran: true, code, sessionId: who.sid, perRun: who.perRun, containerId: id }
   } finally {
     // --rm removes it; if the daemon did not (never started, client gone, daemon away), remove by id.
-    removeContainer(c, id)
+    removeContainer(c, id, plan.labels)
     discard()
   }
 }

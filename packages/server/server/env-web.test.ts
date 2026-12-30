@@ -266,21 +266,21 @@ describe('the HTTP door (`handleEnvRequest`)', () => {
   })
 })
 
-describe('cleanups: never behind the flag, a dry run unless told, and only the person or a leader removes', () => {
+describe('cleanups: behind the flag, a dry run unless told, and only the person or a leader removes', () => {
   const record = (id: string, target: CleanupRecord['target'], over: Partial<CleanupRecord> = {}): CleanupRecord => ({
     id, target, trigger: 'sweep', startedAt: '2026-12-29T10:00:00.000Z', state: 'done', cleaner: { pid: 1, start: 1, boot: null, ns: null }, refusals: [], steps: newSteps(), ...over,
   })
   const world = (w: World = {}) => {
     const asked: boolean[] = []
     const d: EnvDeps = {
-      ...deps({ flag: false, ...w }),
+      ...deps(w),
       cleanups: () => [record('a', { kind: 'run', id: 'r1', label: 'qa' }), record('b', { kind: 'session', id: 's1' }, { refusals: [{ code: 'x', detail: 'dirty' }], state: 'refused' })],
       sweep: async dryRun => { asked.push(dryRun); return { dryRun, targets: [{ kind: 'run', path: '/h' }], kept: [], cleaned: dryRun ? [] : [record('a', { kind: 'run', id: 'r1' })] } },
     }
     return { d, asked }
   }
   const get = async (path: string, d: EnvDeps) => handleEnvRequest(new Request('http://x' + path), new URL('http://x' + path), d)
-  test('the list carries the shared line and progress, narrows to a session, and works with the flag off', async () => {
+  test('the list carries the shared line and progress, and narrows to a session', async () => {
     const { d } = world()
     const all = (await get('/api/env/cleanups', d))!
     expect(all.status).toBe(200)
@@ -310,6 +310,15 @@ describe('cleanups: never behind the flag, a dry run unless told, and only the p
     expect(await envClean({ target: 'leftovers', apply: true, session: { id: 's', token: 'ok' } }, b.d)).toMatchObject({ ok: true, dryRun: false })
     expect([...a.asked, ...b.asked]).toEqual([false, false])
   })
+  test('with docker-env off neither route exists: nothing is looked at, whoever asks', async () => {
+    const { d, asked } = world({ flag: false })
+    expect(await get('/api/env/cleanups', d)).toEqual({ status: 409, body: { ok: false, error: 'flag_off' } })
+    for (const body of [{ target: 'leftovers' }, { target: 'leftovers', apply: true }, { target: 's1', apply: true }]) {
+      const r = await handleEnvRequest(new Request('http://x/api/env/clean', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }), new URL('http://x/api/env/clean'), d)
+      expect([r!.status, (r!.body as any).error]).toEqual([409, 'flag_off'])
+    }
+    expect(asked).toEqual([])
+  })
   test('no target is refused', async () => {
     expect(await envClean({}, world().d)).toEqual({ ok: false, error: 'bad_target' })
   })
@@ -319,7 +328,7 @@ describe('one session\'s environment', () => {
   const rec: CleanupRecord = { id: 'c1', target: { kind: 'session', id: 's1' }, trigger: 'sweep', startedAt: '2026-12-29T10:00:00.000Z', state: 'done', cleaner: { pid: 1, start: 1, boot: null, ns: null }, refusals: [], steps: newSteps() }
   test('a session target asks about THAT session, looks unless told, and never sweeps', async () => {
     const asked: unknown[] = []
-    const d: EnvDeps = { ...deps({ flag: false }), sweep: async () => { throw new Error('swept') }, cleanSession: async (ref, apply) => { asked.push([ref, apply]); return { dryRun: !apply, targets: [], kept: [{ path: ref, why: 'nao_enviado: x' }], cleaned: apply ? [rec] : [] } } }
+    const d: EnvDeps = { ...deps(), sweep: async () => { throw new Error('swept') }, cleanSession: async (ref, apply) => { asked.push([ref, apply]); return { dryRun: !apply, targets: [], kept: [{ path: ref, why: 'nao_enviado: x' }], cleaned: apply ? [rec] : [] } } }
     expect(await envClean({ target: 's1' }, d)).toMatchObject({ ok: true, dryRun: true, kept: [{ why: 'nao_enviado: x' }] })
     expect(await envClean({ target: 's1', apply: true }, d)).toMatchObject({ ok: true, dryRun: false, cleanups: [{ id: 'c1' }] })
     expect(asked).toEqual([['s1', false], ['s1', true]])

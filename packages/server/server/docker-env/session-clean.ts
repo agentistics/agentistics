@@ -12,18 +12,17 @@
  */
 import { spawn } from 'node:child_process'
 import { closeSync, createReadStream, mkdirSync, openSync, readdirSync, readFileSync, rmdirSync, statSync, writeFileSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
 import { join } from 'node:path'
 import { ENV_IMAGES } from '@agentistics/core'
 import { confined, ownIdentity, processVerdict, removeConfined, type CleanupLog } from '../env-lifecycle/store'
 import { argvRefusal, buildCreateArgv, type ContainerPlan } from './docker-argv'
 import { clientEnv, dockerBin, DockerRefusal, parseJson, type DockerResult } from './docker-cli'
-import { labelsFor, launcherAlive, makeCtx, type Ctx } from './docker-run'
+import { dropCtx, labelsFor, launcherAlive, makeCtx, nodeModulesPath, workspaceSlots, worktreeOf, type Ctx } from './docker-run'
 import { containerProblems, imageProblems } from './inspect-check'
-import { dockerDir, ledgerExists, newAttemptId, readLedger, withLedger, type SessionEntry, type VolumeRecord } from './ledger'
+import { dockerDir, isSid, ledgerExists, newAttemptId, readLedger, reservationHeld, settleReservations, withLedger, type SessionEntry, type VolumeRecord } from './ledger'
 import { readMarkerPlan, VOLUME_MARKER } from './plans'
-import { afterCreate, markerMatches } from './volume-identity'
+import { afterCreate, containerOurs, markerMatches } from './volume-identity'
 import { volumeSizes } from './disk-watch'
 import { copyProblem, parseManifest, tarDigests } from './tar-verify'
 
@@ -58,6 +57,11 @@ export interface DockerCleanInput {
   sid: string
   env: Record<string, string | undefined>
   log: CleanupLog
+  /**
+   * The worktree git confirmed for this environment. Only under it are the empty `node_modules` folders agentop made
+   * removed; absent (the main checkout, a folder nobody could verify), no folder of the project is touched.
+   */
+  root?: string
   now?: number
   snapshotMaxBytes?: number
 }
@@ -67,12 +71,12 @@ export const dockerEntry = (dataDir: string, sid: string): SessionEntry | undefi
 export const dockerEntries = (dataDir: string): [string, SessionEntry][] => ledgerExists(dataDir) ? Object.entries(readLedger(dataDir).sessions).filter(([sid]) => sid !== MACHINE_SID) : []
 
 /** What the ledger alone says stands in the way. PURE apart from asking whether a pid lives. */
-export function ledgerRefusals(e: SessionEntry): Refusal[] {
+export function ledgerRefusals(e: SessionEntry, now = Date.now()): Refusal[] {
   const out: Refusal[] = []
   if (e.state === 'limpando' && e.cleaner && processVerdict(e.cleaner) !== 'dead' && e.cleaner.pid !== process.pid) out.push({ code: 'limpeza_em_andamento', detail: 'another process is cleaning it' })
   if (e.state === 'preparando' && e.owner && processVerdict(e.owner) !== 'dead' && e.owner.pid !== process.pid) out.push({ code: 'execucao_em_andamento', detail: 'its volumes are being created' })
   if (Object.values(e.execs).some(launcherAlive)) out.push({ code: 'execucao_em_andamento', detail: 'a command is running in it' })
-  if ((e.reservedGens ?? []).length) out.push({ code: 'execucao_em_andamento', detail: 'an install is in flight' })
+  if (reservationHeld(e, now)) out.push({ code: 'execucao_em_andamento', detail: 'an install is in flight' })
   // A throwaway goes whatever the user did meanwhile: `rmdir` below never takes a folder with something in it.
   if (!e.perRun) for (const p of e.mountpoints ?? []) {
     try { if (readdirSync(p).length) out.push({ code: 'nm_host_nao_vazio', detail: `${p} has files on the host` }) } catch (x) { if ((x as NodeJS.ErrnoException).code !== 'ENOENT') out.push({ code: 'nm_host_nao_vazio', detail: `${p} could not be read` }) }
@@ -117,6 +121,15 @@ async function volumeState(c: Ctx, sid: string, rec: VolumeRecord): Promise<'our
   return v.ok ? 'ours' : { code: v.code, detail: `${rec.name}: ${v.detail}` }
 }
 
+/** Remove the container of ONE attempt: `ref` finds it, the labels prove it, and the id the daemon reports is what goes. */
+async function removeProven(c: Ctx, ref: string, labels: Record<string, string>): Promise<void> {
+  const ins = await dockerAsync(['inspect', ref], { env: c.env })
+  if (ins.code !== 0 && GONE.test(ins.stderr)) return
+  const ours = containerOurs(parseJson<any[]>(ins.stdout)?.[0] ?? null, labels)
+  if (!ours.ok) return c.log(`kept container ${ref}: it is not proven ours (${ours.detail})`)
+  await dockerAsync(['rm', '-f', ours.id], { env: c.env })
+}
+
 /** One short container, read-only: intent in the ledger → create → inspect against the plan → start. */
 async function helper(c: Ctx, sid: string, make: (name: string, labels: Record<string, string>) => ContainerPlan, toFile?: string): Promise<{ code: number; stdout: string; stderr: string }> {
   const attempt = newAttemptId()
@@ -124,13 +137,15 @@ async function helper(c: Ctx, sid: string, make: (name: string, labels: Record<s
   withLedger(c.dataDir, l => { l.sessions[sid]?.containers.push({ attemptId: attempt, name: plan.name, kind: 'read', nmWritable: false, at: new Date().toISOString() }) })
   const made = await dockerAsync(buildCreateArgv(plan), { env: c.env })
   const id = made.stdout.trim().split('\n').pop()?.trim() ?? ''
-  if (made.code !== 0 || !/^[0-9a-f]{12,64}$/.test(id)) { await dockerAsync(['rm', '-f', plan.name], { env: c.env }); return { code: 1, stdout: '', stderr: made.stderr || 'docker create returned no id' } }
+  if (made.code !== 0 || !/^[0-9a-f]{12,64}$/.test(id)) { await removeProven(c, plan.name, plan.labels); return { code: 1, stdout: '', stderr: made.stderr || 'docker create returned no id' } }
   withLedger(c.dataDir, l => { const x = l.sessions[sid]?.containers.find(k => k.attemptId === attempt); if (x) x.id = id })
   try {
-    const problems = containerProblems(parseJson<any[]>((await dockerAsync(['inspect', id], { env: c.env })).stdout)?.[0] ?? null, plan)
+    const seen = parseJson<any[]>((await dockerAsync(['inspect', id], { env: c.env })).stdout)?.[0] ?? null
+    const ours = containerOurs(seen, plan.labels)
+    const problems = [...(ours.ok ? [] : [ours.detail]), ...containerProblems(seen, plan)]
     if (problems.length) return { code: 1, stdout: '', stderr: problems.join('; ') }
     return await dockerAsync(['start', '-a', id], { env: c.env, timeoutMs: (plan.ttlSec + 30) * 1000, ...(toFile ? { toFile } : {}) })
-  } finally { await dockerAsync(['rm', '-f', id], { env: c.env }) }
+  } finally { await removeProven(c, id, plan.labels) }
 }
 
 const markerPlan = (c: Ctx, volume: string) => (name: string, labels: Record<string, string>) =>
@@ -188,15 +203,24 @@ async function clean(i: DockerCleanInput): Promise<boolean> {
   const { dataDir, sid, log } = i
   const now = i.now ?? Date.now()
   const skipAll = (why: string) => { for (const s of ['snapshot', 'processes', 'containers', 'volumes', 'network'] as const) log.step(s, { state: 'skipped', detail: why }) }
-  if (sid === MACHINE_SID || !/^[A-Za-z0-9_-]{1,64}$/.test(sid)) { log.refuse('sessao_invalida', 'not a session environment'); return false }
+  if (sid === MACHINE_SID || !isSid(sid)) { log.refuse('sessao_invalida', 'not a session environment'); return false }
   const found = dockerEntry(dataDir, sid)
   if (!found || found.state === 'removido') { skipAll('it has no Docker environment'); return true }
 
+  // Everything of ours it will write to is checked first: a link in the way refuses before the ledger or Docker is touched.
+  const said: string[] = []
+  let c: Ctx
+  try { c = makeCtx(dataDir, i.env, ENV_IMAGES[0]!, line => said.push(line)) } catch (x) { log.refuse('pasta_insegura', String((x as Error).message).slice(0, 200)); return false }
+  try { return await cleanClaimed(i, c, now, said, skipAll) } finally { dropCtx(c) }
+}
+
+async function cleanClaimed(i: DockerCleanInput, c: Ctx, now: number, said: string[], skipAll: (why: string) => void): Promise<boolean> {
+  const { dataDir, sid, log } = i
   // Claim: decided and written under the ledger's lock, so a command being admitted at the same moment sees `limpando`.
   const claim = withLedger(dataDir, l => {
     const e = l.sessions[sid]
     if (!e || e.state === 'removido') return null
-    const refusals = ledgerRefusals(e)
+    const refusals = ledgerRefusals(e, now)
     if (refusals.length) return { refusals }
     const before = e.state
     e.state = 'limpando'; e.cleaner = ownIdentity()
@@ -206,12 +230,11 @@ async function clean(i: DockerCleanInput): Promise<boolean> {
   if ('refusals' in claim) { for (const r of claim.refusals!) log.refuse(r.code, r.detail); return false }
   const e = claim.entry!
   const giveBack = (r: Refusal) => {
-    log.refuse(r.code, r.detail)
+    log.refuse(r.code, [r.detail, ...said].join('; ').slice(0, 400))
     withLedger(dataDir, l => { const x = l.sessions[sid]; if (x) { x.state = claim.before!; delete x.cleaner } })
     return false
   }
-  const c = makeCtx(dataDir, i.env, ENV_IMAGES[0]!, () => {})
-  try {
+  {
     const seen = await look(c, sid, e)
     if ('code' in seen) return giveBack(seen)
     const used = everUsed(e)
@@ -241,7 +264,7 @@ async function clean(i: DockerCleanInput): Promise<boolean> {
       log.step('snapshot', { state: 'running' })
       const rel = `docker/snapshots/${sid}/${log.record.id}`
       const s = await snapshot(c, sid, scratch.rec.name, rel, now)
-      if (typeof s === 'string') { await removeConfined(dataDir, rel).catch(() => {}); log.step('snapshot', { state: 'failed', detail: s }); return false }
+      if (typeof s === 'string') { await removeConfined(dataDir, rel).catch(() => {}); log.step('snapshot', { state: 'failed', detail: [s, ...said].join('; ').slice(0, 400) }); return false }
       log.snapshot({ path: join(dataDir, rel), files: s.files, bytes: s.bytes, verified: true })
       log.step('snapshot', { state: 'done', count: s.files, bytes: s.bytes })
     } else log.step('snapshot', { state: 'skipped', detail: e.perRun ? 'a throwaway keeps nothing' : 'nothing ever ran in it' })
@@ -282,20 +305,56 @@ async function clean(i: DockerCleanInput): Promise<boolean> {
     if (kept) try { rmdirSync(kept) } catch { /* absent, or it holds something */ }
     // The empty `node_modules` folders agentop made as mount points; rmdir refuses one that is not empty. Not while
     // another environment runs over the same worktree: taking its mount point away would unmount it there.
-    const shared = dockerEntries(dataDir).some(([k, s]) => k !== sid && (!s.root || !e.root || s.root === e.root) && Object.values(s.execs).some(launcherAlive))
-    if (!shared) for (const p of e.mountpoints ?? []) if (e.root && p.startsWith(e.root + '/') && confined(e.root, p.slice(e.root.length + 1))) try { rmdirSync(p); had++ } catch { /* gone or in use by the user */ }
+    // The paths are worked out again from the verified worktree; the ledger only says which of them agentop created.
+    const root = i.root
+    const shared = dockerEntries(dataDir).some(([k, s]) => k !== sid && (!s.root || s.root === root) && Object.values(s.execs).some(launcherAlive))
+    if (root && !shared) for (const slot of workspaceSlots(root)) {
+      const p = nodeModulesPath(root, slot), at = confined(root, p.slice(root.length + 1))
+      if (at && (e.mountpoints ?? []).includes(p)) try { rmdirSync(at); had++ } catch { /* gone, or it holds something */ }
+    }
     log.step('cache', { state: 'done', count: had })
 
     log.step('verify', { state: 'running' })
     const after = await look(c, sid, dockerEntry(dataDir, sid) ?? e)
-    if ('code' in after || after.containers.length || after.volumes.length) {
-      log.step('verify', { state: 'failed', detail: 'code' in after ? after.detail : `${after.containers.length} container(s) and ${after.volumes.length} volume(s) left` })
+    if ('code' in after || after.containers.length || after.volumes.length || said.length) {
+      log.step('verify', { state: 'failed', detail: ('code' in after ? after.detail : said.length ? said.join('; ') : `${after.containers.length} container(s) and ${after.volumes.length} volume(s) left`).slice(0, 400) })
       return false
     }
     log.step('verify', { state: 'done' })
-    withLedger(dataDir, l => { const x = l.sessions[sid]; if (x) { Object.assign(x, { state: 'removido', removedAt: new Date(now).toISOString(), volumes: [], containers: [], execs: {}, mountpoints: [], pendingGens: [], reservedGens: [] }); delete x.cleaner; delete x.owner } })
+    pruneEntry(dataDir, sid, now)
     return true
-  } finally { await rm(c.scratchEnvFile, { force: true }) }
+  }
+}
+
+/** Does anything of this environment still exist in Docker? Read only. Null = Docker did not say. */
+export async function dockerLeft(dataDir: string, sid: string, env: Record<string, string | undefined>): Promise<boolean | null> {
+  const e = isSid(sid) ? dockerEntry(dataDir, sid) : undefined
+  if (!e) return false
+  const ps = await dockerAsync(['ps', '-a', '-q', '--filter', `label=agentistics.install=${readLedger(dataDir).installId}`, '--filter', `label=agentistics.session=${sid}`], { env })
+  if (ps.code !== 0) return null
+  if (ps.stdout.trim()) return true
+  for (const v of e.volumes) {
+    const r = await dockerAsync(['volume', 'inspect', v.name], { env })
+    if (r.code === 0) return true
+    if (!GONE.test(r.stderr)) return null
+  }
+  return false
+}
+
+/** Nothing of it exists any more: the ledger row is closed, and that is all that happens. */
+export function pruneEntry(dataDir: string, sid: string, now: number): void {
+  withLedger(dataDir, l => { const x = l.sessions[sid]; if (x) { Object.assign(x, { state: 'removido', removedAt: new Date(now).toISOString(), volumes: [], containers: [], execs: {}, mountpoints: [], pendingGens: [], reservedGens: [] }); for (const k of ['cleaner', 'owner', 'reservedBy', 'reservedAt'] as const) delete x[k] } })
+}
+
+/** Release what installs that crashed had reserved, and date the reservations that name nobody. */
+export function settleInstalls(dataDir: string, now: number): void {
+  if (ledgerExists(dataDir) && settleReservations(readLedger(dataDir), now)) withLedger(dataDir, l => { settleReservations(l, now) })
+}
+
+/** The folder an environment recorded, only when git says it is a LINKED worktree and exactly that one. */
+export function linkedRoot(root: string | undefined): string | undefined {
+  const wt = root ? worktreeOf(root) : null
+  return wt && wt.root === root && !wt.gitDirInTree ? root : undefined
 }
 
 /** Our labels on something the ledger does not know: said, never removed (another copy of this data dir may own it). */
@@ -311,13 +370,14 @@ export async function unrecorded(dataDir: string, env: Record<string, string | u
 export async function expireDocker(dataDir: string, now: number): Promise<number> {
   let n = 0
   const list = (d: string) => { try { return readdirSync(d) } catch { return [] } }
-  for (const sid of list(snapshotsDir(dataDir))) for (const id of list(join(snapshotsDir(dataDir), sid))) {
-    const dir = join(snapshotsDir(dataDir), sid, id)
+  for (const sid of list(snapshotsDir(dataDir)).filter(isSid)) for (const id of list(join(snapshotsDir(dataDir), sid))) {
+    const dir = confined(dataDir, `docker/snapshots/${sid}/${id}`), up = confined(dataDir, `docker/snapshots/${sid}`)
+    if (!dir || !up) continue
     try {
       const m = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')) as { version?: number; sid?: string; createdAt?: string }
       if (m.version !== 1 || m.sid !== sid || !(now - Date.parse(m.createdAt ?? '') > SNAPSHOT_KEEP_MS)) continue
       await removeConfined(dataDir, `docker/snapshots/${sid}/${id}`); n++
-      try { rmdirSync(join(snapshotsDir(dataDir), sid)) } catch { /* others remain */ }
+      try { rmdirSync(up) } catch { /* others remain */ }
     } catch { /* not one of ours, or unfinished */ }
   }
   if (ledgerExists(dataDir)) {

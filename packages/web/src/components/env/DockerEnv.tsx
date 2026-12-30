@@ -55,7 +55,7 @@ export function DockerChip({ id, lang, below = false }: { id: string; lang: Lang
   const c = chipView(status, lang)
   if (!c || !status) return null
   const last = status.session?.lastCleanup
-  const open = () => openEnvDialog(last && (last.state === 'running' || status.session?.environment === 'removed') ? { kind: 'report', cleanup: last } : { kind: dialogFor(status), session: id })
+  const open = () => openEnvDialog(last && (last.state !== 'done' && status.session?.environment === 'docker' || last.state === 'running' || status.session?.environment === 'removed') ? { kind: 'report', cleanup: last } : { kind: dialogFor(status), session: id })
   const title = isPt(lang) ? 'Onde os comandos desta sessão rodam' : 'Where this session’s commands run'
   return (
     <button type="button" data-testid="session-env-chip" title={`${title}: ${c.text}`} aria-label={`${title}: ${c.text}`} onClick={open}
@@ -213,10 +213,12 @@ function ReportDialog({ cleanup, lang }: { cleanup: CleanupView; lang: Lang }) {
   // A report opened while the cleanup runs keeps moving.
   const live = useEnvStatus(cleanup.target.kind === 'session' ? cleanup.target.id : undefined)?.session?.lastCleanup
   const c = live?.id === cleanup.id ? live : cleanup, pt = isPt(lang)
+  // The chip of a kept environment opens this report, so the choice it used to open stays one press away.
+  const kept = c.target.kind === 'session' && c.state !== 'done' && c.state !== 'running'
   return (
     <ConfirmModal open write={false} tone="default" noIcon mobileSheet maxWidth={520} title={c.target.label ?? c.target.id} message={cleanupSentence(c, lang)}
       confirmLabel={pt ? 'Fechar' : 'Close'} cancelLabel="" onConfirm={close} onCancel={close}
-      footer={<DialogActions><Button onClick={close}>{pt ? 'Fechar' : 'Close'}</Button></DialogActions>}>
+      footer={<DialogActions {...(kept ? { start: <Button onClick={() => openEnvDialog({ kind: 'scope', session: c.target.id })}>{pt ? 'Usar Docker em…' : 'Use Docker in…'}</Button> } : {})}><Button onClick={close}>{pt ? 'Fechar' : 'Close'}</Button></DialogActions>}>
       <CleanupReport cleanup={c} lang={lang} />
     </ConfirmModal>
   )

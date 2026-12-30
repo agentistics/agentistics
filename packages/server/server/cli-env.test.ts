@@ -139,6 +139,11 @@ describe('cleanups and clean', () => {
     expect(no.code).toBe(1)
     expect(no.err).toContain('a worker may not')
   })
+  test('with the flag off both verbs say the feature is off, in words', async () => {
+    const off = { status: 409, body: { error: 'flag_off' } }
+    const a = await run(['cleanups'], off), b = await run(['clean', 'leftovers', '--apply'], off)
+    expect([a.code, a.out.includes('docker-env flag: off'), b.code, b.err.includes('the docker-env feature is off')]).toEqual([0, true, 1, true])
+  })
   test('cleanups prints one line each, with the freed size, or says there were none', async () => {
     expect((await run(['cleanups'], { status: 200, body: { cleanups: [] } })).out).toContain('no environment has been cleaned yet')
     expect((await run(['cleanups'], { status: 200, body: { cleanups: [{ startedAt: '2026-12-29T10:00:00.000Z', line: 'session s: clean', freedBytes: 3 * 1024 ** 3 }] } })).out).toBe('2026-12-29 10:00 UTC  session s: clean · 3.0 GB freed')

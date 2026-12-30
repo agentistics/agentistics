@@ -143,6 +143,20 @@ describe('one session', () => {
     expect(document.querySelectorAll('[role="dialog"] [data-step]')).toHaveLength(2)
     expect(document.querySelector('[role="dialog"]')!.textContent).toContain('~/.agentistics/docker/snapshots/s1')
   })
+  test('kept: the chip and the note give the reason, the report repeats it and still leads to the choice', async () => {
+    status.choice = { backend: 'docker', source: 'all' }; status.prefs = { all: 'docker' }; status.decision.docker = true
+    status.session = { ...status.session!, environment: 'docker', lastCleanup: { ...done, state: 'refused', freedBytes: 0, snapshot: undefined, refusals: [{ code: 'nao_commitado', detail: 'x' }, { code: 'processo_vivo', detail: 'y' }], steps: [{ id: 'containers', state: 'skipped' }] } }
+    await show(all())
+    const why = 'Ambiente mantido: há mudanças não commitadas; um programa da sessão ainda está rodando'
+    expect(document.querySelector('[data-testid="env-clean-note"]')!.textContent).toBe(why)
+    const chip = document.querySelector('[data-testid="session-env-chip"]') as HTMLButtonElement
+    expect(chip.textContent).toBe('Docker · mantido')
+    await act(async () => chip.click())
+    expect(document.querySelector('[role="dialog"]')!.textContent).toContain(why)
+    expect(document.querySelector('[role="dialog"] [data-step="containers"]')!.textContent).toContain('não executado')
+    await press('Usar Docker em…')
+    expect(document.querySelectorAll('[role="radio"]')).toHaveLength(3)
+  })
   test('while it runs the steps are in the conversation', async () => {
     status.session = { ...status.session!, environment: 'docker', lastCleanup: { ...done, state: 'running', progress: 50, steps: [{ id: 'containers', state: 'running' }] } }
     await show(all())
@@ -182,6 +196,20 @@ describe('Settings → Environment', () => {
     await page()
     expect(document.querySelector('[data-testid="env-cleanup-panel"]')!.textContent).toContain('docker-s5')
     expect(host.textContent).toContain('Última limpeza')
+  })
+  test('a kept environment is the last cleanup, with its reason', async () => {
+    cleanups = [{ ...done, state: 'refused', freedBytes: 0, refusals: [{ code: 'nao_enviado', detail: 'x' }], steps: [{ id: 'containers', state: 'skipped' }] }, done]
+    await page()
+    const panel = document.querySelector('[data-testid="env-cleanup-panel"]')!.textContent!
+    expect([panel.includes('Atenção'), panel.includes('Ambiente mantido: há commit que não foi enviado'), panel.includes('Limpo')]).toEqual([true, true, false])
+  })
+  test('Docker and an assistant are drawn by the same card, projects by the shared record card', async () => {
+    await page()
+    const card = document.querySelector('[data-testid="docker-card"]') as HTMLElement
+    expect(card.hasAttribute('data-settings-card')).toBe(true)
+    const { readFileSync } = await import('node:fs'), at = (f: string) => readFileSync(new URL(`../../pages/settings/${f}`, import.meta.url), 'utf8')
+    for (const f of ['EnvironmentSettings.tsx', 'HarnessesSettings.tsx']) expect([f, at(f).includes('<SettingsCard'), at(f).includes("padding: '14px 16px'")]).toEqual([f, true, false])
+    expect([at('EnvironmentSettings.tsx').includes('<RecordCard'), host.textContent!.includes('~/app')]).toEqual([true, true])
   })
   test('declined: the date and a way back; stopped: the scope cannot be changed', async () => {
     status.choice = { backend: 'namespace', source: 'all' }; status.prefs = { all: 'namespace' }; status.chosenAt = '2026-11-25T12:00:00Z'

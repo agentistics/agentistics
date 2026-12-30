@@ -1004,7 +1004,7 @@ const TOOLS: Tool[] = [
   {
     name: "agentistics_env_cleanups",
     description:
-      "What happened to the environments agentop created and then cleaned (throwaway runs and sessions), newest first. Each entry has a `state` (running, done, refused, failed, interrupted), a `progress` 0-100, one plain-language `line`, the `steps` (gates, snapshot, processes, containers, volumes, network, cache, worktree, verify) with what each removed or why it was skipped, and `refusals` naming what kept an environment. `session` narrows to one session. Read-only.",
+      "What happened to the environments agentop created and then cleaned (throwaway runs and sessions), newest first. Each entry has a `state` (running, done, refused, failed, interrupted), a `progress` 0-100, one plain-language `line`, the `steps` (gates, snapshot, processes, containers, volumes, network, cache, worktree, verify) with what each removed or why it was skipped, and `refusals` naming what kept an environment. `session` narrows to one session. Read-only. With the `docker-env` flag off it answers `flag_off`.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1017,7 +1017,7 @@ const TOOLS: Tool[] = [
   {
     name: "agentistics_env_clean",
     description:
-      "Remove environments agentop itself created and nothing uses any more. `target` is `leftovers` (what crashed throwaway runs left: their processes, homes and temp directories) or a session's managed id. A DRY RUN unless `apply` is true: read `targets` and `kept` first. Only the person or a verified LEADER session may apply (`leader_only` otherwise). Never touches an environment in use, one whose work is not saved, or anything agentop did not create.",
+      "Remove environments agentop itself created and nothing uses any more. `target` is `leftovers` (what crashed throwaway runs left: their processes, homes and temp directories) or a session's managed id. A DRY RUN unless `apply` is true: read `targets` and `kept` first. Only the person or a verified LEADER session may apply (`leader_only` otherwise). Never touches an environment in use, one whose work is not saved, or anything agentop cannot PROVE it created; those come back in `kept` with the reason. With the `docker-env` flag off it answers `flag_off` and removes nothing.",
     inputSchema: {
       type: "object",
       properties: {

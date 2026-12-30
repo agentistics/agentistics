@@ -94,7 +94,13 @@ if (sub === 'create') {
     }
   }
   c.image = argv[i]; c.cmd = argv.slice(i + 1)
+  // `nameTaken: kind` — somebody else's container already has that name: create fails, and theirs is what the name finds.
+  if (st.nameTaken && nameOf(c).includes(`-${st.nameTaken}-`)) {
+    st.containers['f0f0f0f0f0f0'] = { argv: ['--name', nameOf(c)], Config: { Labels: st.takenLabels ?? {} }, Mounts: [], running: true }
+    fail(`Error response from daemon: Conflict. The container name "/${nameOf(c)}" is already in use`)
+  }
   const t = st.tamper ?? {}
+  if (t.attempt && nameOf(c).includes(`-${t.kind ?? 'cmd'}-`)) c.Config.Labels['agentistics.attempt'] = t.attempt
   if (t.network) c.HostConfig.NetworkMode = t.network
   if (t.path) c.Path = t.path
   if (t.nmWritable) for (const m of c.Mounts) if (String(m.Name ?? '').includes('-nm-')) m.RW = true
@@ -104,7 +110,12 @@ if (sub === 'create') {
   signalAt('create', nameOf(c))
   out(id); save(); process.exit(0)
 }
-if (sub === 'inspect') { const c = st.containers[argv[1]!]; if (!c) fail('no such container'); signalAt('inspect', nameOf(c)); out(JSON.stringify([c])); process.exit(0) }
+if (sub === 'inspect') {
+  const hit = Object.entries<any>(st.containers).find(([id, c]) => !c.gone && (id === argv[1] || nameOf(c) === argv[1]))
+  if (!hit) fail(`Error: No such object: ${argv[1]}`)
+  const [id, c] = hit!
+  signalAt('inspect', nameOf(c)); out(JSON.stringify([{ ...c, Id: id }])); process.exit(0)
+}
 if (sub === 'start') {
   const id = argv[argv.length - 1]!
   const c = st.containers[id]

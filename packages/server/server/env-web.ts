@@ -10,7 +10,7 @@
  *   POST /api/env/use    { backend, scope?: session|project|all, target?, session?: {id, token} }
  *   POST /api/env/grant  { … }      — role gate only in S1; the concession itself is S2 (`grant_not_available`)
  *
- * NOT behind the flag, because every environment is cleaned whichever backend ran it (`env-lifecycle/`):
+ * How environments end (`env-lifecycle/`), behind the same flag:
  *   GET  /api/env/cleanups?session=<id>&kind=session|run&limit=<n>   what each cleanup removed or why it kept, step by step
  *   POST /api/env/clean  { target: 'leftovers' | <session id>, apply?: boolean, session? }   dry run unless `apply`
  *
@@ -219,6 +219,7 @@ export function envStatusCode(r: { ok: boolean; error?: string }): number {
 /** Reading what WOULD be removed is open to any local caller; removing is the person's or a verified leader's. */
 export async function envClean(body: unknown, deps: EnvDeps): Promise<EnvCleanReply | { ok: false; error: EnvWriteError }> {
   const o = (body && typeof body === 'object' ? body : {}) as { target?: unknown; apply?: unknown }
+  if (!deps.flag()) return { ok: false, error: 'flag_off' }
   if (typeof o.target !== 'string' || !o.target) return { ok: false, error: 'bad_target' }
   const apply = o.apply === true
   if (apply) { const who = await authorise(body, deps); if (!who.ok) return who }
@@ -233,8 +234,9 @@ export async function handleEnvRequest(req: Request, url: URL, deps: EnvDeps): P
   const p = url.pathname
   // Flag off: the whole surface answers as disabled — reads included (the person sees WHY via `agentop env status`,
   // which says off locally). Only the paths this module owns are answered; anything else stays `null`.
-  const owned = (p === '/api/env/status' || p === '/api/env/install-hint') ? req.method === 'GET'
-    : (p === '/api/env/use' || p === '/api/env/grant') ? req.method === 'POST' : false
+  const owned = (p === '/api/env/status' || p === '/api/env/install-hint' || p === '/api/env/cleanups') ? req.method === 'GET'
+    : (p === '/api/env/use' || p === '/api/env/grant' || p === '/api/env/clean') ? req.method === 'POST' : false
+  if (owned && !deps.flag()) return { status: 409, body: { ok: false, error: 'flag_off' } }
   if (p === '/api/env/cleanups' && req.method === 'GET') {
     const session = url.searchParams.get('session')
     const limit = Math.min(200, Math.max(1, Math.trunc(Number(url.searchParams.get('limit')) || 50)))
@@ -246,7 +248,6 @@ export async function handleEnvRequest(req: Request, url: URL, deps: EnvDeps): P
     const r = await envClean(await req.json().catch(() => ({})), deps)
     return { status: envStatusCode(r), body: r }
   }
-  if (owned && !deps.flag()) return { status: 409, body: { ok: false, error: 'flag_off' } }
   if (p === '/api/env/status' && req.method === 'GET') {
     const q = url.searchParams
     const needs = (q.get('needs') ?? '').split(',').map(s => s.trim()).filter(Boolean)

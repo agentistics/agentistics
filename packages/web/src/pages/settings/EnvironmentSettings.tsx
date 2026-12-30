@@ -10,7 +10,7 @@ import { useIsMobile } from '../../hooks/useIsMobile'
 import { Pill, type PillTone } from '../../components/Pill'
 import { CleanupReport, CleanupSteps, declineDocker, Experimental, InstallGuide, StartHelp } from '../../components/env/DockerEnv'
 import { chooseEnv, bytesText, cleanupSentence, dockerState, homeText, envErrorText, OS_LABEL, openEnvDialog, refreshEnv, snoozeOffer, useEnvStatus, useLastCleanup, useOfferSnoozed, type Lang } from '../../lib/dockerEnv'
-import { Button, Divider, PrefRow, SectionHeader, Select, TabSelect } from './primitives'
+import { Button, Divider, PrefRow, RecordCard, SectionHeader, Select, SettingsCard, TabSelect } from './primitives'
 
 export default function EnvironmentSettings() {
   const { lang } = useOutletContext<{ lang: Lang }>()
@@ -57,7 +57,6 @@ export default function EnvironmentSettings() {
     refused: pt ? `Você escolheu não usar Docker${when ? ` em ${when}` : ''}. Não perguntamos de novo até o Docker mudar de estado. Os agentes usam o isolamento de hoje.` : `You chose not to use Docker${when ? ` on ${when}` : ''}. We will not ask again until Docker changes state. Agents use today’s isolation.`,
     unavailable: pt ? 'O Docker responde, mas ainda não foi medido neste sistema. Fica desligado até ser validado; os agentes usam o isolamento de hoje.' : 'Docker answers, but has not been measured on this system yet. It stays off until validated; agents use today’s isolation.',
   }[st]
-  const green = usable ? 'var(--accent-green)' : 'var(--text-tertiary)'
   const all = status.prefs.all
   const inherit = all === 'docker' ? 'Docker' : pt ? 'Isolamento padrão' : 'Default isolation'
   const tab = all === 'docker' ? 'docker' : all === 'namespace' ? 'namespace' : 'inherit'
@@ -68,21 +67,11 @@ export default function EnvironmentSettings() {
       <p style={{ fontSize: 12.5, color: 'var(--text-tertiary)', lineHeight: 1.55, margin: '0 0 14px' }}>
         {pt ? 'Escolha se os comandos dos agentes rodam numa caixa Docker descartável ou no isolamento padrão. Depois da entrega, tudo o que a caixa criou é apagado.' : 'Choose whether agent commands run in a disposable Docker box or in the default isolation. After delivery, everything the box created is removed.'}
       </p>
-      <div data-testid="docker-card" data-state={st} style={{ padding: '14px 16px', borderRadius: 10, border: usable ? '1px solid color-mix(in srgb, var(--accent-green) 25%, var(--border))' : '1px solid var(--border)', background: usable ? 'color-mix(in srgb, var(--accent-green) 5%, var(--bg-elevated))' : 'var(--bg-elevated)' }}>
-        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-          <div style={{ width: 32, height: 32, borderRadius: 8, flexShrink: 0, background: 'var(--bg-card)', border: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Box size={14} color={green} /></div>
-          <div style={{ flex: '1 1 140px', minWidth: 0 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)' }}>Docker</span><Pill tone={B[st][0]}>{usable ? <Circle size={10} aria-hidden /> : <AlertCircle size={11} aria-hidden />}{B[st][1]}</Pill>
-            </div>
-            <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 2 }}>
-              {[pt ? 'Detectado agora' : 'Detected just now', OS_LABEL[status.platform.os], status.docker.present ? (status.docker.kind === 'native' ? 'Docker Engine' : 'Docker Desktop') : ''].filter(Boolean).join(' · ')}
-            </div>
-          </div>
-          {!mobile && action}
-        </div>
-        {(guide || (mobile && action)) && <div className="env-card-guide">{typeof guide === 'string' ? <div className="env-guide">{guide}</div> : guide}{mobile && action}</div>}
-      </div>
+      <SettingsCard data-testid="docker-card" data-state={st} icon={<Box size={14} />} title="Docker" ready={usable} flush={mobile} action={!mobile && action}
+        badge={<Pill tone={B[st][0]}>{usable ? <Circle size={10} aria-hidden /> : <AlertCircle size={11} aria-hidden />}{B[st][1]}</Pill>}
+        sub={[pt ? 'Detectado agora' : 'Detected just now', OS_LABEL[status.platform.os], status.docker.present ? (status.docker.kind === 'native' ? 'Docker Engine' : 'Docker Desktop') : ''].filter(Boolean).join(' · ')}>
+        {(guide || (mobile && action)) && <>{typeof guide === 'string' ? <div className="env-guide">{guide}</div> : guide}{mobile && action}</>}
+      </SettingsCard>
       {error && <p role="alert" className="env-error">{error}</p>}
 
       <Divider />
@@ -95,12 +84,12 @@ export default function EnvironmentSettings() {
         </fieldset>
       </PrefRow>
       {!!status.projects?.length && <div className="env-projects" style={{ opacity: usable ? 1 : 0.5 }}>
-        {(status.projects ?? []).map(p => (
-          <div key={p.key} className="env-project"><PrefRow label={p.name} sub={homeText(p.key)}>
-            <div className="env-project-pick"><Select write control disabled={!usable || busy} value={status.prefs.projects?.[p.key] ?? 'inherit'} onChange={v => { void choose(v as EnvBackend | 'inherit', 'project', p.key) }} options={[
-              { value: 'inherit', label: `${pt ? 'Herdar' : 'Inherit'} (${inherit})` }, { value: 'docker', label: 'Docker' }, { value: 'namespace', label: pt ? 'Isolamento padrão' : 'Default isolation' },
-            ]} /></div></PrefRow></div>
-        ))}
+        {(status.projects ?? []).map(p => {
+          const pick = <Select write control disabled={!usable || busy} value={status.prefs.projects?.[p.key] ?? 'inherit'} onChange={v => { void choose(v as EnvBackend | 'inherit', 'project', p.key) }} options={[
+            { value: 'inherit', label: `${pt ? 'Herdar' : 'Inherit'} (${inherit})` }, { value: 'docker', label: 'Docker' }, { value: 'namespace', label: pt ? 'Isolamento padrão' : 'Default isolation' },
+          ]} />
+          return <RecordCard key={p.key} title={p.name} subtitle={homeText(p.key)} fields={[]} {...(mobile ? { children: pick } : { badge: pick })} />
+        })}
       </div>}
 
       <Divider />

@@ -3,7 +3,7 @@
 Unless a section says otherwise, everything here is behind the experimental `docker-env` flag (`AGENTISTICS_DOCKER_ENV=1`, or `agentop experimental
 enable`). With the flag off nothing is offered and nothing runs in a container. S1 decides the backend, records the
 person's choice and says how to install Docker; S2 runs a command in a container; the cleanup below ends both kinds of
-environment and is always on for throwaway runs.
+environment. With the flag off a throwaway run starts and ends exactly as it did before this feature, and nothing sweeps.
 
 ## The decision (`decideEnvBackend`, `@agentistics/core` `dockerEnv.ts`)
 
@@ -40,7 +40,7 @@ never installs anything and never runs `sudo`; the later UI button only calls th
 
 ## Every environment ends clean (`packages/server/server/env-lifecycle/`)
 
-Throwaway runs: not behind the flag. Sessions: the automatic part needs `docker-env`. Whatever agentop creates to run something leaves ONE cleanup record
+Only with `docker-env` on: no sweep, no record and no removal exists without it. Whatever agentop creates to run something leaves ONE cleanup record
 (`<data dir>/cleanups/<id>.json`): the steps (gates, snapshot, processes, containers, volumes, network, cache, worktree,
 verify), what each removed or why it was skipped, and the refusals that kept it. The CLI, the API, the MCP and the screen
 all read that record; a `running` one whose cleaner died reads `interrupted`.
@@ -49,8 +49,13 @@ all read that record; a `running` one whose cleaner died reads `interrupted`.
   namespace). It cleans up when it ends. If the launcher was killed, the server's sweep does it (60 s after boot, then
   every 30 min): the launcher must be *provably* dead, processes are found by the run's own `HOME`, never by a recorded
   pid or a name.
-- **Leftovers nobody registered** (homes in the run registry, `/tmp/agr-*`, `agr-ctl-*`) go only when they are this
-  user's, older than 24 h, and no process mentions them. Anything that cannot be read is kept.
+- **Proof of who made it.** The launcher signs each directory it creates (home, temp, control) with
+  `.agentop-run`: the run, the kind, the directory's own name and inode, and the launcher. A name, an age or an owner
+  is never proof. **Leftovers nobody registered** (homes in the run registry, `/tmp/agr-*`, `agr-ctl-*`) go only when
+  signed, their launcher is dead, they are older than 24 h, and no process mentions them; a process that could not be
+  read and began after the launcher counts as using them. Without proof they stay, and the reason is in the history.
+- **No path comes from a registration or a record.** Each is worked out again from our own roots with the id validated,
+  and refused when any piece of it is a symbolic link (`confined` / `ourPath`), before anything is written or removed.
 - `agentop env clean leftovers` shows what would go; `--apply` removes it (the person or a verified leader).
 - **An ended session** (`session.ts`): its containers and volumes (`docker-env/session-clean.ts`), then its worktree. The
   same sweep does it, only with `docker-env` on, for sessions another session started and for any Docker environment
@@ -64,6 +69,14 @@ all read that record; a `running` one whose cleaner died reads `interrupted`.
   from disk; no verified copy, no removal.
 - `agentop env clean <session>` answers what would go and what keeps it; `--apply` may come before the handback, never
   before the work is committed and on the remote. `agentop env status --session <id>` says where it stands.
+- **The main checkout** is never cleaned: the Docker of a session that worked there goes only after the same questions are
+  asked of that folder (saved, pushed, nobody and nothing working in it). When the folder is GONE nothing proves the work
+  was saved: what Docker still holds stays (`pasta_ausente`), and with nothing left only the ledger row is closed.
+- **A container is removed by the id Docker reports for exactly our attempt's labels**, never by name; a name already taken
+  by somebody else's container is left alone. An install's reservation belongs to its process and ends with it; one that
+  names nobody lasts a day from when it is first seen.
+- **What stayed is history too**: a refusal of the sweep or of a request is a record like any other, once per reason, so
+  the CLI, the API and the screen show why.
 - Inside a throwaway the sweep only looks.
 
 ## The image catalogue

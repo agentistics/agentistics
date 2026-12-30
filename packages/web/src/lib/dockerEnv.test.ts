@@ -1,6 +1,8 @@
 /** DOCKER.AMBIENTES S5 — the words and the state a person reads. Pure. */
 import { describe, expect, test } from 'bun:test'
-import { bytesText, chipView, cleanupSentence, dialogFor, dockerState, homeText, installText, noImageText, offerState, stepRows, type CleanupView, type EnvStatusView } from './dockerEnv'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { REFUSED, bytesText, chipView, cleanupSentence, dialogFor, dockerState, homeText, installText, noImageText, offerState, stepRows, type CleanupView, type EnvStatusView } from './dockerEnv'
 
 type Over = Omit<Partial<EnvStatusView>, 'docker' | 'decision'> & { docker?: Partial<EnvStatusView['docker']>; decision?: Partial<EnvStatusView['decision']> }
 const status = (o: Over = {}): EnvStatusView => ({
@@ -56,6 +58,13 @@ describe('the session chip', () => {
     expect(text({ decision: using, session: { id: 's1', environment: 'docker', lastCleanup: cleanup({ state: 'running', progress: 40 }) } })).toBe('Docker · limpando 40%')
     expect(text({ decision: using, session: { id: 's1', environment: 'removed', lastCleanup: cleanup() } })).toBe('Docker · limpo')
   })
+  test('a kept or unfinished cleanup is said, and gives way once the environment is gone', () => {
+    const using = { docker: true, backend: 'docker', reason: 'chosen-docker' } as const
+    const chip = (state: CleanupView['state'], environment: 'docker' | 'removed' | 'none' = 'docker') => chipView(status({ decision: using, session: { id: 's1', environment, lastCleanup: cleanup({ state }) } }), 'pt')
+    expect(chip('refused')).toEqual({ text: 'Docker · mantido', color: 'var(--anthropic-orange)', icon: 'alert' })
+    expect([chip('failed')?.text, chip('interrupted')?.text]).toEqual(['Docker · limpeza incompleta', 'Docker · limpeza incompleta'])
+    expect([chip('done')?.text, chip('refused', 'none')?.text, chip('refused', 'removed')?.text]).toEqual(['Docker', 'Docker', 'Docker · limpo'])
+  })
   test('the note about a missing image names the tool, and only for that reason', () => {
     expect(noImageText(status({ decision: { reason: 'no-image' }, image: { ok: false, missing: ['git'] } }), 'pt')).toBe('Rodou no isolamento padrão: nenhuma imagem do catálogo tem git')
     expect(noImageText(status({ image: { ok: false, missing: ['git'] } }), 'pt')).toBe('')
@@ -73,6 +82,23 @@ describe('what a cleanup did', () => {
     expect(cleanupSentence(cleanup({ state: 'refused', refusals: [{ code: 'nao_enviado', detail: 'commit' }] }), 'pt')).toBe('Ambiente mantido: há commit que não foi enviado')
     expect(cleanupSentence(cleanup({ state: 'refused', refusals: [{ code: 'novo', detail: 'raw english' }] }), 'pt')).toBe('Ambiente mantido: algo ainda não pôde ser conferido')
     for (const state of ['failed', 'interrupted', 'running'] as const) expect(cleanupSentence(cleanup({ state }), 'pt')).not.toContain('limpo')
+  })
+  test('every reason is said, and every code the server can give has words', () => {
+    expect(cleanupSentence(cleanup({ state: 'refused', refusals: [{ code: 'nao_commitado', detail: '' }, { code: 'nao_enviado', detail: '' }, { code: 'nao_enviado', detail: 'b' }] }), 'pt')).toBe('Ambiente mantido: há mudanças não commitadas; há commit que não foi enviado')
+    const server = join(import.meta.dir, '../../../server/server'), codes = new Set<string>()
+    for (const dir of ['env-lifecycle', 'docker-env', 'clean']) for (const f of readdirSync(join(server, dir))) {
+      // `disk-watch`, `docker-run` and `staging` name why a RUN or an install stopped, never why a cleanup was refused.
+      if (!f.endsWith('.ts') || /\.(test|testing)\.ts$/.test(f) || /^(disk-watch|docker-run|staging)\.ts$/.test(f)) continue
+      for (const m of readFileSync(join(server, dir, f), 'utf8').matchAll(/(?:code: |(?:refuse|no|push|add)\()'([a-z]+(?:_[a-z]+)+)'/g)) codes.add(m[1]!)
+    }
+    expect(codes.size).toBeGreaterThan(20)
+    expect([...codes].filter(c => !REFUSED[c]).sort()).toEqual([])
+  })
+  test('a refused cleanup removed nothing: no step reads as done or as not needed', () => {
+    const kept = cleanup({ state: 'refused', refusals: [{ code: 'nao_enviado', detail: '' }], steps: cleanup().steps.map(s => ({ id: s.id, state: 'skipped' as const })) })
+    const rows = stepRows(kept, 'pt')
+    expect(rows.find(r => r.id === 'gates')!.value).toBe('não passou') // the check is what refused
+    expect(new Set(rows.filter(r => r.id !== 'gates').map(r => r.value))).toEqual(new Set(['não executado']))
   })
   test('the steps: planned, done with numbers, skipped said as such; the short list still shows a failure', () => {
     expect(stepRows(null, 'pt').map(r => r.label)).toEqual(['Cópia de segurança', 'Contêineres', 'Volumes', 'Rede', 'Cache'])

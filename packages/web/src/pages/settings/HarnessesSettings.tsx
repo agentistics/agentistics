@@ -5,7 +5,7 @@ import { Cpu, AlertCircle, CircleDot, ExternalLink } from 'lucide-react'
 import type { AppContext } from '../../lib/app-context'
 import { useChatHarnesses, type HarnessChatStatus } from '../../hooks/useChatHarnesses'
 import { useOpenAccountSignIn } from '../../lib/accountSignIn'
-import { SectionHeader, dialogButtonStyle } from './primitives'
+import { SectionHeader, SettingsCard, dialogButtonStyle } from './primitives'
 import { HarnessInstallDialog } from '../../components/HarnessInstallDialog'
 import { HarnessUninstallDialog, UninstallButton } from '../../components/HarnessUninstallDialog'
 import { harnessSetupNote } from '../../lib/harnessNotes'
@@ -51,42 +51,18 @@ function HarnessCard({ h, pt, action }: { h: HarnessChatStatus; pt: boolean; act
   const hasGuidance = !settled && (setup.docUrl || note)
 
   return (
-    <div style={{
-      padding: '14px 16px', borderRadius: 10,
-      border: h.ready
-        ? '1px solid color-mix(in srgb, var(--accent-green) 25%, var(--border))'
-        : '1px solid var(--border)',
-      background: h.ready ? 'color-mix(in srgb, var(--accent-green) 5%, var(--bg-elevated))' : 'var(--bg-elevated)',
-      display: 'flex', flexDirection: 'column', gap: 0,
-    }}>
-      {/* Row: icon + name + badge */}
-      <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: hasGuidance ? 10 : 0 }}>
-        <div style={{
-          width: 32, height: 32, borderRadius: 8, flexShrink: 0,
-          background: 'var(--bg-card)', border: '1px solid var(--border)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-        }}>
-          <Cpu size={14} color={h.ready ? 'var(--accent-green)' : 'var(--text-tertiary)'} />
-        </div>
-        <div style={{ flex: '1 1 140px', minWidth: 0 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)' }}>{h.label}</span>
-            <HarnessStatusBadge h={h} pt={pt} />
-            {h.chat === false && <span data-harness-no-chat><Pill tone="muted">{pt ? 'Sem chat na Nay' : 'No Nay chat'}</Pill></span>}
-          </div>
-          {h.ready && h.models.length > 0 && (
-            <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 2 }}>
-              {h.models.length} model{h.models.length !== 1 ? 's' : ''} available
-              {h.defaultModel ? ` · default: ${h.defaultModel}` : ''}
-            </div>
-          )}
-        </div>
-        {action}
-      </div>
-
+    <SettingsCard icon={<Cpu size={14} />} title={h.label} ready={h.ready} action={action}
+      badge={<>
+        <HarnessStatusBadge h={h} pt={pt} />
+        {h.chat === false && <span data-harness-no-chat><Pill tone="muted">{pt ? 'Sem chat na Nay' : 'No Nay chat'}</Pill></span>}
+      </>}
+      sub={h.ready && h.models.length > 0 && <>
+        {h.models.length} model{h.models.length !== 1 ? 's' : ''} available
+        {h.defaultModel ? ` · default: ${h.defaultModel}` : ''}
+      </>}>
       {/* Setup guidance for non-ready harnesses */}
       {hasGuidance && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingLeft: 42 }}>
+        <>
           {/* Install / sign in are buttons now — people are never asked to type a command. */}
           {note && (
             <div style={{
@@ -116,9 +92,9 @@ function HarnessCard({ h, pt, action }: { h: HarnessChatStatus; pt: boolean; act
                 : (pt ? 'Site oficial' : 'Official site')}
             </a>
           )}
-        </div>
+        </>
       )}
-    </div>
+    </SettingsCard>
   )
 }
 
