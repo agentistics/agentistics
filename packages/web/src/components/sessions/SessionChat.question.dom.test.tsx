@@ -9,6 +9,8 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { act, createElement } from 'react'
 import type { ControlSession } from '@agentistics/tui/control/session-fleet'
 import type { FleetRow } from '../../lib/fleet'
+import { handAnswerOver, peekHandedAnswer } from '../../lib/answerHandoff'
+import { approvalIdentity } from '../../lib/approvalQuestion'
 
 let createRoot: typeof import('react-dom/client').createRoot
 let SessionChat: typeof import('./SessionChat').SessionChat
@@ -51,7 +53,7 @@ afterAll(async () => {
   ;(globalThis as { EventSource?: unknown }).EventSource = realEventSource
 })
 
-type Act = (req: { action: string; text?: string; choice?: number }) => Promise<{ ok: boolean; message: string; failure?: 'prompt' }>
+type Act = (req: { action: string; text?: string; choice?: number; choices?: number[] }) => Promise<{ ok: boolean; message: string; failure?: 'prompt' }>
 
 let n = 0
 function open(send: Act) {
@@ -68,7 +70,7 @@ function open(send: Act) {
   document.body.appendChild(host)
   root = createRoot(host)
   /** Draws the chat for the row as the fleet states it now: no `ask` means no dialog on screen. */
-  return async (ask?: { question: string; step?: number; chooseBlind?: string }) => {
+  return async (ask?: { question: string; step?: number; chooseBlind?: string; row?: object }) => {
     const row = {
       ...base,
       ...(ask ? {
@@ -77,6 +79,7 @@ function open(send: Act) {
         dialogOptions: [{ number: 1, label: 'Red' }, { number: 2, label: 'Other', freeText: true }],
         ...(ask.step ? { dialogForm: { position: { at: ask.step, of: 2 } } } : {}),
         ...(ask.chooseBlind ? { chooseBlind: ask.chooseBlind } : {}),
+        ...ask.row,
       } : {}),
     } as unknown as FleetRow
     await act(async () => {
@@ -131,6 +134,34 @@ describe('a free-text answer typed for the question card', () => {
     expect(notRead()).toBe(true)
     await draw()
     expect(notRead()).toBe(false)
+  })
+})
+
+describe('a write-your-own answer picked on the Home screen', () => {
+  const dialogOptions = [{ number: 1, label: 'Red', checked: false }, { number: 2, label: 'Green', checked: false }, { number: 3, label: 'Other', checked: false, freeText: true }]
+  const ask = { question: 'Which colors?', row: { approvalLines: ['Which colors?', '', '1. Red', '2. Green', '3. Other'], dialogOptions, dialogForm: { multi: true, together: true } } }
+  const shape = approvalIdentity(ask.row.approvalLines, dialogOptions)
+  const ticked = () => Array.from(document.querySelectorAll('[role=checkbox]')).map(b => b.getAttribute('aria-checked'))
+
+  test('the chat opens already answering, with the ticks, and sends both together', async () => {
+    const acts: unknown[] = []
+    const draw = open(async req => { acts.push(req); return { ok: true, message: 'answered' } })
+    const id = `q${n}`
+    handAnswerOver(id, { number: 3, label: 'Other', choices: [2], shape })
+    await draw(ask)
+    expect(ticked()).toEqual(['false', 'true', 'true'])
+    expect(document.body.textContent).toContain('Answering the question — Other')
+    expect(peekHandedAnswer(id, shape)).toBeNull()
+    await typeAndSend('Purple')
+    expect(acts).toEqual([{ id, action: 'approve', choices: [2, 3], text: 'Purple' }])
+  })
+
+  test('a different question on screen is not answered with it', async () => {
+    const draw = open(async () => ({ ok: true, message: 'answered' }))
+    handAnswerOver(`q${n}`, { number: 3, label: 'Other', choices: [2], shape: 'another question' })
+    await draw(ask)
+    expect(ticked()).toEqual(['false', 'false', 'false'])
+    expect(document.body.textContent).not.toContain('Answering the question')
   })
 })
 

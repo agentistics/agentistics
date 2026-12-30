@@ -3609,22 +3609,22 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
         const { startNaySession, defaultNayDeps } = await import('./sessions/nay-web')
         const { spawnAccountStatus } = await import('./sessions/spawn-account')
         // The create picker's choice, if any. Shape-checked by `planNayLaunch`; an absent body reads as
-        // "use the Settings -> Chat defaults".
-        // 64 KB: the body may carry the conversation's first message (`prompt`).
-        const read = await readJsonLimited<Record<string, unknown> | null>(req, 65_536).catch(() => null)
-        const body = read && read.ok && read.value && typeof read.value === 'object' ? read.value : null
-        // PLAN.ACCOUNTS D3: a Nay conversation started by a VERIFIED agent carries that identity, so
-        // it meets the same account rule as `/api/fleet/new` — never the owner's.
-        const { markCallerVerified } = await import('./sessions/session-roles')
-        const { verifySessionIdentity } = await import('./sessions/session-identity')
-        const proof: { session?: unknown; callerVerified?: unknown } = { session: body?.session }
-        const callerVerified = await markCallerVerified(proof, verifySessionIdentity)
-        const out = await startNaySession(fleetLang(url.searchParams.get('lang')), defaultNayDeps(PORT), {
-          harness: body?.harness, model: body?.model, effort: body?.effort,
-        }, { callerVerified, localShell: CAPS.localShell }, typeof body?.prompt === 'string' ? body.prompt : undefined)
-        return new Response(JSON.stringify(out), {
-          status: out.code === 'memory_budget' ? 409 : out.code ? spawnAccountStatus(out.code) : 200,
-          headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+        // "use the Settings -> Chat defaults", an unreadable one is refused before anything starts.
+        const { withNayBody } = await import('./sessions/nay-route-errors')
+        return await withNayBody(req, CORS_HEADERS, async body => {
+          // PLAN.ACCOUNTS D3: a Nay conversation started by a VERIFIED agent carries that identity, so
+          // it meets the same account rule as `/api/fleet/new` — never the owner's.
+          const { markCallerVerified } = await import('./sessions/session-roles')
+          const { verifySessionIdentity } = await import('./sessions/session-identity')
+          const proof: { session?: unknown; callerVerified?: unknown } = { session: body?.session }
+          const callerVerified = await markCallerVerified(proof, verifySessionIdentity)
+          const out = await startNaySession(fleetLang(url.searchParams.get('lang')), defaultNayDeps(PORT), {
+            harness: body?.harness, model: body?.model, effort: body?.effort,
+          }, { callerVerified, localShell: CAPS.localShell }, typeof body?.prompt === 'string' ? body.prompt : undefined)
+          return new Response(JSON.stringify(out), {
+            status: out.code === 'memory_budget' ? 409 : out.code ? spawnAccountStatus(out.code) : 200,
+            headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+          })
         })
       } catch (err) {
         if (err instanceof Error && err.message.startsWith('chatWorkingDir must be')) {

@@ -56,6 +56,7 @@ import { modeLabel, modeTitle, onlyModeNote } from '../../lib/modeLabel'
 import { modeChipState, modeMenuFor, modeMenuPlacement, type MenuPlacement } from '../../lib/modeMenu'
 import { ApprovalCard } from './ApprovalCard'
 import { composerAnswerRequest } from '../../lib/dialogAnswer'
+import { dropHandedAnswer, peekHandedAnswer } from '../../lib/answerHandoff'
 import { TypedModel } from './ModelSelect'
 import { approvalIdentity } from '../../lib/approvalQuestion'
 import { dialogAnswersToRetire } from '../../lib/dialogAnswerEcho'
@@ -1911,6 +1912,16 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
     // answer to it, and the composer goes back to being a composer.
     setAnswering(a => (a === null || (blocked && a.shape === dialogShape) ? a : null))
   }, [blocked, dialogShape])
+  // Picked on another screen's card (`answerHandoff.ts`). Taken DURING the render, so the card below
+  // mounts already holding the option and its ticks: an empty card would report "no ticks" back.
+  const handed = blocked && answering === null ? peekHandedAnswer(session.id, dialogShape) : null
+  if (handed) setAnswering(handed)
+  const tookOver = answering !== null && peekHandedAnswer(session.id, dialogShape) === answering
+  useEffect(() => {
+    if (!blocked) return
+    if (tookOver) requestAnimationFrame(() => textareaRef.current?.focus())
+    dropHandedAnswer(session.id)
+  }, [blocked, tookOver, session.id])
 
   /**
    * FREE-TEXT DIALOG ANSWERS WAITING FOR THEIR ECHO TO RETIRE — see `dialogAnswerEcho.ts`.
@@ -3158,6 +3169,7 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
               lang={lang}
               act={act}
               answering={answering?.number ?? null}
+              initialTicks={answering?.choices}
               // The card's own Send, while the composer holds a typed answer: the COMPOSER sends,
               // so the words go with the ticks — the button used to send the ticks alone.
               onSendAnswering={() => void send()}

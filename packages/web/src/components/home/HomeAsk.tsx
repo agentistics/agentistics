@@ -81,7 +81,7 @@ export function HomeAsk({ lang, isMobile, rows, canAsk, canStart, suggestions, o
             <ComposerMicButton onClick={mic.toggle} disabled={false} listening={mic.listening} size={isMobile ? 44 : 34}
               label={mic.listening ? (pt ? 'Parar o ditado' : 'Stop dictating') : (pt ? 'Ditar' : 'Dictate')} />
           )}
-          <span aria-live="polite" style={{ flex: 1, minWidth: 0, fontSize: 12, color: 'var(--text-tertiary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{mic.heard}</span>
+          <span aria-live="polite" style={{ flex: 1, minWidth: 0, fontSize: 12, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{mic.heard}</span>
           <ComposerSendButton onClick={() => { void run(options[at]) }} disabled={options.length === 0 || busy !== null} sending={busy !== null} active={options.length > 0} label={pt ? 'Enviar' : 'Send'} />
         </ComposerToolbar>
       </ComposerShell>
@@ -103,7 +103,7 @@ export function HomeAsk({ lang, isMobile, rows, canAsk, canStart, suggestions, o
                 <span style={{ display: 'flex', flexShrink: 0, color: on ? 'var(--anthropic-orange)' : 'var(--text-tertiary)' }}>{d.icon}</span>
                 <span style={{ flex: 1, minWidth: 0 }}>
                   <span style={{ display: 'block', fontSize: 13, fontWeight: 600, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.lead}</span>
-                  <span style={{ display: 'block', marginTop: 1, fontSize: 11.5, color: 'var(--text-tertiary)' }}>{d.what}</span>
+                  <span style={{ display: 'block', marginTop: 1, fontSize: 11.5, color: 'var(--text-primary)' }}>{d.what}</span>
                 </span>
                 {on && !isMobile && <Pill tone="muted">Enter</Pill>}
               </button>
@@ -118,7 +118,7 @@ export function HomeAsk({ lang, isMobile, rows, canAsk, canStart, suggestions, o
           ))}
         </div>
       )}
-      {note && <p role="alert" style={{ margin: 0, fontSize: 12.5, lineHeight: 1.5, color: problem ? 'var(--accent-red)' : 'var(--text-tertiary)' }}>{note}</p>}
+      {note && <p role="alert" style={{ margin: 0, fontSize: 12.5, lineHeight: 1.5, color: problem ? 'var(--accent-red)' : 'var(--text-primary)' }}>{note}</p>}
     </div>
   )
 }

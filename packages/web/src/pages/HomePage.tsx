@@ -50,6 +50,8 @@ import { ApprovalCard } from '../components/sessions/ApprovalCard'
 import { NewSessionModal } from '../components/sessions/NewSessionModal'
 import { PendingSessionCard } from '../components/sessions/PendingSessionCard'
 import { useDeliveries } from '../hooks/useDeliveries'
+import { handAnswerOver } from '../lib/answerHandoff'
+import { approvalIdentity } from '../lib/approvalQuestion'
 import { endedAge, liveAge } from '../lib/asideTabs'
 import { loadClosedFleet, nudgeFleet, useFleet, useFleetIndex, type FleetPayload } from '../lib/fleet'
 import { greeting, homeSentence, homeToday, resumableRows, useHomeOn, waitingRows, workingRows, type HomeOption } from '../lib/homeScreen'
@@ -553,7 +555,12 @@ function Start() {
               {question && questionRow && (
                 <div>
                   {lines([question])}
-                  <ApprovalCard key={question.id} row={questionRow} lang={lang} act={act} onWrite={() => openRow(question.id)} />
+                  <ApprovalCard key={question.id} row={questionRow} lang={lang} act={act}
+                    // Writing needs the composer: the option and its ticks go with the person to the chat.
+                    onWrite={o => {
+                      handAnswerOver(question.id, { ...o, shape: approvalIdentity(questionRow.approvalLines ?? [], questionRow.dialogOptions ?? []) })
+                      openRow(question.id)
+                    }} />
                 </div>
               )}
               {others.length > 0 && lines(others.slice(0, NEED_YOU_MAX - (question ? 1 : 0)))}
