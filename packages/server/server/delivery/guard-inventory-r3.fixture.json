@@ -1,6 +1,14 @@
 {
   "base": "01981f49d",
   "writers": {
+    "web/src/components/cloudRunner/RunOnCloud.tsx": [
+      "c3392a0e50a11e86866f5874bfff6756ee3c8f592f942e16968c72188f2cede5",
+      "0e85eea4a06a390ee6f244188663ac80ab91fe2e25398dcb42df71c7c73cd255",
+      "1fd35acf6a087f3bf8275ff07dccaf14e4196d852534e11adf9bba503ee8e9d6",
+      "1fd35acf6a087f3bf8275ff07dccaf14e4196d852534e11adf9bba503ee8e9d6",
+      "1fd35acf6a087f3bf8275ff07dccaf14e4196d852534e11adf9bba503ee8e9d6",
+      "1fd35acf6a087f3bf8275ff07dccaf14e4196d852534e11adf9bba503ee8e9d6"
+    ],
     "server/server/remote-runner/checkpoint-io.ts": [
       "3bbfd7b0c7d45116316ce6a1520c53769d5abd0436743145ef712bc905147eae",
       "6c59e22d173d4ba08a4fed3bd3ec6ddacfa8d2352db31f4d0b3fd08c0b2f1acd"

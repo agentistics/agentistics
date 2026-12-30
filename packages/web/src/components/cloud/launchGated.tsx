@@ -7,10 +7,13 @@ import { cloudLaunched } from '../../lib/cloudLaunch'
 import { CloudAsideBlock as AsideBlock, CloudChip as Chip } from './CloudChrome'
 import { CloudBanners as Banners } from './CloudBanners'
 import { CloudHost as Host } from './CloudDialogs'
+import { AsideSlots } from '../cloudRunner/AsideSlots'
 
 type Lang = { lang: 'pt' | 'en' }
 
 export const CloudChip = (p: Lang) => (cloudLaunched() ? <Chip {...p} /> : null)
 export const CloudBanners = (p: Lang) => (cloudLaunched() ? <Banners {...p} /> : null)
 export const CloudHost = (p: Lang) => (cloudLaunched() ? <Host {...p} /> : null)
-export const CloudAsideBlock = (p: Lang & { collapsed?: boolean }) => (cloudLaunched() ? <AsideBlock {...p} /> : null)
+export const CloudAsideBlock = (p: Lang & { collapsed?: boolean }) => (cloudLaunched()
+  ? <>{!p.collapsed && <AsideSlots lang={p.lang} />}<AsideBlock {...p} /></>
+  : null)

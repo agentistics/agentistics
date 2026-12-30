@@ -1,4 +1,9 @@
 {
+  "web/src/components/CloudSlotParts.tsx": ["raw-writer-helper"],
+  "web/src/components/cloud/launchGated.tsx": ["raw-writer-helper"],
+  "web/src/components/cloudRunner/AsideSlots.tsx": ["raw-writer-helper"],
+  "web/src/components/cloudRunner/SendToCloud.tsx": ["raw-writer-helper"],
+  "web/src/pages/CloudSessionsPage.tsx": ["raw-writer-helper"],
   "server/server/remote-runner/checkpoint-io.ts": ["raw-writer-helper"],
   "server/server/remote-runner/cloud-http.ts": ["raw-writer-helper"],
   "server/server/remote-runner/connect-relay.ts": ["raw-writer-helper"],

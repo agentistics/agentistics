@@ -1,0 +1,388 @@
+/** RN.12 · every state of the Cloud screens, the rules of the dialogs, and total absence with the flag off. */
+import { afterAll, beforeAll, beforeEach, expect, test } from 'bun:test'
+import { GlobalRegistrator } from '@happy-dom/global-registrator'
+import { act, createElement, type ReactElement } from 'react'
+import { MemoryRouter } from 'react-router-dom'
+import { setCloudLaunchedForTests } from '../../lib/cloudLaunch'
+import type { CloudData, CloudRunnerClient, CloudSession, VaultName } from '../../lib/cloudRunner'
+import { crt, type CRLang } from '../../lib/cloudRunnerText'
+
+let createRoot: typeof import('react-dom/client').createRoot
+let View: typeof import('../../pages/CloudSessionsPage').CloudSessionsView
+let Run: typeof import('./RunOnCloud')
+let Aside: typeof import('./AsideSlots').AsideSlots
+let Gated: typeof import('../cloud/launchGated')
+let Dialogs: typeof import('./Dialogs')
+let Pickers: typeof import('./Pickers')
+const realFetch = globalThis.fetch
+
+beforeAll(async () => {
+  GlobalRegistrator.register({ width: 1280, height: 900 })
+  ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  ;Object.defineProperty(Element.prototype, 'animate', { value: undefined, configurable: true, writable: true })
+  window.matchMedia = (() => ({ matches: false, addEventListener() {}, removeEventListener() {} })) as never
+  globalThis.fetch = (async () => Response.json(null)) as unknown as typeof fetch
+  createRoot = (await import('react-dom/client')).createRoot
+  View = (await import('../../pages/CloudSessionsPage')).CloudSessionsView
+  Run = await import('./RunOnCloud')
+  Aside = (await import('./AsideSlots')).AsideSlots
+  Gated = await import('../cloud/launchGated')
+  Dialogs = await import('./Dialogs')
+  Pickers = await import('./Pickers')
+})
+afterAll(async () => {
+  setCloudLaunchedForTests(null)
+  await new Promise(r => setTimeout(r, 50))
+  globalThis.fetch = realFetch
+  await GlobalRegistrator.unregister()
+})
+beforeEach(() => { setCloudLaunchedForTests(true); document.body.innerHTML = '' })
+
+const settle = () => act(async () => { await new Promise(r => setTimeout(r, 20)) })
+async function mount(el: ReactElement) {
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  await act(async () => { root.render(createElement(MemoryRouter, null, el)) })
+  await settle()
+  return { host, unmount: () => act(async () => root.unmount()) }
+}
+const text = () => document.body.textContent ?? ''
+const buttons = () => Array.from(document.body.querySelectorAll('button'))
+const button = (label: string) => buttons().find(b => b.textContent?.trim() === label)
+const click = (b: Element | undefined) => act(async () => { (b as HTMLElement).click() })
+
+const session = (over: Partial<CloudSession> = {}): CloudSession => ({
+  id: 's1', kind: 'start', state: 'active', harness: 'claude', repo: 'acme/app', branch: 'main', model: null,
+  createdAt: 1, updatedAt: 1, position: null, reason: null, portable: true, ...over,
+} as CloudSession)
+const nuvem = { pool: 2, poolUsed: 1, perPerson: 2, mine: 1, queued: 0, accepting: true, slotsTotal: 2, slotsUsed: 1 }
+function usage(over: object) { return { used: 1, limit: 2, perPerson: 2, mine: 1, accepting: true, limitReason: null as 'plan' | 'unpaid' | null, ...over } }
+const data = (over: Partial<CloudData> = {}): CloudData => ({
+  nuvem, usage: usage({}), sessions: [], machines: [], ...over,
+} as CloudData)
+const calls: string[] = []
+function client(d: CloudData, keys: VaultName[] = []): CloudRunnerClient {
+  const ok = async () => ({ ok: true as const, value: undefined })
+  const gap = async () => ({ ok: false as const, error: 'not_available' as const })
+  return {
+    load: async () => d, listKeys: async () => ({ ok: true, value: keys }), listRepos: gap,
+    create: async input => { calls.push(`create ${JSON.stringify(input)}`); return { ok: true, value: session() } },
+    resume: async id => { calls.push(`resume ${id}`); return ok() }, cancel: ok, suspend: ok, remove: ok, takeOut: gap, sendToCloud: gap,
+  }
+}
+const view = (d: CloudData, id?: string, lang: CRLang = 'pt') => mount(createElement(View, { lang, id, client: client(d), onOpen: () => {}, onNavigate: () => {} }))
+
+const listStates: Array<[string, CloudData, string]> = [
+  ['queue full', data({ nuvem: { ...nuvem, poolUsed: 2, queued: 1 }, sessions: [session({ state: 'queued', position: 1 })] }), crt('queueFull', 'pt', { position: 1 })],
+  ['cap', data({ nuvem: { ...nuvem, pool: 6, poolUsed: 2, mine: 2 }, sessions: [session({ id: 'q', state: 'queued', position: 1 }), session()] }), crt('atCap', 'pt', { count: 2, pool: 6, rest: 4 })],
+  ['beta full', data({ sessions: [session({ state: 'queued', position: 1 })] }), crt('betaFull', 'pt')],
+  ['resume queue', data({ nuvem: { ...nuvem, poolUsed: 2 }, sessions: [session({ kind: 'resume', state: 'queued', position: 2 })] }), crt('resumeQueue', 'pt', { position: 2 })],
+  ['paused', data({ usage: usage({ accepting: false }) }), crt('pausedList', 'pt')],
+  ['downgrade', data({ nuvem: null, usage: usage({ limit: 0, limitReason: 'plan' }), sessions: [session({ state: 'suspended' })] }), crt('downgrade', 'pt')],
+  // (RN.12 r2) The server's real answer for an unpaid plan: limit 0 AND limitReason 'unpaid', no Nuvem in the directory.
+  ['payment', data({ nuvem: null, usage: usage({ limit: 0, perPerson: 0, used: 0, mine: 0, limitReason: 'unpaid' }) }), crt('noPayment', 'pt')],
+  ['payment with saved sessions is not a downgrade', data({ nuvem: null, usage: usage({ limit: 0, limitReason: 'unpaid' }), sessions: [session({ state: 'suspended' })] }), crt('noPayment', 'pt')],
+  ['a Nuvem that could not be read', data({ nuvem: null }), crt('readFailed', 'pt')],
+  ['a list that could not be read', data({ listFailed: true }), crt('listFailed', 'pt')],
+]
+for (const [name, d, sentence] of listStates) test(`list state: ${name}`, async () => {
+  const m = await view(d)
+  try { expect(text()).toContain(sentence) } finally { await m.unmount() }
+})
+
+test('a queue entry that expired says so and can be asked again', async () => {
+  const m = await view(data({ sessions: [session({ state: 'canceled', reason: 'queue_timeout' })] }))
+  try {
+    expect(document.querySelector('[data-session-row="expired"]')).not.toBeNull()
+    expect(button(crt('requestAgain', 'pt'))).toBeDefined()
+  } finally { await m.unmount() }
+})
+
+test('paused: a suspended session cannot be resumed but can be taken out', async () => {
+  const m = await view(data({ usage: usage({ accepting: false }), sessions: [session({ state: 'suspended' })] }))
+  try {
+    expect((button(crt('resume', 'pt')) as HTMLButtonElement).disabled).toBe(true)
+    expect((button(crt('takeTo', 'pt')) as HTMLButtonElement).disabled).toBe(false)
+  } finally { await m.unmount() }
+})
+
+for (const lang of ['pt', 'en'] as const) {
+  test(`detail: suspended, suspended with lost processes, lost twice (${lang})`, async () => {
+    const plain = await view(data({ sessions: [session({ state: 'suspended', reason: 'idle' })] }), 's1', lang)
+    expect(text()).toContain(crt('suspendedIdle', lang))
+    expect(button(crt('delete', lang))).toBeDefined()
+    await click(button(crt('resume', lang))); await settle()
+    expect(calls).toContain('resume s1')
+    await plain.unmount()
+    const bg = await view(data({ sessions: [session({ state: 'suspended', lostProcesses: [{ command: 'bun dev', note: 'port 3000' }] })] }), 's1', lang)
+    expect(text()).toContain(crt('suspendedBg', lang))
+    expect(document.querySelector('[data-lost-processes]')?.textContent).toContain('bun dev')
+    await bg.unmount()
+    const twice = await view(data({ sessions: [session({ state: 'suspended', reason: 'lease_expired' })] }), 's1', lang)
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(crt('lost2', lang))
+    expect(buttons().filter(b => b.textContent?.trim() === crt('takeTo', lang))).toHaveLength(1)
+    await twice.unmount()
+  })
+
+  test(`take to: Claude picks a machine, Gemini is refused in words (${lang})`, async () => {
+    const machines = [{ id: 'm1', name: 'Laptop', approved: true }, { id: 'm2', name: 'Old', approved: false }]
+    const taken: string[] = []
+    const props = { lang, machines, onClose: () => {}, onTake: (id: string) => { taken.push(id) } }
+    const a = await mount(createElement(Dialogs.TakeoutDialog, { ...props, sessions: [session({ state: 'suspended' }), session({ id: 's2', state: 'suspended' })] }))
+    expect(text()).toContain(crt('takeAllTitle', lang, { count: 2 }))
+    expect(buttons().find(b => b.textContent?.includes('Old'))!.disabled).toBe(true)
+    await click(button(crt('takeAllConfirm', lang, { count: 2, name: 'Laptop' })))
+    expect(taken).toEqual(['m1'])
+    await a.unmount()
+    const b = await mount(createElement(Dialogs.TakeoutDialog, { ...props, sessions: [session({ harness: 'gemini' })] }))
+    expect(text()).toContain(crt('notVerified', lang))
+    expect(text()).toContain(crt('notVerifiedTag', lang))
+    expect(buttons().some(x => x.textContent?.includes(crt('takeConfirm', lang, { name: 'Laptop' })))).toBe(false)
+    await b.unmount()
+  })
+
+  test(`send to the Cloud: the consent sentence always shows and a subscription needs a model key (${lang})`, async () => {
+    const sent: Array<string | null> = []
+    const m = await mount(createElement(Dialogs.SendToCloudDialog, {
+      lang, needsKey: true, onClose: () => {}, onSend: k => { sent.push(k) },
+      keys: [{ id: 'k1', place: 'ws', name: 'Anthropic', ref: 'vault://anthropic', kind: 'model-api' }] as VaultName[],
+    }))
+    expect(document.querySelector('[data-consent-phrase]')?.textContent).toContain(crt('phrase', lang))
+    expect((button(crt('sendConfirm', lang)) as HTMLButtonElement).disabled).toBe(true)
+    const select = document.querySelector('select')!
+    await act(async () => { select.value = 'k1'; select.dispatchEvent(new Event('change', { bubbles: true })) })
+    await click(button(crt('sendConfirm', lang)))
+    expect(sent).toEqual(['k1'])
+    await m.unmount()
+  })
+
+  test(`delete says it cannot be undone and offers to take the session first (${lang})`, async () => {
+    const m = await mount(createElement(Dialogs.DeleteSessionDialog, { lang, session: session(), onClose: () => {}, onTake: () => {}, onDelete: () => {} }))
+    expect(text()).toContain(crt('deleteWarn', lang))
+    expect(button(crt('takeTo', lang))).toBeDefined()
+    await m.unmount()
+  })
+
+  test(`harnesses and modes: Gemini on, Codex struck, Copilot absent, no bypass (${lang})`, async () => {
+    function Harness() {
+      const cloud = Run.useCloudRunOn(lang, true, fixed)
+      return createElement(Run.CloudRunFields, { lang, cloud })
+    }
+    const fixed = client(data())
+    const m = await mount(createElement(Harness))
+    const h = (id: string) => document.querySelector<HTMLButtonElement>(`[data-harness="${id}"]`)
+    expect(h('claude')!.disabled).toBe(false)
+    expect(h('gemini')!.disabled).toBe(false)
+    expect(h('codex')!.disabled).toBe(true)
+    expect(h('codex')!.style.textDecoration).toBe('line-through')
+    expect(h('copilot')).toBeNull()
+    expect(text()).not.toContain('Copilot')
+    expect(text()).not.toMatch(/bypass|sem perguntas|no questions/i)
+    expect(text()).toContain(crt('modeHint', lang))
+    await m.unmount()
+  })
+
+  test(`a generic key requires "which process or MCP" (${lang})`, async () => {
+    const keys = [
+      { id: 'm', place: 'ws', name: 'Anthropic', ref: 'vault://anthropic', kind: 'model-api' },
+      { id: 'g', place: 'ws', name: 'Stripe', ref: 'vault://stripe', kind: 'generic' },
+    ] as VaultName[]
+    const open = (target: string) => mount(createElement(Pickers.KeysDialog, { lang, keys, chosen: ['m', 'g'], target, onToggle: () => {}, onTarget: () => {}, onBack: () => {}, onConfirm: () => {} }))
+    const empty = await open('  ')
+    expect(document.querySelector('input[aria-required="true"]')).not.toBeNull()
+    expect((button(crt('grantAndRun', lang)) as HTMLButtonElement).disabled).toBe(true)
+    expect(text()).toContain(crt('whichProcessHint', lang))
+    expect(document.querySelector('[data-model-key-note]')?.textContent).toBe(crt('keysHint', lang))
+    await empty.unmount()
+    const filled = await open('stripe-mcp')
+    expect((button(crt('grantAndRun', lang)) as HTMLButtonElement).disabled).toBe(false)
+    await filled.unmount()
+  })
+}
+
+test('the mode the Cloud receives is never above Accept edits', async () => {
+  let cloud: import('./RunOnCloud').CloudRunOn | undefined
+  const fixed = client(data())
+  function Probe() { cloud = Run.useCloudRunOn('pt', true, fixed); return null }
+  const m = await mount(createElement(Probe))
+  await act(async () => cloud!.setMode('no-questions'))
+  expect(cloud!.mode).not.toBe('no-questions')
+  await m.unmount()
+})
+
+// The runner answers for real here: an ungated aside would draw the slot bars, so "nothing" means the gate held.
+for (const launched of [false, true]) test(`the gated aside block with a Cloud that answers, launched=${launched}`, async () => {
+  setCloudLaunchedForTests(launched)
+  const before = globalThis.fetch
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = String(input)
+    if (url.endsWith('/v1/runner/usage')) return Response.json(usage({}))
+    if (url.endsWith('/v1/runner/sessions')) return Response.json({ sessions: [] })
+    return Response.json(url.endsWith('/v1/me/runners') ? { runners: [] } : null)
+  }) as unknown as typeof fetch
+  try {
+    const m = await mount(createElement(Gated.CloudAsideBlock, { lang: 'pt' }))
+    await settle()
+    expect(document.querySelector('[data-cloud-slots]') !== null).toBe(launched)
+    if (!launched) expect(m.host.innerHTML).toBe('')
+    await m.unmount()
+  } finally { globalThis.fetch = before }
+})
+
+test('flag on: the aside shows the slots', async () => {
+  const m = await mount(createElement(Aside, { lang: 'pt', client: client(data()) }))
+  expect(document.querySelector('[data-cloud-slots="ok"]')?.textContent).toContain('1 / 2')
+  await m.unmount()
+})
+
+test('a read that failed is never "payment pending", offers retry and reads again', async () => {
+  let reads = 0
+  const m = await mount(createElement(View, { lang: 'pt', onOpen: () => {}, onNavigate: () => {}, client: { ...client(data()), load: async () => (reads++ ? data() : data({ nuvem: null })) } }))
+  try {
+    expect(text()).not.toContain(crt('noPayment', 'pt'))
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(crt('readFailed', 'pt'))
+    await click(button(crt('retry', 'pt'))); await settle()
+    expect(text()).not.toContain(crt('readFailed', 'pt'))
+  } finally { await m.unmount() }
+})
+
+test('the HTTP client reads once per screen load, and a failed read says so', async () => {
+  const asked: string[] = []
+  const lib = await import('../../lib/cloudRunner')
+  const http = lib.httpCloudRunner(async input => {
+    asked.push(String(input))
+    if (String(input).endsWith('/v1/runner/sessions')) return Response.json({ sessions: [session({ state: 'suspended', reason: 'owner' }), session({ id: 's2', state: 'queued', position: 1 })] })
+    if (String(input).endsWith('/v1/runner/usage')) return Response.json(usage({}))
+    return new Response('{}', { status: 500 })
+  })
+  const d = (await http.load())!
+  expect(asked).toHaveLength(3)
+  expect(d.sessions[0]!.reason).toBe('owner')
+  expect(lib.cloudState(d)).toBe('error')
+})
+
+test('a session list that cannot be read is marked so, never as an empty list', async () => {
+  const lib = await import('../../lib/cloudRunner')
+  const d = (await lib.httpCloudRunner(async input => String(input).endsWith('/v1/runner/usage')
+    ? Response.json(usage({}))
+    : new Response('{}', { status: 500 })).load())!
+  expect(d.listFailed).toBe(true)
+  expect(d.sessions).toEqual([])
+})
+
+test('the Vault: not served and a failed read are said as they are, never "no keys"', async () => {
+  const lib = await import('../../lib/cloudRunner')
+  for (const [status, key] of [[404, 'keysNotHere'], [500, 'keysFailed']] as const) {
+    const r = await lib.httpCloudRunner(async () => new Response('{}', { status })).listKeys()
+    expect(r.ok ? 'ok' : lib.keysProblemKey(r.error)).toBe(key)
+    const m = await mount(createElement(Pickers.KeysDialog, { lang: 'pt', keys: [], keysProblem: key, chosen: [], target: '', onToggle: () => {}, onTarget: () => {}, onBack: () => {}, onConfirm: () => {} }))
+    expect(text()).toContain(crt(key, 'pt'))
+    expect(text()).not.toContain(crt('noKeys', 'pt'))
+    await m.unmount()
+    const send = await mount(createElement(Dialogs.SendToCloudDialog, { lang: 'pt', needsKey: true, keys: [], keysProblem: key, onClose: () => {}, onSend: () => {} }))
+    expect(text()).toContain(crt(key, 'pt'))
+    expect(text()).not.toContain(crt('noKeys', 'pt'))
+    await send.unmount()
+  }
+})
+
+for (const [reason, key] of [['idle', 'suspendedIdle'], ['owner', 'suspendedOwner'], ['queue_timeout', 'suspendedExpired'], ['canceled_by_owner', 'suspendedCanceled'], ['suspend_timeout', 'suspendedLate'], [null, 'suspendedOther']] as const) {
+  test(`suspended says why: ${reason}`, async () => {
+    const m = await view(data({ sessions: [session({ state: 'suspended', reason })] }), 's1')
+    try {
+      expect(text()).toContain(crt(key, 'pt'))
+      if (reason !== 'idle') expect(text()).not.toContain(crt('suspendedIdle', 'pt'))
+    } finally { await m.unmount() }
+  })
+}
+
+for (const lang of ['pt', 'en'] as const) for (const [state, reason, chip, body] of [['failed', 'start_failed', 'failedOpenChip', 'failedOpen'], ['canceled', 'canceled_by_owner', 'canceledChip', 'canceledBody']] as const) {
+  test(`${state} is explained in ${lang} and can be deleted, from the list and the detail`, async () => {
+    const d = data({ sessions: [session({ state, reason })] })
+    const list = await view(d, undefined, lang)
+    expect(document.querySelector(`[data-session-row="${state}"]`)?.textContent).toContain(crt(chip, lang))
+    await click(button(crt('delete', lang))); await settle()
+    expect(text()).toContain(crt('deleteWarn', lang))
+    expect(button(crt('takeTo', lang))).toBeUndefined()
+    await list.unmount()
+    const detail = await view(d, 's1', lang)
+    expect(text()).toContain(crt(body, lang))
+    expect(button(crt('delete', lang))).toBeDefined()
+    await detail.unmount()
+  })
+}
+
+const machines = [{ id: 'm1', name: 'Laptop', approved: true }]
+function takeClient(d: CloudData, taken: string[][]): CloudRunnerClient {
+  return { ...client(d), takeOut: async ids => { taken.push(ids); return { ok: false, error: 'not_available' } } }
+}
+
+test('"Take to one of my computers" on a queued resume takes THAT session, and only it', async () => {
+  const taken: string[][] = []
+  const d = data({ nuvem: { ...nuvem, poolUsed: 2 }, machines, sessions: [session({ id: 'other', state: 'suspended' }), session({ id: 'waiting', kind: 'resume', state: 'queued', position: 1 })] })
+  const m = await mount(createElement(View, { lang: 'pt', client: takeClient(d, taken), onOpen: () => {}, onNavigate: () => {} }))
+  try {
+    await click(button(crt('takeToMine', 'pt'))); await settle()
+    await click(button(crt('takeConfirm', 'pt', { name: 'Laptop' }))); await settle()
+    expect(taken).toEqual([['waiting']])
+    expect(text()).toContain(crt('notAvailable', 'pt'))
+  } finally { await m.unmount() }
+})
+
+test('"Take all…" with only a running session says why and lets it be suspended', async () => {
+  const d = data({ nuvem: null, usage: usage({ limit: 0, limitReason: 'plan' }), machines, sessions: [session({ id: 'run' })] })
+  calls.length = 0
+  const suspended: string[] = []
+  const m = await mount(createElement(View, { lang: 'pt', client: { ...client(d), suspend: async id => { suspended.push(id); return { ok: true, value: undefined } } }, onOpen: () => {}, onNavigate: () => {} }))
+  try {
+    await click(button(crt('takeAll', 'pt'))); await settle()
+    expect(text()).toContain(crt('leftRunning', 'pt', { name: 'app' }))
+    expect(text()).toContain(crt('runningTag', 'pt'))
+    expect(text()).not.toContain(crt('notVerifiedTag', 'pt'))
+    await click(button(crt('suspendNamed', 'pt', { name: 'app' }))); await settle()
+    expect(suspended).toEqual(['run'])
+  } finally { await m.unmount() }
+})
+
+test('"Take all…" takes the Claude ones and names the Gemini one it leaves', async () => {
+  const taken: string[][] = []
+  const d = data({ nuvem: null, usage: usage({ limit: 0, limitReason: 'plan' }), machines, sessions: [
+    session({ id: 'c1', state: 'suspended' }), session({ id: 'g1', state: 'suspended', harness: 'gemini', repo: 'acme/gem' }), session({ id: 'r1', repo: 'acme/run' }),
+  ] })
+  const m = await mount(createElement(View, { lang: 'pt', client: takeClient(d, taken), onOpen: () => {}, onNavigate: () => {} }))
+  try {
+    await click(button(crt('takeAll', 'pt'))); await settle()
+    expect(text()).toContain(crt('leftNotVerified', 'pt', { name: 'gem' }))
+    expect(text()).toContain(crt('leftRunning', 'pt', { name: 'run' }))
+    await click(button(crt('takeConfirm', 'pt', { name: 'Laptop' }))); await settle()
+    expect(taken).toEqual([['c1']])
+  } finally { await m.unmount() }
+})
+
+test('what an action answered scrolls itself into view', async () => {
+  const seen: string[] = []
+  const before = HTMLElement.prototype.scrollIntoView
+  HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) { seen.push(this.textContent ?? '') }
+  try {
+    const m = await mount(createElement(Dialogs.TakeoutDialog, { lang: 'pt', sessions: [session({ state: 'suspended' })], machines, result: 'notAvailable', onClose: () => {}, onTake: () => {} }))
+    expect(seen).toContain(crt('notAvailable', 'pt'))
+    await m.unmount()
+  } finally { HTMLElement.prototype.scrollIntoView = before }
+})
+
+test('Mode and "which process or MCP" reach create', async () => {
+  let cloud: import('./RunOnCloud').CloudRunOn | undefined
+  const fixed = client(data(), [
+    { id: 'm', place: 'ws', name: 'Anthropic', ref: 'vault://anthropic', kind: 'model-api' },
+    { id: 'g', place: 'ws', name: 'Stripe', ref: 'vault://stripe', kind: 'generic' },
+  ] as VaultName[])
+  calls.length = 0
+  function Probe() { cloud = Run.useCloudRunOn('pt', true, fixed); return null }
+  const m = await mount(createElement(Probe))
+  await act(async () => { cloud!.setMode('plan'); cloud!.toggleKey('m'); cloud!.toggleKey('g'); cloud!.setTarget(' stripe-mcp ') })
+  await act(async () => { await cloud!.submit() })
+  expect(calls[0]).toContain('"mode":"plan"')
+  expect(calls[0]).toContain('"keyTarget":"stripe-mcp"')
+  await m.unmount()
+})

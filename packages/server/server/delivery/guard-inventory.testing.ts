@@ -200,8 +200,12 @@ export interface ReachInventory { base: string; writers: Record<string, string[]
  * arquivos de harness) e helpers de rede por CONNECT; sem alcance a tasks.json/deliveries.json.
  * (2.274.0 junction, t-e1dea7cd6f / s-1ee7fe27f4.) Exactly 25 items, all under `server/remote-runner/`: 6 writers
  * (`checkpoint-io` x2, `exec`, `harness-files`, `lease`, `main`), 9 module capabilities, 10 helpers, no book reach.
+ *
+ * RN.12 telas — admissão decidida pelo líder 760838d5a3 em 30/12: `cloud.open(...)` em RunOnCloud.tsx é estado de diálogo
+ * da UI (falso positivo do detector de `.open(`); helpers só importam esse módulo; sem fs, sem alcance a
+ * tasks.json/deliveries.json. Exactly 11 items: 6 writers in `RunOnCloud.tsx` and 5 helpers, no module, no reach.
  */
-export const R3_INVENTORY_DIGEST = 'cb657886d8e55e4142aed30953e51cdd77adf59eeb61815201394bea3b1aa114'
+export const R3_INVENTORY_DIGEST = 'e5ba0ced50c823f8dff868b9bcc3e3aaeeff15798c8d6a7f709444e4e56bd378'
 export function r3Inventory(): ReachInventory {
   const text = readFileSync(join(import.meta.dir, 'guard-inventory-r3.fixture.json'), 'utf8')
   if (digest(text) !== R3_INVENTORY_DIGEST) throw new Error('Historical guard inventory changed: the S2a r3 ceiling is pinned; a writer or a book reference may disappear, never be added')
@@ -262,6 +266,6 @@ export function helperInventory(sources: Readonly<Record<string, string>>, base 
 /** r5 pins existing helper reuse independently; new importers must never be added to this ceiling (one admission: VOICE TRANSCRIPTION, above). */
 export function helperCeiling(): Record<string, string[]> {
   const text = readFileSync(join(import.meta.dir, 'guard-helpers.fixture.json'), 'utf8')
-  if (digest(text) !== '6894a9326fd77edd665f821da5c5efa816f1ae9ee783554106c70a0963bfc9c3') throw new Error('Historical raw-writer helper inventory changed: shrink only')
+  if (digest(text) !== '8071860626b488c4c531bc2843524797ca791cc248f41c2c77195ffe57d7d4ca') throw new Error('Historical raw-writer helper inventory changed: shrink only')
   return JSON.parse(text)
 }

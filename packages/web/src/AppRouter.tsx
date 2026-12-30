@@ -7,6 +7,7 @@ import { CenteredLoader } from './components/CenteredLoader'
 import { bootReleased, useBootHold } from './lib/bootSplash'
 import { gated, hostRoutes, hostSettingsRoutes, routerProps } from './components/CloudSlotParts'
 
+const CloudSessionsPage = lazy(() => import('./pages/CloudSessionsPage'))
 const HomePage = lazy(() => import('./pages/HomePage'))
 const StartPage = lazy(() => import('./pages/HomePage').then(m => ({ default: m.StartPage })))
 const UsageNowPage = lazy(() => import('./pages/usage/UsageNowPage'))
@@ -130,6 +131,9 @@ export default function AppRouter() {
           <Route path="benchmark/como-funciona" element={<Suspense fallback={<PageFallback />}><BenchmarkHowItWorksPage /></Suspense>} />
           <Route path="export" element={<Suspense fallback={<PageFallback />}><ExportPage /></Suspense>} />
           {hostRoutes()}
+          {/* RN.12: the Cloud's sessions exist only once the Cloud is announced. */}
+          {cloudLaunched() && <Route path="cloud-sessions" element={<Suspense fallback={<PageFallback />}><CloudSessionsPage /></Suspense>} />}
+          {cloudLaunched() && <Route path="cloud-sessions/:id" element={<Suspense fallback={<PageFallback />}><CloudSessionsPage /></Suspense>} />}
           {/* An engine surface announced for the `rail` placement, mounted as a page (engine-api 1.18). */}
           <Route path="x/:surfaceId" element={<Suspense fallback={<PageFallback />}><EngineSurfacePageRoute /></Suspense>} />
           <Route path="settings" element={<Suspense fallback={<PageFallback />}><SettingsPage /></Suspense>}>

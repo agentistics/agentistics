@@ -26,6 +26,10 @@ import { canSwitch } from '../../lib/accountSwitch'
 import { SessionFiling } from '../tasks/SessionFiling'
 import { StopSessionConfirm } from '../tasks/StopSessionConfirm'
 import { boardCopy } from '../tasks/copy'
+import { cloudLaunched } from '../../lib/cloudLaunch'
+import { CLOUD_HARNESSES } from '../../lib/cloudRunner'
+import { crt } from '../../lib/cloudRunnerText'
+import { SendToCloud } from '../cloudRunner/SendToCloud'
 import type { FleetActionId, FleetRow, FleetVerb } from '../../lib/fleet'
 import { withReopening } from '../../lib/reopeningStore'
 import { pushNotification } from '../../lib/notifications'
@@ -138,6 +142,7 @@ export function SessionActions({
   const inputRef = useRef<HTMLInputElement>(null)
   // CONTA.TROCA: asked only while the menu is open, so a list of rows costs nothing.
   const [switching, setSwitching] = useState(false)
+  const [sending, setSending] = useState(false)
   const [switchInfo] = useSwitchInfo(open || inline || switching ? row.id : undefined, lang)
 
   // A different row is a different set of answers: an in-flight rename must not carry across.
@@ -244,6 +249,18 @@ export function SessionActions({
                     {pt ? 'Trocar conta' : 'Switch account'}
                   </button>
   ) : null
+  // RN.12: a local Claude or Gemini session can be handed to the Cloud. Nothing at all before the launch.
+  const sendItem = cloudLaunched() && (CLOUD_HARNESSES as readonly string[]).includes(row.harness) && !row.id.startsWith('closed:') ? (
+    <button data-agx-write type="button" data-send-to-cloud-item onClick={() => { setOpen(false); setSending(true) }}
+      style={{
+        display: 'flex', alignItems: 'center', width: '100%', textAlign: 'left', padding: '8px 10px', borderRadius: 8,
+        ...(inline ? { minHeight: 44 } : {}),
+        border: 'none', background: 'transparent', color: 'var(--text-primary)', cursor: 'pointer',
+        fontFamily: 'inherit', fontSize: inline ? 14 : 12.5,
+      }}>
+      {crt('sendTitle', lang)}
+    </button>
+  ) : null
   useEscapeOwner(asking !== null, () => { setAsking(null); setDraft('') })
   return (
     <div style={inline ? { display: 'flex', flexDirection: 'column' } : { position: 'relative', flexShrink: 0 }}>
@@ -279,6 +296,8 @@ export function SessionActions({
         <AccountSwitchDialog open={switching} sessionId={row.id} info={switchInfo} lang={lang} fromLimit={!!switchInfo.limit}
           onClose={() => setSwitching(false)} onSwitched={id => onOpened?.(id)} />
       )}
+
+      {sending && <SendToCloud lang={lang} sessionId={row.id} onClose={() => setSending(false)} />}
 
       {shown && (
         <>
@@ -433,6 +452,7 @@ export function SessionActions({
                 {verbs.map(v => (
                   <Fragment key={v.action}>
                   {v.action === 'kill' && switchItem}
+                  {v.action === 'kill' && sendItem}
                   <button data-agx-write
                     onClick={() => pick(v)}
                     disabled={!v.enabled}
@@ -467,6 +487,7 @@ export function SessionActions({
                   </Fragment>
                 ))}
                 {!verbs.some(v => v.action === 'kill') && switchItem}
+                {!verbs.some(v => v.action === 'kill') && sendItem}
                 {/* Attaching hands over a real terminal, which a browser tab does not have. The
                     command is offered instead of a button that cannot work. A native session has
                     no terminal at all (`attachCommand` is empty), so the block is left out. */}
