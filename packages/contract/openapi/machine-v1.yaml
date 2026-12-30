@@ -41,7 +41,7 @@
 openapi: 3.1.0
 info:
   title: Agentistics machine contract
-  version: 1.26.0
+  version: 1.27.0
   description: |
     Machine ↔ Agentistics Cloud. All paths are relative to the Cloud's public URL (the `cloudUrl`
     the machine was paired against). A DPoP proof's `htu` is that public URL plus the path, without
@@ -53,7 +53,7 @@ info:
   license:
     name: Same licence as the public agentistics repository
 x-agentistics-constants:
-  contractVersion: 1.26.0
+  contractVersion: 1.27.0
   # 1.21 (06-machine-audit.md 0.1.0): what only the machine knows, for the organization's Audit — a shared key it
   # refused itself. Ids only: never a value, a key name or reference, or anything of the personal vault. A batch holds
   # at most `maxBatch` events and `maxBodyBytes` bytes of uncompressed JSON; at most one batch per `minIntervalS`; one
@@ -553,6 +553,45 @@ components:
           properties:
             minIntervalS: { type: integer }
             maxBatch: { type: integer }
+    RunIntentRequest:
+      description: |
+        (1.27) "Rodar em": the machine hands a session to one of the person's machines or to the Nuvem. Two closed forms, told
+        apart by `target`. Device form: no `target`, a `machineId` of the same owner. Cloud form: `target: cloud`, no `machineId`.
+        `pc` is the sealed handoff (base64url, opaque to the Cloud, never logged, never in the Audit).
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [intentId, machineId, harness, pc]
+          properties:
+            intentId: { $ref: '#/components/schemas/RunIntentId' }
+            machineId: { type: string, pattern: '^[A-Za-z0-9_.:-]{1,128}$' }
+            harness: { type: string, enum: [claude, codex, gemini, opencode, copilot, antigravity, kimi, hermes] }
+            mode: { $ref: '#/components/schemas/RunIntentMode' }
+            pc: { $ref: '#/components/schemas/RunIntentPc' }
+        - type: object
+          additionalProperties: false
+          required: [intentId, target, harness, pc]
+          properties:
+            intentId: { $ref: '#/components/schemas/RunIntentId' }
+            target: { const: cloud }
+            harness: { type: string, enum: [claude, gemini, copilot] }
+            mode: { $ref: '#/components/schemas/RunIntentMode' }
+            pc: { $ref: '#/components/schemas/RunIntentPc' }
+            repo: { $ref: '#/components/schemas/RunIntentText' }
+            branch: { $ref: '#/components/schemas/RunIntentText' }
+            model: { $ref: '#/components/schemas/RunIntentText' }
+            grantIds: { type: array, maxItems: 32, items: { type: string, pattern: '^[A-Za-z0-9_-]{1,128}$' } }
+    RunIntentId: { type: string, pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$', description: "a random UUID v4 the machine makes; repeating one is 409 (live, used, expired or another person's)" }
+    RunIntentMode: { type: string, enum: [plan, ask, accept-edits, bypass], description: absent = ask }
+    RunIntentPc: { type: string, pattern: '^[A-Za-z0-9_-]+$', maxLength: 1024 }
+    RunIntentText: { type: string, pattern: '^[^\x00-\x1f]+$', maxLength: 512 }
+    RunIntentCreated:
+      type: object
+      additionalProperties: false
+      required: [intentId, exp]
+      properties:
+        intentId: { $ref: '#/components/schemas/RunIntentId' }
+        exp: { $ref: '#/components/schemas/Iso' }
     VaultNames:
       type: object
       additionalProperties: false
@@ -3224,6 +3263,48 @@ paths:
         '503':
           description: vault_unavailable.
           content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+
+  /v1/machine/run-intents:
+    post:
+      operationId: createRunIntent
+      summary: '(1.27) Hand a session to another machine of the same person, or to the Nuvem ("Rodar em").'
+      description: |
+        The workspace, the machine and the person come from the pairing. Creates an intent that lives 10 minutes (`exp`);
+        the person's browser claims it with step-up (the browser side is the Cloud's own surface, not this contract). At most
+        20 live intents per person: past that, 429 `too_many_intents`. Order of checks: auth, rate limit, body, target.
+        The Cloud form needs the Cloud runner: where it is not served, 404 `cloud_unavailable`. The device form needs a
+        machine of the same owner that is not revoked: otherwise 404 `unknown_machine`. A repeated `intentId` (another person's, already used, or expired) is 409
+        `intent_exists`. A body that is not JSON: 415 `json_required`, over the size cap 413 `body_too_large`, unparsable 400 `invalid_json`.
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RunIntentRequest' }
+      responses:
+        '201':
+          description: The intent exists until `exp`.
+          content: { application/json: { schema: { $ref: '#/components/schemas/RunIntentCreated' } } }
+        '400':
+          description: '`invalid_json` (not a JSON object), or `invalid_body`: not one of the two closed forms, or a value outside its pattern. Checked before the target: the Cloud form with a bad body is 400 even where no runner is served.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '404':
+          description: '`unknown_machine` (device form: not a machine of this owner, or revoked) or `cloud_unavailable` (Cloud form: no runner served).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '409':
+          description: '`intent_exists`: this `intentId` is not usable: it is already used (live or expired) or belongs to another person. The answer does not say which.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '413':
+          description: body_too_large.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '415':
+          description: json_required.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429':
+          description: '`too_many_intents` (20 live intents), or `rate_limited` (with `retryAfterSec` and `Retry-After`).'
+          content: { application/json: { schema: { oneOf: [{ $ref: '#/components/schemas/Error' }, { $ref: '#/components/schemas/RateLimited' }] } } }
 
   /v1/machine/metrics:
     post:
