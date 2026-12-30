@@ -37,7 +37,7 @@ export const isProxyMethod = (m: string): m is ProxyMethod => (PROXY_METHODS as 
 
 /**
  * Who is on the other end of one request: the socket reader of the vault and the browser (`identifyCaller`),
- * handed the sessions the server knows about. Read only when a proxied write asks (`CloudRouteEnv.caller`).
+ * handed the sessions the server knows about. Read only when a `/api/cloud` write asks (`CloudRouteEnv.caller`).
  * Reader and list are handed in: this module stays pure and imports no store (delivery/doors.lint.test.ts).
  */
 export function socketCaller(
@@ -56,7 +56,7 @@ export function socketCaller(
 export interface ProxyCallerRefusal { code: 'session_cannot_write' | 'caller_unidentified'; sentence: string; why?: string }
 
 /**
- * A-1: may a WRITE (anything but GET) be repeated at the Cloud as the machine's owner? The CSRF rules only
+ * A-1: may a WRITE (anything but GET under `/api/cloud`) be made as the machine's owner? The CSRF rules only
  * stop another site's page — a session with a terminal forges `Origin` with one `curl` — so the SOCKET says who
  * is calling (`identifyCaller`, the vault's and the browser's reader). `null` = proceed. A session and a caller
  * that cannot be identified are refused, and so is a missing verdict (identification failed). The one

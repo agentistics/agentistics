@@ -913,6 +913,9 @@ that is not a `GET` also asks the socket who is calling (`identifyCaller`, the b
 agent session is refused with 403, and so is a caller that cannot be identified. Reads are not asked. This
 stops an agent's accident; it does not protect against a hostile process already running as the same user.
 
+The same rule covers every non-`GET` route of `/api/cloud` itself (sign-in, sign-out, consent, backup
+destination, "accept sessions from afar", Run on, the key words and the openers), not only the proxy.
+
 Declared limits:
 
 - A deliberate escape is not seen: a process that drops the session's identity and detaches from its tree

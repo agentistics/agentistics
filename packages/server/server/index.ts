@@ -1440,7 +1440,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
       try {
         const [{ handleCloudRoute }, { cloudRouteDeps }, { socketCaller }, { processSessionHub }, { identifyCaller }] = await Promise.all([import('./cloud-routes'), import('./backup-routes'), import('./cloud/proxy'), import('./sessions/session-hub'), import('./browser/browser-caller-proc')])
         const ip = server.requestIP(req)
-        // A-1: WHO is calling, from the SOCKET (the browser's and the vault's reader), for proxied writes.
+        // A-1: WHO is calling, from the SOCKET (the browser's and the vault's reader), for writes.
         const caller = socketCaller(ip, [PORT, WEB_PORT], () => processSessionHub()?.last()?.sessions ?? [], identifyCaller)
         const res = await handleCloudRoute(req, url, { cors: CORS_HEADERS, peer: ip?.address ?? null, origins: { allowlist: ALLOWED_ORIGINS, dev: !SERVE_STATIC }, caller }, await cloudRouteDeps())
         if (res) return res
