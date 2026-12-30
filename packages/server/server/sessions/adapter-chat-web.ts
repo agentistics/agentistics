@@ -22,6 +22,7 @@ import {
   type AdapterChatRow, type AdapterSearchAnswer, type AdapterSourceKind,
 } from './adapter-chat'
 import { anyGrant, scrubDeep } from '../vault/grants'
+import { packHidesHit, redactPackStrings } from '../pack-redact'
 import { finishChatRead, MAX_TURNS } from './chat-web'
 import { acquireChatSlot, onChatStreamsReset, onChatWake, releaseChatSlot } from './chat-stream'
 import { pendingFor } from './pending-prompts'
@@ -215,7 +216,10 @@ export async function searchAdapterChat(
     ...(page.limit !== undefined ? { limit: page.limit } : {}),
     ...(page.offset !== undefined ? { offset: page.offset } : {}),
     ...(page.signal ? { signal: page.signal } : {}),
-    scrub: async v => (anyGrant() ? scrubDeep(id, v) : v),
+    // A snippet is transcript text too: vault scrub, then pack text out. A hit in a turn that hides something is
+    // dropped unless it is in that turn's clean text (`hides`): a snippet is too short to be recognised on its own.
+    scrub: async v => redactPackStrings(anyGrant() ? await scrubDeep(id, v) : v, engine()?.packs, lang),
+    hides: (turn, snippet) => packHidesHit(turn, snippet, engine()?.packs),
     foreign: foreignOf(hub, id, picked.conversationId),
     rewindPending: pendingRewindFor(picked.conversationId, Date.now()) !== null,
   })

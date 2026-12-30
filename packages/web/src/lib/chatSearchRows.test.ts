@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { searchChatTurns } from '@agentistics/core'
-import { chatSearchMenu, chatSearchRow, excerptSegments } from './chatSearchRows'
+import { chatSearchMenu, chatSearchRow, chatSearchShows, excerptSegments } from './chatSearchRows'
 import { findTurnIndex, registerChatSearchTarget, requestChatSearch } from './chatSearchBridge'
 
 // LOCAL instants (no `Z`): "today" is the reader's calendar day, so UTC ones change day by zone.
@@ -88,5 +88,18 @@ describe('chatSearchBridge', () => {
     expect(findTurnIndex(turns, turn)).toBe(0)
     expect(findTurnIndex(turns, { ...turn, at: '2026-10-06T11:00:00Z' })).toBe(-1)
     expect(findTurnIndex(turns, { role: 'user', text: 'nada' })).toBe(-1)
+  })
+})
+
+describe('what a search answer puts on screen', () => {
+  test('a note that comes with hits sits above the list, and never hides it', () => {
+    expect(chatSearchShows({ unavailable: 'x', hits: [1] })).toEqual({ note: 'above', nothing: false, list: true })
+  })
+  test('a note with no hits stands alone: "nothing matched" is not said', () => {
+    expect(chatSearchShows({ unavailable: 'x', hits: [] })).toEqual({ note: 'alone', nothing: false, list: false })
+  })
+  test('without a note', () => {
+    expect(chatSearchShows({ hits: [] })).toEqual({ note: null, nothing: true, list: false })
+    expect(chatSearchShows({ hits: [1] })).toEqual({ note: null, nothing: false, list: true })
   })
 })

@@ -908,6 +908,36 @@ incoming `Authorization`), redirects are refused, request and response sizes and
 and only `Content-Type`, `Cache-Control`, `ETag` and `Retry-After` (plus a forced attachment for a
 download) come back. It does not protect against a process already running as the same user.
 
+## 8d. Capability-pack text stays out of the browser
+
+A pack's text is for the model. `server/pack-redact.ts` replaces it on the server, in two ways: the
+result of a pack tool (`agentistics_x_pack_load`, a `part` included, and `agentistics_x_skill_load`)
+is replaced by name, and any other string carrying a served pack is replaced by content (the canary
+line, plus the loaded engine's `packs.check`). `pack_run` output is a build or check log and follows
+the content rule, like any other tool.
+
+It covers the chat view and its stream, an opened step, subagents, workflows, the conversation search,
+the transcript viewers (Nay's list included), the Nay chat stream, the fleet's chat tail, the row
+titles and search hint taken from a conversation or a protocol, and `/api/data` (session labels, agent
+descriptions, workflow runs). The transcript on disk is not touched. The rule is for what reaches the
+browser: backups and the archive copy raw transcripts as they are.
+
+Limits:
+
+- A build with no engine recognises only the tool's name and the canary line.
+- The Nay chat stream is checked event by event and is not buffered, so text split across deltas may
+  not be recognised. It sends tool names, never tool results.
+- A label a parser or a list already cut short (first prompts, the other viewers' list titles) is
+  checked as cut: a canary or a long enough run past the cut point cannot be seen.
+- An engine search hit is quoted only after its whole turn was read back (tried twice). One that still cannot be
+  read is left out, ordinary text included, so results can be missing; the search says how many could not be checked.
+- The notes on fleet rows and `/api/data` are in English.
+
+It does not cover what is not transcript text: the terminal screen (and the lines and dialogs the fleet
+list takes from it), a file the session wrote, opened from the artifacts panel, and the task board,
+check-in and thread text (a session wrote those on purpose). Session names on the task board that come
+from a transcript are not covered either.
+
 ## Keeping engine code off the public repository
 
 The engine (`agentistics/agentistics-engine`) is the source of truth for the paths in

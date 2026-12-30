@@ -20,6 +20,8 @@ import { aggregateWorkflowAgent } from '../workflow-agent'
 import { parseWorkflowProgress } from '../workflow-progress'
 import { safeReadDir } from '../utils'
 import { readFile } from 'node:fs/promises'
+import { engine as loadedEngine } from '../engine/load'
+import { redactPackStrings } from '../pack-redact'
 import { join } from 'node:path'
 
 /** The shape an id from a client must have before it is allowed to name a file. */
@@ -158,7 +160,7 @@ export async function readSessionWorkflows(
   // Newest first: a live view is read from the top, and the run someone is watching is the last
   // one they launched.
   rows.sort((a, b) => (b.startedAt || '').localeCompare(a.startedAt || ''))
-  return { ok: true, supported: true, rows, anyLive: rows.some(x => x.live) }
+  return { ok: true, supported: true, rows: redactPackStrings(rows, loadedEngine()?.packs, lang), anyLive: rows.some(x => x.live) }
 }
 
 
@@ -226,7 +228,7 @@ export async function readWorkflowAgent(
     .then(t => JSON.parse(t) as unknown)
     .catch(() => null)
   const placed = parseWorkflowProgress(record).byAgent.get(agentId)
-  return {
+  return redactPackStrings<WorkflowAgentDetail>({
     ok: true,
     agentId,
     label: placed?.label ?? agentId,
@@ -238,5 +240,5 @@ export async function readWorkflowAgent(
     commands: agg.commands,
     commandsClipped: agg.commandsClipped,
     pendingIndex: agg.pendingToolIndex,
-  }
+  }, loadedEngine()?.packs, lang)
 }

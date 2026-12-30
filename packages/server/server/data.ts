@@ -9,7 +9,8 @@ import { AGENTISTICS_DATA_DIR, PROJECTS_DIR, SESSION_META_DIR, ARCHIVE_PROJECTS_
 import { archiveMirrorPending, markArchiveMirrorAbsorbed } from './preferences'
 import { writeConsolidated, loadConsolidated } from './consolidate'
 import { shadowIngest } from './journal/shadow'
-import { engineIntegrations, loadEngine } from './engine/load'
+import { engine, engineIntegrations, loadEngine } from './engine/load'
+import { redactPackStrings, redactSessionLabels } from './pack-redact'
 import { planProjectFacts, applyProjectFacts, type ResolvedFacts } from './project-facts'
 import { sessionKey } from './session-merge'
 import { writeWorkflowRuns, loadWorkflowRuns } from './workflow-store'
@@ -952,7 +953,7 @@ export function loadDataSnapshot(): Promise<ApiResponse | null> {
       console.log(`[data] previous snapshot not used (${verdict.reason})`)
       return null
     }
-    return { ...verdict.data, partial: true, partialReason: 'snapshot' as const }
+    return { ...verdict.data, sessions: redactSessionLabels(verdict.data.sessions, engine()?.packs), workflows: redactPackStrings(verdict.data.workflows, engine()?.packs), partial: true, partialReason: 'snapshot' as const }
   })().catch(() => null)
   return _snapshot
 }
@@ -1041,7 +1042,7 @@ async function buildQuickResponse(): Promise<ApiResponse> {
   } catch { /* labels are a nicety here; the full build applies them too */ }
   console.log(`[data] quick first payload: ${sessions.length} sessions, ${projects.length} projects in ${Math.round(performance.now() - t0)} ms`)
   // The native harness hidden (central switch or runtime gate): no reader of /api/data sees its sessions.
-  return withoutHiddenNative({ statsCache, projects, allSessions: [] as [], sessions, healthIssues: [], homeDir: HOME_DIR, harnesses: [...harnessSet], workflows: [], partial: true, partialReason: 'quick' as const }, nativeExperimentalOn())
+  return withoutHiddenNative({ statsCache, projects, allSessions: [] as [], sessions: redactSessionLabels(sessions, engine()?.packs), healthIssues: [], homeDir: HOME_DIR, harnesses: [...harnessSet], workflows: [], partial: true, partialReason: 'quick' as const }, nativeExperimentalOn())
 }
 
 /** Start the quick subset ahead of any request (the server calls this at boot when there is no
@@ -1616,7 +1617,7 @@ async function _buildApiResponseCore(onProgress: ProgressFn, withMirror = false)
     }
     // The native harness hidden (central switch or runtime gate): no reader of /api/data — web, MCP,
     // VS Code, TUI — sees its sessions or its harness entry, even an old record the store still holds.
-    return withoutHiddenNative({ statsCache, projects, allSessions: [] as [], sessions: dedupedSessions, healthIssues, homeDir: HOME_DIR, harnesses: Array.from(harnessSet), workflows, ...(deferredGit.size > 0 ? { deferredRepos: [...deferredGit] } : {}) }, nativeExperimentalOn())
+    return withoutHiddenNative({ statsCache, projects, allSessions: [] as [], sessions: redactSessionLabels(dedupedSessions, engine()?.packs), healthIssues, homeDir: HOME_DIR, harnesses: Array.from(harnessSet), workflows: redactPackStrings(workflows, engine()?.packs), ...(deferredGit.size > 0 ? { deferredRepos: [...deferredGit] } : {}) }, nativeExperimentalOn())
   }
 
   // `withTimeout`, never a bare `Promise.race` against `setTimeout`: the bare form left the 5-minute

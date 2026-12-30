@@ -29,7 +29,7 @@ export function getNayChatProjectDir(): string {
   return path.join(PROJECTS_DIR, encoded)
 }
 
-export async function listNaySessions(): Promise<NaySessionSummary[]> {
+export async function listNaySessions(shown: (text: string) => string = text => text): Promise<NaySessionSummary[]> {
   const dir = getNayChatProjectDir()
   const files = await safeReadDir(dir)
   const sessions: NaySessionSummary[] = []
@@ -58,14 +58,14 @@ export async function listNaySessions(): Promise<NaySessionSummary[]> {
           if (e.type === 'user') {
             const msgContent = (e.message as Record<string, unknown> | undefined)?.content
             if (typeof msgContent === 'string' && msgContent.trim()) {
-              if (!title) title = msgContent.slice(0, 100)
+              if (!title) title = shown(msgContent).slice(0, 100)
               userMsgCount++
             } else if (Array.isArray(msgContent)) {
               const arr = msgContent as Record<string, unknown>[]
               const isPureToolResult = arr.every(p => p.type === 'tool_result')
               if (!isPureToolResult) {
                 const text = arr.find(p => p.type === 'text' && typeof p.text === 'string')?.text as string | undefined
-                if (!title && text) title = text.slice(0, 100)
+                if (!title && text) title = shown(text).slice(0, 100)
                 userMsgCount++
               }
             }

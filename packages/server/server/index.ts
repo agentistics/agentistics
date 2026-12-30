@@ -48,6 +48,7 @@ import { routeCapability, capabilityDenied, fleetActNeeds } from './capability-g
 import { RESERVED_PREFIXES } from '@agentistics/engine-api'
 import { startEngineBook } from './engine/start-book'
 import { disposeEngine,reservedPrefixMiss, engine, engineStatus, loadEngine } from './engine/load'
+import { redactForViewer } from './pack-redact'
 import { applyAssetVerdict } from './engine/engine-assets'
 import {
   admit as admitEngineSocket, closeEngineSocket, planEngineUpgrade, onEngineSocketMessage, openEngineSocket,
@@ -1761,7 +1762,8 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     }
 
     if (url.pathname === '/api/nay-sessions' && req.method === 'GET') {
-      const sessions = await listNaySessions()
+      // The title is cut to 100 characters, so it is checked whole, before the cut.
+      const sessions = await listNaySessions(text => withoutPackText(text, url))
       return new Response(JSON.stringify(sessions), {
         headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
       })
@@ -1770,7 +1772,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     if (url.pathname.startsWith('/api/nay-sessions/') && req.method === 'GET') {
       const id = url.pathname.slice('/api/nay-sessions/'.length)
       const messages = await getNaySessionMessages(id)
-      return new Response(JSON.stringify(messages), {
+      return new Response(JSON.stringify(withoutPackText(messages, url)), {
         headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
       })
     }
@@ -1785,7 +1787,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
         })
       }
       const sessions: ClaudeSessionSummary[] = await listClaudeSessions(encodedDir)
-      return new Response(JSON.stringify(sessions), {
+      return new Response(JSON.stringify(withoutPackText(sessions, url)), {
         headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
       })
     }
@@ -1805,12 +1807,12 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
         const { getClaudeSessionPage } = await import('./claude-sessions')
         const beforeRaw = url.searchParams.get('before')
         const before = beforeRaw !== null && Number.isInteger(Number(beforeRaw)) ? Number(beforeRaw) : undefined
-        return new Response(JSON.stringify(await getClaudeSessionPage(encodedDir, id, Math.min(limit, 1000), before)), {
+        return new Response(JSON.stringify(withoutPackText(await getClaudeSessionPage(encodedDir, id, Math.min(limit, 1000), before), url)), {
           headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
         })
       }
       const msgs: ClaudeSessionMessage[] = await getClaudeSessionMessages(encodedDir, id)
-      return new Response(JSON.stringify(msgs), {
+      return new Response(JSON.stringify(withoutPackText(msgs, url)), {
         headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
       })
     }
@@ -1819,7 +1821,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     // GET /api/codex-sessions/:id → messages for a Codex session
     if (url.pathname === '/api/codex-sessions' && req.method === 'GET') {
       const sessions: CodexSessionSummary[] = await listCodexSessions()
-      return new Response(JSON.stringify(sessions), {
+      return new Response(JSON.stringify(withoutPackText(sessions, url)), {
         headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
       })
     }
@@ -1832,7 +1834,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
         })
       }
       const msgs: CodexSessionMessage[] = await getCodexSessionMessages(id)
-      return new Response(JSON.stringify(msgs), {
+      return new Response(JSON.stringify(withoutPackText(msgs, url)), {
         headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
       })
     }
@@ -1841,7 +1843,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     // GET /api/gemini-sessions/:id → messages for a Gemini session
     if (url.pathname === '/api/gemini-sessions' && req.method === 'GET') {
       const sessions: GeminiSessionSummary[] = await listGeminiSessions()
-      return new Response(JSON.stringify(sessions), {
+      return new Response(JSON.stringify(withoutPackText(sessions, url)), {
         headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
       })
     }
@@ -1854,7 +1856,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
         })
       }
       const msgs: GeminiSessionMessage[] = await getGeminiSessionMessages(id)
-      return new Response(JSON.stringify(msgs), {
+      return new Response(JSON.stringify(withoutPackText(msgs, url)), {
         headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
       })
     }
@@ -1863,7 +1865,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     // GET /api/copilot-sessions/:id → messages for a Copilot session
     if (url.pathname === '/api/copilot-sessions' && req.method === 'GET') {
       const sessions: CopilotSessionSummary[] = await listCopilotSessions()
-      return new Response(JSON.stringify(sessions), {
+      return new Response(JSON.stringify(withoutPackText(sessions, url)), {
         headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
       })
     }
@@ -1876,7 +1878,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
         })
       }
       const msgs: CopilotSessionMessage[] = await getCopilotSessionMessages(id)
-      return new Response(JSON.stringify(msgs), {
+      return new Response(JSON.stringify(withoutPackText(msgs, url)), {
         headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
       })
     }
@@ -4980,6 +4982,9 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
       headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
     })
 }
+
+/** A transcript viewer's payload with capability-pack text replaced (`pack-redact.ts`) before it leaves. */
+const withoutPackText = <T>(v: T, url: URL): T => redactForViewer(v, engine()?.packs, url)
 
 async function handleCompressed(req: Request, server: Server<WSData>): Promise<Response | undefined> {
   try {

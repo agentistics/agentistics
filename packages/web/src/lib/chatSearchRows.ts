@@ -71,3 +71,12 @@ export function chatSearchMenu(lang: 'pt' | 'en'): Array<{ action: ChatSearchAct
     { action: 'goto', label: pt ? 'Ir até a mensagem' : 'Go to message', enabled: true },
   ]
 }
+
+/**
+ * What a search answer puts on screen. `unavailable` can come WITH hits (some results could not be checked):
+ * then it is a line above the list, never a reason to drop the list. "Nothing matched" is said only without it.
+ */
+export function chatSearchShows(r: { unavailable?: string; hits: readonly unknown[] }): { note: 'alone' | 'above' | null; nothing: boolean; list: boolean } {
+  const list = r.hits.length > 0
+  return { note: r.unavailable ? (list ? 'above' : 'alone') : null, nothing: !list && !r.unavailable, list }
+}

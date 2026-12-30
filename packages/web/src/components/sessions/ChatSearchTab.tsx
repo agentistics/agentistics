@@ -29,7 +29,7 @@ import { SessionRowMenu } from './SessionRowMenu'
 import { HarnessMark } from './HarnessMark'
 import { useIsMobile } from '../../hooks/useIsMobile'
 import { fetchChatSearch, type ChatSearchResult } from '../../lib/chatSearchApi'
-import { chatSearchMenu, chatSearchRow, type ChatSearchAction } from '../../lib/chatSearchRows'
+import { chatSearchMenu, chatSearchRow, chatSearchShows, type ChatSearchAction } from '../../lib/chatSearchRows'
 import { requestChatSearch } from '../../lib/chatSearchBridge'
 import { copyText } from '../../lib/clipboard'
 
@@ -197,14 +197,20 @@ export function ChatSearchTab({ sessionId, lang, harness, onHandedToChat }: Chat
         {state.phase === 'failed' && (
           <RepoNote icon={<AlertTriangle size={15} style={{ color: 'var(--accent-red)' }} />} text={state.text} />
         )}
-        {result && result.unavailable && <RepoNote text={result.unavailable} />}
-        {result && !result.unavailable && result.hits.length === 0 && (
+        {result && chatSearchShows(result).note === 'alone' && <RepoNote text={result.unavailable!} />}
+        {result && chatSearchShows(result).nothing && (
           <RepoNote icon={<Search size={15} />} text={pt
             ? `Nada corresponde a “${result.query}” nas ${result.scanned} mensagens desta conversa.`
             : `Nothing matched “${result.query}” in this conversation’s ${result.scanned} messages.`} />
         )}
-        {result && !result.unavailable && result.hits.length > 0 && (
+        {result && chatSearchShows(result).list && (
           <>
+            {chatSearchShows(result).note === 'above' && (
+              <p role="status" style={{
+                margin: 0, padding: '6px 12px', fontSize: 11, lineHeight: 1.5, color: 'var(--anthropic-orange)',
+                borderBottom: '1px solid var(--border-subtle)', flexShrink: 0,
+              }}>{result.unavailable}</p>
+            )}
             <div role="status" style={{
               padding: '6px 12px', fontSize: 11, lineHeight: 1.5, color: 'var(--text-tertiary)',
               borderBottom: '1px solid var(--border-subtle)', flexShrink: 0,

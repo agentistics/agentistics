@@ -34,6 +34,7 @@ import { conversationOfRow } from './row-conversation'
 import { splitContextBlock } from './agentistics-context'
 import { isExternalRowId } from './external-continue'
 import { RefusalLog } from './refusal-log'
+import { createLimiter } from '../utils'
 
 /** How long a conversation whose channel failed is served by the legacy readers instead. */
 export const ADAPTER_REFUSAL_MS = 5 * 60_000
@@ -666,7 +667,7 @@ export interface AdapterSearchAnswer extends HostSearchPage {
   complete: boolean
   stopped?: 'limit' | 'budget' | 'cancelled'
   cursor?: string | null
-  /** Already-localized: why nothing could be searched. */
+  /** Already-localized: why nothing could be searched, or how many results could not be checked. */
   unavailable?: string
   /**
    * Which numbering `hits[].index` is in. The engine counts its own turns; the chat view numbers turns
@@ -686,30 +687,55 @@ export function hostHitOf(h: ChatSearchPage['hits'][number], query: string): Cha
   }
 }
 
+type HidesHit = (turn: ChatTurn, snippet: string) => boolean
+/** Whole-turn reads in flight for one page of hits. */
+const HIT_READS = 4
+
 /**
  * The host's display rules on engine hits: a user turn that opens with the injected `<agentistics-context>`
  * block shows only what the person typed, so a hit INSIDE the block is dropped and one in the rest is
  * re-snippeted from the rest. The engine sends a snippet only, so the full turn of each user hit is read
- * through `history({ before: hit.before, limit: 1 })` (the page that ends at the hit). A turn that cannot
- * be read keeps its hit untouched — dropping on a failed read would hide a real message.
+ * through `history({ before: hit.before, limit: 1 })` (the page that ends at the hit), twice at most, under one
+ * deadline. A turn that still cannot be read keeps its hit untouched — dropping on a failed read would hide a
+ * real message — unless `hides` is given: then the hit is left out and counted in `unchecked`, never silently.
  */
 async function displayHits(
   h: HarnessChatHistory, ref: { conversationId: string; cwd?: string }, hits: ChatSearchPage['hits'], query: string, timeoutMs: number,
-): Promise<ChatSearchHit[]> {
-  const out: ChatSearchHit[] = []
-  for (const hit of hits) {
-    if (hit.role !== 'user') { out.push(hostHitOf(hit, query)); continue }
-    let full: string | null = null
-    try {
-      const pg = await h.history(ref, { before: hit.before, limit: 1, signal: withTimeout(undefined, timeoutMs) })
-      if (pg.status === 'ready') full = pg.turns[pg.turns.length - 1]?.text ?? null
-    } catch { /* keep the hit */ }
-    const split = full === null ? null : splitContextBlock(full)
-    if (!split) { out.push(hostHitOf(hit, query)); continue }
-    if (findMatches(split.rest, foldQuery(query)).length === 0) continue
-    out.push(hostHitOf({ ...hit, snippet: split.rest.slice(0, 160) }, query))
+  hides?: HidesHit, signal?: AbortSignal,
+): Promise<{ hits: ChatSearchHit[]; unchecked: number }> {
+  let unchecked = 0
+  const wholeTurn = async (before: string | number): Promise<ChatTurn | null> => {
+    const deadline = withTimeout(signal, timeoutMs)
+    for (let attempt = 0; attempt < 2 && !(attempt > 0 && deadline.aborted); attempt++) {
+      try {
+        const pg = await h.history(ref, { before: before as never, limit: 1, signal: deadline })
+        const turn = pg.status === 'ready' ? pg.turns[pg.turns.length - 1] : undefined
+        if (turn) return turn as ChatTurn
+      } catch { /* unreadable */ }
+    }
+    return null
   }
-  return out
+  const shown = async (hit: ChatSearchPage['hits'][number]): Promise<ChatSearchHit | null> => {
+    if (hit.role !== 'user' && !hides) return hostHitOf(hit, query)
+    const full = await wholeTurn(hit.before)
+    // What could not be checked is not quoted.
+    if (hides && full === null) { unchecked++; return null }
+    if (hides && full !== null && hides(full, hit.snippet)) return null
+    const split = full === null || hit.role !== 'user' ? null : splitContextBlock(full.text)
+    if (!split) return hostHitOf(hit, query)
+    if (findMatches(split.rest, foldQuery(query)).length === 0) return null
+    return hostHitOf({ ...hit, snippet: split.rest.slice(0, 160) }, query)
+  }
+  const limit = createLimiter(HIT_READS)
+  const out = (await Promise.all(hits.map(hit => limit(() => shown(hit))))).filter(h => h !== null)
+  return { hits: out, unchecked }
+}
+
+/** How many hits were left out because their whole turn could not be read. */
+function uncheckedSentence(n: number, lang: CliLang): string {
+  return say((n === 1
+    ? { en: '1 result could not be checked and is not shown.', pt: '1 resultado não pôde ser verificado e não é exibido.' }
+    : { en: `${n} results could not be checked and are not shown.`, pt: `${n} resultados não puderam ser verificados e não são exibidos.` }) as Say, lang)
 }
 
 /**
@@ -732,6 +758,9 @@ export async function searchAdapterHistory(o: {
   timeoutMs?: number
   /** The vault scrub the chat applies to its turns (a granted secret must not surface in a snippet). */
   scrub?: <T>(v: T) => Promise<T>
+  /** Whether a hit may not be quoted: it is left out, as is one whose whole turn cannot be read to ask (counted in
+   *  `unavailable`, with `complete: false`). */
+  hides?: HidesHit
   /** CROSSBIND: the owners of every source (see `readAdapterHistory`); a foreign source → `null` (host search). */
   foreign?: () => Promise<ReadonlySet<string>>
   /** A rewind agentop drove is pending: the chat cuts turns the engine still has → the host search serves. */
@@ -760,11 +789,12 @@ export async function searchAdapterHistory(o: {
     )
     if (res.status === 'absent') return null
     if (res.status !== 'ready') return { ...empty, complete: false, unavailable: historySentence(res, o.lang) }
-    const hits = await displayHits(h, ref, res.hits, o.query, o.timeoutMs ?? ADAPTER_HISTORY_TIMEOUT_MS)
+    const { hits, unchecked } = await displayHits(h, ref, res.hits, o.query, o.timeoutMs ?? ADAPTER_HISTORY_TIMEOUT_MS, o.hides, o.signal)
     const shown = o.scrub ? await o.scrub(hits) : hits
     return {
       ...empty, total: shown.length, hits: shown, scanned: res.scanned,
-      complete: res.complete, ...(res.stopped ? { stopped: res.stopped } : {}), cursor: res.cursor,
+      complete: res.complete && unchecked === 0, ...(res.stopped ? { stopped: res.stopped } : {}), cursor: res.cursor,
+      ...(unchecked ? { unavailable: uncheckedSentence(unchecked, o.lang) } : {}),
       indexSpace: 'engine',
     }
   } catch {
