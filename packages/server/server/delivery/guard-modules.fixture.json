@@ -1,6 +1,12 @@
 {
   "base": "c5e28cd6336e7a975d735e3122b675024a8ea204",
   "modules": {
+    "server/server/env-lifecycle/unread.ts": ["module:child_process", "module:fs"],
+    "server/server/env-lifecycle/worktree-mark.ts": ["module:fs"],
+    "server/server/docker-env/session-clean.ts": ["module:child_process", "module:fs"],
+    "server/server/env-lifecycle/runs.ts": ["module:fs"],
+    "server/server/env-lifecycle/store.ts": ["module:fs", "module:fs/promises"],
+    "server/server/env-lifecycle/session.ts": ["module:fs"],
     "server/server/pricing-cache.ts": ["module:fs"],
     "vault/src/checkpoint/vectors.ts": ["global:Bun"],
     "server/server/resources/rebuild-pressure.ts": ["module:fs"],

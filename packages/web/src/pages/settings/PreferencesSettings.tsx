@@ -8,7 +8,7 @@ import { DEFAULT_CARD_ORDER, type CardId } from '../../lib/cardOrder'
 import ProjectDisksSection from './ProjectDisksSection'
 import { TelemetryPreview } from '../../components/TelemetryPreview'
 import { setUsageSignal } from '../../lib/usageConsent'
-import { chatActivityStore, sessionTabsStore } from '../../lib/appFlags'
+import { chatActivityStore, homeScreenStore, sessionTabsStore } from '../../lib/appFlags'
 
 /** One label per `CardId`. Typed as the Record so the build fails if a card is added and this is
  *  not — the same reason `HARNESS_CAPABILITIES` is a Record rather than a list. */
@@ -45,6 +45,8 @@ export default function PreferencesSettings() {
   useEffect(() => sessionTabsStore.subscribe(() => setSessionTabsOn(sessionTabsStore.get())), [])
   const [chatActivityOn, setChatActivityOn] = useState(() => chatActivityStore.get())
   useEffect(() => chatActivityStore.subscribe(() => setChatActivityOn(chatActivityStore.get())), [])
+  const [homeOn, setHomeOn] = useState(() => homeScreenStore.get())
+  useEffect(() => homeScreenStore.subscribe(() => setHomeOn(homeScreenStore.get())), [])
   const [telemetryEnabled, setTelemetryEnabled] = useState(false)
   const [savingTelemetry, setSavingTelemetry] = useState(false)
   const [privacyResult, setPrivacyResult] = useState('')
@@ -106,6 +108,14 @@ export default function PreferencesSettings() {
 
   return (
     <>
+      <SectionHeader label={pt ? 'Início' : 'Home'} />
+      <PrefRow
+        label={pt ? 'Tela de início (experimental)' : 'Home screen (experimental)'}
+        sub={pt ? 'O app abre numa tela que pergunta o que você precisa e mostra o que espera por você. A Visão geral continua em Métricas.' : 'The app opens on a screen that asks what you need and shows what is waiting for you. The Overview stays under Metrics.'}
+      >
+        <Toggle on={homeOn} onToggle={() => homeScreenStore.set(!homeOn)} />
+      </PrefRow>
+      <Divider />
       <SectionHeader label={pt ? 'Sessões' : 'Sessions'} />
       <PrefRow
         label={pt ? 'Abas de sessões (experimental)' : 'Session tabs (experimental)'}

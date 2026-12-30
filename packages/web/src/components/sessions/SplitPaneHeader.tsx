@@ -21,6 +21,7 @@ import type { FleetActionId, FleetRow } from '../../lib/fleet'
 import { getActivePane, subscribeActivePane, type PaneId } from '../../lib/paneScope'
 import { SessionStatsMenu } from './SessionStatsMenu'
 import { SessionTitleFlag } from './SessionTitleFlag'
+import { DockerChip } from '../env/DockerEnv'
 import { SessionActions } from './SessionActions'
 import type { SessionView } from './SessionPanel'
 
@@ -83,6 +84,7 @@ export function SplitPaneHeader(p: SplitPaneHeaderProps) {
             lang={p.lang}
             onLinked={p.onLinked}
           />
+          <DockerChip id={s.id} lang={p.lang} />
         </span>
         <span style={{ fontSize: 10.5, color: 'var(--text-tertiary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {s.stateLabel}{s.project ? ` · ${s.project}` : ''}

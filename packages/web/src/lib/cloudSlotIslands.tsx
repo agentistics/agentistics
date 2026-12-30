@@ -150,7 +150,7 @@ export function islandElement(island: HostIsland): ReactNode {
 // ── The filter for a slot that came from the stored host module ──
 
 const ICONS: Record<AreaIcon, true> = {
-  terminal: true, clipboard: true, gauge: true, chart: true, git: true, lock: true, settings: true, building: true,
+  home: true, terminal: true, clipboard: true, gauge: true, chart: true, git: true, lock: true, settings: true, building: true,
 }
 const ID = /^x-[a-z0-9-]+$/
 const ROUTE = /^org(\/(\*|:?[A-Za-z0-9_-]+))*$/

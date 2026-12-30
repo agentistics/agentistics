@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { bytesText } from './dockerEnv'
 import { accountName, noticeSubject, switchFailureSentence } from '@agentistics/core'
 import { refusalSentence } from './ownerProof'
 import { liveDeepLink } from './liveDeepLink'
@@ -72,6 +73,19 @@ export const NOTIFICATION_TEXT: Record<string, { pt: Localized; en: Localized }>
     en: { title: 'Import complete', message: 'The history was imported.' },
   },
   // A piece waited in leader review for over 24 h with no live leader on its task (sessions/orphan-review-notice.ts).
+  'env.docker_found': {
+    pt: { title: 'Docker encontrado', message: 'Os agentes podem rodar em caixas isoladas, apagadas depois da entrega.' },
+    en: { title: 'Docker found', message: 'Agents can run in isolated boxes, removed after delivery.' },
+  },
+  'env.docker_declined': {
+    pt: { title: 'Docker recusado', message: 'Os agentes usam o isolamento padrão. Mude a qualquer momento clicando no chip da sessão.' },
+    en: { title: 'Docker declined', message: 'Agents use default isolation. Change it any time by clicking the session chip.' },
+  },
+  // Server-originated (env-lifecycle/session.ts): {freed} and {copy} are worded in `resolveNotification`.
+  'env.cleaned': {
+    pt: { title: 'Ambiente da sessão limpo', message: '{name}{freed}{copy}' },
+    en: { title: 'Session environment cleaned', message: '{name}{freed}{copy}' },
+  },
   'delivery.orphan-review': {
     pt: { title: 'Entrega esperando revisão sem líder', message: '"{title}" está em revisão há mais de {hours} h e nenhum líder vivo a acompanha. Ação: revisar e concluir, ou abandonar.' },
     en: { title: 'Delivery waiting for review with no leader', message: '"{title}" has been in review for over {hours} h and no live leader follows it. Action: review and finish, or abandon.' },
@@ -743,6 +757,11 @@ export function resolveNotification(n: AppNotification, lang: 'pt' | 'en'): Loca
     message = message.replace('{freed}', idleFreedSentence(freed, lang))
   }
 
+  if (message && n.code === 'env.cleaned') {
+    const freed = typeof n.meta?.freed === 'number' && n.meta.freed > 0 ? ` · ${bytesText(n.meta.freed, lang)} ${lang === 'pt' ? 'liberados' : 'freed'}` : ''
+    message = message.replace('{freed}', () => freed).replace('{copy}', n.meta?.copy === true ? (lang === 'pt' ? ' · cópia de segurança conferida' : ' · safety copy verified') : '')
+  }
+
   if (message && n.code === 'retire.expired') {
     const reasons = Array.isArray(n.meta?.reasons) && n.meta.reasons.length
       ? n.meta.reasons : [n.meta?.reason ?? 'deadline']
@@ -797,6 +816,7 @@ export function notificationLink(n: Pick<AppNotification, 'code' | 'meta'>): str
     const sid = String(n.meta?.sessionId ?? '').trim()
     return sid ? `/sessions/${encodeURIComponent(sid)}` : null
   }
+  if (n.code === 'env.cleaned') { const sid = String(n.meta?.session ?? '').trim(); return sid ? `/sessions/${encodeURIComponent(sid)}` : null }
   // A delivery waiting for review with no leader leads to its card on the Live (the one-click action lives there).
   if (n.code === 'delivery.orphan-review') {
     const key = String(n.meta?.key ?? '').trim()

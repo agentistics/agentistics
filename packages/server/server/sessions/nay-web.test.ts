@@ -35,6 +35,14 @@ describe('startNaySession', () => {
     expect(calls.filed).toBe('conv-of-m1')
   })
 
+  test('a question typed on the Home screen is the first message; a blank one is not sent', async () => {
+    const { d, calls } = deps()
+    await startNaySession('pt', d, {}, {}, '  Quanto gastei hoje?  ')
+    expect(calls.spawned).toMatchObject({ prompt: 'Quanto gastei hoje?' })
+    await startNaySession('pt', d, {}, {}, '   ')
+    expect(calls.spawned).not.toHaveProperty('prompt')
+  })
+
   test('a Nay start by a VERIFIED agent carries that identity to the spawn (never owner privileges)', async () => {
     const { d, calls } = deps()
     await startNaySession('en', d, {}, { callerVerified: true })

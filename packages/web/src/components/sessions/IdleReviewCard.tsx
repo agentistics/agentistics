@@ -11,7 +11,8 @@
  * poll. Reading `lib/idleReviewStore.ts` instead of taking props is what lets both mounts show the
  * one true count without either of them running `useIdleSessions` a second time.
  */
-import { Moon, X } from 'lucide-react'
+import { Moon } from 'lucide-react'
+import { OfferCard } from './OfferCard'
 import { requestIdleReview } from '../../lib/idleReviewRequest'
 import { idleCardText } from '../../lib/idleExecution'
 import { dismissIdleReview, snoozeIdleReview, useIdleReviewCard } from '../../lib/idleReviewStore'
@@ -23,58 +24,11 @@ export function IdleReviewCard({ lang, tap }: { lang: 'pt' | 'en'; tap?: number 
   if (!visible) return null
 
   return (
-    <div style={{
-      display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 14,
-      padding: '10px 11px', borderRadius: 10,
-      background: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)',
-    }}>
-      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 7 }}>
-        <Moon size={13} style={{ flexShrink: 0, marginTop: 1, color: 'var(--text-tertiary)' }} />
-        <span style={{ fontSize: 11.5, lineHeight: 1.4, color: 'var(--text-secondary)' }}>
-          {idleCardText(count, freedBytes !== null ? fmtGB(freedBytes) : null, lang)}
-        </span>
-      </div>
-      <div style={{ display: 'flex', gap: 6 }}>
-        <button
-          type="button"
-          onClick={requestIdleReview}
-          style={{
-            flex: 1, minWidth: 0, minHeight: tap ?? 30, padding: '0 10px',
-            borderRadius: 8, cursor: 'pointer',
-            border: '1px solid var(--anthropic-orange)', background: 'var(--anthropic-orange)',
-            color: '#141414', fontFamily: 'inherit', fontSize: 11.5, fontWeight: 700,
-          }}
-        >
-          {pt ? 'Revisar' : 'Review'}
-        </button>
-        <button
-          type="button"
-          onClick={snoozeIdleReview}
-          style={{
-            flex: 1, minWidth: 0, minHeight: tap ?? 30, padding: '0 10px',
-            borderRadius: 8, cursor: 'pointer',
-            border: '1px solid var(--border-subtle)', background: 'transparent',
-            color: 'var(--text-secondary)', fontFamily: 'inherit', fontSize: 11.5, fontWeight: 600,
-          }}
-        >
-          {pt ? 'Adiar 1h' : 'Snooze 1h'}
-        </button>
-        <button
-          type="button"
-          onClick={dismissIdleReview}
-          aria-label={pt ? 'Dispensar' : 'Dismiss'}
-          title={pt ? 'Dispensar' : 'Dismiss'}
-          style={{
-            display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
-            width: tap ?? 30, minHeight: tap ?? 30, padding: 0,
-            borderRadius: 8, cursor: 'pointer',
-            border: '1px solid var(--border-subtle)', background: 'transparent',
-            color: 'var(--text-tertiary)', fontFamily: 'inherit',
-          }}
-        >
-          <X size={13} />
-        </button>
-      </div>
-    </div>
+    <OfferCard icon={<Moon size={13} color="var(--text-tertiary)" />} tap={tap}
+      primary={{ label: pt ? 'Revisar' : 'Review', onClick: requestIdleReview }}
+      secondary={{ label: pt ? 'Adiar 1h' : 'Snooze 1h', onClick: snoozeIdleReview }}
+      onClose={dismissIdleReview} closeLabel={pt ? 'Dispensar' : 'Dismiss'}>
+      {idleCardText(count, freedBytes !== null ? fmtGB(freedBytes) : null, lang)}
+    </OfferCard>
   )
 }

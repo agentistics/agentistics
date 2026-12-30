@@ -3,6 +3,7 @@
  * (PERF.1 step 5). Every removal goes through git (`git worktree remove`, which itself refuses a
  * dirty tree) or deletes exactly `<worktree>/node_modules`; nothing else is ever deleted.
  */
+import { featureOn } from '@agentistics/core'
 import { hostWhich } from '../host-which'
 import { existsSync, readdirSync, readlinkSync, rmSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
@@ -204,6 +205,8 @@ export function isRegenerable(entry: string): boolean {
   if (entry.startsWith('"')) return false // git quoted an unusual name: do not guess
   // Only a directory git collapsed whole (trailing `/`) is a build output; a loose file inside
   // `dist/` (`src/dist/keys.secret`) is listed by its own path and belongs to the user.
+  // husky writes `.husky/_/` on every install. Judged so only with the environment lifecycle on.
+  if ((entry === '.husky/_/' || entry.endsWith('/.husky/_/')) && featureOn('docker-env')) return true
   if (entry.endsWith('/')) return REGENERABLE.has(entry.replace(/\/+$/, '').split('/').pop() ?? '')
   return entry.endsWith('.tsbuildinfo')
 }

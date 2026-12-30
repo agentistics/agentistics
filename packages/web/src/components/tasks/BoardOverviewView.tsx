@@ -206,9 +206,9 @@ function BoardActivity({ daily, isMobile }: { daily: BoardOverview['daily']; isM
           : 'Sessions started, tasks delivered and tasks created, by day, across every task on the board. A day with no board activity is left out of the chart rather than drawn as a false zero.'}
       </div>
       {isMobile ? (
-        <ActivityChart data={chartData} theme={theme} height={160} forcedOverlay hideControls metricLabels={labels} copy={chartCopy} />
+        <ActivityChart data={chartData} theme={theme} height={160} forcedOverlay hideControls metricLabels={labels} copy={chartCopy} lang={pt ? 'pt' : 'en'} />
       ) : (
-        <ActivityChart data={chartData} theme={theme} height={220} metricLabels={labels} copy={chartCopy} />
+        <ActivityChart data={chartData} theme={theme} height={220} metricLabels={labels} copy={chartCopy} lang={pt ? 'pt' : 'en'} />
       )}
     </div>
   )

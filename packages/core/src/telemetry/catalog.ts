@@ -1915,6 +1915,24 @@ export const CATALOG = [
     "toca": "config"
   },
   {
+    "key": `mcp.tool.${A}env_cleanups`,
+    "area": "agentes",
+    "pt": "Ver limpezas de ambiente",
+    "en": "Environment cleanups",
+    "desc": "O que cada limpeza apagou.",
+    "agent": true,
+    "toca": "relatorios"
+  },
+  {
+    "key": `mcp.tool.${A}env_clean`,
+    "area": "agentes",
+    "pt": "Limpar ambiente de trabalho",
+    "en": "Clean an environment",
+    "desc": "Apaga o que ninguém usa mais.",
+    "agent": true,
+    "toca": "config"
+  },
+  {
     "key": `mcp.tool.${A}env_install_hint`,
     "area": "agentes",
     "pt": "Dica de instalação do ambiente",

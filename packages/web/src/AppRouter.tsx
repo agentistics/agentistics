@@ -8,6 +8,7 @@ import { bootReleased, useBootHold } from './lib/bootSplash'
 import { gated, hostRoutes, hostSettingsRoutes, routerProps } from './components/CloudSlotParts'
 
 const HomePage = lazy(() => import('./pages/HomePage'))
+const StartPage = lazy(() => import('./pages/HomePage').then(m => ({ default: m.StartPage })))
 const UsageNowPage = lazy(() => import('./pages/usage/UsageNowPage'))
 const UsagePlanPage = lazy(() => import('./pages/usage/UsagePlanPage'))
 const UsageLimitsPage = lazy(() => import('./pages/usage/UsageLimitsPage'))
@@ -48,6 +49,7 @@ const CloudSettings = lazy(() => import('./pages/settings/CloudSettings'))
 const InstallSettings = lazy(() => import('./pages/settings/InstallSettings'))
 const WhatsNewSettings = lazy(() => import('./pages/settings/WhatsNewSettings'))
 const ChatSettings = lazy(() => import('./pages/settings/ChatSettings'))
+const EnvironmentSettings = lazy(() => import('./pages/settings/EnvironmentSettings'))
 const BrowserSettings = lazy(() => import('./pages/settings/BrowserSettings'))
 const ProvidersSettings = lazy(() => import('./pages/settings/ProvidersSettings'))
 const MemorySettings = lazy(() => import('./pages/settings/MemorySettings'))
@@ -75,6 +77,7 @@ export default function AppRouter() {
         {/* `routerProps`/`gated`/`hostRoutes`: an optional host slot's reads (lib/cloudSlot.ts); empty locally. */}
         <Route element={gated(<AppLayout />)}>
           <Route index element={<Suspense fallback={<PageFallback />}><HomePage /></Suspense>} />
+          <Route path="home" element={<Suspense fallback={<PageFallback />}><StartPage /></Suspense>} />
           <Route path="usage" element={<Suspense fallback={<PageFallback />}><UsageNowPage /></Suspense>} />
           <Route path="usage/plan" element={<Suspense fallback={<PageFallback />}><UsagePlanPage /></Suspense>} />
           <Route path="usage/limits" element={<Suspense fallback={<PageFallback />}><UsageLimitsPage /></Suspense>} />
@@ -147,6 +150,7 @@ export default function AppRouter() {
             <Route path="whatsnew" element={<Suspense fallback={<PageFallback />}><WhatsNewSettings /></Suspense>} />
             <Route path="live" element={<Navigate to="/settings/preferences" replace />} />
             <Route path="chat" element={<Suspense fallback={<PageFallback />}><ChatSettings /></Suspense>} />
+            <Route path="environment" element={<Suspense fallback={<PageFallback />}><EnvironmentSettings /></Suspense>} />
             <Route path="browser" element={<Suspense fallback={<PageFallback />}><BrowserSettings /></Suspense>} />
             {/* VAULT v4 (2026-10-06): the vault has ONE page, `/vault`. The old Settings → Vault screen's
                 controls live in its tabs now; a bookmark or an old link lands on the tab that holds them. */}

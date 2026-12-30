@@ -10,6 +10,8 @@ import { useNotificationPanelOpen } from '../lib/notificationPanel'
 import { NotificationBell } from './NotificationBell'
 import { SESSION_MUTED_CODE } from '../lib/notifyMenu'
 import { useAway } from '../lib/awayMode'
+import { EnvToastActions, envToastStyle } from './env/EnvToast'
+import { useEnvDialog } from '../lib/dockerEnv'
 import { emptyToastQueue, enqueueToasts, removeToast, summaryToast, SUMMARY_ID, type ToastQueue } from '../lib/toastQueue'
 
 // How long a toast lingers before it auto-dismisses (ms). Errors/warnings stay longer
@@ -64,6 +66,7 @@ export function NotificationToasts({ lang }: Props) {
   const notes = useNotifications()
   const away = useAway().active
   const panelOpen = useNotificationPanelOpen()
+  const envDialog = useEnvDialog()
   const [hidden, setHidden] = useState(() => document.visibilityState === 'hidden')
   const [queue, setQueue] = useState(emptyToastQueue)
   const quiet = hidden || away
@@ -155,6 +158,13 @@ export function NotificationToasts({ lang }: Props) {
     }
   }, [notes, startLeave, quiet, hidden])
 
+  // The dialog asks what the "Docker found" toast asks: the toast goes (the bell keeps the record).
+  useEffect(() => {
+    if (!envDialog) return
+    const found = queue.items.find(n => n.code === 'env.docker_found')
+    if (found) setQueue(q => removeToast(q, found.id))
+  }, [envDialog, queue])
+
   // Reconcile timers against the bounded presentation. Hidden/away summaries get their full
   // reading time on return; grouped cards cannot retain timers that later dismiss new content.
   useEffect(() => {
@@ -193,7 +203,7 @@ export function NotificationToasts({ lang }: Props) {
       maxWidth: 'min(360px, calc(100vw / var(--ui-zoom, 1) - 32px))', pointerEvents: 'none',
     }}>
       {toasts.map(n => {
-        const { color, Icon } = STYLE[n.type]
+        const { color, Icon } = envToastStyle(n) ?? STYLE[n.type]
         const { title, message } = resolveNotification(n, lang)
         const isLeaving = leaving.has(n.id)
         // Same opt-in handoff as the bell row (see NotificationBell.tsx): the update check is
@@ -234,6 +244,7 @@ export function NotificationToasts({ lang }: Props) {
                   {message}
                 </div>
               )}
+              <EnvToastActions note={n} lang={lang} done={() => startLeave(n.id)} />
             </div>
             {isMuted && (
               <button data-agx-write

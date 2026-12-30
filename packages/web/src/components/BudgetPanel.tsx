@@ -362,8 +362,8 @@ export function BudgetPanel({ statsCache, budgetUSD, onBudgetChange, currency, b
               position: 'absolute', left: 0, top: 0, bottom: 0,
               width: `${spendPct * 100}%`,
               background: overSpend
-                ? 'linear-gradient(90deg, #ef4444, #f97316)'
-                : 'linear-gradient(90deg, var(--anthropic-orange), rgba(217,119,6,0.7))',
+                ? '#ef4444'
+                : 'var(--anthropic-orange)',
               borderRadius: 5,
               transition: 'width 0.5s ease',
             }} />

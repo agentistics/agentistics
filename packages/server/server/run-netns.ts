@@ -641,8 +641,12 @@ export async function forwardPorts(socket: string, ports: readonly number[]): Pr
   return failed
 }
 
-/** Kills the slirp this run started; only when the pid still is a slirp4netns (a recycled pid is never signalled). */
-export function stopSlirp(pid: number | undefined): void {
+/**
+ * Kills the slirp this run started; only when the pid still is a slirp4netns (a recycled pid is never signalled). With
+ * `ctl` (the name of the run's own control directory) it must also be THIS run's: its API socket is inside that directory.
+ */
+export function stopSlirp(pid: number | undefined, ctl?: string): void {
   if (!pid || !cmdlineOf(pid).includes('slirp4netns')) return
+  if (ctl !== undefined && !cmdlineOf(pid).split('\0').some(a => a.endsWith(`/${ctl}/slirp.sock`))) return
   try { process.kill(pid, 'SIGTERM') } catch {}
 }
