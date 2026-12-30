@@ -95,11 +95,14 @@ export function procNow(pid: number, procRoot = '/proc'): ProcNow {
   try { return parseStat(readFileSync(`${procRoot}/${pid}/stat`, 'utf8')) ?? 'unreadable' } catch (e) { return isGone(e) ? null : 'unreadable' }
 }
 
+/** The unified cgroup of a process, which the kernel shows even when it hides everything else; null when it does not. */
+const cgroupOf = (procDir: string): string | null => text(() => /^0::(\/.*)$/m.exec(readFileSync(`${procDir}/cgroup`, 'utf8'))?.[1] ?? '')
+
 /** What `/proc` shows of the processes of one user, and which of them could not be read. */
 export interface ProcView {
   readable: { pid: number; cwd: string; text: string }[]
-  /** A process of this user whose cwd, environment or arguments the kernel would not show. `start` = null: not even when it began. */
-  unreadable: { pid: number; start: number | null }[]
+  /** A process of this user whose cwd, environment or arguments the kernel would not show, and the cgroup it says it is in. */
+  unreadable: { pid: number; cgroup: string | null }[]
 }
 
 /**
@@ -115,32 +118,16 @@ export function processView(uid = process.getuid?.() ?? -1, procRoot = '/proc'):
   for (const n of pids) {
     const pid = Number(n)
     if (pid === process.pid) continue
-    let start: number | null = null
     try {
       const owner = /^Uid:\s+(\d+)/m.exec(readFileSync(`${procRoot}/${n}/status`, 'utf8'))
       if (owner && Number(owner[1]) !== uid) continue
-      const now = procNow(pid, procRoot)
-      if (now === null) continue
-      start = now === 'unreadable' ? null : now.start
       const cwd = readlinkSync(`${procRoot}/${n}/cwd`)
       const text = [cwd, ...['environ', 'cmdline'].map(f => readFileSync(`${procRoot}/${n}/${f}`, 'utf8'))].join('\0')
       if (!owner) throw new Error('no owner')
       out.readable.push({ pid, cwd, text })
-    } catch (e) { if (!isGone(e)) out.unreadable.push({ pid, start }) }
+    } catch (e) { if (!isGone(e)) out.unreadable.push({ pid, cgroup: cgroupOf(`${procRoot}/${n}`) }) }
   }
   return out
-}
-
-/** Unreadable processes that may belong to what `since` started: any that began before it, on the same boot, cannot. */
-export function mayBelong(view: ProcView, since: Pick<ProcIdentity, 'start' | 'boot'>): number {
-  if (since.boot && here().boot && since.boot !== here().boot) return 0
-  return view.unreadable.filter(p => p.start === null || since.start === null || p.start >= since.start).length
-}
-
-/** When a process began, in epoch ms, from its start ticks; null when the boot time cannot be read. */
-export function startedAtMs(start: number | null): number | null {
-  if (start === null) return null
-  try { const m = /^btime (\d+)/m.exec(readFileSync('/proc/stat', 'utf8')); return m ? Number(m[1]) * 1000 + start * 10 : null } catch { return null }
 }
 
 /** Off Linux there is no start time: the pid alone answers, and a pid that exists is believed alive. */

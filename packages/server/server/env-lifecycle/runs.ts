@@ -13,9 +13,10 @@
 import { lstatSync, readdirSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { featureOn } from '@agentistics/core'
-import { launcherVerdict, readStates, realDataDir, runKept, runPaths, runTmpRoots, stateRoot, stopState } from '../cli-run'
+import { hiddenUsers, launcherVerdict, readStates, realDataDir, runKept, runPaths, runTmpRoots, stateRoot, stopState, type ThrowawayState } from '../cli-run'
 import type { CleanupRecord } from './record'
-import { CleanupLog, mayBelong, processVerdict, processView, readCleanups, readRunMarker, recordRefusal, removeConfined, type ProcView } from './store'
+import { CleanupLog, processVerdict, readCleanups, readRunMarker, recordRefusal, removeConfined, type ProcView } from './store'
+import { seenNow, type Seen } from './unread'
 
 export const ORPHAN_MIN_AGE_MS = 24 * 3600_000
 
@@ -37,13 +38,14 @@ export interface RunSweepDeps {
   /** Where the short per-run temp and control directories live. */
   tmpRoots: string[]
   /** This user's processes, and which of them could not be read; null = there is no reading them here. */
-  processes: () => ProcView | null
+  processes: Seen['processes']
+  units: Seen['units']
   uid: number
 }
 
 export function defaultRunSweepDeps(dataDir: string | null): RunSweepDeps {
   const uid = process.getuid?.() ?? -1
-  return { env: process.env, now: Date.now(), dataDir, flag: featureOn('docker-env'), tmpRoots: runTmpRoots(uid), processes: () => processView(uid), uid }
+  return { env: process.env, now: Date.now(), dataDir, flag: featureOn('docker-env'), tmpRoots: runTmpRoots(uid), ...seenNow, uid }
 }
 
 export const cleanupsNow = (): CleanupRecord[] => readCleanups(realDataDir())
@@ -70,20 +72,22 @@ export async function sweepRuns(opts: { dryRun?: boolean } = {}, d: RunSweepDeps
   const view = () => seen === undefined ? (seen = d.processes()) : seen
   const root = stateRoot()
   const named = new Set<string>()
-  for (const s of readStates()) {
+  const registered = async (s: ThrowawayState) => {
     for (const p of [s.home, s.tmp, s.ctl]) if (typeof p === 'string') named.add(p)
     const p = runPaths(s, d.tmpRoots)
-    const why = 'refused' in p ? p.refused : runKept(s, p, view())
+    const why = 'refused' in p ? p.refused : runKept(s, p, view(), d.units)
     if ('refused' in p || why) {
       const path = 'refused' in p ? String(s.home) : p.home
       out.kept.push({ path, why: why! })
       // A run that is simply alive is not news; one that is over and stays is.
       if (!out.dryRun && launcherVerdict(s) === 'dead') recordRefusal(d.dataDir, { kind: 'run', id: basename(path).slice(0, 60), label: String(s.name).slice(0, 60) }, 'sweep', [{ code: 'sem_prova', detail: why! }])
-      continue
+      return
     }
     out.targets.push({ kind: 'run', path: p.home })
-    if (!out.dryRun) { const r = await stopState(s, 'sweep'); if (r) out.cleaned.push(r) }
+    if (!out.dryRun) { const r = await stopState(s, 'sweep', d); if (r) out.cleaned.push(r) }
   }
+  // One registration that makes no sense is kept and said; it never stops the ones after it.
+  for (const s of readStates()) await registered(s).catch(e => { out.kept.push({ path: String(s?.name), why: `the registration could not be judged: ${String((e as Error)?.message).slice(0, 120)}` }) })
   const homes = list(root).filter(n => /-[A-Za-z0-9]{6}$/.test(n) && !n.endsWith('.json')).map(n => join(root, n))
   const temps = d.tmpRoots.flatMap(r => list(r).filter(n => /^agr-(ctl-)?([A-Za-z0-9]{1,12}-)?[A-Za-z0-9]{6}$/.test(n)).map(n => join(r, n)))
   const old = [...homes.map(path => ({ kind: 'home' as const, path })), ...temps.map(path => ({ kind: 'tmp' as const, path }))]
@@ -94,10 +98,7 @@ export async function sweepRuns(opts: { dryRun?: boolean } = {}, d: RunSweepDeps
     const verdict = processVerdict(m.launcher)
     if (verdict !== 'dead') return verdict === 'alive' ? 'the run that made it is alive' : 'cannot tell whether the run that made it is alive'
     const v = view()
-    if (!v) return 'cannot read which processes use it'
-    if (v.readable.some(x => x.text.includes(t.path))) return 'a process still uses it'
-    const hidden = mayBelong(v, m.launcher)
-    return hidden ? `${hidden} process(es) could not be read and may be using it` : null
+    return v?.readable.some(x => x.text.includes(t.path)) ? 'a process still uses it' : hiddenUsers(m.run, [t.path], v, d.units)
   }
   const free = old.filter(t => { const w = why(t); if (w) out.kept.push({ path: t.path, why: w }); return !w })
   const stay = out.kept.filter(k => old.some(t => t.path === k.path))
@@ -112,7 +113,12 @@ export async function sweepRuns(opts: { dryRun?: boolean } = {}, d: RunSweepDeps
   })
   log.step('cache', { state: 'running' })
   const failed: string[] = []
-  for (const t of free) await removeConfined(dirname(t.path), basename(t.path)).catch(() => { failed.push(t.path) })
+  for (const t of free) {
+    // Asked again, of the processes as they are now: the removals before this one took their time.
+    seen = undefined
+    if (why(t)) failed.push(t.path)
+    else await removeConfined(dirname(t.path), basename(t.path)).catch(() => { failed.push(t.path) })
+  }
   log.step('cache', failed.length ? { state: 'failed', count: free.length - failed.length, detail: `could not remove ${failed.length}` } : { state: 'done', count: free.length, ...(refusals.length ? { detail: `kept ${stay.length}: ${refusals.map(r => r.detail).join('; ')}`.slice(0, 300) } : {}) })
   log.step('verify', { state: failed.length ? 'failed' : 'done' })
   out.cleaned.push(log.finish())

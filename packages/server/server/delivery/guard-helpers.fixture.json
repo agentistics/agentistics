@@ -2571,5 +2571,11 @@
   ],
   "server/server/mcp-harness.ts": [
     "raw-writer-helper"
+  ],
+  "server/server/env-lifecycle/unread.ts": [
+    "raw-writer-helper"
+  ],
+  "server/server/env-lifecycle/worktree-mark.ts": [
+    "raw-writer-helper"
   ]
 }

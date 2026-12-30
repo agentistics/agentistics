@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { ENV_IMAGES } from '@agentistics/core'
 import { CleanupLog, ownIdentity } from '../env-lifecycle/store'
 import { abandonedRun, cleanDockerSession, expireDocker, ledgerRefusals, settleInstalls, SNAPSHOT_KEEP_MS, unrecorded } from './session-clean'
-import { dockerDir, emptySession, readLedger, RESERVATION_LEGACY_MS, reservationHeld, reserveGenerations, withLedger, type SessionEntry } from './ledger'
+import { dockerDir, emptySession, readLedger, releaseGenerations, reservationHeld, reserveGenerations, withLedger, type SessionEntry } from './ledger'
 import { copyProblem, parseManifest, tarDigests } from './tar-verify'
 
 const digests = (p: string) => tarDigests(createReadStream(p))
@@ -128,7 +128,7 @@ describe('what keeps an environment: nothing is removed, the state is given back
 
   test('a command is running', async () => { setEntry(e => { e.execs.e = live() }); await kept('execucao_em_andamento') })
   test('an install is in flight', async () => { setEntry(e => { e.reservedGens = [0, 1]; e.reservedBy = ownIdentity() }); await kept('execucao_em_andamento') })
-  test('an install nobody is named for, seen for the first time', async () => { setEntry(e => { e.reservedGens = [0, 1] }); await kept('execucao_em_andamento') })
+  test('an install nobody is named for', async () => { setEntry(e => { e.reservedGens = [0, 1] }); await kept('reserva_sem_dono') })
   test('another live process is cleaning it', async () => { setEntry(e => { e.state = 'limpando'; e.cleaner = ownIdentity(process.ppid) }); await kept('limpeza_em_andamento') })
   test('files on the host under a mount point', async () => { writeFileSync(join(repo, 'node_modules', 'mine'), 'x'); await kept('nm_host_nao_vazio') })
   test('a command could write node_modules', async () => { setEntry(e => { e.containers[1]!.nmWritable = true }); await kept('nm_contaminado') })
@@ -325,15 +325,18 @@ describe('the reservation of an install ends with the install', () => {
       expect((await clean()).ok).toBe(true)
     } finally { a.kill('SIGKILL'); b.kill('SIGKILL'); await b.exited }
   })
-  test('one whose owner cannot be judged is held; one that names nobody is dated and lasts a day', () => {
-    const now = Date.now(), e = { ...emptySession(false, ''), reservedGens: [1, 2] }
-    expect(reservationHeld({ ...e, reservedBy: { ...DEAD, ns: 'pid:[1]' } }, now)).toBe(true)
-    setEntry(x => { x.reservedGens = [1, 2] })
-    settleInstalls(data, now)
-    expect(entry().reservedAt).toBe(new Date(now).toISOString())
-    settleInstalls(data, now + RESERVATION_LEGACY_MS - 1000)
+  test('one whose owner cannot be judged, or that names nobody, is held whatever its age, and says why; the next install of the session ends it', async () => {
+    const e = { ...emptySession(false, ''), reservedGens: [1, 2] }
+    expect([reservationHeld({ ...e, reservedBy: { ...DEAD, ns: 'pid:[1]' } }), reservationHeld(e), reservationHeld({ ...e, reservedAt: '2001-01-01T00:00:00Z' })]).toEqual([true, true, true])
+    setEntry(x => { x.reservedGens = [1, 2]; x.reservedAt = '2001-01-01T00:00:00Z' })
+    settleInstalls(data)
     expect(entry().reservedGens).toEqual([1, 2])
-    settleInstalls(data, now + RESERVATION_LEGACY_MS)
-    expect([entry().reservedGens, entry().reservedAt]).toEqual([[], undefined])
+    expect((await clean()).rec.refusals[0]).toMatchObject({ code: 'reserva_sem_dono' })
+    reserveGenerations(data, 'b', [1, 2])
+    const full = reserveGenerations(data, 'c', [1, 2])
+    expect('reason' in full && full.reason).toContain(`${SID}: g1,g2 (reserved by an older version, owner unknown)`)
+    releaseGenerations(data, 'b')
+    expect(reserveGenerations(data, SID, [3, 4])).toEqual({ ok: true }); releaseGenerations(data, SID)
+    expect([entry().reservedGens, (await clean()).ok]).toEqual([[], true])
   })
 })

@@ -30,7 +30,7 @@ const PLAN_CODES = new Set([
   // Their words are `REFUSED` in dockerEnv.ts, and dockerEnv.test.ts fails when a server code has none.
   'descartavel_grande', 'docker_inacessivel', 'execucao_em_andamento', 'limpeza_em_andamento', 'nm_contaminado', 'orfao_sem_registro',
   'sem_imagem', 'tamanho_desconhecido', 'nao_enviado', 'remoto_inacessivel', 'sem_remoto',
-  'nao_commitado', 'pasta_ausente', 'pasta_ilegivel', 'pasta_mantida', 'processo_vivo', 'processos_ilegiveis', 'sem_prova', 'sessao_viva',
+  'nao_commitado', 'pasta_ausente', 'pasta_ilegivel', 'pasta_mantida', 'processo_vivo', 'processos_ilegiveis', 'reserva_sem_dono', 'sem_prova', 'sessao_viva',
   // Cloud machine-key revert results (vault/cloud-machine-migrate.ts, machine-secrets-host.ts): returned to the caller
   // WITH their own pt/en `sentence`, never notified.
   'busy', 'conflict', 'locked',

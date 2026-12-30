@@ -7,7 +7,8 @@
  * its environment was made for, the main checkout included; that one is never cleaned, and a folder that is gone proves
  * nothing about what still exists: then only our own registration is closed. A person or a verified leader may ask
  * before the delivery, never before the work is saved. A worktree goes only through `applyClean` (git's own removal,
- * no --force, the branch stays) and only once its piece is settled; otherwise the step says why it stayed.
+ * no --force, the branch stays), only once its piece is settled and only when it carries the mark agentistics writes in a
+ * worktree it makes (`worktree-mark.ts`); otherwise the step says why it stayed.
  */
 import { existsSync } from 'node:fs'
 import { dirname, sep } from 'node:path'
@@ -17,7 +18,9 @@ import { abandonedRun, cleanDockerSession, dockerEntries, dockerEntry, dockerLef
 import type { SessionEntry } from '../docker-env/ledger'
 import { freedBytes, type CleanupRecord, type CleanupTrigger } from './record'
 import { sweepRunsNow } from './runs'
-import { CleanupLog, processView, recordRefusal, startedAtMs } from './store'
+import { CleanupLog, processView, recordRefusal } from './store'
+import { mayUse, userUnits } from './unread'
+import { readWorktreeMark } from './worktree-mark'
 import { realDataDir } from '../cli-run'
 
 /** A session just ended may still be handing over, or about to be reopened. */
@@ -38,10 +41,10 @@ export interface SessionCleanDeps {
   git(cwd: string, args: string[], timeoutMs?: number): Promise<string>
   delivery(row: SessionRow): Promise<Delivery>
   /**
-   * Processes working in a folder, and those that could not be read and began after `since` (so they may be). Null = there
-   * is no telling here. `inside` says whether a cwd counts.
+   * Processes working in a folder, and those that could not be read and may be (`unread.ts`: all of them, short of a
+   * positive proof). Null = there is no telling here. `inside` says whether a cwd counts.
    */
-  processes(inside: (cwd: string) => boolean, since: number): Promise<{ live: number; unreadable: number } | null>
+  processes(inside: (cwd: string) => boolean): Promise<{ live: number; unreadable: number } | null>
   tree(path: string): Promise<{ dirty: boolean; keepsIgnored: boolean }>
   /** `applyClean` on one worktree; the sentences it answers are what it could not do. */
   removeWorktree(repo: string, path: string): Promise<string[]>
@@ -82,11 +85,10 @@ export async function onRemote(git: SessionCleanDeps['git'], cwd: string, head: 
 const nested = (cwd: string, root: string) => /^\/(\.claude\/worktrees|\.worktrees)\/[^/]+/.test(cwd.slice(root.length))
 
 /** Every gate on ONE existing folder, whatever kind it is: nobody works in it, and what it holds is committed and on the remote. */
-async function folderGates(path: string, main: boolean, id: string, rows: readonly SessionRow[], since: number, d: SessionCleanDeps): Promise<Refusal | null> {
+async function folderGates(path: string, main: boolean, id: string, rows: readonly SessionRow[], d: SessionCleanDeps): Promise<Refusal | null> {
   const inside = (cwd: string) => under(cwd, path) && !(main && nested(cwd, path))
   if (rows.some(r => r.id !== id && !r.endedAt && inside(r.cwd))) return { code: 'sessao_viva', detail: 'another open session works in the same folder' }
-  const born = rows.filter(r => inside(r.cwd)).map(r => Date.parse(r.createdAt ?? '')).filter(Number.isFinite)
-  const p = await d.processes(inside, Math.min(since, ...born))
+  const p = await d.processes(inside)
   if (!p) return { code: 'processos_ilegiveis', detail: 'cannot tell whether a process uses the folder' }
   if (p.live) return { code: 'processo_vivo', detail: `${p.live} process(es) still run in its folder` }
   if (p.unreadable) return { code: 'processos_ilegiveis', detail: `${p.unreadable} process(es) could not be read and may be using the folder` }
@@ -114,14 +116,14 @@ export async function planSession(id: string, requested: boolean, d: SessionClea
   const row = rows.find(r => r.id === id)
   const plan: SessionPlan = { refusals: [], docker, worktree: null, worktreeWhy: 'the session has no worktree of its own', ...(row?.label ? { label: row.label } : {}) }
   const no = (code: string, detail: string) => { plan.refusals.push({ code, detail }); return plan }
-  if (docker) plan.refusals.push(...ledgerRefusals(entry, d.now))
+  if (docker) plan.refusals.push(...ledgerRefusals(entry))
   if (plan.refusals.length) return plan
   if (!row) {
     if (!docker) return no('sessao_desconhecida', 'no such session, and no environment of that name')
     plan.worktreeWhy = 'the session is no longer registered'
     if (!entry.root || !existsSync(entry.root)) return goneFolder(plan, id, d)
     plan.root = linkedRoot(entry.root)
-    const r = await folderGates(entry.root, !plan.root, id, rows, Date.parse(entry.createdAt), d)
+    const r = await folderGates(entry.root, !plan.root, id, rows, d)
     if (r) plan.refusals.push(r)
     return plan
   }
@@ -131,16 +133,15 @@ export async function planSession(id: string, requested: boolean, d: SessionClea
   if (!requested && !delivery.settled && !delivery.handedBack) return no('sem_entrega', 'its work was not handed over yet')
   const t = await d.target(id)
   if (t.kind === 'refused') return no('pasta_nao_verificada', t.reason)
-  const since = Math.min(...[row.createdAt, entry?.createdAt].map(x => Date.parse(x ?? '')).filter(Number.isFinite), d.now)
   // The environment may have been made for another folder than the one the session is registered at: that one is asked too.
   if (docker && entry.root && entry.root !== t.path && existsSync(entry.root)) {
-    const r = await folderGates(entry.root, !linkedRoot(entry.root), id, rows, since, d)
+    const r = await folderGates(entry.root, !linkedRoot(entry.root), id, rows, d)
     if (r) { plan.refusals.push(r); return plan }
   }
   if (t.kind === 'gone') { plan.worktreeWhy = 'the folder is already gone'; return goneFolder(plan, id, d) }
   if (t.kind === 'shared') {
     plan.worktreeWhy = 'it worked in the main checkout, which is never cleaned'
-    const r = docker ? await folderGates(t.path, true, id, rows, since, d) : null
+    const r = docker ? await folderGates(t.path, true, id, rows, d) : null
     if (r) plan.refusals.push(r)
     return plan
   }
@@ -148,7 +149,7 @@ export async function planSession(id: string, requested: boolean, d: SessionClea
   if (t.liveSessions.length) return no('sessao_viva', 'another open session works in the same folder')
   if (t.processCheck !== 'ok') return no('processos_ilegiveis', 'cannot tell whether a process uses the folder')
   if (t.liveProcesses) return no('processo_vivo', `${t.liveProcesses} process(es) still run in its folder`)
-  const held = await folderGates(t.path, false, id, rows, since, d)
+  const held = await folderGates(t.path, false, id, rows, d)
   if (held) { plan.refusals.push(held); return plan }
   const tree = await d.tree(t.path)
   plan.root = t.path
@@ -157,6 +158,7 @@ export async function planSession(id: string, requested: boolean, d: SessionClea
   const others = rows.filter(r => r.id !== id && under(r.cwd, t.path))
   plan.worktreeWhy = !delivery.settled ? 'its piece is not published or done yet'
     : home !== `${t.rootPath}/.worktrees` && home !== `${t.rootPath}/.claude/worktrees` ? 'it is not in a folder agents make worktrees in'
+      : !readWorktreeMark(t.path) ? 'nothing proves agentistics made it: it does not carry our mark'
       : tree.keepsIgnored ? 'it holds ignored files no build brings back'
         : (await Promise.all(others.map(r => d.delivery(r)))).some(x => !x.settled) ? 'another session of the same folder has unfinished work' : ''
   if (!plan.worktreeWhy) plan.worktree = { repo: t.rootPath, path: t.path }
@@ -214,7 +216,7 @@ export async function sweepSessions(o: { dryRun?: boolean }, d: SessionCleanDeps
   if (!d.flag) return { ...out, dryRun: true }
   // A ledger that cannot be trusted (a link in our own folder) stops the sweep before anything is touched.
   let entries: ReturnType<typeof dockerEntries>
-  try { if (!out.dryRun) settleInstalls(d.dataDir, d.now); entries = dockerEntries(d.dataDir) } catch (x) { out.kept.push({ path: 'docker', why: `pasta_insegura: ${(x as Error).message}` }); return out }
+  try { if (!out.dryRun) settleInstalls(d.dataDir); entries = dockerEntries(d.dataDir) } catch (x) { out.kept.push({ path: 'docker', why: `pasta_insegura: ${(x as Error).message}` }); return out }
   for (const [sid, e] of entries.filter(([, e]) => abandonedRun(e, d.now))) {
     if ((waiting.get(sid) ?? 0) > d.now) continue
     out.targets.push({ kind: 'docker', path: sid })
@@ -226,7 +228,8 @@ export async function sweepSessions(o: { dryRun?: boolean }, d: SessionCleanDeps
   }
   const rows = await d.rows()
   const ids = new Set(entries.filter(([, e]) => !e.perRun && liveDocker(e)).map(([sid]) => sid))
-  // A worker (somebody's session started it) that ended and whose folder is still there; never a session a person opened.
+  // Which sessions to ASK about: a worker that ended and whose folder is still there. Who started it, and where it worked, is
+  // no proof of who made the folder: only the mark written when it was made lets it go (`planSession`), else it stays, said.
   for (const r of rows) if (r.endedAt && r.parentSessionId && /\/(\.claude\/worktrees|\.worktrees)\/[^/]+(\/|$)/.test(r.cwd) && existsSync(r.cwd)) ids.add(r.id)
   for (const id of ids) {
     if (!o.dryRun && (waiting.get(id) ?? 0) > d.now) continue
@@ -249,11 +252,11 @@ export async function defaultSessionCleanDeps(): Promise<SessionCleanDeps> {
     target: id => host.worktreeTarget(id, wt),
     git: wt.git,
     tree: path => clean.treeState(path, {}),
-    processes: async (inside, since) => {
+    processes: async inside => {
       const v = processView()
       return v && {
         live: v.readable.filter(p => inside(p.cwd.replace(/ \(deleted\)$/, ''))).length,
-        unreadable: v.unreadable.filter(p => { const at = startedAtMs(p.start); return at === null || at >= since - 2_000 }).length,
+        unreadable: mayUse(v, inside, userUnits),
       }
     },
     removeWorktree: async (repo, path) => {

@@ -17,6 +17,7 @@ import { gitEnv } from '../backup/repo-probe'
 import { AGENTISTICS_DATA_DIR } from '../config'
 import { mcpTargets, type McpTarget } from '../mcp-targets'
 import { ancestorCmdlines, isRealAgentopPort, memAvailableBytes, readState, runOwnedPids, stopState, type ThrowawayState } from '../cli-run'
+import { signNewWorktree } from '../env-lifecycle/worktree-mark'
 import { heavyLockFds, pidsHoldingHeavyLock, SEED_ALLOW } from '../run-seed'
 import { insideHeavyLock, runMinAvailableBytes } from '../resources/mem-guard'
 
@@ -288,6 +289,7 @@ export function ambienteHostOps(deps: AmbienteDeps = defaultAmbienteDeps()) {
       try { realPath = realpathSync(path) } catch { return refuse('AMB_PASTA', 'worktree folder missing after add', ['created worktree']) }
       const head = (await deps.git(realPath, ['rev-parse', 'HEAD']).catch(() => '')).trim()
       if (!inside(realPath, join(realRoot, '.worktrees')) || head !== sha || !listed.split('\n').some(l => l === `worktree ${realPath}`)) return refuse('AMB_PASTA', 'the created worktree does not match the request', ['worktree at base'])
+      signNewWorktree(realPath)
       return { ok: true, worktree: realPath, branch, head, rootPath: realRoot }
     },
 

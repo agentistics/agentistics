@@ -71,12 +71,13 @@ export const dockerEntry = (dataDir: string, sid: string): SessionEntry | undefi
 export const dockerEntries = (dataDir: string): [string, SessionEntry][] => ledgerExists(dataDir) ? Object.entries(readLedger(dataDir).sessions).filter(([sid]) => sid !== MACHINE_SID) : []
 
 /** What the ledger alone says stands in the way. PURE apart from asking whether a pid lives. */
-export function ledgerRefusals(e: SessionEntry, now = Date.now()): Refusal[] {
+export function ledgerRefusals(e: SessionEntry): Refusal[] {
   const out: Refusal[] = []
   if (e.state === 'limpando' && e.cleaner && processVerdict(e.cleaner) !== 'dead' && e.cleaner.pid !== process.pid) out.push({ code: 'limpeza_em_andamento', detail: 'another process is cleaning it' })
   if (e.state === 'preparando' && e.owner && processVerdict(e.owner) !== 'dead' && e.owner.pid !== process.pid) out.push({ code: 'execucao_em_andamento', detail: 'its volumes are being created' })
   if (Object.values(e.execs).some(launcherAlive)) out.push({ code: 'execucao_em_andamento', detail: 'a command is running in it' })
-  if (reservationHeld(e, now)) out.push({ code: 'execucao_em_andamento', detail: 'an install is in flight' })
+  if (reservationHeld(e)) out.push(e.reservedBy ? { code: 'execucao_em_andamento', detail: 'an install is in flight' }
+    : { code: 'reserva_sem_dono', detail: 'an install of an older version reserved space and nothing says whether it ended; the next `agentop env install` of this session settles it' })
   // A throwaway goes whatever the user did meanwhile: `rmdir` below never takes a folder with something in it.
   if (!e.perRun) for (const p of e.mountpoints ?? []) {
     try { if (readdirSync(p).length) out.push({ code: 'nm_host_nao_vazio', detail: `${p} has files on the host` }) } catch (x) { if ((x as NodeJS.ErrnoException).code !== 'ENOENT') out.push({ code: 'nm_host_nao_vazio', detail: `${p} could not be read` }) }
@@ -220,7 +221,7 @@ async function cleanClaimed(i: DockerCleanInput, c: Ctx, now: number, said: stri
   const claim = withLedger(dataDir, l => {
     const e = l.sessions[sid]
     if (!e || e.state === 'removido') return null
-    const refusals = ledgerRefusals(e, now)
+    const refusals = ledgerRefusals(e)
     if (refusals.length) return { refusals }
     const before = e.state
     e.state = 'limpando'; e.cleaner = ownIdentity()
@@ -346,9 +347,9 @@ export function pruneEntry(dataDir: string, sid: string, now: number): void {
   withLedger(dataDir, l => { const x = l.sessions[sid]; if (x) { Object.assign(x, { state: 'removido', removedAt: new Date(now).toISOString(), volumes: [], containers: [], execs: {}, mountpoints: [], pendingGens: [], reservedGens: [] }); for (const k of ['cleaner', 'owner', 'reservedBy', 'reservedAt'] as const) delete x[k] } })
 }
 
-/** Release what installs that crashed had reserved, and date the reservations that name nobody. */
-export function settleInstalls(dataDir: string, now: number): void {
-  if (ledgerExists(dataDir) && settleReservations(readLedger(dataDir), now)) withLedger(dataDir, l => { settleReservations(l, now) })
+/** Release what installs that crashed had reserved. */
+export function settleInstalls(dataDir: string): void {
+  if (ledgerExists(dataDir) && settleReservations(readLedger(dataDir))) withLedger(dataDir, l => { settleReservations(l) })
 }
 
 /** The folder an environment recorded, only when git says it is a LINKED worktree and exactly that one. */

@@ -6,6 +6,7 @@ import { pruneStaleRuns, readState, stateRoot, statePath, stopState, type Throwa
 import { ORPHAN_MIN_AGE_MS, sweepRuns, type RunSweepDeps } from './runs'
 import { sweepNow, cleanSessionNow } from './session'
 import { ownIdentity, readCleanups, RUN_MARKER, type MarkedKind } from './store'
+import type { Seen, UnitFacts } from './unread'
 
 let root = '', data = '', tmpRoot = ''
 const old = { HOME: process.env.HOME, DIR: process.env.AGENTISTICS_DIR, FLAG: process.env.AGENTISTICS_DOCKER_ENV }
@@ -27,7 +28,9 @@ afterEach(() => {
 })
 
 const NOBODY = { readable: [], unreadable: [] }
-const deps = (over: Partial<RunSweepDeps> = {}): RunSweepDeps => ({ env: {}, now: Date.now(), dataDir: data, flag: true, tmpRoots: [tmpRoot], processes: () => NOBODY, uid: process.getuid?.() ?? -1, ...over })
+/** Never the machine's own processes: what they are is not this test's business. */
+const SEEN: Seen = { processes: () => NOBODY, units: () => new Map() }
+const deps = (over: Partial<RunSweepDeps> = {}): RunSweepDeps => ({ env: {}, now: Date.now(), dataDir: data, flag: true, tmpRoots: [tmpRoot], ...SEEN, uid: process.getuid?.() ?? -1, ...over })
 const dead = { pid: 2 ** 22 - 7, start: 1, boot: ownIdentity().boot, ns: ownIdentity().ns }
 /** The mark a run's launcher writes in a directory it made, here by a launcher that is dead. */
 function mark(path: string, kind: MarkedKind, run: string, over: object = {}) {
@@ -99,7 +102,7 @@ describe.if(linux)('sweepRuns: registered runs', () => {
     const first = run('same')
     const home = join(stateRoot(), 'same-zzz999'); mkdirSync(home)
     writeFileSync(statePath('same'), JSON.stringify({ ...first, home, launcher: ownIdentity() }))
-    await stopState(first, 'sweep')
+    await stopState(first, 'sweep', SEEN)
     expect(JSON.parse(readFileSync(statePath('same'), 'utf8')).home).toBe(home)
     expect(existsSync(home)).toBe(true)
   })
@@ -186,15 +189,102 @@ describe.if(linux)('only what a run of ours provably made', () => {
     expect([existsSync(join(a.home, 'f')), existsSync(join(b.home, 'precious')), r.cleaned.length]).toEqual([true, true, 0])
     expect(readCleanups(data).filter(x => x.state === 'refused')).toHaveLength(2)
   })
-  test('a process that could not be read, and may be of the run, keeps it; one older than the run does not', async () => {
-    const s = run('crashed', { launcher: { ...dead, start: 500 } }), left = dir(tmpRoot, 'agr-Ab12Cd')
-    mark(left, 'tmp', 'x', { launcher: { ...dead, start: 500 } })
-    for (const start of [500, 900, null]) {
-      const r = await sweepRuns({}, { ...later(), processes: () => ({ readable: [], unreadable: [{ pid: 7, start }] }) })
-      expect([start, existsSync(s.home), existsSync(left), r.kept.every(k => k.why.includes('could not be read'))]).toEqual([start, true, true, true])
+})
+
+describe.if(linux)('a process that could not be read is using it', () => {
+  const uid = process.getuid!(), BASE = `/user.slice/user-${uid}.slice/user@${uid}.service`, SVC = `${BASE}/app.slice/x.service`
+  const seen = (cgroup: string | null, facts?: Partial<UnitFacts>): Seen => ({
+    processes: () => ({ readable: [], unreadable: [{ pid: 7, cgroup }] }), units: n => new Map(facts ? n.map(x => [x, { mainPid: 7, cgroup: SVC, cwd: '/', ...facts }]) : []),
+  })
+  /** A run and a leftover, swept; whether each is still there, and why. */
+  const swept = async (s: Seen) => {
+    const r = run('crashed'), left = join(tmpRoot, 'agr-Ab12Cd'); mkdirSync(left, { recursive: true }); mark(left, 'tmp', 'x-Ab12Cd')
+    const out = await sweepRuns({}, deps({ now: Date.now() + LATER, ...s }))
+    const why = out.kept.filter(k => k.path === r.home || k.path === left).map(k => k.why)
+    const there = [existsSync(r.home), existsSync(left), existsSync(statePath('crashed'))]
+    rmSync(r.home, { recursive: true, force: true }); rmSync(left, { recursive: true, force: true }); rmSync(statePath('crashed'), { force: true })
+    return { there, why }
+  }
+  const WHY = '1 process(es) could not be read and may be using it', KEPT = { there: [true, true, true], why: [WHY, WHY] }, GONE = { there: [false, false, false], why: [] }
+  test('whenever it began, on whatever boot: kept, with the reason in the history', async () => {
+    expect(await swept(seen(null))).toEqual(KEPT)
+    expect(readCleanups(data).flatMap(r => r.refusals.map(x => x.detail)).every(d => d.includes(WHY))).toBe(true)
+    // The launcher ran before the last boot: that proves the launcher is over, not that nobody uses the folder now.
+    const s = run('older', { launcher: { ...dead, boot: 'another' } })
+    expect((await sweepRuns({}, deps(seen(null)))).kept).toEqual([{ path: s.home, why: WHY }])
+    expect(existsSync(join(s.home, 'f'))).toBe(true)
+  })
+  test('the user manager is not; the same process in another cgroup is', async () => {
+    expect(await swept(seen(`${BASE}/init.scope`))).toEqual(GONE)
+    expect(await swept(seen(`${BASE}/app.slice/init.scope`))).toEqual(KEPT)
+  })
+  test('the main process of a service working elsewhere is not; another pid, or a service working in the folder, is', async () => {
+    expect(await swept(seen(SVC, {}))).toEqual(GONE)
+    expect(await swept(seen(SVC, { mainPid: 8 }))).toEqual(KEPT)
+    const s = run('inside')
+    expect((await sweepRuns({}, deps(seen(SVC, { cwd: s.home })))).kept).toEqual([{ path: s.home, why: WHY }])
+  })
+  test('one in the scope of another isolated run of ours is not; a scope we did not register, one not isolated, or its own, is', async () => {
+    const scope = (n: string) => `${BASE}/app.slice/agentistics-throwaway-${n}.scope`
+    const other = (n: string, isolated: boolean, signed = true) => {
+      const s = run(n, { unit: `agentistics-throwaway-${n}.scope`, launcher: ownIdentity(), ...(isolated ? { ctl: mkdtempSync('/tmp/agr-ctl-') } : {}) })
+      if (s.ctl && signed) mark(s.ctl, 'ctl', basename(s.home))
+      return s
     }
-    await sweepRuns({}, { ...later(), processes: () => ({ readable: [], unreadable: [{ pid: 7, start: 499 }] }) })
-    expect([existsSync(s.home), existsSync(left)]).toEqual([false, false])
+    const a = other('isolated', true), b = other('open', false), c = other('unsigned', true, false)
+    try {
+      expect(await swept(seen(scope('isolated')))).toEqual(GONE)
+      for (const n of ['open', 'unsigned', 'nobody']) expect([n, await swept(seen(scope(n)))]).toEqual([n, KEPT])
+      const own = run('own', { unit: 'agentistics-throwaway-own.scope', ctl: a.ctl! })
+      mark(a.ctl!, 'ctl', basename(own.home))
+      expect((await sweepRuns({}, deps(seen(scope('own'))))).kept).toContainEqual({ path: own.home, why: WHY })
+    } finally { for (const s of [a, b, c]) if (s.ctl) rmSync(s.ctl, { recursive: true, force: true }) }
+  })
+  test('the ordinary end of a run asks too, after ending its own processes: everything stays, registered, for the next sweep', async () => {
+    const s = run('ending'), port = join(stateRoot(), 'ports', '59100')
+    mkdirSync(port, { recursive: true }); writeFileSync(join(port, 'reservation.json'), JSON.stringify({ pid: 1, run: basename(s.home) }))
+    const mine = Bun.spawn(['sleep', '60'], { env: { ...process.env, HOME: s.home } })
+    let endedFirst = false
+    const rec = await stopState(s, 'run-end', { ...seen(null), processes: () => { endedFirst = mine.killed || mine.signalCode !== null || !existsSync(`/proc/${mine.pid}/cwd`); return seen(null).processes() } })
+    expect([rec!.state, existsSync(join(s.home, 'f')), existsSync(statePath('ending')), existsSync(port), endedFirst]).toEqual(['failed', true, true, true, true])
+    expect(rec!.steps.find(x => x.id === 'cache')!.detail).toBe(WHY)
+    expect((await stopState(s, 'run-end', { ...SEEN, processes: () => null }))!.steps.find(x => x.id === 'cache')!.detail).toContain('cannot read')
+    expect((await stopState(s, 'run-end', SEEN))!.state).toBe('done')
+    expect([existsSync(s.home), existsSync(statePath('ending')), existsSync(port)]).toEqual([false, false, false])
+  })
+  test('one that shows up between the choice and the removal keeps both', async () => {
+    const s = run('late'), left = join(tmpRoot, 'agr-Ab12Cd'); mkdirSync(left); mark(left, 'tmp', 'x-Ab12Cd')
+    let asked = 0
+    await sweepRuns({}, deps({ now: Date.now() + LATER, processes: () => asked++ ? seen(null).processes() : NOBODY }))
+    expect([existsSync(s.home), existsSync(left)]).toEqual([true, true])
+  })
+  test('the pruning before a run gets its ports asks the same', () => {
+    const s = run('pruned')
+    expect([...pruneStaleRuns(seen(null))]).toEqual([59100, 59101]); expect(existsSync(s.home)).toBe(true)
+    expect([...pruneStaleRuns(SEEN)]).toEqual([]); expect(existsSync(s.home)).toBe(false)
+  })
+})
+
+describe.if(linux)('a name the launcher accepts is a name the cleanup accepts', () => {
+  test('_qa, .qa and a 48-letter one ending in a hyphen are swept, ended and pruned', async () => {
+    for (const name of ['_qa', '.qa', 'q', `${'a'.repeat(47)}-`]) for (const how of ['sweep', 'end', 'prune']) {
+      const home = join(stateRoot(), `${name.replace(/-+$/, '')}-abc123`); mkdirSync(home); mark(home, 'home', basename(home))
+      const s: ThrowawayState = { name, home, apiPort: 59100, webPort: 59101, startedAt: '', command: [], launcher: dead }
+      writeFileSync(statePath(name), JSON.stringify(s))
+      if (how === 'sweep') await sweepRuns({}, deps()); else if (how === 'end') await stopState(s, 'run-end', SEEN); else pruneStaleRuns(SEEN)
+      expect([name, how, existsSync(home), existsSync(statePath(name))]).toEqual([name, how, false, false])
+    }
+  })
+  test('a registration with an empty, impossible or senseless content is kept and said, and the ones after it are still swept', async () => {
+    const put = (file: string, o: unknown) => writeFileSync(join(stateRoot(), file), JSON.stringify(o))
+    put('.json', { name: '', home: join(stateRoot(), '-abc123') }); put('-x.json', { name: '-x', home: join(stateRoot(), '-x-abc123') }); put('undefined.json', null)
+    put('0.json', { name: '0', home: join(stateRoot(), '0-abc123'), launcher: 'x', tmp: 5 })
+    const s = run('zz-after')
+    const r = await sweepRuns({}, deps())
+    expect([existsSync(s.home), r.cleaned.length, r.kept.length]).toEqual([false, 1, 4])
+    expect(r.kept.map(k => k.why)).toContain('the registration has no valid name')
+    const t = run('zz-again'); pruneStaleRuns(SEEN)
+    expect(existsSync(t.home)).toBe(false)
   })
 })
 
@@ -204,7 +294,7 @@ describe.if(linux)('nothing a registration says is used as a path', () => {
   for (const trigger of ['sweep', 'run-end'] as const) test(`${trigger}: reservations, temp and control folders elsewhere stay`, async () => {
     const a = outside('res'), b = outside('tmpdir'), c = outside('ctldir')
     const s = run('evil', { reservationPath: a, reservationPaths: [a], tmp: b, ctl: c })
-    const rec = await stopState(s, trigger)
+    const rec = await stopState(s, trigger, SEEN)
     expect([whole(a), whole(b), whole(c), existsSync(s.home)]).toEqual([true, true, true, false])
     expect(rec!.steps.find(x => x.id === 'cache')!.detail).toContain('not one a run makes')
   })
@@ -212,7 +302,7 @@ describe.if(linux)('nothing a registration says is used as a path', () => {
     const victim = join(stateRoot(), '..', 'victim.json')
     const s = run('good')
     writeFileSync(victim, JSON.stringify({ ...s, name: '../victim' }))
-    const rec = await stopState({ ...s, name: '../victim' }, 'sweep')
+    const rec = await stopState({ ...s, name: '../victim' }, 'sweep', SEEN)
     expect([existsSync(victim), existsSync(s.home), rec!.state, rec!.refusals[0]!.code]).toEqual([true, true, 'refused', 'registro_invalido'])
     // A file whose content claims another run's name is not a registration.
     writeFileSync(statePath('alias'), JSON.stringify(s))
@@ -223,13 +313,13 @@ describe.if(linux)('nothing a registration says is used as a path', () => {
   test('the registry folder of a home replaced by a link: its target stays', async () => {
     const s = run('linked'), out = join(root, 'moved')
     renameSync(s.home, out); symlinkSync(out, s.home)
-    await stopState(s, 'run-end'); await sweepRuns({}, deps())
+    await stopState(s, 'run-end', SEEN); await sweepRuns({}, deps())
     expect(existsSync(join(out, 'f'))).toBe(true)
   })
   test('a port reservation goes only when it names this run', async () => {
     const at = (port: number, o: object) => { const p = join(stateRoot(), 'ports', String(port)); mkdirSync(p, { recursive: true }); writeFileSync(join(p, 'reservation.json'), JSON.stringify(o)); return p }
     const s = run('ports'), mine = at(59100, { pid: 1, run: basename(s.home) }), other = at(59101, { pid: 1, run: 'other-Ab12Cd' })
-    await stopState(s, 'sweep')
+    await stopState(s, 'sweep', SEEN)
     expect([existsSync(mine), existsSync(other)]).toEqual([false, true])
   })
 })

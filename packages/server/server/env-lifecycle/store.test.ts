@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CleanupLog, cleanupsDir, confined, dropConfined, markRunDir, mayBelong, ourPath, ownIdentity, processView, procNow, pruneCleanups, readCleanups, readRunMarker, recordRefusal, RECORDS_MAX, removeConfined, RUN_MARKER } from './store'
+import { CleanupLog, cleanupsDir, confined, dropConfined, markRunDir, ourPath, processView, procNow, pruneCleanups, readCleanups, readRunMarker, recordRefusal, RECORDS_MAX, removeConfined, RUN_MARKER } from './store'
 
 let base: string, out: string
 beforeEach(() => {
@@ -113,25 +113,21 @@ describe('writing and removing at our own paths', () => {
 
 describe.if(process.platform === 'linux')('a process that could not be read is not a process that is gone', () => {
   const uid = process.getuid!()
-  const proc = (pid: number, o: { stat?: string | null; environ?: boolean; owner?: number }) => {
+  const proc = (pid: number, o: { stat?: string | null; environ?: boolean; owner?: number; cgroup?: string }) => {
     const p = join(base, 'proc', String(pid)); mkdirSync(p, { recursive: true })
     writeFileSync(join(p, 'status'), `Name:\tx\nUid:\t${o.owner ?? uid}\t0\t0\t0\n`)
     if (o.stat === null) mkdirSync(join(p, 'stat')); else writeFileSync(join(p, 'stat'), o.stat ?? `${pid} (x) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 77 0 0`)
+    if (o.cgroup) writeFileSync(join(p, 'cgroup'), `1:name=x:/no\n0::${o.cgroup}\n`)
     symlinkSync('/work', join(p, 'cwd')); writeFileSync(join(p, 'cmdline'), 'x\0')
     // A directory where a file is expected fails with EISDIR: unreadable, and not ENOENT.
     if (o.environ === false) mkdirSync(join(p, 'environ')); else writeFileSync(join(p, 'environ'), 'A=1')
   }
   test('each case of the view', () => {
-    proc(11, {}); proc(12, { environ: false }); proc(13, { stat: null }); proc(14, { owner: uid + 1, environ: false }); proc(15, {}); rmSync(join(base, 'proc/15/environ'))
+    proc(11, {}); proc(12, { environ: false, cgroup: '/a/b.service' }); proc(16, { environ: false }); proc(13, { stat: null }); proc(14, { owner: uid + 1, environ: false }); proc(15, {}); rmSync(join(base, 'proc/15/environ'))
     const v = processView(uid, join(base, 'proc'))!
     expect(v.readable.map(p => [p.pid, p.cwd] as const).sort((a, b) => a[0] - b[0])).toEqual([[11, '/work'], [13, '/work']])
-    expect(v.unreadable).toEqual([{ pid: 12, start: 77 }])
+    expect(v.unreadable.sort((a, b) => a.pid - b.pid)).toEqual([{ pid: 12, cgroup: '/a/b.service' }, { pid: 16, cgroup: null }])
     expect([procNow(11, join(base, 'proc')), procNow(13, join(base, 'proc')), procNow(99, join(base, 'proc'))]).toMatchObject([{ start: 77 }, 'unreadable', null])
     expect(processView(uid, join(base, 'none'))).toBeNull()
-  })
-  test('it may belong to a run unless it began before it, or on another boot', () => {
-    const v = { readable: [], unreadable: [{ pid: 1, start: 10 }, { pid: 2, start: 30 }, { pid: 3, start: null }] }
-    const boot = ownIdentity().boot
-    expect([mayBelong(v, { start: 20, boot }), mayBelong(v, { start: 5, boot }), mayBelong(v, { start: null, boot }), mayBelong(v, { start: 20, boot: 'another' })]).toEqual([2, 3, 3, 0])
   })
 })

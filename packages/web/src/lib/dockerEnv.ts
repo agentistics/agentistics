@@ -122,6 +122,7 @@ export const REFUSED: Record<string, [string, string]> = {
   sessao_desconhecida: ['a sessão não foi encontrada', 'the session was not found'],
   sessao_invalida: ['a identificação da sessão não é válida', 'the session id is not valid'],
   encerrada_agora: ['a sessão acabou de encerrar; aguardando um pouco', 'the session has just ended; waiting a little'],
+  reserva_sem_dono: ['uma instalação antiga reservou espaço e não dá para saber se terminou', 'an older install reserved space and nothing says whether it finished'],
   limpeza_em_andamento: ['outra limpeza já está em andamento', 'another cleanup is already running'],
   pasta_ausente: ['a pasta de trabalho não existe mais e ainda há itens do Docker', 'the working folder is gone and Docker items remain'],
   pasta_mantida: ['a pasta de trabalho precisa ficar', 'the working folder has to stay'],

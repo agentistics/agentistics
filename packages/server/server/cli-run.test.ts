@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from 'bun:test'
 import { spawn } from 'node:child_process'
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { networkInterfaces, tmpdir } from 'node:os'
 import { createServer } from 'node:net'
@@ -70,9 +70,10 @@ const uniqueName = (base: string) => `${base}-${process.pid}-${Date.now().toStri
  * inside the heavy lock", so `true`/`sleep` do not queue behind another session's `tsc` on /tmp/agentistics-heavy.lock
  * — in the full pre-commit suite that wait is minutes, not a bug in the run) and `AGENTISTICS_RUN_NO_WAIT=1` (the
  * memory wait; mem-guard.test.ts covers the decision itself). Both are exactly what the run's own children inherit.
+ * `docker-env` is off unless a test asks: with it on, a home stays while any process on the machine cannot be read.
  */
 function runEnv(home: string, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
-  return { ...process.env, HOME: home, USERPROFILE: home, AGENTISTICS_HEAVY_JOB: '1', AGENTISTICS_RUN_NO_WAIT: '1', ...extra }
+  return { ...process.env, HOME: home, USERPROFILE: home, AGENTISTICS_HEAVY_JOB: '1', AGENTISTICS_RUN_NO_WAIT: '1', AGENTISTICS_DOCKER_ENV: '0', ...extra }
 }
 
 function runCli(home: string, args: string[], extraEnv: Record<string, string> = {}) {
@@ -262,12 +263,99 @@ describe('agentop run --rm', () => {
     expect(result.out).toContain('web:')
   }, 30_000)
 
+  /** `agentop run` with `docker-env` on and nobody else on the machine: what the machine's own processes are is not this test's business. */
+  const runLifecycle = async (home: string, args: string[], extra: Record<string, string> = {}, unreadable = 0) => {
+    const script = join(home, 'run.ts')
+    writeFileSync(script, `import { runRun } from ${JSON.stringify(join(import.meta.dir, 'cli-run.ts'))}
+const unreadable = Array.from({ length: ${unreadable} }, () => ({ pid: 7, cgroup: null }))
+process.exit(await runRun(${JSON.stringify(args)}, { seen: { processes: () => ({ readable: [], unreadable }), units: () => new Map() } }))`)
+    const p = Bun.spawn([process.execPath, script], { env: runEnv(home, { AGENTISTICS_DOCKER_ENV: '1', AGENTISTICS_DIR: join(home, '.agentistics'), ...extra }) as Record<string, string>, stdout: 'pipe', stderr: 'pipe' })
+    const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited])
+    return { code, out: out + err }
+  }
+  const registry = (home: string) => join(home, '.cache', 'agentistics-throwaway')
+  const left = (home: string) => readdirSync(registry(home)).filter(n => n !== 'ports').sort()
+  const reserved = (home: string) => readdirSync(join(registry(home), 'ports')).filter(n => n !== '.allocation-lock')
+  const until = async (ok: () => boolean) => { for (let i = 0; i < 1000 && !ok(); i++) await Bun.sleep(10); if (!ok()) throw new Error('it never came') }
+  /** Holds the port allocator, so a run waits right after its first registration; `then` runs while it waits. */
+  const whileStarting = async (home: string, name: string, then: (runHome: string) => void, args = ['--', 'true']) => {
+    const lock = join(registry(home), 'ports', '.allocation-lock')
+    mkdirSync(lock, { recursive: true }); writeFileSync(join(lock, 'reservation.json'), JSON.stringify({ pid: process.pid }))
+    const run = runLifecycle(home, ['--rm', '--name', name, '--ttl', '30s', ...args])
+    const file = join(registry(home), `${name}.json`)
+    try { await until(() => existsSync(file)); then(JSON.parse(readFileSync(file, 'utf8')).home) } finally { rmSync(lock, { recursive: true, force: true }) }
+    return run
+  }
+  const lifecycle = process.platform === 'linux' ? integration : test.skip
+
+  lifecycle('docker-env on, a start that is refused leaves nothing: neither home, registration nor ports', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'agentop-run-undo-'))
+    const r = await runLifecycle(home, ['--rm', '--name', 'undo', '--port-offset', '0', '--', 'true'])
+    expect([r.code, r.out.includes('refused'), left(home)]).toEqual([2, true, []])
+    // A link already standing where the registration goes (dangling, so "the name is free"): nothing is written through it.
+    symlinkSync(join(home, 'victim'), join(registry(home), 'undo.json'))
+    const l = await runLifecycle(home, ['--rm', '--name', 'undo', '--', 'true'])
+    expect([l.code, l.out.includes('symbolic link'), existsSync(join(home, 'victim')), left(home)]).toEqual([2, true, false, ['undo.json']])
+    rmSync(home, { recursive: true, force: true })
+  }, 30_000)
+
+  lifecycle('docker-env on, the registration swapped for a link while the run starts: refused, its target intact, the rest undone', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'agentop-run-swap-')), victim = join(home, 'victim.json')
+    writeFileSync(victim, 'mine')
+    const r = await whileStarting(home, 'swap', () => { const f = join(registry(home), 'swap.json'); rmSync(f); symlinkSync(victim, f) })
+    expect([r.code, r.out.includes('symbolic link'), readFileSync(victim, 'utf8'), left(home), reserved(home)]).toEqual([2, true, 'mine', ['swap.json'], []])
+    rmSync(home, { recursive: true, force: true })
+  }, 30_000)
+
+  lifecycle('docker-env on, the home swapped for somebody\'s folder, or a link to one, before the start fails: it stays', async () => {
+    for (const link of [false, true]) {
+      const home = mkdtempSync(join(tmpdir(), 'agentop-run-home-'))
+      let at = ''
+      const r = await whileStarting(home, 'home', runHome => {
+        at = runHome; renameSync(at, join(home, 'aside'))
+        const real = link ? join(home, 'precious') : at
+        mkdirSync(real); writeFileSync(join(real, 'keep'), 'x'); if (link) symlinkSync(real, at)
+        const f = join(registry(home), 'home.json'); rmSync(f); symlinkSync(join(home, 'none'), f)
+      })
+      expect([link, r.code, existsSync(join(at, 'keep')), lstatSync(at).isSymbolicLink(), reserved(home)]).toEqual([link, 2, true, link, []])
+      rmSync(home, { recursive: true, force: true })
+    }
+  }, 30_000)
+
+  lifecycle('docker-env on, a port reservation that came to name another run is not released by the start that fails', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'agentop-run-res-')), bin = join(home, 'bin'), ports = join(registry(home), 'ports')
+    mkdirSync(bin)
+    // `systemd-run` is asked between the last registration before the command and the one after it: both are changed there.
+    writeFileSync(join(bin, 'systemd-run'), `#!/bin/sh\nfor d in ${ports}/*/; do echo '{"pid":1,"run":"other-Ab12Cd"}' > "$d/reservation.json"; done\nrm ${registry(home)}/late.json; ln -s ${home}/victim ${registry(home)}/late.json\nexit 1\n`, { mode: 0o755 })
+    writeFileSync(join(home, 'victim'), 'mine')
+    const t0 = Date.now()
+    const r = await runLifecycle(home, ['--rm', '--name', 'late', '--ttl', '60s', '--', 'sleep', '50'], { PATH: `${bin}:${process.env.PATH}`, XDG_RUNTIME_DIR: join(home, 'rt') })
+    // The command had already been started when the second write was refused: it is ended, and its home goes.
+    expect([r.code, r.out.includes('symbolic link'), readFileSync(join(home, 'victim'), 'utf8'), left(home), reserved(home).length, Date.now() - t0 < 25_000]).toEqual([2, true, 'mine', ['late.json'], 2, true])
+    rmSync(home, { recursive: true, force: true })
+  }, 40_000)
+
+  lifecycle('docker-env on, the ports folder replaced by a link: nothing is made or removed through it', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'agentop-run-ports-')), out = join(home, 'out')
+    mkdirSync(registry(home), { recursive: true }); mkdirSync(out); symlinkSync(out, join(registry(home), 'ports'))
+    const r = await runLifecycle(home, ['--rm', '--name', 'ports', '--', 'true'])
+    expect([r.code, r.out.includes('symbolic link'), readdirSync(out), left(home)]).toEqual([2, true, [], []])
+    rmSync(home, { recursive: true, force: true })
+  }, 30_000)
+
+  lifecycle('docker-env on, a run that ends while a process cannot be read keeps its home and says so', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'agentop-run-hidden-'))
+    const r = await runLifecycle(home, ['--rm', '--name', '_qa', '--ttl', '30s', '--', 'true'], {}, 1)
+    expect([r.code, /^kept .*_qa-\w{6}: 1 process\(es\) could not be read/m.test(r.out), left(home).length]).toEqual([0, true, 2])
+    rmSync(home, { recursive: true, force: true })
+  }, 30_000)
+
   // The environment lifecycle (`docker-env`): what a run signs, records and ends with it on, and none of it with it off.
   for (const on of [true, false]) integration(`with docker-env ${on ? 'on, its folders are signed and its end is recorded' : 'off, it signs and records nothing'}`, async () => {
     const home = mkdtempSync(join(tmpdir(), 'agentop-run-mark-')), data = join(home, '.agentistics')
     mkdirSync(data)
     // The command deletes the mark of its own home: this launcher made that very directory, so it still ends it.
-    const result = await runCli(home, ['--rm', '--name', uniqueName('test-mark'), '--ttl', '30s', '--', 'sh', '-c', 'for d in "$HOME" "$TMPDIR"; do test -f "$d/.agentop-run" && echo signed || echo bare; done; rm -f "$HOME/.agentop-run"'], { AGENTISTICS_DIR: data, AGENTISTICS_DOCKER_ENV: on ? '1' : '0' })
+    const result = await (on ? runLifecycle : runCli)(home, ['--rm', '--name', uniqueName('test-mark'), '--ttl', '30s', '--', 'sh', '-c', 'for d in "$HOME" "$TMPDIR"; do test -f "$d/.agentop-run" && echo signed || echo bare; done; rm -f "$HOME/.agentop-run"'], { AGENTISTICS_DIR: data, AGENTISTICS_DOCKER_ENV: on ? '1' : '0' })
     expect([result.code, result.out.match(/^(signed|bare)$/gm)]).toEqual([0, on ? ['signed', 'signed'] : ['bare', 'bare']])
     expect(readdirSync(join(home, '.cache', 'agentistics-throwaway')).filter(n => n !== 'ports')).toEqual([])
     expect(readdirSync(join(home, '.cache', 'agentistics-throwaway', 'ports'))).toEqual([])

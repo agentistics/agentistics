@@ -52,8 +52,16 @@ all read that record; a `running` one whose cleaner died reads `interrupted`.
 - **Proof of who made it.** The launcher signs each directory it creates (home, temp, control) with
   `.agentop-run`: the run, the kind, the directory's own name and inode, and the launcher. A name, an age or an owner
   is never proof. **Leftovers nobody registered** (homes in the run registry, `/tmp/agr-*`, `agr-ctl-*`) go only when
-  signed, their launcher is dead, they are older than 24 h, and no process mentions them; a process that could not be
-  read and began after the launcher counts as using them. Without proof they stay, and the reason is in the history.
+  signed, their launcher is dead, they are older than 24 h, and no process mentions them. Without proof they stay, and the
+  reason is in the history.
+- **A process that could not be read is using the folder** (`unread.ts`), whenever it began and on whatever boot, for a
+  run's directories and for a session's folder alike. Any Linux with systemd always has some (`systemd --user`, `(sd-pam)`,
+  `ssh-agent`, the agentop service itself), so three positive proofs, and only those, clear one: it is the user manager
+  (the kernel's cgroup says `user@<uid>.service/init.scope`); it is the main process of a user service (systemd's `MainPID`,
+  confirmed by the kernel's cgroup, with the unit's working directory outside the folder); or, for a run's directories
+  only, it is in the scope of another **isolated** run of ours, which cannot see them. A run without the network/mount
+  isolation (no `slirp4netns`) proves nothing: while its server is up, other runs' homes wait. The ordinary end of a run asks
+  the same, after ending its own processes: what stays is registered and goes on a later sweep.
 - **No path comes from a registration or a record.** Each is worked out again from our own roots with the id validated,
   and refused when any piece of it is a symbolic link (`confined` / `ourPath`), before anything is written or removed.
 - `agentop env clean leftovers` shows what would go; `--apply` removes it (the person or a verified leader).
@@ -64,7 +72,10 @@ all read that record; a `running` one whose cleaner died reads `interrupted`.
   - its piece was handed back and is past the worker, or is done/published;
   - nothing is uncommitted, and its commit is on the remote (`git ls-remote`, not a local tracking ref).
   Docker goes at that point; the worktree waits until the piece is done or published, and goes only through
-  `applyClean` (`git worktree remove` without `--force`; the branch stays). A session kept by a gate is asked about
+  `applyClean` (`git worktree remove` without `--force`; the branch stays). **Only a worktree agentistics made goes**: when it
+  runs `git worktree add` (the control center's new worktree, the `ambiente` flow) with `docker-env` on, it leaves a mark in the
+  worktree's private git folder (`agentop-worktree.json`: path and inode). One made by hand, or by an assistant, has no mark
+  and always stays, wherever it sits. A session kept by a gate is asked about
   again after 6 h. Before a volume goes, `scratch` is copied to `<data dir>/docker/snapshots` and the copy is verified
   from disk; no verified copy, no removal.
 - `agentop env clean <session>` answers what would go and what keeps it; `--apply` may come before the handback, never
@@ -74,7 +85,8 @@ all read that record; a `running` one whose cleaner died reads `interrupted`.
   was saved: what Docker still holds stays (`pasta_ausente`), and with nothing left only the ledger row is closed.
 - **A container is removed by the id Docker reports for exactly our attempt's labels**, never by name; a name already taken
   by somebody else's container is left alone. An install's reservation belongs to its process and ends with it; one that
-  names nobody lasts a day from when it is first seen.
+  names nobody (an older version wrote it) is held whatever its age, as `reserva_sem_dono`, until the next
+  `agentop env install` of that session takes it over.
 - **What stayed is history too**: a refusal of the sweep or of a request is a record like any other, once per reason, so
   the CLI, the API and the screen show why.
 - Inside a throwaway the sweep only looks.

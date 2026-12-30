@@ -11,6 +11,7 @@ import { emptySession, readLedger, withLedger, type SessionEntry } from '../dock
 import type { CleanupRecord } from './record'
 import { cleanedNotice, cleanSession, deliveryOf, forgetWaiting, planSession, resolveSession, sweepSessions, type Delivery, type SessionCleanDeps } from './session'
 import { readCleanups } from './store'
+import { markWorktree } from './worktree-mark'
 
 setDefaultTimeout(60_000)
 const NOW = Date.parse('2026-12-29T12:00:00Z'), LONG_AGO = '2026-12-28T12:00:00Z'
@@ -48,7 +49,7 @@ beforeEach(() => {
   git(dir, 'init', '-q', '--bare', '-b', 'main', remote); git(repo, 'init', '-q', '-b', 'main')
   writeFileSync(join(repo, '.gitignore'), 'node_modules/\n.env.local\n.worktrees/\n.husky/_/\n'); mkdirSync(join(repo, '.husky')); writeFileSync(join(repo, '.husky/pre-commit'), ''); git(repo, 'add', '.gitignore', '.husky'); commit(repo, 'a')
   git(repo, 'remote', 'add', 'origin', remote); git(repo, 'push', '-q', 'origin', 'main')
-  git(repo, 'worktree', 'add', '-q', '-b', 'feat/w1', wt); commit(wt, 'work'); git(wt, 'push', '-q', 'origin', 'feat/w1')
+  git(repo, 'worktree', 'add', '-q', '-b', 'feat/w1', wt); commit(wt, 'work'); git(wt, 'push', '-q', 'origin', 'feat/w1'); markWorktree(wt)
   rows = [row(), { id: 'boss', cwd: repo, repo: { rootPath: repo, worktree: false } }]
   delivery = { w1: { settled: true, handedBack: true } }
   removals = []; procs = []; hidden = 0; forge = 'https://github.com/o/r.git\n'; dockerLog = join(dir, 'docker.log'); dockerState = join(dir, 'state.json')
@@ -139,6 +140,13 @@ describe('the worktree stays, with the reason', () => {
   test('a worktree somewhere a person chose', async () => {
     const other = join(dir, 'mine'); git(repo, 'worktree', 'move', wt, other); rows[0] = row({ cwd: other })
     expect(await why()).toContain('not in a folder')
+  })
+  test('one a person made by hand in the same place, for the same worker: kept by the sweep and on request, and said', async () => {
+    const mine = join(repo, '.worktrees', 'mine'); git(repo, 'worktree', 'add', '-q', '-b', 'mine', mine)
+    rows[0] = row({ cwd: mine }); mkdirSync(join(mine, 'node_modules')); writeFileSync(join(mine, 'node_modules/x'), '')
+    expect(await why()).toContain('nothing proves agentistics made it')
+    await sweepSessions({}, deps()); await cleanSession('w1', { apply: true, requested: true }, deps())
+    expect([existsSync(join(mine, 'node_modules/x')), removals, readCleanups(data).map(r => [r.state, r.refusals[0]!.code])]).toEqual([true, [], [['refused', 'pasta_mantida']]])
   })
   test('the main checkout', async () => { rows[0] = row({ cwd: repo, repo: { rootPath: repo, worktree: false } }); expect(await why()).toContain('main checkout') })
 })

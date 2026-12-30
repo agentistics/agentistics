@@ -163,9 +163,9 @@ export function heldGenerations(l: Ledger): number {
  */
 export function reserveGenerations(dataDir: string, sid: string, gens: number[]): { ok: true } | { ok: false; reason: string } {
   return withLedger(dataDir, l => {
-    settleReservations(l, Date.now())
+    settleReservations(l)
     if ((heldGenerations(l) + gens.length) * GEN_BUDGET_BYTES > GEN_ENVELOPE_BYTES) {
-      const holders = Object.entries(l.sessions).filter(([, s]) => (s.reservedGens?.length ?? 0) + (s.pendingGens?.length ?? 0) > 0).map(([id, s]) => `${id}: ${[...(s.reservedGens ?? []).map(g => `g${g}`), ...(s.pendingGens ?? []).map(g => `${g}_pendente`)].join(',')}`)
+      const holders = Object.entries(l.sessions).filter(([, s]) => (s.reservedGens?.length ?? 0) + (s.pendingGens?.length ?? 0) > 0).map(([id, s]) => `${id}: ${[...(s.reservedGens ?? []).map(g => `g${g}`), ...(s.pendingGens ?? []).map(g => `${g}_pendente`)].join(',')}${s.reservedGens?.length && !s.reservedBy ? ' (reserved by an older version, owner unknown)' : ''}`)
       return { ok: false as const, reason: `disco_cheio: an install holds 2 node_modules generations at its peak and the ${GEN_ENVELOPE_BYTES / 1024 ** 3} GiB envelope is full (held: ${holders.join('; ') || 'none'})` }
     }
     const s = l.sessions[sid] ??= emptySession(false, new Date().toISOString())
@@ -177,25 +177,19 @@ export function releaseGenerations(dataDir: string, sid: string): void {
   withLedger(dataDir, l => { const s = l.sessions[sid]; if (s) clearReservation(s) })
 }
 
-/** A reservation nobody is known to hold (written before its owner was recorded) lasts this long after it is first seen. */
-export const RESERVATION_LEGACY_MS = 24 * 3_600_000
 const clearReservation = (s: SessionEntry) => { s.reservedGens = []; delete s.reservedBy; delete s.reservedAt }
 
-/** Is an install still holding its generations? Only a launcher PROVEN dead, or a day-old one without an owner, is not. */
-export function reservationHeld(s: SessionEntry, now: number): boolean {
-  if (!s.reservedGens?.length) return false
-  if (s.reservedBy) return processVerdict(s.reservedBy) !== 'dead'
-  return !(s.reservedAt && now - Date.parse(s.reservedAt) >= RESERVATION_LEGACY_MS)
-}
+/**
+ * Is an install still holding its generations? Only one whose process is PROVEN dead is not. A reservation that names
+ * nobody (written before the owner was recorded) is held whatever its age: time passing does not prove an install ended.
+ * The next install of the same session takes it over and ends it.
+ */
+export const reservationHeld = (s: SessionEntry): boolean => !!s.reservedGens?.length && (!s.reservedBy || processVerdict(s.reservedBy) !== 'dead')
 
-/** Drop the reservations of installs that crashed, and date the ones that carry no owner. True when it changed something. */
-export function settleReservations(l: Ledger, now: number): boolean {
+/** Drop the reservations of installs that crashed. True when it changed something. */
+export function settleReservations(l: Ledger): boolean {
   let changed = false
-  for (const s of Object.values(l.sessions)) {
-    if (!s.reservedGens?.length) continue
-    if (!reservationHeld(s, now)) { clearReservation(s); changed = true }
-    else if (!s.reservedBy && !s.reservedAt) { s.reservedAt = new Date(now).toISOString(); changed = true }
-  }
+  for (const s of Object.values(l.sessions)) if (s.reservedGens?.length && !reservationHeld(s)) { clearReservation(s); changed = true }
   return changed
 }
 
