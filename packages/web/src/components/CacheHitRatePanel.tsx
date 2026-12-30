@@ -212,7 +212,7 @@ export function CacheHitRatePanel({
             <div style={{
               width: `${pct}%`,
               height: '100%',
-              background: `linear-gradient(90deg, ${color}, ${color}cc)`,
+              background: color,
               transition: 'width 0.6s ease',
             }} />
           </div>

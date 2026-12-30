@@ -44,6 +44,13 @@ export const chatActivityStore = createSharedPref<boolean>({
   adoptLocalWhenAbsent: true, parse: asBool, decode: flag, encode: bit,
 })
 
+/** Is the Home screen (`/home`) on? Experimental: absent = off, and the app opens on the Overview as before. */
+export const homeScreenStore = createSharedPref<boolean>({
+  key: 'agentistics-home-screen-on', prefKey: 'homeScreen', fallback: false,
+  // Same rule as sessionTabs: flag OFF (the default) writes nothing to localStorage.
+  adoptLocalWhenAbsent: true, parse: asBool, decode: flag, encode: bit,
+})
+
 /**
  * Assistants whose "installed, not signed in" notice the person closed on Usage → Accounts. A
  * harness id list; absent = none hidden. A closed notice never hides an account: a signed-out

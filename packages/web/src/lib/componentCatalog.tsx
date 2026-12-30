@@ -272,7 +272,7 @@ export const CATALOG: CatalogItem[] = [
     icon: BarChart2, defaultW: 8, defaultH: 7, minW: 4, minH: 4,
     render: ({ derived, theme, lang }) => (
       <Section title={<><BarChart2 size={14} /> {lang === 'pt' ? 'Atividade ao longo do tempo' : 'Activity over time'}</>}>
-        <ActivityChart data={derived.heatmapData} theme={theme} />
+        <ActivityChart data={derived.heatmapData} theme={theme} lang={lang === 'pt' ? 'pt' : 'en'} />
       </Section>
     ),
   },
@@ -282,7 +282,7 @@ export const CATALOG: CatalogItem[] = [
     icon: MessageSquare, defaultW: 6, defaultH: 6, minW: 3, minH: 3,
     render: ({ derived, theme, lang }) => (
       <Section title={<><MessageSquare size={14} /> {lang === 'pt' ? 'Mensagens / dia' : 'Messages / day'}</>}>
-        <ActivityChart data={derived.heatmapData} theme={theme} forcedMetric="value" hideControls />
+        <ActivityChart data={derived.heatmapData} theme={theme} lang={lang === 'pt' ? 'pt' : 'en'} forcedMetric="value" hideControls />
       </Section>
     ),
   },
@@ -292,7 +292,7 @@ export const CATALOG: CatalogItem[] = [
     icon: Zap, defaultW: 6, defaultH: 6, minW: 3, minH: 3,
     render: ({ derived, theme, lang }) => (
       <Section title={<><Zap size={14} /> {lang === 'pt' ? 'Sessões / dia' : 'Sessions / day'}</>}>
-        <ActivityChart data={derived.heatmapData} theme={theme} forcedMetric="sessions" hideControls />
+        <ActivityChart data={derived.heatmapData} theme={theme} lang={lang === 'pt' ? 'pt' : 'en'} forcedMetric="sessions" hideControls />
       </Section>
     ),
   },
@@ -302,7 +302,7 @@ export const CATALOG: CatalogItem[] = [
     icon: Wrench, defaultW: 6, defaultH: 6, minW: 3, minH: 3,
     render: ({ derived, theme, lang }) => (
       <Section title={<><Wrench size={14} /> {lang === 'pt' ? 'Tool calls / dia' : 'Tool calls / day'}</>}>
-        <ActivityChart data={derived.heatmapData} theme={theme} forcedMetric="tools" hideControls />
+        <ActivityChart data={derived.heatmapData} theme={theme} lang={lang === 'pt' ? 'pt' : 'en'} forcedMetric="tools" hideControls />
       </Section>
     ),
   },
@@ -312,7 +312,7 @@ export const CATALOG: CatalogItem[] = [
     icon: Layers, defaultW: 8, defaultH: 6, minW: 4, minH: 3,
     render: ({ derived, theme, lang }) => (
       <Section title={<><Layers size={14} /> {lang === 'pt' ? 'Atividade (overlay)' : 'Activity (overlay)'}</>}>
-        <ActivityChart data={derived.heatmapData} theme={theme} forcedOverlay hideControls />
+        <ActivityChart data={derived.heatmapData} theme={theme} lang={lang === 'pt' ? 'pt' : 'en'} forcedOverlay hideControls />
       </Section>
     ),
   },

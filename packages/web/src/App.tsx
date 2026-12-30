@@ -60,6 +60,7 @@ import { ModelBreakdown } from './components/ModelBreakdown'
 import { ProjectsList } from './components/ProjectsList'
 import { FiltersBar } from './components/FiltersBar'
 import { NotificationToasts } from './components/NotificationToasts'
+import { OfflineStrip } from './components/OfflineStrip'
 import { VoiceRecoveryHost } from './components/VoiceRecoveryHost'
 import { VoiceStrip } from './components/chat/VoiceMessage'
 import { VaultUnlockHost } from './components/vault/VaultUnlockHost'
@@ -78,6 +79,8 @@ import { CloudHost } from './components/cloud/launchGated'
 import { AgentisticsLoader } from './components/AgentisticsLoader'
 import { TopBarGroup } from './components/nav/TopBarGroup'
 import { AwayChip, AwayDialogHost, awayMenuItems } from './components/sessions/AwayChip'
+import { DockerChip, DockerDialogHost } from './components/env/DockerEnv'
+import { setEnvNotifier, useDockerEnvOn } from './lib/dockerEnv'
 import { useAway } from './lib/awayMode'
 import { LivePipHost } from './components/tasks/LivePipHost'
 import { HardwareModal } from './components/HardwareModal'
@@ -85,7 +88,7 @@ import { usePlanLimits } from './lib/planLimits'
 import { subscribeUsagePage } from './lib/usagePageRequests'
 import { CleanDialog } from './components/CleanDialog'
 import { useNotificationStream } from './hooks/useNotificationStream'
-import { pushNotification } from './lib/notifications'
+import { pushLocalNotification, pushNotification } from './lib/notifications'
 import { startupLoadingNotification, journalLoadingNotification, loadingDoneNotification } from './lib/loadingNotifications'
 import { RecentSessions } from './components/RecentSessions'
 import { HighlightsBoard } from './components/HighlightsBoard'
@@ -179,6 +182,7 @@ import { CheckinModalHost } from './components/sessions/CheckinModal'
 import { sessionLinks } from './lib/sessionParent'
 import { ChatSelectionOverlay } from './components/sessions/ChatSelectionBar'
 import { brandAsset } from './lib/brand'
+import { HOME_PATH, useHomeLanding } from './lib/homeScreen'
 import { BUNDLE_VERSION, healStaleBundle, takeUpdatedToast } from './lib/bundleVersion'
 import { pinnedUpdate, createVersionChecker, promptDismissedFor, promptExit, shouldShowToast, versionRefetchDue, type PromptExit, type VersionAnswer } from './lib/updateToast'
 import { consumeRestore, snoozeUpdate, startUpgrade, upgradeInFlight, useUpdateSnooze, useUpgradeFlow } from './lib/upgradeFlow'
@@ -190,6 +194,8 @@ import { sinceUpdate, useFinaleActive } from './lib/finaleGate'
 import { bootReleased, scheduleBootRelease, setBootStatus, useBootHold } from './lib/bootSplash'
 import { ASIDE_Z } from './lib/zLayers'
 import { GlobeSearchIcon } from './lib/panelIcons'
+
+setEnvNotifier(pushLocalNotification)
 
 /**
  * What the SESSIONS filter bar may filter by — narrower than the dashboard's on purpose: a fleet
@@ -609,9 +615,10 @@ function SideNav({
   const [dragging, setDragging] = useState(false)
 
   const { nativeRuntime } = useEngineCaps()
+  const dockerEnv = useDockerEnvOn()
   const visibleSettings = useMemo(() => new Set(visibleSettingsSections({
-    ...(nativeRuntime !== null ? { nativeRuntime } : {}),
-  }).map(x => x.id)), [nativeRuntime])
+    ...(nativeRuntime !== null ? { nativeRuntime } : {}), dockerEnv,
+  }).map(x => x.id)), [nativeRuntime, dockerEnv])
   // The rail/tree badges read the plan store the Uso page reads, so its badge matches the page.
   const planLimits = usePlanLimits()
   const areaBadgeCounts = useMemo(() => areaBadges({ attention, usageRows: planLimits.budgets }), [attention, planLimits.budgets])
@@ -884,6 +891,9 @@ export default function AppLayout() {
   // embeds one; `/compare?mode=filter` owns two, and three bars on one screen is not a page.
   // A page an optional host slot adds where the metric filters and totals act on nothing: no filter strip. Never locally.
   const isPlainChrome = hostPlainChrome(location.pathname)
+  // Home is about right now: a period, a project filter or the filtered totals act on nothing there.
+  const isHome = location.pathname === HOME_PATH
+  useHomeLanding(location.pathname)
   const isCustomPage =
     location.pathname === '/custom'
     || (location.pathname === '/compare' && new URLSearchParams(location.search).get('mode') === 'filter')
@@ -1658,7 +1668,9 @@ export default function AppLayout() {
   const { sessionId: selectedSessionId } = useParams()
   const mobilePlanLimits = usePlanLimits()
   const { nativeRuntime: mobileNativeRuntime } = useEngineCaps()
+  const mobileDockerEnv = useDockerEnvOn()
   const mobileVisibleSettings = new Set(visibleSettingsSections({
+    dockerEnv: mobileDockerEnv,
     ...(mobileNativeRuntime !== null ? { nativeRuntime: mobileNativeRuntime } : {}),
   }).map(section => section.id))
   /**
@@ -2826,18 +2838,7 @@ export default function AppLayout() {
       : `The server is not answering (${offline.kind === 'unreachable' ? 'unreachable' : offline.detail}). Showing what was already loaded; it comes back by itself when the server answers.`)
     : null
   const backfillNote = offlineText ? (
-    <div role="status" aria-live="polite" style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-      <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', lineHeight: 1.4, display: 'flex', alignItems: 'center', gap: 8 }}>
-        <span>{offlineText}</span>
-        <button onClick={refetch} style={{
-                minHeight: isMobile ? 44 : 28, padding: '2px 12px',
-                background: 'var(--anthropic-orange-dim)', border: '1px solid var(--anthropic-orange)60', borderRadius: 8,
-                color: 'var(--anthropic-orange)', cursor: 'pointer', fontFamily: 'inherit', fontSize: '0.75rem', fontWeight: 600,
-        }}>
-          {lang === 'pt' ? 'Tentar de novo' : 'Try again'}
-        </button>
-      </div>
-    </div>
+    <OfflineStrip text={offlineText} lang={lang} isMobile={isMobile} onRetry={refetch} />
   ) : null
   const retryImportModal = <ConfirmModal
     open={retryImportOpen}
@@ -2940,6 +2941,7 @@ export default function AppLayout() {
             {headerSession.title}
           </span>
           {headerSession.actionable && <AwayChip id={headerSession.id} away={headerSession.away === true} pt={lang === 'pt'} />}
+          <DockerChip id={headerSession.id} lang={lang === 'pt' ? 'pt' : 'en'} />
           <EngineSurfaceButtons placement="session-header" sessionId={headerSession.id}
             sessionKind={isNayCwd(headerSession.cwd) ? 'nay' : 'session'} lang={lang === 'pt' ? 'pt' : 'en'} />
           {headerMuted && (
@@ -3280,7 +3282,7 @@ export default function AppLayout() {
         flex: 1, minWidth: MIN_BAR_W, display: 'flex', justifyContent: 'center',
         paddingLeft: stripPad, boxSizing: 'border-box',
       }}>
-        <FiltersBar
+        {!isHome && <FiltersBar
           inline
           dateCompact={stripFit.date === 'compact'}
           activeFiltersIcon={stripFit.activeFilters === 'icon'}
@@ -3315,7 +3317,7 @@ export default function AppLayout() {
           lang={lang}
           tags={tagsList}
           onCreateTagFromFilters={createTagFromFilters}
-        />
+        />}
       </div>
 
       {/* Right column: the action cluster (alerts/live/refresh) on top, and the fleet
@@ -3373,7 +3375,7 @@ export default function AppLayout() {
       {/* Guarded by this row's own condition — see `dashboardTopBar`. */}
       {!location.pathname.startsWith('/settings') && (() => {
         // A host page the metric filters do not act on (lib/cloudSlot.ts) gets no totals tab. Never locally.
-        if (isPlainChrome) return null
+        if (isPlainChrome || isHome) return null
         return (
           // It hangs from the PAGE PANEL's top edge now, not from the strip: the panel sits
           // `OUTER_GAP` below the strip with a 1px border, and the tab starts right inside that
@@ -3834,7 +3836,7 @@ export default function AppLayout() {
             (a slim summary row) so it doesn't eat the viewport while scrolling;
             the harness chips sit on their own row above the date/projects/models
             controls. Desktop always shows the full bar. */}
-        {data && !isCustomPage && !isPlainChrome && !isDeliveryCalendarRoute && !inSessionsWorkspace && isMobile && (
+        {data && !isCustomPage && !isHome && !isPlainChrome && !isDeliveryCalendarRoute && !inSessionsWorkspace && isMobile && (
           <div style={{ borderTop: '1px solid var(--border)', width: '100%', boxSizing: 'border-box' }}>
             {/* Collapsed slim row — visible only when minimized; tap to expand. */}
             {filtersCollapsed && (
@@ -4026,7 +4028,7 @@ export default function AppLayout() {
         <PageRouteFrame compact={inSessionsWorkspace || isMobile} scrollRef={pageScrollRef}
           maxWidth={pageMaxWidth(location.pathname)} footer={pageFooter}
           before={<>
-            {!inSessionsWorkspace && !isMobile && fleetOpen && dashboardTopBar && (
+            {!inSessionsWorkspace && !isHome && !isMobile && fleetOpen && dashboardTopBar && (
               <div style={{ display: 'flex', justifyContent: 'flex-end', minWidth: 0 }}>{fleetStrip}</div>
             )}
             {!inSessionsWorkspace && <CloudBanners lang={lang === 'pt' ? 'pt' : 'en'} />}
@@ -4103,7 +4105,7 @@ export default function AppLayout() {
           title={<><BarChart2 size={14} /> {lang === 'pt' ? 'Atividade ao longo do tempo' : 'Activity over time'}</>}
           onClose={() => setExpandedChart(null)}
         >
-          <ActivityChart data={derived.heatmapData} height={480} theme={theme} />
+          <ActivityChart data={derived.heatmapData} height={480} theme={theme} lang={lang === 'pt' ? 'pt' : 'en'} />
         </ChartModal>
       )}
       {expandedChart === 'heatmap' && (
@@ -4248,6 +4250,7 @@ export default function AppLayout() {
       <LivePipHost lang={lang === 'pt' ? 'pt' : 'en'} />
       <CheckinModalHost lang={lang === 'pt' ? 'pt' : 'en'} />
       <AwayDialogHost />
+      <DockerDialogHost lang={lang === 'pt' ? 'pt' : 'en'} pathname={location.pathname} />
       <EngineSurfaceHost />
       <BrowserDrawer lang={lang === 'pt' ? 'pt' : 'en'} />
       {/* NAVEGADOR S11: the floating browsers (A1/B1) belong to the app, so they follow the person across pages. */}

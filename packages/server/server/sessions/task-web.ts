@@ -18,7 +18,8 @@ import type { StagedSessionDraft, StatusStage, TaskStatusDef, TaskTypeDef } from
 import {
   canChangeStatusStage, classifyStatusStage, canDeleteStatus, canDeleteType, isKnownStatusId, isKnownTypeId, isValidTypeColor, nextTypeId, sortTaskTypes, isValidStatusColor, nextStatusId, sortTaskStatuses,
 } from '@agentistics/core'
-import { bookFile, loadTaskWorld, type TaskWorld } from './task-source'
+import { bookFile, loadTaskWorld, openTaskStore, type TaskWorld } from './task-source'
+import { deliveriesOf, type Delivery } from './task-deliveries'
 import { planLiveReplyRead } from './live-fleet-plan'
 import { writeStatusStageMirror } from './status-stage-sync'
 import { conversationOwners } from './task-conversations'
@@ -791,6 +792,12 @@ export async function nextTasks(o: { actor?: string; limit?: number } = {}): Pro
     progress: boardProgress(w.book.tasks, nowMs),
   }
   return shown ? reply : scrubNativeDeep(reply, names)
+}
+
+/** What the board concluded and when (`task-deliveries.ts`). Reads the book alone: no session store. */
+export async function taskDeliveries(): Promise<Delivery[]> {
+  const book = await openTaskStore().read()
+  return deliveriesOf(book.tasks, book.subtasks)
 }
 
 /** The activity log, newest FIRST here — a reader starts at what just happened. */

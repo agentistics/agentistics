@@ -4,7 +4,7 @@ import { describe, expect, it } from 'bun:test'
 import { createCipheriv, hkdfSync, randomBytes } from 'node:crypto'
 import {
   CHECKPOINT_MAX_BYTES, CheckpointError, PAYLOAD_MAX_BYTES, SEALED_SEGMENT_BYTES, SEGMENT_BYTES, STREAM_KEY_INFO, UNTRACKED_MAX_BYTES,
-  canonicalJson, checkpointAad, checkpointHpke, decodeHeader, encodeHeader, isEnvPath, localCheckpointKms, looksLikeSecret,
+  canonicalJson, checkpointAad, checkpointHpke, decodeHeader, defaultSecretClass, encodeHeader, isEnvPath, localCheckpointKms, looksLikeSecret,
   openCheckpoint, openStream, planUntracked, readTar, rewrapCheckpoint, sealCheckpoint, sealStream, segmentNonce, sha256Hex,
   splitHeader, tarBytes, encodeManifest, wrapCek, verifyCheckpoint, writeTar, zstdCompress, zstdDecompress,
   type Binding, type CheckpointEntry, type CheckpointFailure, type EnvelopeOpener, type EnvelopeTarget,
@@ -351,6 +351,32 @@ describe('exclusions', () => {
       expect(isEnvPath(p)).toBe(true)
     }
     for (const p of ['env', 'ENV', 'config/.dotenv', 'src/environment.ts', 'dotenv.ts', 'a.env.ts']) expect(isEnvPath(p)).toBe(false)
+  })
+
+  it('isEnvPath reads a name as Windows would: trailing dots, spaces and NTFS streams do not hide it', () => {
+    for (const p of ['prod.env.', 'prod.env ', 'PROD.ENV.', 'prod.env::$DATA', 'prod.env . ::$DATA', 'a/prod.env./x']) {
+      expect(isEnvPath(p)).toBe(true)
+    }
+    for (const p of ['env.ts', 'env.', 'a.envelope', 'notes.env.md', 'src/env::$DATA']) expect(isEnvPath(p)).toBe(false)
+  })
+
+  it('defaultSecretClass reads a name as Windows would, like isEnvPath', () => {
+    for (const p of ['key.pem.', 'key.pem ', 'ID_RSA', 'id_rsa::$DATA', 'ID_RSA . ::$DATA', 'a/.npmrc.']) {
+      expect(defaultSecretClass(p)).toBe(true)
+    }
+    for (const p of ['key.pem.md', 'id_rsa.ts', 'src/keys.ts', 'credentials.ts::$DATA']) expect(defaultSecretClass(p)).toBe(false)
+  })
+
+  it('a single-colon NTFS stream suffix does not hide a secret, and ":" in a Linux name stays legitimate', () => {
+    for (const p of ['prod.env:stream', 'KEY.ENV:stream', '.env:x:$DATA', 'dir/prod.env:s', 'prod.env . :s']) expect(isEnvPath(p)).toBe(true)
+    for (const p of ['id_rsa:stream', 'KEY.PEM:stream', 'id_rsa:x:$DATA', 'dir/key.pem. :s']) expect(defaultSecretClass(p)).toBe(true)
+    for (const p of ['notes:env.md', 'a:b.ts', 'key.pem.md']) {
+      expect(isEnvPath(p)).toBe(false)
+      expect(defaultSecretClass(p)).toBe(false)
+    }
+    // Stricter only: the literal Linux name still counts.
+    for (const p of ['a:prod.env', 'a:x.env::$DATA']) expect(isEnvPath(p)).toBe(true)
+    expect(defaultSecretClass('a:key.pem')).toBe(true)
   })
 
   it('the excluded list travels in the sealed manifest', async () => {

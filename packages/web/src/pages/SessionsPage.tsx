@@ -21,6 +21,7 @@ import { HandoffMeter } from '../components/sessions/HandoffWarning'
 
 import { useEscapeOwner } from '../lib/overlayStack'
 import { AwayChip, awayMenuItems } from '../components/sessions/AwayChip'
+import { DockerChip } from '../components/env/DockerEnv'
 import { useAway } from '../lib/awayMode'
 import { sessionLinks } from '../lib/sessionParent'
 import { SessionCheckinCard, SessionLinkInfo, SessionLinkPanel } from '../components/sessions/SessionLinkInfo'
@@ -2746,6 +2747,7 @@ function SessionsPageBody({ pane, sessionId, splitRoute, publishesRightEdge }: S
               }}>{selected.title}</div>
               {isMobile && <HandoffMeter id={selected.id} pt={pt} act={act} />}
               {selected.actionable && <AwayChip id={selected.id} away={selected.away === true} pt={pt} compact />}
+              {!isMobile && <DockerChip id={selected.id} lang={pt ? 'pt' : 'en'} />}
               <SessionTitleFlag
                 session={{
                   id: selected.id, title: selected.title,
@@ -2763,6 +2765,7 @@ function SessionsPageBody({ pane, sessionId, splitRoute, publishesRightEdge }: S
               {selected.stateLabel}
               {selected.project ? ` · ${selected.project}` : ''}
             </div>
+            {isMobile && <DockerChip id={selected.id} lang={pt ? 'pt' : 'en'} below />}
           </div>
         </div>
         {isMobile && <EngineSurfaceIndicatorRow lang={pt ? 'pt' : 'en'} />}
@@ -2939,13 +2942,16 @@ function SessionsPageBody({ pane, sessionId, splitRoute, publishesRightEdge }: S
           open: sessionDrawer, dot: drawerDot, pt,
           onClick: () => (sessionDrawer ? closeSessionDrawer() : openSessionDrawer()),
         })}
+        <div style={{ flex: 1, minWidth: 0 }}>
         <div data-session-title style={{
-          flex: 1, minWidth: 0, fontSize: 15, fontWeight: 650, lineHeight: 1.3,
+          minWidth: 0, fontSize: 15, fontWeight: 650, lineHeight: 1.3,
           color: 'var(--text-primary)',
           display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden',
           overflowWrap: 'anywhere',
         }}>
           {selected.title}
+        </div>
+        <DockerChip id={selected.id} lang={tPt} below />
         </div>
         <HandoffMeter id={selected.id} pt={pt} act={act} />
         {selected.actionable && <AwayChip id={selected.id} away={selected.away === true} pt={pt} compact />}

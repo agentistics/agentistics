@@ -5649,6 +5649,7 @@ export async function runStart(codeStart?: CodeStart): Promise<StartResult> {
     const p = Bun.spawn(['git', '-C', repo, 'worktree', 'add', '-b', slug, path], { stdout: 'pipe', stderr: 'pipe' })
     const [err, code] = await Promise.all([new Response(p.stderr).text(), p.exited])
     if (code !== 0) return { ok: false, sentence: pt ? `A worktree não foi criada: ${err.trim().split('\n').pop()}` : `The worktree was not created: ${err.trim().split('\n').pop()}` }
+    ;(await import('./env-lifecycle/worktree-mark')).signNewWorktree(path)
     return { ok: true, path, sentence: pt ? `Worktree criada em ${path} (branch ${slug}).` : `Worktree created at ${path} (branch ${slug}).` }
   }
 

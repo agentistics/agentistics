@@ -990,15 +990,41 @@ const TOOLS: Tool[] = [
   {
     name: "agentistics_env_use",
     description:
-      "Choose the backend that runs worker environments: `docker` or `namespace` (the isolated `agentop run --rm`, which is also what declining means). `scope` is `session` (only that session — omit `target` to mean your own), `project` (`target` = the project key) or `all` (default); the MOST SPECIFIC scope wins. Behind the experimental `docker-env` flag (refused `flag_off` otherwise). Only the person or a verified LEADER session may choose: a worker is refused (`leader_only`). It records a preference only — nothing is started, installed or removed.",
+      "Choose the backend that runs worker environments: `docker` or `namespace` (the isolated `agentop run --rm`, which is also what declining means). `scope` is `session` (only that session — omit `target` to mean your own), `project` (`target` = the project key) or `all` (default); the MOST SPECIFIC scope wins. `inherit` forgets the choice at that scope. Behind the experimental `docker-env` flag (refused `flag_off` otherwise). Only the person or a verified LEADER session may choose: a worker is refused (`leader_only`). It records a preference only — nothing is started, installed or removed.",
     inputSchema: {
       type: "object",
       properties: {
-        backend: { type: "string", enum: ["docker", "namespace"] },
+        backend: { type: "string", enum: ["docker", "namespace", "inherit"] },
         scope: { type: "string", enum: ["session", "project", "all"], description: "Default all." },
         target: { type: "string", description: "Session id (scope=session) or project key (scope=project)." },
       },
       required: ["backend"],
+    },
+  },
+  {
+    name: "agentistics_env_cleanups",
+    description:
+      "What happened to the environments agentop created and then cleaned (throwaway runs and sessions), newest first. Each entry has a `state` (running, done, refused, failed, interrupted), a `progress` 0-100, one plain-language `line`, the `steps` (gates, snapshot, processes, containers, volumes, network, cache, worktree, verify) with what each removed or why it was skipped, and `refusals` naming what kept an environment. `session` narrows to one session. Read-only. With the `docker-env` flag off it answers `flag_off`.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        session: { type: "string", description: "A session's managed id: only its cleanups." },
+        limit: { type: "number", description: "How many, newest first (default 50, max 200)." },
+      },
+      required: [],
+    },
+  },
+  {
+    name: "agentistics_env_clean",
+    description:
+      "Remove environments agentop itself created and nothing uses any more. `target` is `leftovers` (what crashed throwaway runs left: their processes, homes and temp directories) or a session's managed id. A DRY RUN unless `apply` is true: read `targets` and `kept` first. Only the person or a verified LEADER session may apply (`leader_only` otherwise). Never touches an environment in use, one whose work is not saved, or anything agentop cannot PROVE it created; those come back in `kept` with the reason. With the `docker-env` flag off it answers `flag_off` and removes nothing.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        target: { type: "string", description: "`leftovers`, or a session's managed id." },
+        apply: { type: "boolean", description: "Really remove. Default false (dry run)." },
+      },
+      required: ["target"],
     },
   },
   {
@@ -2110,6 +2136,24 @@ async function callTool(
       case "agentistics_env_install_hint": {
         const a = args as any;
         const body = await apiGet(`/api/env/install-hint${typeof a?.os === "string" ? `?os=${encodeURIComponent(a.os)}` : ""}`);
+        return { content: [{ type: "text", text: JSON.stringify(body, null, 2) }] };
+      }
+      case "agentistics_env_cleanups": {
+        const a = args as any;
+        const q = new URLSearchParams();
+        if (typeof a?.session === "string") q.set("session", a.session);
+        if (typeof a?.limit === "number") q.set("limit", String(a.limit));
+        const body = await apiGet(`/api/env/cleanups?${q}`);
+        return { content: [{ type: "text", text: JSON.stringify(body, null, 2) }] };
+      }
+      case "agentistics_env_clean": {
+        const a = args as any;
+        // Same fail-closed rule as env_use: a session that cannot prove itself must not read as "no claim".
+        const proof = sessionProof(process.env);
+        if (a?.apply === true && !proof && (process.env.AGENTOP_MANAGED_ID !== undefined || ancestorSession())) {
+          throw new Error("agentistics_env_clean refused: this session could not prove who it is (its identity key is unavailable), so it cannot remove environments. A dry run is still available.");
+        }
+        const body = await apiSend("POST", "/api/env/clean", { target: a?.target, apply: a?.apply === true, ...(proof ? { session: proof } : {}) });
         return { content: [{ type: "text", text: JSON.stringify(body, null, 2) }] };
       }
       case "agentistics_env_use": {

@@ -3,10 +3,10 @@
  * exact argv it was given and the order `create → inspect → start`. No real Docker is touched here.
  */
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, existsSync, readdirSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, existsSync, readdirSync, symlinkSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { ENV_IMAGES } from '@agentistics/core'
 import { gitTestEnv } from '@agentistics/core/gitTestEnv'
 import { runInDocker, GIB } from './docker-run'
@@ -41,6 +41,8 @@ const setState = (patch: object) => writeFileSync(state, JSON.stringify({ ...st(
 const run = (over: Partial<Parameters<typeof runInDocker>[0]> = {}) => runInDocker({
   command: ['bun', 'test'], cwd: repo, ttlSec: 60, dataDir: data, env: env(), memAvailable: () => 10 * GIB, memTotal: () => 12 * GIB, log: () => {}, ...over,
 })
+/** `run` as the live session `sessA`. */
+const proven = () => ({ env: { ...env(), AGENTOP_MANAGED_ID: 'sessA' }, tmuxPanes: () => `agentop-sessA\t${process.pid}\n` })
 
 describe('docker backend orchestration (fake docker)', () => {
   test('per-run: create → inspect → start, exact security argv, volumes proven then removed, nothing built', async () => {
@@ -92,6 +94,32 @@ describe('docker backend orchestration (fake docker)', () => {
     const c = calls()
     expect(c.some(a => a[0] === 'start')).toBe(false)
     expect(c.some(a => a[0] === 'rm' && a[1] === '-f')).toBe(true)
+  })
+
+  test('the name of our container was already somebody else\'s: create fails and theirs is never removed', async () => {
+    setState({ nameTaken: 'cmd' })
+    const said: string[] = []
+    const r = await run({ log: l => said.push(l) })
+    expect(r).toMatchObject({ ran: false, fallback: false })
+    expect(st().containers.f0f0f0f0f0f0.gone).toBeUndefined()
+    expect(calls().some(a => a[0] === 'rm' && a.at(-1) === 'f0f0f0f0f0f0')).toBe(false)
+    expect(said.join('\n')).toContain('not proven ours')
+  })
+  test('the container Docker shows at our id carries another attempt: refused, never started, never removed', async () => {
+    setState({ tamper: { attempt: 'somebody-else' } })
+    const r = await run()
+    expect((r as any).reason).toContain('not proven ours, kept')
+    const id = Object.entries(st().containers).find(([, v]: any) => v.Config.Labels['agentistics.attempt'] === 'somebody-else')![0]
+    expect(calls().filter(a => (a[0] === 'rm' || a[0] === 'start') && a.includes(id))).toEqual([])
+  })
+  for (const at of ['docker', 'docker/run', 'docker/run/sessA', 'docker/opt', 'docker/saida', 'docker/saida/sessA']) test(`${at} replaced by a link: the run refuses and writes nothing at its target`, async () => {
+    const out = join(dir, 'outside'); mkdirSync(out); mkdirSync(join(data, 'docker'), { recursive: true })
+    writeFileSync(join(data, 'managed-sessions.json'), JSON.stringify([{ id: 'sessA', cwd: repo }]))
+    mkdirSync(dirname(join(data, at)), { recursive: true }); rmSync(join(data, at), { recursive: true, force: true }); symlinkSync(out, join(data, at))
+    const r = await run(proven()).catch(e => e as Error)
+    expect(r instanceof Error ? r.message : 'it ran').toContain('symbolic link')
+    expect(readdirSync(out)).toEqual([])
+    expect(calls().some(a => a[0] === 'start' && JSON.stringify(a).includes('-cmd-'))).toBe(false)
   })
 
   test('the image entrypoint swapped by the daemon is refused before start', async () => {

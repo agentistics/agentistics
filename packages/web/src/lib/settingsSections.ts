@@ -3,7 +3,7 @@ import { cloudSlot, onCloudSlotFill } from './cloudSlot'
 import { cloudLaunched } from './cloudLaunch'
 
 export type SettingsSectionId =
-  | 'preferences' | 'accessibility' | 'sessions' | 'data-sources' | 'pricing' | 'install' | 'whatsnew'
+  | 'preferences' | 'accessibility' | 'sessions' | 'data-sources' | 'environment' | 'pricing' | 'install' | 'whatsnew'
   | 'chat' | 'browser' | 'providers' | 'memory' | 'notifications' | 'backup' | 'cloud'
   /** A section an optional host-provided slot adds (`cloudSlot.ts`), namespaced so it never shadows the app's own. */
   | `x-${string}`
@@ -18,6 +18,8 @@ export interface SettingsViewer {
   localChat?: boolean
   /** `CAPS.localShell` — the profile that gates the host-power browser, like the shell. `false` hides the section. */
   localShell?: boolean
+  /** The `docker-env` experiment is on here: only then is there anything to choose. */
+  dockerEnv?: boolean
   /** `GET /api/engine`'s `manifest.provides.nativeRuntime` (UI.2). `false` — a community build, no
    *  engine — means there is no native runtime to hold provider credentials for. `undefined` (not yet
    *  loaded) shows the section, the same reading `localChat` gets. */
@@ -36,6 +38,8 @@ const BASE_SECTIONS: readonly SettingsSection[] = [
   { id: 'data-sources', labelEn: 'Data & sources', labelPt: 'Dados & fontes', group: 'personal' },
   { id: 'backup', labelEn: 'Backup', labelPt: 'Backup', group: 'personal' },
   { id: 'cloud', labelEn: 'Cloud', labelPt: 'Cloud', group: 'personal' },
+  // Where agent commands run (Docker or the default isolation) and what the last cleanup removed.
+  { id: 'environment', labelEn: 'Environment', labelPt: 'Ambiente', group: 'personal' },
   { id: 'pricing', labelEn: 'Pricing', labelPt: 'Preços', group: 'personal' },
   { id: 'install', labelEn: 'Install', labelPt: 'Instalação', group: 'personal' },
   { id: 'whatsnew', labelEn: "What's new", labelPt: 'Novidades', group: 'personal' },
@@ -65,6 +69,7 @@ export function visibleSettingsSections(v: SettingsViewer): SettingsSection[] {
       // The Cloud pairing is this machine's own (`/api/cloud`, `localShell`).
       case 'cloud': return cloudLaunched() && v.localShell !== false
       case 'browser': return v.localShell !== false
+      case 'environment': return v.dockerEnv === true && v.localShell !== false
       case 'memory':
       case 'providers': return v.nativeRuntime === true
       default: return true

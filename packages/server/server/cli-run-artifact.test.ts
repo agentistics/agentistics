@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { memoryMaxBytes, parseArgs, planRun, roBindTarget, artifactTarget, runCapabilities, RunRefusal, RUN_CONTAINMENT, RUN_REFUSAL_EXIT, refusalLine, stateRoot } from './cli-run'
+import { hostWhich } from './host-which'
 import { ARTIFACT_WORK, artifactRootSteps, homeOf, netnsArgv, netnsInnerScript, probeNetns, submountsUnder } from './run-netns'
 import { CURRENT_VERSION } from './version'
 
@@ -228,7 +229,8 @@ describe.skipIf(!exportRoot)('--artifact path rules (78) and no_isolation (75)',
     const yes = () => ({ mode: 'netns' as const })
     expect(refusalOf(() => planRun(opts, {}, none))).toBe('no_isolation')
     expect(refusalOf(() => planRun(opts, { containment: 0 }, yes))).toBe('no_isolation')
-    expect(refusalOf(() => planRun(opts, {}, yes))).toBe('accepted')
+    // a host without util-linux's pivot_root cannot contain anything, and says so
+    expect(refusalOf(() => planRun(opts, {}, yes))).toBe(hostWhich('pivot_root') ? 'accepted' : 'no_isolation')
     expect(refusalOf(() => planRun({ ...opts, artifact: scratch }, {}, yes))).toBe('bad_path')
   })
 

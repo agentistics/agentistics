@@ -15,7 +15,9 @@ test('the two legacy token cards collapse into one, at the FIRST of the pair', (
   const saved = ['messages', 'input-tokens', 'output-tokens', 'sessions']
   const out = migrateCardOrder(saved)
   expect(out.filter(id => id === 'tokens')).toEqual(['tokens'])
-  expect(out.indexOf('tokens')).toBe(1) // where the user had put their tokens
+  // Where the user had put their tokens: between their messages and their sessions.
+  expect(out.indexOf('tokens')).toBeGreaterThan(out.indexOf('messages'))
+  expect(out.indexOf('tokens')).toBeLessThan(out.indexOf('sessions'))
 })
 
 test('a customized row keeps its arrangement across the rename', () => {
@@ -39,7 +41,7 @@ test('a saved order with NO token card gets one back, in its default neighbourho
   // The regression the module guards: dropping unknown ids silently is how a card disappears.
   const out = migrateCardOrder(['messages', 'sessions', 'tool-calls', 'cost'])
   expect(out).toContain('tokens')
-  expect(out.indexOf('tokens')).toBe(3) // right after tool-calls, as in the default
+  expect(out.indexOf('tokens')).toBe(out.indexOf('files') + 1) // right after files, as in the default
 })
 
 // --- general reconciliation ------------------------------------------------------------------
@@ -70,10 +72,17 @@ test('every card appears exactly once, whatever the input', () => {
   }
 })
 
-test('the row keeps a cell count whose grid comes out flush at five columns', () => {
-  // The layout constraint, asserted rather than eyeballed: the tokens card spans TWO cells
-  // (.ag-span-2), so the row occupies DEFAULT_CARD_ORDER.length + 1 cells. Ten cells fill two
-  // rows of five exactly — which is what the row looked like before the swap.
-  const cells = DEFAULT_CARD_ORDER.length + 1
-  expect(cells % 5).toBe(0)
+test('the row keeps a cell count whose grid comes out flush at three columns', () => {
+  // The layout constraint, asserted rather than eyeballed: the Overview adds two cards to these
+  // (tasks delivered, and the plan yield — without a plan the cost card takes its cell), and the
+  // tokens card spans TWO cells (.ag-span-2). Twelve cells fill four rows of three exactly.
+  const cells = DEFAULT_CARD_ORDER.length + 2 + 1
+  expect(cells % 3).toBe(0)
+})
+
+test('a saved copy of the previous default follows the new one; a customised order is kept', () => {
+  const previous = ['messages', 'sessions', 'tool-calls', 'tokens', 'cost', 'streak', 'longest-session', 'commits', 'files']
+  expect(migrateCardOrder(previous)).toEqual(DEFAULT_CARD_ORDER)
+  const custom = [...previous].reverse()
+  expect(migrateCardOrder(custom)).toEqual(custom as CardId[])
 })

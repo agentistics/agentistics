@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react'
+import { useDockerEnvOn } from '../../lib/dockerEnv'
 import { NavLink, Outlet, useOutletContext, useLocation } from 'react-router-dom'
 import type { AppContext } from '../../lib/app-context'
 import {
@@ -27,15 +28,18 @@ export default function SettingsPage() {
   const isMobile = useIsMobile()
   const menuRef = useRef<HTMLElement>(null)
   const { pathname } = useLocation()
+  const dockerEnv = useDockerEnvOn()
+  // `dockerEnv` arrives after the first paint, and with it the section that may be the open one.
   useEffect(() => {
     if (isMobile) menuRef.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'start' })
-  }, [pathname, isMobile])
+  }, [pathname, isMobile, dockerEnv])
   const pt = ctx.lang === 'pt'
   const { nativeRuntime } = useEngineCaps()
 
   const viewer: SettingsViewer = {
     localChat: ctx.capabilities?.localChat,
     localShell: ctx.capabilities?.localShell,
+    dockerEnv,
     ...(nativeRuntime !== null ? { nativeRuntime } : {}),
   }
 

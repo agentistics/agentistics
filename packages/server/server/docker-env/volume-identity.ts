@@ -41,6 +41,17 @@ export function afterCreate(inspect: { Name?: string; Labels?: Record<string, st
   return { ok: true }
 }
 
+/**
+ * Is this container the one WE created for this attempt? Its `agentistics.*` labels must be exactly the plan's, the
+ * 128-bit attempt id included. A name proves nothing: a `create` that failed on a name collision names somebody else's.
+ */
+export function containerOurs(inspect: { Id?: string; Config?: { Labels?: Record<string, string> | null } | null } | null, labels: Record<string, string>): { ok: true; id: string } | { ok: false; detail: string } {
+  if (!inspect?.Id || !/^[0-9a-f]{12,64}$/.test(inspect.Id)) return { ok: false, detail: 'it could not be inspected' }
+  const have = inspect.Config?.Labels ?? {}
+  for (const k of new Set([...Object.keys(have).filter(x => x.startsWith('agentistics.')), ...Object.keys(labels)])) if (have[k] !== labels[k]) return { ok: false, detail: `label ${k} is ${JSON.stringify(have[k] ?? null)}, expected ${JSON.stringify(labels[k] ?? null)}` }
+  return labels['agentistics.attempt'] ? { ok: true, id: inspect.Id } : { ok: false, detail: 'no attempt to compare with' }
+}
+
 /** Step (c): the marker read back from the volume root (by a read-only init container). */
 export function markerMatches(markerText: string | null, attemptId: string, nonce: string): VolumeVerdict {
   try {

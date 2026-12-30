@@ -12,6 +12,39 @@ interface Props {
   style?: React.CSSProperties
 }
 
+/** The small "open large" control of a panel, also for a panel that holds two charts. */
+export function ExpandButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label="Expandir"
+      title="Expandir"
+      style={{
+        width: 24, height: 24,
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        borderRadius: 6,
+        border: '1px solid var(--border)',
+        background: 'transparent',
+        color: 'var(--text-tertiary)',
+        cursor: 'pointer',
+        transition: 'all 0.15s',
+        padding: 0,
+      }}
+      onMouseEnter={e => {
+        ;(e.currentTarget as HTMLButtonElement).style.color = 'var(--text-primary)'
+        ;(e.currentTarget as HTMLButtonElement).style.borderColor = 'var(--text-tertiary)'
+      }}
+      onMouseLeave={e => {
+        ;(e.currentTarget as HTMLButtonElement).style.color = 'var(--text-tertiary)'
+        ;(e.currentTarget as HTMLButtonElement).style.borderColor = 'var(--border)'
+      }}
+    >
+      <Maximize2 size={12} />
+    </button>
+  )
+}
+
 export function Section({ title, children, action, onExpand, flashId, style: extraStyle, contentStyle }: Props) {
   const isMobile = useIsMobile()
   return (
@@ -57,33 +90,7 @@ export function Section({ title, children, action, onExpand, flashId, style: ext
             the Repositories controls sat in the far corner under an empty half-row. */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: '0 1 auto', minWidth: 0 }}>
           {action}
-          {onExpand && (
-            <button
-              onClick={onExpand}
-              title="Expandir"
-              style={{
-                width: 24, height: 24,
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                borderRadius: 6,
-                border: '1px solid var(--border)',
-                background: 'transparent',
-                color: 'var(--text-tertiary)',
-                cursor: 'pointer',
-                transition: 'all 0.15s',
-                padding: 0,
-              }}
-              onMouseEnter={e => {
-                ;(e.currentTarget as HTMLButtonElement).style.color = 'var(--text-primary)'
-                ;(e.currentTarget as HTMLButtonElement).style.borderColor = 'var(--text-tertiary)'
-              }}
-              onMouseLeave={e => {
-                ;(e.currentTarget as HTMLButtonElement).style.color = 'var(--text-tertiary)'
-                ;(e.currentTarget as HTMLButtonElement).style.borderColor = 'var(--border)'
-              }}
-            >
-              <Maximize2 size={12} />
-            </button>
-          )}
+          {onExpand && <ExpandButton onClick={onExpand} />}
         </div>
       </div>
       {/* minHeight:0 so a scrollable/looser child can shrink inside the flex column rather than

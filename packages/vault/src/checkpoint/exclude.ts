@@ -4,8 +4,10 @@
  * In order, a path is left out when:
  *  1. it is not a safe relative path (`unsafe-path`);
  *  2. any segment starts with `.env` or ends with `.env`, in any letter case (`.env`, `.ENV`, `.env.local`, `.envrc`,
- *     `prod.env`, `config/.env/x`) (`env-file`);
- *  3. it is of class `secret` (`secret-class`): the caller's classifier, else `defaultSecretClass`;
+ *     `prod.env`, `config/.env/x`), read as Windows would: trailing dots and spaces and an NTFS stream suffix do
+ *     not count (`prod.env.`, `prod.env:stream`, `prod.env::$DATA`) (`env-file`);
+ *  3. it is of class `secret` (`secret-class`): the caller's classifier, else `defaultSecretClass`, which reads
+ *     the file name the same way (`key.pem.`, `id_rsa:stream`);
  *  4. the scanner flags its content (`scanner`);
  *  5. it does not fit under UNTRACKED_MAX_BYTES, counted as tar bytes, in path order (`untracked-cap`).
  *
@@ -40,13 +42,25 @@ export interface UntrackedPlan {
   tarBytes: number
 }
 
+/**
+ * The names a segment can stand for, in lower case and without trailing dots or spaces (Win32 drops them):
+ * cut at the first `:` (what NTFS opens: `x:stream`, `x::$DATA`, `x:stream:$DATA` are all `x`) and cut only at
+ * `::` (`:` is an ordinary character on Linux, so `a:prod.env` is a file of its own). A rule matching EITHER
+ * excludes, so reading the stream suffix can never let through what the literal name would stop.
+ */
+const windowsNames = (segment: string): string[] => {
+  const l = segment.toLowerCase()
+  return [':', '::'].map(sep => l.split(sep)[0]!.replace(/[. ]+$/, ''))
+}
+
 export const isEnvPath = (path: string): boolean =>
-  path.split('/').some(s => { const l = s.toLowerCase(); return l.startsWith('.env') || l.endsWith('.env') })
+  path.split('/').some(s => windowsNames(s).some(l => l.startsWith('.env') || l.endsWith('.env')))
 
 const SECRET_NAMES = /^(id_(rsa|dsa|ecdsa|ed25519)(\.pub)?|\.netrc|\.npmrc|\.pypirc|\.pgpass|\.git-credentials|credentials(\.json)?|secrets?\.(json|ya?ml|toml)|.*\.(pem|key|p12|pfx|jks|keystore|kdbx|tfstate|tfstate\.backup))$/i
 
 /** Names that are secrets by convention: private keys, credential files, Terraform state. */
-export const defaultSecretClass = (path: string): boolean => SECRET_NAMES.test(path.split('/').pop() ?? '')
+export const defaultSecretClass = (path: string): boolean =>
+  windowsNames(path.split('/').pop() ?? '').some(n => SECRET_NAMES.test(n))
 
 const SECRET_PATTERNS: readonly RegExp[] = [
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/,

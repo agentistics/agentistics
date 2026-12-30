@@ -20,6 +20,12 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.273.0': {
+    features: [
+      { pt: 'A Visão geral ganhou cara nova: horas dos agentes, a corrida entre assistentes e todas as métricas numa grade só, com as tarefas entregues no período. Em Ajustes › Preferências há uma tela de início experimental, desligada por padrão.', en: 'The Overview has a new look: agent hours, the assistants race and every metric in one grid, with the tasks delivered in the period. Settings › Preferences has an experimental home screen, off by default.' },
+    ],
+    fixes: [],
+  },
   '2.272.0': {
     features: [
       { pt: 'O custo das sessões ficou mais preciso: cada conta é cobrada pelo seu tipo de plano e com os ajustes de preço de cada provedor. No chat, o resumo das ferramentas voltou a ser só uma linha, sem a faixa colorida. O Benchmark acompanha o quadro de tarefas sem mexer nele.', en: 'Session costs are more accurate: each account is priced by its plan type and each provider\'s price adjustments. In the chat, the tool summary is a single line again, without the coloured strip. The Benchmark follows the task board without changing it.' },

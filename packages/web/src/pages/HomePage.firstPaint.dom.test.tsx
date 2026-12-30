@@ -24,6 +24,7 @@ let HomePage: typeof import('./HomePage').default
 // that pair and assert the first frame never shows a number the second frame contradicts.
 
 let root: Root | undefined
+const realFetch = globalThis.fetch
 
 beforeAll(async () => {
   GlobalRegistrator.register({ width: 1280, height: 900 })
@@ -31,6 +32,7 @@ beforeAll(async () => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   // Charts measure themselves; happy-dom has no layout.
   ;(globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} }
+  ;(globalThis as { fetch: unknown }).fetch = async () => ({ ok: true, json: async () => ({ deliveries: [] }) })
   createRoot = (await import('react-dom/client')).createRoot
   Router = await import('react-router-dom')
   HomePage = (await import('./HomePage')).default
@@ -40,7 +42,7 @@ afterEach(async () => {
   root = undefined
   document.body.innerHTML = ''
 })
-afterAll(async () => { await GlobalRegistrator.unregister() })
+afterAll(async () => { globalThis.fetch = realFetch; await GlobalRegistrator.unregister() })
 
 /** 1 500 sessions, one per hour back from now: each made 1 commit and touched 2 files. */
 function session(i: number): SessionMeta {
@@ -137,7 +139,7 @@ describe('Overview first paint: a SUBSET payload never shows a number the full o
           expect(v.loading).toBe(true)
           expect(v.value).toBeNull()
         }
-        expect(host.querySelectorAll('[data-testid="stat-card-skeleton"]').length).toBe(DEFAULT_CARD_ORDER.length)
+        expect(host.querySelectorAll('[data-testid="stat-card-skeleton"]').length).toBe(DEFAULT_CARD_ORDER.length + 1) // + tasks delivered
         // What a person reads — the page's text without the inline <style> block (which has a `60%` keyframe).
         const copy = host.cloneNode(true) as HTMLElement
         copy.querySelectorAll('style').forEach(n => n.remove())

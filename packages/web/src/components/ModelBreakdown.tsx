@@ -111,7 +111,7 @@ export function ModelBreakdown({ modelUsage, note, currency = 'USD', brlRate = 1
               </span>
             </div>
             <div style={{ height: 2, background: 'var(--bg-card)', borderRadius: 1 }}>
-              <div style={{ height: '100%', width: '100%', background: 'linear-gradient(90deg, var(--text-tertiary), var(--text-tertiary)40)', borderRadius: 1 }} />
+              <div style={{ height: '100%', width: '100%', background: 'var(--text-tertiary)', borderRadius: 1 }} />
             </div>
           </div>
           <div style={{ textAlign: 'right' }}>
@@ -262,7 +262,7 @@ export function ModelBreakdown({ modelUsage, note, currency = 'USD', brlRate = 1
               <div style={{ height: 2, background: 'var(--bg-card)', borderRadius: 1, overflow: 'hidden' }}>
                 <div style={{
                   height: '100%', width: `${pct * 100}%`,
-                  background: `linear-gradient(90deg, ${color}, ${color}80)`,
+                  background: color,
                   borderRadius: 1, transition: 'width 0.6s ease',
                 }} />
               </div>

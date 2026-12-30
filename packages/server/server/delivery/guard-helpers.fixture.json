@@ -1,4 +1,9 @@
 {
+  "server/server/docker-env/ledger.ts": ["raw-writer-helper"],
+  "server/server/env-lifecycle/session.ts": ["raw-writer-helper"],
+  "server/server/env-lifecycle/store.ts": ["raw-writer-helper"],
+  "server/server/env-lifecycle/runs.ts": ["raw-writer-helper"],
+  "server/server/docker-env/session-clean.ts": ["raw-writer-helper"],
   "server/server/pricing-sources.ts": ["raw-writer-helper"],
   "server/server/rates.ts": ["raw-writer-helper"],
   "vault/src/checkpoint/checkpoint.ts": ["raw-writer-helper"],
@@ -2573,6 +2578,12 @@
     "raw-writer-helper"
   ],
   "server/server/mcp-harness.ts": [
+    "raw-writer-helper"
+  ],
+  "server/server/env-lifecycle/unread.ts": [
+    "raw-writer-helper"
+  ],
+  "server/server/env-lifecycle/worktree-mark.ts": [
     "raw-writer-helper"
   ]
 }

@@ -184,7 +184,7 @@ export default function RepoDetailPage() {
       {tab === 'overview' && (
         <>
           <Section title={<><Clock size={14} /> {pt ? 'Atividade ao longo do tempo' : 'Activity over time'}</>}>
-            <ActivityChart data={scoped.heatmapData} height={200} theme={theme} />
+            <ActivityChart data={scoped.heatmapData} height={200} theme={theme} lang={pt ? 'pt' : 'en'} />
           </Section>
           <Section title={pt ? 'Uso por modelo' : 'Model usage & cost'}>
             <ModelBreakdown

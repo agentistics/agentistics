@@ -249,10 +249,22 @@ describe('RUN.ISOLAMENTO-REDE r2: blocking BY DESTINATION (B1), hiding the real 
       expect(await dead(slirp)).toBe(true)
     } finally { other.kill(); try { process.kill(slirp, 'SIGKILL') } catch {} }
   })
+  test('stopSlirp told which run it is for never signals the slirp of another one: a recycled pid can be exactly that', async () => {
+    const slirp = Bun.spawn(['bash', '-c', 'exec -a slirp4netns bash -c "sleep 60; :" slirp4netns --api-socket /run/user/1/agr-ctl-Mine01/slirp.sock'], { stdout: 'ignore', stderr: 'ignore' }).pid
+    await Bun.sleep(150)
+    try {
+      for (const ctl of ['', 'agr-ctl-Other1']) stopSlirp(slirp, ctl)
+      await Bun.sleep(200)
+      expect(() => process.kill(slirp, 0)).not.toThrow()
+      stopSlirp(slirp, 'agr-ctl-Mine01')
+      expect(await dead(slirp)).toBe(true)
+    } finally { try { process.kill(slirp, 'SIGKILL') } catch {} }
+  })
   test('pruning a dead run stops its slirp (R2.1), and stopState does too (M3)', async () => {
     const root = mkdtempSync(join(tmpdir(), 'prune-'))
-    const oldHome = process.env.HOME
+    const oldHome = process.env.HOME, flag = process.env.AGENTISTICS_DOCKER_ENV
     process.env.HOME = root
+    delete process.env.AGENTISTICS_DOCKER_ENV // the 2.270.0 path: with the flag on, a run without proof is kept (runs.test.ts)
     try {
       for (const mode of ['prune', 'stop'] as const) {
         const slirp = fakeSlirp()
@@ -266,7 +278,7 @@ describe('RUN.ISOLAMENTO-REDE r2: blocking BY DESTINATION (B1), hiding the real 
         expect(await dead(slirp)).toBe(true)
         try { process.kill(slirp, 'SIGKILL') } catch {}
       }
-    } finally { process.env.HOME = oldHome; rmSync(root, { recursive: true, force: true }) }
+    } finally { process.env.HOME = oldHome; if (flag !== undefined) process.env.AGENTISTICS_DOCKER_ENV = flag; rmSync(root, { recursive: true, force: true }) }
   })
 })
 

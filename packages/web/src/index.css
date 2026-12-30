@@ -456,6 +456,16 @@ html.ag-viewport-locked > body {
 @media (min-width: 421px) { .ag-grid > .ag-span-2 { grid-column: span 2; } }
 .ag-grid.ag-dense { grid-auto-flow: row dense; }
 
+/* --- The Overview's sparkline in a StatCard's control row, and its race lanes -------------------- */
+.ag-stat-spark { display: block; width: 104px; margin-right: 4px; }
+.ag-stat-spark svg { display: block; width: 100%; height: 28px; }
+/* The stroke stands at the right of the icon, on the card's own control row. */
+@media (min-width: 768px) {
+  .ag-stat-ctrl:has(> .ag-stat-spark) { flex-direction: row-reverse; justify-content: space-between; flex-wrap: nowrap; width: 100%; }
+}
+.ag-race-lane { transition: width 1.4s cubic-bezier(.16, 1, .3, 1); }
+@media (prefers-reduced-motion: reduce) { .ag-race-lane { transition: none; } }
+
 /* --- .ag-hint: an informational icon that discloses its sentence on demand ----------------------
  *
  * Used by the sharing picker's reverse-warning (SiblingWithheldBadge.tsx), which used to be an

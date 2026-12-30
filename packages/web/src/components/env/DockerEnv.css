@@ -1,0 +1,48 @@
+/* DOCKER.AMBIENTES S5 — sizes and colours are the approved prototype's (option B + A's section). */
+.env-muted { font-size: 11.5px; color: var(--text-tertiary); }
+.env-foot { margin: 10px 0 0; line-height: 1.5; overflow-wrap: anywhere; }
+.env-error { margin: 10px 0 0; font-size: 12px; color: var(--accent-red); }
+
+.env-radios { display: flex; flex-direction: column; gap: 6px; }
+.env-radios button { display: flex; gap: 10px; align-items: flex-start; width: 100%; padding: 10px 12px; border-radius: 9px; border: 1px solid var(--border-subtle); background: var(--bg-elevated); color: var(--text-primary); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
+.env-radios button[aria-checked='true'] { border-color: var(--anthropic-orange); background: color-mix(in srgb, var(--anthropic-orange) 10%, transparent); }
+.env-radios small { display: block; margin-top: 1px; font-size: 11px; color: var(--text-tertiary); }
+.env-radio-dot { box-sizing: border-box; width: 16px; height: 16px; margin-top: 1px; flex-shrink: 0; border-radius: 50%; border: 1.5px solid var(--text-tertiary); }
+[aria-checked='true'] > .env-radio-dot { border: 5px solid var(--anthropic-orange); }
+
+.env-steps { list-style: none; display: flex; flex-direction: column; gap: 7px; margin: 0; padding: 0; font-size: 12.5px; color: var(--text-secondary); text-align: left; }
+.env-steps li { display: flex; gap: 9px; align-items: flex-start; }
+.env-steps li > div { flex: 1; min-width: 0; }
+.env-steps small { display: block; font-size: 11px; color: var(--text-tertiary); }
+.env-step-mark { width: 18px; height: 18px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; border: 1px solid var(--border); font-size: 10.5px; color: var(--text-tertiary); }
+[data-state='done'] > .env-step-mark { color: var(--accent-green); border-color: color-mix(in srgb, var(--accent-green) 40%, transparent); }
+[data-state='running'] > .env-step-mark { color: var(--accent-cyan); border-color: var(--accent-cyan); }
+[data-state='failed'] > .env-step-mark { color: var(--accent-red); border-color: var(--accent-red); }
+[data-state='skipped'], [data-state='pending'] { opacity: 0.65; }
+
+.env-clean-note { display: flex; flex-direction: column; align-items: center; gap: 10px; margin: 8px 0; }
+.env-note { display: inline-flex; gap: 6px; align-items: center; max-width: 100%; padding: 5px 10px; border-radius: 14px; border: 1px solid color-mix(in srgb, currentColor 30%, transparent); background: var(--bg-surface); font: inherit; font-size: 11.5px; line-height: 1.4; text-align: left; cursor: pointer; }
+.env-note svg { flex-shrink: 0; }
+
+.env-install { display: flex; flex-direction: column; gap: 10px; min-width: 0; font-size: 12.5px; color: var(--text-secondary); text-align: left; }
+.env-install b { color: var(--text-primary); font-weight: 600; }
+.env-install dl { display: flex; flex-direction: column; gap: 4px; margin: 0; font-size: 12px; }
+.env-install dl > div { display: grid; grid-template-columns: 110px 1fr; gap: 12px; }
+.env-install dt { color: var(--text-tertiary); }
+.env-install dd { margin: 0; }
+.env-install ol { margin: 0; padding-left: 18px; font-size: 12px; line-height: 1.7; }
+.env-scope > div { margin-bottom: 0 !important; }
+.env-os { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.env-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+.env-guide { padding: 7px 9px; border-radius: 6px; background: var(--bg-surface); border: 1px solid var(--border); font-size: 11.5px; line-height: 1.5; color: var(--text-tertiary); text-align: left; }
+.env-panel { padding: 14px 16px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg-card); }
+.env-projects { display: flex; flex-direction: column; gap: 8px; }
+
+@media (max-width: 767px) {
+  .env-radios button { min-height: 48px; }
+  .env-install dl > div { grid-template-columns: 92px 1fr; }
+  /* The primary sits at the bottom, under the thumb, as in every stacked dialog footer. */
+  .env-actions { flex-direction: column-reverse; }
+  .env-actions > * { width: 100%; box-sizing: border-box; }
+}

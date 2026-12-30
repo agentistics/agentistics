@@ -13,7 +13,7 @@ export interface DockerResult { code: number; stdout: string; stderr: string }
 export const dockerBin = (env: Record<string, string | undefined> = process.env): string => env.AGENTISTICS_DOCKER_BIN || 'docker'
 
 /** Only env the docker CLIENT needs; never the launcher's secrets (the client passes nothing to containers, but keep it tight). */
-function clientEnv(env: Record<string, string | undefined>): Record<string, string> {
+export function clientEnv(env: Record<string, string | undefined>): Record<string, string> {
   const out: Record<string, string> = {}
   for (const k of ['PATH', 'HOME', 'DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG', 'XDG_RUNTIME_DIR', 'AGENTISTICS_FAKE_DOCKER_LOG', 'AGENTISTICS_FAKE_DOCKER_STATE']) if (env[k]) out[k] = env[k]!
   return out

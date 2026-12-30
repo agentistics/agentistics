@@ -178,8 +178,25 @@ export interface ReachInventory { base: string; writers: Record<string, string[]
  *   - 2 helpers `server/pricing-sources.ts`, `server/rates.ts`: importers of that cache;
  *   - reach `server/rates.ts` (2x AGENTISTICS_DATA_DIR, to locate the pricing dir) and `backup/backup-plan.ts`
  *     (3 texts `.agentistics/pricing/{adjustments.v1.json,cache,pinned}`, names of backup rules only).
+ *
+ * ENVIRONMENT CLEANUP admission (2026-12-29, DOCKER.AMBIENTES slice 0, s-072b26eace, approved by leader 8cfe3f002d with conditions
+ * recorded on the subtask): what agentop creates to run work in is removed by agentop. No book reached. Every path goes through
+ * `confined()` (base resolved, any symlink on the way refused; `env-lifecycle/store.test.ts`, `docker-env/session-clean.test.ts`).
+ * `env-lifecycle/store.ts` writes and prunes `<dataDir>/cleanups/*.json` and holds the one removal helper; `env-lifecycle/runs.ts`
+ * (importer) removes homes and temp dirs of runs proven dead; `docker-env/session-clean.ts` spawns docker behind `argvRefusal`,
+ * writes the verified copy under `docker/snapshots/<sid>`, and removes only containers and volumes whose labels AND ledger record
+ * are this session's; `cli-run.ts` removes a run's own registration, home and temp dirs. `env-lifecycle/session.ts` (importer, reads
+ * `existsSync`) decides when a session's environment may end; its worktree goes only through `applyClean`, never with --force.
+ * QA r1 fixes (2026-12-29, same subtask): sites of the same files REPLACED, nine fewer in total. Every write is now exclusive (`wx`)
+ * and every path is rebuilt under our own root (`ourPath`), so `docker-env/ledger.ts` imports `env-lifecycle/store.ts` (the one
+ * helper entry added); removals in `docker-run.ts` and all of `env-install.ts` moved into that module's `dropConfined`.
+ * `env-lifecycle/store.ts` gains two sites: the marker file that proves a run's home is ours, and the pruning of old records.
+ * QA r2 fixes (2026-12-29, same subtask; the two new modules follow from leader de3cee1a8e's decisions on F7 and F8): in `cli-run.ts`
+ * a run's registration has ONE writer (`saveRegistration`: a private temp file renamed over a path `ourPath` accepted) and ONE undo.
+ * `env-lifecycle/worktree-mark.ts` writes one file, `wx` and confined, in the private git folder of a worktree agentistics has just
+ * made; `env-lifecycle/unread.ts` runs `systemctl --user show` (reads only) to learn a service's main pid. No removal is added.
  */
-export const R3_INVENTORY_DIGEST = '53280ff668e1a43a5c3f53e3d2d28dbcd89ea6714994c90b989c2e64e213d32d'
+export const R3_INVENTORY_DIGEST = '6c71f2ecbb3ca0d3e0996e81a670105284d05e60a4350fd53c55c0d340cc7818'
 export function r3Inventory(): ReachInventory {
   const text = readFileSync(join(import.meta.dir, 'guard-inventory-r3.fixture.json'), 'utf8')
   if (digest(text) !== R3_INVENTORY_DIGEST) throw new Error('Historical guard inventory changed: the S2a r3 ceiling is pinned; a writer or a book reference may disappear, never be added')
@@ -209,7 +226,7 @@ export function liveInventory(pkgs: string): { writers: Record<string, string[]>
 /** Independently pinned r3 source ceiling. Capability-bearing modules may disappear, never grow (one admission: VOICE TRANSCRIPTION, above). */
 export function moduleCeiling(): Record<string, string[]> {
   const text = readFileSync(join(import.meta.dir, 'guard-modules.fixture.json'), 'utf8')
-  if (digest(text) !== '5fa9a2b01b37e04f97722e211a383d2b8eefc7f0dbbdad789f733eb9f2dcf70c') throw new Error('Historical module capability inventory changed: shrink only')
+  if (digest(text) !== '4f84be8c07ebb0c72330ab6d9818f93177349182db6be9c4a1173f91c1ce870c') throw new Error('Historical module capability inventory changed: shrink only')
   return JSON.parse(text).modules
 }
 
@@ -240,6 +257,6 @@ export function helperInventory(sources: Readonly<Record<string, string>>, base 
 /** r5 pins existing helper reuse independently; new importers must never be added to this ceiling (one admission: VOICE TRANSCRIPTION, above). */
 export function helperCeiling(): Record<string, string[]> {
   const text = readFileSync(join(import.meta.dir, 'guard-helpers.fixture.json'), 'utf8')
-  if (digest(text) !== 'a39986ac121ebd58eedfbddff2686263e867e3b9203a3937ae054731cec518f8') throw new Error('Historical raw-writer helper inventory changed: shrink only')
+  if (digest(text) !== 'da01410d526414fcb7aed7c67ad5559a4adb9c9dc7aebaa4d6e80787436d1ecf') throw new Error('Historical raw-writer helper inventory changed: shrink only')
   return JSON.parse(text)
 }
