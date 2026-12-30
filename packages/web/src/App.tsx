@@ -4103,7 +4103,7 @@ export default function AppLayout() {
           title={<><BarChart2 size={14} /> {lang === 'pt' ? 'Atividade ao longo do tempo' : 'Activity over time'}</>}
           onClose={() => setExpandedChart(null)}
         >
-          <ActivityChart data={derived.heatmapData} height={480} theme={theme} />
+          <ActivityChart data={derived.heatmapData} height={480} theme={theme} lang={lang === 'pt' ? 'pt' : 'en'} />
         </ChartModal>
       )}
       {expandedChart === 'heatmap' && (

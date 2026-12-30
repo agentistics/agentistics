@@ -477,7 +477,7 @@ export default function HomePage() {
       </Section>
 
       <Section flashId="activity" title={<><BarChart2 size={14} /> {pt ? 'Atividade ao longo do tempo' : 'Activity over time'}</>} onExpand={() => setExpandedChart('activity')}>
-        <ActivityChart data={derived.heatmapData} theme={theme} />
+        <ActivityChart data={derived.heatmapData} theme={theme} lang={pt ? 'pt' : 'en'} />
       </Section>
 
       {/* Model usage */}

@@ -93,7 +93,7 @@ export function HoursHero({ scope, lang, theme, loading }: {
       )}
       <div style={{ marginTop: 22, minHeight: 170 }}>
         {loading ? <SkeletonBlock width="100%" height={170} /> : (
-          <ActivityChart data={scope.hoursByDay} theme={theme} height={170} forcedMetric="value" hideControls
+          <ActivityChart data={scope.hoursByDay} theme={theme} lang={lang} height={170} forcedMetric="value" hideControls
             metricLabels={{ value: pt ? 'Horas de trabalho dos agentes, por dia (estimativa)' : 'Agent working hours a day (estimate)' }} />
         )}
       </div>
