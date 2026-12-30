@@ -14,7 +14,7 @@ import { routeCapability } from '../capability-guard'
 import { handleCloudRoute, type CloudRoutesDeps } from '../cloud-routes'
 import { accessTokenHash } from './dpop'
 import { loadOrCreateIdentity, removeCredential, saveCredential, type SealedStore } from './identity'
-import { createRateLimit, proxyCallerRefusal, MAX_DOWNLOAD_BYTES, MAX_RESPONSE_BYTES } from './proxy'
+import { createRateLimit, proxyCallerRefusal, socketCaller, MAX_DOWNLOAD_BYTES, MAX_RESPONSE_BYTES } from './proxy'
 import { classifyCaller, type CallerVerdict, type ProcLink } from '../browser/browser-caller'
 import { identifyCaller } from '../browser/browser-caller-proc'
 import { createProxyForwarder, type ProxyForwarder } from './proxy-forward'
@@ -202,7 +202,7 @@ describe('who may write (A-1)', () => {
     const r = await rig()
     for (const [method, path] of writes) {
       const res = await call(r, `${P}${path}`, { method, headers: forged, caller: session, ...(method === 'DELETE' ? {} : { body: '{}' }) })
-      expect([method, path, res.status, res.json.code]).toEqual([method, path, 403, 'session_cannot_write'])
+      expect([method, path, res.status, res.json.code, res.json.error]).toEqual([method, path, 403, 'session_cannot_write', 'session_cannot_write'])
       expect(res.json.sentence).toContain('session')
     }
     expect(r.cloud.proxied).toEqual([])
@@ -247,6 +247,18 @@ describe('who may write (A-1)', () => {
     expect(proxyCallerRefusal(none, 'en', 'win32')).toBeNull()
     expect(proxyCallerRefusal(none, 'en', 'linux')?.code).toBe('caller_unidentified')
     expect(proxyCallerRefusal({ kind: 'session', pid: 1, managedId: 'x' }, 'pt', 'darwin')?.sentence).toStartWith('Uma sessão')
+    // Only `no-proc` passes: every other doubt refuses on every platform.
+    for (const reason of ['no-peer', 'socket-not-found', 'ambiguous-socket', 'pid-not-found', 'tree-unreadable', 'foreign-uid', 'wsl-relay-ambiguous'] as const) {
+      for (const platform of ['linux', 'darwin', 'win32'] as const) {
+        expect([reason, platform, proxyCallerRefusal({ kind: 'unknown', reason }, 'en', platform)?.code]).toEqual([reason, platform, 'caller_unidentified'])
+      }
+    }
+  })
+
+  test('a Windows program in a session: the sentence says what is in the way and what to do', () => {
+    const v: CallerVerdict = { kind: 'unknown', reason: 'wsl-relay-ambiguous' }
+    expect(proxyCallerRefusal(v, 'en', 'linux')?.sentence).toContain('Wait for the program to finish')
+    expect(proxyCallerRefusal(v, 'pt', 'linux')?.sentence).toContain('Espere o programa terminar')
   })
 
   test.skipIf(process.platform !== 'linux')('live: a child process carrying a session id, forging Origin, is refused', async () => {
@@ -258,7 +270,7 @@ describe('who may write (A-1)', () => {
         const ip = srv.requestIP(req)!
         const res = await handleCloudRoute(req, new URL(req.url), {
           cors: {}, peer: ip.address, origins: { allowlist: [], dev: false },
-          caller: () => (verdict = identifyCaller({ peer: { address: ip.address, port: ip.port }, serverPorts: [srv.port!] })),
+          caller: () => (verdict = socketCaller(ip, [srv.port!], () => [], identifyCaller)()),
         }, r.deps)
         return res!
       },
@@ -272,11 +284,23 @@ describe('who may write (A-1)', () => {
     } finally { server.stop(true) }
   })
 
-  test('the server wires the socket reader into the route', async () => {
+  test('the reader is handed the socket, both server ports and the pids of the known sessions', async () => {
+    const seen: unknown[] = []
+    const caller = socketCaller(
+      { address: '127.0.0.1', port: 51000 }, [47291, 47292],
+      () => [{ pid: 11 }, {}, { pid: '12' }, { pid: 13 }],
+      (input) => { seen.push(input); return PERSON },
+    )
+    expect(await caller()).toEqual(PERSON)
+    expect(seen).toEqual([{ peer: { address: '127.0.0.1', port: 51000 }, serverPorts: [47291, 47292], sessionPids: new Set([11, 13]) }])
+  })
+
+  // The server cannot be booted with a proxy here (no engine → 404 before the caller is read): its two lines are read.
+  test('the server hands the route that reader, on both ports, with the hub sessions', async () => {
     const source = await Bun.file(join(import.meta.dir, '../index.ts')).text()
     const block = source.slice(source.indexOf("startsWith('/api/cloud/')"), source.indexOf('await cloudRouteDeps()'))
-    expect(block).toContain('identifyCaller({ peer:')
-    expect(block).toContain('processSessionHub()')
+    expect(block).toContain('const caller = socketCaller(ip, [PORT, WEB_PORT], () => processSessionHub()?.last()?.sessions ?? [], identifyCaller)\n')
+    expect(block).toContain('dev: !SERVE_STATIC }, caller }, ')
   })
 })
 

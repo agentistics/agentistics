@@ -261,7 +261,8 @@ async function proxyCall(req: Request, url: URL, env: CloudRouteEnv, deps: Cloud
     const refusal = proxyCallerRefusal(verdict, deps.lang())
     if (refusal) {
       await req.body?.cancel().catch(() => {})
-      return new Response(JSON.stringify({ ok: false, ...refusal }), { status: 403, headers: json })
+      // `error` beside `code`: the Cloud app's pages read a refusal's code from `error`.
+      return new Response(JSON.stringify({ ok: false, error: refusal.code, ...refusal }), { status: 403, headers: json })
     }
   }
 
