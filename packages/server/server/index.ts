@@ -2474,6 +2474,11 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
       }
       return json(listed)
     }
+    // The Overview's "tasks delivered" (`task-deliveries.ts`). Matched before the generic `<ref>` GET.
+    if (url.pathname === '/api/tasks/deliveries' && req.method === 'GET') {
+      const { taskDeliveries } = await import('./sessions/task-web')
+      return json({ deliveries: await taskDeliveries() })
+    }
     // The LIVE DELIVERY line (`task-live.ts`). Matched before the generic `<ref>` GET, like `next`.
     if (url.pathname === '/api/tasks/live' && req.method === 'GET') {
       const { liveDeliveries } = await import('./sessions/task-web')

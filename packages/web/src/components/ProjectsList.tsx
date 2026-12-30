@@ -71,7 +71,7 @@ export function ProjectsList({ projectStats, onFilter }: Props) {
                 <div style={{
                   height: '100%',
                   width: `${pct * 100}%`,
-                  background: 'linear-gradient(90deg, var(--anthropic-orange), var(--anthropic-orange-light))',
+                  background: 'var(--anthropic-orange)',
                   borderRadius: 1,
                   transition: 'width 0.6s ease',
                 }} />

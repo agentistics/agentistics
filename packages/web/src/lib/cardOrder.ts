@@ -18,9 +18,15 @@ export type CardId =
   | 'streak' | 'longest-session' | 'commits' | 'files'
 
 export const DEFAULT_CARD_ORDER: CardId[] = [
-  'messages', 'sessions', 'tool-calls', 'tokens',
-  'cost', 'streak', 'longest-session', 'commits', 'files',
+  'sessions', 'messages', 'commits', 'streak',
+  'cost', 'tool-calls', 'longest-session', 'files', 'tokens',
 ]
+
+/**
+ * The default before the scoreboard Overview. The order is saved with every preference write, so a
+ * saved copy of the old default is nobody's choice and follows the new one.
+ */
+const PREVIOUS_DEFAULT = 'messages,sessions,tool-calls,tokens,cost,streak,longest-session,commits,files'
 
 /**
  * Ids this row used to have, and what each becomes.
@@ -44,6 +50,7 @@ const RENAMED: Record<string, CardId> = {
  *   appears where it was designed to sit rather than tacked onto the end
  */
 export function migrateCardOrder(saved: readonly string[]): CardId[] {
+  if (saved.join() === PREVIOUS_DEFAULT) return [...DEFAULT_CARD_ORDER]
   const seen = new Set<CardId>()
   const merged: CardId[] = []
   for (const raw of saved) {

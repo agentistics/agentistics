@@ -7,7 +7,7 @@ import {
   MessageSquare, Zap, Clock, Flame, GitCommit, Coins,
   Wrench, FileCode, TrendingUp, BarChart2,
   Trophy, Bot, Target,
-  Calendar, Receipt, Crown,
+  Calendar, Receipt, Crown, CheckCircle2, Activity, Flag,
 } from 'lucide-react'
 import type { AppContext } from '../lib/app-context'
 import { sessionTime } from '../lib/sessionTime'
@@ -16,7 +16,16 @@ import { widerValue } from '../lib/statCardSize'
 import { fmt, fmtFull, fmtDuration, fmtCost, totalTokens, UNPRICED_TOTAL_MARKER } from '@agentistics/core'
 import type { Lang } from '@agentistics/core'
 import type { SurfaceHarnessId } from '@agentistics/core'
-import { Section } from '../components/Section'
+import { ExpandButton, Section } from '../components/Section'
+import { PageHeader } from '../components/nav/PageHeader'
+import { AssistantsRace } from '../components/overview/AssistantsRace'
+import { DeliveredByTask } from '../components/overview/DeliveredByTask'
+import { changeWords, HoursHero } from '../components/overview/HoursHero'
+import { Spark } from '../components/overview/Spark'
+import { WeekHourHeatmap } from '../components/charts/WeekHourHeatmap'
+import { useDeliveries } from '../hooks/useDeliveries'
+import { getDateRangeFilter, useDerivedStats } from '../hooks/useData'
+import { buildOverviewScope, dayShort, delta, groupProjects, nDec, nInt, previousRange } from '../lib/overviewScope'
 import { StatCard } from '../components/StatCard'
 import { TokenStatCard } from '../components/TokenStatCard'
 import { HighlightsBoard } from '../components/HighlightsBoard'
@@ -60,6 +69,36 @@ export default function HomePage() {
   // be a sum over the newest sessions only. Skeletons until the full payload lands — never a number
   // that is about to change.
   const subset = isSubsetPayload(data)
+  // The period on screen (every filter of the app) beside the equally long one right before it.
+  const deliveries = useDeliveries(data)
+  const range = React.useMemo(
+    () => getDateRangeFilter(filters.dateRange, filters.customStart, filters.customEnd),
+    [filters.dateRange, filters.customStart, filters.customEnd],
+  )
+  // "Running now" has no period before it.
+  const earlier = React.useMemo(() => (ctx.activeOnly ? null : previousRange(range)), [ctx.activeOnly, range])
+  const prevFilters = React.useMemo(
+    () => (earlier ? { ...filters, dateRange: 'all' as const, customStart: earlier.start, customEnd: earlier.end } : filters),
+    [filters, earlier],
+  )
+  const prevDerived = useDerivedStats(earlier ? data : null, prevFilters, ctx.tags)
+  const scope = React.useMemo(() => buildOverviewScope({
+    sessions: data.sessions, filteredSessions: derived.filteredSessions, heatmap: derived.heatmapData, range, deliveries,
+    before: earlier && prevDerived ? {
+      ...earlier,
+      filteredSessions: prevDerived.filteredSessions, totalSessions: prevDerived.totalSessions,
+      totalMessages: prevDerived.totalMessages, totalToolCalls: prevDerived.totalToolCalls,
+    } : null,
+  }), [data.sessions, derived.filteredSessions, derived.heatmapData, range, deliveries, earlier, prevDerived])
+  const pt = lang === 'pt'
+  const lg = pt ? 'pt' : 'en'
+  const projectGroups = React.useMemo(() => groupProjects(derived.projectStats), [derived.projectStats])
+
+  /** "12% more than in the 30 days before", or `null` with nothing to compare. */
+  function changeSub(now: number, before: number | undefined): string | null {
+    const pct = scope.prev ? delta(now, before) : null
+    return pct === null ? null : changeWords(pct, scope.prev!.days, lg)
+  }
 
   function costCardSub(activeLang: Lang, harness: SurfaceHarnessId | undefined): string {
     if (!harness) return t('card.est_cost_sub_generic', activeLang)
@@ -73,6 +112,10 @@ export default function HomePage() {
     ? planAllocation(planBasis.basis).byHarness.claude ?? null
     : null
   const planScope = planBasis.basis ? planScopeHarnesses(planBasis.basis) : null
+  // "Your plan returned N×" exists only where a plan is registered and a cost could be computed.
+  const planYield = planBasis.basis && planBasis.basis.coverage.computable && planBasis.basis.multiple !== null
+    ? { multiple: planBasis.basis.multiple, used: planBasis.basis.apiCostUSD, paid: planBasis.basis.planCostUSD }
+    : null
   function planCostSub(activeLang: Lang): string {
     const lg = activeLang === 'pt' ? 'pt' : 'en'
     return planCostSubtitle({
@@ -91,17 +134,18 @@ export default function HomePage() {
 
   function renderCard(id: CardId) {
     const fullKey = `kpi.${id}`
-    const full = cardPrecision[fullKey] ?? false
+    // Counts open written out in full, with the language's thousands separator; the toggle still works.
+    const full = cardPrecision[fullKey] ?? (id === 'messages' || id === 'sessions' || id === 'tool-calls')
     const toggleFull = () => setCardPrecision(fullKey, !full)
     const tog = (rawVal: number) => rawVal >= 1000 ? toggleFull : undefined
 
     let card: React.ReactNode = null
     if (id === 'messages') {
-      card = <StatCard lang={lang} label={lang === 'pt' ? 'Mensagens' : 'Messages'} value={full ? fmtFull(d.totalMessages, lang) : fmt(d.totalMessages)} sub={lang === 'pt' ? 'no período selecionado' : 'in selected period'} icon={<MessageSquare size={15} />} accent="var(--anthropic-orange)" info={infoItems[0]} onInfoClick={() => setInfoModalIndex(0)} fullPrecision={full} onTogglePrecision={tog(d.totalMessages)} />
+      card = <StatCard lang={lang} label={lang === 'pt' ? 'Mensagens' : 'Messages'} value={full ? fmtFull(d.totalMessages, lang) : fmt(d.totalMessages)} sub={changeSub(d.totalMessages, scope.prev?.messages) ?? (lang === 'pt' ? 'no período selecionado' : 'in selected period')} action={<Spark data={scope.series.messages} color="var(--anthropic-orange)" />} icon={<MessageSquare size={15} />} accent="var(--anthropic-orange)" info={infoItems[0]} onInfoClick={() => setInfoModalIndex(0)} fullPrecision={full} onTogglePrecision={tog(d.totalMessages)} />
     } else if (id === 'sessions') {
-      card = <StatCard lang={lang} label={lang === 'pt' ? 'Sessões' : 'Sessions'} value={full ? fmtFull(d.totalSessions, lang) : fmt(d.totalSessions)} sub={`${lang === 'pt' ? 'média de' : 'avg'} ${d.totalSessions > 0 ? Math.round(d.totalMessages / d.totalSessions) : 0} ${lang === 'pt' ? 'msgs/sessão' : 'msgs/session'}`} icon={<Zap size={15} />} accent="var(--accent-blue)" info={infoItems[1]} onInfoClick={() => setInfoModalIndex(1)} fullPrecision={full} onTogglePrecision={tog(d.totalSessions)} />
+      card = <StatCard lang={lang} label={lang === 'pt' ? 'Sessões' : 'Sessions'} value={full ? fmtFull(d.totalSessions, lang) : fmt(d.totalSessions)} sub={[changeSub(d.totalSessions, scope.prev?.sessions), `${lang === 'pt' ? 'média de' : 'avg'} ${d.totalSessions > 0 ? nInt(d.totalMessages / d.totalSessions, lg) : 0} ${lang === 'pt' ? 'msgs/sessão' : 'msgs/session'}`].filter(Boolean).join('\n')} action={<Spark data={scope.series.sessions} color="var(--accent-blue)" />} icon={<Zap size={15} />} accent="var(--accent-blue)" info={infoItems[1]} onInfoClick={() => setInfoModalIndex(1)} fullPrecision={full} onTogglePrecision={tog(d.totalSessions)} />
     } else if (id === 'tool-calls') {
-      card = <StatCard lang={lang} label={lang === 'pt' ? 'Tool calls' : 'Tool calls'} value={full ? fmtFull(d.totalToolCalls, lang) : fmt(d.totalToolCalls)} sub={lang === 'pt' ? 'execuções totais' : 'total executions'} icon={<Wrench size={15} />} accent="var(--accent-green)" info={infoItems[2]} onInfoClick={() => setInfoModalIndex(2)} fullPrecision={full} onTogglePrecision={tog(d.totalToolCalls)} />
+      card = <StatCard lang={lang} label={lang === 'pt' ? 'Tool calls' : 'Tool calls'} value={full ? fmtFull(d.totalToolCalls, lang) : fmt(d.totalToolCalls)} sub={changeSub(d.totalToolCalls, scope.prev?.tools) ?? (lang === 'pt' ? 'execuções totais' : 'total executions')} icon={<Wrench size={15} />} accent="var(--accent-green)" info={infoItems[2]} onInfoClick={() => setInfoModalIndex(2)} fullPrecision={full} onTogglePrecision={tog(d.totalToolCalls)} />
     } else if (id === 'tokens') {
       // ONE card carrying all four billed counters and their total, in place of the two that
       // showed input and output alone — 0,34 % of the volume on a real machine, with the cache
@@ -171,7 +215,9 @@ export default function HomePage() {
         ? (lang === 'pt'
           ? `último dia ativo: ${format(new Date(d.streakLastActiveDate + 'T12:00:00'), 'dd/MM')}${bestStr}`
           : `last active: ${format(new Date(d.streakLastActiveDate + 'T12:00:00'), 'MMM d')}${bestStr}`)
-        : `${lang === 'pt' ? 'dias consecutivos' : 'consecutive days'}${bestStr}`
+        : d.streak > 0 && d.streak >= d.longestStreak
+          ? (lang === 'pt' ? 'dias consecutivos: é o seu recorde' : 'consecutive days: your record')
+          : `${lang === 'pt' ? 'dias consecutivos' : 'consecutive days'}${bestStr}`
       card = <StatCard label={lang === 'pt' ? 'Sequência' : 'Streak'} value={`${d.streak}d`} sub={streakSub} icon={<Flame size={15} />} accent="#ef4444" info={infoItems[3]} onInfoClick={() => setInfoModalIndex(3)}
         action={d.streakDayBreakdown && d.streakDayBreakdown.length > 0 && filters.projects.length !== 1 ? <StreakBreakdownButton items={d.streakDayBreakdown} pt={lang === 'pt'} /> : undefined}
       />
@@ -234,13 +280,17 @@ export default function HomePage() {
       )
     }
 
+    // Tokens carries five figures and takes two cells. Without a plan card the cost takes two as
+    // well, so the grid's rows still come out flush.
+    return cell(id, card, id === 'tokens' || (id === 'cost' && !planYield))
+  }
+
+  function cell(id: string, card: React.ReactNode, wide = false) {
     return (
       <div
         key={id}
         data-flash-id={id}
-        // The tokens card carries five figures and takes the width of the two it replaced, so the
-        // grid's CELL count — and therefore whether the last row comes out flush — is unchanged.
-        className={id === 'tokens' ? 'ag-span-2' : undefined}
+        className={wide ? 'ag-span-2' : undefined}
         style={{ position: 'relative', display: 'flex', flexDirection: 'column' }}
       >
         {card}
@@ -248,8 +298,65 @@ export default function HomePage() {
     )
   }
 
+  /** What the board concluded in the period. */
+  function renderDelivered() {
+    const label = pt ? 'Tarefas entregues' : 'Tasks delivered'
+    const icon = <CheckCircle2 size={15} />
+    if (subset || scope.deliveries === null) {
+      return cell('delivered', <StatCard loading lang={lang} label={label} value="" icon={icon} accent="var(--accent-green)" />)
+    }
+    const done = scope.delivered
+    const pct = done && done.previous !== null ? delta(done.count, done.previous) : null
+    // The board knows nothing about assistant, project or model filters, and says so.
+    const unfiltered = Boolean(filters.harness || filters.harnesses?.length || filters.projects.length || filters.models.length)
+    const sub = !done
+      ? (pt ? 'o quadro não respondeu' : 'the board did not answer')
+      : [
+          pct !== null && scope.prev ? changeWords(pct, scope.prev.days, lg) : (pt ? 'concluídas no Agentask' : 'concluded on Agentask'),
+          unfiltered ? (pt ? 'no quadro inteiro, sem os filtros' : 'the whole board, filters not applied') : '',
+        ].filter(Boolean).join('\n')
+    return cell('delivered', (
+      <StatCard lang={lang} label={label} value={done ? nInt(done.count, lg) : '—'} sub={sub} icon={icon} accent="var(--accent-green)"
+        action={done ? <Spark data={done.series} color="var(--accent-green)" /> : undefined} />
+    ))
+  }
+
+  function renderPlanYield() {
+    if (!planYield) return null
+    const label = pt ? 'Seu plano rendeu' : 'Your plan returned'
+    const icon = <Receipt size={15} />
+    const money = (v: number) => fmtCost(v, currency, brlRate)
+    return cell('plan-yield', subset
+      ? <StatCard loading lang={lang} label={label} value="" icon={icon} accent="var(--accent-purple)" />
+      : <StatCard lang={lang} label={label} value={`${nDec(planYield.multiple, lg)}×`} icon={icon} accent="var(--accent-purple)"
+          sub={pt ? `${money(planYield.used)} de uso por ${money(planYield.paid)} de plano` : `${money(planYield.used)} of usage for ${money(planYield.paid)} of plan`} />)
+  }
+
+  function renderCards() {
+    const cards: React.ReactNode[] = [renderDelivered()]
+    for (const id of cardOrder) {
+      cards.push(renderCard(id))
+      if (id === 'commits') cards.push(renderPlanYield())
+    }
+    return cards
+  }
+
+  const firstDay = scope.days[0]
+  const lastDay = scope.days[scope.days.length - 1]
+  const crossesYear = Boolean(firstDay && lastDay && firstDay.slice(0, 4) !== lastDay.slice(0, 4))
+  const headline = subset || !firstDay || !lastDay
+    ? undefined
+    : pt
+      ? `O que seus agentes fizeram de ${dayShort(firstDay, lg, crossesYear)} a ${dayShort(lastDay, lg, crossesYear)}.`
+      : `What your agents did from ${dayShort(firstDay, lg, crossesYear)} to ${dayShort(lastDay, lg, crossesYear)}.`
+  const subheading: React.CSSProperties = { margin: 0, fontSize: 12, color: 'var(--text-secondary)' }
+  const rowHead: React.CSSProperties = { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 12, minHeight: 24 }
+  const twoColumns: React.CSSProperties = { display: 'grid', gridTemplateColumns: isMobile ? 'minmax(0, 1fr)' : 'minmax(0, 1fr) minmax(0, 1fr)', gap: 16, alignItems: 'stretch' }
+
   return (
     <>
+      <PageHeader lang={lg} areaId="metrics" pageId="overview" isMobile={isMobile} status={headline} />
+
       {/* "Active only" narrows this whole page to conversations running right now — a scope
           `stats-cache.json` cannot represent at all, so every total below is a per-session sum
           rather than the deep cached history. Said here, once, above everything it affects,
@@ -280,6 +387,8 @@ export default function HomePage() {
         </div>
       )}
 
+      <HoursHero scope={scope} lang={lg} theme={theme} loading={subset} />
+
       {/* KPI Cards grid */}
       <style>{`
         @keyframes liveFlash {
@@ -293,8 +402,8 @@ export default function HomePage() {
           that does not fit in the columns left on a row is pushed down, leaving a HOLE in the
           middle of the grid. The row is user-reorderable, so that arrangement is reachable.
           `dense` backfills the gap with the next card that fits. */}
-      <div className="ag-grid cols-5 ag-dense">
-        {cardOrder.map(id => renderCard(id))}
+      <div className="ag-grid cols-3 ag-dense">
+        {renderCards()}
       </div>
 
       {subset ? (
@@ -306,14 +415,56 @@ export default function HomePage() {
         />
       ) : (<>
 
+      <Section flashId="race" title={<><Flag size={14} /> {pt ? 'Corrida dos assistentes' : 'Assistants race'}</>}>
+        <AssistantsRace racers={scope.racers} lang={lg} />
+      </Section>
+
+      <Section flashId="rhythm" title={<><Activity size={14} /> {pt ? 'Seu ritmo' : 'Your rhythm'}</>}>
+        <div style={{ ...twoColumns, gap: isMobile ? 22 : 24 }}>
+          <div style={{ minWidth: 0 }}>
+            <div style={rowHead}><p style={subheading}>{pt ? 'Dia da semana e hora' : 'Weekday and hour'}</p></div>
+            <WeekHourHeatmap cells={scope.cells} lang={lg} label={pt ? 'Mensagens por dia da semana e hora, no período' : 'Messages by weekday and hour, in the period'} />
+            <div data-flash-id="heatmap" style={{ marginTop: 22 }}>
+              <div style={rowHead}>
+                <p style={subheading}>{pt ? 'Dia a dia' : 'Day by day'}</p>
+                <ExpandButton onClick={() => setExpandedChart('heatmap')} />
+              </div>
+              <ActivityHeatmap data={derived.heatmapData} />
+            </div>
+          </div>
+          <div data-flash-id="hours" style={{ minWidth: 0 }}>
+            <div style={rowHead}>
+              <p style={subheading}>{pt ? 'Hora do dia, no período' : 'Hour of the day, in the period'}</p>
+              <ExpandButton onClick={() => setExpandedChart('hours')} />
+            </div>
+            <HourChart hourCounts={derived.hourCounts} hourMeta={derived.hourMeta} />
+          </div>
+        </div>
+      </Section>
+
+      <div style={twoColumns}>
+        <Section flashId="projects" style={{ height: '100%' }} title={<><FileCode size={14} /> {pt ? 'Projetos com mais sessões' : 'Projects with most sessions'}</>}
+          action={filters.projects.length > 0 ? (
+            <button onClick={() => setFilters(f => ({ ...f, projects: [] }))} style={{ fontSize: 11, color: 'var(--text-tertiary)', background: 'transparent', border: 'none', cursor: 'pointer', fontFamily: 'inherit' }}>
+              {pt ? 'Limpar' : 'Clear'}
+            </button>
+          ) : null}
+        >
+          <ProjectsList projectStats={projectGroups} onFilter={root => setFilters(f => ({ ...f, projects: projectGroups[root]?.paths ?? [root] }))} />
+        </Section>
+        <Section flashId="delivered-tasks" style={{ height: '100%' }} title={<><CheckCircle2 size={14} /> {pt ? 'Onde saíram as entregas' : 'Where the deliveries came from'}</>}>
+          <DeliveredByTask scope={scope} lang={lg} />
+        </Section>
+      </div>
+
       {/* Highlights */}
-      <Section flashId="highlights" title={<><Trophy size={14} /> {lang === 'pt' ? 'Recordes' : 'Highlights'}</>}>
+      <Section flashId="highlights" title={<><Trophy size={14} /> {pt ? 'Recordes do período' : 'Records of the period'}</>}>
         <HighlightsBoard sessions={derived.filteredSessions} projects={data.projects as any} lang={lang} harness={filters.harness} />
       </Section>
 
       {/* Leaderboards — the period, and the most recent active day inside it. Sits directly under
           the records because both answer "what stands out", and this one is the actionable half. */}
-      <Section flashId="top-boards" title={<><Crown size={14} /> {lang === 'pt' ? 'Quem lidera' : 'Who leads'}</>}>
+      <Section flashId="top-boards" title={<><Crown size={14} /> {pt ? 'Quem lidera' : 'Who leads'}</>}>
         <TopBoards
           sessions={derived.filteredSessions}
           historicalUsage={derived.historicalUsage}
@@ -324,19 +475,8 @@ export default function HomePage() {
         />
       </Section>
 
-      {/* Activity + Heatmap */}
-      <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '3fr 2fr', gap: 16, alignItems: 'stretch' }}>
-        <Section flashId="activity" style={{ height: '100%' }} title={<><BarChart2 size={14} /> {lang === 'pt' ? 'Atividade ao longo do tempo' : 'Activity over time'}</>} onExpand={() => setExpandedChart('activity')}>
-          <ActivityChart data={derived.heatmapData} theme={theme} />
-        </Section>
-        <Section flashId="heatmap" style={{ height: '100%' }} title={lang === 'pt' ? 'Heatmap de atividade' : 'Activity heatmap'} onExpand={() => setExpandedChart('heatmap')}>
-          <ActivityHeatmap data={derived.heatmapData} />
-        </Section>
-      </div>
-
-      {/* Hour distribution */}
-      <Section flashId="hours" title={lang === 'pt' ? 'Uso por hora do dia' : 'Usage by hour'} onExpand={() => setExpandedChart('hours')}>
-        <HourChart hourCounts={derived.hourCounts} hourMeta={derived.hourMeta} />
+      <Section flashId="activity" title={<><BarChart2 size={14} /> {pt ? 'Atividade ao longo do tempo' : 'Activity over time'}</>} onExpand={() => setExpandedChart('activity')}>
+        <ActivityChart data={derived.heatmapData} theme={theme} />
       </Section>
 
       {/* Model usage */}
@@ -384,21 +524,9 @@ export default function HomePage() {
         <CacheHitRatePanel hitRate={derived.cacheHitRate} cacheTotals={derived.cacheTotals} grossSavedUSD={derived.cacheGrossSavedUSD} writeOverheadUSD={derived.cacheWriteOverheadUSD} netSavedUSD={derived.cacheNetSavedUSD} perModel={derived.cachePerModel} currency={currency} brlRate={brlRate} costBasis={costBasis} lang={lang} harness={filters.harness} />
       </Section>
 
-      {/* Projects + Languages */}
-      <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '3fr 2fr', gap: 16, alignItems: 'stretch' }}>
-        <Section flashId="projects" style={{ height: '100%' }} title={<><FileCode size={14} /> {lang === 'pt' ? 'Principais projetos' : 'Top projects'}</>}
-          action={filters.projects.length > 0 ? (
-            <button onClick={() => setFilters(f => ({ ...f, projects: [] }))} style={{ fontSize: 11, color: 'var(--text-tertiary)', background: 'transparent', border: 'none', cursor: 'pointer', fontFamily: 'inherit' }}>
-              {lang === 'pt' ? 'Limpar' : 'Clear'}
-            </button>
-          ) : null}
-        >
-          <ProjectsList projectStats={derived.projectStats} onFilter={path => setFilters(f => ({ ...f, projects: [path] }))} />
-        </Section>
-        <Section title={<><FileCode size={14} /> {lang === 'pt' ? 'Linguagens' : 'Languages'}</>} style={{ height: '100%' }}>
-          <TagCloud data={derived.langCounts} color="var(--accent-blue)" />
-        </Section>
-      </div>
+      <Section flashId="languages" title={<><FileCode size={14} /> {pt ? 'Linguagens' : 'Languages'}</>}>
+        <TagCloud data={derived.langCounts} color="var(--accent-blue)" />
+      </Section>
 
       {/* Tool metrics */}
       <Section flashId="tools" title={<><Wrench size={14} /> {lang === 'pt' ? 'Métricas de ferramentas' : 'Tool metrics'}</>}>
