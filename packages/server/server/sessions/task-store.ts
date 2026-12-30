@@ -737,6 +737,63 @@ function deepFreeze<T>(v: T): T {
   return v
 }
 
+/** The book a file text holds. Throws on text that is not JSON. */
+function parseBook(text: string): TaskBook {
+  {
+    const raw = JSON.parse(text) as Record<string, unknown>
+    const arr = (v: unknown) => (Array.isArray(v) ? v : [])
+    return {
+      ...(raw.boardActors ? { boardActors: readActors(raw.boardActors) } : {}),
+      tasks: arr(raw.tasks).map(sanitizeTask).filter((t): t is Task => t !== null),
+      attempts: arr(raw.attempts).map(sanitizeAttempt).filter((a): a is Attempt => a !== null),
+      // Absent on a book written before these existed, which is why every read goes through
+      // `arr` rather than trusting the field to be there.
+      comments: arr(raw.comments).map(sanitizeComment).filter((c): c is TaskComment => c !== null),
+      threads: arr(raw.threads).map(sanitizeThread).filter((t): t is TaskThread => t !== null),
+      subtasks: arr(raw.subtasks).map(sanitizeSubtask).filter((t): t is Subtask => t !== null),
+      files: arr(raw.files).map(sanitizeFile).filter((f): f is TaskFile => f !== null),
+      // Absent on a book written before historical links existed. This whitelist is what a value
+      // survives the next `read()` through — `sanitizeSubtask` dropped `blockedBy` for exactly this
+      // reason — so the collection is carried here explicitly, and `task-store.test.ts` round-trips it.
+      historicalSessions: [
+        ...new Map(
+          arr(raw.historicalSessions)
+            .map(sanitizeHistorical)
+            .filter((h): h is HistoricalSession => h !== null)
+            .map(h => [h.id, h] as const),
+        ).values(),
+      ],
+      // Same whitelist rule: the engine's links survive every read-modify-write of the board
+      // (engine-interface spec §4.6 — a community build must not delete them either).
+      nativeSessions: [
+        ...new Map(
+          arr(raw.nativeSessions)
+            .map(sanitizeNative)
+            .filter((n): n is NativeSessionLink => n !== null)
+            .map(n => [n.id, n] as const),
+        ).values(),
+      ],
+      tombstones: arr(raw.tombstones).filter((v): v is string => typeof v === 'string'),
+      events: arr(raw.events).map(sanitizeEvent).filter((e): e is TaskEvent => e !== null),
+      // Absent on a book written before this feature existed — same reason every field above goes
+      // through `arr` rather than trusting it to be there.
+      statuses: arr(raw.statuses).map(sanitizeStatusDef).filter((s): s is TaskStatusDef => s !== null),
+      types: arr(raw.types).map(sanitizeTypeDef).filter((s): s is TaskTypeDef => s !== null),
+      ...(raw.typesSeeded === true || arr(raw.types).length > 0 ? { typesSeeded: true } : {}),
+      ...(raw.inReviewSeeded === true ? { inReviewSeeded: true } : {}),
+      ...(raw.dueBackfilled === true ? { dueBackfilled: true } : {}),
+    }
+  }
+}
+
+/**
+ * The book as the file holds it, for a reader that must not write a byte: no seeding, no migration, no recovery, no
+ * quarantine and no temp sweep. Throws when the file is missing or unreadable.
+ */
+export async function readBookReadOnly(file: string): Promise<TaskBook> {
+  return parseBook(await readFile(file, 'utf8'))
+}
+
 /**
  * Optional deletion composition, invoked inside `enqueue` before any read/mutation. It owns later locks and byte cleanup.
  * `held.tasks` says whether the cross-process tasks lock is REALLY held: `withFileLock` proceeds without it after its
@@ -808,54 +865,6 @@ export function createTaskStore(file: string, opts: { guard?: GuardWiring } = {}
     if (alerted) return Promise.resolve()
     alerted = true
     return alertQuarantined(file, restored)
-  }
-
-  function parseBook(text: string): TaskBook {
-    {
-      const raw = JSON.parse(text) as Record<string, unknown>
-      const arr = (v: unknown) => (Array.isArray(v) ? v : [])
-      return {
-        ...(raw.boardActors ? { boardActors: readActors(raw.boardActors) } : {}),
-        tasks: arr(raw.tasks).map(sanitizeTask).filter((t): t is Task => t !== null),
-        attempts: arr(raw.attempts).map(sanitizeAttempt).filter((a): a is Attempt => a !== null),
-        // Absent on a book written before these existed, which is why every read goes through
-        // `arr` rather than trusting the field to be there.
-        comments: arr(raw.comments).map(sanitizeComment).filter((c): c is TaskComment => c !== null),
-        threads: arr(raw.threads).map(sanitizeThread).filter((t): t is TaskThread => t !== null),
-        subtasks: arr(raw.subtasks).map(sanitizeSubtask).filter((t): t is Subtask => t !== null),
-        files: arr(raw.files).map(sanitizeFile).filter((f): f is TaskFile => f !== null),
-        // Absent on a book written before historical links existed. This whitelist is what a value
-        // survives the next `read()` through — `sanitizeSubtask` dropped `blockedBy` for exactly this
-        // reason — so the collection is carried here explicitly, and `task-store.test.ts` round-trips it.
-        historicalSessions: [
-          ...new Map(
-            arr(raw.historicalSessions)
-              .map(sanitizeHistorical)
-              .filter((h): h is HistoricalSession => h !== null)
-              .map(h => [h.id, h] as const),
-          ).values(),
-        ],
-        // Same whitelist rule: the engine's links survive every read-modify-write of the board
-        // (engine-interface spec §4.6 — a community build must not delete them either).
-        nativeSessions: [
-          ...new Map(
-            arr(raw.nativeSessions)
-              .map(sanitizeNative)
-              .filter((n): n is NativeSessionLink => n !== null)
-              .map(n => [n.id, n] as const),
-          ).values(),
-        ],
-        tombstones: arr(raw.tombstones).filter((v): v is string => typeof v === 'string'),
-        events: arr(raw.events).map(sanitizeEvent).filter((e): e is TaskEvent => e !== null),
-        // Absent on a book written before this feature existed — same reason every field above goes
-        // through `arr` rather than trusting it to be there.
-        statuses: arr(raw.statuses).map(sanitizeStatusDef).filter((s): s is TaskStatusDef => s !== null),
-        types: arr(raw.types).map(sanitizeTypeDef).filter((s): s is TaskTypeDef => s !== null),
-        ...(raw.typesSeeded === true || arr(raw.types).length > 0 ? { typesSeeded: true } : {}),
-        ...(raw.inReviewSeeded === true ? { inReviewSeeded: true } : {}),
-        ...(raw.dueBackfilled === true ? { dueBackfilled: true } : {}),
-      }
-    }
   }
 
   // S2a (§2.5): the context and the lock state of the mutation being run — set by `enqueue`, read by `write`. One writer per

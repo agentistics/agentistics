@@ -56,6 +56,9 @@ Exit codes: 0 passed/moved, 1 refused (the sentence says what is missing), 2 usa
 Every gate reads the machine (git, gh, the session registry); nothing here accepts a sha, a session id or a "green" from the caller.
 `
 
+/** `flow reconcile --board`: it only counts, so no door may load the board in a way that seeds or migrates it. */
+export const isBoardDryRun = (argv: readonly string[]): boolean => argv[0] === 'reconcile' && argv.includes('--board')
+
 export const DELIVERY_FLOW_VERBS = ['gate', 'phase', 'entrega', 'stage', 'qa', 'ajustes', 'wait', 'merge', 'block', 'unblock', 'dequeue', 'fila', 'approve', 'release', 'reconcile', 'antigas', 'classify', 'tick', 'calendario'] as const
 
 /** PURE: is `agentop flow <args>` one of the delivery verbs (handled here, not by the engine)? */
@@ -105,7 +108,8 @@ export async function runDeliveryCli(
   if (!evidenceOwnHelp && (argv[0] === 'help' || isHelpRequest(argv))) { io.out(DELIVERY_FLOW_HELP.trimEnd()); return 0 }
   // HARNESS.AGENTISTICS-OCULTO (RE-QA r12): delivery records, evidence and the queue name the sessions that wrote them —
   // while the native harness is hidden, every line this CLI prints passes the same scrub as the REST readers.
-  const hidden = await (await import('../sessions/task-web')).hiddenNativeNamesForOutput().catch(() => null)
+  const boardDryRun = isBoardDryRun(argv)
+  const hidden = boardDryRun ? null : await (await import('../sessions/task-web')).hiddenNativeNamesForOutput().catch(() => null)
   if (hidden) {
     const { scrubNativeLine } = await import('../sessions/task-native')
     const raw = io
@@ -120,9 +124,9 @@ export async function runDeliveryCli(
   // ENTREGA.GARANTIDA §2.3: WHO this is is what the process PROVES — an ancestor session (`session`), or `--owner` on a
   // terminal after the vault's fresh proof — never "no AGENTOP_MANAGED_ID, so the owner". A read needs no principal.
   // Integration S0d+S1c (F5): the evidence verbs resolve the SAME principal — an unproven caller is `unattributed`, never the owner.
-  const readOnly = isEvidence
+  const readOnly = boardDryRun || (isEvidence
     ? (pos[0] === 'ls' || !pos[0] || pos[0] === 'help' || pos[0] === '--help')
-    : argv[0] === 'help' || argv[0] === 'entrega' || argv[0] === 'get' || (argv[0] === 'fila' && !argv[1]?.match(/^(responder|proximo)$/))
+    : argv[0] === 'help' || argv[0] === 'entrega' || argv[0] === 'get' || (argv[0] === 'fila' && !argv[1]?.match(/^(responder|proximo)$/)))
   const move = isEvidence ? ownerMove('evidence', pos[0]) : ownerMove(isTaskStage ? 'stage' : argv[0], flags.phase ?? pos[0])
   const resolved = readOnly
     ? { principal: { kind: 'unattributed' } as RequestPrincipal }

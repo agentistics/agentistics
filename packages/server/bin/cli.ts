@@ -559,7 +559,8 @@ if (command === 'flow') {
   const delivery = await import('../server/delivery/cli.ts')
   if (delivery.isDeliveryFlowVerb(args)) {
     const { withHiddenNativeOutput } = await import('../server/sessions/task-web.ts')
-    process.exit(await withHiddenNativeOutput(() => delivery.runDeliveryCli(args)))
+    // BENCH.FIX C7: the board dry run writes nothing and prints ids and counts only; the scrub would load (and seed) the board.
+    process.exit(delivery.isBoardDryRun(args) ? await delivery.runDeliveryCli(args) : await withHiddenNativeOutput(() => delivery.runDeliveryCli(args)))
   }
 }
 

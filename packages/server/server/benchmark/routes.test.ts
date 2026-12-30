@@ -485,3 +485,20 @@ describe('BENCHMARK.LACUNAS: archived sessions, model, handback time, review rou
     expect(subs.find(x => x.id === 'Q')!.accepted).toBe(true)
   })
 })
+
+describe('BENCH.FIX C7: a board-sync move is not an event of the work', () => {
+  const piece = (detail: string) => buildObservedFromSources(mini(
+    [sub('H', 'in_review')],
+    { H: rec('H', T0, [mv('fila', 'executando', T0), { ...mv('executando', 'revisao_lider', T0 + 5 * H), detail }]) },
+    [row('m1', 'H', { conversationId: 'c1' })],
+    [['c1', meta('c1')]],
+  )).history!.tasks[0]!.subtasks.find(x => x.id === 'H')!
+
+  test('its time is not the handback and it counts no round', () => {
+    const synced = piece('reconciliação com o quadro: adoção — o quadro já está em in_review')
+    const real = piece('handback')
+    expect(real.wallMs).toBe(5 * H)
+    expect(synced.wallMs).not.toBe(5 * H)
+    expect(synced.qaRounds).not.toBe(real.qaRounds)
+  })
+})

@@ -2,16 +2,15 @@
  * delivery/board-sync.ts — PURE. BENCH.FIX C7: a record stuck in `executando` follows the board once the board says the work was
  * handed back (`in_review`) or closed (`done`).
  *
- * It moves ONLY a record that is still nothing but a mirror of the board: the flow adopted it (its whole history is that
- * adoption) and no gate, QA, review, PR or sha was ever recorded on it. Re-mirroring such a record skips no guarantee, because
- * none was ever in force. A record the flow really carried (`fila → executando → qa`) is never touched: its way to the review is
- * the QA edge, and the board status a handback sets must not stand in for a QA verdict.
+ * It moves ONLY a record that is still nothing but a mirror of the board (`isBoardMirror`, machine.ts). A record the flow really
+ * carried (`fila → executando → qa`) is never touched: its way to the review is the QA edge, and the board status a handback sets
+ * must not stand in for a QA verdict.
  *
  * The target is always `revisao_lider`, never `publicado`: a `done` piece reaches `publicado` through the release proof the
- * automatic reconcile already reads. The write goes through the guarded store, so a guard refusal stays a refusal.
+ * automatic reconcile already reads. The move is the `executando>revisao_lider` edge through `planTransition`, and the write goes
+ * through the guarded store, so a guard refusal stays a refusal. The board is never written.
  */
-import type { DeliveryRecord } from './machine'
-import { REVIEW_NUDGE_MAX } from './ciclo'
+import { isBoardMirror, planTransition, type DeliveryRecord, type TransitionPlan } from './machine'
 
 /** The detail prefix of a board-sync move: the Live reads it as bookkeeping and the benchmark leaves it out of the timeline. */
 export const BOARD_SYNC_DETAIL = 'reconciliação com o quadro:'
@@ -27,10 +26,7 @@ export type BoardSyncSkip = 'not_executando' | 'flow_activity' | 'human_gate' | 
 /** Why the RECORD alone forbids the move; null = only the board has to say. */
 export function boardSyncBlocker(r: DeliveryRecord, nowMs: number): Exclude<BoardSyncSkip, 'board_not_ahead' | 'board_unknown'> | null {
   if (r.phase !== 'executando' || r.dequeued) return 'not_executando'
-  const [first, ...rest] = r.history
-  const mirrorOnly = rest.length === 0 && first?.from === 'fila' && first.to === 'executando' && first.detail.startsWith('adotada')
-  if (!mirrorOnly || Object.keys(r.gates).length > 0 || r.headSha || r.branch || r.pr || r.mergeSha || r.authorSessionId || r.qaSessionId
-    || r.qa || r.qaSha || r.review || r.declaredRelease || r.mergeDetected) return 'flow_activity'
+  if (!isBoardMirror(r)) return 'flow_activity'
   if (r.humanGates.includes('revisao_lider')) return 'human_gate'
   const refusedAt = r.tickNote?.failed && r.tickNote.phase === r.phase ? Date.parse(r.tickNote.at) : NaN
   if (Number.isFinite(refusedAt) && nowMs - refusedAt < BOARD_SYNC_REFUSED_RETRY_MS) return 'refused_recently'
@@ -44,22 +40,9 @@ export function boardSyncTarget(status: string | null | undefined): { ok: true; 
   return { ok: false, skip: 'board_not_ahead' }
 }
 
-/** The record after the move. The board is NOT written: a `done` piece must never be pulled back to In review. */
-export function boardSynced(r: DeliveryRecord, status: BoardSyncStatus, at: string): DeliveryRecord {
-  const next: DeliveryRecord = structuredClone(r)
-  next.phase = 'revisao_lider'
-  next.revision = r.revision + 1
-  next.updatedAt = at
-  delete next.step
-  delete next.tickNote
-  delete next.leaderTouchedAt
-  delete next.queueAsk
-  delete next.queueHold
-  delete next.reviewNudge
-  // A piece the board already closed waits on nobody: its reminders are spent before they start.
-  if (status === 'done') next.reviewNudge = { phase: next.phase, revision: next.revision, sent: REVIEW_NUDGE_MAX }
-  next.history = [...r.history, { from: r.phase, to: next.phase, at, actor: BOARD_SYNC_ACTOR, detail: `${BOARD_SYNC_DETAIL} o quadro já está em ${status}`, revision: next.revision }]
-  return next
+/** The move, planned by the machine like any other transition. */
+export function planBoardMove(r: DeliveryRecord, status: BoardSyncStatus, at: string): TransitionPlan {
+  return planTransition(r, 'revisao_lider', { detail: `${BOARD_SYNC_DETAIL} adoção — o quadro já está em ${status}` }, { at, actor: BOARD_SYNC_ACTOR, autonomous: false, boardStatus: status })
 }
 
 export interface BoardSyncReport {

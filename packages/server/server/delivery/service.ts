@@ -30,7 +30,7 @@ import { DEFAULT_RELEASE_REPO, FIVE_HOUR_CEILING, MIN_FREE_BYTES, WEEK_CEILING, 
 import { MERGE_PHASES, MERGE_SCAN_PER_TICK, currentNote, mergeScanDue, mergeScanOrder, planReviewNudges, type ReconcileEntry } from './ciclo'
 import { AUTO_RUN_GH_BUDGET, ENGINE_REPO, MANUAL_RUN_GH_BUDGET, PROOF_REFRESH_MS, findEnginePinTag, findPublicTag, hydrateProofCache, loadBatchPrs, matchBatchPr, meterFacts, serializeProofCache, type AutoRunReport, type BatchMatch, type BatchPr, type DeclaredHead, type ProofCache } from './batch-proof'
 import { antigaComment, inReconcileScope, isAntiga, type AntigaAction } from './antigas'
-import { BOARD_SYNC_PER_TICK, boardSyncBlocker, boardSyncTarget, boardSynced, planBoardSync, type BoardSyncReport, type BoardSyncStatus } from './board-sync'
+import { BOARD_SYNC_DETAIL, BOARD_SYNC_PER_TICK, boardSyncBlocker, boardSyncTarget, planBoardMove, planBoardSync, type BoardSyncReport, type BoardSyncStatus } from './board-sync'
 import { DeliveryStoreUnreadable, type DeliveryStore } from './store'
 import { sharedQueueArea } from './queue-fit'
 import { gatherFacts, type ClassifyDeps } from './classify-host'
@@ -394,11 +394,34 @@ export function createDeliveryService(deps: DeliveryDeps) {
     return true
   }
 
+  const boardStatusOf = (id: string): Promise<string | null | undefined> =>
+    (d.facts.pieceStatus ? d.facts.pieceStatus(id) : d.facts.subtask(id).then(s => s?.status ?? null)).catch(() => undefined)
+
+  /**
+   * The board statuses for many pieces: the host's READ-ONLY reader when it has one (no seeding, no migration, not a byte
+   * written), else one read per piece. undefined = the board could not be read; null = it has no such piece.
+   */
+  const boardStatusReader = async (): Promise<(id: string) => Promise<string | null | undefined>> => {
+    if (!d.facts.boardStatuses) return boardStatusOf
+    const all = await d.facts.boardStatuses().catch(() => undefined)
+    return async id => (all ? all.get(id) ?? null : undefined)
+  }
+
+  /**
+   * BENCH.FIX C7: a record synced from the board may still be catching up with it (review, merge, ci). While the board says
+   * `done`, or cannot be read, that catching up never moves the card back. Rework (`ajuste`) and a block are deliberate and write.
+   */
+  const heldByBoard = async (after: DeliveryRecord): Promise<boolean> => {
+    if (!['revisao_lider', 'pr_merge', 'ci'].includes(after.phase) || !after.history.some(h => h.detail.startsWith(BOARD_SYNC_DETAIL))) return false
+    const status = await (await boardStatusReader())(after.subtaskId)
+    return status === 'done' || status === undefined
+  }
+
   /** The effects of a stored transition. Never throws; failures become warnings. */
   const effects = async (before: DeliveryRecord, after: DeliveryRecord, actor: string, warnings: string[]) => {
     const guard = async (what: string, fn: () => Promise<unknown>) => { try { await fn() } catch (e) { warnings.push(`${what}: ${e instanceof Error ? e.message : String(e)}`) } }
     let boardRefusal: string | undefined
-    await guard('board status', async () => { const out = await d.board.setPhaseStatus(after.subtaskId, after.phase); if (!out.ok) { boardRefusal = out.message ?? '?'; warnings.push(`board status refused: ${boardRefusal}`) } })
+    await guard('board status', async () => { if (await heldByBoard(after)) return; const out = await d.board.setPhaseStatus(after.subtaskId, after.phase); if (!out.ok) { boardRefusal = out.message ?? '?'; warnings.push(`board status refused: ${boardRefusal}`) } })
     if (before.ci !== after.ci) await guard('ci signal', () => d.board.setCi(after.subtaskId, after.ci ?? null))
     const step = STEP_ON_ENTER[after.phase]
     if (step) await guard('step', () => d.board.logStep(after.taskId, after.subtaskId, step, actor))
@@ -1780,12 +1803,9 @@ export function createDeliveryService(deps: DeliveryDeps) {
     return true
   }, { guard: flowContext() })
 
-  const boardStatusOf = (id: string): Promise<string | null | undefined> =>
-    (d.facts.pieceStatus ? d.facts.pieceStatus(id) : d.facts.subtask(id).then(s => s?.status ?? null)).catch(() => undefined)
-
   /** BENCH.FIX C7 — the dry run of the board sync: what the next ticks would move and what stays, without writing a byte. */
   const boardSyncPlan = async (): Promise<BoardSyncReport & { guardRule: string }> => {
-    const report = await planBoardSync(Object.values((await d.store.read()).deliveries), boardStatusOf, d.now())
+    const report = await planBoardSync(Object.values((await d.store.read()).deliveries), await boardStatusReader(), d.now())
     return { ...report, guardRule: await ruleAState(dirname(d.store.path)).catch(() => 'unreadable') }
   }
 
@@ -1796,10 +1816,11 @@ export function createDeliveryService(deps: DeliveryDeps) {
   const syncWithBoard = async (actions: string[]): Promise<void> => {
     const nowMs = d.now()
     const due: Array<{ r: DeliveryRecord; status: BoardSyncStatus }> = []
+    const statusOf = await boardStatusReader()
     for (const r of Object.values((await d.store.read()).deliveries)) {
       if (due.length >= BOARD_SYNC_PER_TICK) break
       if (boardSyncBlocker(r, nowMs)) continue
-      const target = boardSyncTarget(await boardStatusOf(r.subtaskId))
+      const target = boardSyncTarget(await statusOf(r.subtaskId))
       if (target.ok) due.push({ r, status: target.status })
     }
     if (due.length === 0) return
@@ -1809,7 +1830,9 @@ export function createDeliveryService(deps: DeliveryDeps) {
       for (const { r, status } of batch) {
         const c = doc.deliveries[r.subtaskId]
         if (!c || c.revision !== r.revision || boardSyncBlocker(c, nowMs)) continue
-        doc.deliveries[r.subtaskId] = boardSynced(c, status, at)
+        const plan = planBoardMove(c, status, at)
+        if (!plan.ok) continue
+        doc.deliveries[r.subtaskId] = plan.next
         done.push(r.subtaskId)
       }
       return done
@@ -1896,7 +1919,12 @@ export function createDeliveryService(deps: DeliveryDeps) {
   /** The timed reminder to the LIVE leader of each waiting piece (`planReviewNudges`): one message per leader per tick, never the owner. */
   const nudgeLeaders = async (sessions: readonly SessionFact[] | null, actions: string[]) => {
     const doc = await d.store.read()
-    const due = planReviewNudges(Object.values(doc.deliveries), d.now())
+    const planned = planReviewNudges(Object.values(doc.deliveries), d.now())
+    if (planned.length === 0) return
+    // What the board says NOW: a piece it already closed or dropped waits on nobody. An unreadable board keeps the reminder.
+    const statusOf = await boardStatusReader()
+    const due: typeof planned = []
+    for (const n of planned) if (!['done', 'abandoned'].includes((await statusOf(n.subtaskId)) ?? '')) due.push(n)
     if (due.length === 0) return
     const batches = new Map<string, typeof due>()
     const nobody: string[] = []

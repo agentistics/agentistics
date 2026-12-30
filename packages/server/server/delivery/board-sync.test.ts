@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { BOARD_SYNC_DETAIL, boardSyncBlocker, boardSyncTarget, boardSynced, planBoardSync, BOARD_SYNC_REFUSED_RETRY_MS } from './board-sync'
-import { newDelivery, type DeliveryRecord } from './machine'
-import { REVIEW_NUDGE_MAX, planReviewNudges } from './ciclo'
+import { BOARD_SYNC_DETAIL, boardSyncBlocker, boardSyncTarget, planBoardMove, planBoardSync, BOARD_SYNC_REFUSED_RETRY_MS } from './board-sync'
+import { newDelivery, nextPhases, planTransition, type DeliveryRecord } from './machine'
 
 const AT = '2026-11-01T00:00:00.000Z'
 const NOW = Date.parse('2026-11-02T00:00:00.000Z')
@@ -41,15 +40,36 @@ describe('board sync — which records may follow the board', () => {
     expect(boardSyncTarget(undefined)).toEqual({ ok: false, skip: 'board_unknown' })
   })
 
-  test('the move goes to the review, is marked as bookkeeping, and a done piece is never nudged', () => {
+  test('the move goes through the machine to the review and is marked as bookkeeping', () => {
     const at = '2026-11-02T00:00:00.000Z'
-    const review = boardSynced(adopted('s1', { step: 3 }), 'in_review', at)
-    expect(review).toMatchObject({ phase: 'revisao_lider', revision: 2, updatedAt: at })
-    expect(review.step).toBeUndefined()
-    expect(review.history.at(-1)!.detail.startsWith(BOARD_SYNC_DETAIL)).toBe(true)
-    const done = boardSynced(adopted('s2'), 'done', at)
-    expect(done.reviewNudge).toEqual({ phase: 'revisao_lider', revision: 2, sent: REVIEW_NUDGE_MAX })
-    expect(planReviewNudges([review, done], NOW + 7 * 86_400_000).map(n => n.subtaskId)).toEqual(['s1'])
+    for (const status of ['in_review', 'done'] as const) {
+      const plan = planBoardMove(adopted('s1', { step: 3 }), status, at)
+      expect(plan.ok).toBe(true)
+      if (!plan.ok) return
+      expect(plan.next).toMatchObject({ phase: 'revisao_lider', revision: 2, updatedAt: at })
+      expect(plan.next.step).toBeUndefined()
+      expect(plan.next.history.at(-1)!.detail.startsWith(BOARD_SYNC_DETAIL)).toBe(true)
+    }
+  })
+
+  test.each([
+    ['not adopted', { history: [{ from: 'fila' as const, to: 'executando' as const, at: AT, actor: 'leader', detail: 'sessão aberta', revision: 1 }] }],
+    ['with a gate', { gates: { salvo: { ok: true, at: AT, revision: 1 } } }],
+    ['with a QA', { qaSha: 'abc' }],
+    ['with a sha', { headSha: 'abc' }],
+    ['with a PR', { pr: 7 }],
+  ])('the adoption edge is refused for a record %s', (_name, over) => {
+    const plan = planBoardMove(adopted('s1', over), 'done', AT)
+    expect(!plan.ok && plan.code).toBe('fase_pulada')
+  })
+
+  test('the edge is refused without the board already handed back, without a reason, and never advertised', () => {
+    const ctx = { at: AT, actor: 'x', autonomous: true }
+    for (const boardStatus of [undefined, 'in_progress', 'todo', 'abandoned']) {
+      expect(planTransition(adopted('s1'), 'revisao_lider', { detail: 'd' }, { ...ctx, ...(boardStatus ? { boardStatus } : {}) }).ok).toBe(false)
+    }
+    expect(planTransition(adopted('s1'), 'revisao_lider', {}, { ...ctx, boardStatus: 'done' }).ok).toBe(false)
+    expect(nextPhases('executando')).toEqual(['qa'])
   })
 
   test('the dry run counts by what the board says and by why a record stays', async () => {
