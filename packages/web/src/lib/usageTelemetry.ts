@@ -6,6 +6,8 @@ import { createUsageQueue, installActionObserver, sendUsage, sendUsageOnLeave, t
 /** Explicit aliases preserve the receiver's 233-entry catalogue. Dynamic parameters never leave. */
 export const USAGE_ROUTES: Record<string, FeatureName | null> = {
   '/': 'web.rota.inicio', '/usage': 'web.rota.custos', '/usage/plan': 'web.acao.custos.limites', '/usage/limits': 'web.acao.custos.limites', '/usage/history': 'web.rota.custos',
+  // Not counted: the receiver's catalogue has no name for the experimental Home screen.
+  '/home': null,
   '/leadership': 'web.rota.sessoes', '/leadership/checkins': 'web.rota.sessoes', '/leadership/handoffs': 'web.rota.sessoes', '/leadership/away': 'web.rota.sessoes',
   '/costs': 'web.rota.custos', '/top': 'web.rota.top', '/sessions': 'web.rota.sessoes', '/sessions/:sessionId': 'web.rota.sessoes.detalhe', '/sessions/:sessionId/terminal': 'web.rota.sessoes.terminal',
   '/workflows': 'web.rota.fluxos', '/projects': 'web.rota.repositorios', '/repositories': 'web.rota.repositorios', '/repo/:id': 'web.rota.repositorios.detalhe',

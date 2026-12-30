@@ -2474,6 +2474,11 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
       }
       return json(listed)
     }
+    // The Overview's "tasks delivered" (`task-deliveries.ts`). Matched before the generic `<ref>` GET.
+    if (url.pathname === '/api/tasks/deliveries' && req.method === 'GET') {
+      const { taskDeliveries } = await import('./sessions/task-web')
+      return json({ deliveries: await taskDeliveries() })
+    }
     // The LIVE DELIVERY line (`task-live.ts`). Matched before the generic `<ref>` GET, like `next`.
     if (url.pathname === '/api/tasks/live' && req.method === 'GET') {
       const { liveDeliveries } = await import('./sessions/task-web')
@@ -3605,7 +3610,8 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
         const { spawnAccountStatus } = await import('./sessions/spawn-account')
         // The create picker's choice, if any. Shape-checked by `planNayLaunch`; an absent body reads as
         // "use the Settings -> Chat defaults".
-        const read = await readJsonLimited<Record<string, unknown> | null>(req, 4096).catch(() => null)
+        // 64 KB: the body may carry the conversation's first message (`prompt`).
+        const read = await readJsonLimited<Record<string, unknown> | null>(req, 65_536).catch(() => null)
         const body = read && read.ok && read.value && typeof read.value === 'object' ? read.value : null
         // PLAN.ACCOUNTS D3: a Nay conversation started by a VERIFIED agent carries that identity, so
         // it meets the same account rule as `/api/fleet/new` — never the owner's.
@@ -3615,7 +3621,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
         const callerVerified = await markCallerVerified(proof, verifySessionIdentity)
         const out = await startNaySession(fleetLang(url.searchParams.get('lang')), defaultNayDeps(PORT), {
           harness: body?.harness, model: body?.model, effort: body?.effort,
-        }, { callerVerified, localShell: CAPS.localShell })
+        }, { callerVerified, localShell: CAPS.localShell }, typeof body?.prompt === 'string' ? body.prompt : undefined)
         return new Response(JSON.stringify(out), {
           status: out.code === 'memory_budget' ? 409 : out.code ? spawnAccountStatus(out.code) : 200,
           headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },

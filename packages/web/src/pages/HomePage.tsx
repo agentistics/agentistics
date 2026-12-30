@@ -1,5 +1,5 @@
-import React from 'react'
-import { useOutletContext } from 'react-router-dom'
+import React, { useEffect, useMemo, useState } from 'react'
+import { Navigate, useNavigate, useOutletContext } from 'react-router-dom'
 import { useIsMobile } from '../hooks/useIsMobile'
 import { format } from 'date-fns'
 import { fmtDateLocalized } from '../lib/dateFormat'
@@ -42,6 +42,21 @@ import { isSubsetPayload } from '../lib/subsetPayload'
 import { CenteredLoader } from '../components/CenteredLoader'
 
 import type { CardId } from '../lib/cardOrder'
+import { Pill } from '../components/Pill'
+import { HomeAsk } from '../components/home/HomeAsk'
+import { HomeEmpty, HomeLayout, HomeLink, HomeToday } from '../components/home/HomeLayout'
+import { SessionLine } from '../components/nav/SessionLine'
+import { ApprovalCard } from '../components/sessions/ApprovalCard'
+import { NewSessionModal } from '../components/sessions/NewSessionModal'
+import { PendingSessionCard } from '../components/sessions/PendingSessionCard'
+import { useDeliveries } from '../hooks/useDeliveries'
+import { endedAge, liveAge } from '../lib/asideTabs'
+import { loadClosedFleet, nudgeFleet, useFleet, useFleetIndex, type FleetPayload } from '../lib/fleet'
+import { greeting, homeSentence, homeToday, resumableRows, useHomeOn, waitingRows, workingRows, type HomeOption } from '../lib/homeScreen'
+import { dayKey, deliveriesBetween } from '../lib/overviewScope'
+import { markSessionPending } from '../lib/pendingSessionStore'
+import { reopenSession } from '../lib/reopeningStore'
+import { reopenedSessionRoute, sessionPath } from '../lib/sessionRoute'
 
 export default function HomePage() {
   const ctx = useOutletContext<AppContext>()
@@ -416,6 +431,158 @@ export default function HomePage() {
           verbs. Home listing them too meant the same rows in two places, one of them inert, and
           the page that owns them one click away. */}
       </>)}
+    </>
+  )
+}
+
+const NEED_YOU_MAX = 6
+const WORKING_MAX = 5
+const RESUME_MAX = 5
+
+const SUGGESTIONS = {
+  pt: ['Quanto meus agentes trabalharam hoje?', 'O que ficou pronto hoje?', 'Corrigir um erro no projeto'],
+  en: ['How long did my agents work today?', 'What was finished today?', 'Fix a bug in the project'],
+} as const
+
+/**
+ * The Home screen (`/home`, behind the experimental switch in Settings → Preferences). It lives in this
+ * file because it is the one that already holds the app's data; everything it draws is
+ * `components/home/*`, and every rule is `lib/homeScreen.ts`.
+ */
+export function StartPage() {
+  const on = useHomeOn()
+  return on ? <Start /> : <Navigate to="/" replace />
+}
+
+function Start() {
+  const { data, lang: rawLang, capabilities } = useOutletContext<AppContext>()
+  const lang = rawLang === 'pt' ? 'pt' as const : 'en' as const
+  const pt = lang === 'pt'
+  const isMobile = useIsMobile()
+  const navigate = useNavigate()
+  const { fleet, loading, unsupported, stale, act } = useFleet(lang)
+  const byId = useFleetIndex(fleet.sessions)
+  const [draft, setDraft] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30_000); return () => clearInterval(t) }, [])
+
+  type Row = FleetPayload['rows'][number]
+  const waiting = useMemo(() => waitingRows(fleet.rows), [fleet.rows])
+  const working = useMemo(() => workingRows(fleet.rows), [fleet.rows])
+  const resumeVerb = (id: string) => byId.get(id)?.verbs.find(v => v.action === 'resume')
+  const resume = useMemo(
+    () => resumableRows(fleet.rows, id => byId.get(id)?.verbs.some(v => v.action === 'resume' && v.enabled) === true).slice(0, RESUME_MAX),
+    [fleet.rows, byId],
+  )
+  // Ended conversations come in pages; ask for the first one only when none is here yet.
+  const askHistory = !loading && resume.length === 0 && (fleet.closedTotal ?? 0) > 0
+  useEffect(() => { if (askHistory) loadClosedFleet() }, [askHistory])
+
+  const subset = isSubsetPayload(data)
+  const today = dayKey(new Date(now))
+  const figures = useMemo(() => (data && !subset ? homeToday(data.sessions, new Date(`${today}T12:00:00`)) : null), [data, subset, today])
+  const deliveries = useDeliveries(data)
+  const delivered = deliveries === 'unavailable' ? 'none' as const : deliveries && deliveriesBetween(deliveries, today, today).length
+
+  const openRow = (id: string) => navigate(sessionPath(id))
+  const reopen = async (row: Row) => {
+    setNotice(null)
+    const out = await reopenSession(row.id, act)
+    if (!out.ok || !out.id) { setNotice(out.message); return }
+    const to = reopenedSessionRoute(out.id, { id: row.id, harness: row.harness, title: row.title })
+    navigate(to.path, to.options)
+  }
+  const arrive = (id: string, started: { harness?: string; label?: string }) => {
+    markSessionPending({ id, ...started })
+    nudgeFleet()
+    navigate(sessionPath(id), { state: { creating: started } })
+  }
+  const askNay = async (prompt: string): Promise<string | null> => {
+    try {
+      const res = await fetch(`/api/fleet/nay?lang=${lang}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt }),
+      })
+      const out = await res.json().catch(() => null) as { ok?: boolean; message?: string; id?: string; launch?: { harness?: string } } | null
+      if (out?.ok && out.id) { arrive(out.id, { label: 'Nay', ...(out.launch?.harness ? { harness: out.launch.harness } : {}) }); return null }
+      if (out?.message === 'chat_disabled') return pt ? 'A conversa com a Nay está desligada em Ajustes → Chat.' : 'Talking to Nay is turned off in Settings → Chat.'
+      return out?.message || (pt ? 'Não foi possível falar com a Nay agora.' : 'Could not reach Nay right now.')
+    } catch {
+      return pt ? 'Não foi possível falar com o servidor.' : 'Could not reach the server.'
+    }
+  }
+  const run = async (o: HomeOption, text: string): Promise<string | null> => {
+    if (o.kind === 'ask') return askNay(text)
+    if (o.kind === 'new') { setDraft(text); return null }
+    openRow(o.id)
+    return null
+  }
+
+  const line = (s: Row, ended = false) => {
+    const verb = ended ? resumeVerb(s.id) : undefined
+    return (
+      <SessionLine key={s.id} session={s} selected={false} lang={lang} {...(isMobile ? { tap: 44 } : {})}
+        time={ended ? endedAge(s, now, pt) : liveAge(s, now, pt)} {...(s.project ? { facts: <span>{s.project}</span> } : {})}
+        onOpen={() => openRow(s.id)} {...(verb ? { reopenVerb: verb, onReopen: () => { void reopen(s) } } : {})} />
+    )
+  }
+  const lines = (rows: readonly Row[], ended = false) => <div style={{ display: 'flex', flexDirection: 'column', margin: '0 -6px' }}>{rows.map(s => line(s, ended))}</div>
+  const count = (n: number, warn: boolean) => (n > 0 ? <Pill tone={warn ? 'warn' : 'muted'}>{n}</Pill> : null)
+  const link = (label: string, to: string) => <HomeLink isMobile={isMobile} onClick={() => navigate(to)}>{label}</HomeLink>
+  const all = pt ? 'Ver todas' : 'See all'
+
+  // The first open question is answered right here; the rest are rows, one click from their own card.
+  const question = waiting.find(s => s.state === 'waiting-approval' && (byId.get(s.id)?.dialogOptions?.length ?? 0) > 0)
+  const questionRow = question && byId.get(question.id)
+  const others = waiting.filter(s => s !== question)
+  const fleetReady = !loading && !unsupported
+  const sentence = unsupported
+    ? (pt ? 'As sessões não podem ser lidas neste acesso.' : 'Sessions cannot be read from this access.')
+    : loading ? (pt ? 'Lendo as suas sessões…' : 'Reading your sessions…') : homeSentence(waiting.length, working.length, pt)
+
+  return (
+    <>
+      <HomeLayout
+        isMobile={isMobile}
+        title={`${greeting(new Date(now).getHours(), pt)}. ${pt ? 'O que você precisa?' : 'What do you need?'}`}
+        sentence={stale && !unsupported ? `${sentence} ${stale}` : sentence}
+        ask={<HomeAsk lang={lang} isMobile={isMobile} rows={fleet.rows} canAsk={capabilities?.localChat !== false} canStart={capabilities?.localShell !== false && !unsupported} suggestions={SUGGESTIONS[lang]} onRun={run} />}
+        needYou={
+          <Section title={<>{pt ? 'Precisa de você' : 'Needs you'} {count(waiting.length, true)}</>} action={waiting.length > NEED_YOU_MAX ? link(all, '/sessions') : undefined}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {question && questionRow && (
+                <div>
+                  {lines([question])}
+                  <ApprovalCard key={question.id} row={questionRow} lang={lang} act={act} onWrite={() => openRow(question.id)} />
+                </div>
+              )}
+              {others.length > 0 && lines(others.slice(0, NEED_YOU_MAX - (question ? 1 : 0)))}
+              {waiting.length === 0 && <HomeEmpty>{!fleetReady ? sentence : pt ? 'Nada esperando você. Pode seguir com o seu dia.' : 'Nothing is waiting for you. Carry on with your day.'}</HomeEmpty>}
+            </div>
+          </Section>
+        }
+        now={
+          <Section title={<>{pt ? 'Trabalhando agora' : 'Working now'} {count(working.length, false)}</>} action={working.length > WORKING_MAX ? link(all, '/sessions') : undefined}>
+            <PendingSessionCard lang={lang} />
+            {working.length > 0 ? lines(working.slice(0, WORKING_MAX)) : <HomeEmpty>{!fleetReady ? sentence : pt ? 'Nenhum agente trabalhando agora.' : 'No agent is working right now.'}</HomeEmpty>}
+          </Section>
+        }
+        resume={resume.length > 0 && (
+          <Section title={pt ? 'Continuar de onde parou' : 'Pick up where you left off'}>
+            {lines(resume, true)}
+            {notice && <p role="alert" style={{ margin: '10px 0 0', fontSize: 12.5, color: 'var(--accent-red)' }}>{notice}</p>}
+          </Section>
+        )}
+        today={
+          <Section title={pt ? 'Hoje' : 'Today'} action={link(pt ? 'Visão geral' : 'Overview', '/')}>
+            <HomeToday pt={pt} hours={figures?.hours ?? null} sessions={figures?.sessions ?? null} delivered={delivered} />
+          </Section>
+        }
+      />
+      {draft !== null && (
+        <NewSessionModal lang={lang} initialPreset={{ prompt: draft }} onClose={() => setDraft(null)}
+          onStarted={(id, started) => { setDraft(null); if (id) arrive(id, started ?? {}) }} />
+      )}
     </>
   )
 }

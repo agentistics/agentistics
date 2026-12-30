@@ -179,6 +179,7 @@ import { CheckinModalHost } from './components/sessions/CheckinModal'
 import { sessionLinks } from './lib/sessionParent'
 import { ChatSelectionOverlay } from './components/sessions/ChatSelectionBar'
 import { brandAsset } from './lib/brand'
+import { HOME_PATH, useHomeLanding } from './lib/homeScreen'
 import { BUNDLE_VERSION, healStaleBundle, takeUpdatedToast } from './lib/bundleVersion'
 import { pinnedUpdate, createVersionChecker, promptDismissedFor, promptExit, shouldShowToast, versionRefetchDue, type PromptExit, type VersionAnswer } from './lib/updateToast'
 import { consumeRestore, snoozeUpdate, startUpgrade, upgradeInFlight, useUpdateSnooze, useUpgradeFlow } from './lib/upgradeFlow'
@@ -884,6 +885,9 @@ export default function AppLayout() {
   // embeds one; `/compare?mode=filter` owns two, and three bars on one screen is not a page.
   // A page an optional host slot adds where the metric filters and totals act on nothing: no filter strip. Never locally.
   const isPlainChrome = hostPlainChrome(location.pathname)
+  // Home is about right now: a period, a project filter or the filtered totals act on nothing there.
+  const isHome = location.pathname === HOME_PATH
+  useHomeLanding(location.pathname)
   const isCustomPage =
     location.pathname === '/custom'
     || (location.pathname === '/compare' && new URLSearchParams(location.search).get('mode') === 'filter')
@@ -3280,7 +3284,7 @@ export default function AppLayout() {
         flex: 1, minWidth: MIN_BAR_W, display: 'flex', justifyContent: 'center',
         paddingLeft: stripPad, boxSizing: 'border-box',
       }}>
-        <FiltersBar
+        {!isHome && <FiltersBar
           inline
           dateCompact={stripFit.date === 'compact'}
           activeFiltersIcon={stripFit.activeFilters === 'icon'}
@@ -3315,7 +3319,7 @@ export default function AppLayout() {
           lang={lang}
           tags={tagsList}
           onCreateTagFromFilters={createTagFromFilters}
-        />
+        />}
       </div>
 
       {/* Right column: the action cluster (alerts/live/refresh) on top, and the fleet
@@ -3373,7 +3377,7 @@ export default function AppLayout() {
       {/* Guarded by this row's own condition — see `dashboardTopBar`. */}
       {!location.pathname.startsWith('/settings') && (() => {
         // A host page the metric filters do not act on (lib/cloudSlot.ts) gets no totals tab. Never locally.
-        if (isPlainChrome) return null
+        if (isPlainChrome || isHome) return null
         return (
           // It hangs from the PAGE PANEL's top edge now, not from the strip: the panel sits
           // `OUTER_GAP` below the strip with a 1px border, and the tab starts right inside that
@@ -3834,7 +3838,7 @@ export default function AppLayout() {
             (a slim summary row) so it doesn't eat the viewport while scrolling;
             the harness chips sit on their own row above the date/projects/models
             controls. Desktop always shows the full bar. */}
-        {data && !isCustomPage && !isPlainChrome && !isDeliveryCalendarRoute && !inSessionsWorkspace && isMobile && (
+        {data && !isCustomPage && !isHome && !isPlainChrome && !isDeliveryCalendarRoute && !inSessionsWorkspace && isMobile && (
           <div style={{ borderTop: '1px solid var(--border)', width: '100%', boxSizing: 'border-box' }}>
             {/* Collapsed slim row — visible only when minimized; tap to expand. */}
             {filtersCollapsed && (
@@ -4026,7 +4030,7 @@ export default function AppLayout() {
         <PageRouteFrame compact={inSessionsWorkspace || isMobile} scrollRef={pageScrollRef}
           maxWidth={pageMaxWidth(location.pathname)} footer={pageFooter}
           before={<>
-            {!inSessionsWorkspace && !isMobile && fleetOpen && dashboardTopBar && (
+            {!inSessionsWorkspace && !isHome && !isMobile && fleetOpen && dashboardTopBar && (
               <div style={{ display: 'flex', justifyContent: 'flex-end', minWidth: 0 }}>{fleetStrip}</div>
             )}
             {!inSessionsWorkspace && <CloudBanners lang={lang === 'pt' ? 'pt' : 'en'} />}
