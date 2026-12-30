@@ -30,6 +30,12 @@ export const RELEASES: Record<string, ReleaseNotes> = {
       { pt: 'O agentop não lê mais os arquivos .env e bunfig.toml da pasta onde é aberto. Se você usava um deles para configurar o agentop, defina as variáveis no ambiente.', en: 'agentop no longer reads the .env and bunfig.toml files of the folder it is opened in. If you used one of them to configure agentop, set the variables in the environment.' },
     ],
   },
+  '2.274.0': {
+    features: [],
+    fixes: [
+      { pt: 'Melhorias internas de estabilidade e preparação para recursos futuros.', en: 'Internal stability improvements and groundwork for future features.' },
+    ],
+  },
   '2.273.0': {
     features: [
       { pt: 'A Visão geral ganhou cara nova: horas dos agentes, a corrida entre assistentes e todas as métricas numa grade só, com as tarefas entregues no período. Em Ajustes › Preferências há uma tela de início experimental, desligada por padrão.', en: 'The Overview has a new look: agent hours, the assistants race and every metric in one grid, with the tasks delivered in the period. Settings › Preferences has an experimental home screen, off by default.' },

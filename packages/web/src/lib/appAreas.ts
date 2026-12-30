@@ -125,7 +125,7 @@ homeScreenStore.subscribe(refill)
 export const APP_AREAS: readonly Area[] = areas
 
 /** Routes that are deliberately in no area: redirects, the footer's settings, export, and Home while its switch is off. */
-export const UNLISTED_ROUTES: readonly string[] = ['home', 'projects', 'hardware', 'export', 'x/:surfaceId']
+export const UNLISTED_ROUTES: readonly string[] = ['home', 'projects', 'hardware', 'export', 'x/:surfaceId', 'cloud-sessions', 'cloud-sessions/:id']
 
 function under(pathname: string, prefix: string): boolean {
   if (prefix === '/') return pathname === '/'
