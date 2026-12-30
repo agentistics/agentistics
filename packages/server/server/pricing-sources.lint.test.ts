@@ -98,24 +98,37 @@ function resolveImport(from: string, spec: string): string | null {
 const CONFIG_MODULE = 'config.ts'
 const isConfigModule = (dir: string, file: string) => file === join(dir, CONFIG_MODULE)
 
-/** Relative imports, re-exports, `require` and dynamic imports of one file, resolved to files on disk. */
-function importsOf(file: string): string[] {
+/**
+ * The build's own outputs, where the closure STOPS (neither scanned nor followed). Both are gitignored and hold
+ * whatever the build put there, not price logic:
+ *   - `embedded-dist.generated.ts` is the whole web bundle (`sse.ts` imports it): React, DOMParser, model names…
+ *   - `engine-slot.generated.ts` points the official build at the engine checkout (`engine/load.ts` imports it),
+ *     which drags the entire engine in. Nothing on the price path calls it.
+ * They are stubs on a dev machine and real in release.yml, so following them passed everywhere but the release
+ * (2.272.0). EXACT paths relative to the scanned directory, like `config.ts`: a `helpers/engine-slot.generated.ts`
+ * or any other `*.generated.ts` is an ordinary module scanned in full.
+ */
+const BUILD_OUTPUTS = ['embedded-dist.generated.ts', 'engine-slot.generated.ts']
+const isBuildOutput = (dir: string, file: string) => BUILD_OUTPUTS.some(o => file === join(dir, o))
+
+/** Relative imports, re-exports, `require` and dynamic imports of one file in `dir`'s tree, resolved to files on disk. */
+function importsOf(dir: string, file: string): string[] {
   const code = stripComments(readFileSync(file, 'utf8'))
   const out: string[] = []
   for (const m of code.matchAll(/(?:from|import|require)\s*\(?\s*['"](\.[^'"]*)['"]/g)) {
     const r = resolveImport(file, m[1]!)
-    if (r) out.push(r)
+    if (r && !isBuildOutput(dir, r)) out.push(r)
   }
   return out
 }
 
-function walk(start: string[], seen: Set<string>): void {
+function walk(dir: string, start: string[], seen: Set<string>): void {
   const todo = [...start]
   while (todo.length) {
     const file = todo.pop()!
     if (seen.has(file)) continue
     seen.add(file)
-    todo.push(...importsOf(file))
+    todo.push(...importsOf(dir, file))
   }
 }
 
@@ -135,10 +148,10 @@ export function priceTiers(dir: string): { direct: string[]; viaConfig: string[]
     if (direct.has(file)) continue
     direct.add(file)
     if (file === config) continue // its imports are the second tier
-    todo.push(...importsOf(file))
+    todo.push(...importsOf(dir, file))
   }
   const via = new Set<string>()
-  if (direct.has(config)) walk(importsOf(config), via)
+  if (direct.has(config)) walk(dir, importsOf(dir, config), via)
   for (const f of direct) via.delete(f)
   return { direct: [...direct].sort(), viaConfig: [...via].sort() }
 }
@@ -292,6 +305,41 @@ describe('negative fixture: a scraper hidden in a helper module (the QA mutant)'
     expect(found.some(f => f.startsWith('vendor-prices.ts: docs-scrape'))).toBe(true)
     const d2 = fixture({ 'rates.ts': "import './config'\n", 'config.ts': "export * from './vendor-prices'\n", 'vendor-prices.ts': SCRAPER })
     expect(scanPricePath(d2).some(f => f.startsWith('vendor-prices.ts: '))).toBe(true)
+  })
+  test('the build outputs are not on the price path, whatever the build put in them (the 2.272.0 release failure)', () => {
+    const d = fixture({
+      'rates.ts': "import './config'\nimport './pricing-helper'\n",
+      'pricing-helper.ts': 'export const a = 1\n',
+      'config.ts': "import './sse'\nimport './load'\n",
+      'sse.ts': "import { dist } from './embedded-dist.generated'\nexport const d = dist\n",
+      'load.ts': "import { createEngine } from './engine-slot.generated'\nexport const e = createEngine\n",
+      'embedded-dist.generated.ts': "export const dist = 'new DOMParser(); litellm <table> https://react.dev/docs/x'\n",
+      'engine-slot.generated.ts': "import { c } from './engine/index'\nexport const createEngine = c\n",
+      'engine/index.ts': SCRAPER,
+    })
+    expect(scanPricePath(d)).toEqual([])
+  })
+  test('cutting at the build outputs keeps the teeth: a scraper beside them, or in another *.generated.ts, FAILS', () => {
+    const d = fixture({
+      'rates.ts': "import './embedded-dist.generated'\nimport './pricing-helper'\nimport './table.generated'\n",
+      'pricing-helper.ts': SCRAPER, 'table.generated.ts': SCRAPER, 'embedded-dist.generated.ts': 'export const a = 1\n',
+    })
+    const found = scanPricePath(d)
+    expect(found.some(f => f.startsWith('pricing-helper.ts: docs-scrape'))).toBe(true)
+    expect(found.some(f => f.startsWith('table.generated.ts: docs-scrape'))).toBe(true)
+  })
+  test('a nested namesake of a build output is an ordinary module: a scraper in it FAILS', () => {
+    for (const name of BUILD_OUTPUTS) {
+      const nested = `helpers/${name}`
+      const d = fixture({ 'rates.ts': `import './${nested.slice(0, -3)}'\n`, [nested]: SCRAPER })
+      expect(scanPricePath(d).some(f => f.startsWith(`${nested}: docs-scrape`))).toBe(true)
+      const viaConfig = fixture({ 'rates.ts': "import './config'\n", 'config.ts': `import './${nested.slice(0, -3)}'\n`, [nested]: SCRAPER })
+      expect(scanPricePath(viaConfig).some(f => f.startsWith(`${nested}: docs-scrape`))).toBe(true)
+    }
+  })
+  test('both excepted paths are gitignored build outputs (other generated files may exist)', () => {
+    const ignored = readFileSync(join(SERVER, '..', '..', '..', '.gitignore'), 'utf8').split('\n')
+    for (const name of BUILD_OUTPUTS) expect(ignored).toContain(`packages/server/server/${name}`)
   })
   test('a named import of a network client (undici request, node:https get) to an unlisted host via config FAILS', () => {
     const viaConfig = (body: string) => fixture({
