@@ -11,7 +11,7 @@
  * status class. Response types below list what v1.5.0 sends; a MINOR may add fields.
  */
 
-export const CONTRACT_VERSION = '1.27.0'
+export const CONTRACT_VERSION = '1.28.0'
 
 // ── pairing and tokens ──────────────────────────────────────────────────────────────────────
 
@@ -394,6 +394,7 @@ export const TUNNEL_FRAMES = {
   'board.changed': { direction: 'cloud-to-machine', since: 'tunnel 1.2.0', body: { rev: 'integer' } },
   'hello.runnerCert': { direction: 'machine-to-cloud', since: 'tunnel 1.5.0', body: { runnerCert: 'RunnerCert' } },
   'presence.runnerCert': { direction: 'cloud-to-viewer', since: 'tunnel 1.5.0', body: { runnerCert: 'RunnerCert' } },
+  'open.admit': { direction: 'cloud-to-machine', since: 'tunnel 1.6.0', body: { admit: { publicKey: 'string', fingerprint: 'string', label: 'string' } } },
 } as const
 
 /**

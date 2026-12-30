@@ -35,7 +35,7 @@ import { AgentisticsLoader } from '../../components/AgentisticsLoader'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { unlockIfLocked } from '../vault/VaultUnlockHost'
-import { AlertTriangle, ChevronDown, ChevronRight, ClipboardList, Folder, Lock, Pencil, Play, X } from 'lucide-react'
+import { AlertTriangle, ChevronDown, ChevronRight, ClipboardList, Cloud as CloudIcon, Folder, Lock, Pencil, Play, X } from 'lucide-react'
 import { attachmentRoom, MAX_ATTACHMENTS, planPaste } from '../../lib/pastePlan'
 import { Field, Muted, inputStyle } from './formBits'
 import { ModePicker } from './ModePicker'
@@ -84,6 +84,11 @@ import { useChatHarnesses } from '../../hooks/useChatHarnesses'
 import { useAway } from '../../lib/awayMode'
 import { useEscapeOwner } from '../../lib/overlayStack'
 import { cloudLaunched } from '../../lib/cloudLaunch'
+import { Link } from 'react-router-dom'
+import { CLOUD_MACHINE_ID } from '../../lib/cloudRunner'
+import { crt } from '../../lib/cloudRunnerText'
+import { Status as CloudStatus } from '../cloudRunner/parts'
+import { CloudBlockedNote, CloudOverlay, CloudRunFields, useCloudRunOn, type CloudRunOn } from '../cloudRunner/RunOnCloud'
 import {
   modelDisplay, newSessionReady, toWizardHarness, unsetText,
   visibleQuestions, type HarnessAnswer, type MissingAnswer, type WizardDraft,
@@ -99,8 +104,8 @@ type ProjectOption = FleetProjectOption
 interface RunOnMachine { id: string; name: string }
 
 /** Remote branch of New session. Kept in the existing composer door, which already owns these controls. */
-function RunOnSession({ lang, machines, projectPicker, onBack, onClose }: {
-  lang: 'pt' | 'en'; machines: readonly RunOnMachine[]; projectPicker: ProjectPickerProps
+function RunOnSession({ lang, machines, cloud, projectPicker, onBack, onClose }: {
+  lang: 'pt' | 'en'; machines: readonly RunOnMachine[]; cloud: CloudRunOn; projectPicker: ProjectPickerProps
   onBack: () => void; onClose: () => void
 }) {
   const pt = lang === 'pt'
@@ -119,6 +124,9 @@ function RunOnSession({ lang, machines, projectPicker, onBack, onClose }: {
     : (pt ? `Vai rodar em Perguntar — o máximo que o ${machineName} aceita de longe.`
       : `It will run in Ask — the most ${machineName} accepts remotely.`)
   const assistants = surfaceHarnesses(false).map(id => ({ id, label: HARNESS_LABELS[id], installed: true }))
+  // RN.12: the Cloud is one more computer of this dialog, offered only when the Cloud runner answers.
+  const cloudOffered = cloudLaunched() && Boolean(cloud.data)
+  const inCloud = cloudOffered && machine === CLOUD_MACHINE_ID
   async function request() {
     if (!machine || !harness || !projectPicker.value || pending.current || link) return
     pending.current = true
@@ -136,18 +144,21 @@ function RunOnSession({ lang, machines, projectPicker, onBack, onClose }: {
     } catch { setNotice(pt ? 'Não foi possível criar o pedido.' : 'Could not create the request.') }
     finally { pending.current = false; setBusy(false) }
   }
-  return <ConfirmModal open title={pt ? 'Rodar em…' : 'Run on…'} message={pt
+  if (inCloud && cloud.overlay) return <CloudOverlay lang={lang} cloud={cloud} />
+  return <ConfirmModal open title={pt ? 'Rodar em…' : 'Run on…'} message={cloudOffered ? crt('runOnMessage', lang) : pt
     ? 'Escolha outro computador. A Cloud vai pedir sua confirmação antes de abrir a sessão.'
     : 'Choose another computer. Cloud will ask for confirmation before opening the session.'}
     confirmLabel="" cancelLabel="" onConfirm={() => {}} onCancel={onClose} noIcon mobileSheet maxWidth={620}
-    footer={<DialogActions sticky>
-      <Button onClick={onBack} disabled={busy}>{pt ? 'Voltar' : 'Back'}</Button>
-      <Button write kind="primary" onClick={() => void request()} disabled={!machine || !harness || !projectPicker.value || busy || Boolean(link)}>
-        {busy ? (pt ? 'Criando pedido…' : 'Creating request…') : (pt ? 'Continuar na Cloud' : 'Continue in Cloud')}
-      </Button>
+    footer={<DialogActions sticky start={inCloud && <span data-cloud-free style={{ fontSize: 11.5, color: 'var(--text-tertiary)' }}>{cloud.footer}</span>}>
+      <Button onClick={onBack} disabled={busy || (inCloud && cloud.busy)}>{pt ? 'Voltar' : 'Back'}</Button>
+      {inCloud
+        ? <Button write kind="primary" onClick={() => void cloud.submit()} disabled={!cloud.ready}>{crt('runInCloud', lang)}</Button>
+        : <Button write kind="primary" onClick={() => void request()} disabled={!machine || !harness || !projectPicker.value || busy || Boolean(link)}>
+            {busy ? (pt ? 'Criando pedido…' : 'Creating request…') : (pt ? 'Continuar na Cloud' : 'Continue in Cloud')}
+          </Button>}
     </DialogActions>}>
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20, minWidth: 0 }}>
-      {machineName && <p>{modeNotice}</p>}
+      {machineName && !inCloud && <p>{modeNotice}</p>}
       {link ? <>
         <p role="status">{notice}</p>
         <a href={link} target="_blank" rel="noopener noreferrer" style={{ overflowWrap: 'anywhere' }}>
@@ -158,9 +169,17 @@ function RunOnSession({ lang, machines, projectPicker, onBack, onClose }: {
           <div role="group" aria-label={pt ? 'Computador' : 'Computer'} style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             {machines.map(m => <Button key={m.id} aria-pressed={machine === m.id} onClick={() => setMachine(m.id)}
               kind={machine === m.id ? 'primary' : 'secondary'} style={{ minWidth: 0, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{m.name}</Button>)}
+            {cloudOffered && <Button data-cloud-computer aria-pressed={inCloud} disabled={cloud.disabled} onClick={() => setMachine(CLOUD_MACHINE_ID)}
+              kind={inCloud ? 'primary' : 'secondary'}><CloudIcon size={13} aria-hidden /> {crt('cloud', lang)}</Button>}
           </div>
-          {machines.length === 0 && <Muted text={pt ? 'Nenhum outro computador conectado.' : 'No other connected computer.'} />}
+          {machines.length === 0 && !cloudOffered && <Muted text={pt ? 'Nenhum outro computador conectado.' : 'No other connected computer.'} />}
         </Field>
+        {cloudOffered && <CloudBlockedNote lang={lang} state={cloud.state} onRetry={cloud.reload} />}
+        {inCloud ? <>
+          <CloudRunFields lang={lang} cloud={cloud} />
+          {cloud.notice && <CloudStatus>{cloud.notice}</CloudStatus>}
+          {cloud.done && <Link to="/cloud-sessions" onClick={onClose}>{crt('seeCloudSessions', lang)}</Link>}
+        </> : <>
         <Field label={pt ? 'Assistente' : 'Assistant'} hint={pt ? 'A disponibilidade será conferida no computador escolhido.' : 'Availability will be checked on the selected computer.'}>
           <HarnessPicker lang={lang} harnesses={assistants} value={harness} onChange={setHarness} />
         </Field>
@@ -169,6 +188,7 @@ function RunOnSession({ lang, machines, projectPicker, onBack, onClose }: {
           <ModePicker modes={['plan', 'default']} value={mode} onChange={setMode} lang={lang} />
         </Field>
         {notice && <p role="status">{notice}</p>}
+        </>}
       </>}
     </div>
   </ConfirmModal>
@@ -253,6 +273,8 @@ export function NewSessionModal({
     }).catch(() => {})
     return () => { live = false }
   }, [])
+  const cloudRunOn = useCloudRunOn(lang, cloudLaunched())
+  const runOnOffered = runOnMachines !== null || (cloudLaunched() && Boolean(cloudRunOn.data))
   const defaultModels = useDefaultModels()
   const defaultApplied = useRef('')
   const modelPicked = useRef(false)
@@ -882,7 +904,7 @@ export function NewSessionModal({
     )
   }
 
-  if (runOn && runOnMachines) return <RunOnSession lang={lang} machines={runOnMachines} onBack={() => setRunOn(false)} onClose={onClose}
+  if (runOn && runOnOffered) return <RunOnSession lang={lang} machines={runOnMachines ?? []} cloud={cloudRunOn} onBack={() => setRunOn(false)} onClose={onClose}
     projectPicker={{ lang, isMobile, projects, projectTotals, query, onQueryChange: setQuery, searching, value: cwd, onChange: setCwd }} />
 
   const q = visibleQuestions(wizardHarness)
@@ -946,7 +968,7 @@ export function NewSessionModal({
               </button>
             </>)}
           </div>
-          {runOnMachines && <Button onClick={() => setRunOn(true)}>{pt ? 'Rodar em…' : 'Run on…'}</Button>}
+          {runOnOffered && <Button onClick={() => setRunOn(true)}>{pt ? 'Rodar em…' : 'Run on…'}</Button>}
           <button
             onClick={requestClose}
             aria-label={pt ? 'Fechar' : 'Close'}

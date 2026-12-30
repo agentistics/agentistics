@@ -118,6 +118,8 @@ export class ViewerStoreError extends Error {
 export class ViewerStore {
   private cache: State | null = null
   private chain: Promise<unknown> = Promise.resolve()
+  /** Tentative admits whose undo ran: a later undo never puts one of those keys back, it reaches for what was there before it. */
+  private readonly undone = new WeakMap<ApprovedViewer, { prior: ApprovedViewer | null; tomb: Tombstone | null }>()
   constructor(private readonly store: SealedStore) {}
 
   private async load(): Promise<State> {
@@ -173,6 +175,42 @@ export class ViewerStore {
       const rest = s.viewers.filter((v) => v.viewerId !== viewer.viewerId)
       if (rest.length >= MAX_APPROVED_VIEWERS) throw new ViewerStoreError('too many approved viewers')
       await this.save({ ...s, viewers: [...rest, viewer], revoked: s.revoked.filter((t) => t.viewerId !== viewer.viewerId) })
+    })
+  }
+
+  /**
+   * A TENTATIVE approval (an `admit` on an `open`, tunnel 1.6.0, the Cloud's ephemeral machine only): written like `add`, because
+   * the handshake reads the store, and handed back with its UNDO. Everything is read and written inside `serial`, so two admits of
+   * one viewer cannot undo each other. The undo puts back the entry AND the tombstone that were there before — a refused admit must
+   * not erase a revocation (L-11) — and touches nothing if somebody else wrote that viewer since (the newer write stands).
+   */
+  admit(viewer: ApprovedViewer): Promise<{ undo(): Promise<void> }> {
+    if (!validViewer(viewer)) throw new ViewerStoreError('invalid viewer')
+    return this.serial(async () => {
+      const s = await this.load()
+      const priorViewer = s.viewers.find((v) => v.viewerId === viewer.viewerId) ?? null
+      const priorTomb = s.revoked.find((t) => t.viewerId === viewer.viewerId) ?? null
+      const rest = s.viewers.filter((v) => v.viewerId !== viewer.viewerId)
+      if (rest.length >= MAX_APPROVED_VIEWERS) throw new ViewerStoreError('too many approved viewers')
+      await this.save({ ...s, viewers: [...rest, viewer], revoked: s.revoked.filter((t) => t.viewerId !== viewer.viewerId) })
+      let done = false
+      return {
+        undo: () => this.serial(async () => {
+          if (done) return
+          done = true
+          this.undone.set(viewer, { prior: priorViewer, tomb: priorTomb })
+          const n = await this.load()
+          const cur = n.viewers.find((v) => v.viewerId === viewer.viewerId)
+          if (!cur || cur.publicKey !== viewer.publicKey || cur.approvedAt !== viewer.approvedAt) return
+          // What was there before may itself be a refused admit (two admits raced): skip back over every one of those.
+          let back = priorViewer, tomb = priorTomb
+          for (let r = back ? this.undone.get(back) : undefined; r; r = back ? this.undone.get(back) : undefined) { back = r.prior; tomb = r.tomb ?? tomb }
+          const others = n.viewers.filter((v) => v.viewerId !== viewer.viewerId)
+          const viewers = back && validViewer(back) ? [...others, back] : others
+          const revoked = tomb && !n.revoked.some((t) => t.viewerId === viewer.viewerId) ? [...n.revoked, tomb] : n.revoked
+          await this.save({ ...n, viewers, revoked })
+        }),
+      }
     })
   }
 

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { TunnelClient, type SocketLike, type TunnelDeps } from './client'
 import { TestViewer } from './viewer.testing'
 import { backend, CH, machineSetup, OWNER } from './core.testing'
-import { backoffMs } from './wire'
+import { backoffMs, parseIncoming } from './wire'
 
 class FakeSocket implements SocketLike {
   sent: Record<string, any>[] = []
@@ -69,7 +69,7 @@ describe('connection', () => {
     r.client.start()
     await until(() => r.sockets.length === 1)
     r.sockets[0]!.open()
-    expect(r.sockets[0]!.sent[0]).toMatchObject({ t: 'hello', contract: '1.5.0', agent: 'agentop/test', caps: ['http/1', 'events/1', 'run/1', 'leaders/1', 'usage/1', 'settings/1'] })
+    expect(r.sockets[0]!.sent[0]).toMatchObject({ t: 'hello', contract: '1.6.0', agent: 'agentop/test', caps: ['http/1', 'events/1', 'run/1', 'leaders/1', 'usage/1', 'settings/1'] })
     r.sockets[0]!.push(welcome({ contract: '1.0.0' }))
     await until(() => r.sockets[0]!.of('capacity').length === 1)
     expect(r.sockets[0]!.of('capacity')[0]).not.toHaveProperty('harnesses')
@@ -368,5 +368,102 @@ describe('QA: frames that arrive together', () => {
     expect(s.of('close')[0]).toMatchObject({ code: 'integrity' })
     expect(r.calls).toEqual(['GET /api/fleet'])
     r.client.stop()
+  })
+})
+
+describe('admit on open (tunnel 1.6.0, the Cloud\'s ephemeral machine only)', () => {
+  /** The runner's wiring: the client calls `admitViewer`, which puts the key in the (in-memory) store the handshake reads. */
+  const rigAdmit = async () => {
+    let store: { admit(v: never): Promise<{ undo(): Promise<void> }> } | null = null
+    const r = await rig({ admitViewer: v => store!.admit({ ...v, scope: 'interact', approvedAt: 'now', source: 'sealed' } as never) })
+    store = r.m.viewers
+    return r
+  }
+  const admitOf = (publicKey: string) => ({ publicKey, fingerprint: 'fp', label: 'laptop' })
+  async function open(r: Awaited<ReturnType<typeof rig>>, o: { userId?: string; admit?: unknown; viewerId?: string } = {}) {
+    const viewer = await TestViewer.create(backend, 'viewer-9', OWNER, { id: r.m.identity.machineId, envelopePublicKey: r.m.identity.envelopePublicKey, workspaceId: r.m.identity.workspaceId })
+    r.client.start()
+    await until(() => r.sockets.length === 1)
+    await r.connect()
+    const s = r.sockets.at(-1)!
+    const admit = o.admit === undefined ? admitOf(viewer.key.publicKey) : o.admit
+    s.push({ t: 'open', ch: CH, from: { viewerId: o.viewerId ?? 'viewer-9', userId: o.userId ?? OWNER }, hs: await viewer.hs1(CH), ...(admit ? { admit } : {}) })
+    await until(() => s.of('accept').length + s.of('refuse').length > 0)
+    return { s, viewer }
+  }
+  test('with `admitFromOpen`, the owner\'s viewer named by `admit` is put in the (in-memory) store and the handshake is accepted', async () => {
+    const r = await rigAdmit()
+    const { s } = await open(r)
+    expect(s.of('accept')).toHaveLength(1)
+    expect(await r.m.viewers.get('viewer-9')).toMatchObject({ userId: OWNER, scope: 'interact', label: 'laptop' })
+    r.client.stop()
+  })
+  test('an ordinary machine ignores `admit`: it accepts only the keys it approved itself (E12)', async () => {
+    const r = await rig()
+    const { s } = await open(r)
+    expect(s.of('refuse')[0]).toMatchObject({ code: 'not_approved' })
+    expect(await r.m.viewers.get('viewer-9')).toBeNull()
+    r.client.stop()
+  })
+  test('a viewer of ANOTHER person, or with no `admit`, or an unknown one, is refused and never stored', async () => {
+    for (const o of [{ userId: 'someone-else' }, { admit: null }]) {
+      const r = await rigAdmit()
+      const { s } = await open(r, o as never)
+      expect(s.of('refuse')).toHaveLength(1)
+      expect(await r.m.viewers.get('viewer-9')).toBeNull()
+      r.client.stop()
+    }
+  })
+  test('the owner check comes BEFORE any admission: another person\'s `admit` never reaches the store at all', async () => {
+    let calls = 0
+    let store: { admit(v: never): Promise<{ undo(): Promise<void> }> } | null = null
+    const r = await rig({ admitViewer: v => { calls++; return store!.admit({ ...v, scope: 'interact', approvedAt: 'now', source: 'sealed' } as never) } })
+    store = r.m.viewers
+    await open(r, { userId: 'someone-else' })
+    expect(calls).toBe(0)
+    r.client.stop()
+  })
+  test('L-9: a handshake that cannot even be read leaves nothing admitted either', async () => {
+    const r = await rigAdmit()
+    const viewer = await TestViewer.create(backend, 'viewer-9', OWNER, { id: r.m.identity.machineId, envelopePublicKey: r.m.identity.envelopePublicKey, workspaceId: r.m.identity.workspaceId })
+    r.client.start()
+    await until(() => r.sockets.length === 1)
+    await r.connect()
+    const s = r.sockets.at(-1)!
+    s.push({ t: 'open', ch: CH, from: { viewerId: 'viewer-9', userId: OWNER }, hs: {}, admit: admitOf(viewer.key.publicKey) })
+    await until(() => s.of('accept').length + s.of('refuse').length > 0)
+    expect(s.of('accept')).toHaveLength(0)
+    expect(await r.m.viewers.get('viewer-9')).toBeNull()
+    r.client.stop()
+  })
+  test('a malformed `admit` is no admission', async () => {
+    const r = await rigAdmit()
+    const { s } = await open(r, { admit: { publicKey: 'not base64 !!', fingerprint: 'fp', label: 'x' } })
+    expect(s.of('refuse')).toHaveLength(1)
+    expect(await r.m.viewers.get('viewer-9')).toBeNull()
+    r.client.stop()
+  })
+  test('the key `admit` carries must be the one the handshake was sealed with: another key does not open the channel', async () => {
+    const r = await rigAdmit()
+    const other = await TestViewer.create(backend, 'x', OWNER, { id: r.m.identity.machineId, envelopePublicKey: r.m.identity.envelopePublicKey, workspaceId: r.m.identity.workspaceId })
+    const { s } = await open(r, { admit: admitOf(other.key.publicKey) })
+    expect(s.of('accept')).toHaveLength(0)
+    expect(s.of('refuse')).toHaveLength(1)
+    expect(await r.m.viewers.get('viewer-9')).toBeNull() // L-9: the wrong key does not stay in the store
+    r.client.stop()
+  })
+})
+
+describe('parseIncoming: `admit` on open', () => {
+  const open = (admit: unknown) => JSON.stringify({ t: 'open', ch: CH, from: { viewerId: 'v', userId: 'u' }, hs: {}, ...(admit === undefined ? {} : { admit }) })
+  test('a well-formed admit is carried; a malformed one is dropped (the open itself stays valid)', () => {
+    const ok = parseIncoming(open({ publicKey: 'QUJDRA==', fingerprint: 'fp', label: 'laptop' }))
+    expect(ok).toMatchObject({ ok: true, frame: { t: 'open', admit: { publicKey: 'QUJDRA==', fingerprint: 'fp', label: 'laptop' } } })
+    for (const bad of [{ publicKey: 'not base64 !!', fingerprint: 'fp', label: 'x' }, { publicKey: '', fingerprint: 'fp' }, { publicKey: 'QUJDRA==', fingerprint: 5 }, 'x']) {
+      const r = parseIncoming(open(bad))
+      expect(r.ok).toBe(true)
+      expect((r as { frame: object }).frame).not.toHaveProperty('admit')
+    }
+    expect((parseIncoming(open(undefined)) as { frame: object }).frame).not.toHaveProperty('admit')
   })
 })

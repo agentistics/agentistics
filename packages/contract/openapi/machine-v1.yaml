@@ -22,7 +22,10 @@
 # 1.23 adds the board sync of the workspace, `/v1/machine/board*` (05-board-sync.md), the `boardSync` flow, off by default, and the tunnel 1.2.0 frame `board.changed {rev}`;
 # 1.26 (RN.5, rn5-identidade.md) adds the OPTIONAL `cloudRunner` to `MachineSelf` and `MachineComputer` — only on the ephemeral machine of one Nuvem
 # execution, registered by the Cloud and never by pairing, `kind` stays `server` — and moves the tunnel to 1.5.0: the optional `runnerCert` of a machine's
-# `hello` and of each `presence` entry, the per-execution certificate signed by the person's Nuvem key (`x-agentistics-constants.runnerCert`, fixture `runner-cert.json`). Browser routes (sign-in, `/authorize`, the
+# `hello` and of each `presence` entry, the per-execution certificate signed by the person's Nuvem key (`x-agentistics-constants.runnerCert`, fixture `runner-cert.json`).
+# 1.28 (RN.4c, rn4c-checkpoints.md) moves the tunnel to 1.6.0: the OPTIONAL `admit` of the `open` frame the Cloud hands the machine of one Nuvem execution (the approved
+# viewer's directory key, only for a viewer of the execution's own person; an older machine ignores it). No route of this file changes: the checkpoint routes are the runner's own (`/v1/runner/*`).
+# Browser routes (sign-in, `/authorize`, the
 # pairing approval screen, the consent switches of another computer, removing a computer, API tokens, approving a recovery passkey) are the Cloud's
 # own product surface and are NOT part of this contract; the loopback redirect's SHAPE is (fixture
 # `pairing-callback.json`), because the machine's listener checks it. The relay (`/v1/prf-relay/*`) is: the static keys page calls it, with no credentials.
@@ -41,7 +44,7 @@
 openapi: 3.1.0
 info:
   title: Agentistics machine contract
-  version: 1.27.0
+  version: 1.28.0
   description: |
     Machine ↔ Agentistics Cloud. All paths are relative to the Cloud's public URL (the `cloudUrl`
     the machine was paired against). A DPoP proof's `htu` is that public URL plus the path, without
@@ -53,7 +56,7 @@ info:
   license:
     name: Same licence as the public agentistics repository
 x-agentistics-constants:
-  contractVersion: 1.27.0
+  contractVersion: 1.28.0
   # 1.21 (06-machine-audit.md 0.1.0): what only the machine knows, for the organization's Audit — a shared key it
   # refused itself. Ids only: never a value, a key name or reference, or anything of the personal vault. A batch holds
   # at most `maxBatch` events and `maxBodyBytes` bytes of uncompressed JSON; at most one batch per `minIntervalS`; one
@@ -123,7 +126,7 @@ x-agentistics-constants:
   tunnel:
     path: /v1/machine/tunnel
     versionHeader: agentistics-tunnel
-    contract: 1.5.0
+    contract: 1.6.0
     min: 1.0.0
     maxFrameBytes: 262144
     heartbeatS: 20
@@ -255,6 +258,7 @@ x-agentistics-constants:
     board.changed: { direction: cloud-to-machine, since: tunnel 1.2.0, body: { rev: integer } }
     hello.runnerCert: { direction: machine-to-cloud, since: tunnel 1.5.0, body: { runnerCert: RunnerCert } }
     presence.runnerCert: { direction: cloud-to-viewer, since: tunnel 1.5.0, body: { runnerCert: RunnerCert } }
+    open.admit: { direction: cloud-to-machine, since: tunnel 1.6.0, body: { admit: { publicKey: string, fingerprint: string, label: string } } }
   # 1.26 (RN.5): the per-execution certificate of the Nuvem (rn5-identidade.md §2). Signed bytes: ASCII `domain` + `body`
   # (`body` = base64url of the JSON with `bodyFields`); `sig` = Ed25519 by the person's Nuvem key `kid` = base64url(sha256(SPKI DER)).
   # A machine with `cloudRunner` must present it in `hello` (fingerprint = base64url(sha256(body + "." + sig))); any other machine

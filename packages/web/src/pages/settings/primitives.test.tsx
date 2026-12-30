@@ -1,7 +1,7 @@
 import React from 'react'
 import { describe, test, expect } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { RowSwitch, StatusDot, Select, MultiPicker, popoverPosition, popoverRoom, popoverStyle } from './primitives'
+import { Button, DialogActions, RowSwitch, StatusDot, Select, MultiPicker, popoverPosition, popoverRoom, popoverStyle } from './primitives'
 
 describe('RowSwitch', () => {
   test('the row itself is a <button role="switch"> with aria-checked reflecting `on`', () => {
@@ -245,4 +245,21 @@ describe('MultiPicker panel scroll containment', () => {
     try { html = renderToStaticMarkup(<MultiPicker defaultOpenForTest options={[{ value: 'a', label: 'A' }]} onCommit={() => {}} placeholder="p" searchPlaceholder="s" confirmLabel={n => `Add ${n}`} selectAllLabel="all" emptyLabel="none" />) } finally { if (!had) delete g.window }
     expect(html).toMatch(/role="listbox"[^>]*overscroll-behavior:\s*contain/)
   })
+})
+
+/** The sticky footer also covers what scrolls under it: without the `0 40px 0` fill, text shows below the buttons of a sheet. */
+test('the sticky dialog footer covers what is under it; a plain one does not', () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { innerWidth: 390 } })
+  try {
+    const sticky = renderToStaticMarkup(<DialogActions sticky><Button>Ok</Button></DialogActions>)
+    expect(sticky).toContain('position:sticky')
+    expect(sticky).toContain('0 40px 0 var(--bg-card)')
+    const plain = renderToStaticMarkup(<DialogActions><Button>Ok</Button></DialogActions>)
+    expect(plain).not.toContain('position:sticky')
+    expect(plain).not.toContain('40px')
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'window', previous)
+    else Reflect.deleteProperty(globalThis, 'window')
+  }
 })

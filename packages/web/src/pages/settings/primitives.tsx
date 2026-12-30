@@ -840,7 +840,7 @@ export function DialogActions({ children, start, sticky = false }: { children: R
     <div data-dialog-actions style={{
       display: 'flex', gap: 8, marginTop: 14, alignItems: isMobile ? 'stretch' : 'center',
       justifyContent: 'flex-end', flexDirection: isMobile ? 'column-reverse' : 'row', flexWrap: isMobile ? 'nowrap' : 'wrap',
-      ...(sticky ? { position: 'sticky' as const, bottom: 0, flexShrink: 0, zIndex: 1, background: 'var(--bg-card)', padding: '8px 0 2px', boxShadow: '0 -8px 8px -8px rgba(0,0,0,0.35)' } : {}),
+      ...(sticky ? { position: 'sticky' as const, bottom: 0, flexShrink: 0, zIndex: 1, background: 'var(--bg-card)', padding: '8px 0 2px', boxShadow: '0 -8px 8px -8px rgba(0,0,0,0.35), 0 40px 0 var(--bg-card)' } : {}),
     }}>
       {start && <div style={{ marginRight: isMobile ? 0 : 'auto', display: 'flex', gap: 8, flexDirection: isMobile ? 'column' : 'row' }}>{start}</div>}
       {children}

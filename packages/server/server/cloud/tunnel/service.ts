@@ -71,8 +71,8 @@ export interface SupervisorDeps {
 }
 
 /** A platform WebSocket seen as a `SocketLike`. Bun accepts request headers on the handshake; the browser API does not. */
-export const platformConnect: Connect = (url, headers) => {
-  const ws = new (WebSocket as unknown as new (u: string, o: { headers: Record<string, string> }) => WebSocket)(url, { headers })
+export const platformConnectWith = (extra: { proxy?: string; tls?: { cert?: string; key?: string } }): Connect => (url, headers) => {
+  const ws = new (WebSocket as unknown as new (u: string, o: { headers: Record<string, string> }) => WebSocket)(url, { ...extra, headers })
   const s: SocketLike = {
     send: (d) => ws.send(d), close: (c, r) => ws.close(c, r),
     onopen: null, onmessage: null, onclose: null, onerror: null,
@@ -83,6 +83,8 @@ export const platformConnect: Connect = (url, headers) => {
   ws.onerror = () => s.onerror?.()
   return s
 }
+
+export const platformConnect: Connect = platformConnectWith({})
 
 export class TunnelSupervisor {
   private client: TunnelClient | null = null
