@@ -1438,7 +1438,15 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     if (url.pathname.startsWith('/api/cloud/')) {
       try {
         const [{ handleCloudRoute }, { cloudRouteDeps }] = await Promise.all([import('./cloud-routes'), import('./backup-routes')])
-        const res = await handleCloudRoute(req, url, { cors: CORS_HEADERS, peer: server.requestIP(req)?.address ?? null, origins: { allowlist: ALLOWED_ORIGINS, dev: !SERVE_STATIC } }, await cloudRouteDeps())
+        const ip = server.requestIP(req)
+        // A-1: WHO is calling, from the SOCKET (the browser's and the vault's reader), for proxied writes.
+        const caller = async () => {
+          const [{ identifyCaller }, { processSessionHub }] = await Promise.all([import('./browser/browser-caller-proc'), import('./sessions/session-hub')])
+          const sessionPids = new Set<number>()
+          for (const r of processSessionHub()?.last()?.sessions ?? []) if (typeof r.pid === 'number') sessionPids.add(r.pid)
+          return identifyCaller({ peer: ip ? { address: ip.address, port: ip.port } : null, serverPorts: [PORT, WEB_PORT], sessionPids })
+        }
+        const res = await handleCloudRoute(req, url, { cors: CORS_HEADERS, peer: ip?.address ?? null, origins: { allowlist: ALLOWED_ORIGINS, dev: !SERVE_STATIC }, caller }, await cloudRouteDeps())
         if (res) return res
       } catch (err) {
         const safe = safeError(err, { verbose: PROFILE === 'local' })
