@@ -241,6 +241,14 @@ export const NOTIFICATION_TEXT: Record<string, { pt: Localized; en: Localized }>
     en: { title: 'Leader only', message: 'Only the task leader (or the owner) can say where a piece\'s checkout is.' },
   },
   // The local Cloud proxy (/api/cloud/proxy).
+  session_cannot_write: {
+    pt: { title: 'Uma sessão não pode fazer isso', message: 'Nada mudou. Faça isso na tela do agentistics.' },
+    en: { title: 'A session cannot do this', message: 'Nothing changed. Do this on the agentistics screen.' },
+  },
+  caller_unidentified: {
+    pt: { title: 'Pedido não confirmado', message: 'Não foi possível confirmar que o pedido vem de você (e não de uma sessão), então nada mudou. Use a tela do agentistics.' },
+    en: { title: 'Request not confirmed', message: 'Could not confirm that this request comes from you (not from a session), so nothing changed. Use the agentistics screen.' },
+  },
   not_proxied: {
     pt: { title: 'Indisponível nesta instalação', message: 'Esta versão não oferece essa ação da nuvem. Atualize o agentistics.' },
     en: { title: 'Not available here', message: 'This version does not offer that Cloud action. Update agentistics.' },
