@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { gitTestEnv } from './gitTestEnv'
 
 /**
  * A `bun build --compile` binary loads `.env` and `bunfig.toml` from whatever directory it is
@@ -36,7 +37,7 @@ function compileCommands(src: string): string[] {
 }
 
 function found(): { rel: string; command: string }[] {
-  return execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+  return execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, env: gitTestEnv(), encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
     .split('\0')
     .filter((rel) => SCANNED.test(rel) && !SKIPPED.test(rel) && existsSync(join(ROOT, rel)))
     .flatMap((rel) => compileCommands(readFileSync(join(ROOT, rel), 'utf8')).map((command) => ({ rel, command })))
