@@ -906,7 +906,23 @@ engine must list the exact method and path, so a community build answers 404 to 
 JSON content type from a same-origin page. The outgoing request is built from scratch (no cookie and no
 incoming `Authorization`), redirects are refused, request and response sizes and the call rate are capped,
 and only `Content-Type`, `Cache-Control`, `ETag` and `Retry-After` (plus a forced attachment for a
-download) come back. It does not protect against a process already running as the same user.
+download) come back.
+
+**Writes are the person's.** A forged `Origin` passes the same-origin check from any terminal, so every call
+that is not a `GET` also asks the socket who is calling (`identifyCaller`, the browser padlock's reader): an
+agent session is refused with 403, and so is a caller that cannot be identified. Reads are not asked. This
+stops an agent's accident; it does not protect against a hostile process already running as the same user.
+
+Declared limits:
+
+- A deliberate escape is not seen: a process that drops the session's identity and detaches from its tree
+  (`setsid env -u AGENTOP_MANAGED_ID …`), or one that talks to the vault socket directly.
+- macOS and native Windows have no `/proc`, so nobody can be named there and writes pass as before.
+- `tailscale serve` on native Linux arrives on a root-owned socket the server cannot attribute, so the
+  person's own write is refused (a direct tailnet address works).
+- On WSL the person's Windows browser is refused while a session is running a Windows program: both arrive
+  through the same relay.
+- Only the proxy asks; the other `/api/cloud/*` writes keep the loopback and origin rules alone.
 
 ## 8d. Capability-pack text stays out of the browser
 

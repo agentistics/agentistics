@@ -35,6 +35,24 @@ export function proxyPath(pathname: string): string | null {
 
 export const isProxyMethod = (m: string): m is ProxyMethod => (PROXY_METHODS as readonly string[]).includes(m)
 
+/**
+ * Who is on the other end of one request: the socket reader of the vault and the browser (`identifyCaller`),
+ * handed the sessions the server knows about. Read only when a proxied write asks (`CloudRouteEnv.caller`).
+ * Reader and list are handed in: this module stays pure and imports no store (delivery/doors.lint.test.ts).
+ */
+export function socketCaller(
+  peer: { address: string; port: number } | null,
+  serverPorts: readonly number[],
+  sessions: () => readonly { pid?: unknown }[],
+  identify: (input: { peer: { address: string; port: number } | null; serverPorts: readonly number[]; sessionPids: ReadonlySet<number> }) => CallerVerdict,
+): () => CallerVerdict {
+  return () => {
+    const sessionPids = new Set<number>()
+    for (const r of sessions()) if (typeof r.pid === 'number') sessionPids.add(r.pid)
+    return identify({ peer: peer ? { address: peer.address, port: peer.port } : null, serverPorts, sessionPids })
+  }
+}
+
 export interface ProxyCallerRefusal { code: 'session_cannot_write' | 'caller_unidentified'; sentence: string; why?: string }
 
 /**
@@ -55,6 +73,15 @@ export function proxyCallerRefusal(v: CallerVerdict | null, lang: 'en' | 'pt', p
     return {
       code: 'session_cannot_write',
       sentence: pt ? 'Uma sessão não pode mudar nada na Nuvem. Faça isso na tela do agentistics.' : 'A session cannot change anything in the Cloud. Do this on the agentistics screen.',
+    }
+  }
+  if (v?.kind === 'unknown' && v.reason === 'wsl-relay-ambiguous') {
+    // The person IS on the agentistics screen here: say what is in the way and what to do about it.
+    return {
+      code: 'caller_unidentified', why: v.reason,
+      sentence: pt
+        ? 'Uma sessão está rodando um programa do Windows (.exe), e não dá para separar o seu navegador dele; nada mudou. Espere o programa terminar, ou encerre essa sessão, e tente de novo.'
+        : 'A session is running a Windows program (.exe) and your browser cannot be told apart from it, so nothing changed. Wait for the program to finish, or close that session, and try again.',
     }
   }
   return {

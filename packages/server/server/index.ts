@@ -1438,15 +1438,10 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     // Agentistics Cloud pages (PV.9d). The capability guard (localShell) has already run by here.
     if (url.pathname.startsWith('/api/cloud/')) {
       try {
-        const [{ handleCloudRoute }, { cloudRouteDeps }] = await Promise.all([import('./cloud-routes'), import('./backup-routes')])
+        const [{ handleCloudRoute }, { cloudRouteDeps }, { socketCaller }, { processSessionHub }, { identifyCaller }] = await Promise.all([import('./cloud-routes'), import('./backup-routes'), import('./cloud/proxy'), import('./sessions/session-hub'), import('./browser/browser-caller-proc')])
         const ip = server.requestIP(req)
         // A-1: WHO is calling, from the SOCKET (the browser's and the vault's reader), for proxied writes.
-        const caller = async () => {
-          const [{ identifyCaller }, { processSessionHub }] = await Promise.all([import('./browser/browser-caller-proc'), import('./sessions/session-hub')])
-          const sessionPids = new Set<number>()
-          for (const r of processSessionHub()?.last()?.sessions ?? []) if (typeof r.pid === 'number') sessionPids.add(r.pid)
-          return identifyCaller({ peer: ip ? { address: ip.address, port: ip.port } : null, serverPorts: [PORT, WEB_PORT], sessionPids })
-        }
+        const caller = socketCaller(ip, [PORT, WEB_PORT], () => processSessionHub()?.last()?.sessions ?? [], identifyCaller)
         const res = await handleCloudRoute(req, url, { cors: CORS_HEADERS, peer: ip?.address ?? null, origins: { allowlist: ALLOWED_ORIGINS, dev: !SERVE_STATIC }, caller }, await cloudRouteDeps())
         if (res) return res
       } catch (err) {
