@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { diffCounts, fmtMs, hasMcpVerb, isBrowserStep, MIN_STEP_MS, outputLabel, stripOf, runCounts, runLabel, runsOf, fmtSpan, groupConsecutive, silentToolRuns, groupPerExchange, groupSpanMs, kindOf, stepObject, toolLabel, toolDisplayName, markTrailingRunning, objectOf, stepVerb, stepsOfTurn, summarize, type ActivityKind, type ActivityStep, type TurnLike } from './toolActivity'
+import { diffCounts, fmtMs, hasMcpVerb, isBrowserStep, MIN_STEP_MS, outputLabel, runCounts, runLabel, runsOf, fmtSpan, groupConsecutive, silentToolRuns, groupPerExchange, groupSpanMs, kindOf, stepObject, toolLabel, toolDisplayName, markTrailingRunning, objectOf, stepVerb, stepsOfTurn, summarize, type ActivityKind, type ActivityStep, type TurnLike } from './toolActivity'
 
 describe('kindOf — one rule for every harness', () => {
   test.each([
@@ -469,21 +469,6 @@ describe('runsOf — consecutive runs by kind (CHAT.LINHA-DE-ACOES)', () => {
     expect(summarize([s!], false, true)).not.toContain('navegador')
     const [k] = stepsOfTurn(turn(0, 'mcp__agentistics__agentistics_browser_click'))
     expect(isBrowserStep(k!)).toBe(true)
-  })
-  test('the strip: one segment per step, in order, wider for the longer one; a step with no time keeps a floor', () => {
-    const g = grp([turn(0, 'Read'), turn(1, 'Bash'), turn(1, 'Bash'), turn(11, 'Edit', { failed: true })], { endedAt: at(20) })
-    const seg = stripOf(g, t0)
-    expect(seg.map(s => s.kind)).toEqual(['read', 'run', 'run', 'edit'])
-    expect(seg.map(s => s.status)).toEqual(['done', 'done', 'done', 'error'])
-    expect(seg[0]!.weight).toBe(1000)
-    expect(seg[3]!.weight).toBe(9000)
-    // the two Bash calls share a turn → no time → the floor (5 % of the longest known step), never 0
-    expect(seg[1]!.weight).toBe(450)
-    expect(seg[2]!.weight).toBe(450)
-    expect(stripOf({ key: 'g', steps: [], running: false }, t0)).toEqual([])
-    // nothing timed at all → equal floors of 1
-    const flat = stripOf({ key: 'g', steps: stepsOfTurn({ role: 'assistant', text: '', tools: [{ name: 'Read' }, { name: 'Bash' }] }), running: false }, t0)
-    expect(flat.map(s => s.weight)).toEqual([1, 1])
   })
   test('the summary always names the browser, even when the IMPACT order would fold it into "N more"', () => {
     const calls = (names: string[]) => names.flatMap(n => stepsOfTurn({ role: 'assistant', text: '', tools: [{ name: n }] }))
