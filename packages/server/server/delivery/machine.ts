@@ -266,18 +266,54 @@ export interface TransitionInput {
   mergeSha?: string
 }
 
+/** Facts only the HOST states (never read from a caller's input). */
+export interface TransitionContext {
+  at: string
+  actor: string
+  autonomous: boolean
+  requireEvidence?: boolean
+  /** The board status the host read for this piece. Only the board-adoption edge reads it. */
+  boardStatus?: string
+}
+
 export interface Edge {
   gates: readonly GateName[]
   /** Checks on the record + input; each returns the missing piece's sentence, or null. */
-  needs: ReadonlyArray<(r: DeliveryRecord, i: TransitionInput) => string | null>
+  needs: ReadonlyArray<(r: DeliveryRecord, i: TransitionInput, ctx: TransitionContext) => string | null>
+  /** Never offered to a caller: not listed as a next phase, and a failed need answers as a skipped phase. */
+  adoptionOnly?: true
 }
 
 const detail = (what: string) => (_r: DeliveryRecord, i: TransitionInput) => (i.detail && i.detail.trim() ? null : what)
+
+/**
+ * PURE. Is this record still nothing but a mirror of the board (BENCH.FIX C7)? The flow adopted it, its whole history is that
+ * adoption, and no gate, QA, review, PR or sha was ever recorded on it, so no guarantee was ever in force.
+ */
+export function isBoardMirror(r: DeliveryRecord): boolean {
+  const [first, ...rest] = r.history
+  if (rest.length || first?.from !== 'fila' || first.to !== 'executando' || !first.detail.startsWith('adotada')) return false
+  return !(Object.keys(r.gates).length > 0 || r.headSha || r.branch || r.pr || r.mergeSha || r.authorSessionId || r.qaSessionId
+    || r.qa || r.qaSha || r.review || r.declaredRelease || r.mergeDetected)
+}
+
+/** The board statuses that let an adopted mirror leave `executando`. */
+export const BOARD_HANDED_BACK: readonly string[] = ['in_review', 'done']
 
 /** THE table. A pair absent here is a skipped phase, refused. */
 export const EDGES: Readonly<Record<string, Edge>> = {
   'fila>executando': { gates: ['predispatch', 'vaga'], needs: [] },
   'executando>qa': { gates: ['salvo'], needs: [] },
+  // BENCH.FIX C7 — board sync/adoption: an adopted record that never entered the flow follows a board already handed back.
+  'executando>revisao_lider': {
+    gates: [],
+    adoptionOnly: true,
+    needs: [
+      r => (isBoardMirror(r) ? null : 'um registro adotado, sem portão, QA, sha ou PR'),
+      (_r, _i, ctx) => (BOARD_HANDED_BACK.includes(ctx.boardStatus ?? '') ? null : 'o quadro já em in_review ou done'),
+      detail('o motivo da adoção (detail)'),
+    ],
+  },
   'qa>revisao_lider': {
     gates: ['qa-modelo'],
     needs: [
@@ -317,7 +353,7 @@ export const EDGES: Readonly<Record<string, Edge>> = {
 
 /** PURE. Where a phase may go next (the sentence of a refusal names them). */
 export function nextPhases(from: Phase): Phase[] {
-  return Object.keys(EDGES).filter(k => k.startsWith(`${from}>`)).map(k => k.split('>')[1] as Phase)
+  return Object.keys(EDGES).filter(k => k.startsWith(`${from}>`) && !EDGES[k]!.adoptionOnly).map(k => k.split('>')[1] as Phase)
 }
 
 /** Refusal codes of a transition (never notification codes — they answer the caller). */
@@ -352,7 +388,7 @@ export function gatesFor(edgeKey: string, edge: Edge, requireEvidence: boolean |
   return requireEvidence && edgeKey === 'qa>revisao_lider' ? [...edge.gates, 'evidencia'] : edge.gates
 }
 
-export function planTransition(r: DeliveryRecord, to: unknown, input: TransitionInput, ctx: { at: string; actor: string; autonomous: boolean; requireEvidence?: boolean }): TransitionPlan {
+export function planTransition(r: DeliveryRecord, to: unknown, input: TransitionInput, ctx: TransitionContext): TransitionPlan {
   if (!isPhase(to)) return refuse('fase_desconhecida', `fase desconhecida: ${String(to)}. Fases: ${PHASES.join(', ')}.`, ['fase válida'])
   if (to === 'bloqueado' || r.phase === 'bloqueado') {
     return refuse('bloqueio_invalido', r.phase === 'bloqueado'
@@ -360,7 +396,7 @@ export function planTransition(r: DeliveryRecord, to: unknown, input: Transition
       : 'bloquear usa a ação de bloqueio, com um dos motivos fechados', ['bloqueio/desbloqueio'])
   }
   const edge = EDGES[`${r.phase}>${to}`]
-  if (!edge) {
+  if (!edge || (edge.adoptionOnly && edge.needs.some(need => need(r, input, ctx)))) {
     const allowed = nextPhases(r.phase)
     const extra = r.phase === 'ajuste' && to === 'revisao_lider' ? ' Ajuste nunca vai direto à revisão: volta ao QA primeiro.'
       : r.phase === 'executando' && to === 'revisao_lider' ? ' Toda entrega passa pelo QA antes da revisão do líder.' : ''
@@ -371,7 +407,7 @@ export function planTransition(r: DeliveryRecord, to: unknown, input: Transition
     const res = gateFresh(r, g)
     if (!res) missing.push(`portão ${g}${r.gates[g] && !r.gates[g]!.ok ? ` (recusado: ${r.gates[g]!.reason ?? 'sem evidência'})` : r.gates[g] ? ' (resultado antigo — rode de novo)' : ' (não rodado)'}`)
   }
-  for (const need of edge.needs) { const m = need(r, input); if (m) missing.push(m) }
+  for (const need of edge.needs) { const m = need(r, input, ctx); if (m) missing.push(m) }
   if (missing.length) {
     const code = missing.every(m => m.startsWith('portão ')) ? 'portao' : 'faltando'
     return refuse(code, `para ir de ${r.phase} a ${to} falta: ${missing.join('; ')}.`, missing)

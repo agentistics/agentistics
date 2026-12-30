@@ -85,3 +85,15 @@ test('the grep actually finds something — an empty sweep would pass vacuously'
   expect(names).toContain('sessions')
   expect(names).toContain('preferences.json')
 })
+
+test('PRECOS: adjustments and pinned snapshots travel, the feed cache does not — and nothing else under pricing/ is undecided', () => {
+  for (const rel of ['.agentistics/pricing/adjustments.v1.json', '.agentistics/pricing/pinned/px-0123456789abcdef.json']) {
+    expect(carried(rel)).toBe(true)
+    expect(excludeFor(rel)).toBeNull()
+  }
+  for (const rel of ['.agentistics/pricing/cache/index.v1.json', '.agentistics/pricing/cache/snapshots/px-0123456789abcdef.json', '.agentistics/pricing/cache/write.lock']) {
+    expect(excludeFor(rel)?.reason).toBe('regenerable')
+  }
+  // The directory the cache code writes into is one the sweep above finds, so a rename cannot hide it.
+  expect(namesFromSource()).toContain('pricing')
+})

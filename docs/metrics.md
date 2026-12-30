@@ -136,7 +136,7 @@ All prices are in USD per **1 million tokens**:
 
 > Prices are updated in `packages/core/src/types.ts → MODEL_PRICING`. If Anthropic changes pricing, update only that table — all layers pick it up automatically.
 
-The `/api/rates` endpoint also fetches the current Anthropic pricing page and caches it. The dashboard shows a "pricing source" indicator when live prices differ from the local table.
+`/api/rates` serves the USD→BRL rate only (`brlSource: 'live' | 'fixed'`). Prices come from the bundled table plus the last valid snapshot of the official structured sources (`GET /api/pricing/snapshot`, see `docs/pricing.md`); nothing scrapes a vendor page. Settings → Pricing shows a source that is stale, failed or holding prices for review.
 
 ## Cost formula
 

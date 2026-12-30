@@ -12,8 +12,8 @@ import { ModelBreakdown } from '../components/ModelBreakdown'
 // Reproduced against the published binary: `/api/runtime/metrics?groupBy=model` answers the Hermes
 // rows under the replay's RAW model id (`gpt-oss:120b`, `llama3.2`) with NO `cost` metric (it is
 // listed in `absent`: nothing could be priced). The web read that as `cost?.usd ?? 0` and then decided
-// for ITSELF whether the model had a price — and once `/api/rates` has loaded the community table into
-// `MODEL_PRICING`, the prefix match prices `gpt-oss:120b` (via `gpt-oss-120b`) and `llama3.2` (via
+// for ITSELF whether the model had a price — and once a table with the community rows was in
+// `MODEL_PRICING` (the browser no longer loads one; the test reproduces the old shape on purpose), the prefix match prices `gpt-oss:120b` (via `gpt-oss-120b`) and `llama3.2` (via
 // `llama3.2-3b-instruct`), so the row became a priced, settled $0.
 
 /** The community rows `/api/rates` really carried on that machine (the browser writes them into MODEL_PRICING). */

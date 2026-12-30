@@ -279,6 +279,7 @@ void import('./mem-log').then(m => m.startMemLog())
     .then(async ([m, l]) => m.startCleanSuggestions(AGENTISTICS_DATA_DIR, await l.resolveLang()))
     .catch(() => {})
 }
+void import('./rates').then(m => m.startPricingRefresh()).catch(() => {}) // official price feeds: a background cadence, never on the read path
 void setupFileWatcher()
 // PLAN.LIMITS: wire the notices and the SSE signal, then read the newest records once.
 {
@@ -851,23 +852,36 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
 
     // The pricing table itself, with per-model provenance. Separate from /api/rates (which the
     // dashboard polls for the BRL rate) so a table this size is only paid for when it is opened.
+    // ONE table: the bundled one plus the rows of the last valid snapshot of the official structured
+    // sources (PRECOS S2). A snapshot row appears here only when all four rates are published; the
+    // snapshot itself (`/api/pricing/snapshot`) carries every row, with `null` where a source said nothing.
     if (url.pathname === '/api/pricing' && req.method === 'GET') {
-      const { getRates, getPricingOrigins } = await import('./rates')
-      const rates = await getRates()
-      const { origins, communityFetchedAt, communityOk } = getPricingOrigins()
-      const models = Object.entries(rates.pricing)
-        .map(([id, price]) => ({ id, ...price, origin: origins[id] ?? 'builtin' }))
-        .sort((a, b) => a.id.localeCompare(b.id))
+      const { currentSnapshot, bundledPricingRows } = await import('./rates')
+      const snapshot = currentSnapshot()
+      const bundled = bundledPricingRows().map(r => ({ ...r, origin: 'builtin' as const }))
+      const official = Object.entries(snapshot.rows)
+        .filter(([, r]) => r.input !== null && r.output !== null && r.cacheRead !== null && r.cacheWrite !== null)
+        .map(([key, r]) => ({
+          id: key.slice(key.indexOf('|') + 1), provider: key.slice(0, key.indexOf('|')),
+          input: r.input as number, output: r.output as number, cacheRead: r.cacheRead as number, cacheWrite: r.cacheWrite as number,
+          origin: 'official' as const, sourceUrl: r.sourceUrl, fetchedAt: r.fetchedAt ?? null,
+        }))
+      const models = [...bundled, ...official].sort((a, b) => a.id.localeCompare(b.id))
+      const fetchedAts = Object.values(snapshot.sources).map(s => (s.fetchedAt ? Date.parse(s.fetchedAt) : 0))
       return new Response(JSON.stringify({
         models,
-        fetchedAt: rates.fetchedAt,
-        communityFetchedAt,
-        communityOk,
+        fetchedAt: fetchedAts.length > 0 ? Math.max(...fetchedAts) : 0,
+        snapshot: { snapshotId: snapshot.snapshotId, revision: snapshot.revision, sources: snapshot.sources },
         sources: {
-          official: { label: 'Anthropic', url: 'https://platform.claude.com/docs/en/about-claude/pricing' },
-          community: { label: 'LiteLLM', url: 'https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json' },
+          official: { label: 'OpenRouter', url: 'https://openrouter.ai/api/v1/models' },
         },
       }), { status: 200, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } })
+    }
+
+    // The immutable snapshot every surface quotes from (the web receives it instead of editing a table).
+    if (url.pathname === '/api/pricing/snapshot' && req.method === 'GET') {
+      const { currentSnapshot } = await import('./rates')
+      return new Response(JSON.stringify(currentSnapshot()), { status: 200, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } })
     }
 
     if (url.pathname === '/api/rates' && req.method === 'GET') {
@@ -875,8 +889,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
         const rates = await getRates()
         return new Response(JSON.stringify({
           brlRate: rates.brlRate,
-          pricing: rates.pricing,
-          pricingSource: rates.pricingSource,
+          brlSource: rates.brlSource,
           fetchedAt: rates.fetchedAt,
         }), {
           status: 200,

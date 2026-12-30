@@ -1,6 +1,7 @@
 {
   "base": "c5e28cd6336e7a975d735e3122b675024a8ea204",
   "modules": {
+    "server/server/pricing-cache.ts": ["module:fs"],
     "vault/src/checkpoint/vectors.ts": ["global:Bun"],
     "server/server/resources/rebuild-pressure.ts": ["module:fs"],
     "server/server/sessions/prompt-outbox.ts": ["module:fs"],

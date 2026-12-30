@@ -118,13 +118,17 @@ test('a worker step opens its arguments and answer in place', () => {
   expect(host.querySelector('[data-testid="tool-output"]')!.textContent).toBe('ok sem rolagem')
 })
 
-test('the closed summary carries the coloured strip: one segment per step, in order', () => {
+test('the closed summary is the line alone: no coloured strip under it, in any variant, open or closed', () => {
   const t = (name: string, at: string) => stepsOfTurn({ role: 'assistant', text: '', at, tools: [{ name }] })[0]!
   const steps = [t('Read', '2026-12-23T10:00:00Z'), t('Bash', '2026-12-23T10:00:02Z'), t('mcp__agentistics__agentistics_browser_click', '2026-12-23T10:00:06Z')]
-  act(() => { root.render(createElement(ToolActivity, { group: { key: 's', steps, running: false, startedAt: '2026-12-23T10:00:00Z', endedAt: '2026-12-23T10:00:10Z' }, lang: 'pt', variant: 'live', now: 0 })) })
-  const segs = Array.from(host.querySelectorAll('[data-strip-seg]'))
-  expect(segs.map(e => e.getAttribute('data-strip-seg'))).toEqual(['read', 'run', 'mcp'])
-  expect(host.querySelector('[data-activity-strip]')).not.toBeNull()
+  for (const variant of ['divider', 'inline', 'live'] as const) {
+    for (const defaultOpen of [false, true]) {
+      act(() => { root.render(createElement(ToolActivity, { key: `${variant}${defaultOpen}`, group: { key: 's', steps, running: false, startedAt: '2026-12-23T10:00:00Z', endedAt: '2026-12-23T10:00:10Z' }, lang: 'pt', variant, defaultOpen, now: 0 })) })
+      expect(host.querySelector('[data-activity-strip], [data-strip-seg]')).toBeNull()
+      expect(toggle().querySelector('[title]')).not.toBeNull() // the summary text sits directly in the toggle
+      expect(toggle().style.flexDirection).toBe('')
+    }
+  }
 })
 
 test('no step text is cut with an ellipsis: summary and objects wrap to two lines, and the row has its pass count and MCP chevron', () => {

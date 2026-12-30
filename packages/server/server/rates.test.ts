@@ -1,65 +1,46 @@
 import { describe, expect, test } from 'bun:test'
-import { parseAnthropicPricing } from './rates'
+import { BUNDLED_SNAPSHOT_ID, MODEL_PRICING } from '@agentistics/core'
+import { BUNDLED_ONLY_SNAPSHOT, bundledPricingRows, currentSnapshot, startPricingRefresh } from './rates'
 
-const row = (name: string, cells: string[]) =>
-  `<tr><td><strong>${name}</strong><span>tagline</span></td>${cells.map(c => `<td>${c} / MTok</td>`).join('')}</tr>`
-
-// The layout platform.claude.com shipped by 2026-09-25: Output moved to the second column.
-const CURRENT = `<table>
-<thead><tr><th>Model</th><th colspan="2">Base tokens</th><th colspan="3">Prompt caching</th></tr>
-<tr><th>Name</th><th>Input</th><th>Output</th><th>5m writes</th><th>1h writes</th><th>Hits and refreshes</th></tr></thead>
-<tbody>
-${row('Claude Opus 5.5For long-running agentic coding', ['$4', '$20', '$5', '$8', '$0.20'])}
-${row('Claude Sonnet 5The best combination', ['$2', '$10', '$2.50', '$4', '$0.20'])}
-${row('Claude Haiku 4.5The fastest model', ['$1', '$5', '$1.25', '$2', '$0.10'])}
-${row('Claude Opus 5', ['$5', '$25', '$6.25', '$10', '$0.50'])}
-</tbody></table>`
-
-// The layout the parser was written against.
-const LEGACY = `<table>
-<tr><th>Model</th><th>Base Input Tokens</th><th>5m Cache Writes</th><th>1h Cache Writes</th><th>Cache Hits &amp; Refreshes</th><th>Output Tokens</th></tr>
-${row('Claude Sonnet 5', ['$2', '$2.50', '$4', '$0.20', '$10'])}
-${row('Claude Haiku 4.5', ['$1', '$1.25', '$2', '$0.10', '$5'])}
-${row('Claude Opus 5', ['$5', '$6.25', '$10', '$0.50', '$25'])}
-</table>`
-
-describe('parseAnthropicPricing', () => {
-  test('reads the columns by their HEADER, not their position (current layout)', () => {
-    const p = parseAnthropicPricing(CURRENT)!
-    expect(p['claude-opus-5']).toEqual({ input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 })
-    expect(p['claude-sonnet-5']).toEqual({ input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 })
+describe('rates: the price snapshot', () => {
+  test('with nothing cached the product quotes from the bundled table alone (and never touches the network under test)', () => {
+    const s = currentSnapshot()
+    expect(s).toBe(BUNDLED_ONLY_SNAPSHOT)
+    expect(s.snapshotId).toBe(BUNDLED_SNAPSHOT_ID)
+    expect(Object.keys(s.rows)).toEqual([])
   })
 
-  test('still reads the legacy layout', () => {
-    const p = parseAnthropicPricing(LEGACY)!
-    expect(p['claude-opus-5']).toEqual({ input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 })
+  test('the read path never starts a refresh or a fetch, even outside test mode', () => {
+    const env = process.env.NODE_ENV, realFetch = globalThis.fetch
+    let fetched = 0
+    process.env.NODE_ENV = 'production'
+    globalThis.fetch = (() => { fetched++; return Promise.reject(new Error('no network on the read path')) }) as unknown as typeof fetch
+    try {
+      currentSnapshot(); currentSnapshot()
+      const reg = (globalThis as { [k: symbol]: unknown })[Symbol.for('agentistics.pricing.refreshLoops')] as Map<string, unknown> | undefined
+      expect(reg?.size ?? 0).toBe(0)
+      expect(fetched).toBe(0)
+    } finally {
+      process.env.NODE_ENV = env
+      globalThis.fetch = realFetch
+    }
   })
 
-  test('"Opus 5.5" is its own model, never "Opus 5"', () => {
-    const p = parseAnthropicPricing(CURRENT)!
-    expect(p['claude-opus-5-5']).toEqual({ input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 })
-    expect(p['claude-opus-5']!.input).toBe(5)
+  test('startPricingRefresh is a no-op under test', () => {
+    const reg = () => (globalThis as { [k: symbol]: unknown })[Symbol.for('agentistics.pricing.refreshLoops')] as Map<string, unknown> | undefined
+    startPricingRefresh()()
+    expect(reg()?.size ?? 0).toBe(0)
   })
 
-  test('a table whose header cannot be read yields nothing, never a guess', () => {
-    const headless = CURRENT.replace(/<thead>[\s\S]*<\/thead>/, '')
-    expect(parseAnthropicPricing(headless)).toBeNull()
+  test('the snapshot is frozen: nobody can edit it in place', () => {
+    expect(Object.isFrozen(BUNDLED_ONLY_SNAPSHOT)).toBe(true)
+    expect(Object.isFrozen(BUNDLED_ONLY_SNAPSHOT.rows)).toBe(true)
   })
 
-  test('a parse that does not reproduce the anchor model is refused whole', () => {
-    // Two columns swapped under unchanged headers — the anchor catches what the header cannot.
-    const lying = CURRENT.replace(row('Claude Sonnet 5The best combination', ['$2', '$10', '$2.50', '$4', '$0.20']),
-      row('Claude Sonnet 5The best combination', ['$2', '$10', '$2.50', '$0.20', '$4']))
-    expect(parseAnthropicPricing(lying)).toBeNull()
-  })
-})
-
-describe('parseAnthropicPricing — localized page', () => {
-  test('reads the Portuguese headers the page serves to a pt browser', () => {
-    const pt = CURRENT
-      .replace('<th>Input</th>', '<th>Entrada</th>').replace('<th>Output</th>', '<th>Saída</th>')
-      .replace('<th>5m writes</th>', '<th>Gravações de 5 min</th>').replace('<th>1h writes</th>', '<th>Gravações de 1h</th>')
-      .replace('<th>Hits and refreshes</th>', '<th>Hits e atualizações</th>')
-    expect(parseAnthropicPricing(pt)!['claude-opus-5']).toEqual({ input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 })
+  test('the bundled rows list is the bundled table, unmodified', () => {
+    const rows = bundledPricingRows()
+    expect(rows.length).toBe(Object.keys(MODEL_PRICING).length)
+    const r = rows.find(x => x.id === 'claude-sonnet-5')!
+    expect(r).toEqual({ id: 'claude-sonnet-5', input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 })
   })
 })

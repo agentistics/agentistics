@@ -47,8 +47,8 @@ import { useAccessibility } from './hooks/useAccessibility'
 import type { TagDef } from './lib/tagMatch'
 import { canCreateTagFromFilters, filtersToTagDraft } from './lib/filtersToTag'
 import type { BillingSettings, CostBasis, Filters, SurfaceHarnessId, HealthIssue, SavedComparison } from '@agentistics/core'
-import type { Lang, Theme } from '@agentistics/core'
-import { costCellText, totalTokens as sumAllTokens, isAdapterHarness, billingReadiness, normalizeBillingSettings, normalizeComparisons, planAllocation, formatProjectName, MODEL_PRICING, distinctHarnesses, fmtCost, surfaceHarnesses, NATIVE_HARNESS_ID, fmt, totalTokens, totalTokensExplained, tokenImpactExplained, isNayCwd } from '@agentistics/core'
+import type { Lang, Theme, PricingSnapshot } from '@agentistics/core'
+import { costCellText, totalTokens as sumAllTokens, isAdapterHarness, billingReadiness, normalizeBillingSettings, normalizeComparisons, planAllocation, formatProjectName, distinctHarnesses, fmtCost, surfaceHarnesses, NATIVE_HARNESS_ID, fmt, totalTokens, totalTokensExplained, tokenImpactExplained, isNayCwd } from '@agentistics/core'
 import { StatCard } from './components/StatCard'
 import { HeaderTotals } from './components/HeaderTotals'
 import { isSubsetPayload } from './lib/subsetPayload'
@@ -1059,6 +1059,8 @@ export default function AppLayout() {
   })).current
   const saveBilling = billingSaver.save
   const [brlRate, setBrlRate] = useState(5.70)
+  const [brlSource, setBrlSource] = useState<'live' | 'fixed' | null>(null)
+  const [pricingSnapshot, setPricingSnapshot] = useState<PricingSnapshot | null>(null)
   const [filters, setFilters] = useState<Filters>({
     dateRange: 'all',
     customStart: '',
@@ -2215,26 +2217,24 @@ export default function AppLayout() {
     }
   }, [])
 
+  // The BRL rate and the price snapshot are two independent reads. The snapshot is a VALUE handed to the
+  // surfaces that quote (PRECOS S2): it is never written into the shared bundled table, and no rate is derived
+  // here (the old code invented every 1h cache-write rate as 2x input, for every vendor). A failure of
+  // either keeps what was there; the bundled table is always the floor.
   useEffect(() => {
-    type RatesResp = { brlRate: number; pricing: Record<string, { input: number; output: number; cacheRead: number; cacheWrite: number }> }
+    type RatesResp = { brlRate: number; brlSource?: 'live' | 'fixed' }
     fetch('/api/rates')
       .then(r => r.ok ? (r.json() as Promise<RatesResp>) : null)
       .then(rates => {
         if (!rates) return
         if (rates.brlRate && rates.brlRate > 1) setBrlRate(rates.brlRate)
-        if (rates.pricing) {
-          for (const [id, price] of Object.entries(rates.pricing)) {
-            // `/api/rates` states the 5-minute-TTL rate only (see `rates.ts`, which skips the
-            // page's 1h column). The 1-hour rate is derived here the same way MODEL_PRICING's own
-            // built-in table derives it: 2x base input, never fetched or guessed — see
-            // `packages/core/src/types.ts`'s `cacheWrite1h`. Without this, a live/community/
-            // official price replacing the built-in row would silently drop the field and price
-            // every 1h-TTL cache write at `undefined` (NaN) the moment `/api/rates` responds.
-            MODEL_PRICING[id] = { ...price, cacheWrite1h: price.input * 2 }
-          }
-        }
+        if (rates.brlSource) setBrlSource(rates.brlSource)
       })
       .catch(() => { /* silently use defaults */ })
+    fetch('/api/pricing/snapshot')
+      .then(r => r.ok ? (r.json() as Promise<PricingSnapshot>) : null)
+      .then(snapshot => { if (snapshot && snapshot.schemaVersion === 1) setPricingSnapshot(snapshot) })
+      .catch(() => { /* bundled table */ })
   }, [])
 
   // Maps home-page flash IDs → canvas catalog component IDs so both flash together
@@ -2860,7 +2860,7 @@ export default function AppLayout() {
     sessionsFilters, sessionsActiveOnly,
     setSessionsFilters: setListFilters, setSessionsActiveOnly: setListActiveOnly,
     availableProjects, availableHarnesses,
-    lang, theme, currency, setCurrency, textScale, setTextScale, brlRate,
+    lang, theme, currency, setCurrency, textScale, setTextScale, brlRate, brlSource, pricingSnapshot,
     billing, saveBilling, costBasis, setCostBasis, planBasis, billingReady, openBillingSetup,
     comparisons, saveComparisons,
     tags: tagsList, monthCommitment,
