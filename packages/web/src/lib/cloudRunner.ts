@@ -15,6 +15,7 @@ export const CLOUD_PROXY = '/api/cloud/proxy'
 export const CLOUD_MACHINE_ID = 'nuvem'
 
 /** §2.3: Claude and Gemini run in the Cloud; Codex stays on the person's machines (shown struck); Copilot is hidden (RN.13). */
+// @harness-adapters-only: a product decision about which adapters the Cloud runs, not the registry; a new harness stays out until decided.
 export const CLOUD_HARNESSES = ['claude', 'gemini'] as const
 export const CLOUD_HARNESS_STRUCK = ['codex'] as const
 /** §5 S8: the Cloud's ceiling is Accept edits. Bypass is NEVER offered. */

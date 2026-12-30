@@ -362,13 +362,18 @@ test('"Take all…" takes the Claude ones and names the Gemini one it leaves', a
 
 test('what an action answered scrolls itself into view', async () => {
   const seen: string[] = []
-  const before = HTMLElement.prototype.scrollIntoView
+  // Restore the DESCRIPTOR: the method is inherited from Element.prototype, and assigning it back would leave an own
+  // property on HTMLElement.prototype that shadows every later test's stub (happy-dom classes outlive the file).
+  const before = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
   HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) { seen.push(this.textContent ?? '') }
   try {
     const m = await mount(createElement(Dialogs.TakeoutDialog, { lang: 'pt', sessions: [session({ state: 'suspended' })], machines, result: 'notAvailable', onClose: () => {}, onTake: () => {} }))
     expect(seen).toContain(crt('notAvailable', 'pt'))
     await m.unmount()
-  } finally { HTMLElement.prototype.scrollIntoView = before }
+  } finally {
+    if (before) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', before)
+    else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
+  }
 })
 
 test('Mode and "which process or MCP" reach create', async () => {

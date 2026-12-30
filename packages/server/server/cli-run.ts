@@ -258,6 +258,8 @@ export const THROWAWAY_ENV_DROP: readonly string[] = [
   // A leaked git hook environment would point the run's git at the owner's real repository / index.
   'GIT_DIR', 'GIT_INDEX_FILE', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_CONFIG_PARAMETERS',
   'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  // Source directory of an outbound proxy that the runner's test fixture loads and executes: a run never inherits a path to code.
+  'AGX_RUNNER_PROXY_DIR',
 ]
 /** Every GIT_CONFIG_* (GLOBAL, SYSTEM, NOSYSTEM, COUNT, KEY_n, VALUE_n, ...): a hook leaks them and they redirect the run's git to the real config. */
 const isGitConfigLeak = (key: string): boolean => /^GIT_CONFIG_/i.test(key)
