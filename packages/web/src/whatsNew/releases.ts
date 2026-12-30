@@ -20,6 +20,16 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.275.0': {
+    features: [
+      { pt: 'Modelos 3D com acabamento melhor: relevo e brilho dos materiais, céu realista, reflexos, partículas, luz com volume, borrão de movimento e ajuste de cor. Cada efeito entra só quando combina com o que você pediu.', en: 'Better-looking 3D models: surface relief and sheen, realistic skies, reflections, particles, volumetric light, motion blur and colour grading. Each effect is used only when it suits what you asked for.' },
+      { pt: 'O Estúdio 3D oficial agora vem com o agentop e abre igual em qualquer computador.', en: 'The official 3D Studio now ships with agentop and opens the same on any computer.' },
+    ],
+    fixes: [
+      { pt: 'O texto interno dos pacotes não aparece mais no chat das sessões; no lugar fica um aviso curto.', en: 'The internal text of the packs no longer shows in the session chat; a short notice takes its place.' },
+      { pt: 'O agentop não lê mais os arquivos .env e bunfig.toml da pasta onde é aberto. Se você usava um deles para configurar o agentop, defina as variáveis no ambiente.', en: 'agentop no longer reads the .env and bunfig.toml files of the folder it is opened in. If you used one of them to configure agentop, set the variables in the environment.' },
+    ],
+  },
   '2.273.0': {
     features: [
       { pt: 'A Visão geral ganhou cara nova: horas dos agentes, a corrida entre assistentes e todas as métricas numa grade só, com as tarefas entregues no período. Em Ajustes › Preferências há uma tela de início experimental, desligada por padrão.', en: 'The Overview has a new look: agent hours, the assistants race and every metric in one grid, with the tasks delivered in the period. Settings › Preferences has an experimental home screen, off by default.' },

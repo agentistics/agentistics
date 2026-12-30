@@ -933,7 +933,7 @@ line, plus the loaded engine's `packs.check`). `pack_run` output is a build or c
 the content rule, like any other tool.
 
 It covers the chat view and its stream, an opened step, subagents, workflows, the conversation search,
-the transcript viewers (Nay's list included), the Nay chat stream, the fleet's chat tail, the row
+the transcript viewers (Nay's list included), the fleet's chat tail, the row
 titles and search hint taken from a conversation or a protocol, and `/api/data` (session labels, agent
 descriptions, workflow runs). The transcript on disk is not touched. The rule is for what reaches the
 browser: backups and the archive copy raw transcripts as they are.
@@ -941,8 +941,6 @@ browser: backups and the archive copy raw transcripts as they are.
 Limits:
 
 - A build with no engine recognises only the tool's name and the canary line.
-- The Nay chat stream is checked event by event and is not buffered, so text split across deltas may
-  not be recognised. It sends tool names, never tool results.
 - A label a parser or a list already cut short (first prompts, the other viewers' list titles) is
   checked as cut: a canary or a long enough run past the cut point cannot be seen.
 - An engine search hit is quoted only after its whole turn was read back (tried twice). One that still cannot be
