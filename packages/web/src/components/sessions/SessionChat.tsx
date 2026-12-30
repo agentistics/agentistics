@@ -1917,11 +1917,18 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
   const handed = blocked && answering === null ? peekHandedAnswer(session.id, dialogShape) : null
   if (handed) setAnswering(handed)
   const tookOver = answering !== null && peekHandedAnswer(session.id, dialogShape) === answering
+  // The first frame is the CACHED conversation, which can still hold the question before this one. So
+  // another question on screen drops the handoff only once a fresh read arrived AND the fleet row does
+  // not ask the handed question either (a read already in flight on arrival can be older than the row).
+  const movedOn = loadedId === session.id
+    && peekHandedAnswer(session.id, approvalIdentity(row?.approvalLines ?? [], row?.dialogOptions ?? [])) === null
   useEffect(() => {
     if (!blocked) return
     if (tookOver) requestAnimationFrame(() => textareaRef.current?.focus())
-    dropHandedAnswer(session.id)
-  }, [blocked, tookOver, session.id])
+    if (tookOver || movedOn) dropHandedAnswer(session.id)
+  }, [blocked, tookOver, movedOn, session.id])
+  // For the frame in which the question changes, `answering` still names the one before it.
+  const answeringHere = answering?.shape === dialogShape ? answering : null
 
   /**
    * FREE-TEXT DIALOG ANSWERS WAITING FOR THEIR ECHO TO RETIRE — see `dialogAnswerEcho.ts`.
@@ -3168,8 +3175,8 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
               row={approvalRow}
               lang={lang}
               act={act}
-              answering={answering?.number ?? null}
-              initialTicks={answering?.choices}
+              answering={answeringHere?.number ?? null}
+              initialTicks={answeringHere?.choices}
               // The card's own Send, while the composer holds a typed answer: the COMPOSER sends,
               // so the words go with the ticks — the button used to send the ticks alone.
               onSendAnswering={() => void send()}
