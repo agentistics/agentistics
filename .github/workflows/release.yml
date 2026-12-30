@@ -321,7 +321,7 @@ jobs:
         if: steps.skip_check.outputs.skip != 'true' && steps.version.outputs.skip != 'true'
         run: |
           mkdir -p release
-          bun build --compile --minify packages/server/bin/cli.ts --outfile ./release/agentop
+          bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --minify packages/server/bin/cli.ts --outfile ./release/agentop
 
       # Alpine and other musl-based distros have no glibc dynamic linker at all — the glibc binary
       # above fails there with a bare "not found" that names no missing library (the kernel is
@@ -331,24 +331,24 @@ jobs:
       # downloads the musl runtime for the target rather than needing one installed here.
       - name: Compile musl binary (cross-compile)
         if: steps.skip_check.outputs.skip != 'true' && steps.version.outputs.skip != 'true'
-        run: bun build --compile --minify --target=bun-linux-x64-musl packages/server/bin/cli.ts --outfile ./release/agentop-musl
+        run: bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --minify --target=bun-linux-x64-musl packages/server/bin/cli.ts --outfile ./release/agentop-musl
 
       # The Windows sidecar the desktop installer ships. Cross-compiled here (as before the split) and
       # attached to the GitHub Release, so publish-tauri.yml downloads it instead of rebuilding the
       # web assets on a Windows runner.
       - name: Compile Windows binary (cross-compile)
         if: steps.skip_check.outputs.skip != 'true' && steps.version.outputs.skip != 'true'
-        run: bun build --compile --minify --target=bun-windows-x64 packages/server/bin/cli.ts --outfile ./release/agentop.exe
+        run: bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --minify --target=bun-windows-x64 packages/server/bin/cli.ts --outfile ./release/agentop.exe
 
       # macOS binaries — `agentop upgrade` on a Mac downloads agentop-darwin-<arch>. They were
       # dropped by the 2026-10-06 workflow split (v2.109.0/v2.109.1 shipped without them): keep them.
       - name: Compile macOS binary (Intel, cross-compile)
         if: steps.skip_check.outputs.skip != 'true' && steps.version.outputs.skip != 'true'
-        run: bun build --compile --minify --target=bun-darwin-x64 packages/server/bin/cli.ts --outfile ./release/agentop-darwin-x64
+        run: bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --minify --target=bun-darwin-x64 packages/server/bin/cli.ts --outfile ./release/agentop-darwin-x64
 
       - name: Compile macOS binary (Apple Silicon, cross-compile)
         if: steps.skip_check.outputs.skip != 'true' && steps.version.outputs.skip != 'true'
-        run: bun build --compile --minify --target=bun-darwin-arm64 packages/server/bin/cli.ts --outfile ./release/agentop-darwin-arm64
+        run: bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --minify --target=bun-darwin-arm64 packages/server/bin/cli.ts --outfile ./release/agentop-darwin-arm64
 
       - name: Verify macOS binaries (Mach-O header check — not a functional test)
         if: steps.skip_check.outputs.skip != 'true' && steps.version.outputs.skip != 'true'

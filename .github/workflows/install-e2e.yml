@@ -42,10 +42,10 @@ jobs:
       - name: Compile platform binaries
         run: |
           mkdir -p e2e-assets
-          bun build --compile --minify packages/server/bin/cli.ts --outfile e2e-assets/agentop
-          bun build --compile --minify --target=bun-linux-x64-musl packages/server/bin/cli.ts --outfile e2e-assets/agentop-musl
-          bun build --compile --minify --target=bun-darwin-x64 packages/server/bin/cli.ts --outfile e2e-assets/agentop-darwin-x64
-          bun build --compile --minify --target=bun-darwin-arm64 packages/server/bin/cli.ts --outfile e2e-assets/agentop-darwin-arm64
+          bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --minify packages/server/bin/cli.ts --outfile e2e-assets/agentop
+          bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --minify --target=bun-linux-x64-musl packages/server/bin/cli.ts --outfile e2e-assets/agentop-musl
+          bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --minify --target=bun-darwin-x64 packages/server/bin/cli.ts --outfile e2e-assets/agentop-darwin-x64
+          bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --minify --target=bun-darwin-arm64 packages/server/bin/cli.ts --outfile e2e-assets/agentop-darwin-arm64
       - name: Package installer and assets
         run: cp install.sh e2e-assets/install.sh
       - uses: actions/upload-artifact@v4

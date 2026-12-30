@@ -30,7 +30,8 @@ function parseEnvFile(content: string): Record<string, string> {
 
 /**
  * Read .env.config and set process.env for any key NOT already set in the environment.
- * This gives lower priority than actual env vars (e.g. from the shell or .env).
+ * This gives lower priority than actual env vars (e.g. from the shell; under `bun run`, also from a
+ * `.env` Bun autoloads — the compiled binary does not, see `compileAutoload.lint.test.ts`).
  */
 export function loadEnvConfig(): void {
   if (!existsSync(ENV_CONFIG_FILE)) return
