@@ -1,0 +1,119 @@
+/**
+ * remote-runner/cloud-http.ts — the runner's two conversations with the hub about checkpoints: the content key and the bytes.
+ *
+ * The routes are the ones the design names (`POST /v1/runner/checkpoints/key`, §4.2) plus the object routes below. Every call is
+ * authenticated as the ephemeral machine (DPoP, `CloudSession.signedHeaders`), so the hub knows which execution is asking and only
+ * ever wraps a key for THAT execution's session.
+ *
+ *   POST /v1/runner/checkpoints/key                              {op:'wrap'|'unwrap', sessionId, name, aad, cek|keyRef+wrapped}
+ *   PUT  /v1/runner/{ws}/executions/{id}/checkpoints/{seq}       the sealed bytes (application/octet-stream, streamed)
+ *   GET  /v1/runner/{ws}/executions/{id}/checkpoints/latest      200 + `x-checkpoint-seq`, or 404
+ *   POST /v1/runner/{ws}/executions/{id}/checkpoints/{seq}/committed   {sha256, size, checkpointId, lost, final?}
+ */
+import type { CheckpointKms } from '../../../vault/src/checkpoint/index'
+import type { TakeResult } from './checkpoint-io'
+import { createHash } from 'node:crypto'
+import { readCappedObject, readCappedObjectOrEmpty } from '../cloud/capped-body'
+import { LeaseEndedError, type createCloudSession } from './lease'
+
+type Session = ReturnType<typeof createCloudSession>
+interface Base { hubUrl: string; workspaceId: string; executionId: string; session: Session; fetch?: typeof fetch }
+/** A refusal the hub answered with a code, for the codes worth acting on (RN.4c). `retryable`: the same call may succeed later. */
+export class CloudError extends Error {
+  override readonly name = 'CloudError'
+  constructor(readonly status: number, readonly code: string, readonly what: string) { super(`${what} refused (${status} ${code})`) }
+  /** 503 `kms_unavailable` (the root KMS is down) and an upload that did not land (`no_upload`, `mismatch`): a later, whole attempt can work. */
+  get retryable(): boolean { return this.status === 503 || this.code === 'no_upload' || this.code === 'mismatch' }
+  /** The checkpoint is behind what the hub already holds (`out_of_order`): the next number is the one to use. */
+  get outOfOrder(): boolean { return this.code === 'out_of_order' }
+}
+
+/**
+ * Turns a non-success answer into the right failure. `410`, `401` and `403 not_this_execution` mean this execution is no longer the
+ * hub's (lease over, session key destroyed, the session moved on): a clean end, never retried. Everything else is a `CloudError`.
+ */
+export async function refusal(r: Response, what: string): Promise<Error> {
+  let code = ''
+  const o = await readCappedObjectOrEmpty(r.clone()); if (typeof o.error === 'string') code = o.error.slice(0, 64)
+  if (r.status === 410) return new LeaseEndedError(code === 'session_key_gone' ? 'session_key_gone' : 'lease_over')
+  if (r.status === 403 && code === 'not_this_execution') return new LeaseEndedError('not_this_execution')
+  // The credential is gone: the execution was shredded or cancelled (a revoked one answers 401), so the old token is no longer anybody's.
+  if (r.status === 401) return new LeaseEndedError('credential_gone', code || undefined)
+  return new CloudError(r.status, code || `status_${r.status}`, what)
+}
+
+/** The heartbeat's answer: 410 → the lease is over; 200 `{state:'suspending'}` → the owner asked to suspend (RN.4c); 401/403 → the token is no longer this execution's: over; anything else is a beat. */
+export async function heartbeatOutcome(r: Response): Promise<'ok' | 'lease_over' | 'suspending'> {
+  if (r.status === 410 || r.status === 401 || r.status === 403) return 'lease_over'
+  if (r.status === 200 && (await readCappedObjectOrEmpty(r)).state === 'suspending') return 'suspending'
+  return 'ok'
+}
+
+/** `POST …/heartbeat`, with the lease as Bearer. */
+export async function heartbeat(b: { hubUrl: string; workspaceId: string; executionId: string; leaseToken: string; fetch?: typeof fetch }): Promise<'ok' | 'lease_over' | 'suspending'> {
+  const f = b.fetch ?? fetch
+  return heartbeatOutcome(await f(`${b.hubUrl.replace(/\/+$/, '')}/v1/runner/${b.workspaceId}/executions/${b.executionId}/heartbeat`, { method: 'POST', headers: { authorization: `Bearer ${b.leaseToken}` } }))
+}
+
+const b64 = (b: Uint8Array) => Buffer.from(b).toString('base64')
+const unb64 = (s: string) => new Uint8Array(Buffer.from(s, 'base64'))
+
+async function call(b: Base, method: string, path: string, init: { json?: unknown; body?: BodyInit; headers?: Record<string, string> } = {}): Promise<Response> {
+  const f = b.fetch ?? fetch
+  const headers = { ...(await b.session.signedHeaders(path, method)), ...(init.json !== undefined ? { 'content-type': 'application/json' } : {}), ...init.headers }
+  return f(`${b.hubUrl.replace(/\/+$/, '')}${path}`, { method, headers, ...(init.json !== undefined ? { body: JSON.stringify(init.json) } : init.body ? { body: init.body, duplex: 'half' } : {}) } as RequestInit)
+}
+
+export function cloudKms(b: Base & { sessionId?: string }): CheckpointKms {
+  const sessionId = (ctx: { name: string }) => b.sessionId ?? ctx.name.split('/')[0]!
+  return {
+    async wrap(ctx, cek) {
+      const r = await call(b, 'POST', '/v1/runner/checkpoints/key', { json: { op: 'wrap', sessionId: sessionId(ctx), name: ctx.name, aad: b64(ctx.aad), cek: b64(cek) } })
+      if (r.status !== 200) throw await refusal(r, 'key wrap')
+      const o = (await readCappedObject(r)) as { keyRef?: string; wrapped?: string }
+      if (typeof o.keyRef !== 'string' || typeof o.wrapped !== 'string') throw new Error('key wrap answer malformed')
+      return { keyRef: o.keyRef, wrapped: unb64(o.wrapped) }
+    },
+    async unwrap(ctx, wrapped) {
+      const r = await call(b, 'POST', '/v1/runner/checkpoints/key', { json: { op: 'unwrap', sessionId: sessionId(ctx), name: ctx.name, aad: b64(ctx.aad), keyRef: ctx.keyRef, wrapped: b64(wrapped) } })
+      if (r.status !== 200) throw await refusal(r, 'key unwrap')
+      const o = (await readCappedObject(r)) as { cek?: string }
+      if (typeof o.cek !== 'string') throw new Error('key unwrap answer malformed')
+      return unb64(o.cek)
+    },
+  }
+}
+
+export function cloudTransport(b: Base) {
+  const root = `/v1/runner/${encodeURIComponent(b.workspaceId)}/executions/${encodeURIComponent(b.executionId)}/checkpoints`
+  return {
+    async put(seq: number, stream: AsyncIterable<Uint8Array>): Promise<void> {
+      const it = stream[Symbol.asyncIterator]()
+      const body = new ReadableStream<Uint8Array>({ async pull(c) { const n = await it.next(); n.done ? c.close() : c.enqueue(n.value) } })
+      const r = await call(b, 'PUT', `${root}/${seq}`, { body, headers: { 'content-type': 'application/octet-stream' } })
+      if (r.status !== 200 && r.status !== 201 && r.status !== 204) throw await refusal(r, 'checkpoint upload')
+    },
+    async latest(): Promise<{ seq: number; stream: AsyncIterable<Uint8Array> } | null> {
+      const r = await call(b, 'GET', `${root}/latest`)
+      if (r.status === 404) return null
+      if (r.status !== 200) throw await refusal(r, 'checkpoint download')
+      const seq = Number(r.headers.get('x-checkpoint-seq'))
+      if (!Number.isSafeInteger(seq) || seq < 1 || !r.body) throw new CloudError(r.status, 'bad_answer', 'checkpoint download')
+      const want = r.headers.get('x-checkpoint-sha256')
+      const body = r.body as unknown as AsyncIterable<Uint8Array>
+      if (!want) return { seq, stream: body }
+      // The hub names the sha256 of what it holds: what arrives is counted against it, and a stream that differs fails at its end.
+      const stream = (async function* () {
+        const h = createHash('sha256')
+        for await (const c of body) { h.update(c); yield c }
+        if (h.digest('hex') !== want.toLowerCase()) throw new CloudError(200, 'download_mismatch', 'checkpoint download')
+      })()
+      return { seq, stream }
+    },
+    /** `final: true` is the suspension's own commit: only it releases the lease (RN.4c §4). A plain one never does. */
+    async committed(t: TakeResult, o: { final?: boolean } = {}): Promise<void> {
+      const r = await call(b, 'POST', `${root}/${t.seq}/committed`, { json: { sha256: t.sha256, size: t.size, checkpointId: t.checkpointId, lost: t.lost, ...(o.final ? { final: true } : {}) } })
+      if (r.status !== 200 && r.status !== 204) throw await refusal(r, 'checkpoint.committed')
+    },
+  }
+}

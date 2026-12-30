@@ -1,6 +1,22 @@
 {
   "base": "01981f49d",
   "writers": {
+    "server/server/remote-runner/checkpoint-io.ts": [
+      "3bbfd7b0c7d45116316ce6a1520c53769d5abd0436743145ef712bc905147eae",
+      "6c59e22d173d4ba08a4fed3bd3ec6ddacfa8d2352db31f4d0b3fd08c0b2f1acd"
+    ],
+    "server/server/remote-runner/exec.ts": [
+      "e0a71fc8b0b005135ee7f502cdb533bde5fcc46ae97583cda3dc5a3e7ef2aa22"
+    ],
+    "server/server/remote-runner/harness-files.ts": [
+      "88f4a7d194dbdd6e824d37d1767774433a62e0b0eb3eb3063b4bd3be5e9ea307"
+    ],
+    "server/server/remote-runner/lease.ts": [
+      "81846ff39918062253d945bbe0a1c98854cff334576385d76ff9c4b3367081bd"
+    ],
+    "server/server/remote-runner/main.ts": [
+      "a8242e19f893b5a041dedee621e08ca3c081db685d530e3b02280220b1236eea"
+    ],
     "server/server/pricing-cache.ts": [
       "df00f801c3d406c28fc6c28f0ab77f12ab93acf7f663f4b08ce21178c83a2132",
       "48c9d89d7306cdf3db813292385d6dcec56ade45bdb19015659b2ed691d4b982",

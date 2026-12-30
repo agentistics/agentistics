@@ -1,6 +1,14 @@
 {
   "base": "c5e28cd6336e7a975d735e3122b675024a8ea204",
   "modules": {
+    "server/server/remote-runner/checkpoint-io.ts": ["module:fs"],
+    "server/server/remote-runner/declared-mcp.ts": ["module:fs"],
+    "server/server/remote-runner/exec.ts": ["global:Bun"],
+    "server/server/remote-runner/harness-files.ts": ["module:fs"],
+    "server/server/remote-runner/lease.ts": ["module:fs"],
+    "server/server/remote-runner/main.ts": ["global:Bun", "module:fs"],
+    "server/server/remote-runner/proc-tree.ts": ["module:fs"],
+    "server/server/remote-runner/relay.ts": ["global:Bun"],
     "server/server/env-lifecycle/unread.ts": ["module:child_process", "module:fs"],
     "server/server/env-lifecycle/worktree-mark.ts": ["module:fs"],
     "server/server/docker-env/session-clean.ts": ["module:child_process", "module:fs"],

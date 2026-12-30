@@ -1,0 +1,257 @@
+/**
+ * remote-runner/runner.ts — the life of one remote execution, with every effect behind a port.
+ *
+ *   start → (resume? restore the checkpoint) → tunnel up with the certificate → capacity of exactly one project →
+ *   the harness session (new, or `--resume`) → loop { heartbeat · turn edge → checkpoint · idle sample → suspend } → exit
+ *
+ * It decides; the ports do. That is what lets the fake harness, the fake clock and the fake hub drive the whole thing in tests.
+ * Exit kinds: `suspended` (idle, checkpointed, `committed` told), `lease_over` (the hub says the execution is over: nothing is
+ * written, nothing retried), `refused` (a request this mode never serves, like bypass), `stopped` (asked to stop).
+ */
+import type { IdleSample, IdleVerdict } from './idle'
+import { createIdleDetector, type IdleOptions } from './idle'
+import { checkRemoteMode } from './mode'
+import type { TakeResult } from './checkpoint-io'
+import { CloudError } from './cloud-http'
+import { LeaseEndedError } from './lease'
+
+export type RunnerExit =
+  /** `owner`: the hub's heartbeat said `suspending` (the person asked); `quiet`/`hard`: the runner decided (idle). Either way the commit was `final`. */
+  | { kind: 'suspended'; reason: 'quiet' | 'hard' | 'owner'; seq: number; lost: string[] }
+  | { kind: 'lease_over' }
+  | { kind: 'refused'; reason: string }
+  /** Asked to stop (SIGTERM): `seq` is the checkpoint taken on the way out, absent when none could be. */
+  | { kind: 'stopped'; seq?: number }
+  /** The final suspension could not be committed (a permanent refusal, or the retries ran out): heartbeats stopped, the lease is left to expire. */
+  | { kind: 'suspend_failed'; reason: string }
+
+export interface InitialSession { harness: string; mode?: string; model?: string; prompt?: string; title?: string }
+
+export interface RunnerConfig {
+  sessionId: string
+  executionId: string
+  workspaceId: string
+  /** The one project this execution serves, as `/api/projects-list` names it. */
+  projectId: string
+  harness: string
+  /** A new session to open by itself; absent = wait for the viewer's `session.open`. Ignored on a resume. */
+  initial?: InitialSession
+  /** Resume from the last checkpoint instead of starting. */
+  resume: boolean
+  /** The permission mode to put back on a resumed session (a resume re-opens the conversation, not the mode it ran in). Default `ask`. */
+  resumeMode?: string
+  tickMs?: number
+  heartbeatMs?: number
+  idle?: IdleOptions
+  /** After a failed suspension: wait this long before trying again. */
+  retryAfterFailMs?: number
+  /** The final suspension (the owner asked, or the runner judged it idle) is tried this many times, with a growing wait, before giving up. Default 8. */
+  finalAttempts?: number
+}
+
+export interface FleetView { sessionId: string; state: 'working' | 'waiting' | 'waiting-approval' | string; conversationId: string | null }
+
+export interface RunnerPorts {
+  now(): number
+  sleep(ms: number): Promise<void>
+  /** `true` while the process should go on; a signal flips it. */
+  alive(): boolean
+  /** A stop signal (SIGTERM/SIGINT) was received: the run leaves with a checkpoint instead of losing what came after the last turn. */
+  signalled?(): boolean
+  /** The clone (new) or the clone + restore (resume). Returns the base commit and, for a resume, the harness conversation to reopen. */
+  prepareWorkspace(resume: boolean): Promise<{ baseCommit: string; resumeRef: string | null; nextSeq: number }>
+  startTunnel(): Promise<{ stop(): void; viewers(): number }>
+  /** Starts a new harness session through the host's own door. */
+  openSession(i: InitialSession & { mode: string }): Promise<{ ok: boolean; sessionId?: string }>
+  /** `--resume` of the harness conversation through the host's own door, with the permission mode put back. */
+  resumeSession(ref: string, mode: string): Promise<{ ok: boolean; sessionId?: string }>
+  fleet(): Promise<FleetView | null>
+  /** ms epoch of the last token-spending model call the relay forwarded with a 2xx answer (idle.ts, DESIGN); null = none yet / no relay. */
+  lastModelCallAt?(): number | null
+  /** One measurement of the machine; the runner adds the clock, the harness events and the viewer. */
+  measure(): Promise<{ treeCpu: number; totalCpu: number; children: string[]; active?: string[] }>
+  /** `suspending`: the person asked to suspend (RN.4c): take the last checkpoint and commit it `final`. */
+  heartbeat(): Promise<'ok' | 'lease_over' | 'suspending'>
+  /** `lost`: the background processes that will not survive this checkpoint (kept with it, so a resume can list them). */
+  checkpoint(seq: number, lost?: readonly string[]): Promise<TakeResult>
+  /** `final`: the suspension's own commit, the only one that releases the lease on the hub. */
+  committed(r: TakeResult, o?: { final?: boolean }): Promise<void>
+  log(line: string): void
+}
+
+/** `working → waiting` seen on two consecutive polls counts once (a repaint is not a turn). */
+export function createTurnWatcher() {
+  let last: string | null = null
+  let candidate = false
+  return {
+    observe(state: string | null): boolean {
+      let ended = false
+      if (candidate && state === 'waiting') { ended = true; candidate = false }
+      else if (candidate && state !== 'waiting') candidate = false
+      if (last === 'working' && state === 'waiting' && !ended) candidate = true
+      last = state
+      return ended
+    },
+  }
+}
+
+/**
+ * The lease ends CLEANLY only for these: the hub said the execution is over, its session key is gone, the execution moved on, or the
+ * credential was shredded. A renewal that could not reach the hub (`unreachable`) or got a 5xx is a network wobble: retried, never an end.
+ */
+export const CLEAN_END = new Set(['lease_over', 'session_key_gone', 'not_this_execution', 'credential_gone'])
+/** After this many 413 at turn end in a row, the turn-end checkpoint is stopped for the run (the workspace is past the hub's cap). */
+export const TURN_END_413_LIMIT = 2
+
+export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<RunnerExit> {
+  const initialMode = cfg.initial ? checkRemoteMode(cfg.initial.mode) : null
+  if (initialMode && !initialMode.ok) return { kind: 'refused', reason: initialMode.reason }
+  const resumeMode = cfg.resume ? checkRemoteMode(cfg.resumeMode) : null
+  if (resumeMode && !resumeMode.ok) return { kind: 'refused', reason: resumeMode.reason }
+
+  const ws = await p.prepareWorkspace(cfg.resume)
+  let seq = ws.nextSeq
+  const tunnel = await p.startTunnel()
+  let exit: RunnerExit | null = null
+  try {
+    if (cfg.resume) {
+      if (!ws.resumeRef) return { kind: 'refused', reason: 'nothing_to_resume' }
+      const r = await p.resumeSession(ws.resumeRef, resumeMode?.ok ? resumeMode.mode : 'ask')
+      if (!r.ok) return { kind: 'refused', reason: 'resume_failed' }
+    } else if (cfg.initial && initialMode?.ok) {
+      const r = await p.openSession({ ...cfg.initial, mode: initialMode.mode })
+      if (!r.ok) return { kind: 'refused', reason: 'open_failed' }
+    }
+
+    const detector = createIdleDetector(cfg.idle)
+    const turns = createTurnWatcher()
+    let lastEventAt = p.now()
+    let lastHeartbeat = p.now()
+    let lastState: string | null = null
+    let holdOffUntil = 0
+    const tick = cfg.tickMs ?? 5_000
+    const hb = cfg.heartbeatMs ?? 60_000
+    let lastChildren: string[] = []
+    // EVERY commit takes a fresh checkpoint, a retry included: one kept from a failed `committed` is older than the disk (an edit in the
+    // viewer's terminal, a dev server writing: no turn end says so), and confirming it would lose what came after. The hub takes a second
+    // upload at a number it has not committed; one it has committed answers `out_of_order`, and the next number is used.
+    const commit = async (at: number, lost: readonly string[], final = false): Promise<TakeResult> => {
+      try {
+        const r = await p.checkpoint(at, lost)
+        await p.committed(r, final ? { final: true } : undefined)
+        return r
+      } catch (e) {
+        // A number the hub is already past (`out_of_order`) or holds with other bytes (`conflict`) is skipped, never pinned.
+        if (e instanceof CloudError && (e.outOfOrder || e.code === 'conflict')) seq++
+        throw e
+      }
+    }
+    const over = (e: unknown): e is LeaseEndedError => {
+      if (!(e instanceof LeaseEndedError)) return false
+      if (!CLEAN_END.has(e.why)) { p.log(`identity renewal failed (${e.why}); not an end, trying again`); return false }
+      p.log(`lease ended: ${e.why}${e.detail ? ` (${e.detail})` : ''}`)
+      return true
+    }
+    const PERMANENT = new Set([400, 403, 413, 415])
+    /** 409 `not_suspending`: the hub does not hold this execution in a state that takes a final commit; asking again cannot change that. */
+    const permanent = (e: CloudError) => PERMANENT.has(e.status) || e.code === 'not_suspending'
+    let finalTries = 0
+    /** Failed idle suspensions of the current episode: a commit that lands, a viewer or a model call since the last one starts over. */
+    let idleTries = 0
+    let idleFailedAt = 0
+    let turnEnd413 = 0
+    let turnEndOff = false
+    /** The model call the last turn-end checkpoint followed: a turn end with no model call since is a repaint (or a forge), not a turn. */
+    let modelAtLastTurn: number | null = null
+    let wasViewer = false
+    let suspendAsked = false
+
+    while (p.alive()) {
+      await p.sleep(tick)
+      const at = p.now()
+      if (at - lastHeartbeat >= hb) {
+        lastHeartbeat = at
+        const h = await p.heartbeat()
+        if (h === 'lease_over') return { kind: 'lease_over' }
+        if (h === 'suspending') suspendAsked = true
+      }
+      if (suspendAsked) {
+        // Two-phase suspension (RN.4c §4): the hub keeps the lease until THIS commit says `final`. A failure is retried on the next tick.
+        try {
+          await p.fleet()
+          finalTries++
+          const r = await commit(seq, lastChildren, true)
+          return { kind: 'suspended', reason: 'owner', seq: r.seq, lost: [...lastChildren] }
+        } catch (e) {
+          if (over(e)) return { kind: 'lease_over' }
+          const max = cfg.finalAttempts ?? 8
+          if (e instanceof CloudError && permanent(e)) { p.log(`final checkpoint refused for good (${e.status} ${e.code}); leaving without it, the last committed one stands`); return { kind: 'suspend_failed', reason: `${e.status} ${e.code}` } }
+          if (finalTries >= max) { p.log(`final checkpoint failed ${finalTries} times; leaving without it, the last committed one stands: ${(e as Error).message}`); return { kind: 'suspend_failed', reason: 'retries_exhausted' } }
+          p.log(`final checkpoint failed (${finalTries}/${max}), trying again: ${(e as Error).message}`)
+          await p.sleep(Math.min(60_000, tick * 2 ** finalTries))
+          continue
+        }
+      }
+      const view = await p.fleet()
+      const state = view?.state ?? null
+      // A frame that merely moved is not an event: a process in the sandbox can write a byte to the pty and make `working` forever.
+      // Only a confirmed turn end, the viewer's presence and the harness's own hook (none here) restart the 60 minutes.
+      // The frame resets only the 5-minute quiet streak; the 60 minutes run from what the sandbox cannot forge (idle.ts, DESIGN).
+      if (state !== lastState) { lastState = state; detector.reset() }
+      const viewerNow = tunnel.viewers() > 0
+      if (viewerNow || wasViewer) lastEventAt = at
+      wasViewer = viewerNow
+      const model = p.lastModelCallAt?.() ?? null
+      if (model !== null && model > lastEventAt) lastEventAt = Math.min(model, at)
+      // A turn ended: checkpoint now. A failed one is logged and the run goes on (the next turn tries again). A turn end counts only
+      // if the model was called since the last one: a byte written to the pty is not a turn, and must not buy an upload.
+      if (turns.observe(state) && !turnEndOff && (!p.lastModelCallAt || (model !== null && model !== modelAtLastTurn))) {
+        modelAtLastTurn = model
+        try { await commit(seq, lastChildren); seq++; turnEnd413 = 0; idleTries = 0 } catch (e) {
+          if (over(e)) return { kind: 'lease_over' }
+          p.log(`checkpoint at turn end failed: ${(e as Error).message}`)
+          if (e instanceof CloudError && e.status === 413 && ++turnEnd413 >= TURN_END_413_LIMIT) {
+            turnEndOff = true
+            p.log(`the workspace is past the hub's checkpoint size (413 ${turnEnd413} times in a row): no more turn-end checkpoints in this run`)
+          } else if (!(e instanceof CloudError && e.status === 413)) turnEnd413 = 0
+        }
+      }
+      if (idleTries && lastEventAt > idleFailedAt) idleTries = 0
+      if (at < holdOffUntil) continue
+      const m = await p.measure()
+      lastChildren = [...m.children]
+      const sample: IdleSample = {
+        at, waitingForPerson: state === 'waiting' || state === 'waiting-approval', treeCpu: m.treeCpu, totalCpu: m.totalCpu,
+        children: m.children, ...(m.active ? { active: m.active } : {}), lastOutsideEventAt: lastEventAt, viewerConnected: viewerNow,
+      }
+      const v: IdleVerdict = detector.observe(sample)
+      if (v.idle) {
+        try {
+          await commit(seq, v.lost, true)
+          exit = { kind: 'suspended', reason: v.reason, seq, lost: v.lost }
+          break
+        } catch (e) {
+          // M-4: the same rule as the owner's suspension — a permanent refusal or the attempts running out ends the run (heartbeats
+          // stop, the lease is left to expire), instead of an idle slot re-packing a refused checkpoint forever.
+          if (over(e)) return { kind: 'lease_over' }
+          idleTries++
+          idleFailedAt = at
+          const max = cfg.finalAttempts ?? 8
+          if (e instanceof CloudError && permanent(e)) { p.log(`idle suspension refused for good (${e.status} ${e.code}); leaving without it, the last committed one stands`); return { kind: 'suspend_failed', reason: `${e.status} ${e.code}` } }
+          if (idleTries >= max) { p.log(`idle suspension failed ${idleTries} times; leaving without it, the last committed one stands: ${(e as Error).message}`); return { kind: 'suspend_failed', reason: 'retries_exhausted' } }
+          // The quiet streak is kept: activity in the meantime breaks it as always, and a still machine is tried again after the wait.
+          p.log(`suspension failed (${idleTries}/${max}), staying up: ${(e as Error).message}`)
+          holdOffUntil = at + Math.min(10 * 60_000, (cfg.retryAfterFailMs ?? 60_000) * 2 ** (idleTries - 1))
+        }
+      }
+    }
+    if (exit) return exit
+    // SIGTERM/SIGINT: take what was done since the last turn with us, then go. A failure is logged; the signal is not argued with.
+    if (p.signalled?.()) {
+      try { await commit(seq, lastChildren); return { kind: 'stopped', seq } } catch (e) { if (over(e)) return { kind: 'lease_over' }; p.log(`checkpoint on stop failed: ${(e as Error).message}`) }
+    }
+    return { kind: 'stopped' }
+  } finally {
+    tunnel.stop()
+  }
+}

@@ -15,7 +15,7 @@ import { CAPS } from './routes'
 import {
   CLOSE, FLOW_WINDOW, MAX_AUDITS_PER_MINUTE, MAX_PLAINTEXT_BYTES, TUNNEL_CONTRACT, TUNNEL_VERSION_HEADER, MACHINE_TUNNEL_PATH,
   accept, ack, auditFrame, backoffMs, capacityFrame, closeChannel, compareSemver, dataFrame, hello, parseIncoming, refuse,
-  type CapacityInput, type CloseChannelCode, type Welcome,
+  type Admit, type CapacityInput, type CloseChannelCode, type Welcome,
 } from './wire'
 
 export interface SocketLike {
@@ -68,7 +68,15 @@ export interface TunnelDeps {
   /** `board.changed {rev}` (tunnel 1.2.0): the board moved on the Cloud — wake the sync loop. A throwing callback never breaks the tunnel. */
   onBoardChanged?: (rev: number) => void
   agent: string
+  /** (tunnel 1.5.0) The per-execution certificate a remote runner's ephemeral machine presents in `hello`. Read at each connection. */
+  runnerCert?: () => unknown
   label?: (viewerId: string) => string
+  /**
+   * Honour `admit` on an `open` (tunnel 1.6.0): ONLY the Cloud's ephemeral machine sets this, and it puts the key in an IN-MEMORY
+   * viewer store. Called for the owner's own viewers only, before the handshake is judged; an ordinary machine never sets it and
+   * keeps accepting only the keys it approved itself (E12). (The client itself never writes a viewer: see core.test.ts.)
+   */
+  admitViewer?: (v: { viewerId: string; userId: string; publicKey: string; label: string }) => Promise<{ undo(): Promise<void> }>
   backoff?: (attempt: number) => number
   now?: () => number
   setTimer?: (fn: () => void, ms: number) => unknown
@@ -196,7 +204,7 @@ export class TunnelClient {
     try { sock = this.d.connect(this.wsUrl(), headers) } catch { return this.afterFailure(headers, replacing, false) }
     conn.socket = sock
     this.conns.add(conn)
-    sock.onopen = () => { opened = true; sock.send(JSON.stringify(hello(this.d.agent, CAPS))) }
+    sock.onopen = () => { opened = true; sock.send(JSON.stringify(hello(this.d.agent, CAPS, this.d.runnerCert?.()))) }
     sock.onmessage = (data) => { if (typeof data === 'string') void this.onFrame(conn, data, replacing); else this.teardown(conn, CLOSE.protocolError, 'binary frame', false) }
     sock.onerror = () => {}
     sock.onclose = (code, reason) => { void this.onClosed(conn, opened, code, reason, headers, replacing) }
@@ -344,13 +352,24 @@ export class TunnelClient {
   capacityChanged(): void { if (this.current) void this.sendCapacity(this.current, false) }
 
   // ── channels ────────────────────────────────────────────────────────────────────────────────
-  private async onOpen(conn: Conn, f: { ch: string; from: { viewerId: string; userId: string }; hs: Record<string, unknown> }): Promise<void> {
+  private async onOpen(conn: Conn, f: { ch: string; from: { viewerId: string; userId: string }; hs: Record<string, unknown>; admit?: Admit }): Promise<void> {
     if (conn.chans.has(f.ch) || conn.drained) return void this.put(conn, refuse(f.ch, 'busy'))
-    let r
+    // Only the owner's own viewers are ever admitted; anybody else's (or a viewer with no `admit`) is judged by the store as it is: refused.
+    let undo: (() => Promise<void>) | null = null
+    if (this.d.admitViewer && f.admit && f.from.userId === this.d.ownerUserId) {
+      // The undo comes back WITH the write (read and written inside the store's own serial): it restores the earlier entry and its
+      // tombstone, so a refused admit can neither erase a revocation nor race another admit of the same viewer (L-11).
+      try {
+        const t = await this.d.admitViewer({ viewerId: f.from.viewerId, userId: f.from.userId, publicKey: f.admit.publicKey, label: f.admit.label })
+        undo = () => t.undo().catch(() => {})
+      } catch { return void this.put(conn, refuse(f.ch, 'not_approved')) }
+    }
+    let r: Awaited<ReturnType<typeof acceptHandshake>> | null = null
     try {
       r = await acceptHandshake({ backend: this.d.backend, identity: this.d.identity, viewers: this.d.viewers, ownerUserId: this.d.ownerUserId, replay: this.replay, now: this.now }, f.ch, f.from, f.hs)
-    } catch { return void this.put(conn, refuse(f.ch, 'not_approved')) }
-    if (!r.ok) return void this.put(conn, refuse(f.ch, r.refuse))
+    } catch { r = null }
+    // A well-formed `admit` whose key does not match the handshake's seal (or a handshake that cannot be read) must not stay in the store once the channel is refused.
+    if (!r?.ok) { await undo?.(); return void this.put(conn, refuse(f.ch, r ? r.refuse : 'not_approved')) }
     const label = this.d.label?.(r.viewerId) ?? r.viewerId
     const x: Chan = { ch: f.ch, channel: r.channel, box: null as unknown as Box, viewerId: r.viewerId, sent: 0, acked: 0, waiting: [], chain: Promise.resolve(), rx: Promise.resolve(), idle: null, dead: false, open: new Date(this.now()) }
     const send = (message: Record<string, unknown>) => this.enqueue(conn, x, message)
