@@ -5118,7 +5118,7 @@ try {
 // interface that comes up later — a VPN, a tailnet — joins within a minute). Never per request.
 startHostAllowlistRefresh()
 // PORT (47291) is always the api + mcp endpoint.
-Bun.serve<WSData>({ hostname: '0.0.0.0', port: PORT, idleTimeout: 60, maxRequestBodySize: LIMITS.ingestBodyBytes, websocket: _wsHandlers, fetch: handleCompressed })
+Bun.serve<WSData>({ hostname: process.env.AGENTISTICS_PROTO_BIND ?? '0.0.0.0', port: PORT, idleTimeout: 60, maxRequestBodySize: LIMITS.ingestBodyBytes, websocket: _wsHandlers, fetch: handleCompressed })
 startCheckinTimer()
 // Scheduled autonomous mode: at each window edge, tell the running sessions and refresh the browsers.
 void import('./away').then(async m => m.startAwayScheduleTimer(() => {
@@ -5129,7 +5129,7 @@ void import('./away').then(async m => m.startAwayScheduleTimer(() => {
 // Same handler → the SPA's same-origin `/api/*` calls resolve against 47292 and just work,
 // while 47291 stays the dedicated api + mcp port.
 if (SERVE_STATIC) {
-  Bun.serve<WSData>({ hostname: '0.0.0.0', port: WEB_PORT, idleTimeout: 60, maxRequestBodySize: LIMITS.ingestBodyBytes, websocket: _wsHandlers, fetch: handleCompressed })
+  Bun.serve<WSData>({ hostname: process.env.AGENTISTICS_PROTO_BIND ?? '0.0.0.0', port: WEB_PORT, idleTimeout: 60, maxRequestBodySize: LIMITS.ingestBodyBytes, websocket: _wsHandlers, fetch: handleCompressed })
 }
 // F2.0b — take back the structured sessions whose child outlived the previous server (a relay held
 // it). This process owns them; the fleet's first poll waits for the re-attach, so none reads `lost`.

@@ -8,6 +8,9 @@ import { bootReleased, useBootHold } from './lib/bootSplash'
 import { gated, hostRoutes, hostSettingsRoutes, routerProps } from './components/CloudSlotParts'
 
 const HomePage = lazy(() => import('./pages/HomePage'))
+// PROTOTYPE ONLY
+const ProtoVisao = lazy(() => import('./pages/proto/VisaoProto'))
+const ProtoInicio = lazy(() => import('./pages/proto/InicioProto'))
 const UsageNowPage = lazy(() => import('./pages/usage/UsageNowPage'))
 const UsagePlanPage = lazy(() => import('./pages/usage/UsagePlanPage'))
 const UsageLimitsPage = lazy(() => import('./pages/usage/UsageLimitsPage'))
@@ -76,6 +79,9 @@ export default function AppRouter() {
         {/* `routerProps`/`gated`/`hostRoutes`: an optional host slot's reads (lib/cloudSlot.ts); empty locally. */}
         <Route element={gated(<AppLayout />)}>
           <Route index element={<Suspense fallback={<PageFallback />}><HomePage /></Suspense>} />
+          <Route path="proto/visao/:option" element={<Suspense fallback={<PageFallback />}><ProtoVisao /></Suspense>} />
+          <Route path="proto/inicio" element={<Suspense fallback={<PageFallback />}><ProtoInicio /></Suspense>} />
+          <Route path="proto/inicio/:option" element={<Suspense fallback={<PageFallback />}><ProtoInicio /></Suspense>} />
           <Route path="usage" element={<Suspense fallback={<PageFallback />}><UsageNowPage /></Suspense>} />
           <Route path="usage/plan" element={<Suspense fallback={<PageFallback />}><UsagePlanPage /></Suspense>} />
           <Route path="usage/limits" element={<Suspense fallback={<PageFallback />}><UsageLimitsPage /></Suspense>} />

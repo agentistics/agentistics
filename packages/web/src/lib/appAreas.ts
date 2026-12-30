@@ -17,7 +17,7 @@ export type HostAreaId = `x-${string}`
 export type AreaId = 'sessions' | 'tasks' | 'usage' | 'metrics' | 'repositories' | 'vault' | 'settings' | HostAreaId
 
 /** lucide-react icon names; the components map them, so this module stays React-free. `building` is for a host area. */
-export type AreaIcon = 'terminal' | 'clipboard' | 'gauge' | 'chart' | 'git' | 'lock' | 'settings' | 'building'
+export type AreaIcon = 'terminal' | 'clipboard' | 'gauge' | 'chart' | 'git' | 'lock' | 'settings' | 'building' | 'home'
 
 export interface AreaPage {
   id: string
@@ -45,8 +45,10 @@ export interface Area {
 }
 
 const BASE_AREAS: readonly Area[] = [
+  // PROTOTYPE ONLY: where the proposed Home would live. Only in the running app: the approved order and its tests stay as they are.
+  ...(import.meta.env?.MODE ? [{ id: 'x-inicio', icon: 'home', labelPt: 'Início', labelEn: 'Home', root: '/proto/inicio', pages: [] } as const] : []),
   { id: 'metrics', icon: 'chart', labelPt: 'Métricas', labelEn: 'Metrics', pages: [
-    { id: 'overview', path: '/', labelPt: 'Visão geral', labelEn: 'Overview' },
+    { id: 'overview', path: '/', ...(import.meta.env?.MODE ? { also: ['/proto/visao'] } : {}), labelPt: 'Visão geral', labelEn: 'Overview' },
     { id: 'costs', path: '/costs', labelPt: 'Custos', labelEn: 'Costs' },
     { id: 'top', path: '/top', labelPt: 'Top de uso', labelEn: 'Top usage' },
     { id: 'compare', path: '/compare', labelPt: 'Comparar', labelEn: 'Compare' },
@@ -112,7 +114,9 @@ onCloudSlotFill(() => { areas.splice(0, areas.length, ...composeAreas(BASE_AREAS
 export const APP_AREAS: readonly Area[] = areas
 
 /** Routes that are deliberately in no area: redirects, the footer's settings, export. */
-export const UNLISTED_ROUTES: readonly string[] = ['projects', 'hardware', 'export', 'x/:surfaceId']
+export const UNLISTED_ROUTES: readonly string[] = ['projects', 'hardware', 'export', 'x/:surfaceId',
+  // PROTOTYPE ONLY
+  'proto/visao/:option', 'proto/inicio', 'proto/inicio/:option']
 
 function under(pathname: string, prefix: string): boolean {
   if (prefix === '/') return pathname === '/'
