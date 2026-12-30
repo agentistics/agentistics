@@ -7,6 +7,7 @@ import { readPreferences } from './preferences'
 import { readBackupPrefs } from './cli-backup'
 import { routeCapability } from './capability-guard'
 import { RUN_INTENT_TEXT } from './cloud/run-intent'
+import type { CallerVerdict } from './browser/browser-caller'
 
 const calls: { op: string; header: Record<string, unknown> }[] = []
 const opened: string[] = []
@@ -57,7 +58,7 @@ const deps = (): CloudRoutesDeps => ({
 })
 
 const HOST = '127.0.0.1:48000'
-function call(path: string, opts: { method?: string; body?: unknown; host?: string; peer?: string; headers?: Record<string, string> } = {}) {
+function call(path: string, opts: { method?: string; body?: unknown; host?: string; peer?: string; headers?: Record<string, string>; caller?: () => CallerVerdict | Promise<CallerVerdict> } = {}) {
   const host = opts.host ?? HOST
   const method = opts.method ?? (opts.body === undefined ? 'GET' : 'POST')
   const req = new Request(`http://${host}${path}`, {
@@ -67,7 +68,7 @@ function call(path: string, opts: { method?: string; body?: unknown; host?: stri
     },
     ...(method === 'POST' ? { body: JSON.stringify(opts.body ?? {}) } : {}),
   })
-  return handleCloudRoute(req, new URL(req.url), { cors: {}, peer: opts.peer ?? '127.0.0.1', origins: { allowlist: [], dev: false }, caller: () => ({ kind: 'person', via: 'process', pid: 1 }) }, deps())
+  return handleCloudRoute(req, new URL(req.url), { cors: {}, peer: opts.peer ?? '127.0.0.1', origins: { allowlist: [], dev: false }, caller: opts.caller ?? (() => ({ kind: 'person', via: 'process', pid: 1 })) }, deps())
 }
 
 test('local Run on creates only an encrypted Cloud intent, opens its link, and enforces the switch and provenance', async () => {
@@ -110,6 +111,78 @@ describe('/api/cloud/remote-sessions (D2)', () => {
     expect((await call('/api/cloud/remote-sessions', { body: { on: 'yes' } }))!.status).toBe(400)
     expect((await call('/api/cloud/remote-sessions', { body: { on: true } }))!.status).toBe(200)
     expect(remoteSessionsOn).toBe(true)
+  })
+})
+
+describe('who may write the local routes (A-1)', () => {
+  const ID = '00000000-0000-0000-0000-000000000000'
+  // Each body is one the route accepts from the person, so a missing guard shows as a 200 and a side effect.
+  const writes: [string, unknown][] = [
+    ['/api/cloud/remote-sessions', { on: true }],
+    ['/api/cloud/consent', { flow: 'metrics', on: true }],
+    ['/api/cloud/logout', {}],
+    ['/api/cloud/destination', { mode: 'off' }],
+    ['/api/cloud/run-intents', { machine: 'mac', harness: 'claude', projectId: '-home-p' }],
+    ['/api/cloud/login', {}],
+    [`/api/cloud/login/${ID}/code`, {}],
+    [`/api/cloud/login/${ID}/open`, {}],
+    [`/api/cloud/login/${ID}/cancel`, {}],
+    ['/api/cloud/manage/open', {}],
+    ['/api/cloud/words', {}],
+    ['/api/cloud/keys/recover', { words: 'a b c' }],
+    ['/api/cloud/confirm', {}],
+    ['/api/cloud/words/confirm', { handle: 'h', typed: ['a'] }],
+  ]
+  const session = (): CallerVerdict => ({ kind: 'session', pid: 1, managedId: 'x' })
+  const unread: (() => CallerVerdict | Promise<CallerVerdict>)[] = [
+    () => ({ kind: 'unknown', reason: 'pid-not-found' }),
+    () => { throw new Error('boom') },
+    () => Promise.reject(new Error('boom')),
+  ]
+
+  /** Nothing was asked of the service, switched, saved or opened. */
+  async function untouched(): Promise<void> {
+    expect({ calls, opened, confirmed, remoteSessionsOn, startedUrl }).toEqual({ calls: [], opened: [], confirmed: 0, remoteSessionsOn: false, startedUrl: '' })
+    expect(await readPreferences()).toEqual(before)
+  }
+  let before: Awaited<ReturnType<typeof readPreferences>>
+  beforeEach(async () => { remoteSessionsOn = false; await writeBackupToCloud('auto'); before = await readPreferences() })
+
+  for (const [path, body] of writes) {
+    test(`${path}: a session is refused and nothing happens`, async () => {
+      for (const lang of ['en', 'pt'] as const) {
+        uiLang = lang
+        const res = (await call(path, { body, caller: session }))!
+        const json = await res.json() as { code: string; error: string; sentence: string }
+        expect([res.status, json.code, json.error]).toEqual([403, 'session_cannot_write', 'session_cannot_write'])
+        expect(json.sentence).toStartWith(lang === 'pt' ? 'Uma sessão' : 'A session')
+      }
+      await untouched()
+    })
+
+    test(`${path}: a caller that cannot be identified is refused`, async () => {
+      for (const caller of unread) {
+        const res = (await call(path, { body, caller }))!
+        expect([res.status, (await res.json() as { code: string }).code]).toEqual([403, 'caller_unidentified'])
+      }
+      await untouched()
+    })
+
+    test(`${path}: the person passes`, async () => {
+      remoteSessionsOn = path === '/api/cloud/run-intents'
+      const res = (await call(path, { body }))!
+      // Past the guard: some routes answer 404 here (no code to use, no manage URL read yet).
+      expect(res.status).not.toBe(403)
+    })
+  }
+
+  test('reads are not asked', async () => {
+    let asked = 0
+    const caller = () => { asked++; return session() }
+    for (const path of ['/api/cloud/status', '/api/cloud/remote-sessions', `/api/cloud/login/${ID}`]) {
+      expect((await call(path, { caller }))!.status).toBe(200)
+    }
+    expect(asked).toBe(0)
   })
 })
 

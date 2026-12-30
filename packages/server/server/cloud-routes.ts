@@ -39,7 +39,7 @@ export interface CloudRouteEnv {
   cors: Record<string, string>
   peer: string | null
   origins: { allowlist: string[]; dev: boolean }
-  /** Who is on the other end of THIS request's socket (`identifyCaller`); read only for proxied writes. */
+  /** Who is on the other end of THIS request's socket (`identifyCaller`); read for every write. */
   caller: () => CallerVerdict | Promise<CallerVerdict>
 }
 
@@ -235,6 +235,20 @@ const REMOTE_ONLY = (lang: 'pt' | 'en'): Reply => ({
 })
 
 /**
+ * A-1: the 403 for a write that is not the person's (`proxyCallerRefusal`), or null to go on. A failed
+ * identification is a missing verdict, so it refuses too.
+ */
+async function refuseNonPerson(req: Request, env: CloudRouteEnv, deps: CloudRoutesDeps, headers: Record<string, string>): Promise<Response | null> {
+  let verdict: CallerVerdict | null = null
+  try { verdict = await env.caller() } catch { /* fail closed below */ }
+  const refusal = proxyCallerRefusal(verdict, deps.lang())
+  if (!refusal) return null
+  await req.body?.cancel().catch(() => {})
+  // `error` beside `code`: the Cloud app's pages read a refusal's code from `error`.
+  return new Response(JSON.stringify({ ok: false, error: refusal.code, ...refusal }), { status: 403, headers })
+}
+
+/**
  * One call the web app asks the Cloud for as the machine's owner. The checks, in order, stop at the first
  * "no" (the capability and the CSRF rules ran before this): path, method, the engine's list, who is calling
  * (writes), body, rate, and then the service, which is the only one holding a token.
@@ -256,14 +270,8 @@ async function proxyCall(req: Request, url: URL, env: CloudRouteEnv, deps: Cloud
   // A-1: every write this list lets through changes remote state (the runner's sessions, the person's
   // preferences, the organisation), so all of them are the person's. Reads are not asked.
   if (req.method !== 'GET') {
-    let verdict: CallerVerdict | null = null
-    try { verdict = await env.caller() } catch { /* fail closed below */ }
-    const refusal = proxyCallerRefusal(verdict, deps.lang())
-    if (refusal) {
-      await req.body?.cancel().catch(() => {})
-      // `error` beside `code`: the Cloud app's pages read a refusal's code from `error`.
-      return new Response(JSON.stringify({ ok: false, error: refusal.code, ...refusal }), { status: 403, headers: json })
-    }
+    const refused = await refuseNonPerson(req, env, deps, json)
+    if (refused) return refused
   }
 
   let body: Uint8Array | undefined
@@ -313,6 +321,11 @@ export async function handleCloudRoute(req: Request, url: URL, env: CloudRouteEn
     return send({ ok: false, code: allowed.code }, 403)
   }
   if (path.startsWith(`${PROXY_PREFIX}/`) || path === PROXY_PREFIX) return proxyCall(req, url, env, deps)
+  // A-1: the local writes are the person's too. Asked here, once, so a new route is covered without saying so.
+  if (req.method !== 'GET') {
+    const refused = await refuseNonPerson(req, env, deps, headers)
+    if (refused) return refused
+  }
   const here = deps.loopback(req, env.peer, { requireOrigin: req.method !== 'GET' })
   const body = async (): Promise<Record<string, unknown>> => {
     const r = await readJsonLimited<Record<string, unknown>>(req, 4096)
