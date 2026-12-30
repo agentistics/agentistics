@@ -16,6 +16,7 @@ let posts: { url: string; body: unknown }[] = []
 let nayAnswer: unknown
 let nayStatus = 200
 let actAnswer: unknown
+let fleetStatus = 200
 let sessions: unknown[] = []
 const realFetch = globalThis.fetch
 
@@ -37,7 +38,7 @@ beforeAll(async () => {
       : url.startsWith('/api/tasks/deliveries') ? { deliveries: [{ at: new Date().toISOString(), title: 'a', task: 't' }] }
         : url.startsWith('/api/fleet/new') ? { harnesses: [], projects: [] }
           : url.startsWith('/api/fleet') ? { sessions, rows: sessions, attention: 0, tasks: [], finishedTasks: [] } : {}
-    return new Response(JSON.stringify(body), { status: url.startsWith('/api/fleet/nay') ? nayStatus : 200, headers: { 'Content-Type': 'application/json' } })
+    return new Response(JSON.stringify(body), { status: url.startsWith('/api/fleet/nay') ? nayStatus : url.startsWith('/api/fleet?') ? fleetStatus : 200, headers: { 'Content-Type': 'application/json' } })
   }) as typeof fetch
   ;(globalThis as { EventSource?: unknown }).EventSource ??= class { addEventListener() {} removeEventListener() {} close() {} }
   createRoot = (await import('react-dom/client')).createRoot
@@ -46,7 +47,7 @@ beforeAll(async () => {
   nudgeFleet = (await import('../lib/fleet')).nudgeFleet
   store = (await import('../lib/appFlags')).homeScreenStore
 })
-beforeEach(() => { posts = []; nayAnswer = { ok: true, id: 'nay1', message: 'ok' }; nayStatus = 200; actAnswer = { ok: true, message: 'ok' }; sessions = []; store.set(true) })
+beforeEach(() => { posts = []; nayAnswer = { ok: true, id: 'nay1', message: 'ok' }; nayStatus = 200; fleetStatus = 200; actAnswer = { ok: true, message: 'ok' }; sessions = []; store.set(true) })
 afterEach(async () => { await act(async () => root?.unmount()); root = undefined; document.body.innerHTML = ''; store.set(false) })
 afterAll(async () => { globalThis.fetch = realFetch; await GlobalRegistrator.unregister() })
 
@@ -62,7 +63,9 @@ async function render(lang: 'pt' | 'en' = 'pt') {
       <Route path="home" element={<StartPage />} /><Route path="*" element={null} />
     </Route></Routes></MemoryRouter>,
   ))
-  await act(async () => { await new Promise(r => setTimeout(r, 30)) })
+  // The fleet snapshot is shared by the whole page and outlives a test AND a test file (one that was
+  // refused leaves "sessions cannot be read" behind): every screen here starts from a fresh read.
+  await act(async () => { nudgeFleet(); await new Promise(r => setTimeout(r, 300)) })
   return host
 }
 const at = (h: HTMLElement) => h.querySelector('[data-at]')!.textContent
@@ -81,6 +84,15 @@ test('switch off: /home goes back to the Overview and nothing of Home is drawn',
   const h = await render()
   expect(at(h)).toBe('/')
   expect(h.querySelector('[data-home]')).toBeNull()
+})
+
+// Runs before the ones that start a session: they must not inherit this refusal.
+test('where sessions cannot be read, that is said and starting one is not offered', async () => {
+  fleetStatus = 403
+  const h = await render()
+  expect(h.textContent).toContain('As sessões não podem ser lidas neste acesso.')
+  await type(h, 'corrija o login')
+  expect(optionKinds(h)).toEqual(['ask'])
 })
 
 test('a question goes to Nay as the first message of a conversation, and opens it', async () => {
@@ -130,8 +142,6 @@ test('sessions: the open question is answerable here, a row opens its session, a
     fleetRow('e1', 'De ontem', 'exited', { endedAt: Date.now() - 1000 }),
   ]
   const h = await render()
-  // The fleet snapshot is shared by the whole page and outlives a test: ask for it again.
-  await act(async () => { nudgeFleet(); await new Promise(r => setTimeout(r, 300)) })
   expect(h.textContent).toContain('2 sessões esperam você e 1 agente está trabalhando.')
   expect(h.textContent).toContain('Sim')
   expect(h.querySelector('button[aria-label="Reabrir"]')).not.toBeNull()
@@ -141,8 +151,6 @@ test('sessions: the open question is answerable here, a row opens its session, a
   expect(at(h)).toBe('/sessions/w1')
 })
 
-/** The fleet snapshot is shared by the whole page and outlives a test: ask for it again. */
-const refleet = () => act(async () => { nudgeFleet(); await new Promise(r => setTimeout(r, 300)) })
 const click = (el: Element | null | undefined) => act(async () => { (el as HTMLElement).click(); await new Promise(r => setTimeout(r, 20)) })
 const button = (h: HTMLElement, label: RegExp) => Array.from(h.querySelectorAll('button')).find(b => label.test(b.textContent ?? ''))
 const acts = () => posts.filter(p => p.url.startsWith('/api/fleet/act')).map(p => p.body)
@@ -150,7 +158,6 @@ const acts = () => posts.filter(p => p.url.startsWith('/api/fleet/act')).map(p =
 test('picking an option of the open question sends that number to that session', async () => {
   sessions = [fleetRow('q2', 'Relatorio', 'waiting-approval', { approvalLines: ['Continuar?', '1. Sim', '2. Nao'], dialogOptions: [{ number: 1, label: 'Sim' }, { number: 2, label: 'Nao' }], canChoose: true })]
   const h = await render()
-  await refleet()
   await click(button(h, /Nao/))
   expect(acts()).toEqual([{ id: 'q2', action: 'approve', choice: 2 }])
   expect(at(h)).toBe('/home')
@@ -159,7 +166,6 @@ test('picking an option of the open question sends that number to that session',
 test('Reopen asks for that conversation and follows the NEW session; a refusal is said and stays', async () => {
   sessions = [fleetRow('e2', 'De ontem', 'exited', { endedAt: Date.now() - 1000 })]
   const h = await render()
-  await refleet()
   actAnswer = { ok: false, message: 'Sem memoria agora.' }
   await click(h.querySelector('button[aria-label="Reabrir"]'))
   expect(h.querySelector('[role=alert]')?.textContent).toBe('Sem memoria agora.')
@@ -175,7 +181,6 @@ test('writing an own answer opens the chat carrying the option AND the ticks alr
   const dialogOptions = [{ number: 1, label: 'Azul', checked: false }, { number: 2, label: 'Verde', checked: false }, { number: 3, label: 'Escrever', checked: false, freeText: true }]
   sessions = [fleetRow('m1', 'Cores da loja', 'waiting-approval', { approvalLines, dialogOptions, dialogForm: { multi: true, together: true }, canChoose: true })]
   const h = await render()
-  await refleet()
   await click(button(h, /Verde/))
   await click(button(h, /Escrever/))
   expect(at(h)).toBe('/sessions/m1')
