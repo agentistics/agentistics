@@ -154,6 +154,8 @@ bun run build:assets    →  packages/server/server/embedded-dist.generated.ts
 bun build --compile     →  release/agentop                                 (self-contained binary)
 ```
 
+Every compile passes `--no-compile-autoload-dotenv --no-compile-autoload-bunfig`: without them a compiled binary loads `.env` and `bunfig.toml` (including `preload`) from whatever directory it is started in. `agentop` therefore takes its settings from the real environment, never from a file in the current folder; `packages/core/src/compileAutoload.lint.test.ts` fails a compile step that drops either flag.
+
 The binary embeds the full Bun runtime + all JS/TS code + frontend assets. No external dependencies needed — `agentop server` binds two ports with one shared request handler: the **web dashboard on 47292** (the URL you open) and the **api + mcp on 47291**. Because both ports run the same handler, the dashboard served from 47292 makes same-origin `/api/*` calls that resolve locally.
 
 In dev mode, the API runs on port 47291 and Vite serves the frontend with hot reload on port 47292 — the same web-on-92 / api-on-91 split.

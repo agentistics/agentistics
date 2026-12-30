@@ -77,7 +77,7 @@ RUN --mount=type=bind,from=engine,target=/app/.engine,rw \
       bun run build:assets; \
     fi; \
     mkdir -p release; \
-    bun build --compile --minify packages/server/bin/cli.ts --outfile release/agentop; \
+    bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --minify packages/server/bin/cli.ts --outfile release/agentop; \
     if [ -f .engine/package.json ]; then \
       bun packages/server/scripts/assert-official-engine.ts release/agentop --engine-dir .engine; \
     fi
