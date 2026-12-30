@@ -18,6 +18,7 @@ import { sessionAtCwd } from '../live-sessions'
 import { SPAWN_SPECS } from './spawn-spec'
 import { readRegistry } from './registry'
 import { refreshConversationContexts } from './conversation-context'
+import { redactSessionLabels } from '../pack-redact'
 
 /** One conversation, as the fleet screen needs it. */
 export interface Conversation {
@@ -128,7 +129,7 @@ function indexOf(pool: readonly Pick<Conversation, 'sessionId' | 'nativeId'>[]):
 const CACHE_TTL_MS = 30_000
 /** With a stamp, the cache follows the store; this is the safety net for a change nothing stamped. */
 const STAMPED_TTL_MS = 10 * 60_000
-let cache: { at: number; stamp: string | null; list: Conversation[] } | null = null
+let cache: { at: number; stamp: string | null; packs: unknown; list: Conversation[] } | null = null
 let storeReads = 0
 /** Test seam: how many times `loadConversations` re-read the whole store. */
 export function conversationStoreReads(): number { return storeReads }
@@ -204,7 +205,9 @@ export async function loadConversations(): Promise<Conversation[]> {
   const now = Date.now()
   // PERF.SERVIDOR-OCIOSO fase 3 (QA C2): re-read when the store CHANGED (the build stamps it), not every 30 s.
   const stamp = storeChangeStamp()
-  if (cache && now >= cache.at && (stamp !== null && cache.stamp === stamp
+  // Lazy: not every process that polls the fleet loads the engine slot.
+  const packs = (await import('../engine/load')).engine()?.packs
+  if (cache && cache.packs === packs && now >= cache.at && (stamp !== null && cache.stamp === stamp
     ? now - cache.at < STAMPED_TTL_MS
     : stamp === null && cache.stamp === null && now - cache.at < CACHE_TTL_MS)) {
     return refreshConversationContexts(cache.list, await readRegistry())
@@ -212,14 +215,16 @@ export async function loadConversations(): Promise<Conversation[]> {
   storeReads++
   let list: Conversation[]
   try {
-    list = withoutHiddenNative({ sessions: [...(await loadConsolidated()).values()] }, nativeExperimentalOn()).sessions
+    const stored = withoutHiddenNative({ sessions: [...(await loadConsolidated()).values()] }, nativeExperimentalOn()).sessions
+    // A title or an opening prompt reaches the fleet rows and their search hint: pack text is taken out here.
+    list = redactSessionLabels(stored, packs)
       .map(toConversation)
       .filter(c => c.sessionId && c.cwd)
       .sort((a, b) => b.lastActivityMs - a.lastActivityMs)
   } catch {
     list = []
   }
-  cache = { at: now, stamp, list }
+  cache = { at: now, stamp, packs, list }
   return refreshConversationContexts(list, await readRegistry())
 }
 

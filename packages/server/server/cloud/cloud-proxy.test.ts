@@ -14,7 +14,9 @@ import { routeCapability } from '../capability-guard'
 import { handleCloudRoute, type CloudRoutesDeps } from '../cloud-routes'
 import { accessTokenHash } from './dpop'
 import { loadOrCreateIdentity, removeCredential, saveCredential, type SealedStore } from './identity'
-import { createRateLimit, MAX_DOWNLOAD_BYTES, MAX_RESPONSE_BYTES } from './proxy'
+import { createRateLimit, proxyCallerRefusal, socketCaller, MAX_DOWNLOAD_BYTES, MAX_RESPONSE_BYTES } from './proxy'
+import { classifyCaller, type CallerVerdict, type ProcLink } from '../browser/browser-caller'
+import { identifyCaller } from '../browser/browser-caller-proc'
 import { createProxyForwarder, type ProxyForwarder } from './proxy-forward'
 
 const CLOUD = 'https://cloud.example.test'
@@ -153,7 +155,18 @@ async function rig(opts: {
 }
 
 const HOST = '127.0.0.1:48001'
-interface Call { method?: string; body?: string; headers?: Record<string, string>; origin?: boolean }
+interface Call { method?: string; body?: string; headers?: Record<string, string>; origin?: boolean; caller?: () => CallerVerdict | Promise<CallerVerdict> }
+
+const PERSON: CallerVerdict = { kind: 'person', via: 'process', pid: 500 }
+
+/** `classifyCaller` over a fake /proc: a local process (chain nearest first) holding the other end of the socket. */
+function verdictOf(chain: ProcLink[]): CallerVerdict {
+  return classifyCaller({
+    peer: { address: '127.0.0.1', port: 51000 }, serverPorts: [48001], localAddresses: [], ourUid: 1000, serverPid: 1,
+    sockets: () => [{ localAddr: '127.0.0.1', localPort: 51000, remAddr: '127.0.0.1', remPort: 48001, uid: 1000, inode: 7 }],
+    pidOfInode: () => chain[0]!.pid, ancestry: () => chain, sessionPids: new Set(), wsl: false, sessionInterop: () => false,
+  })
+}
 
 async function call(r: Rig, path: string, c: Call = {}): Promise<{ status: number; headers: Headers; bytes: Uint8Array; json: any }> {
   const method = c.method ?? 'GET'
@@ -167,7 +180,7 @@ async function call(r: Rig, path: string, c: Call = {}): Promise<{ status: numbe
     },
     ...(c.body !== undefined ? { body: c.body } : {}),
   })
-  const res = await handleCloudRoute(req, new URL(req.url), { cors: {}, peer: '127.0.0.1', origins: { allowlist: [], dev: false } }, r.deps)
+  const res = await handleCloudRoute(req, new URL(req.url), { cors: {}, peer: '127.0.0.1', origins: { allowlist: [], dev: false }, caller: c.caller ?? (() => PERSON) }, r.deps)
   const bytes = new Uint8Array(await res!.arrayBuffer())
   let json: any = null
   try { json = JSON.parse(new TextDecoder().decode(bytes)) } catch { /* not JSON */ }
@@ -175,6 +188,121 @@ async function call(r: Rig, path: string, c: Call = {}): Promise<{ status: numbe
 }
 
 const P = '/api/cloud/proxy'
+
+describe('who may write (A-1)', () => {
+  // A forged `Origin` passes the CSRF rules (that is the finding): only the socket tells a session apart.
+  const forged = { origin: `http://${HOST}`, 'sec-fetch-site': 'same-origin' }
+  const session = () => verdictOf([{ pid: 900, managedId: null, interop: false }, { pid: 800, managedId: 'abc123', interop: false }])
+  const writes: [string, string][] = [
+    ['POST', '/v1/runner/sessions'], ['DELETE', '/v1/runner/sessions/s1'], ['POST', '/v1/runner/sessions/s1/resume'],
+    ['PUT', '/v1/me/prefs'], ['PATCH', '/v1/org/settings'],
+  ]
+
+  test('a process of a session is refused on every write, and nothing reaches the Cloud', async () => {
+    const r = await rig()
+    for (const [method, path] of writes) {
+      const res = await call(r, `${P}${path}`, { method, headers: forged, caller: session, ...(method === 'DELETE' ? {} : { body: '{}' }) })
+      expect([method, path, res.status, res.json.code, res.json.error]).toEqual([method, path, 403, 'session_cannot_write', 'session_cannot_write'])
+      expect(res.json.sentence).toContain('session')
+    }
+    expect(r.cloud.proxied).toEqual([])
+    expect(r.cloud.personTokens).toEqual([])
+  })
+
+  test("the person's request passes", async () => {
+    const r = await rig()
+    const caller = () => verdictOf([{ pid: 700, managedId: null, interop: false }, { pid: 600, managedId: null, interop: false }])
+    expect(caller().kind).toBe('person')
+    const res = await call(r, `${P}/v1/runner/sessions`, { method: 'POST', body: '{}', caller })
+    expect(res.status).toBe(200)
+    expect(r.cloud.proxied).toHaveLength(1)
+  })
+
+  test('a session still reads, and a read never asks who is calling', async () => {
+    const r = await rig()
+    let asked = 0
+    const res = await call(r, `${P}/v1/runner/sessions`, { caller: () => { asked++; return session() } })
+    expect(res.status).toBe(200)
+    expect(asked).toBe(0)
+  })
+
+  test('a failed identification refuses the write', async () => {
+    const r = await rig()
+    const failing: (() => CallerVerdict | Promise<CallerVerdict>)[] = [
+      () => { throw new Error('proc gone') },
+      async () => { throw new Error('proc gone') },
+      () => ({ kind: 'unknown', reason: 'socket-not-found' }),
+      () => ({ kind: 'unknown', reason: 'wsl-relay-ambiguous' }),
+    ]
+    for (const caller of failing) {
+      const res = await call(r, `${P}/v1/runner/sessions`, { method: 'POST', body: '{}', caller })
+      expect([res.status, res.json.code]).toEqual([403, 'caller_unidentified'])
+    }
+    expect(r.cloud.proxied).toEqual([])
+  })
+
+  test('where there is no /proc the person keeps writing; on Linux an unreadable one refuses', () => {
+    const none: CallerVerdict = { kind: 'unknown', reason: 'no-proc' }
+    expect(proxyCallerRefusal(none, 'en', 'darwin')).toBeNull()
+    expect(proxyCallerRefusal(none, 'en', 'win32')).toBeNull()
+    expect(proxyCallerRefusal(none, 'en', 'linux')?.code).toBe('caller_unidentified')
+    expect(proxyCallerRefusal({ kind: 'session', pid: 1, managedId: 'x' }, 'pt', 'darwin')?.sentence).toStartWith('Uma sessão')
+    // Only `no-proc` passes: every other doubt refuses on every platform.
+    for (const reason of ['no-peer', 'socket-not-found', 'ambiguous-socket', 'pid-not-found', 'tree-unreadable', 'foreign-uid', 'wsl-relay-ambiguous'] as const) {
+      for (const platform of ['linux', 'darwin', 'win32'] as const) {
+        expect([reason, platform, proxyCallerRefusal({ kind: 'unknown', reason }, 'en', platform)?.code]).toEqual([reason, platform, 'caller_unidentified'])
+      }
+    }
+  })
+
+  test('a Windows program in a session: the sentence says what is in the way and what to do', () => {
+    const v: CallerVerdict = { kind: 'unknown', reason: 'wsl-relay-ambiguous' }
+    expect(proxyCallerRefusal(v, 'en', 'linux')?.sentence).toContain('Wait for the program to finish')
+    expect(proxyCallerRefusal(v, 'pt', 'linux')?.sentence).toContain('Espere o programa terminar')
+  })
+
+  test.skipIf(process.platform !== 'linux')('live: a child process carrying a session id, forging Origin, is refused', async () => {
+    const r = await rig()
+    let verdict: CallerVerdict | undefined
+    const server = Bun.serve({
+      hostname: '127.0.0.1', port: 0,
+      async fetch(req, srv) {
+        const ip = srv.requestIP(req)!
+        const res = await handleCloudRoute(req, new URL(req.url), {
+          cors: {}, peer: ip.address, origins: { allowlist: [], dev: false },
+          caller: () => (verdict = socketCaller(ip, [srv.port!], () => [], identifyCaller)()),
+        }, r.deps)
+        return res!
+      },
+    })
+    try {
+      const script = `const r = await fetch('http://127.0.0.1:${server.port}${P}/v1/runner/sessions', { method: 'POST', headers: { origin: 'http://127.0.0.1:${server.port}', 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' }, body: '{}' }); console.log(r.status, (await r.json()).code)`
+      const child = Bun.spawn([process.execPath, '-e', script], { env: { ...process.env, AGENTOP_MANAGED_ID: 'qa-live' }, stdout: 'pipe' })
+      expect((await new Response(child.stdout).text()).trim()).toBe('403 session_cannot_write')
+      expect(verdict).toMatchObject({ kind: 'session', managedId: 'qa-live' })
+      expect(r.cloud.proxied).toEqual([])
+    } finally { server.stop(true) }
+  })
+
+  test('the reader is handed the socket, both server ports and the pids of the known sessions', async () => {
+    const seen: unknown[] = []
+    const caller = socketCaller(
+      { address: '127.0.0.1', port: 51000 }, [47291, 47292],
+      () => [{ pid: 11 }, {}, { pid: '12' }, { pid: 13 }],
+      (input) => { seen.push(input); return PERSON },
+    )
+    expect(await caller()).toEqual(PERSON)
+    expect(seen).toEqual([{ peer: { address: '127.0.0.1', port: 51000 }, serverPorts: [47291, 47292], sessionPids: new Set([11, 13]) }])
+  })
+
+  // The server cannot be booted with a proxy here (no engine → 404 before the caller is read): its two lines are read.
+  test('the server hands the route that reader, on both ports, with the hub sessions', async () => {
+    const source = await Bun.file(join(import.meta.dir, '../index.ts')).text()
+    const block = source.slice(source.indexOf("startsWith('/api/cloud/')"), source.indexOf('await cloudRouteDeps()'))
+    expect(block).toContain('const caller = socketCaller(ip, [PORT, WEB_PORT], () => processSessionHub()?.last()?.sessions ?? [], identifyCaller)\n')
+    expect(block).toContain('dev: !SERVE_STATIC }, caller }, ')
+  })
+})
 
 describe('the route', () => {
   test('is host power in the capability table', () => {

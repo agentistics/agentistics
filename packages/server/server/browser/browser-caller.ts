@@ -161,7 +161,9 @@ export function classifyCaller(i: CallerInput): CallerVerdict {
   if (sock.uid !== i.ourUid) {
     // The WSL localhost relay is root's; it carries whatever Windows connects — the person's browser,
     // or a session's `curl.exe`. Only the first is acceptable, and only provably.
-    if (i.wsl && sock.uid === 0) return i.sessionInterop() ? { kind: 'unknown', reason: 'wsl-relay-ambiguous' } : { kind: 'person', via: 'wsl-relay' }
+    // Inode 0 is no relay: a client that sent and left without waiting keeps an orphaned socket that the
+    // kernel prints as uid 0, inode 0 — read as the relay, a session's `curl -m` passed as the person.
+    if (i.wsl && sock.uid === 0 && sock.inode !== 0) return i.sessionInterop() ? { kind: 'unknown', reason: 'wsl-relay-ambiguous' } : { kind: 'person', via: 'wsl-relay' }
     return { kind: 'unknown', reason: 'foreign-uid' }
   }
 

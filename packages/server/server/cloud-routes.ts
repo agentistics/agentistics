@@ -19,9 +19,10 @@
  */
 import { readJsonLimited } from './limits'
 import {
-  isProxyMethod, proxyPath, proxyResponseHeaders, MAX_PROXY_QUERY, MAX_REQUEST_BYTES, PROXY_PREFIX,
+  isProxyMethod, proxyPath, proxyResponseHeaders, proxyCallerRefusal, MAX_PROXY_QUERY, MAX_REQUEST_BYTES, PROXY_PREFIX,
   type ProxyRequest, type ProxyResult,
 } from './cloud/proxy'
+import type { CallerVerdict } from './browser/browser-caller'
 import { CLOUD_CAPABILITY, cloudOffers, readCloudCapabilities } from '@agentistics/core'
 import { resolveAccountUrl } from './cloud/url'
 import { readToCloud, type ToCloud } from './cloud/backup-mode'
@@ -38,6 +39,8 @@ export interface CloudRouteEnv {
   cors: Record<string, string>
   peer: string | null
   origins: { allowlist: string[]; dev: boolean }
+  /** Who is on the other end of THIS request's socket (`identifyCaller`); read only for proxied writes. */
+  caller: () => CallerVerdict | Promise<CallerVerdict>
 }
 
 export interface CloudStatusJson {
@@ -233,8 +236,8 @@ const REMOTE_ONLY = (lang: 'pt' | 'en'): Reply => ({
 
 /**
  * One call the web app asks the Cloud for as the machine's owner. The checks, in order, stop at the first
- * "no" (the capability and the CSRF rules ran before this): path, method, the engine's list, body, rate, and
- * then the service, which is the only one holding a token.
+ * "no" (the capability and the CSRF rules ran before this): path, method, the engine's list, who is calling
+ * (writes), body, rate, and then the service, which is the only one holding a token.
  */
 async function proxyCall(req: Request, url: URL, env: CloudRouteEnv, deps: CloudRoutesDeps): Promise<Response> {
   const json = { ...env.cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }
@@ -249,6 +252,19 @@ async function proxyCall(req: Request, url: URL, env: CloudRouteEnv, deps: Cloud
   const proxy = deps.proxy
   const allowed = proxy ? await proxy.allows(req.method, path) : false
   if (!proxy || !allowed) return refuse('not_proxied', 404)
+
+  // A-1: every write this list lets through changes remote state (the runner's sessions, the person's
+  // preferences, the organisation), so all of them are the person's. Reads are not asked.
+  if (req.method !== 'GET') {
+    let verdict: CallerVerdict | null = null
+    try { verdict = await env.caller() } catch { /* fail closed below */ }
+    const refusal = proxyCallerRefusal(verdict, deps.lang())
+    if (refusal) {
+      await req.body?.cancel().catch(() => {})
+      // `error` beside `code`: the Cloud app's pages read a refusal's code from `error`.
+      return new Response(JSON.stringify({ ok: false, error: refusal.code, ...refusal }), { status: 403, headers: json })
+    }
+  }
 
   let body: Uint8Array | undefined
   const writes = req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH'

@@ -67,7 +67,7 @@ function call(path: string, opts: { method?: string; body?: unknown; host?: stri
     },
     ...(method === 'POST' ? { body: JSON.stringify(opts.body ?? {}) } : {}),
   })
-  return handleCloudRoute(req, new URL(req.url), { cors: {}, peer: opts.peer ?? '127.0.0.1', origins: { allowlist: [], dev: false } }, deps())
+  return handleCloudRoute(req, new URL(req.url), { cors: {}, peer: opts.peer ?? '127.0.0.1', origins: { allowlist: [], dev: false }, caller: () => ({ kind: 'person', via: 'process', pid: 1 }) }, deps())
 }
 
 test('local Run on creates only an encrypted Cloud intent, opens its link, and enforces the switch and provenance', async () => {

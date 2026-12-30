@@ -16,6 +16,7 @@ import { initialRegistry, isInitialSnapshot, markInitialSnapshot } from './boot-
 import { dedupeRepeatedPrompt } from './prompt-dedupe'
 import { opencodeDbPath, readOpencodeActivity } from './opencode-store'
 import { anyGrant, scrubDeep, scrubTerminalLine } from '../vault/grants'
+import { redactPackStrings, redactPackTurns } from '../pack-redact'
 import { canonicalOfTuiMode, outputMovedSince, withoutClocks, type ConversationLinkReason, type OutputReading, type HarnessId, type SessionMode } from '@agentistics/core'
 import { createLimiter } from '../utils'
 import { retainKeys } from '../prune-keys'
@@ -55,6 +56,11 @@ import { adapterActivity, planScreen, type AdapterStateFeed } from './adapter-st
 import { tailActivity, tailSkipsScreen, tailStateOf, type TailReading, type TailStateMemo } from './tail-state'
 import { linkDecision, liveLinks, moveAllowed } from './relink-policy'
 import { foreignConversations } from './row-conversation'
+
+/** The engine's pack check, imported lazily so this module does not pull the engine slot into every process that
+ *  polls the fleet. */
+const packChecker = async () => (await import('../engine/load')).engine()?.packs
+const withoutPackText = async (turns: ChatTurn[]): Promise<ChatTurn[]> => redactPackTurns(turns, await packChecker())
 
 /** Harnesses whose managed row is linked from the `sessionId` `scanProcesses` reports for its pane process
  *  (opencode — see the block in the poll that reads it). */
@@ -605,7 +611,7 @@ export function createSessionsPoller(o: {
       const readChatTail = async (r: (typeof reconciled)[number]): Promise<readonly ChatTurn[]> => {
         const fed = adapter?.tail(r.id)
         if (fed && fed.length > 0) {
-          chatTails.set(r.id, anyGrant() ? await scrubDeep(r.id, fed) : fed)
+          chatTails.set(r.id, await withoutPackText(anyGrant() ? await scrubDeep(r.id, fed) : fed))
           return fed
         }
         const cwd = r.managed?.cwd
@@ -630,7 +636,7 @@ export function createSessionsPoller(o: {
               ? kept.turns
               : presentChatTurns(await transcript.readRecent(path, TAIL_CHAT_TURNS, { sessionEnded: ended }).catch(() => [] as ChatTurn[]))
             if (st && turns !== kept?.turns) chatTailMemo.set(r.id, { path, size: st.size, mtimeMs: st.mtimeMs, ended, turns })
-            if (turns.length > 0) chatTails.set(r.id, anyGrant() ? await scrubDeep(r.id, turns) : turns)
+            if (turns.length > 0) chatTails.set(r.id, await withoutPackText(anyGrant() ? await scrubDeep(r.id, turns) : turns))
             return turns
           }
         }
@@ -1211,7 +1217,8 @@ export function createSessionsPoller(o: {
         const usage = o.backend.usageOf?.(r.id)
         if (usage && (usage.contextTokens !== undefined || usage.contextWindow !== undefined)) structuredUsage.set(r.id, usage)
         const title = o.backend.titleOf?.(r.id)
-        if (title) structuredTitles.set(r.id, title)
+        // A protocol's title is generated from the conversation.
+        if (title) structuredTitles.set(r.id, redactPackStrings(title, await packChecker()))
       }
 
       // OPENCODE.RESTO — an EXTERNAL opencode (a TUI opened by hand) states its activity from opencode.db: exact, so
