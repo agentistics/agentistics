@@ -42,4 +42,7 @@
 @media (max-width: 767px) {
   .env-radios button { min-height: 48px; }
   .env-install dl > div { grid-template-columns: 92px 1fr; }
+  /* The primary sits at the bottom, under the thumb, as in every stacked dialog footer. */
+  .env-actions { flex-direction: column-reverse; }
+  .env-actions > * { width: 100%; box-sizing: border-box; }
 }

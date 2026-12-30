@@ -59,7 +59,8 @@ export default function EnvironmentSettings() {
   }[st]
   const all = status.prefs.all
   const inherit = all === 'docker' ? 'Docker' : pt ? 'Isolamento padrão' : 'Default isolation'
-  const tab = all === 'docker' ? 'docker' : all === 'namespace' ? 'namespace' : 'inherit'
+  // Without a usable Docker nothing is chosen on screen: the control is dimmed with no segment lit.
+  const tab = !usable ? '' as const : all === 'docker' ? 'docker' : all === 'namespace' ? 'namespace' : 'inherit'
 
   return (
     <div>
@@ -78,7 +79,7 @@ export default function EnvironmentSettings() {
       <SectionHeader label={pt ? 'Usar Docker em' : 'Use Docker in'} />
       <PrefRow label={pt ? 'Padrão da máquina' : 'Machine default'} sub={usable ? (pt ? 'Um projeto abaixo ou uma sessão (no chip dela) pode mudar.' : 'A project below or a session (on its chip) can override.') : pt ? 'Disponível quando o Docker estiver rodando.' : 'Available once Docker is running.'}>
         <fieldset disabled={!usable || busy} style={{ border: 0, padding: 0, margin: 0, opacity: usable ? 1 : 0.5 }}>
-          <TabSelect write value={tab} wrap={mobile} buttonMinHeight={mobile ? 44 : undefined} onChange={v => { void choose(v, 'all') }} options={[
+          <TabSelect<EnvBackend | 'inherit' | ''> write value={tab} accent="var(--accent-amber)" wrap={mobile} buttonMinHeight={mobile ? 44 : undefined} onChange={v => { if (v) void choose(v, 'all') }} options={[
             { value: 'docker', label: pt ? 'Todas as sessões' : 'All sessions' }, { value: 'inherit', label: pt ? 'Projetos escolhidos' : 'Chosen projects' }, { value: 'namespace', label: pt ? 'Nenhuma' : 'None' },
           ]} />
         </fieldset>

@@ -171,17 +171,19 @@ function ScopeDialog({ session, status, lang, close }: { session?: string; statu
 }
 
 /** Mounted once (App): the dialog the card, the chip, the notice and Settings all open. */
-export function DockerDialogHost({ lang }: { lang: Lang }) {
+export function DockerDialogHost({ lang, pathname = '' }: { lang: Lang; pathname?: string }) {
+  // Settings → Environment IS the offer: a notice there would only cover the header and repeat the page.
+  const onPage = pathname === '/settings/environment'
   const d = useEnvDialog(), status = useEnvStatus(), offer = offerState(status)
   // The first time this machine's Docker is seen, the list’s offer also comes as a notice. It lives here, not in the card: on a phone
   // the open session has no list beside it.
   useEffect(() => {
-    if (offer !== 'running' || !status) return
+    if (offer !== 'running' || !status || onPage) return
     const key = 'agentistics-docker-found'
     try { if (localStorage.getItem(key) === status.offeredFor) return; localStorage.setItem(key, status.offeredFor) } catch { return }
     // The server keeps one row per code + meta: the Docker state in it lets a changed Docker be announced again.
     notifyEnv({ type: 'info', code: 'env.docker_found', meta: { docker: status.offeredFor } })
-  }, [offer, status?.offeredFor])
+  }, [offer, status?.offeredFor, onPage])
   if (!d) return null
   return d.kind === 'report' ? <ReportDialog cleanup={d.cleanup} lang={lang} /> : <AskDialog kind={d.kind} {...(d.session ? { session: d.session } : {})} lang={lang} />
 }
@@ -204,7 +206,7 @@ function AskDialog({ kind, session, lang }: { kind: 'scope' | 'install' | 'start
     <ConfirmModal open write={false} tone="default" noIcon mobileSheet maxWidth={620} title={pt ? 'Instalar o Docker' : 'Install Docker'} headerAction={<Experimental />}
       message={pt ? 'O agentistics não instala sozinho: mostramos o que instalar no seu sistema e quanto custa.' : 'agentistics does not install it by itself: we show what to install on your system and what it costs.'}
       confirmLabel="" cancelLabel="" onConfirm={() => {}} onCancel={close} footer={<></>}>
-      <InstallGuide status={status} lang={lang} actions={<><Button write onClick={() => { close(); void declineDocker(pt) }}>{pt ? 'Não quero Docker' : 'I don’t want Docker'}</Button><Button onClick={close}>{pt ? 'Fechar' : 'Close'}</Button></>} />
+      <InstallGuide status={status} lang={lang} actions={<><Button write onClick={() => { close(); void declineDocker(pt) }}>{pt ? 'Não quero Docker' : 'I don’t want Docker'}</Button></>} />
     </ConfirmModal>
   )
 }

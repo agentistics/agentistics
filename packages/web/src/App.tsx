@@ -58,6 +58,7 @@ import { ModelBreakdown } from './components/ModelBreakdown'
 import { ProjectsList } from './components/ProjectsList'
 import { FiltersBar } from './components/FiltersBar'
 import { NotificationToasts } from './components/NotificationToasts'
+import { OfflineStrip } from './components/OfflineStrip'
 import { VoiceRecoveryHost } from './components/VoiceRecoveryHost'
 import { VoiceStrip } from './components/chat/VoiceMessage'
 import { VaultUnlockHost } from './components/vault/VaultUnlockHost'
@@ -2914,18 +2915,7 @@ export default function AppLayout() {
       : `The server is not answering (${offline.kind === 'unreachable' ? 'unreachable' : offline.detail}). Showing what was already loaded; it comes back by itself when the server answers.`)
     : null
   const backfillNote = offlineText ? (
-    <div role="status" aria-live="polite" style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-      <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', lineHeight: 1.4, display: 'flex', alignItems: 'center', gap: 8 }}>
-        <span>{offlineText}</span>
-        <button onClick={refetch} style={{
-                minHeight: isMobile ? 44 : 28, padding: '2px 12px',
-                background: 'var(--anthropic-orange-dim)', border: '1px solid var(--anthropic-orange)60', borderRadius: 8,
-                color: 'var(--anthropic-orange)', cursor: 'pointer', fontFamily: 'inherit', fontSize: '0.75rem', fontWeight: 600,
-        }}>
-          {lang === 'pt' ? 'Tentar de novo' : 'Try again'}
-        </button>
-      </div>
-    </div>
+    <OfflineStrip text={offlineText} lang={lang} isMobile={isMobile} onRetry={refetch} />
   ) : null
   const retryImportModal = <ConfirmModal
     open={retryImportOpen}
@@ -4345,7 +4335,7 @@ export default function AppLayout() {
       <LivePipHost lang={lang === 'pt' ? 'pt' : 'en'} />
       <CheckinModalHost lang={lang === 'pt' ? 'pt' : 'en'} />
       <AwayDialogHost />
-      <DockerDialogHost lang={lang === 'pt' ? 'pt' : 'en'} />
+      <DockerDialogHost lang={lang === 'pt' ? 'pt' : 'en'} pathname={location.pathname} />
       <EngineSurfaceHost />
       <BrowserDrawer lang={lang === 'pt' ? 'pt' : 'en'} />
       {/* NAVEGADOR S11: the floating browsers (A1/B1) belong to the app, so they follow the person across pages. */}

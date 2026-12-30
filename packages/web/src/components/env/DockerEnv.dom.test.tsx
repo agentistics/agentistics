@@ -7,18 +7,21 @@ import type { CleanupView, EnvStatusView } from '../../lib/dockerEnv'
 
 let createRoot: typeof import('react-dom/client').createRoot
 let E: typeof import('./DockerEnv'), T: typeof import('./EnvToast'), L: typeof import('../../lib/dockerEnv')
+let Toasts: typeof import('../NotificationToasts').NotificationToasts, Strip: typeof import('../OfflineStrip').OfflineStrip
 let Settings: typeof import('../../pages/settings/EnvironmentSettings').default
 let router: typeof import('react-router-dom')
-const originalFetch = globalThis.fetch
+const originalFetch = globalThis.fetch, originalEventSource = globalThis.EventSource
 beforeAll(async () => {
   GlobalRegistrator.register({ width: 1280, height: 860 })
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  globalThis.EventSource = class { addEventListener() {} removeEventListener() {} close() {} } as never
   createRoot = (await import('react-dom/client')).createRoot
   L = await import('../../lib/dockerEnv'); E = await import('./DockerEnv'); T = await import('./EnvToast')
+  Toasts = (await import('../NotificationToasts')).NotificationToasts; Strip = (await import('../OfflineStrip')).OfflineStrip
   L.setEnvNotifier((await import('../../lib/notifications')).pushLocalNotification)
   router = await import('react-router-dom'); Settings = (await import('../../pages/settings/EnvironmentSettings')).default
 })
-afterAll(async () => { globalThis.fetch = originalFetch; await GlobalRegistrator.unregister() })
+afterAll(async () => { globalThis.fetch = originalFetch; globalThis.EventSource = originalEventSource; await GlobalRegistrator.unregister() })
 
 let host: HTMLDivElement, root: Root, status: EnvStatusView, posts: { url: string; body: any }[], cleanups: CleanupView[], refuse: string
 const base = (): EnvStatusView => ({
@@ -36,7 +39,7 @@ beforeEach(() => {
   localStorage.clear(); sessionStorage.clear(); L.__resetEnvForTest()
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
-    if (init?.method === 'POST') { posts.push({ url, body: JSON.parse(String(init.body)) }); return url === '/api/env/use' ? Response.json(refuse ? { ok: false, error: refuse } : { ok: true }) : Response.json([]) }
+    if (init?.method === 'POST') { posts.push({ url, body: JSON.parse(String(init.body)) }); return url === '/api/env/use' ? Response.json(refuse ? { ok: false, error: refuse } : { ok: true }) : Response.json([{ ...JSON.parse(String(init.body)), id: crypto.randomUUID(), ts: Date.now(), read: false }]) }
     if (url.startsWith('/api/env/status')) { const { session, ...machine } = status; return Response.json(url.includes('session=') ? { ...machine, session } : machine) }
     if (url.startsWith('/api/env/cleanups')) return Response.json({ ok: true, cleanups })
     return Response.json([])
@@ -96,6 +99,48 @@ describe('the offer', () => {
     await press('Agora não')
     expect(uses()).toEqual([{ backend: 'namespace', scope: 'all' }])
     expect(notices()).toEqual(['env.docker_declined'])
+  })
+  test('on Settings → Environment the page is the offer: no notice, and it still comes elsewhere', async () => {
+    await show(<E.DockerDialogHost lang="pt" pathname="/settings/environment" />)
+    expect(notices()).toEqual([])
+    await show(<E.DockerDialogHost lang="pt" pathname="/sessions/s1" />)
+    expect(notices()).toEqual(['env.docker_found'])
+  })
+  test('the "Docker found" toast leaves when the dialog opens', async () => {
+    const found = () => shown('[data-testid="notification-toast"]')
+    await show(<router.MemoryRouter><Toasts lang="pt" /></router.MemoryRouter>)
+    await act(async () => L.notifyEnv({ type: 'info', code: 'env.docker_found', meta: { docker: 'toast' } })); await settle()
+    expect(found()).toBe(true)
+    await act(async () => L.openEnvDialog({ kind: 'scope' })); await act(async () => { await new Promise(r => setTimeout(r, 400)) })
+    expect(found()).toBe(false)
+  })
+  test('stopped: the card opens "Iniciar o Docker" with the command, check again and close', async () => {
+    status.docker = { ...status.docker, running: false }
+    await show(all())
+    await press('Como iniciar')
+    const dialog = () => document.querySelector('[role="dialog"]')!
+    expect(dialog().textContent).toContain('Iniciar o Docker')
+    expect(dialog().querySelector('code')!.textContent).toBe('sudo service docker start')
+    expect(Array.from(dialog().querySelectorAll('button')).map(b => b.textContent)).toEqual(['Fechar', 'Verificar de novo'])
+    await press('Fechar')
+    expect(shown('[role="dialog"]')).toBe(false)
+  })
+  test('the install dialog has the official page and the refusal, no extra close; stacked, the page is last on screen', async () => {
+    status.docker = { present: false, running: false, version: null, kind: 'none', apiVersion: null }
+    await show(all())
+    await press('Instalar Docker')
+    const actions = Array.from(document.querySelectorAll('[role="dialog"] .env-actions > *')).map(e => e.textContent!.trim())
+    expect(actions).toEqual(['Abrir as instruções oficiais', 'Não quero Docker'])
+    const { readFileSync } = await import('node:fs')
+    expect(readFileSync(new URL('./DockerEnv.css', import.meta.url), 'utf8')).toMatch(/max-width: 767px[\s\S]*\.env-actions \{ flex-direction: column-reverse; \}/)
+  })
+  test('the retry button of the offline strip never breaks its words', async () => {
+    let asked = 0
+    await show(<Strip text="x" lang="pt" isMobile onRetry={() => { asked++ }} />)
+    const b = button('Tentar de novo')!
+    expect([b.style.whiteSpace, b.style.flexShrink]).toEqual(['nowrap', '0'])
+    await act(async () => b.click())
+    expect(asked).toBe(1)
   })
   test('a refused write is said and nothing closes', async () => {
     refuse = 'person_unproven'
@@ -210,6 +255,29 @@ describe('Settings → Environment', () => {
     const { readFileSync } = await import('node:fs'), at = (f: string) => readFileSync(new URL(`../../pages/settings/${f}`, import.meta.url), 'utf8')
     for (const f of ['EnvironmentSettings.tsx', 'HarnessesSettings.tsx']) expect([f, at(f).includes('<SettingsCard'), at(f).includes("padding: '14px 16px'")]).toEqual([f, true, false])
     expect([at('EnvironmentSettings.tsx').includes('<RecordCard'), host.textContent!.includes('~/app')]).toEqual([true, true])
+  })
+  test('Docker not usable: the machine default is dimmed with no segment lit, inheritance still names it', async () => {
+    const lit = () => Array.from(host.querySelectorAll<HTMLButtonElement>('fieldset button')).filter(b => b.style.fontWeight === '700').map(b => b.textContent)
+    for (const not of [
+      () => { status.docker = { ...status.docker, running: false } },
+      () => { status.docker = { present: false, running: false, version: null, kind: 'none', apiVersion: null } },
+      () => { status.platform = { os: 'macos', docker: 'unavailable' } },
+      () => { status.choice = { backend: 'namespace', source: 'all' }; status.prefs = { all: 'namespace' } },
+    ]) {
+      status = base(); not(); L.__resetEnvForTest()
+      await page()
+      expect([lit(), (host.querySelector('fieldset') as HTMLFieldSetElement).disabled]).toEqual([[], true])
+      await act(async () => root.unmount()); root = createRoot(host)
+    }
+    status = { ...base(), docker: { ...base().docker, running: false }, prefs: { all: 'docker' } }; L.__resetEnvForTest()
+    status.projects = [{ key: '/home/me/app', name: 'app' }, { key: '/home/me/cloud', name: 'cloud' }]
+    await page()
+    expect(host.textContent!.split('Herdar (Docker)')).toHaveLength(3)
+  })
+  test('the lit segment uses the token that passes AA in the light theme', async () => {
+    await page()
+    const on = Array.from(host.querySelectorAll<HTMLButtonElement>('fieldset button')).find(b => b.style.fontWeight === '700')!
+    expect([on.textContent, on.style.color]).toEqual(['Projetos escolhidos', 'var(--accent-amber)'])
   })
   test('declined: the date and a way back; stopped: the scope cannot be changed', async () => {
     status.choice = { backend: 'namespace', source: 'all' }; status.prefs = { all: 'namespace' }; status.chosenAt = '2026-11-25T12:00:00Z'
