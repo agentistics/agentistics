@@ -17,6 +17,8 @@
  */
 
 import { readFile, readdir, stat } from 'node:fs/promises'
+import { engine as loadedEngine } from '../engine/load'
+import { redactPackStrings, redactPackTurns } from '../pack-redact'
 import { HARNESS_CAPABILITIES, totalTokens, type HarnessId, type TokenBreakdown } from '@agentistics/core'
 import type { StartHost } from '../cli-start'
 import type { CliLang } from '../cli-lang'
@@ -241,7 +243,7 @@ export async function readSessionSubagents(
   // and so a tab can show its badge without having been opened.
   const counts = { agents: 0, forks: 0 }
   for (const k of kinds.values()) k === 'fork' ? counts.forks++ : counts.agents++
-  return { ok: true, supported: true, rows, total: chosen.total, hasMore: chosen.hasMore, counts }
+  return { ok: true, supported: true, rows: redactPackStrings(rows, loadedEngine()?.packs, lang), total: chosen.total, hasMore: chosen.hasMore, counts }
 }
 
 export type SubagentActivityPayload =
@@ -302,5 +304,5 @@ export async function readSubagentActivity(
       }
   }
   const outcomes = await readOutcomes(r.transcript)
-  return { ok: true, turns, status: subagentStatus(outcomes.get(agentId), r.live), older }
+  return { ok: true, turns: redactPackTurns(turns, loadedEngine()?.packs, lang), status: subagentStatus(outcomes.get(agentId), r.live), older }
 }

@@ -21,6 +21,8 @@ import { TAIL_BYTES, readTailBytes } from './transcript-window'
 import { conversationOfRow } from './row-conversation'
 import { findStepInTranscript, validStepRef, type StepDetail } from './step-detail'
 import { readFile } from 'node:fs/promises'
+import { engine as loadedEngine } from '../engine/load'
+import { redactPackStep } from '../pack-redact'
 
 export type StepResponse =
   | ({ ok: true } & StepDetail)
@@ -99,7 +101,7 @@ export async function readSessionStep(
     // multi-byte codepoint. Same rule `readChatTurns` applies to the same window.
     const text = tail.atStart ? tail.text : tail.text.slice(tail.text.indexOf('\n') + 1)
     const found = findStepInTranscript(text, ref)
-    if (found) return { ok: true, ...found }
+    if (found) return { ok: true, ...redactPackStep(found, loadedEngine()?.packs, lang) }
     if (tail.atStart) return notFound(pt)
   }
 
@@ -108,7 +110,7 @@ export async function readSessionStep(
   let whole: string
   try { whole = await readFile(path, 'utf-8') } catch { return notFound(pt) }
   const found = findStepInTranscript(whole, ref)
-  return found ? { ok: true, ...found } : notFound(pt)
+  return found ? { ok: true, ...redactPackStep(found, loadedEngine()?.packs, lang) } : notFound(pt)
 }
 
 function notFound(pt: boolean): StepResponse {
