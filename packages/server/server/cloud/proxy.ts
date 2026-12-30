@@ -4,6 +4,8 @@
  * around it. Nothing here knows a Cloud route.
  */
 
+import { callerNeedsVaultFallback, type CallerVerdict } from '../browser/browser-caller'
+
 export const PROXY_PREFIX = '/api/cloud/proxy'
 export const PROXY_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const
 export type ProxyMethod = (typeof PROXY_METHODS)[number]
@@ -32,6 +34,34 @@ export function proxyPath(pathname: string): string | null {
 }
 
 export const isProxyMethod = (m: string): m is ProxyMethod => (PROXY_METHODS as readonly string[]).includes(m)
+
+export interface ProxyCallerRefusal { code: 'session_cannot_write' | 'caller_unidentified'; sentence: string; why?: string }
+
+/**
+ * A-1: may a WRITE (anything but GET) be repeated at the Cloud as the machine's owner? The CSRF rules only
+ * stop another site's page — a session with a terminal forges `Origin` with one `curl` — so the SOCKET says who
+ * is calling (`identifyCaller`, the vault's and the browser's reader). `null` = proceed. A session and a caller
+ * that cannot be identified are refused, and so is a missing verdict (identification failed). The one
+ * exception is the browser's own (`callerNeedsVaultFallback`): macOS and native Windows have no /proc, so
+ * nobody there can be named and refusing would take the screens from the person; on Linux `no-proc` is a
+ * failed read and is refused like any other. Not a barrier against a hostile process of the same user
+ * (docs/security.md §8c): it stops an agent's accident.
+ */
+export function proxyCallerRefusal(v: CallerVerdict | null, lang: 'en' | 'pt', platform: NodeJS.Platform = process.platform): ProxyCallerRefusal | null {
+  if (v?.kind === 'person') return null
+  if (platform !== 'linux' && callerNeedsVaultFallback(v)) return null
+  const pt = lang === 'pt'
+  if (v?.kind === 'session') {
+    return {
+      code: 'session_cannot_write',
+      sentence: pt ? 'Uma sessão não pode mudar nada na Nuvem. Faça isso na tela do agentistics.' : 'A session cannot change anything in the Cloud. Do this on the agentistics screen.',
+    }
+  }
+  return {
+    code: 'caller_unidentified', ...(v ? { why: v.reason } : {}),
+    sentence: pt ? 'Não foi possível confirmar que o pedido vem de você (e não de uma sessão), então nada mudou. Use a tela do agentistics.' : 'Could not confirm that this request comes from you (not from a session), so nothing changed. Use the agentistics screen.',
+  }
+}
 
 /** A token bucket for one process. */
 export function createRateLimit(o: { perSecond: number; burst: number; now?: () => number }): () => { ok: true } | { ok: false; retryAfter: number } {
