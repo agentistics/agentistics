@@ -26,6 +26,7 @@
 
 import { stripContextTurns } from './agentistics-context'
 import { anyGrant, scrubDeep } from '../vault/grants'
+import { redactPackStrings, redactPackTurns } from '../pack-redact'
 import { presentChatTurns } from '../engine/present-turns'
 import { dropEchoedTwins } from './chat-twins'
 import { headerModelOf } from './model-record'
@@ -542,6 +543,12 @@ export async function finishChatRead(
     pending = await scrubDeep(id, pending)
     stranded = await scrubDeep(id, stranded)
   }
+  // A capability pack's text never reaches the browser (`pack-redact.ts`): the chat view, its stream, its search,
+  // copy and export all read THIS payload.
+  const packs = loadedEngine()?.packs
+  read.turns = redactPackTurns(read.turns, packs, lang)
+  pending = redactPackStrings(pending, packs, lang)
+  stranded = redactPackStrings(stranded, packs, lang)
   const model = await headerModelOf(pendingId)
   return {
     turns: read.turns,
