@@ -91,8 +91,8 @@ export function projectedScope(filters: Filters, activeOnly: boolean, range: { s
  *
  * HERMES.S2.2: whether the row has a price is the SERVER's answer, never the browser's. A row the projection
  * could not price comes WITHOUT a `cost` metric (or with every row unpriced and 0), and its tokens are unpriced
- * whatever the local table says — once `/api/rates` loads the community table into `MODEL_PRICING`, a prefix
- * match prices an Ollama Cloud `gpt-oss:120b` through `gpt-oss-120b`, and the row became a settled USD 0.00.
+ * whatever the local table says — a table with a prefix-matching row (the browser used to load a community table into `MODEL_PRICING`)
+ * would price an Ollama Cloud `gpt-oss:120b` through `gpt-oss-120b`, and the row became a settled USD 0.00.
  * Only a cell that does not say (`unpricedRows` absent: an older server) falls back to the table.
  */
 const usageOf = (g: MetricsGroupLike, model: string): ModelUsage => {

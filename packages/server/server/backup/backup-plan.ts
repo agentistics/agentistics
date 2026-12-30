@@ -447,6 +447,11 @@ const CROSS_HARNESS_SECRETS: ExcludeRule[] = [
 
 const REGENERABLE: ExcludeRule[] = [
   {
+    pattern: '.agentistics/pricing/cache', match: 'prefix', reason: 'regenerable',
+    why: 'The last valid snapshot of the official price feeds, its index and its write lock. Rebuilt by the next '
+      + 'refresh (or by the bundled table, offline). Dropping it never touches `pricing/adjustments.v1.json` or `pricing/pinned/`.',
+  },
+  {
     pattern: '.agentistics/cache.db', match: 'prefix', reason: 'regenerable',
     why: 'Parse cache. Rebuilt on the next build; 2.3 MB on the reference machine.',
   },
@@ -670,6 +675,12 @@ const ALWAYS: string[] = [
   // staged like `preferences.json`) answers both. A journal moved by `AGENTISTICS_JOURNAL_DIR`
   // outside the data dir is not under this path and does not travel.
   '.agentistics/journal.db',
+  // PRECOS: what the person decided about prices on THIS machine. `adjustments.v1.json` (their discounts
+  // and own tariffs, with revision and history — S3) and `pinned/` (the immutable price snapshots that a
+  // persisted Benchmark report refers to: without them the report can no longer be reproduced) exist
+  // nowhere else and nothing regenerates them. `pricing/cache/` is the opposite and is excluded below.
+  '.agentistics/pricing/adjustments.v1.json',
+  '.agentistics/pricing/pinned',
   // Claude's deep aggregate. It is the only surviving source of pre-30-day totals once Claude
   // Code's own cleanup has run, and it is 24 KB.
   '.claude/stats-cache.json',

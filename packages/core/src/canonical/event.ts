@@ -41,6 +41,7 @@
  */
 
 import type { ProviderId } from '../providers'
+import type { BillingContext } from '../pricing-identity'
 import type {
   AgentKind,
   AgentStatus,
@@ -272,6 +273,11 @@ export interface ModelAttemptFacts {
    * id; a retry gives a new one. Never secret. Not `attemptId` (that groups attempts and is random).
    */
   invocationId?: string
+  /**
+   * PRECOS S1 — who BILLED this attempt (provider, opaque account, the route model id exactly as
+   * written). Additive and optional: history with no evidence stays without it, never guessed.
+   */
+  billing?: BillingContext
 }
 
 export interface ModelInvokedData extends ModelAttemptFacts {

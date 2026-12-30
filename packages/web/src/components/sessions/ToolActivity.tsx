@@ -20,7 +20,7 @@ import { SystemLine, SYS_LINK, SYS_TEXT } from './ChatBubble'
 import { ActivityIcon, KindIcon, runColor } from './ActivityIcon'
 import { openArtifacts } from '../../lib/artifactsStore'
 import { useIsMobile } from '../../hooks/useIsMobile'
-import { diffCounts, fmtMs, fmtSpan, groupSpanMs, hasMcpVerb, isBrowserRun, isBrowserStep, outputLabel, outputLines, runCounts, runLabel, runsOf, stepObject, stepVerb, stripOf, summarize, type ActivityGroup, type ActivityRun, type ActivityStep } from '../../lib/toolActivity'
+import { diffCounts, fmtMs, fmtSpan, groupSpanMs, hasMcpVerb, isBrowserRun, isBrowserStep, outputLabel, outputLines, runCounts, runLabel, runsOf, stepObject, stepVerb, summarize, type ActivityGroup, type ActivityRun, type ActivityStep } from '../../lib/toolActivity'
 
 export type ToolActivityVariant = 'divider' | 'inline' | 'live'
 
@@ -293,26 +293,13 @@ export function ToolActivity({ group, lang, variant, defaultOpen = false, now: n
     </>
   )
   const toggle: React.CSSProperties = {
-    display: 'inline-flex', flexDirection: 'column', alignItems: 'stretch', gap: 5, minWidth: 0, maxWidth: '100%',
+    display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0, maxWidth: '100%',
     border: 'none', background: 'none', padding: 0, font: 'inherit', color: 'inherit', cursor: 'pointer', textAlign: 'left',
-    ...(isMobile ? { minHeight: 44, justifyContent: 'center' } : {}),
+    ...(isMobile ? { minHeight: 44 } : {}),
   }
-  // The strip under the summary: one segment per step, kind colour, width by duration (a step with no time keeps a minimum).
-  const segments = variant === 'divider' ? [] : stripOf(group, now)
-  const strip = segments.length > 0 && (
-    <span data-activity-strip aria-hidden style={{ display: 'flex', gap: 2, height: 4, marginLeft: 19, maxWidth: 320 }}>
-      {segments.map((g, i) => (
-        <i key={i} data-strip-seg={g.kind} style={{
-          flex: `${g.weight} 1 0`, minWidth: 4, borderRadius: 99, opacity: g.status === 'error' ? 1 : 0.75,
-          background: g.status === 'error' ? 'var(--accent-red)' : g.status === 'unfinished' ? 'var(--border-strong, var(--border))' : runColor(g.kind, g.browser),
-        }} />
-      ))}
-    </span>
-  )
   const button = (
     <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} style={toggle}>
-      <span style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0 }}>{label}</span>
-      {strip}
+      {label}
     </button>
   )
 

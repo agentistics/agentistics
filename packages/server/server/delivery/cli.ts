@@ -46,6 +46,7 @@ export const DELIVERY_FLOW_HELP = `agentop flow — the DELIVERY verbs (one subt
   agentop flow approve --subtask S --phase P --decision approve|reject [--note …]   (the owner only — the answer to a human gate)
   agentop flow release --version <x.y.z> --merge-sha <main sha> [--repo <owner/name>] --subtask S1 --subtask S2 …   declare what the release contains (→ ci, → publicado when release.yml is green and the tag exists)
   agentop flow reconcile --release [--apply] [--json]  backfill: every piece in revisao_lider/pr_merge/ci matched to its merged PR and the first release tag containing it (dry-run unless --apply)
+  agentop flow reconcile --board [--json]             dry run: how many records stuck in executando the tick would move because the board already says in_review/done
   agentop flow antigas publish|archive (--subtask S[,S…] | --all [--expect N]) [--version x.y.z] [--reason …]   the "Antigas sem registro" group: mark published / archive (abandoned) — never deletes; --expect refuses if the group is not that size
   agentop flow classify <piece> --repo <path|remote> --head <sha>   a LEADER names where to look for a piece whose checkout cannot be resolved; the server derives the category from that commit (pushed commits only)
   agentop flow tick                                   the minute watch (blocks, merged PR → ci, ci → publicado, reminders to the leader)
@@ -54,6 +55,9 @@ export const DELIVERY_FLOW_HELP = `agentop flow — the DELIVERY verbs (one subt
 Exit codes: 0 passed/moved, 1 refused (the sentence says what is missing), 2 usage, 3 no verdict yet.
 Every gate reads the machine (git, gh, the session registry); nothing here accepts a sha, a session id or a "green" from the caller.
 `
+
+/** `flow reconcile --board`: it only counts, so no door may load the board in a way that seeds or migrates it. */
+export const isBoardDryRun = (argv: readonly string[]): boolean => argv[0] === 'reconcile' && argv.includes('--board')
 
 export const DELIVERY_FLOW_VERBS = ['gate', 'phase', 'entrega', 'stage', 'qa', 'ajustes', 'wait', 'merge', 'block', 'unblock', 'dequeue', 'fila', 'approve', 'release', 'reconcile', 'antigas', 'classify', 'tick', 'calendario'] as const
 
@@ -104,7 +108,8 @@ export async function runDeliveryCli(
   if (!evidenceOwnHelp && (argv[0] === 'help' || isHelpRequest(argv))) { io.out(DELIVERY_FLOW_HELP.trimEnd()); return 0 }
   // HARNESS.AGENTISTICS-OCULTO (RE-QA r12): delivery records, evidence and the queue name the sessions that wrote them —
   // while the native harness is hidden, every line this CLI prints passes the same scrub as the REST readers.
-  const hidden = await (await import('../sessions/task-web')).hiddenNativeNamesForOutput().catch(() => null)
+  const boardDryRun = isBoardDryRun(argv)
+  const hidden = boardDryRun ? null : await (await import('../sessions/task-web')).hiddenNativeNamesForOutput().catch(() => null)
   if (hidden) {
     const { scrubNativeLine } = await import('../sessions/task-native')
     const raw = io
@@ -119,9 +124,9 @@ export async function runDeliveryCli(
   // ENTREGA.GARANTIDA §2.3: WHO this is is what the process PROVES — an ancestor session (`session`), or `--owner` on a
   // terminal after the vault's fresh proof — never "no AGENTOP_MANAGED_ID, so the owner". A read needs no principal.
   // Integration S0d+S1c (F5): the evidence verbs resolve the SAME principal — an unproven caller is `unattributed`, never the owner.
-  const readOnly = isEvidence
+  const readOnly = boardDryRun || (isEvidence
     ? (pos[0] === 'ls' || !pos[0] || pos[0] === 'help' || pos[0] === '--help')
-    : argv[0] === 'help' || argv[0] === 'entrega' || argv[0] === 'get' || (argv[0] === 'fila' && !argv[1]?.match(/^(responder|proximo)$/))
+    : argv[0] === 'help' || argv[0] === 'entrega' || argv[0] === 'get' || (argv[0] === 'fila' && !argv[1]?.match(/^(responder|proximo)$/)))
   const move = isEvidence ? ownerMove('evidence', pos[0]) : ownerMove(isTaskStage ? 'stage' : argv[0], flags.phase ?? pos[0])
   const resolved = readOnly
     ? { principal: { kind: 'unattributed' } as RequestPrincipal }
@@ -218,8 +223,16 @@ export async function runDeliveryCli(
       return 0
     }
     case 'reconcile': {
-      // FLUXO.CICLO-COMPLETO backfill: `--release` is the only reconciliation there is; dry-run unless `--apply`.
-      if (flags.release !== 'true') { io.err('usage: agentop flow reconcile --release [--apply] [--json]'); return 2 }
+      // BENCH.FIX C7: `--board` only COUNTS what the tick's board sync would move; the tick is what applies it.
+      if (flags.board === 'true') {
+        if (flags.apply === 'true') { io.err('--board is a dry run: the flow tick applies it'); return 2 }
+        const p = await svc.boardSyncPlan()
+        if (flags.json === 'true') { io.out(JSON.stringify(p, null, 2)); return 0 }
+        io.out(`simulação (nada foi escrito): ${p.total} registros · ${p.executando} em executando · → revisao_lider ${p.move.in_review + p.move.done} (quadro in_review ${p.move.in_review}, done ${p.move.done}) · ficam: já passaram por portão/QA ${p.skipped.flow_activity}, quadro não avançou ${p.skipped.board_not_ahead}, quadro sem status ${p.skipped.board_unknown}, portão humano ${p.skipped.human_gate}, recusados pelo guarda ${p.skipped.refused_recently} · guarda A: ${p.guardRule}`)
+        return 0
+      }
+      // FLUXO.CICLO-COMPLETO backfill: `--release` is the only reconciliation with the releases; dry-run unless `--apply`.
+      if (flags.release !== 'true') { io.err('usage: agentop flow reconcile --release [--apply] [--json] | --board [--json]'); return 2 }
       const r = await svc.reconcile({ apply: flags.apply === 'true' }, actor)
       if (!r.ok) return report(r, io)
       if (flags.json === 'true') { io.out(JSON.stringify(r, null, 2)); return 0 }

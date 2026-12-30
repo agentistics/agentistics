@@ -1,4 +1,4 @@
-import type { BillingReadiness, BillingSettings, CostBasis, MonthlyCommitment, SavedComparison, Filters, Lang, Theme, SessionMeta, AppData, StatsCache, SurfaceHarnessId, Project } from '@agentistics/core'
+import type { BillingReadiness, BillingSettings, CostBasis, MonthlyCommitment, SavedComparison, Filters, Lang, Theme, SessionMeta, AppData, StatsCache, SurfaceHarnessId, Project, PricingSnapshot } from '@agentistics/core'
 import type { useDerivedStats } from '../hooks/useData'
 import type { PlanBasisView } from '../hooks/usePlanBasis'
 import type { A11yState } from '../hooks/useAccessibility'
@@ -65,6 +65,10 @@ export interface AppContext {
   textScale: number
   setTextScale: (scale: number) => void
   brlRate: number
+  /** `fixed` = the live rate failed and the fixed reference is in use (label it "câmbio fixo de referência"). `null` = not known yet. */
+  brlSource: 'live' | 'fixed' | null
+  /** The immutable price snapshot the server quotes from, or `null` until it arrives (the bundled table is the floor). Never mutate it. */
+  pricingSnapshot: PricingSnapshot | null
 
   /** How this machine is actually billed — the timeline the plan cost basis is computed from.
    *  Local only. */

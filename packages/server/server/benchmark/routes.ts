@@ -1,3 +1,4 @@
+import { BOARD_SYNC_DETAIL } from '../delivery/board-sync'
 import type { MetricInput, MetricFilters, MetricMove, SessionMeta } from '@agentistics/core'
 import { buildMetricItems, sessionModelUsage } from '@agentistics/core'
 import { buildHistory, buildObserved, qaRoundsFromLabels, reviewRoundsFromHistory, sessionCost, type HistoryPieceInput, type ObservedSession } from '@agentistics/core/benchmark'
@@ -230,7 +231,8 @@ export function buildObservedFromSources(s: BenchmarkSources, observedFilters?: 
     const facts = pieceFacts.get(sub.id)
     const it = itemOf.get(sub.id)
     const sessions = (bySubtask.get(sub.id) ?? []).map(x => ({ id: x.id, harness: x.harness, costUSD: x.cost.costUSD, model: sessionModels.get(x) ?? null, role: x.role }))
-    const moves = (s.deliveries[sub.id]?.history ?? []).flatMap(m => { const at = ms(m.at); return at === null ? [] : [{ to: m.to, atMs: at }] }).sort((a, b) => a.atMs - b.atMs)
+    // A board-sync move (BENCH.FIX C7) is a catch-up with the board, not an event of the work: its time is not a handback and it is no round.
+    const moves = (s.deliveries[sub.id]?.history ?? []).filter(m => !m.detail?.startsWith(BOARD_SYNC_DETAIL)).flatMap(m => { const at = ms(m.at); return at === null ? [] : [{ to: m.to, atMs: at }] }).sort((a, b) => a.atMs - b.atMs)
     // the end of a piece nobody published: the handback (its first move into review), then the provenance stamped at handback/kill
     const handbackMs = moves.find(m => m.to === 'revisao_lider' || m.to === 'qa')?.atMs ?? ms(sub.provenance?.at)
     const active = it && historyComplete.has(sub.id) ? ACTIVE.reduce((a, b) => a + it.stageMs[b], 0) : 0

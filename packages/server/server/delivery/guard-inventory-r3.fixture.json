@@ -1,6 +1,13 @@
 {
   "base": "01981f49d",
   "writers": {
+    "server/server/pricing-cache.ts": [
+      "df00f801c3d406c28fc6c28f0ab77f12ab93acf7f663f4b08ce21178c83a2132",
+      "48c9d89d7306cdf3db813292385d6dcec56ade45bdb19015659b2ed691d4b982",
+      "717c5902fd1b63bda86877edb896ab50c5f5266a101c409fe5b805721f53f31d",
+      "565c8a119e44e20e9e086544b840bcd353c43e88d7aa254c73f71a3ba8612daf",
+      "383e56650e577d3ef0586361a505e039b8109dc85612d664cf18507428885ee5"
+    ],
     "vault/src/checkpoint/envelope.ts": [
       "c042dd61b31d037e159057f144f0e8ad944c8143cca5e33102dc8d74ca18aaeb"
     ],
@@ -479,6 +486,10 @@
     ]
   },
   "reach": {
+    "server/server/rates.ts": [
+      "ident:AGENTISTICS_DATA_DIR",
+      "ident:AGENTISTICS_DATA_DIR"
+    ],
     "server/server/resources/rebuild-pressure.ts": [
       "ident:AGENTISTICS_DATA_DIR",
       "ident:AGENTISTICS_DATA_DIR",
@@ -626,6 +637,9 @@
       "ident:AGENTISTICS_DATA_DIR"
     ],
     "server/server/backup/backup-plan.ts": [
+      "text:.agentistics/pricing/adjustments.v1.json",
+      "text:.agentistics/pricing/cache",
+      "text:.agentistics/pricing/pinned",
       "text:.agentistics/accounts.json",
       "text:.agentistics/accounts/",
       "text:.agentistics/agentop-server.log",

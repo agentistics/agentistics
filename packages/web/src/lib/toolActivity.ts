@@ -576,25 +576,6 @@ export function runsOf(g: ActivityGroup, now: number): ActivityRun[] {
   return runs
 }
 
-/** One segment of the strip under the summary: a step, in order, `weight` = its share of the width. */
-export interface StripSegment { kind: ActivityKind; browser: boolean; status: StepStatus; weight: number }
-
-/**
- * PURE. The strip under the closed summary: ONE segment per step, coloured by kind (the surface reads `kind`/`browser`),
- * as wide as the step lasted. A step with no time (no clock, a shared turn, under `MIN_STEP_MS`) still gets a segment of
- * a minimum width — it happened, and a missing segment would read as a step that did not — never a width of its own invention
- * beyond that floor (5 % of the longest known step, at least 1).
- */
-export function stripOf(g: ActivityGroup, now: number): StripSegment[] {
-  const timed = runsOf(g, now).flatMap(r => r.steps)
-  const longest = Math.max(0, ...timed.map(t => t.ms ?? 0))
-  const floor = longest > 0 ? longest * 0.05 : 1
-  return timed.map(t => ({
-    kind: t.step.kind, browser: isBrowserStep(t.step), status: t.step.status,
-    weight: t.ms !== null ? Math.max(t.ms, floor) : floor,
-  }))
-}
-
 /** The label of a run's header: the kind's own word (NAVEGADOR is a `web` run of browser tools; see `runLabel`). */
 const RUN_LABEL: Record<ActivityKind, [string, string]> = {
   read: ['Leitura', 'Reading'], edit: ['Edição', 'Editing'], write: ['Criação', 'Creating'], run: ['Comando', 'Command'],

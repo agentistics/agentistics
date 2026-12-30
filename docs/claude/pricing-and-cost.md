@@ -2,40 +2,36 @@
 
 > Moved verbatim from the former monolithic `CLAUDE.md` (index: `CLAUDE.md`). Read when: Touching `MODEL_PRICING`, `calcCost`, `billing.ts`, plan/API basis, cost surfaces, `rates.ts`.
 
-### Pricing — three layered sources, and the built-in table is the floor
+### Pricing — ONE table: the bundled one + the last valid snapshot of OFFICIAL STRUCTURED sources
 
-Costs come from `MODEL_PRICING` (compiled in), the LiteLLM community dataset, and the vendors' own
-pages (Anthropic in `rates.ts`; OpenAI and Google in `pricing-official.ts`), merged in that order of
-trust by `rates.ts` — so a source that fails or returns junk costs
-freshness, never the ability to price anything. Every community row is validated first
-(`pricing-community.ts`): non-positive costs, missing pairs, values implying a unit change, and
-prices more than tenfold from the built-in figure are dropped. That dataset really does publish a
-model at a cost of ZERO, which imported verbatim would make those sessions free.
+Costs come from `MODEL_PRICING` (compiled in, reviewed by hand at each release, with a dated source per
+row) and, where a billing service publishes a real price API, from the last VALID snapshot of that feed
+(`server/pricing-sources.ts`, persisted by `pricing-cache.ts` under `<data dir>/pricing/cache/`). Today the
+one automatic source is OpenRouter's public `GET /api/v1/models` (`pricing-openrouter.ts`); Anthropic,
+OpenAI, Google, DeepSeek and Moonshot publish no structured price contract and stay manual. **There is no
+HTML scraping, no LiteLLM/community dataset and no GitHub raw file in the automatic path** —
+`pricing-sources.lint.test.ts` fails the build on any of them (with negative fixtures). A new model on a
+manual vendor has NO price until the next release's review or the user's own tariff; it is never filled
+from a neighbour or a third-party dataset.
 
-Scraping a vendor page is **anchored**: OpenAI publishes every model four times (Standard / Batch at
-half price / Flex / Priority at double) and Google repeats a table block per tier, with nothing in
-the markup that reliably marks the standard one. A parsed block is adopted only if a model whose
-rate was verified by hand comes out at the expected figure, so a page redesign yields NOTHING and
-falls back, instead of yielding numbers that look right and are half wrong. Read cells positionally,
-never by counting dollar signs — OpenAI writes "-" for no cache-write charge, and counting amounts
-then reads output out of the wrong column.
+- Reading a price never waits for the network. A refresh is background, single-flight per source, every
+  24h (+≤1h jitter, 1h→6h→24h backoff, one explicit refresh per source per 5 min), fixed https hosts only,
+  10 s / 8 MiB / 100 pages / 60 s limits. A bad envelope or a feed that lost >25% of its models is refused
+  whole; a row that is invalid, repriced >10x or cut >90% keeps its previous version; a router sentinel
+  (`-1`) drops the row; a model that left the feed keeps its price. Promotion is atomic (temp + rename,
+  compare-and-swap on the index revision under a lock file); any failure leaves the last valid snapshot.
+- The web **never edits the table**: `App.tsx` receives the immutable `PricingSnapshot`
+  (`GET /api/pricing/snapshot`) and no longer derives `cacheWrite1h = input × 2`.
+  `pricing-mutation.lint.test.ts` bans any write to `MODEL_PRICING` outside `core/src/types.ts`, aliases included.
+- `pricing/adjustments.v1.json` and `pricing/pinned/` are backed up; `pricing/cache/` is regenerable
+  (`backup-plan.ts`, `backup-coverage.lint.test.ts`).
+- `/api/rates` is now the BRL rate only (`brlSource: 'live' | 'fixed'` — a fixed fallback is "câmbio fixo
+  de referência", never "cotação atual"). Subscription PLAN prices (`plan-pricing.ts`) are a separate,
+  still page-anchored catalog and are out of this rule's scope.
 
-**A scraped row must AGREE before it wins** (`pricing-consensus.ts`, pure). Anthropic's page is
-read by its `<th>` labels, never by position, and anchored on `claude-sonnet-5` like the others;
-on top of that EVERY official row must pass the row invariants (all four positive, cache read <=
-input, cache write >= cache read) and, where built-in or community already price the model, sit
-within `MAX_OFFICIAL_DRIFT` (3x) of that figure on every field. A refused row keeps the prior price
-and is logged. This exists because on 2026-09-25 Anthropic moved Output from the last column to the
-second, the positional reader priced every cache read at the 1h cache-WRITE rate (20x), and the
-official layer overrode two sources that still held the right figure: every cost surface read ~16x
-(R$ 2M against a real ~US$ 25k). A model no other layer knows is adopted on the invariants alone —
-pricing a model the day it launches is what the scrape is for.
-
-Each model carries its origin (`official` / `community` / `builtin`), surfaced per row in
-**Settings → Pricing**, which lists **only models this machine has actually used** — a new one joins
-the list by itself the first time it appears in a session, with no code change. Group headings come
-from `resolveProvider`, because a provider is a billing entity and a harness is not: Codex and
-Copilot both run OpenAI models, Antigravity runs Google's and Anthropic's.
+Each model carries its origin (`official` / `builtin`), surfaced per row in **Settings → Pricing**, which
+lists **only models this machine has actually used**. Group headings come from `resolveProvider`, because a
+provider is a billing entity and a harness is not.
 
 
 ---

@@ -11,7 +11,7 @@
  * status class. Response types below list what v1.5.0 sends; a MINOR may add fields.
  */
 
-export const CONTRACT_VERSION = '1.26.0'
+export const CONTRACT_VERSION = '1.27.0'
 
 // ── pairing and tokens ──────────────────────────────────────────────────────────────────────
 
@@ -117,6 +117,8 @@ export const PATHS = {
   viewerPairing: '/v1/machine/viewers/{viewerId}/pairing',
   mailbox: '/v1/machine/mailbox',
   mailboxAck: '/v1/machine/mailbox/ack',
+  /** (1.27) "Rodar em": hand a session to another machine of the same person, or to the Nuvem. */
+  runIntents: '/v1/machine/run-intents',
 } as const
 
 /** (1.17 – 1.19) The shared vault's constants; the HPKE and AAD code is `@agentistics/vault` hpke.ts. */

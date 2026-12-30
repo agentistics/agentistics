@@ -66,7 +66,7 @@ packages/server/server/          — server-side modules (never bundled by Vite)
   ├── transcript-cursor.ts → **pure**: may a stored byte offset be resumed from, and what to read
   ├── transcript-state.ts  → the walk kept per live transcript; reads only what is new
   ├── health.ts            → runHealthChecks, analyzeToolHealthIssues
-  ├── rates.ts             → pricing scraper + BRL rate cache
+  ├── rates.ts             → the price snapshot (bundled + last valid official-feed snapshot) + BRL rate cache; pricing-sources/-cache/-openrouter.ts feed it
   ├── sse.ts               → SSE clients, chokidar watcher, serveStatic, maybeSpawnWatcher
   ├── (archive.ts is gone: the raw 'full' mirror was retired, consolidate is the only mode; the old mirror's files are read once by absorbArchiveMirrorOnce)
   ├── consolidate.ts       → writeConsolidated, loadConsolidated ('consolidate' mode: per-session metrics → ~/.agentistics/sessions/<harness>/<id>.json; legacy flat files load as claude)

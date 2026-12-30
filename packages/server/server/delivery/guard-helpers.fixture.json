@@ -1,4 +1,6 @@
 {
+  "server/server/pricing-sources.ts": ["raw-writer-helper"],
+  "server/server/rates.ts": ["raw-writer-helper"],
   "vault/src/checkpoint/checkpoint.ts": ["raw-writer-helper"],
   "vault/src/checkpoint/index.ts": ["raw-writer-helper"],
   "vault/src/checkpoint/vectors.ts": ["raw-writer-helper"],

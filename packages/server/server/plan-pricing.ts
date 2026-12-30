@@ -1,8 +1,9 @@
 /**
  * plan-pricing.ts — read SUBSCRIPTION prices off the vendors' own pages.
  *
- * The sibling of `pricing-official.ts`, which does this for per-token model rates, and it inherits
- * that module's hard-won rule verbatim:
+ * Per-token model rates no longer come from vendor pages at all (PRECOS S2: official structured
+ * sources only, see `pricing-sources.ts`); this module is the plan-catalog side and keeps the
+ * hard-won rule it was written with:
  *
  * ── ANCHORED, OR NOTHING ─────────────────────────────────────────────────────────────────────
  * A vendor page is marketing, not an API. Prices appear several times (monthly beside annual,
