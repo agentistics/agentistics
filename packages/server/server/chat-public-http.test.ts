@@ -64,6 +64,8 @@ async function boot(profile: 'public' | 'local' = 'public'): Promise<Booted> {
       // The opt-in is set on purpose: `public` must ignore it.
       AGENTISTICS_ALLOW_LOCAL_SHELL: '1', AGENTISTICS_TLS: '', AGENTISTICS_TRUST_PROXY: '', AGENTISTICS_ALLOWED_ORIGINS: '',
       SERVE_STATIC: '0', PORT: String(port), WEB_PORT: String(port), TMUX_TMPDIR: tmux, PATH: `${bin}:/usr/bin:/bin`,
+      // The cloud runner's own host: `?all=1` of the chat answers the whole conversation (the history numbers from the start).
+      AGX_RUNNER_HOST: '1',
     }
     for (const k of ['AGENTISTICS_FLOWS', 'TMUX', 'TMUX_PANE', 'AGENTOP_MANAGED_ID', 'CLAUDE_CONFIG_DIR', 'XDG_RUNTIME_DIR']) delete env[k]
     env.PUBLIC_CHAT_RECEIVED = received
@@ -156,6 +158,8 @@ describe('public: the chat works as it does locally', () => {
     expect(sent.ok).toBe(true)
     await until(() => readFileSync(s!.received, 'utf8').includes('hello from a published chat') ? true : undefined)
     await until(async () => (await (await fetch(url(`/api/fleet/chat?id=${id}`))).text()).includes('fixture reply') ? true : undefined)
+    const whole = await (await fetch(url(`/api/fleet/chat?id=${id}&all=1`))).json() as { turns: { text: string }[]; older?: string }
+    expect([whole.turns.some(t => t.text.includes('fixture reply')), whole.older]).toEqual([true, undefined])
     expect((await fetch(url(`/api/fleet/chat-search?id=${id}&q=fixture`))).status).toBe(200)
     expect((await fetch(url(`/api/fleet/skills?id=${id}`))).status).toBe(200)
   }, 90_000)

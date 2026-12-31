@@ -72,6 +72,8 @@ export interface RunnerPorts {
   measure(): Promise<{ treeCpu: number; totalCpu: number; children: string[]; active?: string[] }>
   /** `suspending`: the person asked to suspend (RN.4c): take the last checkpoint and commit it `final`. */
   heartbeat(): Promise<'ok' | 'lease_over' | 'suspending'>
+  /** Sends the turns not yet in the session's history (history.ts). Never fails the run, and goes BEFORE a final commit: that one releases the lease. */
+  history(): Promise<void>
   /** `lost`: the background processes that will not survive this checkpoint (kept with it, so a resume can list them). */
   checkpoint(seq: number, lost?: readonly string[]): Promise<TakeResult>
   /** `final`: the suspension's own commit, the only one that releases the lease on the hub. */
@@ -122,6 +124,10 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
       const r = await p.openSession({ ...cfg.initial, mode: initialMode.mode })
       if (!r.ok) return { kind: 'refused', reason: 'open_failed' }
     }
+    // The history never ends or holds up a run: whatever it throws is a log line.
+    const history = async () => { try { await p.history() } catch (e) { p.log(`history not sent: ${(e as Error).message}`) } }
+    // A resume squares the restored conversation with the hub's history BEFORE anything new is said (history.ts).
+    if (cfg.resume) { await p.fleet(); await history() }
 
     const detector = createIdleDetector(cfg.idle)
     const turns = createTurnWatcher()
@@ -179,6 +185,7 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
         // Two-phase suspension (RN.4c §4): the hub keeps the lease until THIS commit says `final`. A failure is retried on the next tick.
         try {
           await p.fleet()
+          await history()
           finalTries++
           const r = await commit(seq, lastChildren, true)
           return { kind: 'suspended', reason: 'owner', seq: r.seq, lost: [...lastChildren] }
@@ -205,9 +212,10 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
       if (model !== null && model > lastEventAt) lastEventAt = Math.min(model, at)
       // A turn ended: checkpoint now. A failed one is logged and the run goes on (the next turn tries again). A turn end counts only
       // if the model was called since the last one: a byte written to the pty is not a turn, and must not buy an upload.
-      if (turns.observe(state) && !turnEndOff && (!p.lastModelCallAt || (model !== null && model !== modelAtLastTurn))) {
+      if (turns.observe(state) && (!p.lastModelCallAt || (model !== null && model !== modelAtLastTurn))) {
         modelAtLastTurn = model
-        try { await commit(seq, lastChildren); seq++; turnEnd413 = 0; idleTries = 0 } catch (e) {
+        await history()
+        if (!turnEndOff) try { await commit(seq, lastChildren); seq++; turnEnd413 = 0; idleTries = 0 } catch (e) {
           if (over(e)) return { kind: 'lease_over' }
           p.log(`checkpoint at turn end failed: ${(e as Error).message}`)
           if (e instanceof CloudError && e.status === 413 && ++turnEnd413 >= TURN_END_413_LIMIT) {
@@ -226,6 +234,7 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
       }
       const v: IdleVerdict = detector.observe(sample)
       if (v.idle) {
+        await history()
         try {
           await commit(seq, v.lost, true)
           exit = { kind: 'suspended', reason: v.reason, seq, lost: v.lost }
@@ -248,6 +257,7 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
     if (exit) return exit
     // SIGTERM/SIGINT: take what was done since the last turn with us, then go. A failure is logged; the signal is not argued with.
     if (p.signalled?.()) {
+      await history()
       try { await commit(seq, lastChildren); return { kind: 'stopped', seq } } catch (e) { if (over(e)) return { kind: 'lease_over' }; p.log(`checkpoint on stop failed: ${(e as Error).message}`) }
     }
     return { kind: 'stopped' }

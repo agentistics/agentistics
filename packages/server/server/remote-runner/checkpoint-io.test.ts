@@ -106,7 +106,7 @@ describe('end to end with a fake harness: turn-end checkpoint, suspension, resum
         openSession: async i => { calls.push(`open:${i.mode}`); writeFileSync(join(harnessRoot, 'conv-1.jsonl'), '{"turn":1}\n'); return { ok: true } },
         resumeSession: async r => { calls.push(`--resume ${r}`); return { ok: true } },
         fleet: async () => ({ sessionId: 's', state: state(t), conversationId: 'conv-1' }), measure: async () => ({ treeCpu: 0, totalCpu: 0, children: [] }),
-        heartbeat: async () => 'ok',
+        heartbeat: async () => 'ok', history: async () => {},
         checkpoint: (seq, lost) => takeCheckpoint(cp, { ...ID, seq, baseCommit: a.base, ...(lost ? { lost } : {}) }, async (s, stream) => { store.set(s, await collect(stream)) }),
         committed: async r => { calls.push(`committed:${r.seq}`) },
       }

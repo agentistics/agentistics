@@ -6,7 +6,7 @@
  *
  * Routes used (all through the local app's `/api/cloud/proxy`, the Cloud web maps the same paths):
  * `GET /v1/me/runners` (RN.5: the synthetic "Nuvem" entry), `/v1/runner/sessions[...]` and
- * `/v1/runner/usage` (RN.2), `GET /v1/vault/names` (CV.4b). What the design names but no route serves
+ * `/v1/runner/usage` (RN.2), `GET /v1/runner/vault-keys` (contract 1.30/1.32). What the design names but no route serves
  * yet (repositories, take-out, run history, lost background processes) is an OPTIONAL field or a
  * result `not_available`: never a guessed path.
  */
@@ -125,7 +125,12 @@ export const leftOut = (s: CloudSession): LeftOut => (!canTakeOut(s) ? 'not_veri
 export const takeCandidates = (sessions: CloudSession[]): CloudSession[] =>
   sessions.filter(s => s.state === 'active' || s.state === 'suspended' || (s.state === 'queued' && s.kind === 'resume'))
 
-export interface VaultName { id: string; place: 'org' | 'ws'; name: string; ref: string; kind: string }
+export interface VaultName { id: string; place: 'org' | 'ws'; name: string; ref: string; kind: string; /** The model provider of a `model-api` key (contract 1.32). */ provider?: string }
+
+/** Which provider a harness spends its key on; the Cloud derives the same from the harness and refuses another one. */
+export const HARNESS_KEY_PROVIDER: Readonly<Record<string, string>> = { claude: 'anthropic', gemini: 'gemini' }
+/** What a session of `harness` is offered: model keys of another provider (or of an unknown one) are left out. */
+export const keysForHarness = (keys: VaultName[], harness: string): VaultName[] => keys.filter(k => !isModelKey(k) || k.provider === HARNESS_KEY_PROVIDER[harness])
 export const isModelKey = (k: VaultName): boolean => k.kind === 'model-api'
 /** §2.2: a generic key reaches ONE named process or MCP, so it cannot be granted without the name. */
 export function grantProblem(keys: VaultName[], chosen: string[], target: string): 'no_model_key' | 'no_target' | null {
@@ -140,7 +145,7 @@ export interface CloudMachineTarget { id: string; name: string; os?: string; thi
 
 export type CloudResult<T = undefined> =
   | { ok: true; value: T }
-  | { ok: false; error: 'paused' | 'no_plan' | 'payment_pending' | 'invalid' | 'wrong_state' | 'not_available' | 'failed' }
+  | { ok: false; error: 'paused' | 'no_plan' | 'payment_pending' | 'invalid' | 'wrong_state' | 'stepup_required' | 'not_available' | 'failed' }
 
 /** `mode` and `keyTarget` have no field in `POST /v1/runner/sessions` yet (they travel with the grant, RN.6): the screen hands them here. */
 export interface NewCloudSession { harness: string; repo: string | null; branch: string | null; model: string | null; keyIds: string[]; mode: CloudMode; keyTarget: string | null }
@@ -164,7 +169,7 @@ export interface CloudRunnerClient {
   sendToCloud(sessionId: string, keyId: string | null): Promise<CloudResult>
 }
 
-const ERRORS = ['paused', 'no_plan', 'payment_pending', 'invalid', 'wrong_state'] as const
+const ERRORS = ['paused', 'no_plan', 'payment_pending', 'invalid', 'wrong_state', 'stepup_required'] as const
 
 export function httpCloudRunner(fetcher: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> = (i, o) => fetch(i, o), base = CLOUD_PROXY): CloudRunnerClient {
   const call = async <T,>(method: string, path: string, body?: unknown): Promise<CloudResult<T>> => {
@@ -209,17 +214,18 @@ export function httpCloudRunner(fetcher: (input: RequestInfo | URL, init?: Reque
       }
     },
     async listKeys() {
-      const r = await call<{ keys: VaultName[] }>('GET', '/v1/vault/names')
-      return r.ok ? { ok: true, value: r.value?.keys ?? [] } : r
+      const r = await call<{ keys: { id: string; name: string; scope: 'org' | 'ws'; kind: string; provider?: string }[] }>('GET', '/v1/runner/vault-keys')
+      return r.ok ? { ok: true, value: (r.value?.keys ?? []).map(k => ({ id: k.id, place: k.scope, name: k.name, ref: `vault://${k.scope}.${k.name}`, kind: k.kind, ...(k.provider ? { provider: k.provider } : {}) })) } : r
     },
     listRepos: () => none<CloudRepo[]>(),
-    // The route takes `grantIds` (Vault grants), and a grant needs the session's machine and id, which do not exist before the
-    // session does: keys cannot be granted from here yet. Never send a key id as a grant, and never drop the chosen keys quietly.
-    create: async input => input.keyIds.length ? none<CloudSession>() : call<CloudSession>('POST', '/v1/runner/sessions', {
+    // The body is closed: `keyIds` and nothing about the provider (the Cloud takes it from the harness). Keys need the person's
+    // step-up, which a machine's person token never has: the Cloud answers `stepup_required` and the screen says so.
+    create: input => call<CloudSession>('POST', '/v1/runner/sessions', {
       harness: input.harness,
       ...(input.repo ? { repo: input.repo } : {}),
       ...(input.branch ? { branch: input.branch } : {}),
       ...(input.model ? { model: input.model } : {}),
+      ...(input.keyIds.length ? { keyIds: input.keyIds } : {}),
     }),
     resume: id => act('POST', `/v1/runner/sessions/${encodeURIComponent(id)}/resume`),
     cancel: id => act('POST', `/v1/runner/sessions/${encodeURIComponent(id)}/cancel`),
