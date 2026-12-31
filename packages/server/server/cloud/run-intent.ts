@@ -135,6 +135,8 @@ export const RUN_INTENT_TEXT = {
     invalid_body: 'A Cloud recusou os dados do pedido. Atualize o app e tente novamente.',
     unknown_machine: 'Esse computador não está mais disponível na sua conta.',
     intent_exists: 'Esse pedido já existe. Crie um novo pedido.',
+    confirm_in_progress: 'A confirmação deste pedido ainda está em andamento e a sessão pode estar sendo aberta. Confira as sessões na Nuvem em um minuto.',
+    used: 'Esta confirmação já foi usada; comece de novo.',
     too_many_intents: 'Há muitos pedidos pendentes. Aguarde e tente novamente.',
     project_too_long: 'O caminho do projeto é longo demais para este pedido.',
     confirm: 'Para usar chaves do cofre, confirme no navegador',
@@ -148,6 +150,8 @@ export const RUN_INTENT_TEXT = {
     invalid_body: 'Cloud refused the request data. Update the app and try again.',
     unknown_machine: 'That computer is no longer available in your account.',
     intent_exists: 'That request already exists. Create a new request.',
+    confirm_in_progress: 'The confirmation of this request is still in progress and the session may be opening. Check your Cloud sessions in a minute.',
+    used: 'This confirmation was already used; start again.',
     too_many_intents: 'Too many requests are pending. Wait and try again.',
     project_too_long: 'The project path is too long for this request.',
     confirm: 'To use Vault keys, confirm in the browser',
@@ -155,7 +159,16 @@ export const RUN_INTENT_TEXT = {
   },
 } as const
 
-export const RUN_INTENT_HTTP_CODES = { 400: 'invalid_body', 404: 'unknown_machine', 409: 'intent_exists', 429: 'too_many_intents' } as const
+export const RUN_INTENT_HTTP_CODES = { 400: 'invalid_body', 404: 'unknown_machine', 409: 'intent_exists', 410: 'used', 429: 'too_many_intents' } as const
+const RUN_INTENT_CODES = [...Object.values(RUN_INTENT_HTTP_CODES), 'confirm_in_progress'] as const
+const CLOUD_FIELDS = ['repo', 'branch', 'model'] as const
+
+/** What a refused create means. Only words from the closed lists leave here: the Cloud's body is never echoed. */
+export function runIntentRefusal(status: number, body: Record<string, unknown>): { code: string; field?: (typeof CLOUD_FIELDS)[number] } {
+  if (status === 409 && body.error === 'confirm_in_progress') return { code: 'confirm_in_progress' }
+  const field = status === 400 && body.error === 'invalid_body' ? CLOUD_FIELDS.find(f => f === body.field) : undefined
+  return { code: RUN_INTENT_HTTP_CODES[status as keyof typeof RUN_INTENT_HTTP_CODES] ?? 'intent_refused', ...(field ? { field } : {}) }
+}
 
 export interface RunIntentPorts {
   enabled: () => Promise<boolean>
@@ -183,7 +196,7 @@ export async function initiateRunIntent(input: { machine: string; harness: strin
   const intent = makeRunIntent(cloudUrl, target.machine.id, input.harness, input.projectId, input.mode)
   ports.beforeSend?.(target.machine, intent.body.mode ?? 'ask')
   const reply = await ports.ask({ op: 'cloud-run-intent', intent: intent.body })
-  if (!reply?.ok || reply.connected === false) return { ok: false as const, code: Object.values(RUN_INTENT_HTTP_CODES).find(code => code === reply?.code) ?? 'failed' as const }
+  if (!reply?.ok || reply.connected === false) return { ok: false as const, code: RUN_INTENT_CODES.find(code => code === reply?.code) ?? 'failed' as const }
   return { ok: true as const, link: intent.link, machine: target.machine, mode: intent.body.mode ?? 'ask' }
 }
 
@@ -196,7 +209,8 @@ export async function initiateCloudRunIntent(input: CloudRunInput, ports: Pick<R
   const intent = makeCloudRunIntent(cloudUrl, input)
   const reply = await ports.ask({ op: 'cloud-run-intent', intent: intent.body })
   if (reply?.ok && reply.connected !== false) return { ok: true as const, link: intent.link }
-  const code = Object.values(RUN_INTENT_HTTP_CODES).find(c => c === reply?.code) ?? ('failed' as const)
+  const code = RUN_INTENT_CODES.find(c => c === reply?.code) ?? ('failed' as const)
+  const field = code === 'invalid_body' ? CLOUD_FIELDS.find(f => f === reply?.field) : undefined
   // The same 404 names a computer in the other form; here it is the runner that is not served.
-  return { ok: false as const, code: code === 'unknown_machine' ? ('cloud_unavailable' as const) : code }
+  return { ok: false as const, code: code === 'unknown_machine' ? ('cloud_unavailable' as const) : code, ...(field ? { field } : {}) }
 }

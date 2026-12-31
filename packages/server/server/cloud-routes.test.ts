@@ -119,6 +119,17 @@ for (const lang of ['pt', 'en'] as const) for (const code of ['invalid_body', 'u
   expect(opened).toEqual([])
 })
 
+for (const lang of ['pt', 'en'] as const) for (const code of ['used', 'confirm_in_progress', 'invalid_body'] as const) test(`Run on the Cloud refusal ${code} has its own words (${lang})`, async () => {
+  uiLang = lang
+  remoteSessionsOn = true
+  runIntentCode = code
+  const response = await call('/api/cloud/run-intents', { body: { target: 'cloud', harness: 'claude' } })
+  expect(response!.status).toBe(409)
+  expect(await response!.json()).toEqual({ ok: false, code, sentence: RUN_INTENT_TEXT[lang][code] })
+  expect(RUN_INTENT_TEXT[lang][code]).not.toBe(RUN_INTENT_TEXT[lang].failed)
+  expect(opened).toEqual([])
+})
+
 describe('/api/cloud/remote-sessions (D2)', () => {
   test('OFF by default; only this computer\'s own page can turn it on; a non-boolean is refused', async () => {
     remoteSessionsOn = false

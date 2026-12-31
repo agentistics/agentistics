@@ -13,7 +13,7 @@ import { normalizeCloudUrl } from './url'
 import { cloudSealedName } from '../data-dir'
 import { cloudFetch, readCappedObject, readCappedObjectOrEmpty, SMALL_BODY_MAX } from './capped-body'
 import { clampMode } from './tunnel/remote-open'
-import { RUN_INTENT_HTTP_CODES, validCloudRunIntentBody, validRunIntentBody } from './run-intent'
+import { runIntentRefusal, validCloudRunIntentBody, validRunIntentBody } from './run-intent'
 
 /** The cap on a Cloud object read in full (a few dozen rows). */
 const VIEWERS_READ_MAX = 512 * 1024
@@ -24,6 +24,8 @@ export type CloudReply =
       ok: false; code: string; sentence: string
       /** Sign-in only: the local vault refused (`sentence` is the vault's own). */
       vault?: true
+      /** `cloud-run-intent` only: the word the Cloud refused. */
+      field?: string
       /** Set beside `vault` when the Cloud at this URL did not answer either. */
       cloudUnreachable?: string
     }
@@ -215,8 +217,10 @@ export async function handleCloudOp(op: CloudOp, header: Record<string, unknown>
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(intent),
       })
       // Never echo the Cloud body: it may contain ciphertext or quote a request.
-      await readCappedObject(res, SMALL_BODY_MAX)
-      return res.status === 201 ? { ok: true } : refuse(RUN_INTENT_HTTP_CODES[res.status as keyof typeof RUN_INTENT_HTTP_CODES] ?? 'intent_refused', `The Cloud refused the request (HTTP ${res.status}).`)
+      const answer = await readCappedObject(res, SMALL_BODY_MAX)
+      if (res.status === 201) return { ok: true }
+      const { code, field } = runIntentRefusal(res.status, answer)
+      return { ok: false, code, sentence: `The Cloud refused the request (HTTP ${res.status}).`, ...(field ? { field } : {}) }
     }
 
     if (op === 'cloud-status') {
