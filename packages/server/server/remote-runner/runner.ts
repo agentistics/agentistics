@@ -19,6 +19,10 @@ import type { TurnPrompt } from './turn-prompt'
 /** How long a harness gets to reach `waiting` after being interrupted, before the last committed checkpoint is what stands. */
 export const INTERRUPT_WAIT_MS = 10_000
 const INTERRUPT_POLL_MS = 500
+/** A `open-turn` that fails for a passing reason is tried again on the following ticks, up to this many times. */
+const OPEN_TURN_ATTEMPTS = 3
+/** The only states that mean the harness is at its prompt. `lost` and `unknown` are a read that failed, never a stop. */
+const AT_PROMPT: ReadonlySet<string> = new Set(['waiting', 'idle'])
 /** How long the reopened harness gets to be ready for the one resend of the lost request. */
 export const READY_WAIT_MS = 60_000
 
@@ -93,8 +97,8 @@ export interface RunnerPorts {
   openTurn?: { put(t: OpenTurnPut): Promise<void>; get(): Promise<OpenTurnGet | null> }
   /** The newest request in the harness's transcript. */
   turnPrompt?(): Promise<TurnPrompt | null>
-  /** The harness was killed for memory (oom.ts). */
-  oomKilled?(): boolean
+  /** The harness was killed for memory (oom.ts). REQUIRED, `null` for none: an optional port left unwired was exit 86 gone silently. */
+  oomKilled: (() => boolean) | null
   log(line: string): void
 }
 
@@ -143,28 +147,36 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
   const tunnel = await p.startTunnel()
   let exit: RunnerExit | null = null
   try {
-    // The request of a turn the previous execution lost, redone once (the hub gives `redo: true` to one execution only).
-    let redo: string | null = null
-    if (p.openTurn) {
+    // The request of a turn the previous execution lost, redone once (the hub gives `redo: true` to one execution only). Only the turn
+    // that followed the last committed checkpoint: anything else is already in the conversation, or is not this one's to redo.
+    const claim = async (): Promise<string | null> => {
+      if (!p.openTurn) return null
       try {
         const o = await p.openTurn.get()
-        if (o?.redo === true && o.prompt) redo = o.prompt
-      } catch (e) { p.log(`open-turn could not be read: ${(e as Error).message}`) }
+        return o?.redo === true && o.prompt && o.afterSeq === committedSeq ? o.prompt : null
+      } catch (e) { p.log(`open-turn could not be read: ${(e as Error).message}`); return null }
     }
+    let redo: string | null = null
     let sessionId: string | null = null
     if (cfg.resume) {
       if (!ws.resumeRef) return { kind: 'refused', reason: 'nothing_to_resume' }
       const r = await p.resumeSession(ws.resumeRef, mode)
       if (!r.ok) return { kind: 'refused', reason: 'resume_failed' }
       sessionId = r.sessionId ?? null
-    } else if ((cfg.initial && initialMode?.ok) || redo) {
-      // A lost turn with no checkpoint: the session is opened here even with nothing to open by itself, and the request replaces the launcher's own.
-      const { prompt, ...initial } = cfg.initial ?? { harness: cfg.harness }
-      const r = await p.openSession({ ...initial, ...(prompt && !redo ? { prompt } : {}), mode })
-      if (!r.ok) return { kind: 'refused', reason: 'open_failed' }
-      sessionId = r.sessionId ?? null
+      // Claimed only now: a conversation that did not reopen leaves the one redo for the next execution.
+      redo = await claim()
+    } else {
+      redo = await claim()
+      if ((cfg.initial && initialMode?.ok) || redo) {
+        // A lost turn with no checkpoint: the session is opened here even with nothing to open by itself, and the request replaces the launcher's own.
+        const { prompt, ...initial } = cfg.initial ?? { harness: cfg.harness }
+        const r = await p.openSession({ ...initial, ...(prompt && !redo ? { prompt } : {}), mode })
+        if (!r.ok) return { kind: 'refused', reason: 'open_failed' }
+        sessionId = r.sessionId ?? null
+      }
     }
-    if (redo) await resend(p, sessionId, redo)
+    // Sent from the main loop, so heartbeats, a suspension and SIGTERM keep being served while the harness gets ready.
+    let resend = redo && sessionId && p.sendPrompt ? { text: redo, until: p.now() + READY_WAIT_MS } : null
 
     const detector = createIdleDetector(cfg.idle)
     const turns = createTurnWatcher()
@@ -183,6 +195,7 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
         const r = await p.checkpoint(at, lost)
         await p.committed(r, { ...(final ? { final: true } : {}), mode })
         committedSeq = r.seq
+        openUncommitted = false
         return r
       } catch (e) {
         // A number the hub is already past (`out_of_order`) or holds with other bytes (`conflict`) is skipped, never pinned.
@@ -209,42 +222,61 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
     let modelAtLastTurn: number | null = null
     let wasViewer = false
     let suspendAsked = false
-    /** A turn started and its request is not told to the hub yet. `model`: the last model call seen before it. */
-    let pendingTurn: { at: number; model: number | null } | null = null
-    let seenModel: number | null = null
+    /** When the turn in progress started, and whether one of its requests was told already. */
+    let turnStartedAt = 0
+    let toldThisTurn = false
+    /** The model call already looked at for a new request. */
+    let checkedModel: number | null = null
+    /** A request was told since the last commit: the hub holds ONE, so a further one cannot be redone alone. */
+    let openUncommitted = false
+    /** A passing failure to tell it: tried again on the next ticks. */
+    let retry: { id: string; n: number } | null = null
 
     // Never fatal: a turn whose request could not be told is only one that cannot be redone.
-    const tellTurn = async (startedAt: number) => {
+    const tellTurn = async (at: number) => {
       const t = await p.turnPrompt!()
-      if (!t || t.id === toldPrompt) return false
-      const body: OpenTurnPut = { afterSeq: committedSeq, at: new Date(startedAt).toISOString(), prompt: t.prompt, mode }
-      toldPrompt = t.id
-      try { await p.openTurn!.put(body) } catch (e) {
-        if (!(e instanceof CloudError && e.outOfOrder)) { p.log(`open-turn failed: ${(e as Error).message}`); return true }
-        // A later checkpoint landed during the call. Read what the hub holds and try that number once — no loop.
-        try {
-          const afterSeq: number = (await p.openTurn!.get())?.afterSeq ?? seq
-          if (afterSeq !== body.afterSeq) {
-            committedSeq = afterSeq
-            seq = Math.max(seq, afterSeq + 1)
-            await p.openTurn!.put({ ...body, afterSeq })
-          }
-        } catch (again) { p.log(`open-turn failed: ${(again as Error).message}`) }
+      if (!t || t.id === toldPrompt) { retry = null; return }
+      const attempt = retry?.id === t.id ? retry.n + 1 : 1
+      // A request queued behind one that is not committed: redoing it alone would redo half, so the person is told to send it again.
+      const body: OpenTurnPut = { afterSeq: committedSeq, at: new Date(toldThisTurn ? at : turnStartedAt).toISOString(), prompt: openUncommitted ? null : t.prompt, mode }
+      const done = () => { toldPrompt = t.id; toldThisTurn = true; openUncommitted = true; retry = null }
+      try { await p.openTurn!.put(body); done() } catch (e) {
+        p.log(`open-turn failed: ${(e as Error).message}`)
+        if (e instanceof CloudError && e.outOfOrder) {
+          // A later checkpoint landed during the call. Read what the hub holds and try that number once — no loop.
+          try {
+            const afterSeq: number = (await p.openTurn!.get())?.afterSeq ?? seq
+            if (afterSeq !== body.afterSeq) {
+              committedSeq = afterSeq
+              seq = Math.max(seq, afterSeq + 1)
+              await p.openTurn!.put({ ...body, afterSeq, prompt: t.prompt })
+            }
+          } catch (again) { p.log(`open-turn failed: ${(again as Error).message}`) }
+          done()
+        } else if (e instanceof LeaseEndedError || (e instanceof CloudError && permanent(e)) || attempt >= OPEN_TURN_ATTEMPTS) done()
+        else retry = { id: t.id, n: attempt }
       }
-      return true
     }
 
-    // F5: a checkpoint mid-turn pairs code and conversation that do not match. Interrupt, and take it only once the harness waits.
+    // F5: a checkpoint mid-turn pairs code and conversation that do not match. Interrupt, and take it only once the harness is seen at
+    // its prompt twice in a row (the screen repaints), or is gone. The 10 s are CLOCK time, every call included: the hub's stop grace
+    // is 30 s and the upload needs the rest.
     const settled = async (): Promise<boolean> => {
-      let v = await p.fleet()
-      if (!v || (v.state !== 'working' && v.state !== 'waiting-approval')) return true
-      await p.interrupt?.(v.sessionId)
-      for (let waited = 0; waited < INTERRUPT_WAIT_MS; waited += INTERRUPT_POLL_MS) {
+      const until = p.now() + INTERRUPT_WAIT_MS
+      const within = <T,>(work: Promise<T>) => withDeadline(work, Math.max(0, until - p.now()))
+      let atPrompt = 0
+      let interrupted = false
+      for (;;) {
+        const v = await within(p.fleet())
+        if (v === LATE) return false
+        if (!v || v.state === 'exited') return true
+        if (AT_PROMPT.has(v.state)) { if (++atPrompt >= 2) return true } else {
+          atPrompt = 0
+          if (!interrupted && p.interrupt) { interrupted = true; await within(p.interrupt(v.sessionId)) }
+        }
+        if (p.now() >= until) return false
         await p.sleep(INTERRUPT_POLL_MS)
-        v = await p.fleet()
-        if (!v || v.state === 'waiting') return true
       }
-      return false
     }
 
     while (p.alive()) {
@@ -283,18 +315,30 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
       // A frame that merely moved is not an event: a process in the sandbox can write a byte to the pty and make `working` forever.
       // Only a confirmed turn end, the viewer's presence and the harness's own hook (none here) restart the 60 minutes.
       // The frame resets only the 5-minute quiet streak; the 60 minutes run from what the sandbox cannot forge (idle.ts, DESIGN).
-      if (state === 'working' && lastState !== 'working' && lastState !== 'waiting-approval') pendingTurn = { at, model: seenModel }
-      if (state === 'waiting') pendingTurn = null
+      if (state === 'working' && lastState !== 'working' && lastState !== 'waiting-approval') { turnStartedAt = at; toldThisTurn = false }
       if (state !== lastState) { lastState = state; detector.reset() }
       const viewerNow = tunnel.viewers() > 0
       if (viewerNow || wasViewer) lastEventAt = at
       wasViewer = viewerNow
       const model = p.lastModelCallAt?.() ?? null
       if (model !== null && model > lastEventAt) lastEventAt = Math.min(model, at)
-      seenModel = model
-      // The turn starts with a model call (a repaint is not a turn); the request is in the transcript by then.
-      if (pendingTurn && p.openTurn && p.turnPrompt && (!p.lastModelCallAt || (model !== null && model !== pendingTurn.model))) {
-        if (await tellTurn(pendingTurn.at)) pendingTurn = null
+      // A request comes with a model call (a repaint is not a turn) and is in the transcript by then. Looked at on EVERY new call while
+      // working, not only at the turn's start: a queued request begins with no `waiting` between the two.
+      if (state !== 'working' && state !== 'waiting-approval') { checkedModel = model; retry = null }
+      else if (state === 'working' && p.openTurn && p.turnPrompt && (retry || !p.lastModelCallAt || (model !== null && model !== checkedModel))) {
+        checkedModel = model
+        await tellTurn(at)
+      }
+      if (resend) {
+        if (view && AT_PROMPT.has(view.state)) {
+          // Checked right before typing: an execution told to stop does not start a turn.
+          if (!p.alive()) break
+          if (!await p.sendPrompt!(view.sessionId, resend.text)) p.log('the lost request could not be sent again')
+          resend = null
+        } else if (at >= resend.until) {
+          p.log('the harness was never ready: the lost request was not sent again')
+          resend = null
+        }
       }
       // A turn ended: checkpoint now. A failed one is logged and the run goes on (the next turn tries again). A turn end counts only
       // if the model was called since the last one: a byte written to the pty is not a turn, and must not buy an upload.
@@ -350,16 +394,11 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
   }
 }
 
-/** The one resend: wait until the harness is at its prompt, then send it once. A harness that never gets there costs the redo, not the run. */
-async function resend(p: RunnerPorts, sessionId: string | null, text: string): Promise<void> {
-  if (!p.sendPrompt || !sessionId) return
-  for (let waited = 0; waited < READY_WAIT_MS; waited += INTERRUPT_POLL_MS) {
-    const v = await p.fleet()
-    if (v?.state === 'waiting') {
-      if (!await p.sendPrompt(v.sessionId, text)) p.log('the lost request could not be sent again')
-      return
-    }
-    await p.sleep(INTERRUPT_POLL_MS)
-  }
-  p.log('the harness was never ready: the lost request was not sent again')
+const LATE = Symbol('late')
+
+/** `work`, or `LATE` after `ms` of real time. */
+async function withDeadline<T>(work: Promise<T>, ms: number): Promise<T | typeof LATE> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try { return await Promise.race([work, new Promise<typeof LATE>(r => { timer = setTimeout(() => r(LATE), ms) })]) }
+  finally { clearTimeout(timer) }
 }

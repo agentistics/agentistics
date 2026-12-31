@@ -29,7 +29,7 @@ async function makeClone(): Promise<{ dir: string; base: string }> {
   return { dir, base: await git(dir, 'rev-parse', 'HEAD') }
 }
 const ports = (workDir: string, harnessRoot: string, ref: string | null): CheckpointPorts => ({
-  exec: (a, o) => bunExec(a, { ...o, env: o?.env ?? GIT_ENV }), workDir, harness: 'claude', harnessSessionRef: () => ref, kms,
+  exec: (a, o) => bunExec(a, { ...o, env: o?.env ?? GIT_ENV }), workDir, harness: 'claude', harnessSessionRef: () => ref, kms, repo: null,
   harnessFiles: directoryFiles(harnessRoot, rel => rel.endsWith('.jsonl')), journal: async () => ({ bytes: new TextEncoder().encode('{"seq":1}\n'), seq: 1 }),
 })
 async function collect(it: AsyncIterable<Uint8Array>) { const out: Uint8Array[] = []; for await (const c of it) out.push(c); return out }
@@ -95,6 +95,7 @@ describe('end to end with a fake harness: turn-end checkpoint, suspension, resum
     const mk = (workDir: string, harnessRoot: string, ref: () => string | null, state: (t: number) => string): RunnerPorts => {
       const cp = ports(workDir, harnessRoot, null); cp.harnessSessionRef = ref
       return {
+        oomKilled: null,
         now: () => t, sleep: async ms => { t += ms }, alive: () => t < 100 * MIN, log: l => calls.push(`log:${l}`),
         prepareWorkspace: async resume => {
           if (!resume) return { baseCommit: a.base, resumeRef: null, nextSeq: 1 }

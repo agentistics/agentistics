@@ -19,6 +19,7 @@ function fake(script: Script, o: { failCheckpoint?: number; failCommitted?: numb
   let lastModel: number | null = null
   let interrupted = false
   const ports: RunnerPorts = {
+    oomKilled: null,
     lastModelCallAt: () => { const s = script(t); if (s.model ?? s.state === 'working') lastModel = t; return lastModel },
     now: () => t, sleep: async ms => { t += ms }, alive: () => t < (o.signalAt ?? 300 * MIN), signalled: () => o.signalAt !== undefined && t >= o.signalAt,
     prepareWorkspace: async resume => { calls.push(`workspace:${resume ? 'resume' : 'new'}`); return { baseCommit: 'abc', resumeRef: resume ? 'conv-1' : null, nextSeq: resume ? 4 : 1 } },
