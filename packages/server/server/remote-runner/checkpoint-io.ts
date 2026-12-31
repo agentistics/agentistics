@@ -63,8 +63,9 @@ export async function repoFacts(p: CheckpointPorts, baseCommit: string): Promise
 
 export interface Gathered { entries: CheckpointEntry[]; excluded: string[]; journalSeq: number; repo: RepoFacts | null }
 
-export async function gatherEntries(p: CheckpointPorts, baseCommit: string, lost: readonly string[] = []): Promise<Gathered> {
+export async function gatherEntries(p: CheckpointPorts, baseCommit: string, lost: readonly string[] = [], history: unknown = null): Promise<Gathered> {
   const entries: CheckpointEntry[] = []
+  if (history) entries.push(entryOf(HISTORY_ENTRY, new TextEncoder().encode(JSON.stringify(history))))
     entries.push(entryOf(LOST_ENTRY, new TextEncoder().encode(JSON.stringify([...lost]))))
   const journal = await p.journal()
   entries.push(entryOf('journal.ndjson', journal.bytes))
@@ -108,13 +109,16 @@ async function collectChunks(it: AsyncIterable<Uint8Array>): Promise<Uint8Array[
  */
 export const LOST_ENTRY = `${HARNESS_DIR}.agx-lost.json`
 
+/** What the hub confirmed of the session's history when this checkpoint was taken (history.ts): a resume's proof. Same reserved place as `LOST_ENTRY`. */
+export const HISTORY_ENTRY = `${HARNESS_DIR}.agx-history.json`
+
 export interface TakeResult { seq: number; sha256: string; size: number; checkpointId: string; excluded: string[]; lost: string[] }
 
 /** The transport takes the sealed stream; it answers with nothing — a throw means it did not land. */
 export type PutCheckpoint = (seq: number, sealed: AsyncIterable<Uint8Array>) => Promise<void>
 
-export async function takeCheckpoint(p: CheckpointPorts, id: Identity & { seq: number; baseCommit: string; lost?: readonly string[] }, put: PutCheckpoint): Promise<TakeResult> {
-  const g = await gatherEntries(p, id.baseCommit, id.lost)
+export async function takeCheckpoint(p: CheckpointPorts, id: Identity & { seq: number; baseCommit: string; lost?: readonly string[]; history?: unknown }, put: PutCheckpoint): Promise<TakeResult> {
+  const g = await gatherEntries(p, id.baseCommit, id.lost, id.history)
   const base: ManifestBase = {
     v: 1, checkpointId: randomUUID(), sessionId: id.sessionId, seq: id.seq, journalSeq: g.journalSeq, createdAt: (p.now?.() ?? new Date()).toISOString(),
     source: { kind: 'remote-runner', id: id.executionId }, harness: p.harness, harnessSessionRef: p.harnessSessionRef(), repo: g.repo,
@@ -129,7 +133,7 @@ export async function takeCheckpoint(p: CheckpointPorts, id: Identity & { seq: n
   return { seq: id.seq, sha256: hash.digest('hex'), size, checkpointId: base.checkpointId, excluded: g.excluded, lost: [...(id.lost ?? [])] }
 }
 
-export interface Restored { manifest: CheckpointManifest; harnessSessionRef: string | null; baseCommit: string | null; /** What the previous run lost when it was suspended. */ lost: string[] }
+export interface Restored { manifest: CheckpointManifest; harnessSessionRef: string | null; baseCommit: string | null; /** What the previous run lost when it was suspended. */ lost: string[]; /** The history cursor the checkpoint kept, unread (history.ts checks it); null: none. */ history: unknown }
 
 /** Opens `source`, writes the harness files back and applies the repo parts on top of a fresh clone at `workDir`. */
 export async function restoreCheckpoint(p: CheckpointPorts, id: Identity & { seq: number }, source: AsyncIterable<Uint8Array>, opener?: EnvelopeOpener): Promise<Restored> {
@@ -141,7 +145,7 @@ export async function restoreCheckpoint(p: CheckpointPorts, id: Identity & { seq
   const bytes = (name: string) => new Uint8Array(Buffer.concat(parts.get(name) ?? []))
   const m = opened.manifest
 
-  await p.harnessFiles.restore([...parts.keys()].filter(n => n.startsWith(HARNESS_DIR) && n !== LOST_ENTRY).map(n => ({ path: n.slice(HARNESS_DIR.length), data: bytes(n) })))
+  await p.harnessFiles.restore([...parts.keys()].filter(n => n.startsWith(HARNESS_DIR) && n !== LOST_ENTRY && n !== HISTORY_ENTRY).map(n => ({ path: n.slice(HARNESS_DIR.length), data: bytes(n) })))
 
   if (m.repo) {
     const bundle = bytes('repo.bundle')
@@ -163,7 +167,9 @@ export async function restoreCheckpoint(p: CheckpointPorts, id: Identity & { seq
   }
   let lost: string[] = []
   try { const j = JSON.parse(new TextDecoder().decode(bytes(LOST_ENTRY))) as unknown; if (Array.isArray(j)) lost = j.filter((x): x is string => typeof x === 'string') } catch { /* an older checkpoint has none */ }
-  return { manifest: m, harnessSessionRef: m.harnessSessionRef, baseCommit: m.repo?.baseCommit ?? null, lost }
+  let history: unknown = null
+  try { history = JSON.parse(new TextDecoder().decode(bytes(HISTORY_ENTRY))) } catch { /* none kept */ }
+  return { manifest: m, harnessSessionRef: m.harnessSessionRef, baseCommit: m.repo?.baseCommit ?? null, lost, history }
 }
 
 async function extractTar(tar: Uint8Array, root: string): Promise<void> {

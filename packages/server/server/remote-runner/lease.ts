@@ -110,7 +110,11 @@ export interface ExchangeInput {
   personId?: string
   fetch?: typeof fetch
   now?: () => number
+  timeoutMs?: number
 }
+
+/** A renewal that does not answer is `unreachable`: every caller shares it, so a hung one would hold them all. */
+export const IDENTITY_TIMEOUT_MS = 20_000
 
 /**
  * `POST /v1/runner/{ws}/executions/{id}/identity` with the lease as Bearer. The same call, with the same keys, gives a fresh access
@@ -125,6 +129,7 @@ export async function exchangeLease(i: ExchangeInput): Promise<ExchangeOutcome> 
       method: 'POST',
       headers: { authorization: `Bearer ${i.leaseToken}`, 'content-type': 'application/json' },
       body: JSON.stringify({ signingJwk: i.keys.signingJwk, envelopeKey: i.keys.envelopePublic }),
+      signal: AbortSignal.timeout(i.timeoutMs ?? IDENTITY_TIMEOUT_MS),
     })
   } catch { return { ok: false, kind: 'refused', reason: 'unreachable' } }
   if (res.status === 410) return { ok: false, kind: 'lease_over' }

@@ -206,10 +206,9 @@ export const CLOUD_RUNNER_TEXT = {
   takeConfirm: { en: 'Take to {name}', pt: 'Levar para {name}' },
   takeAllConfirm: { en: 'Take {count} to {name}', pt: 'Levar {count} para {name}' },
   notAvailable: { en: 'This is not available yet.', pt: 'Isso ainda não está disponível.' },
-  stepUpInCloud: {
-    en: 'Granting keys needs your confirmation in the Cloud, which cannot be done from this computer yet.',
-    pt: 'Conceder chaves pede a sua confirmação na Cloud, e isso ainda não dá para fazer deste computador.',
-  },
+  confirmInBrowser: { en: 'To use Vault keys, confirm in the browser', pt: 'Para usar chaves do cofre, confirme no navegador' },
+  continueInBrowser: { en: 'Continue in the browser', pt: 'Continuar no navegador' },
+  openConfirmation: { en: 'Open confirmation', pt: 'Abrir confirmação' },
   failed: { en: 'The Cloud did not accept the request.', pt: 'A Cloud não aceitou o pedido.' },
   sendTitle: { en: 'Send to the Cloud', pt: 'Mandar para a Nuvem' },
   sendIntro: {

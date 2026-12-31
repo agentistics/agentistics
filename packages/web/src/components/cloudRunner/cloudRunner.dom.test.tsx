@@ -67,6 +67,7 @@ function client(d: CloudData, keys: VaultName[] = []): CloudRunnerClient {
   const gap = async () => ({ ok: false as const, error: 'not_available' as const })
   return {
     load: async () => d, listKeys: async () => ({ ok: true, value: keys }), listRepos: gap,
+    confirmInBrowser: async input => { calls.push(`confirm ${JSON.stringify(input)}`); return { ok: true, link: 'https://cloud.example/app/rodar#i=x&k=y' } },
     create: async input => { calls.push(`create ${JSON.stringify(input)}`); return { ok: true, value: session() } },
     resume: async id => { calls.push(`resume ${id}`); return ok() }, cancel: ok, suspend: ok, remove: ok, takeOut: gap, sendToCloud: gap,
   }
@@ -407,15 +408,47 @@ test('only the keys of the assistant’s provider are offered and sent, one mode
   await act(async () => cloud!.toggleKey('a1'))
   await act(async () => cloud!.toggleKey('a2'))
   expect(cloud!.chosen).toEqual(['a2'])
-  // Switching the assistant drops a pick of the other provider: nothing to run with until a new one is chosen.
+  // Switching the assistant drops a pick of the other provider.
   await act(async () => cloud!.setHarness('gemini'))
   expect(cloud!.keys.map(k => k.id)).toEqual(['g1'])
   expect(cloud!.chosen).toEqual([])
-  expect(cloud!.ready).toBe(false)
   await act(async () => cloud!.toggleKey('g1'))
   await act(async () => { await cloud!.submit() })
+  // With a Vault key the session is asked for in the browser, never by the direct POST.
+  expect(calls).toHaveLength(1)
+  expect(calls[0]!.startsWith('confirm ')).toBe(true)
   expect(calls[0]).toContain('"keyIds":["g1"]')
+  expect(cloud!.confirmLink).toContain('/app/rodar')
+  expect(cloud!.ready).toBe(false)
+  // What is on screen changed: that confirmation is not of it any more.
+  await act(async () => cloud!.setHarness('claude'))
+  expect(cloud!.confirmLink).toBe('')
   await m.unmount()
+})
+
+test('without a key the session is asked for directly', async () => {
+  let cloud: import('./RunOnCloud').CloudRunOn | undefined
+  const fixed = client(data())
+  calls.length = 0
+  function Probe() { cloud = Run.useCloudRunOn('pt', true, fixed); return null }
+  const m = await mount(createElement(Probe))
+  await act(async () => { await cloud!.submit() })
+  expect(calls).toHaveLength(1)
+  expect(calls[0]!.startsWith('create ')).toBe(true)
+  await m.unmount()
+})
+
+test('the HTTP client asks the local app for the browser confirmation: a Cloud intent, never the keys', async () => {
+  const lib = await import('../../lib/cloudRunner')
+  const asked: { url: string; body: string | null }[] = []
+  let answer = () => Response.json({ ok: true, link: 'https://c/app/rodar#i=a&k=b' })
+  const http = lib.httpCloudRunner(async (input, init) => { asked.push({ url: String(input), body: (init?.body as string) ?? null }); return answer() })
+  const input = { harness: 'claude', repo: 'acme/app', branch: 'main', model: null, keyIds: ['k'], mode: 'default' as const, keyTarget: null }
+  expect(await http.confirmInBrowser(input)).toEqual({ ok: true, link: 'https://c/app/rodar#i=a&k=b' })
+  expect(asked[0]!.url).toBe('/api/cloud/run-intents')
+  expect(JSON.parse(asked[0]!.body!)).toEqual({ target: 'cloud', harness: 'claude', mode: 'ask', repo: 'acme/app', branch: 'main' })
+  answer = () => Response.json({ ok: false, sentence: 'no' }, { status: 409 })
+  expect(await http.confirmInBrowser(input)).toEqual({ ok: false, sentence: 'no' })
 })
 
 test('the HTTP client reads the runner’s key names and sends `keyIds`, never a provider; step-up is said', async () => {

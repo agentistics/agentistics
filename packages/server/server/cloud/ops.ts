@@ -13,7 +13,7 @@ import { normalizeCloudUrl } from './url'
 import { cloudSealedName } from '../data-dir'
 import { cloudFetch, readCappedObject, readCappedObjectOrEmpty, SMALL_BODY_MAX } from './capped-body'
 import { clampMode } from './tunnel/remote-open'
-import { RUN_INTENT_HTTP_CODES, validRunIntentBody } from './run-intent'
+import { RUN_INTENT_HTTP_CODES, validCloudRunIntentBody, validRunIntentBody } from './run-intent'
 
 /** The cap on a Cloud object read in full (a few dozen rows). */
 const VIEWERS_READ_MAX = 512 * 1024
@@ -206,9 +206,13 @@ export async function handleCloudOp(op: CloudOp, header: Record<string, unknown>
 
     if (op === 'cloud-run-intent') {
       if (!(await deps.remoteSessions?.())) return refuse('remote_sessions_off', 'Remote sessions are switched off on this computer.')
-      if (!validRunIntentBody(header.intent)) return refuse('bad-request', 'bad request')
+      // A computer of the person's is asked for at most Ask (no ceiling is announced); the Cloud form has its own (never Bypass).
+      const intent = validCloudRunIntentBody(header.intent) ? header.intent
+        : validRunIntentBody(header.intent) ? { ...header.intent, mode: clampMode(header.intent.mode, 'ask').mode } : null
+      if (!intent) return refuse('bad-request', 'bad request')
+      if (intent.mode === 'bypass') return refuse('bad-request', 'bad request')
       const res = await client(url).request('/v1/machine/run-intents', {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...header.intent, mode: clampMode(header.intent.mode, 'ask').mode }),
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(intent),
       })
       // Never echo the Cloud body: it may contain ciphertext or quote a request.
       await readCappedObject(res, SMALL_BODY_MAX)

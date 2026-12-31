@@ -114,6 +114,13 @@ describe('exchangeLease', () => {
   })
 })
 
+describe('exchangeLease — a hub that never answers', () => {
+  test('is unreachable after the timeout, not a promise every caller waits on for ever', async () => {
+    const silent = ((_u: string, init: RequestInit) => new Promise<Response>((_ok, fail) => { init.signal?.addEventListener('abort', () => fail(new Error('aborted'))) })) as unknown as typeof fetch
+    expect(await exchangeLease({ ...input(hub(201)), fetch: silent, timeoutMs: 20 })).toEqual({ ok: false, kind: 'refused', reason: 'unreachable' })
+  }, 2000)
+})
+
 describe('cloud session', () => {
   test('signs with DPoP and renews the token before it runs out', async () => {
     const h = hub(201); let now = NOW

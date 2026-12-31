@@ -88,6 +88,24 @@ test('local Run on creates only an encrypted Cloud intent, opens its link, and e
   expect(calls.filter(c => c.op === 'cloud-run-intent')).toHaveLength(1)
 })
 
+test('Run on the Cloud: a browser confirmation is asked for, with no keys and no machine; the doors are the same', async () => {
+  remoteSessionsOn = true
+  const response = await call('/api/cloud/run-intents', { body: { target: 'cloud', harness: 'claude', mode: 'ask', repo: 'acme/app' } })
+  expect(response?.status).toBe(200)
+  const value = await response!.json() as { link: string; sentence: string }
+  expect(value.sentence).toBe(RUN_INTENT_TEXT.en.confirm)
+  expect(opened.at(-1)).toBe(value.link)
+  const intent = calls.find(c => c.op === 'cloud-run-intent')!.header.intent as Record<string, unknown>
+  expect(Object.keys(intent).sort()).toEqual(['harness', 'intentId', 'mode', 'pc', 'repo', 'target'])
+  for (const extra of [{ keyIds: ['k'] }, { machine: 'mac' }, { repo: 1 }, { mode: 'root' }]) {
+    expect((await call('/api/cloud/run-intents', { body: { target: 'cloud', harness: 'claude', ...extra } }))?.status).toBe(400)
+  }
+  expect((await call('/api/cloud/run-intents', { body: { target: 'cloud', harness: 'claude' }, peer: '192.0.2.1' }))?.status).toBe(403)
+  remoteSessionsOn = false
+  expect((await call('/api/cloud/run-intents', { body: { target: 'cloud', harness: 'claude' } }))?.status).toBe(409)
+  expect(calls.filter(c => c.op === 'cloud-run-intent')).toHaveLength(1)
+})
+
 beforeEach(() => { calls.length = 0; opened.length = 0; startedUrl = ''; accountExtra = {}; confirmed = 0; runIntentCode = null; uiLang = 'en'; forgetCloudStatus(); process.env.AGENTISTICS_CLOUD_URL = 'https://c.example' })
 
 for (const lang of ['pt', 'en'] as const) for (const code of ['invalid_body', 'unknown_machine', 'intent_exists', 'too_many_intents', 'project_too_long'] as const) test(`Run on inline refusal ${code} is localized (${lang})`, async () => {

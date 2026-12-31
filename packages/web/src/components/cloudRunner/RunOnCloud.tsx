@@ -14,7 +14,7 @@ import {
   type CloudData, type CloudRepo, type CloudRunnerClient, type CloudState, type VaultName,
 } from '../../lib/cloudRunner'
 import { crt, type CRKey, type CRLang } from '../../lib/cloudRunnerText'
-import { Note } from './parts'
+import { Note, Status } from './parts'
 import { KeysDialog, RepoDialog } from './Pickers'
 
 export const defaultCloudClient = httpCloudRunner()
@@ -42,6 +42,8 @@ export interface CloudRunOn {
   busy: boolean
   notice: string
   done: boolean
+  /** The browser confirmation waiting for the person; '' when none. */
+  confirmLink: string
   submit: () => Promise<void>
 }
 
@@ -61,6 +63,7 @@ export function useCloudRunOn(lang: CRLang, enabled: boolean, client: CloudRunne
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
   const [done, setDone] = useState(false)
+  const [confirmLink, setConfirmLink] = useState('')
 
   useEffect(() => {
     if (!enabled) return
@@ -85,20 +88,31 @@ export function useCloudRunOn(lang: CRLang, enabled: boolean, client: CloudRunne
   // Only the keys of this assistant's provider are offered, and a pick made for another assistant is not sent.
   const offered = keysForHarness(keys, harness)
   const chosen = picks.filter(id => offered.some(k => k.id === id))
-  const ready = state !== 'unknown' && canStart(state) && !busy && !done && grantProblem(offered, chosen, target) === null
+  const ready = state !== 'unknown' && canStart(state) && !busy && !done && !confirmLink && (chosen.length === 0 || grantProblem(offered, chosen, target) === null)
+  // A confirmation is of what was on screen when it was asked for.
+  useEffect(() => { setConfirmLink(''); setNotice('') }, [harness, repo, mode, picks])
 
   async function submit() {
     if (!ready) return
     setBusy(true)
     setNotice('')
-    const r = await client.create({
+    const input = {
       harness, repo: repo?.fullName ?? null, branch: repo?.defaultBranch ?? null, model: null, keyIds: chosen,
       mode: clampCloudMode(mode), keyTarget: offered.some(k => chosen.includes(k.id) && !isModelKey(k)) ? target.trim() : null,
-    })
+    }
+    // Vault keys are granted by the person in the browser ('Run on'), never by this computer's POST.
+    if (chosen.length) {
+      const c = await client.confirmInBrowser(input)
+      setBusy(false)
+      if (c.ok) { setConfirmLink(c.link); setNotice(crt('confirmInBrowser', lang)) }
+      else setNotice(c.sentence ?? crt('failed', lang))
+      return
+    }
+    const r = await client.create(input)
     setBusy(false)
     if (r.ok) { setDone(true); setNotice(crt('created', lang)); return }
     const key: CRKey = r.error === 'paused' ? 'pausedShort' : r.error === 'no_plan' ? 'noPlanShort'
-      : r.error === 'payment_pending' ? 'noPayment' : r.error === 'stepup_required' ? 'stepUpInCloud' : r.error === 'not_available' ? 'notAvailable' : 'failed'
+      : r.error === 'payment_pending' ? 'noPayment' : r.error === 'stepup_required' ? 'confirmInBrowser' : r.error === 'not_available' ? 'notAvailable' : 'failed'
     setNotice(crt(key, lang))
   }
 
@@ -108,7 +122,7 @@ export function useCloudRunOn(lang: CRLang, enabled: boolean, client: CloudRunne
     harness, setHarness, repo, setRepo, mode, setMode: m => setMode(clampCloudMode(m)), keys: offered, chosen, target, overlay, open, repos, reposUnavailable,
     // One model key per session (the Cloud refuses a second): picking one replaces the other.
     toggleKey: id => setChosen(c => c.includes(id) ? c.filter(x => x !== id) : [...c.filter(x => !(isModelKey(keys.find(k => k.id === id)!) && keys.some(k => k.id === x && isModelKey(k)))), id]), setTarget,
-    ready, footer: nuvem ? crt('slotsFree', lang, { free, total: nuvem.perPerson }) : '', busy, notice, done, submit,
+    ready, footer: nuvem ? crt('slotsFree', lang, { free, total: nuvem.perPerson }) : '', busy, notice, done, confirmLink, submit,
   }
 }
 
@@ -152,6 +166,15 @@ export function CloudRunFields({ lang, cloud }: { lang: CRLang; cloud: CloudRunO
   </>
 }
 
+/** What the run answered, and the way back to the browser confirmation while one is waiting. */
+export function CloudRunNotice({ lang, cloud }: { lang: CRLang; cloud: CloudRunOn }) {
+  if (!cloud.notice) return null
+  return <>
+    <Status>{cloud.notice}</Status>
+    {cloud.confirmLink && <a data-cloud-confirm href={cloud.confirmLink} target="_blank" rel="noopener noreferrer">{crt('openConfirmation', lang)}</a>}
+  </>
+}
+
 /** Why the Nuvem button is greyed, said next to it. */
 export function CloudBlockedNote({ lang, state, onPlans, onRetry }: { lang: CRLang; state: CloudState; onPlans?: () => void; onRetry?: () => void }) {
   if (state === 'error') return <Note icon={<AlertTriangle size={15} />} tone="bad" role="alert" actions={onRetry && <Button onClick={onRetry}>{crt('retry', lang)}</Button>}>{crt('readFailed', lang)}</Note>
@@ -168,6 +191,7 @@ export function CloudOverlay({ lang, cloud }: { lang: CRLang; cloud: CloudRunOn 
   }
   if (cloud.overlay === 'keys') {
     return <KeysDialog lang={lang} keys={cloud.keys} keysProblem={cloud.keysProblem} onRetry={cloud.reload} chosen={cloud.chosen} target={cloud.target} onToggle={cloud.toggleKey} onTarget={cloud.setTarget}
+      confirmLabel={crt('continueInBrowser', lang)}
       onBack={() => cloud.open(null)} onConfirm={() => { cloud.open(null); void cloud.submit() }} />
   }
   return null
