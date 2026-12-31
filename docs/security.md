@@ -925,7 +925,6 @@ Declared limits:
   person's own write is refused (a direct tailnet address works).
 - On WSL the person's Windows browser is refused while a session is running a Windows program: both arrive
   through the same relay.
-- Only the proxy asks; the other `/api/cloud/*` writes keep the loopback and origin rules alone.
 
 ## 8d. Capability-pack text stays out of the browser
 
