@@ -185,7 +185,7 @@ export function runnerHistory(o: {
     read: signal => readConversation(o.localBase, o.sessionId(), o.fetch, signal),
     post: o.post, sleep, now: Date.now, log: o.log,
   }, { resume: o.resume })
-  return { ports: { history: () => reporter.report() }, cursor: () => reporter.snapshot(), restore: (kept: unknown) => reporter.restore(kept) }
+  return { ports: { history: (o?: Parameters<typeof reporter.report>[0]) => reporter.report(o) }, cursor: () => reporter.snapshot(), restore: (kept: unknown) => reporter.restore(kept) }
 }
 
 export async function runCloudRunner(argv: readonly string[], processEnv: Record<string, string | undefined> = process.env): Promise<number> {

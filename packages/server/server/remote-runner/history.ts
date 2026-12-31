@@ -108,7 +108,8 @@ export function cardOf(facts: HistoryFacts, turns: readonly ChatTurn[], model: s
 }
 
 export interface HistoryReporter {
-  report(): Promise<void>
+  /** `withinMs` shortens the deadline; `cut` drops the report when it resolves. */
+  report(o?: { withinMs?: number; cut?: Promise<void> }): Promise<void>
   /** What the hub confirmed, to be kept with the checkpoint; null: nothing is proven. */
   snapshot(): HistoryCursor | null
   /** What the restored checkpoint kept; anything that is not a cursor is ignored. */
@@ -198,15 +199,19 @@ export function createHistoryReporter(facts: HistoryFacts, p: HistoryPorts, o: {
   }
 
   return {
-    async report() {
+    async report(o = {}) {
       if (over) return
       const cancel = new AbortController()
       let timer: ReturnType<typeof setTimeout> | undefined
+      const within = Math.min(deadline, o.withinMs ?? deadline)
+      let finished = false
       const late = new Promise<void>(done => {
-        timer = setTimeout(() => { cancel.abort(); p.log(`history not sent in ${deadline} ms; the next turn tries again`); done() }, deadline)
+        const leave = (why: string) => { if (finished || cancel.signal.aborted) return; cancel.abort(); p.log(why); done() }
+        timer = setTimeout(() => leave(`history not sent in ${within} ms; the next turn tries again`), within)
+        void o.cut?.then(() => leave('told to stop: the history being sent is dropped'))
       })
       const work = run(cancel.signal).catch((e: unknown) => { if (!cancel.signal.aborted) p.log(`history not sent: ${(e as Error).message}`) })
-      try { await Promise.race([work, late]) } finally { clearTimeout(timer) }
+      try { await Promise.race([work, late]) } finally { finished = true; clearTimeout(timer) }
     },
     snapshot: () => cursor ?? proven,
     restore(kept) { if (isCursor(kept)) proven = { epoch: kept.epoch, turns: kept.turns, hash: kept.hash } },
