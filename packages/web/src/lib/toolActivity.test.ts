@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { fmtSpan, groupConsecutive, silentToolRuns, groupPerExchange, groupSpanMs, kindOf, stepObject, toolLabel, toolDisplayName, markTrailingRunning, objectOf, stepVerb, stepsOfTurn, summarize, type ActivityKind, type ActivityStep, type TurnLike } from './toolActivity'
+import { diffCounts, fmtMs, hasMcpVerb, isBrowserStep, MIN_STEP_MS, outputLabel, runCounts, runLabel, runsOf, fmtSpan, groupConsecutive, silentToolRuns, groupPerExchange, groupSpanMs, kindOf, stepObject, toolLabel, toolDisplayName, markTrailingRunning, objectOf, stepVerb, stepsOfTurn, summarize, type ActivityKind, type ActivityStep, type TurnLike } from './toolActivity'
 
 describe('kindOf — one rule for every harness', () => {
   test.each([
@@ -371,8 +371,16 @@ describe('CHAT.TOOL-TEMPO — execution time, not idle waiting; readable names',
   })
   test('an MCP step shows its server beside the readable tool, in both languages', () => {
     const [m] = stepsOfTurn({ role: 'assistant', text: '', tools: [{ name: 'mcp__agentistics__agentistics_task_comment' }] })
-    expect(stepObject(m!, true)).toBe('agentistics · Comentário na tarefa')
-    expect(stepObject(m!, false)).toBe('agentistics · Task comment')
+    // A tool with its own verb names only where it ran (the verb already says "commented on task").
+    expect(stepVerb(m!, true)).toBe('Comentou na tarefa')
+    expect(stepVerb(m!, false)).toBe('Commented on task')
+    expect(stepObject(m!, true)).toBe('agentistics · task_comment')
+    expect(stepObject(m!, false)).toBe('agentistics · task_comment')
+    // …and an MCP tool with no known verb keeps the generic "Used" and the readable tool name.
+    const [g] = stepsOfTurn({ role: 'assistant', text: '', tools: [{ name: 'mcp__agentistics__agentistics_task_edit' }] })
+    expect(stepVerb(g!, true)).toBe('Usou')
+    expect(stepObject(g!, true)).toBe('agentistics · Edição da tarefa')
+    expect(stepObject(g!, false)).toBe('agentistics · Task edit')
     const [c] = stepsOfTurn({ role: 'assistant', text: '', tools: [{ name: 'mcp_notion_fetch' }] })
     expect(stepObject(c!, false)).toBe('notion · Fetch')
   })
@@ -385,5 +393,164 @@ describe('CHAT.TOOL-TEMPO — execution time, not idle waiting; readable names',
     const [k] = stepsOfTurn({ role: 'assistant', text: '', tools: [{ name: 'KillShell' }] })
     expect(stepObject(k!, true)).toBe('Encerrar comando')
     expect(stepObject(k!, false)).toBe('Stop command')
+  })
+})
+
+describe('runsOf — consecutive runs by kind (CHAT.LINHA-DE-ACOES)', () => {
+  const t0 = Date.parse('2026-12-23T10:00:00Z')
+  const at = (s: number) => new Date(t0 + s * 1000).toISOString()
+  const turn = (s: number, name: string, extra: Record<string, unknown> = {}): TurnLike => ({ role: 'assistant', text: '', at: at(s), tools: [{ name, ...extra }] })
+  const grp = (turns: TurnLike[], over: Partial<import('./toolActivity').ActivityGroup> = {}): import('./toolActivity').ActivityGroup =>
+    ({ key: 'g', steps: turns.flatMap(stepsOfTurn), running: false, startedAt: at(0), endedAt: at(20), ...over })
+
+  test('consecutive steps of one kind are one run, in chronological order', () => {
+    const runs = runsOf(grp([turn(0, 'Read'), turn(2, 'Read'), turn(5, 'Bash')]), t0)
+    expect(runs.map(r => [r.kind, r.steps.length])).toEqual([['read', 2], ['run', 1]])
+  })
+  test('a kind that comes back later opens a NEW run — never merged with the earlier one', () => {
+    const runs = runsOf(grp([turn(0, 'Read'), turn(1, 'Bash'), turn(2, 'Read')]), t0)
+    expect(runs.map(r => r.kind)).toEqual(['read', 'run', 'read'])
+  })
+  test('a step lasts until the next one starts; the last one until the group ended', () => {
+    const [r1, r2] = runsOf(grp([turn(0, 'Read'), turn(3, 'Bash')]), t0)
+    expect(r1!.steps[0]!.ms).toBe(3000)
+    expect(r2!.steps[0]!.ms).toBe(17000)
+    expect(r1!.ms).toBe(3000)
+  })
+  test('while running the last step lasts until now', () => {
+    const [r] = runsOf(grp([turn(0, 'Bash')], { running: true }), t0 + 4000)
+    expect(r!.steps[0]!.ms).toBe(4000)
+  })
+  test('a step gap under 100 ms, or none, is null; exactly 100 ms is real (the threshold, both sides)', () => {
+    expect(MIN_STEP_MS).toBe(100)
+    expect(runsOf(grp([turn(0, 'Read'), turn(0.099, 'Read')]), t0)[0]!.steps[0]!.ms).toBeNull()
+    expect(runsOf(grp([turn(0, 'Read'), turn(0.1, 'Read')]), t0)[0]!.steps[0]!.ms).toBe(100)
+    expect(runsOf(grp([turn(0, 'Read'), turn(0.101, 'Read')]), t0)[0]!.steps[0]!.ms).toBe(101)
+  })
+  test('any gap of 1–99 ms is null by the MIN_STEP_MS threshold alone (the timestamps differ, so the shared-turn rule is not what answers)', () => {
+    for (const s of [0.001, 0.05, 0.099]) {
+      const [r] = runsOf(grp([turn(1, 'Read'), turn(1 + s, 'Read')], { endedAt: at(1 + s) }), t0)
+      expect(r!.steps[0]!.ms).toBeNull()
+    }
+  })
+  test('a gap of 0 (same timestamp) is null — never "0 ms" on screen', () => {
+    const [r] = runsOf(grp([turn(1, 'Read'), turn(1, 'Read')], { endedAt: at(1) }), t0)
+    expect(r!.steps.map(t => t.ms)).toEqual([null, null])
+    expect(r!.ms).toBeNull()
+    expect(fmtMs(r!.steps[0]!.ms)).toBeNull()
+  })
+  test('several calls in ONE turn share a single timestamp: none of them gets a time (never a fake split)', () => {
+    const one: TurnLike = { role: 'assistant', text: '', at: at(2), tools: [{ name: 'Read' }, { name: 'Grep' }, { name: 'Bash' }] }
+    const runs = runsOf(grp([turn(0, 'Read'), one, turn(8, 'Edit')]), t0)
+    const ms = runs.flatMap(r => r.steps.map(t => t.ms))
+    // The call before it lasts until the turn starts; the three of the shared turn have no time; the last one lasts until the group ended.
+    expect(ms).toEqual([2000, null, null, null, 12000])
+  })
+  test('no clock, or under 100 ms, is null — never 0', () => {
+    const noClock = runsOf({ key: 'g', steps: stepsOfTurn({ role: 'assistant', text: '', tools: [{ name: 'Read' }] }), running: false }, t0)
+    expect(noClock[0]!.steps[0]!.ms).toBeNull()
+    expect(noClock[0]!.ms).toBeNull()
+    expect(runsOf(grp([turn(0, 'Read'), turn(0.05, 'Read')]), t0)[0]!.steps[0]!.ms).toBeNull()
+  })
+  test('an MCP run of TWO servers is not labelled with either of them', () => {
+    const runs = runsOf(grp([turn(0, 'mcp__agentistics__agentistics_task_comment'), turn(1, 'mcp__notion__notion_fetch')]), t0)
+    expect(runs).toHaveLength(1)
+    expect(runs[0]!.server).toBeUndefined()
+    expect(runLabel(runs[0]!, true)).toBe('MCP')
+    const same = runsOf(grp([turn(0, 'mcp__notion__notion_fetch'), turn(1, 'mcp__notion__notion_search')]), t0)
+    expect(runLabel(same[0]!, false)).toBe('MCP notion')
+  })
+  test('a browser tool with a verb the browser vocabulary does not know is an ordinary MCP step, not NAVEGADOR', () => {
+    const [s] = stepsOfTurn(turn(0, 'mcp__agentistics__agentistics_browser_frobnicate'))
+    expect(isBrowserStep(s!)).toBe(false)
+    const [r] = runsOf(grp([turn(0, 'mcp__agentistics__agentistics_browser_frobnicate')]), t0)
+    expect(r!.browser).toBe(false)
+    expect(runLabel(r!, true)).toBe('MCP agentistics')
+    expect(summarize([s!], false, true)).not.toContain('navegador')
+    const [k] = stepsOfTurn(turn(0, 'mcp__agentistics__agentistics_browser_click'))
+    expect(isBrowserStep(k!)).toBe(true)
+  })
+  test('the summary always names the browser, even when the IMPACT order would fold it into "N more"', () => {
+    const calls = (names: string[]) => names.flatMap(n => stepsOfTurn({ role: 'assistant', text: '', tools: [{ name: n }] }))
+    const B = 'mcp__agentistics__agentistics_browser_'
+    const steps = calls(['Edit', 'Agent', 'Bash', B + 'click', B + 'navigate', 'Read', 'Read', 'Grep'])
+    expect(summarize(steps, false, true)).toBe('Editou um arquivo, delegou uma tarefa, executou um comando, usou o navegador (2 ações) e mais 3 ações')
+    expect(summarize(steps, false, false)).toBe('Edited a file, delegated a task, ran a command, used the browser (2 actions) and 3 more actions')
+    // without a browser the cut is unchanged
+    expect(summarize(calls(['Edit', 'Agent', 'Bash', 'Read', 'Grep']), false, false)).toBe('Edited a file, delegated a task, ran a command and 2 more actions')
+  })
+  test('a command that prints a pass count says it; otherwise the plain word', () => {
+    expect(outputLabel('run', true, ' 2 pass\n 0 fail')).toBe('2 passaram')
+    expect(outputLabel('run', false, 'Tests: 12 passed, 1 failed')).toBe('12 passed')
+    expect(outputLabel('run', true, '1 pass')).toBe('1 passou')
+    expect(outputLabel('run', true, 'done')).toBe('saída')
+    expect(outputLabel('run', false, undefined)).toBe('output')
+    expect(outputLabel('read', true, '3 pass')).toBe('conteúdo')
+  })
+  test('hasMcpVerb: only the known tools of a non-browser MCP call', () => {
+    const [m] = stepsOfTurn(turn(0, 'mcp__agentistics__agentistics_task_comment'))
+    const [o] = stepsOfTurn(turn(0, 'mcp__foo__bar'))
+    const [b] = stepsOfTurn(turn(0, 'mcp__agentistics__agentistics_browser_click'))
+    expect([hasMcpVerb(m!), hasMcpVerb(o!), hasMcpVerb(b!)]).toEqual([true, false, false])
+  })
+  test('an error stays on its step and does not split the run', () => {
+    const runs = runsOf(grp([turn(0, 'Bash', { failed: true }), turn(1, 'Bash')]), t0)
+    expect(runs).toHaveLength(1)
+    expect(runs[0]!.steps[0]!.step.status).toBe('error')
+  })
+  test('an unknown tool is an `other` run that keeps its own name', () => {
+    const [r] = runsOf(grp([turn(0, 'frobnicate')]), t0)
+    expect(r!.kind).toBe('other')
+    expect(r!.steps[0]!.step.name).toBe('frobnicate')
+  })
+  test('browser MCP tools head their run NAVEGADOR / Browser; other MCP names the server', () => {
+    const [b] = runsOf(grp([turn(0, 'mcp__agentistics__agentistics_browser_navigate'), turn(1, 'mcp__agentistics__agentistics_browser_click')]), t0)
+    expect(runLabel(b!, true)).toBe('Navegador')
+    expect(runLabel(b!, false)).toBe('Browser')
+    const [m] = runsOf(grp([turn(0, 'mcp__agentistics__agentistics_task_comment')]), t0)
+    expect(runLabel(m!, true)).toBe('MCP agentistics')
+  })
+  test('browser steps and another MCP server are separate runs even back to back', () => {
+    const runs = runsOf(grp([turn(0, 'mcp__agentistics__agentistics_browser_click'), turn(1, 'mcp__agentistics__agentistics_task_comment')]), t0)
+    expect(runs.map(r => [r.browser, r.steps.length])).toEqual([[true, 1], [false, 1]])
+  })
+  test('the summary names the browser as one thing', () => {
+    const b = (n: string) => ({ role: 'assistant', text: '', tools: [{ name: 'mcp__agentistics__agentistics_browser_' + n }] }) as TurnLike
+    const steps = [b('navigate'), b('click'), b('snapshot'), b('click')].flatMap(stepsOfTurn)
+    expect(summarize(steps, false, true)).toBe('Usou o navegador (4 ações)')
+    expect(summarize(steps, true, false)).toBe('Using the browser (4 actions)')
+  })
+  test('counts and durations speak both languages', () => {
+    const [r] = runsOf(grp([turn(0, 'Read'), turn(1.2, 'Read')], { endedAt: at(1.5) }), t0)
+    expect(runCounts(r!, true)).toBe('2 ações · 1,5 s')
+    expect(runCounts(r!, false)).toBe('2 actions · 1.5 s')
+    expect(fmtMs(400)).toBe('400 ms')
+    expect(fmtMs(null)).toBeNull()
+  })
+})
+
+describe('browser tools read as browser actions', () => {
+  const step = (name: string, detail: string, status: ActivityStep['status'] = 'done') => ({ ...stepsOfTurn({ role: 'assistant', text: '', tools: [{ name, detail }] })[0]!, status })
+  test('verb and object, both languages, doing and done', () => {
+    const click = step('mcp__agentistics__agentistics_browser_click', '“Entrar”')
+    expect(stepVerb(click, true)).toBe('Clicou em')
+    expect(stepVerb({ ...click, status: 'running' }, true)).toBe('Clicando em')
+    expect(stepVerb(click, false)).toBe('Clicked')
+    expect(stepObject(click, true)).toBe('“Entrar”')
+  })
+  test('a browser call with no detail keeps the tool name (byName)', () => {
+    expect(stepObject(step('mcp__agentistics__agentistics_browser_snapshot', ''), false)).toContain('browser snapshot')
+  })
+})
+
+describe('diffCounts (the "+12 −3" on an edit line)', () => {
+  test('counts added and removed lines, ignoring file headers', () => {
+    expect(diffCounts({ kind: 'edit', output: '--- a/x\n+++ b/x\n@@ -1 +1,2 @@\n-a\n+b\n+c' })).toEqual({ added: 2, removed: 1 })
+  })
+  test('null when unknown: no output, no diff lines, or not an edit', () => {
+    expect(diffCounts({ kind: 'edit' })).toBeNull()
+    expect(diffCounts({ kind: 'edit', output: 'ok' })).toBeNull()
+    expect(diffCounts({ kind: 'edit', output: '--- a\n+++ b' })).toBeNull()
+    expect(diffCounts({ kind: 'run', output: '+1\n-2' })).toBeNull()
   })
 })

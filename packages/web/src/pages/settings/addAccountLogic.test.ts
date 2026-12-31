@@ -135,11 +135,11 @@ describe('HARNESS.LOGIN.TODOS: an installed assistant is always offered, and "En
     expect(ADD_COPY(true).notFound('Codex')).toContain('Codex')
     expect(ADD_COPY(false).rescan).toBe('Look again')
   })
-  test('not-found points to the section by its exact name, "Assistentes de IA" / "AI assistants"', () => {
-    expect(ADD_COPY(true).notFound('Codex')).toContain('Ajustes → Assistentes de IA.')
-    expect(ADD_COPY(false).notFound('Codex')).toContain('Settings → AI assistants.')
-    expect(ADD_COPY(true).installSettings).toBe('Ajustes → Assistentes de IA')
-    expect(ADD_COPY(false).installSettings).toBe('Settings → AI assistants')
+  test('not-found points to the section by its exact name, "Uso → Assistentes" / "Usage → Assistants"', () => {
+    expect(ADD_COPY(true).notFound('Codex')).toContain('Uso → Assistentes.')
+    expect(ADD_COPY(false).notFound('Codex')).toContain('Usage → Assistants.')
+    expect(ADD_COPY(true).installSettings).toBe('Uso → Assistentes')
+    expect(ADD_COPY(false).installSettings).toBe('Usage → Assistants')
   })
 })
 
@@ -151,7 +151,7 @@ describe('not installed here / no second account are two separate questions', ()
     expect<string[]>([...notInstalledHere(catalog(['claude', 'codex']))].sort()).toEqual(ALL.filter(h => h !== 'claude' && h !== 'codex').sort())
     expect(notInstalledHere(catalog(ALL))).toEqual([])
     expect(notInstalledHere([])).toEqual([]) // no answer yet is not "not installed"
-    expect(INSTALL_SETTINGS_PATH).toBe('/settings/harnesses')
+    expect(INSTALL_SETTINGS_PATH).toBe('/usage#assistentes')
   })
   test('the ones with no second account are named for that, installed or not', () => {
     expect([...withoutSecondAccount(notInstalledHere(catalog([])))].sort()).toEqual(['antigravity', 'hermes', 'opencode'])
@@ -170,7 +170,7 @@ describe('not installed here / no second account are two separate questions', ()
 describe('harness_not_installed refusal', () => {
   test('a 409 harness_not_installed shows the pt sentence in pt and the en one in en', () => {
     const body = { error: 'harness_not_installed', message: 'claude is not installed.' }
-    expect(addErrorText(body, true)).toBe('Este assistente não está instalado neste computador. Instale-o em Ajustes → Assistentes de IA e tente de novo.')
-    expect(addErrorText(body, false)).toBe('This assistant is not installed on this computer. Install it in Settings → AI assistants and try again.')
+    expect(addErrorText(body, true)).toBe('Este assistente não está instalado neste computador. Instale-o em Uso → Assistentes e tente de novo.')
+    expect(addErrorText(body, false)).toBe('This assistant is not installed on this computer. Install it in Usage → Assistants and try again.')
   })
 })

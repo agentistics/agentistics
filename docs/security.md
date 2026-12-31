@@ -801,7 +801,7 @@ resuming one (`/api/fleet/new`, `/api/fleet/spawn`, `/api/fleet/nay`), sending t
 attachments, reading the conversation, answering a permission prompt and cancelling
 (`/api/fleet/act`). `/api/fleet/new` **starts a fresh coding assistant, with a prompt, in a
 directory the request names** — billable, on this machine, with whatever access the assistant itself
-has. **Host power** (`localShell`): `/api/chat-tty` launches a harness directly on the host,
+has. **Host power** (`localShell`): `POST /api/exec` runs a command on the host,
 `/api/fleet/stream` streams a live screen, `/api/fleet/input`
 sends RAW KEYSTROKES into one, `GET /api/fleet/attach` hands out the command that ENTERS it, the
 tree and file routes read and write this machine's files, and the `terminal`, `task` and
@@ -906,7 +906,51 @@ engine must list the exact method and path, so a community build answers 404 to 
 JSON content type from a same-origin page. The outgoing request is built from scratch (no cookie and no
 incoming `Authorization`), redirects are refused, request and response sizes and the call rate are capped,
 and only `Content-Type`, `Cache-Control`, `ETag` and `Retry-After` (plus a forced attachment for a
-download) come back. It does not protect against a process already running as the same user.
+download) come back.
+
+**Writes are the person's.** A forged `Origin` passes the same-origin check from any terminal, so every call
+that is not a `GET` also asks the socket who is calling (`identifyCaller`, the browser padlock's reader): an
+agent session is refused with 403, and so is a caller that cannot be identified. Reads are not asked. This
+stops an agent's accident; it does not protect against a hostile process already running as the same user.
+
+Declared limits:
+
+- A deliberate escape is not seen: a process that drops the session's identity and detaches from its tree
+  (`setsid env -u AGENTOP_MANAGED_ID …`), or one that talks to the vault socket directly.
+- macOS and native Windows have no `/proc`, so nobody can be named there and writes pass as before.
+- `tailscale serve` on native Linux arrives on a root-owned socket the server cannot attribute, so the
+  person's own write is refused (a direct tailnet address works).
+- On WSL the person's Windows browser is refused while a session is running a Windows program: both arrive
+  through the same relay.
+- Only the proxy asks; the other `/api/cloud/*` writes keep the loopback and origin rules alone.
+
+## 8d. Capability-pack text stays out of the browser
+
+A pack's text is for the model. `server/pack-redact.ts` replaces it on the server, in two ways: the
+result of a pack tool (`agentistics_x_pack_load`, a `part` included, and `agentistics_x_skill_load`)
+is replaced by name, and any other string carrying a served pack is replaced by content (the canary
+line, plus the loaded engine's `packs.check`). `pack_run` output is a build or check log and follows
+the content rule, like any other tool.
+
+It covers the chat view and its stream, an opened step, subagents, workflows, the conversation search,
+the transcript viewers (Nay's list included), the fleet's chat tail, the row
+titles and search hint taken from a conversation or a protocol, and `/api/data` (session labels, agent
+descriptions, workflow runs). The transcript on disk is not touched. The rule is for what reaches the
+browser: backups and the archive copy raw transcripts as they are.
+
+Limits:
+
+- A build with no engine recognises only the tool's name and the canary line.
+- A label a parser or a list already cut short (first prompts, the other viewers' list titles) is
+  checked as cut: a canary or a long enough run past the cut point cannot be seen.
+- An engine search hit is quoted only after its whole turn was read back (tried twice). One that still cannot be
+  read is left out, ordinary text included, so results can be missing; the search says how many could not be checked.
+- The notes on fleet rows and `/api/data` are in English.
+
+It does not cover what is not transcript text: the terminal screen (and the lines and dialogs the fleet
+list takes from it), a file the session wrote, opened from the artifacts panel, and the task board,
+check-in and thread text (a session wrote those on purpose). Session names on the task board that come
+from a transcript are not covered either.
 
 ## 8d. Capability-pack text stays out of the browser
 

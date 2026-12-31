@@ -610,11 +610,13 @@ export function flowHostOps(triggerDeps?: TriggerHostDeps, worktreeDeps?: Worktr
 // shrink-only), whereas `env-web.ts` and `cli-env.ts` stay pure and receive these functions by injection, so no new
 // module becomes an importer of the preference writer.
 import type { EnvDeps } from '../env-web'
-import { platformOf } from '../env-web'
+import { envProject, platformOf } from '../env-web'
 import { featureOn } from '@agentistics/core'
 
 export async function defaultEnvDeps(caller?: EnvDeps['caller']): Promise<EnvDeps> {
   const { readPreferences, updatePreferences } = await import('../preferences')
+  const { cleanupsNow } = await import('../env-lifecycle/runs')
+  const { cleanSessionNow, environmentNow, sweepNow } = await import('../env-lifecycle/session')
   const isWsl = process.platform === 'linux' && (Boolean(process.env.WSL_DISTRO_NAME) || (() => { try { return /microsoft/i.test(readFileSync('/proc/version', 'utf8')) } catch { return false } })())
   let last: DockerState = { present: false, running: false, version: null, kind: 'none', apiVersion: null }
   return {
@@ -631,8 +633,31 @@ export async function defaultEnvDeps(caller?: EnvDeps['caller']): Promise<EnvDep
       return storedRoleFor([row?.conversationId, row?.id, managedId])
     },
     now: () => Date.now(),
+    cleanups: cleanupsNow,
+    sweep: dryRun => sweepNow({ dryRun }),
+    cleanSession: cleanSessionNow,
+    environment: environmentNow,
+    projectOf: async session => {
+      const { readRegistry } = await import('../sessions/registry')
+      const row = (await readRegistry()).find(m => m.id === session || m.conversationId === session)
+      const key = row ? row.repo?.rootPath ?? await mainCheckout(row.cwd) : undefined
+      return key ? envProject(key) : undefined
+    },
+    projects: async () => {
+      const { readRegistry } = await import('../sessions/registry')
+      const rows = [...await readRegistry()].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      return [...new Set(rows.map(r => r.repo?.rootPath).filter((k): k is string => !!k && existsSync(k)))].slice(0, 12).map(envProject)
+    },
     ...(caller ? { caller } : {}),
   }
+}
+
+/** The main checkout (common git dir's parent), so a worktree shares its project's key. */
+const mainCheckout = async (cwd: string): Promise<string | undefined> => {
+  try {
+    const common = (await exec('git', ['-C', cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { timeout: 4000, env: gitEnv() })).stdout.trim()
+    return common.endsWith('/.git') ? common.slice(0, -'/.git'.length) : common || undefined
+  } catch { return undefined }
 }
 
 /** What `agentop env` needs from the machine, injected into the pure `cli-env.ts`. */
@@ -645,13 +670,7 @@ export async function envCliIo(): Promise<{
   const { PORT } = await import('../config')
   return {
     port: PORT,
-    // The main checkout (common git dir's parent), so a worktree shares its project's key.
-    cwdProject: async () => {
-      try {
-        const common = (await exec('git', ['-C', process.cwd(), 'rev-parse', '--path-format=absolute', '--git-common-dir'], { timeout: 4000, env: gitEnv() })).stdout.trim()
-        return common.endsWith('/.git') ? common.slice(0, -'/.git'.length) : common || undefined
-      } catch { return undefined }
-    },
+    cwdProject: () => mainCheckout(process.cwd()),
     // Fails closed: inside a session with no readable key the token is empty, so it never verifies.
     proof: async env => {
       const id = env.AGENTOP_MANAGED_ID

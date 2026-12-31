@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { BRIEFING_VERSION, briefingSkills } from '../briefing'
-import { NAY_CLAUDE_MD } from '../chat-tty'
+import { NAY_CLAUDE_MD } from '../nay-chat'
 import { BROWSER_RULE_LINE, CONTEXT_TOOL_NAMES, contextBlock, contextText, type ContextInput } from './agentistics-context'
 import { resolveContextBrowser } from './spawn-context'
 

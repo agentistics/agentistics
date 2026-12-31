@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { startNaySession, type NaySpawnDeps } from './nay-web'
-import { NAY_CHAT_DIR } from '../chat-tty'
+import { NAY_CHAT_DIR } from '../nay-chat'
 
 function deps(over: Partial<NaySpawnDeps> = {}) {
   const calls: { spawned?: unknown; filed?: string } = {}
@@ -33,6 +33,14 @@ describe('startNaySession', () => {
     expect(out).toMatchObject({ ok: true, id: 'm1' })
     expect(calls.spawned).toEqual({ harness: 'claude', cwd: NAY_CHAT_DIR, label: 'Nay · 29/09 14:05' })
     expect(calls.filed).toBe('conv-of-m1')
+  })
+
+  test('a question typed on the Home screen is the first message; a blank one is not sent', async () => {
+    const { d, calls } = deps()
+    await startNaySession('pt', d, {}, {}, '  Quanto gastei hoje?  ')
+    expect(calls.spawned).toMatchObject({ prompt: 'Quanto gastei hoje?' })
+    await startNaySession('pt', d, {}, {}, '   ')
+    expect(calls.spawned).not.toHaveProperty('prompt')
   })
 
   test('a Nay start by a VERIFIED agent carries that identity to the spawn (never owner privileges)', async () => {

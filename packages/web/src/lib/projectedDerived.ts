@@ -1,8 +1,8 @@
 /**
  * projectedDerived.ts: the web's session, cost and tool figures read from the PROJECTIONS
  * (`GET /api/runtime/metrics`, P3 / A4.7). They are laid over `computeDerivedStats`'s answer when the
- * server says this surface reads them (`projectionsWeb` on `/api/session`: the default, unless
- * `AGENTISTICS_PROJECTIONS_SURFACES=legacy`, whenever the server serves projections).
+ * server says this surface reads them (`projectionsWeb` on `/api/session`: the default,
+ * whenever the server serves projections).
  *
  * What it replaces is the `derived` fields that the pages and the custom page's widgets (the "gallery":
  * `componentCatalog.tsx`) read for sessions, costs and tools:
@@ -91,8 +91,8 @@ export function projectedScope(filters: Filters, activeOnly: boolean, range: { s
  *
  * HERMES.S2.2: whether the row has a price is the SERVER's answer, never the browser's. A row the projection
  * could not price comes WITHOUT a `cost` metric (or with every row unpriced and 0), and its tokens are unpriced
- * whatever the local table says — once `/api/rates` loads the community table into `MODEL_PRICING`, a prefix
- * match prices an Ollama Cloud `gpt-oss:120b` through `gpt-oss-120b`, and the row became a settled USD 0.00.
+ * whatever the local table says — a table with a prefix-matching row (the browser used to load a community table into `MODEL_PRICING`)
+ * would price an Ollama Cloud `gpt-oss:120b` through `gpt-oss-120b`, and the row became a settled USD 0.00.
  * Only a cell that does not say (`unpricedRows` absent: an older server) falls back to the table.
  */
 const usageOf = (g: MetricsGroupLike, model: string): ModelUsage => {

@@ -24,7 +24,7 @@ export function chatAllowed(capable: boolean, preference: boolean | undefined): 
 }
 
 /**
- * FLEET CHAT, SWITCHED OFF. `chatEnabled=false` used to close only `/api/fleet/nay`, `/api/chat-tty` and
+ * FLEET CHAT, SWITCHED OFF. `chatEnabled=false` used to close only `/api/fleet/nay` and
  * `/api/chat-harnesses`, so a machine whose owner had turned the chat off still opened, resumed, forked
  * and fed sessions through `/api/fleet/new`, `/api/fleet/spawn`, `/api/fleet/attach` (upload) and
  * `/api/fleet/act`. The verbs below are the ones that START or CONTINUE a conversation; every one is a

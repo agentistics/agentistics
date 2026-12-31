@@ -485,3 +485,83 @@ describe('BENCHMARK.LACUNAS: archived sessions, model, handback time, review rou
     expect(subs.find(x => x.id === 'Q')!.accepted).toBe(true)
   })
 })
+
+describe('BENCH.FIX C6: a session\'s role comes from session-roles.json, then the title label, before "unknown"', () => {
+  /** Two sessions on one published piece with equal cost: the TARGET (under test) and a CONTROL that says nothing. */
+  const pair = (target: Record<string, unknown>, extra: Partial<BenchmarkSources> = {}) => buildObservedFromSources({
+    ...mini(
+      [sub('P', 'done', { deliveredAt: iso(T0 + 9 * H) })],
+      { P: rec('P', T0, [mv('fila', 'executando', T0), mv('executando', 'publicado', T0 + 9 * H)]) },
+      [row('m-t', 'P', { conversationId: 'c-t', ...target }), row('m-c', 'P', { conversationId: 'c-c' })],
+      [['c-t', meta('c-t')], ['c-c', meta('c-c')]],
+    ),
+    ...extra,
+  })
+  const withRole = (o: ReturnType<typeof pair>) => o.coverage.claude!.withRole
+  const lo = (o: ReturnType<typeof pair>) => o.coordinationShareRange.lo
+
+  test('nothing states a role: both unknown, the coordination share has no value', () => {
+    const o = pair({})
+    expect(withRole(o)).toBe(0)
+    expect(o.roleUnknownSessions).toBe(2)
+    expect(o.metrics.coordinationShare.interval).toBeNull()
+  })
+  test('a role stored under the MANAGED id', () => {
+    const o = pair({}, { roles: { 'm-t': 'worker' } })
+    expect([withRole(o), o.roleUnknownSessions]).toEqual([1, 1])
+  })
+  test('a role stored under the CONVERSATION id', () => {
+    const o = pair({}, { roles: { 'c-t': 'leader' } })
+    expect([withRole(o), o.roleUnknownSessions]).toEqual([1, 1])
+    expect(lo(o)).toBeCloseTo(0.5, 6)
+  })
+  test('the title label, Portuguese and English, when no role is stored', () => {
+    for (const label of ['QA r2', 'RE-QA', 'PROVA 2.241', 'QA do líder', 're-QA final']) {
+      const o = pair({ label })
+      expect([label, withRole(o), lo(o)]).toEqual([label, 1, 0])
+    }
+    // a plain worker title says nothing
+    expect(withRole(pair({ label: 'implement the thing' }))).toBe(0)
+  })
+  test('the event inbox label of a session that left the registry', () => {
+    const o = pair({}, { eventQaIds: new Set(['m-t']) })
+    expect(withRole(o)).toBe(1)
+  })
+  test('a QA label beats a stored "worker" (the reviewer is no author), a stored "leader" beats the label', () => {
+    expect(withRole(pair({ label: 'QA r1' }, { roles: { 'c-t': 'worker' } }))).toBe(1)
+    expect(lo(pair({ label: 'QA r1' }, { roles: { 'c-t': 'worker' } }))).toBe(0)
+    expect(lo(pair({ label: 'QA r1' }, { roles: { 'c-t': 'leader' } }))).toBeCloseTo(0.5, 6)
+  })
+  test('the delivery record still decides first', () => {
+    const o = pair({}, { roles: { 'm-t': 'leader' }, deliveries: { P: { ...rec('P', T0, [mv('fila', 'executando', T0), mv('executando', 'publicado', T0 + 9 * H)]), authorSessionId: 'm-t' } } as never })
+    expect(lo(o)).toBe(0)
+  })
+  test('coordinationShare has a value once the roles are known', () => {
+    const o = pair({}, { roles: { 'c-t': 'leader', 'c-c': 'worker' } })
+    expect(o.roleUnknownSessions).toBe(0)
+    expect(o.metrics.coordinationShare.interval).not.toBeNull()
+    expect(o.coordinationShareRange.lo).toBeCloseTo(0.5, 6)
+  })
+  test('isQaLabel: QA / RE-QA / PROVA at the start, never a word that merely contains them', async () => {
+    const { isQaLabel } = await import('./routes')
+    expect(['QA', 'RE-QA r2', 'PROVA x', 'prova 2.1', 'worker re-QA'].map(isQaLabel)).toEqual([true, true, true, true, true])
+    expect(['QAnything', 'Aprovação', 'implement', undefined].map(isQaLabel)).toEqual([false, false, false, false])
+  })
+})
+
+describe('BENCH.FIX C7: a board-sync move is not an event of the work', () => {
+  const piece = (detail: string) => buildObservedFromSources(mini(
+    [sub('H', 'in_review')],
+    { H: rec('H', T0, [mv('fila', 'executando', T0), { ...mv('executando', 'revisao_lider', T0 + 5 * H), detail }]) },
+    [row('m1', 'H', { conversationId: 'c1' })],
+    [['c1', meta('c1')]],
+  )).history!.tasks[0]!.subtasks.find(x => x.id === 'H')!
+
+  test('its time is not the handback and it counts no round', () => {
+    const synced = piece('reconciliação com o quadro: adoção — o quadro já está em in_review')
+    const real = piece('handback')
+    expect(real.wallMs).toBe(5 * H)
+    expect(synced.wallMs).not.toBe(5 * H)
+    expect(synced.qaRounds).not.toBe(real.qaRounds)
+  })
+})

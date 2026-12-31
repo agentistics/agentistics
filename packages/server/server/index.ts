@@ -9,7 +9,7 @@ import { readFile } from 'node:fs/promises'
 import { PORT, WEB_PORT } from './config'
 import type { Server, ServerWebSocket } from 'bun'
 import type { LiveProcess, LiveUnavailableReason, SessionMeta } from '@agentistics/core'
-import { featureOn, LIVE_PERIODS, LIVE_TABS, parseLiveSort, type LivePeriod, type LiveTab } from '@agentistics/core'
+import { featureOn, retiredSurfacesFlagWarning, LIVE_PERIODS, LIVE_TABS, parseLiveSort, type LivePeriod, type LiveTab } from '@agentistics/core'
 import { getRates } from './rates'
 import { getVersionInfo, startVersionRecheck } from './version'
 import { sendTelemetry, usageTelemetry } from './telemetry'
@@ -28,10 +28,9 @@ import {
   readStoredNotifications, addStoredNotification, markStoredNotificationsRead,
   dismissStoredNotification, clearStoredNotifications, type NotificationInput,
 } from './notifications-store'
-import { streamViaClaude, execCommand, ensureNayChat, type ChatMessage, type ChatAttachment } from './chat-tty'
-import { getChatDriver, chatHarnessStatus, chatDefaultModel } from './chat-drivers/index'
-import { modelCatalog } from './model-catalog'
-import { resolveChatModel } from './model-catalog-parse'
+import { ensureNayChat } from './nay-chat'
+import { execCommand } from './exec-command'
+import { chatHarnessStatus } from './chat-harnesses'
 import { listNaySessions, getNaySessionMessages } from './nay-sessions'
 import { listClaudeSessions, getClaudeSessionMessages, type ClaudeSessionSummary, type ClaudeSessionMessage } from './claude-sessions'
 import { listCodexSessions, getCodexSessionMessages, type CodexSessionSummary, type CodexSessionMessage } from './codex-sessions'
@@ -237,6 +236,8 @@ const serverProcStatsMap = new Map<number, ProcStatSample>()
   // behind by a hard kill (or a reboot) is still reclaimed as stale by the next start —
   // `claimInstanceLock` checks that the holder is the process that WROTE it, not merely a live pid.
   console.log(`[boot] +${Math.round(performance.now())} ms data dir claimed`)
+  const retiredFlag = retiredSurfacesFlagWarning(process.env)
+  if (retiredFlag) console.warn(retiredFlag)
   const release = () => { lock.releaseSync() }
   process.on('exit', release)
   // The engine is disposed on the way out (its sockets close 1001), bounded so a stuck dispose
@@ -281,6 +282,7 @@ void import('./mem-log').then(m => m.startMemLog())
   // DISCO.WORKTREES: warn the person and the live leaders when the worktrees' volume is nearly full.
   void import('./clean/clean-suggest').then(m => m.startDiskCeilingWatch()).catch(() => {})
 }
+void import('./rates').then(m => m.startPricingRefresh()).catch(() => {}) // official price feeds: a background cadence, never on the read path
 void setupFileWatcher()
 // PLAN.LIMITS: wire the notices and the SSE signal, then read the newest records once.
 {
@@ -871,23 +873,36 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
 
     // The pricing table itself, with per-model provenance. Separate from /api/rates (which the
     // dashboard polls for the BRL rate) so a table this size is only paid for when it is opened.
+    // ONE table: the bundled one plus the rows of the last valid snapshot of the official structured
+    // sources (PRECOS S2). A snapshot row appears here only when all four rates are published; the
+    // snapshot itself (`/api/pricing/snapshot`) carries every row, with `null` where a source said nothing.
     if (url.pathname === '/api/pricing' && req.method === 'GET') {
-      const { getRates, getPricingOrigins } = await import('./rates')
-      const rates = await getRates()
-      const { origins, communityFetchedAt, communityOk } = getPricingOrigins()
-      const models = Object.entries(rates.pricing)
-        .map(([id, price]) => ({ id, ...price, origin: origins[id] ?? 'builtin' }))
-        .sort((a, b) => a.id.localeCompare(b.id))
+      const { currentSnapshot, bundledPricingRows } = await import('./rates')
+      const snapshot = currentSnapshot()
+      const bundled = bundledPricingRows().map(r => ({ ...r, origin: 'builtin' as const }))
+      const official = Object.entries(snapshot.rows)
+        .filter(([, r]) => r.input !== null && r.output !== null && r.cacheRead !== null && r.cacheWrite !== null)
+        .map(([key, r]) => ({
+          id: key.slice(key.indexOf('|') + 1), provider: key.slice(0, key.indexOf('|')),
+          input: r.input as number, output: r.output as number, cacheRead: r.cacheRead as number, cacheWrite: r.cacheWrite as number,
+          origin: 'official' as const, sourceUrl: r.sourceUrl, fetchedAt: r.fetchedAt ?? null,
+        }))
+      const models = [...bundled, ...official].sort((a, b) => a.id.localeCompare(b.id))
+      const fetchedAts = Object.values(snapshot.sources).map(s => (s.fetchedAt ? Date.parse(s.fetchedAt) : 0))
       return new Response(JSON.stringify({
         models,
-        fetchedAt: rates.fetchedAt,
-        communityFetchedAt,
-        communityOk,
+        fetchedAt: fetchedAts.length > 0 ? Math.max(...fetchedAts) : 0,
+        snapshot: { snapshotId: snapshot.snapshotId, revision: snapshot.revision, sources: snapshot.sources },
         sources: {
-          official: { label: 'Anthropic', url: 'https://platform.claude.com/docs/en/about-claude/pricing' },
-          community: { label: 'LiteLLM', url: 'https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json' },
+          official: { label: 'OpenRouter', url: 'https://openrouter.ai/api/v1/models' },
         },
       }), { status: 200, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } })
+    }
+
+    // The immutable snapshot every surface quotes from (the web receives it instead of editing a table).
+    if (url.pathname === '/api/pricing/snapshot' && req.method === 'GET') {
+      const { currentSnapshot } = await import('./rates')
+      return new Response(JSON.stringify(currentSnapshot()), { status: 200, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } })
     }
 
     if (url.pathname === '/api/rates' && req.method === 'GET') {
@@ -895,8 +910,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
         const rates = await getRates()
         return new Response(JSON.stringify({
           brlRate: rates.brlRate,
-          pricing: rates.pricing,
-          pricingSource: rates.pricingSource,
+          brlSource: rates.brlSource,
           fetchedAt: rates.fetchedAt,
         }), {
           status: 200,
@@ -1450,8 +1464,11 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     // Agentistics Cloud pages (PV.9d). The capability guard (localShell) has already run by here.
     if (url.pathname.startsWith('/api/cloud/')) {
       try {
-        const [{ handleCloudRoute }, { cloudRouteDeps }] = await Promise.all([import('./cloud-routes'), import('./backup-routes')])
-        const res = await handleCloudRoute(req, url, { cors: CORS_HEADERS, peer: server.requestIP(req)?.address ?? null, origins: { allowlist: ALLOWED_ORIGINS, dev: !SERVE_STATIC } }, await cloudRouteDeps())
+        const [{ handleCloudRoute }, { cloudRouteDeps }, { socketCaller }, { processSessionHub }, { identifyCaller }] = await Promise.all([import('./cloud-routes'), import('./backup-routes'), import('./cloud/proxy'), import('./sessions/session-hub'), import('./browser/browser-caller-proc')])
+        const ip = server.requestIP(req)
+        // A-1: WHO is calling, from the SOCKET (the browser's and the vault's reader), for proxied writes.
+        const caller = socketCaller(ip, [PORT, WEB_PORT], () => processSessionHub()?.last()?.sessions ?? [], identifyCaller)
+        const res = await handleCloudRoute(req, url, { cors: CORS_HEADERS, peer: ip?.address ?? null, origins: { allowlist: ALLOWED_ORIGINS, dev: !SERVE_STATIC }, caller }, await cloudRouteDeps())
         if (res) return res
       } catch (err) {
         const safe = safeError(err, { verbose: PROFILE === 'local' })
@@ -2500,6 +2517,11 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
         return json({ ...listed, tasks: listed.tasks.filter(r => ids.has(r.task.id)), overdue: late })
       }
       return json(listed)
+    }
+    // The Overview's "tasks delivered" (`task-deliveries.ts`). Matched before the generic `<ref>` GET.
+    if (url.pathname === '/api/tasks/deliveries' && req.method === 'GET') {
+      const { taskDeliveries } = await import('./sessions/task-web')
+      return json({ deliveries: await taskDeliveries() })
     }
     // The LIVE DELIVERY line (`task-live.ts`). Matched before the generic `<ref>` GET, like `next`.
     if (url.pathname === '/api/tasks/live' && req.method === 'GET') {
@@ -3632,26 +3654,27 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
         const { startNaySession, defaultNayDeps } = await import('./sessions/nay-web')
         const { spawnAccountStatus } = await import('./sessions/spawn-account')
         // The create picker's choice, if any. Shape-checked by `planNayLaunch`; an absent body reads as
-        // "use the Settings -> Chat defaults".
-        const read = await readJsonLimited<Record<string, unknown> | null>(req, 4096).catch(() => null)
-        const body = read && read.ok && read.value && typeof read.value === 'object' ? read.value : null
-        // PLAN.ACCOUNTS D3: a Nay conversation started by a VERIFIED agent carries that identity, so
-        // it meets the same account rule as `/api/fleet/new` — never the owner's.
-        const { markCallerVerified } = await import('./sessions/session-roles')
-        const { verifySessionIdentity } = await import('./sessions/session-identity')
-        const proof: { session?: unknown; callerVerified?: unknown } = { session: body?.session }
-        const callerVerified = await markCallerVerified(proof, verifySessionIdentity)
-        const out = await startNaySession(fleetLang(url.searchParams.get('lang')), defaultNayDeps(PORT), {
-          harness: body?.harness, model: body?.model, effort: body?.effort,
-        }, { callerVerified, localShell: CAPS.localShell })
-        if (out.code === 'harness_out_of_scope') {
-          const refused = harnessOutOfScope(out.harness ?? '')!
-          void writeAudit({ action: 'capability.denied', ip: clientIp, meta: { path: url.pathname, kind: 'harness', harness: out.harness ?? '', reason: 'harness_out_of_scope' } })
-          return new Response(refused.body, { status: refused.status, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } })
-        }
-        return new Response(JSON.stringify(out), {
-          status: out.code === 'memory_budget' ? 409 : out.code ? spawnAccountStatus(out.code) : 200,
-          headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+        // "use the Settings -> Chat defaults", an unreadable one is refused before anything starts.
+        const { withNayBody } = await import('./sessions/nay-route-errors')
+        return await withNayBody(req, CORS_HEADERS, async body => {
+          // PLAN.ACCOUNTS D3: a Nay conversation started by a VERIFIED agent carries that identity, so
+          // it meets the same account rule as `/api/fleet/new` — never the owner's.
+          const { markCallerVerified } = await import('./sessions/session-roles')
+          const { verifySessionIdentity } = await import('./sessions/session-identity')
+          const proof: { session?: unknown; callerVerified?: unknown } = { session: body?.session }
+          const callerVerified = await markCallerVerified(proof, verifySessionIdentity)
+          const out = await startNaySession(fleetLang(url.searchParams.get('lang')), defaultNayDeps(PORT), {
+            harness: body?.harness, model: body?.model, effort: body?.effort,
+          }, { callerVerified, localShell: CAPS.localShell }, typeof body?.prompt === 'string' ? body.prompt : undefined)
+          if (out.code === 'harness_out_of_scope') {
+            const refused = harnessOutOfScope(out.harness ?? '')!
+            void writeAudit({ action: 'capability.denied', ip: clientIp, meta: { path: url.pathname, kind: 'harness', harness: out.harness ?? '', reason: 'harness_out_of_scope' } })
+            return new Response(refused.body, { status: refused.status, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' } })
+          }
+          return new Response(JSON.stringify(out), {
+            status: out.code === 'memory_budget' ? 409 : out.code ? spawnAccountStatus(out.code) : 200,
+            headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+          })
         })
       } catch (err) {
         if (err instanceof Error && err.message.startsWith('chatWorkingDir must be')) {
@@ -4746,7 +4769,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
     // profile forbids them; this is the user's own switch on top, and it can only narrow further
     // (chat-gate.ts). Enforced HERE, not only in the UI, because a hidden button is not a closed
     // door — the endpoint is what actually spawns the CLI.
-    if (url.pathname === '/api/chat-harnesses' || url.pathname === '/api/chat-tty') {
+    if (url.pathname === '/api/chat-harnesses') {
       if (!chatAllowed(CAPS.localChat, (await readPreferences()).chatEnabled)) {
         return new Response(JSON.stringify({ error: 'chat_disabled' }), {
           status: 403,
@@ -4773,95 +4796,7 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
       return handleHarnessUninstallRoute(req, decodeURIComponent(harnessUninstall[1]!))
     }
 
-    if (url.pathname === '/api/chat-tty' && req.method === 'POST') {
-      try {
-        const body = await req.json() as { message: string; history?: ChatMessage[]; model?: string; sessionId?: string | null; thinkingBudget?: number; attachments?: ChatAttachment[]; harness?: string }
-        const { message, history = [], model: requestedModel, sessionId = null, thinkingBudget, attachments, harness } = body
-
-        // Resolve the requested driver.
-        // - If harness explicitly provided but not installed → stream an error (no silent Claude fallback)
-        // - If harness not provided → default to claude
-        // - Installed-but-not-authed harnesses still route to their driver
-        const requestedDriver = harness ? getChatDriver(harness as import('@agentistics/core').HarnessId) : undefined
-        if (harness && requestedDriver && !requestedDriver.isAvailable()) {
-          const label = (await import('@agentistics/core')).HARNESS_LABELS[requestedDriver.id]
-          const errBody = new TextEncoder().encode(`data: ${JSON.stringify({ error: `${label} is not installed. Install it to use it as a Nay backend.` })}
-
-`)
-          return new Response(new ReadableStream({
-            start(ctrl) { ctrl.enqueue(errBody); ctrl.close() },
-          }), {
-            status: 200,
-            headers: {
-              ...CORS_HEADERS,
-              'Content-Type': 'text/event-stream',
-              'Cache-Control': 'no-cache',
-              'X-Accel-Buffering': 'no',
-            },
-          })
-        }
-        const driver = (requestedDriver?.isAvailable() ? requestedDriver : undefined) ?? getChatDriver('claude')!
-
-        // The model MUST belong to the resolved driver — a model from another harness would be
-        // rejected by that CLI. A listed id is taken as asked; an unlisted one only where the list
-        // is the incomplete fallback table AND it is a safe argv value; otherwise the machine's
-        // configured default, and `''` means no --model at all (the CLI's own default).
-        const model = resolveChatModel(requestedModel, await modelCatalog(driver.id), await chatDefaultModel(driver.id))
-
-        // Ensure MCP is registered for the selected driver
-        await driver.ensureMcp(PORT)
-
-        const enc = new TextEncoder()
-        const stream = new ReadableStream<Uint8Array>({
-          start(ctrl) {
-            void driver.stream(
-              message,
-              history,
-              model,
-              {
-                onChunk(text) {
-                  ctrl.enqueue(enc.encode(`data: ${JSON.stringify(withoutPackText({ text }, url))}\n\n`))
-                },
-                onTool(tool) {
-                  ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ tool })}\n\n`))
-                },
-                onDone() {
-                  ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ done: true })}\n\n`))
-                  ctrl.close()
-                },
-                onError(err) {
-                  ctrl.enqueue(enc.encode(`data: ${JSON.stringify(withoutPackText({ error: err }, url))}\n\n`))
-                  ctrl.close()
-                },
-                onSessionId(id) {
-                  ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ sessionId: id })}\n\n`))
-                },
-              },
-              sessionId,
-              { thinkingBudget, attachments, signal: req.signal },
-            )
-          },
-        })
-        return new Response(stream, {
-          status: 200,
-          headers: {
-            ...CORS_HEADERS,
-            'Content-Type': 'text/event-stream',
-            'Cache-Control': 'no-cache',
-            'X-Accel-Buffering': 'no',
-          },
-        })
-      } catch (err) {
-        const safe = safeError(err, { verbose: PROFILE === 'local' })
-        console.error(safe.logLine)
-        return new Response(JSON.stringify(safe.body), {
-          status: 400,
-          headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
-        })
-      }
-    }
-
-    // POST /api/claude-chat — REMOVED. An older, Claude-only duplicate of /api/chat-tty that no
+    // POST /api/claude-chat — REMOVED. An older, Claude-only chat route that no
     // client called once Nay became real sessions, and it spawned `claude` on the host with no
     // capability-guard entry and no chat switch. It now falls through to the 404 like any unknown
     // path; `claude-chat-removed.test.ts` pins that.
@@ -5298,6 +5233,16 @@ void import('./resources/rebuild-pressure').then(m => m.startResourceDiagnostics
 // in once it can take a prompt — a reopen, a dialog answered. Never where the profile denies host power. One book read per tick when nothing is queued;
 // the fleet is read only when something is. See `task-threads.ts`.
 if (CAPS.localShell) {
+  // DOCKER.AMBIENTES slice 0: with `docker-env` on, what a crash left of our own environments goes shortly after boot,
+  // then every 30 min: runs with a provably dead launcher, their marked leftovers, and ended sessions whose work is
+  // delivered and on the remote. Off, there is no sweep and no timer. Inside a throwaway it only looks.
+  const sweepEnvironments = () => void import('./env-lifecycle/session').then(m => m.sweepNow()).then(r => {
+    if (r.cleaned.length) console.log(`[env] removed ${r.targets.length} environment(s) that were finished with`)
+  }).catch(err => console.warn('[env] sweep:', err instanceof Error ? err.message : String(err)))
+  if (featureOn('docker-env')) {
+    setTimeout(sweepEnvironments, 60_000).unref()
+    setInterval(sweepEnvironments, 30 * 60_000).unref()
+  }
   let flushing = false
   setInterval(() => {
     if (flushing) return

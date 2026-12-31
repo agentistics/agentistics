@@ -13,10 +13,10 @@ export type Lang = 'pt' | 'en'
 // hermes: the server's ROOT_SHARED.hermes / LOGIN_START.hermes are null too (no isolated login root yet).
 export const NO_SECOND_ACCOUNT: ReadonlySet<HarnessId> = new Set<HarnessId>(['antigravity', 'opencode', 'hermes'])
 
-/** Where an assistant is installed (Settings → AI assistants). The ONE name every pointer uses. */
-export const INSTALL_SETTINGS_PATH = '/settings/harnesses'
+/** Where an assistant is installed (Usage → Assistants). The ONE name every pointer uses. */
+export const INSTALL_SETTINGS_PATH = '/usage#assistentes'
 /** The label the settings nav shows for that page, in both languages (one source for every sentence naming it). */
-export const INSTALL_SETTINGS_LABEL = { pt: 'Ajustes → Assistentes de IA', en: 'Settings → AI assistants' } as const
+export const INSTALL_SETTINGS_LABEL = { pt: 'Uso → Assistentes', en: 'Usage → Assistants' } as const
 
 /**
  * PURE. Every assistant the catalog says is NOT installed here, in the app's order — the same fact the

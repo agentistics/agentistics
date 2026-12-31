@@ -6,9 +6,9 @@
  */
 import { join } from 'node:path'
 import { flowBriefing } from './briefing-flow'
-import { AUTONOMOUS_APPROVAL_RULE, AUTONOMOUS_ON_RULE, leaderRulesText, type HarnessId } from '@agentistics/core'
+import { AUTONOMOUS_APPROVAL_RULE, AUTONOMOUS_ON_RULE, LEADER_HANDOFF_BRIEF, LEADER_HANDOFF_RULE_PT, QA_LOOP_RULE, QA_ROUTING_RULE, type HarnessId } from '@agentistics/core'
 
-export const BRIEFING_VERSION = 7
+export const BRIEFING_VERSION = 8
 export const MANAGED_OPEN = '<!-- agentistics-managed-briefing: v'
 export const MANAGED_CLOSE = '<!-- /agentistics-managed-briefing -->'
 export const PLAN_LIMITS_TOOL = 'agentistics_plan_limits'
@@ -38,8 +38,7 @@ the work to fit the current vocabulary. Never leave a running worker outside the
 Keep secrets out of prompts and commits; never ask for, print, or confirm a secret value.
 Ask the person in the conversation when a decision is needed. At a hand-off, write state, running sessions,
 queue, and decisions to the durable hand-off file, then tell the successor to close the old leader
-after taking over. When agentistics sends a hand-off hint (it states the threshold), do it
-immediately.
+after taking over. ${LEADER_HANDOFF_BRIEF} On an agentistics hand-off hint, do it immediately.
 `
 
 export const BRIEFING_PT = `
@@ -59,8 +58,8 @@ Crie status, tipo, pasta ou subtarefa que falte; não rebaixe o trabalho para ca
 Mantenha segredos fora dos prompts e commits; use referências \`vault://nome\` e nunca peça, imprima
 ou confirme o valor de um segredo. Pergunte à pessoa na conversa quando uma decisão for necessária.
 No hand-off, escreva estado, sessões ativas, fila e decisões no arquivo durável e diga ao sucessor
-para fechar o líder antigo depois de assumir. Ao receber uma dica de hand-off do agentistics (ela diz
-o limite), faça isso imediatamente.
+para fechar o líder antigo depois de assumir. ${LEADER_HANDOFF_RULE_PT} Ao receber uma dica de hand-off do
+agentistics, faça isso imediatamente.
 `
 
 export const BRIEFING_SKILL_NAMES = [
@@ -103,7 +102,7 @@ const skills: readonly BriefingSkill[] = [
   {
     name: 'agentistics-sessions-hand-offs',
     description: 'Use when starting workers, coordinating parent and child sessions, or handing work over.',
-    body: '# Sessions and hand-offs\nOpen other sessions only after explicit approval, unless autonomous mode pre-authorises it (then act within the authorisations and never wait for the owner). Give each worker a complete prompt, task, subtask, done criteria, and files it must not touch. A worker reports with agentistics_session_message(kind=handback|block|question); the product moves a filed subtask to review on handback. A leader hand-off started from the CLI uses `agentop session <harness> --handoff --bg -p "Read the hand-off file and take over"` (from inside the old leader): the successor inherits folder, pin, title, check-in, role, away and approval mode. Workers inherit the verified parent task, folder and approval mode; pass their own subtask. ' + leaderRulesText(),
+    body: '# Sessions and hand-offs\nOpen other sessions only after explicit approval, unless autonomous mode pre-authorises it (then act within the authorisations and never wait for the owner). Give each worker a complete prompt, task, subtask, done criteria, and files it must not touch. A worker reports with agentistics_session_message(kind=handback|block|question); the product moves a filed subtask to review on handback. A leader hand-off started from the CLI uses `agentop session <harness> --handoff --bg -p "Read the hand-off file and take over"` (from inside the old leader): the successor inherits folder, pin, title, check-in, role, away and approval mode. Workers inherit the verified parent task, folder and approval mode; pass their own subtask. A leader\'s mandatory rules (QA routing and loop, author tier, early hand-off, handback) arrive with the leader role in its session context; the full QA loop is in agentistics-qa-releases.',
   },
   {
     name: 'agentistics-vault',
@@ -113,7 +112,7 @@ const skills: readonly BriefingSkill[] = [
   {
     name: 'agentistics-qa-releases',
     description: 'Use when validating a delivery, preparing a release, or reviewing another harness output.',
-    body: '# QA and releases\nQA is independent: use a different harness/model than the author. Test in agentop run --rm with throwaway HOME and ports, inspect desktop and 390px mobile when UI changes, and attach evidence to the task. When the user asks to open, check or screenshot a page and your session context lists the agentistics built-in browser, use it (agentistics_browser_navigate, then snapshot/click/type/screenshot), which they watch live — not another browser. With the owner present, a release is published only after QA and owner validation; do not mark work done automatically. ' + AUTONOMOUS_APPROVAL_RULE.en,
+    body: '# QA and releases\nQA is independent, never the author model. ' + QA_LOOP_RULE + ' ' + QA_ROUTING_RULE + ' Test in agentop run --rm with throwaway HOME and ports, inspect desktop and 390px mobile when UI changes, and attach evidence to the task. When the user asks to open, check or screenshot a page and your session context lists the agentistics built-in browser, use it (agentistics_browser_navigate, then snapshot/click/type/screenshot), which they watch live — not another browser. With the owner present, a release is published only after QA and owner validation; do not mark work done automatically. ' + AUTONOMOUS_APPROVAL_RULE.en,
   },
 ]
 

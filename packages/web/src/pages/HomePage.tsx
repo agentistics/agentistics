@@ -1,13 +1,13 @@
-import React from 'react'
-import { useOutletContext } from 'react-router-dom'
+import React, { useEffect, useMemo, useState } from 'react'
+import { Navigate, useNavigate, useOutletContext } from 'react-router-dom'
 import { useIsMobile } from '../hooks/useIsMobile'
 import { format } from 'date-fns'
 import { fmtDateLocalized } from '../lib/dateFormat'
 import {
-  MessageSquare, Zap, Clock, Flame, GitCommit,
+  MessageSquare, Zap, Clock, Flame, GitCommit, Coins,
   Wrench, FileCode, TrendingUp, BarChart2,
   Trophy, Bot, Target,
-  Calendar, Receipt, Crown,
+  Calendar, Receipt, Crown, CheckCircle2, Activity, Flag,
 } from 'lucide-react'
 import type { AppContext } from '../lib/app-context'
 import { sessionTime } from '../lib/sessionTime'
@@ -16,7 +16,16 @@ import { widerValue } from '../lib/statCardSize'
 import { fmt, fmtFull, fmtDuration, fmtCost, totalTokens, UNPRICED_TOTAL_MARKER } from '@agentistics/core'
 import type { Lang } from '@agentistics/core'
 import type { SurfaceHarnessId } from '@agentistics/core'
-import { Section } from '../components/Section'
+import { ExpandButton, Section } from '../components/Section'
+import { PageHeader } from '../components/nav/PageHeader'
+import { AssistantsRace } from '../components/overview/AssistantsRace'
+import { DeliveredByTask } from '../components/overview/DeliveredByTask'
+import { changeWords, HoursHero } from '../components/overview/HoursHero'
+import { Spark } from '../components/overview/Spark'
+import { WeekHourHeatmap } from '../components/charts/WeekHourHeatmap'
+import { useDeliveries } from '../hooks/useDeliveries'
+import { getDateRangeFilter, useDerivedStats } from '../hooks/useData'
+import { buildOverviewScope, dayShort, delta, groupProjects, nDec, nInt, previousRange } from '../lib/overviewScope'
 import { StatCard } from '../components/StatCard'
 import { TokenStatCard } from '../components/TokenStatCard'
 import { HighlightsBoard } from '../components/HighlightsBoard'
@@ -38,8 +47,26 @@ import { PlanValuePanel } from '../components/PlanValuePanel'
 import { HomeComparisons } from '../components/HomeComparisons'
 import { modelCostByHarness, planCostSubtitle, planScopeHarnesses, planScopeNote } from '../lib/costBasis'
 import { costEstimateNote } from '../lib/costEstimateNote'
+import { isSubsetPayload } from '../lib/subsetPayload'
+import { CenteredLoader } from '../components/CenteredLoader'
 
 import type { CardId } from '../lib/cardOrder'
+import { Pill } from '../components/Pill'
+import { HomeAsk } from '../components/home/HomeAsk'
+import { HomeEmpty, HomeLayout, HomeLink, HomeToday } from '../components/home/HomeLayout'
+import { SessionLine } from '../components/nav/SessionLine'
+import { ApprovalCard } from '../components/sessions/ApprovalCard'
+import { NewSessionModal } from '../components/sessions/NewSessionModal'
+import { PendingSessionCard } from '../components/sessions/PendingSessionCard'
+import { handAnswerOver } from '../lib/answerHandoff'
+import { approvalIdentity } from '../lib/approvalQuestion'
+import { endedAge, liveAge } from '../lib/asideTabs'
+import { loadClosedFleet, nudgeFleet, useFleet, useFleetIndex, type FleetPayload } from '../lib/fleet'
+import { greeting, homeSentence, homeToday, resumableRows, useHomeOn, waitingRows, workingRows, type HomeOption } from '../lib/homeScreen'
+import { dayKey, deliveriesBetween } from '../lib/overviewScope'
+import { markSessionPending } from '../lib/pendingSessionStore'
+import { reopenSession } from '../lib/reopeningStore'
+import { reopenedSessionRoute, sessionPath } from '../lib/sessionRoute'
 
 export default function HomePage() {
   const ctx = useOutletContext<AppContext>()
@@ -54,6 +81,41 @@ export default function HomePage() {
   } = ctx
   const d = derived
   const isMobile = useIsMobile()
+  // The payload on screen is the first-screen SUBSET (see `isSubsetPayload`): every figure below would
+  // be a sum over the newest sessions only. Skeletons until the full payload lands — never a number
+  // that is about to change.
+  const subset = isSubsetPayload(data)
+  // The period on screen (every filter of the app) beside the equally long one right before it.
+  const deliveries = useDeliveries(data)
+  const range = React.useMemo(
+    () => getDateRangeFilter(filters.dateRange, filters.customStart, filters.customEnd),
+    [filters.dateRange, filters.customStart, filters.customEnd],
+  )
+  // "Running now" has no period before it.
+  const preset = filters.customStart || filters.customEnd ? undefined : filters.dateRange
+  const earlier = React.useMemo(() => (ctx.activeOnly ? null : previousRange(range, preset)), [ctx.activeOnly, range, preset])
+  const prevFilters = React.useMemo(
+    () => (earlier ? { ...filters, dateRange: 'all' as const, customStart: earlier.start, customEnd: earlier.end } : filters),
+    [filters, earlier],
+  )
+  const prevDerived = useDerivedStats(earlier ? data : null, prevFilters, ctx.tags)
+  const scope = React.useMemo(() => buildOverviewScope({
+    sessions: data.sessions, filteredSessions: derived.filteredSessions, heatmap: derived.heatmapData, range, deliveries,
+    before: earlier && prevDerived ? {
+      ...earlier,
+      filteredSessions: prevDerived.filteredSessions, totalSessions: prevDerived.totalSessions,
+      totalMessages: prevDerived.totalMessages, totalToolCalls: prevDerived.totalToolCalls,
+    } : null,
+  }), [data.sessions, derived.filteredSessions, derived.heatmapData, range, deliveries, earlier, prevDerived])
+  const pt = lang === 'pt'
+  const lg = pt ? 'pt' : 'en'
+  const projectGroups = React.useMemo(() => groupProjects(derived.projectStats), [derived.projectStats])
+
+  /** "12% more than in the 30 days before", or `null` with nothing to compare. */
+  function changeSub(now: number, before: number | undefined): string | null {
+    const pct = scope.prev ? delta(now, before) : null
+    return pct === null ? null : changeWords(pct, scope.prev!.days, lg)
+  }
 
   function costCardSub(activeLang: Lang, harness: SurfaceHarnessId | undefined): string {
     if (!harness) return t('card.est_cost_sub_generic', activeLang)
@@ -67,6 +129,10 @@ export default function HomePage() {
     ? planAllocation(planBasis.basis).byHarness.claude ?? null
     : null
   const planScope = planBasis.basis ? planScopeHarnesses(planBasis.basis) : null
+  // "Your plan returned N×" exists only where a plan is registered and a cost could be computed.
+  const planYield = planBasis.basis && planBasis.basis.coverage.computable && planBasis.basis.multiple !== null
+    ? { multiple: planBasis.basis.multiple, used: planBasis.basis.apiCostUSD, paid: planBasis.basis.planCostUSD }
+    : null
   function planCostSub(activeLang: Lang): string {
     const lg = activeLang === 'pt' ? 'pt' : 'en'
     return planCostSubtitle({
@@ -85,17 +151,18 @@ export default function HomePage() {
 
   function renderCard(id: CardId) {
     const fullKey = `kpi.${id}`
-    const full = cardPrecision[fullKey] ?? false
+    // Counts open written out in full, with the language's thousands separator; the toggle still works.
+    const full = cardPrecision[fullKey] ?? (id === 'messages' || id === 'sessions' || id === 'tool-calls')
     const toggleFull = () => setCardPrecision(fullKey, !full)
     const tog = (rawVal: number) => rawVal >= 1000 ? toggleFull : undefined
 
     let card: React.ReactNode = null
     if (id === 'messages') {
-      card = <StatCard lang={lang} label={lang === 'pt' ? 'Mensagens' : 'Messages'} value={full ? fmtFull(d.totalMessages) : fmt(d.totalMessages)} sub={lang === 'pt' ? 'no período selecionado' : 'in selected period'} icon={<MessageSquare size={15} />} accent="var(--anthropic-orange)" info={infoItems[0]} onInfoClick={() => setInfoModalIndex(0)} fullPrecision={full} onTogglePrecision={tog(d.totalMessages)} />
+      card = <StatCard lang={lang} label={lang === 'pt' ? 'Mensagens' : 'Messages'} value={full ? fmtFull(d.totalMessages, lang) : fmt(d.totalMessages)} sub={changeSub(d.totalMessages, scope.prev?.messages) ?? (lang === 'pt' ? 'no período selecionado' : 'in selected period')} action={<Spark data={scope.series.messages} color="var(--anthropic-orange)" />} icon={<MessageSquare size={15} />} accent="var(--anthropic-orange)" info={infoItems[0]} onInfoClick={() => setInfoModalIndex(0)} fullPrecision={full} onTogglePrecision={tog(d.totalMessages)} />
     } else if (id === 'sessions') {
-      card = <StatCard lang={lang} label={lang === 'pt' ? 'Sessões' : 'Sessions'} value={full ? fmtFull(d.totalSessions) : fmt(d.totalSessions)} sub={`${lang === 'pt' ? 'média de' : 'avg'} ${d.totalSessions > 0 ? Math.round(d.totalMessages / d.totalSessions) : 0} ${lang === 'pt' ? 'msgs/sessão' : 'msgs/session'}`} icon={<Zap size={15} />} accent="var(--accent-blue)" info={infoItems[1]} onInfoClick={() => setInfoModalIndex(1)} fullPrecision={full} onTogglePrecision={tog(d.totalSessions)} />
+      card = <StatCard lang={lang} label={lang === 'pt' ? 'Sessões' : 'Sessions'} value={full ? fmtFull(d.totalSessions, lang) : fmt(d.totalSessions)} sub={[changeSub(d.totalSessions, scope.prev?.sessions), `${lang === 'pt' ? 'média de' : 'avg'} ${d.totalSessions > 0 ? nInt(d.totalMessages / d.totalSessions, lg) : 0} ${lang === 'pt' ? 'msgs/sessão' : 'msgs/session'}`].filter(Boolean).join('\n')} action={<Spark data={scope.series.sessions} color="var(--accent-blue)" />} icon={<Zap size={15} />} accent="var(--accent-blue)" info={infoItems[1]} onInfoClick={() => setInfoModalIndex(1)} fullPrecision={full} onTogglePrecision={tog(d.totalSessions)} />
     } else if (id === 'tool-calls') {
-      card = <StatCard lang={lang} label={lang === 'pt' ? 'Tool calls' : 'Tool calls'} value={full ? fmtFull(d.totalToolCalls) : fmt(d.totalToolCalls)} sub={lang === 'pt' ? 'execuções totais' : 'total executions'} icon={<Wrench size={15} />} accent="var(--accent-green)" info={infoItems[2]} onInfoClick={() => setInfoModalIndex(2)} fullPrecision={full} onTogglePrecision={tog(d.totalToolCalls)} />
+      card = <StatCard lang={lang} label={lang === 'pt' ? 'Tool calls' : 'Tool calls'} value={full ? fmtFull(d.totalToolCalls, lang) : fmt(d.totalToolCalls)} sub={changeSub(d.totalToolCalls, scope.prev?.tools) ?? (lang === 'pt' ? 'execuções totais' : 'total executions')} icon={<Wrench size={15} />} accent="var(--accent-green)" info={infoItems[2]} onInfoClick={() => setInfoModalIndex(2)} fullPrecision={full} onTogglePrecision={tog(d.totalToolCalls)} />
     } else if (id === 'tokens') {
       // ONE card carrying all four billed counters and their total, in place of the two that
       // showed input and output alone — 0,34 % of the volume on a real machine, with the cache
@@ -165,7 +232,9 @@ export default function HomePage() {
         ? (lang === 'pt'
           ? `último dia ativo: ${format(new Date(d.streakLastActiveDate + 'T12:00:00'), 'dd/MM')}${bestStr}`
           : `last active: ${format(new Date(d.streakLastActiveDate + 'T12:00:00'), 'MMM d')}${bestStr}`)
-        : `${lang === 'pt' ? 'dias consecutivos' : 'consecutive days'}${bestStr}`
+        : d.streak > 0 && d.streak >= d.longestStreak
+          ? (lang === 'pt' ? 'dias consecutivos: é o seu recorde' : 'consecutive days: your record')
+          : `${lang === 'pt' ? 'dias consecutivos' : 'consecutive days'}${bestStr}`
       card = <StatCard label={lang === 'pt' ? 'Sequência' : 'Streak'} value={`${d.streak}d`} sub={streakSub} icon={<Flame size={15} />} accent="#ef4444" info={infoItems[3]} onInfoClick={() => setInfoModalIndex(3)}
         action={d.streakDayBreakdown && d.streakDayBreakdown.length > 0 && filters.projects.length !== 1 ? <StreakBreakdownButton items={d.streakDayBreakdown} pt={lang === 'pt'} /> : undefined}
       />
@@ -203,7 +272,7 @@ export default function HomePage() {
          d.gitPushes > 0 ? `${fmt(d.gitPushes)} pushes` : ''].filter(Boolean).join(' · '),
         d.repoGit ? `· ${fmt(d.repoGit.commits)} ${lang === 'pt' ? 'no repositório' : 'in the repository'}` : '',
       ].filter(Boolean).join('\n')
-      card = <StatCard label="Commits" value={d.gitCommits} sub={commitsSub} icon={<GitCommit size={15} />} accent="var(--accent-cyan)" info={infoItems[6]} onInfoClick={() => setInfoModalIndex(6)} />
+      card = <StatCard label="Commits" value={fmtFull(d.gitCommits, lang)} sub={commitsSub} icon={<GitCommit size={15} />} accent="var(--accent-cyan)" info={infoItems[6]} onInfoClick={() => setInfoModalIndex(6)} />
     } else if (id === 'files') {
       const canGitLines = gitLinesReported(filters)
       const filesSub = canGitLines && d.linesAdded + d.linesRemoved > 0
@@ -211,16 +280,34 @@ export default function HomePage() {
         : canGitLines
           ? (lang === 'pt' ? 'por assistentes' : 'by assistants')
           : (lang === 'pt' ? 'linhas adicionadas/removidas não disponíveis' : 'lines added/removed not available')
-      card = <StatCard label={lang === 'pt' ? 'Arquivos' : 'Files'} value={canGitLines ? d.filesModified : 'N/A'} sub={filesSub} icon={<FileCode size={15} />} accent="var(--accent-green)" info={infoItems[7]} onInfoClick={() => setInfoModalIndex(7)} />
+      card = <StatCard label={lang === 'pt' ? 'Arquivos' : 'Files'} value={canGitLines ? fmtFull(d.filesModified, lang) : 'N/A'} sub={filesSub} icon={<FileCode size={15} />} accent="var(--accent-green)" info={infoItems[7]} onInfoClick={() => setInfoModalIndex(7)} />
     }
 
+    if (subset && React.isValidElement<{ label?: string; icon?: React.ReactNode; accent?: string }>(card)) {
+      const p = card.props
+      card = (
+        <StatCard
+          loading
+          lang={lang}
+          label={p.label ?? ''}
+          value=""
+          icon={p.icon ?? <Coins size={15} />}
+          {...(p.accent ? { accent: p.accent } : {})}
+        />
+      )
+    }
+
+    // Tokens carries five figures and takes two cells. Without a plan card the cost takes two as
+    // well, so the grid's rows still come out flush.
+    return cell(id, card, id === 'tokens' || (id === 'cost' && !planYield))
+  }
+
+  function cell(id: string, card: React.ReactNode, wide = false) {
     return (
       <div
         key={id}
         data-flash-id={id}
-        // The tokens card carries five figures and takes the width of the two it replaced, so the
-        // grid's CELL count — and therefore whether the last row comes out flush — is unchanged.
-        className={id === 'tokens' ? 'ag-span-2' : undefined}
+        className={wide ? 'ag-span-2' : undefined}
         style={{ position: 'relative', display: 'flex', flexDirection: 'column' }}
       >
         {card}
@@ -228,8 +315,65 @@ export default function HomePage() {
     )
   }
 
+  /** What the board concluded in the period. */
+  function renderDelivered() {
+    const label = pt ? 'Tarefas entregues' : 'Tasks delivered'
+    const icon = <CheckCircle2 size={15} />
+    if (subset || scope.deliveries === null) {
+      return cell('delivered', <StatCard loading lang={lang} label={label} value="" icon={icon} accent="var(--accent-green)" />)
+    }
+    const done = scope.delivered
+    const pct = done && done.previous !== null ? delta(done.count, done.previous) : null
+    // The board knows nothing about assistant, project or model filters, and says so.
+    const unfiltered = Boolean(filters.harness || filters.harnesses?.length || filters.projects.length || filters.models.length)
+    const sub = !done
+      ? (pt ? 'o quadro não respondeu' : 'the board did not answer')
+      : [
+          pct !== null && scope.prev ? changeWords(pct, scope.prev.days, lg) : (pt ? 'concluídas no Agentask' : 'concluded on Agentask'),
+          unfiltered ? (pt ? 'no quadro inteiro, sem os filtros' : 'the whole board, filters not applied') : '',
+        ].filter(Boolean).join('\n')
+    return cell('delivered', (
+      <StatCard lang={lang} label={label} value={done ? nInt(done.count, lg) : '—'} sub={sub} icon={icon} accent="var(--accent-green)"
+        action={done ? <Spark data={done.series} color="var(--accent-green)" /> : undefined} />
+    ))
+  }
+
+  function renderPlanYield() {
+    if (!planYield) return null
+    const label = pt ? 'Seu plano rendeu' : 'Your plan returned'
+    const icon = <Receipt size={15} />
+    const money = (v: number) => fmtCost(v, currency, brlRate)
+    return cell('plan-yield', subset
+      ? <StatCard loading lang={lang} label={label} value="" icon={icon} accent="var(--accent-purple)" />
+      : <StatCard lang={lang} label={label} value={`${nDec(planYield.multiple, lg)}×`} icon={icon} accent="var(--accent-purple)"
+          sub={pt ? `${money(planYield.used)} de uso por ${money(planYield.paid)} de plano` : `${money(planYield.used)} of usage for ${money(planYield.paid)} of plan`} />)
+  }
+
+  function renderCards() {
+    const cards: React.ReactNode[] = [renderDelivered()]
+    for (const id of cardOrder) {
+      cards.push(renderCard(id))
+      if (id === 'commits') cards.push(renderPlanYield())
+    }
+    return cards
+  }
+
+  const firstDay = scope.days[0]
+  const lastDay = scope.days[scope.days.length - 1]
+  const crossesYear = Boolean(firstDay && lastDay && firstDay.slice(0, 4) !== lastDay.slice(0, 4))
+  const headline = subset || !firstDay || !lastDay
+    ? undefined
+    : pt
+      ? `O que seus agentes fizeram de ${dayShort(firstDay, lg, crossesYear)} a ${dayShort(lastDay, lg, crossesYear)}.`
+      : `What your agents did from ${dayShort(firstDay, lg, crossesYear)} to ${dayShort(lastDay, lg, crossesYear)}.`
+  const subheading: React.CSSProperties = { margin: 0, fontSize: 12, color: 'var(--text-secondary)' }
+  const rowHead: React.CSSProperties = { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 12, minHeight: 24 }
+  const twoColumns: React.CSSProperties = { display: 'grid', gridTemplateColumns: isMobile ? 'minmax(0, 1fr)' : 'minmax(0, 1fr) minmax(0, 1fr)', gap: 16, alignItems: 'stretch' }
+
   return (
     <>
+      <PageHeader lang={lg} areaId="metrics" pageId="overview" isMobile={isMobile} status={headline} />
+
       {/* "Active only" narrows this whole page to conversations running right now — a scope
           `stats-cache.json` cannot represent at all, so every total below is a per-session sum
           rather than the deep cached history. Said here, once, above everything it affects,
@@ -245,7 +389,7 @@ export default function HomePage() {
       )}
 
       {/* Session date range */}
-      {derived.firstSessionDate && derived.lastSessionDate && (
+      {!subset && derived.firstSessionDate && derived.lastSessionDate && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-tertiary)', flexWrap: 'wrap' }}>
           <Calendar size={12} style={{ flexShrink: 0, opacity: 0.6 }} />
           <span style={{ fontSize: 11, opacity: 0.7 }}>{lang === 'pt' ? '1ª sessão' : 'first session'}</span>
@@ -260,6 +404,8 @@ export default function HomePage() {
         </div>
       )}
 
+      <HoursHero scope={scope} lang={lg} theme={theme} loading={subset} />
+
       {/* KPI Cards grid */}
       <style>{`
         @keyframes liveFlash {
@@ -273,18 +419,69 @@ export default function HomePage() {
           that does not fit in the columns left on a row is pushed down, leaving a HOLE in the
           middle of the grid. The row is user-reorderable, so that arrangement is reachable.
           `dense` backfills the gap with the next card that fits. */}
-      <div className="ag-grid cols-5 ag-dense">
-        {cardOrder.map(id => renderCard(id))}
+      <div className="ag-grid cols-3 ag-dense">
+        {renderCards()}
+      </div>
+
+      {subset ? (
+        <CenteredLoader
+          placement="area"
+          size={40}
+          testId="home-full-history-loader"
+          label={lang === 'pt' ? 'Carregando o histórico completo…' : 'Loading the full history…'}
+        />
+      ) : (<>
+
+      <Section flashId="race" title={<><Flag size={14} /> {pt ? 'Corrida dos assistentes' : 'Assistants race'}</>}>
+        <AssistantsRace racers={scope.racers} lang={lg} />
+      </Section>
+
+      <Section flashId="rhythm" title={<><Activity size={14} /> {pt ? 'Seu ritmo' : 'Your rhythm'}</>}>
+        <div style={{ ...twoColumns, gap: isMobile ? 22 : 24 }}>
+          <div style={{ minWidth: 0 }}>
+            <div style={rowHead}><p style={subheading}>{pt ? 'Dia da semana e hora' : 'Weekday and hour'}</p></div>
+            <WeekHourHeatmap cells={scope.cells} lang={lg} label={pt ? 'Mensagens por dia da semana e hora, no período' : 'Messages by weekday and hour, in the period'} />
+            <div data-flash-id="heatmap" style={{ marginTop: 22 }}>
+              <div style={rowHead}>
+                <p style={subheading}>{pt ? 'Dia a dia' : 'Day by day'}</p>
+                <ExpandButton onClick={() => setExpandedChart('heatmap')} />
+              </div>
+              <ActivityHeatmap data={derived.heatmapData} />
+            </div>
+          </div>
+          <div data-flash-id="hours" style={{ minWidth: 0 }}>
+            <div style={rowHead}>
+              <p style={subheading}>{pt ? 'Hora do dia, no período' : 'Hour of the day, in the period'}</p>
+              <ExpandButton onClick={() => setExpandedChart('hours')} />
+            </div>
+            <HourChart hourCounts={derived.hourCounts} hourMeta={derived.hourMeta} />
+          </div>
+        </div>
+      </Section>
+
+      <div style={twoColumns}>
+        <Section flashId="projects" style={{ height: '100%' }} title={<><FileCode size={14} /> {pt ? 'Projetos com mais sessões' : 'Projects with most sessions'}</>}
+          action={filters.projects.length > 0 ? (
+            <button onClick={() => setFilters(f => ({ ...f, projects: [] }))} style={{ fontSize: 11, color: 'var(--text-tertiary)', background: 'transparent', border: 'none', cursor: 'pointer', fontFamily: 'inherit' }}>
+              {pt ? 'Limpar' : 'Clear'}
+            </button>
+          ) : null}
+        >
+          <ProjectsList projectStats={projectGroups} name={projectFolder} onFilter={root => setFilters(f => ({ ...f, projects: projectGroups[root]?.paths ?? [root] }))} />
+        </Section>
+        <Section flashId="delivered-tasks" style={{ height: '100%' }} title={<><CheckCircle2 size={14} /> {pt ? 'Onde saíram as entregas' : 'Where the deliveries came from'}</>}>
+          <DeliveredByTask scope={scope} lang={lg} />
+        </Section>
       </div>
 
       {/* Highlights */}
-      <Section flashId="highlights" title={<><Trophy size={14} /> {lang === 'pt' ? 'Recordes' : 'Highlights'}</>}>
+      <Section flashId="highlights" title={<><Trophy size={14} /> {pt ? 'Recordes do período' : 'Records of the period'}</>}>
         <HighlightsBoard sessions={derived.filteredSessions} projects={data.projects as any} lang={lang} harness={filters.harness} />
       </Section>
 
       {/* Leaderboards — the period, and the most recent active day inside it. Sits directly under
           the records because both answer "what stands out", and this one is the actionable half. */}
-      <Section flashId="top-boards" title={<><Crown size={14} /> {lang === 'pt' ? 'Quem lidera' : 'Who leads'}</>}>
+      <Section flashId="top-boards" title={<><Crown size={14} /> {pt ? 'Quem lidera' : 'Who leads'}</>}>
         <TopBoards
           sessions={derived.filteredSessions}
           historicalUsage={derived.historicalUsage}
@@ -295,19 +492,8 @@ export default function HomePage() {
         />
       </Section>
 
-      {/* Activity + Heatmap */}
-      <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '3fr 2fr', gap: 16, alignItems: 'stretch' }}>
-        <Section flashId="activity" style={{ height: '100%' }} title={<><BarChart2 size={14} /> {lang === 'pt' ? 'Atividade ao longo do tempo' : 'Activity over time'}</>} onExpand={() => setExpandedChart('activity')}>
-          <ActivityChart data={derived.heatmapData} theme={theme} />
-        </Section>
-        <Section flashId="heatmap" style={{ height: '100%' }} title={lang === 'pt' ? 'Heatmap de atividade' : 'Activity heatmap'} onExpand={() => setExpandedChart('heatmap')}>
-          <ActivityHeatmap data={derived.heatmapData} />
-        </Section>
-      </div>
-
-      {/* Hour distribution */}
-      <Section flashId="hours" title={lang === 'pt' ? 'Uso por hora do dia' : 'Usage by hour'} onExpand={() => setExpandedChart('hours')}>
-        <HourChart hourCounts={derived.hourCounts} hourMeta={derived.hourMeta} />
+      <Section flashId="activity" title={<><BarChart2 size={14} /> {pt ? 'Atividade ao longo do tempo' : 'Activity over time'}</>} onExpand={() => setExpandedChart('activity')}>
+        <ActivityChart data={derived.heatmapData} theme={theme} lang={pt ? 'pt' : 'en'} />
       </Section>
 
       {/* Model usage */}
@@ -355,21 +541,9 @@ export default function HomePage() {
         <CacheHitRatePanel hitRate={derived.cacheHitRate} cacheTotals={derived.cacheTotals} grossSavedUSD={derived.cacheGrossSavedUSD} writeOverheadUSD={derived.cacheWriteOverheadUSD} netSavedUSD={derived.cacheNetSavedUSD} perModel={derived.cachePerModel} currency={currency} brlRate={brlRate} costBasis={costBasis} lang={lang} harness={filters.harness} />
       </Section>
 
-      {/* Projects + Languages */}
-      <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '3fr 2fr', gap: 16, alignItems: 'stretch' }}>
-        <Section flashId="projects" style={{ height: '100%' }} title={<><FileCode size={14} /> {lang === 'pt' ? 'Principais projetos' : 'Top projects'}</>}
-          action={filters.projects.length > 0 ? (
-            <button onClick={() => setFilters(f => ({ ...f, projects: [] }))} style={{ fontSize: 11, color: 'var(--text-tertiary)', background: 'transparent', border: 'none', cursor: 'pointer', fontFamily: 'inherit' }}>
-              {lang === 'pt' ? 'Limpar' : 'Clear'}
-            </button>
-          ) : null}
-        >
-          <ProjectsList projectStats={derived.projectStats} onFilter={path => setFilters(f => ({ ...f, projects: [path] }))} />
-        </Section>
-        <Section title={<><FileCode size={14} /> {lang === 'pt' ? 'Linguagens' : 'Languages'}</>} style={{ height: '100%' }}>
-          <TagCloud data={derived.langCounts} color="var(--accent-blue)" />
-        </Section>
-      </div>
+      <Section flashId="languages" title={<><FileCode size={14} /> {pt ? 'Linguagens' : 'Languages'}</>}>
+        <TagCloud data={derived.langCounts} color="var(--accent-blue)" />
+      </Section>
 
       {/* Tool metrics */}
       <Section flashId="tools" title={<><Wrench size={14} /> {lang === 'pt' ? 'Métricas de ferramentas' : 'Tool metrics'}</>}>
@@ -386,6 +560,164 @@ export default function HomePage() {
           surface that can offer what to DO with a session — the live fleet, its state and its
           verbs. Home listing them too meant the same rows in two places, one of them inert, and
           the page that owns them one click away. */}
+      </>)}
+    </>
+  )
+}
+
+const NEED_YOU_MAX = 6
+const WORKING_MAX = 5
+const RESUME_MAX = 5
+
+const SUGGESTIONS = {
+  pt: ['Quanto meus agentes trabalharam hoje?', 'O que ficou pronto hoje?', 'Corrigir um erro no projeto'],
+  en: ['How long did my agents work today?', 'What was finished today?', 'Fix a bug in the project'],
+} as const
+
+/**
+ * The Home screen (`/home`, behind the experimental switch in Settings → Preferences). It lives in this
+ * file because it is the one that already holds the app's data; everything it draws is
+ * `components/home/*`, and every rule is `lib/homeScreen.ts`.
+ */
+export function StartPage() {
+  const on = useHomeOn()
+  return on ? <Start /> : <Navigate to="/" replace />
+}
+
+function Start() {
+  const { data, lang: rawLang, capabilities } = useOutletContext<AppContext>()
+  const lang = rawLang === 'pt' ? 'pt' as const : 'en' as const
+  const pt = lang === 'pt'
+  const isMobile = useIsMobile()
+  const navigate = useNavigate()
+  const { fleet, loading, unsupported, stale, act } = useFleet(lang)
+  const byId = useFleetIndex(fleet.sessions)
+  const [draft, setDraft] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30_000); return () => clearInterval(t) }, [])
+
+  type Row = FleetPayload['rows'][number]
+  const waiting = useMemo(() => waitingRows(fleet.rows), [fleet.rows])
+  const working = useMemo(() => workingRows(fleet.rows), [fleet.rows])
+  const resumeVerb = (id: string) => byId.get(id)?.verbs.find(v => v.action === 'resume')
+  const resume = useMemo(
+    () => resumableRows(fleet.rows, id => byId.get(id)?.verbs.some(v => v.action === 'resume' && v.enabled) === true).slice(0, RESUME_MAX),
+    [fleet.rows, byId],
+  )
+  // Ended conversations come in pages; ask for the first one only when none is here yet.
+  const askHistory = !loading && resume.length === 0 && (fleet.closedTotal ?? 0) > 0
+  useEffect(() => { if (askHistory) loadClosedFleet() }, [askHistory])
+
+  const subset = isSubsetPayload(data)
+  const today = dayKey(new Date(now))
+  const figures = useMemo(() => (data && !subset ? homeToday(data.sessions, new Date(`${today}T12:00:00`)) : null), [data, subset, today])
+  const deliveries = useDeliveries(data)
+  const delivered = deliveries === 'unavailable' ? 'none' as const : deliveries && deliveriesBetween(deliveries, today, today).length
+
+  const openRow = (id: string) => navigate(sessionPath(id))
+  const reopen = async (row: Row) => {
+    setNotice(null)
+    const out = await reopenSession(row.id, act)
+    if (!out.ok || !out.id) { setNotice(out.message); return }
+    const to = reopenedSessionRoute(out.id, { id: row.id, harness: row.harness, title: row.title })
+    navigate(to.path, to.options)
+  }
+  const arrive = (id: string, started: { harness?: string; label?: string }) => {
+    markSessionPending({ id, ...started })
+    nudgeFleet()
+    navigate(sessionPath(id), { state: { creating: started } })
+  }
+  const askNay = async (prompt: string): Promise<string | null> => {
+    try {
+      const res = await fetch(`/api/fleet/nay?lang=${lang}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt }),
+      })
+      const out = await res.json().catch(() => null) as { ok?: boolean; message?: string; id?: string; launch?: { harness?: string } } | null
+      if (out?.ok && out.id) { arrive(out.id, { label: 'Nay', ...(out.launch?.harness ? { harness: out.launch.harness } : {}) }); return null }
+      if (out?.message === 'chat_disabled') return pt ? 'A conversa com a Nay está desligada em Ajustes → Chat.' : 'Talking to Nay is turned off in Settings → Chat.'
+      return out?.message || (pt ? 'Não foi possível falar com a Nay agora.' : 'Could not reach Nay right now.')
+    } catch {
+      return pt ? 'Não foi possível falar com o servidor.' : 'Could not reach the server.'
+    }
+  }
+  const run = async (o: HomeOption, text: string): Promise<string | null> => {
+    if (o.kind === 'ask') return askNay(text)
+    if (o.kind === 'new') { setDraft(text); return null }
+    openRow(o.id)
+    return null
+  }
+
+  const line = (s: Row, ended = false) => {
+    const verb = ended ? resumeVerb(s.id) : undefined
+    return (
+      <SessionLine key={s.id} session={s} selected={false} lang={lang} {...(isMobile ? { tap: 44 } : {})}
+        time={ended ? endedAge(s, now, pt) : liveAge(s, now, pt)} {...(s.project ? { facts: <span>{s.project}</span> } : {})}
+        onOpen={() => openRow(s.id)} {...(verb ? { reopenVerb: verb, onReopen: () => { void reopen(s) } } : {})} />
+    )
+  }
+  const lines = (rows: readonly Row[], ended = false) => <div style={{ display: 'flex', flexDirection: 'column', margin: '0 -6px' }}>{rows.map(s => line(s, ended))}</div>
+  const count = (n: number, warn: boolean) => (n > 0 ? <Pill tone={warn ? 'warn' : 'muted'}>{n}</Pill> : null)
+  const link = (label: string, to: string) => <HomeLink isMobile={isMobile} onClick={() => navigate(to)}>{label}</HomeLink>
+  const all = pt ? 'Ver todas' : 'See all'
+
+  // The first open question is answered right here; the rest are rows, one click from their own card.
+  const question = waiting.find(s => s.state === 'waiting-approval' && (byId.get(s.id)?.dialogOptions?.length ?? 0) > 0)
+  const questionRow = question && byId.get(question.id)
+  const others = waiting.filter(s => s !== question)
+  const fleetReady = !loading && !unsupported
+  const sentence = unsupported
+    ? (pt ? 'As sessões não podem ser lidas neste acesso.' : 'Sessions cannot be read from this access.')
+    : loading ? (pt ? 'Lendo as suas sessões…' : 'Reading your sessions…') : homeSentence(waiting.length, working.length, pt)
+
+  return (
+    <>
+      <HomeLayout
+        isMobile={isMobile}
+        title={`${greeting(new Date(now).getHours(), pt)}. ${pt ? 'O que você precisa?' : 'What do you need?'}`}
+        sentence={stale && !unsupported ? `${sentence} ${stale}` : sentence}
+        ask={<HomeAsk lang={lang} isMobile={isMobile} rows={fleet.rows} canAsk={capabilities?.localChat !== false} canStart={capabilities?.localShell !== false && !unsupported} suggestions={SUGGESTIONS[lang]} onRun={run} />}
+        needYou={
+          <Section title={<>{pt ? 'Precisa de você' : 'Needs you'} {count(waiting.length, true)}</>} action={waiting.length > NEED_YOU_MAX ? link(all, '/sessions') : undefined}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {question && questionRow && (
+                <div>
+                  {lines([question])}
+                  <ApprovalCard key={question.id} row={questionRow} lang={lang} act={act}
+                    // Writing needs the composer: the option and its ticks go with the person to the chat.
+                    onWrite={o => {
+                      handAnswerOver(question.id, { ...o, shape: approvalIdentity(questionRow.approvalLines ?? [], questionRow.dialogOptions ?? []) })
+                      openRow(question.id)
+                    }} />
+                </div>
+              )}
+              {others.length > 0 && lines(others.slice(0, NEED_YOU_MAX - (question ? 1 : 0)))}
+              {waiting.length === 0 && <HomeEmpty>{!fleetReady ? sentence : pt ? 'Nada esperando você. Pode seguir com o seu dia.' : 'Nothing is waiting for you. Carry on with your day.'}</HomeEmpty>}
+            </div>
+          </Section>
+        }
+        now={
+          <Section title={<>{pt ? 'Trabalhando agora' : 'Working now'} {count(working.length, false)}</>} action={working.length > WORKING_MAX ? link(all, '/sessions') : undefined}>
+            <PendingSessionCard lang={lang} />
+            {working.length > 0 ? lines(working.slice(0, WORKING_MAX)) : <HomeEmpty>{!fleetReady ? sentence : pt ? 'Nenhum agente trabalhando agora.' : 'No agent is working right now.'}</HomeEmpty>}
+          </Section>
+        }
+        resume={resume.length > 0 && (
+          <Section title={pt ? 'Continuar de onde parou' : 'Pick up where you left off'}>
+            {lines(resume, true)}
+            {notice && <p role="alert" style={{ margin: '10px 0 0', fontSize: 12.5, color: 'var(--accent-red)' }}>{notice}</p>}
+          </Section>
+        )}
+        today={
+          <Section title={pt ? 'Hoje' : 'Today'} action={link(pt ? 'Visão geral' : 'Overview', '/')}>
+            <HomeToday pt={pt} hours={figures?.hours ?? null} sessions={figures?.sessions ?? null} delivered={delivered} />
+          </Section>
+        }
+      />
+      {draft !== null && (
+        <NewSessionModal lang={lang} initialPreset={{ prompt: draft }} onClose={() => setDraft(null)}
+          onStarted={(id, started) => { setDraft(null); if (id) arrive(id, started ?? {}) }} />
+      )}
     </>
   )
 }

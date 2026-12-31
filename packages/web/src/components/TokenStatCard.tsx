@@ -49,7 +49,7 @@ interface Props {
   /** One-line context under the headline (e.g. the active scope). */
   sub?: string
   accent?: string
-  info?: { source: string; formula?: string; note?: string }
+  info?: { how: string; example?: string; note?: string }
   onInfoClick?: () => void
   fullPrecision?: boolean
   onTogglePrecision?: () => void
@@ -62,7 +62,7 @@ export function TokenStatCard({
   const isMobile = useIsMobile()
   const pt = lang === 'pt'
   const total = totalTokens(tokens)
-  const n = (v: number) => (fullPrecision ? fmtFull(v) : fmt(v))
+  const n = (v: number) => (fullPrecision ? fmtFull(v, lang) : fmt(v))
   const headline = n(total)
   const impact = tokenImpactLabels(tokens, lang)
 

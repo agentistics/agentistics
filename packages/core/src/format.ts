@@ -95,8 +95,13 @@ export function sessionLabel(s: { user_label?: string; title?: string; first_pro
   return cleaned || ''
 }
 
-export function fmtFull(n: number): string {
-  return Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.')
+/**
+ * A whole number with its thousands separator. `lang` picks the UI locale's one — `.` in Portuguese
+ * (and when no language is given, as every older caller), `,` in English, where `15.528` reads as a
+ * decimal.
+ */
+export function fmtFull(n: number, lang?: 'pt' | 'en'): string {
+  return Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, lang === 'en' ? ',' : '.')
 }
 
 export function fmtCostFull(usd: number, currency: 'USD' | 'BRL' = 'USD', rate = 1): string {

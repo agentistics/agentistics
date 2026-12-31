@@ -6,7 +6,7 @@
  * and the coverage says how much of the pieces carry each figure. Observed and biased: no verdict here.
  */
 import { percentile } from '../deliveryMetrics'
-import { buildComparisons, taskSides, COMPARISON_KEYS, type ComparisonKey, type HistoryComparison, type TaskSides } from './comparisons'
+import { buildComparisons, buildReworkCost, taskSides, COMPARISON_KEYS, type ComparisonKey, type HistoryComparison, type ReworkCost, type TaskSides } from './comparisons'
 
 export type PieceSize = 'S' | 'M' | 'L'
 export const SIZE_LINES = { mediumFrom: 100, largeFrom: 500 } as const
@@ -89,6 +89,8 @@ export interface ObservedHistory {
   coverage: HistoryCoverage
   /** The observed comparisons (1 QA round × 2+, 1 session × 5+), built here once: HTTP, MCP and the screen read THIS. */
   comparisons: HistoryComparison[]
+  /** The cost of one extra QA round by size (the "1 round × 2+" and "1 session × 5+" sides are defined by the outcome, so they are cost of rework, never a verdict). Null = no QA-round data. */
+  reworkCost?: ReworkCost | null
 }
 
 const sum = (v: number[]) => v.reduce((a, b) => a + b, 0)
@@ -186,7 +188,7 @@ export function buildHistory(input: { pieces: readonly HistoryPieceInput[]; task
     harnessesWithoutCost: [...harness].filter(([, h]) => h.priced === 0).map(([k]) => k).sort(),
     harnessesPartialCost: [...harness].filter(([, h]) => h.priced > 0 && h.priced < h.n).map(([k]) => k).sort(),
   }
-  return { pieces: rows.length, tasks, buckets, coverage, comparisons: buildComparisons(rows.map(x => x.r)) }
+  return { pieces: rows.length, tasks, buckets, coverage, comparisons: buildComparisons(rows.map(x => x.r)), reworkCost: buildReworkCost(rows.map(x => x.r)) }
 }
 
 const QA_LABEL = /^\s*(re-?)?QA(?![A-Za-z])|\bre-?QA\b/i

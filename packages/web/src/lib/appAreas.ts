@@ -10,14 +10,15 @@
  */
 import { SETTINGS_SECTIONS } from './settingsSections'
 import { cloudSlot, onCloudSlotFill } from './cloudSlot'
+import { homeScreenStore } from './appFlags'
 
 /** An area an optional host-provided slot adds (`cloudSlot.ts`): its id is namespaced so it can never shadow the app's own. */
 export type HostAreaId = `x-${string}`
 
-export type AreaId = 'sessions' | 'tasks' | 'usage' | 'metrics' | 'repositories' | 'vault' | 'settings' | HostAreaId
+export type AreaId = 'home' | 'sessions' | 'tasks' | 'usage' | 'metrics' | 'repositories' | 'vault' | 'settings' | HostAreaId
 
 /** lucide-react icon names; the components map them, so this module stays React-free. `building` is for a host area. */
-export type AreaIcon = 'terminal' | 'clipboard' | 'gauge' | 'chart' | 'git' | 'lock' | 'settings' | 'building'
+export type AreaIcon = 'home' | 'terminal' | 'clipboard' | 'gauge' | 'chart' | 'git' | 'lock' | 'settings' | 'building'
 
 export interface AreaPage {
   id: string
@@ -104,15 +105,27 @@ export function composeAreas(
   return slot.keepArea ? out.filter(a => slot.keepArea!(a.id)) : out
 }
 
-const areas: Area[] = composeAreas(BASE_AREAS, SETTINGS_SECTIONS, cloudSlot)
+/** The Home screen: one page, listed first, and only while its experimental switch is on. */
+const HOME_AREA: Area = { id: 'home', icon: 'home', labelPt: 'Início', labelEn: 'Home', pages: [], root: '/home' }
+
+/** PURE. The base list with Home in front when it is on; the approved order of the others never changes. */
+export function baseAreas(homeOn: boolean): readonly Area[] {
+  return homeOn ? [HOME_AREA, ...BASE_AREAS] : BASE_AREAS
+}
+
+const compose = () => composeAreas(baseAreas(homeScreenStore.get()), SETTINGS_SECTIONS, cloudSlot)
+const areas: Area[] = compose()
+const refill = () => { areas.splice(0, areas.length, ...compose()) }
 // `settingsSections.ts` registered its own refill first (it is imported above), so it is current here.
-onCloudSlotFill(() => { areas.splice(0, areas.length, ...composeAreas(BASE_AREAS, SETTINGS_SECTIONS, cloudSlot)) })
+onCloudSlotFill(refill)
+// Subscribed at import, so the list is current before any component hears about the switch.
+homeScreenStore.subscribe(refill)
 
 /** Every area of the app, in menu order. Filled in place, so it is the same array before and after a host slot is adopted. */
 export const APP_AREAS: readonly Area[] = areas
 
-/** Routes that are deliberately in no area: redirects, the footer's settings, export. */
-export const UNLISTED_ROUTES: readonly string[] = ['projects', 'hardware', 'export', 'x/:surfaceId']
+/** Routes that are deliberately in no area: redirects, the footer's settings, export, and Home while its switch is off. */
+export const UNLISTED_ROUTES: readonly string[] = ['home', 'projects', 'hardware', 'export', 'x/:surfaceId', 'cloud-sessions', 'cloud-sessions/:id']
 
 function under(pathname: string, prefix: string): boolean {
   if (prefix === '/') return pathname === '/'

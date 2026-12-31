@@ -1,3 +1,4 @@
+import { BOARD_SYNC_DETAIL } from '../delivery/board-sync'
 import type { MetricInput, MetricFilters, MetricMove, SessionMeta } from '@agentistics/core'
 import { buildMetricItems, sessionModelUsage } from '@agentistics/core'
 import { buildHistory, buildObserved, qaRoundsFromLabels, reviewRoundsFromHistory, sessionCost, type HistoryPieceInput, type ObservedSession } from '@agentistics/core/benchmark'
@@ -29,6 +30,10 @@ export interface BenchmarkSources {
   conversations?: ReadonlyMap<string, ArchivedConversation>
   /** Managed ids the event inbox ever labelled "[ LÍDER ]"/"[ LEADER ]": a leader's row leaves the registry, its label stays here. */
   eventLeaderIds?: ReadonlySet<string>
+  /** Managed ids the event inbox ever labelled QA / RE-QA / PROVA: like the leader label, it outlives the registry row. */
+  eventQaIds?: ReadonlySet<string>
+  /** `session-roles.json` `roles`: a declared role, keyed by CONVERSATION id or by managed id (`roleOfRow`'s two keys). */
+  roles?: Readonly<Record<string, string>>
   /** `managed-sessions.json` rows (a subset of ManagedSession). */
   registry: readonly {
     id: string; harness: string; createdAt: string; conversationId?: string; subtaskId?: string; taskId?: string; model?: string; leader?: boolean; label?: string
@@ -72,6 +77,9 @@ interface Statement { conversationId: string | null; id: string; harness: string
 
 /** A leader wears the label at the START of its title ("[ LÍDER ] - X"); the words anywhere else ("Revisar [ LÍDER ] antigo") name a worker. */
 export const isLeaderLabel = (l?: string): boolean => !!l && /^\s*\[\s*(l[ií]der|leader)\s*\]/i.test(l)
+
+/** A QA / RE-QA / PROVA label at the START of the title (or `re-QA` anywhere): a reviewer, never an author. */
+export const isQaLabel = (l?: string): boolean => !!l && /^\s*(re-?)?(QA|PROVA)(?![A-Za-z])|\bre-?QA\b/i.test(l)
 
 /** PURE: one session per conversation, filed where its NEWEST filing statement says (a row with an empty `taskId` un-files it). */
 function sessionStatements(s: BenchmarkSources): Statement[] {
@@ -154,11 +162,18 @@ export function buildObservedFromSources(s: BenchmarkSources, observedFilters?: 
       cost = { costUSD: null, missing: 'tokens', basis: 'table×tokens', priceTable: sessionCost([]).priceTable }
     }
     const rec = s.deliveries[st.subtaskId!]
+    const keys = [...(st.conversationId ? [st.conversationId] : []), ...st.ids]
+    const stored = keys.map(k => s.roles?.[k]).find(r => r === 'leader' || r === 'worker')
+    const labelledQa = keys.some(k => s.eventQaIds?.has(k)) || s.registry.some(r => st.ids.includes(r.id) && isQaLabel(r.label))
     // no usage: the model the record or the registry row states for it
     model ??= rowModel ?? (rec?.authorSessionId !== undefined && st.ids.includes(rec.authorSessionId) ? rec.authorModel : rec?.qaSessionId !== undefined && st.ids.includes(rec.qaSessionId) ? rec.qaModel : undefined) ?? meta?.model ?? null
     const role: SessionRole = st.leader || (rec?.leaderSessionId !== undefined && st.ids.includes(rec.leaderSessionId)) ? 'leader'
       : rec?.authorSessionId !== undefined && st.ids.includes(rec.authorSessionId) ? 'worker'
       : rec?.qaSessionId !== undefined && st.ids.includes(rec.qaSessionId) ? 'qa'
+      // the flow's own record names no one: the person's declared role, then the title label, before "unknown"
+      : stored === 'leader' ? 'leader'
+      : labelledQa ? 'qa'
+      : stored === 'worker' ? 'worker'
       : 'unknown'
     const session: ObservedSession = { id: st.id, subtaskId: st.subtaskId, harness: st.harness, role, cost, hasTokens: hasUsage }
     sessionModels.set(session, model)
@@ -216,7 +231,8 @@ export function buildObservedFromSources(s: BenchmarkSources, observedFilters?: 
     const facts = pieceFacts.get(sub.id)
     const it = itemOf.get(sub.id)
     const sessions = (bySubtask.get(sub.id) ?? []).map(x => ({ id: x.id, harness: x.harness, costUSD: x.cost.costUSD, model: sessionModels.get(x) ?? null, role: x.role }))
-    const moves = (s.deliveries[sub.id]?.history ?? []).flatMap(m => { const at = ms(m.at); return at === null ? [] : [{ to: m.to, atMs: at }] }).sort((a, b) => a.atMs - b.atMs)
+    // A board-sync move (BENCH.FIX C7) is a catch-up with the board, not an event of the work: its time is not a handback and it is no round.
+    const moves = (s.deliveries[sub.id]?.history ?? []).filter(m => !m.detail?.startsWith(BOARD_SYNC_DETAIL)).flatMap(m => { const at = ms(m.at); return at === null ? [] : [{ to: m.to, atMs: at }] }).sort((a, b) => a.atMs - b.atMs)
     // the end of a piece nobody published: the handback (its first move into review), then the provenance stamped at handback/kill
     const handbackMs = moves.find(m => m.to === 'revisao_lider' || m.to === 'qa')?.atMs ?? ms(sub.provenance?.at)
     const active = it && historyComplete.has(sub.id) ? ACTIVE.reduce((a, b) => a + it.stageMs[b], 0) : 0
@@ -245,23 +261,27 @@ async function readSources(): Promise<BenchmarkSources> {
     byConversation.set(m.session_id, m)
     if (m.native_session_id && !byConversation.has(m.native_session_id)) byConversation.set(m.native_session_id, m)
   }
-  const { conversations, eventLeaderIds } = await archivedConversations(registry)
-  return { nowMs: Date.now(), book: book as BenchmarkSources['book'], registry, metas: byConversation, deliveries: deliveries.deliveries as BenchmarkSources['deliveries'], conversations, eventLeaderIds }
+  const { conversations, eventLeaderIds, eventQaIds } = await archivedConversations(registry)
+  const { defaultRoleDeps, loadRoles } = await import('../sessions/session-roles')
+  const { roles } = await loadRoles(await defaultRoleDeps())
+  return { nowMs: Date.now(), book: book as BenchmarkSources['book'], registry, metas: byConversation, deliveries: deliveries.deliveries as BenchmarkSources['deliveries'], conversations, eventLeaderIds, eventQaIds, roles }
 }
 
 /** Managed id -> conversation: the event inbox (older lines first, so the newest wins), then every registry row. */
 export async function archivedConversations(
   registry: BenchmarkSources['registry'],
   readEvents: () => Promise<readonly { id?: string; conversationId?: string; harness?: string; label?: string }[]> = readAllEvents,
-): Promise<{ conversations: Map<string, ArchivedConversation>; eventLeaderIds: Set<string> }> {
+): Promise<{ conversations: Map<string, ArchivedConversation>; eventLeaderIds: Set<string>; eventQaIds: Set<string> }> {
   const out = new Map<string, ArchivedConversation>()
   const eventLeaderIds = new Set<string>()
+  const eventQaIds = new Set<string>()
   for (const e of await readEvents().catch(() => [])) {
     if (e.conversationId && e.id) out.set(e.id, { conversationId: e.conversationId, harness: e.harness ?? '' })
     if (e.id && isLeaderLabel(e.label)) eventLeaderIds.add(e.id)
+    if (e.id && isQaLabel(e.label)) eventQaIds.add(e.id)
   }
   for (const r of registry) if (r.conversationId) out.set(r.id, { conversationId: r.conversationId, harness: r.harness })
-  return { conversations: out, eventLeaderIds }
+  return { conversations: out, eventLeaderIds, eventQaIds }
 }
 
 /** Reads only the local stores already used by the server. Missing usage remains unmeasured. */

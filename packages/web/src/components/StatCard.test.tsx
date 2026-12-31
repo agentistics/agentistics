@@ -10,7 +10,7 @@ test('all KPI headers place the label above controls on the same baseline', () =
   root.window = { innerWidth: 1440 }
   try {
     for (const label of ['Est. cost', 'Custo est.']) {
-      const html = renderToStaticMarkup(<StatCard label={label} value="USD 0.00" icon={<span>icon</span>} info={{ source: 'API pricing' }} action={<span>USD</span>} />)
+      const html = renderToStaticMarkup(<StatCard label={label} value="USD 0.00" icon={<span>icon</span>} info={{ how: 'API pricing' }} action={<span>USD</span>} />)
       expect(html).toContain(label)
       expect(html).toContain('white-space:nowrap')
       expect(html).toContain('flex-wrap:wrap')
@@ -43,11 +43,11 @@ test('shared KPI touch rule reaches info, currency and other supplied action but
     expect(rule).toContain('min-width: 44px')
     expect(rule).toContain('min-height: 44px')
     for (const lang of ['pt', 'en'] as const) {
-      const html = renderToStaticMarkup(<StatCard label="Cost" lang={lang} value="0" icon={<span />} info={{ source: 'API' }} action={<button>BRL</button>} />)
+      const html = renderToStaticMarkup(<StatCard label="Cost" lang={lang} value="0" icon={<span />} info={{ how: 'API' }} action={<button>BRL</button>} />)
       expect(html).toContain('class="ag-stat-card"')
       expect(html).toContain('<button>BRL</button>')
       expect(html).toContain(lang === 'pt' ? 'aria-label="Sobre Cost"' : 'aria-label="About Cost"')
-      const tokens = renderToStaticMarkup(<TokenStatCard tokens={{ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }} lang={lang} info={{ source: 'API' }} onInfoClick={() => {}} />)
+      const tokens = renderToStaticMarkup(<TokenStatCard tokens={{ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }} lang={lang} info={{ how: 'API' }} onInfoClick={() => {}} />)
       expect(tokens).toContain('class="ag-stat-card"')
       expect(tokens).toContain(lang === 'pt' ? 'Sobre este número' : 'About this number')
     }
@@ -60,7 +60,7 @@ test('KPI card carries the hooks the phone layout compacts (label+controls one r
   const previous = root.window
   root.window = { innerWidth: 390 }
   let html: string
-  try { html = renderToStaticMarkup(<StatCard label="L" value="1" sub="s" icon={<span />} info={{ source: 'x' }} />) }
+  try { html = renderToStaticMarkup(<StatCard label="L" value="1" sub="s" icon={<span />} info={{ how: 'x' }} />) }
   finally { if (previous === undefined) delete root.window; else root.window = previous }
   for (const c of ['ag-stat-head', 'ag-stat-label', 'ag-stat-ctrl', 'ag-stat-icon', 'ag-stat-sub']) {
     expect(html).toContain(c)

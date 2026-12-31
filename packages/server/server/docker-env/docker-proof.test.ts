@@ -86,12 +86,12 @@ describe('a signalled launcher leaves no container (fake docker)', () => {
     }
   }
 
-  test('SIGTERM while start -a has not begun the command: TERM, then removed by id', () => {
+  test('SIGTERM while start -a has not begun the command: TERM, then gone', () => {
     const { calls, st, r } = run({ stage: 'start' })
     expect(r.signal).toBeNull()
     const id = idOf(st, 'cmd')!
     expect(calls.some(a => a[0] === 'kill' && a.includes('TERM') && a.includes(id))).toBe(true)
-    expect(removed(calls, id)).toBe(true)
+    expect(st.containers[id].gone).toBe(true) // its own `--rm`, or ours by id
     expect(Object.keys(st.volumes)).toEqual([])
   })
 

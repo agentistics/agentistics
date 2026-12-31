@@ -1,5 +1,5 @@
 /**
- * cloud/tunnel/wire.ts — PURE: the machine's side of the relay frames (tunnel contract 1.4.0).
+ * cloud/tunnel/wire.ts — PURE: the machine's side of the relay frames (tunnel contract 1.6.0).
  *
  * Builders for what the machine sends and a strict-enough reader for what it receives. Unknown frame
  * types are ignored (tolerant reader); a known one with a bad shape is reported so the caller can
@@ -7,8 +7,12 @@
  */
 
 /** The tunnel contract this client speaks, and the header that says so before the upgrade. */
-/** 1.4.0 (E12.MITM): this machine shows the code back (§5.5) and pins the candidate key it read in step 1. No new frame. */
-export const TUNNEL_CONTRACT = '1.4.0'
+/**
+ * 1.4.0 (E12.MITM): this machine shows the code back (§5.5) and pins the candidate key it read in step 1. No new frame.
+ * 1.5.0 (RN.5): the optional `runnerCert` of a `hello`, which only a remote runner's ephemeral machine sends.
+ * 1.6.0 (RN.4c): `open.admit`, a viewer admitted by the sealed open (client.ts). The number goes 1.4.0 → 1.6.0 on the public line.
+ */
+export const TUNNEL_CONTRACT = '1.6.0'
 export const TUNNEL_VERSION_HEADER = 'agentistics-tunnel'
 export const MACHINE_TUNNEL_PATH = '/v1/machine/tunnel'
 
@@ -35,13 +39,19 @@ export type CloseChannelCode = (typeof CLOSE_CHANNEL_CODES)[number]
 export const SESSION_OPEN_REFUSE_CODES = ['remote_sessions_off', 'unknown_project', 'harness_missing', 'busy', 'invalid', 'not_allowed'] as const
 export type SessionOpenRefuseCode = (typeof SESSION_OPEN_REFUSE_CODES)[number]
 
+export interface Admit { publicKey: string; fingerprint: string; label: string }
+
 export interface Welcome { contract: string; min: string; maxFrameBytes: number; heartbeatS: number; drainAtS: number }
 
 export type Incoming =
   | { t: 'welcome' } & Welcome
   | { t: 'drain'; inS: number }
   | { t: 'error'; code: string; reason: string; min?: string }
-  | { t: 'open'; ch: string; from: { viewerId: string; userId: string }; hs: Record<string, unknown> }
+  /**
+   * `admit` (tunnel 1.6.0, only on the Cloud's ephemeral machine): the viewer's public key from the Cloud's approved directory.
+   * A machine that did not enable it ignores the field.
+   */
+  | { t: 'open'; ch: string; from: { viewerId: string; userId: string }; hs: Record<string, unknown>; admit?: Admit }
   | { t: 'data'; ch: string; n: number; box: string }
   | { t: 'ack'; ch: string; n: number }
   | { t: 'close'; ch: string; code: CloseChannelCode }
@@ -74,7 +84,12 @@ export function parseIncoming(raw: string): Parsed {
     case 'open': {
       const from = v.from
       if (typeof v.ch === 'string' && CH_PATTERN.test(v.ch) && isObj(from) && str(from.viewerId, 64) && str(from.userId, 64) && isObj(v.hs)) {
-        return { ok: true, frame: { t: 'open', ch: v.ch, from: { viewerId: from.viewerId, userId: from.userId }, hs: v.hs } }
+        // A malformed `admit` is no admission (the field is advisory): the open goes on without it and the store decides.
+        const a = v.admit
+        const admit: Admit | null = isObj(a) && str(a.publicKey, 256) && BASE64_PATTERN.test(a.publicKey) && typeof a.fingerprint === 'string' && a.fingerprint.length <= 128
+          ? { publicKey: a.publicKey, fingerprint: a.fingerprint, label: typeof a.label === 'string' ? a.label.slice(0, 80) : '' }
+          : null
+        return { ok: true, frame: { t: 'open', ch: v.ch, from: { viewerId: from.viewerId, userId: from.userId }, hs: v.hs, ...(admit ? { admit } : {}) } }
       }
       return { ok: false, reason: 'bad_open' }
     }
@@ -103,7 +118,8 @@ export function compareSemver(a: string, b: string): number {
 }
 
 // ── what the machine sends ─────────────────────────────────────────────────────────────────────
-export const hello = (agent: string, caps: readonly string[]) => ({ t: 'hello', contract: TUNNEL_CONTRACT, agent, caps: [...caps] })
+export const hello = (agent: string, caps: readonly string[], runnerCert?: unknown) =>
+  ({ t: 'hello', contract: TUNNEL_CONTRACT, agent, caps: [...caps], ...(runnerCert !== undefined ? { runnerCert } : {}) })
 export const accept = (ch: string, hs: unknown) => ({ t: 'accept', ch, hs })
 export const refuse = (ch: string, code: RefuseCode) => ({ t: 'refuse', ch, code })
 export const dataFrame = (ch: string, n: number, box: string) => ({ t: 'data', ch, n, box })

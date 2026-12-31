@@ -173,7 +173,7 @@ export const IN_CONTAINER = process.env.AGENTISTICS_CONTAINER === '1'
 // ---------------------------------------------------------------------------
 // Exposure profile (see exposure.ts). AGENTISTICS_EXPOSURE=local|lan|public.
 // Unset → 'local'. An unknown value fails closed to 'public'.
-// AGENTISTICS_ALLOW_LOCAL_SHELL=1 re-enables /api/exec, /api/chat-tty, the host transcript
+// AGENTISTICS_ALLOW_LOCAL_SHELL=1 re-enables /api/exec, the host transcript
 // readers and /api/mcp-action on a 'lan' instance. It is IGNORED on 'public'.
 // ---------------------------------------------------------------------------
 export const EXPOSURE = process.env.AGENTISTICS_EXPOSURE

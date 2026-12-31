@@ -103,8 +103,8 @@ export default function ChatSettings() {
 
       <div style={{ fontSize: 12, color: 'var(--text-tertiary)', lineHeight: 1.6 }}>
         {pt
-          ? 'O servidor é quem decide: com o chat desligado, /api/chat-tty e /api/chat-harnesses respondem 403. Esconder o botão não fecharia a porta.'
-          : 'The server is what decides: with chat off, /api/chat-tty and /api/chat-harnesses answer 403. Hiding the button would not close the door.'}
+          ? 'Quem decide é o servidor: com o chat desligado, ele recusa os pedidos de conversa e a lista de assistentes. Só esconder o botão não fecharia a porta.'
+          : 'The server is what decides: with chat off, it refuses chat requests and the list of assistants. Just hiding the button would not close the door.'}
       </div>
 
       <Divider />

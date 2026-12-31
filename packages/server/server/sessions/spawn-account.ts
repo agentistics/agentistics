@@ -61,8 +61,8 @@ export type SpawnAccountRefusal =
 export function harnessNotInstalledMessage(harness: string, lang: 'en' | 'pt'): string {
   const name = (HARNESS_LABELS as Record<string, string>)[harness] ?? harness
   return lang === 'pt'
-    ? `${name} não está instalado neste computador, então nada foi iniciado. Instale em Ajustes → Assistentes de IA e tente de novo.`
-    : `${name} is not installed on this computer, so nothing was started. Install it in Settings → AI assistants and try again.`
+    ? `${name} não está instalado neste computador, então nada foi iniciado. Instale em Uso → Assistentes e tente de novo.`
+    : `${name} is not installed on this computer, so nothing was started. Install it in Usage → Assistants and try again.`
 }
 
 export type SpawnAccountDecision =

@@ -302,7 +302,8 @@ export function roleOp(senderId: string | null, req: RoleRequest, deps: RoleDeps
       const current = roleOfRow(doc.roles, resolved)
       const base = { key, id: resolved.id, title: resolved.title }
       if (req.role === undefined) {
-        return { kind: 'read' as const, reply: { ok: true, ...base, role: current ?? 'auto', changed: false, renamed: false, notified: false, line: roleBrief(current), message: `Role: ${current ?? 'auto'}.` } satisfies RoleReply }
+        const readLang: RoleLang = req.lang === 'pt' || req.lang === 'en' ? req.lang : await deps.uiLang().catch(() => 'en' as RoleLang)
+        return { kind: 'read' as const, reply: { ok: true, ...base, role: current ?? 'auto', changed: false, renamed: false, notified: false, line: roleBrief(current, readLang), message: `Role: ${current ?? 'auto'}.` } satisfies RoleReply }
       }
       if (!isSessionRoleRequest(req.role)) return { kind: 'fail' as const, reply: fail('bad_role') }
       const next: SessionRole | null = req.role === 'auto' ? null : req.role
@@ -351,7 +352,7 @@ export function roleOp(senderId: string | null, req: RoleRequest, deps: RoleDeps
     // External title/note I/O stays outside `serial`; either can wait for the fleet poll.
     const wanted = next === 'leader' && isPlaceholderTitle(resolved.title) ? resolved.title : titleForRole(resolved.title, next, lang)
     const renamed = wanted !== resolved.title && wanted !== '' ? (await deps.rename(resolved.id, wanted).catch(() => ({ ok: false }))).ok : false
-    const notified = changed && !own ? (await deps.prompt(resolved.id, roleChangeNote(next)).catch(() => ({ ok: false }))).ok : false
+    const notified = changed && !own ? (await deps.prompt(resolved.id, roleChangeNote(next, lang)).catch(() => ({ ok: false }))).ok : false
     if (notified || own) {
       await serial(deps.dataDir, async () => {
         const latest = await loadRoles(deps)
@@ -364,7 +365,7 @@ export function roleOp(senderId: string | null, req: RoleRequest, deps: RoleDeps
     return {
       ...(warning ? { warning } : {}),
       ...(retire ? { retire } : {}),
-      ok: true, ...base, role: next ?? 'auto', changed, renamed, notified, ...(next ? { origin } : {}), line: roleBrief(next),
+      ok: true, ...base, role: next ?? 'auto', changed, renamed, notified, ...(next ? { origin } : {}), line: roleBrief(next, lang),
       message: (changed
         ? `Role set to ${next ?? 'auto'}${renamed ? '; the title was updated' : ''}${notified ? '; the session was told' : ''}.`
         : `Role is already ${next ?? 'auto'}${renamed ? '; the title was updated' : ''}.`) + (retire?.ok
@@ -936,7 +937,8 @@ export async function deliverStoredRole(
   // Input readiness and prompt delivery can join the fleet poll. Never hold the role-store queue
   // across either await: that poll may be waiting to rekey this very session.
   if (initial.deps.waitForInput && !(await initial.deps.waitForInput(rowId).catch(() => false))) return false
-  const sent = (await initial.deps.prompt(rowId, roleChangeNote(initial.role)).catch(() => ({ ok: false }))).ok
+  const lang: RoleLang = await initial.deps.uiLang().catch(() => 'en' as RoleLang)
+  const sent = (await initial.deps.prompt(rowId, roleChangeNote(initial.role, lang)).catch(() => ({ ok: false }))).ok
   if (!sent) return false
 
   return serial(initial.deps.dataDir, async () => {

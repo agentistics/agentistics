@@ -9,6 +9,9 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { act, createElement } from 'react'
 import type { ControlSession } from '@agentistics/tui/control/session-fleet'
 import type { FleetRow } from '../../lib/fleet'
+import { handAnswerOver, peekHandedAnswer } from '../../lib/answerHandoff'
+import { approvalIdentity } from '../../lib/approvalQuestion'
+import { scratchKey, sessionScratch } from '../../lib/sessionScratch'
 
 let createRoot: typeof import('react-dom/client').createRoot
 let SessionChat: typeof import('./SessionChat').SessionChat
@@ -26,7 +29,7 @@ beforeAll(async () => {
   ;Object.defineProperty(Element.prototype, 'animate', { value: undefined, configurable: true, writable: true })
   ;(globalThis as { EventSource?: unknown }).EventSource = class { addEventListener() {} removeEventListener() {} close() {} }
   globalThis.fetch = (async (url: string) => {
-    const body = String(url).startsWith('/api/fleet/chat') ? { turns: [], live: true }
+    const body = String(url).startsWith('/api/fleet/chat') ? await chatRead()
       : String(url).startsWith('/api/fleet/switch-account') ? { ok: true, supported: false, options: [] } : {}
     return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
   }) as unknown as typeof fetch
@@ -35,7 +38,7 @@ beforeAll(async () => {
   SessionChat = (await import('./SessionChat')).SessionChat
 })
 
-beforeEach(() => { localStorage.clear(); sessionStorage.clear() })
+beforeEach(() => { localStorage.clear(); sessionStorage.clear(); chatRead = emptyChat })
 
 afterEach(async () => {
   await act(async () => { root?.unmount() })
@@ -51,7 +54,11 @@ afterAll(async () => {
   ;(globalThis as { EventSource?: unknown }).EventSource = realEventSource
 })
 
-type Act = (req: { action: string; text?: string; choice?: number }) => Promise<{ ok: boolean; message: string; failure?: 'prompt' }>
+type Act = (req: { action: string; text?: string; choice?: number; choices?: number[] }) => Promise<{ ok: boolean; message: string; failure?: 'prompt' }>
+
+/** What the chat read answers. A test that needs the read to be late replaces it. */
+const emptyChat = async (): Promise<object> => ({ turns: [], live: true })
+let chatRead = emptyChat
 
 let n = 0
 function open(send: Act) {
@@ -68,7 +75,7 @@ function open(send: Act) {
   document.body.appendChild(host)
   root = createRoot(host)
   /** Draws the chat for the row as the fleet states it now: no `ask` means no dialog on screen. */
-  return async (ask?: { question: string; step?: number; chooseBlind?: string }) => {
+  return async (ask?: { question: string; step?: number; chooseBlind?: string; row?: object }) => {
     const row = {
       ...base,
       ...(ask ? {
@@ -77,6 +84,7 @@ function open(send: Act) {
         dialogOptions: [{ number: 1, label: 'Red' }, { number: 2, label: 'Other', freeText: true }],
         ...(ask.step ? { dialogForm: { position: { at: ask.step, of: 2 } } } : {}),
         ...(ask.chooseBlind ? { chooseBlind: ask.chooseBlind } : {}),
+        ...ask.row,
       } : {}),
     } as unknown as FleetRow
     await act(async () => {
@@ -131,6 +139,76 @@ describe('a free-text answer typed for the question card', () => {
     expect(notRead()).toBe(true)
     await draw()
     expect(notRead()).toBe(false)
+  })
+})
+
+describe('a write-your-own answer picked on the Home screen', () => {
+  const dialogOptions = [{ number: 1, label: 'Red', checked: false }, { number: 2, label: 'Green', checked: false }, { number: 3, label: 'Other', checked: false, freeText: true }]
+  const ask = { question: 'Which colors?', row: { approvalLines: ['Which colors?', '', '1. Red', '2. Green', '3. Other'], dialogOptions, dialogForm: { multi: true, together: true } } }
+  const shape = approvalIdentity(ask.row.approvalLines, dialogOptions)
+  const ticked = () => Array.from(document.querySelectorAll('[role=checkbox]')).map(b => b.getAttribute('aria-checked'))
+
+  test('the chat opens already answering, with the ticks, and sends both together', async () => {
+    const acts: unknown[] = []
+    const draw = open(async req => { acts.push(req); return { ok: true, message: 'answered' } })
+    const id = `q${n}`
+    handAnswerOver(id, { number: 3, label: 'Other', choices: [2], shape })
+    await draw(ask)
+    expect(ticked()).toEqual(['false', 'true', 'true'])
+    expect(document.body.textContent).toContain('Answering the question — Other')
+    expect(peekHandedAnswer(id, shape)).toBeNull()
+    await typeAndSend('Purple')
+    expect(acts).toEqual([{ id, action: 'approve', choices: [2, 3], text: 'Purple' }])
+  })
+
+  test('a different question on screen is not answered with it', async () => {
+    const draw = open(async () => ({ ok: true, message: 'answered' }))
+    handAnswerOver(`q${n}`, { number: 3, label: 'Other', choices: [2], shape: 'another question' })
+    await draw(ask)
+    expect(ticked()).toEqual(['false', 'false', 'false'])
+    expect(document.body.textContent).not.toContain('Answering the question')
+    // The fresh read confirmed it: the handoff is gone, not waiting for that question to come back.
+    expect(peekHandedAnswer(`q${n}`, 'another question')).toBeNull()
+  })
+
+  /** The chat was left on question A; the Home card then answered question B, and the read of B is late. */
+  async function overCachedQuestion(send: Act) {
+    const before = { approvalLines: ['Which size?', '', '1. Small', '2. Large', '3. Other'], dialogOptions: [{ number: 1, label: 'Small', checked: false }, { number: 2, label: 'Large', checked: false }, { number: 3, label: 'Other', checked: false, freeText: true }] }
+    let resolve: (chat: object) => void = () => {}
+    chatRead = () => new Promise(r => { resolve = r })
+    const draw = open(send)
+    const id = `q${n}`
+    sessionScratch.writeChat(scratchKey({ id }), { turns: [], live: true, ...before } as never)
+    handAnswerOver(id, { number: 3, label: 'Other', choices: [2], shape })
+    await draw(ask)
+    // Still the cached question, and it is not answered with the other one's option.
+    expect(document.body.textContent).toContain('Which size?')
+    expect(ticked()).toEqual(['false', 'false', 'false'])
+    expect(document.body.textContent).not.toContain('Answering the question')
+    const arrive = async (chat: object) => {
+      await act(async () => { resolve({ turns: [], live: true, ...chat }) })
+      await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+    }
+    return { id, before, arrive }
+  }
+
+  test('a cached older question does not lose it: the fresh read opens the chat answering, with the ticks', async () => {
+    const acts: unknown[] = []
+    const { id, arrive } = await overCachedQuestion(async req => { acts.push(req); return { ok: true, message: 'answered' } })
+    await arrive({ approvalLines: ask.row.approvalLines, dialogOptions })
+    expect(document.body.textContent).toContain('Which colors?')
+    expect(document.body.textContent).toContain('Answering the question — Other')
+    expect(ticked()).toEqual(['false', 'true', 'true'])
+    expect(peekHandedAnswer(id, shape)).toBeNull()
+    await typeAndSend('Purple')
+    expect(acts).toEqual([{ id, action: 'approve', choices: [2, 3], text: 'Purple' }])
+  })
+
+  test('a read that was already on its way and still says the older question does not lose it either', async () => {
+    const { id, before, arrive } = await overCachedQuestion(async () => ({ ok: true, message: 'answered' }))
+    await arrive({ ...before, note: 'older than the row' })
+    expect(document.body.textContent).not.toContain('Answering the question')
+    expect(peekHandedAnswer(id, shape)).not.toBeNull()
   })
 })
 

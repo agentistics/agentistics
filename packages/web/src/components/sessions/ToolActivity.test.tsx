@@ -17,6 +17,12 @@ for (const width of [1280, 390]) {
         for (const status of ['done', 'running', 'error', 'unfinished'] as StepStatus[]) {
           steps[0]!.status = status
           const html = renderToStaticMarkup(<ToolActivity group={{ key: 'test', steps, running: status === 'running' }} lang="pt" variant={variant} now={0} />)
+          if (variant === 'live' && status === 'running') {
+            expect(html).toContain('data-live-line')
+            expect(html).toContain('data-kind-icon="run"')
+            if (width === 390) expect(html).toContain('min-height:44px')
+            continue
+          }
           const system = renderToStaticMarkup(<SystemEventRow event={{ kind: 'handback', body: 'ok' }} pt />)
           expect(html).toMatch(/aria-expanded="false"[^>]*gap:5px/)
           expect(system).toMatch(/aria-expanded="false"[^>]*gap:5px/)

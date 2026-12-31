@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { AlertTriangle, AlertCircle, Info, X, ChevronDown, ChevronUp, CheckCircle } from 'lucide-react'
-import type { HealthIssue } from '@agentistics/core'
+import { localizeHealthIssue, type HealthIssue } from '@agentistics/core'
 import { createSharedPref } from '../lib/sharedPref'
 
 // SHARED: dismissing a warning is a statement about the machine, which is the same machine from
@@ -169,6 +169,7 @@ export function HealthWarnings({ issues, lang }: { issues: HealthIssue[]; lang: 
           {activeIssues.map((issue, idx) => {
             const cfg = SEV[issue.severity]
             const guideOpen = expandedGuides.has(issue.id)
+            const words = localizeHealthIssue(issue, lang)
             return (
               <div
                 key={issue.id}
@@ -194,16 +195,16 @@ export function HealthWarnings({ issues, lang }: { issues: HealthIssue[]; lang: 
                       {issue.auto_fixed && (
                         <CheckCircle size={11} style={{ color: '#10b981', flexShrink: 0 }} />
                       )}
-                      {issue.title}
+                      {words.title}
                     </div>
 
                     {/* Description */}
                     <div style={{ fontSize: 11, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
-                      {issue.description}
+                      {words.description}
                     </div>
 
                     {/* Guide toggle */}
-                    {issue.guide && !issue.auto_fixed && (
+                    {words.guide && !issue.auto_fixed && (
                       <div style={{ marginTop: 7 }}>
                         <button
                           onClick={() => toggleGuide(issue.id)}
@@ -230,7 +231,7 @@ export function HealthWarnings({ issues, lang }: { issues: HealthIssue[]; lang: 
                             whiteSpace: 'pre-wrap',
                             fontFamily: 'monospace',
                           }}>
-                            {issue.guide}
+                            {words.guide}
                           </div>
                         )}
                       </div>

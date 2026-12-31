@@ -96,6 +96,16 @@ if (command === '__structured-relay') {
 }
 
 /**
+ * `agentop cloud-runner` — the headless mode of a remote runner (server/remote-runner/main.ts). HIDDEN: it is in no `--help`, no
+ * release note and no screen; it is started by a launcher that sets its environment, never typed. Dispatched before the rest so
+ * nothing prints or prompts, and it never falls through to the default of an unknown command (the help).
+ */
+if (command === 'cloud-runner') {
+  const { runCloudRunner } = await import('../server/remote-runner/main.ts')
+  process.exit(await runCloudRunner(args))
+}
+
+/**
  * `agentop mcp` — the agentistics MCP server over stdio, served from inside the binary.
  *
  * Dispatched FIRST and before anything else runs, because stdout is the protocol here: one banner,
@@ -559,7 +569,8 @@ if (command === 'flow') {
   const delivery = await import('../server/delivery/cli.ts')
   if (delivery.isDeliveryFlowVerb(args)) {
     const { withHiddenNativeOutput } = await import('../server/sessions/task-web.ts')
-    process.exit(await withHiddenNativeOutput(() => delivery.runDeliveryCli(args)))
+    // BENCH.FIX C7: the board dry run writes nothing and prints ids and counts only; the scrub would load (and seed) the board.
+    process.exit(delivery.isBoardDryRun(args) ? await delivery.runDeliveryCli(args) : await withHiddenNativeOutput(() => delivery.runDeliveryCli(args)))
   }
 }
 

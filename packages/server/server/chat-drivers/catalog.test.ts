@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import { HARNESS_ORDER } from '@agentistics/core'
-import { ALL_DRIVERS, chatHarnessStatus } from './index'
+import { ALL_DRIVERS } from './index'
+import { chatHarnessStatus } from '../chat-harnesses'
 import { availableHarnesses } from '../sessions/harness-available'
 import { HARNESS_INSTALLERS } from '../sessions/harness-install-plan'
 

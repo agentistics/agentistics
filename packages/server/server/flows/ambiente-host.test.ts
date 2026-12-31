@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { readWorktreeMark } from '../env-lifecycle/worktree-mark'
 import { ambienteHostOps, carriesPort, defaultAmbienteDeps, exitNote, purgeCopies, type AmbienteDeps } from './ambiente-host'
 import type { ThrowawayState } from '../cli-run'
 import { gitTestEnv } from '@agentistics/core/gitTestEnv'
@@ -55,6 +56,16 @@ describe('ambiente-repo / base / worktree (I1–I3)', () => {
     expect(refused(await ops['ambiente-base']({ root: f.root, base: f.cb })).code).toBe('AMB_BASE')
     g(f.root, 'remote', 'set-url', 'origin', '/nonexistent/x.git')
     expect(refused(await ops['ambiente-base']({ root: f.root, base: f.c1 })).code).toBe('AMB_REMOTO')
+  })
+  test('with docker-env on the worktree it makes carries the mark that lets it be cleaned one day; off, none', async () => {
+    const f = repo(), ops = ambienteHostOps(deps()), was = process.env.AGENTISTICS_DOCKER_ENV
+    try {
+      for (const on of ['1', '0']) {
+        process.env.AGENTISTICS_DOCKER_ENV = on
+        const r = await ops['ambiente-worktree']({ root: f.root, nome: `mark-${on}`, sha: f.c1 }) as { worktree: string }
+        expect([on, readWorktreeMark(r.worktree)?.path]).toEqual([on, on === '1' ? r.worktree : undefined])
+      }
+    } finally { if (was === undefined) delete process.env.AGENTISTICS_DOCKER_ENV; else process.env.AGENTISTICS_DOCKER_ENV = was }
   })
   test('I2/I3 worktree: new branch amb/<nome> at exactly B inside <root>/.worktrees/amb-<nome>; branch or folder in use refuses and creates nothing', async () => {
     const f = repo(); const ops = ambienteHostOps(deps())

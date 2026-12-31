@@ -95,7 +95,7 @@ describe('/api/data', () => {
 
 /** The routes live in `index.ts`, which only a whole server can call: their wiring is read off the source. */
 describe('route wiring', () => {
-  test('every transcript viewer and the Nay chat send through the wrapper', async () => {
+  test('every transcript viewer and the Nay list send through the wrapper', async () => {
     const src = await readFile(join(import.meta.dir, 'index.ts'), 'utf-8')
     const readers = /await (?:listClaudeSessions|listCodexSessions|listGeminiSessions|listCopilotSessions|getClaudeSessionMessages|getCodexSessionMessages|getGeminiSessionMessages|getCopilotSessionMessages|getNaySessionMessages)\(/g
     expect([...src.matchAll(readers)].length).toBe(9)
@@ -104,8 +104,6 @@ describe('route wiring', () => {
     expect([...src.matchAll(/JSON\.stringify\(withoutPackText\((?:sessions|messages|msgs|await getClaudeSessionPage)/g)].length).toBe(10)
     expect(src).toContain('const withoutPackText = <T>(v: T, url: URL): T => redactForViewer(v, engine()?.packs, url)')
     expect(src).toContain('listNaySessions(text => withoutPackText(text, url))')
-    expect(src).toContain('JSON.stringify(withoutPackText({ text }, url))')
-    expect(src).toContain('JSON.stringify(withoutPackText({ error: err }, url))')
   })
   test('the engine search is given the whole-turn rule', async () => {
     const src = await readFile(join(import.meta.dir, 'sessions', 'adapter-chat-web.ts'), 'utf-8')

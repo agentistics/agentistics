@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { buildComparisons, taskSides, type HistorySubtaskRow, type Observed, type ObservedHistory } from '@agentistics/core/benchmark'
-import { entriesOf, heroOf, historyTaskRows, measuredBadge, comparisonScore } from './benchmarkView'
+import { entriesOf, heroOf, historyTaskRows, measuredBadge, comparisonScore, comparisonsOf, type Entry } from './benchmarkView'
+import type { ComparisonKey } from '@agentistics/core/benchmark'
 import { pointTone } from './benchmarkScore'
 
 const H = 3_600_000
@@ -13,6 +14,12 @@ const history = (subs: HistorySubtaskRow[]): ObservedHistory => ({
   buckets: [], comparisons: buildComparisons(subs), coverage: { pieces: subs.length, withCost: subs.length, withWall: subs.length, withoutDuration: 0, withQa: subs.length, withSize: subs.length, withActive: 0, pctWithCost: 100, harnessesWithoutCost: ['codex'], harnessesPartialCost: [] },
 })
 const obs = (h: ObservedHistory | undefined): Observed => ({ deliveries: 5, metrics: { qaFirstRoundRejection: { value: 0.365, n: 192 } }, coverage: {}, history: h }) as unknown as Observed
+
+/** An entry as the comparison cards used to be: the hero/parts of a comparison are still computed, even though qa/sessions no longer sit in the list. */
+const cmpEntry = (o: Observed, key: ComparisonKey, lang: 'pt' | 'en' = 'pt'): Entry => {
+  const c = comparisonsOf(o.history!, lang).find(x => x.id === key)!
+  return { id: key, kind: 'comparison', name: c.name, sample: c.sample, score: null, tone: 'none', word: '', experiment: null, comparison: c }
+}
 
 describe('the observed hero — what ANALISE.md lets us say, never a "paid off X%"', () => {
   const subs = [
@@ -53,15 +60,13 @@ describe('an observed comparison is read with the prototype\'s point rule (margi
   // cost 100 → 80 (ratio 1,25 → 55,6) and equal time (50): score 53,3 — above 52 pays, yet inside the 44,45–55,55 tie band.
   const subs = [...Array.from({ length: 4 }, (_, i) => sub(`o${i}`, { qaRounds: 1, costUSD: 100, wallMs: H, sessions: 1 })), ...Array.from({ length: 4 }, (_, i) => sub(`m${i}`, { qaRounds: 3, costUSD: 80, wallMs: H, sessions: 5 }))]
   const o = { history: history(subs) } as unknown as Observed
-  const e = entriesOf(o, [], 'pt')[0]!
+  const e = cmpEntry(o, 'qa', 'pt')
   test('the point rule says "pays" at 53,3 — but with only cost and time measured the card carries no verdict', () => {
     const sc = comparisonScore(comparisonsOf(o.history!, 'pt')[0]!).score!
     expect(sc).toBeCloseTo(53.3, 0)
     expect(pointTone(sc)).toBe('good')
-    expect(e).toMatchObject({ tone: 'none', word: 'sem dados suficientes' }); expect(e.score).toBeCloseTo(53.3, 0)
-    expect(heroOf(e, o, 'pt', { currency: 'USD' })).toMatchObject({ tone: 'none', word: 'Sem dados suficientes' })
-    // the approved hero structure stays: the PARTIAL score is carried, honestly, without a verdict tone
-    expect(heroOf(e, o, 'pt', { currency: 'USD' }).score).toBeCloseTo(sc, 6)
+    // C5: the partial score is NOT carried either — no score, no tone, no verdict word, anywhere
+    expect(heroOf(e, o, 'pt', { currency: 'USD' })).toMatchObject({ tone: 'none', word: 'Sem veredito', score: null })
   })
 })
 
@@ -73,8 +78,8 @@ describe('history rows for the table', () => {
   })
 })
 
-describe('history rows sorted by "Compensou?" (the task\'s own score)', () => {
-  const side = (a: number, b: number) => ({ key: 'qa', nA: 1, nB: 1, sessions: [null, null], costUSD: [a, b], wallMs: [null, null], qaRounds: [null, null], costPartial: [false, false], defects: [null, null], accepted: [null, null] })
+describe('history rows sorted by the verdict column (the task\'s own score)', () => {
+  const side = (a: number, b: number) => ({ key: 'qa', nA: 1, nB: 1, sessions: [null, null], costUSD: [a, b], wallMs: [null, null], qaRounds: [null, null], costPartial: [false, false], defects: [1, 1], accepted: [null, null] })
   const task = (id: string, sides: unknown) => ({ id, title: id, status: 'done', size: 'M', pieces: 1, sessions: 1, costUSD: 1, costPartial: false, wallMs: null, activeMs: null, qaRounds: 0, reworkedPieces: 0, lines: 1, subtasks: [], sides: sides ? { qa: sides } : undefined })
   const rows = [task('good', side(10, 2)), task('none', undefined), task('bad', side(2, 10)), task('tie', side(5, 5))] as never
   const ids = (dir: 1 | -1) => historyTaskRows(rows, { size: 'all', needle: '', key: 'score', dir }).map(r => r.task.id)
@@ -85,7 +90,7 @@ describe('history rows sorted by "Compensou?" (the task\'s own score)', () => {
 })
 
 // ---- observed comparisons (phase 3) ---------------------------------------------------------------------
-import { comparisonsOf, moneyText, partsOf } from './benchmarkView'
+import { moneyText, partsOf } from './benchmarkView'
 
 describe('observed comparisons the history already allows', () => {
   const one = (i: number) => sub(`o${i}`, { qaRounds: 1, reworked: false, costUSD: 2, wallMs: H, sessions: 1 })
@@ -109,25 +114,22 @@ describe('observed comparisons the history already allows', () => {
     expect(comparisonsOf(history([one(0), one(1), many(0), many(1)]), 'pt')).toEqual([])
   })
 
-  test('the list holds the comparisons, each with the prototype\'s 0–100 score, tone and verdict word (cost and time measured)', () => {
+  test('C5(a): the list holds ONE "cost of rework" card instead of the two outcome-defined comparisons; models/harnesses keep a slot with no verdict', () => {
     const es = entriesOf(obs(h), [], 'pt')
-    expect(es.map(e => e.id)).toEqual(['qa', 'sessions', 'models', 'harnesses'])
-    // 2.5× the cost and 4× the time on side B → ratios 0.4 and 0.25 → (30·nr(.4) + 20·nr(.25)) / 50
-    expect(comparisonScore(comparisonsOf(h, 'pt')[0]!).score).toBeCloseTo((30 * (100 / 3.5) + 20 * 20) / 50, 5)
-    // only 2 of the 4 dimensions are measured: the partial score stays (as in the hero), with no verdict tone or word
-    expect(es[0]).toMatchObject({ kind: 'comparison', tone: 'none', word: 'sem dados suficientes' }); expect(es[0]!.score).not.toBeNull()
-    expect(es.slice(2).every(e => e.kind === 'unmeasured' && e.score === null && e.word === 'sem medição' && !!e.reason)).toBe(true)
-    expect(es.slice(2).every(e => e.kind === 'unmeasured' && e.score === null && e.word === 'sem medição' && !!e.reason)).toBe(true)
-    expect(entriesOf(obs(h), [], 'en')[0]!.word).toBe('not enough data')
+    expect(es.map(e => e.id)).toEqual(['rework', 'models', 'harnesses'])
+    expect(es[0]).toMatchObject({ kind: 'rework', name: 'Custo do retrabalho', score: null, tone: 'none' })
+    expect(entriesOf(obs(h), [], 'en')[0]).toMatchObject({ name: 'Cost of rework' })
+    expect(es.slice(1).every(e => e.kind === 'unmeasured' && e.score === null && e.word === 'sem medição' && !!e.reason)).toBe(true)
     expect(entriesOf(obs(undefined), [], 'pt')[0]!.id).toBe('observed')       // an older server: the single history entry
+    // the underlying numbers are still computed (the multipliers feed the panel and the MCP), only the verdict is gone
+    expect(comparisonScore(comparisonsOf(h, 'pt')[0]!).score).toBeCloseTo((30 * (100 / 3.5) + 20 * 20) / 50, 5)
   })
 
   test('hero: the verdict word and N de 100, ONE sentence in the prototype mould, no caption, the rest behind a disclosure', () => {
-    const e = entriesOf(obs(h), [], 'pt')[0]!
+    const e = cmpEntry(obs(h), 'qa', 'pt')
     const hero = heroOf(e, obs(h), 'pt', { currency: 'USD' })
-    expect(hero).toMatchObject({ word: 'Sem dados suficientes', tone: 'none' })
-    expect(hero.score).not.toBeNull()
-    expect(hero.say).toBe('Com 2+ rodadas de QA: 2,5× mais custo, 4× mais tempo, 5× mais sessões.')
+    expect(hero).toMatchObject({ word: 'Sem veredito', tone: 'none', score: null })
+    expect(hero.say).toBe('Com 2+ rodadas de QA: 2,5× mais custo, 4× mais tempo, 5× mais sessões. Sem veredito — qualidade não medida.')
     expect(hero.delta).toBeNull()
     expect(hero).not.toHaveProperty('caption')
     expect(hero.word).not.toContain('Indício')
@@ -140,12 +142,12 @@ describe('observed comparisons the history already allows', () => {
     expect(hero.facts).toBeUndefined()
     // L1: the disclosure carries no ratio of its own beyond the piece counts
     expect(hero.why.join('\n')).not.toMatch(/rodadas de QA custam|US\$/)
-    const s = heroOf(entriesOf(obs(h), [], 'pt')[1]!, obs(h), 'pt', { currency: 'USD' })
+    const s = heroOf(cmpEntry(obs(h), 'sessions', 'pt'), obs(h), 'pt', { currency: 'USD' })
     expect(s.say).toContain('retrabalho 0% → 100%')
-    const en = heroOf(entriesOf(obs(h), [], 'en')[0]!, obs(h), 'en', { currency: 'USD' })
-    expect(en.word).toBe('Not enough data')
+    const en = heroOf(cmpEntry(obs(h), 'qa', 'en'), obs(h), 'en', { currency: 'USD' })
+    expect(en.word).toBe('No verdict')
     expect(en).not.toHaveProperty('caption')
-    expect(en.say).toBe('With 2+ QA rounds: 2.5× more cost, 4× more time, 5× more sessions.')
+    expect(en.say).toBe('With 2+ QA rounds: 2.5× more cost, 4× more time, 5× more sessions. No verdict — quality not measured.')
     expect(en.disclosure).toBe('Why this result?')
     expect(en.why).toHaveLength(2)
     expect(en.why[0]).toContain('2 of 4 dimensions measured')
@@ -153,23 +155,23 @@ describe('observed comparisons the history already allows', () => {
   })
 
   test('L1: the sessions comparison carries no QA lines in its disclosure', () => {
-    const s = heroOf(entriesOf(obs(h), [], 'pt')[1]!, obs(h), 'pt', { currency: 'USD' })
+    const s = heroOf(cmpEntry(obs(h), 'sessions', 'pt'), obs(h), 'pt', { currency: 'USD' })
     expect(JSON.stringify([s.why, s.facts])).not.toMatch(/rodadas de QA custam|primeira rodada/)
   })
 
   test('parts: the observed multiplier per type with the "observado" label; no data only where there really is none', () => {
-    const p = partsOf(entriesOf(obs(h), [], 'pt')[0]!, obs(h), 'pt', { currency: 'USD' })
+    const p = partsOf(cmpEntry(obs(h), 'qa', 'pt'), obs(h), 'pt', { currency: 'USD' })
     const by = Object.fromEntries(p.map(x => [x.type, x]))
     expect([by.cost!.big, by.time!.big, by.rework!.big]).toEqual(['2,5×', '4×', '5×'])
-    expect(by.cost!.word).toBe('Não compensou · 2,5× pior')
-    expect(by.cost!.state).toBe('scored')
+    expect(by.cost!.word).toBe('comparado dentro do mesmo tamanho')
+    expect(by.cost!.state).toBe('history')           // C5: never a scored tile while quality is unmeasured
     expect(by.quality!.state).toBe('none')
     expect(by.reliability!.state).toBe('none')
     expect(by.quality!.word).toBe('sem dados')
     expect(by.quality!.hint).toContain('defeito escapado')
     expect(by.rework!.name).toBe('Sessões por peça')            // the tile says what the multiplier is, not "Retrabalho"
     expect(by.cost!.rows[0]!.value).toContain('→')
-    const s = partsOf(entriesOf(obs(h), [], 'pt')[1]!, obs(h), 'pt', { currency: 'USD' })
+    const s = partsOf(cmpEntry(obs(h), 'sessions', 'pt'), obs(h), 'pt', { currency: 'USD' })
     expect(s.find(x => x.type === 'rework')!.big).toBe('0% → 100%')
     expect(s.find(x => x.type === 'rework')!.name).toBe('Retrabalho')
   })
@@ -182,34 +184,34 @@ describe('observed comparisons the history already allows', () => {
     const lM = (i: number) => sub(`L${i}`, { size: 'L', qaRounds: 2, reworked: true, costUSD: 400, wallMs: H, sessions: 1 })
     const three = (f: (i: number) => HistorySubtaskRow) => [0, 1, 2].map(f)
     const hh = history([...three(sm), ...three(sM), ...three(lm), ...three(lM)])
-    const cost = partsOf(entriesOf(obs(hh), [], 'pt')[0]!, obs(hh), 'pt', { currency: 'USD' }).find(x => x.type === 'cost')!
+    const cost = partsOf(cmpEntry(obs(hh), 'qa', 'pt'), obs(hh), 'pt', { currency: 'USD' }).find(x => x.type === 'cost')!
     expect(cost.big).toBe('2,8×')                                           // weighted geometric mean of 2× and 4× (equal n)
     expect(cost.rows.map(r => [r.label, r.value, r.sub])).toEqual([
       ['Custo mediano · P', 'US$ 2,00 → US$ 4,00', '2× · peças 3 × 3'],
       ['Custo mediano · G', 'US$ 100,00 → US$ 400,00', '4× · peças 3 × 3'],
     ])
     expect(cost.rows.some(r => r.value.includes('→') && !/(P|G)$/.test(r.label))).toBe(false)   // no row without its size
-    expect(cost.word).toBe('Não compensou · 2,8× pior')
+    expect(cost.word).toBe('comparado dentro do mesmo tamanho')
   })
 
   test('a pair that got CHEAPER shows its real ratio (0,5×), never an inverted "2×" beside a falling pair', () => {
     const a = (i: number) => sub(`a${i}`, { qaRounds: 1, costUSD: 4, wallMs: 4 * H, sessions: 1 })
     const b = (i: number) => sub(`b${i}`, { qaRounds: 2, reworked: true, costUSD: 2, wallMs: 2 * H, sessions: 1 })
     const hh = history([0, 1, 2].flatMap(i => [a(i), b(i)]))
-    const cost = partsOf(entriesOf(obs(hh), [], 'pt')[0]!, obs(hh), 'pt', { currency: 'USD' }).find(x => x.type === 'cost')!
+    const cost = partsOf(cmpEntry(obs(hh), 'qa', 'pt'), obs(hh), 'pt', { currency: 'USD' }).find(x => x.type === 'cost')!
     expect(cost.big).toBe('0,5×')
     expect(cost.rows[0]).toMatchObject({ value: 'US$ 4,00 → US$ 2,00', sub: '0,5× · peças 3 × 3' })
-    expect(heroOf(entriesOf(obs(hh), [], 'pt')[0]!, obs(hh), 'pt', { currency: 'USD' }).say).toContain('2× menos custo')
+    expect(heroOf(cmpEntry(obs(hh), 'qa', 'pt'), obs(hh), 'pt', { currency: 'USD' }).say).toContain('2× menos custo')
   })
 
   test('H2: pieces with no duration are named in the time tile, not hidden', () => {
     const hh = history(subs); hh.coverage.withoutDuration = 20
-    const time = partsOf(entriesOf(obs(hh), [], 'pt')[0]!, obs(hh), 'pt', { currency: 'USD' }).find(x => x.type === 'time')!
+    const time = partsOf(cmpEntry(obs(hh), 'qa', 'pt'), obs(hh), 'pt', { currency: 'USD' }).find(x => x.type === 'time')!
     expect(time.rows.at(-1)).toMatchObject({ label: 'Sem duração', value: '20 peças' })
   })
 
   test('money keeps its two decimals in USD and BRL', () => {
-    const q = partsOf(entriesOf(obs(h), [], 'pt')[0]!, obs(h), 'pt', { currency: 'BRL', brlRate: 5.6461 }).find(x => x.type === 'cost')!
+    const q = partsOf(cmpEntry(obs(h), 'qa', 'pt'), obs(h), 'pt', { currency: 'BRL', brlRate: 5.6461 }).find(x => x.type === 'cost')!
     expect(q.rows[0]!.value).toBe('R$ 11,29 → R$ 28,23')
     expect(moneyText(3802.89 / 5.6461, 'pt', { currency: 'BRL', brlRate: 5.6461 })).toBe('R$ 3.802,89')
     expect(moneyText(3802.9 / 5.6461, 'pt', { currency: 'BRL', brlRate: 5.6461 })).toBe('R$ 3.802,90')
@@ -223,12 +225,12 @@ describe('BENCHMARK.LACUNAS: "firm" needs 3 of the 4 dimensions measured', () =>
     ...Array.from({ length: 4 }, (_, i) => sub(`many${i}`, { sessions: 6, costUSD: 5, wallMs: null })),
   ]
   const o = obs(history(subs))
-  const sessionsEntry = () => entriesOf(o, [], 'pt').find(e => e.id === 'sessions')!
+  const sessionsEntry = () => cmpEntry(o, 'sessions', 'pt')
   test('with only cost measured the verdict is "sem dados suficientes" and the badge says "só custo medido", never "Resultado firme"', () => {
     const e = sessionsEntry()
-    expect(e.score).not.toBeNull(); expect(e.tone).toBe('none'); expect(e.word).toBe('sem dados suficientes')
+    expect(e.score).toBeNull(); expect(e.tone).toBe('none')
     const hero = heroOf(e, o, 'pt', { currency: 'USD' })
-    expect(hero.word).toBe('Sem dados suficientes'); expect(hero.score).not.toBeNull(); expect(hero.tone).toBe('none')
+    expect(hero.word).toBe('Sem veredito'); expect(hero.score).toBeNull(); expect(hero.tone).toBe('none')
     expect(hero.firm).toEqual({ ok: false, text: 'Só custo medido' })
     expect(JSON.stringify(hero)).not.toContain('Resultado firme')
     expect(hero.why.join('\n')).toContain('1 de 4 dimensões medidas')
@@ -237,7 +239,7 @@ describe('BENCHMARK.LACUNAS: "firm" needs 3 of the 4 dimensions measured', () =>
     const both = obs(history([...Array.from({ length: 4 }, (_, i) => sub(`a${i}`, { sessions: 1, costUSD: 2, wallMs: H })), ...Array.from({ length: 4 }, (_, i) => sub(`b${i}`, { sessions: 6, costUSD: 5, wallMs: 3 * H }))]))
     const c = comparisonsOf(both.history!, 'pt').find(x => x.id === 'sessions')!
     expect(measuredBadge(c, 'pt')).toBe('Só custo e tempo medidos')
-    expect(heroOf(entriesOf(both, [], 'pt').find(e => e.id === 'sessions')!, both, 'pt', { currency: 'USD' }).word).toBe('Sem dados suficientes')
+    expect(heroOf(cmpEntry(both, 'sessions', 'pt'), both, 'pt', { currency: 'USD' }).word).toBe('Sem veredito')
   })
 })
 
@@ -252,5 +254,79 @@ describe('BENCHMARK.LACUNAS: Sonnet × Opus and Entre harnesses are computed whe
     const e = entriesOf(obs(history([...qaPair, ...mk(2, { model: 'sonnet' }), ...mk(5, { model: 'opus' })])), [], 'pt')
     const m = e.find(x => x.id === 'models')!
     expect(m.kind).toBe('unmeasured'); expect(m.reason).toContain('Sonnet 2 × Opus 5'); expect(m.reason).toContain('mínimo 3')
+  })
+})
+
+// ---- C5: honest verdict ---------------------------------------------------------------------------------
+import { buildReworkCost } from '@agentistics/core/benchmark'
+import { historyRowScore, noVerdictHistory, noVerdictQuality, reworkRows, sessionReworkRows, rowQualityMeasured } from './benchmarkView'
+
+describe('C5(b): a row verdict needs quality AND cost/time — the "30 of 32 did not pay off" fixture', () => {
+  // 32 tasks, each with pieces that passed first time (A) and pieces that were reworked (B, dearer and slower by construction).
+  const tasks = Array.from({ length: 32 }, (_, t) => {
+    const a = [0, 1].map(i => sub(`t${t}a${i}`, { qaRounds: 1, costUSD: 2, wallMs: H, sessions: 1 }))
+    const b = [0, 1].map(i => sub(`t${t}b${i}`, { qaRounds: 3, reworked: true, costUSD: 6 + (t % 3), wallMs: 3 * H, sessions: 5 }))
+    return taskSides([...a, ...b], 'qa')
+  })
+  test('the old rule (cost and time only) condemned every one of them; now none gets a verdict, each says why', () => {
+    expect(tasks.every(sd => !rowQualityMeasured(sd))).toBe(true)
+    expect(tasks.map(historyRowScore).filter(s => s !== null)).toHaveLength(0)
+    expect(tasks.filter(sd => (historyRowScore(sd) ?? 50) < 45)).toHaveLength(0)           // zero "não compensou"
+    expect(noVerdictQuality('pt')).toBe('sem veredito — qualidade não medida')
+    expect(noVerdictQuality('en')).toBe('no verdict — quality not measured')
+  })
+  test('the score returns only when defects are measured on both sides (then cost/time rule as before)', () => {
+    const measured = { ...tasks[0]!, defects: [1, 4] as [number, number] }
+    expect(historyRowScore(measured)).not.toBeNull()
+    expect(historyRowScore({ ...tasks[0]!, defects: [1, null] })).toBeNull()
+  })
+})
+
+describe('C5(a): the cost of rework panel — cost of one extra round, by size, with n', () => {
+  const S = (i: number, rounds: number, cost: number) => sub(`S${rounds}${i}`, { size: 'S', qaRounds: rounds, reworked: rounds > 1, costUSD: cost, wallMs: rounds * H })
+  const subs = [0, 1, 2].map(i => S(i, 1, 2)).concat([0, 1, 2].map(i => S(i, 3, 6))).concat([0, 1].map(i => sub(`L${i}`, { size: 'L', qaRounds: 1, costUSD: 10 })))
+  const h = { ...history(subs), reworkCost: buildReworkCost(subs) }
+  test('core: (cost of 2+ − cost of 1 round) ÷ extra rounds, within a size; a size short of pieces keeps its n and no figure', () => {
+    const [s, l] = h.reworkCost!.sizes
+    expect(s).toMatchObject({ size: 'S', nA: 3, nB: 3, extraRounds: 2, costA: 2, costB: 6, costPerRound: 2 })
+    expect(s!.wallPerRoundMs).toBe(H)       // (3h − 1h) ÷ 2
+    expect(l).toMatchObject({ size: 'L', nA: 2, nB: 0, costA: null, costPerRound: null })
+  })
+  test('view rows are PT/EN-ready strings with "n" per bucket and null where nothing is measured', () => {
+    const r = reworkRows(h, 'pt', { currency: 'USD' })
+    expect(r[0]).toMatchObject({ size: 'P', n: '3 × 3', costA: 'US$ 2,00', costB: 'US$ 6,00', costPerRound: 'US$ 2,00' })
+    expect(r[1]).toMatchObject({ size: 'G', n: '2 × 0', costPerRound: null })
+    expect(reworkRows(h, 'en', { currency: 'USD' })[0]!.costPerRound).toBe('$2.00')
+    expect(reworkRows(null, 'pt', { currency: 'USD' })).toEqual([])
+  })
+  test('the 1 × 5+ sessions side is read by the same panel, from the same server numbers', () => {
+    const ss = [0, 1, 2].map(i => sub(`x${i}`, { sessions: 1, costUSD: 2 })).concat([0, 1, 2].map(i => sub(`y${i}`, { sessions: 6, costUSD: 9 })))
+    expect(sessionReworkRows(history(ss), 'pt', { currency: 'USD' })).toEqual([{ size: 'M', cost: 'US$ 2,00 → US$ 9,00', n: '3 × 3' }])
+  })
+  test('the list shows the panel as ONE card with no score, no verdict word; qa/sessions are not cards any more', () => {
+    const e = entriesOf(obs(h), [], 'pt')
+    expect(e[0]).toMatchObject({ id: 'rework', kind: 'rework', score: null, tone: 'none' })
+    expect(e.some(x => x.id === 'qa' || x.id === 'sessions')).toBe(false)
+    const hero = heroOf(e[0]!, obs(h), 'pt', { currency: 'USD' })
+    expect(hero).toMatchObject({ score: null, tone: 'none', word: 'Custo do retrabalho' })
+    expect(hero.say).toContain('P US$ 2,00')
+    expect(JSON.stringify(hero)).not.toMatch(/Não compensou|Compensou \d/)
+  })
+})
+
+describe('C5(c): models and harnesses never get a verdict from history', () => {
+  const mk = (n: number, o: Partial<HistorySubtaskRow>) => Array.from({ length: n }, (_, i) => sub(`${o.model ?? o.harness}${i}`, o))
+  test('Sonnet × Opus with plenty of pieces: numbers, score null, "sem veredito — histórico não é experimento"', () => {
+    const o = obs(history([...mk(5, { model: 'sonnet', costUSD: 2 }), ...mk(5, { model: 'opus', costUSD: 20 }), ...mk(5, { harness: 'claude', costUSD: 2, id: 'c' }), ...mk(5, { harness: 'codex', costUSD: 30, id: 'x' })]))
+    const es = entriesOf(o, [], 'pt')
+    for (const id of ['models', 'harnesses']) {
+      const e = es.find(x => x.id === id)!
+      expect(e).toMatchObject({ kind: 'comparison', score: null, tone: 'none', word: 'sem veredito — histórico não é experimento' })
+      const hero = heroOf(e, o, 'pt', { currency: 'USD' })
+      expect(hero).toMatchObject({ score: null, tone: 'none', word: 'Sem veredito' })
+      expect(hero.say).toContain('Sem veredito — histórico não é experimento')
+      expect(partsOf(e, o, 'pt', { currency: 'USD' }).every(p => p.state !== 'scored')).toBe(true)
+    }
+    expect(noVerdictHistory('en')).toBe('no verdict — history is not an experiment')
   })
 })

@@ -7,7 +7,9 @@ import { CenteredLoader } from './components/CenteredLoader'
 import { bootReleased, useBootHold } from './lib/bootSplash'
 import { gated, hostRoutes, hostSettingsRoutes, routerProps } from './components/CloudSlotParts'
 
+const CloudSessionsPage = lazy(() => import('./pages/CloudSessionsPage'))
 const HomePage = lazy(() => import('./pages/HomePage'))
+const StartPage = lazy(() => import('./pages/HomePage').then(m => ({ default: m.StartPage })))
 const UsageNowPage = lazy(() => import('./pages/usage/UsageNowPage'))
 const UsagePlanPage = lazy(() => import('./pages/usage/UsagePlanPage'))
 const UsageLimitsPage = lazy(() => import('./pages/usage/UsageLimitsPage'))
@@ -45,10 +47,10 @@ const SessionsSettings = lazy(() => import('./pages/settings/SessionsSettings'))
 const DataSourcesSettings = lazy(() => import('./pages/settings/DataSourcesSettings'))
 const BackupSettings = lazy(() => import('./pages/settings/BackupSettings'))
 const CloudSettings = lazy(() => import('./pages/settings/CloudSettings'))
-const HarnessesSettings = lazy(() => import('./pages/settings/HarnessesSettings'))
 const InstallSettings = lazy(() => import('./pages/settings/InstallSettings'))
 const WhatsNewSettings = lazy(() => import('./pages/settings/WhatsNewSettings'))
 const ChatSettings = lazy(() => import('./pages/settings/ChatSettings'))
+const EnvironmentSettings = lazy(() => import('./pages/settings/EnvironmentSettings'))
 const BrowserSettings = lazy(() => import('./pages/settings/BrowserSettings'))
 const ProvidersSettings = lazy(() => import('./pages/settings/ProvidersSettings'))
 const MemorySettings = lazy(() => import('./pages/settings/MemorySettings'))
@@ -76,6 +78,7 @@ export default function AppRouter() {
         {/* `routerProps`/`gated`/`hostRoutes`: an optional host slot's reads (lib/cloudSlot.ts); empty locally. */}
         <Route element={gated(<AppLayout />)}>
           <Route index element={<Suspense fallback={<PageFallback />}><HomePage /></Suspense>} />
+          <Route path="home" element={<Suspense fallback={<PageFallback />}><StartPage /></Suspense>} />
           <Route path="usage" element={<Suspense fallback={<PageFallback />}><UsageNowPage /></Suspense>} />
           <Route path="usage/plan" element={<Suspense fallback={<PageFallback />}><UsagePlanPage /></Suspense>} />
           <Route path="usage/limits" element={<Suspense fallback={<PageFallback />}><UsageLimitsPage /></Suspense>} />
@@ -128,6 +131,9 @@ export default function AppRouter() {
           <Route path="benchmark/como-funciona" element={<Suspense fallback={<PageFallback />}><BenchmarkHowItWorksPage /></Suspense>} />
           <Route path="export" element={<Suspense fallback={<PageFallback />}><ExportPage /></Suspense>} />
           {hostRoutes()}
+          {/* RN.12: the Cloud's sessions exist only once the Cloud is announced. */}
+          {cloudLaunched() && <Route path="cloud-sessions" element={<Suspense fallback={<PageFallback />}><CloudSessionsPage /></Suspense>} />}
+          {cloudLaunched() && <Route path="cloud-sessions/:id" element={<Suspense fallback={<PageFallback />}><CloudSessionsPage /></Suspense>} />}
           {/* An engine surface announced for the `rail` placement, mounted as a page (engine-api 1.18). */}
           <Route path="x/:surfaceId" element={<Suspense fallback={<PageFallback />}><EngineSurfacePageRoute /></Suspense>} />
           <Route path="settings" element={<Suspense fallback={<PageFallback />}><SettingsPage /></Suspense>}>
@@ -140,13 +146,15 @@ export default function AppRouter() {
             <Route path="data-sources" element={<Suspense fallback={<PageFallback />}><DataSourcesSettings /></Suspense>} />
             <Route path="backup" element={<Suspense fallback={<PageFallback />}><BackupSettings /></Suspense>} />
             <Route path="cloud" element={cloudLaunched() ? <Suspense fallback={<PageFallback />}><CloudSettings /></Suspense> : <Navigate to="/settings/preferences" replace />} />
-            <Route path="harnesses" element={<Suspense fallback={<PageFallback />}><HarnessesSettings /></Suspense>} />
+            {/* Install / update / uninstall moved to Usage → Assistants; an old bookmark lands there. */}
+            <Route path="harnesses" element={<Navigate to={{ pathname: '/usage', hash: '#assistentes' }} replace />} />
             <Route path="pricing" element={<Suspense fallback={<PageFallback />}><PricingSettings /></Suspense>} />
             <Route path="billing" element={<Suspense fallback={<PageFallback />}><BillingSettings /></Suspense>} />
             <Route path="install" element={<Suspense fallback={<PageFallback />}><InstallSettings /></Suspense>} />
             <Route path="whatsnew" element={<Suspense fallback={<PageFallback />}><WhatsNewSettings /></Suspense>} />
             <Route path="live" element={<Navigate to="/settings/preferences" replace />} />
             <Route path="chat" element={<Suspense fallback={<PageFallback />}><ChatSettings /></Suspense>} />
+            <Route path="environment" element={<Suspense fallback={<PageFallback />}><EnvironmentSettings /></Suspense>} />
             <Route path="browser" element={<Suspense fallback={<PageFallback />}><BrowserSettings /></Suspense>} />
             {/* VAULT v4 (2026-10-06): the vault has ONE page, `/vault`. The old Settings → Vault screen's
                 controls live in its tabs now; a bookmark or an old link lands on the tab that holds them. */}

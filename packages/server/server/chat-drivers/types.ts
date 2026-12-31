@@ -1,13 +1,5 @@
 import type { HarnessId } from '@agentistics/core'
-import type { ChatMessage, StreamViaClaudioOpts } from '../chat-tty'
 
-export interface ChatStreamCallbacks {
-  onChunk: (t: string) => void
-  onTool: (n: string) => void
-  onDone: () => void
-  onError: (e: string) => void
-  onSessionId?: (id: string) => void
-}
 
 export interface ChatDriverModel {
   id: string
@@ -38,14 +30,6 @@ export interface ChatDriver {
   /** Static guidance for install / login. */
   setup: ChatDriverSetup
   ensureMcp(port: number): Promise<void>
-  stream(
-    message: string,
-    history: ChatMessage[],
-    model: string,
-    cb: ChatStreamCallbacks,
-    resumeSessionId?: string | null,
-    opts?: StreamViaClaudioOpts,
-  ): Promise<void>
 }
 
 /** Per-harness status payload returned by GET /api/chat-harnesses. */
@@ -66,6 +50,8 @@ export interface HarnessChatStatus {
   version?: string
   /** Reserved for a future official-latest check. */
   updateAvailable?: boolean
+  /** The version an update would install, only when one is known (additive; absent otherwise). */
+  latestVersion?: string
   /** From `model-catalog.ts` — the CLI's own list where it publishes one, else the verified table. */
   models: ChatDriverModel[]
   /** `cli`: the harness's own list. `table`: the incomplete fallback — see `modelFreeText`. */

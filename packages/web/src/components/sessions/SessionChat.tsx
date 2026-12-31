@@ -56,10 +56,12 @@ import { modeLabel, modeTitle, onlyModeNote } from '../../lib/modeLabel'
 import { modeChipState, modeMenuFor, modeMenuPlacement, type MenuPlacement } from '../../lib/modeMenu'
 import { ApprovalCard } from './ApprovalCard'
 import { composerAnswerRequest } from '../../lib/dialogAnswer'
+import { dropHandedAnswer, peekHandedAnswer } from '../../lib/answerHandoff'
 import { TypedModel } from './ModelSelect'
 import { approvalIdentity } from '../../lib/approvalQuestion'
 import { dialogAnswersToRetire } from '../../lib/dialogAnswerEcho'
 import { ChatBubble, type ChatTurn } from './ChatBubble'
+import { DockerCleanNote } from '../env/DockerEnv'
 import { noticeReactions, promptOriginTurn } from '../../lib/systemEvent'
 import { ReasoningRow, useReasoningClock } from './ReasoningRow'
 import { enterSends } from '../../lib/composerEnter'
@@ -1911,6 +1913,23 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
     // answer to it, and the composer goes back to being a composer.
     setAnswering(a => (a === null || (blocked && a.shape === dialogShape) ? a : null))
   }, [blocked, dialogShape])
+  // Picked on another screen's card (`answerHandoff.ts`). Taken DURING the render, so the card below
+  // mounts already holding the option and its ticks: an empty card would report "no ticks" back.
+  const handed = blocked && answering === null ? peekHandedAnswer(session.id, dialogShape) : null
+  if (handed) setAnswering(handed)
+  const tookOver = answering !== null && peekHandedAnswer(session.id, dialogShape) === answering
+  // The first frame is the CACHED conversation, which can still hold the question before this one. So
+  // another question on screen drops the handoff only once a fresh read arrived AND the fleet row does
+  // not ask the handed question either (a read already in flight on arrival can be older than the row).
+  const movedOn = loadedId === session.id
+    && peekHandedAnswer(session.id, approvalIdentity(row?.approvalLines ?? [], row?.dialogOptions ?? [])) === null
+  useEffect(() => {
+    if (!blocked) return
+    if (tookOver) requestAnimationFrame(() => textareaRef.current?.focus())
+    if (tookOver || movedOn) dropHandedAnswer(session.id)
+  }, [blocked, tookOver, movedOn, session.id])
+  // For the frame in which the question changes, `answering` still names the one before it.
+  const answeringHere = answering?.shape === dialogShape ? answering : null
 
   /**
    * FREE-TEXT DIALOG ANSWERS WAITING FOR THEIR ECHO TO RETIRE — see `dialogAnswerEcho.ts`.
@@ -3149,6 +3168,8 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
             />
           )}
 
+          <DockerCleanNote id={session.id} lang={lang} />
+
           {/* The question, at the BOTTOM of the conversation, where the next thing to happen goes.
               It is not in the transcript — a dialog lives on the screen and is never written to the
               JSONL — so it arrives on the fleet row instead. */}
@@ -3157,7 +3178,8 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
               row={approvalRow}
               lang={lang}
               act={act}
-              answering={answering?.number ?? null}
+              answering={answeringHere?.number ?? null}
+              initialTicks={answeringHere?.choices}
               // The card's own Send, while the composer holds a typed answer: the COMPOSER sends,
               // so the words go with the ticks — the button used to send the ticks alone.
               onSendAnswering={() => void send()}

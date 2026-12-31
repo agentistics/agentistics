@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { buildComparisons, COMPARISON_SIDES, GROUP_MIN, taskSides } from './comparisons'
+import { buildComparisons, buildReworkCost, COMPARISON_NATURE, COMPARISON_SIDES, GROUP_MIN, taskSides } from './comparisons'
 import type { HistorySubtaskRow } from './history'
 
 const H = 3_600_000
@@ -52,6 +52,19 @@ describe('server-side comparisons (one source for HTTP, MCP and the screen)', ()
     expect(qa.wall!.sizes[0]!.nA).toBe(4)          // the 5 unmeasured ones are not counted as 0 min
     expect(qa.wall!.ratio).toBe(4)
     expect(qa.cost!.sizes[0]!.nA).toBe(9)          // but they do have a cost
+  })
+})
+
+describe('C5: what each comparison may claim, and the cost of rework', () => {
+  test('qa and sessions are defined by the outcome (rework); models and harnesses are history, never an experiment', () => {
+    expect(COMPARISON_NATURE).toEqual({ qa: 'rework', sessions: 'rework', models: 'history', harnesses: 'history' })
+    const c = buildComparisons([...many(3, i => sub(`o${i}`, { qaRounds: 1 })), ...many(3, i => sub(`m${i}`, { qaRounds: 2, reworked: true, costUSD: 8 }))])
+    expect(c[0]!.nature).toBe('rework')
+  })
+  test('cost per extra round = (median cost 2+ − median cost 1 round) ÷ median extra rounds, per size, with n', () => {
+    const subs = [...many(3, i => sub(`o${i}`, { qaRounds: 1, costUSD: 2 })), ...many(3, i => sub(`m${i}`, { qaRounds: 3, reworked: true, costUSD: 10 }))]
+    expect(buildReworkCost(subs)!.sizes[0]).toMatchObject({ size: 'M', nA: 3, nB: 3, extraRounds: 2, costA: 2, costB: 10, costPerRound: 4 })
+    expect(buildReworkCost([])).toBeNull()
   })
 })
 

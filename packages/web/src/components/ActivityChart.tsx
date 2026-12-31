@@ -3,7 +3,7 @@ import {
   AreaChart, Area, XAxis, YAxis, Tooltip,
   ResponsiveContainer, CartesianGrid, LineChart, Line, Legend,
 } from 'recharts'
-import { format, parseISO } from 'date-fns'
+import { dayShort } from '../lib/overviewScope'
 
 interface Props {
   data: {
@@ -30,6 +30,8 @@ interface Props {
   metricLabels?: Partial<Record<Metric, string>>
   /** The chart's own words (toggles, empty state, legend max) — English when omitted, so every existing caller is unchanged. */
   copy?: Partial<ChartCopy>
+  /** The UI language the dates are written in — English when omitted. */
+  lang?: 'pt' | 'en'
 }
 
 export interface ChartCopy { overlay: string; axes: string; legend: string; max: string; empty: string }
@@ -50,7 +52,15 @@ function getMetrics(
 
 // DATA_METRICS computed per render inside the component
 
-const CustomTooltip = ({ active, payload, label, isOverlay, rawData }: any) => {
+/** "30 nov" / "Nov 30"; a value that is not a date is shown as it came. */
+function dayLabel(value: string, lang: 'pt' | 'en', withYear = false): string {
+  try {
+    const text = dayShort(value, lang, withYear)
+    return text === 'Invalid Date' ? value : text
+  } catch { return value }
+}
+
+const CustomTooltip = ({ active, payload, label, isOverlay, rawData, lang }: any) => {
   if (!active || !payload?.length) return null
   const raw = rawData?.find((d: any) => d.date === label)
   return (
@@ -63,7 +73,7 @@ const CustomTooltip = ({ active, payload, label, isOverlay, rawData }: any) => {
       boxShadow: 'var(--shadow-elevated)',
     }}>
       <div style={{ fontWeight: 600, color: 'var(--text-primary)', marginBottom: 6 }}>
-        {label ? format(parseISO(label), 'MMM d, yyyy') : ''}
+        {label ? dayLabel(label, lang, true) : ''}
       </div>
       {payload.map((p: any) => {
         // In overlay mode show actual values, not normalized %
@@ -104,7 +114,7 @@ function ToggleBtn({ active, onClick, children }: { active: boolean; onClick: ()
 }
 
 export function ActivityChart({
-  data, height = 180, theme, forcedMetric, forcedOverlay, hideControls, metricLabels, copy,
+  data, height = 180, theme, forcedMetric, forcedOverlay, hideControls, metricLabels, copy, lang = 'en',
 }: Props) {
   const C = { ...EN_COPY, ...copy }
   const [metric, setMetric] = useState<Metric>(forcedMetric ?? 'value')
@@ -210,14 +220,6 @@ export function ActivityChart({
       ) : (
         <ResponsiveContainer width="100%" height={height}>
           <AreaChart data={chartData} margin={{ left: -10, right: 4 }}>
-            <defs>
-              {DATA_METRICS.map(m => (
-                <linearGradient key={m.key} id={`grad-${m.key}`} x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor={m.color} stopOpacity={isOverlay ? 0.12 : 0.3} />
-                  <stop offset="100%" stopColor={m.color} stopOpacity={0} />
-                </linearGradient>
-              ))}
-            </defs>
             <CartesianGrid stroke="var(--border)" strokeDasharray="0" vertical={false} />
             {showAxes ? (
               <XAxis
@@ -225,16 +227,14 @@ export function ActivityChart({
                 tick={{ fill: 'var(--text-tertiary)', fontSize: 10 }}
                 axisLine={false}
                 tickLine={false}
-                tickFormatter={v => {
-                  try { return format(parseISO(v), 'MMM d') } catch { return v }
-                }}
+                tickFormatter={v => dayLabel(v, lang)}
                 interval="preserveStartEnd"
               />
             ) : (
               <XAxis dataKey="displayDate" hide />
             )}
             <YAxis hide />
-            <Tooltip content={<CustomTooltip isOverlay={isOverlay} rawData={data} />} />
+            <Tooltip content={<CustomTooltip isOverlay={isOverlay} rawData={data} lang={lang} />} />
             {isOverlay
               ? DATA_METRICS.map(m => (
                   <Area
@@ -243,7 +243,8 @@ export function ActivityChart({
                     dataKey={`${m.key}_norm`}
                     stroke={m.color}
                     strokeWidth={1.5}
-                    fill={`url(#grad-${m.key})`}
+                    fill={m.color}
+                    fillOpacity={0.06}
                     dot={false}
                     activeDot={{ r: 3, fill: m.color, stroke: 'var(--bg-base)', strokeWidth: 2 }}
                     name={m.label}
@@ -258,7 +259,8 @@ export function ActivityChart({
                       dataKey={m.key}
                       stroke={m.color}
                       strokeWidth={2}
-                      fill={`url(#grad-${m.key})`}
+                      fill={m.color}
+                      fillOpacity={0.14}
                       dot={false}
                       activeDot={{ r: 4, fill: m.color, stroke: 'var(--bg-base)', strokeWidth: 2 }}
                       name={m.label}

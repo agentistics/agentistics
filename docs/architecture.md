@@ -29,7 +29,7 @@ agentistics/
 │   │   │   ├── sse.ts                # SSE clients, chokidar watcher, serveStatic, broadcastNotification, triggerSseNotification
 │   │   │   ├── data.ts               # Main orchestrator (buildApiResponse)
 │   │   │   ├── agent-metrics.ts      # Agent tool_use metrics parser
-│   │   │   ├── chat-tty.ts           # Nay chat: ensureNayChat, streamViaClaude
+│   │   │   ├── nay-chat.ts           # Nay workspace files: ensureNayChat, MCP registration
 │   │   │   ├── otel-watcher.ts       # Chokidar + OTLP metrics export daemon
 │   │   │   ├── preferences.ts        # ~/.agentistics preferences
 │   │   │   ├── version.ts            # getVersionInfo() — current vs latest, drives update banners/notifications
@@ -108,12 +108,10 @@ Browser → GET /api/events  (SSE)
     chokidar watches ~/.claude/ → pushes "update" event on change
   → browser calls /api/data again
 
-Browser → POST /api/chat-tty  (Nay)
-  → server/chat-tty.ts (streamViaClaude)
-    → Bun.spawn(['claude', '--print', '--output-format', 'stream-json'])
-      → claude reads NAY_CHAT_DIR/CLAUDE.md + .claude/settings.json
+Browser → POST /api/fleet/nay  (Nay)
+  → sessions/nay-web.ts → an ordinary managed `claude` session in NAY_CHAT_DIR
+      → claude reads NAY_CHAT_DIR/CLAUDE.md + .claude/settings.json (written by server/nay-chat.ts)
       → MCP tools → GET http://localhost:47291/api/data
-    → stream-json chunks → SSE stream → TtyChat.tsx
 ```
 
 ## Repository dimension (group by git remote)

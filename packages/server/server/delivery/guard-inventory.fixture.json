@@ -256,7 +256,7 @@
     "server/server/chat-drivers/gemini.ts": [
       "ea6208f0a8dd2137edc984796d7acbe17736889de45fba0cb72d842182a6ceda"
     ],
-    "server/server/chat-tty.ts": [
+    "server/server/nay-chat.ts": [
       "5c2707e1f3d0569b66d623f8c6ab542da481c6bb86f3f64d132c29bf627b1e75",
       "5a58e57fa067660545b7666903bfb59e4e7d6d1aa43c0f4ea2d28d230145386f",
       "763be4ac321bccb102e084d9f5ee6d266448d44f21758be5f2d3764e7ee9fcbc",

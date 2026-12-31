@@ -1,11 +1,14 @@
 /** One row of the server's harness catalog (`GET /api/chat-harnesses?all=1`), the fields this tool reports. */
-export interface CatalogRow { id: string; label?: string; installed?: boolean; canInstall?: boolean; installKind?: string; chat?: boolean }
+export interface CatalogRow { id: string; label?: string; installed?: boolean; canInstall?: boolean; installKind?: string; chat?: boolean; version?: string; updateAvailable?: boolean; latestVersion?: string }
 
 const catalogFields = (c: CatalogRow) => ({
   installed: c.installed === true,
   // `link` = agentistics cannot install it on this OS; the person installs from the official page.
   installable: c.canInstall === true && c.installKind !== 'link',
   chat: c.chat === true,
+  ...(c.version ? { version: c.version } : {}),
+  ...(c.updateAvailable ? { updateAvailable: true } : {}),
+  ...(c.latestVersion ? { latestVersion: c.latestVersion } : {}),
 })
 
 /**

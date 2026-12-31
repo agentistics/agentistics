@@ -10,7 +10,7 @@ import type { SurfaceHarnessId } from '@agentistics/core'
 import { createSharedPref } from '../../lib/sharedPref'
 import { CenteredLoader } from '../../components/CenteredLoader'
 
-type Origin = 'official' | 'community' | 'builtin'
+type Origin = 'official' | 'builtin'
 /** How the table is carved up. Persisted, because it is a viewing habit rather than a one-off. */
 type GroupBy = 'provider' | 'source' | 'harness' | 'none'
 // SHARED: a grouping choice is about how this person reads their own prices, not about the device.
@@ -37,25 +37,21 @@ interface PricedRow {
 interface PricingResponse {
   models: PricedRow[]
   fetchedAt: number
-  communityOk: boolean
-  sources: Record<'official' | 'community', { label: string; url: string }>
+  /** What the last read of each official source did (`ok` / `quarantined` / `stale` / `failed` / `never-read`). */
+  snapshot?: { snapshotId: string; revision: number; sources: Record<string, { status: string; fetchedAt?: string | null; reason?: string; quarantined?: Array<{ key: string; reason: string }>; shrink?: { count: number; from: number; to: number } }> }
+  sources: Record<'official', { label: string; url: string }>
 }
 
 const ORIGIN: Record<Origin, { color: string; en: string; pt: string; whyEn: string; whyPt: string }> = {
   official: {
-    color: '#22c55e', en: 'Official', pt: 'Oficial',
-    whyEn: "Read from the vendor's own pricing page.",
-    whyPt: 'Lido da página de preços do próprio fabricante.',
-  },
-  community: {
-    color: '#3b82f6', en: 'Community', pt: 'Comunidade',
-    whyEn: 'From the LiteLLM dataset, validated before use.',
-    whyPt: 'Do dataset LiteLLM, validado antes de usar.',
+    color: '#22c55e', en: 'OpenRouter (official API)', pt: 'OpenRouter (API oficial)',
+    whyEn: "Published by the billing service's own structured price API (OpenRouter).",
+    whyPt: 'Publicado pela API de preços estruturada do próprio serviço que cobra (OpenRouter).',
   },
   builtin: {
     color: '#a1a1aa', en: 'Built-in', pt: 'Local',
-    whyEn: 'The table compiled into agentistics — no live source listed this model.',
-    whyPt: 'A tabela compilada no agentistics — nenhuma fonte ao vivo listou este modelo.',
+    whyEn: 'The table compiled into agentistics, reviewed by hand at each release.',
+    whyPt: 'A tabela compilada no agentistics, conferida à mão a cada release.',
   },
 }
 
@@ -227,7 +223,7 @@ export default function PricingSettings() {
         .filter(g => g.rows.length > 0)
     }
     if (groupBy === 'source') {
-      const order: Array<Origin | 'fallback'> = ['official', 'community', 'builtin', 'fallback']
+      const order: Array<Origin | 'fallback'> = ['official', 'builtin', 'fallback']
       return order
         .map(o => ({
           key: o,
@@ -307,11 +303,28 @@ export default function PricingSettings() {
         </div>
         <div style={{ fontSize: 11.5, color: 'var(--text-tertiary)', marginTop: 8 }}>
           {pt ? 'atualizado' : 'updated'} {ago(resp.fetchedAt, pt)}
-          {!resp.communityOk && (
-            <span style={{ color: '#f59e0b' }}>
-              {' · '}{pt ? 'fonte da comunidade indisponível, usando o último resultado bom' : 'community source unavailable, using the last good result'}
+          {Object.entries(resp.snapshot?.sources ?? {}).filter(([, st]) => st.status === 'stale' || st.status === 'failed').map(([id, st]) => (
+            <span key={id} style={{ color: '#f59e0b' }}>
+              {' · '}{pt ? `fonte ${id} indisponível (${st.reason ?? st.status}), usando o último preço válido` : `source ${id} unavailable (${st.reason ?? st.status}), using the last valid price`}
             </span>
-          )}
+          ))}
+          {Object.entries(resp.snapshot?.sources ?? {}).filter(([, st]) => !!st.shrink).map(([id, st]) => (
+            <span key={`s-${id}`} style={{ color: '#f59e0b' }}>
+              {' · '}{pt
+                ? `fonte ${id}: o catálogo encolheu de ${st.shrink!.from} para ${st.shrink!.to} modelos e foi recusado (${st.shrink!.count} de 3 leituras iguais); os preços atuais seguem em uso e a fonte é aceita se a mesma oferta se repetir`
+                : `source ${id}: the catalogue shrank from ${st.shrink!.from} to ${st.shrink!.to} models and was refused (${st.shrink!.count} of 3 identical reads); current prices stay in use and the source is accepted if the same offer repeats`}
+            </span>
+          ))}
+          {Object.entries(resp.snapshot?.sources ?? {}).filter(([, st]) => st.status === 'quarantined' || (st.quarantined?.length ?? 0) > 0).map(([id, st]) => {
+            const n = st.quarantined?.length ?? 0
+            return (
+              <span key={`q-${id}`} style={{ color: '#f59e0b' }}>
+                {' · '}{pt
+                  ? `fonte ${id}: ${n} preço(s) com variação extrema retido(s) para revisão (${(st.quarantined ?? []).slice(0, 3).map(q => q.key.slice(q.key.indexOf('|') + 1)).join(', ')}${n > 3 ? '…' : ''}); o preço anterior segue em uso e o novo vale se a próxima leitura confirmar o mesmo valor`
+                  : `source ${id}: ${n} price(s) with an extreme change held for review (${(st.quarantined ?? []).slice(0, 3).map(q => q.key.slice(q.key.indexOf('|') + 1)).join(', ')}${n > 3 ? '…' : ''}); the previous price stays in use and the new one applies if the next read confirms the same value`}
+              </span>
+            )
+          })}
         </div>
       </div>
 

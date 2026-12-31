@@ -47,9 +47,12 @@ export interface ApprovalCardProps {
   onSendAnswering?: () => void
   /** Which option the composer is currently answering, so the row can say so. */
   answering?: number | null
+  /** The ticks a structured multi-select opens with: made on another screen's card and carried here
+   *  (`answerHandoff.ts`). Read when a question first shows, so pass them only with THAT question. */
+  initialTicks?: readonly number[]
 }
 
-export function ApprovalCard({ row, lang, act, onWrite, onSendAnswering, answering = null }: ApprovalCardProps) {
+export function ApprovalCard({ row, lang, act, onWrite, onSendAnswering, answering = null, initialTicks }: ApprovalCardProps) {
   const pt = lang === 'pt'
   /** What is being asked, split from the terminal chrome the buttons already repeat. */
   const { question } = splitApprovalFrame(row.approvalLines ?? [])
@@ -117,7 +120,7 @@ export function ApprovalCard({ row, lang, act, onWrite, onSendAnswering, answeri
    */
   const alreadyAnswered = answeredShape !== null && answeredShape === shape
 
-  if (together && ticksFor !== shape) { setTicksFor(shape); setTicks(new Set()) }
+  if (together && ticksFor !== shape) { setTicksFor(shape); setTicks(new Set(initialTicks)) }
   const tickedNow = (n: number, fromRow: boolean | undefined) =>
     (together ? ticks.has(n) || answering === n : fromRow === true)
   /**

@@ -1,11 +1,12 @@
 import React, { useEffect, useCallback } from 'react'
-import { X, ChevronLeft, ChevronRight, FolderOpen } from 'lucide-react'
+import { X, ChevronLeft, ChevronRight, Calculator } from 'lucide-react'
 import { useEscapeOwner } from '../lib/overlayStack'
 
 interface InfoItem {
   label: string
-  source: string
-  formula?: string
+  /** How the figure is calculated — plain words, never a file path or a field name. */
+  how: string
+  example?: string
   note?: string
 }
 
@@ -44,9 +45,9 @@ export function InfoModal({ items, currentIndex, onClose, onNavigate, lang }: Pr
   if (!item) return null
 
   const t = {
-    source: lang === 'pt' ? 'Fonte dos dados' : 'Data source',
-    formula: lang === 'pt' ? 'Fórmula' : 'Formula',
-    note: lang === 'pt' ? 'Observação' : 'Note',
+    how: lang === 'pt' ? 'Como é calculado' : "How it's calculated",
+    example: lang === 'pt' ? 'Exemplo' : 'Example',
+    note: lang === 'pt' ? 'Bom saber' : 'Good to know',
     counter: lang === 'pt'
       ? `${currentIndex + 1} de ${total}`
       : `${currentIndex + 1} of ${total}`,
@@ -161,15 +162,15 @@ export function InfoModal({ items, currentIndex, onClose, onNavigate, lang }: Pr
 
         {/* Body */}
         <div style={{ padding: '16px 18px 14px' }}>
-          {/* Source */}
-          <div style={{ marginBottom: item.formula || item.note ? 14 : 0 }}>
+          {/* How */}
+          <div style={{ marginBottom: item.example || item.note ? 14 : 0 }}>
             <div style={{
               display: 'flex',
               alignItems: 'center',
               gap: 6,
               marginBottom: 6,
             }}>
-              <FolderOpen size={13} style={{ color: 'var(--text-tertiary, #666)', flexShrink: 0 }} />
+              <Calculator size={13} style={{ color: 'var(--text-tertiary, #666)', flexShrink: 0 }} />
               <span style={{
                 fontSize: 10,
                 fontWeight: 600,
@@ -177,7 +178,7 @@ export function InfoModal({ items, currentIndex, onClose, onNavigate, lang }: Pr
                 textTransform: 'uppercase',
                 letterSpacing: '0.06em',
               }}>
-                {t.source}
+                {t.how}
               </span>
             </div>
             <p style={{
@@ -187,12 +188,12 @@ export function InfoModal({ items, currentIndex, onClose, onNavigate, lang }: Pr
               lineHeight: 1.5,
               paddingLeft: 19,
             }}>
-              {item.source}
+              {item.how}
             </p>
           </div>
 
-          {/* Formula */}
-          {item.formula && (
+          {/* Example */}
+          {item.example && (
             <div style={{ marginBottom: item.note ? 14 : 0 }}>
               <div style={{
                 fontSize: 10,
@@ -202,7 +203,7 @@ export function InfoModal({ items, currentIndex, onClose, onNavigate, lang }: Pr
                 letterSpacing: '0.06em',
                 marginBottom: 6,
               }}>
-                {t.formula}
+                {t.example}
               </div>
               <code style={{
                 display: 'block',
@@ -217,7 +218,7 @@ export function InfoModal({ items, currentIndex, onClose, onNavigate, lang }: Pr
                 lineHeight: 1.6,
                 fontFamily: 'ui-monospace, SFMono-Regular, "SF Mono", Consolas, monospace',
               }}>
-                {item.formula}
+                {item.example}
               </code>
             </div>
           )}
@@ -227,7 +228,6 @@ export function InfoModal({ items, currentIndex, onClose, onNavigate, lang }: Pr
             <div style={{
               borderTop: '1px solid var(--border-subtle, var(--ag-tint-3))',
               paddingTop: 12,
-              marginTop: item.formula ? 0 : 0,
             }}>
               <div style={{
                 fontSize: 10,
@@ -247,14 +247,7 @@ export function InfoModal({ items, currentIndex, onClose, onNavigate, lang }: Pr
                 lineHeight: 1.55,
                 whiteSpace: 'pre-wrap',
               }}>
-                {item.note.split(/(anthropic\.com\/pricing#api)/g).map((part, i) =>
-                  part === 'anthropic.com/pricing#api'
-                    ? <a key={i} href="https://www.anthropic.com/pricing#api" target="_blank" rel="noopener noreferrer"
-                        style={{ color: 'var(--anthropic-orange, #e8925a)', textDecoration: 'underline' }}>
-                        {part}
-                      </a>
-                    : part
-                )}
+                {item.note}
               </p>
             </div>
           )}

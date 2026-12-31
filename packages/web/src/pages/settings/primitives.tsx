@@ -206,6 +206,49 @@ export function ConfirmModal({ write = true, open, title, message, confirmLabel,
   return layer !== undefined && typeof document !== 'undefined' ? createPortal(dialog, document.body) : dialog
 }
 
+// SettingsCard
+// One detected thing on this machine (an assistant, Docker): icon, name + badges, one line under it, an action, and
+// guidance below. `ready` is the green frame.
+export function SettingsCard({ icon, title, badge, sub, ready, action, children, flush = false, ...data }: {
+  icon: React.ReactNode
+  title: string
+  badge?: React.ReactNode
+  sub?: React.ReactNode
+  ready: boolean
+  action?: React.ReactNode
+  children?: React.ReactNode
+  /** Guidance starts at the card's edge instead of under the name (long guidance on a phone). */
+  flush?: boolean
+  'data-testid'?: string
+  'data-state'?: string
+}) {
+  return (
+    <div {...data} data-settings-card style={{
+      padding: '14px 16px', borderRadius: 10,
+      border: ready ? '1px solid color-mix(in srgb, var(--accent-green) 25%, var(--border))' : '1px solid var(--border)',
+      background: ready ? 'color-mix(in srgb, var(--accent-green) 5%, var(--bg-elevated))' : 'var(--bg-elevated)',
+      display: 'flex', flexDirection: 'column', gap: 0,
+    }}>
+      <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: children ? 10 : 0 }}>
+        <div style={{
+          width: 32, height: 32, borderRadius: 8, flexShrink: 0,
+          background: 'var(--bg-card)', border: '1px solid var(--border)', color: ready ? 'var(--accent-green)' : 'var(--text-tertiary)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center',
+        }}>{icon}</div>
+        <div style={{ flex: '1 1 140px', minWidth: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)' }}>{title}</span>
+            {badge}
+          </div>
+          {sub && <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 2 }}>{sub}</div>}
+        </div>
+        {action}
+      </div>
+      {children && <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingLeft: flush ? 0 : 42 }}>{children}</div>}
+    </div>
+  )
+}
+
 // RecordCard
 // The mobile stand-in for a governance table row. A table with 6-8 columns is unreadable at
 // 390px, so on mobile each row renders as a stacked card: title + badge, a subtitle, label/value
@@ -797,7 +840,7 @@ export function DialogActions({ children, start, sticky = false }: { children: R
     <div data-dialog-actions style={{
       display: 'flex', gap: 8, marginTop: 14, alignItems: isMobile ? 'stretch' : 'center',
       justifyContent: 'flex-end', flexDirection: isMobile ? 'column-reverse' : 'row', flexWrap: isMobile ? 'nowrap' : 'wrap',
-      ...(sticky ? { position: 'sticky' as const, bottom: 0, flexShrink: 0, zIndex: 1, background: 'var(--bg-card)', padding: '8px 0 2px', boxShadow: '0 -8px 8px -8px rgba(0,0,0,0.35)' } : {}),
+      ...(sticky ? { position: 'sticky' as const, bottom: 0, flexShrink: 0, zIndex: 1, background: 'var(--bg-card)', padding: '8px 0 2px', boxShadow: '0 -8px 8px -8px rgba(0,0,0,0.35), 0 40px 0 var(--bg-card)' } : {}),
     }}>
       {start && <div style={{ marginRight: isMobile ? 0 : 'auto', display: 'flex', gap: 8, flexDirection: isMobile ? 'column' : 'row' }}>{start}</div>}
       {children}

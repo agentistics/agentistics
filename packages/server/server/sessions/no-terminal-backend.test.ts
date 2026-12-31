@@ -18,7 +18,7 @@ import { structuredIntentOf } from './structured-route'
 import { createSessionsPoller } from './sessions-host'
 import type { BackendSpawn, ManagedSession, SessionBackend } from './types'
 import { shellTmux } from './shell-tmux'
-import { execCommand, streamViaClaude } from '../chat-tty'
+import { execCommand } from '../exec-command'
 import { resizeFleetPane } from './fleet-resize'
 import { runClaudeInLoginContext, tmux as loginTmux } from '../account-login'
 import { RUNTIME, servicesFor } from '../runtime-profile'
@@ -230,15 +230,11 @@ describe('the other tmux and host-shell doors', () => {
     expect(r.err).not.toMatch(/edge runtime/i)
   })
 
-  test('streamViaClaude and execCommand on edge report an error and spawn nothing', async () => {
+  test('execCommand on edge reports an error and spawns nothing', async () => {
     spawned.length = 0
     const errors: string[] = []
-    await streamViaClaude('hi', [], 'm', () => {}, () => {}, () => {}, e => errors.push(e), undefined, null,
-      { terminals: false })
-    const execErrors: string[] = []
-    await execCommand('echo hi', () => {}, () => {}, e => execErrors.push(e), { terminals: false })
+    await execCommand('echo hi', () => {}, () => {}, e => errors.push(e), { terminals: false })
     expect(errors).toHaveLength(1)
-    expect(execErrors).toHaveLength(1)
     expect(errors[0]).toMatch(/edge|terminal/i)
     expect(spawned).toEqual([])
   })

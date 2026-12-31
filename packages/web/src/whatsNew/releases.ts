@@ -20,6 +20,43 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.275.0': {
+    features: [
+      { pt: 'Modelos 3D com acabamento melhor: relevo e brilho dos materiais, céu realista, reflexos, partículas, luz com volume, borrão de movimento e ajuste de cor. Cada efeito entra só quando combina com o que você pediu.', en: 'Better-looking 3D models: surface relief and sheen, realistic skies, reflections, particles, volumetric light, motion blur and colour grading. Each effect is used only when it suits what you asked for.' },
+      { pt: 'O Estúdio 3D oficial agora vem com o agentop e abre igual em qualquer computador.', en: 'The official 3D Studio now ships with agentop and opens the same on any computer.' },
+    ],
+    fixes: [
+      { pt: 'O texto interno dos pacotes não aparece mais no chat das sessões; no lugar fica um aviso curto.', en: 'The internal text of the packs no longer shows in the session chat; a short notice takes its place.' },
+      { pt: 'O agentop não lê mais os arquivos .env e bunfig.toml da pasta onde é aberto. Se você usava um deles para configurar o agentop, defina as variáveis no ambiente.', en: 'agentop no longer reads the .env and bunfig.toml files of the folder it is opened in. If you used one of them to configure agentop, set the variables in the environment.' },
+    ],
+  },
+  '2.274.0': {
+    features: [],
+    fixes: [
+      { pt: 'Melhorias internas de estabilidade e preparação para recursos futuros.', en: 'Internal stability improvements and groundwork for future features.' },
+    ],
+  },
+  '2.273.0': {
+    features: [
+      { pt: 'A Visão geral ganhou cara nova: horas dos agentes, a corrida entre assistentes e todas as métricas numa grade só, com as tarefas entregues no período. Em Ajustes › Preferências há uma tela de início experimental, desligada por padrão.', en: 'The Overview has a new look: agent hours, the assistants race and every metric in one grid, with the tasks delivered in the period. Settings › Preferences has an experimental home screen, off by default.' },
+    ],
+    fixes: [],
+  },
+  '2.272.0': {
+    features: [
+      { pt: 'O custo das sessões ficou mais preciso: cada conta é cobrada pelo seu tipo de plano e com os ajustes de preço de cada provedor. No chat, o resumo das ferramentas voltou a ser só uma linha, sem a faixa colorida. O Benchmark acompanha o quadro de tarefas sem mexer nele.', en: 'Session costs are more accurate: each account is priced by its plan type and each provider\'s price adjustments. In the chat, the tool summary is a single line again, without the coloured strip. The Benchmark follows the task board without changing it.' },
+    ],
+    fixes: [],
+  },
+  '2.271.0': {
+    features: [
+      { pt: 'O agentop abre mais rápido e a Visão geral não mostra mais números provisórios antes de carregar; commits e arquivos aparecem formatados.', en: 'agentop opens faster and the Overview no longer shows provisional numbers before loading; commits and files are formatted.' },
+      { pt: 'A tela Assistentes de IA foi para Uso, com instalar, atualizar e entrar à vista, e Ajustes › Dados e fontes ficou mais clara. No chat, as ações do assistente aparecem numa linha viva que vira um resumo com a sequência de passos.', en: 'The AI assistants screen moved into Usage, with install, update and sign-in in view, and Settings › Data and sources is clearer. In the chat, the assistant\'s actions show as a live line that turns into a summary with the sequence of steps.' },
+    ],
+    fixes: [
+      { pt: 'Correções do Benchmark e aviso quando o acesso pelo Tailscale falha.', en: 'Benchmark fixes and a notice when access over Tailscale fails.' },
+    ],
+  },
   '2.270.0': {
     features: [
       { pt: 'Nova sessão em uma tela só: escreva o pedido, confira assistente, modelo, permissões, pasta e tarefa numa linha e comece. O título sai da mensagem, a folga do plano aparece em cada conta e Enter inicia.', en: 'New session on a single screen: write the request, check assistant, model, permissions, folder and task on one line and start. The title comes from the message, plan headroom shows on each account and Enter starts.' },

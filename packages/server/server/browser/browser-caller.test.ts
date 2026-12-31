@@ -69,6 +69,11 @@ function machine(over: Partial<CallerInput> = {}, chain?: ProcLink[]): CallerInp
 const person: ProcLink[] = [{ pid: 4242, managedId: null, interop: false }, { pid: 900, managedId: null, interop: false }, { pid: 1, managedId: null, interop: false }]
 
 describe('classifyCaller', () => {
+  test('WSL: an orphaned socket (uid 0, inode 0) is not the relay — a client that left without waiting', () => {
+    const orphan = () => [{ localAddr: '127.0.0.1', localPort: 41000, remAddr: '127.0.0.1', remPort: 47291, uid: 0, inode: 0 }]
+    expect(classifyCaller(machine({ sockets: orphan }))).toEqual({ kind: 'unknown', reason: 'foreign-uid' })
+  })
+
   test('a curl from inside a session tree is a SESSION (body says nothing about it)', () => {
     expect(classifyCaller(machine())).toEqual({ kind: 'session', pid: 4242, managedId: 'abc123' })
   })

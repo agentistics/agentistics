@@ -1,10 +1,10 @@
 import React, { useState } from 'react'
 import { UnmeasuredPill } from './BenchStyle'
-import { Flag, Info } from 'lucide-react'
-import type { ComparisonKey, HistoryTaskRow } from '@agentistics/core/benchmark'
+import { Flag, Info, RotateCcw } from 'lucide-react'
+import type { ComparisonKey, HistoryTaskRow, ObservedHistory } from '@agentistics/core/benchmark'
 import { TabStrip } from '../sessions/formBits'
 import { nf, type Lang, type Money } from '../../lib/benchmarkFormat'
-import { acceptedText, durationText, historyRowScore, historyTaskRows, matches, moneyText, sizeLabel, type HistorySortKey, type SizeFilter } from '../../lib/benchmarkView'
+import { acceptedText, durationText, historyRowScore, historyTaskRows, matches, moneyText, noVerdictQuality, reworkRows, sessionReworkRows, sizeLabel, type HistorySortKey, type SizeFilter } from '../../lib/benchmarkView'
 import { TaskVerdictCell } from './BenchTasks'
 import { BoardPager } from '../tasks/BoardPager'
 import { BOARD_PAGE_SIZES, DEFAULT_BOARD_PAGE_SIZE, resolveBoardPage } from '../tasks/boardPaging'
@@ -17,6 +17,41 @@ const field: React.CSSProperties = { background: 'var(--bg-input, var(--bg-eleva
 const SIZES: readonly SizeFilter[] = ['all', 'S', 'M', 'L']
 
 const dash = '—'
+
+/**
+ * "Custo do retrabalho": what one extra QA round cost, by piece size, with n per bucket. It replaces the "1 round × 2+" and "1 session × 5+"
+ * cards in the verdict area: their sides are defined by the outcome, so a verdict over them is structural. Same card, table and pill as "Por tarefa".
+ */
+export function BenchRework({ history, lang, money }: { history: ObservedHistory | null; lang: Lang; money: Money }) {
+  const pt = lang === 'pt'
+  const rows = reworkRows(history, lang, money), sess = sessionReworkRows(history, lang, money)
+  const unm = (why: string) => <UnmeasuredPill lang={lang} testId="benchmark-rework-unmeasured" title={why} />
+  const few = pt ? 'Menos de 3 peças medidas em um dos lados deste tamanho.' : 'Fewer than 3 measured pieces on one side of this size.'
+  const cell = (v: string | null) => v === null ? unm(few) : v
+  return <section style={card} data-testid="benchmark-rework" aria-label={pt ? 'Custo do retrabalho' : 'Cost of rework'}>
+    <h3 className="bm-sec" style={{ marginBottom: 4 }}><RotateCcw size={15} /> {pt ? 'Custo do retrabalho' : 'Cost of rework'}</h3>
+    <p style={{ ...muted, margin: '0 0 8px' }}>{pt ? 'Quanto uma rodada de QA a mais custou, no mesmo tamanho de peça. Não é nota nem veredito: peças com 2+ rodadas são as que deram trabalho.' : 'What one extra QA round cost, within the same piece size. It is not a score or a verdict: pieces with 2+ rounds are the ones that gave trouble.'}</p>
+    {rows.length === 0 ? <div data-testid="benchmark-rework-empty" style={muted}>{pt ? 'Nenhuma peça entregue com rodadas de QA registradas neste período.' : 'No delivered piece with recorded QA rounds in this period.'}</div>
+      : <div style={{ overflowX: 'auto' }}><table className="bm-tasks"><thead><tr>
+        <th>{pt ? 'Tamanho' : 'Size'}</th><th className="bm-num">{pt ? 'Peças (1 rodada × 2+)' : 'Pieces (1 round × 2+)'}</th>
+        <th className="bm-num">{pt ? 'Custo: 1 rodada → 2+' : 'Cost: 1 round → 2+'}</th><th className="bm-num">{pt ? 'Rodadas a mais' : 'Extra rounds'}</th>
+        <th className="bm-num">{pt ? 'Custo por rodada a mais' : 'Cost per extra round'}</th><th className="bm-num">{pt ? 'Tempo por rodada a mais' : 'Time per extra round'}</th>
+      </tr></thead><tbody>
+        {rows.map(r => <tr key={r.size} className="bm-t" data-testid="benchmark-rework-row" data-size={r.size}>
+          <td data-l={pt ? 'Tamanho' : 'Size'}>{r.size}</td>
+          <td className="bm-num" data-l={pt ? 'Peças' : 'Pieces'} title={r.pieces}>{r.n}</td>
+          <td className="bm-num" data-l={pt ? 'Custo' : 'Cost'}>{r.costA !== null && r.costB !== null ? `${r.costA} → ${r.costB}` : unm(few)}</td>
+          <td className="bm-num" data-l={pt ? 'Rodadas' : 'Rounds'}>{cell(r.rounds)}</td>
+          <td className="bm-num" data-l={pt ? 'Por rodada' : 'Per round'}><b>{cell(r.costPerRound)}</b></td>
+          <td className="bm-num" data-l={pt ? 'Tempo' : 'Time'}>{cell(r.wallPerRound)}</td>
+        </tr>)}
+      </tbody></table></div>}
+    {sess.length > 0 && <div data-testid="benchmark-rework-sessions" style={{ ...muted, marginTop: 8 }}>
+      <strong style={{ color: 'var(--text-primary)' }}>{pt ? '1 sessão → 5+ sessões' : '1 session → 5+ sessions'}</strong>{pt ? ' (custo mediano · peças)' : ' (median cost · pieces)'}: {sess.map(s => `${s.size} ${s.cost} · ${s.n}`).join('; ')}.
+    </div>}
+    <div style={{ ...muted, fontSize: 11, marginTop: 6 }}>{pt ? 'n por tamanho = peças de 1 rodada × peças de 2+ rodadas. Associação, não causa.' : 'n per size = pieces with 1 round × pieces with 2+ rounds. An association, not a cause.'}</div>
+  </section>
+}
 
 /** "Por tarefa" over the OBSERVED history: one row per task, a row opens its subtasks. Cost is tokens × price of priced sessions; `*` = some session had no price. */
 export function BenchHistoryTasks({ tasks, lang, money, sides = 'qa', initialOpen = null }: { tasks: HistoryTaskRow[]; lang: Lang; money: Money; sides?: ComparisonKey; initialOpen?: string | null }) {
@@ -79,7 +114,7 @@ export function BenchHistoryTasks({ tasks, lang, money, sides = 'qa', initialOpe
                   <td className="bm-num" data-l="QA">{pair(sd.qaRounds, q, t.overall?.qaRounds ?? null, whyQa)}</td>
                   <td className="bm-num" data-l={pt ? 'Defeitos' : 'Defects'}>{pair(sd.defects, q, null, whyDefects)}</td>
                   <td data-l={pt ? 'Aceita' : 'Accepted'} style={{ whiteSpace: 'nowrap' }}>{sd.accepted[0] === null && sd.accepted[1] === null ? noData(whyAccepted) : acceptedText(sd.accepted, lang)}</td>
-                  <TaskVerdictCell score={historyRowScore(sd)} lang={lang} />
+                  <TaskVerdictCell score={historyRowScore(sd)} lang={lang} noScore={noVerdictQuality(lang)} />
                 </tr>
                 {open === t.id && <tr className="bm-d" data-testid="benchmark-task-detail"><td className="bm-d" colSpan={9}>
                   <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}><Info size={13} /> {pt ? `${t.pieces} peças, ${t.sessions} sessões${t.lines === null ? '' : `, ${nf(t.lines, lang, 0)} linhas alteradas`}; ${sd.nA} no lado A e ${sd.nB} no lado B.` : `${t.pieces} pieces, ${t.sessions} sessions${t.lines === null ? '' : `, ${nf(t.lines, lang, 0)} lines changed`}; ${sd.nA} on side A and ${sd.nB} on side B.`}</div>

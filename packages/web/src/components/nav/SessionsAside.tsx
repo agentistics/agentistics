@@ -57,6 +57,7 @@ import { filterFleet, ignoredDimensions } from '../../lib/fleetFilter'
 import { NewSessionModal } from '../sessions/NewSessionModal'
 import { claimOrphanWizard, onWizardOrphaned } from '../../lib/newSessionWizardStore'
 import { SessionPickModal } from '../sessions/SessionPickModal'
+import { DockerOfferCard } from '../env/DockerEnv'
 import { IdleReviewCard } from '../sessions/IdleReviewCard'
 import { PendingSessionCard } from '../sessions/PendingSessionCard'
 import { markSessionPending, reconcilePendingSessionsNow } from '../../lib/pendingSessionStore'
@@ -1552,6 +1553,7 @@ export function SessionsAside({
           is a notice about the list rather than an item in it. See `IdleReviewCard.tsx` for why
           mounting it in this component covers the desktop aside and the mobile list at once. */}
       <IdleReviewCard lang={lang} tap={tap} />
+      <DockerOfferCard lang={lang} tap={tap} {...(sessionId ? { session: sessionId } : {})} />
       {/* A session just started but not yet in `rows` — see `PendingSessionCard.tsx`. Right under
           the idle card, for the same reason: a notice about the list, not an item in it. */}
       <PendingSessionCard lang={lang} tap={tap} />

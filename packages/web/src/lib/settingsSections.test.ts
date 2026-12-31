@@ -8,13 +8,19 @@ afterEach(() => setCloudLaunchedForTests(null))
 const ids = (v: Parameters<typeof visibleSettingsSections>[0]) => visibleSettingsSections(v).map(s => s.id)
 
 test('default viewer: the personal sections, no providers/memory until the native runtime is known', () => {
-  expect(ids({})).toEqual(['preferences', 'accessibility', 'notifications', 'sessions', 'data-sources', 'backup', 'harnesses', 'pricing', 'install', 'whatsnew', 'chat', 'browser'])
+  expect(ids({})).toEqual(['preferences', 'accessibility', 'notifications', 'sessions', 'data-sources', 'backup', 'pricing', 'install', 'whatsnew', 'chat', 'browser'])
 })
 
 test('Settings → Cloud is hidden until the Cloud launches, and shown after', () => {
   expect(ids({})).not.toContain('cloud')
   setCloudLaunchedForTests(true)
   try { expect(ids({})).toContain('cloud') } finally { setCloudLaunchedForTests(null) }
+})
+
+test('Environment appears only where the experiment is on and this profile has host power', () => {
+  expect(ids({})).not.toContain('environment')
+  expect(ids({ dockerEnv: true })).toContain('environment')
+  expect(ids({ dockerEnv: true, localShell: false })).not.toContain('environment')
 })
 
 test('every section is personal', () => {

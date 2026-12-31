@@ -96,6 +96,8 @@ export interface GateFacts {
   blockedSubtasks?(): Promise<BlockedSubtaskFact[]>
   /** The board status of a piece that is a subtask, a group OR a task; null = it no longer exists. Falls back to `subtask(id)`. */
   pieceStatus?(id: string): Promise<string | null>
+  /** Every piece's board status, read without seeding, migrating or writing anything (BENCH.FIX C7). Throws when unreadable. */
+  boardStatuses?(): Promise<ReadonlyMap<string, string>>
   sessions(): Promise<SessionFact[]>
   budgets(): Promise<BudgetFact[]>
   memoryBytes(): Promise<number | null>
@@ -685,6 +687,11 @@ export function defaultGateFacts(): GateFacts {
     blockedSubtasks: async () => {
       const { loadTaskBoardShared } = await import('../sessions/task-source')
       return blockedPiecesOf((await loadTaskBoardShared()).book)
+    },
+    boardStatuses: async () => {
+      const [{ bookFile }, { readBookReadOnly }] = await Promise.all([import('../sessions/task-source'), import('../sessions/task-store')])
+      const book = await readBookReadOnly(bookFile())
+      return new Map([...book.tasks, ...book.subtasks].map(p => [p.id, p.status] as const))
     },
     pieceStatus: async id => {
       const { loadTaskBoardShared } = await import('../sessions/task-source')

@@ -1,7 +1,7 @@
 /**
  * claude-chat-removed.test.ts — POST /api/claude-chat no longer exists.
  *
- * It was an older, Claude-only duplicate of /api/chat-tty that no client called once Nay became real
+ * It was an older, Claude-only duplicate of the old chat route that no client called once Nay became real
  * sessions, and it spawned `claude` on the host with no capability-guard entry and no chat switch.
  * The fix was to delete it, so this test boots the REAL server in a subprocess — an isolated HOME
  * with the chat switch ON and the `local` profile, the exact conditions under which the old route

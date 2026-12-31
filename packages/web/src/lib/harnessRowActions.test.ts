@@ -26,6 +26,10 @@ describe('harnessRowActions', () => {
     expect(harnessRowActions({ ...ready, updateAvailable: true }).primary).toBe('update')
   })
 
+  test('an update waiting wins over a missing sign-in: the button agrees with the pill (sign-in stays in the menu)', () => {
+    expect(harnessRowActions(row({ chat: true, authKnown: true, installed: true, updateAvailable: true })).primary).toBe('update')
+  })
+
   test('a harness without a chat driver, installed: offered sign-in (Contas) and uninstall, never stuck on "needs sign-in"', () => {
     expect(harnessRowActions(row({ installed: true }))).toEqual({ primary: null, signIn: true, uninstall: true })
     expect(harnessRowActions(row({ installed: true, canInstall: false })).uninstall).toBe(false)

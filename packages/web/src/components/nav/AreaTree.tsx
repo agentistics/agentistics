@@ -10,7 +10,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import type { LucideIcon } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { NavLink, useNavigate } from 'react-router-dom'
-import { BarChart3, Building2, ChevronRight, ClipboardList, Gauge, GitBranch, Lock, SlidersHorizontal, Terminal } from 'lucide-react'
+import { BarChart3, Building2, ChevronRight, ClipboardList, Gauge, GitBranch, Home, Lock, SlidersHorizontal, Terminal } from 'lucide-react'
 import {
   APP_AREAS, areaOfPath, areaHeaderPath, firstPath, pageLabel, searchAreas, type Area, type AreaIcon, type AreaId,
 } from '../../lib/appAreas'
@@ -24,6 +24,7 @@ import { surfaceGlyph } from '../EngineSurfaceButtons'
 
 /** The lucide component behind each area icon: the bar's centre button reuses the exact one. */
 export const AREA_LUCIDE: Record<AreaIcon, LucideIcon> = {
+  home: Home,
   terminal: Terminal,
   clipboard: ClipboardList,
   gauge: Gauge,

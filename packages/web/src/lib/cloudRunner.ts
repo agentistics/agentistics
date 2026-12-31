@@ -1,0 +1,231 @@
+/**
+ * cloudRunner — the model and the HTTP client of the cloud runner screens (RN.12; design
+ * `agentistics-cloud/docs/plans/2026-12-23-runner-nuvem.md` §1.4, §2.2, §3, §4.2, §6).
+ *
+ * Every screen is behind `cloudLaunched()` (`cloudLaunch.ts`); nothing here runs while the flag is off.
+ *
+ * Routes used (all through the local app's `/api/cloud/proxy`, the Cloud web maps the same paths):
+ * `GET /v1/me/runners` (RN.5: the synthetic "Nuvem" entry), `/v1/runner/sessions[...]` and
+ * `/v1/runner/usage` (RN.2), `GET /v1/vault/names` (CV.4b). What the design names but no route serves
+ * yet (repositories, take-out, run history, lost background processes) is an OPTIONAL field or a
+ * result `not_available`: never a guessed path.
+ */
+
+export const CLOUD_PROXY = '/api/cloud/proxy'
+export const CLOUD_MACHINE_ID = 'nuvem'
+
+/** §2.3: Claude and Gemini run in the Cloud; Codex stays on the person's machines (shown struck); Copilot is hidden (RN.13). */
+// @harness-adapters-only: a product decision about which adapters the Cloud runs, not the registry; a new harness stays out until decided.
+export const CLOUD_HARNESSES = ['claude', 'gemini'] as const
+export const CLOUD_HARNESS_STRUCK = ['codex'] as const
+/** §5 S8: the Cloud's ceiling is Accept edits. Bypass is NEVER offered. */
+export const CLOUD_MODES = ['plan', 'default', 'accept-edits'] as const
+export type CloudMode = (typeof CLOUD_MODES)[number]
+export const clampCloudMode = (mode: string): CloudMode =>
+  (CLOUD_MODES as readonly string[]).includes(mode) ? mode as CloudMode : 'default'
+
+export interface CloudNuvem {
+  slotsTotal: number
+  slotsUsed: number
+  pool: number
+  poolUsed: number
+  perPerson: number
+  mine: number
+  queued: number
+  accepting: boolean
+}
+/** `limitReason` says why the limit is 0 (RN.2): the plan has no Cloud, or the first payment is not confirmed. */
+export interface CloudUsage { used: number; limit: number; perPerson: number; mine: number; accepting: boolean; limitReason: 'plan' | 'unpaid' | null }
+
+export type CloudSessionState = 'queued' | 'active' | 'suspended' | 'canceled' | 'failed' | 'deleted'
+export interface CloudHistoryEvent { at: string; kind: 'checkpoint' | 'lost' | 'resumed'; memGiB?: number }
+export interface CloudSession {
+  id: string
+  state: CloudSessionState
+  kind: 'new' | 'resume'
+  harness: string
+  repo: string | null
+  branch: string | null
+  model: string | null
+  position: number | null
+  portable: boolean
+  reason: string | null
+  createdAt: string
+  updatedAt: string
+  /** Not served yet (RN.8): the row falls back to the repository. */
+  title?: string
+  /** Not served yet (RN.9): run history, lost background processes, last checkpoint. */
+  history?: CloudHistoryEvent[]
+  lostProcesses?: { command: string; note?: string }[]
+  checkpoint?: { at: string; bytes: number }
+}
+export interface CloudData {
+  nuvem: CloudNuvem | null
+  usage: CloudUsage | null
+  sessions: CloudSession[]
+  /** The list could not be read: never shown as "no sessions". */
+  listFailed?: boolean
+  /** The person's own computers from the directory; approval is re-checked by the Cloud when it re-seals. */
+  machines?: CloudMachineTarget[]
+}
+
+/** `error` is a failed read (it has its own words and a retry); `unknown` is "not read yet". */
+export type CloudState = 'ok' | 'noplan' | 'nopay' | 'paused' | 'full' | 'cap' | 'betafull' | 'error' | 'unknown'
+
+/**
+ * What the Cloud can take from this person right now. Order: what forbids the Cloud before what only
+ * queues it. The plan and the payment are what the server SAYS (`limitReason`), never guessed from a
+ * zero or from a missing Nuvem: a read that failed is `error`. `betafull` is derived: a queued session
+ * while the plan has a free slot can only be the global ceiling of §6.2.
+ */
+export function cloudState(data: CloudData): CloudState {
+  const { usage, nuvem, sessions } = data
+  if (!usage) return 'error'
+  if (usage.limitReason === 'plan') return 'noplan'
+  if (usage.limitReason === 'unpaid') return 'nopay'
+  if (!usage.accepting || nuvem?.accepting === false) return 'paused'
+  if (!nuvem) return 'error'
+  if (nuvem.poolUsed >= nuvem.pool) return 'full'
+  if (nuvem.mine >= nuvem.perPerson) return 'cap'
+  if (sessions.some(s => s.state === 'queued')) return 'betafull'
+  return 'ok'
+}
+
+/** A Go plan that still has Cloud sessions is a downgrade: they stay, run until suspension and can be taken out. */
+export const isDowngrade = (data: CloudData): boolean =>
+  cloudState(data) === 'noplan' && data.sessions.some(s => s.state === 'active' || s.state === 'suspended')
+
+/** May a new session or a resume start now? A full Cloud still lets you ask (it queues). */
+export const canStart = (state: CloudState): boolean => state === 'ok' || state === 'full' || state === 'cap' || state === 'betafull'
+
+export const freeSlots = (nuvem: CloudNuvem | null): number =>
+  nuvem ? Math.max(0, Math.min(nuvem.pool - nuvem.poolUsed, nuvem.perPerson - nuvem.mine)) : 0
+
+export const visibleSessions = (sessions: CloudSession[]): CloudSession[] => sessions.filter(s => s.state !== 'deleted')
+
+export type SessionLook = 'running' | 'queued' | 'resuming' | 'suspended' | 'failed2x' | 'expired' | 'failed' | 'canceled'
+/** §1.4-6: two losses in a row leave the session suspended with the reason of the loss. */
+export function sessionLook(s: CloudSession): SessionLook {
+  if (s.state === 'active') return 'running'
+  if (s.state === 'queued') return s.kind === 'resume' ? 'resuming' : 'queued'
+  if (s.state === 'suspended') return s.reason === 'lease_expired' ? 'failed2x' : 'suspended'
+  if (s.reason === 'queue_timeout') return 'expired'
+  return s.state === 'failed' ? 'failed' : 'canceled'
+}
+
+export const lostBackground = (s: CloudSession): boolean => (s.lostProcesses?.length ?? 0) > 0
+
+/** §4.2: only Claude Code is verified for moving out of the Cloud; a Gemini session resumes only in the Cloud. */
+export const canTakeOut = (s: CloudSession): boolean => s.harness === 'claude'
+
+/** Why "Take to…" cannot move this session now; null when it can. A resume waiting in the queue is still a saved session. */
+export type LeftOut = 'running' | 'not_verified' | null
+export const leftOut = (s: CloudSession): LeftOut => (!canTakeOut(s) ? 'not_verified' : s.state === 'active' ? 'running' : null)
+/** What "Take all…" looks at: everything that has something to take, running ones included (the dialog says why they stay). */
+export const takeCandidates = (sessions: CloudSession[]): CloudSession[] =>
+  sessions.filter(s => s.state === 'active' || s.state === 'suspended' || (s.state === 'queued' && s.kind === 'resume'))
+
+export interface VaultName { id: string; place: 'org' | 'ws'; name: string; ref: string; kind: string }
+export const isModelKey = (k: VaultName): boolean => k.kind === 'model-api'
+/** §2.2: a generic key reaches ONE named process or MCP, so it cannot be granted without the name. */
+export function grantProblem(keys: VaultName[], chosen: string[], target: string): 'no_model_key' | 'no_target' | null {
+  const picked = keys.filter(k => chosen.includes(k.id))
+  if (!picked.some(isModelKey)) return 'no_model_key'
+  if (picked.some(k => !isModelKey(k)) && !target.trim()) return 'no_target'
+  return null
+}
+
+export interface CloudRepo { fullName: string; defaultBranch: string }
+export interface CloudMachineTarget { id: string; name: string; os?: string; thisMachine?: boolean; approved: boolean; lastSeen?: string }
+
+export type CloudResult<T = undefined> =
+  | { ok: true; value: T }
+  | { ok: false; error: 'paused' | 'no_plan' | 'payment_pending' | 'invalid' | 'wrong_state' | 'not_available' | 'failed' }
+
+/** `mode` and `keyTarget` have no field in `POST /v1/runner/sessions` yet (they travel with the grant, RN.6): the screen hands them here. */
+export interface NewCloudSession { harness: string; repo: string | null; branch: string | null; model: string | null; keyIds: string[]; mode: CloudMode; keyTarget: string | null }
+
+/** The words for a Vault list that could not be read: a route the Cloud does not serve is not a broken read. */
+export const keysProblemKey = (error: string): 'keysNotHere' | 'keysFailed' => (error === 'not_available' ? 'keysNotHere' : 'keysFailed')
+
+export interface CloudRunnerClient {
+  load(): Promise<CloudData | null>
+  listKeys(): Promise<CloudResult<VaultName[]>>
+  /** RN.7: no route yet. */
+  listRepos(): Promise<CloudResult<CloudRepo[]>>
+  create(input: NewCloudSession): Promise<CloudResult<CloudSession>>
+  resume(id: string): Promise<CloudResult>
+  cancel(id: string): Promise<CloudResult>
+  suspend(id: string): Promise<CloudResult>
+  remove(id: string): Promise<CloudResult>
+  /** RN.9: no route yet. */
+  takeOut(sessionIds: string[], machineId: string): Promise<CloudResult>
+  /** RN.9: `POST /v1/runner/checkpoints/key` (design §4.2); not served yet, so the answer is `not_available`. */
+  sendToCloud(sessionId: string, keyId: string | null): Promise<CloudResult>
+}
+
+const ERRORS = ['paused', 'no_plan', 'payment_pending', 'invalid', 'wrong_state'] as const
+
+export function httpCloudRunner(fetcher: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> = (i, o) => fetch(i, o), base = CLOUD_PROXY): CloudRunnerClient {
+  const call = async <T,>(method: string, path: string, body?: unknown): Promise<CloudResult<T>> => {
+    try {
+      const res = await fetcher(`${base}${path}`, {
+        method,
+        headers: { 'X-Agentistics-Request': '1', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      })
+      const json = await res.json().catch(() => null) as { error?: string } | null
+      if (res.ok) return { ok: true, value: json as T }
+      const error = (ERRORS as readonly string[]).includes(json?.error ?? '') ? json!.error as (typeof ERRORS)[number]
+        : res.status === 404 ? 'not_available' : 'failed'
+      return { ok: false, error }
+    } catch { return { ok: false, error: 'failed' } }
+  }
+  const act = async (method: string, path: string): Promise<CloudResult> => {
+    const r = await call(method, path)
+    return r.ok ? { ok: true, value: undefined } : r
+  }
+  const none = async <T,>(): Promise<CloudResult<T>> => ({ ok: false, error: 'not_available' })
+  return {
+    async load() {
+      const [runners, usage, list] = await Promise.all([
+        call<{ runners: Array<{ machineId: string; name: string; os?: string; remoteAccess?: boolean; capacity: { slotsTotal: number; slotsUsed: number } | null; cloud?: Omit<CloudNuvem, 'slotsTotal' | 'slotsUsed'> }> }>('GET', '/v1/me/runners'),
+        call<CloudUsage>('GET', '/v1/runner/usage'),
+        call<{ sessions: CloudSession[] }>('GET', '/v1/runner/sessions'),
+      ])
+      if (!usage.ok && !list.ok) return null
+      const entry = runners.ok ? runners.value?.runners?.find(r => r.cloud) : undefined
+      return {
+        usage: usage.ok ? usage.value : null,
+        nuvem: entry?.cloud
+          ? { ...entry.cloud, slotsTotal: entry.capacity?.slotsTotal ?? entry.cloud.perPerson, slotsUsed: entry.capacity?.slotsUsed ?? entry.cloud.mine }
+          : null,
+        // Position, reason and portability come in the list itself: one read, never one per session.
+        sessions: list.ok ? visibleSessions(list.value.sessions ?? []) : [],
+        ...(list.ok ? {} : { listFailed: true }),
+        machines: runners.ok
+          ? (runners.value.runners ?? []).filter(r => !r.cloud).map(r => ({ id: r.machineId, name: r.name, os: r.os, approved: r.remoteAccess !== false }))
+          : [],
+      }
+    },
+    async listKeys() {
+      const r = await call<{ keys: VaultName[] }>('GET', '/v1/vault/names')
+      return r.ok ? { ok: true, value: r.value?.keys ?? [] } : r
+    },
+    listRepos: () => none<CloudRepo[]>(),
+    // The route takes `grantIds` (Vault grants), and a grant needs the session's machine and id, which do not exist before the
+    // session does: keys cannot be granted from here yet. Never send a key id as a grant, and never drop the chosen keys quietly.
+    create: async input => input.keyIds.length ? none<CloudSession>() : call<CloudSession>('POST', '/v1/runner/sessions', {
+      harness: input.harness,
+      ...(input.repo ? { repo: input.repo } : {}),
+      ...(input.branch ? { branch: input.branch } : {}),
+      ...(input.model ? { model: input.model } : {}),
+    }),
+    resume: id => act('POST', `/v1/runner/sessions/${encodeURIComponent(id)}/resume`),
+    cancel: id => act('POST', `/v1/runner/sessions/${encodeURIComponent(id)}/cancel`),
+    suspend: id => act('POST', `/v1/runner/sessions/${encodeURIComponent(id)}/suspend`),
+    remove: id => act('DELETE', `/v1/runner/sessions/${encodeURIComponent(id)}`),
+    takeOut: () => none<undefined>(),
+    sendToCloud: () => none<undefined>(),
+  }
+}

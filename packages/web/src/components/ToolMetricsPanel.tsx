@@ -103,7 +103,7 @@ export function ToolMetricsPanel({ toolCounts, toolOutputTokens, agentFileReads,
             const isVillain = effectiveMode === 'tokens' && shareOfTotal > 0.4 && entries.length > 2
 
             const barBackground = isVillain
-              ? 'linear-gradient(90deg, #ef4444, #f97316)'
+              ? '#ef4444'
               : effectiveMode === 'tokens'
                 ? 'rgba(217, 119, 6, 0.25)'
                 : 'rgba(74, 222, 128, 0.25)'

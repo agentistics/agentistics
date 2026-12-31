@@ -20,7 +20,7 @@ export function inventoryGrowth(actual: Readonly<Record<string, readonly string[
 
 export function historicInventory(): Inventory {
   const text = readFileSync(join(import.meta.dir, 'guard-inventory.fixture.json'), 'utf8')
-  if (digest(text) !== 'bdd65d571909d9303b14aeed5d06f8dbd3c76c7bf77f3dbd1c495fd115eaa3a9') throw new Error('Historical guard inventory changed: the S2a ceiling is pinned to 1b1c8a941 and S2c emptied its context allowlist; supply contexts, never refill the fixture')
+  if (digest(text) !== 'a11fe2f64ce2adf36714cde91deda5dedcdc4fd831b9c5416fb6b648b2a5878c') throw new Error('Historical guard inventory changed: the S2a ceiling is pinned to 1b1c8a941 and S2c emptied its context allowlist; supply contexts, never refill the fixture')
   return JSON.parse(text)
 }
 
@@ -157,8 +157,57 @@ export interface ReachInventory { base: string; writers: Record<string, string[]
  * "this attempt held the slot" with a per-attempt marker file in the heavy state directory instead of a token in the shared lock
  * file (the next holder truncates that one). The shell creates the marker inside the lock; the two sites added are the caller's
  * `unlink` of that marker (after the attempt, and in the cancel cleanup). Its own private state directory only; no book reached. The same piece documents `AGENTISTICS_HEAVY_LOCK_DIR` in the `agentop heavy` help, so the pinned help text in `server/bin/cli.ts` (reach) is REPLACED by its new wording, not added to.
+ *
+ * LEGADO L11 admission (2026-12-23, s-203853be0f, leader decision): the old Nay chat route and its streaming code were deleted
+ * and `server/chat-tty.ts` was split. The sites that stay are the SAME code under a new name: `nay-chat.ts` (the Nay workspace
+ * files, the MCP registration; the `streamViaClaude` site is gone, one fewer), `exec-command.ts` (the `/api/exec` spawn, the
+ * `execCommand` that used to share the file) and `chat-harnesses.ts` (the install catalog, which imports the driver helpers
+ * and is a helper importer exactly as it was inside `chat-drivers/index.ts`). Only key renames, one site fewer, and these two
+ * new module names; no site is added and no book is reached (reach growth: none).
+ *
+ * CHECKPOINT LIBRARY admission (2026-12-29, 2.271.0 junction, RN1, leader decision, t-e1dea7cd6f / s-12dfe2197a). No book is
+ * reached (reach growth: none). One line per pin:
+ *   - writer `vault/src/checkpoint/envelope.ts`: `hpke.open` = HPKE decryption, writes no file (false positive: the
+ *     detector reads `.open(` as fs);
+ *   - writer and module `vault/src/checkpoint/vectors.ts`: the test-vector generator, writes only when run by hand
+ *     (`--write`), and only its own `checkpoint-v1-vectors.json`;
+ *   - helpers `checkpoint.ts`, `index.ts`, `vectors.ts`: importers of the two modules above, nothing written by them.
+ *
+ * PREÇOS S2 admission (2026-12-30, 2.272.0 junction, leader decision a195fd9b52, t-e1dea7cd6f). No book is reached:
+ * nothing here reaches tasks.json or deliveries.json. Exactly 13 items:
+ *   - 5 writers + 1 module (fs) `server/pricing-cache.ts`: the price snapshot cache, only under <data>/pricing/{cache,pinned},
+ *     temp file + rename, every id checked by `idOk` before it becomes a path;
+ *   - 2 helpers `server/pricing-sources.ts`, `server/rates.ts`: importers of that cache;
+ *   - reach `server/rates.ts` (2x AGENTISTICS_DATA_DIR, to locate the pricing dir) and `backup/backup-plan.ts`
+ *     (3 texts `.agentistics/pricing/{adjustments.v1.json,cache,pinned}`, names of backup rules only).
+ *
+ * ENVIRONMENT CLEANUP admission (2026-12-29, DOCKER.AMBIENTES slice 0, s-072b26eace, approved by leader 8cfe3f002d with conditions
+ * recorded on the subtask): what agentop creates to run work in is removed by agentop. No book reached. Every path goes through
+ * `confined()` (base resolved, any symlink on the way refused; `env-lifecycle/store.test.ts`, `docker-env/session-clean.test.ts`).
+ * `env-lifecycle/store.ts` writes and prunes `<dataDir>/cleanups/*.json` and holds the one removal helper; `env-lifecycle/runs.ts`
+ * (importer) removes homes and temp dirs of runs proven dead; `docker-env/session-clean.ts` spawns docker behind `argvRefusal`,
+ * writes the verified copy under `docker/snapshots/<sid>`, and removes only containers and volumes whose labels AND ledger record
+ * are this session's; `cli-run.ts` removes a run's own registration, home and temp dirs. `env-lifecycle/session.ts` (importer, reads
+ * `existsSync`) decides when a session's environment may end; its worktree goes only through `applyClean`, never with --force.
+ * QA r1 fixes (2026-12-29, same subtask): sites of the same files REPLACED, nine fewer in total. Every write is now exclusive (`wx`)
+ * and every path is rebuilt under our own root (`ourPath`), so `docker-env/ledger.ts` imports `env-lifecycle/store.ts` (the one
+ * helper entry added); removals in `docker-run.ts` and all of `env-install.ts` moved into that module's `dropConfined`.
+ * `env-lifecycle/store.ts` gains two sites: the marker file that proves a run's home is ours, and the pruning of old records.
+ * QA r2 fixes (2026-12-29, same subtask; the two new modules follow from leader de3cee1a8e's decisions on F7 and F8): in `cli-run.ts`
+ * a run's registration has ONE writer (`saveRegistration`: a private temp file renamed over a path `ourPath` accepted) and ONE undo.
+ * `env-lifecycle/worktree-mark.ts` writes one file, `wx` and confined, in the private git folder of a worktree agentistics has just
+ * made; `env-lifecycle/unread.ts` runs `systemctl --user show` (reads only) to learn a service's main pid. No removal is added.
+ *
+ * RN.4a r11 remote-runner — admissão decidida pelo líder 760838d5a3 em 30/12: escritas do runner headless (checkpoint, lease,
+ * arquivos de harness) e helpers de rede por CONNECT; sem alcance a tasks.json/deliveries.json.
+ * (2.274.0 junction, t-e1dea7cd6f / s-1ee7fe27f4.) Exactly 25 items, all under `server/remote-runner/`: 6 writers
+ * (`checkpoint-io` x2, `exec`, `harness-files`, `lease`, `main`), 9 module capabilities, 10 helpers, no book reach.
+ *
+ * RN.12 telas — admissão decidida pelo líder 760838d5a3 em 30/12: `cloud.open(...)` em RunOnCloud.tsx é estado de diálogo
+ * da UI (falso positivo do detector de `.open(`); helpers só importam esse módulo; sem fs, sem alcance a
+ * tasks.json/deliveries.json. Exactly 11 items: 6 writers in `RunOnCloud.tsx` and 5 helpers, no module, no reach.
  */
-export const R3_INVENTORY_DIGEST = 'eba44ac7038a60a45fb413fe2a497a16ba1ec85593841363098eb6fa13728466'
+export const R3_INVENTORY_DIGEST = '6b94eb398b0af0f95a231db8680767215356ed49ece5c2614f72f7f7ec85d185'
 export function r3Inventory(): ReachInventory {
   const text = readFileSync(join(import.meta.dir, 'guard-inventory-r3.fixture.json'), 'utf8')
   if (digest(text) !== R3_INVENTORY_DIGEST) throw new Error('Historical guard inventory changed: the S2a r3 ceiling is pinned; a writer or a book reference may disappear, never be added')
@@ -188,7 +237,7 @@ export function liveInventory(pkgs: string): { writers: Record<string, string[]>
 /** Independently pinned r3 source ceiling. Capability-bearing modules may disappear, never grow (one admission: VOICE TRANSCRIPTION, above). */
 export function moduleCeiling(): Record<string, string[]> {
   const text = readFileSync(join(import.meta.dir, 'guard-modules.fixture.json'), 'utf8')
-  if (digest(text) !== 'f81f721bfe30eaff7070ca76ce1f37a562bc974263a9d49c426d3bd0dc3275c5') throw new Error('Historical module capability inventory changed: shrink only')
+  if (digest(text) !== '41e5dd87c6da9384b035fa123d56745f799213cc9f25e454a7e9c001fc8022b2') throw new Error('Historical module capability inventory changed: shrink only')
   return JSON.parse(text).modules
 }
 
@@ -219,6 +268,6 @@ export function helperInventory(sources: Readonly<Record<string, string>>, base 
 /** r5 pins existing helper reuse independently; new importers must never be added to this ceiling (one admission: VOICE TRANSCRIPTION, above). */
 export function helperCeiling(): Record<string, string[]> {
   const text = readFileSync(join(import.meta.dir, 'guard-helpers.fixture.json'), 'utf8')
-  if (digest(text) !== 'd859c6f1023c7a3f45ff0ff81543eac3e88de7fe04e2520fa489ba1d21adc192') throw new Error('Historical raw-writer helper inventory changed: shrink only')
+  if (digest(text) !== '8071860626b488c4c531bc2843524797ca791cc248f41c2c77195ffe57d7d4ca') throw new Error('Historical raw-writer helper inventory changed: shrink only')
   return JSON.parse(text)
 }

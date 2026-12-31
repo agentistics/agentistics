@@ -47,9 +47,11 @@ import { useAccessibility } from './hooks/useAccessibility'
 import type { TagDef } from './lib/tagMatch'
 import { canCreateTagFromFilters, filtersToTagDraft } from './lib/filtersToTag'
 import type { BillingSettings, CostBasis, Filters, SurfaceHarnessId, HealthIssue, SavedComparison } from '@agentistics/core'
-import type { Lang, Theme } from '@agentistics/core'
-import { costCellText, totalTokens as sumAllTokens, isAdapterHarness, billingReadiness, normalizeBillingSettings, normalizeComparisons, planAllocation, formatProjectName, MODEL_PRICING, distinctHarnesses, fmtCost, surfaceHarnesses, NATIVE_HARNESS_ID, fmt, totalTokens, totalTokensExplained, tokenImpactExplained, isNayCwd } from '@agentistics/core'
+import type { Lang, Theme, PricingSnapshot } from '@agentistics/core'
+import { costCellText, totalTokens as sumAllTokens, isAdapterHarness, billingReadiness, normalizeBillingSettings, normalizeComparisons, planAllocation, formatProjectName, distinctHarnesses, fmtCost, surfaceHarnesses, NATIVE_HARNESS_ID, fmt, totalTokens, totalTokensExplained, tokenImpactExplained, isNayCwd } from '@agentistics/core'
 import { StatCard } from './components/StatCard'
+import { HeaderTotals } from './components/HeaderTotals'
+import { isSubsetPayload } from './lib/subsetPayload'
 import { StreakBreakdownButton } from './components/StreakBreakdownButton'
 import { ActivityHeatmap } from './components/ActivityHeatmap'
 import { ActivityChart } from './components/ActivityChart'
@@ -58,6 +60,7 @@ import { ModelBreakdown } from './components/ModelBreakdown'
 import { ProjectsList } from './components/ProjectsList'
 import { FiltersBar } from './components/FiltersBar'
 import { NotificationToasts } from './components/NotificationToasts'
+import { OfflineStrip } from './components/OfflineStrip'
 import { VoiceRecoveryHost } from './components/VoiceRecoveryHost'
 import { VoiceStrip } from './components/chat/VoiceMessage'
 import { VaultUnlockHost } from './components/vault/VaultUnlockHost'
@@ -76,6 +79,8 @@ import { CloudHost } from './components/cloud/launchGated'
 import { AgentisticsLoader } from './components/AgentisticsLoader'
 import { TopBarGroup } from './components/nav/TopBarGroup'
 import { AwayChip, AwayDialogHost, awayMenuItems } from './components/sessions/AwayChip'
+import { DockerChip, DockerDialogHost } from './components/env/DockerEnv'
+import { setEnvNotifier, useDockerEnvOn } from './lib/dockerEnv'
 import { useAway } from './lib/awayMode'
 import { LivePipHost } from './components/tasks/LivePipHost'
 import { HardwareModal } from './components/HardwareModal'
@@ -83,7 +88,7 @@ import { usePlanLimits } from './lib/planLimits'
 import { subscribeUsagePage } from './lib/usagePageRequests'
 import { CleanDialog } from './components/CleanDialog'
 import { useNotificationStream } from './hooks/useNotificationStream'
-import { pushNotification } from './lib/notifications'
+import { pushLocalNotification, pushNotification } from './lib/notifications'
 import { startupLoadingNotification, journalLoadingNotification, loadingDoneNotification } from './lib/loadingNotifications'
 import { RecentSessions } from './components/RecentSessions'
 import { HighlightsBoard } from './components/HighlightsBoard'
@@ -177,6 +182,7 @@ import { CheckinModalHost } from './components/sessions/CheckinModal'
 import { sessionLinks } from './lib/sessionParent'
 import { ChatSelectionOverlay } from './components/sessions/ChatSelectionBar'
 import { brandAsset } from './lib/brand'
+import { HOME_PATH, useHomeLanding } from './lib/homeScreen'
 import { BUNDLE_VERSION, healStaleBundle, takeUpdatedToast } from './lib/bundleVersion'
 import { pinnedUpdate, createVersionChecker, promptDismissedFor, promptExit, shouldShowToast, versionRefetchDue, type PromptExit, type VersionAnswer } from './lib/updateToast'
 import { consumeRestore, snoozeUpdate, startUpgrade, upgradeInFlight, useUpdateSnooze, useUpgradeFlow } from './lib/upgradeFlow'
@@ -188,6 +194,8 @@ import { sinceUpdate, useFinaleActive } from './lib/finaleGate'
 import { bootReleased, scheduleBootRelease, setBootStatus, useBootHold } from './lib/bootSplash'
 import { ASIDE_Z } from './lib/zLayers'
 import { GlobeSearchIcon } from './lib/panelIcons'
+
+setEnvNotifier(pushLocalNotification)
 
 /**
  * What the SESSIONS filter bar may filter by — narrower than the dashboard's on purpose: a fleet
@@ -607,9 +615,10 @@ function SideNav({
   const [dragging, setDragging] = useState(false)
 
   const { nativeRuntime } = useEngineCaps()
+  const dockerEnv = useDockerEnvOn()
   const visibleSettings = useMemo(() => new Set(visibleSettingsSections({
-    ...(nativeRuntime !== null ? { nativeRuntime } : {}),
-  }).map(x => x.id)), [nativeRuntime])
+    ...(nativeRuntime !== null ? { nativeRuntime } : {}), dockerEnv,
+  }).map(x => x.id)), [nativeRuntime, dockerEnv])
   // The rail/tree badges read the plan store the Uso page reads, so its badge matches the page.
   const planLimits = usePlanLimits()
   const areaBadgeCounts = useMemo(() => areaBadges({ attention, usageRows: planLimits.budgets }), [attention, planLimits.budgets])
@@ -882,6 +891,9 @@ export default function AppLayout() {
   // embeds one; `/compare?mode=filter` owns two, and three bars on one screen is not a page.
   // A page an optional host slot adds where the metric filters and totals act on nothing: no filter strip. Never locally.
   const isPlainChrome = hostPlainChrome(location.pathname)
+  // Home is about right now: a period, a project filter or the filtered totals act on nothing there.
+  const isHome = location.pathname === HOME_PATH
+  useHomeLanding(location.pathname)
   const isCustomPage =
     location.pathname === '/custom'
     || (location.pathname === '/compare' && new URLSearchParams(location.search).get('mode') === 'filter')
@@ -953,7 +965,7 @@ export default function AppLayout() {
    * Whether to offer the chat at all.
    *
    * `chatEnabled` is the server's own answer (capability AND the user's switch), so this is a
-   * mirror of what /api/chat-tty would do rather than a second opinion about it. `undefined` means
+   * mirror of what the server would do for a chat rather than a second opinion about it. `undefined` means
    * an older server that has no switch — then the capability alone decides, exactly as before, so
    * a web bundle newer than its server never hides a chat that still works.
    */
@@ -1057,6 +1069,8 @@ export default function AppLayout() {
   })).current
   const saveBilling = billingSaver.save
   const [brlRate, setBrlRate] = useState(5.70)
+  const [brlSource, setBrlSource] = useState<'live' | 'fixed' | null>(null)
+  const [pricingSnapshot, setPricingSnapshot] = useState<PricingSnapshot | null>(null)
   const [filters, setFilters] = useState<Filters>({
     dateRange: 'all',
     customStart: '',
@@ -1654,7 +1668,9 @@ export default function AppLayout() {
   const { sessionId: selectedSessionId } = useParams()
   const mobilePlanLimits = usePlanLimits()
   const { nativeRuntime: mobileNativeRuntime } = useEngineCaps()
+  const mobileDockerEnv = useDockerEnvOn()
   const mobileVisibleSettings = new Set(visibleSettingsSections({
+    dockerEnv: mobileDockerEnv,
     ...(mobileNativeRuntime !== null ? { nativeRuntime: mobileNativeRuntime } : {}),
   }).map(section => section.id))
   /**
@@ -2213,26 +2229,24 @@ export default function AppLayout() {
     }
   }, [])
 
+  // The BRL rate and the price snapshot are two independent reads. The snapshot is a VALUE handed to the
+  // surfaces that quote (PRECOS S2): it is never written into the shared bundled table, and no rate is derived
+  // here (the old code invented every 1h cache-write rate as 2x input, for every vendor). A failure of
+  // either keeps what was there; the bundled table is always the floor.
   useEffect(() => {
-    type RatesResp = { brlRate: number; pricing: Record<string, { input: number; output: number; cacheRead: number; cacheWrite: number }> }
+    type RatesResp = { brlRate: number; brlSource?: 'live' | 'fixed' }
     fetch('/api/rates')
       .then(r => r.ok ? (r.json() as Promise<RatesResp>) : null)
       .then(rates => {
         if (!rates) return
         if (rates.brlRate && rates.brlRate > 1) setBrlRate(rates.brlRate)
-        if (rates.pricing) {
-          for (const [id, price] of Object.entries(rates.pricing)) {
-            // `/api/rates` states the 5-minute-TTL rate only (see `rates.ts`, which skips the
-            // page's 1h column). The 1-hour rate is derived here the same way MODEL_PRICING's own
-            // built-in table derives it: 2x base input, never fetched or guessed — see
-            // `packages/core/src/types.ts`'s `cacheWrite1h`. Without this, a live/community/
-            // official price replacing the built-in row would silently drop the field and price
-            // every 1h-TTL cache write at `undefined` (NaN) the moment `/api/rates` responds.
-            MODEL_PRICING[id] = { ...price, cacheWrite1h: price.input * 2 }
-          }
-        }
+        if (rates.brlSource) setBrlSource(rates.brlSource)
       })
       .catch(() => { /* silently use defaults */ })
+    fetch('/api/pricing/snapshot')
+      .then(r => r.ok ? (r.json() as Promise<PricingSnapshot>) : null)
+      .then(snapshot => { if (snapshot && snapshot.schemaVersion === 1) setPricingSnapshot(snapshot) })
+      .catch(() => { /* bundled table */ })
   }, [])
 
   // Maps home-page flash IDs → canvas catalog component IDs so both flash together
@@ -2464,6 +2478,10 @@ export default function AppLayout() {
   const headerTokensTitle = derived
     ? totalTokensExplained(derived.tokenTotals, lang === 'pt' ? 'pt' : 'en')
     : ''
+  // The first paint can be a SUBSET of the history (`slim`/`quick`): its totals are the newest
+  // sessions only, and the full build replaces them seconds later. Same rule as the Overview's cards:
+  // a placeholder, never a number that is about to change.
+  const headerSubset = isSubsetPayload(data)
 
   const models = useMemo(() => {
     if (!data) return []
@@ -2638,203 +2656,116 @@ export default function AppLayout() {
   const singleHarness: SurfaceHarnessId | undefined =
     (filters.harnesses?.length === 1) ? filters.harnesses[0] : undefined
 
-  // Info items for all 8 stat cards
-  // Card "i" popovers. These describe REAL behaviour and are audited against useDerivedStats —
-  // a stale explanation is worse than none, because it is read as authoritative.
-  //
-  // The single fact that drives most of them: `stats-cache.json` is CLAUDE-ONLY and has no
-  // project/repo/model granularity. Whenever the active scope cannot be answered from it
-  // (`sessionFiltered` in useDerivedStats: any project/repo/tag/model/date filter, a non-Claude
-  // harness, …) the numbers are recomputed by summing individual sessions instead. So each item
-  // below states BOTH paths rather than pretending there is one.
+  // Card "i" popovers. They say HOW each figure is calculated, in plain words — never where a file
+  // lives or what a field is called, and never a list of harnesses written by hand. The explanation
+  // does not change with the filter: the arithmetic is the same, only the slice it runs over moves.
+  // `infoItems.lint.test.ts` fails the build if a path, a field name or a harness list creeps back.
   const infoItems = useMemo(() => {
-    const scoped = filters.projects.length > 0 || (filters.repos?.length ?? 0) > 0
-      || filters.models.length > 0 || (filters.tags?.length ?? 0) > 0
-      || (filters.harnesses?.length ?? 0) > 0
     const pt = lang === 'pt'
-    // Shared wording for the two-path reality, so the items cannot drift apart.
-    const SESSION_SOURCES = pt
-      ? 'Sessões vêm de: ~/.claude/projects/**/*.jsonl (transcrições), '
-        + '~/.claude/usage-data/session-meta/*.json (quando existe) e '
-        + '~/.agentistics/sessions/<harness>/<id>.json (arquivo local — revive sessões que o Claude já apagou).'
-      : 'Sessions come from: ~/.claude/projects/**/*.jsonl (transcripts), '
-        + '~/.claude/usage-data/session-meta/*.json (when present) and '
-        + '~/.agentistics/sessions/<harness>/<id>.json (local store — revives sessions Claude already deleted).'
-    const CLAUDE_ONLY = pt
-      ? `stats-cache.json é exclusivo do ${HARNESS_LABELS.claude}. Métricas de ${HARNESS_LABELS.codex}, ${HARNESS_LABELS.gemini}, ${HARNESS_LABELS.copilot}, ${HARNESS_LABELS.antigravity} e ${HARNESS_LABELS.kimi} são sempre somadas sessão a sessão.`
-      : `stats-cache.json is ${HARNESS_LABELS.claude} only. ${HARNESS_LABELS.codex}, ${HARNESS_LABELS.gemini}, ${HARNESS_LABELS.copilot}, ${HARNESS_LABELS.antigravity} and ${HARNESS_LABELS.kimi} metrics are always summed session by session.`
-    const twoPaths = (cacheField: string, sessionField: string) => scoped
-      ? `${sessionField}  ${pt ? '(escopo filtrado → soma por sessão)' : '(filtered scope → per-session sum)'}`
-      : `${cacheField}  ${pt ? '(sem filtro de escopo)' : '(no scope filter)'}`
     return [
       {
         label: pt ? 'Total de mensagens' : 'Total messages',
-        source: twoPaths(
-          '~/.claude/stats-cache.json → dailyActivity[].messageCount',
-          'user_message_count + assistant_message_count de cada sessão'),
-        formula: pt
-          ? 'Sem filtro de escopo: Σ messageCount dos dias no período\nCom filtro: Σ (user_message_count + assistant_message_count)\nMédia = totalMessages ÷ totalSessions'
-          : 'No scope filter: Σ messageCount for days in the period\nFiltered: Σ (user_message_count + assistant_message_count)\nAvg = totalMessages ÷ totalSessions',
+        how: pt
+          ? 'Soma das mensagens trocadas no período — cada pedido seu conta 1 e cada resposta do assistente conta 1. A média por sessão é o total ÷ número de sessões.'
+          : 'The messages exchanged in the period — each of your prompts counts 1 and each assistant reply counts 1. The per-session average is the total ÷ the number of sessions.',
         note: pt
-          ? `Cada "mensagem" é uma entrada do usuário ou uma resposta do assistente. ${CLAUDE_ONLY}`
-          : `Each "message" is one user input or one assistant reply. ${CLAUDE_ONLY}`,
+          ? 'Quando uma sessão atravessa vários dias e você filtra um período, entram só as mensagens dos dias dentro do filtro.'
+          : 'When a session spans several days and you filter a period, only the messages from the days inside the filter count.',
       },
       {
         label: pt ? 'Sessões' : 'Sessions',
-        source: twoPaths(
-          '~/.claude/stats-cache.json → dailyActivity[].sessionCount',
-          pt ? 'contagem das sessões que passam pelos filtros' : 'count of sessions passing the filters'),
-        formula: pt
-          ? 'Sem filtro de escopo: Σ sessionCount dos dias no período\nCom filtro: número de sessões filtradas'
-          : 'No scope filter: Σ sessionCount for days in the period\nFiltered: number of filtered sessions',
+        how: pt
+          ? 'Número de conversas que começaram no período e passam pelos filtros. Cada conversa conta uma vez, mesmo que tenha sido reaberta ou durado vários dias.'
+          : 'The number of conversations that started in the period and match the filters. Each conversation counts once, even if it was reopened or lasted several days.',
         note: pt
-          ? `Uma sessão = um arquivo de transcrição do assistente. ${SESSION_SOURCES}`
-          : `One session = one assistant transcript file. ${SESSION_SOURCES}`,
+          ? 'Conversas que o assistente já apagou do disco continuam contando — o agentistics guarda as métricas delas.'
+          : 'Conversations the assistant has already deleted from disk still count — agentistics keeps their metrics.',
       },
       {
         label: pt ? 'Chamadas de ferramentas' : 'Tool calls',
-        source: twoPaths(
-          '~/.claude/stats-cache.json → dailyActivity[].toolCallCount',
-          'Σ values(tool_counts) de cada sessão'),
-        formula: pt
-          ? 'Σ values(tool_counts) por sessão\nEx: { Bash:16, Read:5, Edit:3 } = 24'
-          : 'Σ values(tool_counts) per session\nEx: { Bash:16, Read:5, Edit:3 } = 24',
+        how: pt
+          ? 'Quantas vezes o assistente usou uma ferramenta (rodar comando, ler, editar, buscar, MCP…) nas conversas do período.'
+          : "How many times the assistant used a tool (run a command, read, edit, search, MCP…) in the period's conversations.",
+        example: pt ? '16 comandos + 5 leituras + 3 edições = 24' : '16 commands + 5 reads + 3 edits = 24',
         note: pt
-          ? 'Inclui todas as ferramentas: Bash, Read, Edit, Write, Grep, Glob, Agent, ferramentas MCP, etc. Harnesses sem registro de ferramentas mostram N/A em vez de 0.'
-          : 'Includes all tools: Bash, Read, Edit, Write, Grep, Glob, Agent, MCP tools, etc. Harnesses that record no tool usage show N/A rather than 0.',
+          ? 'Contam as ferramentas da conversa principal; o que subagentes fizeram aparece no painel de agentes. Assistentes que não registram ferramentas mostram N/A, nunca 0.'
+          : "The main conversation's tools are counted; what subagents did is in the agents panel. Assistants that record no tools show N/A, never 0.",
       },
       {
         label: pt ? 'Sequência' : 'Streak',
-        source: twoPaths(
-          '~/.claude/stats-cache.json → dailyActivity[].date',
-          pt ? 'datas das mensagens das sessões filtradas' : 'message dates of the filtered sessions'),
-        formula: pt
-          ? 'Conta dias consecutivos para trás a partir de hoje\ncom ≥ 1 dia ativo registrado'
-          : 'Counts consecutive days backwards from today\nwith ≥ 1 active day recorded',
+        how: pt
+          ? 'Dias seguidos com atividade, contando de hoje para trás. Se hoje ainda não teve atividade, começa de ontem — o dia não acabou.'
+          : "Consecutive days with activity, counting back from today. If today has no activity yet, it starts from yesterday — the day isn't over.",
         note: pt
-          ? 'Se hoje ainda não teve atividade, a contagem começa em ontem — para não penalizar quem ainda não trabalhou hoje. ATENÇÃO: com filtro de escopo ativo, a sequência é calculada só sobre as sessões filtradas, não sobre todo o histórico.'
-          : 'If today has no activity yet, counting starts from yesterday — so you are not penalised for not having worked yet today. NOTE: with a scope filter active, the streak is computed over the filtered sessions only, not the full history.',
+          ? 'Com filtro ativo, a sequência considera só as conversas filtradas.'
+          : 'With a filter on, the streak only considers the filtered conversations.',
       },
       {
         label: pt ? 'Sessão mais longa' : 'Longest session',
-        source: pt
-          ? 'Transcrição da sessão → duração de cada turno (Σ) e primeiro/último evento'
-          : "Session transcript → each turn's duration (Σ) and first/last event",
-        formula: pt
-          ? 'ATIVO = Σ duração de cada turno\n  (do seu prompt até o assistente terminar)\n\nDECORRIDO = último evento − primeiro evento\n  da sessão. É EVENTO, não mensagem: o primeiro\n  costuma ser um anexo ou linha de sistema\n  minutos antes da sua 1ª mensagem, e o último\n  uma linha de sistema depois da resposta final.\n\nO ranking do card usa o ATIVO.'
-          : 'ACTIVE = Σ duration of each turn\n  (from your prompt until the assistant finishes)\n\nELAPSED = last event − first event of the\n  session. EVENT, not message: the first is often\n  an attachment or system line minutes before\n  your first message, and the last a system line\n  after the final reply.\n\nThe card ranks by ACTIVE.',
+        how: pt
+          ? 'Tempo ativo = soma da duração de cada turno, do seu pedido até o assistente terminar de responder. O card mostra a conversa com mais tempo ativo.'
+          : "Active time = the sum of each turn's duration, from your prompt until the assistant finishes replying. The card shows the conversation with the most active time.",
         note: pt
-          ? 'O ativo NÃO conta o intervalo entre um turno acabar e você mandar o próximo — por isso uma sessão reaberta durante semanas deixa de aparecer como centenas de horas. Mas ele AINDA conta um turno que ficou parado esperando você (ex.: aprovação de permissão): separar isso exigiria um limite de ociosidade arbitrário. Sessões cuja transcrição o Claude já apagou não têm tempo ativo e ficam fora do ranking.'
-          : 'Active time does NOT count the gap between a turn ending and your next prompt — which is why a session reopened over weeks no longer reads as hundreds of hours. It DOES still count a turn that sat waiting on you (e.g. a permission prompt): separating that would need an arbitrary idle threshold. Sessions whose transcript Claude already deleted have no active time and are excluded from the ranking.',
+          ? 'O intervalo entre um turno acabar e você mandar o próximo não conta, por isso uma conversa reaberta ao longo de semanas não vira "centenas de horas". Um turno parado esperando sua aprovação conta.'
+          : 'The gap between one turn ending and your next prompt is not counted, so a conversation reopened over weeks doesn\'t become "hundreds of hours". A turn sitting on your approval does count.',
       },
       // Two different items, because in plan basis this card measures something else entirely.
-      // Leaving the API text up while the headline shows C would make the explanation itself the
-      // lie the whole feature exists to remove.
+      // Leaving the API text up while the headline shows the plan cost would make the explanation
+      // itself the lie the whole feature exists to remove.
       costBasis === 'plan'
         ? {
             label: pt ? 'Custo do plano' : 'Plan cost',
-            source: pt
-              ? 'Uso → Contas (planos cadastrados no lápis de cada conta) + as sessões filtradas'
-              : 'Usage → Accounts (plans registered on each account’s pencil) + the filtered sessions',
-            formula: pt
-              ? 'C = Σ dos períodos:  mensalidade × dias no filtro ÷ 30,44\n'
-                + 'A = custo a preços de API dos MESMOS dias\n'
-                + 'V = A ÷ C          (quantas vezes o plano se pagou)\n'
-                + '$/1M efetivo = C ÷ (tokens cobertos ÷ 1.000.000)\n\n'
-                + 'Ex.: R$ 500/mês, 126 dias dentro do filtro\n'
-                + '     500 × 126 ÷ 30,44 = R$ 2.069,65\n\n'
-                + '30,44 = média de dias por mês (365,25 ÷ 12).'
-              : 'C = Σ over periods:  monthly × days in filter ÷ 30.44\n'
-                + 'A = API-price cost of the SAME days\n'
-                + 'V = A ÷ C          (how many times the plan paid for itself)\n'
-                + 'effective $/1M = C ÷ (covered tokens ÷ 1,000,000)\n\n'
-                + 'E.g.: $100/mo, 126 days inside the filter\n'
-                + '      100 × 126 ÷ 30.44 = $413.93\n\n'
-                + '30.44 = average days per month (365.25 ÷ 12).',
+            how: pt
+              ? 'Sua mensalidade dividida por dia (mensalidade × dias do período ÷ 30,44), somada para cada plano cadastrado. "Rendeu N×" = custo a preço de API desses mesmos dias ÷ custo do plano.'
+              : 'Your monthly fee split per day (fee × days in the period ÷ 30.44), added up for each registered plan. "Paid off N×" = the API-price cost of those same days ÷ the plan cost.',
+            example: pt
+              ? 'R$ 500/mês em 126 dias = 500 × 126 ÷ 30,44 = R$ 2.069,65'
+              : '$100/mo over 126 days = 100 × 126 ÷ 30.44 = $413.93',
             note: pt
-              ? 'POR QUE TEM CENTAVOS: o rateio é por DIA, não por mês de calendário. 126 dias não são 4 meses redondos, são 4,139 meses — e essa é a única leitura que sobrevive a um filtro arbitrário: "meio mês" não significa nada para 10 dias soltos no meio de maio.\n\n'
-                + 'POR QUE VOCÊ CADASTRA PERÍODOS: nenhum arquivo em nenhuma máquina registra qual plano estava valendo quando. Por isso a cobrança é uma LINHA DO TEMPO: cada período é rateado com o próprio preço, então uma janela que atravessa uma troca de plano soma as duas partes corretamente em vez de aplicar o preço de hoje ao passado inteiro.\n\n'
-                + 'DIAS SEM PLANO SAEM DOS DOIS LADOS — do custo do plano e do valor de API — senão o múltiplo compararia períodos diferentes. O rodapé do card diz quantos dias foram realmente medidos, que pode ser menos que o filtro.\n\n'
-                + 'ESTE NÚMERO É O C, LIDO DIRETO — não é o total da tela reescalado. Por isso ele pode ser menor que os cards ao lado: eles contam todos os harnesses, e o C cobre só os que têm plano cadastrado. Quando os dois escopos diferem, o rodapé nomeia o que está coberto ("só Claude Code").\n\n'
-                + 'POR LINHA (modelo, repositório, agente) o valor é RATEIO, não medição: ninguém consegue dizer que fatia de uma mensalidade fixa um modelo "usou". Dentro de um mesmo harness é um reescalonamento linear, então a ordem e as proporções se mantêm exatas.\n\n'
-                + 'A mensalidade é a que você digitou; BRL converte pela cotação de /api/rates. Cache não reduz assinatura — ele estende seu limite de uso —, por isso o painel de cache continua em base API.'
-              : 'WHY IT HAS CENTS: proration is by DAY, not by calendar month. 126 days is not 4 round months, it is 4.139 months — and that is the only reading that survives an arbitrary filter: "half a month" means nothing for 10 loose days in the middle of May.\n\n'
-                + 'WHY YOU REGISTER PERIODS: no file on any machine records which plan was in force when. That is why billing is a TIMELINE: each period is prorated at its own price, so a window spanning a plan change adds both parts correctly instead of applying today\'s price to the whole past.\n\n'
-                + 'DAYS WITH NO REGISTERED PLAN LEAVE BOTH SIDES — the plan cost and the API value — otherwise the multiple would compare different periods. The card\'s subtitle names how many days were actually measured, which can be fewer than your filter.\n\n'
-                + 'THIS FIGURE IS C, READ DIRECTLY — not the page total rescaled. So it can be smaller than the cards beside it: those count every harness, while C covers only the ones with a registered plan. When the two scopes differ, the subtitle names what is covered ("Claude Code only").\n\n'
-                + 'PER ROW (model, repository, agent) the figure is an ALLOCATION, not a measurement: nobody can say what share of a flat monthly fee a given model "used". Within one harness it is a linear rescale, so rankings and proportions survive exactly.\n\n'
-                + 'The monthly amount is the one you typed; BRL is converted at the /api/rates figure. Cache does not reduce a subscription — it extends your rate limit — which is why the cache panel stays in API basis.',
+              ? 'Dias sem plano cadastrado ficam fora dos dois lados da conta. O valor cobre só os assistentes com plano — o rodapé diz quais. Por linha (modelo, repositório) é rateio, não medição.'
+              : 'Days with no registered plan are left out of both sides. It only covers the assistants that have a plan — the footer says which. Per row (model, repository) it\'s an allocation, not a measurement.',
           }
         : {
             label: pt ? 'Custo estimado' : 'Estimated cost',
-            source: twoPaths(
-              '~/.claude/stats-cache.json → modelUsage[model].{inputTokens, outputTokens, cacheRead, cacheWrite}',
-              pt ? 'tokens de cada sessão × preço do modelo dela' : "each session's tokens × its model's price"),
-            formula: pt
-              ? 'Σ modelo [(input/1M × p.in) + (output/1M × p.out)\n  + (cacheRead/1M × p.cR) + (cacheWrite/1M × p.cW)]\n\nUma sessão sem modelo conhecido usa a taxa média ponderada pelo mix de modelos do período.'
-              : 'Σ model [(input/1M × p.in) + (output/1M × p.out)\n  + (cacheRead/1M × p.cR) + (cacheWrite/1M × p.cW)]\n\nA session with no known model uses the average rate weighted by the period\'s model mix.',
+            how: pt
+              ? 'Para cada modelo, os tokens do período × o preço de API daquele modelo, somando os quatro tipos com preços diferentes (entrada, saída, leitura de cache, escrita de cache).'
+              : "For each model, the period's tokens × that model's API price, adding the four kinds that are priced differently (input, output, cache read, cache write).",
+            example: pt
+              ? '1 M de entrada a US$ 3 + 200 mil de saída a US$ 15 = US$ 6'
+              : '1M input at $3 + 200k output at $15 = $6',
             note: pt
-              ? 'Preços vêm de três fontes, nesta ordem de confiança: páginas oficiais dos fornecedores, a base comunitária LiteLLM e a tabela embutida no app. Como os harnesses usam vários fornecedores (Anthropic, OpenAI, Google), os preços não são só da Anthropic. Veja Configurações → Preços para a tarifa e a origem de cada modelo que esta máquina realmente usou. É estimativa de preço de API — não é sua fatura nem sua assinatura. Cadastrou seu plano? O lápis de cada conta em Uso → Contas transforma isto no custo real.'
-              : 'Prices come from three sources, in this order of trust: the vendors\' official pages, the LiteLLM community dataset and the table built into the app. Because harnesses use several vendors (Anthropic, OpenAI, Google), prices are not Anthropic-only. See Settings → Pricing for the rate and origin of every model this machine actually used. This is an API-price estimate — not your invoice or your subscription. Registered your plan? Each account’s pencil in Usage → Accounts turns this into your real cost.',
+              ? 'É o que esse uso custaria pagando por token — não é a sua fatura. Cadastre seu plano em Uso › Contas para ver o custo real. A tarifa de cada modelo está em Ajustes › Preços.'
+              : "It's what this usage would cost paying per token — not your invoice. Register your plan in Usage › Accounts to see your real cost. Each model's rate is in Settings › Pricing.",
           },
       {
-        label: pt ? 'Commits' : 'Commits',
-        source: scoped
-          ? (pt ? 'git log --numstat no repositório do projeto' : 'git log --numstat in the project repository')
-          : (pt ? 'transcrições → comandos git commit/push nas chamadas Bash' : 'transcripts → git commit/push commands in Bash tool calls'),
-        formula: scoped
-          ? (pt ? 'Σ commits do projeto (git log --numstat)\nΣ git_pushes das sessões (via Bash)' : 'Σ project commits (git log --numstat)\nΣ git_pushes from sessions (via Bash)')
-          : (pt ? 'Σ git_commits das sessões no período\nΣ git_pushes das sessões no período' : 'Σ git_commits for sessions in the period\nΣ git_pushes for sessions in the period'),
-        note: scoped
-          ? (pt
-            ? 'Com projeto filtrado, lê git log --numstat direto do repositório — inclui commits feitos fora do assistente. Requer que o projeto seja um repositório git.'
-            : 'With a project filtered, reads git log --numstat straight from the repository — includes commits made outside the assistant. Requires the project to be a git repository.')
-          : (pt
-            ? 'Sem filtro de projeto, conta só commits e pushes que o assistente executou pela ferramenta Bash — commits feitos por você no terminal não aparecem. Filtre um projeto para ver o histórico completo do repositório.'
-            : 'Without a project filter, counts only commits and pushes the assistant ran through the Bash tool — commits you made in the terminal do not appear. Filter a project to see the repository\'s full history.'),
+        label: 'Commits',
+        how: pt
+          ? 'Sem projeto escolhido, conta os commits e pushes que o assistente fez nas conversas do período. Com um projeto escolhido, conta todos os commits do repositório no período — inclusive os que você fez fora do assistente.'
+          : 'With no project chosen, counts the commits and pushes the assistant made in the period\'s conversations. With a project chosen, counts every commit in the repository for the period — including ones you made outside the assistant.',
+        note: pt ? 'O projeto precisa ser um repositório git.' : 'The project must be a git repository.',
       },
       {
         label: pt ? 'Arquivos modificados' : 'Files modified',
-        source: pt
-          ? 'chamadas Edit/Write/MultiEdit das sessões, e git log --numstat quando o projeto é um repositório git'
-          : 'Edit/Write/MultiEdit calls in the sessions, plus git log --numstat when the project is a git repository',
-        formula: pt
-          ? 'ARQUIVOS = máx(arquivos distintos editados pelo assistente,\n  arquivos do git log --numstat)\nLINHAS = Σ lines_added | Σ lines_removed'
-          : 'FILES = max(distinct files the assistant edited,\n  files from git log --numstat)\nLINES = Σ lines_added | Σ lines_removed',
+        how: pt
+          ? 'Número de arquivos diferentes alterados no período — o maior entre os arquivos que o assistente editou e os que o histórico do repositório mostra como alterados. Linhas = soma das linhas adicionadas e removidas.'
+          : 'The number of distinct files changed in the period — the larger of the files the assistant edited and the files the repository history shows as changed. Lines = the sum of lines added and removed.',
         note: pt
-          ? 'O máximo entre as duas fontes é usado para capturar também arquivos editados fora de um repositório git. Arquivos binários ficam de fora (git numstat marca "-"). Harnesses que não registram diffs mostram N/A em vez de 0.'
-          : 'The max of the two sources is used so files edited outside a git repository are still counted. Binary files are excluded (git numstat writes "-"). Harnesses that record no diffs show N/A rather than 0.',
+          ? 'Arquivos binários não contam. Assistentes que não registram edições mostram N/A, nunca 0.'
+          : 'Binary files are not counted. Assistants that record no edits show N/A, never 0.',
       },
-      // ONE item, because there is now one card. It used to be two — input and output — which is
-      // exactly the pair that adds up to 0,34 % of the volume on a real machine, and the two
-      // cache counters that make up the rest had no card and no explanation anywhere on this page.
+      // ONE item, because there is one card (input + output alone is a tiny slice of the volume).
       {
         label: 'Tokens',
-        source: twoPaths(
-          '~/.claude/stats-cache.json → modelUsage[model].{input,output,cacheRead,cacheCreation}Tokens',
-          pt ? 'os quatro contadores de cada sessão' : "each session's four counters"),
-        formula: pt
-          ? 'Total = entrada + saída + leitura de cache + escrita de cache\n\n'
-            + 'Vem do MESMO recorte de uso por modelo de onde sai o custo,\n'
-            + 'então os tokens e o dinheiro ao lado descrevem sempre\n'
-            + 'as mesmas chamadas — sob qualquer filtro.'
-          : 'Total = input + output + cache read + cache write\n\n'
-            + 'Read from the SAME filtered model usage the cost is priced\n'
-            + 'from, so the tokens and the money beside them always describe\n'
-            + 'the same set of turns — under any filter.',
-        note: pt
-          ? 'São quatro preços diferentes, não um só: leitura de cache custa ~10× menos que entrada nova, '
-            + 'e escrita custa um prêmio. Numa máquina real a leitura de cache é ~96% do volume — por isso '
-            + `um total de bilhões de tokens convive com uma conta modesta. ${CLAUDE_ONLY}`
-            + `\n\n${tokenImpactExplained(lang)}`
-          : 'These are four different prices, not one: a cache read costs ~10× less than fresh input, '
-            + 'and a write pays a premium. On a real machine cache reads are ~96% of the volume — which is '
-            + `why a total in the billions sits next to a modest bill. ${CLAUDE_ONLY}`
+        how: pt
+          ? 'Total = entrada + saída + leitura de cache + escrita de cache, somados nas conversas do período. São as mesmas chamadas usadas no custo, então tokens e dinheiro sempre batem.'
+          : 'Total = input + output + cache read + cache write, added up over the period\'s conversations. They are the same calls the cost is priced from, so tokens and money always match.',
+        note: (pt
+          ? 'A leitura de cache costuma ser a maior parte do volume e custa cerca de 10× menos que entrada nova — por isso um total de bilhões pode vir com uma conta modesta.'
+          : 'Cache reads are usually most of the volume and cost about 10× less than fresh input — which is why a total in the billions can sit next to a modest bill.')
           + `\n\n${tokenImpactExplained(lang)}`,
       },
     ]
-  }, [filters.projects.length, filters.repos?.length, filters.models.length,
-    filters.tags?.length, filters.harnesses?.length, lang])
+  }, [costBasis, lang])
 
   // Errors are checked BEFORE the boot loader below: an error means the load settled (`complete()`
   // cleared `loading`), and it must win — otherwise a failed load would spin the loader forever.
@@ -2907,18 +2838,7 @@ export default function AppLayout() {
       : `The server is not answering (${offline.kind === 'unreachable' ? 'unreachable' : offline.detail}). Showing what was already loaded; it comes back by itself when the server answers.`)
     : null
   const backfillNote = offlineText ? (
-    <div role="status" aria-live="polite" style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-      <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', lineHeight: 1.4, display: 'flex', alignItems: 'center', gap: 8 }}>
-        <span>{offlineText}</span>
-        <button onClick={refetch} style={{
-                minHeight: isMobile ? 44 : 28, padding: '2px 12px',
-                background: 'var(--anthropic-orange-dim)', border: '1px solid var(--anthropic-orange)60', borderRadius: 8,
-                color: 'var(--anthropic-orange)', cursor: 'pointer', fontFamily: 'inherit', fontSize: '0.75rem', fontWeight: 600,
-        }}>
-          {lang === 'pt' ? 'Tentar de novo' : 'Try again'}
-        </button>
-      </div>
-    </div>
+    <OfflineStrip text={offlineText} lang={lang} isMobile={isMobile} onRetry={refetch} />
   ) : null
   const retryImportModal = <ConfirmModal
     open={retryImportOpen}
@@ -2941,7 +2861,7 @@ export default function AppLayout() {
     sessionsFilters, sessionsActiveOnly,
     setSessionsFilters: setListFilters, setSessionsActiveOnly: setListActiveOnly,
     availableProjects, availableHarnesses,
-    lang, theme, currency, setCurrency, textScale, setTextScale, brlRate,
+    lang, theme, currency, setCurrency, textScale, setTextScale, brlRate, brlSource, pricingSnapshot,
     billing, saveBilling, costBasis, setCostBasis, planBasis, billingReady, openBillingSetup,
     comparisons, saveComparisons,
     tags: tagsList, monthCommitment,
@@ -3021,6 +2941,7 @@ export default function AppLayout() {
             {headerSession.title}
           </span>
           {headerSession.actionable && <AwayChip id={headerSession.id} away={headerSession.away === true} pt={lang === 'pt'} />}
+          <DockerChip id={headerSession.id} lang={lang === 'pt' ? 'pt' : 'en'} />
           <EngineSurfaceButtons placement="session-header" sessionId={headerSession.id}
             sessionKind={isNayCwd(headerSession.cwd) ? 'nay' : 'session'} lang={lang === 'pt' ? 'pt' : 'en'} />
           {headerMuted && (
@@ -3324,11 +3245,7 @@ export default function AppLayout() {
         <span style={{ textTransform: 'uppercase', fontSize: '0.5938rem', fontWeight: 700, letterSpacing: 0.4, opacity: 0.75 }}>
           {lang === 'pt' ? 'No filtro' : 'In view'}
         </span>
-        <span><strong style={{ color: 'var(--text-secondary)', fontWeight: 700 }}>{derived.totalSessions.toLocaleString()}</strong> {lang === 'pt' ? (derived.totalSessions === 1 ? 'sessão' : 'sessões') : (derived.totalSessions === 1 ? 'session' : 'sessions')}</span>
-        <span style={{ opacity: 0.35 }}>·</span>
-        <span style={{ color: 'var(--anthropic-orange)', fontWeight: 600 }} title={headerCostTitle}>{headerCostText}</span>
-        <span style={{ opacity: 0.35 }}>·</span>
-        <span title={headerTokensTitle}><strong style={{ color: 'var(--text-secondary)', fontWeight: 700 }}>{fmt(headerTokens)}</strong> tok</span>
+        <HeaderTotals subset={headerSubset} lang={lang} sessions={derived.totalSessions} costText={headerCostText} costTitle={headerCostTitle} tokens={headerTokens} tokensTitle={headerTokensTitle} singular />
       </span>
       {sep}
       <span>{lang === 'pt' ? 'Atualizado em' : 'Updated'} <span style={{ color: 'var(--text-secondary)' }}>{fleetUpdated}</span></span>
@@ -3365,7 +3282,7 @@ export default function AppLayout() {
         flex: 1, minWidth: MIN_BAR_W, display: 'flex', justifyContent: 'center',
         paddingLeft: stripPad, boxSizing: 'border-box',
       }}>
-        <FiltersBar
+        {!isHome && <FiltersBar
           inline
           dateCompact={stripFit.date === 'compact'}
           activeFiltersIcon={stripFit.activeFilters === 'icon'}
@@ -3400,7 +3317,7 @@ export default function AppLayout() {
           lang={lang}
           tags={tagsList}
           onCreateTagFromFilters={createTagFromFilters}
-        />
+        />}
       </div>
 
       {/* Right column: the action cluster (alerts/live/refresh) on top, and the fleet
@@ -3458,7 +3375,7 @@ export default function AppLayout() {
       {/* Guarded by this row's own condition — see `dashboardTopBar`. */}
       {!location.pathname.startsWith('/settings') && (() => {
         // A host page the metric filters do not act on (lib/cloudSlot.ts) gets no totals tab. Never locally.
-        if (isPlainChrome) return null
+        if (isPlainChrome || isHome) return null
         return (
           // It hangs from the PAGE PANEL's top edge now, not from the strip: the panel sits
           // `OUTER_GAP` below the strip with a 1px border, and the tab starts right inside that
@@ -3919,7 +3836,7 @@ export default function AppLayout() {
             (a slim summary row) so it doesn't eat the viewport while scrolling;
             the harness chips sit on their own row above the date/projects/models
             controls. Desktop always shows the full bar. */}
-        {data && !isCustomPage && !isPlainChrome && !isDeliveryCalendarRoute && !inSessionsWorkspace && isMobile && (
+        {data && !isCustomPage && !isHome && !isPlainChrome && !isDeliveryCalendarRoute && !inSessionsWorkspace && isMobile && (
           <div style={{ borderTop: '1px solid var(--border)', width: '100%', boxSizing: 'border-box' }}>
             {/* Collapsed slim row — visible only when minimized; tap to expand. */}
             {filtersCollapsed && (
@@ -4008,11 +3925,7 @@ export default function AppLayout() {
                   color: 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums',
                 }}
               >
-                <span><strong style={{ color: 'var(--text-secondary)', fontWeight: 700 }}>{derived.totalSessions.toLocaleString()}</strong> {lang === 'pt' ? 'sessões' : 'sessions'}</span>
-                <span style={{ opacity: 0.35 }}>·</span>
-                <span style={{ color: 'var(--anthropic-orange)', fontWeight: 600 }} title={headerCostTitle}>{headerCostText}</span>
-                <span style={{ opacity: 0.35 }}>·</span>
-                <span title={headerTokensTitle}><strong style={{ color: 'var(--text-secondary)', fontWeight: 700 }}>{fmt(headerTokens)}</strong> tok</span>
+                <HeaderTotals subset={headerSubset} lang={lang} sessions={derived.totalSessions} costText={headerCostText} costTitle={headerCostTitle} tokens={headerTokens} tokensTitle={headerTokensTitle} />
                 <ChevronDown size={16} style={{ marginLeft: 'auto', opacity: 0.6, transform: fleetOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s' }} />
               </button>
               {fleetOpen && (() => {
@@ -4115,7 +4028,7 @@ export default function AppLayout() {
         <PageRouteFrame compact={inSessionsWorkspace || isMobile} scrollRef={pageScrollRef}
           maxWidth={pageMaxWidth(location.pathname)} footer={pageFooter}
           before={<>
-            {!inSessionsWorkspace && !isMobile && fleetOpen && dashboardTopBar && (
+            {!inSessionsWorkspace && !isHome && !isMobile && fleetOpen && dashboardTopBar && (
               <div style={{ display: 'flex', justifyContent: 'flex-end', minWidth: 0 }}>{fleetStrip}</div>
             )}
             {!inSessionsWorkspace && <CloudBanners lang={lang === 'pt' ? 'pt' : 'en'} />}
@@ -4192,7 +4105,7 @@ export default function AppLayout() {
           title={<><BarChart2 size={14} /> {lang === 'pt' ? 'Atividade ao longo do tempo' : 'Activity over time'}</>}
           onClose={() => setExpandedChart(null)}
         >
-          <ActivityChart data={derived.heatmapData} height={480} theme={theme} />
+          <ActivityChart data={derived.heatmapData} height={480} theme={theme} lang={lang === 'pt' ? 'pt' : 'en'} />
         </ChartModal>
       )}
       {expandedChart === 'heatmap' && (
@@ -4337,6 +4250,7 @@ export default function AppLayout() {
       <LivePipHost lang={lang === 'pt' ? 'pt' : 'en'} />
       <CheckinModalHost lang={lang === 'pt' ? 'pt' : 'en'} />
       <AwayDialogHost />
+      <DockerDialogHost lang={lang === 'pt' ? 'pt' : 'en'} pathname={location.pathname} />
       <EngineSurfaceHost />
       <BrowserDrawer lang={lang === 'pt' ? 'pt' : 'en'} />
       {/* NAVEGADOR S11: the floating browsers (A1/B1) belong to the app, so they follow the person across pages. */}

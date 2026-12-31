@@ -13,6 +13,8 @@ import { UsageChartsPanel, usageLimitsStatus } from './UsageChartsPanel'
 import { orderedBudgets, type Lang } from './usageView'
 import { useChatHarnesses } from '../../hooks/useChatHarnesses'
 import { warmUsageAccounts } from '../../lib/usageWarmup'
+import { useAccountCounts } from '../../lib/useAccountCounts'
+import { AssistantUpdateNotice, UsageAssistants, useAssistantActions } from './UsageAssistants'
 
 export default function UsageNowPage() {
   const { lang, data } = useOutletContext<AppContext>()
@@ -30,13 +32,18 @@ export function UsageNowContent({ lang, sessions = [], harnesses = [], accounts 
   useState(() => { if (accounts) warmUsageAccounts('open'); return 0 })
   const isMobile = useIsMobile()
   const { budgets, readings, now, limits, failure } = usePlanLimits()
-  const { harnesses: chatHarnesses, reload } = useChatHarnesses(true)
+  const { harnesses: chatHarnesses, loading: catalogLoading, reload } = useChatHarnesses(true)
+  const actions = useAssistantActions(reload)
+  const accountCounts = useAccountCounts(accounts)
   const rows = orderedBudgets(budgets)
   const apis = useApiUsage().items
   return <div style={{ minWidth: 0 }}>
     <PageHeader lang={lang} areaId="usage" pageId="now" isMobile={isMobile} status={usageHeadline(rows, now, lang) ?? undefined} />
-    <div style={{ marginBottom: 20 }}><UsageChartsPanel budgets={rows} readings={readings} status={usageLimitsStatus(limits, failure)} sessions={sessions} harnesses={harnesses} lang={lang} now={now} /></div>
-    {accounts && <BillingAccountsPanel catalog={chatHarnesses} onCatalogChanged={reload} />}
+    {accounts && <AssistantUpdateNotice lang={lang} catalog={chatHarnesses} actions={actions} />}
+    <div data-usage-charts style={{ marginBottom: 20 }}><UsageChartsPanel budgets={rows} readings={readings} status={usageLimitsStatus(limits, failure)} sessions={sessions} harnesses={harnesses} lang={lang} now={now} /></div>
+    {accounts && <UsageAssistants lang={lang} catalog={chatHarnesses} loading={catalogLoading} actions={actions} accountCounts={accountCounts} />}
+    {accounts && <BillingAccountsPanel catalog={chatHarnesses} />}
+    {accounts && actions.dialogs(lang === 'pt')}
     <ApiUsageSection items={apis} now={now} lang={lang} emptyNotice />
   </div>
 }

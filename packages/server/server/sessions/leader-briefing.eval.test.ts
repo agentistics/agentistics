@@ -66,8 +66,9 @@ describe('every harness leader gets the same mandatory items', () => {
     expect(missingLeaderItems(w).length).toBe(LEADER_RULE_ITEMS.length)
   })
 
-  test('the installed hand-offs skill (sessions started outside agentistics) carries them', () => {
+  test('the installed hand-offs skill points at the leader rules instead of repeating them (workers read it too)', () => {
     const body = briefingSkills().find(s => s.name === 'agentistics-sessions-hand-offs')!.body
-    expect(missingLeaderItems(body)).toEqual([])
+    expect(body).toContain('arrive with the leader role')
+    expect(missingLeaderItems(body).length).toBe(LEADER_RULE_ITEMS.length)
   })
 })

@@ -13,7 +13,7 @@ key), the machine's own record, metrics ingest (computed metrics only — never 
 | `src/index.ts` | typed mirror (constants, request/response types) for agentop's cloud client |
 | `src/json-schema.ts` | the dependency-free checker for the schema subset the spec uses |
 
-**Version 1.25.0** (copied byte for byte from the Cloud's `docs/specs/contract/`). Semver per surface: a new optional field or operation is MINOR; removing,
+**Version 1.28.0** (copied byte for byte from the Cloud's `docs/specs/contract/`). Semver per surface: a new optional field or operation is MINOR; removing,
 renaming or tightening anything is MAJOR; a MINOR is safe because clients ignore unknown response
 fields and the Cloud drops (and counts) unknown request fields. Never send content: a field named
 like content (`CONTENT_FIELDS`) makes the Cloud refuse the whole push.
@@ -26,6 +26,11 @@ and `node:crypto` (`@agentistics/contract/envelope/node`, the machine). Both are
 envelope sealed by the original node-only module. A browser without X25519 gets
 `X25519UnsupportedError` and the page shows `X25519_UNSUPPORTED_MESSAGE`. This is package source, not a
 locked contract file.
+
+**`src/runner-cert/` — the Nuvem's per-execution certificate, isomorphic** (1.26, tunnel 1.5.0). `verifyRunnerCert` checks a
+`runnerCert` (relayed in `presence`) against the person's Nuvem key the viewer PINNED, never one the certificate or the relay names:
+another person's, expired, longer than 24 h or with a wrong signature is refused, in the order of `RUNNER_CERT.refusals`. WebCrypto
+only (Ed25519 + SHA-256), so the same code runs in the viewer's browser and in Bun; held to `fixtures/v1/runner-cert.json`.
 
 `drafts/machine-audit-0.1.*` is the Cloud's machine-audit contract (06-machine-audit 0.1.0, `5a7650e`), copied byte
 for byte until it is merged into `openapi/machine-v1.yaml` with the server; it is not part of the lock.

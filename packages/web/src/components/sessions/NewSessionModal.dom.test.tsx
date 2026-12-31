@@ -19,6 +19,7 @@ let useFleetNewOptions: typeof import('../../hooks/useFleetNewOptions').useFleet
 const realFetch = globalThis.fetch
 let userPrefs: Record<string, unknown> = {}
 let runOnEnabled = false
+let nuvemOffered = false
 let cloudLinked = false
 let omitHarnesses = false
 let withMissing = false
@@ -56,6 +57,10 @@ beforeAll(async () => {
     if (url === '/api/cloud/status') return Response.json({ connected: cloudLinked, remote: false, computers: [
       { id: 'origin', name: 'This computer', thisMachine: true }, { id: 'target', name: 'Laptop', thisMachine: false },
     ] })
+    if (nuvemOffered && url === '/api/cloud/proxy/v1/runner/usage') return Response.json({ used: 0, limit: 2, perPerson: 2, mine: 0, accepting: true, limitReason: null })
+    if (nuvemOffered && url === '/api/cloud/proxy/v1/runner/sessions') return Response.json({ sessions: [] })
+    if (nuvemOffered && url === '/api/cloud/proxy/v1/vault/names') return Response.json({ keys: [{ id: 'vk_1', place: 'ws', name: 'Anthropic', ref: 'vault://anthropic', envKey: 'ANTHROPIC_API_KEY', kind: 'model-api' }] })
+    if (nuvemOffered && url === '/api/cloud/proxy/v1/me/runners') return Response.json({ runners: [{ machineId: 'nuvem', name: 'Nuvem', capacity: { slotsTotal: 2, slotsUsed: 0 }, cloud: { pool: 2, poolUsed: 0, perPerson: 2, mine: 0, queued: 0, accepting: true } }] })
     if (url === '/api/cloud/remote-sessions') return Response.json({ on: runOnEnabled })
     if (url === '/api/cloud/run-intents') return runOnRefusal ? Response.json({ ok: false, ...runOnRefusal }, { status: 409 }) : Response.json({ ok: true, link: 'https://cloud.example/app/rodar#i=00000000-0000-4000-8000-000000000000&k=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', sentence: 'Nothing was started here.' })
     if (url === '/api/user-prefs') {
@@ -91,6 +96,7 @@ afterAll(async () => {
 beforeEach(async () => {
   ;(await import('../../lib/cloudLaunch')).setCloudLaunchedForTests(true)
   runOnEnabled = false
+  nuvemOffered = false
   cloudLinked = false
   omitHarnesses = false
   withMissing = false
@@ -171,6 +177,37 @@ for (const lang of ['pt', 'en'] as const) test(`Run on uses shared wizard pieces
     expect(host.textContent).toContain('Nothing was started here.')
     expect(host.textContent).toContain(modeSentence)
     expect(find(lang === 'pt' ? 'Continuar na Cloud' : 'Continue in Cloud').disabled).toBe(true)
+  } finally { await act(async () => root.unmount()) }
+})
+
+for (const launched of [true, false]) test(`the Cloud computer exists only once launched (${launched})`, async () => {
+  ;(await import('../../lib/cloudLaunch')).setCloudLaunchedForTests(launched)
+  nuvemOffered = true
+  cloudLinked = true
+  runOnEnabled = true
+  const { root } = await open()
+  try {
+    const find = (label: string) => Array.from(document.body.querySelectorAll('button')).find(b => b.textContent?.trim() === label)
+    if (!launched) {
+      expect(find('Rodar em…')).toBeUndefined()
+      expect(document.body.textContent).not.toContain('Nuvem')
+      return
+    }
+    await act(async () => { find('Rodar em…')!.click() })
+    for (let i = 0; i < 3; i++) await settle()
+    await act(async () => { document.body.querySelector<HTMLButtonElement>('[data-cloud-computer]')!.click() })
+    expect(document.body.querySelector('[data-cloud-free]')?.textContent).toContain('2 de 2')
+    expect(document.body.querySelector('[data-harness="codex"]')).not.toBeNull()
+    expect(document.body.querySelector('[data-harness="copilot"]')).toBeNull()
+    // No model key chosen yet: nothing can run.
+    expect(find('Rodar na Nuvem')!.disabled).toBe(true)
+    await act(async () => { Array.from(document.body.querySelectorAll('button')).filter(b => b.textContent === 'Escolher')[1]!.click() })
+    await act(async () => { document.body.querySelector<HTMLButtonElement>('[role="checkbox"]')!.click() })
+    await act(async () => { find('Conceder e rodar')!.click() })
+    await settle()
+    // A key id is never sent as a grant: until a grant can be made, the screen says so and posts nothing.
+    expect(runOnPosts).toEqual([])
+    expect(document.body.textContent).toContain('ainda')
   } finally { await act(async () => root.unmount()) }
 })
 

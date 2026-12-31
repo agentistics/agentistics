@@ -727,8 +727,8 @@ export interface PriceEntry {
 export interface RatesCache {
   fetchedAt: number
   brlRate: number
-  pricing: Record<string, PriceEntry>
-  pricingSource: 'live' | 'fallback'
+  /** `fixed` = the fixed reference rate (the live call failed): say "câmbio fixo de referência", not "cotação atual". */
+  brlSource: 'live' | 'fixed'
 }
 
 export interface SessionIndex {
@@ -769,6 +769,8 @@ export interface HealthIssue {
   title: string
   description: string
   guide?: string
+  /** The same words in Portuguese, when the server wrote them; read through `localizeHealthIssue`. */
+  pt?: { title: string; description: string; guide?: string }
   auto_fixed?: boolean
 }
 
@@ -1410,10 +1412,8 @@ export function hasModelCost(usage: ModelUsage, modelId: string): boolean {
   return !isUnpricedModel(modelId)
 }
 
-/** Sum-friendly: an UNPRICED model contributes 0 (tokens are reported separately — see {@link unpricedTokens}). */
-export function calcCost(usage: ModelUsage, modelId: string): number {
-  if (usage.costSource !== undefined) return usage.costUSD
-  const price = getModelPrice(modelId)
+/** The four rates of a row, applied to a usage record (TTL split both-or-neither). The ONE place the arithmetic lives. */
+export function rateCost(usage: ModelUsage, price: ModelPrice): number {
   const hasTtlBreakdown = usage.cacheCreation1hInputTokens !== undefined
     && usage.cacheCreation5mInputTokens !== undefined
   const cacheWriteCost = hasTtlBreakdown
@@ -1426,6 +1426,12 @@ export function calcCost(usage: ModelUsage, modelId: string): number {
     (usage.cacheReadInputTokens / 1_000_000) * price.cacheRead +
     cacheWriteCost
   )
+}
+
+/** Sum-friendly: an UNPRICED model contributes 0 (tokens are reported separately — see {@link unpricedTokens}). */
+export function calcCost(usage: ModelUsage, modelId: string): number {
+  if (usage.costSource !== undefined) return usage.costUSD
+  return rateCost(usage, getModelPrice(modelId))
 }
 
 export function formatModel(modelId: string): string {

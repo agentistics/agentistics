@@ -155,21 +155,23 @@ export function resolveEnvChoice(
 
 export type EnvUseError = 'bad_backend' | 'bad_scope' | 'target_required'
 
-/** The pure write: returns the next prefs (never mutates), or the reason it refused. */
+/** The pure write: returns the next prefs (never mutates), or the reason it refused. `inherit` forgets the choice at that scope. */
 export function applyEnvChoice(
   prefs: EnvBackendPrefs | undefined,
   req: { scope?: unknown; backend: unknown; target?: unknown },
 ): { ok: true; prefs: EnvBackendPrefs } | { ok: false; error: EnvUseError } {
   const backend = req.backend
-  if (backend !== 'docker' && backend !== 'namespace') return { ok: false, error: 'bad_backend' }
+  if (backend !== 'docker' && backend !== 'namespace' && backend !== 'inherit') return { ok: false, error: 'bad_backend' }
   const scope = req.scope ?? 'all'
   if (scope !== 'session' && scope !== 'project' && scope !== 'all') return { ok: false, error: 'bad_scope' }
   const next: EnvBackendPrefs = { ...(prefs?.all ? { all: prefs.all } : {}), ...(prefs?.projects ? { projects: { ...prefs.projects } } : {}), ...(prefs?.sessions ? { sessions: { ...prefs.sessions } } : {}) }
-  if (scope === 'all') { next.all = backend; return { ok: true, prefs: next } }
+  if (scope === 'all') { if (backend === 'inherit') delete next.all; else next.all = backend; return { ok: true, prefs: next } }
   const target = typeof req.target === 'string' ? req.target.trim() : ''
   if (!target) return { ok: false, error: 'target_required' }
   const key = scope === 'session' ? 'sessions' : 'projects'
-  next[key] = { ...(next[key] ?? {}), [target]: backend }
+  const map = next[key] ?? {}
+  if (backend === 'inherit') delete map[target]; else map[target] = backend
+  if (Object.keys(map).length) next[key] = map; else delete next[key]
   return { ok: true, prefs: next }
 }
 

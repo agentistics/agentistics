@@ -14,7 +14,7 @@ import { nayTitle, planNayFiling, planNayPlacement, nayPlacementRows as corePlac
 import { sessionRunning } from '@agentistics/tui/control/session-dimensions'
 import type { ControlSession } from '@agentistics/tui/control/session-fleet'
 import type { CliLang } from '../cli-lang'
-import { NAY_CHAT_DIR } from '../chat-tty'
+import { NAY_CHAT_DIR } from '../nay-chat'
 import { readPreferences, updatePreferences } from '../preferences'
 import { runFleetSpawn, type FleetSpawnResponse } from './fleet-web'
 import { readRegistry } from './registry'
@@ -50,6 +50,8 @@ export async function startNaySession(
   req: NayLaunchRequest = {},
   /** PLAN.ACCOUNTS D3: the server's verdict on the request's session proof (`markCallerVerified`). */
   caller: { callerVerified?: boolean; localShell?: boolean } = {},
+  /** What the person already typed (the Home screen's question): the conversation's first message. */
+  prompt?: string,
 ): Promise<FleetSpawnResponse & { launch?: NayLaunch }> {
   const persona = deps.persona ? await deps.persona() : { responder: 'analytics' as const, cwd: NAY_CHAT_DIR, label: 'Nay', mcpEnabled: true }
   if (persona.responder === 'analytics') await deps.ensureDir()
@@ -60,6 +62,7 @@ export async function startNaySession(
     cwd: persona.cwd, label: persona.responder === 'analytics' ? label(deps.now(), lang) : persona.label, ...launch,
     ...(persona.responder === 'own-agent' ? { mcp: persona.mcpEnabled } : {}),
     ...(caller.callerVerified === true ? { callerVerified: true } : {}),
+    ...(prompt?.trim() ? { prompt: prompt.trim() } : {}),
   }, { localShell: caller.localShell })
   if (!out.ok || !out.id) return out
   // Filing is a convenience on top of a session that already exists: a failed write must not turn a
@@ -77,7 +80,7 @@ export function defaultNayDeps(port: number): NaySpawnDeps {
   return {
     ensureDir: async () => {
       if (existsSync(join(NAY_CHAT_DIR, 'CLAUDE.md'))) return
-      const { ensureNayChat } = await import('../chat-tty')
+      const { ensureNayChat } = await import('../nay-chat')
       await ensureNayChat(port)
     },
     spawn: runFleetSpawn,

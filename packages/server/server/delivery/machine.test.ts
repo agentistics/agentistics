@@ -34,7 +34,8 @@ const inputFor: Record<string, TransitionInput> = {
 }
 
 describe('every valid transition', () => {
-  for (const key of Object.keys(EDGES)) {
+  // The board-adoption edge needs a board fact only the host states: it has its own tests in board-sync.test.ts.
+  for (const key of Object.keys(EDGES).filter(k => !EDGES[k]!.adoptionOnly)) {
     test(key, () => {
       const [from, to] = key.split('>') as [Phase, Phase]
       const plan = planTransition(sitting(from), to, inputFor[key] ?? {}, ctx())

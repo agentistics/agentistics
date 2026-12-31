@@ -1,4 +1,29 @@
 {
+  "web/src/components/CloudSlotParts.tsx": ["raw-writer-helper"],
+  "web/src/components/cloud/launchGated.tsx": ["raw-writer-helper"],
+  "web/src/components/cloudRunner/AsideSlots.tsx": ["raw-writer-helper"],
+  "web/src/components/cloudRunner/SendToCloud.tsx": ["raw-writer-helper"],
+  "web/src/pages/CloudSessionsPage.tsx": ["raw-writer-helper"],
+  "server/server/remote-runner/checkpoint-io.ts": ["raw-writer-helper"],
+  "server/server/remote-runner/cloud-http.ts": ["raw-writer-helper"],
+  "server/server/remote-runner/connect-relay.ts": ["raw-writer-helper"],
+  "server/server/remote-runner/declared-mcp.ts": ["raw-writer-helper"],
+  "server/server/remote-runner/git.ts": ["raw-writer-helper"],
+  "server/server/remote-runner/harness-files.ts": ["raw-writer-helper"],
+  "server/server/remote-runner/hub-net.ts": ["raw-writer-helper"],
+  "server/server/remote-runner/main.ts": ["raw-writer-helper"],
+  "server/server/remote-runner/resume.ts": ["raw-writer-helper"],
+  "server/server/remote-runner/runner.ts": ["raw-writer-helper"],
+  "server/server/docker-env/ledger.ts": ["raw-writer-helper"],
+  "server/server/env-lifecycle/session.ts": ["raw-writer-helper"],
+  "server/server/env-lifecycle/store.ts": ["raw-writer-helper"],
+  "server/server/env-lifecycle/runs.ts": ["raw-writer-helper"],
+  "server/server/docker-env/session-clean.ts": ["raw-writer-helper"],
+  "server/server/pricing-sources.ts": ["raw-writer-helper"],
+  "server/server/rates.ts": ["raw-writer-helper"],
+  "vault/src/checkpoint/checkpoint.ts": ["raw-writer-helper"],
+  "vault/src/checkpoint/index.ts": ["raw-writer-helper"],
+  "vault/src/checkpoint/vectors.ts": ["raw-writer-helper"],
   "server/server/resources/rebuild-pressure.ts": ["raw-writer-helper"],
   "server/server/sessions/prompt-outbox.ts": ["raw-writer-helper"],
   "web/src/hooks/useComposerDelivery.ts": ["raw-writer-helper"],
@@ -179,7 +204,10 @@
   "server/server/chat-drivers/types.ts": [
     "raw-writer-helper"
   ],
-  "server/server/chat-tty.ts": [
+  "server/server/chat-harnesses.ts": [
+    "raw-writer-helper"
+  ],
+  "server/server/nay-chat.ts": [
     "raw-writer-helper"
   ],
   "server/server/checkin.ts": [
@@ -2565,6 +2593,12 @@
     "raw-writer-helper"
   ],
   "server/server/mcp-harness.ts": [
+    "raw-writer-helper"
+  ],
+  "server/server/env-lifecycle/unread.ts": [
+    "raw-writer-helper"
+  ],
+  "server/server/env-lifecycle/worktree-mark.ts": [
     "raw-writer-helper"
   ]
 }
