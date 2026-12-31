@@ -7,9 +7,8 @@
 export const TRANSCRIPT_TAIL_BYTES = 4 * 1024 * 1024
 
 /** The last `max` bytes of a file (the first, partial line is skipped by the reader); `null` when it cannot be read. */
-export async function readTail(path: string, max = TRANSCRIPT_TAIL_BYTES): Promise<string | null> {
+export async function tailOf(file: Blob & { exists(): Promise<boolean> }, max = TRANSCRIPT_TAIL_BYTES): Promise<string | null> {
   try {
-    const file = Bun.file(path)
     if (!await file.exists()) return null
     return await file.slice(Math.max(0, file.size - max)).text()
   } catch { return null }

@@ -72,9 +72,9 @@ import { startRelay, type Relay } from './relay'
 import { resumeThroughFleet } from './resume'
 import { runRemote, type FleetView, type RunnerConfig, type RunnerExit, type RunnerPorts } from './runner'
 import { createOomWatch, OOM_EXIT_CODE, readOomKills } from './oom'
-import { readTail } from './transcript-tail'
+import { tailOf } from './transcript-tail'
 import { lastRequest } from './turn-prompt'
-export { readTail, TRANSCRIPT_TAIL_BYTES } from './transcript-tail'
+export { TRANSCRIPT_TAIL_BYTES } from './transcript-tail'
 import type { RemoteMode } from './mode'
 
 export interface MainEnv {
@@ -209,8 +209,9 @@ export async function runCloudRunner(argv: readonly string[], processEnv: Record
   const local = singleProjectApi(loopbackApi(localBase), { projectId, path: workDir })
   for (let i = 0; i < 100; i++) { try { if ((await fetch(`${localBase}/api/health`)).ok) break } catch { /* not yet */ } await sleep(300) }
 
-  const kms = cloudKms({ fetch: hub.fetch, hubUrl: env.hubUrl, workspaceId: env.workspaceId, executionId: env.executionId, session })
-  const transport = cloudTransport({ fetch: hub.fetch, hubUrl: env.hubUrl, workspaceId: env.workspaceId, executionId: env.executionId, session })
+  const stop = stopSignals()
+  const kms = cloudKms({ fetch: hub.fetch, hubUrl: env.hubUrl, workspaceId: env.workspaceId, executionId: env.executionId, session, stop })
+  const transport = cloudTransport({ fetch: hub.fetch, hubUrl: env.hubUrl, workspaceId: env.workspaceId, executionId: env.executionId, session, stop })
   let conversationId: string | null = null
   let baseCommit = ''
   const files = harnessFilesFor(env.harness, env.home, workDir)
@@ -225,18 +226,13 @@ export async function runCloudRunner(argv: readonly string[], processEnv: Record
   let prev: { at: number; procs: ProcInfo[] } | null = null
   let roles = DEFAULT_ROLES
   let mcpAt = 0
-  let stopped = false
-  let signalled = false
-  let toldToStop = () => {}
-  const stopSignal = new Promise<void>(r => { toldToStop = r })
-  for (const sig of ['SIGTERM', 'SIGINT'] as const) process.on(sig, () => { stopped = true; signalled = true; toldToStop() })
 
   const viewers = new ViewerStore(memoryStore())
   let tunnel: TunnelClient | null = null
   const prompt = env.promptFile ? readFileSync(env.promptFile, 'utf8') : undefined
 
   const ports: RunnerPorts = {
-    now: Date.now, sleep, alive: () => !stopped, signalled: () => signalled, untilSignal: () => stopSignal, log,
+    now: Date.now, sleep, alive: () => !stop.asked(), signalled: stop.asked, untilSignal: stop.signal, log,
     ...(relay ? { lastModelCallAt: () => lastModelCall } : {}),
     async prepareWorkspace(resume) {
       // A resume takes its branch from the manifest: `--branch` of one deleted on the remote would fail the clone for good.
@@ -333,11 +329,23 @@ export function fleetViewOf(body: string, harness: string): FleetView | null {
   return { sessionId: row.id, state: row.state, conversationId: row.conversationId ?? null, ...(mode ? { mode } : {}), ...(o.polledAtMs ? { polledAtMs: o.polledAtMs } : {}) }
 }
 
+/** SIGTERM/SIGINT as the runner reads them: whether one arrived, and a promise of the first. */
+export function stopSignals(on: (sig: 'SIGTERM' | 'SIGINT', f: () => void) => unknown = (s, f) => process.on(s, f)): { asked(): boolean; signal(): Promise<void> } {
+  let asked = false
+  let told = () => {}
+  const first = new Promise<void>(r => { told = r })
+  for (const sig of ['SIGTERM', 'SIGINT'] as const) on(sig, () => { asked = true; told() })
+  return { asked: () => asked, signal: () => first }
+}
+
 /** The tunnel's 401: dial again with its own backoff. The runner cannot pair, and the heartbeat is what ends the run. */
 export const retryUnauthorized = async (): Promise<boolean> => true
 
 /** The one refusal the hub acts on by its own code: there is nothing to resume from, so it must not spend the second attempt. */
 export const BASE_GONE_EXIT_CODE = 87
+
+/** The file is opened here: the module that cuts its end holds no door of its own. */
+export const readTail = (path: string, max?: number): Promise<string | null> => tailOf(Bun.file(path), max)
 
 export function exitCode(exit: RunnerExit): number {
   if (exit.kind === 'oom') return OOM_EXIT_CODE

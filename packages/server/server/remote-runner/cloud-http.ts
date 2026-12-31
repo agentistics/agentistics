@@ -27,7 +27,7 @@ export const OPEN_TURN_TIMEOUT_MS = 10_000
 
 export interface OpenTurnPut { afterSeq: number; at: string; prompt: string | null; mode?: string }
 export interface OpenTurnGet { afterSeq: number; at: string; redo: boolean; prompt?: string }
-interface Base { hubUrl: string; workspaceId: string; executionId: string; session: Session; fetch?: typeof fetch; now?: () => number; sleep?: (ms: number) => Promise<void> }
+interface Base { hubUrl: string; workspaceId: string; executionId: string; session: Session; fetch?: typeof fetch; now?: () => number; sleep?: (ms: number) => Promise<void>; stop?: { asked(): boolean; signal(): Promise<void> } }
 /** A 401 this soon after the identity was issued is the hub not knowing it yet, not a credential that is gone. */
 export const FRESH_IDENTITY_MS = 60_000
 /** The waits before the same request is sent again, with the same token: never a renewal, never a new pairing. */
@@ -86,8 +86,9 @@ async function call(b: Base, method: string, path: string, init: { json?: unknow
   const answer = await f(`${b.hubUrl.replace(/\/+$/, '')}${path}`, { method, headers, ...(init.timeoutMs ? { signal: AbortSignal.timeout(init.timeoutMs) } : {}), ...(init.json !== undefined ? { body: JSON.stringify(init.json) } : init.body ? { body: init.body, duplex: 'half' } : {}) } as RequestInit)
     // A streamed upload is spent: its caller takes the whole checkpoint again.
     const wait = UNAUTHORIZED_WAITS_MS[n]
-    if (answer.status !== 401 || init.body || wait === undefined || !freshIdentity(b)) return answer
-    await sleep(wait)
+    if (answer.status !== 401 || init.body || wait === undefined || !freshIdentity(b) || b.stop?.asked()) return answer
+    // The stop signal cuts the wait short: what is left of the grace is the upload's.
+    await (b.stop ? Promise.race([sleep(wait), b.stop.signal()]) : sleep(wait))
   }
 }
 

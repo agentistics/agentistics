@@ -7,7 +7,7 @@ import { TunnelClient, type SocketLike } from '../cloud/tunnel/client'
 import { __setFleetHostForTest, readFleet } from '../sessions/fleet-web'
 import { cloudTransport, CloudError, FRESH_IDENTITY_MS } from './cloud-http'
 import { createCloudSession, generateRunnerKeys, LeaseEndedError, type ExchangeOutcome } from './lease'
-import { fleetViewOf, retryUnauthorized } from './main'
+import { fleetViewOf, retryUnauthorized, stopSignals } from './main'
 import { ACK_AFTER_STOP_MS, runRemote, type RunnerConfig, type RunnerPorts } from './runner'
 
 const S = 1000
@@ -198,10 +198,126 @@ describe('401 just after the identity was issued', () => {
       backoff: (n: number) => { delays.push(n); return 1 }, setTimer: (f: () => void, ms: number) => setTimeout(f, Math.min(ms, 5)), clearTimer: (t: unknown) => clearTimeout(t as ReturnType<typeof setTimeout>),
     } as never)
     client.start()
-    await new Promise(r => setTimeout(r, 20))
-    sockets[0]!.onclose?.(1006, '')
-    await new Promise(r => setTimeout(r, 50))
+    for (let i = 0; i < 3; i++) {
+      await new Promise(r => setTimeout(r, 30))
+      sockets[i]!.onclose?.(1006, '')
+    }
+    await new Promise(r => setTimeout(r, 30))
     client.stop()
-    expect(sockets.length).toBeGreaterThan(1)
+    expect(sockets.length).toBeGreaterThan(3)
+    // Each refusal waits for the next step of the client's own backoff.
+    expect(delays.slice(0, 3)).toEqual([0, 1, 2])
+  })
+})
+
+describe('the stop signal', () => {
+  test('both signals are heard, and the promise settles at the first', async () => {
+    const heard: Record<string, () => void> = {}
+    const s = stopSignals((sig, f) => { heard[sig] = f })
+    expect(Object.keys(heard).sort()).toEqual(['SIGINT', 'SIGTERM'])
+    expect(s.asked()).toBe(false)
+    let settled = false
+    void s.signal().then(() => { settled = true })
+    heard.SIGTERM!()
+    await Promise.resolve()
+    expect([s.asked(), settled]).toEqual([true, true])
+  })
+})
+
+describe('what the stop must not lose', () => {
+  const lost = (f: ReturnType<typeof fake>) => {
+    f.p.openTurn = { put: async () => {}, get: async () => { f.ev.push('claim'); return { afterSeq: 2, at: '', redo: true, prompt: 'lost' } } }
+    f.p.sendPrompt = async () => { f.ev.push('send'); return true }
+    return f
+  }
+  test('a stop while the conversation reopens takes no redo and commits nothing', async () => {
+    const f = lost(fake())
+    let dead = false
+    f.p.alive = () => !dead; f.p.signalled = () => dead
+    f.p.resumeSession = async () => { dead = true; return { ok: true, sessionId: 's' } }
+    expect(await runRemote(cfg, f.p)).toEqual({ kind: 'stopped' })
+    expect(only(f.ev, /^(claim|send|ckpt)/)).toEqual([])
+  })
+  test('a stop with the request claimed and not typed commits nothing', async () => {
+    // The harness is ready only after the signal: the stop could checkpoint, and must not.
+    const f = lost(fake({ state: t => (t < 12 * S ? 'working' : 'waiting'), stopAt: 12 * S, stamp: t => t }))
+    expect(await runRemote(cfg, f.p)).toEqual({ kind: 'stopped' })
+    expect(only(f.ev, /^(claim|send|ckpt)/)).toEqual(['claim'])
+  })
+  test('`suspending` before the restore leaves the redo unclaimed', async () => {
+    const f = lost(fake({ suspendingAt: 0 }))
+    await runRemote(cfg, f.p)
+    expect(only(f.ev, /^(claim|send)/)).toEqual([])
+  })
+  test('a lease that ends during the restore opens nothing', async () => {
+    const f = lost(fake())
+    let n = 0
+    f.p.heartbeat = async () => (++n === 2 ? 'lease_over' : 'ok')
+    const restore = f.p.prepareWorkspace
+    f.p.prepareWorkspace = async r => { await new Promise(res => setTimeout(res, 40)); return restore(r) }
+    f.p.resumeSession = async () => { f.ev.push('reopen'); return { ok: true, sessionId: 's' } }
+    expect(await runRemote({ ...cfg, heartbeatMs: 5 }, f.p)).toEqual({ kind: 'lease_over' })
+    expect(f.ev).not.toContain('reopen')
+  })
+  test('a commit that is not final is never taken for done at the signal', async () => {
+    const f = fake({ stopAt: 10 * S, stamp: t => t })
+    f.p.untilSignal = () => Promise.resolve()
+    f.p.committed = async () => { await new Promise(r => setTimeout(r, 40)); throw new CloudError(503, 'kms_unavailable', 'checkpoint.committed') }
+    expect(await runRemote({ ...cfg, ackAfterStopMs: 5 }, f.p)).toEqual({ kind: 'stopped' })
+  })
+})
+
+describe('a wait is cut short by the stop signal', () => {
+  /** A sleep that only the signal ends, for the wait under test. */
+  const signal = () => { let stop = () => {}; const s = new Promise<void>(r => { stop = r }); return { s, stop: () => stop() } }
+  test('the sleep of the tick', async () => {
+    const f = fake({ stamp: t => t })
+    const sig = signal()
+    let dead = false
+    f.p.alive = () => !dead; f.p.signalled = () => dead; f.p.untilSignal = () => sig.s
+    const sleep = f.p.sleep
+    f.p.sleep = async ms => { if (ms === 5 * S && !dead) await new Promise<never>(() => {}); return sleep(ms) }
+    setTimeout(() => { dead = true; sig.stop() }, 10)
+    expect(await runRemote(cfg, f.p)).toMatchObject({ kind: 'stopped', seq: 3 })
+  })
+  test('the wait on two pending uploads: the stop takes over', async () => {
+    const f = fake({ state: t => (t < 10 * S ? 'working' : 'waiting'), stopAt: 600 * S, stamp: t => t })
+    const sig = signal()
+    let dead = false, full = true
+    f.p.alive = () => !dead; f.p.signalled = () => dead; f.p.untilSignal = () => sig.s
+    const sleep = f.p.sleep
+    f.p.sleep = async ms => { if (ms === 2 * S) { setTimeout(() => { dead = true; full = false; sig.stop() }, 5); await new Promise<never>(() => {}) } return sleep(ms) }
+    const take = f.p.checkpoint
+    f.p.checkpoint = async (seq, lostProcesses) => { const r = await take(seq, lostProcesses); if (full) throw new CloudError(429, 'too_many_pending_uploads', 'checkpoint upload'); return r }
+    expect(await runRemote(cfg, f.p)).toMatchObject({ kind: 'stopped', seq: 3 })
+    expect(only(f.ev, /^ckpt/)).toHaveLength(2)
+  })
+  test('a suspension cut by the signal does not sit out its backoff', async () => {
+    const f = fake({ suspendingAt: 0, stopAt: 600 * S, stamp: t => t })
+    const sig = signal()
+    let dead = false
+    const after: number[] = []
+    f.p.alive = () => !dead; f.p.signalled = () => dead; f.p.untilSignal = () => sig.s
+    const sleep = f.p.sleep
+    f.p.sleep = async ms => { if (dead) after.push(ms); if (ms === 2 * S) { dead = true; sig.stop() } return sleep(ms) }
+    f.p.checkpoint = async () => { throw new CloudError(429, 'too_many_pending_uploads', 'checkpoint upload') }
+    expect(await runRemote(cfg, f.p)).toEqual({ kind: 'stopped' })
+    expect(after.filter(ms => ms >= 10 * S)).toEqual([])
+  })
+  test('the wait after a 401, and none is started once told to stop', async () => {
+    let asked = false
+    const sig = signal()
+    let calls = 0
+    const waits: number[] = []
+    const transport = cloudTransport({
+      hubUrl: 'https://hub.example', workspaceId: 'w', executionId: 'e', now: () => 0,
+      session: { issuedAt: () => 0, signedHeaders: async () => ({}) } as never,
+      sleep: async ms => { waits.push(ms); setTimeout(() => { asked = true; sig.stop() }, 5); await new Promise<never>(() => {}) },
+      stop: { asked: () => asked, signal: () => sig.s },
+      fetch: (async () => { calls++; return new Response('{}', { status: 401 }) }) as unknown as typeof fetch,
+    })
+    const err = await transport.putOpenTurn({ afterSeq: 0, at: '', prompt: null }).then(() => null, e => e as Error)
+    expect(err).toBeInstanceOf(CloudError)
+    expect([waits, calls]).toEqual([[1_000], 2])
   })
 })
