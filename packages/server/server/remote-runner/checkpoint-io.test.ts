@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from 'bun:test'
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { readdirSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { localCheckpointKms, CheckpointError } from '../../../vault/src/checkpoint/index'
@@ -74,6 +74,19 @@ describe('checkpoint of a workspace and its restoration', () => {
     const none = await takeCheckpoint(ports(a.dir, h, 'c'), { ...ID, seq: 3, baseCommit: a.base }, async (_s, s) => { stored = await collect(s) })
     expect(none.lost).toEqual([])
     expect((await restoreCheckpoint(ports(a.dir, tmp('hl3'), null), { ...ID, seq: 3 }, (async function* () { yield* stored })())).lost).toEqual([])
+  })
+
+  test('the history cursor rides with the checkpoint and is never written into the harness directory', async () => {
+    const a = await makeClone(); const h = tmp('hh'); writeFileSync(join(h, 'c.jsonl'), '{}\n')
+    const cursor = { epoch: 1, turns: 4, hash: 'ab' }
+    let stored: Uint8Array[] = []
+    for (const [seq, history, want] of [[2, cursor, cursor], [3, null, null]] as const) {
+      await takeCheckpoint(ports(a.dir, h, 'c'), { ...ID, seq, baseCommit: a.base, history }, async (_s, s) => { stored = await collect(s) })
+      const into = tmp('hh2')
+      const r = await restoreCheckpoint(ports(a.dir, into, null), { ...ID, seq }, (async function* () { yield* stored })())
+      expect(r.history).toEqual(want)
+      expect(readdirSync(into)).toEqual(['c.jsonl'])
+    }
   })
 
   test('a checkpoint for another session or sequence does not open', async () => {

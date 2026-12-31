@@ -29,7 +29,7 @@ import { readToCloud, type ToCloud } from './cloud/backup-mode'
 import type { CloudReply, WebLogin, WebLoginView } from './cloud/web-login'
 import { passwordInput, withVaultPassword } from './vault/password-context'
 import { uiReply } from './vault/ui-sentence'
-import { initiateRunIntent, RUN_INTENT_TEXT } from './cloud/run-intent'
+import { initiateCloudRunIntent, initiateRunIntent, RUN_INTENT_TEXT } from './cloud/run-intent'
 import { displayText } from './cloud/display-text'
 import { MODE_LADDER, type LadderMode } from './cloud/tunnel/remote-open'
 
@@ -338,6 +338,21 @@ export async function handleCloudRoute(req: Request, url: URL, env: CloudRouteEn
   if (path === '/api/cloud/run-intents' && req.method === 'POST') {
     if (!here) return send(REMOTE_ONLY(deps.lang()), 403)
     const b = await body()
+    if (b.target === 'cloud') {
+      const fields = ['target', 'harness', 'mode', 'repo', 'branch', 'model']
+      if (Object.keys(b).some(k => !fields.includes(k) || typeof b[k] !== 'string') || typeof b.harness !== 'string'
+        || (b.mode !== undefined && !(MODE_LADDER as readonly unknown[]).includes(b.mode))) return bad()
+      const text = RUN_INTENT_TEXT[deps.lang()]
+      const { target: _cloud, ...input } = b as Record<string, string>
+      try {
+        const result = await initiateCloudRunIntent(input as { harness: string; mode?: LadderMode; repo?: string; branch?: string; model?: string }, {
+          enabled: () => deps.remoteSessions?.get() ?? Promise.resolve(false), ask: deps.ask,
+        })
+        if (!result.ok) return send({ ok: false, code: result.code, sentence: text[result.code] }, 409)
+        const opened = await deps.openUrl(result.link).catch(() => false)
+        return send({ ok: true, link: result.link, opened, sentence: text.confirm })
+      } catch { return send({ ok: false, code: 'intent_failed', sentence: text.failed }, 502) }
+    }
     if (Object.keys(b).some(k => !['machine', 'harness', 'projectId', 'mode'].includes(k))
       || typeof b.machine !== 'string' || typeof b.harness !== 'string' || typeof b.projectId !== 'string'
       || (b.mode !== undefined && !(MODE_LADDER as readonly unknown[]).includes(b.mode))) return bad()

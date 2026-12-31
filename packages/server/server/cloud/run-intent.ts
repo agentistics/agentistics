@@ -29,6 +29,29 @@ export function validRunIntentBody(raw: unknown): raw is RunIntentBody {
     && typeof b.pc === 'string' && /^[A-Za-z0-9_-]{39,1024}$/.test(b.pc)
 }
 
+/**
+ * The Cloud form (`target: cloud`, contract 1.27): no `machineId`, and no `grantIds` from here — a grant of the runner is born in the
+ * browser, of the person's own hand and step-up, whatever a machine sends.
+ */
+export interface CloudRunIntentBody { intentId: string; target: 'cloud'; harness: string; mode?: LadderMode; pc: string; repo?: string; branch?: string; model?: string }
+/** The assistants the Cloud accepts in this form. */
+export const CLOUD_INTENT_HARNESSES: readonly string[] = ['claude', 'gemini', 'copilot']
+/** What stands for a machine id in the AAD of a Cloud intent's `pc` (the Cloud's `CLOUD_MACHINE_ID`). */
+export const CLOUD_INTENT_MACHINE = 'cloud'
+const CLOUD_TEXT = /^[^\u0000-\u001f]{1,512}$/
+
+export function validCloudRunIntentBody(raw: unknown): raw is CloudRunIntentBody {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false
+  const b = raw as Record<string, unknown>
+  const text = (v: unknown) => v === undefined || (typeof v === 'string' && CLOUD_TEXT.test(v))
+  return Object.keys(b).every(k => ['intentId', 'target', 'harness', 'mode', 'pc', 'repo', 'branch', 'model'].includes(k))
+    && b.target === 'cloud' && typeof b.intentId === 'string' && INTENT_UUID.test(b.intentId)
+    && typeof b.harness === 'string' && CLOUD_INTENT_HARNESSES.includes(b.harness)
+    && (b.mode === undefined || (MODE_LADDER as readonly unknown[]).includes(b.mode))
+    && typeof b.pc === 'string' && /^[A-Za-z0-9_-]{39,1024}$/.test(b.pc)
+    && text(b.repo) && text(b.branch) && text(b.model)
+}
+
 /** Wire encoding: base64url(12-byte nonce || ciphertext || 16-byte GCM tag). */
 function encryptRunProject(intentId: string, machineId: string, harness: string, projectId: string, key: Buffer, iv: Buffer): string {
   if (projectId.length > 128) throw new Error('project_too_long')
@@ -57,11 +80,36 @@ export function makeRunIntent(cloudUrl: string, machineId: string, harness: stri
   // The account directory does not advertise runner permission ceilings yet.
   const body: RunIntentBody = { intentId, machineId, harness, mode: clampMode(mode, 'ask').mode, pc }
   if (!validRunIntentBody(body)) throw new Error('invalid_intent')
+  return { body, link: intentLink(base, intentId, key) }
+}
+
+/** `/app/rodar#i=…&k=…`; the key leaves this process only inside the fragment. */
+function intentLink(base: string, intentId: string, key: Buffer): string {
   const link = new URL('/app/rodar', base)
   link.hash = new URLSearchParams({ i: intentId, k: key.toString('base64url') }).toString()
   key.fill(0)
   if (!isRunIntentLink(link.href)) throw new Error('invalid_intent')
-  return { body, link: link.toString() }
+  return link.toString()
+}
+
+export interface CloudRunInput { harness: string; mode?: LadderMode; repo?: string; branch?: string; model?: string }
+
+/** The intent the browser confirms for a Nuvem run that asks for Vault keys. `pc` names the repository (or just the Cloud). */
+export function makeCloudRunIntent(cloudUrl: string, input: CloudRunInput) {
+  const base = normalizeCloudUrl(cloudUrl)
+  if (!base || cloudUrl.includes('\0')) throw new Error('invalid_intent')
+  const intentId = randomUUID()
+  const key = randomBytes(32)
+  const subject = (input.repo ?? '').replace(/[^A-Za-z0-9_.:-]/g, '-').slice(0, 128) || CLOUD_INTENT_MACHINE
+  const pc = encryptRunProject(intentId, CLOUD_INTENT_MACHINE, input.harness, subject, key, randomBytes(12))
+  // The Cloud's ceiling is Accept edits; Bypass is never asked for.
+  const mode: LadderMode = input.mode === 'bypass' ? 'accept-edits' : input.mode ?? 'ask'
+  const body: CloudRunIntentBody = {
+    intentId, target: 'cloud', harness: input.harness, mode, pc,
+    ...(input.repo ? { repo: input.repo } : {}), ...(input.branch ? { branch: input.branch } : {}), ...(input.model ? { model: input.model } : {}),
+  }
+  if (!validCloudRunIntentBody(body)) throw new Error('invalid_intent')
+  return { body, link: intentLink(base, intentId, key) }
 }
 
 export function isRunIntentLink(raw: string): boolean {
@@ -89,6 +137,8 @@ export const RUN_INTENT_TEXT = {
     intent_exists: 'Esse pedido já existe. Crie um novo pedido.',
     too_many_intents: 'Há muitos pedidos pendentes. Aguarde e tente novamente.',
     project_too_long: 'O caminho do projeto é longo demais para este pedido.',
+    confirm: 'Para usar chaves do cofre, confirme no navegador',
+    cloud_unavailable: 'A Nuvem não está disponível para esta conta agora.',
   },
   en: {
     hint: 'Open this link in an already approved browser within the next 10 minutes; nothing was started here.',
@@ -100,6 +150,8 @@ export const RUN_INTENT_TEXT = {
     intent_exists: 'That request already exists. Create a new request.',
     too_many_intents: 'Too many requests are pending. Wait and try again.',
     project_too_long: 'The project path is too long for this request.',
+    confirm: 'To use Vault keys, confirm in the browser',
+    cloud_unavailable: 'The Cloud runner is not available for this account right now.',
   },
 } as const
 
@@ -133,4 +185,18 @@ export async function initiateRunIntent(input: { machine: string; harness: strin
   const reply = await ports.ask({ op: 'cloud-run-intent', intent: intent.body })
   if (!reply?.ok || reply.connected === false) return { ok: false as const, code: Object.values(RUN_INTENT_HTTP_CODES).find(code => code === reply?.code) ?? 'failed' as const }
   return { ok: true as const, link: intent.link, machine: target.machine, mode: intent.body.mode ?? 'ask' }
+}
+
+/** The same hand-off with the Nuvem as the target. Nothing starts until the person confirms in the browser. */
+export async function initiateCloudRunIntent(input: CloudRunInput, ports: Pick<RunIntentPorts, 'enabled' | 'ask'>) {
+  if (!(await ports.enabled())) return { ok: false as const, code: 'unlinked' as const }
+  const status = await ports.ask({ op: 'cloud-status' })
+  const cloudUrl = status?.ok && status.connected === true && typeof status.cloudUrl === 'string' ? normalizeCloudUrl(status.cloudUrl) : null
+  if (!cloudUrl) return { ok: false as const, code: 'unlinked' as const }
+  const intent = makeCloudRunIntent(cloudUrl, input)
+  const reply = await ports.ask({ op: 'cloud-run-intent', intent: intent.body })
+  if (reply?.ok && reply.connected !== false) return { ok: true as const, link: intent.link }
+  const code = Object.values(RUN_INTENT_HTTP_CODES).find(c => c === reply?.code) ?? ('failed' as const)
+  // The same 404 names a computer in the other form; here it is the runner that is not served.
+  return { ok: false as const, code: code === 'unknown_machine' ? ('cloud_unavailable' as const) : code }
 }

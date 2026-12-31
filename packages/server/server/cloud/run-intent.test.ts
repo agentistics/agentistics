@@ -1,7 +1,7 @@
 import { describe, expect, test, spyOn } from 'bun:test'
 import * as crypto from 'node:crypto'
 import { createDecipheriv, webcrypto } from 'node:crypto'
-import { encryptRunProjectForTest, initiateRunIntent, isRunIntentLink, makeRunIntent, resolveRunMachine, validRunIntentBody, type RunIntentBody } from './run-intent'
+import { encryptRunProjectForTest, initiateCloudRunIntent, initiateRunIntent, makeCloudRunIntent, validCloudRunIntentBody, isRunIntentLink, makeRunIntent, resolveRunMachine, validRunIntentBody, type RunIntentBody } from './run-intent'
 import { browserCandidates, encodePowerShellOpen } from './login-env'
 
 const machines = [{ id: 'm-local', name: 'local', thisMachine: true }, { id: 'm-1', name: 'laptop' }, { id: 'm-2', name: 'laptop-work' }, { id: 'm-3', name: 'desktop' }] as const
@@ -173,4 +173,34 @@ test('only the owner directory is used; no credential, switch off, unknown and a
   expect(validRunIntentBody(posted[0]!.intent)).toBe(true)
   expect(posted[0]!.intent).toMatchObject({ machineId: 'm-3', harness: 'claude', mode: 'ask' })
   expect(JSON.stringify(posted)).not.toContain('-home-private')
+})
+
+describe('the Cloud form (a Nuvem run that asks for Vault keys)', () => {
+  test('a closed body with no machine and no grants; pc opens under the Cloud’s AAD; Bypass is never asked for', async () => {
+    const made = makeCloudRunIntent('https://cloud.example', { harness: 'claude', mode: 'bypass', repo: 'acme/app', branch: 'main' })
+    expect(Object.keys(made.body).sort()).toEqual(['branch', 'harness', 'intentId', 'mode', 'pc', 'repo', 'target'])
+    expect(made.body).toMatchObject({ target: 'cloud', mode: 'accept-edits', repo: 'acme/app' })
+    expect(isRunIntentLink(made.link)).toBe(true)
+    const k = new URLSearchParams(new URL(made.link).hash.slice(1)).get('k')!
+    expect(await decrypt({ ...made.body, machineId: 'cloud' }, k)).toBe('acme-app')
+    expect(validCloudRunIntentBody(made.body)).toBe(true)
+    expect(validRunIntentBody(made.body)).toBe(false)
+    for (const bad of [{ machineId: 'm' }, { grantIds: [] }, { keyIds: ['k'] }, { harness: 'codex' }, { target: 'device' }, { repo: 'a\u0000' }]) {
+      expect(validCloudRunIntentBody({ ...made.body, ...bad })).toBe(false)
+    }
+  })
+
+  test('nothing is sent while the switch is off or the computer unpaired; a 404 is the runner not served', async () => {
+    const asked: string[] = []
+    const ports = (on: boolean, connected: boolean, reply: Record<string, unknown>) => ({
+      enabled: async () => on,
+      ask: async (h: { op: string }) => { asked.push(h.op); return h.op === 'cloud-status' ? { ok: true, connected, cloudUrl: 'https://cloud.example' } : reply },
+    })
+    expect(await initiateCloudRunIntent({ harness: 'claude' }, ports(false, true, { ok: true }))).toEqual({ ok: false, code: 'unlinked' })
+    expect(asked).toEqual([])
+    expect(await initiateCloudRunIntent({ harness: 'claude' }, ports(true, false, { ok: true }))).toEqual({ ok: false, code: 'unlinked' })
+    expect(asked).toEqual(['cloud-status'])
+    expect(await initiateCloudRunIntent({ harness: 'claude' }, ports(true, true, { ok: false, code: 'unknown_machine' }))).toEqual({ ok: false, code: 'cloud_unavailable' })
+    expect(await initiateCloudRunIntent({ harness: 'claude' }, ports(true, true, { ok: true }))).toMatchObject({ ok: true, link: expect.stringContaining('/app/rodar#i=') })
+  })
 })

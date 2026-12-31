@@ -48,7 +48,7 @@ process.stdin.on('data', d => {
 })
 `
 
-async function boot(profile: 'public' | 'local' = 'public'): Promise<Booted> {
+async function boot(profile: 'public' | 'local' = 'public', runnerHost = true): Promise<Booted> {
   const root = mkdtempSync(join(tmpdir(), 'chat-public-'))
   const home = join(root, 'home'), data = join(home, '.agentistics'), bin = join(root, 'bin'), work = join(root, 'work'), tmux = join(root, 'tmux')
   for (const d of [data, join(home, '.claude'), bin, work, tmux]) mkdirSync(d, { recursive: true })
@@ -65,9 +65,9 @@ async function boot(profile: 'public' | 'local' = 'public'): Promise<Booted> {
       AGENTISTICS_ALLOW_LOCAL_SHELL: '1', AGENTISTICS_TLS: '', AGENTISTICS_TRUST_PROXY: '', AGENTISTICS_ALLOWED_ORIGINS: '',
       SERVE_STATIC: '0', PORT: String(port), WEB_PORT: String(port), TMUX_TMPDIR: tmux, PATH: `${bin}:/usr/bin:/bin`,
       // The cloud runner's own host: `?all=1` of the chat answers the whole conversation (the history numbers from the start).
-      AGX_RUNNER_HOST: '1',
+      AGX_RUNNER_HOST: runnerHost ? '1' : undefined,
     }
-    for (const k of ['AGENTISTICS_FLOWS', 'TMUX', 'TMUX_PANE', 'AGENTOP_MANAGED_ID', 'CLAUDE_CONFIG_DIR', 'XDG_RUNTIME_DIR']) delete env[k]
+    for (const k of ['AGENTISTICS_FLOWS','TMUX', 'TMUX_PANE', 'AGENTOP_MANAGED_ID', 'CLAUDE_CONFIG_DIR', 'XDG_RUNTIME_DIR']) delete env[k]
     env.PUBLIC_CHAT_RECEIVED = received
     env.PUBLIC_CHAT_WORK = work
     const proc = Bun.spawn([BUN, '--preload', join(import.meta.dir, 'testing/public-chat-preload.fixture.ts'), SERVER_INDEX], { env, cwd: root, stdout: 'ignore', stderr: 'ignore' })
@@ -236,6 +236,39 @@ describe('public: the chat works as it does locally', () => {
     expect(terminal).toContain('403')
     expect(terminal).not.toContain('fixture')
   }, 30_000)
+})
+
+describe('the whole conversation is the cloud runner host’s alone', () => {
+  /** A session with more turns than the view's window (MAX_TURNS), and what the two reads of it answer. */
+  async function longChat(server: Booted) {
+    const post = (path: string, body: unknown) => fetch(`${server.base}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    const started = await (await post('/api/fleet/new', { harness: 'claude', cwd: server.work })).json() as { ok: boolean; id: string }
+    expect(started.ok).toBe(true)
+    await until(async () => (await (await fetch(`${server.base}/api/fleet`)).text()).includes(started.id) ? true : undefined)
+    expect((await (await post('/api/fleet/act', { id: started.id, action: 'prompt', text: 'bulk 500' })).json() as { ok: boolean }).ok).toBe(true)
+    const read = async (query: string) => await (await fetch(`${server.base}/api/fleet/chat?id=${started.id}${query}`)).json() as { turns: { text: string }[]; older?: string }
+    await until(async () => (await read('')).turns.some(t => t.text === 'line 499') ? true : undefined)
+    return { view: await read(''), all: await read('&all=1') }
+  }
+
+  test('on the runner’s host `all=1` answers every turn from the first', async () => {
+    const { view, all } = await longChat(s!)
+    expect(view.older).toBeDefined()
+    expect(view.turns.length).toBeLessThan(500)
+    expect(all.older).toBeUndefined()
+    expect(all.turns.length).toBeGreaterThanOrEqual(502)
+    expect(all.turns.some(t => t.text === 'bulk 500')).toBe(true)
+  }, 90_000)
+
+  test('anywhere else the parameter means nothing: the same window as without it', async () => {
+    const other = await boot('public', false)
+    try {
+      const { view, all } = await longChat(other)
+      expect(view.older).toBeDefined()
+      expect(all.older).toBe(view.older!)
+      expect(all.turns.length).toBe(view.turns.length)
+    } finally { await shutdown(other) }
+  }, 150_000)
 })
 
 describe('public: every host door stays shut', () => {

@@ -87,8 +87,7 @@ import { cloudLaunched } from '../../lib/cloudLaunch'
 import { Link } from 'react-router-dom'
 import { CLOUD_MACHINE_ID } from '../../lib/cloudRunner'
 import { crt } from '../../lib/cloudRunnerText'
-import { Status as CloudStatus } from '../cloudRunner/parts'
-import { CloudBlockedNote, CloudOverlay, CloudRunFields, useCloudRunOn, type CloudRunOn } from '../cloudRunner/RunOnCloud'
+import { CloudBlockedNote, CloudOverlay, CloudRunFields, CloudRunNotice, useCloudRunOn, type CloudRunOn } from '../cloudRunner/RunOnCloud'
 import {
   modelDisplay, newSessionReady, toWizardHarness, unsetText,
   visibleQuestions, type HarnessAnswer, type MissingAnswer, type WizardDraft,
@@ -177,7 +176,7 @@ function RunOnSession({ lang, machines, cloud, projectPicker, onBack, onClose }:
         {cloudOffered && <CloudBlockedNote lang={lang} state={cloud.state} onRetry={cloud.reload} />}
         {inCloud ? <>
           <CloudRunFields lang={lang} cloud={cloud} />
-          {cloud.notice && <CloudStatus>{cloud.notice}</CloudStatus>}
+          <CloudRunNotice lang={lang} cloud={cloud} />
           {cloud.done && <Link to="/cloud-sessions" onClick={onClose}>{crt('seeCloudSessions', lang)}</Link>}
         </> : <>
         <Field label={pt ? 'Assistente' : 'Assistant'} hint={pt ? 'A disponibilidade será conferida no computador escolhido.' : 'Availability will be checked on the selected computer.'}>

@@ -353,6 +353,22 @@ describe('cloud-run-intent uses the existing capped, DPoP-bound client', () => {
   })
 })
 
+describe('cloud-run-intent, the Cloud form', () => {
+  test('goes as made (its own mode, up to Accept edits); Bypass and extra keys never leave', async () => {
+    const { makeCloudRunIntent } = await import('./run-intent')
+    const { cloud, dir } = await paired()
+    const intent = makeCloudRunIntent(CLOUD, { harness: 'claude', mode: 'accept-edits' })
+    const seen: unknown[] = []
+    cloud.runIntent = async req => { seen.push(await req.json()); return Response.json({ intentId: intent.body.intentId }, { status: 201 }) }
+    const deps = { store: cloudSealedStore(dir), fetch: cloud.fetch, now: cloud.clock, remoteSessions: async () => true }
+    expect(await handleCloudOp('cloud-run-intent', { intent: intent.body }, deps)).toEqual({ ok: true })
+    for (const bad of [{ mode: 'bypass' }, { grantIds: ['g'] }, { machineId: 'm' }]) {
+      expect((await handleCloudOp('cloud-run-intent', { intent: { ...intent.body, ...bad } }, deps)).ok).toBe(false)
+    }
+    expect(seen).toEqual([intent.body])
+  })
+})
+
 describe('cloud-run-intent clamps the mode to the ask ceiling', () => {
   test('a bypass or accept-edits body is posted as ask; plan stays plan', async () => {
     const { makeRunIntent } = await import('./run-intent')

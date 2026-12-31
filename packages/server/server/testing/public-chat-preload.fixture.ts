@@ -45,7 +45,10 @@ const reg = structuredRegistry([{
       screen: () => ['fixture ready', '> '], lastActivityMs: () => Date.now(),
       prompt(text) {
         appendFileSync(process.env.PUBLIC_CHAT_RECEIVED!, text + '\n')
-        for (const [role, body] of [['user', text], ['assistant', 'fixture reply']] as const) {
+        // `bulk N`: one prompt that leaves N more turns behind, for a conversation longer than the view's window.
+        const bulk = Number(/^bulk (\d+)$/.exec(text)?.[1] ?? 0)
+        const said = [['user', text], ['assistant', 'fixture reply'], ...Array.from({ length: bulk }, (_, i) => [i % 2 ? 'assistant' : 'user', `line ${i}`])] as ['user' | 'assistant', string][]
+        for (const [role, body] of said) {
           turns.push({ role, text: body })
           appendFileSync(join(dir, conversation + '.jsonl'), JSON.stringify({ type: role, sessionId: conversation, cwd: req.cwd, timestamp: new Date().toISOString(), uuid: crypto.randomUUID(), message: { role, content: role === 'user' ? body : [{ type: 'text', text: body }] } }) + '\n')
         }
@@ -53,7 +56,7 @@ const reg = structuredRegistry([{
         return true
       },
       answer: () => false, cancel() {},
-      follow(_max, on) { on({ kind: 'window', turns: [...turns], older: false }); on({ kind: 'state', working: false }); subs.add(on); return () => { subs.delete(on) } },
+      follow(max, on) { on({ kind: 'window', turns: turns.slice(-max), older: turns.length > max }); on({ kind: 'state', working: false }); subs.add(on); return () => { subs.delete(on) } },
       onExit(on) { exits.add(on); return () => { exits.delete(on) } },
       dispose() { ended = true; for (const on of exits) on({ kind: 'disposed' }) },
     }

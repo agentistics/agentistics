@@ -153,7 +153,12 @@ export interface NewCloudSession { harness: string; repo: string | null; branch:
 /** The words for a Vault list that could not be read: a route the Cloud does not serve is not a broken read. */
 export const keysProblemKey = (error: string): 'keysNotHere' | 'keysFailed' => (error === 'not_available' ? 'keysNotHere' : 'keysFailed')
 
+/** What the browser confirmation is asked for: everything of a new session but the keys, which are picked there. */
+export type CloudConfirmation = { ok: true; link: string } | { ok: false; sentence: string | null }
+
 export interface CloudRunnerClient {
+  /** With Vault keys the session is born in the browser, with the person's own step-up there (never by this computer's POST). */
+  confirmInBrowser(input: NewCloudSession): Promise<CloudConfirmation>
   load(): Promise<CloudData | null>
   listKeys(): Promise<CloudResult<VaultName[]>>
   /** RN.7: no route yet. */
@@ -218,8 +223,8 @@ export function httpCloudRunner(fetcher: (input: RequestInfo | URL, init?: Reque
       return r.ok ? { ok: true, value: (r.value?.keys ?? []).map(k => ({ id: k.id, place: k.scope, name: k.name, ref: `vault://${k.scope}.${k.name}`, kind: k.kind, ...(k.provider ? { provider: k.provider } : {}) })) } : r
     },
     listRepos: () => none<CloudRepo[]>(),
-    // The body is closed: `keyIds` and nothing about the provider (the Cloud takes it from the harness). Keys need the person's
-    // step-up, which a machine's person token never has: the Cloud answers `stepup_required` and the screen says so.
+    // Without keys only: the body is closed, `keyIds` and nothing about the provider. Keys need the person's step-up, which a
+    // machine's person token never has (the Cloud answers `stepup_required`): the screen goes through `confirmInBrowser`.
     create: input => call<CloudSession>('POST', '/v1/runner/sessions', {
       harness: input.harness,
       ...(input.repo ? { repo: input.repo } : {}),
@@ -227,6 +232,19 @@ export function httpCloudRunner(fetcher: (input: RequestInfo | URL, init?: Reque
       ...(input.model ? { model: input.model } : {}),
       ...(input.keyIds.length ? { keyIds: input.keyIds } : {}),
     }),
+    async confirmInBrowser(input) {
+      try {
+        const res = await fetcher('/api/cloud/run-intents', {
+          method: 'POST', headers: { 'X-Agentistics-Request': '1', 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            target: 'cloud', harness: input.harness, mode: input.mode === 'default' ? 'ask' : input.mode,
+            ...(input.repo ? { repo: input.repo } : {}), ...(input.branch ? { branch: input.branch } : {}), ...(input.model ? { model: input.model } : {}),
+          }),
+        })
+        const json = await res.json().catch(() => null) as { ok?: boolean; link?: string; sentence?: string } | null
+        return res.ok && json?.ok && json.link ? { ok: true, link: json.link } : { ok: false, sentence: json?.sentence ?? null }
+      } catch { return { ok: false, sentence: null } }
+    },
     resume: id => act('POST', `/v1/runner/sessions/${encodeURIComponent(id)}/resume`),
     cancel: id => act('POST', `/v1/runner/sessions/${encodeURIComponent(id)}/cancel`),
     suspend: id => act('POST', `/v1/runner/sessions/${encodeURIComponent(id)}/suspend`),

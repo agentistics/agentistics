@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import type { ChatTurn } from '@agentistics/core'
 import { cloudHistory } from './cloud-http'
 import { CARD_BYTES, cardOf, createHistoryReporter, HISTORY_ATTEMPTS, segmentFrom, SEGMENT_BYTES, type HistoryBody } from './history'
-import { readConversation } from './main'
+import { readConversation, runnerHistory } from './main'
 
 const turn = (n: number, text = `t${n}`): ChatTurn => ({ role: n % 2 ? 'assistant' : 'user', text, at: `2026-01-01T00:00:${String(n).padStart(2, '0')}.000Z` })
 const facts = { harness: 'claude', projectLabel: 'o/r', machineLabel: 'Nuvem', branch: 'main' }
@@ -29,12 +29,12 @@ function hub(o: { epoch?: number; upTo?: number; answers?: (Response | Error)[] 
   return { posts, state, post }
 }
 
-function reporter(turns: () => ChatTurn[], h: ReturnType<typeof hub>, o: { resume?: boolean } = {}) {
+function reporter(turns: () => ChatTurn[], h: ReturnType<typeof hub>, o: { resume?: boolean; deadlineMs?: number } = {}) {
   const logs: string[] = []
   const waits: number[] = []
   const r = createHistoryReporter(facts, {
     read: async () => ({ turns: turns(), model: 'm-1' }), post: h.post, sleep: async ms => { waits.push(ms) }, now: () => Date.parse('2026-01-02T00:00:00.000Z'), log: l => logs.push(l),
-  }, { resume: o.resume ?? false })
+  }, { resume: o.resume ?? false, ...(o.deadlineMs ? { deadlineMs: o.deadlineMs } : {}) })
   return { r, logs, waits }
 }
 
@@ -55,15 +55,35 @@ describe('the segment and the card', () => {
     expect(h.posts).toHaveLength(2) // nothing new, nothing sent
   })
 
-  test('a long conversation goes in segments of at most 1 MiB, and one turn past that is cut to fit', async () => {
+  test('a long conversation goes in segments of at most 1 MiB, and one turn past that is cut with a marker', async () => {
     const big = 'x'.repeat(400 * 1024)
     const turns = [turn(0, big), turn(1, big), turn(2, big), turn(3, 'y'.repeat(3 * 1024 * 1024))]
     const h = hub()
     await reporter(() => turns, h).r.report()
-    expect(h.posts.map(p => [p.turns.fromSeq, p.turns.toSeq])).toEqual([[0, 1], [2, 3]])
+    expect(h.posts.map(p => [p.turns.fromSeq, p.turns.toSeq])).toEqual([[0, 1], [2, 2], [3, 3]])
     for (const p of h.posts) expect(Buffer.byteLength(JSON.stringify(p.turns.items))).toBeLessThanOrEqual(SEGMENT_BYTES)
-    expect(segmentFrom(turns, 3)[0]!.text.endsWith('…')).toBe(true)
     expect(Buffer.byteLength(JSON.stringify(cardOf(facts, [turn(0, 'é'.repeat(9000))], undefined, 0)))).toBeLessThanOrEqual(CARD_BYTES)
+  })
+
+  test('a turn past 1 MiB says how many bytes are not there, and the next turn goes on normally', async () => {
+    const huge = { ...turn(1, 'é😀'.repeat(400_000)), tools: [{ name: 'Bash' }] } as unknown as ChatTurn
+    let turns = [turn(0), huge]
+    const h = hub()
+    const { r } = reporter(() => turns, h)
+    await r.report()
+    const sent = h.posts.flatMap(p => p.turns.items)[1]!
+    const marker = /^([\s\S]*)\n\[turno cortado: (\d+) bytes\]$/.exec(sent.text)!
+    expect(marker).not.toBeNull()
+    expect(huge.text.startsWith(marker[1]!)).toBe(true)
+    expect(marker[1]!.isWellFormed()).toBe(true)
+    // What the marker counts is exactly what the item lost; and the cut keeps as much as fits.
+    expect(Number(marker[2])).toBe(Buffer.byteLength(JSON.stringify(huge)) - Buffer.byteLength(JSON.stringify({ ...sent, text: marker[1] })))
+    expect(Buffer.byteLength(JSON.stringify(sent))).toBeGreaterThan(SEGMENT_BYTES - 64)
+    expect(Buffer.byteLength(JSON.stringify(sent))).toBeLessThanOrEqual(SEGMENT_BYTES)
+    expect(h.state.upTo).toBe(2)
+    turns = [...turns, turn(2)]
+    await r.report()
+    expect(h.posts.at(-1)).toMatchObject({ epoch: 0, turns: { fromSeq: 2, toSeq: 2, items: [turn(2)] } })
   })
 
   test('a rewritten conversation opens the next epoch and sends from 0', async () => {
@@ -138,10 +158,20 @@ describe('retries and refusals: none of them ever throws', () => {
 })
 
 describe('a resumed run does not know what the hub holds', () => {
-  test('it asks with a segment past the end, then goes on from where the hub stands', async () => {
+  /** An earlier run: it sends `turns`, and what it kept with its checkpoint is what a resume gets back. */
+  async function earlier(h: ReturnType<typeof hub>, turns: ChatTurn[]) {
+    const run = reporter(() => turns, h)
+    await run.r.report()
+    h.posts.length = 0
+    return JSON.parse(JSON.stringify(run.r.snapshot())) as unknown
+  }
+
+  test('it asks with a segment past the end, then goes on where the hub stands, proven by the checkpoint', async () => {
+    const h = hub()
+    const kept = await earlier(h, [turn(0), turn(1)])
     let turns = [turn(0), turn(1)]
-    const h = hub({ upTo: 2, epoch: 0 })
     const { r } = reporter(() => turns, h, { resume: true })
+    r.restore(kept)
     await r.report()
     expect(h.posts).toHaveLength(1)
     expect(h.posts[0]!.turns.items).toEqual([])
@@ -149,6 +179,34 @@ describe('a resumed run does not know what the hub holds', () => {
     turns = [...turns, turn(2)]
     await r.report()
     expect(h.posts[1]).toMatchObject({ epoch: 0, turns: { fromSeq: 2, toSeq: 2 } })
+  })
+
+  test('checkpoint [A,B] against a hub holding [A,C] with the same count: the next epoch, never adopted', async () => {
+    const [A, B, C] = [turn(0, 'A'), turn(1, 'B'), turn(1, 'C')]
+    for (const kept of [null, 'not a cursor', 'of A alone'] as const) {
+      const h = hub()
+      const ofA = await earlier(h, [A])
+      // The hub went on after that checkpoint.
+      await h.post({ epoch: 0, turns: { fromSeq: 1, toSeq: 1, items: [C] }, card: cardOf(facts, [A, C], undefined, 0) })
+      h.posts.length = 0
+      const { r } = reporter(() => [A, B], h, { resume: true })
+      r.restore(kept === 'of A alone' ? ofA : kept)
+      await r.report()
+      expect(h.posts[1]).toMatchObject({ epoch: 1, turns: { fromSeq: 0, toSeq: 1 } })
+      expect(h.state.stored).toEqual(['A', 'B'])
+    }
+  })
+
+  test('a proof of another epoch, or of another conversation, proves nothing', async () => {
+    const h = hub()
+    const kept = await earlier(h, [turn(0), turn(1)])
+    for (const [epoch, turns, wanted] of [[1, [turn(0), turn(1)], 2], [0, [turn(0), turn(1, 'else')], 1]] as const) {
+      const at = hub({ upTo: 2, epoch })
+      const { r } = reporter(() => [...turns], at, { resume: true })
+      r.restore(kept)
+      await r.report()
+      expect(at.posts[1]).toMatchObject({ epoch: wanted, turns: { fromSeq: 0 } })
+    }
   })
 
   test('a checkpoint older than the hub’s history rewrites it in the next epoch', async () => {
@@ -162,6 +220,87 @@ describe('a resumed run does not know what the hub holds', () => {
     const h = hub()
     await reporter(() => [turn(0)], h, { resume: true }).r.report()
     expect(h.posts[1]).toMatchObject({ epoch: 0, turns: { fromSeq: 0, toSeq: 0 } })
+  })
+})
+
+describe('nothing that hangs holds the turn’s end', () => {
+  const never = <T,>() => new Promise<T>(() => {})
+  const stuck = async (ports: Partial<Parameters<typeof createHistoryReporter>[1]>) => {
+    const logs: string[] = []
+    const r = createHistoryReporter(facts, { read: async () => ({ turns: [turn(0)] }), post: async () => json(200, {}), sleep: async () => {}, now: () => 0, log: l => logs.push(l), ...ports }, { resume: false, deadlineMs: 20 })
+    await r.report()
+    return { r, logs }
+  }
+
+  test('a local read, a POST, an answer body or a retry wait that never ends is left behind at the deadline, cancelled', async () => {
+    const signals: AbortSignal[] = []
+    const cases: Partial<Parameters<typeof createHistoryReporter>[1]>[] = [
+      { read: s => { signals.push(s); return never() } },
+      { post: (_b, s) => { signals.push(s); return never() } },
+      { post: async (_b, s) => { signals.push(s); return new Response(new ReadableStream({ pull: () => never() }), { status: 200 }) } },
+      { post: async (_b, s) => { signals.push(s); return json(500, {}) }, sleep: () => never() },
+    ]
+    for (const ports of cases) expect((await stuck(ports)).logs).toEqual(['history not sent in 20 ms; the next turn tries again'])
+    expect(signals.map(s => s.aborted)).toEqual([true, true, true, true])
+  })
+
+  test('an identity renewal that never answers (before the POST) is bounded too', async () => {
+    const session = { signedHeaders: () => never() } as never
+    const post = cloudHistory({ hubUrl: 'https://hub.example', workspaceId: 'w', executionId: 'e', session })
+    expect((await stuck({ post })).logs).toHaveLength(1)
+  })
+
+  test('an answer that arrives after the deadline moves nothing', async () => {
+    let answer!: (r: Response) => void
+    const { r } = await stuck({ post: () => new Promise<Response>(done => { answer = done }) })
+    answer(json(200, {}))
+    await new Promise(done => setTimeout(done, 5))
+    expect(r.snapshot()).toMatchObject({ epoch: 0, turns: 0 })
+  })
+
+  test('a segment that left unconfirmed and was then rewritten opens the next epoch', async () => {
+    const h = hub()
+    let turns = [turn(0), turn(1)]
+    let lose = true
+    const r = createHistoryReporter(facts, {
+      read: async () => ({ turns }), sleep: async () => {}, now: () => 0, log: () => {},
+      // It lands, and the answer is lost.
+      post: async body => { const a = await h.post(body); if (lose) throw new Error('reset'); return a },
+    }, { resume: false })
+    await r.report()
+    lose = false
+    turns = [turn(0), turn(1, 'said again')]
+    await r.report()
+    expect(h.posts.at(-1)).toMatchObject({ epoch: 1, turns: { fromSeq: 0, toSeq: 1 } })
+    expect(h.state.stored).toEqual(['t0', 'said again'])
+  })
+})
+
+describe('the runner’s wiring', () => {
+  test('the history port reads the host’s conversation and posts it; the cursor goes out and comes back', async () => {
+    const posts: HistoryBody[] = []
+    const asked: string[] = []
+    const f = (async (url: string) => { asked.push(url); return json(200, { turns: [turn(0)] }) }) as unknown as typeof fetch
+    const o = { facts, localBase: 'http://x', sessionId: () => 's1', post: async (b: HistoryBody) => { posts.push(b); return json(200, {}) }, log: () => {}, fetch: f }
+    const h = runnerHistory({ ...o, resume: false })
+    await h.ports.history()
+    expect(asked).toEqual(['http://x/api/fleet/chat?id=s1&all=1'])
+    expect(posts.map(p => p.turns.items)).toEqual([[turn(0)]])
+    expect(h.cursor()).toMatchObject({ epoch: 0, turns: 1 })
+    const resumed = runnerHistory({ ...o, resume: true })
+    expect(resumed.cursor()).toBeNull()
+    resumed.restore(h.cursor())
+    expect(resumed.cursor()).toEqual(h.cursor())
+  })
+
+  // `runCloudRunner` spawns a server and needs a hub; what it hands to `runRemote` and to the checkpoint is checked in its source.
+  test('runCloudRunner hands that wiring to the run and to the checkpoint', async () => {
+    const src = await Bun.file(new URL('./main.ts', import.meta.url)).text()
+    const ports = src.slice(src.indexOf('const ports: RunnerPorts = {'), src.indexOf('const cfg: RunnerConfig'))
+    expect(ports).toContain('...history.ports,')
+    expect(ports).not.toMatch(/\bhistory\s*(:\s*(async\s*)?\(|\()\s*\)/)
+    expect(ports).toContain('history.restore(r.history)')
+    expect(ports).toContain('history: history.cursor()')
   })
 })
 

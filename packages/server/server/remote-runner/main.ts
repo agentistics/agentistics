@@ -62,7 +62,7 @@ import { bunExec, text, type Exec } from './exec'
 import { cloneThroughProxy } from './git'
 import { capacityOf, encodeProjectDir, guardOpener, singleProjectApi } from './guard'
 import { harnessFilesFor } from './harness-files'
-import { createHistoryReporter } from './history'
+import { createHistoryReporter, type HistoryFacts, type HistoryPorts } from './history'
 import { createCloudSession, exchangeLease, generateRunnerKeys, LeaseEndedError, readLeaseFile, takeLeaseFile, type LeaseFile } from './lease'
 import { DEFAULT_ROLES, linuxProcFs, measure, readProcs, type ProcInfo } from './proc-tree'
 import { readDeclaredMcpSplit } from './declared-mcp'
@@ -151,14 +151,32 @@ const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
  * The whole conversation of the runner's session, as its own host shows it (scrubbed), never the chat view's last window: the
  * history numbers turns from the conversation's start. null: no session yet, or nothing to read.
  */
-export async function readConversation(localBase: string, sessionId: string | null, fetchImpl: typeof fetch = fetch): Promise<{ turns: ChatTurn[]; model?: string } | null> {
+export async function readConversation(localBase: string, sessionId: string | null, fetchImpl: typeof fetch = fetch, signal?: AbortSignal): Promise<{ turns: ChatTurn[]; model?: string } | null> {
   if (!sessionId) return null
-  const r = await fetchImpl(`${localBase}/api/fleet/chat?id=${encodeURIComponent(sessionId)}&all=1`)
+  const r = await fetchImpl(`${localBase}/api/fleet/chat?id=${encodeURIComponent(sessionId)}&all=1`, signal ? { signal } : {})
   if (!r.ok) return null
   const chat = ((await readCappedJson(r, CONVERSATION_MAX_BYTES)) ?? {}) as { turns?: ChatTurn[]; unavailable?: string; model?: string; older?: string }
   // A capped read would number the turns from the wrong place: send nothing rather than that.
   if (chat.unavailable || chat.older || !Array.isArray(chat.turns)) return null
   return { turns: chat.turns, ...(chat.model ? { model: chat.model } : {}) }
+}
+
+/** The runner's history, wired: what `runRemote` calls at every turn end, and the cursor that rides with the checkpoint. */
+export function runnerHistory(o: {
+  facts: HistoryFacts
+  localBase: string
+  /** The harness session as the host names it now. */
+  sessionId: () => string | null
+  post: HistoryPorts['post']
+  log: (line: string) => void
+  resume: boolean
+  fetch?: typeof fetch
+}) {
+  const reporter = createHistoryReporter(o.facts, {
+    read: signal => readConversation(o.localBase, o.sessionId(), o.fetch, signal),
+    post: o.post, sleep, now: Date.now, log: o.log,
+  }, { resume: o.resume })
+  return { ports: { history: () => reporter.report() }, cursor: () => reporter.snapshot(), restore: (kept: unknown) => reporter.restore(kept) }
 }
 
 export async function runCloudRunner(argv: readonly string[], processEnv: Record<string, string | undefined> = process.env): Promise<number> {
@@ -246,19 +264,17 @@ export async function runCloudRunner(argv: readonly string[], processEnv: Record
   let tunnel: TunnelClient | null = null
   const prompt = env.promptFile ? readFileSync(env.promptFile, 'utf8') : undefined
 
-  const history = createHistoryReporter(
-    { harness: env.harness, projectLabel: env.repo, machineLabel: 'Nuvem', ...(env.model ? { model: env.model } : {}), ...(env.branch ? { branch: env.branch } : {}) },
-    {
-      read: () => readConversation(localBase, fleetRow?.sessionId ?? null),
-      post: cloudHistory({ fetch: hub.fetch, hubUrl: env.hubUrl, workspaceId: env.workspaceId, executionId: env.executionId, session }),
-      sleep, now: Date.now, log,
-    },
-    { resume: env.resume },
-  )
+  const history = runnerHistory({
+    facts: { harness: env.harness, projectLabel: env.repo, machineLabel: 'Nuvem', ...(env.model ? { model: env.model } : {}), ...(env.branch ? { branch: env.branch } : {}) },
+    localBase,
+    sessionId: () => fleetRow?.sessionId ?? null,
+    post: cloudHistory({ fetch: hub.fetch, hubUrl: env.hubUrl, workspaceId: env.workspaceId, executionId: env.executionId, session }),
+    log, resume: env.resume,
+  })
 
   const ports: RunnerPorts = {
     now: Date.now, sleep, alive: () => !stopped, signalled: () => signalled, log,
-    history: () => history.report(),
+    ...history.ports,
     ...(relay ? { lastModelCallAt: () => lastModelCall } : {}),
     async prepareWorkspace(resume) {
       const cloned = await cloneThroughProxy(exec, { repo: env.repo, ...(env.branch ? { branch: env.branch } : {}), workDir, proxyUrl: childProxy, env: base })
@@ -270,6 +286,7 @@ export async function runCloudRunner(argv: readonly string[], processEnv: Record
       const r = await restoreCheckpoint(ckPorts, { sessionId: env.sessionId, executionId: env.executionId, seq: latest.seq }, latest.stream)
       baseCommit = r.baseCommit ?? baseCommit
       conversationId = r.harnessSessionRef
+      history.restore(r.history)
       if (r.lost.length) log(`the previous run was suspended with these processes lost: ${r.lost.join(' | ')}`)
       return { baseCommit, resumeRef: r.harnessSessionRef, nextSeq: latest.seq + 1 }
     },
@@ -320,7 +337,7 @@ export async function runCloudRunner(argv: readonly string[], processEnv: Record
         return await heartbeat({ fetch: hub.fetch, hubUrl: env.hubUrl, workspaceId: env.workspaceId, executionId: env.executionId, leaseToken: lease.leaseToken })
       } catch (e) { return e instanceof LeaseEndedError && e.why === 'lease_over' ? 'lease_over' : 'ok' }
     },
-    checkpoint: (seq, lost) => takeCheckpoint(ckPorts, { sessionId: env.sessionId, executionId: env.executionId, seq, baseCommit, ...(lost ? { lost } : {}) }, (s, stream) => transport.put(s, stream)),
+    checkpoint: (seq, lost) => takeCheckpoint(ckPorts, { sessionId: env.sessionId, executionId: env.executionId, seq, baseCommit, ...(lost ? { lost } : {}), history: history.cursor() }, (s, stream) => transport.put(s, stream)),
     committed: (r: TakeResult, o?: { final?: boolean }) => transport.committed(r, o),
   }
 

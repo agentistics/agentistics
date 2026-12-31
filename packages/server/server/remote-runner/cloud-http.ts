@@ -85,13 +85,10 @@ export function cloudKms(b: Base & { sessionId?: string }): CheckpointKms {
   }
 }
 
-/** A history segment the hub does not answer in this long counts as not sent: the turn's end does not wait on it. */
-export const HISTORY_TIMEOUT_MS = 20_000
-
-/** `POST …/history` (§12), as the ephemeral machine. The answer is the caller's to read (history.ts). */
+/** `POST …/history` (§12), as the ephemeral machine. The answer is the caller's to read, and the deadline the caller's to set (history.ts). */
 export function cloudHistory(b: Base) {
   const path = `/v1/runner/${encodeURIComponent(b.workspaceId)}/executions/${encodeURIComponent(b.executionId)}/history`
-  return (body: unknown): Promise<Response> => call(b, 'POST', path, { json: body, signal: AbortSignal.timeout(HISTORY_TIMEOUT_MS) })
+  return (body: unknown, signal?: AbortSignal): Promise<Response> => call(b, 'POST', path, { json: body, ...(signal ? { signal } : {}) })
 }
 
 export function cloudTransport(b: Base) {
