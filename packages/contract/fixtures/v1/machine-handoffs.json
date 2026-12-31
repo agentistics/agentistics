@@ -1,0 +1,13 @@
+{
+  "contract": "1.33.0",
+  "kind": "machine-handoffs",
+  "description": "Take to a machine: the list a machine reads, the envelope of the checkpoint it downloads (header only, the key id is the machine's envelopeFingerprint) and the body of `done`.",
+  "response": {
+    "handoffs": [
+      { "id": "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed", "sessionId": "9f4c2c5a-1d1e-4a5e-8a51-0c8f9a3b7d11", "seq": 3, "size": 48213, "harness": "claude", "repo": "acme/api", "branch": "main", "resumable": true, "expiresAt": "2027-01-07T12:00:00.000Z" },
+      { "id": "7c9e6679-7425-40de-944b-e07fc1f90ae7", "sessionId": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", "seq": 1, "size": 1024, "harness": "gemini", "resumable": false, "expiresAt": "2027-01-07T12:00:00.000Z" }
+    ]
+  },
+  "envelope": { "kind": "device", "recipientKeyId": "0123 4567 89ab cdef 0123 4567 89ab cdef" },
+  "done": { "seq": 3 }
+}
