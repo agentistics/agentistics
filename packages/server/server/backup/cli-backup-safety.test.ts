@@ -11,11 +11,16 @@ const makeRecord = (at: string, path: string): BackupRecord => ({
   archiveBytes: 1, sha256: 'x'.repeat(64), durationMs: 1,
 })
 
-afterEach(async () => { await rm(AGENTISTICS_DATA_DIR, { recursive: true, force: true }) })
+/** Under `/tmp` itself, so outside the run's TMPDIR: removed here. */
+const made: string[] = []
+afterEach(async () => {
+  for (const d of [...made.splice(0), AGENTISTICS_DATA_DIR]) await rm(d, { recursive: true, force: true })
+})
 
 test('prune deletes only a real file strictly inside the backups directory', async () => {
   const backups = join(AGENTISTICS_DATA_DIR, 'backups')
   const outside = await mkdtemp('/tmp/agentistics-backup-safety-')
+  made.push(outside)
   await mkdir(backups, { recursive: true })
   const normal = join(backups, 'normal.tar.zst')
   const absolute = join(outside, 'absolute.tar.zst')
