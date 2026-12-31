@@ -9,6 +9,7 @@
  *   PUT  /v1/runner/{ws}/executions/{id}/checkpoints/{seq}       the sealed bytes (application/octet-stream, streamed)
  *   GET  /v1/runner/{ws}/executions/{id}/checkpoints/latest      200 + `x-checkpoint-seq`, or 404
  *   POST /v1/runner/{ws}/executions/{id}/checkpoints/{seq}/committed   {sha256, size, checkpointId, lost, final?}
+ *   POST /v1/runner/{ws}/executions/{id}/history                        {epoch, turns, card}   (history.ts, contract 1.31)
  */
 import type { CheckpointKms } from '../../../vault/src/checkpoint/index'
 import type { TakeResult } from './checkpoint-io'
@@ -58,10 +59,10 @@ export async function heartbeat(b: { hubUrl: string; workspaceId: string; execut
 const b64 = (b: Uint8Array) => Buffer.from(b).toString('base64')
 const unb64 = (s: string) => new Uint8Array(Buffer.from(s, 'base64'))
 
-async function call(b: Base, method: string, path: string, init: { json?: unknown; body?: BodyInit; headers?: Record<string, string> } = {}): Promise<Response> {
+async function call(b: Base, method: string, path: string, init: { json?: unknown; body?: BodyInit; headers?: Record<string, string>; signal?: AbortSignal } = {}): Promise<Response> {
   const f = b.fetch ?? fetch
   const headers = { ...(await b.session.signedHeaders(path, method)), ...(init.json !== undefined ? { 'content-type': 'application/json' } : {}), ...init.headers }
-  return f(`${b.hubUrl.replace(/\/+$/, '')}${path}`, { method, headers, ...(init.json !== undefined ? { body: JSON.stringify(init.json) } : init.body ? { body: init.body, duplex: 'half' } : {}) } as RequestInit)
+  return f(`${b.hubUrl.replace(/\/+$/, '')}${path}`, { method, headers, ...(init.signal ? { signal: init.signal } : {}), ...(init.json !== undefined ? { body: JSON.stringify(init.json) } : init.body ? { body: init.body, duplex: 'half' } : {}) } as RequestInit)
 }
 
 export function cloudKms(b: Base & { sessionId?: string }): CheckpointKms {
@@ -82,6 +83,15 @@ export function cloudKms(b: Base & { sessionId?: string }): CheckpointKms {
       return unb64(o.cek)
     },
   }
+}
+
+/** A history segment the hub does not answer in this long counts as not sent: the turn's end does not wait on it. */
+export const HISTORY_TIMEOUT_MS = 20_000
+
+/** `POST …/history` (§12), as the ephemeral machine. The answer is the caller's to read (history.ts). */
+export function cloudHistory(b: Base) {
+  const path = `/v1/runner/${encodeURIComponent(b.workspaceId)}/executions/${encodeURIComponent(b.executionId)}/history`
+  return (body: unknown): Promise<Response> => call(b, 'POST', path, { json: body, signal: AbortSignal.timeout(HISTORY_TIMEOUT_MS) })
 }
 
 export function cloudTransport(b: Base) {

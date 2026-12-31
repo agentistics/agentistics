@@ -4175,6 +4175,15 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
         // LIVE.2: the journal's word on this conversation, only with an engine present AND the opt-in
         // `sessions` surface on; otherwise `undefined` and the payload is the legacy one, byte for byte.
         const { liveSessionSurfaceDeps } = await import('./sessions/session-surface-deps')
+        // `agentop cloud-runner`'s own host only (its history numbers turns from the start): the whole conversation,
+        // through the same read and scrub as the view. Anywhere else the parameter means nothing.
+        if (process.env.AGX_RUNNER_HOST === '1' && url.searchParams.get('all') === '1') {
+          const { readSessionChatAll } = await import('./sessions/chat-web')
+          const lang = fleetLang(url.searchParams.get('lang'))
+          return new Response(JSON.stringify(await readSessionChatAll(await hostForFleet(lang), lang, id)), {
+            headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+          })
+        }
         if (featureOn('adapter-chat')) {
           const lang = fleetLang(url.searchParams.get('lang'))
           const { readAdapterChatPayload } = await import('./sessions/adapter-chat-web')

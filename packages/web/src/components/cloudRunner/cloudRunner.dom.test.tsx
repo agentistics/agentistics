@@ -146,7 +146,7 @@ for (const lang of ['pt', 'en'] as const) {
     const sent: Array<string | null> = []
     const m = await mount(createElement(Dialogs.SendToCloudDialog, {
       lang, needsKey: true, onClose: () => {}, onSend: k => { sent.push(k) },
-      keys: [{ id: 'k1', place: 'ws', name: 'Anthropic', ref: 'vault://anthropic', kind: 'model-api' }] as VaultName[],
+      keys: [{ id: 'k1', place: 'ws', name: 'Anthropic', ref: 'vault://anthropic', kind: 'model-api', provider: 'anthropic' }] as VaultName[],
     }))
     expect(document.querySelector('[data-consent-phrase]')?.textContent).toContain(crt('phrase', lang))
     expect((button(crt('sendConfirm', lang)) as HTMLButtonElement).disabled).toBe(true)
@@ -185,7 +185,7 @@ for (const lang of ['pt', 'en'] as const) {
 
   test(`a generic key requires "which process or MCP" (${lang})`, async () => {
     const keys = [
-      { id: 'm', place: 'ws', name: 'Anthropic', ref: 'vault://anthropic', kind: 'model-api' },
+      { id: 'm', place: 'ws', name: 'Anthropic', ref: 'vault://anthropic', kind: 'model-api', provider: 'anthropic' },
       { id: 'g', place: 'ws', name: 'Stripe', ref: 'vault://stripe', kind: 'generic' },
     ] as VaultName[]
     const open = (target: string) => mount(createElement(Pickers.KeysDialog, { lang, keys, chosen: ['m', 'g'], target, onToggle: () => {}, onTarget: () => {}, onBack: () => {}, onConfirm: () => {} }))
@@ -379,7 +379,7 @@ test('what an action answered scrolls itself into view', async () => {
 test('Mode and "which process or MCP" reach create', async () => {
   let cloud: import('./RunOnCloud').CloudRunOn | undefined
   const fixed = client(data(), [
-    { id: 'm', place: 'ws', name: 'Anthropic', ref: 'vault://anthropic', kind: 'model-api' },
+    { id: 'm', place: 'ws', name: 'Anthropic', ref: 'vault://anthropic', kind: 'model-api', provider: 'anthropic' },
     { id: 'g', place: 'ws', name: 'Stripe', ref: 'vault://stripe', kind: 'generic' },
   ] as VaultName[])
   calls.length = 0
@@ -390,4 +390,44 @@ test('Mode and "which process or MCP" reach create', async () => {
   expect(calls[0]).toContain('"mode":"plan"')
   expect(calls[0]).toContain('"keyTarget":"stripe-mcp"')
   await m.unmount()
+})
+
+test('only the keys of the assistant’s provider are offered and sent, one model key at a time', async () => {
+  let cloud: import('./RunOnCloud').CloudRunOn | undefined
+  const fixed = client(data(), [
+    { id: 'a1', place: 'ws', name: 'A1', ref: 'vault://ws.a1', kind: 'model-api', provider: 'anthropic' },
+    { id: 'a2', place: 'org', name: 'A2', ref: 'vault://org.a2', kind: 'model-api', provider: 'anthropic' },
+    { id: 'g1', place: 'ws', name: 'G1', ref: 'vault://ws.g1', kind: 'model-api', provider: 'gemini' },
+    { id: 'u', place: 'ws', name: 'U', ref: 'vault://ws.u', kind: 'model-api' },
+  ] as VaultName[])
+  calls.length = 0
+  function Probe() { cloud = Run.useCloudRunOn('pt', true, fixed); return null }
+  const m = await mount(createElement(Probe))
+  expect(cloud!.keys.map(k => k.id)).toEqual(['a1', 'a2'])
+  await act(async () => cloud!.toggleKey('a1'))
+  await act(async () => cloud!.toggleKey('a2'))
+  expect(cloud!.chosen).toEqual(['a2'])
+  // Switching the assistant drops a pick of the other provider: nothing to run with until a new one is chosen.
+  await act(async () => cloud!.setHarness('gemini'))
+  expect(cloud!.keys.map(k => k.id)).toEqual(['g1'])
+  expect(cloud!.chosen).toEqual([])
+  expect(cloud!.ready).toBe(false)
+  await act(async () => cloud!.toggleKey('g1'))
+  await act(async () => { await cloud!.submit() })
+  expect(calls[0]).toContain('"keyIds":["g1"]')
+  await m.unmount()
+})
+
+test('the HTTP client reads the runner’s key names and sends `keyIds`, never a provider; step-up is said', async () => {
+  const lib = await import('../../lib/cloudRunner')
+  const asked: { url: string; body: string | null }[] = []
+  const http = lib.httpCloudRunner(async (input, init) => {
+    asked.push({ url: String(input), body: (init?.body as string) ?? null })
+    if (String(input).endsWith('/v1/runner/vault-keys')) return Response.json({ keys: [{ id: 'k', name: 'x', scope: 'org', kind: 'model-api', provider: 'anthropic' }] })
+    return Response.json({ error: 'stepup_required' }, { status: 401 })
+  })
+  expect(await http.listKeys()).toEqual({ ok: true, value: [{ id: 'k', place: 'org', name: 'x', ref: 'vault://org.x', kind: 'model-api', provider: 'anthropic' }] })
+  expect(await http.create({ harness: 'claude', repo: null, branch: null, model: null, keyIds: ['k'], mode: 'default', keyTarget: null })).toEqual({ ok: false, error: 'stepup_required' })
+  expect(asked[1]!.url).toBe('/api/cloud/proxy/v1/runner/sessions')
+  expect(JSON.parse(asked[1]!.body!)).toEqual({ harness: 'claude', keyIds: ['k'] })
 })

@@ -10,7 +10,7 @@ import { Button } from '../../pages/settings/primitives'
 import { Field } from '../sessions/formBits'
 import { ModePicker } from '../sessions/ModePicker'
 import {
-  CLOUD_HARNESSES, CLOUD_HARNESS_STRUCK, CLOUD_MODES, canStart, clampCloudMode, cloudState, freeSlots, grantProblem, httpCloudRunner, isModelKey, keysProblemKey,
+  CLOUD_HARNESSES, CLOUD_HARNESS_STRUCK, CLOUD_MODES, canStart, clampCloudMode, cloudState, freeSlots, grantProblem, httpCloudRunner, isModelKey, keysForHarness, keysProblemKey,
   type CloudData, type CloudRepo, type CloudRunnerClient, type CloudState, type VaultName,
 } from '../../lib/cloudRunner'
 import { crt, type CRKey, type CRLang } from '../../lib/cloudRunnerText'
@@ -55,7 +55,7 @@ export function useCloudRunOn(lang: CRLang, enabled: boolean, client: CloudRunne
   const [harness, setHarness] = useState<string>('claude')
   const [repo, setRepo] = useState<CloudRepo | null>(null)
   const [mode, setMode] = useState<CanonicalMode>('default')
-  const [chosen, setChosen] = useState<string[]>([])
+  const [picks, setChosen] = useState<string[]>([])
   const [target, setTarget] = useState('')
   const [overlay, open] = useState<'repo' | 'keys' | null>(null)
   const [busy, setBusy] = useState(false)
@@ -82,7 +82,10 @@ export function useCloudRunOn(lang: CRLang, enabled: boolean, client: CloudRunne
   const state: CloudState = data ? cloudState(data) : 'unknown'
   const nuvem = data?.nuvem ?? null
   const free = freeSlots(nuvem)
-  const ready = state !== 'unknown' && canStart(state) && !busy && !done && grantProblem(keys, chosen, target) === null
+  // Only the keys of this assistant's provider are offered, and a pick made for another assistant is not sent.
+  const offered = keysForHarness(keys, harness)
+  const chosen = picks.filter(id => offered.some(k => k.id === id))
+  const ready = state !== 'unknown' && canStart(state) && !busy && !done && grantProblem(offered, chosen, target) === null
 
   async function submit() {
     if (!ready) return
@@ -90,20 +93,21 @@ export function useCloudRunOn(lang: CRLang, enabled: boolean, client: CloudRunne
     setNotice('')
     const r = await client.create({
       harness, repo: repo?.fullName ?? null, branch: repo?.defaultBranch ?? null, model: null, keyIds: chosen,
-      mode: clampCloudMode(mode), keyTarget: keys.some(k => chosen.includes(k.id) && !isModelKey(k)) ? target.trim() : null,
+      mode: clampCloudMode(mode), keyTarget: offered.some(k => chosen.includes(k.id) && !isModelKey(k)) ? target.trim() : null,
     })
     setBusy(false)
     if (r.ok) { setDone(true); setNotice(crt('created', lang)); return }
     const key: CRKey = r.error === 'paused' ? 'pausedShort' : r.error === 'no_plan' ? 'noPlanShort'
-      : r.error === 'payment_pending' ? 'noPayment' : r.error === 'not_available' ? 'notAvailable' : 'failed'
+      : r.error === 'payment_pending' ? 'noPayment' : r.error === 'stepup_required' ? 'stepUpInCloud' : r.error === 'not_available' ? 'notAvailable' : 'failed'
     setNotice(crt(key, lang))
   }
 
   return {
     data, state, disabled: state === 'paused' || state === 'noplan' || state === 'nopay' || state === 'error' || state === 'unknown',
     keysProblem, reload: () => setAttempt(n => n + 1),
-    harness, setHarness, repo, setRepo, mode, setMode: m => setMode(clampCloudMode(m)), keys, chosen, target, overlay, open, repos, reposUnavailable,
-    toggleKey: id => setChosen(c => c.includes(id) ? c.filter(x => x !== id) : [...c, id]), setTarget,
+    harness, setHarness, repo, setRepo, mode, setMode: m => setMode(clampCloudMode(m)), keys: offered, chosen, target, overlay, open, repos, reposUnavailable,
+    // One model key per session (the Cloud refuses a second): picking one replaces the other.
+    toggleKey: id => setChosen(c => c.includes(id) ? c.filter(x => x !== id) : [...c.filter(x => !(isModelKey(keys.find(k => k.id === id)!) && keys.some(k => k.id === x && isModelKey(k)))), id]), setTarget,
     ready, footer: nuvem ? crt('slotsFree', lang, { free, total: nuvem.perPerson }) : '', busy, notice, done, submit,
   }
 }

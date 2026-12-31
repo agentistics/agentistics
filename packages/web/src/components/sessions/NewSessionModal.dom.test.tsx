@@ -58,8 +58,9 @@ beforeAll(async () => {
       { id: 'origin', name: 'This computer', thisMachine: true }, { id: 'target', name: 'Laptop', thisMachine: false },
     ] })
     if (nuvemOffered && url === '/api/cloud/proxy/v1/runner/usage') return Response.json({ used: 0, limit: 2, perPerson: 2, mine: 0, accepting: true, limitReason: null })
-    if (nuvemOffered && url === '/api/cloud/proxy/v1/runner/sessions') return Response.json({ sessions: [] })
-    if (nuvemOffered && url === '/api/cloud/proxy/v1/vault/names') return Response.json({ keys: [{ id: 'vk_1', place: 'ws', name: 'Anthropic', ref: 'vault://anthropic', envKey: 'ANTHROPIC_API_KEY', kind: 'model-api' }] })
+    // A machine's person token never has a step-up: a session asked for WITH keys is refused this way (contract 1.32).
+    if (nuvemOffered && url === '/api/cloud/proxy/v1/runner/sessions') return init?.method === 'POST' ? Response.json({ error: 'stepup_required' }, { status: 401 }) : Response.json({ sessions: [] })
+    if (nuvemOffered && url === '/api/cloud/proxy/v1/runner/vault-keys') return Response.json({ keys: [{ id: 'vk_1', scope: 'ws', name: 'Anthropic', kind: 'model-api', provider: 'anthropic' }] })
     if (nuvemOffered && url === '/api/cloud/proxy/v1/me/runners') return Response.json({ runners: [{ machineId: 'nuvem', name: 'Nuvem', capacity: { slotsTotal: 2, slotsUsed: 0 }, cloud: { pool: 2, poolUsed: 0, perPerson: 2, mine: 0, queued: 0, accepting: true } }] })
     if (url === '/api/cloud/remote-sessions') return Response.json({ on: runOnEnabled })
     if (url === '/api/cloud/run-intents') return runOnRefusal ? Response.json({ ok: false, ...runOnRefusal }, { status: 409 }) : Response.json({ ok: true, link: 'https://cloud.example/app/rodar#i=00000000-0000-4000-8000-000000000000&k=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', sentence: 'Nothing was started here.' })
@@ -205,8 +206,8 @@ for (const launched of [true, false]) test(`the Cloud computer exists only once 
     await act(async () => { document.body.querySelector<HTMLButtonElement>('[role="checkbox"]')!.click() })
     await act(async () => { find('Conceder e rodar')!.click() })
     await settle()
-    // A key id is never sent as a grant: until a grant can be made, the screen says so and posts nothing.
-    expect(runOnPosts).toEqual([])
+    // The chosen key goes as `keyIds`; the Cloud asks for a step-up this computer cannot give, and the screen says so.
+    expect(runOnPosts).toEqual([{ url: '/api/cloud/proxy/v1/runner/sessions', body: { harness: 'claude', keyIds: ['vk_1'] } }])
     expect(document.body.textContent).toContain('ainda')
   } finally { await act(async () => root.unmount()) }
 })

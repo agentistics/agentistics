@@ -8,7 +8,7 @@ const cfg = (o: Partial<RunnerConfig> = {}): RunnerConfig => ({ sessionId: 'rs_1
 
 /** A fake machine: a clock the sleeps advance, a scripted fleet, and a record of every effect. */
 type Script = (t: number) => { state: string | null; children?: string[]; cpu?: number; viewers?: number; /** A 2xx model call through the relay at this tick; default: only while `working` (a real turn calls the model). */ model?: boolean }
-function fake(script: Script, o: { failCheckpoint?: number; failCommitted?: number; leaseOverAt?: number; signalAt?: number; suspendingAt?: number; commitThrows?: (n: number) => Error | null } = {}) {
+function fake(script: Script, o: { failCheckpoint?: number; failCommitted?: number; leaseOverAt?: number; signalAt?: number; suspendingAt?: number; commitThrows?: (n: number) => Error | null; history?: () => void } = {}) {
   const finals: { seq: number; final: boolean }[] = []
   let commitCalls = 0
   let t = 0
@@ -29,6 +29,7 @@ function fake(script: Script, o: { failCheckpoint?: number; failCommitted?: numb
     heartbeat: async () => (o.leaseOverAt !== undefined && t >= o.leaseOverAt ? 'lease_over' : o.suspendingAt !== undefined && t >= o.suspendingAt ? 'suspending' : 'ok'),
     checkpoint: async (seq, lost) => { if (fails > 0) { fails--; throw new Error('too-large') } calls.push(`checkpoint:${seq}`); lostSeen.push(lost); return { seq, sha256: 'h', size: 1, checkpointId: 'c', excluded: [], lost: [...(lost ?? [])] } },
     committed: async (r, opt) => { const bad = o.commitThrows?.(++commitCalls); if (bad) throw bad; finals.push({ seq: r.seq, final: opt?.final === true }); if (!calls.includes(`checkpoint:${r.seq}`)) calls.push(`BAD:committed-before-checkpoint:${r.seq}`); if (commitFails > 0) { commitFails--; throw new Error('hub down') } calls.push(`committed:${r.seq}`) },
+    history: async () => { calls.push('history'); o.history?.() },
     log: l => calls.push(`log:${l}`),
   }
   return { ports, calls, now: () => t, lostSeen, finals }
@@ -477,5 +478,49 @@ describe('r7 · the re-QA r6 reservations', () => {
     await runRemote(c5(), f.ports)
     expect(f.calls.some(c => c.includes('no more turn-end checkpoints'))).toBe(false)
     expect(f.finals.length).toBeGreaterThanOrEqual(3)
+  })
+})
+
+describe('RN.8 · the history goes at the end of every turn (03-session-sync.md §12)', () => {
+  const turnThenQuiet = (t: number) => ({ state: t < 3 * MIN ? 'working' : 'waiting' })
+
+  test('at a turn end and before the final commit, ahead of the checkpoint each time', async () => {
+    const f = fake(turnThenQuiet)
+    await runRemote(cfg(), f.ports)
+    const marks = f.calls.filter(c => c === 'history' || c.startsWith('committed:'))
+    expect(marks).toEqual(['history', 'committed:1', 'history', 'committed:2'])
+  })
+
+  test('a history that fails never blocks the end of the turn: the checkpoint and the suspension go on', async () => {
+    const f = fake(turnThenQuiet, { history: () => { throw new Error('hub refused') } })
+    const exit = await runRemote(cfg(), f.ports)
+    expect(exit.kind).toBe('suspended')
+    expect(f.calls).toContain('committed:1')
+    expect(f.calls).toContain('committed:2')
+    expect(f.calls).toContain('log:history not sent: hub refused')
+  })
+
+  test('the owner’s suspension and SIGTERM send it before the commit that releases or leaves', async () => {
+    const owner = fake(() => ({ state: 'waiting' }), { suspendingAt: 1 * MIN })
+    await runRemote(cfg({ heartbeatMs: MIN }), owner.ports)
+    expect(owner.calls.indexOf('history')).toBeGreaterThan(-1)
+    expect(owner.calls.indexOf('history')).toBeLessThan(owner.calls.indexOf('committed:1'))
+    const stop = fake(() => ({ state: 'working' }), { signalAt: 5 * MIN })
+    await runRemote(cfg(), stop.ports)
+    expect(stop.calls.indexOf('history')).toBeGreaterThan(-1)
+    expect(stop.calls.indexOf('history')).toBeLessThan(stop.calls.indexOf('committed:1'))
+  })
+
+  test('the size limit of the checkpoint does not stop the history', async () => {
+    const turns = (t: number) => ({ state: Math.floor(t / (4 * MIN)) % 2 === 0 ? 'working' : 'waiting', viewers: 1, children: ['bun run dev'] })
+    const f = fake(turns, { signalAt: 60 * MIN, commitThrows: () => new CloudError(413, 'too_large', 'x') })
+    await runRemote(cfg({ tickMs: MIN }), f.ports)
+    expect(f.calls.filter(c => c === 'history').length).toBeGreaterThan(4)
+  })
+
+  test('a resume squares the history right after the conversation is reopened, before any new turn', async () => {
+    const f = fake(() => ({ state: 'waiting' }), { signalAt: 2 * MIN })
+    await runRemote(cfg({ resume: true }), f.ports)
+    expect(f.calls.indexOf('history')).toBe(f.calls.indexOf('resume:conv-1:ask') + 1)
   })
 })

@@ -44,6 +44,7 @@
 import { readFileSync } from 'node:fs'
 import { basename } from 'node:path'
 import { join } from 'node:path'
+import type { ChatTurn } from '@agentistics/core'
 import { PATHS } from '@agentistics/contract'
 import { createNodeBackend } from '../../../contract/src/envelope/backend-node'
 import { TunnelClient } from '../cloud/tunnel/client'
@@ -52,14 +53,16 @@ import { loopbackApi, loopbackStream } from '../cloud/tunnel/service'
 import { ViewerStore } from '../cloud/tunnel/viewers'
 import type { SealedStore } from '../cloud/identity'
 import { TUNNEL_CONTRACT, TUNNEL_VERSION_HEADER } from '../cloud/tunnel/wire'
+import { readCappedJson } from '../cloud/capped-body'
 import { takeCheckpoint, restoreCheckpoint, type CheckpointPorts, type TakeResult } from './checkpoint-io'
-import { cloudKms, cloudTransport, heartbeat } from './cloud-http'
+import { cloudHistory, cloudKms, cloudTransport, heartbeat } from './cloud-http'
 import { inheritedProxyVars, startHubNet, type HubNet } from './hub-net'
 import { childEnv } from './env'
 import { bunExec, text, type Exec } from './exec'
 import { cloneThroughProxy } from './git'
 import { capacityOf, encodeProjectDir, guardOpener, singleProjectApi } from './guard'
 import { harnessFilesFor } from './harness-files'
+import { createHistoryReporter } from './history'
 import { createCloudSession, exchangeLease, generateRunnerKeys, LeaseEndedError, readLeaseFile, takeLeaseFile, type LeaseFile } from './lease'
 import { DEFAULT_ROLES, linuxProcFs, measure, readProcs, type ProcInfo } from './proc-tree'
 import { readDeclaredMcpSplit } from './declared-mcp'
@@ -84,6 +87,11 @@ export function isAllowedProxyUrl(url: string): boolean {
   const m = /^http:\/\/(?:\[::1\]|[Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt]|127(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3})(?::(\d{1,5}))?(?:\/[A-Za-z0-9._~\/-]*)?$/.exec(url)
   return m !== null && Number(m[1] ?? 0) <= 65535
 }
+
+/** Set on the host this mode starts, and only there: it lets `/api/fleet/chat?all=1` answer the whole conversation. */
+export const RUNNER_HOST_ENV = 'AGX_RUNNER_HOST'
+/** The most read of the host's whole conversation: past this it is not sent. */
+const CONVERSATION_MAX_BYTES = 64 * 1024 * 1024
 
 export type EnvParse = { ok: true; env: MainEnv; lease: LeaseFile } | { ok: false; error: string }
 
@@ -139,6 +147,20 @@ function memoryStore(): SealedStore {
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
 
+/**
+ * The whole conversation of the runner's session, as its own host shows it (scrubbed), never the chat view's last window: the
+ * history numbers turns from the conversation's start. null: no session yet, or nothing to read.
+ */
+export async function readConversation(localBase: string, sessionId: string | null, fetchImpl: typeof fetch = fetch): Promise<{ turns: ChatTurn[]; model?: string } | null> {
+  if (!sessionId) return null
+  const r = await fetchImpl(`${localBase}/api/fleet/chat?id=${encodeURIComponent(sessionId)}&all=1`)
+  if (!r.ok) return null
+  const chat = ((await readCappedJson(r, CONVERSATION_MAX_BYTES)) ?? {}) as { turns?: ChatTurn[]; unavailable?: string; model?: string; older?: string }
+  // A capped read would number the turns from the wrong place: send nothing rather than that.
+  if (chat.unavailable || chat.older || !Array.isArray(chat.turns)) return null
+  return { turns: chat.turns, ...(chat.model ? { model: chat.model } : {}) }
+}
+
 export async function runCloudRunner(argv: readonly string[], processEnv: Record<string, string | undefined> = process.env): Promise<number> {
   void argv
   // Before the single-use lease is taken: Bun obeys these over an explicit proxy, so the hub would be tried directly.
@@ -192,7 +214,7 @@ export async function runCloudRunner(argv: readonly string[], processEnv: Record
   const exec: Exec = (argv, o) => bunExec(argv, { ...o, env: o?.env ?? base })
 
   // The host this mode talks to: the ordinary agentop server, started with the scrubbed environment so the sessions it spawns inherit it.
-  const serverEnv = { ...base, PORT: String(env.localPort), SERVE_STATIC: '0' }
+  const serverEnv = { ...base, PORT: String(env.localPort), SERVE_STATIC: '0', [RUNNER_HOST_ENV]: '1' }
   // In the compiled binary `process.execPath` IS agentop; under bun (dev, tests) it is `bun`, and the entry script comes after it.
   const self = basename(process.execPath).startsWith('bun') ? [process.execPath, process.argv[1]!, 'server'] : [process.execPath, 'server']
   const server = Bun.spawn(self, { env: serverEnv, stdout: 'ignore', stderr: 'ignore', stdin: 'ignore' })
@@ -224,8 +246,19 @@ export async function runCloudRunner(argv: readonly string[], processEnv: Record
   let tunnel: TunnelClient | null = null
   const prompt = env.promptFile ? readFileSync(env.promptFile, 'utf8') : undefined
 
+  const history = createHistoryReporter(
+    { harness: env.harness, projectLabel: env.repo, machineLabel: 'Nuvem', ...(env.model ? { model: env.model } : {}), ...(env.branch ? { branch: env.branch } : {}) },
+    {
+      read: () => readConversation(localBase, fleetRow?.sessionId ?? null),
+      post: cloudHistory({ fetch: hub.fetch, hubUrl: env.hubUrl, workspaceId: env.workspaceId, executionId: env.executionId, session }),
+      sleep, now: Date.now, log,
+    },
+    { resume: env.resume },
+  )
+
   const ports: RunnerPorts = {
     now: Date.now, sleep, alive: () => !stopped, signalled: () => signalled, log,
+    history: () => history.report(),
     ...(relay ? { lastModelCallAt: () => lastModelCall } : {}),
     async prepareWorkspace(resume) {
       const cloned = await cloneThroughProxy(exec, { repo: env.repo, ...(env.branch ? { branch: env.branch } : {}), workDir, proxyUrl: childProxy, env: base })
