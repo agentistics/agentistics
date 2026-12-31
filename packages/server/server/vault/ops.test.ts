@@ -68,6 +68,8 @@ describe('every vault.sock op, with marker secrets in the vault', () => {
     'cloud-mk-revert': { req: { op: 'cloud-mk-revert' } },
     // No engine in this build: refused (`not_proxied`) before any credential is read.
     'cloud-proxy': { req: { op: 'cloud-proxy', method: 'GET', path: '/v1/me', search: '' } },
+    // The launch switch is off: refused before any credential is read.
+    'cloud-handoff': { req: { op: 'cloud-handoff', action: 'list' } },
     // Not paired in this test: every Cloud backup op answers `not_paired` without a network call, and says no secret.
     'cloud-keys-status': { req: { op: 'cloud-keys-status' } },
     'cloud-keys-setup-begin': { req: { op: 'cloud-keys-setup-begin' } },

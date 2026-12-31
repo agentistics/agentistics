@@ -604,6 +604,9 @@ async function buildCloudDeps(): Promise<CloudRoutesDeps> {
         store: await sealedStore(), remoteSessions: async () => (await readPreferences()).cloud?.remoteSessions === true,
       })
     }
+    if (req.op === 'cloud-handoff' && service.vaultRole() === 'holder') {
+      return (await import('./cloud/handoff/op')).handleHandoffOp(req, { store: await sealedStore() }) as Promise<import('./cloud/ops').CloudReply>
+    }
     const r = await socket.askVault(req, { timeoutMs: 90_000 })
     return (r?.reply as import('./cloud/ops').CloudReply | undefined) ?? null
   }

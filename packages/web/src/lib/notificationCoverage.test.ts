@@ -34,6 +34,8 @@ const PLAN_CODES = new Set([
   // Cloud machine-key revert results (vault/cloud-machine-migrate.ts, machine-secrets-host.ts): returned to the caller
   // WITH their own pt/en `sentence`, never notified.
   'busy', 'conflict', 'locked',
+  // Refusals of a session brought to this computer (cloud/handoff/op.ts): answered to the caller with their own pt/en sentence, never notified.
+  'unknown_handoff',
 ])
 
 // 'owner_proof_required' / 'reserved_actor' / 'so_o_dono' are HTTP refusal codes of the request principal (delivery/principal.ts), not notifications.

@@ -65,6 +65,29 @@ export async function readCappedBytes(res: Response, max: number): Promise<Uint8
   return out
 }
 
+/** The same rules for a body too large to hold (a sealed checkpoint): its chunks as they come, stopped the moment they pass `max`. */
+export async function* streamCapped(res: Response, max: number): AsyncGenerator<Uint8Array> {
+  const encoding = (res.headers.get('content-encoding') ?? '').trim().toLowerCase()
+  if (encoding !== '' && encoding !== 'identity') { cancelQuietly(res.body); throw new CappedBodyError('encoded_body', res.status) }
+  const declared = Number(res.headers.get('content-length'))
+  if (Number.isFinite(declared) && declared > max) { cancelQuietly(res.body); throw new CappedBodyError('response_too_large', res.status) }
+  if (!res.body) return
+  const reader = res.body.getReader()
+  let total = 0
+  let ended = false
+  try {
+    for (;;) {
+      const r = await reader.read().catch(() => { throw new CappedBodyError('stream_error', res.status) })
+      if (r.done) { ended = true; return }
+      total += r.value.byteLength
+      if (total > max) throw new CappedBodyError('response_too_large', res.status)
+      yield r.value
+    }
+  } finally {
+    if (!ended) cancelQuietly(reader)
+  }
+}
+
 /** A JSON object body, capped. Unparseable or non-object reads as `{}`; an oversized or broken stream THROWS. */
 export async function readCappedObject(res: Response, max: number = SMALL_BODY_MAX): Promise<Record<string, unknown>> {
   const bytes = await readCappedBytes(res, max)
