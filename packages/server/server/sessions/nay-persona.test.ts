@@ -1,7 +1,12 @@
-import { describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, readdir, writeFile } from 'node:fs/promises'
+import { afterAll, describe, expect, test } from 'bun:test'
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { resolveNayPersona, validateNayPreferencePatch, validateNayWorkingDir } from './nay-persona'
+
+/** Under `/tmp` itself, so outside the run's TMPDIR: removed here. */
+const made: string[] = []
+const tempRoot = async () => { const d = await mkdtemp('/tmp/nay-own-agent-'); made.push(d); return d }
+afterAll(async () => { for (const d of made) await rm(d, { recursive: true, force: true }) })
 
 describe('Nay persona settings', () => {
   test('analytics is the default and uses the generated Nay directory', async () => {
@@ -9,7 +14,7 @@ describe('Nay persona settings', () => {
   })
 
   test('own-agent accepts an existing absolute directory without creating anything', async () => {
-    const root = await mkdtemp('/tmp/nay-own-agent-')
+    const root = await tempRoot()
     const before = await readdir(root)
     const persona = await resolveNayPersona({ chatResponder: 'own-agent', chatWorkingDir: root, chatLabel: 'Project helper' }, '/tmp/nay-chat')
     const after = await readdir(root)
@@ -18,7 +23,7 @@ describe('Nay persona settings', () => {
   })
 
   test('refuses missing, relative and file paths', async () => {
-    const root = await mkdtemp('/tmp/nay-own-agent-')
+    const root = await tempRoot()
     const file = join(root, 'file')
     await writeFile(file, '')
     await mkdir(join(root, 'dir'))
@@ -30,7 +35,7 @@ describe('Nay persona settings', () => {
   })
 
   test('shared preference validator canonicalises and rejects invalid writes', async () => {
-    const root = await mkdtemp('/tmp/nay-own-agent-')
+    const root = await tempRoot()
     const nested = join(root, 'nested')
     await mkdir(nested)
     expect((await validateNayPreferencePatch({}, { chatResponder: 'own-agent', chatWorkingDir: `${nested}/..` })).chatWorkingDir).toBe(root)

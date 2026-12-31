@@ -1,7 +1,11 @@
-import { describe, expect, test } from 'bun:test'
-import { mkdtemp } from 'node:fs/promises'
+import { afterAll, describe, expect, test } from 'bun:test'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { handleUserUiPrefs, type UserUiPrefsDeps } from './user-ui-prefs-routes'
 import { routeCapability } from './capability-guard'
+
+/** Under `/tmp` itself, so outside the run's TMPDIR: removed here. */
+const made: string[] = []
+afterAll(async () => { for (const d of made) await rm(d, { recursive: true, force: true }) })
 
 /** The machine's preferences file, in memory — the shape the real IO has. */
 function world(initialMachine: Record<string, unknown> = {}, localShell?: boolean) {
@@ -35,6 +39,7 @@ describe('/api/user-prefs — each key at its own home', () => {
     expect(bad.status).toBe(400)
     expect(String(bad.body.error)).toContain('existing absolute directory')
     const root = await mkdtemp('/tmp/nay-user-prefs-')
+    made.push(root)
     const good = await w.call('PUT', { chatResponder: 'own-agent', chatWorkingDir: `${root}/.` })
     expect(good.status).toBe(200)
     expect(good.body.chatWorkingDir).toBe(root)
