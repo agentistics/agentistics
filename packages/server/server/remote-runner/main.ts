@@ -75,7 +75,9 @@ import { startRelay, type Relay } from './relay'
 import { resumeThroughFleet } from './resume'
 import { runRemote, type FleetView, type RunnerConfig, type RunnerExit, type RunnerPorts } from './runner'
 import { createOomWatch, OOM_EXIT_CODE, readOomKills } from './oom'
+import { readTail } from './transcript-tail'
 import { lastRequest } from './turn-prompt'
+export { readTail, TRANSCRIPT_TAIL_BYTES } from './transcript-tail'
 import type { RemoteMode } from './mode'
 
 export interface MainEnv {
@@ -265,7 +267,9 @@ export async function runCloudRunner(argv: readonly string[], processEnv: Record
   let mcpAt = 0
   let stopped = false
   let signalled = false
-  for (const sig of ['SIGTERM', 'SIGINT'] as const) process.on(sig, () => { stopped = true; signalled = true })
+  let toldToStop = () => {}
+  const stopSignal = new Promise<void>(r => { toldToStop = r })
+  for (const sig of ['SIGTERM', 'SIGINT'] as const) process.on(sig, () => { stopped = true; signalled = true; toldToStop() })
 
   const viewers = new ViewerStore(memoryStore())
   let tunnel: TunnelClient | null = null
@@ -280,7 +284,7 @@ export async function runCloudRunner(argv: readonly string[], processEnv: Record
   })
 
   const ports: RunnerPorts = {
-    now: Date.now, sleep, alive: () => !stopped, signalled: () => signalled, log,
+    now: Date.now, sleep, alive: () => !stopped, signalled: () => signalled, untilSignal: () => stopSignal, log,
     ...history.ports,
     ...(relay ? { lastModelCallAt: () => lastModelCall } : {}),
     async prepareWorkspace(resume) {
@@ -306,7 +310,7 @@ export async function runCloudRunner(argv: readonly string[], processEnv: Record
         probe: async () => { const r = await hub.fetch(`${env.hubUrl}${PATHS.tunnel}`, { headers: { ...(await session.signedHeaders(PATHS.tunnel)), [TUNNEL_VERSION_HEADER]: TUNNEL_CONTRACT } }); return { status: r.status, body: {} } },
         ports: { local, stream: loopbackStream(localBase), log, remoteSessions: () => true, openSession: openLocal },
         capacity: () => capacityOf({ projectId, harness: env.harness, openSessions: fleetRow ? 1 : 0, now: new Date() }),
-        agent: 'agentop/cloud-runner', runnerCert: () => session.currentCert(), onUnauthorized: async () => false,
+        agent: 'agentop/cloud-runner', runnerCert: () => session.currentCert(), onUnauthorized: retryUnauthorized,
       })
       tunnel.start()
       return { stop: () => tunnel?.stop(), viewers: () => tunnel?.status().viewers ?? 0 }
@@ -322,11 +326,8 @@ export async function runCloudRunner(argv: readonly string[], processEnv: Record
     async fleet() {
       try {
         const r = await local.fetch('GET', '/api/fleet', {}, undefined)
-        const rows = (JSON.parse(text(r.body)) as { sessions?: { id: string; state: string; harness: string; conversationId?: string; actionable?: boolean; mode?: { id?: string } }[] }).sessions ?? []
-        const row = rows.find(x => x.harness === env.harness && x.actionable !== false && x.state !== 'closed' && x.state !== 'exited')
-        if (row?.conversationId) conversationId = row.conversationId
-        const mode = remoteModeOf(row?.mode)
-        fleetRow = row ? { sessionId: row.id, state: row.state, conversationId: row.conversationId ?? null, ...(mode ? { mode } : {}) } : null
+        fleetRow = fleetViewOf(text(r.body), env.harness)
+        if (fleetRow?.conversationId) conversationId = fleetRow.conversationId
       } catch { /* keep the last view */ }
       return fleetRow
     },
@@ -373,19 +374,20 @@ export async function runCloudRunner(argv: readonly string[], processEnv: Record
   return exitCode(exit)
 }
 
+/** This execution's row of `/api/fleet`, stamped with the instant of the snapshot it came from. Throws on a body that is not JSON. */
+export function fleetViewOf(body: string, harness: string): FleetView | null {
+  const o = JSON.parse(body) as { polledAtMs?: number; sessions?: { id: string; state: string; harness: string; conversationId?: string; actionable?: boolean; mode?: { id?: string } }[] }
+  const row = (o.sessions ?? []).find(x => x.harness === harness && x.actionable !== false && x.state !== 'closed' && x.state !== 'exited')
+  if (!row) return null
+  const mode = remoteModeOf(row.mode)
+  return { sessionId: row.id, state: row.state, conversationId: row.conversationId ?? null, ...(mode ? { mode } : {}), ...(o.polledAtMs ? { polledAtMs: o.polledAtMs } : {}) }
+}
+
+/** The tunnel's 401: dial again with its own backoff. The runner cannot pair, and the heartbeat is what ends the run. */
+export const retryUnauthorized = async (): Promise<boolean> => true
+
 /** The one refusal the hub acts on by its own code: there is nothing to resume from, so it must not spend the second attempt. */
 export const BASE_GONE_EXIT_CODE = 87
-/** The end of a transcript read for the request of the turn: its first call follows the request closely. */
-export const TRANSCRIPT_TAIL_BYTES = 4 * 1024 * 1024
-
-/** The last `max` bytes of a file (the first, partial line is skipped by the reader); `null` when it cannot be read. */
-export async function readTail(path: string, max = TRANSCRIPT_TAIL_BYTES): Promise<string | null> {
-  try {
-    const file = Bun.file(path)
-    if (!await file.exists()) return null
-    return await file.slice(Math.max(0, file.size - max)).text()
-  } catch { return null }
-}
 
 export function exitCode(exit: RunnerExit): number {
   if (exit.kind === 'oom') return OOM_EXIT_CODE

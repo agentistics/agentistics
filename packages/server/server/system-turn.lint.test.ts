@@ -41,6 +41,7 @@ const SINKS: Record<string, { count: number; why: string }> = {
   'flows/host-ops.ts': { count: 1, why: 'system: the nudge opens [from flow … · nudge]' },
   'flows/owner-message.ts': { count: 1, why: 'person: records a relayed owner message, types nothing' },
   'index.ts': { count: 2, why: 'person: composer-task route; system: hand-off relay forwardText' },
+  'remote-runner/main.ts': { count: 1, why: 'person: the lost request of the person, sent again as they wrote it' },
   'sessions/auto-switch-io.ts': { count: 1, why: 'system resume line has a header; the replayed refused prompt is the person\'s' },
   'sessions/fleet-row.ts': { count: 1, why: 'the verb list; types nothing' },
   'sessions/fleet-web.ts': { count: 2, why: 'system: hand-off hint [from agentistics · question]; person: the composer case' },

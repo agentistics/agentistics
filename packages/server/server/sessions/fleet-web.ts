@@ -99,6 +99,8 @@ export interface FleetPayload {
   rows: ControlSession[]
   /** How many are waiting on a person — the same count the cockpit's header carries. */
   attention: number
+  /** When the snapshot behind `sessions` was polled: two answers with one instant are one reading. */
+  polledAtMs?: number
   /** Already-localized reason this list may not be the whole truth. Never an empty list alone. */
   unavailable?: string
   /** The tasks that already exist here, so filing a session is a pick rather than a spelling test. */
@@ -437,6 +439,7 @@ export async function readFleet(lang: CliLang, view?: FleetViewRequest): Promise
       sessions: fleet.sessions.map(row => fleetRow(row, s)),
       rows: fleet.sessions,
       attention: fleet.attention,
+      ...(fleet.polledAtMs ? { polledAtMs: fleet.polledAtMs } : {}),
       ...(fleet.unavailable ? { unavailable: fleet.unavailable } : {}),
       tasks,
       finishedTasks: [...finishedTasks],

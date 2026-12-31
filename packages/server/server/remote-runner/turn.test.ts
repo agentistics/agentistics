@@ -60,7 +60,7 @@ function fake(o: Opts) {
       get: async () => { if (++gets > 1) return o.getOnRetry ?? null; if (o.open instanceof Error) throw o.open; return o.open ?? null },
     },
     turnPrompt: async () => o.turn?.(t) ?? null,
-    oomKilled: () => o.oomAt !== undefined && t >= o.oomAt,
+    oomKilled: () => o.oomAt !== undefined && t >= o.oomAt, untilSignal: null,
     log: l => calls.push(`log:${l}`),
   }
   return { ports, calls, told, sent, commits, now: () => t, gets: () => gets }

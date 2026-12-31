@@ -19,6 +19,12 @@ import type { TurnPrompt } from './turn-prompt'
 /** How long a harness gets to reach `waiting` after being interrupted, before the last committed checkpoint is what stands. */
 export const INTERRUPT_WAIT_MS = 10_000
 const INTERRUPT_POLL_MS = 500
+/** Without a snapshot stamp: two readings this far apart are not the same answer (the host keeps a fleet body for 5 s). */
+export const PROMPT_CONFIRM_MS = 5_100
+/** 429 `too_many_pending_uploads`: the hub holds two uploads not committed yet. Wait, and send the SAME number again. */
+const PENDING_WAITS_MS = [2_000, 4_000]
+/** The hub answers the final `committed` only after it stopped this container: how long the answer is still awaited after the signal. */
+export const ACK_AFTER_STOP_MS = 2_000
 /** A `open-turn` that fails for a passing reason is tried again on the following ticks, up to this many times. */
 const OPEN_TURN_ATTEMPTS = 3
 /** The only states that mean the harness is at its prompt. `lost` and `unknown` are a read that failed, never a stop. */
@@ -56,13 +62,15 @@ export interface RunnerConfig {
   tickMs?: number
   heartbeatMs?: number
   idle?: IdleOptions
+  /** How long an interrupted harness gets to stop. Default `INTERRUPT_WAIT_MS`. */
+  interruptWaitMs?: number
   /** After a failed suspension: wait this long before trying again. */
   retryAfterFailMs?: number
   /** The final suspension (the owner asked, or the runner judged it idle) is tried this many times, with a growing wait, before giving up. Default 8. */
   finalAttempts?: number
 }
 
-export interface FleetView { sessionId: string; state: 'working' | 'waiting' | 'waiting-approval' | string; conversationId: string | null; /** The permission mode in use, when the footer shows one. */ mode?: RemoteMode }
+export interface FleetView { sessionId: string; state: 'working' | 'waiting' | 'waiting-approval' | string; conversationId: string | null; /** The permission mode in use, when the footer shows one. */ mode?: RemoteMode; /** When the host took the snapshot this was read from. */ polledAtMs?: number }
 
 export interface RunnerPorts {
   now(): number
@@ -71,6 +79,8 @@ export interface RunnerPorts {
   alive(): boolean
   /** A stop signal (SIGTERM/SIGINT) was received: the run leaves with a checkpoint instead of losing what came after the last turn. */
   signalled?(): boolean
+  /** Resolves at the first stop signal. REQUIRED, `null` for none: unwired, the final commit waits on a hub that waits on us. */
+  untilSignal: (() => Promise<void>) | null
   /** The clone (new) or the clone + restore (resume). Returns the base commit and, for a resume, the harness conversation to reopen. */
   prepareWorkspace(resume: boolean): Promise<{ baseCommit: string; resumeRef: string | null; nextSeq: number }>
   startTunnel(): Promise<{ stop(): void; viewers(): number }>
@@ -134,12 +144,25 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
   const resumeMode = cfg.resume ? checkRemoteMode(cfg.resumeMode) : null
   if (resumeMode && !resumeMode.ok) return { kind: 'refused', reason: resumeMode.reason }
 
+  const hb = cfg.heartbeatMs ?? 60_000
+  // Before the restore, and on through it: a `starting` execution is probed after 2 min, and a long restore would outlast the lease.
+  let lastHeartbeat = p.now()
+  const first = await p.heartbeat()
+  if (first === 'lease_over') return { kind: 'lease_over' }
+  let suspendAsked = first === 'suspending'
+  let gone = false
+  const beating = setInterval(() => {
+    lastHeartbeat = p.now()
+    void p.heartbeat().then(h => { if (h === 'lease_over') gone = true; else if (h === 'suspending') suspendAsked = true }, () => {})
+  }, hb)
+
   let ws: Awaited<ReturnType<RunnerPorts['prepareWorkspace']>>
   try { ws = await p.prepareWorkspace(cfg.resume) } catch (e) {
     if (!(e instanceof RestoreError)) throw e
     p.log(`the checkpoint cannot be restored: ${e.code}`)
     return { kind: 'refused', reason: e.code }
-  }
+  } finally { clearInterval(beating) }
+  if (gone) return { kind: 'lease_over' }
   let seq = ws.nextSeq
   /** The last checkpoint the hub holds: `open-turn` names it. */
   let committedSeq = ws.nextSeq - 1
@@ -187,26 +210,38 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
     const detector = createIdleDetector(cfg.idle)
     const turns = createTurnWatcher()
     let lastEventAt = p.now()
-    let lastHeartbeat = p.now()
     let lastState: string | null = null
     let holdOffUntil = 0
     const tick = cfg.tickMs ?? 5_000
-    const hb = cfg.heartbeatMs ?? 60_000
     let lastChildren: string[] = []
     // EVERY commit takes a fresh checkpoint, a retry included: one kept from a failed `committed` is older than the disk (an edit in the
     // viewer's terminal, a dev server writing: no turn end says so), and confirming it would lose what came after. The hub takes a second
     // upload at a number it has not committed; one it has committed answers `out_of_order`, and the next number is used.
+    // The hub stops this container BEFORE it answers a final commit: once told to stop, the answer is not waited for.
+    const confirm = async (r: TakeResult, final: boolean): Promise<void> => {
+      const sent = p.committed(r, { ...(final ? { final: true } : {}), mode })
+      if (!final || !p.untilSignal) return sent
+      if (await Promise.race([sent.then(() => 'answered'), p.untilSignal().then(() => 'stop')]) === 'answered') return
+      if (await withDeadline(sent, ACK_AFTER_STOP_MS) === LATE) {
+        sent.catch(() => {})
+        p.log('told to stop before the final commit was answered')
+      }
+    }
     const commit = async (at: number, lost: readonly string[], final = false): Promise<TakeResult> => {
-      try {
-        const r = await p.checkpoint(at, lost)
-        await p.committed(r, { ...(final ? { final: true } : {}), mode })
-        committedSeq = r.seq
-        openUncommitted = false
-        return r
-      } catch (e) {
-        // A number the hub is already past (`out_of_order`) or holds with other bytes (`conflict`) is skipped, never pinned.
-        if (e instanceof CloudError && (e.outOfOrder || e.code === 'conflict')) seq++
-        throw e
+      for (let n = 0; ; n++) {
+        try {
+          const r = await p.checkpoint(at, lost)
+          await confirm(r, final)
+          committedSeq = r.seq
+          openUncommitted = false
+          return r
+        } catch (e) {
+          const wait = e instanceof CloudError && e.code === 'too_many_pending_uploads' ? PENDING_WAITS_MS[n] : undefined
+          if (wait !== undefined) { p.log('the hub holds two uploads not committed; sending the same checkpoint number again'); await p.sleep(wait); continue }
+          // A number the hub is already past (`out_of_order`) or holds with other bytes (`conflict`) is skipped, never pinned.
+          if (e instanceof CloudError && (e.outOfOrder || e.code === 'conflict')) seq++
+          throw e
+        }
       }
     }
     const over = (e: unknown): e is LeaseEndedError => {
@@ -227,7 +262,6 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
     /** The model call the last turn-end checkpoint followed: a turn end with no model call since is a repaint (or a forge), not a turn. */
     let modelAtLastTurn: number | null = null
     let wasViewer = false
-    let suspendAsked = false
     /** When the turn in progress started, and whether one of its requests was told already. */
     let turnStartedAt = 0
     let toldThisTurn = false
@@ -265,19 +299,22 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
     }
 
     // F5: a checkpoint mid-turn pairs code and conversation that do not match. Interrupt, and take it only once the harness is seen at
-    // its prompt twice in a row (the screen repaints), or is gone. The 10 s are CLOCK time, every call included: the hub's stop grace
-    // is 30 s and the upload needs the rest.
+    // its prompt in two different snapshots of the host (the screen repaints, and two reads can be one snapshot), or is gone. The 10 s
+    // are CLOCK time, every call included: the hub's stop grace is 30 s and the upload needs the rest.
     const settled = async (): Promise<boolean> => {
-      const until = p.now() + INTERRUPT_WAIT_MS
+      const until = p.now() + (cfg.interruptWaitMs ?? INTERRUPT_WAIT_MS)
       const within = <T,>(work: Promise<T>) => withDeadline(work, Math.max(0, until - p.now()))
-      let atPrompt = 0
+      let seen: { stamp: number | undefined; at: number } | null = null
       let interrupted = false
       for (;;) {
         const v = await within(p.fleet())
         if (v === LATE) return false
         if (!v || v.state === 'exited') return true
-        if (AT_PROMPT.has(v.state)) { if (++atPrompt >= 2) return true } else {
-          atPrompt = 0
+        if (AT_PROMPT.has(v.state)) {
+          if (!seen) seen = { stamp: v.polledAtMs, at: p.now() }
+          else if (v.polledAtMs !== undefined && seen.stamp !== undefined ? v.polledAtMs !== seen.stamp : p.now() - seen.at >= PROMPT_CONFIRM_MS) return true
+        } else {
+          seen = null
           if (!interrupted && p.interrupt) { interrupted = true; await within(p.interrupt(v.sessionId)) }
         }
         if (p.now() >= until) return false
@@ -287,6 +324,8 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
 
     while (p.alive()) {
       await p.sleep(tick)
+      // Told to stop during the sleep: nothing else of the tick runs, the stop's own checkpoint is the one.
+      if (!p.alive()) break
       const at = p.now()
       if (p.oomKilled?.()) { p.log('the harness was killed for memory'); return { kind: 'oom' } }
       if (at - lastHeartbeat >= hb) {

@@ -1184,6 +1184,8 @@ export interface ControlSessions {
    * get out is stranded in a buffer that hides their shell.
    */
   detachHint?: string
+  /** When the poll behind this answer was taken. */
+  polledAtMs?: number
   /**
    * The tasks the user has marked FINISHED.
    *

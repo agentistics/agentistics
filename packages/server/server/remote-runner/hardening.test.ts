@@ -12,7 +12,7 @@ import { checkRepo, RestoreError, restoreCheckpoint, takeCheckpoint, type Checkp
 import { bunExec, text, type Exec, type ExecResult } from './exec'
 import { directoryFiles } from './harness-files'
 import { BASE_GONE_EXIT_CODE, exitCode, readTail } from './main'
-import { runRemote, type RunnerConfig, type RunnerPorts } from './runner'
+import { INTERRUPT_WAIT_MS, runRemote, type RunnerConfig, type RunnerPorts } from './runner'
 
 const roots: string[] = []
 const tmp = (p: string) => { const d = mkdtempSync(join(tmpdir(), `rn9h-${p}-`)); roots.push(d); return d }
@@ -146,7 +146,7 @@ function fake(o: { state: (t: number) => string; stopAt: number; model?: boolean
   let t = 0
   const ev: string[] = []
   const p: RunnerPorts = {
-    oomKilled: null, history: async () => {}, now: () => t, sleep: async ms => { t += ms }, alive: () => t < o.stopAt, signalled: () => t >= o.stopAt,
+    oomKilled: null, untilSignal: null, history: async () => {}, now: () => t, sleep: async ms => { t += ms }, alive: () => t < o.stopAt, signalled: () => t >= o.stopAt,
     prepareWorkspace: async () => ({ baseCommit: 'a', resumeRef: 'c', nextSeq: 3 }), startTunnel: async () => ({ stop() {}, viewers: () => 1 }),
     openSession: async () => ({ ok: true, sessionId: 's' }), resumeSession: async () => ({ ok: true, sessionId: 's' }),
     fleet: async () => ({ sessionId: 's', state: o.state(t), conversationId: 'c' }), measure: async () => ({ treeCpu: 0, totalCpu: 0, children: [] }),
@@ -169,7 +169,11 @@ describe('the runner loop', () => {
     expect(next.ev.filter(e => e === 'send')).toHaveLength(1)
   })
   test('a stop that arrives on the tick the harness is ready sends nothing', async () => {
-    const f = fake({ state: () => 'waiting', stopAt: 5 * S, afterSeq: 2 })
+    const f = fake({ state: () => 'waiting', stopAt: 30 * S, afterSeq: 2 })
+    let told = false
+    f.p.alive = () => !told
+    const read = f.p.fleet
+    f.p.fleet = async () => { told = true; return read() }
     expect(await runRemote(cfg, f.p)).toMatchObject({ kind: 'stopped' })
     expect(f.ev).not.toContain('send')
   })
@@ -192,9 +196,10 @@ describe('the runner loop', () => {
   })
   test('a call that never answers does not stretch the 10 s', async () => {
     const f = fake({ state: () => 'working', stopAt: 10 * S, hang: true })
-    expect(await runRemote(cfg, f.p)).toEqual({ kind: 'stopped' })
+    expect(await runRemote({ ...cfg, interruptWaitMs: 50 }, f.p)).toEqual({ kind: 'stopped' })
     expect(f.ev).toContain('interrupt')
-  }, 20_000)
+    expect(INTERRUPT_WAIT_MS).toBe(10_000)
+  })
 })
 
 describe('wire and files', () => {

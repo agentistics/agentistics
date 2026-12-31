@@ -3978,6 +3978,7 @@ export function createControlHost(initialLang: CliLang, altScreen: Suspendable):
         sessions: [...snap.sessions.map((v, i) => toControlSession(v, s, facts[i])), ...nativeRows],
         attention: snap.attention + nativeAttention,
         rang: snap.rang,
+        polledAtMs: snap.polledAtMs,
         // Only the COUNT and the instant travel: the rows themselves are already in `sessions`,
         // marked `fell`, and shipping the set twice is two things that can disagree about it.
         ...(snap.fell && snap.fell.entries.length > 0
