@@ -20,6 +20,12 @@ export interface ReleaseNotes {
 }
 
 export const RELEASES: Record<string, ReleaseNotes> = {
+  '2.276.0': {
+    features: [],
+    fixes: [
+      { pt: 'Melhorias internas de segurança e preparação para recursos futuros.', en: 'Internal security improvements and groundwork for future features.' },
+    ],
+  },
   '2.275.0': {
     features: [
       { pt: 'Modelos 3D com acabamento melhor: relevo e brilho dos materiais, céu realista, reflexos, partículas, luz com volume, borrão de movimento e ajuste de cor. Cada efeito entra só quando combina com o que você pediu.', en: 'Better-looking 3D models: surface relief and sheen, realistic skies, reflections, particles, volumetric light, motion blur and colour grading. Each effect is used only when it suits what you asked for.' },
