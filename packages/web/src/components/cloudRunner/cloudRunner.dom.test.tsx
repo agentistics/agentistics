@@ -186,7 +186,7 @@ for (const lang of ['pt', 'en'] as const) {
     expect(text()).not.toContain('Copilot')
     expect(text()).not.toMatch(/bypass|sem perguntas|no questions/i)
     // RODAR-SEG: no "Mode" row in the Cloud form.
-    expect(Array.from(document.querySelectorAll('span')).filter(s => s.textContent === (lang === 'pt' ? 'Modo' : 'Mode'))).toEqual([])
+    expect(Array.from(document.querySelectorAll('span')).filter(s => s.textContent === (lang === 'pt' ? 'Modo' : 'Mode')).length).toBe(0)
     await m.unmount()
   })
 
