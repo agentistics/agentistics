@@ -1,7 +1,7 @@
 // Real server-side gates: a shell can invent the candidate, SAS and Origin, but cannot approve itself.
-import { afterEach, expect, test } from 'bun:test'
+import { afterAll, afterEach, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
-import { mkdtemp } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Protector } from '@agentistics/vault'
@@ -18,8 +18,14 @@ import { installTunnelSupervisor, TunnelSupervisor } from './service'
 
 afterEach(() => installTunnelSupervisor(null))
 
+const dirs: string[] = []
+const dropDirs = async () => { for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true }) }
+afterEach(dropDirs)
+afterAll(dropDirs)
+
 test('no presence: forged-Origin curl, CLI and socket cannot finish begin → reveal → confirm', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'e12-presence-'))
+  dirs.push(dir)
   const keys = new Map<string, Uint8Array>()
   const silent: Protector = {
     id: 'dpapi', label: () => 'Silent test protector', probe: async () => ({ ok: true }),

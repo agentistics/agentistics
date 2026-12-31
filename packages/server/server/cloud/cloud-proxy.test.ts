@@ -1,8 +1,8 @@
 // `/api/cloud/proxy/v1/*`: the route's checks in order, and the service forwarding to a fake Cloud that
 // verifies every DPoP proof the way the contract states it (07-person-token.md). No network.
-import { beforeAll, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import { createPublicKey, randomBytes, verify } from 'node:crypto'
-import { mkdtemp } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PATHS } from '@agentistics/contract'
@@ -93,7 +93,11 @@ class FakeCloud {
   }
 }
 
-const tmp = () => mkdtemp(join(tmpdir(), 'agentistics-proxy-'))
+const dirs: string[] = []
+const tmp = async () => { const d = await mkdtemp(join(tmpdir(), 'agentistics-proxy-')); dirs.push(d); return d }
+const dropDirs = async () => { for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true }) }
+afterEach(dropDirs)
+afterAll(dropDirs)
 
 /** `forEach`: this project's lib config types `Headers` without iteration. */
 function headerPairs(headers: Headers): [string, string][] {

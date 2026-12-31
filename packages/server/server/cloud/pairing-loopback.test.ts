@@ -2,14 +2,14 @@
 // listener, the code exchange and the CLI's fallback matrix — against a fake Cloud held to the spec and
 // the fixtures in `packages/contract/fixtures/v1`. No external network: the only socket is the
 // listener's own, on 127.0.0.1 and an ephemeral port.
-import { beforeAll, describe, expect, test, setDefaultTimeout } from 'bun:test'
+import { afterAll, afterEach, beforeAll, describe, expect, test, setDefaultTimeout } from 'bun:test'
 
 // Real loopback HTTP, sealed credential stores and launcher subprocesses can take longer under load.
 // Allow scheduling headroom; the launcher's nominal polling budget is asserted separately below.
 setDefaultTimeout(30_000)
 import { createHash, createPublicKey, randomBytes, randomUUID, verify } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { mkdtemp } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DPOP, PATHS, PUSHED_AUTHORIZATION } from '@agentistics/contract'
@@ -106,7 +106,11 @@ class FakeCloud {
   }
 }
 
-const tmp = () => mkdtemp(join(tmpdir(), 'agentistics-loopback-'))
+const dirs: string[] = []
+const tmp = async () => { const d = await mkdtemp(join(tmpdir(), 'agentistics-loopback-')); dirs.push(d); return d }
+const dropDirs = async () => { for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true }) }
+afterEach(dropDirs)
+afterAll(dropDirs)
 const client = (cloud: FakeCloud, dir: string) => new MachineClient({ cloudUrl: CLOUD, store: cloudSealedStore(dir), fetch: cloud.fetch })
 
 const get = (l: LoopbackListener, pathAndQuery: string, init?: RequestInit) => fetch(`http://127.0.0.1:${l.port}${pathAndQuery}`, init)

@@ -1,5 +1,5 @@
 // PV.9c — the service side of "backup on after sign-in", against the fake Cloud held to the contract's schemas.
-import { afterAll, beforeEach, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { randomBytes } from 'node:crypto'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -47,6 +47,9 @@ beforeEach(async () => {
   work = await mkdtemp(join(tmpdir(), 'agentistics-pv9c-'))
   await pair()
 })
+const dropWork = async () => { if (work) await rm(work, { recursive: true, force: true }) }
+afterEach(dropWork)
+afterAll(dropWork)
 // These files live in the SHARED default data dir, and CI runs every file in one process: left behind, a later file's
 // vault-open runs the registered machine-key migrator over them and audits a `cloud.mk-skipped` into that file's vault.
 afterAll(async () => {

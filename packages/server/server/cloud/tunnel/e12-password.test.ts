@@ -1,9 +1,9 @@
 // V1V.8: a vault whose presence is its PASSWORD must be able to approve a remote viewer through
 // POST /api/remote-viewers/pair/confirm (the route reads x-vault-password, like /api/cloud/*), and the approval must seal
 // under the `cloud-viewers` purpose (HOST_PURPOSES) instead of failing with a 500.
-import { afterEach, expect, test } from 'bun:test'
+import { afterAll, afterEach, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
-import { mkdtemp } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Protector } from '@agentistics/vault'
@@ -20,10 +20,16 @@ import { installTunnelSupervisor, TunnelSupervisor } from './service'
 
 afterEach(() => installTunnelSupervisor(null))
 
+const dirs: string[] = []
+const dropDirs = async () => { for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true }) }
+afterEach(dropDirs)
+afterAll(dropDirs)
+
 const GOOD_PW = 'Test-Only!Pw9' // a test value, not a secret
 
 async function rig(password = true) {
   const dir = await mkdtemp(join(tmpdir(), 'e12-password-'))
+  dirs.push(dir)
   const keys = new Map<string, Uint8Array>()
   const dpapi: Protector = {
     id: 'dpapi', label: () => 'Silent test protector', probe: async () => ({ ok: true }),

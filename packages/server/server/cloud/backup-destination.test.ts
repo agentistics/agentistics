@@ -3,7 +3,7 @@
 // packages/vault. What is asserted here is what a person is promised: nothing readable leaves the
 // machine, nothing secret sits on disk in clear, a wrong word or a foreign sender opens nothing, and a
 // restore either finishes verified or leaves nothing behind.
-import { beforeEach, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { randomBytes } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -80,6 +80,11 @@ beforeEach(async () => {
   sleeps.length = 0
   await pair()
 })
+
+// /tmp is often a tmpfs: a folder left per test adds up to gigabytes of RAM.
+const dropWork = async () => { if (work) await rm(work, { recursive: true, force: true }) }
+afterEach(dropWork)
+afterAll(dropWork)
 
 describe('the backup key', () => {
   test('setup: words shown once, confirmed with three of them, then the key and this device\'s certificate reach the Cloud', async () => {

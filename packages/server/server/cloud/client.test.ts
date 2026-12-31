@@ -2,10 +2,10 @@
 // the fake gives validates against `packages/contract/openapi/machine-v1.yaml`, and every DPoP proof
 // is verified the way the contract describes. No network. (v1.0.0's JSON fixtures are all metrics
 // ingest, which this client does not do yet; `@agentistics/contract`'s own test covers them.)
-import { beforeAll, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import { createPublicKey, randomBytes, randomUUID, verify } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
-import { mkdtemp } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DPOP, PATHS } from '@agentistics/contract'
@@ -128,7 +128,11 @@ class FakeCloud {
   }
 }
 
-const tmp = () => mkdtemp(join(tmpdir(), 'agentistics-cloud-'))
+const dirs: string[] = []
+const tmp = async () => { const d = await mkdtemp(join(tmpdir(), 'agentistics-cloud-')); dirs.push(d); return d }
+const dropDirs = async () => { for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true }) }
+afterEach(dropDirs)
+afterAll(dropDirs)
 const client = (cloud: FakeCloud, dir: string, cloudUrl = CLOUD) => new MachineClient({ cloudUrl, store: cloudSealedStore(dir), fetch: cloud.fetch, now: cloud.clock })
 const noSleep = async () => {}
 
