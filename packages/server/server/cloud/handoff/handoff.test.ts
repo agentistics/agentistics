@@ -149,7 +149,7 @@ describe('round trip', () => {
     writeFileSync(join(h, `${CONV}.jsonl`), `${JSON.stringify({ type: 'user', cwd: '/work/api', permissionMode: 'bypassPermissions', sessionId: CONV })}\n`)
     writeFileSync(join(h, CONV, 'subagents', 'agent-1.jsonl'), '{"a":1}\n')
     const kms = localCheckpointKms(new Uint8Array(randomBytes(32)), n => new Uint8Array(randomBytes(n)))
-    const ports: CheckpointPorts = { exec: (a, o) => bunExec(a, { ...o, env: { ...PLAIN } }), workDir: box, harness: 'claude', harnessSessionRef: () => CONV, kms, harnessFiles: directoryFiles(h, r => r.endsWith('.jsonl')), journal: async () => ({ bytes: utf8('{}\n'), seq: 1 }) }
+    const ports: CheckpointPorts = { exec: (a, o) => bunExec(a, { ...o, env: { ...PLAIN } }), workDir: box, harness: 'claude', repo: 'acme/api', harnessSessionRef: () => CONV, kms, harnessFiles: directoryFiles(h, r => r.endsWith('.jsonl')), journal: async () => ({ bytes: utf8('{}\n'), seq: 1 }) }
     let stored = new Uint8Array()
     await takeCheckpoint(ports, { sessionId: SID, executionId: 'e1', seq: 3, baseCommit: base, lost: ['bun dev'] }, async (_s, it) => { stored = await collect(it) })
 

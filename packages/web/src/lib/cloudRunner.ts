@@ -6,9 +6,10 @@
  *
  * Routes used (all through the local app's `/api/cloud/proxy`, the Cloud web maps the same paths):
  * `GET /v1/me/runners` (RN.5: the synthetic "Nuvem" entry), `/v1/runner/sessions[...]` and
- * `/v1/runner/usage` (RN.2), `GET /v1/runner/vault-keys` (contract 1.30/1.32). What the design names but no route serves
- * yet (repositories, take-out, run history, lost background processes) is an OPTIONAL field or a
- * result `not_available`: never a guessed path.
+ * `/v1/runner/usage` (RN.2), `GET /v1/runner/vault-keys` (contract 1.30/1.32), `/v1/runner/sessions/:id/handoff` (contract
+ * 1.33). Bringing a session to THIS computer is the local app's own `/api/cloud/handoffs`, never the proxy. What the design
+ * names but no route serves yet (repositories, run history, lost background processes) is an OPTIONAL field or a result
+ * `not_available`: never a guessed path.
  */
 
 export const CLOUD_PROXY = '/api/cloud/proxy'
@@ -80,14 +81,27 @@ export interface CloudSession {
   history?: CloudHistoryEvent[]
   lostProcesses?: { command: string; note?: string }[]
   checkpoint?: { at: string; bytes: number }
+  /** Asked to go to a computer and not there yet (contract 1.33): the Cloud does not run it meanwhile. */
+  handoff?: { machineId: string; seq: number; expiresAt: string }
+  /** Already brought to a computer: running it here again makes two versions. */
+  takenTo?: { machineId: string; at: string; seq: number }
 }
+
+/** What the local app is doing with a session offered to this computer. */
+export type IncomingJob =
+  | { state: 'waiting' | 'running' }
+  | { state: 'done'; folder: string; resumable: boolean; review: string[] }
+  | { state: 'failed'; code: string; sentence?: string }
+export interface IncomingSession { id: string; sessionId: string; seq: number; size: number; harness: string; repo?: string; branch?: string; resumable: boolean; expiresAt: string; job?: IncomingJob }
+export interface Incoming { machineId: string; handoffs: IncomingSession[] }
+export const isMoving = (h: IncomingSession): boolean => h.job?.state === 'waiting' || h.job?.state === 'running'
 export interface CloudData {
   nuvem: CloudNuvem | null
   usage: CloudUsage | null
   sessions: CloudSession[]
   /** The list could not be read: never shown as "no sessions". */
   listFailed?: boolean
-  /** The person's own computers from the directory; approval is re-checked by the Cloud when it re-seals. */
+  /** The person's own computers from the directory; the Cloud re-checks whose they are on every step. */
   machines?: CloudMachineTarget[]
 }
 
@@ -138,12 +152,12 @@ export function sessionLook(s: CloudSession): SessionLook {
 
 export const lostBackground = (s: CloudSession): boolean => (s.lostProcesses?.length ?? 0) > 0
 
-/** §4.2: only Claude Code is verified for moving out of the Cloud; a Gemini session resumes only in the Cloud. */
-export const canTakeOut = (s: CloudSession): boolean => s.harness === 'claude'
+/** D4: every session can leave; continuing the conversation there is verified for Claude Code only. */
+export const continuesThere = (s: { harness: string }): boolean => s.harness === 'claude'
 
 /** Why "Take to…" cannot move this session now; null when it can. A resume waiting in the queue is still a saved session. */
-export type LeftOut = 'running' | 'not_verified' | null
-export const leftOut = (s: CloudSession): LeftOut => (!canTakeOut(s) ? 'not_verified' : s.state === 'active' ? 'running' : null)
+export type LeftOut = 'running' | 'leaving' | null
+export const leftOut = (s: CloudSession): LeftOut => (s.handoff ? 'leaving' : s.state === 'active' ? 'running' : null)
 /** What "Take all…" looks at: everything that has something to take, running ones included (the dialog says why they stay). */
 export const takeCandidates = (sessions: CloudSession[]): CloudSession[] =>
   sessions.filter(s => s.state === 'active' || s.state === 'suspended' || (s.state === 'queued' && s.kind === 'resume'))
@@ -164,12 +178,15 @@ export function grantProblem(keys: VaultName[], chosen: string[], target: string
 }
 
 export interface CloudRepo { fullName: string; defaultBranch: string }
-export interface CloudMachineTarget { id: string; name: string; os?: string; thisMachine?: boolean; approved: boolean; lastSeen?: string }
+export interface CloudMachineTarget { id: string; name: string; os?: string; thisMachine?: boolean; lastSeen?: string }
 
 export type CloudResult<T = undefined> =
   | { ok: true; value: T }
-  | { ok: false; error: 'paused' | 'no_plan' | 'payment_pending' | 'invalid' | 'wrong_state' | 'stepup_required' | 'not_available' | 'failed'; /** The word the Cloud refused (`invalid_body`). */ field?: CloudField }
-
+  | { ok: false; error: 'paused' | 'no_plan' | 'payment_pending' | 'invalid' | 'wrong_state' | 'stepup_required' | HandoffRefusal | 'not_available' | 'failed'; /** The word the Cloud refused (`invalid_body`). */ field?: CloudField; /** The local app's own words for it. */ sentence?: string }
+export type HandoffRefusal = (typeof HANDOFF_ERRORS)[number]
+const HANDOFF_ERRORS = ['handoff_open', 'taken_elsewhere', 'not_suspended', 'no_checkpoint', 'no_handoff', 'unknown_machine', 'unknown_session'] as const
+/** What a request to take several sessions did: the ones that go, and the ones the Cloud refused with why. */
+export interface TakenOut { going: { sessionId: string; handoffId: string }[]; refused: { sessionId: string; result: CloudResult }[] }
 /** `keyTarget` has no field in `POST /v1/runner/sessions` yet (it travels with the grant, RN.6): the screen hands it here. */
 export interface NewCloudSession { harness: string; repo: string | null; branch: string | null; model: string | null; keyIds: string[]; keyTarget: string | null }
 
@@ -187,17 +204,24 @@ export interface CloudRunnerClient {
   /** RN.7: no route yet. */
   listRepos(): Promise<CloudResult<CloudRepo[]>>
   create(input: NewCloudSession): Promise<CloudResult<CloudSession>>
-  resume(id: string): Promise<CloudResult>
+  /** `anyway`: the person confirmed running here a session already brought to a computer. */
+  resume(id: string, anyway?: boolean): Promise<CloudResult>
   cancel(id: string): Promise<CloudResult>
   suspend(id: string): Promise<CloudResult>
   remove(id: string): Promise<CloudResult>
-  /** RN.9: no route yet. */
-  takeOut(sessionIds: string[], machineId: string): Promise<CloudResult>
+  /** Asks for each session to go to one computer. Refused as a whole only when none can go. */
+  takeOut(sessionIds: string[], machineId: string): Promise<CloudResult<TakenOut>>
+  /** Gives up on one that has not arrived. */
+  cancelTakeOut(id: string): Promise<CloudResult>
+  /** What waits for THIS computer (the local app asks as the machine). */
+  incoming(): Promise<CloudResult<Incoming>>
+  /** The person's gesture on this computer: download it into a new folder. */
+  bring(handoffId: string): Promise<CloudResult>
   /** RN.9: `POST /v1/runner/checkpoints/key` (design §4.2); not served yet, so the answer is `not_available`. */
   sendToCloud(sessionId: string, keyId: string | null): Promise<CloudResult>
 }
 
-const ERRORS = ['paused', 'no_plan', 'payment_pending', 'invalid', 'wrong_state', 'stepup_required'] as const
+const ERRORS = ['paused', 'no_plan', 'payment_pending', 'invalid', 'wrong_state', 'stepup_required', ...HANDOFF_ERRORS] as const
 
 export function httpCloudRunner(fetcher: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> = (i, o) => fetch(i, o), base = CLOUD_PROXY): CloudRunnerClient {
   const call = async <T,>(method: string, path: string, body?: unknown): Promise<CloudResult<T>> => {
@@ -214,15 +238,24 @@ export function httpCloudRunner(fetcher: (input: RequestInfo | URL, init?: Reque
       return { ok: false, error, ...(json?.error === 'invalid_body' && isCloudField(json.field) ? { field: json.field } : {}) }
     } catch { return { ok: false, error: 'failed' } }
   }
-  const act = async (method: string, path: string): Promise<CloudResult> => {
-    const r = await call(method, path)
+  /** The local app's own routes for this computer: `{ok:false, sentence}` is already in the person's words. */
+  const here = async <T,>(method: string, path: string): Promise<CloudResult<T>> => {
+    try {
+      const res = await fetcher(`/api/cloud/handoffs${path}`, { method, headers: { 'X-Agentistics-Request': '1' } })
+      const json = await res.json().catch(() => null) as { ok?: boolean; sentence?: string } | null
+      if (res.ok && json?.ok) return { ok: true, value: json as T }
+      return { ok: false, error: res.status === 404 ? 'not_available' : 'failed', ...(json?.sentence ? { sentence: json.sentence } : {}) }
+    } catch { return { ok: false, error: 'failed' } }
+  }
+  const act = async (method: string, path: string, body?: unknown): Promise<CloudResult> => {
+    const r = await call(method, path, body)
     return r.ok ? { ok: true, value: undefined } : r
   }
   const none = async <T,>(): Promise<CloudResult<T>> => ({ ok: false, error: 'not_available' })
   return {
     async load() {
       const [runners, usage, list] = await Promise.all([
-        call<{ runners: Array<{ machineId: string; name: string; os?: string; remoteAccess?: boolean; capacity: { slotsTotal: number; slotsUsed: number } | null; cloud?: Omit<CloudNuvem, 'slotsTotal' | 'slotsUsed'> }> }>('GET', '/v1/me/runners'),
+        call<{ runners: Array<{ machineId: string; name: string; os?: string; capacity: { slotsTotal: number; slotsUsed: number } | null; cloud?: Omit<CloudNuvem, 'slotsTotal' | 'slotsUsed'> }> }>('GET', '/v1/me/runners'),
         call<CloudUsage>('GET', '/v1/runner/usage'),
         call<{ sessions: CloudSession[] }>('GET', '/v1/runner/sessions'),
       ])
@@ -237,7 +270,7 @@ export function httpCloudRunner(fetcher: (input: RequestInfo | URL, init?: Reque
         sessions: list.ok ? visibleSessions(list.value.sessions ?? []) : [],
         ...(list.ok ? {} : { listFailed: true }),
         machines: runners.ok
-          ? (runners.value.runners ?? []).filter(r => !r.cloud).map(r => ({ id: r.machineId, name: r.name, os: r.os, approved: r.remoteAccess !== false }))
+          ? (runners.value.runners ?? []).filter(r => !r.cloud).map(r => ({ id: r.machineId, name: r.name, os: r.os }))
           : [],
       }
     },
@@ -269,11 +302,27 @@ export function httpCloudRunner(fetcher: (input: RequestInfo | URL, init?: Reque
         return { ok: false, sentence: json?.sentence ?? null, ...(isCloudField(json?.field) ? { field: json.field } : {}) }
       } catch { return { ok: false, sentence: null } }
     },
-    resume: id => act('POST', `/v1/runner/sessions/${encodeURIComponent(id)}/resume`),
+    resume: (id, anyway) => act('POST', `/v1/runner/sessions/${encodeURIComponent(id)}/resume`, anyway ? { anyway: true } : undefined),
     cancel: id => act('POST', `/v1/runner/sessions/${encodeURIComponent(id)}/cancel`),
     suspend: id => act('POST', `/v1/runner/sessions/${encodeURIComponent(id)}/suspend`),
     remove: id => act('DELETE', `/v1/runner/sessions/${encodeURIComponent(id)}`),
-    takeOut: () => none<undefined>(),
+    async takeOut(sessionIds, machineId) {
+      const out: TakenOut = { going: [], refused: [] }
+      // One at a time: the Cloud limits these per person, and a refusal belongs to one session.
+      for (const sessionId of sessionIds) {
+        const r = await call<{ id: string }>('POST', `/v1/runner/sessions/${encodeURIComponent(sessionId)}/handoff`, { machineId })
+        if (r.ok) out.going.push({ sessionId, handoffId: r.value.id })
+        else out.refused.push({ sessionId, result: r })
+      }
+      const first = out.refused[0]?.result
+      return out.going.length === 0 && first && !first.ok ? first : { ok: true, value: out }
+    },
+    cancelTakeOut: id => act('DELETE', `/v1/runner/sessions/${encodeURIComponent(id)}/handoff`),
+    incoming: () => here<Incoming>('GET', ''),
+    async bring(handoffId) {
+      const r = await here('POST', `/${encodeURIComponent(handoffId)}/bring`)
+      return r.ok ? { ok: true, value: undefined } : r
+    },
     sendToCloud: () => none<undefined>(),
   }
 }

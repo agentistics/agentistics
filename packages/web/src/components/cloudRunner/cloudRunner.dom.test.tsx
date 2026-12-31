@@ -4,7 +4,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { act, createElement, type ReactElement } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { setCloudLaunchedForTests } from '../../lib/cloudLaunch'
-import type { CloudData, CloudRunnerClient, CloudSession, VaultName } from '../../lib/cloudRunner'
+import type { CloudData, CloudRunnerClient, CloudSession, Incoming, IncomingSession, VaultName } from '../../lib/cloudRunner'
 import { crt, type CRLang } from '../../lib/cloudRunnerText'
 
 let createRoot: typeof import('react-dom/client').createRoot
@@ -69,7 +69,8 @@ function client(d: CloudData, keys: VaultName[] = []): CloudRunnerClient {
     load: async () => d, listKeys: async () => ({ ok: true, value: keys }), listRepos: gap,
     confirmInBrowser: async input => { calls.push(`confirm ${JSON.stringify(input)}`); return { ok: true, link: 'https://cloud.example/app/rodar#i=x&k=y' } },
     create: async input => { calls.push(`create ${JSON.stringify(input)}`); return { ok: true, value: session() } },
-    resume: async id => { calls.push(`resume ${id}`); return ok() }, cancel: ok, suspend: ok, remove: ok, takeOut: gap, sendToCloud: gap,
+    resume: async (id, anyway) => { calls.push(`resume ${id}${anyway ? ' anyway' : ''}`); return ok() }, cancel: ok, suspend: ok, remove: ok, takeOut: gap, sendToCloud: gap,
+    cancelTakeOut: async id => { calls.push(`keep ${id}`); return ok() }, incoming: gap, bring: async id => { calls.push(`bring ${id}`); return ok() },
   }
 }
 const view = (d: CloudData, id?: string, lang: CRLang = 'pt') => mount(createElement(View, { lang, id, client: client(d), onOpen: () => {}, onNavigate: () => {} }))
@@ -131,20 +132,23 @@ for (const lang of ['pt', 'en'] as const) {
     }
   })
 
-  test(`take to: Claude picks a machine, Gemini is refused in words (${lang})`, async () => {
-    const machines = [{ id: 'm1', name: 'Laptop', approved: true }, { id: 'm2', name: 'Old', approved: false }]
+  test(`take to: any own computer can be picked, Gemini says it takes code and conversation (${lang})`, async () => {
+    const machines = [{ id: 'm1', name: 'Laptop' }, { id: 'm2', name: 'Old', thisMachine: true }]
     const taken: string[] = []
     const props = { lang, machines, onClose: () => {}, onTake: (id: string) => { taken.push(id) } }
     const a = await mount(createElement(Dialogs.TakeoutDialog, { ...props, sessions: [session({ state: 'suspended' }), session({ id: 's2', state: 'suspended' })] }))
     expect(text()).toContain(crt('takeAllTitle', lang, { count: 2 }))
-    expect(buttons().find(b => b.textContent?.includes('Old'))!.disabled).toBe(true)
+    expect(text()).not.toContain(crt('takeCodeOnly', lang, { name: 'app' }))
+    // This computer is the first choice; another one is a click away.
+    await click(button(crt('takeAllConfirm', lang, { count: 2, name: 'Old' })))
+    await click(buttons().find(b => b.textContent?.includes('Laptop')))
     await click(button(crt('takeAllConfirm', lang, { count: 2, name: 'Laptop' })))
-    expect(taken).toEqual(['m1'])
+    expect(taken).toEqual(['m2', 'm1'])
     await a.unmount()
-    const b = await mount(createElement(Dialogs.TakeoutDialog, { ...props, sessions: [session({ harness: 'gemini' })] }))
-    expect(text()).toContain(crt('notVerified', lang))
-    expect(text()).toContain(crt('notVerifiedTag', lang))
-    expect(buttons().some(x => x.textContent?.includes(crt('takeConfirm', lang, { name: 'Laptop' })))).toBe(false)
+    const b = await mount(createElement(Dialogs.TakeoutDialog, { ...props, sessions: [session({ harness: 'gemini', state: 'suspended' })] }))
+    expect(text()).toContain(crt('takeCodeOnly', lang, { name: 'app' }))
+    await click(button(crt('takeConfirm', lang, { name: 'Old' })))
+    expect(taken).toEqual(['m2', 'm1', 'm2'])
     await b.unmount()
   })
 
@@ -354,7 +358,7 @@ for (const lang of ['pt', 'en'] as const) for (const [state, reason, chip, body]
   })
 }
 
-const machines = [{ id: 'm1', name: 'Laptop', approved: true }]
+const machines = [{ id: 'm1', name: 'Laptop' }]
 function takeClient(d: CloudData, taken: string[][]): CloudRunnerClient {
   return { ...client(d), takeOut: async ids => { taken.push(ids); return { ok: false, error: 'not_available' } } }
 }
@@ -380,24 +384,26 @@ test('"Take all…" with only a running session says why and lets it be suspende
     await click(button(crt('takeAll', 'pt'))); await settle()
     expect(text()).toContain(crt('leftRunning', 'pt', { name: 'app' }))
     expect(text()).toContain(crt('runningTag', 'pt'))
-    expect(text()).not.toContain(crt('notVerifiedTag', 'pt'))
+    expect(text()).not.toContain(crt('leavingTag', 'pt'))
     await click(button(crt('suspendNamed', 'pt', { name: 'app' }))); await settle()
     expect(suspended).toEqual(['run'])
   } finally { await m.unmount() }
 })
 
-test('"Take all…" takes the Claude ones and names the Gemini one it leaves', async () => {
+test('"Take all…" takes Claude and Gemini and leaves the running and the leaving ones, by name', async () => {
   const taken: string[][] = []
   const d = data({ nuvem: null, usage: usage({ limit: 0, limitReason: 'plan' }), machines, sessions: [
     session({ id: 'c1', state: 'suspended' }), session({ id: 'g1', state: 'suspended', harness: 'gemini', repo: 'acme/gem' }), session({ id: 'r1', repo: 'acme/run' }),
+    session({ id: 'l1', state: 'suspended', repo: 'acme/gone', handoff: { machineId: 'm1', seq: 2, expiresAt: '2026-12-31T12:00:00.000Z' } }),
   ] })
   const m = await mount(createElement(View, { lang: 'pt', client: takeClient(d, taken), onOpen: () => {}, onNavigate: () => {} }))
   try {
     await click(button(crt('takeAll', 'pt'))); await settle()
-    expect(text()).toContain(crt('leftNotVerified', 'pt', { name: 'gem' }))
+    expect(text()).toContain(crt('takeCodeOnly', 'pt', { name: 'gem' }))
+    expect(text()).toContain(crt('leftLeaving', 'pt', { name: 'gone' }))
     expect(text()).toContain(crt('leftRunning', 'pt', { name: 'run' }))
-    await click(button(crt('takeConfirm', 'pt', { name: 'Laptop' }))); await settle()
-    expect(taken).toEqual([['c1']])
+    await click(button(crt('takeAllConfirm', 'pt', { count: 2, name: 'Laptop' }))); await settle()
+    expect(taken).toEqual([['c1', 'g1']])
   } finally { await m.unmount() }
 })
 
@@ -509,4 +515,131 @@ test('the HTTP client reads the runner’s key names and sends `keyIds`, never a
   expect(await http.create({ harness: 'claude', repo: null, branch: null, model: null, keyIds: ['k'], keyTarget: null })).toEqual({ ok: false, error: 'stepup_required' })
   expect(asked[1]!.url).toBe('/api/cloud/proxy/v1/runner/sessions')
   expect(JSON.parse(asked[1]!.body!)).toEqual({ harness: 'claude', keyIds: ['k'] })
+})
+
+// RN.9 · taking a session to a computer, and bringing it to this one.
+const offered = (over: Partial<IncomingSession> = {}): IncomingSession => ({ id: 'h1', sessionId: 's1', seq: 3, size: 10, harness: 'claude', repo: 'acme/app', resumable: true, expiresAt: '2026-12-31T12:00:00.000Z', ...over })
+const parked = (over: Partial<CloudSession> = {}) => session({ state: 'suspended', reason: 'idle', ...over })
+function movingClient(d: CloudData, incoming: () => Incoming, over: Partial<CloudRunnerClient> = {}): CloudRunnerClient {
+  return {
+    ...client(d), incoming: async () => ({ ok: true, value: incoming() }),
+    takeOut: async (ids, mid) => { calls.push(`take ${ids} ${mid}`); return { ok: true, value: { going: ids.map(sessionId => ({ sessionId, handoffId: `h-${sessionId}` })), refused: [] } } },
+    ...over,
+  }
+}
+const open = (c: CloudRunnerClient, id?: string, lang: CRLang = 'pt') => mount(createElement(View, { lang, id, client: c, onOpen: () => {}, onNavigate: to => { calls.push(`go ${to}`) } }))
+
+for (const lang of ['pt', 'en'] as const) test(`a session offered here waits for the person's click, then says where it landed and what to check (${lang})`, async () => {
+  calls.length = 0
+  let list = [offered()]
+  const m = await open(movingClient(data(), () => ({ machineId: 'm1', handoffs: list })), undefined, lang)
+  try {
+    expect(text()).toContain(crt('incomingReady', lang, { name: 'app' }))
+    expect(calls).toEqual([]) // nothing comes by itself
+    list = [offered({ job: { state: 'done', folder: '/home/me/code/app-nuvem-s1', resumable: true, review: ['.claude/settings.json'] } })]
+    await click(button(crt('bringHere', lang))); await settle()
+    expect(calls).toEqual(['bring h1'])
+    expect(document.querySelector('[data-brought-folder]')?.textContent).toBe('/home/me/code/app-nuvem-s1')
+    expect(text()).toContain(crt('bringDoneResume', lang))
+    expect(document.querySelector('[data-review]')?.textContent).toBe('.claude/settings.json')
+    // It arrives closed: the only way on is the list of sessions, by hand.
+    await click(button(crt('goToSessions', lang)))
+    expect(calls).toEqual(['bring h1', 'go /sessions'])
+  } finally { await m.unmount() }
+})
+
+test('each step of a bring has its words: in line, running, failed with the reason and a retry, code only', async () => {
+  for (const [job, said] of [
+    [{ state: 'waiting' }, crt('bringWaiting', 'pt', { name: 'app' })],
+    [{ state: 'running' }, crt('bringRunning', 'pt', { name: 'app' })],
+    [{ state: 'failed', code: 'clone_failed', sentence: 'O git não clonou.' }, crt('bringFailed', 'pt', { name: 'app', why: 'O git não clonou.' })],
+    [{ state: 'done', folder: '/p', resumable: false, review: [] }, crt('bringDoneCode', 'pt')],
+  ] as const) {
+    calls.length = 0
+    const m = await open(movingClient(data(), () => ({ machineId: 'm1', handoffs: [offered({ job: job as never })] })))
+    expect(text()).toContain(said)
+    expect(text()).not.toContain(crt('bringReview', 'pt'))
+    if (job.state === 'failed') { await click(button(crt('retry', 'pt'))); await settle(); expect(calls).toEqual(['bring h1']) }
+    await m.unmount()
+  }
+  const g = await open(movingClient(data(), () => ({ machineId: 'm1', handoffs: [offered({ harness: 'gemini', resumable: false })] })))
+  expect(text()).toContain(crt('takeCodeOnly', 'pt', { name: 'app' }))
+  await g.unmount()
+})
+
+test('a refusal to bring is said in the words of the local app', async () => {
+  const m = await open(movingClient(data(), () => ({ machineId: 'm1', handoffs: [offered()] }), { bring: async () => ({ ok: false, error: 'failed', sentence: 'Esse pedido venceu.' }) }))
+  try {
+    await click(button(crt('bringHere', 'pt'))); await settle()
+    expect(text()).toContain('Esse pedido venceu.')
+  } finally { await m.unmount() }
+})
+
+for (const [here, expected] of [['m1', ['take s1 m1', 'bring h-s1']], ['m9', ['take s1 m1']]] as const) test(`taking to ${here === 'm1' ? 'this computer brings it at once' : 'another computer only asks'}`, async () => {
+  calls.length = 0
+  const m = await open(movingClient(data({ machines, sessions: [parked()] }), () => ({ machineId: here, handoffs: [] })))
+  try {
+    await click(button(crt('takeTo', 'pt'))); await settle()
+    expect(text().includes(crt('thisComputer', 'pt'))).toBe(here === 'm1')
+    await click(button(crt('takeConfirm', 'pt', { name: 'Laptop' }))); await settle()
+    expect(calls).toEqual([...expected])
+    expect(text().includes(crt('going', 'pt'))).toBe(here !== 'm1')
+  } finally { await m.unmount() }
+})
+
+test('a session on its way cannot be resumed or taken again, and can be kept in the Cloud', async () => {
+  const s = parked({ handoff: { machineId: 'm1', seq: 2, expiresAt: '2026-12-31T12:00:00.000Z' } })
+  for (const id of [undefined, 's1']) {
+    calls.length = 0
+    const m = await open(movingClient(data({ machines, sessions: [s] }), () => ({ machineId: 'm9', handoffs: [] })), id)
+    expect(text()).toContain(id ? 'Laptop' : crt('leavingChip', 'pt', { machine: 'Laptop' }))
+    expect(button(crt('takeTo', 'pt'))).toBeUndefined()
+    const resume = button(crt('resume', 'pt')) as HTMLButtonElement | undefined
+    expect(!resume || resume.disabled).toBe(true)
+    await click(button(crt('cancelLeaving', 'pt'))); await settle()
+    expect(calls).toEqual(['keep s1'])
+    await m.unmount()
+  }
+})
+
+test('a session already on a computer says so, and runs here again only after the person confirms', async () => {
+  calls.length = 0
+  const s = parked({ takenTo: { machineId: 'm1', at: '2026-12-30T12:00:00.000Z', seq: 2 } })
+  const m = await open(movingClient(data({ machines, sessions: [s] }), () => ({ machineId: 'm9', handoffs: [] }), {
+    resume: async (id, anyway) => { calls.push(`resume ${id}${anyway ? ' anyway' : ''}`); return anyway ? { ok: true, value: undefined } : { ok: false, error: 'taken_elsewhere' } },
+  }))
+  try {
+    expect(text()).toContain(crt('takenChip', 'pt', { machine: 'Laptop' }))
+    await click(button(crt('resume', 'pt'))); await settle()
+    expect(text()).toContain(crt('anywayBody', 'pt', { name: 'app' }))
+    expect(calls).toEqual(['resume s1'])
+    await click(button(crt('anywayConfirm', 'pt'))); await settle()
+    expect(calls).toEqual(['resume s1', 'resume s1 anyway'])
+  } finally { await m.unmount() }
+})
+
+test('the HTTP client: the person’s request goes through the proxy, the computer’s through its own routes', async () => {
+  const { httpCloudRunner } = await import('../../lib/cloudRunner')
+  const seen: string[] = []
+  const answers: Record<string, Response> = {
+    'POST /api/cloud/proxy/v1/runner/sessions/a/handoff': Response.json({ id: 'h1', machineId: 'm1', seq: 1 }, { status: 201 }),
+    'POST /api/cloud/proxy/v1/runner/sessions/b/handoff': Response.json({ error: 'unknown_machine' }, { status: 404 }),
+    'POST /api/cloud/handoffs/h1/bring': Response.json({ ok: false, code: 'busy', sentence: 'Espere.' }, { status: 409 }),
+  }
+  const c = httpCloudRunner(async (input, init) => {
+    const key = `${init?.method} ${input}`
+    seen.push(key + (init?.body ? ` ${init.body}` : ''))
+    return answers[key]?.clone() ?? Response.json({ ok: true, machineId: 'm1', handoffs: [] })
+  })
+  const r = await c.takeOut(['a', 'b'], 'm1')
+  expect(r).toMatchObject({ ok: true, value: { going: [{ sessionId: 'a', handoffId: 'h1' }], refused: [{ sessionId: 'b', result: { error: 'unknown_machine' } }] } })
+  expect(await c.takeOut(['b'], 'm1')).toMatchObject({ ok: false, error: 'unknown_machine' })
+  expect(await c.bring('h1')).toEqual({ ok: false, error: 'failed', sentence: 'Espere.' })
+  expect(await c.incoming()).toMatchObject({ ok: true, value: { machineId: 'm1', handoffs: [] } })
+  seen.length = 0
+  await c.resume('a'); await c.resume('a', true); await c.cancelTakeOut('a')
+  expect(seen).toEqual([
+    'POST /api/cloud/proxy/v1/runner/sessions/a/resume', 'POST /api/cloud/proxy/v1/runner/sessions/a/resume {"anyway":true}',
+    'DELETE /api/cloud/proxy/v1/runner/sessions/a/handoff',
+  ])
 })
