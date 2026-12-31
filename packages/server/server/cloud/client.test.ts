@@ -333,6 +333,21 @@ describe('cloud-run-intent uses the existing capped, DPoP-bound client', () => {
     cloud.runIntent = async () => Response.json({ intentId: intent.body.intentId }, { status: 200 })
     expect((await handleCloudOp('cloud-run-intent', { intent: intent.body }, deps)).ok).toBe(false)
   })
+  test('RODAR-SEG: the refused word of a 400 and a 409 confirm_in_progress are told apart; only closed words leave', async () => {
+    const { makeRunIntent } = await import('./run-intent')
+    const { cloud, dir } = await paired()
+    const intent = makeRunIntent(CLOUD, 'target', 'codex', '-private')
+    const deps = { store: cloudSealedStore(dir), fetch: cloud.fetch, now: cloud.clock, remoteSessions: async () => true }
+    const answer = async (status: number, body: object) => {
+      cloud.runIntent = async () => Response.json(body, { status })
+      return await handleCloudOp('cloud-run-intent', { intent: intent.body }, deps) as { code: string; field?: string }
+    }
+    for (const field of ['repo', 'branch', 'model']) expect(await answer(400, { error: 'invalid_body', field })).toMatchObject({ code: 'invalid_body', field })
+    expect((await answer(400, { error: 'invalid_body', field: 'private-key' })).field).toBeUndefined()
+    expect((await answer(409, { error: 'confirm_in_progress' })).code).toBe('confirm_in_progress')
+    expect((await answer(409, { error: 'intent_exists' })).code).toBe('intent_exists')
+    expect((await answer(410, { error: 'used' })).code).toBe('used')
+  })
   test('closed body is posted with origin-machine DPoP, and neither project nor key crosses the door', async () => {
     const { makeRunIntent } = await import('./run-intent')
     const { cloud, dir } = await paired()

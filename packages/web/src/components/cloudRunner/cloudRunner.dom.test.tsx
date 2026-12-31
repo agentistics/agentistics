@@ -185,7 +185,8 @@ for (const lang of ['pt', 'en'] as const) {
     expect(h('copilot')).toBeNull()
     expect(text()).not.toContain('Copilot')
     expect(text()).not.toMatch(/bypass|sem perguntas|no questions/i)
-    expect(text()).toContain(crt('modeHint', lang))
+    // RODAR-SEG: no "Mode" row in the Cloud form.
+    expect(Array.from(document.querySelectorAll('span')).filter(s => s.textContent === (lang === 'pt' ? 'Modo' : 'Mode'))).toEqual([])
     await m.unmount()
   })
 
@@ -207,13 +208,47 @@ for (const lang of ['pt', 'en'] as const) {
   })
 }
 
-test('the mode the Cloud receives is never above Accept edits', async () => {
+const badRepos: Array<['repo' | 'branch', string, string]> = [['repo', 'acme/app ', 'main'], ['branch', 'acme/app', 'main\u202e']]
+for (const [field, fullName, defaultBranch] of badRepos) test(`a ${field} the Cloud would refuse is said on the field and nothing is sent`, async () => {
   let cloud: import('./RunOnCloud').CloudRunOn | undefined
   const fixed = client(data())
-  function Probe() { cloud = Run.useCloudRunOn('pt', true, fixed); return null }
+  calls.length = 0
+  function Probe() {
+    cloud = Run.useCloudRunOn('pt', true, fixed)
+    return createElement(Run.CloudRunFields, { lang: 'pt', cloud })
+  }
   const m = await mount(createElement(Probe))
-  await act(async () => cloud!.setMode('no-questions'))
-  expect(cloud!.mode).not.toBe('no-questions')
+  await act(async () => cloud!.setRepo({ fullName, defaultBranch }))
+  expect(cloud!.badField).toBe(field)
+  expect(cloud!.ready).toBe(false)
+  expect(document.querySelector(`[data-cloud-field="${field}"]`)?.textContent).toBe(crt(field === 'repo' ? 'badRepo' : 'badBranch', 'pt'))
+  await act(async () => { await cloud!.submit() })
+  expect(calls).toEqual([])
+  await act(async () => cloud!.setRepo({ fullName: 'acme/app', defaultBranch: 'feat/a-b' }))
+  expect(cloud!.badField).toBeNull()
+  expect(cloud!.ready).toBe(true)
+  await m.unmount()
+})
+
+for (const withKey of [false, true]) test(`a word the Cloud refused marks its field (${withKey ? 'browser confirmation' : 'direct create'})`, async () => {
+  let cloud: import('./RunOnCloud').CloudRunOn | undefined
+  const fixed: CloudRunnerClient = {
+    ...client(data(), [{ id: 'a1', place: 'ws', name: 'A1', ref: 'vault://ws.a1', kind: 'model-api', provider: 'anthropic' }] as VaultName[]),
+    create: async () => ({ ok: false, error: 'failed', field: 'model' }),
+    confirmInBrowser: async () => ({ ok: false, sentence: 'generic', field: 'model' }),
+  }
+  function Probe() {
+    cloud = Run.useCloudRunOn('pt', true, fixed)
+    return createElement(Run.CloudRunFields, { lang: 'pt', cloud })
+  }
+  const m = await mount(createElement(Probe))
+  if (withKey) await act(async () => cloud!.toggleKey('a1'))
+  await act(async () => { await cloud!.submit() })
+  expect(document.querySelector('[data-cloud-field="model"]')?.textContent).toBe(crt('badModel', 'pt'))
+  expect(cloud!.notice).toBe('')
+  expect(cloud!.ready).toBe(false)
+  await act(async () => cloud!.setHarness('gemini'))
+  expect(cloud!.badField).toBeNull()
   await m.unmount()
 })
 
@@ -382,7 +417,7 @@ test('what an action answered scrolls itself into view', async () => {
   }
 })
 
-test('Mode and "which process or MCP" reach create', async () => {
+test('"which process or MCP" reaches create, and no mode does', async () => {
   let cloud: import('./RunOnCloud').CloudRunOn | undefined
   const fixed = client(data(), [
     { id: 'm', place: 'ws', name: 'Anthropic', ref: 'vault://anthropic', kind: 'model-api', provider: 'anthropic' },
@@ -391,9 +426,9 @@ test('Mode and "which process or MCP" reach create', async () => {
   calls.length = 0
   function Probe() { cloud = Run.useCloudRunOn('pt', true, fixed); return null }
   const m = await mount(createElement(Probe))
-  await act(async () => { cloud!.setMode('plan'); cloud!.toggleKey('m'); cloud!.toggleKey('g'); cloud!.setTarget(' stripe-mcp ') })
+  await act(async () => { cloud!.toggleKey('m'); cloud!.toggleKey('g'); cloud!.setTarget(' stripe-mcp ') })
   await act(async () => { await cloud!.submit() })
-  expect(calls[0]).toContain('"mode":"plan"')
+  expect(calls[0]).not.toContain('"mode"')
   expect(calls[0]).toContain('"keyTarget":"stripe-mcp"')
   await m.unmount()
 })
@@ -448,12 +483,18 @@ test('the HTTP client asks the local app for the browser confirmation: a Cloud i
   const asked: { url: string; body: string | null }[] = []
   let answer = () => Response.json({ ok: true, link: 'https://c/app/rodar#i=a&k=b' })
   const http = lib.httpCloudRunner(async (input, init) => { asked.push({ url: String(input), body: (init?.body as string) ?? null }); return answer() })
-  const input = { harness: 'claude', repo: 'acme/app', branch: 'main', model: null, keyIds: ['k'], mode: 'default' as const, keyTarget: null }
+  const input = { harness: 'claude', repo: 'acme/app', branch: 'main', model: null, keyIds: ['k'], keyTarget: null }
   expect(await http.confirmInBrowser(input)).toEqual({ ok: true, link: 'https://c/app/rodar#i=a&k=b' })
   expect(asked[0]!.url).toBe('/api/cloud/run-intents')
-  expect(JSON.parse(asked[0]!.body!)).toEqual({ target: 'cloud', harness: 'claude', mode: 'ask', repo: 'acme/app', branch: 'main' })
+  expect(JSON.parse(asked[0]!.body!)).toEqual({ target: 'cloud', harness: 'claude', repo: 'acme/app', branch: 'main' })
   answer = () => Response.json({ ok: false, sentence: 'no' }, { status: 409 })
   expect(await http.confirmInBrowser(input)).toEqual({ ok: false, sentence: 'no' })
+  answer = () => Response.json({ ok: false, sentence: 'no', field: 'branch' }, { status: 409 })
+  expect(await http.confirmInBrowser(input)).toEqual({ ok: false, sentence: 'no', field: 'branch' })
+  answer = () => Response.json({ error: 'invalid_body', field: 'repo' }, { status: 400 })
+  expect(await http.create(input)).toEqual({ ok: false, error: 'failed', field: 'repo' })
+  answer = () => Response.json({ error: 'invalid_body', field: '<x>' }, { status: 400 })
+  expect(await http.create(input)).toEqual({ ok: false, error: 'failed' })
 })
 
 test('the HTTP client reads the runner’s key names and sends `keyIds`, never a provider; step-up is said', async () => {
@@ -465,7 +506,7 @@ test('the HTTP client reads the runner’s key names and sends `keyIds`, never a
     return Response.json({ error: 'stepup_required' }, { status: 401 })
   })
   expect(await http.listKeys()).toEqual({ ok: true, value: [{ id: 'k', place: 'org', name: 'x', ref: 'vault://org.x', kind: 'model-api', provider: 'anthropic' }] })
-  expect(await http.create({ harness: 'claude', repo: null, branch: null, model: null, keyIds: ['k'], mode: 'default', keyTarget: null })).toEqual({ ok: false, error: 'stepup_required' })
+  expect(await http.create({ harness: 'claude', repo: null, branch: null, model: null, keyIds: ['k'], keyTarget: null })).toEqual({ ok: false, error: 'stepup_required' })
   expect(asked[1]!.url).toBe('/api/cloud/proxy/v1/runner/sessions')
   expect(JSON.parse(asked[1]!.body!)).toEqual({ harness: 'claude', keyIds: ['k'] })
 })

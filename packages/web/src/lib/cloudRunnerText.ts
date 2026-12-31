@@ -67,8 +67,18 @@ export const CLOUD_RUNNER_TEXT = {
   needModelKey: { en: 'Choose a model key.', pt: 'Escolha uma chave de modelo.' },
   needTarget: { en: 'Say which process or MCP receives the generic key.', pt: 'Diga qual processo ou MCP recebe a chave genérica.' },
   grantAndRun: { en: 'Grant and run', pt: 'Conceder e rodar' },
-  mode: { en: 'Mode', pt: 'Modo' },
-  modeHint: { en: 'In the Cloud the ceiling is Edits without asking.', pt: 'Na Nuvem o teto é Edita sem pedir.' },
+  badRepo: {
+    en: 'This repository name cannot be sent: only ASCII characters, with no spaces (a non-ASCII domain goes as punycode). Choose another repository.',
+    pt: 'Este nome de repositório não pode ser enviado: só caracteres ASCII, sem espaço (domínio não-ASCII vai em punycode). Escolha outro repositório.',
+  },
+  badBranch: {
+    en: 'This branch name cannot be sent: it has spaces or invisible, control or text-direction characters. Choose another branch.',
+    pt: 'Este nome de branch não pode ser enviado: tem espaço ou caracteres invisíveis, de controle ou de direção do texto. Escolha outra branch.',
+  },
+  badModel: {
+    en: 'This model id cannot be sent: only ASCII characters, with no spaces. Choose another model.',
+    pt: 'Este id de modelo não pode ser enviado: só caracteres ASCII, sem espaço. Escolha outro modelo.',
+  },
   slotsFree: { en: '{free} of {total} slots free', pt: '{free} de {total} slots livres' },
   back: { en: 'Back', pt: 'Voltar' },
   runInCloud: { en: 'Run in Cloud', pt: 'Rodar na Nuvem' },

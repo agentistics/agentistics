@@ -1,17 +1,15 @@
 /**
  * RN.12 · the "Nuvem" half of the existing "Run on…" dialog (design §1.4-1, §2.3): assistant,
- * repository, keys and mode. The Cloud is one more COMPUTER button of that dialog, never a new door.
+ * repository and keys. The Cloud is one more COMPUTER button of that dialog, never a new door.
  */
 import { useEffect, useState } from 'react'
 import { AlertTriangle, Info, Pause } from 'lucide-react'
 import { HARNESS_LABELS } from '../../lib/harness'
-import type { CanonicalMode } from '@agentistics/core'
 import { Button } from '../../pages/settings/primitives'
 import { Field } from '../sessions/formBits'
-import { ModePicker } from '../sessions/ModePicker'
 import {
-  CLOUD_HARNESSES, CLOUD_HARNESS_STRUCK, CLOUD_MODES, canStart, clampCloudMode, cloudState, freeSlots, grantProblem, httpCloudRunner, isModelKey, keysForHarness, keysProblemKey,
-  type CloudData, type CloudRepo, type CloudRunnerClient, type CloudState, type VaultName,
+  CLOUD_HARNESSES, CLOUD_HARNESS_STRUCK, canStart, cleanCloudFields, cloudState, freeSlots, grantProblem, httpCloudRunner, isModelKey, keysForHarness, keysProblemKey,
+  type CloudData, type CloudField, type CloudRepo, type CloudRunnerClient, type CloudState, type VaultName,
 } from '../../lib/cloudRunner'
 import { crt, type CRKey, type CRLang } from '../../lib/cloudRunnerText'
 import { Note, Status } from './parts'
@@ -26,7 +24,8 @@ export interface CloudRunOn {
   disabled: boolean
   harness: string; setHarness: (h: string) => void
   repo: CloudRepo | null
-  mode: CanonicalMode; setMode: (m: CanonicalMode) => void
+  /** The word that cannot be sent as it is, checked here or refused by the Cloud; null when none. */
+  badField: CloudField | null
   keys: VaultName[]; chosen: string[]; target: string
   /** Why the Vault could not be listed; null when it was. */
   keysProblem: CRKey | null
@@ -56,7 +55,6 @@ export function useCloudRunOn(lang: CRLang, enabled: boolean, client: CloudRunne
   const [reposUnavailable, setReposUnavailable] = useState(false)
   const [harness, setHarness] = useState<string>('claude')
   const [repo, setRepo] = useState<CloudRepo | null>(null)
-  const [mode, setMode] = useState<CanonicalMode>('default')
   const [picks, setChosen] = useState<string[]>([])
   const [target, setTarget] = useState('')
   const [overlay, open] = useState<'repo' | 'keys' | null>(null)
@@ -64,6 +62,7 @@ export function useCloudRunOn(lang: CRLang, enabled: boolean, client: CloudRunne
   const [notice, setNotice] = useState('')
   const [done, setDone] = useState(false)
   const [confirmLink, setConfirmLink] = useState('')
+  const [refusedField, setRefusedField] = useState<CloudField | null>(null)
 
   useEffect(() => {
     if (!enabled) return
@@ -88,29 +87,33 @@ export function useCloudRunOn(lang: CRLang, enabled: boolean, client: CloudRunne
   // Only the keys of this assistant's provider are offered, and a pick made for another assistant is not sent.
   const offered = keysForHarness(keys, harness)
   const chosen = picks.filter(id => offered.some(k => k.id === id))
-  const ready = state !== 'unknown' && canStart(state) && !busy && !done && !confirmLink && (chosen.length === 0 || grantProblem(offered, chosen, target) === null)
+  const words = cleanCloudFields({ repo: repo?.fullName ?? null, branch: repo?.defaultBranch ?? null, model: null })
+  const badField = words.ok ? refusedField : words.field
+  const ready = !badField && state !== 'unknown' && canStart(state) && !busy && !done && !confirmLink && (chosen.length === 0 || grantProblem(offered, chosen, target) === null)
   // A confirmation is of what was on screen when it was asked for.
-  useEffect(() => { setConfirmLink(''); setNotice('') }, [harness, repo, mode, picks])
+  useEffect(() => { setConfirmLink(''); setNotice(''); setRefusedField(null) }, [harness, repo, picks])
 
   async function submit() {
-    if (!ready) return
+    if (!ready || !words.ok) return
     setBusy(true)
     setNotice('')
     const input = {
-      harness, repo: repo?.fullName ?? null, branch: repo?.defaultBranch ?? null, model: null, keyIds: chosen,
-      mode: clampCloudMode(mode), keyTarget: offered.some(k => chosen.includes(k.id) && !isModelKey(k)) ? target.trim() : null,
+      harness, ...words.value, keyIds: chosen,
+      keyTarget: offered.some(k => chosen.includes(k.id) && !isModelKey(k)) ? target.trim() : null,
     }
     // Vault keys are granted by the person in the browser ('Run on'), never by this computer's POST.
     if (chosen.length) {
       const c = await client.confirmInBrowser(input)
       setBusy(false)
       if (c.ok) { setConfirmLink(c.link); setNotice(crt('confirmInBrowser', lang)) }
+      else if (c.field) setRefusedField(c.field)
       else setNotice(c.sentence ?? crt('failed', lang))
       return
     }
     const r = await client.create(input)
     setBusy(false)
     if (r.ok) { setDone(true); setNotice(crt('created', lang)); return }
+    if (r.field) { setRefusedField(r.field); return }
     const key: CRKey = r.error === 'paused' ? 'pausedShort' : r.error === 'no_plan' ? 'noPlanShort'
       : r.error === 'payment_pending' ? 'noPayment' : r.error === 'stepup_required' ? 'confirmInBrowser' : r.error === 'not_available' ? 'notAvailable' : 'failed'
     setNotice(crt(key, lang))
@@ -119,7 +122,7 @@ export function useCloudRunOn(lang: CRLang, enabled: boolean, client: CloudRunne
   return {
     data, state, disabled: state === 'paused' || state === 'noplan' || state === 'nopay' || state === 'error' || state === 'unknown',
     keysProblem, reload: () => setAttempt(n => n + 1),
-    harness, setHarness, repo, setRepo, mode, setMode: m => setMode(clampCloudMode(m)), keys: offered, chosen, target, overlay, open, repos, reposUnavailable,
+    harness, setHarness, repo, setRepo, badField, keys: offered, chosen, target, overlay, open, repos, reposUnavailable,
     // One model key per session (the Cloud refuses a second): picking one replaces the other.
     toggleKey: id => setChosen(c => c.includes(id) ? c.filter(x => x !== id) : [...c.filter(x => !(isModelKey(keys.find(k => k.id === id)!) && keys.some(k => k.id === x && isModelKey(k)))), id]), setTarget,
     ready, footer: nuvem ? crt('slotsFree', lang, { free, total: nuvem.perPerson }) : '', busy, notice, done, confirmLink, submit,
@@ -142,6 +145,8 @@ export function CloudAssistants({ lang, value, onChange }: { lang: CRLang; value
   )
 }
 
+const FIELD_TEXT: Record<CloudField, CRKey> = { repo: 'badRepo', branch: 'badBranch', model: 'badModel' }
+
 export function CloudRunFields({ lang, cloud }: { lang: CRLang; cloud: CloudRunOn }) {
   const picked = cloud.keys.filter(k => cloud.chosen.includes(k.id))
   const box: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '9px 12px', borderRadius: 9, border: '1px solid var(--border)', minWidth: 0 }
@@ -153,15 +158,13 @@ export function CloudRunFields({ lang, cloud }: { lang: CRLang; cloud: CloudRunO
         <span style={mono}>{cloud.repo ? `${cloud.repo.fullName} · ${cloud.repo.defaultBranch}` : '—'}</span>
         <Button onClick={() => cloud.open('repo')}>{crt(cloud.repo ? 'change' : 'choose', lang)}</Button>
       </div>
+      {cloud.badField && <div data-cloud-field={cloud.badField}><Note icon={<AlertTriangle size={15} />} tone="bad" role="alert">{crt(FIELD_TEXT[cloud.badField], lang)}</Note></div>}
     </Field>
     <Field label={crt('keys', lang)} hint={crt('keysHint', lang)}>
       <div style={box}>
         <span style={mono}>{picked.length ? picked.map(k => k.ref.replace('vault://', '')).join(', ') : '—'}</span>
         <Button onClick={() => cloud.open('keys')}>{crt('choose', lang)}</Button>
       </div>
-    </Field>
-    <Field label={crt('mode', lang)} hint={crt('modeHint', lang)}>
-      <ModePicker modes={[...CLOUD_MODES]} value={cloud.mode} onChange={cloud.setMode} lang={lang} />
     </Field>
   </>
 }

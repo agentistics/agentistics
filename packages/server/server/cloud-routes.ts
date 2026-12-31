@@ -348,7 +348,7 @@ export async function handleCloudRoute(req: Request, url: URL, env: CloudRouteEn
         const result = await initiateCloudRunIntent(input as { harness: string; mode?: LadderMode; repo?: string; branch?: string; model?: string }, {
           enabled: () => deps.remoteSessions?.get() ?? Promise.resolve(false), ask: deps.ask,
         })
-        if (!result.ok) return send({ ok: false, code: result.code, sentence: text[result.code] }, 409)
+        if (!result.ok) return send({ ok: false, code: result.code, sentence: text[result.code], ...('field' in result ? { field: result.field } : {}) }, 409)
         const opened = await deps.openUrl(result.link).catch(() => false)
         return send({ ok: true, link: result.link, opened, sentence: text.confirm })
       } catch { return send({ ok: false, code: 'intent_failed', sentence: text.failed }, 502) }

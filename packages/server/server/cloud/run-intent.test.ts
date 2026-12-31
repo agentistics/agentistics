@@ -202,5 +202,8 @@ describe('the Cloud form (a Nuvem run that asks for Vault keys)', () => {
     expect(asked).toEqual(['cloud-status'])
     expect(await initiateCloudRunIntent({ harness: 'claude' }, ports(true, true, { ok: false, code: 'unknown_machine' }))).toEqual({ ok: false, code: 'cloud_unavailable' })
     expect(await initiateCloudRunIntent({ harness: 'claude' }, ports(true, true, { ok: true }))).toMatchObject({ ok: true, link: expect.stringContaining('/app/rodar#i=') })
+    for (const code of ['used', 'confirm_in_progress'] as const) expect(await initiateCloudRunIntent({ harness: 'claude' }, ports(true, true, { ok: false, code }))).toEqual({ ok: false, code })
+    expect(await initiateCloudRunIntent({ harness: 'claude' }, ports(true, true, { ok: false, code: 'invalid_body', field: 'branch' }))).toEqual({ ok: false, code: 'invalid_body', field: 'branch' })
+    expect(await initiateCloudRunIntent({ harness: 'claude' }, ports(true, true, { ok: false, code: 'invalid_body', field: 'x' }))).toEqual({ ok: false, code: 'invalid_body' })
   })
 })

@@ -18,11 +18,33 @@ export const CLOUD_MACHINE_ID = 'nuvem'
 // @harness-adapters-only: a product decision about which adapters the Cloud runs, not the registry; a new harness stays out until decided.
 export const CLOUD_HARNESSES = ['claude', 'gemini'] as const
 export const CLOUD_HARNESS_STRUCK = ['codex'] as const
-/** §5 S8: the Cloud's ceiling is Accept edits. Bypass is NEVER offered. */
-export const CLOUD_MODES = ['plan', 'default', 'accept-edits'] as const
-export type CloudMode = (typeof CLOUD_MODES)[number]
-export const clampCloudMode = (mode: string): CloudMode =>
-  (CLOUD_MODES as readonly string[]).includes(mode) ? mode as CloudMode : 'default'
+
+export const CLOUD_FIELDS = ['repo', 'branch', 'model'] as const
+export type CloudField = (typeof CLOUD_FIELDS)[number]
+export const isCloudField = (v: unknown): v is CloudField => (CLOUD_FIELDS as readonly unknown[]).includes(v)
+
+/**
+ * The Cloud's rule for the three words of a new session (RN.2: what the confirmation shows is, character by character, what runs).
+ * A repository or a model id is printable ASCII with no space; a branch keeps its accents and takes nothing unseen: no control,
+ * format (bidi, zero width), space, default-ignorable or blank braille. The same two expressions as the Cloud's own.
+ */
+const PLAIN = /^[\x21-\x7e]{1,512}$/
+const SEEN = /^[^\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]{1,512}$/u
+
+/** A repository URL with a non-ASCII host, the host in punycode. Anything unseen is left in, to be refused: the URL parser would drop it in silence. */
+function punycodeRepo(repo: string): string {
+  const url = /^((?:https?|ssh):\/\/(?:[^/@]*@)?|git@)([^/:@]+)(.*)$/.exec(repo)
+  if (!url || PLAIN.test(url[2]!) || !SEEN.test(url[2]!)) return repo
+  try { return `${url[1]}${new URL(`http://${url[2]}`).hostname}${url[3]}` } catch { return repo }
+}
+
+export interface CloudWords { repo: string | null; branch: string | null; model: string | null }
+/** Checked before anything is sent. A branch is never repaired; `null` stays `null` (not asked for). */
+export function cleanCloudFields(words: CloudWords): { ok: true; value: CloudWords } | { ok: false; field: CloudField } {
+  const value = { ...words, repo: words.repo === null ? null : punycodeRepo(words.repo) }
+  const bad = CLOUD_FIELDS.find(f => value[f] !== null && !(f === 'branch' ? SEEN : PLAIN).test(value[f]!))
+  return bad ? { ok: false, field: bad } : { ok: true, value }
+}
 
 export interface CloudNuvem {
   slotsTotal: number
@@ -146,16 +168,16 @@ export interface CloudMachineTarget { id: string; name: string; os?: string; thi
 
 export type CloudResult<T = undefined> =
   | { ok: true; value: T }
-  | { ok: false; error: 'paused' | 'no_plan' | 'payment_pending' | 'invalid' | 'wrong_state' | 'stepup_required' | 'not_available' | 'failed' }
+  | { ok: false; error: 'paused' | 'no_plan' | 'payment_pending' | 'invalid' | 'wrong_state' | 'stepup_required' | 'not_available' | 'failed'; /** The word the Cloud refused (`invalid_body`). */ field?: CloudField }
 
-/** `mode` and `keyTarget` have no field in `POST /v1/runner/sessions` yet (they travel with the grant, RN.6): the screen hands them here. */
-export interface NewCloudSession { harness: string; repo: string | null; branch: string | null; model: string | null; keyIds: string[]; mode: CloudMode; keyTarget: string | null }
+/** `keyTarget` has no field in `POST /v1/runner/sessions` yet (it travels with the grant, RN.6): the screen hands it here. */
+export interface NewCloudSession { harness: string; repo: string | null; branch: string | null; model: string | null; keyIds: string[]; keyTarget: string | null }
 
 /** The words for a Vault list that could not be read: a route the Cloud does not serve is not a broken read. */
 export const keysProblemKey = (error: string): 'keysNotHere' | 'keysFailed' => (error === 'not_available' ? 'keysNotHere' : 'keysFailed')
 
 /** What the browser confirmation is asked for: everything of a new session but the keys, which are picked there. */
-export type CloudConfirmation = { ok: true; link: string } | { ok: false; sentence: string | null }
+export type CloudConfirmation = { ok: true; link: string } | { ok: false; sentence: string | null; field?: CloudField }
 
 export interface CloudRunnerClient {
   /** With Vault keys the session is born in the browser, with the person's own step-up there (never by this computer's POST). */
@@ -185,11 +207,11 @@ export function httpCloudRunner(fetcher: (input: RequestInfo | URL, init?: Reque
         headers: { 'X-Agentistics-Request': '1', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       })
-      const json = await res.json().catch(() => null) as { error?: string } | null
+      const json = await res.json().catch(() => null) as { error?: string; field?: unknown } | null
       if (res.ok) return { ok: true, value: json as T }
       const error = (ERRORS as readonly string[]).includes(json?.error ?? '') ? json!.error as (typeof ERRORS)[number]
         : res.status === 404 ? 'not_available' : 'failed'
-      return { ok: false, error }
+      return { ok: false, error, ...(json?.error === 'invalid_body' && isCloudField(json.field) ? { field: json.field } : {}) }
     } catch { return { ok: false, error: 'failed' } }
   }
   const act = async (method: string, path: string): Promise<CloudResult> => {
@@ -238,12 +260,13 @@ export function httpCloudRunner(fetcher: (input: RequestInfo | URL, init?: Reque
         const res = await fetcher('/api/cloud/run-intents', {
           method: 'POST', headers: { 'X-Agentistics-Request': '1', 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            target: 'cloud', harness: input.harness, mode: input.mode === 'default' ? 'ask' : input.mode,
+            target: 'cloud', harness: input.harness,
             ...(input.repo ? { repo: input.repo } : {}), ...(input.branch ? { branch: input.branch } : {}), ...(input.model ? { model: input.model } : {}),
           }),
         })
-        const json = await res.json().catch(() => null) as { ok?: boolean; link?: string; sentence?: string } | null
-        return res.ok && json?.ok && json.link ? { ok: true, link: json.link } : { ok: false, sentence: json?.sentence ?? null }
+        const json = await res.json().catch(() => null) as { ok?: boolean; link?: string; sentence?: string; field?: unknown } | null
+        if (res.ok && json?.ok && json.link) return { ok: true, link: json.link }
+        return { ok: false, sentence: json?.sentence ?? null, ...(isCloudField(json?.field) ? { field: json.field } : {}) }
       } catch { return { ok: false, sentence: null } }
     },
     resume: id => act('POST', `/v1/runner/sessions/${encodeURIComponent(id)}/resume`),

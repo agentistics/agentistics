@@ -200,6 +200,8 @@ for (const launched of [true, false]) test(`the Cloud computer exists only once 
     expect(document.body.querySelector('[data-cloud-free]')?.textContent).toContain('2 de 2')
     expect(document.body.querySelector('[data-harness="codex"]')).not.toBeNull()
     expect(document.body.querySelector('[data-harness="copilot"]')).toBeNull()
+    // RODAR-SEG: the Cloud form has no "Modo" row; the new session is given none.
+    expect(Array.from(document.body.querySelectorAll('span')).filter(s => s.textContent === 'Modo')).toEqual([])
     // Without a key the session is asked for directly.
     expect(find('Rodar na Nuvem')!.disabled).toBe(false)
     await act(async () => { Array.from(document.body.querySelectorAll('button')).filter(b => b.textContent === 'Escolher')[1]!.click() })
@@ -207,7 +209,7 @@ for (const launched of [true, false]) test(`the Cloud computer exists only once 
     await act(async () => { find('Continuar no navegador')!.click() })
     await settle()
     // With a Vault key nothing is posted to the runner: the local app is asked for the browser confirmation.
-    expect(runOnPosts).toEqual([{ url: '/api/cloud/run-intents', body: { target: 'cloud', harness: 'claude', mode: 'ask' } }])
+    expect(runOnPosts).toEqual([{ url: '/api/cloud/run-intents', body: { target: 'cloud', harness: 'claude' } }])
     expect(document.body.textContent).toContain('Para usar chaves do cofre, confirme no navegador')
     const open = document.body.querySelector<HTMLAnchorElement>('a[data-cloud-confirm]')!
     expect([open.textContent, open.getAttribute('href'), open.target]).toEqual(['Abrir confirmação', expect.stringContaining('/app/rodar#i='), '_blank'])
