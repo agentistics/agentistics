@@ -95,7 +95,7 @@ describe('end to end with a fake harness: turn-end checkpoint, suspension, resum
     const mk = (workDir: string, harnessRoot: string, ref: () => string | null, state: (t: number) => string): RunnerPorts => {
       const cp = ports(workDir, harnessRoot, null); cp.harnessSessionRef = ref
       return {
-        oomKilled: null,
+        oomKilled: null, untilSignal: null,
         now: () => t, sleep: async ms => { t += ms }, alive: () => t < 100 * MIN, log: l => calls.push(`log:${l}`),
         prepareWorkspace: async resume => {
           if (!resume) return { baseCommit: a.base, resumeRef: null, nextSeq: 1 }

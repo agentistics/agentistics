@@ -1,9 +1,9 @@
 /**
  * RN9-P1 security QA: the findings on the runner's restore and turn handling, each as the behaviour wanted. Real git in tmp dirs.
  */
-import { describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, describe, expect, test } from 'bun:test'
 import { randomBytes } from 'node:crypto'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { localCheckpointKms } from '../../../vault/src/checkpoint/index'
@@ -12,7 +12,12 @@ import { bunExec, text } from './exec'
 import { directoryFiles } from './harness-files'
 import { runRemote, type RunnerConfig, type RunnerPorts } from './runner'
 
-const tmp = (p: string) => mkdtempSync(join(tmpdir(), `qa-${p}-`))
+const roots: string[] = []
+const tmp = (p: string) => { const d = mkdtempSync(join(tmpdir(), `qa-${p}-`)); roots.push(d); return d }
+const drop = (keep: number) => { for (const d of roots.splice(keep)) rmSync(d, { recursive: true, force: true }) }
+// The first directory is the HOME every test shares; the others are each test's own.
+afterEach(() => drop(1))
+afterAll(() => drop(0))
 const ENV = { PATH: process.env.PATH ?? '', HOME: tmp('home'), GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t', GIT_CONFIG_GLOBAL: '/dev/null' }
 const git = async (cwd: string, ...a: string[]) => { const r = await bunExec(['git', ...a], { cwd, env: ENV }); if (r.code) throw new Error(`git ${a.join(' ')}: ${r.stderr}`); return text(r.stdout).trim() }
 const kms = localCheckpointKms(new Uint8Array(randomBytes(32)), n => new Uint8Array(randomBytes(n)))
@@ -66,7 +71,7 @@ function fake(o: { state: (t: number) => string; stopAt: number; signal?: boolea
   let t = 0, puts = 0; const ev: string[] = []; const beats: number[] = []
   const p: RunnerPorts = {
     now: () => t, sleep: async ms => { t += ms }, alive: () => t < o.stopAt, signalled: () => !!o.signal && t >= o.stopAt,
-    oomKilled: null, prepareWorkspace: async () => ({ baseCommit: 'a', resumeRef: 'c', nextSeq: 1 }), startTunnel: async () => ({ stop() {}, viewers: () => 1 }),
+    oomKilled: null, untilSignal: null, prepareWorkspace: async () => ({ baseCommit: 'a', resumeRef: 'c', nextSeq: 1 }), startTunnel: async () => ({ stop() {}, viewers: () => 1 }),
     openSession: async () => ({ ok: true, sessionId: 's' }), resumeSession: async () => { ev.push('resume'); return { ok: o.resumeOk ?? true, sessionId: 's' } },
     fleet: async () => { t += o.slowFleet ?? 0; return { sessionId: 's', state: o.state(t), conversationId: 'c' } }, measure: async () => ({ treeCpu: 0, totalCpu: 0, children: [] }),
     lastModelCallAt: () => (o.state(t) === 'working' ? t : null),

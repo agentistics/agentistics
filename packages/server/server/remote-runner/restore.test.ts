@@ -143,7 +143,7 @@ describe('restore goes back to the manifest (F1)', () => {
 
   test('a restore that cannot be done refuses the run by name', async () => {
     const lines: string[] = []
-    const p = { prepareWorkspace: async () => { throw new RestoreError('base_gone') }, log: (l: string) => lines.push(l) } as unknown as RunnerPorts
+    const p = { now: () => 0, heartbeat: async () => 'ok', prepareWorkspace: async () => { throw new RestoreError('base_gone') }, log: (l: string) => lines.push(l) } as unknown as RunnerPorts
     expect(await runRemote({ sessionId: 'rs', executionId: 'ex', workspaceId: 'ws', projectId: 'p', harness: 'claude', resume: true }, p)).toEqual({ kind: 'refused', reason: 'base_gone' })
     expect(lines.join()).toContain('base_gone')
   })

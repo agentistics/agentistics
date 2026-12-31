@@ -27,7 +27,15 @@ export const OPEN_TURN_TIMEOUT_MS = 10_000
 
 export interface OpenTurnPut { afterSeq: number; at: string; prompt: string | null; mode?: string }
 export interface OpenTurnGet { afterSeq: number; at: string; redo: boolean; prompt?: string }
-interface Base { hubUrl: string; workspaceId: string; executionId: string; session: Session; fetch?: typeof fetch }
+interface Base { hubUrl: string; workspaceId: string; executionId: string; session: Session; fetch?: typeof fetch; now?: () => number; sleep?: (ms: number) => Promise<void> }
+/** A 401 this soon after the identity was issued is the hub not knowing it yet, not a credential that is gone. */
+export const FRESH_IDENTITY_MS = 60_000
+/** The waits before the same request is sent again, with the same token: never a renewal, never a new pairing. */
+export const UNAUTHORIZED_WAITS_MS = [1_000, 2_000, 4_000, 8_000, 16_000]
+const freshIdentity = (b: Base): boolean => {
+  const at = b.session.issuedAt?.()
+  return at != null && (b.now ?? Date.now)() - at < FRESH_IDENTITY_MS
+}
 /** A refusal the hub answered with a code, for the codes worth acting on (RN.4c). `retryable`: the same call may succeed later. */
 export class CloudError extends Error {
   override readonly name = 'CloudError'
@@ -42,12 +50,14 @@ export class CloudError extends Error {
  * Turns a non-success answer into the right failure. `410`, `401` and `403 not_this_execution` mean this execution is no longer the
  * hub's (lease over, session key destroyed, the session moved on): a clean end, never retried. Everything else is a `CloudError`.
  */
-export async function refusal(r: Response, what: string): Promise<Error> {
+export async function refusal(r: Response, what: string, fresh = false): Promise<Error> {
   let code = ''
   const o = await readCappedObjectOrEmpty(r.clone()); if (typeof o.error === 'string') code = o.error.slice(0, 64)
   if (r.status === 410) return new LeaseEndedError(code === 'session_key_gone' ? 'session_key_gone' : 'lease_over')
   if (r.status === 403 && code === 'not_this_execution') return new LeaseEndedError('not_this_execution')
   // The credential is gone: the execution was shredded or cancelled (a revoked one answers 401), so the old token is no longer anybody's.
+  // Fresh identity: an ordinary failure, which the runner's own retries take up again.
+  if (r.status === 401 && fresh) return new CloudError(401, 'identity_settling', what)
   if (r.status === 401) return new LeaseEndedError('credential_gone', code || undefined)
   return new CloudError(r.status, code || `status_${r.status}`, what)
 }
@@ -70,23 +80,31 @@ const unb64 = (s: string) => new Uint8Array(Buffer.from(s, 'base64'))
 
 async function call(b: Base, method: string, path: string, init: { json?: unknown; body?: BodyInit; headers?: Record<string, string>; timeoutMs?: number } = {}): Promise<Response> {
   const f = b.fetch ?? fetch
+  const sleep = b.sleep ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)))
+  for (let n = 0; ; n++) {
   const headers = { ...(await b.session.signedHeaders(path, method)), ...(init.json !== undefined ? { 'content-type': 'application/json' } : {}), ...init.headers }
-  return f(`${b.hubUrl.replace(/\/+$/, '')}${path}`, { method, headers, ...(init.timeoutMs ? { signal: AbortSignal.timeout(init.timeoutMs) } : {}), ...(init.json !== undefined ? { body: JSON.stringify(init.json) } : init.body ? { body: init.body, duplex: 'half' } : {}) } as RequestInit)
+  const answer = await f(`${b.hubUrl.replace(/\/+$/, '')}${path}`, { method, headers, ...(init.timeoutMs ? { signal: AbortSignal.timeout(init.timeoutMs) } : {}), ...(init.json !== undefined ? { body: JSON.stringify(init.json) } : init.body ? { body: init.body, duplex: 'half' } : {}) } as RequestInit)
+    // A streamed upload is spent: its caller takes the whole checkpoint again.
+    const wait = UNAUTHORIZED_WAITS_MS[n]
+    if (answer.status !== 401 || init.body || wait === undefined || !freshIdentity(b)) return answer
+    await sleep(wait)
+  }
 }
 
 export function cloudKms(b: Base & { sessionId?: string }): CheckpointKms {
+  const refused = (r: Response, what: string) => refusal(r, what, freshIdentity(b))
   const sessionId = (ctx: { name: string }) => b.sessionId ?? ctx.name.split('/')[0]!
   return {
     async wrap(ctx, cek) {
       const r = await call(b, 'POST', '/v1/runner/checkpoints/key', { json: { op: 'wrap', sessionId: sessionId(ctx), name: ctx.name, aad: b64(ctx.aad), cek: b64(cek) } })
-      if (r.status !== 200) throw await refusal(r, 'key wrap')
+      if (r.status !== 200) throw await refused(r, 'key wrap')
       const o = (await readCappedObject(r)) as { keyRef?: string; wrapped?: string }
       if (typeof o.keyRef !== 'string' || typeof o.wrapped !== 'string') throw new Error('key wrap answer malformed')
       return { keyRef: o.keyRef, wrapped: unb64(o.wrapped) }
     },
     async unwrap(ctx, wrapped) {
       const r = await call(b, 'POST', '/v1/runner/checkpoints/key', { json: { op: 'unwrap', sessionId: sessionId(ctx), name: ctx.name, aad: b64(ctx.aad), keyRef: ctx.keyRef, wrapped: b64(wrapped) } })
-      if (r.status !== 200) throw await refusal(r, 'key unwrap')
+      if (r.status !== 200) throw await refused(r, 'key unwrap')
       const o = (await readCappedObject(r)) as { cek?: string }
       if (typeof o.cek !== 'string') throw new Error('key unwrap answer malformed')
       return unb64(o.cek)
@@ -95,19 +113,20 @@ export function cloudKms(b: Base & { sessionId?: string }): CheckpointKms {
 }
 
 export function cloudTransport(b: Base) {
+  const refused = (r: Response, what: string) => refusal(r, what, freshIdentity(b))
   const base = executionRoot(b.workspaceId, b.executionId)
   const root = `${base}/checkpoints`
   const openTurnPath = `${base}/open-turn`
   return {
     async putOpenTurn(t: OpenTurnPut): Promise<void> {
       const r = await call(b, 'PUT', openTurnPath, { json: t, timeoutMs: OPEN_TURN_TIMEOUT_MS })
-      if (r.status !== 200 && r.status !== 204) throw await refusal(r, 'open-turn')
+      if (r.status !== 200 && r.status !== 204) throw await refused(r, 'open-turn')
     },
     /** `null`: there is no open turn for the last committed checkpoint. */
     async getOpenTurn(): Promise<OpenTurnGet | null> {
       const r = await call(b, 'GET', openTurnPath, { timeoutMs: OPEN_TURN_TIMEOUT_MS })
       if (r.status === 404) return null
-      if (r.status !== 200) throw await refusal(r, 'open-turn read')
+      if (r.status !== 200) throw await refused(r, 'open-turn read')
       const o = (await readCappedObject(r, 128 * 1024)) as Partial<OpenTurnGet>
       if (!Number.isSafeInteger(o.afterSeq) || typeof o.redo !== 'boolean') throw new CloudError(200, 'bad_answer', 'open-turn read')
       return { afterSeq: o.afterSeq!, at: String(o.at ?? ''), redo: o.redo, ...(typeof o.prompt === 'string' ? { prompt: o.prompt } : {}) }
@@ -116,12 +135,12 @@ export function cloudTransport(b: Base) {
       const it = stream[Symbol.asyncIterator]()
       const body = new ReadableStream<Uint8Array>({ async pull(c) { const n = await it.next(); n.done ? c.close() : c.enqueue(n.value) } })
       const r = await call(b, 'PUT', `${root}/${seq}`, { body, headers: { 'content-type': 'application/octet-stream' } })
-      if (r.status !== 200 && r.status !== 201 && r.status !== 204) throw await refusal(r, 'checkpoint upload')
+      if (r.status !== 200 && r.status !== 201 && r.status !== 204) throw await refused(r, 'checkpoint upload')
     },
     async latest(): Promise<{ seq: number; stream: AsyncIterable<Uint8Array> } | null> {
       const r = await call(b, 'GET', `${root}/latest`)
       if (r.status === 404) return null
-      if (r.status !== 200) throw await refusal(r, 'checkpoint download')
+      if (r.status !== 200) throw await refused(r, 'checkpoint download')
       const seq = Number(r.headers.get('x-checkpoint-seq'))
       if (!Number.isSafeInteger(seq) || seq < 1 || !r.body) throw new CloudError(r.status, 'bad_answer', 'checkpoint download')
       const want = r.headers.get('x-checkpoint-sha256')
@@ -138,7 +157,7 @@ export function cloudTransport(b: Base) {
     /** `final: true` is the suspension's own commit: only it releases the lease (RN.4c §4). A plain one never does. */
     async committed(t: TakeResult, o: { final?: boolean; mode?: string } = {}): Promise<void> {
       const r = await call(b, 'POST', `${root}/${t.seq}/committed`, { json: { sha256: t.sha256, size: t.size, checkpointId: t.checkpointId, lost: t.lost, ...(o.final ? { final: true } : {}), ...(o.mode ? { mode: o.mode } : {}) } })
-      if (r.status !== 200 && r.status !== 204) throw await refusal(r, 'checkpoint.committed')
+      if (r.status !== 200 && r.status !== 204) throw await refused(r, 'checkpoint.committed')
     },
   }
 }

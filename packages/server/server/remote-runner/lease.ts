@@ -150,16 +150,20 @@ export function createCloudSession(o: { exchange: () => Promise<ExchangeOutcome>
   const now = o.now ?? Date.now
   let current: RunnerIdentity | null = null
   let renewing: Promise<RunnerIdentity> | null = null
+  let issued: number | null = null
   const ensure = async (): Promise<RunnerIdentity> => {
     if (current && current.accessUntil - now() > (o.renewBeforeMs ?? 60_000)) return current
     renewing ??= o.exchange().then(r => {
       if (!r.ok) throw new LeaseEndedError(r.kind === 'lease_over' ? 'lease_over' : r.reason)
+      issued = now()
       return (current = r.identity)
     }).finally(() => { renewing = null })
     return renewing
   }
   return {
     identity: ensure,
+    /** ms epoch of the latest exchange. */
+    issuedAt: () => issued,
     /** The certificate to present in `hello`, as of the latest exchange. */
     currentCert: () => current?.runnerCert,
     async signedHeaders(path: string, method = 'GET'): Promise<Record<string, string>> {
