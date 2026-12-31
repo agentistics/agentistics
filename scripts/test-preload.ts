@@ -26,7 +26,8 @@ let swept = false
 function sweep(): number {
   if (swept) return 0
   swept = true
-  const plan = planSweep(readProcs(), RUNNER, [ROOT, tmpdir()])
+  // `tmpdir()` is the run's own folder by now (test-tmpdir.testing.ts); the sweep covers its parent.
+  const plan = planSweep(readProcs(), RUNNER, [ROOT, process.env.AGENTISTICS_TEST_TMP_PARENT ?? tmpdir()])
   if (plan.kill.length === 0) return 0
   applySweep(plan)
   const short = (c: string) => c.split(ROOT).join('.').slice(0, 160)
