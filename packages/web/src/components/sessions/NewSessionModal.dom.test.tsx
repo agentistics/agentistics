@@ -201,7 +201,7 @@ for (const launched of [true, false]) test(`the Cloud computer exists only once 
     expect(document.body.querySelector('[data-harness="codex"]')).not.toBeNull()
     expect(document.body.querySelector('[data-harness="copilot"]')).toBeNull()
     // RODAR-SEG: the Cloud form has no "Modo" row; the new session is given none.
-    expect(Array.from(document.body.querySelectorAll('span')).filter(s => s.textContent === 'Modo')).toEqual([])
+    expect(Array.from(document.body.querySelectorAll('span')).filter(s => s.textContent === 'Modo').length).toBe(0)
     // Without a key the session is asked for directly.
     expect(find('Rodar na Nuvem')!.disabled).toBe(false)
     await act(async () => { Array.from(document.body.querySelectorAll('button')).filter(b => b.textContent === 'Escolher')[1]!.click() })
