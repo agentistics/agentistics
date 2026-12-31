@@ -21,6 +21,8 @@ export const INTERRUPT_WAIT_MS = 10_000
 const INTERRUPT_POLL_MS = 500
 /** Without a snapshot stamp: two readings this far apart are not the same answer (the host keeps a fleet body for 5 s). */
 export const PROMPT_CONFIRM_MS = 5_100
+/** Added ONCE to the stop's wait when the prompt is first seen: the second snapshot comes one host poll (5 s) later. */
+export const CONFIRM_EXTRA_MS = 5_600
 /** 429 `too_many_pending_uploads`: the hub holds two uploads not committed yet. Wait, and send the SAME number again. */
 const PENDING_WAITS_MS = [2_000, 4_000]
 /** The hub answers the final `committed` only after it stopped this container: how long the answer is still awaited after the signal. */
@@ -64,6 +66,8 @@ export interface RunnerConfig {
   idle?: IdleOptions
   /** How long an interrupted harness gets to stop. Default `INTERRUPT_WAIT_MS`. */
   interruptWaitMs?: number
+  /** Default `ACK_AFTER_STOP_MS`. */
+  ackAfterStopMs?: number
   /** After a failed suspension: wait this long before trying again. */
   retryAfterFailMs?: number
   /** The final suspension (the owner asked, or the runner judged it idle) is tried this many times, with a growing wait, before giving up. Default 8. */
@@ -163,6 +167,8 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
     return { kind: 'refused', reason: e.code }
   } finally { clearInterval(beating) }
   if (gone) return { kind: 'lease_over' }
+  // Told to stop during the restore: nothing was done yet, and a commit now would erase the lost request the next run can still redo.
+  if (!p.alive()) return { kind: 'stopped' }
   let seq = ws.nextSeq
   /** The last checkpoint the hub holds: `open-turn` names it. */
   let committedSeq = ws.nextSeq - 1
@@ -175,7 +181,8 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
     // The request of a turn the previous execution lost, redone once (the hub gives `redo: true` to one execution only). Only the turn
     // that followed the last committed checkpoint: anything else is already in the conversation, or is not this one's to redo.
     const claim = async (): Promise<string | null> => {
-      if (!p.openTurn) return null
+      // A run that is leaving does not take the one redo.
+      if (!p.openTurn || suspendAsked || !p.alive()) return null
       try {
         const o = await p.openTurn.get()
         return o?.redo === true && o.prompt && o.afterSeq === committedSeq ? o.prompt : null
@@ -200,6 +207,8 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
         sessionId = r.sessionId ?? null
       }
     }
+    // Told to stop while the conversation was being reopened: no commit, for the same reason as above.
+    if (!p.alive()) return { kind: 'stopped' }
     // The history never ends or holds up a run: whatever it throws is a log line.
     const history = async () => { try { await p.history() } catch (e) { p.log(`history not sent: ${(e as Error).message}`) } }
     // A resume squares the restored conversation with the hub's history BEFORE anything new is said (history.ts).
@@ -217,12 +226,14 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
     // EVERY commit takes a fresh checkpoint, a retry included: one kept from a failed `committed` is older than the disk (an edit in the
     // viewer's terminal, a dev server writing: no turn end says so), and confirming it would lose what came after. The hub takes a second
     // upload at a number it has not committed; one it has committed answers `out_of_order`, and the next number is used.
+    // A wait that the stop signal cuts short. One started after the signal is part of the stop's own work and runs whole.
+    const nap = (ms: number): Promise<void> => p.untilSignal && !p.signalled?.() ? Promise.race([p.sleep(ms), p.untilSignal()]) : p.sleep(ms)
     // The hub stops this container BEFORE it answers a final commit: once told to stop, the answer is not waited for.
     const confirm = async (r: TakeResult, final: boolean): Promise<void> => {
       const sent = p.committed(r, { ...(final ? { final: true } : {}), mode })
       if (!final || !p.untilSignal) return sent
       if (await Promise.race([sent.then(() => 'answered'), p.untilSignal().then(() => 'stop')]) === 'answered') return
-      if (await withDeadline(sent, ACK_AFTER_STOP_MS) === LATE) {
+      if (await withDeadline(sent, cfg.ackAfterStopMs ?? ACK_AFTER_STOP_MS) === LATE) {
         sent.catch(() => {})
         p.log('told to stop before the final commit was answered')
       }
@@ -237,7 +248,7 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
           return r
         } catch (e) {
           const wait = e instanceof CloudError && e.code === 'too_many_pending_uploads' ? PENDING_WAITS_MS[n] : undefined
-          if (wait !== undefined) { p.log('the hub holds two uploads not committed; sending the same checkpoint number again'); await p.sleep(wait); continue }
+          if (wait !== undefined) { p.log('the hub holds two uploads not committed; sending the same checkpoint number again'); const before = p.signalled?.(); await nap(wait); if (!before && p.signalled?.()) throw e; continue }
           // A number the hub is already past (`out_of_order`) or holds with other bytes (`conflict`) is skipped, never pinned.
           if (e instanceof CloudError && (e.outOfOrder || e.code === 'conflict')) seq++
           throw e
@@ -303,27 +314,33 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
     // are CLOCK time, every call included: the hub's stop grace is 30 s and the upload needs the rest.
     const settled = async (): Promise<boolean> => {
       const until = p.now() + (cfg.interruptWaitMs ?? INTERRUPT_WAIT_MS)
-      const within = <T,>(work: Promise<T>) => withDeadline(work, Math.max(0, until - p.now()))
+      const within = <T,>(work: Promise<T>) => withDeadline(work, Math.max(0, limit - p.now()))
       let seen: { stamp: number | undefined; at: number } | null = null
       let interrupted = false
+      let extended = false
+      let limit = until
       for (;;) {
         const v = await within(p.fleet())
         if (v === LATE) return false
         if (!v || v.state === 'exited') return true
         if (AT_PROMPT.has(v.state)) {
-          if (!seen) seen = { stamp: v.polledAtMs, at: p.now() }
+          if (!seen) {
+            seen = { stamp: v.polledAtMs, at: p.now() }
+            // The 10 s are for STOPPING; confirming the stop takes one host poll more.
+            if (!extended) { extended = true; limit = Math.max(limit, p.now() + CONFIRM_EXTRA_MS) }
+          }
           else if (v.polledAtMs !== undefined && seen.stamp !== undefined ? v.polledAtMs !== seen.stamp : p.now() - seen.at >= PROMPT_CONFIRM_MS) return true
         } else {
           seen = null
           if (!interrupted && p.interrupt) { interrupted = true; await within(p.interrupt(v.sessionId)) }
         }
-        if (p.now() >= until) return false
+        if (p.now() >= limit) return false
         await p.sleep(INTERRUPT_POLL_MS)
       }
     }
 
     while (p.alive()) {
-      await p.sleep(tick)
+      await nap(tick)
       // Told to stop during the sleep: nothing else of the tick runs, the stop's own checkpoint is the one.
       if (!p.alive()) break
       const at = p.now()
@@ -351,7 +368,8 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
           if (e instanceof CloudError && permanent(e)) { p.log(`final checkpoint refused for good (${e.status} ${e.code}); leaving without it, the last committed one stands`); return { kind: 'suspend_failed', reason: `${e.status} ${e.code}` } }
           if (finalTries >= max) { p.log(`final checkpoint failed ${finalTries} times; leaving without it, the last committed one stands: ${(e as Error).message}`); return { kind: 'suspend_failed', reason: 'retries_exhausted' } }
           p.log(`final checkpoint failed (${finalTries}/${max}), trying again: ${(e as Error).message}`)
-          await p.sleep(Math.min(60_000, tick * 2 ** finalTries))
+          // Told to stop: no backoff, the stop's own checkpoint is next.
+          if (!p.signalled?.()) await nap(Math.min(60_000, tick * 2 ** finalTries))
           continue
         }
       }
@@ -433,6 +451,8 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
     if (exit) return exit
     // SIGTERM/SIGINT: take what was done since the last turn with us, then go. A failure is logged; the signal is not argued with.
     if (p.signalled?.()) {
+      // The lost request was claimed and never typed: committing would erase it unsent. Without a commit the hub says to send it again.
+      if (resend) { p.log('told to stop before the lost request was sent again: no checkpoint'); return { kind: 'stopped' } }
       if (!await settled()) { p.log('the turn did not stop: leaving without a checkpoint, the last committed one stands'); return { kind: 'stopped' } }
       await history()
       try { await commit(seq, lastChildren); return { kind: 'stopped', seq } } catch (e) { if (over(e)) return { kind: 'lease_over' }; p.log(`checkpoint on stop failed: ${(e as Error).message}`) }
