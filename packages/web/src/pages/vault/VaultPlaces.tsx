@@ -16,7 +16,7 @@ import { Err } from '../../components/dialogStyles'
 import { pt_, type PKey } from '../../lib/personalText'
 import {
   MODEL_PROVIDERS, MODEL_PROVIDER_LABEL, NO_PLACES, REMOTE_KINDS, filterRemote, groupOffer, keysInGroup, mayCreate, needsProvider, releasedTo, remoteOffers, vaultPlacesSource, withAccountStepUp,
-  type ModelProvider, type PlaceAct,type PlaceFilter, type PlacesView, type RemoteAction, type RemoteKey, type RemoteKind, type RemotePlace, type RemoteWhyNot, type RotateItem, type VaultPlacesSource,
+  type ModelProvider, type PlaceAct, type PlaceFail, type PlaceFilter, type PlacesView, type RemoteAction, type RemoteKey, type RemoteKind, type RemotePlace, type RemoteWhyNot, type RotateItem, type VaultPlacesSource,
 } from '../../lib/vaultPlaces'
 import { Pill, Rows, Sheet, TextButton, TextField, VaultRow, fieldInput, hotBtn, pageBtn } from './vaultUi'
 
@@ -235,8 +235,15 @@ function ReleaseSheet({ lang, isMobile, subject, places, onClose, onFlash }: { l
   )
 }
 
+/**
+ * One write of a secret value, step-up included, that ALWAYS answers: a throw becomes a failure, so the caller's
+ * clearing of the typed value runs on every outcome.
+ */
+const writeSecret = (source: VaultPlacesSource, run: () => Promise<PlaceAct>): Promise<PlaceAct> =>
+  withAccountStepUp(source, run).catch((): PlaceFail => ({ ok: false, code: 'failed', confirmUrl: null }))
+
 /** Change a key's value (compare-and-set on the version the list showed). The value goes to the Cloud and is never read back. */
-function ValueSheet({ lang, isMobile, k, places, onClose, onFlash }: { lang: Lang; isMobile: boolean; k: RemoteKey; places: VaultPlaces; onClose: () => void; onFlash: (s: string) => void }) {
+export function ValueSheet({ lang, isMobile, k, places, onClose, onFlash }: { lang: Lang; isMobile: boolean; k: RemoteKey; places: VaultPlaces; onClose: () => void; onFlash: (s: string) => void }) {
   const t = (key: PKey, v?: Record<string, string | number>) => pt_(key, lang, v)
   const [value, setValue] = useState('')
   const [provider, setProvider] = useState<ModelProvider | ''>((k.provider as ModelProvider | null | undefined) ?? '')
@@ -246,17 +253,18 @@ function ValueSheet({ lang, isMobile, k, places, onClose, onFlash }: { lang: Lan
   const legacy = needsProvider(k)
   const action = t(legacy ? 'setProvider' : 'remoteChangeValue')
   const ready = value.length > 0 && (!model || provider !== '') && !busy
+  const close = () => { setValue(''); onClose() }
   const go = async () => {
-    setBusy(true)
-    const r = await withAccountStepUp(places.source, () => places.source.changeValue(k, value, provider || undefined))
-    setBusy(false)
+    setBusy(true); setErr(null)
+    const r = await writeSecret(places.source, () => places.source.changeValue(k, value, provider || undefined))
+    setValue(''); setBusy(false)
     if (!r.ok) { setErr(actSentence(r, lang)); return }
-    setValue(''); onClose(); onFlash(action); void places.reload()
+    onClose(); onFlash(action); void places.reload()
   }
   return (
-    <Sheet closeLabel={t('close')} isMobile={isMobile} title={t(legacy ? 'setProviderTitle' : 'changeValueTitle', { name: k.name })} onClose={() => { setValue(''); onClose() }}
+    <Sheet closeLabel={t('close')} isMobile={isMobile} title={t(legacy ? 'setProviderTitle' : 'changeValueTitle', { name: k.name })} onClose={close}
       footer={<DialogActions>
-        <button type="button" onClick={() => { setValue(''); onClose() }} style={dialogButtonStyle('secondary', isMobile)}>{t('cancel')}</button>
+        <button type="button" onClick={close} style={dialogButtonStyle('secondary', isMobile)}>{t('cancel')}</button>
         <button data-agx-write type="button" data-vault-value-save disabled={!ready} onClick={() => { void go() }} style={dialogButtonStyle('primary', isMobile, !ready)}>{action}</button>
       </DialogActions>}>
       {legacy && <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.6, marginBottom: 12 }}>{t('setProviderNote')}</div>}
@@ -291,17 +299,18 @@ export function CreateRemoteSheet({ lang, isMobile, place, places, onClose, onFl
   const [busy, setBusy] = useState(false)
   const model = kind === 'model-api'
   const ready = name.trim().length > 0 && value.length > 0 && (!model || provider !== '') && !busy
+  const close = () => { setValue(''); onClose() }
   const go = async () => {
-    setBusy(true)
-    const r = await withAccountStepUp(places.source, () => places.source.createKey(place, { name: name.trim(), kind, value, ...(model && provider ? { provider } : {}) }))
-    setBusy(false)
+    setBusy(true); setErr(null)
+    const r = await writeSecret(places.source, () => places.source.createKey(place, { name: name.trim(), kind, value, ...(model && provider ? { provider } : {}) }))
+    setValue(''); setBusy(false)
     if (!r.ok) { setErr(actSentence(r, lang)); return }
-    setValue(''); onClose(); onFlash(t('remoteNewKey')); void places.reload()
+    onClose(); onFlash(t('remoteNewKey')); void places.reload()
   }
   return (
-    <Sheet closeLabel={t('close')} isMobile={isMobile} title={t('createRemoteTitle', { place: t(placeKey(place)) })} onClose={onClose}
+    <Sheet closeLabel={t('close')} isMobile={isMobile} title={t('createRemoteTitle', { place: t(placeKey(place)) })} onClose={close}
       footer={<DialogActions>
-        <button type="button" onClick={onClose} style={dialogButtonStyle('secondary', isMobile)}>{t('cancel')}</button>
+        <button type="button" onClick={close} style={dialogButtonStyle('secondary', isMobile)}>{t('cancel')}</button>
         <button data-agx-write type="button" data-vault-create-save disabled={!ready} onClick={() => { void go() }} style={dialogButtonStyle('primary', isMobile, !ready)}>{t('save')}</button>
       </DialogActions>}>
       <TextField lang={lang} label={t('f_name')} value={name} onChange={setName} autoFocus maxLength={120} placeholder={t('namePh')} />

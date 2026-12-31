@@ -1,6 +1,6 @@
 // COFRE-PROVIDER (contract 1.32) — a `model-api` key says whose it is when it is written, and a legacy one without a
-// provider asks for it on its own row. Driven through the real sheets against a FAKE Cloud, so the bytes on the wire
-// and the account step-up are what is asserted.
+// provider asks for it on its own row. Driven through the real sheets against a FAKE Cloud. The fake HOLDS the account
+// step-up open, so each write is proven to finish only after it; and the typed secret is gone after every outcome.
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { act, createElement, type ReactElement } from 'react'
@@ -40,6 +40,7 @@ async function mount(el: ReactElement) {
 }
 const $ = <T extends Element = HTMLButtonElement>(sel: string) => document.body.querySelector<T>(sel)
 const click = async (el: Element | null | undefined) => { expect(el).toBeTruthy(); await act(async () => { (el as HTMLElement).click() }); await settle() }
+const byText = (sel: string, label: string) => Array.from(document.body.querySelectorAll(sel)).find(b => b.textContent?.trim() === label)
 async function type(input: HTMLInputElement, value: string) {
   const set = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!
   await act(async () => { set.call(input, value); input.dispatchEvent(new window.Event('input', { bubbles: true }) as unknown as Event) })
@@ -48,24 +49,41 @@ const secretInput = () => $<HTMLInputElement>('input[type="password"]')!
 /** Open the provider select and take one option by its label. */
 async function choose(label: string) {
   await click($('[data-vault-provider] button'))
-  await click(Array.from(document.body.querySelectorAll('button, [role="option"]')).find(b => b.textContent?.trim() === label))
+  await click(byText('button, [role="option"]', label))
 }
 
 interface Write { method: string; path: string; body: Record<string, unknown> }
-/** A fake Cloud that asks for the account's step-up on the first write. */
-function fakeCloud(refusal?: { status: number; error: string }) {
+/**
+ * A fake Cloud that refuses every write until the account's step-up is confirmed, and leaves that confirmation to the
+ * test: `confirm(true)` is the person confirming, `confirm(false)` cancelling. `log` is the order things happened in.
+ */
+function fakeCloud(after: { status: number; error: string } | 'network' | null = null, stepUpThrows = false) {
   const writes: Write[] = []
-  const ups: number[] = []
+  const log: string[] = []
   let steppedUp = false
+  let answer: ((ok: boolean) => void) | null = null
   const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
     writes.push({ method: init?.method ?? 'GET', path: new URL(String(input)).pathname, body: JSON.parse(String(init?.body ?? '{}')) })
-    if (!steppedUp) return Response.json({ error: 'stepup_required' }, { status: 403 })
-    if (refusal) return Response.json({ error: refusal.error }, { status: refusal.status })
+    if (!steppedUp) { log.push('refused'); return Response.json({ error: 'stepup_required' }, { status: 403 }) }
+    if (after === 'network') throw new Error('offline')
+    if (after) { log.push(after.error); return Response.json({ error: after.error }, { status: after.status }) }
+    log.push('written')
     return Response.json({ key: {} })
   }) as typeof fetch
-  const source = cloudSource({ base: 'https://c', machineId: 'm', fetch: fetchImpl, stepUp: async () => { ups.push(1); steppedUp = true; return true } })
-  return { writes, ups, source }
+  const source = cloudSource({
+    base: 'https://c', machineId: 'm', fetch: fetchImpl,
+    stepUp: () => {
+      log.push('step-up asked')
+      if (stepUpThrows) return Promise.reject(new Error('passkey broke'))
+      return new Promise<boolean>(resolve => { answer = ok => { steppedUp = ok; log.push(ok ? 'step-up confirmed' : 'step-up cancelled'); resolve(ok) } })
+    },
+  })
+  const confirm = async (ok: boolean) => { expect(answer).not.toBeNull(); await act(async () => { answer!(ok) }); await settle() }
+  /** What the sheet told its parent, in the same log. */
+  const spies = { onClose: () => { log.push('closed') }, onFlash: (s: string) => { log.push(`flash ${s}`) } }
+  return { writes, log, source, confirm, spies }
 }
+type Fake = ReturnType<typeof fakeCloud>
 
 const key = (over: Partial<RemoteKey> = {}): RemoteKey =>
   ({ id: 'k1', place: 'ws', name: 'MODEL', ref: 'vault://ws.MODEL', kind: 'model-api', version: 4, groupId: null, via: [], expiresAt: null, canChange: true, provider: null, ...over })
@@ -73,28 +91,128 @@ const placesOf = (source: VaultPlacesSource, view: Partial<PlacesView> = {}): Va
   view: { ...NO_PLACES, state: 'ready', source: 'cloud', can: { wsCreate: true, use: true, orgManage: true, orgRelease: true }, ...view },
   reload: async () => {}, source,
 })
-const rows = (places: VaultPlaces, lang: 'en' | 'pt' = 'en') =>
-  createElement(P.RemoteRows, { lang, isMobile: false, places, filter: { place: 'all', q: '', kind: 'all' }, onFlash: () => {} })
+const rows = (places: VaultPlaces, lang: 'en' | 'pt' = 'en', onFlash: (s: string) => void = () => {}) =>
+  createElement(P.RemoteRows, { lang, isMobile: false, places, filter: { place: 'all', q: '', kind: 'all' }, onFlash })
+
+/** The three writes of a model key, each opened and filled up to the moment before "save". */
+const flows = {
+  'create': {
+    async open(fc: Fake) {
+      await mount(createElement(P.CreateRemoteSheet, { lang: 'en', isMobile: false, place: 'ws', places: placesOf(fc.source), ...fc.spies }))
+      await click(byText('button', 'API key'))
+      await click(byText('button, [role="option"]', 'Model API'))
+      await type($<HTMLInputElement>('input[maxlength="120"]')!, 'MODEL')
+      await choose('Groq')
+    },
+    save: '[data-vault-create-save]', done: 'flash New key here',
+    write: { method: 'POST', path: '/v1/workspace/vault/keys', body: { name: 'MODEL', kind: 'model-api', value: 'sk-secret', provider: 'groq' } },
+  },
+  'change value': {
+    async open(fc: Fake) {
+      await mount(createElement(P.ValueSheet, { lang: 'en', isMobile: false, k: key({ provider: 'mistral' }), places: placesOf(fc.source), ...fc.spies }))
+    },
+    save: '[data-vault-value-save]', done: 'flash Change value',
+    write: { method: 'PUT', path: '/v1/workspace/vault/keys/k1', body: { value: 'sk-secret', expectedVersion: 4, provider: 'mistral' } },
+  },
+  'set provider': {
+    async open(fc: Fake) {
+      await mount(createElement(P.ValueSheet, { lang: 'en', isMobile: false, k: key(), places: placesOf(fc.source), ...fc.spies }))
+      await choose('OpenAI')
+    },
+    save: '[data-vault-value-save]', done: 'flash Set provider',
+    write: { method: 'PUT', path: '/v1/workspace/vault/keys/k1', body: { value: 'sk-secret', expectedVersion: 4, provider: 'openai' } },
+  },
+}
+/** Nothing typed is left, and the same value cannot be sent again without typing it. */
+function expectCleared(save: string) {
+  expect(secretInput().value).toBe('')
+  expect($(save)!.disabled).toBe(true)
+}
+
+for (const [name, flow] of Object.entries(flows)) {
+  describe(`${name}: step-up first, and no secret left behind`, () => {
+    const submit = async (fc: Fake) => {
+      await flow.open(fc)
+      await type(secretInput(), 'sk-secret')
+      await click($(flow.save))
+    }
+
+    test('nothing is done until the step-up is confirmed; then written, closed, cleared', async () => {
+      const fc = fakeCloud()
+      await submit(fc)
+      // Waiting on the person: refused once, nothing closed, nothing said, and the save cannot be pressed twice.
+      expect(fc.log).toEqual(['refused', 'step-up asked'])
+      expect($(flow.save)!.disabled).toBe(true)
+      await fc.confirm(true)
+      expect(fc.log).toEqual(['refused', 'step-up asked', 'step-up confirmed', 'written', 'closed', flow.done])
+      expect(fc.writes).toEqual([flow.write, flow.write])
+      expectCleared(flow.save)
+    })
+
+    test('a cancelled step-up writes nothing more, says so, and clears the value', async () => {
+      const fc = fakeCloud()
+      await submit(fc)
+      await fc.confirm(false)
+      expect(fc.log).toEqual(['refused', 'step-up asked', 'step-up cancelled'])
+      expect(fc.writes.length).toBe(1)
+      expect(document.body.textContent).toContain('Confirm it is you')
+      expectCleared(flow.save)
+    })
+
+    for (const [label, after, sentence] of [
+      ['a key of another provider', { status: 409, error: 'provider_mismatch' }, 'looks like another provider’s'],
+      ['a Cloud refusal', { status: 500, error: 'boom' }, 'The Cloud did not accept it'],
+      ['a lost connection', 'network', 'The Cloud did not accept it'],
+    ] as const) {
+      test(`${label} is said, nothing closes, and the value is cleared`, async () => {
+        const fc = fakeCloud(after)
+        await submit(fc)
+        await fc.confirm(true)
+        expect(fc.log).not.toContain('closed')
+        expect(document.body.textContent).toContain(sentence)
+        expectCleared(flow.save)
+      })
+    }
+
+    test('a step-up that throws is a failure too, and the value is cleared', async () => {
+      const fc = fakeCloud(null, true)
+      await submit(fc)
+      expect(fc.log).toEqual(['refused', 'step-up asked'])
+      expect(document.body.textContent).toContain('The Cloud did not accept it')
+      expectCleared(flow.save)
+    })
+
+    test('closing the sheet drops the typed value', async () => {
+      const fc = fakeCloud()
+      await flow.open(fc)
+      await type(secretInput(), 'sk-secret')
+      // The spy keeps the sheet mounted, so what it still holds is visible.
+      await click(byText('button', 'Cancel'))
+      expect(fc.log).toEqual(['closed'])
+      expectCleared(flow.save)
+    })
+  })
+}
 
 describe('a legacy model key without a provider', () => {
-  test('the row asks for it; picking it and pasting the value writes {value, expectedVersion, provider} under step-up', async () => {
+  test('the row asks for it, in words, and the provider is required', async () => {
     const fc = fakeCloud()
-    await mount(rows(placesOf(fc.source, { keys: [key()] })))
+    const flashes: string[] = []
+    await mount(rows(placesOf(fc.source, { keys: [key()] }), 'en', s => flashes.push(s)))
     const ask = $('[data-vault-set-provider]')
     expect(ask?.textContent).toContain('Set provider')
     await click(ask)
     expect(document.body.textContent).toContain('Set the provider of “MODEL”')
     expect(document.body.textContent).toContain('paste the key again')
-    // The provider is required: a value alone does not enable the write.
+    // A value alone does not enable the write.
     await type(secretInput(), 'sk-pasted-again')
     expect($('[data-vault-value-save]')!.disabled).toBe(true)
     await choose('OpenAI')
-    expect($('[data-vault-value-save]')!.disabled).toBe(false)
     await click($('[data-vault-value-save]'))
-    const put = { method: 'PUT', path: '/v1/workspace/vault/keys/k1', body: { value: 'sk-pasted-again', expectedVersion: 4, provider: 'openai' } }
-    // Refused for the step-up, raised once, sent again.
-    expect(fc.ups.length).toBe(1)
-    expect(fc.writes).toEqual([put, put])
+    await fc.confirm(true)
+    expect(fc.writes.at(-1)!.body).toEqual({ value: 'sk-pasted-again', expectedVersion: 4, provider: 'openai' })
+    expect(flashes).toEqual(['Set provider'])
+    expect($('[data-vault-value-save]')).toBeNull()
   })
 
   test('pt-BR: "Definir provedor", and an organization key goes to the organization route', async () => {
@@ -105,18 +223,8 @@ describe('a legacy model key without a provider', () => {
     await choose('Anthropic')
     await type(secretInput(), 'v')
     await click($('[data-vault-value-save]'))
+    await fc.confirm(true)
     expect(fc.writes.at(-1)).toEqual({ method: 'PUT', path: '/v1/org/vault/keys/k1', body: { value: 'v', expectedVersion: 4, provider: 'anthropic' } })
-  })
-
-  test('a key of another provider is said as such, and nothing closes', async () => {
-    const fc = fakeCloud({ status: 409, error: 'provider_mismatch' })
-    await mount(rows(placesOf(fc.source, { keys: [key()] })))
-    await click($('[data-vault-set-provider]'))
-    await choose('Gemini')
-    await type(secretInput(), 'sk-ant-x')
-    await click($('[data-vault-value-save]'))
-    expect(document.body.textContent).toContain('looks like another provider’s')
-    expect($('[data-vault-value-save]')).toBeTruthy()
   })
 
   test('not offered for a key that has one, one the source does not state, or another kind', async () => {
@@ -132,33 +240,10 @@ describe('a legacy model key without a provider', () => {
     expect($('[data-vault-set-provider]')!.disabled).toBe(true)
     expect($('[data-vault-set-provider]')!.getAttribute('title')).toContain('Only who created it')
   })
-})
 
-describe('new and changed model keys carry the provider', () => {
-  const create = (places: VaultPlaces) => createElement(P.CreateRemoteSheet, { lang: 'en', isMobile: false, place: 'ws', places, onClose: () => {}, onFlash: () => {} })
-
-  test('create: Model API asks for the provider and sends it', async () => {
+  test('a new key of another kind asks for no provider', async () => {
     const fc = fakeCloud()
-    await mount(create(placesOf(fc.source)))
-    expect($('[data-vault-provider]')).toBeNull() // the default kind is not a model key
-    await click(Array.from(document.body.querySelectorAll('button')).find(b => b.textContent?.trim() === 'API key'))
-    await click(Array.from(document.body.querySelectorAll('button, [role="option"]')).find(b => b.textContent?.trim() === 'Model API'))
-    await type($<HTMLInputElement>('input[maxlength="120"]')!, 'MODEL')
-    await type(secretInput(), 'v')
-    expect($('[data-vault-create-save]')!.disabled).toBe(true)
-    await choose('Groq')
-    await click($('[data-vault-create-save]'))
-    expect(fc.writes.at(-1)).toEqual({ method: 'POST', path: '/v1/workspace/vault/keys', body: { name: 'MODEL', kind: 'model-api', value: 'v', provider: 'groq' } })
-  })
-
-  test('change value of a model key: the stored provider is preselected and sent', async () => {
-    const fc = fakeCloud()
-    await mount(rows(placesOf(fc.source, { keys: [key({ provider: 'mistral' })] })))
-    await click($('button[aria-haspopup="menu"]'))
-    await click(Array.from(document.body.querySelectorAll('[role="menuitem"]')).find(i => i.textContent?.trim() === 'Change value'))
-    expect($('[data-vault-provider]')!.textContent).toContain('Mistral')
-    await type(secretInput(), 'v2')
-    await click($('[data-vault-value-save]'))
-    expect(fc.writes.at(-1)!.body).toEqual({ value: 'v2', expectedVersion: 4, provider: 'mistral' })
+    await mount(createElement(P.CreateRemoteSheet, { lang: 'en', isMobile: false, place: 'ws', places: placesOf(fc.source), ...fc.spies }))
+    expect($('[data-vault-provider]')).toBeNull()
   })
 })
