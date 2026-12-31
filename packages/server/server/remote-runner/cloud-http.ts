@@ -8,7 +8,9 @@
  *   POST /v1/runner/checkpoints/key                              {op:'wrap'|'unwrap', sessionId, name, aad, cek|keyRef+wrapped}
  *   PUT  /v1/runner/{ws}/executions/{id}/checkpoints/{seq}       the sealed bytes (application/octet-stream, streamed)
  *   GET  /v1/runner/{ws}/executions/{id}/checkpoints/latest      200 + `x-checkpoint-seq`, or 404
- *   POST /v1/runner/{ws}/executions/{id}/checkpoints/{seq}/committed   {sha256, size, checkpointId, lost, final?}
+ *   POST /v1/runner/{ws}/executions/{id}/checkpoints/{seq}/committed   {sha256, size, checkpointId, lost, final?, mode?}
+ *   PUT  /v1/runner/{ws}/executions/{id}/open-turn               {afterSeq, at, prompt|null, mode?} → 204 (RN.9 §3.1)
+ *   GET  /v1/runner/{ws}/executions/{id}/open-turn               200 {afterSeq, at, redo, prompt?}, or 404
  */
 import type { CheckpointKms } from '../../../vault/src/checkpoint/index'
 import type { TakeResult } from './checkpoint-io'
@@ -17,6 +19,14 @@ import { readCappedObject, readCappedObjectOrEmpty } from '../cloud/capped-body'
 import { LeaseEndedError, type createCloudSession } from './lease'
 
 type Session = ReturnType<typeof createCloudSession>
+
+/** Every route of an execution's checkpoints and open turn, in one place: the seam with the Cloud (RN.9 §3.1). */
+export const executionRoot = (workspaceId: string, executionId: string) => `/v1/runner/${encodeURIComponent(workspaceId)}/executions/${encodeURIComponent(executionId)}`
+/** A call of the open turn never holds the loop: a hub that does not answer is a failed `open-turn`, not a stuck run. */
+export const OPEN_TURN_TIMEOUT_MS = 10_000
+
+export interface OpenTurnPut { afterSeq: number; at: string; prompt: string | null; mode?: string }
+export interface OpenTurnGet { afterSeq: number; at: string; redo: boolean; prompt?: string }
 interface Base { hubUrl: string; workspaceId: string; executionId: string; session: Session; fetch?: typeof fetch }
 /** A refusal the hub answered with a code, for the codes worth acting on (RN.4c). `retryable`: the same call may succeed later. */
 export class CloudError extends Error {
@@ -58,10 +68,10 @@ export async function heartbeat(b: { hubUrl: string; workspaceId: string; execut
 const b64 = (b: Uint8Array) => Buffer.from(b).toString('base64')
 const unb64 = (s: string) => new Uint8Array(Buffer.from(s, 'base64'))
 
-async function call(b: Base, method: string, path: string, init: { json?: unknown; body?: BodyInit; headers?: Record<string, string> } = {}): Promise<Response> {
+async function call(b: Base, method: string, path: string, init: { json?: unknown; body?: BodyInit; headers?: Record<string, string>; timeoutMs?: number } = {}): Promise<Response> {
   const f = b.fetch ?? fetch
   const headers = { ...(await b.session.signedHeaders(path, method)), ...(init.json !== undefined ? { 'content-type': 'application/json' } : {}), ...init.headers }
-  return f(`${b.hubUrl.replace(/\/+$/, '')}${path}`, { method, headers, ...(init.json !== undefined ? { body: JSON.stringify(init.json) } : init.body ? { body: init.body, duplex: 'half' } : {}) } as RequestInit)
+  return f(`${b.hubUrl.replace(/\/+$/, '')}${path}`, { method, headers, ...(init.timeoutMs ? { signal: AbortSignal.timeout(init.timeoutMs) } : {}), ...(init.json !== undefined ? { body: JSON.stringify(init.json) } : init.body ? { body: init.body, duplex: 'half' } : {}) } as RequestInit)
 }
 
 export function cloudKms(b: Base & { sessionId?: string }): CheckpointKms {
@@ -85,8 +95,23 @@ export function cloudKms(b: Base & { sessionId?: string }): CheckpointKms {
 }
 
 export function cloudTransport(b: Base) {
-  const root = `/v1/runner/${encodeURIComponent(b.workspaceId)}/executions/${encodeURIComponent(b.executionId)}/checkpoints`
+  const base = executionRoot(b.workspaceId, b.executionId)
+  const root = `${base}/checkpoints`
+  const openTurnPath = `${base}/open-turn`
   return {
+    async putOpenTurn(t: OpenTurnPut): Promise<void> {
+      const r = await call(b, 'PUT', openTurnPath, { json: t, timeoutMs: OPEN_TURN_TIMEOUT_MS })
+      if (r.status !== 200 && r.status !== 204) throw await refusal(r, 'open-turn')
+    },
+    /** `null`: there is no open turn for the last committed checkpoint. */
+    async getOpenTurn(): Promise<OpenTurnGet | null> {
+      const r = await call(b, 'GET', openTurnPath, { timeoutMs: OPEN_TURN_TIMEOUT_MS })
+      if (r.status === 404) return null
+      if (r.status !== 200) throw await refusal(r, 'open-turn read')
+      const o = (await readCappedObject(r, 128 * 1024)) as Partial<OpenTurnGet>
+      if (!Number.isSafeInteger(o.afterSeq) || typeof o.redo !== 'boolean') throw new CloudError(200, 'bad_answer', 'open-turn read')
+      return { afterSeq: o.afterSeq!, at: String(o.at ?? ''), redo: o.redo, ...(typeof o.prompt === 'string' ? { prompt: o.prompt } : {}) }
+    },
     async put(seq: number, stream: AsyncIterable<Uint8Array>): Promise<void> {
       const it = stream[Symbol.asyncIterator]()
       const body = new ReadableStream<Uint8Array>({ async pull(c) { const n = await it.next(); n.done ? c.close() : c.enqueue(n.value) } })
@@ -111,8 +136,8 @@ export function cloudTransport(b: Base) {
       return { seq, stream }
     },
     /** `final: true` is the suspension's own commit: only it releases the lease (RN.4c §4). A plain one never does. */
-    async committed(t: TakeResult, o: { final?: boolean } = {}): Promise<void> {
-      const r = await call(b, 'POST', `${root}/${t.seq}/committed`, { json: { sha256: t.sha256, size: t.size, checkpointId: t.checkpointId, lost: t.lost, ...(o.final ? { final: true } : {}) } })
+    async committed(t: TakeResult, o: { final?: boolean; mode?: string } = {}): Promise<void> {
+      const r = await call(b, 'POST', `${root}/${t.seq}/committed`, { json: { sha256: t.sha256, size: t.size, checkpointId: t.checkpointId, lost: t.lost, ...(o.final ? { final: true } : {}), ...(o.mode ? { mode: o.mode } : {}) } })
       if (r.status !== 200 && r.status !== 204) throw await refusal(r, 'checkpoint.committed')
     },
   }

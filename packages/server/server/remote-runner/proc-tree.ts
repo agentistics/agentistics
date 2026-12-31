@@ -120,6 +120,10 @@ export function runsDeclared(cmd: string, token: string): boolean {
   return words.some(w => w === token || w.startsWith(`${token}@`) || (token.startsWith('/') ? false : w.endsWith(`/${token}`) || tail(w) === token))
 }
 
+/** Is the harness itself running? Judged on what is executed, or on the process name (the native binary's path is a version number). */
+export const harnessRunning = (procs: readonly ProcInfo[], roles: ProcRoles): boolean =>
+  procs.some(p => p.comm === 'claude' || p.comm === 'gemini' || roles.harness.test(head(p.cmd)))
+
 /** The first words of a command line: what is EXECUTED. A path or a name further along is an argument, not the program. */
 function head(cmd: string): string {
   if (cmd.startsWith('tmux: ')) return cmd // tmux retitles its own processes ("tmux: server"): the whole line is the name

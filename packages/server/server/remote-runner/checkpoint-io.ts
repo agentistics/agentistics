@@ -36,6 +36,8 @@ export interface CheckpointPorts {
   /** The canonical journal up to `journalSeq`; empty when the runner keeps none. */
   journal: () => Promise<{ bytes: Uint8Array; seq: number }>
   kms: CheckpointKms
+  /** `owner/name` this execution serves: a checkpoint of another repository is refused before anything is written. */
+  repo?: string
   now?: () => Date
   /** Extra file-content scanner on top of the library's (the Cloud's own secret scanner, say). */
   scanner?: (path: string) => boolean | Promise<boolean>
@@ -58,7 +60,37 @@ export async function repoFacts(p: CheckpointPorts, baseCommit: string): Promise
   const branch = await git(p, ['rev-parse', '--abbrev-ref', 'HEAD'])
   if (url.code !== 0 || branch.code !== 0) return null
   const remote = text(url.stdout).trim().replace(/^https?:\/\//, '').replace(/\.git$/, '')
-  return { host: remote.split('/')[0] ?? '', remote, branch: text(branch.stdout).trim(), baseCommit }
+  // The recorded base is the common point of the starting commit and HEAD: a branch reset behind it (HEAD is an ancestor) or a
+  // rewritten one restores to exactly what was here. No common point (an orphan branch): the start stays.
+  const common = await git(p, ['merge-base', baseCommit, 'HEAD'])
+  return { host: remote.split('/')[0] ?? '', remote, branch: text(branch.stdout).trim(), baseCommit: common.code === 0 ? text(common.stdout).trim() : baseCommit }
+}
+
+export type RestoreRefusal = 'base_gone' | 'wrong_repo' | 'bad_manifest'
+
+/** Why a restore cannot be done at all, as opposed to a damaged checkpoint (`CheckpointError`). */
+export class RestoreError extends Error {
+  override readonly name = 'RestoreError'
+  constructor(readonly code: RestoreRefusal) { super(code) }
+}
+
+/** The manifest was written inside the sandbox: its repository and names are checked before git sees them. */
+async function checkRepo(p: CheckpointPorts, repo: NonNullable<CheckpointManifest['repo']>): Promise<void> {
+  if (p.repo && repo.remote.toLowerCase() !== `github.com/${p.repo}`.toLowerCase()) throw new RestoreError('wrong_repo')
+  if (!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(repo.baseCommit)) throw new RestoreError('bad_manifest')
+  if (repo.branch !== 'HEAD' && (repo.branch.startsWith('-') || (await git(p, ['check-ref-format', `refs/heads/${repo.branch}`])).code !== 0)) throw new RestoreError('bad_manifest')
+}
+
+/** Puts HEAD on the manifest's branch at its base commit; a commit the clone lacks (force-push) is asked for by SHA. */
+async function checkoutBase(p: CheckpointPorts, repo: NonNullable<CheckpointManifest['repo']>): Promise<void> {
+  const has = async () => (await git(p, ['cat-file', '-e', `${repo.baseCommit}^{commit}`])).code === 0
+  if (!await has()) {
+    // The runner's default environment (with its proxy), not the local-only one.
+    await p.exec(['git', 'fetch', '--no-tags', 'origin', repo.baseCommit], { cwd: p.workDir })
+    if (!await has()) throw new RestoreError('base_gone')
+  }
+  const r = await git(p, repo.branch === 'HEAD' ? ['checkout', '--detach', repo.baseCommit] : ['checkout', '-B', repo.branch, repo.baseCommit])
+  if (r.code !== 0) throw new CheckpointError('malformed')
 }
 
 export interface Gathered { entries: CheckpointEntry[]; excluded: string[]; journalSeq: number; repo: RepoFacts | null }
@@ -67,6 +99,7 @@ export async function gatherEntries(p: CheckpointPorts, baseCommit: string, lost
   const entries: CheckpointEntry[] = []
     entries.push(entryOf(LOST_ENTRY, new TextEncoder().encode(JSON.stringify([...lost]))))
   const journal = await p.journal()
+  // TODO s-5965fbbf87: the harness transcript below travels raw; pack text must never reach checkpoints or history.
   entries.push(entryOf('journal.ndjson', journal.bytes))
   for (const f of await p.harnessFiles.list()) {
     if (!isSafeEntryPath(f.path)) continue
@@ -141,6 +174,10 @@ export async function restoreCheckpoint(p: CheckpointPorts, id: Identity & { seq
   const bytes = (name: string) => new Uint8Array(Buffer.concat(parts.get(name) ?? []))
   const m = opened.manifest
 
+  if (m.repo) {
+    await checkRepo(p, m.repo)
+    await checkoutBase(p, m.repo)
+  }
   await p.harnessFiles.restore([...parts.keys()].filter(n => n.startsWith(HARNESS_DIR) && n !== LOST_ENTRY).map(n => ({ path: n.slice(HARNESS_DIR.length), data: bytes(n) })))
 
   if (m.repo) {
@@ -148,9 +185,10 @@ export async function restoreCheckpoint(p: CheckpointPorts, id: Identity & { seq
     if (bundle.length > 0) {
       const f = join(p.workDir, '.git', 'agx-restore.bundle')
       writeFileSync(f, bundle)
-      const r = await git(p, ['fetch', f, 'HEAD:refs/agx/restored'])
+      const r = await git(p, ['fetch', f, '+HEAD:refs/agx/restored'])
       if (r.code !== 0) throw new CheckpointError('malformed')
-      const m2 = await git(p, ['merge', '--ff-only', 'refs/agx/restored'])
+      // The clone was just put on the base: the branch moves to the bundle's head, whatever history led there.
+      const m2 = await git(p, ['reset', '--hard', 'refs/agx/restored'])
       if (m2.code !== 0) throw new CheckpointError('malformed')
     }
     const patch = bytes('tracked.patch')

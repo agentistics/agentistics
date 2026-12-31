@@ -21,7 +21,7 @@
  * KNOWN, for the RN.4b E2E: resuming a Gemini session in `plan`/`accept-edits` is refused (the harness has no mode table in
  * `mode-spec.ts`, so `setMode` fails: closed); and right after a Claude reopen the footer may not be drawn yet. Neither is promised.
  *
- * Exit codes: 0 suspended or lease over (clean) · 1 refused · 2 usage.
+ * Exit codes: 0 suspended or lease over (clean) · 1 refused · 2 usage · 86 the harness was killed for memory (oom.ts).
  *
  * What it does, in order (the design notes live here, not in a public document):
  *   1. takes the lease into memory and REMOVES its file before any child exists (children share the uid); trades it for an
@@ -36,6 +36,9 @@
  *   4. loop: renew the lease, checkpoint at the end of every turn, suspend when idle (idle.ts: 5 quiet minutes — harness waiting,
  *      tree CPU < 0.02 / total < 0.05 vCPU, no child beyond the harness and the MCPs IT declares; or 60 minutes with the harness
  *      waiting, a background process alive, no event and no viewer, which lists the processes lost), and on SIGTERM.
+ *      A suspension or SIGTERM mid-turn interrupts the harness and waits up to 10 s for it before the checkpoint; a turn that
+ *      does not stop leaves the last committed one. Each turn's request is told to the hub (`open-turn`, turn-prompt.ts) so a
+ *      lost turn is redone once by the execution that resumes (or restarts) it.
  *   Checkpoint = `agentistics-checkpoint/v1` (kms-l2): `committed` is told only after the bytes landed; the lost processes ride
  *   with it as an entry. Hub routes: identity, heartbeat, checkpoints/key, checkpoints/{seq} (PUT), checkpoints/latest,
  *   checkpoints/{seq}/committed (cloud-http.ts). A harness's base URL: Claude `ANTHROPIC_BASE_URL`, Gemini
@@ -61,12 +64,15 @@ import { cloneThroughProxy } from './git'
 import { capacityOf, encodeProjectDir, guardOpener, singleProjectApi } from './guard'
 import { harnessFilesFor } from './harness-files'
 import { createCloudSession, exchangeLease, generateRunnerKeys, LeaseEndedError, readLeaseFile, takeLeaseFile, type LeaseFile } from './lease'
-import { DEFAULT_ROLES, linuxProcFs, measure, readProcs, type ProcInfo } from './proc-tree'
+import { DEFAULT_ROLES, harnessRunning, linuxProcFs, measure, readProcs, type ProcInfo } from './proc-tree'
 import { readDeclaredMcpSplit } from './declared-mcp'
 import { startConnectRelay, type ConnectRelay } from './connect-relay'
 import { startRelay, type Relay } from './relay'
 import { resumeThroughFleet } from './resume'
 import { runRemote, type FleetView, type RunnerConfig, type RunnerExit, type RunnerPorts } from './runner'
+import { createOomWatch, OOM_EXIT_CODE, readOomKills } from './oom'
+import { lastRequest } from './turn-prompt'
+import type { RemoteMode } from './mode'
 
 export interface MainEnv {
   leaseFile: string; hubUrl: string; workspaceId: string; executionId: string; sessionId: string
@@ -207,7 +213,7 @@ export async function runCloudRunner(argv: readonly string[], processEnv: Record
   const files = harnessFilesFor(env.harness, env.home, workDir)
   if (!files) { log(`harness ${env.harness} has no transcript reader here`); server.kill(); relay?.stop(); connectRelay?.stop(); hub.stop(); return 1 }
   const ckPorts: CheckpointPorts = {
-    exec, workDir, harness: env.harness, harnessSessionRef: () => conversationId, harnessFiles: files, kms,
+    exec, workDir, harness: env.harness, harnessSessionRef: () => conversationId, harnessFiles: files, kms, repo: env.repo,
     journal: async () => ({ bytes: new Uint8Array(0), seq: 0 }),
   }
 
@@ -228,7 +234,8 @@ export async function runCloudRunner(argv: readonly string[], processEnv: Record
     now: Date.now, sleep, alive: () => !stopped, signalled: () => signalled, log,
     ...(relay ? { lastModelCallAt: () => lastModelCall } : {}),
     async prepareWorkspace(resume) {
-      const cloned = await cloneThroughProxy(exec, { repo: env.repo, ...(env.branch ? { branch: env.branch } : {}), workDir, proxyUrl: childProxy, env: base })
+      // A resume takes its branch from the manifest: `--branch` of one deleted on the remote would fail the clone for good.
+      const cloned = await cloneThroughProxy(exec, { repo: env.repo, ...(env.branch && !resume ? { branch: env.branch } : {}), workDir, proxyUrl: childProxy, env: base })
       if (!cloned.ok) throw new Error(`clone: ${cloned.reason}`)
       baseCommit = cloned.baseCommit
       if (!resume) return { baseCommit, resumeRef: null, nextSeq: 1 }
@@ -254,7 +261,7 @@ export async function runCloudRunner(argv: readonly string[], processEnv: Record
       return { stop: () => tunnel?.stop(), viewers: () => tunnel?.status().viewers ?? 0 }
     },
     async openSession(i) {
-      const r = await openLocal({ idempotencyKey: crypto.randomUUID(), projectId, harness: i.harness, permissionMode: i.mode as 'plan' | 'ask' | 'accept-edits', ...(i.model ?? env.model ? { model: i.model ?? env.model } : {}), ...(prompt ? { prompt } : {}) }, { viewerId: 'runner', label: 'runner' })
+      const r = await openLocal({ idempotencyKey: crypto.randomUUID(), projectId, harness: i.harness, permissionMode: i.mode as 'plan' | 'ask' | 'accept-edits', ...(i.model ?? env.model ? { model: i.model ?? env.model } : {}), ...(i.prompt ? { prompt: i.prompt } : {}) }, { viewerId: 'runner', label: 'runner' })
       return r.ok ? { ok: true, sessionId: r.sessionId } : { ok: false }
     },
     async resumeSession(ref, mode) {
@@ -264,10 +271,11 @@ export async function runCloudRunner(argv: readonly string[], processEnv: Record
     async fleet() {
       try {
         const r = await local.fetch('GET', '/api/fleet', {}, undefined)
-        const rows = (JSON.parse(text(r.body)) as { sessions?: { id: string; state: string; harness: string; conversationId?: string; actionable?: boolean }[] }).sessions ?? []
+        const rows = (JSON.parse(text(r.body)) as { sessions?: { id: string; state: string; harness: string; conversationId?: string; actionable?: boolean; mode?: { id?: string } }[] }).sessions ?? []
         const row = rows.find(x => x.harness === env.harness && x.actionable !== false && x.state !== 'closed' && x.state !== 'exited')
         if (row?.conversationId) conversationId = row.conversationId
-        fleetRow = row ? { sessionId: row.id, state: row.state, conversationId: row.conversationId ?? null } : null
+        const mode = remoteModeOf(row?.mode)
+        fleetRow = row ? { sessionId: row.id, state: row.state, conversationId: row.conversationId ?? null, ...(mode ? { mode } : {}) } : null
       } catch { /* keep the last view */ }
       return fleetRow
     },
@@ -288,17 +296,47 @@ export async function runCloudRunner(argv: readonly string[], processEnv: Record
       } catch (e) { return e instanceof LeaseEndedError && e.why === 'lease_over' ? 'lease_over' : 'ok' }
     },
     checkpoint: (seq, lost) => takeCheckpoint(ckPorts, { sessionId: env.sessionId, executionId: env.executionId, seq, baseCommit, ...(lost ? { lost } : {}) }, (s, stream) => transport.put(s, stream)),
-    committed: (r: TakeResult, o?: { final?: boolean }) => transport.committed(r, o),
+    committed: (r: TakeResult, o?: { final?: boolean; mode?: string }) => transport.committed(r, o),
+    interrupt: id => act(local, { action: 'interrupt', id }),
+    sendPrompt: (id, prompt) => act(local, { action: 'prompt', id, text: prompt }),
+    openTurn: { put: t => transport.putOpenTurn(t), get: () => transport.getOpenTurn() },
+    async turnPrompt() {
+      // Only Claude's transcript is read: any other harness's turn is told as "cannot be redone".
+      if (env.harness !== 'claude') return lastModelCall === null ? null : { id: String(lastModelCall), prompt: null }
+      const conv = conversationId
+      if (!conv) return null
+      const file = (await files.list()).find(f => f.path === `${conv}.jsonl`)
+      return file ? lastRequest(new TextDecoder().decode(file.data)) : null
+    },
+    oomKilled: createOomWatch(() => readOomKills(p => readFileSync(p, 'utf8')),() => harnessRunning(readProcs(linuxProcFs()), DEFAULT_ROLES)),
   }
 
   const cfg: RunnerConfig = {
     sessionId: env.sessionId, executionId: env.executionId, workspaceId: env.workspaceId, projectId, harness: env.harness, resume: env.resume,
     ...(env.resume ? { resumeMode: env.mode ?? 'ask' } : {}),
-    ...(env.resume || !(env.mode || env.promptFile) ? {} : { initial: { harness: env.harness, ...(env.mode ? { mode: env.mode } : {}), ...(env.model ? { model: env.model } : {}) } }),
+    ...(env.resume || !(env.mode || env.promptFile) ? {} : { initial: { harness: env.harness, ...(env.mode ? { mode: env.mode } : {}), ...(env.model ? { model: env.model } : {}), ...(prompt ? { prompt } : {}) } }),
   }
   let exit: RunnerExit
   try { exit = await runRemote(cfg, ports) } finally { server.kill(); relay?.stop(); connectRelay?.stop(); hub.stop() }
   log(`exit: ${exit.kind}${exit.kind === 'suspend_failed' ? ` (${exit.reason})` : ''}${exit.kind === 'suspended' && exit.lost.length ? ` (lost: ${exit.lost.join(' | ')})` : ''}`)
-  if (exit.kind === 'refused' || exit.kind === 'suspend_failed') return 1
-  return 0
+  return exitCode(exit)
+}
+
+export function exitCode(exit: RunnerExit): number {
+  if (exit.kind === 'oom') return OOM_EXIT_CODE
+  return exit.kind === 'refused' || exit.kind === 'suspend_failed' ? 1 : 0
+}
+
+/** The footer's mode in the three words the hub takes; a mode outside them (auto, bypass) counts as `ask`, unread as nothing. */
+export function remoteModeOf(mode: { id?: string } | undefined): RemoteMode | undefined {
+  if (!mode?.id) return undefined
+  return mode.id === 'plan' || mode.id === 'accept-edits' ? mode.id : 'ask'
+}
+
+/** A verb on the host's own door: it answers `{ok}` with HTTP 200 for a refusal too. */
+async function act(local: ReturnType<typeof singleProjectApi>, body: Record<string, unknown>): Promise<boolean> {
+  try {
+    const r = await local.fetch('POST', '/api/fleet/act', { 'content-type': 'application/json' }, new TextEncoder().encode(JSON.stringify(body)))
+    return r.status === 200 && (JSON.parse(text(r.body)) as { ok?: boolean }).ok === true
+  } catch { return false }
 }
