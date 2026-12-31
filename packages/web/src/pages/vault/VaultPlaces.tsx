@@ -15,8 +15,8 @@ import { Checkbox, ConfirmModal, DialogActions, FieldInput, Select, dialogButton
 import { Err } from '../../components/dialogStyles'
 import { pt_, type PKey } from '../../lib/personalText'
 import {
-  NO_PLACES, REMOTE_KINDS, filterRemote, groupOffer, keysInGroup, mayCreate, releasedTo, remoteOffers, vaultPlacesSource, withAccountStepUp,
-  type PlaceAct, type PlaceFilter, type PlacesView, type RemoteAction, type RemoteKey, type RemoteKind, type RemotePlace, type RemoteWhyNot, type RotateItem, type VaultPlacesSource,
+  MODEL_PROVIDERS, MODEL_PROVIDER_LABEL, NO_PLACES, REMOTE_KINDS, filterRemote, groupOffer, keysInGroup, mayCreate, needsProvider, releasedTo, remoteOffers, vaultPlacesSource, withAccountStepUp,
+  type ModelProvider, type PlaceAct,type PlaceFilter, type PlacesView, type RemoteAction, type RemoteKey, type RemoteKind, type RemotePlace, type RemoteWhyNot, type RotateItem, type VaultPlacesSource,
 } from '../../lib/vaultPlaces'
 import { Pill, Rows, Sheet, TextButton, TextField, VaultRow, fieldInput, hotBtn, pageBtn } from './vaultUi'
 
@@ -59,7 +59,20 @@ function actSentence(r: PlaceAct<unknown>, lang: Lang): string | null {
   if (r.code === 'in_cloud') return pt_('remoteInCloud', lang)
   if (r.code === 'stepup_required') return pt_('remoteStepUp', lang)
   if (r.code === 'forbidden') return pt_('remoteRoleNo', lang)
+  if (r.code === 'provider_mismatch') return pt_('remoteProviderMismatch', lang)
   return pt_('remoteFailed', lang)
+}
+const providerLabel = (p: string) => MODEL_PROVIDER_LABEL[p as ModelProvider] ?? p
+/** Whose model key this is — asked wherever a `model-api` value is written. */
+function ProviderField({ lang, value, onChange }: { lang: Lang; value: ModelProvider | ''; onChange: (p: ModelProvider) => void }) {
+  return (
+    <div style={{ marginBottom: 14 }} data-vault-provider>
+      <Field label={pt_('f_provider', lang)}>
+        <Select write value={value} placeholder={pt_('providerPh', lang)} onChange={v => onChange(v as ModelProvider)}
+          options={MODEL_PROVIDERS.map(p => ({ value: p, label: MODEL_PROVIDER_LABEL[p] }))} />
+      </Field>
+    </div>
+  )
 }
 // A link click, not `window.open`: the delivery guard's inventory reads any `open(...)` call as a raw writer.
 const openCloud = (url: string | null) => {
@@ -130,7 +143,7 @@ export function RemoteKeyRow({ k, lang, isMobile, places, onAct }: {
 }) {
   const t = (key: PKey, v?: Record<string, string | number>) => pt_(key, lang, v)
   const via = k.via.map(v => (v.type === 'group' ? v.name : t('place_org'))).join(', ')
-  const desc = [t(placeKey(k.place)), k.ref, kindLabel(k.kind, lang),
+  const desc = [t(placeKey(k.place)), k.ref, kindLabel(k.kind, lang), k.provider ? providerLabel(k.provider) : '',
     k.place === 'org' && via ? t('remoteVia', { via }) : '',
     k.expiresAt ? t('remoteUntil', { date: new Date(k.expiresAt).toLocaleDateString(lang === 'pt' ? 'pt-BR' : 'en-US') }) : '',
   ].filter(Boolean).join(' · ')
@@ -145,9 +158,17 @@ export function RemoteKeyRow({ k, lang, isMobile, places, onAct }: {
         : { id: `${o.action}-no`, label: `${t(ACTION_LABEL[o.action])} · ${whyText(o.why!, lang)}`, icon: <Lock size={14} />, onSelect: () => onAct('in-cloud', { ...k, name: whyText(o.why!, lang) }) })
     }
   }
+  // A legacy model key is left out of every session until it has a provider, so the row itself asks for it.
+  const change = needsProvider(k) ? offers.find(o => o.action === 'change') : undefined
   return (
     <VaultRow data={`remote-${k.place}`} stackActions isMobile={isMobile} icon={k.place === 'org' ? <Building2 size={16} /> : <FolderKanban size={16} />}
       title={k.name} desc={desc} status={<Pill tone="off" text={t('useOnly')} />}>
+      {change && (
+        <button data-agx-write type="button" data-vault-set-provider disabled={!change.enabled} title={change.why ? whyText(change.why, lang) : undefined}
+          style={{ ...pageBtn(isMobile), ...(change.enabled ? null : { opacity: 0.55, cursor: 'default' }) }} onClick={() => onAct('change', k)}>
+          {change.enabled ? null : <Lock size={14} />} {t('setProvider')}
+        </button>
+      )}
       {entries.length > 0 && <BandOverflowMenu label={t('moreActions')} entries={entries} isMobile={isMobile} />}
     </VaultRow>
   )
@@ -218,21 +239,28 @@ function ReleaseSheet({ lang, isMobile, subject, places, onClose, onFlash }: { l
 function ValueSheet({ lang, isMobile, k, places, onClose, onFlash }: { lang: Lang; isMobile: boolean; k: RemoteKey; places: VaultPlaces; onClose: () => void; onFlash: (s: string) => void }) {
   const t = (key: PKey, v?: Record<string, string | number>) => pt_(key, lang, v)
   const [value, setValue] = useState('')
+  const [provider, setProvider] = useState<ModelProvider | ''>((k.provider as ModelProvider | null | undefined) ?? '')
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const model = k.kind === 'model-api'
+  const legacy = needsProvider(k)
+  const action = t(legacy ? 'setProvider' : 'remoteChangeValue')
+  const ready = value.length > 0 && (!model || provider !== '') && !busy
   const go = async () => {
     setBusy(true)
-    const r = await withAccountStepUp(places.source, () => places.source.changeValue(k, value))
+    const r = await withAccountStepUp(places.source, () => places.source.changeValue(k, value, provider || undefined))
     setBusy(false)
     if (!r.ok) { setErr(actSentence(r, lang)); return }
-    setValue(''); onClose(); onFlash(t('remoteChangeValue')); void places.reload()
+    setValue(''); onClose(); onFlash(action); void places.reload()
   }
   return (
-    <Sheet closeLabel={t('close')} isMobile={isMobile} title={t('changeValueTitle', { name: k.name })} onClose={() => { setValue(''); onClose() }}
+    <Sheet closeLabel={t('close')} isMobile={isMobile} title={t(legacy ? 'setProviderTitle' : 'changeValueTitle', { name: k.name })} onClose={() => { setValue(''); onClose() }}
       footer={<DialogActions>
         <button type="button" onClick={() => { setValue(''); onClose() }} style={dialogButtonStyle('secondary', isMobile)}>{t('cancel')}</button>
-        <button data-agx-write type="button" disabled={busy || !value} onClick={() => { void go() }} style={dialogButtonStyle('primary', isMobile, busy || !value)}>{t('remoteChangeValue')}</button>
+        <button data-agx-write type="button" data-vault-value-save disabled={!ready} onClick={() => { void go() }} style={dialogButtonStyle('primary', isMobile, !ready)}>{action}</button>
       </DialogActions>}>
+      {legacy && <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.6, marginBottom: 12 }}>{t('setProviderNote')}</div>}
+      {model && <ProviderField lang={lang} value={provider} onChange={setProvider} />}
       <TextField lang={lang} label={t('field_value')} value={value} onChange={setValue} secret autoFocus autoComplete="off" placeholder={t('valuePh')} />
       <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>{t('createRemoteNote')}</div>
       {err && <Err text={err} />}
@@ -258,12 +286,14 @@ export function CreateRemoteSheet({ lang, isMobile, place, places, onClose, onFl
   const [name, setName] = useState('')
   const [kind, setKind] = useState<RemoteKind>('api-key')
   const [value, setValue] = useState('')
+  const [provider, setProvider] = useState<ModelProvider | ''>('')
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const ready = name.trim().length > 0 && value.length > 0 && !busy
+  const model = kind === 'model-api'
+  const ready = name.trim().length > 0 && value.length > 0 && (!model || provider !== '') && !busy
   const go = async () => {
     setBusy(true)
-    const r = await withAccountStepUp(places.source, () => places.source.createKey(place, { name: name.trim(), kind, value }))
+    const r = await withAccountStepUp(places.source, () => places.source.createKey(place, { name: name.trim(), kind, value, ...(model && provider ? { provider } : {}) }))
     setBusy(false)
     if (!r.ok) { setErr(actSentence(r, lang)); return }
     setValue(''); onClose(); onFlash(t('remoteNewKey')); void places.reload()
@@ -272,7 +302,7 @@ export function CreateRemoteSheet({ lang, isMobile, place, places, onClose, onFl
     <Sheet closeLabel={t('close')} isMobile={isMobile} title={t('createRemoteTitle', { place: t(placeKey(place)) })} onClose={onClose}
       footer={<DialogActions>
         <button type="button" onClick={onClose} style={dialogButtonStyle('secondary', isMobile)}>{t('cancel')}</button>
-        <button data-agx-write type="button" disabled={!ready} onClick={() => { void go() }} style={dialogButtonStyle('primary', isMobile, !ready)}>{t('save')}</button>
+        <button data-agx-write type="button" data-vault-create-save disabled={!ready} onClick={() => { void go() }} style={dialogButtonStyle('primary', isMobile, !ready)}>{t('save')}</button>
       </DialogActions>}>
       <TextField lang={lang} label={t('f_name')} value={name} onChange={setName} autoFocus maxLength={120} placeholder={t('namePh')} />
       <div style={{ marginBottom: 14 }}>
@@ -280,6 +310,7 @@ export function CreateRemoteSheet({ lang, isMobile, place, places, onClose, onFl
           <Select write value={kind} onChange={v => setKind(v as RemoteKind)} options={REMOTE_KINDS.map(k => ({ value: k, label: kindLabel(k, lang) }))} />
         </Field>
       </div>
+      {model && <ProviderField lang={lang} value={provider} onChange={setProvider} />}
       <TextField lang={lang} label={t('field_value')} value={value} onChange={setValue} secret autoComplete="off" placeholder={t('valuePh')} />
       <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>{t('createRemoteNote')}</div>
       {err && <Err text={err} />}
