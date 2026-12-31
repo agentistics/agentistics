@@ -1,6 +1,11 @@
 {
   "base": "01981f49d",
   "writers": {
+    "server/server/cloud/handoff/extract.ts": [
+      "eee98e577fe1bce995b8f54dc95231d5b000cdf1aad58e5c6b4c27cb6b723f79",
+      "d8a6e5f51cb6e1fd06784fff3b44eec8755a1d6f1198884f3b60134b8860267a",
+      "240ca6a728cb6baece16f38e488627fa526f69f27a9e9aacab224ea2b97809aa"
+    ],
     "web/src/components/cloudRunner/RunOnCloud.tsx": [
       "c3392a0e50a11e86866f5874bfff6756ee3c8f592f942e16968c72188f2cede5",
       "0e85eea4a06a390ee6f244188663ac80ab91fe2e25398dcb42df71c7c73cd255",

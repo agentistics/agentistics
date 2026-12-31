@@ -1,4 +1,7 @@
 {
+  "server/server/cloud/handoff/service.ts": ["raw-writer-helper"],
+  "server/server/cloud/handoff/op.ts": ["raw-writer-helper"],
+  "server/server/cloud/handoff/repo.ts": ["raw-writer-helper"],
   "web/src/components/CloudSlotParts.tsx": ["raw-writer-helper"],
   "web/src/components/cloud/launchGated.tsx": ["raw-writer-helper"],
   "web/src/components/cloudRunner/AsideSlots.tsx": ["raw-writer-helper"],

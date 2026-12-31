@@ -128,10 +128,10 @@ export class MachineClient {
     return this.identity
   }
 
-  private send(url: string, init: RequestInit): Promise<Response> {
+  private send(url: string, init: RequestInit, timeoutMs = REQUEST_TIMEOUT_MS): Promise<Response> {
     const headers = new Headers(init.headers)
     headers.set('accept-encoding', 'identity') // a compressed reply is refused by the reader; never ask for one
-    return this.fetchImpl(new Request(url, { ...init, headers, redirect: 'error', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) }))
+    return this.fetchImpl(new Request(url, { ...init, headers, redirect: 'error', signal: AbortSignal.timeout(timeoutMs) }))
   }
 
   private async post(base: string, path: string, form: Record<string, string>): Promise<{ status: number; body: Body }> {
@@ -274,8 +274,9 @@ export class MachineClient {
   /**
    * A request to the Cloud API as this machine: the DPoP-bound token plus a fresh proof for this
    * exact request. An `invalid_token` answer refreshes once and retries (the contract's rule).
+   * `timeoutMs` covers the whole answer, body included: only a large download asks for more than the default.
    */
-  async request(path: string, init: RequestInit = {}): Promise<Response> {
+  async request(path: string, init: RequestInit = {}, timeoutMs?: number): Promise<Response> {
     const identity = await this.loadIdentity()
     const { cloudUrl } = await this.loadPaired()
     const url = `${cloudUrl}${path}`
@@ -285,7 +286,7 @@ export class MachineClient {
       const headers = new Headers(init.headers)
       headers.set('authorization', `DPoP ${accessToken}`)
       headers.set('dpop', createProof({ privateKey: identity.signingKey, publicJwk: identity.signingJwk, method, url, now: this.now(), accessToken }))
-      return this.send(url, { ...init, method, headers })
+      return this.send(url, { ...init, method, headers }, timeoutMs)
     }
     const res = await attempt()
     if (res.status !== 401) return res

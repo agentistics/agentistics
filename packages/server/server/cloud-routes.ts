@@ -31,6 +31,7 @@ import { passwordInput, withVaultPassword } from './vault/password-context'
 import { uiReply } from './vault/ui-sentence'
 import { initiateCloudRunIntent, initiateRunIntent, RUN_INTENT_TEXT } from './cloud/run-intent'
 import { displayText } from './cloud/display-text'
+import { cloudLaunched } from './cloud/launch'
 import { MODE_LADDER, type LadderMode } from './cloud/tunnel/remote-open'
 
 export type CloudAsk = (req: { op: string } & Record<string, unknown>) => Promise<CloudReply | null>
@@ -334,6 +335,18 @@ export async function handleCloudRoute(req: Request, url: URL, env: CloudRouteEn
   const bad = () => send({ ok: false, code: 'bad-request' }, 400)
 
   if (path === '/api/cloud/status' && req.method === 'GET') return send(await readCloudStatus(deps, !here))
+
+  // A session taken from the Cloud to this computer (cloud/handoff). While the Cloud is not launched these paths do not exist.
+  const handoff = /^\/api\/cloud\/handoffs(?:\/([A-Za-z0-9_-]{1,128})\/bring)?$/.exec(path)
+  if (handoff && cloudLaunched()) {
+    if (!handoff[1] && req.method === 'GET') return reply(await deps.ask({ op: 'cloud-handoff', action: 'list', lang: deps.lang() }))
+    if (handoff[1] && req.method === 'POST') {
+      await body()
+      // The person's gesture is on the computer that receives (D2): a page open elsewhere cannot make it.
+      if (!here) return send(REMOTE_ONLY(deps.lang()), 403)
+      return reply(await deps.ask({ op: 'cloud-handoff', action: 'bring', id: handoff[1], lang: deps.lang() }))
+    }
+  }
 
   if (path === '/api/cloud/run-intents' && req.method === 'POST') {
     if (!here) return send(REMOTE_ONLY(deps.lang()), 403)

@@ -95,6 +95,8 @@ export interface Preferences {
     remoteSessions?: boolean
     /** U8 (05-board-sync §6.2): the workspace whose board this machine adopted — its `tasks.<wsId>.json` is then the active book. Absent = the machine's own `tasks.json`. */
     boardWorkspace?: string
+    /** The last point of each hosted session brought to this computer; an older one is refused. Only cloud/handoff writes it. */
+    brought?: Record<string, { seq: number; handoffId: string; at: string }>
   }
   /** Additional filesystem roots offered by the session/project discovery wizard. */
   scanRoots?: string[]
