@@ -11,7 +11,7 @@
  * status class. Response types below list what v1.5.0 sends; a MINOR may add fields.
  */
 
-export const CONTRACT_VERSION = '1.28.0'
+export const CONTRACT_VERSION = '1.32.0'
 
 // ── pairing and tokens ──────────────────────────────────────────────────────────────────────
 
@@ -102,6 +102,8 @@ export const PATHS = {
   syncSessionHead: '/v1/machine/sync/sessions/{syncId}/head',
   syncSessionDownloads: '/v1/machine/sync/sessions/{syncId}/downloads',
   syncSessionVersions: '/v1/machine/sync/sessions/{syncId}/versions',
+  /** (1.31) The plain text of a Nuvem session's history, for its owner's own machines (03-session-sync.md §12). */
+  syncSessionTranscript: '/v1/machine/sync/sessions/{syncId}/transcript',
   syncMachine: '/v1/machine/sync/machines/{machineId}',
   /** (1.17 – 1.19) The shared vault. */
   vaultUse: '/v1/vault/use',
@@ -149,6 +151,15 @@ export const PERSON_TOKEN = {
     { method: 'GET', path: '/v1/me' },
     { method: 'GET', path: '/v1/me/prefs' },
     { method: 'PUT', path: '/v1/me/prefs' },
+    { method: 'GET', path: '/v1/me/runners' },
+    { method: 'GET', path: '/v1/runner/usage' },
+    { method: 'GET', path: '/v1/runner/vault-keys' },
+    { method: 'GET', path: '/v1/runner/sessions' },
+    { method: 'POST', path: '/v1/runner/sessions' },
+    { method: 'DELETE', path: '/v1/runner/sessions/{id}' },
+    { method: 'POST', path: '/v1/runner/sessions/{id}/resume' },
+    { method: 'POST', path: '/v1/runner/sessions/{id}/suspend' },
+    { method: 'POST', path: '/v1/runner/sessions/{id}/cancel' },
     { method: 'GET', path: '/v1/org' },
     { method: 'PATCH', path: '/v1/org' },
     { method: 'GET', path: '/v1/org/invitations' },
@@ -199,6 +210,7 @@ export const PERSON_TOKEN = {
     status: 401,
     error: 'stepup_required',
     operations: [
+      { method: 'POST', path: '/v1/runner/sessions', when: 'the body asks for shared keys (keyIds)' },
       { method: 'PUT', path: '/v1/org/grants/{kind}/{resourceId}', when: 'always' },
       { method: 'DELETE', path: '/v1/org/grants/{kind}/{resourceId}', when: 'always' },
       { method: 'POST', path: '/v1/org/transfer', when: 'always' },
