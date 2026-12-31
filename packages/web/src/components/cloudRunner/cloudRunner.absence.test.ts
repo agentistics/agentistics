@@ -22,3 +22,8 @@ test('the send item, the Run on computer and the aside are gated', () => {
 test('no release note mentions the Cloud runner', () => {
   expect(read('lib/cloudRunnerText.ts')).not.toContain('whatsNew')
 })
+
+test('what waits for this computer is asked only by the Cloud sessions page, itself routed only once launched', () => {
+  const users = [...new Bun.Glob('**/*.{ts,tsx}').scanSync(src)].filter(f => !/\.test\./.test(f) && /useIncoming|IncomingSessions|cloud\/handoffs/.test(read(f))).sort()
+  expect(users).toEqual(['components/cloudRunner/IncomingSessions.tsx', 'lib/cloudRunner.ts', 'pages/CloudSessionsPage.tsx'])
+})

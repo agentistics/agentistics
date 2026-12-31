@@ -1,9 +1,9 @@
 /** RN.12 · "Take to…", "Send to the Cloud" and "Delete" (design §4.2, §1.4-5). */
 import { useState } from 'react'
-import { Ban, Download, Info, KeyRound, Lock, Monitor, AlertTriangle, Pause, Trash2, Upload, Play } from 'lucide-react'
+import { Download, Info, KeyRound, Lock, Monitor, AlertTriangle, Pause, Trash2, Upload, Play } from 'lucide-react'
 import { Button, ConfirmModal, DialogActions } from '../../pages/settings/primitives'
 import { Field, inputStyle } from '../sessions/formBits'
-import { isModelKey, leftOut, type CloudMachineTarget, type CloudSession, type VaultName } from '../../lib/cloudRunner'
+import { continuesThere, isModelKey, leftOut, type CloudMachineTarget, type CloudSession, type VaultName } from '../../lib/cloudRunner'
 import { crt, type CRKey, type CRLang } from '../../lib/cloudRunnerText'
 import { Kv, Note, Status, sessionName } from './parts'
 
@@ -22,7 +22,7 @@ const pRow = (on: boolean, dim: boolean): React.CSSProperties => ({
 
 /**
  * `sessions.length > 1` is "Take all…". What cannot go now is never dropped quietly: a running session
- * says so (and can be suspended from here), an unverified harness says so.
+ * says so (and can be suspended from here), one already on its way says so.
  */
 export function TakeoutDialog({ lang, sessions, machines, result, onClose, onTake, onResume, onSuspend }: {
   lang: CRLang; sessions: CloudSession[]; machines: CloudMachineTarget[]; result?: CRKey | null
@@ -31,12 +31,11 @@ export function TakeoutDialog({ lang, sessions, machines, result, onClose, onTak
   const take = sessions.filter(s => !leftOut(s))
   const out = sessions.filter(s => leftOut(s))
   const blocked = take.length === 0
-  const soleUnverified = sessions.length === 1 && leftOut(sessions[0]!) === 'not_verified'
-  // Why the computers are dimmed when nothing can go: a running session can still go once suspended, an unverified one cannot.
-  const blockedTag: CRKey = out.some(s => leftOut(s) === 'running') ? 'runningTag' : 'notVerifiedTag'
+  // Why the computers are dimmed when nothing can go: a running session can still go once suspended.
+  const blockedTag: CRKey = out.some(s => leftOut(s) === 'running') ? 'runningTag' : 'leavingTag'
   const count = take.length
   const all = count > 1
-  const [sel, setSel] = useState<string>(() => machines.find(m => m.thisMachine && m.approved)?.id ?? machines.find(m => m.approved)?.id ?? '')
+  const [sel, setSel] = useState<string>(() => (machines.find(m => m.thisMachine) ?? machines[0])?.id ?? '')
   const name = machines.find(m => m.id === sel)?.name ?? ''
   return (
     <ConfirmModal open title={all ? crt('takeAllTitle', lang, { count }) : crt('takeTitle', lang)} message="" confirmLabel="" cancelLabel=""
@@ -53,35 +52,36 @@ export function TakeoutDialog({ lang, sessions, machines, result, onClose, onTak
         </>}
       </DialogActions>}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14, minWidth: 0 }}>
-        {soleUnverified && <Note tone="bad" icon={<Ban size={15} />}>{crt('notVerified', lang)}</Note>}
-        {!soleUnverified && out.map(x => (
+        {out.map(x => (
           <div key={x.id} data-left-out={leftOut(x)!}>
             {leftOut(x) === 'running'
               ? <Note tone="warn" icon={<Pause size={15} />} actions={onSuspend && <Button write onClick={() => onSuspend(x.id)}>{crt('suspendNamed', lang, { name: sessionName(x) })}</Button>}>
                   {crt('leftRunning', lang, { name: sessionName(x) })}
                 </Note>
-              : <Note tone="bad" icon={<Ban size={15} />}>{crt('leftNotVerified', lang, { name: sessionName(x) })}</Note>}
+              : <Note icon={<Download size={15} />}>{crt('leftLeaving', lang, { name: sessionName(x) })}</Note>}
           </div>
         ))}
-        {blocked && !soleUnverified && <p style={{ margin: 0, fontSize: 13 }}>{crt('nothingToTake', lang)}</p>}
+        {blocked && <p style={{ margin: 0, fontSize: 13 }}>{crt('nothingToTake', lang)}</p>}
         {!blocked && <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.55 }}>{crt('takeIntro', lang)}</p>}
         {machines.length === 0 && <Note tone="warn" icon={<AlertTriangle size={15} />}>{crt('noMachines', lang)}</Note>}
         <div role="radiogroup" aria-label={crt('computer', lang)} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           {machines.map(m => {
-            const dim = blocked || !m.approved
             return (
-              <button key={m.id} type="button" role="radio" aria-checked={sel === m.id && !blocked} disabled={dim} onClick={() => setSel(m.id)} style={pRow(sel === m.id && !blocked, dim)}>
+              <button key={m.id} type="button" role="radio" aria-checked={sel === m.id && !blocked} disabled={blocked} onClick={() => setSel(m.id)} style={pRow(sel === m.id && !blocked, blocked)}>
                 <Monitor size={14} aria-hidden />
                 <span style={{ flex: 1, minWidth: 0 }}>
                   <span style={{ display: 'block', fontWeight: 600, overflowWrap: 'anywhere' }}>{m.name}{m.thisMachine ? ` · ${crt('thisComputer', lang)}` : ''}</span>
                   <span style={{ display: 'block', fontSize: 11.5, color: 'var(--text-tertiary)' }}>
-                    {blocked ? crt(blockedTag, lang) : !m.approved ? crt('notApproved', lang) : [m.os, m.lastSeen && crt('seen', lang, { when: m.lastSeen })].filter(Boolean).join(' · ')}
+                    {blocked ? crt(blockedTag, lang) : [m.os, m.lastSeen && crt('seen', lang, { when: m.lastSeen })].filter(Boolean).join(' · ')}
                   </span>
                 </span>
               </button>
             )
           })}
         </div>
+        {take.filter(x => !continuesThere(x)).map(x => (
+          <div key={x.id} data-code-only><Note tone="warn" icon={<Info size={15} />}>{crt('takeCodeOnly', lang, { name: sessionName(x) })}</Note></div>
+        ))}
         {!blocked && <Note tone="info" icon={<Info size={15} />}>{crt('takeNote', lang)}</Note>}
         {result && <Status>{crt(result, lang)}</Status>}
       </div>
