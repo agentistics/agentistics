@@ -1,7 +1,7 @@
 // COFRE.M3 — the organization and workspace places, driven by a FAKE Cloud (the browser routes of the design's §9).
 import { describe, expect, test } from 'bun:test'
 import {
-  NO_PLACES, cloudSource, filterRemote, remoteRowsShown, grantWithPlaces, groupOffer, keysInGroup, machineSource, mayCreate, placeOfRef, releasedTo, remoteOffers,
+  MODEL_PROVIDERS, NO_PLACES, cloudSource, needsProvider,filterRemote, remoteRowsShown, grantWithPlaces, groupOffer, keysInGroup, machineSource, mayCreate, placeOfRef, releasedTo, remoteOffers,
   type HeldRemote, type PersonalGrant, type RemoteKey, type VaultPlacesSource,
 } from './vaultPlaces'
 
@@ -97,6 +97,34 @@ describe('cloud source — list three places', () => {
   test('a personal organization (409 / kind personal) = no places: the page is as before', async () => {
     expect((await cloudSource({ machineId: 'm', base: 'https://c', fetch: fakeCloud({ wsStatus: 409 }).fetchImpl }).load()).state).toBe('none')
     expect((await cloudSource({ machineId: 'm', base: 'https://c', fetch: fakeCloud({ orgKind: 'personal' }).fetchImpl }).load()).state).toBe('none')
+  })
+})
+
+describe('model providers (contract 1.32)', () => {
+  test('the list is the contract’s own', async () => {
+    const yaml = await Bun.file(new URL('../../../contract/openapi/machine-v1.yaml', import.meta.url)).text()
+    const listed = /x-agentistics-runner-vault:\s*\n\s*providers: \[([^\]]+)\]/.exec(yaml)![1]!.split(',').map(s => s.trim())
+    expect([...MODEL_PROVIDERS] as string[]).toEqual(listed)
+  })
+  test('a listed key without a provider reads as none; an org key seen only through a release says nothing', async () => {
+    const member = await cloudSource({ machineId: 'm', base: 'https://c', fetch: fakeCloud({ permissions: ['vault.use'] }).fetchImpl }).load()
+    expect(member.keys.find(k => k.id === 'wk1')!.provider).toBeNull()
+    expect(member.keys.find(k => k.id === 'ok1')!.provider).toBeUndefined()
+    expect(needsProvider(member.keys.find(k => k.id === 'ok1')!)).toBe(false)
+    const owner = await cloudSource({ machineId: 'm', base: 'https://c', fetch: fakeCloud({ permissions: OWNER }).fetchImpl }).load()
+    expect(needsProvider(owner.keys.find(k => k.id === 'ok1')!)).toBe(true)
+  })
+  test('a provider is sent for a model key only', async () => {
+    const fc = fakeCloud({ permissions: OWNER })
+    const src = cloudSource({ machineId: 'm', base: 'https://c', fetch: fc.fetchImpl })
+    await src.createKey('org', { name: 'N', kind: 'api-key', value: 'v', provider: 'openai' })
+    await src.createKey('org', { name: 'M', kind: 'model-api', value: 'v', provider: 'openai', groupId: 'g1' })
+    await src.changeValue({ id: 'wk1', place: 'ws', name: 'DB', ref: 'vault://ws.DB', kind: 'password', version: 1, groupId: null, via: [], expiresAt: null, canChange: true }, 'v', 'openai')
+    expect(fc.calls.map(c => c.body)).toEqual([
+      { name: 'N', kind: 'api-key', value: 'v' },
+      { name: 'M', kind: 'model-api', value: 'v', provider: 'openai', groupId: 'g1' },
+      { value: 'v', expectedVersion: 1 },
+    ])
   })
 })
 

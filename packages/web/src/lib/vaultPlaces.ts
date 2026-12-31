@@ -25,6 +25,12 @@ export const PLACE_FILTERS: readonly PlaceFilter[] = ['all', 'personal', 'ws', '
 /** §14: org and workspace keys use the five basic kinds plus "Model API"; the person's own types are personal only. */
 export const REMOTE_KINDS = ['api-key', 'password', 'login', 'env', 'note', 'model-api'] as const
 export type RemoteKind = (typeof REMOTE_KINDS)[number]
+/** Whose key a `model-api` one is: the closed set of the contract's `x-agentistics-runner-vault.providers` (1.32). */
+export const MODEL_PROVIDERS = ['anthropic', 'gemini', 'openai', 'moonshot', 'groq', 'mistral', 'xai'] as const
+export type ModelProvider = (typeof MODEL_PROVIDERS)[number]
+/** Brand names, the same in every language. */
+// @harness-label-intentional these are model VENDORS / families, not assistants (there is no catalog entry to read)
+export const MODEL_PROVIDER_LABEL: Record<ModelProvider, string> = { anthropic: 'Anthropic', gemini: 'Gemini', openai: 'OpenAI', moonshot: 'Moonshot', groq: 'Groq', mistral: 'Mistral', xai: 'xAI' }
 
 export type Via = { type: 'key' } | { type: 'group'; groupId: string; name: string }
 export interface RemoteKey {
@@ -37,7 +43,14 @@ export interface RemoteKey {
   expiresAt: string | null
   /** The Cloud's own answer for a WORKSPACE key (creator or workspace Admin); null = not stated. */
   canChange: boolean | null
+  /**
+   * A `model-api` key's provider. `null` = the Cloud listed the key WITHOUT one (a legacy key); absent = the source
+   * does not state it (the machine's names, an organization key seen only through a release), so nothing is claimed.
+   */
+  provider?: string | null
 }
+/** A legacy model key the Cloud says has no provider: the row asks for it. */
+export const needsProvider = (k: RemoteKey): boolean => k.kind === 'model-api' && k.provider === null
 /** What the person may do, as the Cloud said it. `null` = the source did not answer: nothing is offered. */
 export interface PlacesCan { wsCreate: boolean | null; use: boolean | null; orgManage: boolean | null; orgRelease: boolean | null }
 export interface RotateItem {
@@ -66,14 +79,16 @@ export interface PlacesView {
 const NO_CAN: PlacesCan = { wsCreate: null, use: null, orgManage: null, orgRelease: null }
 export const NO_PLACES: PlacesView = { state: 'none', source: 'machine', keys: [], can: NO_CAN, org: null, rotate: null, people: {}, cloudUrl: null, sentence: null }
 
-export type PlaceFail = { ok: false; code: 'stepup_required' | 'in_cloud' | 'forbidden' | 'conflict' | 'failed'; confirmUrl: string | null }
+export type PlaceFail = { ok: false; code: 'stepup_required' | 'in_cloud' | 'forbidden' | 'conflict' | 'provider_mismatch' | 'failed'; confirmUrl: string | null }
 export type PlaceAct<T = Record<string, never>> = ({ ok: true } & T) | PlaceFail
 
 export interface VaultPlacesSource {
   kind: 'cloud' | 'machine'
   load(): Promise<PlacesView>
-  createKey(place: RemotePlace, input: { name: string; kind: RemoteKind; value: string; groupId?: string | null }): Promise<PlaceAct>
-  changeValue(key: RemoteKey, value: string): Promise<PlaceAct>
+  /** `provider` is required by the Cloud for a `model-api` key and sent for no other kind. */
+  createKey(place: RemotePlace, input: { name: string; kind: RemoteKind; value: string; groupId?: string | null; provider?: ModelProvider }): Promise<PlaceAct>
+  /** The Cloud changes a provider only together with the value: there is no provider-only write. */
+  changeValue(key: RemoteKey, value: string, provider?: ModelProvider): Promise<PlaceAct>
   deleteKey(key: RemoteKey): Promise<PlaceAct>
   release(input: { subject: { type: 'key' | 'group'; id: string }; workspaceIds: string[]; expiresAt: string | null }): Promise<PlaceAct>
   unrelease(releaseId: string): Promise<PlaceAct>
@@ -162,6 +177,7 @@ export const keysInGroup = (keys: readonly RemoteKey[], groupId: string): number
 /** A Cloud failure → the page's one shape. 403 `stepup_required` (browser) and 401 `stepup_required` (person token) alike. */
 export function placeFailOf(status: number, error: unknown, confirmUrl: string | null): PlaceFail {
   if (error === 'stepup_required') return { ok: false, code: 'stepup_required', confirmUrl }
+  if (error === 'provider_mismatch') return { ok: false, code: 'provider_mismatch', confirmUrl: null }
   if (status === 403) return { ok: false, code: 'forbidden', confirmUrl: null }
   if (status === 409) return { ok: false, code: 'conflict', confirmUrl: null }
   return { ok: false, code: 'failed', confirmUrl: null }
@@ -230,7 +246,7 @@ export function cloudSource(opts: { base?: string; machineId: string; fetch?: ty
       const perms: string[] | null = org.status === 200 && Array.isArray(org.json?.permissions) ? org.json!.permissions : null
       const released = new Map<string, { via: Via[]; expiresAt: string | null }>()
       const keys: RemoteKey[] = []
-      for (const k of (w.keys ?? []) as any[]) keys.push({ id: k.id, place: 'ws', name: k.name, ref: k.ref, kind: k.kind, version: k.version ?? null, groupId: null, via: [], expiresAt: null, canChange: typeof k.canChange === 'boolean' ? k.canChange : null })
+      for (const k of (w.keys ?? []) as any[]) keys.push({ id: k.id, place: 'ws', name: k.name, ref: k.ref, kind: k.kind, version: k.version ?? null, groupId: null, via: [], expiresAt: null, canChange: typeof k.canChange === 'boolean' ? k.canChange : null, provider: k.provider ?? null })
       for (const k of (w.released ?? []) as any[]) {
         released.set(k.id, { via: Array.isArray(k.via) ? k.via : [], expiresAt: k.expiresAt ?? null })
         keys.push({ id: k.id, place: 'org', name: k.name, ref: k.ref, kind: k.kind, version: k.version ?? null, groupId: null, via: Array.isArray(k.via) ? k.via : [], expiresAt: k.expiresAt ?? null, canChange: null })
@@ -238,7 +254,7 @@ export function cloudSource(opts: { base?: string; machineId: string; fetch?: ty
       const ov = orgVault.status === 200 ? orgVault.json : null
       for (const k of (ov?.keys ?? []) as any[]) {
         const i = keys.findIndex(x => x.id === k.id)
-        const row: RemoteKey = { id: k.id, place: 'org', name: k.name, ref: k.ref, kind: k.kind, version: k.version ?? null, groupId: k.groupId ?? null, via: released.get(k.id)?.via ?? [], expiresAt: released.get(k.id)?.expiresAt ?? null, canChange: null }
+        const row: RemoteKey = { id: k.id, place: 'org', name: k.name, ref: k.ref, kind: k.kind, version: k.version ?? null, groupId: k.groupId ?? null, via: released.get(k.id)?.via ?? [], expiresAt: released.get(k.id)?.expiresAt ?? null, canChange: null, provider: k.provider ?? null }
         if (i >= 0) keys[i] = row; else keys.push(row)
       }
       const rotateItems: RotateItem[] | null = rotate.status === 200 && Array.isArray(rotate.json?.items) ? rotate.json!.items.map((x: any) => ({
@@ -261,8 +277,9 @@ export function cloudSource(opts: { base?: string; machineId: string; fetch?: ty
       }
     },
     createKey: (place, input) => done('POST', place === 'ws' ? '/v1/workspace/vault/keys' : '/v1/org/vault/keys',
-      { name: input.name, kind: input.kind, value: input.value, ...(place === 'org' && input.groupId ? { groupId: input.groupId } : {}) }),
-    changeValue: (key, value) => done('PUT', `${key.place === 'ws' ? '/v1/workspace/vault/keys' : '/v1/org/vault/keys'}/${encodeURIComponent(key.id)}`, { value, expectedVersion: key.version }),
+      { name: input.name, kind: input.kind, value: input.value, ...(input.kind === 'model-api' && input.provider ? { provider: input.provider } : {}), ...(place === 'org' && input.groupId ? { groupId: input.groupId } : {}) }),
+    changeValue: (key, value, provider) => done('PUT', `${key.place === 'ws' ? '/v1/workspace/vault/keys' : '/v1/org/vault/keys'}/${encodeURIComponent(key.id)}`,
+      { value, expectedVersion: key.version, ...(key.kind === 'model-api' && provider ? { provider } : {}) }),
     deleteKey: key => done('DELETE', `${key.place === 'ws' ? '/v1/workspace/vault/keys' : '/v1/org/vault/keys'}/${encodeURIComponent(key.id)}`),
     async release(input) {
       // §5: one release per workspace; saving sends only what the person touched.
