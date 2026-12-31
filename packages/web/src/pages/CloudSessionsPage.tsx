@@ -48,6 +48,7 @@ function StateChip({ lang, s }: { lang: CRLang; s: CloudSession }) {
 /** Why this session is suspended, in the words of what actually happened (never "idle" for everything). */
 const SUSPENDED_WHY: Record<string, CRKey> = {
   idle: 'suspendedIdle', owner: 'suspendedOwner', queue_timeout: 'suspendedExpired', canceled_by_owner: 'suspendedCanceled', suspend_timeout: 'suspendedLate',
+  oom_at_max: 'suspendedOomMax', too_many_losses: 'suspendedManyLosses', start_failed: 'suspendedStartFailed',
 }
 export const suspendedKey = (reason: string | null): CRKey => SUSPENDED_WHY[reason ?? ''] ?? 'suspendedOther'
 

@@ -105,10 +105,11 @@ export const visibleSessions = (sessions: CloudSession[]): CloudSession[] => ses
 
 export type SessionLook = 'running' | 'queued' | 'resuming' | 'suspended' | 'failed2x' | 'expired' | 'failed' | 'canceled'
 /** §1.4-6: two losses in a row leave the session suspended with the reason of the loss. */
+const LOSS_REASONS: ReadonlySet<string | null> = new Set(['lease_expired', 'container_exited', 'oom'])
 export function sessionLook(s: CloudSession): SessionLook {
   if (s.state === 'active') return 'running'
   if (s.state === 'queued') return s.kind === 'resume' ? 'resuming' : 'queued'
-  if (s.state === 'suspended') return s.reason === 'lease_expired' ? 'failed2x' : 'suspended'
+  if (s.state === 'suspended') return LOSS_REASONS.has(s.reason) ? 'failed2x' : 'suspended'
   if (s.reason === 'queue_timeout') return 'expired'
   return s.state === 'failed' ? 'failed' : 'canceled'
 }

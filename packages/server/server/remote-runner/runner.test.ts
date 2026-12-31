@@ -17,6 +17,7 @@ function fake(script: Script, o: { failCheckpoint?: number; failCommitted?: numb
   let commitFails = o.failCommitted ?? 0
   let lostSeen: (readonly string[] | undefined)[] = []
   let lastModel: number | null = null
+  let interrupted = false
   const ports: RunnerPorts = {
     lastModelCallAt: () => { const s = script(t); if (s.model ?? s.state === 'working') lastModel = t; return lastModel },
     now: () => t, sleep: async ms => { t += ms }, alive: () => t < (o.signalAt ?? 300 * MIN), signalled: () => o.signalAt !== undefined && t >= o.signalAt,
@@ -24,7 +25,9 @@ function fake(script: Script, o: { failCheckpoint?: number; failCommitted?: numb
     startTunnel: async () => { calls.push('tunnel:up'); return { stop: () => calls.push('tunnel:down'), viewers: () => script(t).viewers ?? 1 } },
     openSession: async i => { calls.push(`open:${i.harness}:${i.mode}`); return { ok: true, sessionId: 's' } },
     resumeSession: async (ref, mode) => { calls.push(`resume:${ref}:${mode}`); return { ok: true, sessionId: 's' } },
-    fleet: async () => { const s = script(t); return s.state ? ({ sessionId: 's', state: s.state, conversationId: 'conv-1' } as FleetView) : null },
+    // An interrupted harness waits (RN.9 F5): a suspension or SIGTERM mid-turn stops it before the checkpoint.
+    interrupt: async () => { interrupted = true; return true },
+    fleet: async () => { const s = script(t); return s.state ? ({ sessionId: 's', state: interrupted ? 'waiting' : s.state, conversationId: 'conv-1' } as FleetView) : null },
     measure: async () => { const s = script(t); return { treeCpu: s.cpu ?? 0, totalCpu: (s.cpu ?? 0) + 0.01, children: s.children ?? [] } },
     heartbeat: async () => (o.leaseOverAt !== undefined && t >= o.leaseOverAt ? 'lease_over' : o.suspendingAt !== undefined && t >= o.suspendingAt ? 'suspending' : 'ok'),
     checkpoint: async (seq, lost) => { if (fails > 0) { fails--; throw new Error('too-large') } calls.push(`checkpoint:${seq}`); lostSeen.push(lost); return { seq, sha256: 'h', size: 1, checkpointId: 'c', excluded: [], lost: [...(lost ?? [])] } },

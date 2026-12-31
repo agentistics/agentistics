@@ -124,6 +124,11 @@ for (const lang of ['pt', 'en'] as const) {
     expect(document.querySelector('[role="alert"]')?.textContent).toContain(crt('lost2', lang))
     expect(buttons().filter(b => b.textContent?.trim() === crt('takeTo', lang))).toHaveLength(1)
     await twice.unmount()
+    for (const reason of ['container_exited', 'oom']) {
+      const lost = await view(data({ sessions: [session({ state: 'suspended', reason })] }), 's1', lang)
+      expect(document.querySelector('[role="alert"]')?.textContent).toContain(crt('lost2', lang))
+      await lost.unmount()
+    }
   })
 
   test(`take to: Claude picks a machine, Gemini is refused in words (${lang})`, async () => {
@@ -288,7 +293,7 @@ test('the Vault: not served and a failed read are said as they are, never "no ke
   }
 })
 
-for (const [reason, key] of [['idle', 'suspendedIdle'], ['owner', 'suspendedOwner'], ['queue_timeout', 'suspendedExpired'], ['canceled_by_owner', 'suspendedCanceled'], ['suspend_timeout', 'suspendedLate'], [null, 'suspendedOther']] as const) {
+for (const [reason, key] of [['idle', 'suspendedIdle'], ['owner', 'suspendedOwner'], ['queue_timeout', 'suspendedExpired'], ['canceled_by_owner', 'suspendedCanceled'], ['suspend_timeout', 'suspendedLate'], ['oom_at_max', 'suspendedOomMax'], ['too_many_losses', 'suspendedManyLosses'], ['start_failed', 'suspendedStartFailed'],[null, 'suspendedOther']] as const) {
   test(`suspended says why: ${reason}`, async () => {
     const m = await view(data({ sessions: [session({ state: 'suspended', reason })] }), 's1')
     try {
