@@ -64,9 +64,9 @@ function call(path: string, opts: { method?: string; body?: unknown; host?: stri
   const req = new Request(`http://${host}${path}`, {
     method,
     headers: {
-      host, ...(method === 'POST' ? { 'content-type': 'application/json', origin: `http://${host}`, 'sec-fetch-site': 'same-origin' } : {}), ...opts.headers,
+      host, ...(method !== 'GET' ? { 'content-type': 'application/json', origin: `http://${host}`, 'sec-fetch-site': 'same-origin' } : {}), ...opts.headers,
     },
-    ...(method === 'POST' ? { body: JSON.stringify(opts.body ?? {}) } : {}),
+    ...(method !== 'GET' ? { body: JSON.stringify(opts.body ?? {}) } : {}),
   })
   return handleCloudRoute(req, new URL(req.url), { cors: {}, peer: opts.peer ?? '127.0.0.1', origins: { allowlist: [], dev: false }, caller: opts.caller ?? (() => ({ kind: 'person', via: 'process', pid: 1 })) }, deps())
 }
@@ -156,6 +156,14 @@ describe('who may write the local routes (A-1)', () => {
         const json = await res.json() as { code: string; error: string; sentence: string }
         expect([res.status, json.code, json.error]).toEqual([403, 'session_cannot_write', 'session_cannot_write'])
         expect(json.sentence).toStartWith(lang === 'pt' ? 'Uma sessão' : 'A session')
+      }
+      await untouched()
+    })
+
+    test(`${path}: a session is refused for a write method other than POST`, async () => {
+      for (const method of ['DELETE', 'PUT', 'PATCH']) {
+        const res = (await call(path, { method, body, caller: session }))!
+        expect([method, res.status, (await res.json() as { code: string }).code]).toEqual([method, 403, 'session_cannot_write'])
       }
       await untouched()
     })
