@@ -36,8 +36,15 @@ export interface CheckpointPorts {
   /** The canonical journal up to `journalSeq`; empty when the runner keeps none. */
   journal: () => Promise<{ bytes: Uint8Array; seq: number }>
   kms: CheckpointKms
-  /** `owner/name` this execution serves: a checkpoint of another repository is refused before anything is written. */
-  repo?: string
+  /**
+   * `owner/name` this execution cloned. It is what the manifest records (the sandbox's `origin` is the agent's to change), and a
+   * checkpoint of another repository is refused before anything is written. `null`: no repository is expected (tests of the format).
+   */
+  repo: string | null
+  /** The environment of a call that leaves the machine (the proxy's variables); default: the local git environment. */
+  netEnv?: Record<string, string>
+  /** Wait between attempts of a fetch that failed for a reason other than "the commit is not there". */
+  retryMs?: number
   now?: () => Date
   /** Extra file-content scanner on top of the library's (the Cloud's own secret scanner, say). */
   scanner?: (path: string) => boolean | Promise<boolean>
@@ -48,22 +55,34 @@ export interface Identity { sessionId: string; executionId: string }
 const sha256 = (b: Uint8Array) => sha256Hex(b)
 const entryOf = (name: string, data: Uint8Array): CheckpointEntry => ({ name, size: data.length, sha256: sha256(data), data })
 
+const gitEnv = () => ({ PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: process.env.HOME ?? '/home/runner', GIT_TERMINAL_PROMPT: '0' })
+
 async function git(p: CheckpointPorts, args: string[], stdin?: Uint8Array) {
-  return p.exec(['git', ...args], { cwd: p.workDir, ...(stdin ? { stdin } : {}), env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: process.env.HOME ?? '/home/runner', GIT_TERMINAL_PROMPT: '0' } })
+  return p.exec(['git', ...args], { cwd: p.workDir, ...(stdin ? { stdin } : {}), env: gitEnv() })
 }
 
 export interface RepoFacts { host: string; remote: string; branch: string; baseCommit: string }
 
 /** What the repository looks like now. `baseCommit` is the commit the clone (or the previous restore) started from. */
 export async function repoFacts(p: CheckpointPorts, baseCommit: string): Promise<RepoFacts | null> {
-  const url = await git(p, ['config', '--get', 'remote.origin.url'])
-  const branch = await git(p, ['rev-parse', '--abbrev-ref', 'HEAD'])
-  if (url.code !== 0 || branch.code !== 0) return null
-  const remote = text(url.stdout).trim().replace(/^https?:\/\//, '').replace(/\.git$/, '')
+  // The runner knows what it cloned; `origin` is read only when no repository was expected.
+  let remote: string
+  if (p.repo) remote = `github.com/${p.repo}`
+  else {
+    const url = await git(p, ['config', '--get', 'remote.origin.url'])
+    if (url.code !== 0) return null
+    remote = text(url.stdout).trim().replace(/^https?:\/\//, '').replace(/\.git$/, '')
+  }
+  // `symbolic-ref` answers for an unborn (orphan, no commit) branch too; it fails only when HEAD is detached.
+  const sym = await git(p, ['symbolic-ref', '-q', '--short', 'HEAD'])
+  if (sym.code !== 0 && (await git(p, ['rev-parse', '--verify', '-q', 'HEAD'])).code !== 0) {
+    if (p.repo) throw new Error('the workspace is not a git repository')
+    return null
+  }
   // The recorded base is the common point of the starting commit and HEAD: a branch reset behind it (HEAD is an ancestor) or a
   // rewritten one restores to exactly what was here. No common point (an orphan branch): the start stays.
   const common = await git(p, ['merge-base', baseCommit, 'HEAD'])
-  return { host: remote.split('/')[0] ?? '', remote, branch: text(branch.stdout).trim(), baseCommit: common.code === 0 ? text(common.stdout).trim() : baseCommit }
+  return { host: remote.split('/')[0] ?? '', remote, branch: sym.code === 0 ? text(sym.stdout).trim() : 'HEAD', baseCommit: common.code === 0 ? text(common.stdout).trim() : baseCommit }
 }
 
 export type RestoreRefusal = 'base_gone' | 'wrong_repo' | 'bad_manifest'
@@ -74,23 +93,45 @@ export class RestoreError extends Error {
   constructor(readonly code: RestoreRefusal) { super(code) }
 }
 
-/** The manifest was written inside the sandbox: its repository and names are checked before git sees them. */
-async function checkRepo(p: CheckpointPorts, repo: NonNullable<CheckpointManifest['repo']>): Promise<void> {
+/**
+ * The manifest was written inside the sandbox: its repository and names are checked before git sees them. The format's own validator
+ * already refuses a base that is not a hex id; it is checked again here because this is the last door before a git argument.
+ */
+export async function checkRepo(p: CheckpointPorts, repo: NonNullable<CheckpointManifest['repo']>): Promise<void> {
   if (p.repo && repo.remote.toLowerCase() !== `github.com/${p.repo}`.toLowerCase()) throw new RestoreError('wrong_repo')
   if (!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(repo.baseCommit)) throw new RestoreError('bad_manifest')
   if (repo.branch !== 'HEAD' && (repo.branch.startsWith('-') || (await git(p, ['check-ref-format', `refs/heads/${repo.branch}`])).code !== 0)) throw new RestoreError('bad_manifest')
 }
 
+/** What the server says when the commit is not there (`LC_ALL=C`); anything else is a failure to ask, not an answer. */
+const COMMIT_ABSENT = /not our ref|unadvertised object|couldn't find remote ref/i
+const FETCH_ATTEMPTS = 3
+
+/**
+ * Asks for the base by SHA. `base_gone` only when it is PROVEN absent (the server says so, or a fetch that succeeded still did not
+ * bring it): it stops the session for good, so a proxy that is down or a 502 is retried and then thrown as an ordinary failure.
+ */
+async function fetchBase(p: CheckpointPorts, sha: string, has: () => Promise<boolean>): Promise<void> {
+  for (let n = 1; ; n++) {
+    const r = await p.exec(['git', 'fetch', '--no-tags', 'origin', sha], { cwd: p.workDir, env: { ...(p.netEnv ?? gitEnv()), LC_ALL: 'C' } })
+    if (await has()) return
+    if (r.code === 0 || COMMIT_ABSENT.test(r.stderr)) throw new RestoreError('base_gone')
+    if (n >= FETCH_ATTEMPTS) throw new Error('the base commit could not be fetched')
+    await new Promise(done => setTimeout(done, p.retryMs ?? 2_000))
+  }
+}
+
 /** Puts HEAD on the manifest's branch at its base commit; a commit the clone lacks (force-push) is asked for by SHA. */
 async function checkoutBase(p: CheckpointPorts, repo: NonNullable<CheckpointManifest['repo']>): Promise<void> {
   const has = async () => (await git(p, ['cat-file', '-e', `${repo.baseCommit}^{commit}`])).code === 0
-  if (!await has()) {
-    // The runner's default environment (with its proxy), not the local-only one.
-    await p.exec(['git', 'fetch', '--no-tags', 'origin', repo.baseCommit], { cwd: p.workDir })
-    if (!await has()) throw new RestoreError('base_gone')
-  }
-  const r = await git(p, repo.branch === 'HEAD' ? ['checkout', '--detach', repo.baseCommit] : ['checkout', '-B', repo.branch, repo.baseCommit])
-  if (r.code !== 0) throw new CheckpointError('malformed')
+  if (!await has()) await fetchBase(p, repo.baseCommit, has)
+  const ok = async (args: string[]) => { if ((await git(p, args)).code !== 0) throw new CheckpointError('malformed') }
+  await ok(['checkout', '--detach', repo.baseCommit])
+  if (repo.branch === 'HEAD') return
+  // The clone's own branch can sit in the way of this one (`main` against `main/fix`): a name cannot be a branch and a folder.
+  const local = text((await git(p, ['for-each-ref', '--format=%(refname:strip=2)', 'refs/heads'])).stdout).split('\n').filter(Boolean)
+  for (const b of local) if (repo.branch.startsWith(`${b}/`) || b.startsWith(`${repo.branch}/`)) await ok(['branch', '-D', b])
+  await ok(['checkout', '-B', repo.branch, repo.baseCommit])
 }
 
 export interface Gathered { entries: CheckpointEntry[]; excluded: string[]; journalSeq: number; repo: RepoFacts | null }
@@ -109,10 +150,12 @@ export async function gatherEntries(p: CheckpointPorts, baseCommit: string, lost
   const repo = await repoFacts(p, baseCommit)
   let excluded: string[] = []
   if (repo) {
-    const bundle = await git(p, ['bundle', 'create', '-', `${baseCommit}..HEAD`])
+    // From the RECORDED base, so the bundle's prerequisites are what the restore checks out.
+    const bundle = await git(p, ['bundle', 'create', '-', `${repo.baseCommit}..HEAD`])
     // An empty range is not a failure: there are simply no local commits.
     entries.push(entryOf('repo.bundle', bundle.code === 0 ? bundle.stdout : new Uint8Array(0)))
-    const diff = await git(p, ['diff', '--binary', 'HEAD'])
+    const born = (await git(p, ['rev-parse', '--verify', '-q', 'HEAD'])).code === 0
+    const diff = await git(p, ['diff', '--binary', born ? 'HEAD' : repo.baseCommit])
     entries.push(entryOf('tracked.patch', diff.code === 0 ? diff.stdout : new Uint8Array(0)))
     const others = await git(p, ['ls-files', '--others', '--exclude-standard', '-z'])
     const paths = text(others.stdout).split('\0').filter(Boolean)
@@ -178,6 +221,7 @@ export async function restoreCheckpoint(p: CheckpointPorts, id: Identity & { seq
   const bytes = (name: string) => new Uint8Array(Buffer.concat(parts.get(name) ?? []))
   const m = opened.manifest
 
+  if (p.repo && !m.repo) throw new RestoreError('wrong_repo')
   if (m.repo) {
     await checkRepo(p, m.repo)
     await checkoutBase(p, m.repo)

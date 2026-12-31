@@ -21,7 +21,8 @@
  * KNOWN, for the RN.4b E2E: resuming a Gemini session in `plan`/`accept-edits` is refused (the harness has no mode table in
  * `mode-spec.ts`, so `setMode` fails: closed); and right after a Claude reopen the footer may not be drawn yet. Neither is promised.
  *
- * Exit codes: 0 suspended or lease over (clean) · 1 refused · 2 usage · 86 the harness was killed for memory (oom.ts).
+ * Exit codes: 0 suspended or lease over (clean) · 1 refused · 2 usage · 86 the harness was killed for memory (oom.ts) · 87 the checkpoint's base
+ * commit no longer exists (`base_gone`: the hub stops the session and counts no loss).
  *
  * What it does, in order (the design notes live here, not in a public document):
  *   1. takes the lease into memory and REMOVES its file before any child exists (children share the uid); trades it for an
@@ -253,7 +254,7 @@ export async function runCloudRunner(argv: readonly string[], processEnv: Record
   const files = harnessFilesFor(env.harness, env.home, workDir)
   if (!files) { log(`harness ${env.harness} has no transcript reader here`); server.kill(); relay?.stop(); connectRelay?.stop(); hub.stop(); return 1 }
   const ckPorts: CheckpointPorts = {
-    exec, workDir, harness: env.harness, harnessSessionRef: () => conversationId, harnessFiles: files, kms, repo: env.repo,
+    exec, workDir, harness: env.harness, harnessSessionRef: () => conversationId, harnessFiles: files, kms, repo: env.repo, netEnv: base,
     journal: async () => ({ bytes: new Uint8Array(0), seq: 0 }),
   }
 
@@ -355,10 +356,10 @@ export async function runCloudRunner(argv: readonly string[], processEnv: Record
       if (env.harness !== 'claude') return lastModelCall === null ? null : { id: String(lastModelCall), prompt: null }
       const conv = conversationId
       if (!conv) return null
-      const file = (await files.list()).find(f => f.path === `${conv}.jsonl`)
-      return file ? lastRequest(new TextDecoder().decode(file.data)) : null
+      const tail = await readTail(join(env.home, '.claude', 'projects', encodeProjectDir(workDir), `${conv}.jsonl`))
+      return tail === null ? null : lastRequest(tail)
     },
-    oomKilled: createOomWatch(() => readOomKills(p => readFileSync(p, 'utf8')),() => harnessRunning(readProcs(linuxProcFs()), DEFAULT_ROLES)),
+    oomKilled: createOomWatch(() => readOomKills(p => readFileSync(p, 'utf8')), () => harnessRunning(readProcs(linuxProcFs()), DEFAULT_ROLES)),
   }
 
   const cfg: RunnerConfig = {
@@ -372,8 +373,23 @@ export async function runCloudRunner(argv: readonly string[], processEnv: Record
   return exitCode(exit)
 }
 
+/** The one refusal the hub acts on by its own code: there is nothing to resume from, so it must not spend the second attempt. */
+export const BASE_GONE_EXIT_CODE = 87
+/** The end of a transcript read for the request of the turn: its first call follows the request closely. */
+export const TRANSCRIPT_TAIL_BYTES = 4 * 1024 * 1024
+
+/** The last `max` bytes of a file (the first, partial line is skipped by the reader); `null` when it cannot be read. */
+export async function readTail(path: string, max = TRANSCRIPT_TAIL_BYTES): Promise<string | null> {
+  try {
+    const file = Bun.file(path)
+    if (!await file.exists()) return null
+    return await file.slice(Math.max(0, file.size - max)).text()
+  } catch { return null }
+}
+
 export function exitCode(exit: RunnerExit): number {
   if (exit.kind === 'oom') return OOM_EXIT_CODE
+  if (exit.kind === 'refused' && exit.reason === 'base_gone') return BASE_GONE_EXIT_CODE
   return exit.kind === 'refused' || exit.kind === 'suspend_failed' ? 1 : 0
 }
 
