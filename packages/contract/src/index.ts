@@ -11,7 +11,7 @@
  * status class. Response types below list what v1.5.0 sends; a MINOR may add fields.
  */
 
-export const CONTRACT_VERSION = '1.32.0'
+export const CONTRACT_VERSION = '1.33.0'
 
 // ── pairing and tokens ──────────────────────────────────────────────────────────────────────
 
@@ -121,7 +121,28 @@ export const PATHS = {
   mailboxAck: '/v1/machine/mailbox/ack',
   /** (1.27) "Rodar em": hand a session to another machine of the same person, or to the Nuvem. */
   runIntents: '/v1/machine/run-intents',
+  /** (1.33) "Take to a machine": the sessions this machine's own person offered to it. */
+  handoffs: '/v1/machine/handoffs',
+  handoffCheckpoint: '/v1/machine/handoffs/{handoffId}/checkpoint',
+  handoffDone: '/v1/machine/handoffs/{handoffId}/done',
 } as const
+
+/** (1.33) "Take to a machine": how long an offer waits, what may be promised to continue, how often an open screen asks. */
+export const HANDOFF = { ttlDays: 7, resumableHarnesses: ['claude'], recipientKeyId: 'envelopeFingerprint', pollIntervalS: 60 } as const
+
+/** One session offered to this machine (`GET /v1/machine/handoffs`). */
+export interface MachineHandoff {
+  id: string
+  sessionId: string
+  seq: number
+  size: number
+  harness: string
+  repo?: string
+  branch?: string
+  /** false: code and conversation come, with no promise that the harness goes on. */
+  resumable: boolean
+  expiresAt: string
+}
 
 /** (1.17 – 1.19) The shared vault's constants; the HPKE and AAD code is `@agentistics/vault` hpke.ts. */
 export const VAULT = {
@@ -160,6 +181,8 @@ export const PERSON_TOKEN = {
     { method: 'POST', path: '/v1/runner/sessions/{id}/resume' },
     { method: 'POST', path: '/v1/runner/sessions/{id}/suspend' },
     { method: 'POST', path: '/v1/runner/sessions/{id}/cancel' },
+    { method: 'POST', path: '/v1/runner/sessions/{id}/handoff' },
+    { method: 'DELETE', path: '/v1/runner/sessions/{id}/handoff' },
     { method: 'GET', path: '/v1/org' },
     { method: 'PATCH', path: '/v1/org' },
     { method: 'GET', path: '/v1/org/invitations' },

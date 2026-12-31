@@ -30,6 +30,9 @@
 # 1.31 (RN.8, 03-session-sync.md 0.3) adds the history of the Nuvem sessions (L2, custody `cloud`): `include=cloud` on the list, the OPTIONAL `custody` / `runnerSessionId`
 # of a list item, and `GET /v1/machine/sync/sessions/{syncId}/transcript`, the plain text for the owner's own machines.
 # 1.32 (RN.6b): provider metadata on runner key names; browser copy and provider rules in x-agentistics-runner-vault.
+# 1.33 (RN.9-C2, rn9-suspender-retomar-levar.md §3.2) adds "take to a machine": `GET /v1/machine/handoffs`, `GET /v1/machine/handoffs/{handoffId}/checkpoint`
+# (the sealed checkpoint re-wrapped to the machine's envelope key) and `POST /v1/machine/handoffs/{handoffId}/done`; the person's `POST`/`DELETE
+# /v1/runner/sessions/{id}/handoff` join `x-agentistics-constants.personToken.routes`; fixture `machine-handoffs`; `x-agentistics-constants.handoff`.
 # Browser routes (sign-in, `/authorize`, the
 # pairing approval screen, the consent switches of another computer, removing a computer, API tokens, approving a recovery passkey) are the Cloud's
 # own product surface and are NOT part of this contract; the loopback redirect's SHAPE is (fixture
@@ -49,7 +52,7 @@
 openapi: 3.1.0
 info:
   title: Agentistics machine contract
-  version: 1.32.0
+  version: 1.33.0
   description: |
     Machine ↔ Agentistics Cloud. All paths are relative to the Cloud's public URL (the `cloudUrl`
     the machine was paired against). A DPoP proof's `htu` is that public URL plus the path, without
@@ -61,7 +64,14 @@ info:
   license:
     name: Same licence as the public agentistics repository
 x-agentistics-constants:
-  contractVersion: 1.32.0
+  contractVersion: 1.33.0
+  # 1.33 (RN.9-C2): how long a handoff stays open, the harnesses whose resume a machine may promise, and the key id of the
+  # `device` envelope — the fingerprint of the machine's own envelope key, as the directory lists it (`envelopeFingerprint`).
+  handoff:
+    ttlDays: 7
+    resumableHarnesses: [claude]
+    recipientKeyId: envelopeFingerprint
+    pollIntervalS: 60
   # 1.21 (06-machine-audit.md 0.1.0): what only the machine knows, for the organization's Audit — a shared key it
   # refused itself. Ids only: never a value, a key name or reference, or anything of the personal vault. A batch holds
   # at most `maxBatch` events and `maxBodyBytes` bytes of uncompressed JSON; at most one batch per `minIntervalS`; one
@@ -308,6 +318,8 @@ x-agentistics-constants:
       - { method: POST, path: '/v1/runner/sessions/{id}/resume' }
       - { method: POST, path: '/v1/runner/sessions/{id}/suspend' }
       - { method: POST, path: '/v1/runner/sessions/{id}/cancel' }
+      - { method: POST, path: '/v1/runner/sessions/{id}/handoff' }
+      - { method: DELETE, path: '/v1/runner/sessions/{id}/handoff' }
       - { method: GET, path: '/v1/org' }
       - { method: PATCH, path: '/v1/org' }
       - { method: GET, path: '/v1/org/invitations' }
@@ -642,6 +654,39 @@ components:
       properties:
         intentId: { $ref: '#/components/schemas/RunIntentId' }
         exp: { $ref: '#/components/schemas/Iso' }
+    # ── (1.33) take to a machine (rn9-suspender-retomar-levar.md §3.2) ───────────────────────
+    MachineHandoff:
+      type: object
+      required: [id, sessionId, seq, size, harness, resumable, expiresAt]
+      additionalProperties: false
+      properties:
+        id: { type: string, pattern: '^[A-Za-z0-9_-]{1,128}$' }
+        sessionId: { type: string, pattern: '^[A-Za-z0-9_-]{1,128}$' }
+        seq: { type: integer, minimum: 1 }
+        size: { type: integer, minimum: 0, description: 'the bytes of the cloud copy; the re-sealed stream differs only in its header' }
+        harness: { type: string, maxLength: 512 }
+        repo: { type: string, maxLength: 512 }
+        branch: { type: string, maxLength: 512 }
+        resumable: { type: boolean, description: 'false: code and conversation come, with no promise that the harness goes on' }
+        expiresAt: { $ref: '#/components/schemas/Iso' }
+    MachineHandoffs:
+      type: object
+      required: [handoffs]
+      additionalProperties: false
+      properties:
+        handoffs: { type: array, items: { $ref: '#/components/schemas/MachineHandoff' }, maxItems: 100 }
+    MachineHandoffDone:
+      type: object
+      required: [seq]
+      additionalProperties: false
+      properties:
+        seq: { type: integer, minimum: 1 }
+    Ok:
+      type: object
+      required: [ok]
+      additionalProperties: false
+      properties:
+        ok: { type: boolean, const: true }
     VaultNames:
       type: object
       additionalProperties: false
@@ -3338,6 +3383,88 @@ paths:
         '503':
           description: vault_unavailable.
           content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+
+  /v1/machine/handoffs:
+    get:
+      operationId: listMachineHandoffs
+      summary: '(1.33) The cloud sessions offered to this machine by its own person, to be taken out.'
+      description: |
+        Only the sessions whose owner is this machine's person, in its workspace, with an open handoff addressed to this
+        machine. The person asks for each one in the Cloud or the app, naming this machine; the machine polls (every 60 s
+        while its screen is open). Nothing here asks for a plan: it is the person's own data. An empty list is a normal answer.
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }]
+      responses:
+        '200':
+          description: The open handoffs, the newest first.
+          content: { application/json: { schema: { $ref: '#/components/schemas/MachineHandoffs' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/machine/handoffs/{handoffId}/checkpoint:
+    get:
+      operationId: downloadHandoffCheckpoint
+      summary: '(1.33) The checkpoint fixed by the handoff, its content key sealed to this machine.'
+      description: |
+        An `agentistics-checkpoint/v1` stream whose header carries a `device` envelope for this machine
+        (`recipientKeyId` = its `envelopeFingerprint`); the sealed blocks are those of the cloud copy, byte for byte. The
+        `seq` is the one fixed at the request, never a later one: the machine checks `sessionId` and `seq` (they are bound
+        in the AAD) and refuses a `seq` it has already brought. Nothing is stored for this answer.
+      security: [{ dpop: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/DPoPProof' }
+        - { name: handoffId, in: path, required: true, schema: { type: string, pattern: '^[A-Za-z0-9_-]{1,128}$' } }
+      responses:
+        '200':
+          description: The sealed checkpoint.
+          headers: { x-checkpoint-seq: { schema: { type: string, pattern: '^[1-9][0-9]*$' } } }
+          content: { application/octet-stream: {} }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '404':
+          description: unknown_handoff (unknown, or another machine's or person's).
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '410':
+          description: 'handoff_over: expired, canceled, already done, or the session is deleted.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503':
+          description: kms_unavailable.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+
+  /v1/machine/handoffs/{handoffId}/done:
+    post:
+      operationId: completeHandoff
+      summary: '(1.33) This machine wrote the session down: the handoff is over and the session is `takenTo` it.'
+      description: |
+        Sent only after everything is on disk. Idempotent: a repeat with the same `seq` answers 200. After it, resuming the
+        session in the cloud asks the person to confirm (`{"anyway": true}`).
+      security: [{ dpop: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/DPoPProof' }
+        - { name: handoffId, in: path, required: true, schema: { type: string, pattern: '^[A-Za-z0-9_-]{1,128}$' } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MachineHandoffDone' }
+      responses:
+        '200':
+          description: Recorded.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } }
+        '400':
+          description: invalid_body (not JSON, or not exactly `{seq}` with a positive integer).
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '404':
+          description: unknown_handoff.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '409':
+          description: 'mismatch: `seq` is not the one of the handoff.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '410':
+          description: handoff_over.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
 
   /v1/machine/run-intents:
     post:
