@@ -25,6 +25,11 @@
 # `hello` and of each `presence` entry, the per-execution certificate signed by the person's Nuvem key (`x-agentistics-constants.runnerCert`, fixture `runner-cert.json`).
 # 1.28 (RN.4c, rn4c-checkpoints.md) moves the tunnel to 1.6.0: the OPTIONAL `admit` of the `open` frame the Cloud hands the machine of one Nuvem execution (the approved
 # viewer's directory key, only for a viewer of the execution's own person; an older machine ignores it). No route of this file changes: the checkpoint routes are the runner's own (`/v1/runner/*`).
+# 1.29 (RN.12) adds the cloud runner screens' person routes to `x-agentistics-constants.personToken.routes` (07-person-token.md).
+# 1.30 (RN.6) adds `GET /v1/runner/vault-keys` (the names of the keys a cloud session may be given, never a value) to that list.
+# 1.31 (RN.8, 03-session-sync.md 0.3) adds the history of the Nuvem sessions (L2, custody `cloud`): `include=cloud` on the list, the OPTIONAL `custody` / `runnerSessionId`
+# of a list item, and `GET /v1/machine/sync/sessions/{syncId}/transcript`, the plain text for the owner's own machines.
+# 1.32 (RN.6b): provider metadata on runner key names; browser copy and provider rules in x-agentistics-runner-vault.
 # Browser routes (sign-in, `/authorize`, the
 # pairing approval screen, the consent switches of another computer, removing a computer, API tokens, approving a recovery passkey) are the Cloud's
 # own product surface and are NOT part of this contract; the loopback redirect's SHAPE is (fixture
@@ -44,7 +49,7 @@
 openapi: 3.1.0
 info:
   title: Agentistics machine contract
-  version: 1.28.0
+  version: 1.32.0
   description: |
     Machine ↔ Agentistics Cloud. All paths are relative to the Cloud's public URL (the `cloudUrl`
     the machine was paired against). A DPoP proof's `htu` is that public URL plus the path, without
@@ -56,7 +61,7 @@ info:
   license:
     name: Same licence as the public agentistics repository
 x-agentistics-constants:
-  contractVersion: 1.28.0
+  contractVersion: 1.32.0
   # 1.21 (06-machine-audit.md 0.1.0): what only the machine knows, for the organization's Audit — a shared key it
   # refused itself. Ids only: never a value, a key name or reference, or anything of the personal vault. A batch holds
   # at most `maxBatch` events and `maxBodyBytes` bytes of uncompressed JSON; at most one batch per `minIntervalS`; one
@@ -294,6 +299,15 @@ x-agentistics-constants:
       - { method: GET, path: '/v1/me' }
       - { method: GET, path: '/v1/me/prefs' }
       - { method: PUT, path: '/v1/me/prefs' }
+      - { method: GET, path: '/v1/me/runners' }
+      - { method: GET, path: '/v1/runner/usage' }
+      - { method: GET, path: '/v1/runner/vault-keys' }
+      - { method: GET, path: '/v1/runner/sessions' }
+      - { method: POST, path: '/v1/runner/sessions' }
+      - { method: DELETE, path: '/v1/runner/sessions/{id}' }
+      - { method: POST, path: '/v1/runner/sessions/{id}/resume' }
+      - { method: POST, path: '/v1/runner/sessions/{id}/suspend' }
+      - { method: POST, path: '/v1/runner/sessions/{id}/cancel' }
       - { method: GET, path: '/v1/org' }
       - { method: PATCH, path: '/v1/org' }
       - { method: GET, path: '/v1/org/invitations' }
@@ -343,6 +357,7 @@ x-agentistics-constants:
       status: 401
       error: stepup_required
       operations:
+        - { method: POST, path: '/v1/runner/sessions', when: 'the body asks for shared keys (keyIds)' }
         - { method: PUT, path: '/v1/org/grants/{kind}/{resourceId}', when: 'always' }
         - { method: DELETE, path: '/v1/org/grants/{kind}/{resourceId}', when: 'always' }
         - { method: POST, path: '/v1/org/transfer', when: 'always' }
@@ -473,6 +488,37 @@ x-agentistics-constants:
 servers:
   - url: https://cloud.agentistics.dev
     description: Placeholder; the machine uses the URL it was paired against.
+
+# Product routes documented here as an extension, like personToken.routes: they are not machine operations.
+x-agentistics-runner-vault:
+  providers: [anthropic, gemini, openai, moonshot, groq, mistral, xai]
+  modelApiProviderRequired: true
+  crossedPrefixError: provider_mismatch
+  unknownLegacyProvider: omitted
+  unknownProviderAtModelKey: provider_unknown
+  names:
+    method: GET
+    path: /v1/runner/vault-keys
+    keyFields: [id, name, scope, kind, provider]
+    scopes: [org, ws]
+  copyPersonal:
+    method: POST
+    path: /v1/workspace/vault/copy-personal
+    auth: browser-session
+    stepUpMaxAgeS: 300
+    originRequired: true
+    workspace: personal
+    requestRequired: [name, kind, value]
+    requestOptional: [provider, note]
+    successStatus: 201
+    responseRequired: [key, disclosure]
+    disclosure: 'a Cloud decifra quando uma sessão autorizada usa'
+    errors: [stepup_required, personal_workspace_required, invalid_request, invalid_provider, provider_mismatch, name_taken, vault_unavailable]
+  runnerSeal:
+    executionIdRequired: true
+    maxLifetimeS: 60
+    clockSkewToleranceS: 5
+  sharedProxyTokenEnvironments: [local]
 
 components:
   securitySchemes:
@@ -2536,6 +2582,31 @@ components:
         totalBytes: { type: integer, minimum: 0 }
         writer: { description: The machine of the last head., type: string }
         state: { type: string, enum: [active, recoverable] }
+        custody: { description: '(1.31) Only on a Nuvem session, listed with `include=cloud`: sealed by the Cloud (L2), read through `transcript`.', type: string, enum: [cloud] }
+        runnerSessionId: { description: '(1.31) The Nuvem session it is the history of.', type: string }
+    SyncTranscript:
+      type: object
+      required: [syncId, runnerSessionId, custody, card, epoch, upTo, segments, next]
+      additionalProperties: false
+      properties:
+        syncId: { $ref: '#/components/schemas/SyncId' }
+        runnerSessionId: { type: string }
+        custody: { type: string, enum: [cloud] }
+        card: { description: 'The current card (03 §3), as the runner sent it.', oneOf: [{ type: object, additionalProperties: true }, { type: 'null' }] }
+        epoch: { type: integer, minimum: 0 }
+        upTo: { $ref: '#/components/schemas/SyncUpTo' }
+        segments:
+          description: 'In the order written; `turns` only of the current epoch.'
+          type: array
+          items:
+            type: object
+            required: [generation]
+            additionalProperties: false
+            properties:
+              generation: { type: integer, minimum: 1 }
+              turns: { type: object, additionalProperties: true }
+              events: { type: object, additionalProperties: true }
+        next: { description: 'Pass as `after` for the next page; null at the end.', oneOf: [{ type: integer, minimum: 1 }, { type: 'null' }] }
     SyncSessionList:
       type: object
       required: [sessions, cursor]
@@ -3973,13 +4044,13 @@ paths:
       operationId: listSyncSessions
       summary: '(1.13) The person''s synced sessions, oldest change first, from any of their machines.'
       security: [{ dpop: [] }]
-      parameters: [{ $ref: '#/components/parameters/DPoPProof' }, { name: since, in: query, required: false, schema: { type: string } }, { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 500 } }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }, { name: since, in: query, required: false, schema: { type: string } }, { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 500 } }, { name: include, in: query, required: false, schema: { type: string, enum: [cloud] } }]
       responses:
         '200':
           description: 'A page.'
           content: { application/json: { schema: { $ref: '#/components/schemas/SyncSessionList' } } }
         '400':
-          description: 'invalid_query with `field` (`since`, `limit`).'
+          description: 'invalid_query with `field` (`since`, `limit`, `include`).'
           content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
         '401': { $ref: '#/components/responses/MachineUnauthorized' }
         '403':
@@ -4171,6 +4242,34 @@ paths:
           description: 'session_not_found.'
           content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
         '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/machine/sync/sessions/{syncId}/transcript:
+    get:
+      operationId: readSyncTranscript
+      summary: '(1.31) The plain text of a Nuvem session of the machine owner''s, a page at a time.'
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }, { name: syncId, in: path, required: true, schema: { $ref: '#/components/schemas/SyncId' } }, { name: after, in: query, required: false, schema: { type: integer, minimum: 0 } }]
+      responses:
+        '200':
+          description: 'A page.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/SyncTranscript' } } }
+        '400':
+          description: 'invalid_query with `field` (`after`).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '402':
+          description: '`upgrade_required` with a `reason` sentence: the session is in the Free recovery window.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '403':
+          description: '`flow_disabled` with `flow: sessionSync` and a `reason` sentence: the switch is off for this machine.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '404':
+          description: 'session_not_found (also for a session sealed on a device).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503':
+          description: 'kms_unavailable.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
 
   /v1/machine/sync/machines/{machineId}:
     delete:
