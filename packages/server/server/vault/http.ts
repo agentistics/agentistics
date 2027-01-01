@@ -38,6 +38,8 @@ export interface VaultHttpEnv {
   verifiedPerson?: boolean
   /** No /proc to identify a local caller with (`callerNeedsVaultFallback`): the Vault proof stays the way in. */
   vaultFallback?: boolean
+  /** RN.6c: who the SOCKET says is calling, read only by the route that sends a value off this computer. */
+  caller?: () => import('../browser/browser-caller').CallerVerdict | Promise<import('../browser/browser-caller').CallerVerdict>
 }
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
@@ -462,7 +464,7 @@ async function handleVaultHttpInner(req: Request, url: URL, env: VaultHttpEnv): 
   // VAULT.PERSONAL: answered through THIS module's `reply` (the one JSON exit, page filter included).
   const phoneRoute = await handlePhoneHttp({ req, path, url, session, grant, loopback, reply })
   if (phoneRoute) return phoneRoute
-  const personal = await handlePersonalHttp({ req, path, url, session, grant, fresh, loopback, reply })
+  const personal = await handlePersonalHttp({ req, path, url, session, grant, fresh, loopback, reply, ...(env.caller ? { caller: env.caller } : {}) })
   if (personal) return personal
   return null
 }

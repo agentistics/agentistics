@@ -1426,7 +1426,10 @@ async function handleRequestInner(req: Request, server: Server<WSData>): Promise
         // SECRETS.4 §2.4: a 'read' grant is bound to THIS session (the session cookie; a local profile
         // with no sign-in has one session) and travels in a header, never a cookie, so it cannot ride
         // along on a forged request.
-        const res = await handleVaultHttp(req, url, { cors: CORS_HEADERS, session: 'local', origins: { allowlist: ALLOWED_ORIGINS, dev: !SERVE_STATIC }, peer: server.requestIP(req)?.address ?? null, verifiedPerson, vaultFallback })
+        const [{ socketCaller }, { identifyCaller: identify }, { processSessionHub: hub }] = await Promise.all([import('./cloud/proxy'), import('./browser/browser-caller-proc'), import('./sessions/session-hub')])
+        const ip = server.requestIP(req)
+        const caller = socketCaller(ip, [PORT, WEB_PORT], () => hub()?.last()?.sessions ?? [], identify)
+        const res = await handleVaultHttp(req, url, { cors: CORS_HEADERS, session: 'local', origins: { allowlist: ALLOWED_ORIGINS, dev: !SERVE_STATIC }, peer: ip?.address ?? null, verifiedPerson, vaultFallback, caller })
         return res ?? new Response('Not found', { status: 404, headers: CORS_HEADERS })
       } catch (err) {
         const safe = safeError(err, { verbose: PROFILE === 'local' })

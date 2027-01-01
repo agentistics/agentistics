@@ -15,11 +15,15 @@ import * as grants from './grants'
 import * as grantRequests from './grant-requests'
 import { vaultAudit, vaultLang } from './service'
 import { informationalSecure } from './request-origin'
+import { cloudLaunched } from '../cloud/launch'
+import { proxyCallerRefusal } from '../cloud/proxy'
+import type { CallerVerdict } from '../browser/browser-caller'
+import { copyField, copyKind, copySentence, copyState, isCopyProvider, sendCopy, type CopyCode, type CopyMachine } from './cloud-copy'
 
 type Reply = (r: { ok: boolean } & Record<string, unknown>, extra?: Record<string, unknown>) => Response
 const PROVE_PER_REQUEST = 3
 
-export interface PersonalHttpCtx { req: Request; path: string; url: URL; session: string; grant: string | null; loopback: boolean; reply: Reply; /** Review H2: the single-use proof from this page's own unlock reply. */ fresh?: string | null }
+export interface PersonalHttpCtx { req: Request; path: string; url: URL; session: string; grant: string | null; loopback: boolean; reply: Reply; /** Review H2: the single-use proof from this page's own unlock reply. */ fresh?: string | null; /** Who the SOCKET says is calling (cloud/proxy.ts `socketCaller`); absent = unidentified. */ caller?: () => CallerVerdict | Promise<CallerVerdict> }
 
 /** Large enough for a 64 KiB value or a `.env` file; still bounded and read as a stream. */
 const BODY_LIMIT = 256 * 1024
@@ -77,6 +81,54 @@ export async function handlePersonalHttp(c: PersonalHttpCtx): Promise<Response |
     gate.requireVaultStepUp(action, { grant, session, loopback, fresh, code: codeOf(b), gestureToken: tokenOf(b), binding })
   const withGrant = (g: gate.GateResult) => (g.ok && g.grant ? { grant: g.grant } : {})
 
+  // RN.6c "copy to my workspace" (cloud-copy.ts). The person, on this computer, and nobody else: not a session,
+  // not an agent's tool, not a page open elsewhere. No socket op or MCP tool reaches it.
+  if (path === '/api/vault/personal/cloud-copy' && cloudLaunched()) {
+    const lang = vaultLang() === 'pt' ? 'pt' : 'en'
+    const copyFail = (code: CopyCode) => reply({ ok: false, code, sentence: copySentence(code, lang) })
+    let verdict: CallerVerdict | null = null
+    try { verdict = (await c.caller?.()) ?? null } catch { /* fail closed below */ }
+    const refused = proxyCallerRefusal(verdict, lang)
+    if (refused || !loopback) {
+      await req.body?.cancel().catch(() => {})
+      return reply(refused ? { ok: false, code: refused.code, sentence: refused.sentence } : fail('local-only', 'This can only be done on this computer itself.', 'Isto só pode ser feito no próprio computador.'))
+    }
+    // Locked (the fallback that seals the credential in the vault) reads as not connected: unlocking comes first.
+    const machine = async (): Promise<CopyMachine | null> => grants.vaultCloud().machine?.().catch(() => null) ?? null
+    if (req.method === 'GET') {
+      const intentId = c.url.searchParams.get('id')
+      const m = await machine()
+      if (intentId === null) return reply({ ok: true, available: m !== null })
+      if (!m) return copyFail('unpaired')
+      const r = await copyState(intentId, m)
+      return r.ok ? reply(r) : copyFail(r.code)
+    }
+    if (req.method !== 'POST') return null
+    const b = await body()
+    const id = typeof b.id === 'string' ? b.id : ''
+    if (!ITEM_ID.test(id) || (b.provider !== undefined && !isCopyProvider(b.provider))) return reply(bad())
+    const meta = await store.latestMeta(id)
+    if (!meta || meta.deletedAt) return reply(storeFail({ ok: false, code: 'not-found' }))
+    const asked = copyKind(meta.kind, isCopyProvider(b.provider) ? b.provider : undefined)
+    if (!asked) return copyFail('invalid_provider')
+    const m = await machine()
+    if (!m) return copyFail('unpaired')
+    // The value leaves this computer, so the reveal's own proof is asked, whatever "always confirm" says. A "use
+    // only" secret goes too (leader, 2027-01-01): the person's own act, into a vault that is also use only.
+    const field = copyField(meta.kind)
+    const g = await gate.requirePersonalReveal({ grant, session, loopback, fresh, code: codeOf(b), gestureToken: tokenOf(b), binding: `${id}:${field}` }, { confirm: true })
+    if (!g.ok) return reply(g)
+    const r = await sendCopy({ name: meta.name, ...asked }, {
+      machine: m,
+      readValue: async () => {
+        const v = await store.revealField(id, field, meta.version)
+        return v.ok ? Buffer.from(v.value, 'utf8') : null
+      },
+    })
+    if (!r.ok) return copyFail(r.code)
+    vaultAudit({ type: 'vault.personal-cloud-copy', name: id })
+    return reply(r)
+  }
   // ── list: metadata only ──
   if (path === '/api/vault/personal' && req.method === 'GET') {
     const g = await step('personal-list', {})
