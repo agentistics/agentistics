@@ -238,6 +238,8 @@ export interface NewSessionModalProps {
     model?: string
     effort?: string
     label?: string
+    /** Files already stored on this machine, carried from the Home box. */
+    attachments?: { name: string; path: string }[]
   }
   /**
    * The exact SUBTASK (or group) this session is being started for, alongside `initialTaskId` — the
@@ -463,7 +465,7 @@ export function NewSessionModal({
    * there is no channel a byte array could travel down — but every one of these CLIs reads a file
    * it is pointed at. The chip says the name; the message carries the path.
    */
-  const [attachments, setAttachments] = useState<{ name: string; path: string }[]>(restored?.attachments ?? [])
+  const [attachments, setAttachments] = useState<{ name: string; path: string }[]>(restored?.attachments ?? initialPreset?.attachments ?? [])
   const [uploading, setUploading] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
 

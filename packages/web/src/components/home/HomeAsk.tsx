@@ -1,16 +1,30 @@
 /**
- * HomeAsk — "what do you need?": the app's composer box, and under it everything the typed text could
- * do, best guess first (`homeOptions`). Enter runs the highlighted row, the arrows move it, a click runs
- * any row. It owns no action: each one is the caller's, and a failure keeps the words in the field.
+ * HomeAsk — "what do you need?": THE SESSION COMPOSER (`SessionChat` with a `front`, never a second
+ * input), and under it everything what is written could do, best guess first (`homeOptions`). Enter runs
+ * the highlighted row, the arrows move it, a click runs any row. It owns no action: each one is the
+ * caller's, and a failure keeps the words, the files and the audio in the field.
  */
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
 import { MessageCircle, Plus, Terminal } from 'lucide-react'
-import { ComposerMicButton, ComposerSendButton, ComposerShell, ComposerToolbar, composerFieldStyle, fitComposerField } from '../chat/ComposerShell'
+import type { ControlSession } from '@agentistics/tui/control/session-fleet'
+import { SessionChat } from '../sessions/SessionChat'
+import type { ChatAct, ChatSource } from '../sessions/chatSource'
+import type { ChatTurn } from '../sessions/ChatBubble'
 import { Pill } from '../Pill'
 import { dialogButtonStyle } from '../../pages/settings/primitives'
-import { appendDictation } from '../../lib/dictation'
-import { useDictation } from '../../lib/useDictation'
 import { homeOptions, type HomeOption, type HomeRow } from '../../lib/homeScreen'
+import type { ComposerFront, ComposerHandle } from '../../lib/composerFront'
+import type { VaultSelection } from '../../lib/vaultChip'
+import { attachmentName, splitMessage } from '../../lib/messageAttachments'
+
+/** What was written in the box, as the composer would have sent it. */
+export interface HomeMessage {
+  /** Attachment paths first, then the words — exactly what a session would receive. */
+  full: string
+  text: string
+  attachments: { name: string; path: string }[]
+  vault?: VaultSelection
+}
 
 export interface HomeAskProps {
   lang: 'pt' | 'en'
@@ -20,8 +34,14 @@ export interface HomeAskProps {
   canStart: boolean
   suggestions: readonly string[]
   /** Runs the choice. Resolves to a sentence when it could not be done, else null. */
-  onRun: (option: HomeOption, text: string) => Promise<string | null>
+  onRun: (option: HomeOption, message: HomeMessage) => Promise<string | null>
+  /** The caller's way to put content back into the box (a dialog that was cancelled). */
+  handle?: MutableRefObject<ComposerHandle | null>
 }
+
+/** The Home box is no session: this is only what the composer needs to know to be writable. */
+const HOME_SESSION = { id: 'home', harness: 'claude', cwd: '', title: '', actionable: true, state: 'idle' } as unknown as ControlSession
+const NO_TURNS: ChatTurn[] = []
 
 const keyOf = (o: HomeOption) => (o.kind === 'open' ? o.id : o.kind)
 
@@ -31,60 +51,64 @@ function describe(o: HomeOption, pt: boolean): { icon: ReactNode; lead: string; 
   return { icon: <Plus size={15} />, lead: pt ? 'Começar uma sessão com este pedido' : 'Start a session with this request', what: pt ? 'Você confere a pasta e o assistente antes' : 'You check the folder and the assistant first' }
 }
 
-export function HomeAsk({ lang, isMobile, rows, canAsk, canStart, suggestions, onRun }: HomeAskProps) {
+export function HomeAsk({ lang, isMobile, rows, canAsk, canStart, suggestions, onRun, handle }: HomeAskProps) {
   const pt = lang === 'pt'
-  const ref = useRef<HTMLTextAreaElement | null>(null)
-  const [text, setText] = useState('')
+  const own = useRef<ComposerHandle | null>(null)
+  const composer = handle ?? own
+  const [field, setField] = useState({ draft: '', attachments: 0, sending: false })
   const [picked, setPicked] = useState(0)
-  const [focused, setFocused] = useState(false)
-  const [busy, setBusy] = useState<string | null>(null)
-  const [problem, setProblem] = useState<string | null>(null)
-  const mic = useDictation(lang, said => { edit(prev => appendDictation(prev, said)) })
-  const edit = (next: string | ((prev: string) => string)) => { setText(next); setPicked(0); setProblem(null) }
-  const options = homeOptions(text, rows, { ask: canAsk, start: canStart })
+  const draft = field.draft
+  // Files or audio with no words still ask something: a new session or Nay, never a title search.
+  const options: HomeOption[] = draft.trim() !== ''
+    ? homeOptions(draft, rows, { ask: canAsk, start: canStart })
+    : field.attachments > 0
+      ? [...(canStart ? [{ kind: 'new' as const }] : []), ...(canAsk ? [{ kind: 'ask' as const }] : [])]
+      : []
   const at = Math.min(picked, Math.max(0, options.length - 1))
-  useLayoutEffect(() => { if (ref.current) fitComposerField(ref.current, 220) }, [text])
+  // What Send means, frozen while a send is on its way (the field is already empty by then).
+  const chosen = useRef<HomeOption | null>(null)
+  if (!field.sending) chosen.current = options[at] ?? null
 
-  const run = async (o: HomeOption | undefined) => {
-    if (!o || busy) return
-    mic.stop()
-    setBusy(keyOf(o)); setProblem(null)
-    const why = await onRun(o, text.trim())
-    setBusy(null)
-    if (why) setProblem(why)
+  const onState = useCallback((next: { draft: string; attachments: number; sending: boolean }) => {
+    setField(prev => {
+      if (prev.draft !== next.draft) setPicked(0)
+      return next
+    })
+  }, [])
+
+  const act: ChatAct = async req => {
+    if (req.action !== 'prompt') return { ok: false, message: '' }
+    const option = chosen.current ?? (canAsk ? { kind: 'ask' as const } : canStart ? { kind: 'new' as const } : null)
+    if (!option) return { ok: false, message: pt ? 'Não há para onde enviar neste acesso.' : 'There is nowhere to send this from this access.' }
+    const full = req.text ?? ''
+    const parts = splitMessage(full)
+    const vault = composer.current?.vault() ?? undefined
+    const why = await onRun(option, {
+      full, text: parts.text,
+      attachments: parts.attachments.map(path => ({ name: attachmentName(path), path })),
+      ...(vault ? { vault } : {}),
+    })
+    return why ? { ok: false, message: why } : { ok: true, message: '' }
+  }
+  const source: ChatSource = { turns: NO_TURNS, working: false, liveText: null, canStop: false, act }
+
+  const front = useMemo<ComposerFront>(() => ({
+    placeholder: pt ? 'Peça, pergunte ou procure uma sessão…' : 'Ask for something, ask a question or find a session…',
+    label: pt ? 'O que você precisa?' : 'What do you need?',
+    onState,
+    onKey: () => false,
+    handle: composer,
+  }), [pt, onState, composer])
+  front.onKey = e => {
+    if (e.nativeEvent.isComposing || options.length < 2 || draft.includes('\n') || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return false
+    e.preventDefault()
+    setPicked((at + (e.key === 'ArrowDown' ? 1 : options.length - 1)) % options.length)
+    return true
   }
 
-  const label = pt ? 'O que você precisa?' : 'What do you need?'
-  const note = problem ?? mic.error
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10, width: '100%', textAlign: 'left' }}>
-      <ComposerShell focused={focused}>
-        <textarea
-          ref={ref} rows={2} value={text} aria-label={label}
-          placeholder={pt ? 'Peça, pergunte ou procure uma sessão…' : 'Ask for something, ask a question or find a session…'}
-          onChange={e => edit(e.target.value)}
-          onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
-          onKeyDown={e => {
-            if (e.nativeEvent.isComposing) return
-            if (options.length > 1 && !text.includes('\n') && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
-              e.preventDefault()
-              setPicked((at + (e.key === 'ArrowDown' ? 1 : options.length - 1)) % options.length)
-            } else if (e.key === 'Enter' && !e.shiftKey && !isMobile) {
-              e.preventDefault()
-              void run(options[at])
-            }
-          }}
-          style={{ ...composerFieldStyle, color: 'var(--text-primary)', fontSize: isMobile ? 16 : 15, minHeight: 60, padding: '10px 8px 6px' }}
-        />
-        <ComposerToolbar>
-          {mic.support.state === 'ready' && (
-            <ComposerMicButton onClick={mic.toggle} disabled={false} listening={mic.listening} size={isMobile ? 44 : 34}
-              label={mic.listening ? (pt ? 'Parar o ditado' : 'Stop dictating') : (pt ? 'Ditar' : 'Dictate')} />
-          )}
-          <span aria-live="polite" style={{ flex: 1, minWidth: 0, fontSize: 12, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{mic.heard}</span>
-          <ComposerSendButton onClick={() => { void run(options[at]) }} disabled={options.length === 0 || busy !== null} sending={busy !== null} active={options.length > 0} label={pt ? 'Enviar' : 'Send'} />
-        </ComposerToolbar>
-      </ComposerShell>
+    <div data-home-ask style={{ display: 'flex', flexDirection: 'column', gap: 10, width: '100%', textAlign: 'left' }}>
+      <SessionChat session={HOME_SESSION} lang={lang} act={act} source={source} front={front} />
 
       {options.length > 0 ? (
         <div data-home-options style={{ display: 'flex', flexDirection: 'column', gap: 2, padding: 6, background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--radius-lg)' }}>
@@ -94,10 +118,11 @@ export function HomeAsk({ lang, isMobile, rows, canAsk, canStart, suggestions, o
             return (
               <button
                 key={keyOf(o)} type="button" data-agx-write={o.kind === 'open' ? undefined : true} data-option={o.kind} aria-current={on || undefined}
-                disabled={busy !== null} onMouseEnter={() => setPicked(i)} onClick={() => { void run(o) }}
+                disabled={field.sending} onMouseEnter={() => setPicked(i)}
+                onClick={() => { setPicked(i); chosen.current = o; composer.current?.send() }}
                 style={{
                   display: 'flex', alignItems: 'center', gap: 10, width: '100%', minHeight: 44, padding: '6px 10px', borderRadius: 8, border: 'none',
-                  background: on ? 'var(--anthropic-orange-dim)' : 'transparent', cursor: busy ? 'default' : 'pointer', textAlign: 'left', fontFamily: 'inherit',
+                  background: on ? 'var(--anthropic-orange-dim)' : 'transparent', cursor: field.sending ? 'default' : 'pointer', textAlign: 'left', fontFamily: 'inherit',
                 }}
               >
                 <span style={{ display: 'flex', flexShrink: 0, color: on ? 'var(--anthropic-orange)' : 'var(--text-tertiary)' }}>{d.icon}</span>
@@ -110,15 +135,14 @@ export function HomeAsk({ lang, isMobile, rows, canAsk, canStart, suggestions, o
             )
           })}
         </div>
-      ) : text.trim() === '' && (
+      ) : draft.trim() === '' && (
         <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 8 }}>
           {suggestions.map(s => (
-            <button key={s} type="button" onClick={() => { edit(s); ref.current?.focus() }}
+            <button key={s} type="button" onClick={() => composer.current?.setDraft(s)}
               style={{ ...dialogButtonStyle('secondary', isMobile), width: 'auto', fontWeight: 500 }}>{s}</button>
           ))}
         </div>
       )}
-      {note && <p role="alert" style={{ margin: 0, fontSize: 12.5, lineHeight: 1.5, color: problem ? 'var(--accent-red)' : 'var(--text-primary)' }}>{note}</p>}
     </div>
   )
 }

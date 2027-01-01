@@ -153,6 +153,7 @@ import { sessionPath } from '../../lib/sessionRoute'
 import { copyText } from '../../lib/clipboard'
 import { SessionPickModal } from './SessionPickModal'
 import { VaultPicker } from '../vault/VaultPicker'
+import { onComposerHandoff, takeComposerHandoff, type ComposerFront } from '../../lib/composerFront'
 import { loadVault } from '../../lib/vaultApi'
 import { grantStep, UNLOCK_FIRST_LINE } from '../../lib/vaultGrantFlow'
 import { ensureVaultOpen } from '../vault/VaultUnlockHost'
@@ -320,6 +321,8 @@ export interface SessionChatProps {
   source?: ChatSource
   /** Focus the existing composer once when a compact overlay opens it. */
   focusComposerOnMount?: boolean
+  /** Draw ONLY the composer, for a screen with no conversation (the Home box) — `composerFront.ts`. */
+  front?: ComposerFront
 }
 
 // How often the conversation is re-read — and for how long it keeps being read after you leave —
@@ -361,7 +364,7 @@ const menuItemStyle = (mobile: boolean) => ({
 
 interface Attachment { name: string; path: string }
 
-export function SessionChat({ session, row, lang, act: actProp, onModel, onArtifacts,onReopened, onOpenTerminal, metrics, source, focusComposerOnMount }: SessionChatProps) {
+export function SessionChat({ session, row, lang, act: actProp, onModel, onArtifacts,onReopened, onOpenTerminal, metrics, source, focusComposerOnMount, front }: SessionChatProps) {
   // Every verb goes through the source when there is one (the native runtime's send/stop/answer).
   const rawAct = source?.act ?? actProp
   const pt = lang === 'pt'
@@ -388,7 +391,7 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
    * threw away its cached turns and the paragraph somebody had typed into it. See `scratchKey`.
    */
   const scratchId = scratchKey(session)
-  const delivery = useComposerDelivery(scratchId, session.id, rawAct, !!source)
+  const delivery = useComposerDelivery(scratchId, session.id, rawAct, !!source, !!front)
   const act = delivery.act
   const heldKey = delivery.pending.map(p => p.request.messageId).join(',')
 
@@ -431,7 +434,7 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
   const [taskSuggestion, setTaskSuggestion] = useState(false)
   useEffect(() => {
     setTaskSuggestion(false)
-    if (!draft.trim() || composerTask.options) return
+    if (front || !draft.trim() || composerTask.options) return
     const controller = new AbortController()
     const timer = setTimeout(() => {
       void fetch('/api/tasks/message-suggestion', { method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -2244,7 +2247,7 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
    * submit takes the highlighted option. Where it cannot be offered it is ABSENT: the field itself
    * is already disabled there, so there is nothing to type a `/` into and no control left inert.
    */
-  const skillPickerOpen = canPrompt && !blocked && !slashDismissed && slashText !== null
+  const skillPickerOpen = !front && canPrompt && !blocked && !slashDismissed && slashText !== null
   /**
    * The `@` picker is open. Same refusals `skillPickerOpen` states for the same reason — a
    * reference typed into a session sitting on a dialog goes into that dialog's own filter, and the
@@ -2778,7 +2781,9 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
     // The `:vault` chip: grant first (the gesture), then the chip becomes references + a briefing. A
     // grant that is refused stops the send and keeps the draft — a message pointing at secrets the
     // session cannot use would only fail later, at the command.
-    if (hasVaultChip(composed)) {
+    // A grant belongs to a session id. The front screen has none yet: the chip goes out as typed and the
+    // session that receives it grants on its own send (`composerFront.ts`).
+    if (!front && hasVaultChip(composed)) {
       if (!vaultSel) { setNotice(pt ? 'Escolha de novo os segredos do chip 🔐 (clique nele).' : 'Choose the 🔐 chip\'s secrets again (click it).'); return false }
       const key = JSON.stringify({ items: vaultSel.items.map(i => i.id).sort(), groups: vaultSel.groups.map(g => g.id).sort(), remote: (vaultSel.remote ?? []).map(r => r.id).sort() })
       const cached = vaultGrantCache?.key === key && vaultGrantCache.expiresAt > Date.now() ? vaultGrantCache : null
@@ -2966,6 +2971,49 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
     return false
   }
 
+  // THE FRONT SCREEN (`composerFront.ts`): it presses Send, writes a suggestion, and reads what is
+  // in the field so it can say what Send would do.
+  const frontAttachments = attached.length + voice.drafts.length
+  if (front) {
+    front.handle.current = {
+      send: () => { void send() },
+      setDraft: text => { editDraft(text); setCaret(text.length); requestAnimationFrame(() => textareaRef.current?.focus()) },
+      restore: (text, files, vault) => {
+        editDraft(d => (d.trim() === '' ? text : `${text}\n${d}`))
+        editAttached(a => [...a, ...files.filter(x => !a.some(y => y.path === x.path))])
+        if (vault) setVaultSel(vault)
+      },
+      focus: () => textareaRef.current?.focus(),
+      vault: () => vaultSel,
+    }
+  }
+  const onFrontState = front?.onState
+  useEffect(() => { onFrontState?.({ draft, attachments: frontAttachments, sending }) }, [draft, frontAttachments, sending, onFrontState])
+
+  // WHAT A FRONT SCREEN HANDED TO THIS SESSION: it lands in the field like anything else written
+  // here, and one the person had already sent goes as soon as the session takes messages.
+  const [sendHanded, setSendHanded] = useState(false)
+  useEffect(() => {
+    if (front) return
+    const take = () => {
+      const handed = takeComposerHandoff(session.id)
+      if (!handed) return
+      if (handed.text !== '') editDraft(d => (d.trim() === '' ? handed.text : `${d}\n${handed.text}`))
+      if (handed.attachments.length > 0) {
+        editAttached(a => [...a, ...handed.attachments.filter(x => !a.some(y => y.path === x.path))])
+      }
+      if (handed.vault) setVaultSel(handed.vault)
+      if (handed.send) setSendHanded(true)
+    }
+    take()
+    return onComposerHandoff(take)
+  }, [front, session.id, editDraft, editAttached])
+  useEffect(() => {
+    if (!sendHanded || !canPrompt || sending) return
+    setSendHanded(false)
+    void send()
+  }, [sendHanded, canPrompt, sending])
+
   // Hooks stay ABOVE the `unavailable` early return: an ended session with no transcript renders that
   // branch, and a hook below it changes the hook count between renders (React #300).
   // ESCAPE, ONE STEP AT A TIME, through the overlay stack: each picker (/ skills, @ tools, # sessions)
@@ -3004,6 +3052,7 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
     )
   }
 
+  // A front screen draws the composer alone: no conversation above it and no session band below.
   return (
     <div
       // `position: 'relative'` is what makes the composer's own `position: absolute` below resolve
@@ -3011,7 +3060,9 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
       // the tree — see the composer's own header for why it is absolute now.
       ref={chatRootRef}
       data-chat-root
-      style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, position: 'relative' }}
+      style={front
+        ? { position: 'relative', width: '100%', textAlign: 'left' }
+        : { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, position: 'relative' }}
       onDragOver={e => {
         if (!canPrompt) return
         if (e.dataTransfer.types.includes('Files') || e.dataTransfer.types.includes(REPO_DRAG_MIME)) {
@@ -3020,8 +3071,8 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
       }}
       onDrop={onDrop}
     >
-      <SessionBrowserOverlay managedId={session.id} lang={lang} model={sessionBrowser} onOpenVault={openVault} title={session.title} />
-      <div
+      {!front && <SessionBrowserOverlay managedId={session.id} lang={lang} model={sessionBrowser} onOpenVault={openVault} title={session.title} />}
+      {!front && <div
         ref={scrollRef}
         onScroll={onScroll}
         style={{
@@ -3195,13 +3246,13 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
           {/* A SOURCE's questions, in the same place (`chatSource.ts`'s `approvals` slot). */}
           {source?.approvals}
         </div>
-      </div>
+      </div>}
 
       {/* PINNED, and on its OWN surface. It never scrolls with the conversation — replying to
           something further up used to mean scroll down, write, scroll back — and it is a shade
           apart from the bubbles, which are `--bg-card` on `--bg-base`: at the same value it read as
           another message rather than as the place you type. */}
-      <div ref={setComposerGroundEl} className="ag-composer-ground" style={{
+      <div ref={setComposerGroundEl} className={front ? undefined : 'ag-composer-ground'} style={front ? { position: 'relative' } : {
         // `absolute`, not `sticky` (owner, 2026-09-27: "a conversa deveria rolar a altura toda do
         // painel, com o composer flutuando por cima") — `sticky` still made this a FLEX SIBLING of
         // the scroller above, so the column handed the scroller `container height − composer
@@ -3736,7 +3787,7 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
                   its own `--bg-base` box with a border, which read as a field floating inside the
                   field that holds it; dropping both leaves it the same colour as its container. */}
               {/* An engine surface asked to sit inline mounts here, directly above the composer. */}
-              <EngineSurfaceInlineSlot sessionId={session.id} slotId={engineSlotId} />
+              {!front && <EngineSurfaceInlineSlot sessionId={session.id} slotId={engineSlotId} />}
               {!showReopen && secretPreview.detected && secretApprovedFor === null ? (
                   <ComposerSecretWarning
                     pt={pt}
@@ -4015,6 +4066,8 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
                         return
                       }
                     }
+                    // A front screen's own keys (choosing among what Send would do), after the pickers.
+                    if (front?.onKey(e)) return
                     // ON A PHONE, ENTER BREAKS THE LINE. Asked for directly, and it is the
                     // convention every messaging app on a touch keyboard follows: the return key is
                     // the only way to write a second line there, because `shift+enter` needs a
@@ -4034,7 +4087,8 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
                   // mid-word costs the sentence.
                   disabled={!typing && (!canPrompt || sending)}
                   rows={1}
-                  placeholder={answeringNow
+                  {...(front ? { 'aria-label': front.label } : {})}
+                  placeholder={front ? front.placeholder : answeringNow
                     ? (pt ? 'Escreva a sua resposta…' : 'Write your own answer…')
                     : canPrompt
                       ? (pt ? 'Escreva para esta sessão…' : 'Write to this session…')
@@ -4123,12 +4177,12 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
                 />
                 )}
 
-                {!answeringNow && (
+                {!front && !answeringNow && (
                   <EngineSurfaceButtons placement="composer" only="inactive" sessionId={session.id} sessionKind={isNayCwd(session.cwd) ? 'nay' : 'session'} slotId={engineSlotId} lang={pt ? 'pt' : 'en'} />
                 )}
-                {!answeringNow && <ComposerTaskButton options={composerTask.options} onChange={composerTask.setOptions} disabled={!canPrompt || sending} pt={pt} />}
+                {!front && !answeringNow && <ComposerTaskButton options={composerTask.options} onChange={composerTask.setOptions} disabled={!canPrompt || sending} pt={pt} />}
                 {/* J.7 — Agentiskills, right of the clipboard. Not while answering a question: it is about the next TURN. */}
-                {!answeringNow && (
+                {!front && !answeringNow && (
                   <AgentiskillsButton lang={lang} count={packChips.length} state={packCatalog.state} disabled={!canPrompt} onOpen={() => setPacksOpen(true)} />
                 )}
                 {packsOpen && (
@@ -4270,7 +4324,7 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
                 {/* THE ONE VOICE CONTROL, right next to Send (prototype r4 "C"). While a dialog is being
                     answered it only puts words in the field (`textOnly`). */}
                 <VoiceButton voice={voice} disabled={!canPrompt || sending} pt={pt} />
-                {!answeringNow && (
+                {!front && !answeringNow && (
                   <EngineSurfaceButtons placement="composer" only="active" sessionId={session.id} sessionKind={isNayCwd(session.cwd) ? 'nay' : 'session'} slotId={engineSlotId} lang={pt ? 'pt' : 'en'} />
                 )}
                 {stopShown ? (
@@ -4514,7 +4568,7 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
                 </div>
                 </ComposerToolbar>
               </ComposerShell>
-              <div className="ag-composer-status" data-composer-status>
+              {!front && <div className="ag-composer-status" data-composer-status>
                   <div className="ag-composer-status-left">
                     {!answeringNow && (currentModelLabel || session.model || menuGroups.length > 0) && (
                       <button
@@ -4601,10 +4655,10 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
                       ><History size={15} /></button>
                     )}
               </div>
-              </div>
+              </div>}
               {taskSendError && <p role="alert" data-composer-task-error style={{ margin: '8px 0 0', fontSize: 12, color: 'var(--accent-red)', lineHeight: 1.5 }}>{taskSendError}</p>}
               {!taskSendError && !updateOffer && (notice ?? source?.notice) && (
-                <p style={{ margin: '8px 0 0', fontSize: 11.5, color: 'var(--text-tertiary)', lineHeight: 1.5 }}>
+                <p {...(front ? { role: 'alert' } : {})} style={{ margin: '8px 0 0', fontSize: front ? 12.5 : 11.5, color: front ? 'var(--accent-red)' : 'var(--text-tertiary)', lineHeight: 1.5 }}>
                   {notice ?? source?.notice}
                 </p>
               )}

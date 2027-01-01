@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Navigate, useNavigate, useOutletContext } from 'react-router-dom'
 import { useIsMobile } from '../hooks/useIsMobile'
 import { format } from 'date-fns'
@@ -52,7 +52,8 @@ import { CenteredLoader } from '../components/CenteredLoader'
 
 import type { CardId } from '../lib/cardOrder'
 import { Pill } from '../components/Pill'
-import { HomeAsk } from '../components/home/HomeAsk'
+import { HomeAsk, type HomeMessage } from '../components/home/HomeAsk'
+import { handComposerOver, type ComposerHandle } from '../lib/composerFront'
 import { HomeEmpty, HomeLayout, HomeLink, HomeToday } from '../components/home/HomeLayout'
 import { SessionLine } from '../components/nav/SessionLine'
 import { ApprovalCard } from '../components/sessions/ApprovalCard'
@@ -592,7 +593,8 @@ function Start() {
   const navigate = useNavigate()
   const { fleet, loading, unsupported, stale, act } = useFleet(lang)
   const byId = useFleetIndex(fleet.sessions)
-  const [draft, setDraft] = useState<string | null>(null)
+  const [draft, setDraft] = useState<HomeMessage | null>(null)
+  const composer = useRef<ComposerHandle | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30_000); return () => clearInterval(t) }, [])
@@ -628,22 +630,32 @@ function Start() {
     nudgeFleet()
     navigate(sessionPath(id), { state: { creating: started } })
   }
-  const askNay = async (prompt: string): Promise<string | null> => {
+  const askNay = async (prompt: string, after?: (id: string) => void): Promise<string | null> => {
     try {
       const res = await fetch(`/api/fleet/nay?lang=${lang}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt }),
       })
       const out = await res.json().catch(() => null) as { ok?: boolean; message?: string; id?: string; launch?: { harness?: string } } | null
-      if (out?.ok && out.id) { arrive(out.id, { label: 'Nay', ...(out.launch?.harness ? { harness: out.launch.harness } : {}) }); return null }
+      if (out?.ok && out.id) {
+        after?.(out.id)
+        arrive(out.id, { label: 'Nay', ...(out.launch?.harness ? { harness: out.launch.harness } : {}) })
+        return null
+      }
       if (out?.message === 'chat_disabled') return pt ? 'A conversa com a Nay está desligada em Ajustes → Chat.' : 'Talking to Nay is turned off in Settings → Chat.'
       return out?.message || (pt ? 'Não foi possível falar com a Nay agora.' : 'Could not reach Nay right now.')
     } catch {
       return pt ? 'Não foi possível falar com o servidor.' : 'Could not reach the server.'
     }
   }
-  const run = async (o: HomeOption, text: string): Promise<string | null> => {
-    if (o.kind === 'ask') return askNay(text)
-    if (o.kind === 'new') { setDraft(text); return null }
+  // A `:vault` chip needs the session it is granted to: the message goes into that session's own
+  // composer, which asks for the grant and sends it (`composerFront.ts`).
+  const handOver = (id: string, m: HomeMessage, send: boolean) =>
+    handComposerOver(id, { text: m.text, attachments: m.attachments, ...(m.vault ? { vault: m.vault } : {}), send })
+  const run = async (o: HomeOption, m: HomeMessage): Promise<string | null> => {
+    if (o.kind === 'ask') return m.vault ? askNay('', id => handOver(id, m, true)) : askNay(m.full)
+    if (o.kind === 'new') { setDraft(m); return null }
+    // Opening a session: the words were a search, but files and secrets picked here go with the person.
+    if (m.attachments.length > 0 || m.vault) handOver(o.id, m, false)
     openRow(o.id)
     return null
   }
@@ -676,7 +688,7 @@ function Start() {
         isMobile={isMobile}
         title={`${greeting(new Date(now).getHours(), pt)}. ${pt ? 'O que você precisa?' : 'What do you need?'}`}
         sentence={stale && !unsupported ? `${sentence} ${stale}` : sentence}
-        ask={<HomeAsk lang={lang} isMobile={isMobile} rows={fleet.rows} canAsk={capabilities?.localChat !== false} canStart={capabilities?.localShell !== false && !unsupported} suggestions={SUGGESTIONS[lang]} onRun={run} />}
+        ask={<HomeAsk lang={lang} isMobile={isMobile} rows={fleet.rows} canAsk={capabilities?.localChat !== false} canStart={capabilities?.localShell !== false && !unsupported} suggestions={SUGGESTIONS[lang]} onRun={run} handle={composer} />}
         needYou={
           <Section title={<>{pt ? 'Precisa de você' : 'Needs you'} {count(waiting.length, true)}</>} action={waiting.length > NEED_YOU_MAX ? link(all, '/sessions') : undefined}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -715,8 +727,9 @@ function Start() {
         }
       />
       {draft !== null && (
-        <NewSessionModal lang={lang} initialPreset={{ prompt: draft }} onClose={() => setDraft(null)}
-          onStarted={(id, started) => { setDraft(null); if (id) arrive(id, started ?? {}) }} />
+        <NewSessionModal lang={lang} initialPreset={draft.vault ? {} : { prompt: draft.text, attachments: draft.attachments }}
+          onClose={() => { composer.current?.restore(draft.text, draft.attachments, draft.vault); setDraft(null) }}
+          onStarted={(id, started) => { setDraft(null); if (!id) return; if (draft.vault) handOver(id, draft, true); arrive(id, started ?? {}) }} />
       )}
     </>
   )

@@ -4,11 +4,14 @@ import { composerOutbox, shouldAutoRetry, type KeptPrompt, type OutgoingPrompt }
 import { composerStorageFailed, onComposerStorageFailure } from '../lib/composerPersistence'
 
 /** Recovery lives outside the component; an interrupted request cannot take the only copy with it. */
-export function useComposerDelivery(conversation: string, sessionId: string, raw: ChatAct, native: boolean) {
+export function useComposerDelivery(conversation: string, sessionId: string, raw: ChatAct, native: boolean, direct = false) {
+  // `direct` (the Home composer, `composerFront.ts`): there is no session to recover into, so nothing
+  // is kept in the outbox — a refusal just puts the words back in the field.
   const [, changed] = useState(0)
   const current = useRef(raw); current.current = raw
   const [storageError, setStorageError] = useState(composerStorageFailed)
   const prepare = useCallback((req: Omit<OutgoingPrompt, 'messageId'> & { messageId?: string }) => {
+    if (direct) return { ...req, messageId: req.messageId ?? 'direct' } as OutgoingPrompt
     try {
       // A refused message the person restored into the field is replaced by this one: the server drops its record too.
       const replaced = req.confirm ? composerOutbox.list().find(p => p.state === 'blocked' && p.request.messageId !== req.messageId
@@ -18,15 +21,16 @@ export function useComposerDelivery(conversation: string, sessionId: string, raw
       return prepared
     }
     catch { setStorageError(true); return null }
-  }, [conversation, native])
+  }, [conversation, native, direct])
   const act = useCallback<ChatAct>(async req => {
-    if (req.action !== 'prompt' || req.handoff || req.packAnswer) return current.current(req)
+    if (direct || req.action !== 'prompt' || req.handoff || req.packAnswer) return current.current(req)
     const ready = prepare({ ...req, action: 'prompt', text: req.text ?? '' })
     if (!ready) return { ok: false, message: 'Browser storage is unavailable. Keep this draft open.' }
     const held = composerOutbox.list().find(p => p.request.messageId === ready.messageId)!
     return composerOutbox.send(held, r => current.current(r))
-  }, [prepare])
+  }, [prepare, direct])
   useEffect(() => {
+    if (direct) return
     const update = () => changed(n => n + 1)
     const unsubscribe = composerOutbox.subscribe(update)
     const offFailure = onComposerStorageFailure(() => setStorageError(true))
@@ -49,7 +53,7 @@ export function useComposerDelivery(conversation: string, sessionId: string, raw
     window.addEventListener('online', retry)
     window.addEventListener('storage', update)
     return () => { unsubscribe(); offFailure(); clearInterval(timer); window.removeEventListener('online', retry); window.removeEventListener('storage', update) }
-  }, [conversation, sessionId])
+  }, [conversation, sessionId, direct])
   const resend = async (p: KeptPrompt) => {
     if (p.request.id !== sessionId) {
       // The person reopened the conversation and explicitly chose to send into its new row.
