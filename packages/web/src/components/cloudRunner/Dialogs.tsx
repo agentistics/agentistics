@@ -142,6 +142,7 @@ export function SendToCloudDialog({ lang, view, onClose, onSend, onRetry, onOpen
                 </>}
               </div>],
             ]} />
+            <p data-not-scanned style={{ margin: 0, fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.55 }}>{crt('sendNotScanned', lang)}</p>
             {facts.conversationSecrets > 0 && <Note tone="warn" icon={<AlertTriangle size={15} />}>{crt('sendTalkSecrets', lang, { count: facts.conversationSecrets })}</Note>}
           </>}
           {view.at === 'ready' && <p style={{ margin: 0, fontSize: 13, lineHeight: 1.55 }}>{crt('sendNext', lang)}</p>}

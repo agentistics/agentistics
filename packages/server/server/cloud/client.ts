@@ -296,6 +296,8 @@ export class MachineClient {
     void clone.body?.cancel().catch(() => {})
     if (answer.error !== 'invalid_token') return res
     this.access = null
+    // A streamed body was spent by the first attempt: the caller makes another one, and that call renews the token.
+    if (init.body instanceof ReadableStream) return res
     return attempt()
   }
 

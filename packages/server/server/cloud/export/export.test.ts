@@ -254,6 +254,13 @@ describe('a secret stops it before anything is asked of the Cloud', () => {
       writeFileSync(join(w.repo, 'gone.ts'), SECRET); await git(w.repo, 'add', '.'); await git(w.repo, 'commit', '-qm', 'a')
       await git(w.repo, 'rm', '-q', 'gone.ts'); await git(w.repo, 'commit', '-qm', 'b')
     }],
+    // In the patch a binary file is packed and encoded: only reading it from the disk shows what it holds.
+    ['in a binary file git follows', 'data.bin', async w => {
+      const bin = (s: string) => Buffer.concat([Buffer.from([0, 1, 2, 0]), Buffer.from(s), Buffer.from([0])])
+      writeFileSync(join(w.repo, 'data.bin'), bin('v1')); await git(w.repo, 'add', '.'); await git(w.repo, 'commit', '-qm', 'bin'); await git(w.repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+      writeFileSync(join(w.repo, 'data.bin'), bin(SECRET))
+    }],
+    ['a .env in a commit not on GitHub, whatever it holds', '.env', async w => { writeFileSync(join(w.repo, '.env'), 'A=1\n'); await git(w.repo, 'add', '-f', '.env'); await git(w.repo, 'commit', '-qm', 'env') }],
     ['a .env git follows', '.env', async w => { writeFileSync(join(w.repo, '.env'), 'A=1\n'); await git(w.repo, 'add', '-f', '.env') }],
   ]
   for (const [name, file, plant] of places) test(name, async () => {
@@ -287,6 +294,8 @@ describe('a secret stops it before anything is asked of the Cloud', () => {
 })
 
 describe('refused before the request', () => {
+  /** A folder of somebody else, shaped like a conversation's. */
+  const outside = () => { const d = tmp('outside'); mkdirSync(join(d, 'subagents')); writeFileSync(join(d, 'subagents', 'stolen.jsonl'), '{"text":"OUTSIDE"}\n'); return d }
   const cases: [string, string, (w: World) => void | Promise<void>][] = [
     ...['working', 'approval', 'starting', 'something-new'].map((s): [string, string, (w: World) => void] => [`state ${s}`, 'working', w => { w.row.current!.state = s }]),
     ['something it started still runs', 'working', w => { w.row.current!.background = true }],
@@ -295,6 +304,15 @@ describe('refused before the request', () => {
     ['opened outside', 'not_hosted', w => { w.row.current!.state = 'unknown' }],
     ['gone', 'no_session', w => { w.row.current = null }],
     ['no transcript', 'no_conversation', w => { w.row.current!.transcript = null }],
+    ['the conversation’s folder is a link', 'linked_conversation', w => { const out = outside(); rmSync(join(w.talks, CONV), { recursive: true }); symlinkSync(out, join(w.talks, CONV)) }],
+    ['the helpers’ folder is a link', 'linked_conversation', w => { const out = outside(); rmSync(join(w.talks, CONV, 'subagents'), { recursive: true }); symlinkSync(join(out, 'subagents'), join(w.talks, CONV, 'subagents')) }],
+    ['one helper is a link', 'linked_conversation', w => { symlinkSync(join(outside(), 'subagents', 'stolen.jsonl'), join(w.talks, CONV, 'subagents', 'agent-2.jsonl')) }],
+    ['the transcript is a link', 'linked_conversation', w => { const f = join(w.talks, `${CONV}.jsonl`); rmSync(f); symlinkSync(join(outside(), 'subagents', 'stolen.jsonl'), f) }],
+    ['a commit made while it was read', 'keeps_changing', w => {
+      const run = w.deps.exec
+      w.deps.exec = async (argv, o) => { if (argv.includes('--others')) await git(w.repo, 'commit', '-q', '--allow-empty', '-m', 'meanwhile'); return run(argv, o) }
+      w.exports = createExports(w.deps)
+    }],
     ['not on GitHub', 'not_github', w => git(w.repo, 'remote', 'set-url', 'origin', 'https://gitlab.com/acme/api.git').then(() => {})],
     ['not a repository', 'no_repo', w => { w.row.current!.cwd = w.talks }],
     ['nothing of it on GitHub', 'no_base', w => git(w.repo, 'remote', 'remove', 'origin').then(() => git(w.repo, 'remote', 'add', 'origin', 'https://github.com/acme/api')).then(() => {})],
@@ -320,6 +338,8 @@ describe('the session goes on here until the Cloud has it', () => {
     for (const [status, code] of [[409, 'refused'], [410, 'canceled'], [401, 'access_lost']] as const) {
       const w = await world(); acceptAt(w, 1); w.cloud.status.committed = status
       expect(await send(w)).toMatchObject({ state: 'failed', code }); expect(w.closed).toEqual([]); expect(w.ledger.size).toBe(0)
+      // A refusal is an answer: it is not asked again.
+      expect(w.seen.filter(s => s.at.endsWith('/committed'))).toHaveLength(1)
     }
   })
   test('silence on `committed` keeps the record, and the next look settles it with the same words', async () => {
@@ -364,6 +384,29 @@ describe('the session goes on here until the Cloud has it', () => {
       expect(await send(w)).toMatchObject({ state: 'failed', code: 'access_lost' })
       const n = w.seen.length; await new Promise(r => setTimeout(r, 20)); expect(w.seen.length).toBe(n); expect(n).toBeLessThan(8); expect(w.closed).toEqual([])
     }
+  })
+  /** `invalid_token` on the first `times` uploads; counts the tokens asked and the readings made. */
+  async function expired(times: number) {
+    const w = await world(); acceptAt(w, 1); let tokens = 0; let puts = 0
+    const cloud = w.deps.fetch!
+    w.deps.fetch = async req => {
+      const p = new URL(req.url).pathname
+      if (p === PATHS.token) tokens++
+      if (p.endsWith('/checkpoint') && ++puts <= times) { await req.arrayBuffer(); return Response.json({ error: 'invalid_token' }, { status: 401 }) }
+      return cloud(req)
+    }
+    w.exports = createExports(w.deps)
+    const job = await send(w)
+    return { w, job, tokens, puts, readings: w.ran.filter(a => a.includes('--others')).length }
+  }
+  test('the token expired on the upload: renewed once, sealed again from the same reading', async () => {
+    const r = await expired(1)
+    expect(r.job.state).toBe('done'); expect(r).toMatchObject({ tokens: 2, puts: 2, readings: 2 }) // one reading to check, one to send
+    expect((await opened(r.w)).files[`harness/${CONV}.jsonl`]).toContain('mine')
+  })
+  test('refused again right after a good renewal: access lost, no third try', async () => {
+    const r = await expired(9)
+    expect(r.job).toMatchObject({ state: 'failed', code: 'access_lost' }); expect(r).toMatchObject({ tokens: 2, puts: 2, readings: 2 }); expect(r.w.closed).toEqual([])
   })
   test('without the consent there is no key, and without the key no upload', async () => {
     const w = await world(); acceptAt(w, 1); w.cloud.status.key = 403

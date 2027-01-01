@@ -9,7 +9,7 @@ import { normalizeGitRemote } from '@agentistics/core'
 
 export type ExportCode =
   | 'not_connected' | 'access_lost' | 'cooling' | 'busy' | 'unavailable' | 'refused' | 'unreachable' | 'canceled'
-  | 'no_session' | 'not_hosted' | 'working' | 'other_assistant' | 'no_conversation'
+  | 'no_session' | 'not_hosted' | 'working' | 'other_assistant' | 'no_conversation' | 'linked_conversation'
   | 'no_repo' | 'not_github' | 'no_base' | 'repo_conflict' | 'repo_failed' | 'too_large' | 'secret' | 'keeps_changing'
 
 export class ExportError extends Error {
@@ -32,11 +32,12 @@ const TEXT: Record<ExportCode, { pt: string; en: string }> = {
   working: { pt: 'A sessão está trabalhando ou esperando uma resposta sua. Mande quando ela terminar.', en: 'The session is working or waiting for an answer from you. Send it when it finishes.' },
   other_assistant: { pt: 'Por enquanto só sessões do Claude Code podem ir para a Nuvem.', en: 'For now only Claude Code sessions can go to the Cloud.' },
   no_conversation: { pt: 'A conversa dessa sessão ainda não foi gravada neste computador.', en: 'The conversation of that session is not saved on this computer yet.' },
+  linked_conversation: { pt: 'A pasta da conversa tem um atalho para outro lugar do computador. Por segurança, ela não pode ser enviada assim.', en: 'The folder of the conversation has a link to another place on the computer. For safety, it cannot be sent like this.' },
   no_repo: { pt: 'A pasta da sessão não é um repositório git.', en: 'The folder of the session is not a git repository.' },
   not_github: { pt: 'O repositório da sessão não está no GitHub.', en: 'The repository of the session is not on GitHub.' },
   no_base: { pt: 'Nenhum commit desta pasta está no GitHub ainda. Envie o branch ao GitHub e tente de novo.', en: 'No commit of this folder is on GitHub yet. Push the branch to GitHub and try again.' },
   repo_conflict: { pt: 'Há um conflito de merge aberto nesta pasta. Resolva antes de mandar.', en: 'There is an open merge conflict in this folder. Resolve it before sending.' },
-  repo_failed: { pt: 'O git não conseguiu ler as mudanças desta pasta. Nada foi enviado.', en: 'Git could not read the changes of this folder. Nothing was sent.' },
+  repo_failed: { pt: 'O git não conseguiu ler as mudanças desta pasta. Nada da sessão foi enviado.', en: 'Git could not read the changes of this folder. Nothing of the session was sent.' },
   too_large: { pt: 'A sessão passa do tamanho máximo que pode ser enviado (512 MB).', en: 'The session is over the largest size that can be sent (512 MB).' },
   secret: { pt: 'Parece haver um segredo em: {files}. Tire-o dos arquivos e dos commits que ainda não estão no GitHub e tente de novo.', en: 'There seems to be a secret in: {files}. Take it out of the files and of the commits that are not on GitHub yet, and try again.' },
   keeps_changing: { pt: 'A sessão continuou mudando durante o envio. Ela continua aqui. Tente de novo quando ela parar.', en: 'The session kept changing while it was being sent. It stays here. Try again when it stops.' },
