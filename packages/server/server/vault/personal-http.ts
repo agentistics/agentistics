@@ -19,7 +19,7 @@ import { cloudLaunched } from '../cloud/launch'
 import { proxyCallerRefusal } from '../cloud/proxy'
 import type { CallerVerdict } from '../browser/browser-caller'
 import { INTENT_UUID } from '../cloud/run-intent'
-import { copyField, copyKind, copySentence, copyState, isCopyProvider, sendCopy, type CopyCode, type CopyMachine } from './cloud-copy'
+import { copyField, copyKind, copySentence, copyState, isCopyProvider, personalOwn, refusalIsNew, sendCopy, type CopyCode, type CopyMachine } from './cloud-copy'
 
 type Reply = (r: { ok: boolean } & Record<string, unknown>, extra?: Record<string, unknown>) => Response
 const PROVE_PER_REQUEST = 3
@@ -86,11 +86,15 @@ export async function handlePersonalHttp(c: PersonalHttpCtx): Promise<Response |
   // not an agent's tool, not a page open elsewhere. No socket op or MCP tool reaches it.
   if (path === '/api/vault/personal/cloud-copy' && cloudLaunched()) {
     const lang = vaultLang() === 'pt' ? 'pt' : 'en'
-    // The local audit keeps refusals and cancels too: ids and fixed codes, never a name or a value.
-    const refusedCopy = (code: string, name?: string) => vaultAudit({ type: 'vault.personal-cloud-copy-refused', purpose: code, ...(name ? { name } : {}) })
-    const copyFail = (code: CopyCode, name?: string) => { refusedCopy(code, name); return reply({ ok: false, code, sentence: copySentence(code, lang) }) }
     let verdict: CallerVerdict | null = null
     try { verdict = (await c.caller?.()) ?? null } catch { /* fail closed below */ }
+    // Never by pid: a loop of new processes is still one caller.
+    const who = !verdict ? 'none' : verdict.kind === 'session' ? `session:${verdict.managedId ?? ''}` : verdict.kind === 'unknown' ? `unknown:${verdict.reason}` : `person:${verdict.via}`
+    // The local audit keeps refusals and cancels too: ids and fixed codes, never a name or a value.
+    const refusedCopy = (code: string, name?: string) => {
+      if (refusalIsNew(code, who)) vaultAudit({ type: 'vault.personal-cloud-copy-refused', purpose: code, ...(name ? { name } : {}) })
+    }
+    const copyFail = (code: CopyCode, name?: string) => { refusedCopy(code, name); return reply({ ok: false, code, sentence: copySentence(code, lang) }) }
     const refused = proxyCallerRefusal(verdict, lang)
     if (refused || !loopback) {
       await req.body?.cancel().catch(() => {})
@@ -102,7 +106,8 @@ export async function handlePersonalHttp(c: PersonalHttpCtx): Promise<Response |
     if (req.method === 'GET') {
       const intentId = c.url.searchParams.get('id')
       const m = await machine()
-      if (intentId === null) return reply({ ok: true, available: m !== null })
+      // `personalOwn: false` is the only answer that withdraws the offer (absent = the Cloud does not say).
+      if (intentId === null) return reply({ ok: true, available: m !== null && (await personalOwn(m)) !== false })
       // Only a well-formed id is ever written to the audit.
       const name = INTENT_UUID.test(intentId) ? intentId : undefined
       if (!m) return copyFail('unpaired', name)
@@ -123,7 +128,9 @@ export async function handlePersonalHttp(c: PersonalHttpCtx): Promise<Response |
     const m = await machine()
     if (!m) return copyFail('unpaired', id)
     // The value leaves this computer: the copy's OWN proof (gate.requirePersonalCopy), for every secret. A "use only"
-    // one goes too (leader, 2027-01-01): the person's own act, into a vault that is also use only.
+    // one goes too (leader, 2027-01-01): the person's own act, into a vault whose keys are used and never read back.
+    // Its limit (Cloud rn6c-copy-intent.md §5.1): any member with `vault.use` in that workspace, not only who copied
+    // the key, can grant it to a computer of their own and open it there.
     const g = await gate.requirePersonalCopy({ session, loopback })
     if (!g.ok) { refusedCopy(g.code, id); return reply(g) }
     const r = await sendCopy({ name: meta.name, ...asked }, {

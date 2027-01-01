@@ -84,7 +84,7 @@ describe('before anything leaves', () => {
   test('a use-only key adds the sentence about staying use only; an ordinary one does not', async () => {
     fakeFetch(started)
     await dialog(meta({ useOnly: true }))
-    expect(text()).toContain('Esta chave é só uso: na Cloud ela continua só uso, ninguém vê o valor, e a Cloud o usa quando uma sessão autorizada pedir.')
+    expect(text()).toContain('Esta chave é só uso: na Cloud ela continua só uso e o produto nunca mostra o valor. Quem pode usá-la nesse workspace, até um convidado, consegue liberá-la para um computador próprio e extraí-la lá.')
     for (const u of unmounts.splice(0)) await u()
     await dialog(meta())
     expect(text()).not.toContain('Esta chave é só uso')

@@ -32,6 +32,7 @@ const ALLOWED: Record<string, Record<string, string>> = {
   'vault/src/protectors/memory.ts': { store: 'the TEST-ONLY in-memory protector; the host never offers it outside `bun test`' },
   'vault/src/protectors/presence.ts': { _gestureListener: 'the service\'s progress callback; it receives no argument, so no key material can pass through it' },
   'server/server/vault/engine-secrets.ts': { ENGINE_CODES: 'refusal codes', VAULT_ACTIONS: 'audit action names' },
+  'server/server/vault/cloud-copy.ts': { refusedAt: 'fixed refusal code + caller kind → when its audit line was last written; no value, name or key' },
   'server/server/vault/ops.ts': { _gate: 'the step-up gate function (S4.7)', HUMAN_OPS: 'op names that count as human activity', GH_HEADERS_IN: 'header names', GH_METHODS: 'HTTP methods', _installed: 'a flag' },
   'server/server/vault/service.ts': {
     _lockHooks: 'callbacks run on lock (they DROP key material, they hold none)',

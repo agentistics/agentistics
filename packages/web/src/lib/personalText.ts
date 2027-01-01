@@ -184,7 +184,7 @@ export const PERSONAL_TEXT = {
   useOnlySealed: { en: 'Use only — nobody can see or copy this value. You can replace it.', pt: 'Só uso — ninguém pode ver ou copiar este valor. Você pode substituí-lo.' },
   copyCloud: { en: 'Copy to my workspace', pt: 'Copiar para o workspace pessoal' },
   copyCloudDisclosure: { en: 'The Cloud decrypts it when an authorized session uses it.', pt: `${VAULT_COPY.disclosure.charAt(0).toUpperCase()}${VAULT_COPY.disclosure.slice(1)}.` },
-  copyCloudUseOnly: { en: 'This key is use only: in the Cloud it stays use only, nobody sees the value, and the Cloud uses it when an authorized session asks.', pt: 'Esta chave é só uso: na Cloud ela continua só uso, ninguém vê o valor, e a Cloud o usa quando uma sessão autorizada pedir.' },
+  copyCloudUseOnly: { en: 'This key is use only: in the Cloud it stays use only and the product never shows its value. Anyone who may use it in that workspace, a guest included, can release it to a computer of their own and take it out there.', pt: 'Esta chave é só uso: na Cloud ela continua só uso e o produto nunca mostra o valor. Quem pode usá-la nesse workspace, até um convidado, consegue liberá-la para um computador próprio e extraí-la lá.' },
   copyCloudLogin: { en: 'Only the password is copied; the user name stays here.', pt: 'Só a senha é copiada; o usuário fica aqui.' },
   copyCloudKeeps: { en: 'It is a copy: the secret stays here. Your notes are not sent.', pt: 'É uma cópia: o segredo continua aqui. As suas anotações não são enviadas.' },
   copyCloudAs: { en: 'Copy as', pt: 'Copiar como' },

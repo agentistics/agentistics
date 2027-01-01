@@ -114,7 +114,31 @@ const deadline = (exp: unknown, now: number): number => {
   return Number.isFinite(at) && at <= now + VAULT_COPY.ttlS * 1000 + CLOCK_SKEW_MS ? at : NaN
 }
 
-export type CopyStarted = { ok: true; intentId: string; exp: string; link: string } | Fail
+/**
+ * (1.36) Is the paired workspace the person's own personal one? `undefined`: the Cloud did not say, or could not
+ * be asked. It means "does not know", never false: the copy stays offered and the Cloud answers.
+ */
+export async function personalOwn(m: CopyMachine): Promise<boolean | undefined> {
+  const res = await call(m, PATHS.machine)
+  if (isFail(res)) return undefined
+  if (res.status !== 200) { await res.body?.cancel().catch(() => {}); return undefined }
+  const body = (await readCappedJson(res, REPLY_MAX).catch(() => null)) as { personalOwn?: unknown } | null
+  return typeof body?.personalOwn === 'boolean' ? body.personalOwn : undefined
+}
+
+const REFUSAL_EVERY_MS = 60_000
+const refusedAt = new Map<string, number>()
+/** One refusal line in the audit per code and caller per minute: a caller in a loop must not fill the log. */
+export function refusalIsNew(code: string, caller: string, now: number = Date.now()): boolean {
+  for (const [key, at] of refusedAt) if (now - at >= REFUSAL_EVERY_MS) refusedAt.delete(key)
+  const key = `${code}\0${caller}`
+  if (refusedAt.has(key)) return false
+  refusedAt.set(key, now)
+  return true
+}
+export const __resetCopyRefusalsForTests = (): void => { refusedAt.clear() }
+
+export type CopyStarted ={ ok: true; intentId: string; exp: string; link: string } | Fail
 
 /**
  * `readValue` gives the value in a buffer of its own; this function zeroes it whatever happens next.

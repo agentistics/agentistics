@@ -18,7 +18,7 @@ import { __resetPersonalForTests, listItems } from './personal'
 import { handleVaultHttp } from './http'
 import { setCloudLaunchedForTests } from '../cloud/launch'
 import type { CallerVerdict } from '../browser/browser-caller'
-import { copyAad, copyKind, copyField, sealCopy, sendCopy, copyState, type CopyMachine } from './cloud-copy'
+import { __resetCopyRefusalsForTests, copyAad, copyKind, copyField, refusalIsNew, sealCopy, sendCopy, copyState, type CopyMachine } from './cloud-copy'
 import vector from '../../../contract/fixtures/v1/vault-copy.json'
 
 const recipient = createPrivateKey({ key: Buffer.from(vector.recipient.privateKey, 'base64'), format: 'der', type: 'pkcs8' })
@@ -56,7 +56,7 @@ describe('the contract vector', () => {
 interface Call { path: string; method: string; body: any }
 type Answer = { status: number; body?: unknown } | Error
 /** A machine paired with workspace `ws-example`, answering from the vector; `over` replaces one answer. */
-function machine(over: { post?: Answer; put?: Answer; get?: Answer; created?: Record<string, unknown>; exp?: string } = {}) {
+function machine(over: { post?: Answer; put?: Answer; get?: Answer; self?: Answer; created?: Record<string, unknown>; exp?: string } = {}) {
   const exp = over.exp ?? vector.created.exp
   const calls: Call[] = []
   const answer = (a: Answer | undefined, fallback: () => Response) => {
@@ -71,6 +71,7 @@ function machine(over: { post?: Answer; put?: Answer; get?: Answer; created?: Re
       calls.push({ path, method, body })
       if (method === 'POST') return answer(over.post, () => Response.json({ ...vector.created, intentId: body.intentId, exp, ...over.created }, { status: 201 }))
       if (method === 'PUT') return answer(over.put, () => Response.json({ ...vector.sent, exp }))
+      if (path === PATHS.machine) return answer(over.self, () => Response.json({ id: 'machine-example' }))
       return answer(over.get, () => Response.json({ ...vector.states[2], exp }))
     },
   }
@@ -254,6 +255,7 @@ describe('POST /api/vault/personal/cloud-copy', () => {
     T += 30_000
     gestures = 0
     setCloudLaunchedForTests(true)
+    __resetCopyRefusalsForTests()
     pair()
   })
   afterEach(() => { setCloudLaunchedForTests(null); __setVaultCloudForTests(null) })
@@ -456,6 +458,39 @@ describe('POST /api/vault/personal/cloud-copy', () => {
     const r = await http('POST', ROUTE, { id })
     expect(r.json.code).toBe('own_personal_workspace_required')
     expect(r.json.sentence).toContain('another person')
+  })
+
+  // 1.36 `personalOwn`: only a plain false withdraws the offer.
+  for (const [said, self, offered] of [
+    ['true', { status: 200, body: { personalOwn: true } }, true],
+    ['false', { status: 200, body: { personalOwn: false } }, false],
+    ['absent', { status: 200, body: {} }, true],
+    ['not answered', new Error('down'), true],
+    ['refused', { status: 503, body: {} }, true],
+  ] as [string, Answer, boolean][]) {
+    test(`personalOwn ${said}: the copy is ${offered ? 'offered' : 'not offered'}`, async () => {
+      pair({ self })
+      expect((await http('GET', ROUTE)).json).toMatchObject({ ok: true, available: offered })
+      expect(cloud.calls.map(c => c.path)).toEqual([PATHS.machine])
+    })
+  }
+
+  test('a 403 cloud_runner shows its sentence even where personalOwn was true', async () => {
+    const id = await create(key)
+    pair({ self: { status: 200, body: { personalOwn: true } }, post: { status: 403, body: { error: 'cloud_runner' } } })
+    expect((await http('GET', ROUTE)).json.available).toBe(true)
+    expect((await http('POST', ROUTE, { id })).json).toMatchObject({ ok: false, code: 'cloud_runner', sentence: 'A Cloud execution cannot copy keys.' })
+  })
+
+  test('a caller in a loop leaves one refusal line per code and caller each minute', async () => {
+    const session = (pid: number, managedId: string) => ({ caller: { kind: 'session', pid, managedId } as CallerVerdict })
+    for (let i = 0; i < 20; i++) await http('GET', ROUTE, undefined, session(100 + i, 's-1'))
+    await http('GET', ROUTE, undefined, session(7, 's-2'))
+    expect(copyEvents().map(e => e.purpose)).toEqual(['session_cannot_write', 'session_cannot_write'])
+    expect(refusalIsNew('x', 'y', 0)).toBe(true)
+    expect(refusalIsNew('x', 'y', 59_999)).toBe(false)
+    expect(refusalIsNew('x', 'z', 59_999)).toBe(true)
+    expect(refusalIsNew('x', 'y', 60_000)).toBe(true)
   })
 
   test('a provider on a non-key, an unknown id and a trashed secret are refused', async () => {
