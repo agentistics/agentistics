@@ -1,7 +1,7 @@
 import { describe, expect, test, spyOn } from 'bun:test'
 import * as crypto from 'node:crypto'
 import { createDecipheriv, webcrypto } from 'node:crypto'
-import { encryptRunProjectForTest, initiateCloudRunIntent, initiateRunIntent, makeCloudRunIntent, validCloudRunIntentBody, isRunIntentLink, makeRunIntent, resolveRunMachine, validRunIntentBody, type RunIntentBody } from './run-intent'
+import { encryptRunProjectForTest, initiateCloudRunIntent, initiateRunIntent, makeCloudRunIntent, validCloudRunIntentBody, CLOUD_INTENT_HARNESSES, isRunIntentLink, makeRunIntent, resolveRunMachine, validRunIntentBody, type RunIntentBody } from './run-intent'
 import { browserCandidates, encodePowerShellOpen } from './login-env'
 
 const machines = [{ id: 'm-local', name: 'local', thisMachine: true }, { id: 'm-1', name: 'laptop' }, { id: 'm-2', name: 'laptop-work' }, { id: 'm-3', name: 'desktop' }] as const
@@ -176,6 +176,13 @@ test('only the owner directory is used; no credential, switch off, unknown and a
 })
 
 describe('the Cloud form (a Nuvem run that asks for Vault keys)', () => {
+  test('the accepted assistants are the contract’s Cloud-form enum, same three in the same order', async () => {
+    const spec = Bun.YAML.parse(await Bun.file(new URL('../../../contract/openapi/machine-v1.yaml', import.meta.url)).text()) as any
+    const cloudForm = spec.components.schemas.RunIntentRequest.oneOf.find((f: any) => f.properties.target)
+    expect([...CLOUD_INTENT_HARNESSES]).toEqual(['claude', 'gemini', 'copilot'])
+    expect(cloudForm.properties.harness.enum).toEqual([...CLOUD_INTENT_HARNESSES])
+  })
+
   test('a closed body with no machine and no grants; pc opens under the Cloud’s AAD; Bypass is never asked for', async () => {
     const made = makeCloudRunIntent('https://cloud.example', { harness: 'claude', mode: 'bypass', repo: 'acme/app', branch: 'main' })
     expect(Object.keys(made.body).sort()).toEqual(['branch', 'harness', 'intentId', 'mode', 'pc', 'repo', 'target'])

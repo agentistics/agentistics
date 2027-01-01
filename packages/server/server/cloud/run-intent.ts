@@ -1,6 +1,6 @@
 /** Local initiator. Only the encrypted body crosses the machine-authenticated Cloud door. */
 import { createCipheriv, randomBytes, randomUUID } from 'node:crypto'
-import { HARNESS_ORDER } from '@agentistics/core'
+import { HARNESS_ORDER, type HarnessId } from '@agentistics/core'
 import { clampMode, MODE_LADDER, type LadderMode } from './tunnel/remote-open'
 import { normalizeCloudUrl } from './url'
 import { SAFE_URL } from './browser-url'
@@ -34,8 +34,15 @@ export function validRunIntentBody(raw: unknown): raw is RunIntentBody {
  * browser, of the person's own hand and step-up, whatever a machine sends.
  */
 export interface CloudRunIntentBody { intentId: string; target: 'cloud'; harness: string; mode?: LadderMode; pc: string; repo?: string; branch?: string; model?: string }
-/** The assistants the Cloud accepts in this form. */
-export const CLOUD_INTENT_HARNESSES: readonly string[] = ['claude', 'gemini', 'copilot']
+/**
+ * The assistants the Cloud accepts in this form. This is the Cloud's contract (the `harness` enum of the
+ * `target: cloud` form in `openapi/machine-v1.yaml`), not our registry; the test holds the two equal.
+ * A Record, so a new harness has to be answered here; the order is the registry's.
+ */
+const CLOUD_ACCEPTS: Record<HarnessId, boolean> = {
+  claude: true, codex: false, gemini: true, copilot: true, antigravity: false, kimi: false, opencode: false, hermes: false,
+}
+export const CLOUD_INTENT_HARNESSES: readonly string[] = HARNESS_ORDER.filter(h => CLOUD_ACCEPTS[h])
 /** What stands for a machine id in the AAD of a Cloud intent's `pc` (the Cloud's `CLOUD_MACHINE_ID`). */
 export const CLOUD_INTENT_MACHINE = 'cloud'
 const CLOUD_TEXT = /^[^\u0000-\u001f]{1,512}$/
