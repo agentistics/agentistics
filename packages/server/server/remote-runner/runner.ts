@@ -183,13 +183,13 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
   const tunnel = await p.startTunnel()
   let exit: RunnerExit | null = null
   try {
-    // The request of a turn the previous execution lost. Reading it does not use it up: the hub keeps it until this execution says it
-    // TYPED it (`open-turn`, or `resent` on a commit). Only the turn that followed the last committed checkpoint.
     /**
      * The read CLAIMED the lost request: until a commit moves the `afterSeq` on, the hub takes ANY `open-turn` of this execution at it
      * as that request typed. Held while nothing was typed (or the read's answer never arrived): no request is told until then.
      */
     let claimedAt: number | null = null
+    // The request of a turn the previous execution lost. Reading it does not use it up: the hub keeps it until this execution says it
+    // TYPED it (`open-turn`, or `resent` on a commit). Only the turn that followed the last committed checkpoint.
     const claim = async (): Promise<{ text: string; afterSeq: number } | null> => {
       // A run that is leaving types nothing.
       if (!p.openTurn || suspendAsked || !p.alive()) return null
@@ -462,7 +462,7 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
           if (!p.alive()) break
           const { text, afterSeq } = resend
           resend = null
-          // abandonou antes de digitar: committed sem resent e sem PUT; o pedido segue pendente
+          // Given up before typing: committed without `resent` and without a PUT; the request stays pending.
           if (!await p.sendPrompt!(view.sessionId, text)) { claimedAt = afterSeq; p.log('the lost request could not be sent again') }
           else {
             unconfirmed = { body: { afterSeq, at: new Date(p.now()).toISOString(), prompt: text, mode }, refused: false }
@@ -471,7 +471,7 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
             await confirmResend()
           }
         } else if (at >= resend.until) {
-          // abandonou antes de digitar: committed sem resent e sem PUT; o pedido segue pendente
+          // Given up before typing: committed without `resent` and without a PUT; the request stays pending.
           p.log('the harness was never ready: the lost request was not sent again')
           claimedAt = resend.afterSeq
           resend = null

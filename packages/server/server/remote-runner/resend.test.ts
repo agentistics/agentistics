@@ -5,6 +5,7 @@
 import { describe, expect, test } from 'bun:test'
 import { CloudError, cloudHistory, cloudTransport, RESENT_500_WAITS_MS } from './cloud-http'
 import type { OpenTurnPut } from './cloud-http'
+import { LeaseEndedError } from './lease'
 import { runRemote, type RunnerConfig, type RunnerPorts } from './runner'
 
 const S = 1000
@@ -356,6 +357,41 @@ describe('giving up on the typing: the next request is not the lost one typed', 
     await runRemote(cfg, c.p)
     expect(acts(c.ev).slice(0, 2)).toEqual(['send', 'put:lost:4'])
     expect(h.audit).toEqual(['turn_redone e3'])
+  })
+})
+
+describe('the commit after giving up', () => {
+  /** A typing that fails at once, so the give-up commit comes at the first prompt. */
+  const failing = (o: Opts) => { const f = fake(o); f.p.sendPrompt = async () => false; f.p.signalled = () => false; return f }
+
+  test('a request read with no way to type it is committed at the first prompt too, with no `resent` and no PUT', async () => {
+    const { h, serve } = hub()
+    const f = serve(fake({ stopAt: 40 * S, state: t => (t < 20 * S ? 'waiting' : 'working'), prompt: t => (t < 20 * S ? null : { id: 'n', prompt: 'new' }) }), 'e1')
+    f.p.sendPrompt = undefined
+    f.p.signalled = () => false
+    await runRemote(cfg, f.p)
+    expect(acts(f.ev)).toEqual(['commit', 'put:new:3'])
+    expect(h.audit).toEqual([])
+  })
+  test('a stop signal during its history: only the stop takes a checkpoint', async () => {
+    let dead = false, n = 0
+    const f = failing({ stopAt: 400 * S })
+    f.p.alive = () => !dead; f.p.signalled = () => dead
+    // The first history is the resume's own.
+    f.p.history = async () => { if (++n === 2) dead = true }
+    expect(await runRemote(cfg, f.p)).toMatchObject({ kind: 'stopped' })
+    expect(only(f.ev, /^commit/)).toEqual(['commit'])
+  })
+  test('the next checkpoint takes the number after it', async () => {
+    // A turn after the give-up commit: its end takes the next checkpoint.
+    const f = failing({ stopAt: 60 * S, state: turn(20 * S, 30 * S) })
+    await runRemote(cfg, f.p)
+    expect(only(f.ev, /^ckpt/).map(e => e.split('@')[0])).toEqual(['ckpt:3', 'ckpt:4'])
+  })
+  test('the lease ending during it ends the run', async () => {
+    const f = failing({ stopAt: 400 * S, commitFails: () => new LeaseEndedError('lease_over') })
+    expect(await runRemote(cfg, f.p)).toEqual({ kind: 'lease_over' })
+    expect(only(f.ev, /^commit/)).toEqual(['commit:failed'])
   })
 })
 
