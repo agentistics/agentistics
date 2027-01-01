@@ -1,4 +1,7 @@
 {
+  "server/server/cloud/export/gather.ts": ["raw-writer-helper"],
+  "server/server/cloud/export/service.ts": ["raw-writer-helper"],
+  "server/server/cloud/export/op.ts": ["raw-writer-helper"],
   "server/server/cloud/handoff/service.ts": ["raw-writer-helper"],
   "server/server/cloud/handoff/op.ts": ["raw-writer-helper"],
   "server/server/sessions/claude-trust.ts": ["raw-writer-helper"],

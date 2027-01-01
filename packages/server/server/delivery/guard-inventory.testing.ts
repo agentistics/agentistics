@@ -215,6 +215,12 @@ export interface ReachInventory { base: string; writers: Record<string, string[]
  * Exactly 2 items: the digest of `openSync` in `cloud/handoff/extract.ts` REPLACED (the mode became a parameter, and its callers
  * pass only the literals 0o600 and 0o644; the flags are the same), and the helper `sessions/claude-trust.ts`, which READS the
  * preferences to refuse a brought folder nobody confirmed. No new writer, no module.
+ *
+ * RN9-P3 export (t-e1dea7cd6f / s-39bda9607c) — admissão do líder 88e9c0a632, 01/01: a session of this computer read to be sent.
+ * Exactly 4 items, all under `server/cloud/export/`: the capability `gather.ts` → fs, read only (`lstatSync`, `statSync`,
+ * `readdirSync`, `readFileSync` with O_NOFOLLOW), and 3 helpers (`gather.ts`, `service.ts`, `op.ts`). On the conditions that no
+ * fs write is called there, that `op.ts` writes only `cloud.sent` through `updatePreferences`, and that nothing reaches
+ * tasks.json/deliveries.json (held by `cloud/export/export.test.ts`).
  */
 export const R3_INVENTORY_DIGEST = '20ae60ffc0055be7d52201bf429a9c82c5d027938284c02f9cfa5849b3de4c28'
 export function r3Inventory(): ReachInventory {
@@ -246,7 +252,7 @@ export function liveInventory(pkgs: string): { writers: Record<string, string[]>
 /** Independently pinned r3 source ceiling. Capability-bearing modules may disappear, never grow (one admission: VOICE TRANSCRIPTION, above). */
 export function moduleCeiling(): Record<string, string[]> {
   const text = readFileSync(join(import.meta.dir, 'guard-modules.fixture.json'), 'utf8')
-  if (digest(text) !== 'a7ebd5de3a2056aa264bcdc4de69a63362188a3e76c1117a909a87da52d8e3c5') throw new Error('Historical module capability inventory changed: shrink only')
+  if (digest(text) !== '8793afebc5da67275327ced22cb80a46e6a36bfe85ec6ab1ba912eea2e83add0') throw new Error('Historical module capability inventory changed: shrink only')
   return JSON.parse(text).modules
 }
 
@@ -277,6 +283,6 @@ export function helperInventory(sources: Readonly<Record<string, string>>, base 
 /** r5 pins existing helper reuse independently; new importers must never be added to this ceiling (one admission: VOICE TRANSCRIPTION, above). */
 export function helperCeiling(): Record<string, string[]> {
   const text = readFileSync(join(import.meta.dir, 'guard-helpers.fixture.json'), 'utf8')
-  if (digest(text) !== '87f24ee294ec864cccb90f38845fdabad55ef6ae2e0e7886642ed7f17ca82b2d') throw new Error('Historical raw-writer helper inventory changed: shrink only')
+  if (digest(text) !== '2706d9b5478b1486c5fe7f95fdc34a4a5b11be08622d9ea97ae9f41b01d035c4') throw new Error('Historical raw-writer helper inventory changed: shrink only')
   return JSON.parse(text)
 }

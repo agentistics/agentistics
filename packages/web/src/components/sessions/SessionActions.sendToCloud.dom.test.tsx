@@ -1,4 +1,4 @@
-/** RN.12 · "Send to the Cloud" in the session menu: only once launched, only for Claude and Gemini. */
+/** RN.12 · "Send to the Cloud" in the session menu: only once launched, only for Claude Code. */
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { act, createElement } from 'react'
@@ -25,7 +25,8 @@ afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
 
-for (const [launched, harness, shown] of [[true, 'claude', true], [true, 'gemini', true], [true, 'codex', false], [true, 'copilot', false], [false, 'claude', false]] as const) {
+// The Cloud takes only Claude Code sessions from a computer (contract 1.34), though it runs Gemini too.
+for (const [launched, harness, shown] of [[true, 'claude', true], [true, 'gemini', false], [true, 'codex', false], [true, 'copilot', false], [false, 'claude', false]] as const) {
   test(`launched=${launched} harness=${harness} → ${shown ? 'offered' : 'absent'}`, async () => {
     setCloudLaunchedForTests(launched)
     const host = document.createElement('div')

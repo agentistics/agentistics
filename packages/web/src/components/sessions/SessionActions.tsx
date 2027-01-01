@@ -27,7 +27,7 @@ import { SessionFiling } from '../tasks/SessionFiling'
 import { StopSessionConfirm } from '../tasks/StopSessionConfirm'
 import { boardCopy } from '../tasks/copy'
 import { cloudLaunched } from '../../lib/cloudLaunch'
-import { CLOUD_HARNESSES } from '../../lib/cloudRunner'
+import { SEND_HARNESSES } from '../../lib/cloudRunner'
 import { crt } from '../../lib/cloudRunnerText'
 import { SendToCloud } from '../cloudRunner/SendToCloud'
 import type { FleetActionId, FleetRow, FleetVerb } from '../../lib/fleet'
@@ -249,8 +249,8 @@ export function SessionActions({
                     {pt ? 'Trocar conta' : 'Switch account'}
                   </button>
   ) : null
-  // RN.12: a local Claude or Gemini session can be handed to the Cloud. Nothing at all before the launch.
-  const sendItem = cloudLaunched() && (CLOUD_HARNESSES as readonly string[]).includes(row.harness) && !row.id.startsWith('closed:') ? (
+  // RN.9: a session of this computer can be sent to the Cloud. Nothing at all before the launch.
+  const sendItem = cloudLaunched() && SEND_HARNESSES.includes(row.harness) && !row.id.startsWith('closed:') ? (
     <button data-agx-write type="button" data-send-to-cloud-item onClick={() => { setOpen(false); setSending(true) }}
       style={{
         display: 'flex', alignItems: 'center', width: '100%', textAlign: 'left', padding: '8px 10px', borderRadius: 8,

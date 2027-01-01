@@ -19,6 +19,13 @@ test('the send item, the Run on computer and the aside are gated', () => {
   expect(read('components/cloud/launchGated.tsx')).toMatch(/CloudAsideBlock = [^\n]*\(cloudLaunched\(\)\n/)
 })
 
+test('"continues in the Cloud" on an ended session is gated, and nobody else asks what was sent', () => {
+  expect(read('components/sessions/SessionChat.tsx').match(/<ContinuesInCloud/g)).toHaveLength(1)
+  expect(read('components/sessions/SessionChat.tsx')).toContain('{cloudLaunched() && <ContinuesInCloud ')
+  const users = [...new Bun.Glob('**/*.{ts,tsx}').scanSync(src)].filter(f => !/\.test\./.test(f) && /<SendToCloud |<ContinuesInCloud|cloud\/exports/.test(read(f))).sort()
+  expect(users).toEqual(['components/sessions/SessionActions.tsx', 'components/sessions/SessionChat.tsx', 'lib/cloudRunner.ts'])
+})
+
 test('no release note mentions the Cloud runner', () => {
   expect(read('lib/cloudRunnerText.ts')).not.toContain('whatsNew')
 })

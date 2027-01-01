@@ -4,7 +4,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { act, createElement, type ReactElement } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { setCloudLaunchedForTests } from '../../lib/cloudLaunch'
-import type { CloudData, CloudRunnerClient, CloudSession, Incoming, IncomingSession, VaultName } from '../../lib/cloudRunner'
+import type { CloudData, CloudRunnerClient, CloudSession, Incoming, IncomingSession, SendFacts, SendJob, VaultName } from '../../lib/cloudRunner'
 import { crt, type CRLang } from '../../lib/cloudRunnerText'
 
 let createRoot: typeof import('react-dom/client').createRoot
@@ -14,6 +14,7 @@ let Aside: typeof import('./AsideSlots').AsideSlots
 let Gated: typeof import('../cloud/launchGated')
 let Dialogs: typeof import('./Dialogs')
 let Pickers: typeof import('./Pickers')
+let Send: typeof import('./SendToCloud')
 const realFetch = globalThis.fetch
 
 beforeAll(async () => {
@@ -29,6 +30,7 @@ beforeAll(async () => {
   Gated = await import('../cloud/launchGated')
   Dialogs = await import('./Dialogs')
   Pickers = await import('./Pickers')
+  Send = await import('./SendToCloud')
 })
 afterAll(async () => {
   setCloudLaunchedForTests(null)
@@ -62,6 +64,7 @@ const data = (over: Partial<CloudData> = {}): CloudData => ({
   nuvem, usage: usage({}), sessions: [], machines: [], ...over,
 } as CloudData)
 const calls: string[] = []
+const FACTS: SendFacts = { repo: 'acme/api', branch: 'main', commits: 1, size: 2048, excluded: ['.env', 'keys/id_rsa'], moreExcluded: 4, conversationSecrets: 2 }
 function client(d: CloudData, keys: VaultName[] = []): CloudRunnerClient {
   const ok = async () => ({ ok: true as const, value: undefined })
   const gap = async () => ({ ok: false as const, error: 'not_available' as const })
@@ -69,7 +72,7 @@ function client(d: CloudData, keys: VaultName[] = []): CloudRunnerClient {
     load: async () => d, listKeys: async () => ({ ok: true, value: keys }), listRepos: gap,
     confirmInBrowser: async input => { calls.push(`confirm ${JSON.stringify(input)}`); return { ok: true, link: 'https://cloud.example/app/rodar#i=x&k=y' } },
     create: async input => { calls.push(`create ${JSON.stringify(input)}`); return { ok: true, value: session() } },
-    resume: async (id, anyway) => { calls.push(`resume ${id}${anyway ? ' anyway' : ''}`); return ok() }, cancel: ok, suspend: ok, remove: ok, takeOut: gap, sendToCloud: gap,
+    resume: async (id, anyway) => { calls.push(`resume ${id}${anyway ? ' anyway' : ''}`); return ok() }, cancel: ok, suspend: ok, remove: ok, takeOut: gap, checkSend: gap, sendToCloud: gap, sends: async () => ({ ok: true, value: { jobs: [], sent: {} } }),
     cancelTakeOut: async id => { calls.push(`keep ${id}`); return ok() }, incoming: gap, bring: async id => { calls.push(`bring ${id}`); return ok() },
     reviewed: async folder => { calls.push(`reviewed ${folder}`); return ok() },
   }
@@ -148,19 +151,53 @@ for (const lang of ['pt', 'en'] as const) {
     await b.unmount()
   })
 
-  test(`send to the Cloud: the consent sentence always shows and a subscription needs a model key (${lang})`, async () => {
-    const sent: Array<string | null> = []
-    const m = await mount(createElement(Dialogs.SendToCloudDialog, {
-      lang, needsKey: true, onClose: () => {}, onSend: k => { sent.push(k) },
-      keys: [{ id: 'k1', place: 'ws', name: 'Anthropic', ref: 'vault://anthropic', kind: 'model-api', provider: 'anthropic' }] as VaultName[],
-    }))
+  test(`send to the Cloud: the sentence, what goes and what stays show before the one button, and no key is asked here (${lang})`, async () => {
+    const did: string[] = []
+    let jobs: SendJob[] = []
+    const c: CloudRunnerClient = {
+      ...client(data()), checkSend: async id => { did.push(`check ${id}`); return { ok: true, value: FACTS } },
+      sendToCloud: async id => { did.push(`send ${id}`); jobs = [{ sessionId: id, id: 'c1', link: 'https://cloud.example/app/rodar#i=x&k=y', facts: FACTS, state: 'waiting' }]; return { ok: true, value: { link: jobs[0]!.link! } } },
+      sends: async () => ({ ok: true, value: { jobs, sent: {} } }),
+    }
+    const m = await mount(createElement(Send.SendToCloud, { lang, sessionId: 's9', onClose: () => {}, client: c }))
     expect(document.querySelector('[data-consent-phrase]')?.textContent).toContain(crt('phrase', lang))
-    expect((button(crt('sendConfirm', lang)) as HTMLButtonElement).disabled).toBe(true)
-    const select = document.querySelector('select')!
-    await act(async () => { select.value = 'k1'; select.dispatchEvent(new Event('change', { bubbles: true })) })
-    await click(button(crt('sendConfirm', lang)))
-    expect(sent).toEqual(['k1'])
+    expect(text()).toContain('acme/api · main')
+    for (const f of FACTS.excluded) expect(document.querySelector('[data-excluded]')?.textContent).toContain(f)
+    expect(document.querySelector('[data-excluded]')?.textContent).toContain(crt('sendStaysIgnored', lang)); expect(text()).toContain(crt('bringReviewMore', lang, { count: 4 }))
+    expect(text()).toContain(crt('sendTalkSecrets', lang, { count: 2 })); expect(text()).toContain(crt('sendNext', lang))
+    expect(document.querySelector('select')).toBeNull()
+    expect(did).toEqual(['check s9'])
+    await click(button(crt('continueInBrowser', lang))); await settle()
+    expect(did).toEqual(['check s9', 'send s9'])
+    expect(text()).toContain(crt('sendWaiting', lang)); expect(document.querySelector('[data-send="moving"] a')?.getAttribute('href')).toBe(jobs[0]!.link!)
+    expect(text()).not.toContain(crt('sentBody', lang))
     await m.unmount()
+    // Opened again later: it is where it got to, and only the Cloud's own word makes it "done".
+    for (const [state, key] of [['holding', 'sendHolding'], ['packing', 'sendPacking'], ['sending', 'sendSending']] as const) {
+      jobs = [{ ...jobs[0]!, state }]
+      const again = await mount(createElement(Send.SendToCloud, { lang, sessionId: 's9', onClose: () => {}, client: c }))
+      expect(text()).toContain(crt(key, lang)); expect(text()).not.toContain(crt('sentTitle', lang)); await again.unmount()
+    }
+    jobs = [{ ...jobs[0]!, state: 'done' }]
+    const done = await mount(createElement(Send.SendToCloud, { lang, sessionId: 's9', onClose: () => {}, client: c }))
+    expect(text()).toContain(crt('sentTitle', lang)); expect(text()).toContain(crt('sentBody', lang)); expect(button(crt('sentOpen', lang))).toBeDefined()
+    await done.unmount()
+  })
+
+  test(`send to the Cloud: a refusal is said in its own words and offers no way on (${lang})`, async () => {
+    const c: CloudRunnerClient = { ...client(data()), checkSend: async () => ({ ok: false, error: 'failed', sentence: 'WHY: app.ts' }) }
+    const m = await mount(createElement(Send.SendToCloud, { lang, sessionId: 's9', onClose: () => {}, client: c }))
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('WHY: app.ts')
+    expect(button(crt('continueInBrowser', lang))).toBeUndefined(); expect(button(crt('retry', lang))).toBeDefined()
+    await m.unmount()
+  })
+
+  test(`an ended session that went says where it goes on; any other says nothing (${lang})`, async () => {
+    const c: CloudRunnerClient = { ...client(data()), sends: async () => ({ ok: true, value: { jobs: [], sent: { conv1: { cloudId: 'c1', rowId: 's9', at: 'x' } } } }) }
+    const m = await mount(createElement(Send.ContinuesInCloud, { lang, conversationId: 'conv1', client: c }))
+    expect(document.querySelector('[data-continues-in-cloud]')?.textContent).toContain(crt('sentTitle', lang)); await m.unmount()
+    const other = await mount(createElement(Send.ContinuesInCloud, { lang, conversationId: 'conv2', client: c }))
+    expect(document.querySelector('[data-continues-in-cloud]')).toBeNull(); await other.unmount()
   })
 
   test(`delete says it cannot be undone and offers to take the session first (${lang})`, async () => {
@@ -286,10 +323,6 @@ test('the Vault: not served and a failed read are said as they are, never "no ke
     expect(text()).toContain(crt(key, 'pt'))
     expect(text()).not.toContain(crt('noKeys', 'pt'))
     await m.unmount()
-    const send = await mount(createElement(Dialogs.SendToCloudDialog, { lang: 'pt', needsKey: true, keys: [], keysProblem: key, onClose: () => {}, onSend: () => {} }))
-    expect(text()).toContain(crt(key, 'pt'))
-    expect(text()).not.toContain(crt('noKeys', 'pt'))
-    await send.unmount()
   }
 })
 

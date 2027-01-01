@@ -349,6 +349,25 @@ export async function handleCloudRoute(req: Request, url: URL, env: CloudRouteEn
     }
   }
 
+  // A session of this computer sent to the Cloud (cloud/export). While the Cloud is not launched these paths do not exist.
+  const exporting = /^\/api\/cloud\/exports(\/check)?$/.exec(path)
+  if (exporting && cloudLaunched()) {
+    if (!exporting[1] && req.method === 'GET') {
+      const r = await deps.ask({ op: 'cloud-export', action: 'list', lang: deps.lang() })
+      // The link holds the key of the request: only a page on this computer gets it.
+      const jobs = r?.ok && Array.isArray(r.jobs) ? r.jobs as Record<string, unknown>[] : null
+      return reply(jobs && !here ? { ...r, jobs: jobs.map(({ link: _, ...j }) => j) } : r)
+    }
+    if (req.method === 'POST') {
+      const b = await body()
+      if (!here) return send(REMOTE_ONLY(deps.lang()), 403)
+      if (typeof b.sessionId !== 'string' || Object.keys(b).length !== 1) return bad()
+      const r = await deps.ask({ op: 'cloud-export', action: exporting[1] ? 'check' : 'start', sessionId: b.sessionId, lang: deps.lang() })
+      if (exporting[1] || !r?.ok || typeof r.link !== 'string') return reply(r)
+      return reply({ ...r, opened: await deps.openUrl(r.link).catch(() => false) })
+    }
+  }
+
   if (path === '/api/cloud/run-intents' && req.method === 'POST') {
     if (!here) return send(REMOTE_ONLY(deps.lang()), 403)
     const b = await body()
