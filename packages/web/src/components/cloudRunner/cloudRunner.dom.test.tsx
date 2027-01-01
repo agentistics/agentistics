@@ -526,6 +526,15 @@ for (const lang of ["pt", "en"] as const) {
     expect(await say({ state: "suspended" })).toEqual([false, false])
   })
 
+  // The Cloud drops `discarded` once a newer turn passes it: absent is silence, whatever the checkpoint's date says.
+  test(`no \`discarded\`, no interrupted notice, in any state (${lang})`, async () => {
+    for (const state of ["active", "suspended", "failed"] as const) {
+      const m = await view(data({ sessions: [session({ state })] }), "s1", lang)
+      expect(text().includes(crt("redoInterrupted", lang))).toBe(false)
+      await m.unmount()
+    }
+  })
+
   test(`take to: a request still to be redone does not go along, and the dialog says so (${lang})`, async () => {
     const props = { lang, machines: [{ id: "m1", name: "Laptop", approved: true }], onClose: () => {}, onTake: () => {} }
     const warning = crt("takeNoRedo", lang, { name: "app" })

@@ -31,9 +31,9 @@ export interface OpenTurnGet { afterSeq: number; at: string; redo: boolean; prom
 interface Base { hubUrl: string; workspaceId: string; executionId: string; session: Session; fetch?: typeof fetch; now?: () => number; sleep?: (ms: number) => Promise<void>; stop?: { asked(): boolean; signal(): Promise<void> } }
 /** A 401 this soon after the identity was issued is the hub not knowing it yet, not a credential that is gone. */
 export const FRESH_IDENTITY_MS = 60_000
-/** The waits before the same request is sent again, with the same token: never a renewal, never a new pairing. */
 /** The waits before a `committed` with `resent` that answered 500 is sent again. */
 export const RESENT_500_WAITS_MS = [1_000, 2_000]
+/** The waits before the same request is sent again, with the same token: never a renewal, never a new pairing. */
 export const UNAUTHORIZED_WAITS_MS = [1_000, 2_000, 4_000, 8_000, 16_000]
 const freshIdentity = (b: Base): boolean => {
   const at = b.session.issuedAt?.()

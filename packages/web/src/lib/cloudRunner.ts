@@ -82,7 +82,7 @@ export interface CloudSession {
   checkpoint?: { at: string; bytes: number }
   /** RN.9: a suspended session whose last request the next resume types again. */
   redoPending?: boolean
-  /** RN.9: what became of the request of a lost turn; `redone: false` = nobody will type it. Absent while it waits. */
+  /** RN.9: what became of the request of a lost turn; `redone: false` = nobody will type it. Absent while it waits, and gone again once a newer turn passes it. */
   discarded?: { redone: boolean }
 }
 export interface CloudData {

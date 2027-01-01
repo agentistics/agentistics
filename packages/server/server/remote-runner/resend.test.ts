@@ -244,3 +244,137 @@ describe('a request to the hub can be dropped', () => {
     expect(seen.at(-1)).toBeInstanceOf(AbortSignal)
   })
 })
+
+/** The hub's rules for the open turn and the commit (RN.9, Cloud `9f13726`), reduced to what these cases read. */
+function hub() {
+  type Rec = { afterSeq: number; sealed: string | null; confirmed: boolean; writer: string; redoneBy: string | null; claimSeq: number | null }
+  const h = { seq: 2, rec: { afterSeq: 2, sealed: 'lost', confirmed: false, writer: 'e0', redoneBy: null, claimSeq: null } as Rec | null, audit: [] as string[] }
+  /** Puts the execution `e` on the hub, in front of the fake runner. */
+  const serve = (f: ReturnType<typeof fake>, e: string) => {
+    f.p.prepareWorkspace = async () => ({ baseCommit: 'a', resumeRef: 'c', nextSeq: h.seq + 1 })
+    f.p.openTurn = {
+      get: async () => {
+        const t = h.rec
+        if (!t) return null
+        const toRedo = t.sealed !== null && !t.confirmed && t.writer !== e
+        if (t.afterSeq !== h.seq && !(toRedo && t.afterSeq < h.seq)) return null
+        if (toRedo && t.redoneBy !== e) { t.redoneBy = e; t.claimSeq = h.seq }
+        const redo = toRedo && t.redoneBy === e
+        return { afterSeq: h.seq, at: '', redo, ...(redo ? { prompt: t.sealed! } : {}) }
+      },
+      put: async b => {
+        f.ev.push(`put:${b.prompt}:${b.afterSeq}`)
+        const had = h.rec
+        const resent = !!had && had.redoneBy === e && had.claimSeq === b.afterSeq
+        const same = resent || had?.afterSeq === b.afterSeq
+        if (resent && !had.confirmed) h.audit.push(`turn_redone ${e}`)
+        h.rec = { afterSeq: b.afterSeq, sealed: b.prompt, writer: e, redoneBy: same ? had!.redoneBy : null, confirmed: resent || (same && had!.confirmed), claimSeq: same ? had!.claimSeq : null }
+      },
+    }
+    const committed = f.p.committed
+    f.p.committed = async (r, x) => {
+      await committed(r, x)
+      const t = h.rec
+      if (x?.resent && t?.redoneBy === e && !t.confirmed) { t.confirmed = true; h.audit.push(`turn_redone ${e}`) }
+      h.seq = r.seq
+      if (h.rec && h.rec.afterSeq < r.seq && (h.rec.sealed === null || h.rec.confirmed || h.rec.writer === e)) h.rec = null
+    }
+    return f
+  }
+  return { h, serve }
+}
+const acts = (ev: string[]) => only(ev, /^(send|put|commit)/).map(e => e.replace(/@\d+/, ''))
+
+describe('giving up on the typing: the next request is not the lost one typed', () => {
+  test('never ready for 60 s: committed at the first prompt, then the new request is told over the new seq and can be redone', async () => {
+    const { h, serve } = hub()
+    const f = serve(fake({ stopAt: 100 * S, state: t => (t < 70 * S ? 'waiting-approval' : t >= 80 * S ? 'working' : 'waiting'), prompt: t => (t < 80 * S ? null : { id: 'n', prompt: 'new' }) }), 'e1')
+    f.p.signalled = () => false
+    await runRemote(cfg, f.p)
+    expect(acts(f.ev)).toEqual(['commit', 'put:new:3'])
+    expect(h.audit).toEqual([])
+    expect(h.rec).toMatchObject({ sealed: 'new', confirmed: false, writer: 'e1', afterSeq: 3 })
+  })
+  test('the new request starts before any prompt was seen: it is not told, and the turn end moves the seq', async () => {
+    const { h, serve } = hub()
+    const f = serve(fake({ stopAt: 110 * S, state: t => (t < 70 * S ? 'waiting-approval' : t < 90 * S ? 'working' : 'waiting'), prompt: t => (t < 70 * S ? null : { id: 'n', prompt: 'new' }) }), 'e1')
+    await runRemote(cfg, f.p)
+    expect(only(f.ev, /^(send|put)/)).toEqual([])
+    expect(h.audit).toEqual([])
+    expect(h.rec).toMatchObject({ sealed: 'lost', confirmed: false })
+  })
+  test('the typing failed: committed at once without `resent` and without a PUT', async () => {
+    const { h, serve } = hub()
+    const f = serve(fake({ stopAt: 40 * S, state: t => (t < 20 * S ? 'waiting' : 'working'), prompt: t => (t < 20 * S ? null : { id: 'n', prompt: 'new' }) }), 'e1')
+    f.p.sendPrompt = async () => { f.ev.push('send'); return false }
+    f.p.signalled = () => false
+    await runRemote(cfg, f.p)
+    expect(acts(f.ev)).toEqual(['send', 'commit', 'put:new:3'])
+    expect(h.audit).toEqual([])
+    expect(h.rec).toMatchObject({ sealed: 'new', confirmed: false })
+  })
+  test('the read whose answer never arrived claimed it too: the same commit comes before any PUT', async () => {
+    const { h, serve } = hub()
+    const f = serve(fake({ stopAt: 40 * S, state: t => (t < 20 * S ? 'waiting' : 'working'), prompt: t => (t < 20 * S ? null : { id: 'n', prompt: 'new' }) }), 'e1')
+    const get = f.p.openTurn!.get
+    f.p.openTurn!.get = async () => { await get(); throw down() }
+    f.p.signalled = () => false
+    await runRemote(cfg, f.p)
+    expect(acts(f.ev)).toEqual(['commit', 'put:new:3'])
+    expect(h.audit).toEqual([])
+  })
+  test('that commit failing: tried three times, and nothing is told over the old seq', async () => {
+    const { h, serve } = hub()
+    const f = serve(fake({ stopAt: 60 * S, commitFails: () => new Error('net'), state: t => (t < 30 * S ? 'waiting' : 'working'), prompt: t => (t < 30 * S ? null : { id: 'n', prompt: 'new' }) }), 'e1')
+    f.p.sendPrompt = async () => false
+    f.p.signalled = () => false
+    await runRemote(cfg, f.p)
+    expect(acts(f.ev)).toEqual(['commit:failed', 'commit:failed', 'commit:failed'])
+    expect(h.audit).toEqual([])
+  })
+  test('a turn that starts during its history is not committed over', async () => {
+    const { serve } = hub()
+    let from = Infinity
+    const f = serve(fake({ stopAt: 20 * S, state: t => (t >= from ? 'working' : 'waiting') }), 'e1')
+    f.p.sendPrompt = async () => false
+    let n = 0
+    // The first history is the resume's own.
+    f.p.history = async () => { if (++n === 2) from = f.t() }
+    f.p.signalled = () => false
+    await runRemote(cfg, f.p)
+    expect(only(f.ev, /^ckpt/)).toEqual([])
+  })
+  test('not typed, then suspended and stopped: a later execution gets it over the new seq, once', async () => {
+    const { h, serve } = hub()
+    const a = serve(fake({ suspendingAt: 10 * S, state: t => (t < 12 * S ? 'working' : 'waiting') }), 'e1')
+    a.p.heartbeat = async () => (a.t() >= 10 * S ? 'suspending' : 'ok')
+    expect(await runRemote({ ...cfg, heartbeatMs: 5 * S }, a.p)).toMatchObject({ kind: 'suspended' })
+    expect(h.rec).toMatchObject({ sealed: 'lost', confirmed: false, afterSeq: 2 })
+    const b = serve(fake({ stopAt: 12 * S, state: t => (t < 12 * S ? 'working' : 'waiting') }), 'e2')
+    expect(await runRemote(cfg, b.p)).toMatchObject({ kind: 'stopped', seq: 4 })
+    const c = serve(fake({ stopAt: 40 * S }), 'e3')
+    await runRemote(cfg, c.p)
+    expect(acts(c.ev).slice(0, 2)).toEqual(['send', 'put:lost:4'])
+    expect(h.audit).toEqual(['turn_redone e3'])
+  })
+})
+
+describe('P3: the idle suspension around its history', () => {
+  const idle: RunnerConfig = { ...cfg, idle: { idleMs: 60 * S } }
+  test('a turn that starts during it is not committed over, and the run goes on', async () => {
+    let from = Infinity, until = Infinity
+    const f = fake({ redo: false, viewers: 0, stopAt: 400 * S, state: t => (t >= from && t < until ? 'working' : 'waiting') })
+    f.p.history = async () => { if (f.t() > 30 * S && from === Infinity) { from = f.t(); until = from + 20 * S; f.ev.push('turn') } }
+    expect(await runRemote(idle, f.p)).toMatchObject({ kind: 'suspended' })
+    expect(f.ev).toContain('turn')
+    expect(Number(only(f.ev, /^ckpt/)[0]!.split('@')[1])).toBeGreaterThanOrEqual(until)
+  })
+  test('a stop signal during it: no final commit, the stop takes its own checkpoint', async () => {
+    let dead = false
+    const f = fake({ redo: false, viewers: 0, stopAt: 400 * S })
+    f.p.alive = () => !dead; f.p.signalled = () => dead
+    f.p.history = async () => { if (f.t() > 30 * S) dead = true }
+    expect(await runRemote(idle, f.p)).toMatchObject({ kind: 'stopped' })
+    expect(only(f.ev, /^commit/)).toEqual(['commit'])
+  })
+})
