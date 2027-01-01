@@ -1,5 +1,5 @@
 {
-  "contract": "1.35.0",
+  "contract": "1.36.0",
   "kind": "vault-copy",
   "description": "Copy to my workspace: the request, the answer whose `publicKey` the value is sealed to (HPKE, RFC 9180), the sealed value and the states the machine polls. Every key here is SHA-256 of \"agentistics/test-vectors/vault-copy/<label>\", and the seals use a fixed ephemeral key: test vectors, not secrets, and never a way to seal for real.",
   "recipient": {

@@ -35,6 +35,7 @@
 # /v1/runner/sessions/{id}/handoff` join `x-agentistics-constants.personToken.routes`; fixture `machine-handoffs`; `x-agentistics-constants.handoff`.
 # 1.34 (RN.9-C3, §3.3) adds "send to the Nuvem": the OPTIONAL `import` of the cloud form of `POST /v1/machine/run-intents`, and `GET /v1/machine/imports/{intentId}`,
 # `POST .../key`, `PUT .../checkpoint`, `POST .../committed`; fixture `machine-imports`; `x-agentistics-constants.import`. `MachineUnauthorized` says what a 401 right after a refresh means.
+# 1.36 (RN.6c-SEG, rn6c-copy-intent.md §4) adds the OPTIONAL `personalOwn` to `GET /v1/machine` (MachineSelf).
 # 1.35 (RN.6c, rn6c-copy-intent.md) adds "copy to my workspace": `POST /v1/machine/vault/copy-intents`, `PUT .../{intentId}/value` and `GET .../{intentId}`,
 # a key of the personal vault sealed by the computer for the Cloud's vault service and written only after the person confirms in the browser;
 # fixture `vault-copy`; `x-agentistics-constants.vaultCopy`.
@@ -57,7 +58,7 @@
 openapi: 3.1.0
 info:
   title: Agentistics machine contract
-  version: 1.35.0
+  version: 1.36.0
   description: |
     Machine ↔ Agentistics Cloud. All paths are relative to the Cloud's public URL (the `cloudUrl`
     the machine was paired against). A DPoP proof's `htu` is that public URL plus the path, without
@@ -69,7 +70,7 @@ info:
   license:
     name: Same licence as the public agentistics repository
 x-agentistics-constants:
-  contractVersion: 1.35.0
+  contractVersion: 1.36.0
   # 1.35 (RN.6c): the copy of a personal key into the personal workspace. The value is sealed with the same HPKE suite as `vault`, to the
   # `publicKey` of the intent; the aad is the JSON array of `aadFields`, in that order, a missing provider being "". `confirmPath` is
   # opened in the browser as `{cloudUrl}{confirmPath}#i={intentId}`. `disclosure` is shown by the app BEFORE it asks, and by the page.
@@ -1600,6 +1601,14 @@ components:
         lastRefreshAt: { $ref: '#/components/schemas/IsoOut' }
         revokedAt: { type: 'null', description: 'Always null here: a revoked machine cannot authenticate.' }
         workspaceId: { $ref: '#/components/schemas/Uuid' }
+        personalOwn:
+          description: |
+            (1.36) Whether `workspaceId` is the OWN personal workspace of `ownerUserId`: a personal organization that was made for
+            them and of which they are still the owner. Only there does a copy of a personal key go (`/v1/machine/vault/copy-intents`,
+            409 `own_personal_workspace_required` otherwise). OPTIONAL: ABSENT means the server does not say (older than 1.36), never
+            false; a client then offers the copy and lets the 409 answer. `true` does not promise the copy: on a machine with
+            `cloudRunner` (a Nuvem execution) it may be `true` and the copy is still refused there (403 `cloud_runner`).
+          type: boolean
         cloudRunner: { $ref: '#/components/schemas/CloudRunner' }
     CloudRunner:
       description: (1.26) Only on the ephemeral machine of one Nuvem execution (rn5-identidade.md §4); absent on every paired machine.

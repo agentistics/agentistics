@@ -1,5 +1,5 @@
 {
-  "contract": "1.35.0",
+  "contract": "1.36.0",
   "kind": "machine-imports",
   "description": "Send to the Nuvem: the intent with `import`, the state the machine polls, the key wrap, the upload's answer and the commit. The checkpoint itself is agentistics-checkpoint/v1 with a `kms-l2` envelope.",
   "intent": { "intentId": "3f2504e0-4f89-41d3-9a0c-0305e82c3301", "target": "cloud", "harness": "claude", "pc": "YWJjZGVm", "repo": "github.com/acme/api", "branch": "main", "import": true },

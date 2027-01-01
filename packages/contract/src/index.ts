@@ -11,7 +11,7 @@
  * status class. Response types below list what v1.5.0 sends; a MINOR may add fields.
  */
 
-export const CONTRACT_VERSION = '1.35.0'
+export const CONTRACT_VERSION = '1.36.0'
 
 // ── pairing and tokens ──────────────────────────────────────────────────────────────────────
 
@@ -641,6 +641,8 @@ export interface MachineSelf {
   lastRefreshAt: string
   revokedAt: null
   workspaceId: string
+  /** (1.36) `workspaceId` is the owner's own personal workspace. ABSENT: the server does not say, never false. */
+  personalOwn?: boolean
   /** (1.26) The Nuvem's ephemeral machine only. */
   cloudRunner?: CloudRunner
 }
