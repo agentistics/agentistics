@@ -16,7 +16,7 @@ export default function EnvironmentSettings() {
   const { lang } = useOutletContext<{ lang: Lang }>()
   const pt = lang === 'pt', mobile = useIsMobile()
   const status = useEnvStatus()
-  const last = useLastCleanup()
+  const last = useLastCleanup(status?.flag === true)
   const snoozed = useOfferSnoozed()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')

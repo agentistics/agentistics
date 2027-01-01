@@ -2,8 +2,10 @@
  * `/api/env` — DOCKER.AMBIENTES S1: which backend a worker's environment runs on, the scoped choice, and the
  * install hint. One source for the CLI (`agentop env`) and the MCP tools (`agentistics_env_*`).
  *
- * Everything is behind the `docker-env` flag. With the flag off EVERY route answers 409 `flag_off` (reads included;
- * `agentop env status` says "off" locally). S1 creates no container, volume or image.
+ * Everything is behind the `docker-env` flag. With the flag off every route answers 409 `flag_off`, except the status
+ * READ, which answers 200 `{ flag: false }` and nothing else: every screen of the web asks it, and an error status
+ * would sit in every person's browser console. `agentop env status` still says "off". S1 creates no container,
+ * volume or image.
  *
  *   GET  /api/env/status?session=<id>&project=<key>&needs=a,b&image=<key>
  *   GET  /api/env/install-hint[?os=linux|wsl2|macos|windows]
@@ -232,11 +234,11 @@ export async function envClean(body: unknown, deps: EnvDeps): Promise<EnvCleanRe
 /** Dispatch for index.ts. Returns `null` for a path/method this module does not own. */
 export async function handleEnvRequest(req: Request, url: URL, deps: EnvDeps): Promise<{ status: number; body: unknown } | null> {
   const p = url.pathname
-  // Flag off: the whole surface answers as disabled — reads included (the person sees WHY via `agentop env status`,
-  // which says off locally). Only the paths this module owns are answered; anything else stays `null`.
+  // Flag off: the whole surface answers as disabled — reads included, detecting nothing. The status read says it in a
+  // 200 (`{ flag: false }`), the rest in 409 `flag_off`. Only the paths this module owns are answered; anything else stays `null`.
   const owned = (p === '/api/env/status' || p === '/api/env/install-hint' || p === '/api/env/cleanups') ? req.method === 'GET'
     : (p === '/api/env/use' || p === '/api/env/grant' || p === '/api/env/clean') ? req.method === 'POST' : false
-  if (owned && !deps.flag()) return { status: 409, body: { ok: false, error: 'flag_off' } }
+  if (owned && !deps.flag()) return p === '/api/env/status' ? { status: 200, body: { flag: false } } : { status: 409, body: { ok: false, error: 'flag_off' } }
   if (p === '/api/env/cleanups' && req.method === 'GET') {
     const session = url.searchParams.get('session')
     const limit = Math.min(200, Math.max(1, Math.trunc(Number(url.searchParams.get('limit')) || 50)))

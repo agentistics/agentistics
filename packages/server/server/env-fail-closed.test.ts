@@ -36,16 +36,19 @@ const req = (method: string, path: string, body?: unknown) =>
 const call = (d: EnvDeps, method: string, path: string, body?: unknown) => { const r = req(method, path, body); return handleEnvRequest(r, new URL(r.url), d) }
 
 describe('flag off: nothing of env is reachable', () => {
-  test('every env route answers 409 flag_off, reads included, and writes nothing', async () => {
-    const d = deps({ flag: () => false, caller: async () => 'person' })
+  test('every env route answers 409 flag_off (the status read: 200 `{ flag: false }`), detecting and writing nothing', async () => {
+    let detected = 0
+    const d = deps({ flag: () => false, caller: async () => 'person', detect: async () => { detected++; throw new Error('looked') } })
+    const s = await call(d, 'GET', '/api/env/status?session=s1&needs=bun')
+    expect([s?.status, s?.body]).toEqual([200, { flag: false }])
     for (const [m, p, b] of [
-      ['GET', '/api/env/status', undefined], ['GET', '/api/env/install-hint', undefined],
+      ['GET', '/api/env/install-hint', undefined], ['GET', '/api/env/cleanups', undefined], ['POST', '/api/env/clean', { target: 'leftovers' }],
       ['POST', '/api/env/use', { backend: 'docker' }], ['POST', '/api/env/grant', {}],
     ] as const) {
       const r = await call(d, m, p, b)
       expect([m, p, r?.status, (r?.body as { error?: string }).error]).toEqual([m, p, 409, 'flag_off'])
     }
-    expect(d.saved).toEqual({})
+    expect([d.saved, detected]).toEqual([{}, 0])
   })
 })
 

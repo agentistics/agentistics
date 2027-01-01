@@ -2131,6 +2131,7 @@ async function callTool(
         if (Array.isArray(a?.needs)) q.set("needs", a.needs.join(","));
         if (typeof a?.image === "string") q.set("image", a.image);
         const body = await apiGet(`/api/env/status?${q}`);
+        if (body?.flag === false) throw new Error("agentistics_env_status refused: flag_off (the experimental docker-env feature is off)");
         return { content: [{ type: "text", text: JSON.stringify(body, null, 2) }] };
       }
       case "agentistics_env_install_hint": {

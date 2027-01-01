@@ -220,37 +220,52 @@ let timer: ReturnType<typeof setTimeout> | null = null
 /** Docker does not come and go: a minute is enough, except while something is being cleaned in front of the person. */
 const IDLE_MS = 60_000, BUSY_MS = 2_000
 
-async function load(session: string): Promise<void> {
+async function load(session: string, probe = false): Promise<void> {
   try {
     const r = await fetch(`/api/env/status${session ? `?session=${encodeURIComponent(session)}` : ''}`, { cache: 'no-store' })
-    const body = r.ok ? await r.json() as EnvStatusView : r.status === 409 ? ({ flag: false } as EnvStatusView) : null
-    if (body) { cache.set(session, body); emit() }
+    const body = r.ok ? await r.json() as EnvStatusView : null
+    if (!body) return
+    // A "yes" after a "no" forgets every "off" answer, or `off()` would stay true on a stale one.
+    if (probe && body.flag) cache.clear()
+    cache.set(session, body); emit()
   } catch { /* keep what is on screen */ }
 }
+/** The experiment is off on this machine (one flag, whoever was asked): nothing polls; only a return to the tab re-asks. */
+const off = (): boolean => [...cache.values()].some(s => !s.flag)
 function arm(): void {
   if (timer) { clearTimeout(timer); timer = null }
-  if (!watchers.size) return
+  if (!watchers.size || off()) return
   const busy = [...watchers.keys()].some(k => cache.get(k)?.session?.lastCleanup?.state === 'running')
   timer = setTimeout(() => { void refreshEnv() }, busy ? BUSY_MS : IDLE_MS)
 }
 /** Ask again now, for everything on screen: after a choice, and when the person says "check again". */
 export async function refreshEnv(): Promise<void> {
-  if (typeof document === 'undefined' || document.visibilityState !== 'hidden') await Promise.all([...watchers.keys()].map(load))
+  if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+    // Off: one question answers for every key, and an answer that says "on" wakes the rest.
+    if (off()) { const first = watchers.keys().next().value; if (first !== undefined) await load(first, true) }
+    if (!off()) await Promise.all([...watchers.keys()].map(k => load(k)))
+  }
   arm()
 }
+const back = () => { if (document.visibilityState === 'visible') void refreshEnv() }
 /** The state for one session, or for the machine (`undefined`). `null` until the first answer. */
 export function useEnvStatus(session?: string): EnvStatusView | null {
   const key = session ?? MACHINE
   useEffect(() => {
+    // ONE listener for the app, however many components watch: one return to the tab asks once.
+    if (!watchers.size) document.addEventListener('visibilitychange', back)
     watchers.set(key, (watchers.get(key) ?? 0) + 1)
-    if (watchers.get(key) === 1) void load(key).then(arm)
-    const back = () => { if (document.visibilityState === 'visible') void refreshEnv() }
-    document.addEventListener('visibilitychange', back)
+    if (watchers.get(key) === 1) {
+      if (!off()) void load(key).then(arm)
+      // Already known to be off: a screen that opens now reads that, without asking.
+      else if (!cache.has(key)) { cache.set(key, { flag: false } as EnvStatusView); emit() }
+    }
     return () => {
-      document.removeEventListener('visibilitychange', back)
       const n = (watchers.get(key) ?? 1) - 1
       if (n) watchers.set(key, n); else watchers.delete(key)
-      if (!watchers.size && timer) { clearTimeout(timer); timer = null }
+      if (watchers.size) return
+      document.removeEventListener('visibilitychange', back)
+      if (timer) { clearTimeout(timer); timer = null }
     }
   }, [key])
   return useSyncExternalStore(subscribe, () => cache.get(key) ?? null, () => null)
@@ -259,17 +274,18 @@ export function useEnvStatus(session?: string): EnvStatusView | null {
 /** The experiment is on here (Settings → Environment exists). */
 export const useDockerEnvOn = (): boolean => useEnvStatus()?.flag === true
 
-/** The newest session cleanup on this machine, for Settings. */
-export function useLastCleanup(): CleanupView | null {
+/** The newest session cleanup on this machine, for Settings. `on` = the experiment is on; off asks nothing. */
+export function useLastCleanup(on: boolean): CleanupView | null {
   const [last, setLast] = useState<CleanupView | null>(null)
   const running = last?.state === 'running'
   useEffect(() => {
-    let on = true
-    const ask = () => fetch('/api/env/cleanups?kind=session&limit=1', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).then((b: { cleanups?: CleanupView[] } | null) => { if (on && b) setLast(b.cleanups?.[0] ?? null) }).catch(() => {})
+    if (!on) return
+    let live = true
+    const ask = () => fetch('/api/env/cleanups?kind=session&limit=1', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).then((b: { cleanups?: CleanupView[] } | null) => { if (live && b) setLast(b.cleanups?.[0] ?? null) }).catch(() => {})
     void ask()
     const t = setInterval(ask, running ? BUSY_MS : IDLE_MS)
-    return () => { on = false; clearInterval(t) }
-  }, [running])
+    return () => { live = false; clearInterval(t) }
+  }, [on, running])
   return last
 }
 
@@ -306,4 +322,4 @@ export function snoozeOffer(ms = 12 * 3_600_000): void { later = Date.now() + ms
 export const useOfferSnoozed = (): boolean => useSyncExternalStore(subscribe, () => later > Date.now(), () => false)
 
 /** Test seam. */
-export function __resetEnvForTest(): void { cache.clear(); watchers.clear(); dialog = null; later = 0; if (timer) { clearTimeout(timer); timer = null } emit() }
+export function __resetEnvForTest(): void { cache.clear(); watchers.clear(); if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', back); dialog = null; later = 0; if (timer) { clearTimeout(timer); timer = null } emit() }

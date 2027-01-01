@@ -166,6 +166,36 @@ describe('the offer', () => {
   })
 })
 
+describe('flag off', () => {
+  test('asks once and never again; a return to the tab asks once, and an "on" answer wakes the screen', async () => {
+    const realTimeout = globalThis.setTimeout, realInterval = globalThis.setInterval
+    const armed: number[] = []
+    globalThis.setTimeout = ((f: () => void, ms?: number) => { if ((ms ?? 0) >= 2_000) armed.push(ms!); return realTimeout(f, ms) }) as typeof setTimeout
+    globalThis.setInterval = ((f: () => void, ms?: number) => { armed.push(ms ?? 0); return realInterval(f, ms) }) as typeof setInterval
+    const inner = globalThis.fetch, asked: string[] = []
+    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => { if (String(input).startsWith('/api/env/')) asked.push(String(input)); return inner(input, init) }) as typeof fetch
+    const Last = () => { L.useLastCleanup(L.useEnvStatus()?.flag === true); return null }
+    const tabBack = async () => { await act(async () => { document.dispatchEvent(new Event('visibilitychange')) }); await settle() }
+    try {
+      const on = status
+      status = { flag: false } as EnvStatusView
+      await show(<>{all()}<Last /></>)
+      expect(armed).toEqual([])
+      const first = asked.length
+      expect(asked.filter(u => u.includes('cleanups'))).toEqual([])
+      // Another session opened: the answer is already known, nothing is asked.
+      await show(<>{all('s2')}<Last /></>)
+      expect([asked.length, armed, host.textContent]).toEqual([first, [], ''])
+      await tabBack()
+      expect([asked.length - first, armed]).toEqual([1, []])
+      status = on
+      await tabBack()
+      expect(shown('[data-testid="docker-offer"]')).toBe(true)
+      expect(armed).toContain(60_000)
+    } finally { globalThis.setTimeout = realTimeout; globalThis.setInterval = realInterval }
+  })
+})
+
 describe('one session', () => {
   test('the chip opens the scope dialog with session and project; each writes its own target', async () => {
     status.choice = { backend: 'namespace', source: 'project' }; status.prefs = { projects: { '/home/me/app': 'namespace' } }; status.decision = { ...status.decision, reason: 'chosen-namespace' }
