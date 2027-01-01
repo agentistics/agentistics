@@ -958,6 +958,8 @@ export interface VaultCloudClient {
    * request itself is wrong, so asking again changes nothing), `failed` (try again later).
    */
   end?(grantId: string): Promise<'ended' | 'not-found' | 'rejected' | 'failed'>
+  /** RN.6c: the paired machine and its DPoP-bound client, for the copy of a personal key (cloud-copy.ts); null = not paired. */
+  machine?(): Promise<import('./cloud-copy').CopyMachine | null>
   /** CLOUD.U13b: the sealed store and the paired machine, for the audit outbox (absent: nothing is queued). */
   audit?(): Promise<AuditSeam>
 }
@@ -1058,6 +1060,12 @@ export function machineVaultCloud(deps: { fetch?: (req: Request) => Promise<Resp
       } catch {
         return useFail('unavailable')
       }
+    },
+    async machine() {
+      const p = await paired()
+      if (!p) return null
+      const { machineId, workspaceId, cloudUrl } = p.credential
+      return { machineId, workspaceId, cloudUrl, request: (path: string, init?: RequestInit) => p.client.request(path, init) }
     },
     async audit() {
       const { cloudSealedStore } = await import('./ops')
