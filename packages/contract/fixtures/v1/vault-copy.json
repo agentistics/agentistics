@@ -1,0 +1,85 @@
+{
+  "contract": "1.35.0",
+  "kind": "vault-copy",
+  "description": "Copy to my workspace: the request, the answer whose `publicKey` the value is sealed to (HPKE, RFC 9180), the sealed value and the states the machine polls. Every key here is SHA-256 of \"agentistics/test-vectors/vault-copy/<label>\", and the seals use a fixed ephemeral key: test vectors, not secrets, and never a way to seal for real.",
+  "recipient": {
+    "publicKey": "MCowBQYDK2VuAyEANOyuJJDD0cjhBdpt5LLTkxlvaChOmPNuOaX1kfTAAUM=",
+    "privateKey": "MC4CAQAwBQYDK2VuBCIEIPMU8xv7h5zvR9Bc4sf/11+jtqord5VqxchkUFQePR4H"
+  },
+  "request": {
+    "intentId": "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+    "name": "Anthropic pessoal",
+    "kind": "model-api",
+    "provider": "anthropic"
+  },
+  "created": {
+    "intentId": "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+    "exp": "2027-01-07T12:10:00.000Z",
+    "workspaceId": "ws-example",
+    "machineId": "machine-example",
+    "publicKey": "MCowBQYDK2VuAyEANOyuJJDD0cjhBdpt5LLTkxlvaChOmPNuOaX1kfTAAUM="
+  },
+  "binding": {
+    "intentId": "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+    "workspaceId": "ws-example",
+    "machineId": "machine-example",
+    "name": "Anthropic pessoal",
+    "kind": "model-api",
+    "provider": "anthropic"
+  },
+  "aad": "[\"3f2504e0-4f89-41d3-9a0c-0305e82c3301\",\"ws-example\",\"machine-example\",\"Anthropic pessoal\",\"model-api\",\"anthropic\"]",
+  "value": "example-value-not-a-secret",
+  "sealed": {
+    "enc": "TWTlutyf1c+m61mJl3A1IZj63IrLy7DMBfevhJSYmnM=",
+    "ct": "NODBtSP77nj6sumhodw+Acg17TvfSaUbjoqHnguhEQSNUeTKfJ62fsCf"
+  },
+  "withoutProvider": {
+    "binding": {
+      "intentId": "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+      "workspaceId": "ws-example",
+      "machineId": "machine-example",
+      "name": "Banco Itaú",
+      "kind": "password",
+      "provider": null
+    },
+    "aad": "[\"3f2504e0-4f89-41d3-9a0c-0305e82c3301\",\"ws-example\",\"machine-example\",\"Banco Itaú\",\"password\",\"\"]",
+    "value": "senha-de-exemplo-ção",
+    "sealed": {
+      "enc": "/9MRJjUtrUUUD2fhIDn+8djsjVBm2sfesDM/AgsWojo=",
+      "ct": "eTn8guuf/TMvtHslUMLHju2kZ0PWidCzNEfyO010QWP/ThyWreA="
+    }
+  },
+  "sent": {
+    "state": "waiting_person",
+    "exp": "2027-01-07T12:10:00.000Z"
+  },
+  "states": [
+    {
+      "state": "waiting_value",
+      "exp": "2027-01-07T12:10:00.000Z"
+    },
+    {
+      "state": "waiting_person",
+      "exp": "2027-01-07T12:10:00.000Z"
+    },
+    {
+      "state": "copied",
+      "exp": "2027-01-07T12:10:00.000Z",
+      "ref": "vault://ws.anthropic-pessoal"
+    },
+    {
+      "state": "canceled",
+      "exp": "2027-01-07T12:10:00.000Z"
+    },
+    {
+      "state": "refused",
+      "exp": "2027-01-07T12:10:00.000Z"
+    },
+    {
+      "state": "expired",
+      "exp": "2027-01-07T12:10:00.000Z"
+    }
+  ],
+  "link": "https://cloud.example.com/app/copiar#i=3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+  "disclosure": "a Cloud decifra quando uma sessão autorizada usa"
+}

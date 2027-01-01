@@ -11,7 +11,7 @@
  * status class. Response types below list what v1.5.0 sends; a MINOR may add fields.
  */
 
-export const CONTRACT_VERSION = '1.33.0'
+export const CONTRACT_VERSION = '1.35.0'
 
 // ── pairing and tokens ──────────────────────────────────────────────────────────────────────
 
@@ -125,6 +125,30 @@ export const PATHS = {
   handoffs: '/v1/machine/handoffs',
   handoffCheckpoint: '/v1/machine/handoffs/{handoffId}/checkpoint',
   handoffDone: '/v1/machine/handoffs/{handoffId}/done',
+  /** (1.34) "Send to the Nuvem". Declared for the spec; nothing here calls them yet. */
+  importIntent: '/v1/machine/imports/{intentId}',
+  importKey: '/v1/machine/imports/{intentId}/key',
+  importCheckpoint: '/v1/machine/imports/{intentId}/checkpoint',
+  importCommitted: '/v1/machine/imports/{intentId}/committed',
+  /** (1.35) "Copy to my workspace": one key of the personal vault, sealed for the Cloud and confirmed in the browser. */
+  vaultCopy: '/v1/machine/vault/copy-intents',
+  vaultCopyIntent: '/v1/machine/vault/copy-intents/{intentId}',
+  vaultCopyValue: '/v1/machine/vault/copy-intents/{intentId}/value',
+} as const
+
+/** (1.35) The copy of a personal key (`x-agentistics-constants.vaultCopy`); the HPKE code is `@agentistics/vault` hpke.ts. */
+export const VAULT_COPY = {
+  path: PATHS.vaultCopy,
+  ttlS: 600,
+  resultS: 3600,
+  maxValueBytes: 65536,
+  hpke: { kem: 32, kdf: 1, aead: 1, info: 'agentistics-vault-copy-v1' },
+  /** Field ORDER is the wire contract; a missing provider is the empty string. */
+  aadFields: ['intentId', 'workspaceId', 'machineId', 'name', 'kind', 'provider'],
+  kinds: ['api-key', 'password', 'login', 'env', 'note', 'model-api'],
+  providers: ['anthropic', 'gemini', 'openai', 'moonshot', 'groq', 'mistral', 'xai'],
+  confirmPath: '/app/copiar',
+  disclosure: 'a Cloud decifra quando uma sessão autorizada usa',
 } as const
 
 /** (1.33) "Take to a machine": how long an offer waits, what may be promised to continue, how often an open screen asks. */
