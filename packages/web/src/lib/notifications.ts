@@ -10,6 +10,7 @@ import { limitNoticeMeta, limitNoticeText, segmentNoticeText } from './planLimit
 import { loadingNotificationDetail } from './loadingNotifications'
 import { pressureRecommendation, type ResourcePressure } from './hardwarePressure'
 import { formatClock } from './voiceRecorder'
+import { randomId } from './uid'
 
 export type NotificationType = 'error' | 'warning' | 'info' | 'success'
 
@@ -942,7 +943,7 @@ export function pushNotification(n: {
  * server's answer, once. Only when the server cannot take it does the entry live locally.
  */
 export function pushLocalNotification(n: Parameters<typeof pushNotification>[0]): void {
-  const local = () => apply([{ ...n, id: crypto.randomUUID(), ts: Date.now(), read: false }, ...items])
+  const local = () => apply([{ ...n, id: randomId(), ts: Date.now(), read: false }, ...items])
   void (async () => {
     try {
       const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(n) })

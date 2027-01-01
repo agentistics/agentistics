@@ -1,5 +1,6 @@
 import type { FleetActResult } from './fleetAct'
 import { browserStorage, noteComposerStorageFailure } from './composerPersistence'
+import { randomId } from './uid'
 
 export interface OutgoingPrompt {
   id: string
@@ -53,7 +54,7 @@ export function createComposerOutbox(storage: Disk | null | (() => Disk | null))
   }
   function prepare(req: Omit<OutgoingPrompt, 'messageId'> & { messageId?: string }, conversation: string, native = false): OutgoingPrompt {
     const { retryDelivery: _gesture, ...payload } = req
-    const request = { ...payload, messageId: req.messageId ?? crypto.randomUUID() }
+    const request = { ...payload, messageId: req.messageId ?? randomId() }
     const old = list().find(p => p.request.messageId === request.messageId)
     if (old && JSON.stringify({ ...old.request, retryDelivery: undefined }) !== JSON.stringify({ ...request, retryDelivery: undefined })) throw new Error('Message ID already used')
     save(old ?? { request, conversation, native, state: 'queued' })

@@ -22,6 +22,7 @@
  * The pure half (`buildAuditEntry` / `appendAudit` / `resolveAuthor`) is tested; the localStorage
  * store is guarded exactly like `terminalZoom.ts` (private mode is a missing log, never a throw).
  */
+import { randomId } from './uid'
 
 const KEY = 'agentistics-prompt-audit-v1'
 const OPERATOR_KEY = 'agentistics-operator-id'
@@ -174,19 +175,12 @@ function persist(): void {
   }
 }
 
-function newId(): string {
-  try {
-    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID()
-  } catch { /* fall through */ }
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
-}
-
 /**
  * Record one completed send and notify every reader. Returns the entry it wrote so the caller can
  * show it immediately. Called AFTER the server answered, so `ok`/`message` are the real outcome.
  */
 export function recordPromptSend(input: PromptAuditInput): PromptAuditEntry {
-  const entry = buildAuditEntry(input, new Date(), newId())
+  const entry = buildAuditEntry(input, new Date(), randomId())
   current = appendAudit(current, entry)
   persist()
   for (const fn of subscribers) fn()
@@ -210,7 +204,7 @@ export function operatorId(): string {
   try {
     const existing = localStorage.getItem(OPERATOR_KEY)
     if (existing && existing.trim()) return existing
-    const id = `op-${newId().slice(0, 8)}`
+    const id = `op-${randomId().slice(0, 8)}`
     localStorage.setItem(OPERATOR_KEY, id)
     return id
   } catch {

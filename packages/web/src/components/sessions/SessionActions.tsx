@@ -36,6 +36,7 @@ import { pushNotification } from '../../lib/notifications'
 import { terminalNeedsConfirm, terminalToast } from '../../lib/terminalSwitch'
 import { resumeCommandFor } from '../../lib/resumeCommand'
 import type { SurfaceHarnessId } from '@agentistics/core'
+import { randomId } from '../../lib/uid'
 
 export interface SessionActionsProps {
   row: FleetRow
@@ -177,7 +178,7 @@ export function SessionActions({
     // Each refused attempt needs feedback, even when its text matches a previously seen bell row.
     // In use: no error toast — the SECOND question (a confirm dialog) says it, and `force` ends it on purpose.
     if (action === 'kill' && !out.ok && out.held === true) { if (mounted.current && !heldToHost) setKillHeld(out.message); else if (!offerHeldKill({ id: row.id, message: out.message })) { setNotice(out.message); setKillHeld(null) }; return }
-    if (action === 'kill' && !out.ok) pushNotification({ type: 'error', title: pt ? 'Encerrar sessão' : 'End session', message: out.message, meta: { notificationKey: `session-kill-refused:${row.id}:${crypto.randomUUID()}` } })
+    if (action === 'kill' && !out.ok) pushNotification({ type: 'error', title: pt ? 'Encerrar sessão' : 'End session', message: out.message, meta: { notificationKey: `session-kill-refused:${row.id}:${randomId()}` } })
     if (action === 'fork' && !out.ok && out.memoryBudget === true) setForkRefused({ ...(out.queuedId ? { queuedId: out.queuedId } : {}) })
     if (!out.ok) { setConfirmingTerminal(false); setConfirmingStructured(false); return }
     setAsking(null); setDraft(''); setConfirming(false); setConfirmingDelete(false); setConfirmingForget(false); setConfirmingTerminal(false); setConfirmingStructured(false); setOpen(false)

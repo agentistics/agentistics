@@ -1,4 +1,5 @@
 import type { ScratchStore } from './sessionScratch'
+import { randomId } from './uid'
 
 /** Each tab keeps its own draft. A fresh browser can recover the last saved draft per conversation. */
 export function persistentScratch(tab: ScratchStore | null, disk: ScratchStore | null, tabId: string, failed: () => void = () => {}): ScratchStore {
@@ -124,6 +125,6 @@ export function composerTabId(tab: ScratchStore | null): string {
   try {
     const old = tab?.getItem(key)
     if (old) return old
-    const id = crypto.randomUUID(); tab?.setItem(key, id); return id
-  } catch { return crypto.randomUUID() }
+    const id = randomId(); tab?.setItem(key, id); return id
+  } catch { return randomId() }
 }

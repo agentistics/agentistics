@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ChatAct } from '../components/sessions/chatSource'
 import { composerOutbox, shouldAutoRetry, type KeptPrompt, type OutgoingPrompt } from '../lib/composerOutbox'
 import { composerStorageFailed, onComposerStorageFailure } from '../lib/composerPersistence'
+import { randomId } from '../lib/uid'
 
 /** Recovery lives outside the component; an interrupted request cannot take the only copy with it. */
 export function useComposerDelivery(conversation: string, sessionId: string, raw: ChatAct, native: boolean) {
@@ -54,7 +55,7 @@ export function useComposerDelivery(conversation: string, sessionId: string, raw
     if (p.request.id !== sessionId) {
       // The person reopened the conversation and explicitly chose to send into its new row.
       // The old server record is never replayed into that new destination.
-      const next = prepare({ ...p.request, id: sessionId, messageId: crypto.randomUUID(), supersedes: p.request.messageId })
+      const next = prepare({ ...p.request, id: sessionId, messageId: randomId(), supersedes: p.request.messageId })
       if (!next) return
       const replacement = composerOutbox.list().find(q => q.request.messageId === next.messageId)!
       try { composerOutbox.supersede(p.request.messageId) } catch { setStorageError(true); return }

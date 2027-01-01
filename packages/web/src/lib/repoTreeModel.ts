@@ -17,6 +17,7 @@
  * from a real, loaded, empty directory (`children: []`) — the same N/A-versus-a-confident-0 rule
  * this codebase applies everywhere else, applied here to "has this directory been read yet".
  */
+import { randomId } from './uid'
 
 export interface TreeChild {
   name: string
@@ -146,21 +147,9 @@ export interface OpenTab {
   dirty: boolean
 }
 
-/**
- * A fresh id, unique for the life of the tab. `crypto.randomUUID` when it exists; the fallback is
- * good enough for a value that is never shown, never sent to the server and only ever compared
- * against other ids minted in this same browser tab.
- */
-function newTabId(): string {
-  try {
-    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID()
-  } catch { /* fall through */ }
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
-}
-
 export function openTab(tabs: readonly OpenTab[], path: string): OpenTab[] {
   if (tabs.some(t => t.path === path)) return [...tabs]
-  return [...tabs, { id: newTabId(), path, dirty: false }]
+  return [...tabs, { id: randomId(), path, dirty: false }]
 }
 
 export function closeTab(tabs: readonly OpenTab[], path: string): OpenTab[] {

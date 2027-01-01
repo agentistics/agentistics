@@ -28,6 +28,7 @@ type Recognition = {
 }
 
 import { draftOf, type VoiceRecording, type VoiceMode, type VoiceTarget, type VoiceHandlers, type VoiceSnapshot } from './voiceTypes'
+import { randomId } from './uid'
 export { draftOf, type VoiceRecording, type VoiceMode, type VoiceTarget, type VoiceHandlers, type VoiceSnapshot } from './voiceTypes'
 
 /** A recording stops (into a draft, never sent) at this length. */
@@ -416,7 +417,7 @@ export function createVoiceController(store: VoiceStore = createVoiceStore(), op
       }
       if (before.phase === 'idle' && (e.type === 'press' || e.type === 'key')) {
         mode = 'audio'
-        target = { origin: from.origin, sessionId: from.sessionId, label: from.label, lang: from.lang, id: crypto.randomUUID() }
+        target = { origin: from.origin, sessionId: from.sessionId, label: from.label, lang: from.lang, id: randomId() }
       }
     }
     const { state: next, effect } = reduce(before, e)

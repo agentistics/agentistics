@@ -3,6 +3,7 @@ import { ClipboardList } from 'lucide-react'
 import type { ComposerTaskOptions } from '@agentistics/core'
 import { ComposerIconButton } from './ComposerShell'
 import { ComposerTip } from './VoiceMessage'
+import { randomId } from '../../lib/uid'
 
 /**
  * CHAT.TAREFA-ALTERNAR (owner, 2026-12-01): the clipboard is a SWITCH. On, the next send becomes an Agentask task
@@ -21,7 +22,7 @@ export function useComposerTask() {
     take(text: string): { asTask?: ComposerTaskOptions; messageId?: string } {
       if (!options) return {}
       const key = JSON.stringify([text, options])
-      if (retry.current?.key !== key) retry.current = { key, id: crypto.randomUUID() }
+      if (retry.current?.key !== key) retry.current = { key, id: randomId() }
       setOptions(null)
       return { asTask: options, messageId: retry.current.id }
     },
