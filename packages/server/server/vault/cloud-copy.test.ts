@@ -56,7 +56,8 @@ describe('the contract vector', () => {
 interface Call { path: string; method: string; body: any }
 type Answer = { status: number; body?: unknown } | Error
 /** A machine paired with workspace `ws-example`, answering from the vector; `over` replaces one answer. */
-function machine(over: { post?: Answer; put?: Answer; get?: Answer; created?: Record<string, unknown> } = {}) {
+function machine(over: { post?: Answer; put?: Answer; get?: Answer; created?: Record<string, unknown>; exp?: string } = {}) {
+  const exp = over.exp ?? vector.created.exp
   const calls: Call[] = []
   const answer = (a: Answer | undefined, fallback: () => Response) => {
     if (a instanceof Error) throw a
@@ -68,21 +69,25 @@ function machine(over: { post?: Answer; put?: Answer; get?: Answer; created?: Re
       const method = init?.method ?? 'GET'
       const body = init?.body ? JSON.parse(String(init.body)) : null
       calls.push({ path, method, body })
-      if (method === 'POST') return answer(over.post, () => Response.json({ ...vector.created, intentId: body.intentId, ...over.created }, { status: 201 }))
-      if (method === 'PUT') return answer(over.put, () => Response.json(vector.sent))
-      return answer(over.get, () => Response.json(vector.states[2]))
+      if (method === 'POST') return answer(over.post, () => Response.json({ ...vector.created, intentId: body.intentId, exp, ...over.created }, { status: 201 }))
+      if (method === 'PUT') return answer(over.put, () => Response.json({ ...vector.sent, exp }))
+      return answer(over.get, () => Response.json({ ...vector.states[2], exp }))
     },
   }
   return { m, calls }
 }
 const named = (name: string, status?: number) => Object.assign(new Error('x'), { name, ...(status ? { status } : {}) })
 
+/** The moment the vector's request was made: ten minutes before its deadline. */
+const NOW = Date.parse(vector.created.exp) - VAULT_COPY.ttlS * 1000
+const now = () => NOW
+
 describe('sendCopy', () => {
   const ask = { name: 'Anthropic pessoal', kind: 'model-api', provider: 'anthropic' } as const
   const run = async (over: Parameters<typeof machine>[0] = {}, value = 'example-value-not-a-secret') => {
     const { m, calls } = machine(over)
     const held = Buffer.from(value)
-    const result = await sendCopy(ask, { machine: m, readValue: async () => held, uuid: () => vector.request.intentId })
+    const result = await sendCopy(ask, { machine: m, readValue: async () => held, uuid: () => vector.request.intentId, now })
     return { result, calls, held }
   }
 
@@ -103,7 +108,7 @@ describe('sendCopy', () => {
 
   test('a provider is sent for a model key only', async () => {
     const { m, calls } = machine()
-    await sendCopy({ name: 'n', kind: 'api-key', provider: 'openai' }, { machine: m, readValue: async () => Buffer.from('v') })
+    await sendCopy({ name: 'n', kind: 'api-key', provider: 'openai' }, { machine: m, readValue: async () => Buffer.from('v'), now })
     expect(calls[0]!.body.provider).toBeUndefined()
   })
 
@@ -154,13 +159,31 @@ describe('sendCopy', () => {
   test('the state: each of the contract’s, the ref only when there is one', async () => {
     for (const s of vector.states) {
       const { m } = machine({ get: { status: 200, body: s } })
-      expect(await copyState(vector.request.intentId, m)).toEqual({ ok: true, ...s } as never)
+      expect(await copyState(vector.request.intentId, m, now)).toEqual({ ok: true, ...s } as never)
     }
     const gone = machine({ get: { status: 404 } })
-    expect(await copyState(vector.request.intentId, gone.m)).toEqual({ ok: false, code: 'unknown_intent' })
+    expect(await copyState(vector.request.intentId, gone.m, now)).toEqual({ ok: false, code: 'unknown_intent' })
     const bad = machine()
-    expect(await copyState('../../v1/machine', bad.m)).toEqual({ ok: false, code: 'unknown_intent' })
+    expect(await copyState('../../v1/machine', bad.m, now)).toEqual({ ok: false, code: 'unknown_intent' })
     expect(bad.calls).toEqual([])
+  })
+
+  // P3-3: a deadline is a date within the request's ten minutes, or the copy stops.
+  const at = (ms: number) => new Date(NOW + ms).toISOString()
+  for (const [what, exp] of [['not a date', 'soon'], ['past', at(-1)], ['now', at(0)], ['too far ahead', at(VAULT_COPY.ttlS * 1000 + 61_000)], ['years ahead', '2999-01-01T00:00:00.000Z']] as const) {
+    test(`a 201 whose deadline is ${what} sends nothing`, async () => {
+      const { result, calls, held } = await run({ exp })
+      expect(result).toEqual({ ok: false, code: 'bad_deadline' })
+      expect(calls.map(c => c.method)).toEqual(['POST'])
+      expect(held.every(b => b === 0)).toBe(true)
+    })
+  }
+
+  test('a state with an impossible deadline stops; an ended one may be read after it', async () => {
+    const state = (state: string, exp: string) => copyState(vector.request.intentId, machine({ get: { status: 200, body: { state, exp } } }).m, now)
+    for (const exp of ['soon', '2999-01-01T00:00:00.000Z', at(-120_000)]) expect(await state('waiting_person', exp)).toEqual({ ok: false, code: 'bad_deadline' })
+    expect((await state('expired', at(-120_000))).ok).toBe(true)
+    expect(await state('copied', '2999-01-01T00:00:00.000Z')).toEqual({ ok: false, code: 'bad_deadline' })
   })
 })
 
@@ -208,8 +231,9 @@ const files = (d: string): string[] => readdirSync(d, { withFileTypes: true }).f
 const snapshot = () => files(join(dir, 'vault', 'personal')).sort().map(f => [f, readFileSync(f).toString('base64')])
 
 let cloud: ReturnType<typeof machine>
+/** The route reads the real clock, so the fake Cloud's deadline does too. */
 const pair = (over: Parameters<typeof machine>[0] = {}) => {
-  cloud = machine(over)
+  cloud = machine({ exp: new Date(Date.now() + 590_000).toISOString(), ...over })
   __setVaultCloudForTests({ names: async () => ({ ok: true, state: 'cloud', keys: [] }), machine: async () => cloud.m })
 }
 
@@ -259,6 +283,127 @@ describe('POST /api/vault/personal/cloud-copy', () => {
     const r = await http('POST', ROUTE, { id })
     expect(r.json.ok).toBe(true)
     expect(open(copyAad({ ...vector.binding, intentId: r.json.intentId, name: 'Banco', kind: 'login', provider: undefined }), cloud.calls[1]!.body)).toBe('pw-1234')
+  })
+
+  const setReveal = async (reveal: 'none' | 'code') => {
+    expect((await http('POST', '/api/vault/auth-policy', { policy: { reveal } })).json.ok).toBe(true)
+    T += 30_000
+  }
+  const audit = () => files(join(dir, 'vault')).filter(f => f.endsWith('audit.jsonl')).map(f => readFileSync(f, 'utf8')).join('')
+  const copyEvents = () => audit().split('\n').filter(l => l.includes('vault.personal-cloud-copy')).map(l => JSON.parse(l) as J)
+
+  // P1: the person's choice for "view" never spares the gesture of a copy, on any item.
+  for (const reveal of ['none', 'code'] as const) {
+    for (const useOnly of [true, false]) {
+      test(`reveal:'${reveal}', use only ${useOnly}: the copy still asks a fresh gesture, and a refused one sends nothing`, async () => {
+        const id = await create({ ...key, useOnly, confirmEach: false })
+        await setReveal(reveal)
+        const asked = gestures
+        deny = true
+        expect((await http('POST', ROUTE, { id })).json.ok).toBe(false)
+        expect(cloud.calls).toEqual([])
+        deny = false
+        expect((await http('POST', ROUTE, { id })).json.ok).toBe(true)
+        expect(gestures).toBe(asked + 1)
+      })
+    }
+  }
+
+  test('with no way to confirm chosen, the copy is refused and says how to set one', async () => {
+    __resetVaultForTests({ dir: join(await mkdtemp(join(tmpdir(), 'agentistics-copy-bare-')), 'vault'), lang: 'en', protectors: [fake('dpapi')], autoInit: { candidates: [fake('dpapi')] } })
+    __resetPersonalForTests(() => T)
+    await sealToFile(join(dir, 'bare.sealed'), 'github-backup', 'github-backup', new TextEncoder().encode('TEST-NOT-A-SECRET'))
+    expect((await http('POST', '/api/vault/local-proof')).status).toBe(200)
+    const words = await http('POST', '/api/vault/recovery/begin', {})
+    const typed = (words.json.positions as number[]).map(n => (words.json.words as string[])[n - 1]!)
+    expect((await http('POST', '/api/vault/recovery/confirm', { typed })).status).toBe(200)
+    const id = await create(key)
+    const r = await http('POST', ROUTE, { id })
+    expect(r.json).toMatchObject({ ok: false, code: 'reveal-needs-setup' })
+    expect(r.json.sentence).toContain('In the Vault, choose how it confirms it is you')
+    expect(cloud.calls).toEqual([])
+  })
+
+  // P3-1: no proof of another action stands for a copy, and a copy leaves none behind.
+  test('a proof made for viewing does not serve the copy, and a copy does not serve a view', async () => {
+    const id = await create({ ...key, useOnly: false, confirmEach: true })
+    const viewed = await http('POST', '/api/vault/personal/reveal', { id, field: 'value' })
+    expect(viewed.json.ok).toBe(true)
+    let asked = gestures
+    for (const gestureToken of [viewed.json.gestureToken, viewed.json.freshToken, `${id}:value`]) {
+      expect((await http('POST', ROUTE, { id, ...(gestureToken ? { gestureToken } : {}) })).json.ok).toBe(true)
+      expect(gestures).toBe(++asked)
+    }
+    const copied = await http('POST', ROUTE, { id })
+    expect(copied.json.gestureToken).toBeUndefined()
+    expect(copied.json.freshToken).toBeUndefined()
+    asked = gestures
+    expect((await http('POST', '/api/vault/personal/reveal', { id, field: 'value' })).json.ok).toBe(true)
+    expect(gestures).toBe(asked + 1)
+  })
+
+  test('a replayed POST asks the gesture again and is another request', async () => {
+    const id = await create(key)
+    const asked = gestures
+    expect((await http('POST', ROUTE, { id })).json.ok).toBe(true)
+    expect((await http('POST', ROUTE, { id })).json.ok).toBe(true)
+    expect(gestures).toBe(asked + 2)
+    expect(new Set(cloud.calls.filter(c => c.method === 'POST').map(c => c.body.intentId)).size).toBe(2)
+  })
+
+  test('cross-site and rebinding shapes are refused before the gesture', async () => {
+    const id = await create(key)
+    const asked = gestures
+    const shapes: Record<string, string>[] = [
+      { host: 'localhost:47292', 'content-type': 'application/json', origin: 'https://evil.example', 'sec-fetch-site': 'cross-site' },
+      { host: 'localhost:47292', 'content-type': 'text/plain', origin: 'http://localhost:47292' },
+      { host: 'evil.example:47292', 'content-type': 'application/json', origin: 'http://evil.example:47292', 'sec-fetch-site': 'same-origin' },
+      { host: 'localhost:47292', 'content-type': 'application/json', origin: 'http://localhost:47292', 'x-forwarded-for': '1.2.3.4' },
+    ]
+    for (const headers of shapes) {
+      const req = new Request(`http://${headers.host}${ROUTE}`, { method: 'POST', headers, body: JSON.stringify({ id }) })
+      const res = await handleVaultHttp(req, new URL(req.url), { cors: {}, session: 'local', peer: '127.0.0.1', caller: () => PERSON })
+      expect((await res!.json() as J).ok).toBe(false)
+    }
+    expect(cloud.calls).toEqual([])
+    expect(gestures).toBe(asked)
+  })
+
+  test('a Cloud answering another intent or an unusable key gets no value', async () => {
+    const id = await create(key)
+    pair({ created: { intentId: '3f2504e0-4f89-41d3-9a0c-0305e82c3399' } })
+    expect((await http('POST', ROUTE, { id })).json.code).toBe('failed')
+    expect(cloud.calls.filter(c => c.method === 'PUT')).toEqual([])
+    pair({ created: { publicKey: 'not-a-key' } })
+    expect((await http('POST', ROUTE, { id })).json.code).toBe('failed')
+    expect(cloud.calls.filter(c => c.method === 'PUT')).toEqual([])
+  })
+
+  // P3-4
+  test('the audit keeps sent, done, canceled and refused, with ids and codes only', async () => {
+    const id = await create(key)
+    const done = await http('POST', ROUTE, { id })
+    deny = true
+    await http('POST', ROUTE, { id })
+    deny = false
+    await http('POST', ROUTE, { id }, { caller: { kind: 'session' } as CallerVerdict })
+    pair({ post: { status: 409, body: { error: 'name_taken' } } })
+    await http('POST', ROUTE, { id })
+    for (const state of ['canceled', 'refused', 'expired']) {
+      pair({ get: { status: 200, body: { state, exp: new Date(Date.now() + 500_000).toISOString() } } })
+      await http('GET', `${ROUTE}?id=${done.json.intentId}`)
+    }
+    const events = copyEvents().map(e => [e.type.replace('vault.personal-cloud-copy', ''), e.name, e.purpose])
+    const intent = done.json.intentId
+    expect(events).toEqual([
+      ['-sent', `${id}:${intent}`, undefined], ['', id, undefined],
+      ['-refused', id, expect.any(String)],
+      ['-refused', undefined, expect.any(String)],
+      ['-refused', id, 'name_taken'],
+      ['-canceled', intent, undefined], ['-refused', intent, 'refused'], ['-refused', intent, 'expired'],
+    ])
+    expect(audit()).not.toContain(SECRET)
+    expect(copyEvents().map(e => JSON.stringify(e)).join('')).not.toContain('Anthropic pessoal')
   })
 
   test('a refused gesture sends nothing', async () => {

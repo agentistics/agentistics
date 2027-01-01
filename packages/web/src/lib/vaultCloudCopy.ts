@@ -20,7 +20,7 @@ export const startCopy = (id: string, provider: string | undefined, code?: strin
 export const readCopy = (intentId: string): Promise<CopyStateReply> => vaultGet<{ state: CopyPhase; exp: string; ref?: string }>(`${P}?id=${encodeURIComponent(intentId)}`)
 
 export interface CopyStep {
-  /** `error` = the reply's own sentence stands. */
+  /** `error` = the reply's own sentence stands (none: the deadline itself is unreadable). */
   phase: CopyPhase | 'error'
   ref?: string
   sentence?: string
@@ -34,7 +34,10 @@ const LATER = new Set(['rate', 'unreachable', 'failed', 'vault_unavailable', 'ne
 
 /** PURE. What one answer means, `delay` being the wait that preceded it. */
 export function copyStep(r: CopyStateReply, o: { exp: string; now: number; delay: number; last: CopyPhase }): CopyStep {
-  const past = o.now > Date.parse(o.exp)
+  const at = Date.parse(o.exp)
+  // A deadline nobody can read would be polled for ever.
+  if (!Number.isFinite(at)) return { phase: 'error', again: null }
+  const past = o.now > at
   if (r.ok) {
     if (ENDED.includes(r.state)) return { phase: r.state, ...(r.ref ? { ref: r.ref } : {}), again: null }
     return past ? { phase: 'expired', again: null } : { phase: r.state, again: COPY_POLL_MS }

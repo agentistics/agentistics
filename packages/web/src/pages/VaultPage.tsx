@@ -755,7 +755,7 @@ function SecretRow({ m, lang, isMobile, group, groups, gated, onChanged, onRemov
       <ConfirmModal open={purgeAsk} title={t('purge')} message={t('purgeConfirm', { name: m.name })} confirmLabel={t('purge')} cancelLabel={t('cancel')}
         onCancel={() => setPurgeAsk(false)} onConfirm={() => { setPurgeAsk(false); void act('purge') }} />
       {copying && <CopyToCloud m={m} lang={lang} isMobile={isMobile} onClose={() => setCopying(false)}
-        send={run => gated(run, { action: 'personal-reveal', target: `${m.id}:${m.kind === 'login' || m.kind === 'password' ? 'password' : 'value'}` })} />}
+        send={run => gated(run, { action: 'personal-copy', target: m.id })} />}
     </>
   )
 }

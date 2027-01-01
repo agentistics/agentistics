@@ -194,6 +194,15 @@ describe('copyStep', () => {
     expect(delay).toBe(COPY_POLL_MAX_MS)
   })
 
+  test('a deadline nobody can read stops with an error instead of polling for ever', () => {
+    for (const bad of ['', 'soon']) expect(copyStep(ok('waiting_person'), { ...o, exp: bad })).toEqual({ phase: 'error', again: null })
+  })
+
+  test('the pt disclosure is the contract’s own sentence', async () => {
+    const { VAULT_COPY } = await import('../../../../contract/src/index')
+    expect(pt_('copyCloudDisclosure', 'pt').toLowerCase()).toBe(`${VAULT_COPY.disclosure}.`.toLowerCase())
+  })
+
   test('every end stops: copied with its ref, canceled, refused, expired', () => {
     expect(copyStep(ok('copied', 'vault://ws.x'), o)).toEqual({ phase: 'copied', ref: 'vault://ws.x', again: null })
     for (const s of ['canceled', 'refused', 'expired']) expect(copyStep(ok(s), o)).toEqual({ phase: s as never, again: null })
