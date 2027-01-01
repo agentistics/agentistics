@@ -45,6 +45,7 @@ describe('@agentistics/contract', () => {
     expect(K.plans).toEqual(C.PLANS)
     expect(K.dpop).toEqual({ ...C.DPOP })
     expect(K.vault).toEqual({ ...C.VAULT, hpke: { ...C.VAULT.hpke }, aadFields: [...C.VAULT.aadFields], revokeReasons: [...C.VAULT.revokeReasons] })
+    expect(K.vaultCopy).toEqual(JSON.parse(JSON.stringify(C.VAULT_COPY)))
     expect(K.handoff).toEqual({ ...C.HANDOFF, resumableHarnesses: [...C.HANDOFF.resumableHarnesses] })
     expect(K.personToken).toEqual(JSON.parse(JSON.stringify(C.PERSON_TOKEN)))
     expect(K.audit).toEqual(JSON.parse(JSON.stringify(C.AUDIT)))

@@ -33,6 +33,11 @@
 # 1.33 (RN.9-C2, rn9-suspender-retomar-levar.md §3.2) adds "take to a machine": `GET /v1/machine/handoffs`, `GET /v1/machine/handoffs/{handoffId}/checkpoint`
 # (the sealed checkpoint re-wrapped to the machine's envelope key) and `POST /v1/machine/handoffs/{handoffId}/done`; the person's `POST`/`DELETE
 # /v1/runner/sessions/{id}/handoff` join `x-agentistics-constants.personToken.routes`; fixture `machine-handoffs`; `x-agentistics-constants.handoff`.
+# 1.34 (RN.9-C3, §3.3) adds "send to the Nuvem": the OPTIONAL `import` of the cloud form of `POST /v1/machine/run-intents`, and `GET /v1/machine/imports/{intentId}`,
+# `POST .../key`, `PUT .../checkpoint`, `POST .../committed`; fixture `machine-imports`; `x-agentistics-constants.import`. `MachineUnauthorized` says what a 401 right after a refresh means.
+# 1.35 (RN.6c, rn6c-copy-intent.md) adds "copy to my workspace": `POST /v1/machine/vault/copy-intents`, `PUT .../{intentId}/value` and `GET .../{intentId}`,
+# a key of the personal vault sealed by the computer for the Cloud's vault service and written only after the person confirms in the browser;
+# fixture `vault-copy`; `x-agentistics-constants.vaultCopy`.
 # Browser routes (sign-in, `/authorize`, the
 # pairing approval screen, the consent switches of another computer, removing a computer, API tokens, approving a recovery passkey) are the Cloud's
 # own product surface and are NOT part of this contract; the loopback redirect's SHAPE is (fixture
@@ -52,7 +57,7 @@
 openapi: 3.1.0
 info:
   title: Agentistics machine contract
-  version: 1.33.0
+  version: 1.35.0
   description: |
     Machine ↔ Agentistics Cloud. All paths are relative to the Cloud's public URL (the `cloudUrl`
     the machine was paired against). A DPoP proof's `htu` is that public URL plus the path, without
@@ -64,7 +69,29 @@ info:
   license:
     name: Same licence as the public agentistics repository
 x-agentistics-constants:
-  contractVersion: 1.33.0
+  contractVersion: 1.35.0
+  # 1.35 (RN.6c): the copy of a personal key into the personal workspace. The value is sealed with the same HPKE suite as `vault`, to the
+  # `publicKey` of the intent; the aad is the JSON array of `aadFields`, in that order, a missing provider being "". `confirmPath` is
+  # opened in the browser as `{cloudUrl}{confirmPath}#i={intentId}`. `disclosure` is shown by the app BEFORE it asks, and by the page.
+  vaultCopy:
+    path: /v1/machine/vault/copy-intents
+    ttlS: 600
+    resultS: 3600
+    maxValueBytes: 65536
+    hpke: { kem: 32, kdf: 1, aead: 1, info: agentistics-vault-copy-v1 }
+    aadFields: [intentId, workspaceId, machineId, name, kind, provider]
+    kinds: [api-key, password, login, env, note, model-api]
+    providers: [anthropic, gemini, openai, moonshot, groq, mistral, xai]
+    confirmPath: /app/copiar
+    disclosure: a Cloud decifra quando uma sessão autorizada usa
+  # 1.34 (RN.9-C3): the version of the phrase the person accepts on the Cloud's page (the machine never sends it), how long a session
+  # stays `receiving`, the most of them one person has at once, the harnesses that can be sent, and the only checkpoint accepted.
+  import:
+    consent: cloud-l2/1
+    ttlMinutes: 30
+    maxReceiving: 5
+    harnesses: [claude]
+    seq: 1
   # 1.33 (RN.9-C2): how long a handoff stays open, the harnesses whose resume a machine may promise, and the key id of the
   # `device` envelope — the fingerprint of the machine's own envelope key, as the directory lists it (`envelopeFingerprint`).
   handoff:
@@ -525,7 +552,7 @@ x-agentistics-runner-vault:
     successStatus: 201
     responseRequired: [key, disclosure]
     disclosure: 'a Cloud decifra quando uma sessão autorizada usa'
-    errors: [stepup_required, personal_workspace_required, invalid_request, invalid_provider, provider_mismatch, name_taken, vault_unavailable]
+    errors: [stepup_required, personal_workspace_required, own_personal_workspace_required, invalid_request, invalid_provider, provider_mismatch, name_taken, vault_unavailable]
   runnerSeal:
     executionIdRequired: true
     maxLifetimeS: 60
@@ -643,10 +670,19 @@ components:
             branch: { $ref: '#/components/schemas/RunIntentText' }
             model: { $ref: '#/components/schemas/RunIntentText' }
             grantIds: { type: array, maxItems: 32, items: { type: string, pattern: '^[A-Za-z0-9_-]{1,128}$' } }
+            import: { type: boolean, description: '(1.34) true: this machine will send a checkpoint of one of its own sessions after the person confirms. It asks harness `claude` and a `repo`, else 400 invalid_body.' }
     RunIntentId: { type: string, pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$', description: "a random UUID v4 the machine makes; repeating one is 409 (live, used, expired or another person's)" }
     RunIntentMode: { type: string, enum: [plan, ask, accept-edits, bypass], description: absent = ask }
     RunIntentPc: { type: string, pattern: '^[A-Za-z0-9_-]+$', maxLength: 1024 }
-    RunIntentText: { type: string, pattern: '^[^\x00-\x1f]+$', maxLength: 512 }
+    RunIntentText:
+      type: string
+      pattern: '^[^\x00-\x1f]+$'
+      maxLength: 512
+      description: |
+        The repository, branch and model of the Cloud form are what the person reads before confirming, so they must run as they read.
+        `repo` and `model`: printable ASCII with no space (U+0021 to U+007E); a non-ASCII host goes as punycode. `branch`: accents are
+        kept, but no control, format (bidi, zero width), space or separator, default-ignorable or blank braille (U+2800) character.
+        Anything else is 400 `{error: invalid_body, field}`, `field` being `repo`, `branch` or `model`.
     RunIntentCreated:
       type: object
       additionalProperties: false
@@ -654,6 +690,55 @@ components:
       properties:
         intentId: { $ref: '#/components/schemas/RunIntentId' }
         exp: { $ref: '#/components/schemas/Iso' }
+    # ── (1.35) copy a personal key to the personal workspace (rn6c-copy-intent.md) ───────────
+    VaultCopyRequest:
+      type: object
+      additionalProperties: false
+      required: [intentId, name, kind]
+      properties:
+        intentId: { $ref: '#/components/schemas/RunIntentId' }
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: |
+            What the person reads before confirming, and the key's name in the workspace. No space at either end, no control, format (bidi,
+            zero width), default-ignorable or blank braille character, and no space other than U+0020: else 400 `invalid_name`. One that
+            normalizes to `org.`, `ws.` or `me.` is 400 `reserved_name`.
+        kind: { type: string, enum: [api-key, password, login, env, note, model-api] }
+        provider: { type: string, enum: [anthropic, gemini, openai, moonshot, groq, mistral, xai], description: 'required for `model-api`, refused for any other kind (400 invalid_provider)' }
+    VaultCopyCreated:
+      type: object
+      additionalProperties: false
+      required: [intentId, exp, workspaceId, machineId, publicKey]
+      properties:
+        intentId: { $ref: '#/components/schemas/RunIntentId' }
+        exp: { $ref: '#/components/schemas/Iso' }
+        workspaceId: { type: string, description: 'the personal workspace it goes to, which is the machine''s own; it must be the one the app showed the person' }
+        machineId: { type: string }
+        publicKey: { type: string, pattern: '^[A-Za-z0-9+/]+={0,2}$', description: 'X25519, SPKI DER, base64; made for this intent alone' }
+    VaultCopyValue:
+      type: object
+      additionalProperties: false
+      required: [enc, ct]
+      properties:
+        enc: { type: string, pattern: '^[A-Za-z0-9+/]{43}=$', description: 'the ephemeral public key, 32 raw bytes, base64' }
+        ct: { type: string, pattern: '^[A-Za-z0-9+/]+={0,2}$', maxLength: 87404, description: 'the value (UTF-8, 1 to 65536 bytes) sealed, followed by the tag, base64' }
+    VaultCopySent:
+      type: object
+      additionalProperties: false
+      required: [state, exp]
+      properties:
+        state: { const: waiting_person }
+        exp: { $ref: '#/components/schemas/Iso' }
+    VaultCopyState:
+      type: object
+      additionalProperties: false
+      required: [state, exp]
+      properties:
+        state: { type: string, enum: [waiting_value, waiting_person, copied, canceled, refused, expired], description: 'open set; `refused`: confirmed, but the key could not be made (sealed for something else, prefix of another provider, computer revoked)' }
+        exp: { $ref: '#/components/schemas/Iso' }
+        ref: { type: string, pattern: '^vault://ws\.[a-z0-9_.-]+$', description: 'copied: how a session names the new key' }
     # ── (1.33) take to a machine (rn9-suspender-retomar-levar.md §3.2) ───────────────────────
     MachineHandoff:
       type: object
@@ -681,6 +766,52 @@ components:
       additionalProperties: false
       properties:
         seq: { type: integer, minimum: 1 }
+    # ── (1.34) send to the Nuvem (rn9-suspender-retomar-levar.md §3.3) ───────────────────────
+    MachineImport:
+      type: object
+      required: [state, expiresAt]
+      additionalProperties: false
+      properties:
+        state: { type: string, enum: [waiting, receiving, done, over], description: 'waiting: the person has not confirmed yet; receiving: send now; done: committed; over: expired, canceled or refused' }
+        sessionId: { type: string, pattern: '^[A-Za-z0-9_-]{1,128}$', description: 'from the confirmation on' }
+        expiresAt: { $ref: '#/components/schemas/Iso' }
+    MachineImportKeyRequest:
+      type: object
+      required: [name, aad, cek]
+      additionalProperties: false
+      properties:
+        name: { type: string, pattern: '^[A-Za-z0-9_-]{1,128}/1$', description: '`<intentId>/1`' }
+        aad: { type: string, maxLength: 512, description: 'base64 of the checkpoint''s AAD, `agx-ckpt/v1|<intentId>|1|<sha256 of the manifest>`' }
+        cek: { type: string, maxLength: 64, description: 'base64 of the 32-byte content key' }
+    MachineImportKey:
+      type: object
+      required: [keyRef, wrapped]
+      additionalProperties: false
+      properties:
+        keyRef: { type: string, maxLength: 128 }
+        wrapped: { type: string, maxLength: 512 }
+    MachineImportUploaded:
+      type: object
+      required: [size, sha256]
+      additionalProperties: false
+      properties:
+        size: { type: integer, minimum: 0 }
+        sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+    MachineImportCommit:
+      type: object
+      required: [sha256, size, checkpointId]
+      additionalProperties: false
+      properties:
+        sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        size: { type: integer, minimum: 0 }
+        checkpointId: { type: string, pattern: '^[A-Za-z0-9_.-]{1,128}$' }
+    MachineImportCommitted:
+      type: object
+      required: [sessionId, state]
+      additionalProperties: false
+      properties:
+        sessionId: { type: string, pattern: '^[A-Za-z0-9_-]{1,128}$' }
+        state: { type: string, maxLength: 32, description: 'the session''s state: `queued`, `suspended` (the plan changed meanwhile), or what it became since' }
     Ok:
       type: object
       required: [ok]
@@ -1299,6 +1430,7 @@ components:
         field: { type: string, description: 'invalid_body (1.12: also announceAttention) / invalid_query / invalid_session / content_not_accepted: the offending key' }
         index: { type: integer, minimum: 0, description: 'invalid_session / content_not_accepted: the session index' }
         maxBatch: { type: integer, minimum: 1, description: batch_too_large }
+        max: { type: integer, minimum: 1, description: 'too_large (1.34, import upload): the most bytes of a sealed checkpoint' }
         maxEvents: { type: integer, minimum: 1, description: 'body_too_large (1.21): the most events of one batch' }
         maxBodyBytes: { type: integer, minimum: 1, description: 'body_too_large (1.21): the most bytes of one body' }
         maxOps: { type: integer, minimum: 1, description: 'body_too_large (1.23, board ops)' }
@@ -2726,6 +2858,7 @@ components:
         `invalid_token`: unknown or expired access token, machine revoked, or its owner left — refresh,
         and pair again if the refresh answers invalid_grant. `invalid_dpop_proof`: the proof is
         missing, malformed, stale, replayed, for another request, or signed by another key.
+        A 401 right after a successful refresh means the person lost that access: do not refresh again in a loop nor pair again; back off (growing waits) until it returns.
       headers: { WWW-Authenticate: { $ref: '#/components/headers/WWWAuthenticate' } }
       content: { application/json: { schema: { $ref: '#/components/schemas/MachineAuthError' } } }
     Error:
@@ -3466,6 +3599,243 @@ paths:
           content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
         '429': { $ref: '#/components/responses/RateLimited' }
 
+  /v1/machine/imports/{intentId}:
+    get:
+      operationId: getImport
+      summary: '(1.34) Where the session this machine is sending to the Nuvem stands.'
+      description: |
+        `intentId` is the one of the `POST /v1/machine/run-intents` with `import: true`; it is also the session's id. Only the machine
+        that made it, for the same person. Send only while the state is `receiving`.
+      security: [{ dpop: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/DPoPProof' }
+        - { name: intentId, in: path, required: true, schema: { type: string, pattern: '^[A-Za-z0-9_-]{1,128}$' } }
+      responses:
+        '200':
+          description: The state.
+          content: { application/json: { schema: { $ref: '#/components/schemas/MachineImport' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '404':
+          description: 'unknown_import (unknown, or another machine''s or person''s).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/machine/imports/{intentId}/key:
+    post:
+      operationId: wrapImportKey
+      summary: '(1.34) Wraps the content key of the checkpoint about to be sent, under the session''s key.'
+      description: |
+        Wrap only, `seq` 1 only, and only after the person confirmed on the Cloud's page. The machine seals `agentistics-checkpoint/v1`
+        with the `kms-l2` envelope this answers, so the Cloud's runner (and nobody else) opens it.
+      security: [{ dpop: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/DPoPProof' }
+        - { name: intentId, in: path, required: true, schema: { type: string, pattern: '^[A-Za-z0-9_-]{1,128}$' } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MachineImportKeyRequest' }
+      responses:
+        '200':
+          description: The wrapped key.
+          content: { application/json: { schema: { $ref: '#/components/schemas/MachineImportKey' } } }
+        '400':
+          description: invalid_body.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '403':
+          description: 'consent_required: the person has not confirmed.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '404':
+          description: 'unknown_import (unknown, or another machine''s or person''s).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '409':
+          description: 'wrong_state: not receiving.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503':
+          description: kms_unavailable.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+
+  /v1/machine/imports/{intentId}/checkpoint:
+    put:
+      operationId: uploadImportCheckpoint
+      summary: '(1.34) The sealed checkpoint, streamed.'
+      description: |
+        The Cloud reads only the header: `sessionId` = `intentId`, `seq` 1, envelope `kms-l2`. A retry before `committed` replaces it.
+      security: [{ dpop: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/DPoPProof' }
+        - { name: intentId, in: path, required: true, schema: { type: string, pattern: '^[A-Za-z0-9_-]{1,128}$' } }
+      requestBody:
+        required: true
+        content: { application/octet-stream: {} }
+      responses:
+        '201':
+          description: Kept, not yet committed.
+          content: { application/json: { schema: { $ref: '#/components/schemas/MachineImportUploaded' } } }
+        '400':
+          description: not_a_checkpoint.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '404':
+          description: 'unknown_import (unknown, or another machine''s or person''s).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '409':
+          description: 'wrong_state: not receiving (or already committed).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '410':
+          description: 'import_over: expired or canceled.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '413':
+          description: too_large.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '415':
+          description: octet_stream_required.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429':
+          description: 'rate_limited, or too_many_pending_uploads (two uploads of it still arriving).'
+          content: { application/json: { schema: { oneOf: [{ $ref: '#/components/schemas/Error' }, { $ref: '#/components/schemas/RateLimited' }] } } }
+
+  /v1/machine/imports/{intentId}/committed:
+    post:
+      operationId: commitImport
+      summary: '(1.34) The upload is complete: the session enters the Nuvem''s queue.'
+      description: |
+        Idempotent: a repeat with the same facts answers 202 again. The session resumes from this checkpoint with the priority of a new
+        one; if the plan changed meanwhile it is `suspended`, not lost.
+      security: [{ dpop: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/DPoPProof' }
+        - { name: intentId, in: path, required: true, schema: { type: string, pattern: '^[A-Za-z0-9_-]{1,128}$' } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MachineImportCommit' }
+      responses:
+        '202':
+          description: Accepted.
+          content: { application/json: { schema: { $ref: '#/components/schemas/MachineImportCommitted' } } }
+        '400':
+          description: invalid_body.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '404':
+          description: 'unknown_import, or no_upload (nothing was uploaded).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '409':
+          description: 'mismatch: the facts are not those of what arrived; wrong_state: not receiving.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '410':
+          description: 'import_over: expired or canceled.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/machine/vault/copy-intents:
+    post:
+      operationId: createVaultCopy
+      summary: '(1.35) Asks to copy one key of the personal vault into the person''s personal workspace.'
+      description: |
+        Writes no key. The person, the machine and the workspace come from the pairing, and the workspace must be the person's OWN personal one. The answer's
+        `publicKey` is what the value is sealed to (`x-agentistics-constants.vaultCopy`); send it with `PUT .../value`, then open
+        `{cloudUrl}/app/copiar#i={intentId}`. The person reads name, type, computer and destination there and confirms with a step-up; the original
+        stays in the app. The intent lives 10 minutes and is used once. Order of checks: auth, rate limit, body, workspace, name.
+      security: [{ dpop: [] }]
+      parameters: [{ $ref: '#/components/parameters/DPoPProof' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VaultCopyRequest' }
+      responses:
+        '201':
+          description: The intent exists until `exp`.
+          content: { application/json: { schema: { $ref: '#/components/schemas/VaultCopyCreated' } } }
+        '400':
+          description: '`invalid_json`, `invalid_body` (an unknown field, a bad `intentId`), `invalid_name`, `reserved_name`, `invalid_kind` or `invalid_provider`.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '403':
+          description: '`cloud_runner` (the machine of a Nuvem execution) or `forbidden` (the person may not create keys there).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '409':
+          description: '`personal_workspace_required` (the machine is paired with a team workspace), `own_personal_workspace_required` (with somebody else''s personal workspace, where this person is a guest: pair with their own), `name_taken` (that name, or one that becomes the same variable, is in use), or `intent_exists` (make a new `intentId`).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '413':
+          description: body_too_large.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '415':
+          description: json_required.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503':
+          description: 'vault_unavailable: try again later.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+
+  /v1/machine/vault/copy-intents/{intentId}:
+    get:
+      operationId: getVaultCopy
+      summary: '(1.35) Where a copy this machine asked for stands.'
+      description: |
+        For the machine that asked, and nobody else. Poll every 3 s or slower while the person decides. An intent that ended answers for an hour
+        after; one that expired is forgotten soon after `exp`, so a 404 past `exp` is `expired`.
+      security: [{ dpop: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/DPoPProof' }
+        - { name: intentId, in: path, required: true, schema: { $ref: '#/components/schemas/RunIntentId' } }
+      responses:
+        '200':
+          description: The state.
+          content: { application/json: { schema: { $ref: '#/components/schemas/VaultCopyState' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '404':
+          description: 'unknown_intent (unknown, or another machine''s or person''s).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/machine/vault/copy-intents/{intentId}/value:
+    put:
+      operationId: putVaultCopyValue
+      summary: '(1.35) The value, sealed for the Cloud''s vault service.'
+      description: |
+        Once, before the person opens the page; the very same bytes again are accepted (a retry). What was sealed with any other aad or key is
+        found only when the person confirms, and ends the intent as `refused`.
+      security: [{ dpop: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/DPoPProof' }
+        - { name: intentId, in: path, required: true, schema: { $ref: '#/components/schemas/RunIntentId' } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VaultCopyValue' }
+      responses:
+        '200':
+          description: Kept, sealed, until the person decides or `exp`.
+          content: { application/json: { schema: { $ref: '#/components/schemas/VaultCopySent' } } }
+        '400':
+          description: '`invalid_json` or `invalid_body` (not exactly `enc` and `ct`, or a wrong size).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/MachineUnauthorized' }
+        '404':
+          description: 'unknown_intent (unknown, or another machine''s or person''s).'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '409':
+          description: 'already_sent: another value is already there, the person already opened it, or it ended.'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '410':
+          description: expired.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '413':
+          description: body_too_large.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '415':
+          description: json_required.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
   /v1/machine/run-intents:
     post:
       operationId: createRunIntent
@@ -3489,7 +3859,7 @@ paths:
           description: The intent exists until `exp`.
           content: { application/json: { schema: { $ref: '#/components/schemas/RunIntentCreated' } } }
         '400':
-          description: '`invalid_json` (not a JSON object), or `invalid_body`: not one of the two closed forms, or a value outside its pattern. Checked before the target: the Cloud form with a bad body is 400 even where no runner is served.'
+          description: '`invalid_json` (not a JSON object), or `invalid_body`: not one of the two closed forms, or a value outside its pattern; a `repo`, `branch` or `model` that does not meet `RunIntentText` also names it in `field`. Checked before the target: the Cloud form with a bad body is 400 even where no runner is served.'
           content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
         '401': { $ref: '#/components/responses/MachineUnauthorized' }
         '404':
