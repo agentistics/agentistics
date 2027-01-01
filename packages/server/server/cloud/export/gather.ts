@@ -52,10 +52,29 @@ const entryOf = (name: string, data: Uint8Array): CheckpointEntry => ({ name, si
 const readPlain = (path: string): Uint8Array => new Uint8Array(readFileSync(path, { flag: constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0) } as unknown as { flag: string }))
 const sizeOfPlain = (path: string): number | null => { try { const s = lstatSync(path); return s.isFile() ? s.size : null } catch { return null } }
 
+/**
+ * `O_NOFOLLOW` looks at the last name only, so every step below the assistant's own folder is looked at here: a link at any of
+ * them would bring files from outside the conversation, and refuses the session. (The folder above may be a link: people keep
+ * their configuration elsewhere, and it is where the transcript was found.) false = there is nothing there.
+ */
+function plain(s: Source, rel: string, kind: 'file' | 'folder'): boolean {
+  let at = dirname(s.transcript)
+  const steps = rel.split('/')
+  for (const [i, step] of steps.entries()) {
+    at = join(at, step)
+    const st = lstatSync(at, { throwIfNoEntry: false })
+    if (!st) return false
+    if (st.isSymbolicLink()) throw new ExportError('linked_conversation')
+    if (i < steps.length - 1 || kind === 'folder' ? !st.isDirectory() : !st.isFile()) return false
+  }
+  return true
+}
+
 function conversationOf(s: Source): string[] {
-  let subagents: string[] = []
-  try { subagents = readdirSync(join(dirname(s.transcript), s.conversationId, 'subagents')) } catch { /* it started none */ }
-  return conversationFiles(s.conversationId, subagents)
+  const folder = `${s.conversationId}/subagents`
+  // It may have started none.
+  const subagents = plain(s, folder, 'folder') ? readdirSync(join(dirname(s.transcript), folder)) : []
+  return conversationFiles(s.conversationId, subagents).filter((f, i) => plain(s, f, 'file') || i === 0)
 }
 
 /** Changes when the conversation is written to again. */
@@ -74,6 +93,8 @@ async function readConversation(s: Source, folder: string): Promise<{ entries: C
     if (size === null) { if (f === `${s.conversationId}.jsonl`) throw new ExportError('no_conversation'); continue }
     if ((total += size) > CHECKPOINT_MAX_BYTES) throw new ExportError('too_large')
     const b = readPlain(path)
+    // A folder on the way changed for a link just before the read: what was read is not used.
+    if (!plain(s, f, 'file')) throw new ExportError('keeps_changing')
     const out: Uint8Array[] = []
     for (let at = 0; at < b.length;) {
       let end = b.indexOf(10, Math.min(b.length, at + SLICE))

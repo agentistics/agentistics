@@ -171,6 +171,9 @@ for (const lang of ['pt', 'en'] as const) {
     for (const f of FACTS.excluded) expect(document.querySelector('[data-excluded]')?.textContent).toContain(f)
     expect(document.querySelector('[data-excluded]')?.textContent).toContain(crt('sendStaysIgnored', lang)); expect(text()).toContain(crt('bringReviewMore', lang, { count: 4 }))
     expect(text()).toContain(crt('sendTalkSecrets', lang, { count: 2 })); expect(text()).toContain(crt('sendNext', lang))
+    expect(document.querySelector('[data-not-scanned]')?.textContent).toBe(crt('sendNotScanned', lang))
+    // The request itself goes before the person confirms: "nothing leaves" would not be true.
+    for (const k of ['sendNext', 'sendWaiting'] as const) { expect(crt(k, lang)).not.toMatch(/nada|nothing/i); for (const named of lang === 'pt' ? ['repositório', 'branch', 'modelo'] : ['repository', 'branch', 'model']) expect(crt(k, lang)).toContain(named) }
     expect(document.querySelector('select')).toBeNull()
     expect(did).toEqual(['check s9'])
     await click(button(crt('continueInBrowser', lang))); await settle()

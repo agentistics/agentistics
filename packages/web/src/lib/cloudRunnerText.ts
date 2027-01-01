@@ -230,8 +230,8 @@ export const CLOUD_RUNNER_TEXT = {
     pt: 'Na Nuvem, a sessão roda numa máquina nossa e o conteúdo fica legível para o nosso runner enquanto roda (cifrado com a nossa chave).',
   },
   sendNext: {
-    en: 'Next, the Cloud page opens in your browser. There you accept this sentence and choose the API key the session will use. Nothing leaves this computer before that.',
-    pt: 'A seguir, a página da Nuvem abre no seu navegador. Lá você aceita esta frase e escolhe a chave de API que a sessão vai usar. Nada sai deste computador antes disso.',
+    en: 'Next, the Cloud page opens in your browser. There you accept this sentence and choose the API key the session will use. Until you confirm, only this request and the names of the repository, the branch and the model go to the Cloud.',
+    pt: 'A seguir, a página da Nuvem abre no seu navegador. Lá você aceita esta frase e escolhe a chave de API que a sessão vai usar. Até você confirmar, só vão para a Nuvem este pedido e os nomes do repositório, do branch e do modelo.',
   },
   sendChecking: { en: 'Checking what goes…', pt: 'Verificando o que vai…' },
   sendGoes: { en: 'What goes', pt: 'O que vai' },
@@ -246,7 +246,14 @@ export const CLOUD_RUNNER_TEXT = {
     en: 'The conversation seems to contain keys or passwords ({count} lines). They go with it. Cancel if they should not.',
     pt: 'A conversa parece conter chaves ou senhas ({count} linhas). Elas vão junto. Cancele se não devem ir.',
   },
-  sendWaiting: { en: 'Waiting for you to accept on the Cloud page. Nothing has left this computer.', pt: 'Esperando você aceitar na página da Nuvem. Nada saiu deste computador.' },
+  sendNotScanned: {
+    en: 'The check for keys and passwords does not look inside compressed or encoded files. If there are any, check them before sending.',
+    pt: 'A busca por chaves e senhas não olha dentro de arquivos compactados ou codificados. Se houver algum, confira antes de mandar.',
+  },
+  sendWaiting: {
+    en: 'Waiting for you to accept on the Cloud page. So far only the request and the names of the repository, the branch and the model were sent.',
+    pt: 'Esperando você aceitar na página da Nuvem. Até agora só foram o pedido e os nomes do repositório, do branch e do modelo.',
+  },
   sendHolding: { en: 'The session went back to work. It goes when it finishes.', pt: 'A sessão voltou a trabalhar. Ela vai quando terminar.' },
   sendPacking: { en: 'Encrypting the session…', pt: 'Cifrando a sessão…' },
   sendSending: { en: 'Sending the session…', pt: 'Mandando a sessão…' },

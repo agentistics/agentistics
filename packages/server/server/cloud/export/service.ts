@@ -111,7 +111,8 @@ export function createExports(d: ExportDeps): Exports {
       throw e instanceof PairingRequiredError ? new ExportError('access_lost') : e
     }
     const body = await readCappedObjectOrEmpty(res, SMALL_BODY_MAX)
-    if (res.status === 401) throw new ExportError('access_lost')
+    // An expired token on a streamed body: the client renews it, and `upload` makes the body again.
+    if (res.status === 401 && !(init.body instanceof ReadableStream && body.error === 'invalid_token')) throw new ExportError('access_lost')
     if (res.status === 429) throw new ExportError('cooling', [], Math.min(300, Math.max(1, Number(res.headers.get('retry-after')) || 30)))
     if (res.status >= 500) throw new ExportError('unavailable')
     return { status: res.status, body }
@@ -158,8 +159,15 @@ export function createExports(d: ExportDeps): Exports {
     }
   }
 
-  /** Seals and uploads one reading. The Cloud's count of what it holds must be ours. */
+  /** One reading, sealed again once when the token had expired: the first stream is spent, and its key is gone. */
   async function upload(id: string, pack: Pack, conversationId: string): Promise<NonNullable<SentRecord['commit']>> {
+    const facts = await uploadOnce(id, pack, conversationId) ?? await uploadOnce(id, pack, conversationId)
+    if (!facts) throw new ExportError('access_lost')
+    return facts
+  }
+
+  /** Seals and uploads. The Cloud's count of what it holds must be ours. null = the token was not accepted. */
+  async function uploadOnce(id: string, pack: Pack, conversationId: string): Promise<SentRecord['commit'] | null> {
     const checkpointId = randomUUID()
     const sealed = await sealCheckpoint({
       manifest: {
@@ -178,6 +186,7 @@ export function createExports(d: ExportDeps): Exports {
       async cancel() { await it.return?.(undefined) },
     })
     const r = await call(pathOf(PATHS.importCheckpoint, id), { method: 'PUT', headers: { 'content-type': 'application/octet-stream' }, body, duplex: 'half' } as RequestInit, UPLOAD_TIMEOUT_MS)
+    if (r.status === 401) return null
     if (r.status !== 201) throw ended(r.status)
     const facts = { sha256: hash.digest('hex'), size, checkpointId }
     if (r.body.sha256 !== facts.sha256 || r.body.size !== facts.size) throw new ExportError('unreachable')
