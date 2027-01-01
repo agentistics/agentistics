@@ -130,6 +130,9 @@ export function SendToCloudDialog({ lang, view, onClose, onSend, onRetry, onOpen
             <strong>{crt('beforeSending', lang)}</strong>
             <div data-consent-phrase style={{ marginTop: 3 }}>“{crt('phrase', lang)}”</div>
           </Note>
+          {/* Right after the consent sentence: lower down they sit behind the phone's button bar (390 px). */}
+          {facts && facts.conversationSecrets > 0 && <Note tone="warn" icon={<AlertTriangle size={15} />}>{crt('sendTalkSecrets', lang, { count: facts.conversationSecrets })}</Note>}
+          {facts && <p data-not-scanned style={{ margin: 0, fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.55 }}>{crt('sendNotScanned', lang)}</p>}
           {facts && <>
             <Kv rows={[
               [crt('repository', lang), `${facts.repo}${facts.branch === 'HEAD' ? '' : ` · ${facts.branch}`}`],
@@ -145,8 +148,6 @@ export function SendToCloudDialog({ lang, view, onClose, onSend, onRetry, onOpen
                 </>}
               </div>],
             ]} />
-            <p data-not-scanned style={{ margin: 0, fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.55 }}>{crt('sendNotScanned', lang)}</p>
-            {facts.conversationSecrets > 0 && <Note tone="warn" icon={<AlertTriangle size={15} />}>{crt('sendTalkSecrets', lang, { count: facts.conversationSecrets })}</Note>}
           </>}
           {view.at === 'ready' && <p style={{ margin: 0, fontSize: 13, lineHeight: 1.55 }}>{crt('sendNext', lang)}</p>}
           <p style={{ margin: 0, fontSize: 11.5, color: 'var(--text-tertiary)' }}>{crt('everyTime', lang)}</p>
