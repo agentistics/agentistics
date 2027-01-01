@@ -34,7 +34,7 @@ export function validRunIntentBody(raw: unknown): raw is RunIntentBody {
  * browser, of the person's own hand and step-up, whatever a machine sends.
  */
 export interface CloudRunIntentBody { intentId: string; target: 'cloud'; harness: string; mode?: LadderMode; pc: string; repo?: string; branch?: string; model?: string }
-/** The assistants the Cloud accepts in this form. */
+/** The assistants the Cloud accepts in this form. @harness-adapters-only: the Cloud's own contract, not a list of surfaces. */
 export const CLOUD_INTENT_HARNESSES: readonly string[] = ['claude', 'gemini', 'copilot']
 /** What stands for a machine id in the AAD of a Cloud intent's `pc` (the Cloud's `CLOUD_MACHINE_ID`). */
 export const CLOUD_INTENT_MACHINE = 'cloud'
