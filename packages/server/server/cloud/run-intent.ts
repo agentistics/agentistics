@@ -142,6 +142,7 @@ export const RUN_INTENT_TEXT = {
     none: 'Nenhum computador corresponde a esse nome.', ambiguous: 'Mais de um computador corresponde a esse nome:',
     failed: 'Não foi possível criar o pedido na Cloud. Tente novamente.',
     invalid_body: 'A Cloud recusou os dados do pedido. Atualize o app e tente novamente.',
+    invalid_repo: 'Este repositório não pode ser enviado: a Nuvem só o aceita como dono/nome, como acme/app.',
     unknown_machine: 'Esse computador não está mais disponível na sua conta.',
     intent_exists: 'Esse pedido já existe. Crie um novo pedido.',
     confirm_in_progress: 'A confirmação deste pedido ainda está em andamento e a sessão pode estar sendo aberta. Confira as sessões na Nuvem em um minuto.',
@@ -157,6 +158,7 @@ export const RUN_INTENT_TEXT = {
     none: 'No computer matches that name.', ambiguous: 'More than one computer matches that name:',
     failed: 'Could not create the request in Cloud. Try again.',
     invalid_body: 'Cloud refused the request data. Update the app and try again.',
+    invalid_repo: 'This repository cannot be sent: the Cloud takes it only as owner/name, like acme/app.',
     unknown_machine: 'That computer is no longer available in your account.',
     intent_exists: 'That request already exists. Create a new request.',
     confirm_in_progress: 'The confirmation of this request is still in progress and the session may be opening. Check your Cloud sessions in a minute.',
@@ -215,8 +217,8 @@ export async function initiateCloudRunIntent(input: CloudRunInput, ports: Pick<R
   const status = await ports.ask({ op: 'cloud-status' })
   const cloudUrl = status?.ok && status.connected === true && typeof status.cloudUrl === 'string' ? normalizeCloudUrl(status.cloudUrl) : null
   if (!cloudUrl) return { ok: false as const, code: 'unlinked' as const }
-  // Said on the repository's own field, as the Cloud would say it; anything but `owner/name` is refused there.
-  if (input.repo && !RUN_INTENT_REPO.test(input.repo)) return { ok: false as const, code: 'invalid_body' as const, field: 'repo' as const }
+  // Refused here, on the repository's own field and in words of this app: the Cloud was never asked.
+  if (input.repo && !RUN_INTENT_REPO.test(input.repo)) return { ok: false as const, code: 'invalid_repo' as const, field: 'repo' as const }
   const intent = makeCloudRunIntent(cloudUrl, input)
   const reply = await ports.ask({ op: 'cloud-run-intent', intent: intent.body })
   if (reply?.ok && reply.connected !== false) return { ok: true as const, link: intent.link }

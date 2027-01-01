@@ -130,6 +130,16 @@ for (const lang of ['pt', 'en'] as const) for (const code of ['used', 'confirm_i
   expect(opened).toEqual([])
 })
 
+for (const lang of ['pt', 'en'] as const) test(`Run on the Cloud with a repository that is not owner/name is refused here, in its own words (${lang})`, async () => {
+  uiLang = lang
+  remoteSessionsOn = true
+  const response = await call('/api/cloud/run-intents', { body: { target: 'cloud', harness: 'claude', repo: 'https://github.com/acme/app' } })
+  expect(response!.status).toBe(400)
+  expect(await response!.json()).toEqual({ ok: false, code: 'invalid_repo', sentence: RUN_INTENT_TEXT[lang].invalid_repo, field: 'repo' })
+  expect(calls.filter(c => c.op === 'cloud-run-intent')).toEqual([])
+  expect(opened).toEqual([])
+})
+
 describe('/api/cloud/remote-sessions (D2)', () => {
   test('OFF by default; only this computer\'s own page can turn it on; a non-boolean is refused', async () => {
     remoteSessionsOn = false

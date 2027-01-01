@@ -41,8 +41,8 @@ const PLAN_CODES = new Set([
 // 'owner_proof_required' / 'reserved_actor' / 'so_o_dono' are HTTP refusal codes of the request principal (delivery/principal.ts), not notifications.
 // 'bidi' / 'control' / 'surrogate' / 'trigger' are the remote prompt guard's refusal reasons (cloud/tunnel/remote-prompt-guard.ts), answered to the Cloud as `invalid`, never notified.
 // 'internal' is the 500 answer of /api/harness-providers/* (harness-providers-web.ts), which carries its own pt/en sentence.
-// 'failed' / 'intent_failed' / 'project_too_long' / 'unlinked' / 'confirm_in_progress' / 'invalid_body' are the "Run on…" intent refusals (cloud/run-intent.ts, cloud-routes.ts): answered to the caller with their own pt/en sentence, never notified.
-const FIXTURES = new Set(['failed', 'intent_failed', 'project_too_long', 'unlinked', 'confirm_in_progress', 'invalid_body','a', 'b', 'c', 'x', 'custom', 'ambiguous', 'missing_field', 'some.new_code_nobody_scoped', 'owner_proof_required', 'reserved_actor', 'so_o_dono', 'internal', 'bidi', 'control', 'surrogate', 'trigger'])
+// 'failed' / 'intent_failed' / 'project_too_long' / 'unlinked' / 'confirm_in_progress' / 'invalid_repo' are the "Run on…" intent refusals (cloud/run-intent.ts, cloud-routes.ts): answered to the caller with their own pt/en sentence, never notified.
+const FIXTURES = new Set(['failed', 'intent_failed', 'project_too_long', 'unlinked', 'confirm_in_progress', 'invalid_repo', 'a','b', 'c', 'x', 'custom', 'ambiguous', 'missing_field', 'some.new_code_nobody_scoped', 'owner_proof_required', 'reserved_actor', 'so_o_dono', 'internal', 'bidi', 'control', 'surrogate', 'trigger'])
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {

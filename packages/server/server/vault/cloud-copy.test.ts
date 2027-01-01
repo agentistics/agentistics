@@ -13,12 +13,12 @@ import { PATHS, VAULT_COPY } from '@agentistics/contract'
 import { hpkeOpen, x25519PrivateFromRaw, type Protector, type ProtectorId, type UnwrapResult } from '@agentistics/vault'
 import { __resetVaultForTests, __setVaultClockForTests, sealToFile } from './service'
 import { __resetGateForTests } from './gate'
-import { __resetGrantsForTests, __setVaultCloudForTests } from './grants'
+import { __resetGrantsForTests, __setSessionLiveForTests, __setVaultCloudForTests } from './grants'
 import { __resetPersonalForTests, listItems } from './personal'
 import { handleVaultHttp } from './http'
 import { setCloudLaunchedForTests } from '../cloud/launch'
 import type { CallerVerdict } from '../browser/browser-caller'
-import { __resetCopyRefusalsForTests, copyAad, copyKind, copyField, refusalIsNew, sealCopy, sendCopy, copyState, type CopyMachine } from './cloud-copy'
+import { __resetCopyRefusalsForTests, copyAad, copyKind, copyField, refusalIsNew, REFUSAL_LINES_PER_MIN,sealCopy, sendCopy, copyState, type CopyMachine } from './cloud-copy'
 import vector from '../../../contract/fixtures/v1/vault-copy.json'
 
 const recipient = createPrivateKey({ key: Buffer.from(vector.recipient.privateKey, 'base64'), format: 'der', type: 'pkcs8' })
@@ -258,7 +258,7 @@ describe('POST /api/vault/personal/cloud-copy', () => {
     __resetCopyRefusalsForTests()
     pair()
   })
-  afterEach(() => { setCloudLaunchedForTests(null); __setVaultCloudForTests(null) })
+  afterEach(() => { setCloudLaunchedForTests(null); __setVaultCloudForTests(null); __setSessionLiveForTests(null) })
   afterAll(async () => { __resetVaultForTests({ dir: join(await mkdtemp(join(tmpdir(), 'agentistics-copy-done-')), 'vault') }) })
 
   const key = { kind: 'api-key', name: 'Anthropic pessoal', notes: 'NOTE-MARKER', fields: { value: SECRET }, useOnly: true }
@@ -482,15 +482,33 @@ describe('POST /api/vault/personal/cloud-copy', () => {
     expect((await http('POST', ROUTE, { id })).json).toMatchObject({ ok: false, code: 'cloud_runner', sentence: 'A Cloud execution cannot copy keys.' })
   })
 
-  test('a caller in a loop leaves one refusal line per code and caller each minute', async () => {
-    const session = (pid: number, managedId: string) => ({ caller: { kind: 'session', pid, managedId } as CallerVerdict })
-    for (let i = 0; i < 20; i++) await http('GET', ROUTE, undefined, session(100 + i, 's-1'))
-    await http('GET', ROUTE, undefined, session(7, 's-2'))
+  const asSession = (pid: number, managedId: string | null) => ({ caller: { kind: 'session', pid, managedId } as CallerVerdict })
+
+  test('a running session in a loop leaves one refusal line a minute, and each running session its own', async () => {
+    __setSessionLiveForTests(id => id === 's-1' || id === 's-2')
+    for (let i = 0; i < 20; i++) await http('GET', ROUTE, undefined, asSession(100 + i, 's-1'))
+    await http('GET', ROUTE, undefined, asSession(7, 's-2'))
     expect(copyEvents().map(e => e.purpose)).toEqual(['session_cannot_write', 'session_cannot_write'])
-    expect(refusalIsNew('x', 'y', 0)).toBe(true)
-    expect(refusalIsNew('x', 'y', 59_999)).toBe(false)
-    expect(refusalIsNew('x', 'z', 59_999)).toBe(true)
-    expect(refusalIsNew('x', 'y', 60_000)).toBe(true)
+  })
+
+  test('made-up session ids are one caller: a new id per request adds no line', async () => {
+    __setSessionLiveForTests(id => (id === 's-1' ? true : id === 'ended' ? false : undefined))
+    for (let i = 0; i < 20; i++) await http('GET', ROUTE, undefined, asSession(i, `forged-${i}`))
+    await http('GET', ROUTE, undefined, asSession(1, 'ended'))
+    await http('GET', ROUTE, undefined, asSession(2, null))
+    expect(copyEvents()).toHaveLength(1)
+  })
+
+  test('each intent has its own line, and all callers together stop at the ceiling', () => {
+    expect(refusalIsNew('x', 'y', 'a', 0)).toBe(true)
+    expect(refusalIsNew('x', 'y', 'a', 59_999)).toBe(false)
+    expect(refusalIsNew('x', 'y', 'b', 59_999)).toBe(true)
+    expect(refusalIsNew('x', 'z', 'a', 59_999)).toBe(true)
+    __resetCopyRefusalsForTests()
+    const lines = Array.from({ length: REFUSAL_LINES_PER_MIN * 3 }, (_, i) => refusalIsNew('x', 'y', `i-${i}`, 0)).filter(Boolean)
+    expect(lines).toHaveLength(REFUSAL_LINES_PER_MIN)
+    expect(refusalIsNew('other', 'someone', '', 59_999)).toBe(false)
+    expect(refusalIsNew('x', 'y', 'later', 60_000)).toBe(true)
   })
 
   test('a provider on a non-key, an unknown id and a trashed secret are refused', async () => {

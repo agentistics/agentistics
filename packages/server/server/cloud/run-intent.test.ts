@@ -212,7 +212,7 @@ describe('the Cloud form (a Nuvem run that asks for Vault keys)', () => {
     const asked: string[] = []
     const ask = async (m: { op: string }) => { asked.push(m.op); return { ok: true, connected: true, cloudUrl: 'https://cloud.example' } }
     expect(await initiateCloudRunIntent({ harness: 'claude', repo: 'https://github.com/acme/app' }, { enabled: async () => true, ask: ask as never }))
-      .toEqual({ ok: false, code: 'invalid_body', field: 'repo' })
+      .toEqual({ ok: false, code: 'invalid_repo', field: 'repo' })
     expect(asked).toEqual(['cloud-status'])
   })
 

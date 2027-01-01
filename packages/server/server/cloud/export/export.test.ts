@@ -463,6 +463,8 @@ describe('rules', () => {
     expect(rowRefusal(row({ conversationId: '../x' }))).toBe('no_conversation')
     expect(conversationFiles(CONV, ['b.jsonl', 'a.jsonl', 'x.txt', '../y.jsonl'])).toEqual([`${CONV}.jsonl`, `${CONV}/subagents/a.jsonl`, `${CONV}/subagents/b.jsonl`])
     for (const [u, s] of [['git@github.com:a/b.git', 'a/b'], ['https://github.com/a/b', 'a/b'], ['ssh://git@github.com/a/b.git', 'a/b'], ['https://gitlab.com/a/b', null], ['https://evil.com/github.com/a/b', null], ['https://github.com/a', null], ['', null]] as const) expect(githubSlug(u)).toBe(s)
+    // The Cloud's own rule (contract 1.37): refused here, early, not by the intent later.
+    for (const u of ['https://github.com/acme-/app', 'https://github.com/acme/.', 'https://github.com/acme/..', `https://github.com/acme/${'n'.repeat(101)}`]) expect({ u, slug: githubSlug(u) }).toEqual({ u, slug: null })
     expect(secretName('.env')).toBe(true); expect(secretName('x/id_rsa')).toBe(true); expect(secretName('.env.example')).toBe(false); expect(secretName('src/a.ts')).toBe(false)
     expect(readImport({ state: 'receiving', expiresAt: 'x' })).toEqual({ state: 'receiving', expiresAt: null }); expect(readImport({ state: 'yes' })).toBeNull(); expect(readImport({})).toBeNull()
   })

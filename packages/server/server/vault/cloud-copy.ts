@@ -127,18 +127,23 @@ export async function personalOwn(m: CopyMachine): Promise<boolean | undefined> 
 }
 
 const REFUSAL_EVERY_MS = 60_000
+/** Refusal lines in any one minute, all callers together. Every line holds one entry, so it bounds the Map too. */
+export const REFUSAL_LINES_PER_MIN = 30
 const refusedAt = new Map<string, number>()
-/** One refusal line in the audit per code and caller per minute: a caller in a loop must not fill the log. */
-export function refusalIsNew(code: string, caller: string, now: number = Date.now()): boolean {
+/**
+ * One refusal line in the audit per code, caller and intent per minute, and never more than `REFUSAL_LINES_PER_MIN`
+ * in all: a caller in a loop must not fill the log, whatever it puts in the parts it controls.
+ */
+export function refusalIsNew(code: string, caller: string, intent: string, now: number = Date.now()): boolean {
   for (const [key, at] of refusedAt) if (now - at >= REFUSAL_EVERY_MS) refusedAt.delete(key)
-  const key = `${code}\0${caller}`
-  if (refusedAt.has(key)) return false
+  const key = `${code}\0${caller}\0${intent}`
+  if (refusedAt.has(key) || refusedAt.size >= REFUSAL_LINES_PER_MIN) return false
   refusedAt.set(key, now)
   return true
 }
 export const __resetCopyRefusalsForTests = (): void => { refusedAt.clear() }
 
-export type CopyStarted ={ ok: true; intentId: string; exp: string; link: string } | Fail
+export type CopyStarted = { ok: true; intentId: string; exp: string; link: string } | Fail
 
 /**
  * `readValue` gives the value in a buffer of its own; this function zeroes it whatever happens next.

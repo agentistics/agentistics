@@ -88,11 +88,14 @@ export async function handlePersonalHttp(c: PersonalHttpCtx): Promise<Response |
     const lang = vaultLang() === 'pt' ? 'pt' : 'en'
     let verdict: CallerVerdict | null = null
     try { verdict = (await c.caller?.()) ?? null } catch { /* fail closed below */ }
-    // Never by pid: a loop of new processes is still one caller.
-    const who = !verdict ? 'none' : verdict.kind === 'session' ? `session:${verdict.managedId ?? ''}` : verdict.kind === 'unknown' ? `unknown:${verdict.reason}` : `person:${verdict.via}`
+    // Never by pid: a loop of new processes is still one caller. A session's id is read from its environment, which
+    // it can set to anything: it counts only when it names a session this server knows is running.
+    const claimed = verdict?.kind === 'session' ? verdict.managedId : null
+    const known = claimed !== null && await grants.sessionKnownRunning(claimed)
+    const who = !verdict ? 'none' : verdict.kind === 'session' ? (known ? `session:${claimed}` : 'session:unverified') : verdict.kind === 'unknown' ? `unknown:${verdict.reason}` : `person:${verdict.via}`
     // The local audit keeps refusals and cancels too: ids and fixed codes, never a name or a value.
     const refusedCopy = (code: string, name?: string) => {
-      if (refusalIsNew(code, who)) vaultAudit({ type: 'vault.personal-cloud-copy-refused', purpose: code, ...(name ? { name } : {}) })
+      if (refusalIsNew(code, who, name ?? '')) vaultAudit({ type: 'vault.personal-cloud-copy-refused', purpose: code, ...(name ? { name } : {}) })
     }
     const copyFail = (code: CopyCode, name?: string) => { refusedCopy(code, name); return reply({ ok: false, code, sentence: copySentence(code, lang) }) }
     const refused = proxyCallerRefusal(verdict, lang)

@@ -623,6 +623,8 @@ const defaultSessionLive: SessionLive = async sid => {
   return row.status === 'exited' || row.status === 'lost' ? false : true
 }
 let _sessionLive: SessionLive = defaultSessionLive
+/** True only for a session the fleet lists as running; an id it does not know is not one. */
+export const sessionKnownRunning = async (sessionId: string): Promise<boolean> => (await _sessionLive(sessionId)) === true
 let _sweepTimer: ReturnType<typeof setInterval> | null = null
 const SWEEP_MS = 60_000
 function ensureSweep(): void {
