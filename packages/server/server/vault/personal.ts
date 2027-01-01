@@ -204,6 +204,15 @@ export async function revealField(id: string, field: string, version?: number): 
   return { ok: true, value: v.fields[field]!, meta: m }
 }
 
+/**
+ * The same field as bytes, for the copy to the Cloud (cloud-copy.ts zeroes them). The record is JSON, so one immutable
+ * string of the value exists while it is parsed: it cannot be zeroed, and it never leaves this function.
+ */
+export async function revealFieldBytes(id: string, field: string, version: number): Promise<Buffer | null> {
+  const r = await revealField(id, field, version)
+  return r.ok ? Buffer.from(r.value, 'utf8') : null
+}
+
 // ── groups ──────────────────────────────────────────────────────────────────────────────────
 
 async function latestGroup(id: string): Promise<PersonalGroup | null> {

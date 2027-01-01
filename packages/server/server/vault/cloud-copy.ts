@@ -5,7 +5,8 @@
  *
  * The one caller is `POST /api/vault/personal/cloud-copy` (personal-http.ts), which has already checked who is
  * asking and raised the person's gesture. No socket op, CLI verb or MCP tool reaches this module.
- * The value lives in ONE buffer here and is zeroed on every way out.
+ * The value arrives as bytes (personal.ts `revealFieldBytes`, which says where a string is unavoidable) and that
+ * buffer is zeroed on every way out.
  */
 import { randomUUID, type KeyObject } from 'node:crypto'
 import { PATHS, VAULT_COPY } from '@agentistics/contract'
@@ -65,6 +66,7 @@ const TEXT = {
   wrong_destination: ['The Cloud answered for a different computer or workspace. Nothing was sent.', 'A Cloud respondeu para outro computador ou workspace. Nada foi enviado.'],
   unreachable: ['Could not reach the Cloud. Check the internet connection and try again.', 'Não foi possível falar com a Cloud. Verifique a internet e tente de novo.'],
   failed: ['The Cloud could not do it now. Try again.', 'A Cloud não conseguiu agora. Tente de novo.'],
+  bad_deadline: ['The Cloud answered with an impossible deadline. Check this computer\'s clock and start a new copy.', 'A Cloud respondeu com um prazo impossível. Confira o relógio deste computador e comece uma nova cópia.'],
 } as const
 export type CopyCode = keyof typeof TEXT
 export const copySentence = (code: CopyCode, lang: 'en' | 'pt'): string => TEXT[code][lang === 'pt' ? 1 : 0]
@@ -104,6 +106,14 @@ const isFail = (r: Response | Fail): r is Fail => !(r instanceof Response)
 const json = (method: 'POST' | 'PUT', body: unknown): RequestInit => ({ method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
 const intentPath = (template: string, intentId: string) => template.replace('{intentId}', intentId)
 
+/** The two clocks may disagree by this much. */
+const CLOCK_SKEW_MS = 60_000
+/** A deadline as the contract gives it: a date, no further ahead than the request's own 10 minutes. */
+const deadline = (exp: unknown, now: number): number => {
+  const at = typeof exp === 'string' ? Date.parse(exp) : NaN
+  return Number.isFinite(at) && at <= now + VAULT_COPY.ttlS * 1000 + CLOCK_SKEW_MS ? at : NaN
+}
+
 export type CopyStarted = { ok: true; intentId: string; exp: string; link: string } | Fail
 
 /**
@@ -112,7 +122,11 @@ export type CopyStarted = { ok: true; intentId: string; exp: string; link: strin
  */
 export async function sendCopy(
   input: { name: string; kind: CopyKind; provider?: CopyProvider },
-  ports: { machine: CopyMachine; readValue: () => Promise<Buffer | null>; uuid?: () => string },
+  ports: {
+    machine: CopyMachine; readValue: () => Promise<Buffer | null>; uuid?: () => string; now?: () => number
+    /** Called as the sealed value leaves: from here on it may have arrived, whatever is answered. */
+    onSend?: (intentId: string) => void
+  },
 ): Promise<CopyStarted> {
   const m = ports.machine
   const cloud = normalizeCloudUrl(m.cloudUrl)
@@ -131,9 +145,12 @@ export async function sendCopy(
     const { workspaceId, machineId, publicKey, exp } = answer ?? {}
     if (answer?.intentId !== intentId || typeof publicKey !== 'string' || typeof exp !== 'string' || typeof workspaceId !== 'string' || typeof machineId !== 'string') return fail('failed')
     if (workspaceId !== m.workspaceId || machineId !== m.machineId) return fail('wrong_destination')
+    const now = (ports.now ?? Date.now)()
+    if (!(deadline(exp, now) > now)) return fail('bad_deadline')
     // Bound to what the Cloud ANSWERED, never to what was asked.
     let sealed: { enc: string; ct: string }
     try { sealed = sealCopy(publicKey, { intentId: answer.intentId, workspaceId, machineId, ...asked }, value) } catch { return fail('failed') }
+    ports.onSend?.(intentId)
     const sent = await call(m, intentPath(PATHS.vaultCopyValue, intentId), json('PUT', sealed))
     if (isFail(sent)) return sent
     if (sent.status !== 200) return await refusal(sent)
@@ -149,7 +166,7 @@ export const COPY_STATES = ['waiting_value', 'waiting_person', 'copied', 'cancel
 export type CopyStateName = (typeof COPY_STATES)[number]
 export type CopyState = { ok: true; state: CopyStateName; exp: string; ref?: string } | Fail
 
-export async function copyState(intentId: string, m: CopyMachine): Promise<CopyState> {
+export async function copyState(intentId: string, m: CopyMachine, now: () => number = Date.now): Promise<CopyState> {
   if (!INTENT_UUID.test(intentId)) return fail('unknown_intent')
   const res = await call(m, intentPath(PATHS.vaultCopyIntent, intentId))
   if (isFail(res)) return res
@@ -157,5 +174,8 @@ export async function copyState(intentId: string, m: CopyMachine): Promise<CopyS
   const body = (await readCappedJson(res, REPLY_MAX).catch(() => null)) as Record<string, unknown> | null
   const state = COPY_STATES.find(s => s === body?.state)
   if (!state || typeof body?.exp !== 'string') return fail('failed')
+  // An ended request may be read after its deadline; one still waiting for the person may not.
+  const at = deadline(body.exp, now())
+  if (!Number.isFinite(at) || (state.startsWith('waiting') && !(at > now() - CLOCK_SKEW_MS))) return fail('bad_deadline')
   return { ok: true, state, exp: body.exp, ...(typeof body.ref === 'string' && body.ref.startsWith('vault://') ? { ref: body.ref } : {}) }
 }

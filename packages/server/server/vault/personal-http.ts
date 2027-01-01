@@ -18,6 +18,7 @@ import { informationalSecure } from './request-origin'
 import { cloudLaunched } from '../cloud/launch'
 import { proxyCallerRefusal } from '../cloud/proxy'
 import type { CallerVerdict } from '../browser/browser-caller'
+import { INTENT_UUID } from '../cloud/run-intent'
 import { copyField, copyKind, copySentence, copyState, isCopyProvider, sendCopy, type CopyCode, type CopyMachine } from './cloud-copy'
 
 type Reply = (r: { ok: boolean } & Record<string, unknown>, extra?: Record<string, unknown>) => Response
@@ -85,12 +86,15 @@ export async function handlePersonalHttp(c: PersonalHttpCtx): Promise<Response |
   // not an agent's tool, not a page open elsewhere. No socket op or MCP tool reaches it.
   if (path === '/api/vault/personal/cloud-copy' && cloudLaunched()) {
     const lang = vaultLang() === 'pt' ? 'pt' : 'en'
-    const copyFail = (code: CopyCode) => reply({ ok: false, code, sentence: copySentence(code, lang) })
+    // The local audit keeps refusals and cancels too: ids and fixed codes, never a name or a value.
+    const refusedCopy = (code: string, name?: string) => vaultAudit({ type: 'vault.personal-cloud-copy-refused', purpose: code, ...(name ? { name } : {}) })
+    const copyFail = (code: CopyCode, name?: string) => { refusedCopy(code, name); return reply({ ok: false, code, sentence: copySentence(code, lang) }) }
     let verdict: CallerVerdict | null = null
     try { verdict = (await c.caller?.()) ?? null } catch { /* fail closed below */ }
     const refused = proxyCallerRefusal(verdict, lang)
     if (refused || !loopback) {
       await req.body?.cancel().catch(() => {})
+      refusedCopy(refused?.code ?? 'local-only')
       return reply(refused ? { ok: false, code: refused.code, sentence: refused.sentence } : fail('local-only', 'This can only be done on this computer itself.', 'Isto só pode ser feito no próprio computador.'))
     }
     // Locked (the fallback that seals the credential in the vault) reads as not connected: unlocking comes first.
@@ -99,9 +103,14 @@ export async function handlePersonalHttp(c: PersonalHttpCtx): Promise<Response |
       const intentId = c.url.searchParams.get('id')
       const m = await machine()
       if (intentId === null) return reply({ ok: true, available: m !== null })
-      if (!m) return copyFail('unpaired')
+      // Only a well-formed id is ever written to the audit.
+      const name = INTENT_UUID.test(intentId) ? intentId : undefined
+      if (!m) return copyFail('unpaired', name)
       const r = await copyState(intentId, m)
-      return r.ok ? reply(r) : copyFail(r.code)
+      if (!r.ok) return copyFail(r.code, name)
+      if (r.state === 'canceled') vaultAudit({ type: 'vault.personal-cloud-copy-canceled', name })
+      else if (r.state === 'refused' || r.state === 'expired') refusedCopy(r.state, name)
+      return reply(r)
     }
     if (req.method !== 'POST') return null
     const b = await body()
@@ -110,22 +119,19 @@ export async function handlePersonalHttp(c: PersonalHttpCtx): Promise<Response |
     const meta = await store.latestMeta(id)
     if (!meta || meta.deletedAt) return reply(storeFail({ ok: false, code: 'not-found' }))
     const asked = copyKind(meta.kind, isCopyProvider(b.provider) ? b.provider : undefined)
-    if (!asked) return copyFail('invalid_provider')
+    if (!asked) return copyFail('invalid_provider', id)
     const m = await machine()
-    if (!m) return copyFail('unpaired')
-    // The value leaves this computer, so the reveal's own proof is asked, whatever "always confirm" says. A "use
-    // only" secret goes too (leader, 2027-01-01): the person's own act, into a vault that is also use only.
-    const field = copyField(meta.kind)
-    const g = await gate.requirePersonalReveal({ grant, session, loopback, fresh, code: codeOf(b), gestureToken: tokenOf(b), binding: `${id}:${field}` }, { confirm: true })
-    if (!g.ok) return reply(g)
+    if (!m) return copyFail('unpaired', id)
+    // The value leaves this computer: the copy's OWN proof (gate.requirePersonalCopy), for every secret. A "use only"
+    // one goes too (leader, 2027-01-01): the person's own act, into a vault that is also use only.
+    const g = await gate.requirePersonalCopy({ session, loopback })
+    if (!g.ok) { refusedCopy(g.code, id); return reply(g) }
     const r = await sendCopy({ name: meta.name, ...asked }, {
       machine: m,
-      readValue: async () => {
-        const v = await store.revealField(id, field, meta.version)
-        return v.ok ? Buffer.from(v.value, 'utf8') : null
-      },
+      readValue: () => store.revealFieldBytes(id, copyField(meta.kind), meta.version),
+      onSend: intentId => vaultAudit({ type: 'vault.personal-cloud-copy-sent', name: `${id}:${intentId}` }),
     })
-    if (!r.ok) return copyFail(r.code)
+    if (!r.ok) return copyFail(r.code, id)
     vaultAudit({ type: 'vault.personal-cloud-copy', name: id })
     return reply(r)
   }

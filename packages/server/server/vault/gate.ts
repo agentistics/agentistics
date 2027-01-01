@@ -591,6 +591,30 @@ export async function requirePersonalReveal(ctx: GateContext, opts: { confirm?: 
   return { ok: true }
 }
 
+/**
+ * RN.6c — COPY a personal secret off this computer. Its own proof, never the reveal's: ALWAYS a presence gesture raised
+ * NOW, whatever the person chose for "view" (`none` or `code` spare nothing here), whatever "always confirm" says, and
+ * with no reusable token — so no proof of any other action stands for a copy, and a copy leaves none behind. Only on
+ * this computer. With no presence method there is nothing to ask, so the copy is refused.
+ */
+export async function requirePersonalCopy(ctx: GateContext): Promise<GateResult> {
+  if (recoveryTodo()) return refused('recovery-mode', sentence('recovery-mode'))
+  const state = await loadState()
+  if (state.frozen) return refused('stepup-frozen', sentence('stepup-frozen'))
+  const o = await ensureVaultOpen({ create: false, migrate: false })
+  if (!o) return refused('locked', sentence('locked'))
+  if (!ctx.loopback) return phoneGestureRefusal()
+  if (!hasPresence(o.vault)) {
+    return refused('reveal-needs-setup', vaultLang() === 'pt'
+      ? 'Copiar uma chave para fora deste computador sempre pede a sua confirmação na hora. Escolha no Cofre como ele confirma que é você (Touch ID ou senha do Mac, Windows Hello, ou uma senha do cofre) e tente de novo.'
+      : 'Copying a key off this computer always asks you to confirm it right then. In the Vault, choose how it confirms it is you (Touch ID or the Mac password, Windows Hello, or a vault password) and try again.')
+  }
+  const g = await proveGesture(o)
+  if (!g.ok) return g
+  noteVaultActivity()
+  return { ok: true }
+}
+
 function revealNeedsSetup(): Refusal {
   return refused('reveal-needs-setup', vaultLang() === 'pt'
     ? 'Para ver um segredo, o cofre precisa pedir uma confirmação sua. Escolha primeiro como ele confirma que é você (Touch ID ou senha do Mac, Windows Hello, ou uma senha do cofre).'

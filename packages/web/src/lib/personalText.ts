@@ -1,3 +1,5 @@
+import { VAULT_COPY } from '../../../contract/src/index'
+
 /** Words for the personal vault page (`/vault`), EN + PT, one table (`personalText.test.ts` walks it). */
 export type PLang = 'en' | 'pt'
 type Pair = { en: string; pt: string }
@@ -181,7 +183,7 @@ export const PERSONAL_TEXT = {
   useOnlyHelp: { en: 'Sessions and providers can use it, but nobody can see or copy the value — not even you. This cannot be undone: to change it later, replace the value.', pt: 'Sessões e provedores podem usar, mas ninguém pode ver ou copiar o valor — nem você. Não dá para desfazer: para trocar depois, substitua o valor.' },
   useOnlySealed: { en: 'Use only — nobody can see or copy this value. You can replace it.', pt: 'Só uso — ninguém pode ver ou copiar este valor. Você pode substituí-lo.' },
   copyCloud: { en: 'Copy to my workspace', pt: 'Copiar para o workspace pessoal' },
-  copyCloudDisclosure: { en: 'The Cloud decrypts it when an authorized session uses it.', pt: 'A Cloud decifra quando uma sessão autorizada usa.' },
+  copyCloudDisclosure: { en: 'The Cloud decrypts it when an authorized session uses it.', pt: `${VAULT_COPY.disclosure.charAt(0).toUpperCase()}${VAULT_COPY.disclosure.slice(1)}.` },
   copyCloudUseOnly: { en: 'This key is use only: in the Cloud it stays use only, nobody sees the value, and the Cloud uses it when an authorized session asks.', pt: 'Esta chave é só uso: na Cloud ela continua só uso, ninguém vê o valor, e a Cloud o usa quando uma sessão autorizada pedir.' },
   copyCloudLogin: { en: 'Only the password is copied; the user name stays here.', pt: 'Só a senha é copiada; o usuário fica aqui.' },
   copyCloudKeeps: { en: 'It is a copy: the secret stays here. Your notes are not sent.', pt: 'É uma cópia: o segredo continua aqui. As suas anotações não são enviadas.' },
