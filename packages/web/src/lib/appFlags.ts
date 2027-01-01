@@ -16,13 +16,6 @@ export const sessionsFiltersOpenStore = createSharedPref<boolean>({
   adoptLocalWhenAbsent: true, parse: asBool, decode: flag, encode: bit,
 })
 
-/** Is the dashboard's fleet strip open? `null` = never chosen, and the caller picks by screen. */
-export const fleetOpenStore = createSharedPref<boolean | null>({
-  key: 'agentistics-fleet-open', prefKey: 'fleetOpen', fallback: null,
-  // The old reader treated anything but `'0'` as open, so the decoder does too.
-  adoptLocalWhenAbsent: true, parse: asBool, decode: raw => raw !== '0', encode: bit,
-})
-
 /** Has the Studio's first-open dot fired? Once true it stays true. */
 export const studioSeenStore = createSharedPref<boolean>({
   key: 'agentistics.studio.seen', prefKey: 'studioSeen', fallback: false,

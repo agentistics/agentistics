@@ -142,7 +142,7 @@ import { loadSharedPrefs, loadPersonalPrefs, putPersonal, migrateLocalOnce } fro
 import { applyTextScale, clampTextScale, readLocalTextScale, writeLocalTextScale } from './lib/textScale'
 import { journalBackfillPollMs } from './lib/journalBackfill'
 import { initialLang } from './lib/lang'
-import { fleetOpenStore, sessionsFiltersOpenStore, sessionTabsStore, studioSeenStore } from './lib/appFlags'
+import { sessionsFiltersOpenStore, sessionTabsStore, studioSeenStore } from './lib/appFlags'
 import { SessionTabStrip, TAB_STRIP_H } from './components/sessions/SessionTabStrip'
 import { pageMaxWidth } from './lib/pageWidth'
 import {
@@ -160,7 +160,7 @@ import { SessionActions } from './components/sessions/SessionActions'
 import { HARNESS_LABELS } from './lib/harness'
 import { PlanUsageFootButton, PlanUsagePhoneSheet } from './components/PlanUsageFootButton'
 import { requestPlanUsagePopup } from './lib/planUsagePopupRequests'
-import { format, parseISO, parse } from 'date-fns'
+import { parse } from 'date-fns'
 import { fleetFilterOptions, filterFleet, SESSION_FILTER_DIMS } from './lib/fleetFilter'
 import { NO_RUNNING_IDS, runningConversationIds, stableRunningIds } from './lib/activeConversations'
 import { countActiveFilters } from './lib/activeFilterCount'
@@ -191,6 +191,9 @@ import { UpgradeOverlay } from './components/UpgradeOverlay'
 import { HOST_SESSION_PATH, resolveHostSessionRefresh } from './lib/hostSession'
 import { bootDeadlineMs, bootRetryDelayMs, bootSlowLine, bootWatchdog, fetchJsonWithTimeout, fetchWithTimeout, holdLoadError, loadErrorText, SMALL_TIMEOUT_MS, type BootVerdict, type LoadError } from './lib/startupLoad'
 import { sinceUpdate, useFinaleActive } from './lib/finaleGate'
+import { fleetDates } from './lib/fleetDates'
+import { StatsPopover } from './components/StatsPopover'
+import { fmtDateLocalized } from './lib/dateFormat'
 import { bootReleased, scheduleBootRelease, setBootStatus, useBootHold } from './lib/bootSplash'
 import { ASIDE_Z } from './lib/zLayers'
 import { GlobeSearchIcon } from './lib/panelIcons'
@@ -1511,16 +1514,16 @@ export default function AppLayout() {
   /**
    * The Filtros tab — a small pill hanging BELOW the sessions-workspace strip (see `sessionTopBar`
    * for where it renders), the same pattern the dashboard's own "Estatísticas" tab uses
-   * (`fleetOpen`/`toggleFleet`, below) and the mobile filter band's grid-rows animation:
+   * (the "Stats" popover, `fleetOpen` below) and the mobile filter band's grid-rows animation:
    * `gridTemplateRows` 0fr↔1fr for the glide, a CLIP flag so the growing panel is
    * `overflow: hidden` only WHILE it animates — never once it has settled — or the `+ Filtro`
    * popover it holds would open into a box still clipping it.
    *
-   * COLLAPSED BY DEFAULT (unlike `fleetOpen`, which opens by default on desktop): these are the
+   * COLLAPSED BY DEFAULT: these are the
    * filters that narrow the fleet, not read-only stats, and the header strip already carries the
    * session title and the fleet-wide `activeOnly` switch is reachable from inside the panel — there
    * is nothing lost by starting closed. Persisted PER BROWSER, not per session, because it is a
-   * standing preference about how this workspace looks, the same reasoning `fleetOpen` documents.
+   * standing preference about how this workspace looks.
    */
   const [sessionsFiltersOpen, setSessionsFiltersOpen] = useState<boolean>(() => sessionsFiltersOpenStore.get())
   useEffect(() => sessionsFiltersOpenStore.subscribe(() => setSessionsFiltersOpen(sessionsFiltersOpenStore.get())), [])
@@ -2603,22 +2606,11 @@ export default function AppLayout() {
   // no modal. Switching a session's account stays in the composer and in "Continue on another account".
   useEffect(() => subscribeUsagePage(() => navigate('/usage')), [navigate])
   // Collapsible "fleet stats" tab below the header (updated/projects/repos).
-  // **CLOSED BY DEFAULT ON A PHONE, OPEN ON THE DESKTOP** — one preference, two defaults. A stored
-  // choice wins on both (it is shared on purpose, so it survives a resize); this is only what
-  // happens when there is no choice yet. On a phone this strip is a second band of chrome under a
-  // header that already carries the filters, and its own summary row keeps the three headline
-  // figures visible while it is shut — so closing it costs nothing and gives back the viewport.
-  // Desktop has the room and keeps what it had.
-  const [fleetOpen, setFleetOpen] = useState<boolean>(() => fleetOpenStore.get() ?? !isMobile)
-  useEffect(() => fleetOpenStore.subscribe(() => {
-    const v = fleetOpenStore.get()
-    if (v !== null) setFleetOpen(v)
-  }), [])
-  const toggleFleet = () => {
-    const n = !fleetOpen
-    setFleetOpen(n)
-    fleetOpenStore.set(n)
-  }
+  // The "Stats" popover. Closed on every load: it floats over the page, so a remembered "open" would
+  // be a card sitting on top of the content nobody asked for.
+  const [fleetOpen, setFleetOpen] = useState(false)
+  const toggleFleet = () => setFleetOpen(o => !o)
+  useEffect(() => { setFleetOpen(false) }, [location.pathname])
 
   // Harnesses available in the harness filter.
   const availableHarnesses = useMemo<SurfaceHarnessId[]>(() => {
@@ -2804,12 +2796,15 @@ export default function AppLayout() {
 
   // Fleet-strip strings. Lifted out of the desktop-only block so the mobile header can render
   // the same two facts without duplicating the expressions.
-  const fleetUpdated = singleHarness && singleHarness !== 'claude'
-    ? (derived.lastSessionDate ? format(derived.lastSessionDate, 'MMM d') : (lang === 'pt' ? 'hoje' : 'today'))
-    : (statsCache.lastComputedDate ? format(parseISO(statsCache.lastComputedDate), 'MMM d') : (lang === 'pt' ? 'hoje' : 'today'))
-  const fleetFirstDate = singleHarness ? derived.firstSessionDate : statsCache.firstSessionDate
-  const fleetSince = fleetFirstDate
-    ? `${lang === 'pt' ? 'Desde' : 'Since'} ${format(singleHarness ? derived.firstSessionDate! : parseISO(statsCache.firstSessionDate!), 'MMM d, yyyy')} · ${derived.allTimeTotalSessions.toLocaleString()} ${lang === 'pt' ? (derived.allTimeTotalSessions === 1 ? 'sessão' : 'sessões') : (derived.allTimeTotalSessions === 1 ? 'session' : 'sessions')}${singleHarness ? ` · ${HARNESS_LABELS[singleHarness]}` : ''}`
+  // One assistant's scope reads that assistant's sessions; Claude's cache only speaks for Claude.
+  const standing = fleetDates(
+    !singleHarness || singleHarness === 'claude' ? statsCache : null,
+    singleHarness ? data.sessions.filter(s => (s.harness ?? 'claude') === singleHarness) : data.sessions,
+  )
+  const dateText = (d: Date) => fmtDateLocalized(d.toISOString(), lang)
+  const fleetUpdated = standing.updated ? dateText(standing.updated) : (lang === 'pt' ? 'hoje' : 'today')
+  const fleetSince = standing.since
+    ? `${lang === 'pt' ? 'Desde' : 'Since'} ${dateText(standing.since)} · ${derived.allTimeTotalSessions.toLocaleString()} ${lang === 'pt' ? (derived.allTimeTotalSessions === 1 ? 'sessão' : 'sessões') : (derived.allTimeTotalSessions === 1 ? 'session' : 'sessions')}${singleHarness ? ` · ${HARNESS_LABELS[singleHarness]}` : ''}`
     : undefined
 
   // Tokens: use model usage totals when available (non-project-filtered), fallback to session-level
@@ -3215,21 +3210,13 @@ export default function AppLayout() {
    * MOBILE IS UNTOUCHED. The strip is a desktop element; the phone keeps its collapsible filter
    * band and its bottom nav, which are sized for a viewport this row would not fit in.
    */
-  /**
-   * The expanded "Estatísticas" strip. It used to open UNDER its tab as a floating overlay, which on
-   * every page sat over the page's own top — its title, "New tag", the compare tabs. On the board it
-   * takes its OWN row instead: the first thing inside the page panel (see `<main>`), pushing the page
-   * down rather than covering it, and scrolling with it. The tab that toggles it still hangs from the
-   * panel's top edge (`dashboardTopBar`).
-   */
+  /** What the "Stats" popover holds on the desktop (see `StatsPopover`). */
   const fleetStrip = (() => {
     const sep = <span style={{ color: 'var(--border)' }}>·</span>
     const iconSt: React.CSSProperties = { color: 'var(--text-tertiary)', flexShrink: 0 }
     return (
     <div style={{
-      display: 'flex', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end', gap: '2px 9px',
-      padding: '7px 12px', borderRadius: 'var(--radius-md)', maxWidth: '100%', boxSizing: 'border-box',
-      border: '1px solid var(--border)', background: 'var(--bg-card)',
+      display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '4px 9px', padding: '9px 12px',
       fontSize: '0.6875rem', color: 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums',
     }}>
       {/* WHAT IS ON SCREEN, first — the totals the filters actually produced. They
@@ -3368,9 +3355,8 @@ export default function AppLayout() {
       )}
       {/* The collapsible "fleet stats" tab, which hangs BELOW this row (position: absolute,
           top: 100%) and is therefore anchored to the fixed strip now rather than to the sticky
-          header that used to hold it. It is only the TOGGLE: the strip it opens (updated/since +
-          members/machines/teams/projects/repos) is `fleetStrip`, drawn in its own row inside the
-          page panel. Dashboard only — these are STORED metrics, and a live fleet already states its own
+          header that used to hold it. What it opens (updated/since + projects/repos, `fleetStrip`)
+          floats OVER the page — see `StatsPopover`. Dashboard only — these are STORED metrics, and a live fleet already states its own
           "Connected · last sync" in the aside. */}
       {/* Guarded by this row's own condition — see `dashboardTopBar`. */}
       {!location.pathname.startsWith('/settings') && (() => {
@@ -3383,20 +3369,25 @@ export default function AppLayout() {
           // both sides so its right edge lands on the panel's own content column.
           <div style={{ position: 'absolute', top: `calc(100% + ${OUTER_GAP + 1}px)`, left: OUTER_GAP + 1, right: OUTER_GAP + 1, zIndex: 300, display: 'flex', justifyContent: 'center', pointerEvents: 'none' }}>
             <div style={{ maxWidth: pageMaxWidth(location.pathname), width: '100%', display: 'flex', justifyContent: 'flex-end', paddingRight: PAGE_INSET, boxSizing: 'border-box', pointerEvents: 'none' }}>
-              <div style={{ pointerEvents: 'auto', display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
-                <button
-                  onClick={toggleFleet}
-                  title={fleetOpen ? (lang === 'pt' ? 'Minimizar' : 'Collapse') : (lang === 'pt' ? 'Mostrar estatísticas' : 'Show stats')}
-                  style={{
-                    display: 'flex', alignItems: 'center', gap: 5, padding: '2px 10px 3px',
-                    border: '1px solid var(--border)', borderTop: 'none',
-                    borderRadius: '0 0 7px 7px', background: 'var(--bg-surface)',
-                    color: 'var(--text-tertiary)', cursor: 'pointer', fontFamily: 'inherit', fontSize: '0.6562rem',
-                  }}
-                >
-                  {lang === 'pt' ? 'Estatísticas' : 'Stats'}
-                  {fleetOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-                </button>
+              <div style={{ pointerEvents: 'auto' }}>
+                <StatsPopover open={fleetOpen} onOpenChange={setFleetOpen} trigger={
+                      <button
+                        onClick={toggleFleet}
+                        aria-expanded={fleetOpen}
+                        title={fleetOpen ? (lang === 'pt' ? 'Minimizar' : 'Collapse') : (lang === 'pt' ? 'Mostrar estatísticas' : 'Show stats')}
+                        style={{
+                          display: 'flex', alignItems: 'center', gap: 5, padding: '2px 10px 3px',
+                          border: '1px solid var(--border)', borderTop: 'none',
+                          borderRadius: '0 0 7px 7px', background: 'var(--bg-surface)',
+                          color: 'var(--text-tertiary)', cursor: 'pointer', fontFamily: 'inherit', fontSize: '0.6562rem',
+                        }}
+                      >
+                        {lang === 'pt' ? 'Estatísticas' : 'Stats'}
+                        {fleetOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                      </button>
+                }>
+                  {fleetStrip}
+                </StatsPopover>
               </div>
             </div>
           </div>
@@ -3913,53 +3904,57 @@ export default function AppLayout() {
             </div>
 
             {/* Totals + fleet stats — the mobile counterpart of the desktop action-cluster numbers
-                and the collapsible fleet tab that hangs under the desktop header. Shares fleetOpen
-                with the desktop tab, so the choice survives a resize. */}
+                and the "Stats" popover that hangs under the desktop header. Shares fleetOpen
+                with the desktop tab. */}
             <div style={{ borderTop: '1px solid var(--border)' }}>
-              <button
-                onClick={toggleFleet}
-                style={{
-                  display: 'flex', alignItems: 'center', gap: 8, width: '100%', minHeight: 44,
-                  padding: '0 14px', background: 'transparent', border: 'none',
-                  fontFamily: 'inherit', fontSize: '0.75rem', cursor: 'pointer',
-                  color: 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums',
-                }}
-              >
-                <HeaderTotals subset={headerSubset} lang={lang} sessions={derived.totalSessions} costText={headerCostText} costTitle={headerCostTitle} tokens={headerTokens} tokensTitle={headerTokensTitle} />
-                <ChevronDown size={16} style={{ marginLeft: 'auto', opacity: 0.6, transform: fleetOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s' }} />
-              </button>
-              {fleetOpen && (() => {
-                const chip: React.CSSProperties = {
-                  display: 'inline-flex', alignItems: 'center', gap: 5, padding: '3px 9px', borderRadius: 999,
-                  background: 'var(--bg-elevated)', border: '1px solid var(--border)',
-                }
-                const val: React.CSSProperties = { color: 'var(--text-secondary)', fontWeight: 600 }
-                return (
-                  <div style={{
-                    display: 'flex', flexWrap: 'wrap', gap: 6, padding: '2px 14px 10px',
-                    fontSize: '0.6875rem', color: 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums',
-                  }}>
-                    {/* The same "what is on screen" group the desktop strip leads with, as one
-                        chip. Parity is the point: the totals moved OUT of the desktop header into
-                        this strip, and a phone that never got them would be the one layout where
-                        the filters produce no readable total at all. */}
-                    <span style={chip}>
-                      <span style={{ textTransform: 'uppercase', fontSize: '0.5625rem', fontWeight: 700, letterSpacing: 0.4, opacity: 0.75 }}>
-                        {lang === 'pt' ? 'No filtro' : 'In view'}
+              <StatsPopover block open={fleetOpen} onOpenChange={setFleetOpen} trigger={
+                <button
+                  onClick={toggleFleet}
+                  aria-expanded={fleetOpen}
+                  style={{
+                    display: 'flex', alignItems: 'center', gap: 8, width: '100%', minHeight: 44,
+                    padding: '0 14px', background: 'transparent', border: 'none',
+                    fontFamily: 'inherit', fontSize: '0.75rem', cursor: 'pointer',
+                    color: 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums',
+                  }}
+                >
+                  <HeaderTotals subset={headerSubset} lang={lang} sessions={derived.totalSessions} costText={headerCostText} costTitle={headerCostTitle} tokens={headerTokens} tokensTitle={headerTokensTitle} />
+                  <ChevronDown size={16} style={{ marginLeft: 'auto', opacity: 0.6, transform: fleetOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s' }} />
+                </button>
+              }>
+                {(() => {
+                  const chip: React.CSSProperties = {
+                    display: 'inline-flex', alignItems: 'center', gap: 5, padding: '3px 9px', borderRadius: 999,
+                    background: 'var(--bg-elevated)', border: '1px solid var(--border)',
+                  }
+                  const val: React.CSSProperties = { color: 'var(--text-secondary)', fontWeight: 600 }
+                  return (
+                    <div style={{
+                      display: 'flex', flexWrap: 'wrap', gap: 6, padding: 10,
+                      fontSize: '0.6875rem', color: 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums',
+                    }}>
+                      {/* The same "what is on screen" group the desktop strip leads with, as one
+                          chip. Parity is the point: the totals moved OUT of the desktop header into
+                          this strip, and a phone that never got them would be the one layout where
+                          the filters produce no readable total at all. */}
+                      <span style={chip}>
+                        <span style={{ textTransform: 'uppercase', fontSize: '0.5625rem', fontWeight: 700, letterSpacing: 0.4, opacity: 0.75 }}>
+                          {lang === 'pt' ? 'No filtro' : 'In view'}
+                        </span>
+                        <span style={val}>{derived.totalSessions.toLocaleString()}</span>
+                        <span style={{ opacity: 0.35 }}>·</span>
+                        <span style={{ color: 'var(--anthropic-orange)', fontWeight: 600 }}>{headerCostText}</span>
+                        <span style={{ opacity: 0.35 }}>·</span>
+                        <span style={val}>{fmt(headerTokens)}</span> tok
                       </span>
-                      <span style={val}>{derived.totalSessions.toLocaleString()}</span>
-                      <span style={{ opacity: 0.35 }}>·</span>
-                      <span style={{ color: 'var(--anthropic-orange)', fontWeight: 600 }}>{headerCostText}</span>
-                      <span style={{ opacity: 0.35 }}>·</span>
-                      <span style={val}>{fmt(headerTokens)}</span> tok
-                    </span>
-                    <span style={chip}>{lang === 'pt' ? 'Atualizado' : 'Updated'} <span style={val}>{fleetUpdated}</span></span>
-                    {fleetSince && <span style={chip}><span style={val}>{fleetSince}</span></span>}
-                    <span style={chip}><FolderOpen size={11} /> <span style={val}>{projectCount}</span> {lang === 'pt' ? (projectCount === 1 ? 'projeto' : 'projetos') : (projectCount === 1 ? 'project' : 'projects')}</span>
-                    <span style={chip}><GitBranch size={11} /> <span style={val}>{repoCount}</span> {lang === 'pt' ? (repoCount === 1 ? 'repositório' : 'repositórios') : (repoCount === 1 ? 'repository' : 'repositories')}</span>
-                  </div>
-                )
-              })()}
+                      <span style={chip}>{lang === 'pt' ? 'Atualizado' : 'Updated'} <span style={val}>{fleetUpdated}</span></span>
+                      {fleetSince && <span style={chip}><span style={val}>{fleetSince}</span></span>}
+                      <span style={chip}><FolderOpen size={11} /> <span style={val}>{projectCount}</span> {lang === 'pt' ? (projectCount === 1 ? 'projeto' : 'projetos') : (projectCount === 1 ? 'project' : 'projects')}</span>
+                      <span style={chip}><GitBranch size={11} /> <span style={val}>{repoCount}</span> {lang === 'pt' ? (repoCount === 1 ? 'repositório' : 'repositórios') : (repoCount === 1 ? 'repository' : 'repositories')}</span>
+                    </div>
+                  )
+                })()}
+              </StatsPopover>
             </div>
           </div>
         )}
@@ -4028,9 +4023,6 @@ export default function AppLayout() {
         <PageRouteFrame compact={inSessionsWorkspace || isMobile} scrollRef={pageScrollRef}
           maxWidth={pageMaxWidth(location.pathname)} footer={pageFooter}
           before={<>
-            {!inSessionsWorkspace && !isHome && !isMobile && fleetOpen && dashboardTopBar && (
-              <div style={{ display: 'flex', justifyContent: 'flex-end', minWidth: 0 }}>{fleetStrip}</div>
-            )}
             {!inSessionsWorkspace && <CloudBanners lang={lang === 'pt' ? 'pt' : 'en'} />}
             {!inSessionsWorkspace && backfillNote}
           </>}>
