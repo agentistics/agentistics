@@ -1,6 +1,6 @@
-import { chmod, link, mkdir, open, readFile, realpath, rename, stat, unlink } from 'node:fs/promises'
-import { join } from 'node:path'
-import { unreviewedAt, type BroughtFolder } from '../cloud/handoff/rules'
+import { chmod, link, lstat, mkdir, open, readFile, realpath, rename, stat, unlink } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { folderIdentity, unreviewedAt, type BroughtFolder, type Seen } from '../cloud/handoff/rules'
 import { SessionNotice } from './action-error'
 
 type JsonObject = Record<string, unknown>
@@ -132,14 +132,19 @@ async function withConfigLock<T>(file: string, operation: () => Promise<T>): Pro
 /** The folders brought from another machine, as the preferences keep them. Read only. */
 const broughtFolders = async (): Promise<Record<string, BroughtFolder> | undefined> => (await (await import('../preferences')).readPreferences()).cloud?.broughtFolders
 
+const seen = (path: string): Promise<Seen> => lstat(path).catch(e => (errorCode(e) === 'ENOENT' ? null : undefined))
+
 /**
  * Refuses to open ANY assistant in a folder brought to this computer whose files the person has not confirmed. Withholding
  * the trust flag alone is not enough: Claude takes the trust of a folder above it and then asks nothing, a session without
  * a terminal never asks, and the other assistants have files of their own that run on opening.
  */
 export async function assertFolderReviewed(cwd: string, folders = broughtFolders): Promise<void> {
-  const known = await folders()
-  if (!known || Object.keys(known).length === 0) return
+  const all = await folders()
+  if (!all || Object.keys(all).length === 0) return
+  // Another folder made later at the same path is not the one that was brought.
+  const known: Record<string, BroughtFolder> = {}
+  for (const [path, f] of Object.entries(all)) if (folderIdentity(f, await seen(path), await seen(dirname(path))) === 'same') known[path] = f
   const real = await realpath(cwd).catch(() => cwd)
   const folder = unreviewedAt(known, real) ?? unreviewedAt(known, cwd)
   if (folder !== null) throw new SessionNotice(

@@ -2,13 +2,18 @@
  * cloud/handoff/op.ts — the `cloud-handoff` service op and the real computer behind it: the person's git and environment,
  * their projects folder, where each assistant keeps a conversation, and the record of what was already brought (in the
  * preferences, under `cloud.brought`, which only this module writes). With the launch switch off it answers nothing.
+ *
+ * Residual risk, accepted: the lock on a folder not checked yet holds for what agentistics itself opens. `claude` started by
+ * hand in a terminal is held only by Claude's own trust question, and a folder that was moved, or a git worktree made from
+ * it, is another path and is not held.
  */
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { cloudLaunched } from '../launch'
 import type { CloudFetch } from '../client'
 import type { SealedStore } from '../identity'
-import type { Handoffs, HandoffLedger } from './service'
+import { isWriting, type Handoffs, type HandoffLedger } from './service'
+import { discardCutOff, folderState } from './extract'
 import { awaitsReview, type BroughtFolder, type HandoffCode } from './rules'
 
 export const HANDOFF_OP = 'cloud-handoff'
@@ -37,6 +42,7 @@ const TEXT: Record<HandoffCode, { pt: string; en: string }> = {
   write_failed: { pt: 'Não foi possível gravar a sessão no disco. Confira o espaço livre.', en: 'Could not save the session to the disk. Check the free space.' },
   too_many_files: { pt: 'A sessão tem arquivos demais. Nada foi gravado.', en: 'The session has too many files. Nothing was saved.' },
   not_reviewable: { pt: 'Essa pasta não está esperando a sua conferência.', en: 'That folder is not waiting for you to check it.' },
+  not_removed: { pt: 'Não foi possível apagar a pasta. Ela continua fechada; apague à mão ou tente de novo.', en: 'Could not delete the folder. It stays closed; delete it by hand or try again.' },
 }
 export const handoffSentence = (code: string, lang: 'pt' | 'en'): string => (TEXT[code as HandoffCode] ?? TEXT.unavailable)[lang]
 
@@ -86,10 +92,33 @@ async function build(host: HandoffHost): Promise<Handoffs> {
   })
 }
 
-/** The folders whose files the person has not confirmed yet. */
+const records = async (): Promise<Record<string, BroughtFolder>> => (await (await import('../../preferences')).readPreferences()).cloud?.broughtFolders ?? {}
+
+/** Forgets the records whose folder is no longer on the disk, and answers the ones left. */
+async function pruned(): Promise<Record<string, BroughtFolder>> {
+  const stale = (path: string, f: BroughtFolder) => !isWriting(path) && folderState(path, f) !== 'same'
+  let all = await records()
+  if (!Object.entries(all).some(([path, f]) => stale(path, f))) return all
+  await (await import('../../preferences')).updatePreferences(p => {
+    all = Object.fromEntries(Object.entries(p.cloud?.broughtFolders ?? {}).filter(([path, f]) => !stale(path, f)))
+    return { cloud: { ...p.cloud, broughtFolders: all } }
+  })
+  return all
+}
+
+/** The folders closed until the person acts: files not confirmed yet, or a bring that was cut off (`arriving`). */
 async function waiting(): Promise<(BroughtFolder & { folder: string })[]> {
-  const all = (await (await import('../../preferences')).readPreferences()).cloud?.broughtFolders ?? {}
-  return Object.entries(all).filter(([, f]) => awaitsReview(f) && !f.arriving).map(([folder, f]) => ({ folder, ...f })).sort((a, b) => (a.at < b.at ? 1 : -1))
+  return Object.entries(await pruned()).filter(([path, f]) => awaitsReview(f) && !isWriting(path))
+    .map(([folder, { dev: _d, ino: _i, conversation: _c, ...f }]) => ({ folder, ...f })).sort((a, b) => (a.at < b.at ? 1 : -1))
+}
+
+/** Deletes a bring that was cut off: only the folders made for it, then its record. */
+async function clear(folder: string): Promise<HandoffCode | null> {
+  const f = (await records())[folder]
+  if (!f?.arriving || isWriting(folder)) return 'not_reviewable'
+  try { discardCutOff(folder, f) } catch { return 'not_removed' }
+  await ledger.release(folder)
+  return null
 }
 
 /** The person read the list, on this computer: from here on the folder opens as any other. */
@@ -109,6 +138,10 @@ export async function handleHandoffOp(h: Record<string, unknown>, host: HandoffH
   if (!cloudLaunched()) return { ok: false, code: 'bad-request', sentence: 'bad request' }
   // Before the account is looked at: a folder already here is the person's to confirm, connected or not.
   if (h.action === 'reviewed' && typeof h.folder === 'string') return await reviewed(h.folder) ? { ok: true } : { ok: false, code: 'not_reviewable', sentence: handoffSentence('not_reviewable', lang) }
+  if (h.action === 'clear' && typeof h.folder === 'string') {
+    const code = await clear(h.folder)
+    return code ? { ok: false, code, sentence: handoffSentence(code, lang) } : { ok: true }
+  }
   if (shared?.dir !== host.store.dir || shared.fetch !== host.fetch) shared = { dir: host.store.dir, fetch: host.fetch, handoffs: build(host) }
   const handoffs = await shared.handoffs
   const refuse = (r: { code: HandoffCode; retryAfter?: number }): Reply => ({ ok: false, code: r.code, sentence: handoffSentence(r.code, lang), ...(r.retryAfter ? { retryAfter: r.retryAfter } : {}) })

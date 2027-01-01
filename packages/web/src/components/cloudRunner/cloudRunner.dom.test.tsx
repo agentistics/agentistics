@@ -72,6 +72,7 @@ function client(d: CloudData, keys: VaultName[] = []): CloudRunnerClient {
     resume: async (id, anyway) => { calls.push(`resume ${id}${anyway ? ' anyway' : ''}`); return ok() }, cancel: ok, suspend: ok, remove: ok, takeOut: gap, sendToCloud: gap,
     cancelTakeOut: async id => { calls.push(`keep ${id}`); return ok() }, incoming: gap, bring: async id => { calls.push(`bring ${id}`); return ok() },
     reviewed: async folder => { calls.push(`reviewed ${folder}`); return ok() },
+    clear: async folder => { calls.push(`clear ${folder}`); return ok() },
   }
 }
 const view = (d: CloudData, id?: string, lang: CRLang = 'pt') => mount(createElement(View, { lang, id, client: client(d), onOpen: () => {}, onNavigate: () => {} }))
@@ -564,7 +565,7 @@ for (const lang of ['pt', 'en'] as const) test(`a folder with files that run by 
       expect(text()).toContain(crt('bringReview', lang)); expect(document.querySelectorAll('[data-brought-folder]')).toHaveLength(1)
       expect(Array.from(document.querySelectorAll('[data-review] li')).map(x => x.textContent)).toEqual(waiting.review)
       expect(document.querySelector('[data-review-more]')?.textContent).toBe(crt('bringReviewMore', lang, { count: 3 }))
-      expect(text()).toContain(crt('bringWarn', lang, { files: 'package.json' }))
+      expect(text()).toContain(crt('bringWarn', lang, { files: 'package.json' })); expect(text()).toContain(crt('reviewOutside', lang))
       // No way on, and no invitation to open, until the person confirms.
       expect(button(crt('goToSessions', lang))).toBeUndefined(); expect(text()).not.toContain(crt('bringDoneResume', lang))
       await click(button(crt('reviewDone', lang))); await settle()
@@ -578,6 +579,24 @@ for (const lang of ['pt', 'en'] as const) test(`a folder with files that run by 
       expect(button(crt('goToSessions', lang)) !== undefined).toBe(handoffs.length > 0)
     } finally { await m.unmount() }
   }
+})
+
+for (const lang of ['pt', 'en'] as const) test(`a bring cut off in the middle is said and deleted only after confirming (${lang})`, async () => {
+  const folder = '/home/me/code/app-nuvem-s1'
+  let folders = [{ folder, sessionId: 's1', at: '2026-12-31T12:00:00.000Z', repo: 'acme/app', review: [] as string[], more: 0, warn: [] as string[], arriving: true as const }]
+  calls.length = 0
+  const m = await open({ ...movingClient(data(), () => ({ machineId: 'm1', handoffs: [], folders })), load: async () => data() }, undefined, lang)
+  try {
+    expect(text()).toContain(crt('cutOff', lang, { name: 'app' })); expect(button(crt('reviewDone', lang))).toBeUndefined()
+    await click(button(crt('cutOffDelete', lang))); await settle()
+    expect(text()).toContain(crt('cutOffBody', lang, { folder })); expect(calls).toEqual([])
+    await click(button(crt('cancel', lang))); await settle(); expect(calls).toEqual([])
+    await click(button(crt('cutOffDelete', lang))); await settle()
+    folders = []
+    await click(buttons().filter(b => b.textContent?.trim() === crt('cutOffDelete', lang)).at(-1)); await settle()
+    expect(calls).toEqual([`clear ${folder}`])
+    expect(document.querySelector('[data-cut-off]')).toBeNull()
+  } finally { await m.unmount() }
 })
 
 test('each step of a bring has its words: in line, running, failed with the reason and a retry, code only', async () => {
@@ -670,7 +689,8 @@ test('the HTTP client: the person’s request goes through the proxy, the comput
   expect(await c.incoming()).toMatchObject({ ok: true, value: { machineId: 'm1', handoffs: [] } })
   seen.length = 0
   expect(await c.reviewed('/home/me/x')).toEqual({ ok: true, value: undefined })
-  expect(seen).toEqual(['POST /api/cloud/handoffs/reviewed {"folder":"/home/me/x"}'])
+  expect(await c.clear('/home/me/x')).toEqual({ ok: true, value: undefined })
+  expect(seen).toEqual(['POST /api/cloud/handoffs/reviewed {"folder":"/home/me/x"}', 'POST /api/cloud/handoffs/clear {"folder":"/home/me/x"}'])
   seen.length = 0
   await c.resume('a'); await c.resume('a', true); await c.cancelTakeOut('a')
   expect(seen).toEqual([

@@ -74,6 +74,10 @@ export interface Handoffs {
   settled(): Promise<void>
 }
 
+/** The folders this process is writing right now. A record `arriving` for any other was cut off. */
+const writing = new Set<string>()
+export const isWriting = (path: string): boolean => writing.has(path)
+
 export function createHandoffs(d: HandoffDeps): Handoffs {
   const now = d.now ?? Date.now
   let session: Session | null = null
@@ -188,9 +192,11 @@ export function createHandoffs(d: HandoffDeps): Handoffs {
       }
       if (!folder) throw new HandoffError('no_folder')
       made.push(folder)
-      const kept = { sessionId: h.sessionId, at: new Date(now()).toISOString(), ...(h.repo ? { repo: h.repo } : {}) }
+      const kept = { sessionId: h.sessionId, at: new Date(now()).toISOString(), ...(h.repo ? { repo: h.repo } : {}), dev: folder.dev, ino: folder.ino }
       held = folder.path
-      await d.ledger.hold(folder.path, { ...kept, arriving: true, review: [], more: 0, warn: [] })
+      const arriving: BroughtFolder = { ...kept, arriving: true, review: [], more: 0, warn: [] }
+      writing.add(folder.path)
+      await d.ledger.hold(folder.path, arriving)
 
       let paths: string[] = []
       if (manifest.repo && h.repo) {
@@ -209,6 +215,7 @@ export function createHandoffs(d: HandoffDeps): Handoffs {
         const root = createFresh(conversation)
         if (!root) throw new HandoffError('write_failed')
         made.push(root)
+        await d.ledger.hold(folder.path, { ...arriving, conversation: { ...root, entries: [...new Set(files.map(f => f.rel.split('/')[0]!))] } })
         for (const f of files) {
           writeFresh(root.path, f.rel, localizeTranscript(readSpooled(f.path), folder.path))
           if (f.rel === `${manifest.harnessSessionRef}.jsonl`) main = true
@@ -222,7 +229,7 @@ export function createHandoffs(d: HandoffDeps): Handoffs {
       for (const f of made.reverse()) removeFresh(f)
       if (held) await d.ledger.release(held).catch(() => {})
       throw e instanceof HandoffError || e instanceof CheckpointError ? e : new HandoffError('write_failed')
-    }
+    } finally { if (held) writing.delete(held) }
   }
 
   async function run(h: MachineHandoff): Promise<HandoffJob> {
