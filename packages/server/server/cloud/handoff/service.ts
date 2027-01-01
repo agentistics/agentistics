@@ -18,13 +18,18 @@ import { MachineClient, PairingRequiredError, type CloudFetch } from '../client'
 import { fingerprintOf, loadCredential, onCredentialChange, type SealedStore, type StoredCredential } from '../identity'
 import { createFresh, createSpool, extractUntracked, isFree, newFile, readSpooled, removeFresh, writeFresh, type FreshFolder } from './extract'
 import { restoreRepo } from './repo'
-import { HandoffError, conversationFile, filesToReview, folderName, localizeTranscript, readHandoffs, type HandoffCode } from './rules'
+import { HandoffError, conversationFile, folderName, localizeTranscript, readHandoffs, reviewTree, type BroughtFolder, type HandoffCode } from './rules'
 
 /** The last point brought of each session: a lower or equal one is a replay (A3). */
 export interface Brought { seq: number; handoffId: string; at: string }
 export interface HandoffLedger {
   get(sessionId: string): Promise<Brought | null>
-  set(sessionId: string, b: Brought): Promise<void>
+  /** The point and its folder, in one write. */
+  set(sessionId: string, b: Brought, path: string, folder: BroughtFolder): Promise<void>
+  /** Before anything is written in it: a folder cut off in the middle is never one to open. */
+  hold(path: string, folder: BroughtFolder): Promise<void>
+  /** The folder is gone again. */
+  release(path: string): Promise<void>
 }
 
 export interface HandoffDeps {
@@ -43,7 +48,7 @@ export interface HandoffDeps {
 
 export type HandoffJob =
   | { state: 'waiting' | 'running' }
-  | { state: 'done'; folder: string; resumable: boolean; review: string[]; /** The Cloud has not been told yet: the next list tries again. */ unreported?: true }
+  | { state: 'done'; folder: string; resumable: boolean; review: string[]; more: number; warn: string[]; /** The Cloud has not been told yet: the next list tries again. */ unreported?: true }
   | { state: 'failed'; code: HandoffCode }
 
 export interface HandoffRow extends MachineHandoff { job?: HandoffJob }
@@ -170,6 +175,7 @@ export function createHandoffs(d: HandoffDeps): Handoffs {
     const parent = await d.projectsFolder(h.repo)
     if (!parent) throw new HandoffError('no_folder')
     const made: FreshFolder[] = []
+    let held: string | null = null
     try {
       let folder: FreshFolder | null = null
       let conversation: string | null = null
@@ -182,13 +188,16 @@ export function createHandoffs(d: HandoffDeps): Handoffs {
       }
       if (!folder) throw new HandoffError('no_folder')
       made.push(folder)
+      const kept = { sessionId: h.sessionId, at: new Date(now()).toISOString(), ...(h.repo ? { repo: h.repo } : {}) }
+      held = folder.path
+      await d.ledger.hold(folder.path, { ...kept, arriving: true, review: [], more: 0, warn: [] })
 
-      let changed: string[] = []
+      let paths: string[] = []
       if (manifest.repo && h.repo) {
         const sized = (name: string) => (manifest.files.some(f => f.name === name && f.size > 0) ? parts.get(name) ?? null : null)
-        changed = await restoreRepo(d.exec, d.gitEnv(), { folder: folder.path, repo: h.repo, claimed: manifest.repo, bundle: sized('repo.bundle'), patch: sized('tracked.patch') })
+        paths = await restoreRepo(d.exec, d.gitEnv(), { folder: folder.path, repo: h.repo, claimed: manifest.repo, bundle: sized('repo.bundle'), patch: sized('tracked.patch') })
         const untracked = sized('untracked.tar')
-        if (untracked) changed = [...changed, ...await extractUntracked(untracked, folder.path)]
+        if (untracked) paths = [...paths, ...await extractUntracked(untracked, folder.path)]
       }
 
       let main = false
@@ -206,10 +215,12 @@ export function createHandoffs(d: HandoffDeps): Handoffs {
         }
       }
       // From here on this point is brought: written down before the Cloud is told, and a failure to do so undoes the folder.
-      await d.ledger.set(h.sessionId, { seq: h.seq, handoffId: h.id, at: new Date(now()).toISOString() })
-      return { state: 'done', folder: folder.path, resumable: h.resumable && main, review: filesToReview(changed) }
+      const found = reviewTree(paths)
+      await d.ledger.set(h.sessionId, { seq: h.seq, handoffId: h.id, at: kept.at }, folder.path, { ...kept, ...found })
+      return { state: 'done', folder: folder.path, resumable: h.resumable && main, ...found }
     } catch (e) {
       for (const f of made.reverse()) removeFresh(f)
+      if (held) await d.ledger.release(held).catch(() => {})
       throw e instanceof HandoffError || e instanceof CheckpointError ? e : new HandoffError('write_failed')
     }
   }

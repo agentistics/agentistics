@@ -90,10 +90,12 @@ export interface CloudSession {
 /** What the local app is doing with a session offered to this computer. */
 export type IncomingJob =
   | { state: 'waiting' | 'running' }
-  | { state: 'done'; folder: string; resumable: boolean; review: string[] }
+  | { state: 'done'; folder: string; resumable: boolean; review: string[]; /** Names beyond the ones in `review`. */ more?: number; /** Run only when the project is installed or run. */ warn?: string[] }
   | { state: 'failed'; code: string; sentence?: string }
 export interface IncomingSession { id: string; sessionId: string; seq: number; size: number; harness: string; repo?: string; branch?: string; resumable: boolean; expiresAt: string; job?: IncomingJob }
-export interface Incoming { machineId: string; handoffs: IncomingSession[] }
+/** A folder already on this computer that nothing opens until the person says they read `review`. Kept on the disk: a restart does not forget it. */
+export interface BroughtFolder { folder: string; sessionId: string; at: string; repo?: string; review: string[]; more: number; warn: string[] }
+export interface Incoming { machineId: string; handoffs: IncomingSession[]; folders?: BroughtFolder[]; /** The Cloud's list could not be read, in the local app's words. */ problem?: string }
 export const isMoving = (h: IncomingSession): boolean => h.job?.state === 'waiting' || h.job?.state === 'running'
 export interface CloudData {
   nuvem: CloudNuvem | null
@@ -217,6 +219,8 @@ export interface CloudRunnerClient {
   incoming(): Promise<CloudResult<Incoming>>
   /** The person's gesture on this computer: download it into a new folder. */
   bring(handoffId: string): Promise<CloudResult>
+  /** The person read what the folder brings: from here on it opens as any other. */
+  reviewed(folder: string): Promise<CloudResult>
   /** RN.9: `POST /v1/runner/checkpoints/key` (design §4.2); not served yet, so the answer is `not_available`. */
   sendToCloud(sessionId: string, keyId: string | null): Promise<CloudResult>
 }
@@ -239,9 +243,13 @@ export function httpCloudRunner(fetcher: (input: RequestInfo | URL, init?: Reque
     } catch { return { ok: false, error: 'failed' } }
   }
   /** The local app's own routes for this computer: `{ok:false, sentence}` is already in the person's words. */
-  const here = async <T,>(method: string, path: string): Promise<CloudResult<T>> => {
+  const here = async <T,>(method: string, path: string, body?: unknown): Promise<CloudResult<T>> => {
     try {
-      const res = await fetcher(`/api/cloud/handoffs${path}`, { method, headers: { 'X-Agentistics-Request': '1' } })
+      const res = await fetcher(`/api/cloud/handoffs${path}`, {
+        method,
+        headers: { 'X-Agentistics-Request': '1', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      })
       const json = await res.json().catch(() => null) as { ok?: boolean; sentence?: string } | null
       if (res.ok && json?.ok) return { ok: true, value: json as T }
       return { ok: false, error: res.status === 404 ? 'not_available' : 'failed', ...(json?.sentence ? { sentence: json.sentence } : {}) }
@@ -321,6 +329,10 @@ export function httpCloudRunner(fetcher: (input: RequestInfo | URL, init?: Reque
     incoming: () => here<Incoming>('GET', ''),
     async bring(handoffId) {
       const r = await here('POST', `/${encodeURIComponent(handoffId)}/bring`)
+      return r.ok ? { ok: true, value: undefined } : r
+    },
+    async reviewed(folder) {
+      const r = await here('POST', '/reviewed', { folder })
       return r.ok ? { ok: true, value: undefined } : r
     },
     sendToCloud: () => none<undefined>(),

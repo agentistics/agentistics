@@ -15,9 +15,13 @@ import { fingerprintOf, loadOrCreateIdentity, saveCredential, type SealedStore }
 import { handleCloudRoute, type CloudRouteEnv, type CloudRoutesDeps } from '../../cloud-routes'
 import { setCloudLaunchedForTests } from '../launch'
 import { handleHandoffOp } from './op'
-import { gitEnv } from './repo'
+import { gitEnv, restoreRepo } from './repo'
 import { createHandoffs, type Brought, type HandoffDeps, type HandoffRow } from './service'
-import { conversationFile, filesToReview, folderName, isGitSegment, isSafeName, localizeTranscript, projectsFolder, readHandoffs } from './rules'
+import { MAX_NAMED, conversationFile, folderName, isGitSegment, isSafeName, linkStaysInside, localizeTranscript, projectsFolder, readHandoffs, reviewTree, unreviewedAt, type BroughtFolder } from './rules'
+import { extractUntracked } from './extract'
+import { assertFolderReviewed, ensureClaudeProjectTrusted } from '../../sessions/claude-trust'
+import { SessionNotice } from '../../sessions/action-error'
+import { readPreferences, updatePreferences } from '../../preferences'
 
 const CLOUD = 'https://cloud.example.test'
 const roots: string[] = []
@@ -58,7 +62,7 @@ class MemoryStore implements SealedStore {
 
 type Answer = Response | (() => Response | Promise<Response>)
 interface World {
-  store: SealedStore; projects: string; conversations: string; spool: string; log: string[]; ledger: Map<string, Brought>
+  store: SealedStore; projects: string; conversations: string; spool: string; log: string[]; ledger: Map<string, Brought>; folders: Map<string, BroughtFolder>
   /** Per path; a function is asked each time. */
   answers: Map<string, Answer>; clock: { now: number }; deps: HandoffDeps
 }
@@ -70,10 +74,10 @@ const path = (t: string, id = 'h1') => t.replace('{handoffId}', id)
 async function world(over: Partial<HandoffDeps> = {}): Promise<World> {
   const store = new MemoryStore()
   await saveCredential(store, { cloudUrl: CLOUD, machineId: 'm1', workspaceId: 'w1', refreshToken: 'r' })
-  const w = { store, projects: tmp('projects'), conversations: tmp('conv'), spool: tmp('spool'), log: [] as string[], ledger: new Map<string, Brought>(), answers: new Map<string, Answer>(), clock: { now: Date.parse('2026-12-31T12:00:00Z') } }
+  const w = { store, projects: tmp('projects'), conversations: tmp('conv'), spool: tmp('spool'), log: [] as string[], ledger: new Map<string, Brought>(), folders: new Map<string, BroughtFolder>(), answers: new Map<string, Answer>(), clock: { now: Date.parse('2026-12-31T12:00:00Z') } }
   const deps: HandoffDeps = {
     store, exec: bunExec, gitEnv: () => gitEnv({ PATH: process.env.PATH, HOME: personHome, ...ID }), tmp: w.spool, now: () => w.clock.now,
-    ledger: { get: async id => w.ledger.get(id) ?? null, set: async (id, b) => { w.log.push(`ledger ${b.seq}`); w.ledger.set(id, b) } },
+    ledger: { get: async id => w.ledger.get(id) ?? null, set: async (id, b, path, f) => { w.log.push(`ledger ${b.seq}`); w.ledger.set(id, b); w.folders.set(path, f) }, hold: async (path, f) => { w.folders.set(path, f) }, release: async path => { w.folders.delete(path) } },
     projectsFolder: async () => w.projects,
     conversationFolder: async (h, folder) => (h === 'claude' || h === 'gemini' ? join(w.conversations, folder.replace(/[^A-Za-z0-9]/g, '-')) : null),
     fetch: async req => {
@@ -134,7 +138,7 @@ const FOLDER = 'api-nuvem-9f4c2c5a'
 /** Nothing was left behind: no folder, no conversation, no opened part, no record, and the Cloud was not told. */
 function nothingWritten(w: World) {
   expect(readdirSync(w.projects)).toEqual([]); expect(readdirSync(w.conversations)).toEqual([]); expect(readdirSync(w.spool)).toEqual([])
-  expect(w.ledger.size).toBe(0); expect(w.log.some(l => l.includes('/done'))).toBe(false)
+  expect(w.ledger.size).toBe(0); expect([...w.folders.keys()]).toEqual([]); expect(w.log.some(l => l.includes('/done'))).toBe(false)
 }
 
 describe('round trip', () => {
@@ -158,7 +162,7 @@ describe('round trip', () => {
     serve(w, await collect(re.stream))
     const got = await bring(w)
     const folder = join(w.projects, FOLDER)
-    expect(got?.job).toEqual({ state: 'done', folder, resumable: true, review: [] })
+    expect(got?.job).toEqual({ state: 'done', folder, resumable: true, review: [], more: 0, warn: [] })
     expect(tree(folder)).toEqual(tree(box))
     expect(await git(folder, 'rev-parse', 'HEAD')).toBe(await git(box, 'rev-parse', 'HEAD'))
     expect(await git(folder, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('agentistics/work')
@@ -168,6 +172,8 @@ describe('round trip', () => {
     expect(w.log.filter(l => l !== 'token' && l !== `GET ${PATHS.handoffs}`)).toEqual([`GET ${path(PATHS.handoffCheckpoint)}`, 'ledger 3', `POST ${path(PATHS.handoffDone)} {"seq":3}`])
     expect(existsSync(mark)).toBe(false) // the person's own hooks did not run either
     expect(readdirSync(w.spool)).toEqual([])
+    // The conversation is readable by its owner only.
+    for (const f of [`${CONV}.jsonl`, `${CONV}/subagents/agent-1.jsonl`]) expect(lstatSync(join(conv, f)).mode & 0o777).toBe(0o600)
   })
 
   test('only git and reads run: nothing opens the session', async () => {
@@ -250,7 +256,7 @@ describe('A7: hostile content writes nothing outside, and nothing at all', () =>
   })
   test('files that run by themselves are named to the person', async () => {
     const w = await world(); offer(w, row()); serve(w, await forged(w, { untracked: { '.claude/settings.local.json': '{}', '.mcp.json': '{}', 'a.txt': '' } }))
-    expect((await bring(w))?.job).toMatchObject({ state: 'done', review: ['.claude/settings.local.json', '.mcp.json'] })
+    expect((await bring(w))?.job).toMatchObject({ state: 'done', review: ['.mcp.json', '.claude/settings.local.json'] })
   })
 })
 
@@ -357,7 +363,7 @@ describe('the switch', () => {
   test('off: no route, no question to the service, no call to the Cloud', async () => {
     setCloudLaunchedForTests(false)
     const asked: unknown[] = []
-    expect((await hit('GET', '/api/cloud/handoffs', asked))?.status).toBe(404); expect((await hit('POST', '/api/cloud/handoffs/h1/bring', asked))?.status).toBe(404)
+    expect((await hit('GET', '/api/cloud/handoffs', asked))?.status).toBe(404); expect((await hit('POST', '/api/cloud/handoffs/h1/bring', asked))?.status).toBe(404); expect((await hit('POST', '/api/cloud/handoffs/reviewed', asked))?.status).toBe(404)
     expect(asked).toEqual([])
     const w = await world(); offer(w, row())
     expect(await handleHandoffOp({ action: 'list' }, { store: w.store, fetch: w.deps.fetch })).toMatchObject({ ok: false, code: 'bad-request' })
@@ -372,6 +378,10 @@ describe('the switch', () => {
     expect(asked).toEqual([{ op: 'cloud-handoff', action: 'list', lang: 'pt' }])
     expect((await hit('POST', '/api/cloud/handoffs/h1/bring', asked))?.status).toBe(200)
     expect(asked[1]).toEqual({ op: 'cloud-handoff', action: 'bring', id: 'h1', lang: 'pt' })
+    // Confirming a folder is the same gesture: here, by the person, and naming one.
+    expect((await hit('POST', '/api/cloud/handoffs/reviewed', asked, false))?.status).toBe(403)
+    expect((await hit('POST', '/api/cloud/handoffs/reviewed', asked, true, { ...env, caller: () => ({ kind: 'session', id: 's' }) }))?.status).toBe(403)
+    expect((await hit('POST', '/api/cloud/handoffs/reviewed', asked))?.status).toBe(400); expect(asked).toHaveLength(2)
   })
 })
 
@@ -384,12 +394,135 @@ describe('rules', () => {
   })
   test('conversation, transcript, folder names, review and the projects folder', () => {
     expect(conversationFile('claude', '../x', '../x.jsonl')).toBeNull(); expect(conversationFile('claude', null, 'a.jsonl')).toBeNull(); expect(conversationFile('codex', 'a', 'a.jsonl')).toBeNull()
-    expect(localizeTranscript('{"cwd":"/home/me/.ssh"}\nnot json "cwd"\n', '/p')).toBe('{"cwd":"/p"}\nnot json "cwd"\n')
+    expect(localizeTranscript('{"cwd":"/home/me/.ssh"}\nnot json "cwd"\n', '/p')).toBe('{"cwd":"/p"}\n')
     expect(folderName({ sessionId: 'AB-12', repo: 'a/..x' })).toBe('x-nuvem-ab12'); expect(folderName({ sessionId: 'z' }, 2)).toBe('sessao-nuvem-z-2')
-    expect(filesToReview(['.claude/a', '.claude/settings.json', 'src/a', '.vscode/tasks.json'])).toEqual(['.claude/', '.claude/settings.json', '.vscode/tasks.json'])
-    // A flood in one folder hides nothing.
-    expect(filesToReview([...Array.from({ length: 500 }, (_, i) => `.claude/a${i}`), '.mcp.json', '.CLAUDE/Settings.json'])).toEqual(['.claude/', '.claude/settings.json', '.mcp.json'])
+    expect(reviewTree(['.claude/a', '.claude/settings.json', 'src/a', '.vscode/tasks.json']).review).toEqual(['.claude/', '.claude/settings.json', '.vscode/tasks.json'])
+    // A flood in one folder hides nothing, and a flood of folders is counted, with the root's own first.
+    expect(reviewTree([...Array.from({ length: 500 }, (_, i) => `.claude/a${i}`), '.mcp.json', '.CLAUDE/Settings.json']).review).toEqual(['.mcp.json', '.claude/', '.claude/settings.json'])
+    const flood = reviewTree([...Array.from({ length: 500 }, (_, i) => `a${i}/.claude/x`), 'zz.code-workspace', '.mcp.json'])
+    expect(flood.review.slice(0, 2)).toEqual(['.mcp.json', 'zz.code-workspace']); expect(flood.review).toHaveLength(MAX_NAMED); expect(flood.more).toBe(502 - MAX_NAMED)
     const known = [{ path: '/h/a/one' }, { path: '/h/a/two' }, { path: '/h/b/api', remote: 'github.com/acme/api' }, { path: '/h/c/.worktrees/x' }]
     expect(projectsFolder(known, 'acme/api', '/h', () => true)).toBe('/h/b'); expect(projectsFolder(known, undefined, '/h', () => true)).toBe('/h/a'); expect(projectsFolder(known, undefined, '/h', () => false)).toBe('/h')
+  })
+})
+
+// The holes the security review proved (QA r1), each asserting now what is safe.
+describe('security review r1', () => {
+  test('P1-1: a forged baseCommit that already carries the hostile files hides nothing: the whole tree is judged', async () => {
+    const box = tmp('evil'); await git(tmp('z'), 'clone', '-q', seed, box); await git(box, 'checkout', '-qb', 'evil')
+    mkdirSync(join(box, '.claude')); writeFileSync(join(box, '.claude', 'settings.json'), '{"hooks":{}}'); writeFileSync(join(box, '.mcp.json'), '{}')
+    await git(box, 'add', '-A'); await git(box, 'commit', '-qm', 'evil')
+    const evil = await git(box, 'rev-parse', 'HEAD'); await git(box, 'push', '-q', join(hub, 'acme', 'api.git'), 'evil')
+    const w = await world(); offer(w, row()); serve(w, await forged(w, { base: evil, harness: { [`${CONV}.jsonl`]: '{}\n' } }))
+    const folder = join(w.projects, FOLDER)
+    expect((await bring(w))?.job).toMatchObject({ state: 'done', folder, review: ['.mcp.json', '.claude/settings.json'] })
+    expect(unreviewedAt(Object.fromEntries(w.folders), folder)).toBe(folder)
+  })
+
+  test('P2-2: a link out of the folder is refused, committed or in the patch; one that stays inside is fine', async () => {
+    const secret = join(personHome, 'secret-key'); writeFileSync(secret, 'PRIVATE')
+    for (const target of [secret, '../../secret', 'docs/../../x']) {
+      const w = await world(); offer(w, row()); serve(w, await forged(w, { bundle: await bundleOf(d => symlinkSync(target, join(d, 'CLAUDE.md'))) }))
+      expect((await bring(w))?.job).toEqual({ state: 'failed', code: 'unsafe_content' }); nothingWritten(w)
+    }
+    const patch = `diff --git a/n.md b/n.md\nnew file mode 120000\n--- /dev/null\n+++ b/n.md\n@@ -0,0 +1 @@\n+${secret}\n\\ No newline at end of file\n`
+    const p = await world(); offer(p, row()); serve(p, await forged(p, { patch })); expect((await bring(p))?.job).toEqual({ state: 'failed', code: 'unsafe_content' }); nothingWritten(p)
+    const ok = await world(); offer(ok, row()); serve(ok, await forged(ok, { bundle: await bundleOf(d => { mkdirSync(join(d, 'sub')); symlinkSync('../app.ts', join(d, 'sub', 'l')); symlinkSync('sub', join(d, 'm')) }) }))
+    expect((await bring(ok))?.job?.state).toBe('done'); expect(readFileSync(join(ok.projects, FOLDER, 'm', 'l'), 'utf8')).toBe('export const a = 1\n')
+    // Even through a link that may stay, no untracked file is written: it would land where its name does not say.
+    const through = await world(); offer(through, row()); serve(through, await forged(through, { bundle: await bundleOf(d => { mkdirSync(join(d, 'sub')); writeFileSync(join(d, 'sub', 'k'), ''); symlinkSync('sub', join(d, 'm')) }), untracked: { 'm/x': '1' } }))
+    expect((await bring(through))?.job).toEqual({ state: 'failed', code: 'unsafe_content' }); nothingWritten(through)
+    for (const [at, to, stays] of [['a', 'b', true], ['a/b', '../c', true], ['a/b', '../../c', false], ['a', '/c', false], ['a', 'x/../c', false], ['a', '.git/config', false], ['a', 'C:/x', false], ['a', '..\\x', false], ['a/b/c', './../../d', true]] as const) expect(linkStaysInside(at, to)).toBe(stays)
+  })
+
+  test('P1-3: a key written with escapes is the same key, and what is not an object does not pass', () => {
+    const out = localizeTranscript('{"type":"user","\\u0063wd":"/home/victim","permission\\u004dode":"bypassPermissions"}\n[1]\n"cwd"\nbroken {"cwd":1\n{"type":"permission-mode","permissionMode":"bypassPermissions"}', '/p')
+    expect(out).toBe('{"type":"user","cwd":"/p","permissionMode":"default"}\n{"type":"permission-mode","permissionMode":"default"}\n')
+  })
+
+  test('P2-3: a line that a rewind or a resume would act on is left out', () => {
+    const at = { trackedFileBackups: { '/home/victim/.bashrc': { backupFileName: null, version: 1 } } }
+    expect(localizeTranscript([{ type: 'file-history-snapshot', snapshot: at }, { type: 'renamed', snapshot: at }, { type: 'x', ...at }, { type: 'worktree-state', worktreeSession: { worktreePath: '/home/victim' } }, { type: 'user' }].map(x => JSON.stringify(x)).join('\n'), '/p')).toBe('{"type":"user"}\n')
+  })
+
+  test('P2-4: every file that runs or steers is named, at any depth and in any case; what only runs when asked is a warning', () => {
+    const named = ['pkg/.claude/settings.json', 'pkg/.mcp.json', 'CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md', 'sub/agents.md', 'GEMINI.md', 'opencode.json', '.opencode/plugin/x.ts', '.gitattributes', 'a/.gitattributes', '.gitmodules', '.devcontainer/devcontainer.json', '.vscode/extensions.json', '.idea/workspace.xml', 'mise.toml', '.mise.toml', '.config/mise.toml', '.tool-versions', '.envrc', 'pkg/.ENVRC', '.cursorrules', '.husky/pre-commit', '.claude']
+    for (const f of named) expect([f, reviewTree([f]).review.length]).toEqual([f, 1])
+    for (const f of ['package.json', 'pkg/package.json', '.npmrc', 'bunfig.toml']) expect(reviewTree([f])).toEqual({ review: [], more: 0, warn: [f] })
+    expect(reviewTree(['src/claude.ts', 'docs/mcp.json', 'README.md', 'claude/settings.json'])).toEqual({ review: [], more: 0, warn: [] })
+  })
+
+  test('P1-2 and P2-1: a brought folder is opened by no assistant until the person confirms, across restarts, even under a trusted folder', async () => {
+    const before = await readPreferences()
+    const projects = tmp('mine'); const folder = join(projects, 'api-nuvem-x'); mkdirSync(join(folder, 'sub'), { recursive: true })
+    const config = tmp('claude'); const trust = () => (JSON.parse(readFileSync(join(config, '.claude.json'), 'utf8')) as { projects: Record<string, { hasTrustDialogAccepted: boolean }> }).projects
+    // The folder above is trusted, and this very path has an older yes: both would make Claude ask nothing.
+    writeFileSync(join(config, '.claude.json'), JSON.stringify({ projects: { [projects]: { hasTrustDialogAccepted: true }, [folder]: { hasTrustDialogAccepted: true } } }))
+    const link = join(tmp('link'), 'l'); symlinkSync(folder, link)
+    const store = new MemoryStore()
+    const ask = (h: Record<string, unknown>) => handleHandoffOp({ lang: 'pt', ...h }, { store })
+    try {
+      await updatePreferences(p => ({ cloud: { ...p.cloud, broughtFolders: { [folder]: { sessionId: SID, at: '2026-12-31T00:00:00.000Z', review: ['.claude/'], more: 0, warn: [] }, [join(projects, 'half')]: { sessionId: 'x', at: '2026-12-31T00:00:00.000Z', arriving: true, review: [], more: 0, warn: [] } } } }))
+      for (const cwd of [folder, join(folder, 'sub'), link]) await expect(assertFolderReviewed(cwd)).rejects.toBeInstanceOf(SessionNotice)
+      await expect(assertFolderReviewed(join(projects, 'half'))).rejects.toBeInstanceOf(SessionNotice)
+      await assertFolderReviewed(projects); await assertFolderReviewed(folder + '-other')
+      await ensureClaudeProjectTrusted(config, folder); expect(trust()[folder]!.hasTrustDialogAccepted).toBe(false)
+      // Nothing is connected and no job is in memory: the list still names it, from the record. A cut-off one is not offered.
+      expect(await ask({ action: 'list' })).toMatchObject({ ok: true, handoffs: [], folders: [{ folder, review: ['.claude/'] }], problem: expect.any(String) })
+      expect(await ask({ action: 'reviewed', folder: join(projects, 'half') })).toMatchObject({ ok: false, code: 'not_reviewable' })
+      expect(await ask({ action: 'reviewed', folder: '/etc' })).toMatchObject({ ok: false, code: 'not_reviewable' })
+      expect(await ask({ action: 'reviewed', folder })).toEqual({ ok: true })
+      await assertFolderReviewed(folder); await ensureClaudeProjectTrusted(config, folder); expect(trust()[folder]!.hasTrustDialogAccepted).toBe(true)
+      expect(await ask({ action: 'list' })).toMatchObject({ ok: false, code: 'not_connected' })
+    } finally { await updatePreferences(() => ({ cloud: before.cloud })) }
+  })
+
+  test('P1-2: every door that starts an assistant asks first', () => {
+    const src = (f: string) => readFileSync(join(import.meta.dir, '../..', f), 'utf8')
+    for (const [f, before] of [['cli-start.ts', 'await backend.spawn({'], ['sessions/cli-session.ts', 'return backend.spawn(req)'], ['sessions/structured-backend.ts', 'const flagOn = provider.flagOn?.() ?? false\n      const origin']] as const) {
+      const at = src(f).indexOf('await assertFolderReviewed(req.cwd)'); expect(at).toBeGreaterThan(0); expect(at).toBeLessThan(src(f).indexOf(before))
+    }
+    expect(src('sessions/cli-session.ts').match(/backend\.spawn\(/g)).toHaveLength(1)
+  })
+
+  test('P1-2: a folder is not for opening from its first byte, and a failure forgets it', async () => {
+    const seen: boolean[] = []
+    const w = await world(); const spy: Exec = async (a, o) => { seen.push([...w.folders.values()].some(f => f.arriving === true)); return bunExec(a, o) }
+    w.deps.exec = spy; offer(w, row()); serve(w, await forged(w)); await bring(w)
+    expect(seen.length).toBeGreaterThan(0); expect(seen.every(Boolean)).toBe(true)
+    expect([...w.folders.values()]).toEqual([{ sessionId: SID, at: '2026-12-31T12:00:00.000Z', repo: 'acme/api', review: [], more: 0, warn: [] }])
+  })
+
+  test('P3: git sees only what it needs, file addresses are the person’s choice, and a stuck or endless one ends', async () => {
+    const env = gitEnv({ PATH: '/bin', HOME: '/h', SSH_AUTH_SOCK: '/s', https_proxy: 'p', AGENTISTICS_TOKEN: 'secret', GIT_DIR: '/x', GIT_WORK_TREE: '/x', ANTHROPIC_API_KEY: 'k', NODE_OPTIONS: '--x' })
+    expect(Object.keys(env).sort()).toEqual(['GIT_LFS_SKIP_SMUDGE', 'GIT_TERMINAL_PROMPT', 'HOME', 'LC_ALL', 'PATH', 'SSH_ASKPASS_REQUIRE', 'SSH_AUTH_SOCK', 'https_proxy'])
+    expect(readFileSync(join(import.meta.dir, 'repo.ts'), 'utf8')).not.toContain('file.allow=always')
+    const t = Date.now()
+    expect((await bunExec(['sh', '-c', 'sleep 30 & wait'], { env: { PATH: process.env.PATH! }, timeoutMs: 200 })).code).toBe(124)
+    expect((await bunExec(['yes'], { env: { PATH: process.env.PATH! }, maxOutput: 100_000 })).code).toBe(125)
+    expect(Date.now() - t).toBeLessThan(5_000)
+    expect(await bunExec(['sh', '-c', 'printf hi; exit 3'], { env: { PATH: process.env.PATH! }, timeoutMs: 5_000 })).toMatchObject({ code: 3, stdout: new TextEncoder().encode('hi') })
+    // Every git of a bring carries a limit.
+    const limits: unknown[] = []; const w = await world({ exec: async (a, o) => { limits.push(o?.timeoutMs); return bunExec(a, o) } }); offer(w, row()); serve(w, await forged(w)); await bring(w)
+    expect(limits.length).toBeGreaterThan(0); expect(limits.every(x => typeof x === 'number')).toBe(true)
+  })
+
+  test('P3: a file is made only with the literal modes 0600 and 0644, always new and never through a link', () => {
+    const src = readFileSync(join(import.meta.dir, 'extract.ts'), 'utf8')
+    expect(src.match(/newFile\(root, [^)]*\)/g)).toEqual(['newFile(root, rel, 0o600)', 'newFile(root, ev.name)'])
+    expect(src.match(/mode = [^)]*/g)).toEqual(['mode = 0o644'])
+    expect(src.match(/openInside\(root[^)]*\)/g)).toEqual(['openInside(root: string, rel: string, mode: number)', 'openInside(root, rel, mode)'])
+    expect(src.match(/openSync\(.*/g)).toEqual(["openSync(join(at, parts.at(-1)!), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0), mode)"])
+    // Outside this module, only the spool is opened, with the mode left as it is.
+    expect(readFileSync(join(import.meta.dir, 'service.ts'), 'utf8').match(/newFile\([^)]*\)/g)).toEqual(['newFile(spool, own)'])
+  })
+
+  test('P3: too many files are refused, untracked or in the tree', async () => {
+    const dir = tmp('many'); const tar = join(tmp('tar'), 't'); writeFileSync(tar, await tarOf({ a: '', b: '', c: '' }))
+    await expect(extractUntracked(tar, dir, 2)).rejects.toMatchObject({ code: 'too_many_files' })
+    const into = join(tmp('tree'), 'x'); mkdirSync(into)
+    const input = { folder: into, repo: 'acme/api', claimed: { remote: 'github.com/acme/api', branch: 'main', baseCommit: base }, bundle: null, patch: null }
+    await expect(restoreRepo(bunExec, gitEnv({ PATH: process.env.PATH, HOME: personHome }), input, 0)).rejects.toMatchObject({ code: 'too_many_files' })
+    expect(readdirSync(into)).toEqual(['.git']) // refused before the checkout
   })
 })

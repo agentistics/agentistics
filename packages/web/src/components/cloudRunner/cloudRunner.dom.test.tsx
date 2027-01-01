@@ -71,6 +71,7 @@ function client(d: CloudData, keys: VaultName[] = []): CloudRunnerClient {
     create: async input => { calls.push(`create ${JSON.stringify(input)}`); return { ok: true, value: session() } },
     resume: async (id, anyway) => { calls.push(`resume ${id}${anyway ? ' anyway' : ''}`); return ok() }, cancel: ok, suspend: ok, remove: ok, takeOut: gap, sendToCloud: gap,
     cancelTakeOut: async id => { calls.push(`keep ${id}`); return ok() }, incoming: gap, bring: async id => { calls.push(`bring ${id}`); return ok() },
+    reviewed: async folder => { calls.push(`reviewed ${folder}`); return ok() },
   }
 }
 const view = (d: CloudData, id?: string, lang: CRLang = 'pt') => mount(createElement(View, { lang, id, client: client(d), onOpen: () => {}, onNavigate: () => {} }))
@@ -529,23 +530,54 @@ function movingClient(d: CloudData, incoming: () => Incoming, over: Partial<Clou
 }
 const open = (c: CloudRunnerClient, id?: string, lang: CRLang = 'pt') => mount(createElement(View, { lang, id, client: c, onOpen: () => {}, onNavigate: to => { calls.push(`go ${to}`) } }))
 
-for (const lang of ['pt', 'en'] as const) test(`a session offered here waits for the person's click, then says where it landed and what to check (${lang})`, async () => {
+for (const lang of ['pt', 'en'] as const) test(`a session offered here waits for the person's click, then says where it landed (${lang})`, async () => {
   calls.length = 0
   let list = [offered()]
   const m = await open(movingClient(data(), () => ({ machineId: 'm1', handoffs: list })), undefined, lang)
   try {
     expect(text()).toContain(crt('incomingReady', lang, { name: 'app' }))
     expect(calls).toEqual([]) // nothing comes by itself
-    list = [offered({ job: { state: 'done', folder: '/home/me/code/app-nuvem-s1', resumable: true, review: ['.claude/settings.json'] } })]
+    list = [offered({ job: { state: 'done', folder: '/home/me/code/app-nuvem-s1', resumable: true, review: [], more: 0, warn: ['package.json'] } })]
     await click(button(crt('bringHere', lang))); await settle()
     expect(calls).toEqual(['bring h1'])
     expect(document.querySelector('[data-brought-folder]')?.textContent).toBe('/home/me/code/app-nuvem-s1')
     expect(text()).toContain(crt('bringDoneResume', lang))
-    expect(document.querySelector('[data-review]')?.textContent).toBe('.claude/settings.json')
+    expect(document.querySelector('[data-review]')).toBeNull()
+    expect(document.querySelector('[data-warn]')?.textContent).toBe(crt('bringWarn', lang, { files: 'package.json' }))
     // It arrives closed: the only way on is the list of sessions, by hand.
     await click(button(crt('goToSessions', lang)))
     expect(calls).toEqual(['bring h1', 'go /sessions'])
   } finally { await m.unmount() }
+})
+
+// Security review r1: nothing opens a brought folder before the person's word, and that survives a restart and a broken connection.
+for (const lang of ['pt', 'en'] as const) test(`a folder with files that run by themselves waits for the person's word (${lang})`, async () => {
+  const folder = '/home/me/code/app-nuvem-s1'
+  const waiting = { folder, sessionId: 's1', at: '2026-12-31T12:00:00.000Z', repo: 'acme/app', review: ['.mcp.json', 'pkg/.claude/settings.json'], more: 3, warn: ['package.json'] }
+  const justBrought = [offered({ job: { state: 'done', folder, resumable: true, review: waiting.review } })]
+  for (const [cloud, handoffs, problem] of [[data(), justBrought, undefined], [data(), [], undefined], [null, [], 'Este computador não está conectado à sua conta.']] as const) {
+    calls.length = 0
+    let folders = [waiting]
+    const m = await open({ ...movingClient(data(), () => ({ machineId: 'm1', handoffs: [...handoffs], folders, ...(problem ? { problem } : {}) })), load: async () => cloud as CloudData }, undefined, lang)
+    try {
+      if (problem) expect(text()).toContain(problem)
+      expect(text()).toContain(crt('bringReview', lang)); expect(document.querySelectorAll('[data-brought-folder]')).toHaveLength(1)
+      expect(Array.from(document.querySelectorAll('[data-review] li')).map(x => x.textContent)).toEqual(waiting.review)
+      expect(document.querySelector('[data-review-more]')?.textContent).toBe(crt('bringReviewMore', lang, { count: 3 }))
+      expect(text()).toContain(crt('bringWarn', lang, { files: 'package.json' }))
+      // No way on, and no invitation to open, until the person confirms.
+      expect(button(crt('goToSessions', lang))).toBeUndefined(); expect(text()).not.toContain(crt('bringDoneResume', lang))
+      await click(button(crt('reviewDone', lang))); await settle()
+      expect(text()).toContain(crt('reviewBody', lang, { name: 'app' })); expect(calls).toEqual([])
+      await click(button(crt('cancel', lang))); await settle(); expect(calls).toEqual([])
+      await click(button(crt('reviewDone', lang))); await settle()
+      folders = []
+      await click(buttons().filter(b => b.textContent?.trim() === crt('reviewDone', lang)).at(-1)); await settle()
+      expect(calls).toEqual([`reviewed ${folder}`])
+      expect(document.querySelector('[data-to-review]')).toBeNull()
+      expect(button(crt('goToSessions', lang)) !== undefined).toBe(handoffs.length > 0)
+    } finally { await m.unmount() }
+  }
 })
 
 test('each step of a bring has its words: in line, running, failed with the reason and a retry, code only', async () => {
@@ -636,6 +668,9 @@ test('the HTTP client: the person’s request goes through the proxy, the comput
   expect(await c.takeOut(['b'], 'm1')).toMatchObject({ ok: false, error: 'unknown_machine' })
   expect(await c.bring('h1')).toEqual({ ok: false, error: 'failed', sentence: 'Espere.' })
   expect(await c.incoming()).toMatchObject({ ok: true, value: { machineId: 'm1', handoffs: [] } })
+  seen.length = 0
+  expect(await c.reviewed('/home/me/x')).toEqual({ ok: true, value: undefined })
+  expect(seen).toEqual(['POST /api/cloud/handoffs/reviewed {"folder":"/home/me/x"}'])
   seen.length = 0
   await c.resume('a'); await c.resume('a', true); await c.cancelTakeOut('a')
   expect(seen).toEqual([

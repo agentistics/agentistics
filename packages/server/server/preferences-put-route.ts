@@ -35,7 +35,7 @@ export interface PreferencesPutDeps {
  * caller with `localShell` could otherwise flip them here; the write is a shallow merge, so the sent `cloud`
  * object is rebuilt with the STORED values of these (and an absent stored value stays absent).
  */
-export const CLOUD_LOCAL_SWITCHES = ['remoteAccess', 'remoteSessions', 'brought'] as const
+export const CLOUD_LOCAL_SWITCHES = ['remoteAccess', 'remoteSessions', 'brought', 'broughtFolders'] as const
 export function pinCloudSwitches(body: Record<string, unknown>, current: Record<string, unknown>): void {
   if (body.cloud === undefined) return
   const stored = (current.cloud && typeof current.cloud === 'object' ? current.cloud : {}) as Record<string, unknown>

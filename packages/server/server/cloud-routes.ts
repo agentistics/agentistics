@@ -337,13 +337,14 @@ export async function handleCloudRoute(req: Request, url: URL, env: CloudRouteEn
   if (path === '/api/cloud/status' && req.method === 'GET') return send(await readCloudStatus(deps, !here))
 
   // A session taken from the Cloud to this computer (cloud/handoff). While the Cloud is not launched these paths do not exist.
-  const handoff = /^\/api\/cloud\/handoffs(?:\/([A-Za-z0-9_-]{1,128})\/bring)?$/.exec(path)
+  const handoff = /^\/api\/cloud\/handoffs(?:\/([A-Za-z0-9_-]{1,128})\/bring|\/(reviewed))?$/.exec(path)
   if (handoff && cloudLaunched()) {
-    if (!handoff[1] && req.method === 'GET') return reply(await deps.ask({ op: 'cloud-handoff', action: 'list', lang: deps.lang() }))
-    if (handoff[1] && req.method === 'POST') {
-      await body()
+    if (!handoff[1] && !handoff[2] && req.method === 'GET') return reply(await deps.ask({ op: 'cloud-handoff', action: 'list', lang: deps.lang() }))
+    if ((handoff[1] || handoff[2]) && req.method === 'POST') {
+      const b = await body()
       // The person's gesture is on the computer that receives (D2): a page open elsewhere cannot make it.
       if (!here) return send(REMOTE_ONLY(deps.lang()), 403)
+      if (handoff[2]) return typeof b.folder === 'string' ? reply(await deps.ask({ op: 'cloud-handoff', action: 'reviewed', folder: b.folder, lang: deps.lang() })) : bad()
       return reply(await deps.ask({ op: 'cloud-handoff', action: 'bring', id: handoff[1], lang: deps.lang() }))
     }
   }

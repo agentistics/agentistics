@@ -85,11 +85,15 @@ export function CloudSessionsView({ lang, id, client = defaultCloudClient, onOpe
   // Asking again goes through the normal flow, where the keys are chosen: a silent re-create would drop them.
   const retry = (s: CloudSession) => (s.state === 'suspended' ? resume(s.id) : onNavigate('/sessions'))
 
+  const arriving = <IncomingSessions lang={lang} incoming={incoming.value} problem={incoming.problem} client={client} onChange={() => void Promise.all([incoming.reload(), reload()])} onSessions={() => onNavigate('/sessions')} />
+
   if (data === undefined) return <p role="status">{crt('loading', lang)}</p>
   if (data === null) {
     return <div style={{ padding: 16 }}>
       <p role="alert">{crt('unavailable', lang)}</p>
       <Button onClick={() => void reload()}>{crt('retry', lang)}</Button>
+      {/* A folder already here is confirmed here, whatever the Cloud answers. */}
+      <div style={{ marginTop: 16, maxWidth: 720 }}>{arriving}</div>
     </div>
   }
 
@@ -241,7 +245,7 @@ export function CloudSessionsView({ lang, id, client = defaultCloudClient, onOpe
   return shell(<>
     <h1 style={{ margin: '0 0 14px', fontSize: 20 }}>{crt('sessionsTitle', lang)}</h1>
     <ListBanner lang={lang} data={data} actions={actions} />
-    <IncomingSessions lang={lang} incoming={incoming.value} problem={incoming.problem} client={client} onChange={() => void Promise.all([incoming.reload(), reload()])} onSessions={actions.onRunLocal} />
+    {arriving}
     <WorkspaceSlots lang={lang} data={data} />
     {sessions.length === 0 && !data.listFailed && <p style={{ color: 'var(--text-tertiary)' }}>{crt('noSessions', lang)}</p>}
     <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>

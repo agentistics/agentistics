@@ -5,6 +5,10 @@
  * Here (threat A7) every folder on the way is read with lstat and must be a real folder, every file is created exclusively
  * and never through a link, and everything goes into a folder this module has just created. Whatever fails, only the
  * folders made here are removed.
+ *
+ * Residual risk, accepted: between an lstat and the mkdir/open/rm after it, another process of the SAME user could swap a
+ * folder for a link (Node has no `openat`). That process can already write anywhere this one can; nothing that comes in a
+ * checkpoint runs while it is being written, so the content itself cannot win that race.
  */
 import { closeSync, constants, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, writeSync, createReadStream } from 'node:fs'
 import { join } from 'node:path'
@@ -50,7 +54,7 @@ export function createSpool(tmp: string): FreshFolder {
 }
 
 /** Opens a NEW file at `rel` under `root`; refuses a link, an existing file and a name that reaches git's own folder. */
-function openInside(root: string, rel: string): number {
+function openInside(root: string, rel: string, mode: number): number {
   if (!isSafeName(rel) || !isRealFolder(root)) throw new HandoffError('unsafe_content')
   const parts = rel.split('/')
   let at = root
@@ -61,7 +65,7 @@ function openInside(root: string, rel: string): number {
     else if (!st.isDirectory()) throw new HandoffError('unsafe_content')
   }
   try {
-    return openSync(join(at, parts.at(-1)!), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0), 0o644)
+    return openSync(join(at, parts.at(-1)!), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0), mode)
   } catch (e) {
     throw new HandoffError(['EEXIST', 'ELOOP'].includes((e as { code?: string }).code ?? '') ? 'unsafe_content' : 'write_failed')
   }
@@ -72,8 +76,8 @@ function writeAll(fd: number, bytes: Uint8Array): void {
 }
 
 /** A sink for one new file. `close` is safe to call twice. */
-export function newFile(root: string, rel: string): { write(chunk: Uint8Array): void; end(): void } {
-  const fd = openInside(root, rel)
+export function newFile(root: string, rel: string, mode = 0o644): { write(chunk: Uint8Array): void; end(): void } {
+  const fd = openInside(root, rel, mode)
   let open = true
   return {
     write: chunk => { writeAll(fd, chunk) },
@@ -81,19 +85,24 @@ export function newFile(root: string, rel: string): { write(chunk: Uint8Array): 
   }
 }
 
+/** A conversation's file: readable by its owner only, as the assistant itself keeps them. */
 export function writeFresh(root: string, rel: string, text: string): void {
-  const f = newFile(root, rel)
+  const f = newFile(root, rel, 0o600)
   try { f.write(new TextEncoder().encode(text)) } finally { f.end() }
 }
 
 export const readSpooled = (path: string): string => readFileSync(path, 'utf8')
 
+/** An empty file costs the archive nothing and the disk an inode: how many a session may bring. */
+export const MAX_UNTRACKED = 50_000
+
 /** The untracked files of the session, into the folder. Returns the names written. */
-export async function extractUntracked(tarPath: string, root: string): Promise<string[]> {
+export async function extractUntracked(tarPath: string, root: string, max = MAX_UNTRACKED): Promise<string[]> {
   const names: string[] = []
   let file: ReturnType<typeof newFile> | null = null
   try {
     for await (const ev of readTar(createReadStream(tarPath) as AsyncIterable<Uint8Array>)) {
+      if (ev.kind === 'start' && names.length >= max) throw new HandoffError('too_many_files')
       if (ev.kind === 'start') { file = newFile(root, ev.name); names.push(ev.name) }
       else if (ev.kind === 'data') file!.write(ev.chunk)
       else { file!.end(); file = null }
