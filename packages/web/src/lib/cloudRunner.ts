@@ -72,7 +72,7 @@ export type IncomingJob =
   | { state: 'failed'; code: string; sentence?: string }
 export interface IncomingSession { id: string; sessionId: string; seq: number; size: number; harness: string; repo?: string; branch?: string; resumable: boolean; expiresAt: string; job?: IncomingJob }
 /** A folder already on this computer that nothing opens until the person says they read `review`. Kept on the disk: a restart does not forget it. */
-export interface BroughtFolder { folder: string; sessionId: string; at: string; repo?: string; review: string[]; more: number; warn: string[] }
+export interface BroughtFolder { folder: string; sessionId: string; at: string; repo?: string; review: string[]; more: number; warn: string[]; /** Cut off while being written: there is nothing to confirm, only to delete. */ arriving?: true }
 export interface Incoming { machineId: string; handoffs: IncomingSession[]; folders?: BroughtFolder[]; /** The Cloud's list could not be read, in the local app's words. */ problem?: string }
 export const isMoving = (h: IncomingSession): boolean => h.job?.state === 'waiting' || h.job?.state === 'running'
 export interface CloudData {
@@ -199,6 +199,8 @@ export interface CloudRunnerClient {
   bring(handoffId: string): Promise<CloudResult>
   /** The person read what the folder brings: from here on it opens as any other. */
   reviewed(folder: string): Promise<CloudResult>
+  /** Deletes a folder whose bring was cut off. */
+  clear(folder: string): Promise<CloudResult>
   /** RN.9: `POST /v1/runner/checkpoints/key` (design §4.2); not served yet, so the answer is `not_available`. */
   sendToCloud(sessionId: string, keyId: string | null): Promise<CloudResult>
 }
@@ -310,6 +312,10 @@ export function httpCloudRunner(fetcher: (input: RequestInfo | URL, init?: Reque
     },
     async reviewed(folder) {
       const r = await here('POST', '/reviewed', { folder })
+      return r.ok ? { ok: true, value: undefined } : r
+    },
+    async clear(folder) {
+      const r = await here('POST', '/clear', { folder })
       return r.ok ? { ok: true, value: undefined } : r
     },
     sendToCloud: () => none<undefined>(),

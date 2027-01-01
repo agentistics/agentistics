@@ -3,7 +3,7 @@
 // Cloud does. Threat A7: the content of a checkpoint is hostile until shown otherwise.
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test'
 import { randomBytes } from 'node:crypto'
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { HANDOFF, PATHS, type MachineHandoff } from '@agentistics/contract'
@@ -18,7 +18,7 @@ import { handleHandoffOp } from './op'
 import { gitEnv, restoreRepo } from './repo'
 import { createHandoffs, type Brought, type HandoffDeps, type HandoffRow } from './service'
 import { MAX_NAMED, conversationFile, folderName, isGitSegment, isSafeName, linkStaysInside, localizeTranscript, projectsFolder, readHandoffs, reviewTree, unreviewedAt, type BroughtFolder } from './rules'
-import { extractUntracked } from './extract'
+import { extractUntracked, folderState } from './extract'
 import { assertFolderReviewed, ensureClaudeProjectTrusted } from '../../sessions/claude-trust'
 import { SessionNotice } from '../../sessions/action-error'
 import { readPreferences, updatePreferences } from '../../preferences'
@@ -454,7 +454,7 @@ describe('security review r1', () => {
 
   test('P1-2 and P2-1: a brought folder is opened by no assistant until the person confirms, across restarts, even under a trusted folder', async () => {
     const before = await readPreferences()
-    const projects = tmp('mine'); const folder = join(projects, 'api-nuvem-x'); mkdirSync(join(folder, 'sub'), { recursive: true })
+    const projects = tmp('mine'); const folder = join(projects, 'api-nuvem-x'); mkdirSync(join(folder, 'sub'), { recursive: true }); mkdirSync(join(projects, 'half'))
     const config = tmp('claude'); const trust = () => (JSON.parse(readFileSync(join(config, '.claude.json'), 'utf8')) as { projects: Record<string, { hasTrustDialogAccepted: boolean }> }).projects
     // The folder above is trusted, and this very path has an older yes: both would make Claude ask nothing.
     writeFileSync(join(config, '.claude.json'), JSON.stringify({ projects: { [projects]: { hasTrustDialogAccepted: true }, [folder]: { hasTrustDialogAccepted: true } } }))
@@ -468,11 +468,16 @@ describe('security review r1', () => {
       await assertFolderReviewed(projects); await assertFolderReviewed(folder + '-other')
       await ensureClaudeProjectTrusted(config, folder); expect(trust()[folder]!.hasTrustDialogAccepted).toBe(false)
       // Nothing is connected and no job is in memory: the list still names it, from the record. A cut-off one is not offered.
-      expect(await ask({ action: 'list' })).toMatchObject({ ok: true, handoffs: [], folders: [{ folder, review: ['.claude/'] }], problem: expect.any(String) })
+      const listed = await ask({ action: 'list' }) as unknown as { folders: BroughtFolder[] }
+      expect(listed).toMatchObject({ ok: true, handoffs: [], problem: expect.any(String) })
+      expect(listed.folders).toHaveLength(2)
+      expect(listed.folders.find(f => !f.arriving)).toMatchObject({ folder, review: ['.claude/'] })
       expect(await ask({ action: 'reviewed', folder: join(projects, 'half') })).toMatchObject({ ok: false, code: 'not_reviewable' })
       expect(await ask({ action: 'reviewed', folder: '/etc' })).toMatchObject({ ok: false, code: 'not_reviewable' })
       expect(await ask({ action: 'reviewed', folder })).toEqual({ ok: true })
       await assertFolderReviewed(folder); await ensureClaudeProjectTrusted(config, folder); expect(trust()[folder]!.hasTrustDialogAccepted).toBe(true)
+      // The cut-off one stays listed until the person deletes it; with nothing left to show, the list says why it is empty.
+      expect(await ask({ action: 'clear', folder: join(projects, 'half') })).toEqual({ ok: true })
       expect(await ask({ action: 'list' })).toMatchObject({ ok: false, code: 'not_connected' })
     } finally { await updatePreferences(() => ({ cloud: before.cloud })) }
   })
@@ -490,7 +495,7 @@ describe('security review r1', () => {
     const w = await world(); const spy: Exec = async (a, o) => { seen.push([...w.folders.values()].some(f => f.arriving === true)); return bunExec(a, o) }
     w.deps.exec = spy; offer(w, row()); serve(w, await forged(w)); await bring(w)
     expect(seen.length).toBeGreaterThan(0); expect(seen.every(Boolean)).toBe(true)
-    expect([...w.folders.values()]).toEqual([{ sessionId: SID, at: '2026-12-31T12:00:00.000Z', repo: 'acme/api', review: [], more: 0, warn: [] }])
+    expect([...w.folders.values()]).toEqual([{ sessionId: SID, at: '2026-12-31T12:00:00.000Z', repo: 'acme/api', dev: expect.any(Number), ino: expect.any(Number), review: [], more: 0, warn: [] }])
   })
 
   test('P3: git sees only what it needs, file addresses are the person’s choice, and a stuck or endless one ends', async () => {
@@ -524,5 +529,82 @@ describe('security review r1', () => {
     const input = { folder: into, repo: 'acme/api', claimed: { remote: 'github.com/acme/api', branch: 'main', baseCommit: base }, bundle: null, patch: null }
     await expect(restoreRepo(bunExec, gitEnv({ PATH: process.env.PATH, HOME: personHome }), input, 0)).rejects.toMatchObject({ code: 'too_many_files' })
     expect(readdirSync(into)).toEqual(['.git']) // refused before the checkout
+  })
+})
+
+describe('a record and the folder it names', () => {
+  const record = (extra: Partial<BroughtFolder>): BroughtFolder => ({ sessionId: SID, at: '2026-12-31T00:00:00.000Z', review: ['.claude/'], more: 0, warn: [], ...extra })
+  const idOf = (path: string) => { const { dev, ino } = lstatSync(path); return { dev, ino } }
+  const ask = (h: Record<string, unknown>) => handleHandoffOp({ lang: 'pt', ...h }, { store: new MemoryStore() })
+  const held = async () => (await readPreferences()).cloud?.broughtFolders ?? {}
+  async function withRecords(records: Record<string, BroughtFolder>, body: () => Promise<void>) {
+    const before = await readPreferences()
+    try { await updatePreferences(p => ({ cloud: { ...p.cloud, broughtFolders: records } })); await body() }
+    finally { await updatePreferences(() => ({ cloud: before.cloud })) }
+  }
+
+  test('a cut-off bring is listed and deleted by the person: only what was made for it', async () => {
+    const dir = tmp('cut')
+    const make = (name: string, extra: string[] = []) => {
+      const folder = join(dir, name); const conv = join(dir, `conv-${name}`); mkdirSync(folder); mkdirSync(conv)
+      writeFileSync(join(folder, 'half.txt'), 'x')
+      for (const n of [`${CONV}.jsonl`, ...extra]) writeFileSync(join(conv, n), '')
+      return { folder, conv, f: record({ arriving: true, review: [], ...idOf(folder), conversation: { path: conv, ...idOf(conv), entries: [`${CONV}.jsonl`] } }) }
+    }
+    const a = make('a'); const used = make('used', ['mine.jsonl']); const done = join(dir, 'done'); mkdirSync(done)
+    await withRecords({ [a.folder]: a.f, [used.folder]: used.f, [done]: record(idOf(done)) }, async () => {
+      const list = await ask({ action: 'list' }) as unknown as { folders: Record<string, unknown>[] }
+      expect(list.folders.map(f => [f.folder, f.arriving === true]).sort()).toEqual([[a.folder, true], [done, false], [used.folder, true]])
+      expect(Object.keys(list.folders.find(f => f.folder === a.folder)!)).not.toContain('conversation')
+      expect(await ask({ action: 'reviewed', folder: a.folder })).toMatchObject({ ok: false, code: 'not_reviewable' })
+      for (const folder of [done, '/etc']) expect(await ask({ action: 'clear', folder })).toMatchObject({ ok: false, code: 'not_reviewable' })
+      expect(existsSync(done)).toBe(true)
+      expect(await ask({ action: 'clear', folder: a.folder })).toEqual({ ok: true })
+      expect([existsSync(a.folder), existsSync(a.conv)]).toEqual([false, false])
+      // Somebody used the conversation folder since: it stays whole.
+      expect(await ask({ action: 'clear', folder: used.folder })).toEqual({ ok: true })
+      expect([existsSync(used.folder), readdirSync(used.conv).length]).toEqual([false, 2])
+      expect(Object.keys(await held())).toEqual([done])
+    })
+  })
+
+  test('a folder being written is neither listed as cut off nor deletable, and its conversation is on the record', async () => {
+    const seen: BroughtFolder[] = []; const tried: unknown[] = []
+    const w = await world()
+    const hold = w.deps.ledger.hold
+    w.deps.ledger.hold = async (path, f) => {
+      seen.push(f); await hold(path, f)
+      await withRecords({ [path]: f }, async () => {
+        const list = await ask({ action: 'list' }) as unknown as { folders?: unknown[] }
+        tried.push(list.folders ?? [], await ask({ action: 'clear', folder: path }), existsSync(path))
+      })
+    }
+    offer(w, row()); serve(w, await forged(w, { harness: { [`${CONV}.jsonl`]: '{}\n' } })); await bring(w)
+    expect(seen.map(f => f.conversation?.entries)).toEqual([undefined, [`${CONV}.jsonl`]])
+    expect(tried).toEqual([[], expect.objectContaining({ code: 'not_reviewable' }), true, [], expect.objectContaining({ code: 'not_reviewable' }), true])
+    const [folder, last] = [...w.folders][0]!
+    expect(last).toMatchObject(idOf(folder))
+  })
+
+  test('another folder at the same path is not locked, and records of folders that are gone are forgotten', async () => {
+    const dir = tmp('same'); const replaced = join(dir, 'replaced'); const gone = join(dir, 'gone'); const away = join(dir, 'drive', 'x')
+    mkdirSync(replaced); mkdirSync(gone)
+    const records = { [replaced]: record(idOf(replaced)), [gone]: record(idOf(gone)), [away]: record({ dev: 1, ino: 2 }) }
+    // Kept under another name, so the new folder cannot be given the same inode.
+    renameSync(replaced, join(dir, 'old')); mkdirSync(replaced); rmSync(gone, { recursive: true })
+    await withRecords(records, async () => {
+      await assertFolderReviewed(replaced)
+      await ask({ action: 'list' })
+      // A parent that is not there (a drive not mounted) forgets nothing.
+      expect(Object.keys(await held())).toEqual([away])
+    })
+  })
+
+  test('a volume renumbered between boots keeps the lock', () => {
+    const dir = tmp('dev'); const at = join(dir, 'x'); mkdirSync(at); const id = idOf(at)
+    expect(folderState(at, id)).toBe('same')
+    expect(folderState(at, { ino: id.ino, dev: id.dev + 1 })).toBe('same')
+    expect(folderState(at, { ino: id.ino + 1, dev: id.dev })).toBe('replaced')
+    expect(folderState(at, {})).toBe('same')
   })
 })

@@ -4,7 +4,7 @@
  * Only mounted by the Cloud sessions page, which exists once `cloudLaunched()`.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AlertTriangle, Check, Download, Loader2, Monitor, ShieldCheck } from 'lucide-react'
+import { AlertTriangle, Check, Download, Loader2, Monitor, ShieldCheck, Trash2 } from 'lucide-react'
 import { Button, ConfirmModal } from '../../pages/settings/primitives'
 import { isMoving, type BroughtFolder, type CloudRunnerClient, type Incoming, type IncomingSession } from '../../lib/cloudRunner'
 import { crt, type CRLang } from '../../lib/cloudRunnerText'
@@ -49,6 +49,16 @@ function ToReview({ lang, f, busy, onReviewed }: { lang: CRLang; f: BroughtFolde
       </ul>
       {f.more > 0 && <div data-review-more>{crt('bringReviewMore', lang, { count: f.more })}</div>}
       <Warn lang={lang} files={f.warn} />
+      <div data-review-limits style={{ marginTop: 6 }}>{crt('reviewOutside', lang)}</div>
+    </Note>
+  )
+}
+/** A bring that stopped in the middle: nothing to confirm, only to delete. */
+function CutOff({ lang, f, busy, onDelete }: { lang: CRLang; f: BroughtFolder; busy: boolean; onDelete: () => void }) {
+  return (
+    <Note tone="bad" role="alert" icon={<AlertTriangle size={15} />} actions={<Button write disabled={busy} onClick={onDelete}><Trash2 size={13} aria-hidden /> {crt('cutOffDelete', lang)}</Button>}>
+      {crt('cutOff', lang, { name: folderLabel(f) })}
+      <Folder path={f.folder} />
     </Note>
   )
 }
@@ -89,6 +99,7 @@ export function IncomingSessions({ lang, incoming, problem, client, onChange, on
   const [asking, setAsking] = useState<string | null>(null)
   const [refused, setRefused] = useState<string | null>(null)
   const [checking, setChecking] = useState<BroughtFolder | null>(null)
+  const [deleting, setDeleting] = useState<BroughtFolder | null>(null)
   const folders = incoming?.folders ?? []
   // A folder waiting for the person says everything in its own card; its row would only repeat it, with a way to open.
   const list = (incoming?.handoffs ?? []).filter(h => h.job?.state !== 'done' || !folders.some(f => f.folder === (h.job as { folder: string }).folder))
@@ -105,11 +116,16 @@ export function IncomingSessions({ lang, incoming, problem, client, onChange, on
     <section data-incoming aria-label={crt('incomingTitle', lang)}>
       {list.length + folders.length > 0 && <h2 style={{ margin: '0 0 8px', fontSize: 13 }}>{crt('incomingTitle', lang)}</h2>}
       {said && <Note tone="warn" icon={<AlertTriangle size={15} />}>{said}</Note>}
-      {folders.map(f => <div key={f.folder} data-to-review><ToReview lang={lang} f={f} busy={asking !== null} onReviewed={() => setChecking(f)} /></div>)}
+      {folders.map(f => f.arriving
+        ? <div key={f.folder} data-cut-off><CutOff lang={lang} f={f} busy={asking !== null} onDelete={() => setDeleting(f)} /></div>
+        : <div key={f.folder} data-to-review><ToReview lang={lang} f={f} busy={asking !== null} onReviewed={() => setChecking(f)} /></div>)}
       {list.map(h => <div key={h.id} data-incoming-row={h.job?.state ?? 'offered'}><Row lang={lang} h={h} busy={asking !== null} onBring={() => void run(h.id, () => client.bring(h.id))} onSessions={onSessions} /></div>)}
       <ConfirmModal open={checking !== null} tone="default" icon={<ShieldCheck size={17} />} focusCancel title={crt('reviewTitle', lang)}
         message={checking ? crt('reviewBody', lang, { name: folderLabel(checking) }) : ''} confirmLabel={crt('reviewDone', lang)} cancelLabel={crt('cancel', lang)}
         onCancel={() => setChecking(null)} onConfirm={() => { const { folder } = checking!; setChecking(null); void run(folder, () => client.reviewed(folder)) }} />
+      <ConfirmModal open={deleting !== null} icon={<Trash2 size={17} />} focusCancel title={crt('cutOffTitle', lang)}
+        message={deleting ? crt('cutOffBody', lang, { folder: deleting.folder }) : ''} confirmLabel={crt('cutOffDelete', lang)} cancelLabel={crt('cancel', lang)}
+        onCancel={() => setDeleting(null)} onConfirm={() => { const { folder } = deleting!; setDeleting(null); void run(folder, () => client.clear(folder)) }} />
     </section>
   )
 }

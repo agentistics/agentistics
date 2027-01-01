@@ -10,7 +10,7 @@ import type { MachineHandoff } from '@agentistics/contract'
 
 export type HandoffCode =
   | 'not_connected' | 'pair_again' | 'cooling' | 'unknown_handoff' | 'handoff_over' | 'busy' | 'unavailable' | 'unreachable'
-  | 'old_seq' | 'bad_checkpoint' | 'unsafe_content' | 'other_repo' | 'clone_failed' | 'base_gone' | 'repo_failed' | 'no_folder' | 'write_failed' | 'too_many_files' | 'not_reviewable'
+  | 'old_seq' | 'bad_checkpoint' | 'unsafe_content' | 'other_repo' | 'clone_failed' | 'base_gone' | 'repo_failed' | 'no_folder' | 'write_failed' | 'too_many_files' | 'not_reviewable' | 'not_removed'
 
 export class HandoffError extends Error {
   override readonly name = 'HandoffError'
@@ -154,8 +154,28 @@ export interface BroughtFolder extends Review {
   arriving?: true
   /** The person said, on this computer, that they read the list. */
   reviewedAt?: string
+  /** What the folder IS on the disk, not only its name: another one made later at the same path is not this one. */
+  dev?: number
+  ino?: number
+  /** The conversation folder made for it while it arrives, and the names written in it. Only `arriving` records need it. */
+  conversation?: { path: string; dev: number; ino: number; entries: string[] }
 }
 export const awaitsReview = (f: BroughtFolder): boolean => f.arriving === true || (f.review.length > 0 && f.reviewedAt === undefined)
+
+/** What an lstat said: the entry, `null` when there is none, `undefined` when it could not be read. */
+export type Seen = { dev: number; ino: number } | null | undefined
+/**
+ * Is the folder of a record still the one on the disk? `gone` only when it is missing from a parent that is there (a drive
+ * that is not mounted forgets nothing), `replaced` only when it is surely another folder. Anything in doubt is `same`: the
+ * record keeps it closed.
+ */
+export function folderIdentity(id: { dev?: number; ino?: number }, here: Seen, parent: Seen): 'same' | 'gone' | 'replaced' {
+  if (here === null) return parent ? 'gone' : 'same'
+  if (!here || id.ino === undefined) return 'same'
+  if (here.ino !== id.ino) return 'replaced'
+  // A volume's number can change between boots; then the folder above has the new one too.
+  return here.dev !== id.dev && parent?.dev === id.dev ? 'replaced' : 'same'
+}
 
 /** The brought folder that `cwd` is, or is inside of, when the person has not confirmed it yet. */
 export function unreviewedAt(folders: Readonly<Record<string, BroughtFolder>> | undefined, cwd: string): string | null {

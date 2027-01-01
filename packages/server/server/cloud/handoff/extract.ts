@@ -10,10 +10,10 @@
  * folder for a link (Node has no `openat`). That process can already write anywhere this one can; nothing that comes in a
  * checkpoint runs while it is being written, so the content itself cannot win that race.
  */
-import { closeSync, constants, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, writeSync, createReadStream } from 'node:fs'
-import { join } from 'node:path'
+import { closeSync, constants, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, writeSync, createReadStream } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { readTar } from '../../../../vault/src/checkpoint/tar'
-import { HandoffError, isSafeName } from './rules'
+import { HandoffError, folderIdentity, isSafeName, type BroughtFolder, type Seen } from './rules'
 
 /** A folder this module created, known by what it is on the disk and not only by its name. */
 export interface FreshFolder { path: string; dev: number; ino: number }
@@ -38,6 +38,24 @@ export function createFresh(path: string): FreshFolder | null {
 export function removeFresh(folder: FreshFolder): void {
   const st = lstat(folder.path)
   if (st?.isDirectory() && st.dev === folder.dev && st.ino === folder.ino) rmSync(folder.path, { recursive: true, force: true })
+}
+
+const seen = (path: string): Seen => { try { return lstatSync(path) } catch (e) { return (e as { code?: string }).code === 'ENOENT' ? null : undefined } }
+export const folderState = (path: string, id: { dev?: number; ino?: number }) => folderIdentity(id, seen(path), seen(dirname(path)))
+
+function removeSame(path: string, id: { dev?: number; ino?: number }): void {
+  const st = seen(path)
+  if (st && id.ino !== undefined && folderState(path, id) === 'same') removeFresh({ path, dev: st.dev, ino: st.ino })
+}
+
+/**
+ * Removes what bringing a session made and did not finish. The conversation folder stays whole when it holds a name that
+ * was not written by us: somebody used it since.
+ */
+export function discardCutOff(path: string, f: BroughtFolder): void {
+  const c = f.conversation
+  if (c && seen(c.path) && readdirSync(c.path).every(n => c.entries.includes(n))) removeSame(c.path, c)
+  removeSame(path, f)
 }
 
 /** `<parent>/<name>`, with the parent made to exist (an assistant never used here has no folder yet). */
