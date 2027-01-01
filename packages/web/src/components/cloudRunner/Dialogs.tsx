@@ -1,9 +1,8 @@
 /** RN.12 · "Take to…", "Send to the Cloud" and "Delete" (design §4.2, §1.4-5). */
 import { useState } from 'react'
-import { Download, Info, KeyRound, Lock, Monitor, AlertTriangle, Pause, Trash2, Upload, Play } from 'lucide-react'
+import { Check, Download, Info, Lock, Monitor, AlertTriangle, Pause, Trash2, Upload, Play } from 'lucide-react'
 import { Button, ConfirmModal, DialogActions } from '../../pages/settings/primitives'
-import { Field, inputStyle } from '../sessions/formBits'
-import { continuesThere, isModelKey, leftOut, type CloudMachineTarget, type CloudSession, type VaultName } from '../../lib/cloudRunner'
+import { continuesThere, leftOut, type CloudMachineTarget, type CloudSession, type SendFacts, type SendJob } from '../../lib/cloudRunner'
 import { crt, type CRKey, type CRLang } from '../../lib/cloudRunnerText'
 import { Kv, Note, Status, sessionName } from './parts'
 
@@ -89,43 +88,65 @@ export function TakeoutDialog({ lang, sessions, machines, result, onClose, onTak
   )
 }
 
-/** §4.2: the sentence is shown on EVERY open; a session that does not carry its key asks for a Vault API key on this same screen. */
-export function SendToCloudDialog({ lang, needsKey, keys, keysProblem, onRetryKeys, repo, branch, result, onClose, onSend }: {
-  lang: CRLang; needsKey: boolean; keys: VaultName[]; keysProblem?: CRKey | null; onRetryKeys?: () => void
-  repo?: string; branch?: string; result?: CRKey | null
-  onClose: () => void; onSend: (keyId: string | null) => void
+/** Where one send is. `refused` carries the local app's own sentence; nothing had left when it says so. */
+export type SendView =
+  | { at: 'checking' }
+  | { at: 'refused'; sentence: string }
+  | { at: 'ready'; facts: SendFacts; busy?: boolean }
+  | { at: 'moving' | 'done'; job: SendJob }
+const MOVING: Partial<Record<SendJob['state'], CRKey>> = { waiting: 'sendWaiting', holding: 'sendHolding', packing: 'sendPacking', sending: 'sendSending' }
+const sizeOf = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${Math.round(n / 1024 / 1024)} MB`)
+
+/**
+ * §4.2: the sentence and what goes and stays are shown on EVERY open. The key and the acceptance are not here: they need the
+ * person's own step-up, which only the Cloud's page has.
+ */
+export function SendToCloudDialog({ lang, view, onClose, onSend, onRetry, onOpenCloud }: {
+  lang: CRLang; view: SendView; onClose: () => void; onSend: () => void; onRetry: () => void; onOpenCloud: (cloudId: string) => void
 }) {
-  const [keyId, setKeyId] = useState('')
-  const modelKeys = keys.filter(isModelKey)
-  const blocked = needsKey && !keyId
+  const facts = view.at === 'ready' ? view.facts : view.at === 'moving' ? view.job.facts : null
   return (
-    <ConfirmModal open title={crt('sendTitle', lang)} message="" confirmLabel="" cancelLabel="" onConfirm={() => {}} onCancel={onClose} noIcon mobileSheet maxWidth={620}
+    <ConfirmModal open title={crt(view.at === 'done' ? 'sentTitle' : 'sendTitle', lang)} message="" confirmLabel="" cancelLabel="" onConfirm={() => {}} onCancel={onClose} noIcon mobileSheet maxWidth={620}
       footer={<DialogActions sticky>
-        <Button onClick={onClose}>{crt('cancel', lang)}</Button>
-        <Button kind="primary" write disabled={blocked} onClick={() => onSend(needsKey ? keyId : null)}><Upload size={13} aria-hidden /> {crt('sendConfirm', lang)}</Button>
+        <Button onClick={onClose}>{crt(view.at === 'ready' ? 'cancel' : 'close', lang)}</Button>
+        {view.at === 'refused' && <Button onClick={onRetry}>{crt('retry', lang)}</Button>}
+        {view.at === 'ready' && <Button kind="primary" write disabled={view.busy} onClick={onSend}><Upload size={13} aria-hidden /> {crt('continueInBrowser', lang)}</Button>}
+        {view.at === 'done' && <Button kind="primary" onClick={() => onOpenCloud(view.job.id)}>{crt('sentOpen', lang)}</Button>}
       </DialogActions>}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 14, minWidth: 0 }}>
-        <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.55 }}>{crt('sendIntro', lang)}</p>
-        <Note icon={<Lock size={15} />}>
-          <strong>{crt('beforeSending', lang)}</strong>
-          <div data-consent-phrase style={{ marginTop: 3 }}>“{crt('phrase', lang)}”</div>
-        </Note>
-        {needsKey ? <>
-          <Note icon={<KeyRound size={15} />}>{crt('modelKeyNeeded', lang)}</Note>
-          <KeysProblem lang={lang} problem={keysProblem} onRetry={onRetryKeys} />
-          {!keysProblem && keys.filter(isModelKey).length === 0 && <Note tone="warn" icon={<AlertTriangle size={15} />}>{crt('noKeys', lang)}</Note>}
-          <Field label={crt('apiKey', lang)} hint={crt('apiKeyHint', lang)}>
-            <select aria-label={crt('apiKey', lang)} value={keyId} onChange={e => setKeyId(e.target.value)} style={{ ...inputStyle, paddingLeft: 12, fontSize: 16 }}>
-              <option value="">{crt('chooseKey', lang)}</option>
-              {modelKeys.map(k => <option key={k.id} value={k.id}>{k.ref.replace('vault://', '')}</option>)}
-            </select>
-          </Field>
-        </> : <Kv rows={[
-          [crt('repository', lang), repo ? `${repo}${branch ? ` · ${branch}` : ''}` : '—'],
-          [crt('startPoint', lang), crt('startPointValue', lang)],
-        ]} />}
-        <p style={{ margin: 0, fontSize: 11.5, color: 'var(--text-tertiary)' }}>{crt('everyTime', lang)}</p>
-        {result && <Status>{crt(result, lang)}</Status>}
+      <div data-send={view.at} style={{ display: 'flex', flexDirection: 'column', gap: 14, minWidth: 0 }}>
+        {view.at === 'done' ? <Note tone={view.job.stillOpen ? 'warn' : 'ok'} icon={view.job.stillOpen ? <AlertTriangle size={15} /> : <Check size={15} />}>{crt(view.job.stillOpen ? 'sentStillOpen' : 'sentBody', lang)}</Note> : <>
+          <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.55 }}>{crt('sendIntro', lang)}</p>
+          {view.at === 'refused' && <Note tone="bad" role="alert" icon={<AlertTriangle size={15} />}>{view.sentence}</Note>}
+          {view.at === 'checking' && <p role="status" style={{ margin: 0, fontSize: 13 }}>{crt('sendChecking', lang)}</p>}
+          {view.at === 'moving' && <Note tone="info" icon={<Upload size={15} />} actions={view.job.state === 'waiting' && view.job.link
+            ? <a href={view.job.link} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--anthropic-orange)', fontSize: 13 }}>{crt('openConfirmation', lang)}</a> : undefined}>
+            {crt(MOVING[view.job.state] ?? 'sendSending', lang)}
+            <div style={{ marginTop: 4, fontSize: 12, color: 'var(--text-secondary)' }}>{crt('sendCanClose', lang)}</div>
+          </Note>}
+          <Note icon={<Lock size={15} />}>
+            <strong>{crt('beforeSending', lang)}</strong>
+            <div data-consent-phrase style={{ marginTop: 3 }}>“{crt('phrase', lang)}”</div>
+          </Note>
+          {facts && <>
+            <Kv rows={[
+              [crt('repository', lang), `${facts.repo}${facts.branch === 'HEAD' ? '' : ` · ${facts.branch}`}`],
+              [crt('sendGoes', lang), crt('sendGoesValue', lang, { commits: facts.commits, size: sizeOf(facts.size) })],
+              [crt('sendStays', lang), <div key="stays" data-excluded>
+                {crt('sendStaysIgnored', lang)}
+                {facts.excluded.length > 0 && <>
+                  {' '}{crt('sendStaysFiles', lang)}
+                  <ul style={{ margin: '6px 0 0', paddingLeft: 18, maxHeight: 180, overflowY: 'auto', fontFamily: 'var(--font-mono, monospace)', fontSize: 12, overflowWrap: 'anywhere' }}>
+                    {facts.excluded.map(f => <li key={f}>{f}</li>)}
+                  </ul>
+                  {facts.moreExcluded > 0 && crt('bringReviewMore', lang, { count: facts.moreExcluded })}
+                </>}
+              </div>],
+            ]} />
+            {facts.conversationSecrets > 0 && <Note tone="warn" icon={<AlertTriangle size={15} />}>{crt('sendTalkSecrets', lang, { count: facts.conversationSecrets })}</Note>}
+          </>}
+          {view.at === 'ready' && <p style={{ margin: 0, fontSize: 13, lineHeight: 1.55 }}>{crt('sendNext', lang)}</p>}
+          <p style={{ margin: 0, fontSize: 11.5, color: 'var(--text-tertiary)' }}>{crt('everyTime', lang)}</p>
+        </>}
       </div>
     </ConfirmModal>
   )

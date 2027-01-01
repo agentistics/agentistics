@@ -1,6 +1,7 @@
 {
   "base": "c5e28cd6336e7a975d735e3122b675024a8ea204",
   "modules": {
+    "server/server/cloud/export/gather.ts": ["module:fs"],
     "server/server/cloud/handoff/extract.ts": ["module:fs"],
     "server/server/remote-runner/checkpoint-io.ts": ["module:fs"],
     "server/server/remote-runner/declared-mcp.ts": ["module:fs"],

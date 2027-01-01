@@ -33,7 +33,7 @@ export function validRunIntentBody(raw: unknown): raw is RunIntentBody {
  * The Cloud form (`target: cloud`, contract 1.27): no `machineId`, and no `grantIds` from here — a grant of the runner is born in the
  * browser, of the person's own hand and step-up, whatever a machine sends.
  */
-export interface CloudRunIntentBody { intentId: string; target: 'cloud'; harness: string; mode?: LadderMode; pc: string; repo?: string; branch?: string; model?: string }
+export interface CloudRunIntentBody { intentId: string; target: 'cloud'; harness: string; mode?: LadderMode; pc: string; repo?: string; branch?: string; model?: string; /** (1.34) The intent of a session sent from this computer: its checkpoint follows. */ import?: true }
 /**
  * The assistants the Cloud accepts in this form. This is the Cloud's contract (the `harness` enum of the
  * `target: cloud` form in `openapi/machine-v1.yaml`), not our registry; the test holds the two equal.
@@ -51,7 +51,8 @@ export function validCloudRunIntentBody(raw: unknown): raw is CloudRunIntentBody
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false
   const b = raw as Record<string, unknown>
   const text = (v: unknown) => v === undefined || (typeof v === 'string' && CLOUD_TEXT.test(v))
-  return Object.keys(b).every(k => ['intentId', 'target', 'harness', 'mode', 'pc', 'repo', 'branch', 'model'].includes(k))
+  return Object.keys(b).every(k => ['intentId', 'target', 'harness', 'mode', 'pc', 'repo', 'branch', 'model', 'import'].includes(k))
+    && (b.import === undefined || (b.import === true && b.harness === 'claude' && typeof b.repo === 'string'))
     && b.target === 'cloud' && typeof b.intentId === 'string' && INTENT_UUID.test(b.intentId)
     && typeof b.harness === 'string' && CLOUD_INTENT_HARNESSES.includes(b.harness)
     && (b.mode === undefined || (MODE_LADDER as readonly unknown[]).includes(b.mode))
@@ -99,7 +100,7 @@ function intentLink(base: string, intentId: string, key: Buffer): string {
   return link.toString()
 }
 
-export interface CloudRunInput { harness: string; mode?: LadderMode; repo?: string; branch?: string; model?: string }
+export interface CloudRunInput { harness: string; mode?: LadderMode; repo?: string; branch?: string; model?: string; import?: true }
 
 /** The intent the browser confirms for a Nuvem run that asks for Vault keys. `pc` names the repository (or just the Cloud). */
 export function makeCloudRunIntent(cloudUrl: string, input: CloudRunInput) {
@@ -113,7 +114,7 @@ export function makeCloudRunIntent(cloudUrl: string, input: CloudRunInput) {
   const mode: LadderMode = input.mode === 'bypass' ? 'accept-edits' : input.mode ?? 'ask'
   const body: CloudRunIntentBody = {
     intentId, target: 'cloud', harness: input.harness, mode, pc,
-    ...(input.repo ? { repo: input.repo } : {}), ...(input.branch ? { branch: input.branch } : {}), ...(input.model ? { model: input.model } : {}),
+    ...(input.repo ? { repo: input.repo } : {}), ...(input.branch ? { branch: input.branch } : {}), ...(input.model ? { model: input.model } : {}), ...(input.import ? { import: true as const } : {}),
   }
   if (!validCloudRunIntentBody(body)) throw new Error('invalid_intent')
   return { body, link: intentLink(base, intentId, key) }

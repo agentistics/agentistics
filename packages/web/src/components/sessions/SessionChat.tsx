@@ -5,6 +5,8 @@ import { answerText, keptChips, placeSuggestions, promptActRequest, usePackCatal
 import { useSessionPacks } from '../../lib/useSessionPacks'
 import { rowLineStatusKind } from '../../lib/lineStatus'
 import { AccountLimitBand, AccountLoginBand } from './AccountSwitch'
+import { cloudLaunched } from '../../lib/cloudLaunch'
+import { ContinuesInCloud } from '../cloudRunner/SendToCloud'
 /**
  * SessionChat — one live session, read as a conversation.
  *
@@ -3621,6 +3623,7 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
                       ? 'Esta sessão não está rodando, então não dá para escrever nela.'
                       : 'This session is not running, so there is nothing to write to.'}
                   </span>
+                  {cloudLaunched() && <ContinuesInCloud lang={lang} conversationId={session.conversationId ?? (session.id.startsWith('closed:') ? session.id.slice('closed:'.length) : undefined)} />}
                   {/* A DRAFT waiting here — typically a FORWARD landed in it — is invisible while the
                       field is hidden, so it is said. It is keyed on the conversation, so Reopen
                       brings the field back with it (`scratchKey`). */}

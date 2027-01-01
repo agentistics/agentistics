@@ -96,6 +96,19 @@ export interface IncomingSession { id: string; sessionId: string; seq: number; s
 /** A folder already on this computer that nothing opens until the person says they read `review`. Kept on the disk: a restart does not forget it. */
 export interface BroughtFolder { folder: string; sessionId: string; at: string; repo?: string; review: string[]; more: number; warn: string[]; /** Cut off while being written: there is nothing to confirm, only to delete. */ arriving?: true }
 export interface Incoming { machineId: string; handoffs: IncomingSession[]; folders?: BroughtFolder[]; /** The Cloud's list could not be read, in the local app's words. */ problem?: string }
+/** A session of this computer on its way to the Cloud. `excluded`: what stays here, by name. */
+export interface SendFacts { repo: string; branch: string; commits: number; size: number; excluded: string[]; moreExcluded: number; conversationSecrets: number }
+export interface SendJob {
+  sessionId: string; id: string; /** Only on this computer. */ link?: string; facts: SendFacts
+  state: 'waiting' | 'holding' | 'packing' | 'sending' | 'done' | 'failed'; sentence?: string; stillOpen?: boolean
+}
+export interface SentSession { cloudId: string; rowId: string; at: string; stillOpen?: boolean }
+/** `sent` is by conversation. */
+export interface Sends { jobs: SendJob[]; sent: Record<string, SentSession> }
+export const isSending = (j: SendJob | null | undefined): boolean => !!j && j.state !== 'done' && j.state !== 'failed'
+/** What the Cloud takes from a computer (`x-agentistics-constants.import.harnesses`). */
+// @harness-adapters-only: the Cloud's own contract, not the registry; a new harness stays out until the Cloud takes it.
+export const SEND_HARNESSES: readonly string[] = ['claude']
 export const isMoving = (h: IncomingSession): boolean => h.job?.state === 'waiting' || h.job?.state === 'running'
 export interface CloudData {
   nuvem: CloudNuvem | null
@@ -223,10 +236,15 @@ export interface CloudRunnerClient {
   reviewed(folder: string): Promise<CloudResult>
   /** Deletes a folder whose bring was cut off. */
   clear(folder: string): Promise<CloudResult>
-  /** RN.9: `POST /v1/runner/checkpoints/key` (design §4.2); not served yet, so the answer is `not_available`. */
-  sendToCloud(sessionId: string, keyId: string | null): Promise<CloudResult>
+  /** What of a session of THIS computer would go to the Cloud and what would stay. Nothing leaves for it. */
+  checkSend(sessionId: string): Promise<CloudResult<SendFacts>>
+  /** Opens the Cloud's page, where the person accepts and picks the key; nothing of the session goes before that. */
+  sendToCloud(sessionId: string): Promise<CloudResult<{ link: string }>>
+  /** What is being sent from this computer, and what went. */
+  sends(): Promise<CloudResult<Sends>>
 }
 
+const EXPORTS = '/api/cloud/exports'
 const ERRORS = ['paused', 'no_plan', 'payment_pending', 'invalid', 'wrong_state', 'stepup_required', ...HANDOFF_ERRORS] as const
 
 export function httpCloudRunner(fetcher: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> = (i, o) => fetch(i, o), base = CLOUD_PROXY): CloudRunnerClient {
@@ -245,9 +263,9 @@ export function httpCloudRunner(fetcher: (input: RequestInfo | URL, init?: Reque
     } catch { return { ok: false, error: 'failed' } }
   }
   /** The local app's own routes for this computer: `{ok:false, sentence}` is already in the person's words. */
-  const here = async <T,>(method: string, path: string, body?: unknown): Promise<CloudResult<T>> => {
+  const here = async <T,>(method: string, path: string, body?: unknown, root = '/api/cloud/handoffs'): Promise<CloudResult<T>> => {
     try {
-      const res = await fetcher(`/api/cloud/handoffs${path}`, {
+      const res = await fetcher(`${root}${path}`, {
         method,
         headers: { 'X-Agentistics-Request': '1', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -341,6 +359,11 @@ export function httpCloudRunner(fetcher: (input: RequestInfo | URL, init?: Reque
       const r = await here('POST', '/clear', { folder })
       return r.ok ? { ok: true, value: undefined } : r
     },
-    sendToCloud: () => none<undefined>(),
+    async checkSend(sessionId) {
+      const r = await here<{ facts: SendFacts }>('POST', '/check', { sessionId }, EXPORTS)
+      return r.ok ? { ok: true, value: r.value.facts } : r
+    },
+    sendToCloud: sessionId => here<{ link: string }>('POST', '', { sessionId }, EXPORTS),
+    sends: () => here<Sends>('GET', '', undefined, EXPORTS),
   }
 }

@@ -99,6 +99,8 @@ export interface Preferences {
     brought?: Record<string, { seq: number; handoffId: string; at: string }>
     /** The folders those sessions arrived in, by real path, with what the person must read before one is opened. Only cloud/handoff writes it. */
     broughtFolders?: Record<string, import('./cloud/handoff/rules').BroughtFolder>
+    /** The sessions sent from this computer to the Cloud, by conversation. Only cloud/export writes it. */
+    sent?: Record<string, import('./cloud/export/rules').SentRecord>
   }
   /** Additional filesystem roots offered by the session/project discovery wizard. */
   scanRoots?: string[]
