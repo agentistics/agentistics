@@ -64,7 +64,7 @@ function actSentence(r: PlaceAct<unknown>, lang: Lang): string | null {
 }
 const providerLabel = (p: string) => MODEL_PROVIDER_LABEL[p as ModelProvider] ?? p
 /** Whose model key this is — asked wherever a `model-api` value is written. */
-function ProviderField({ lang, value, onChange }: { lang: Lang; value: ModelProvider | ''; onChange: (p: ModelProvider) => void }) {
+export function ProviderField({ lang, value, onChange }: { lang: Lang; value: ModelProvider | ''; onChange: (p: ModelProvider) => void }) {
   return (
     <div style={{ marginBottom: 14 }} data-vault-provider>
       <Field label={pt_('f_provider', lang)}>
@@ -75,7 +75,7 @@ function ProviderField({ lang, value, onChange }: { lang: Lang; value: ModelProv
   )
 }
 // A link click, not `window.open`: the delivery guard's inventory reads any `open(...)` call as a raw writer.
-const openCloud = (url: string | null) => {
+export const openCloud = (url: string | null) => {
   if (!url) return
   const a = document.createElement('a')
   a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer'

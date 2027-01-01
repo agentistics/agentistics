@@ -17,7 +17,7 @@ import { CenteredLoader } from '../components/CenteredLoader'
 import { overlayPadding } from '../lib/mobileOverlay'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom'
-import { CheckSquare, ChevronDown, ChevronUp, Copy, Eye, EyeOff, FileUp, FolderInput, FolderPlus, History, Info, KeyRound, Pencil, Plus, Replace, RotateCcw, Search, ShieldCheck, Trash2, X } from 'lucide-react'
+import { CheckSquare, ChevronDown, ChevronUp, CloudUpload, Copy, Eye, EyeOff, FileUp, FolderInput, FolderPlus, History, Info, KeyRound, Pencil, Plus, Replace, RotateCcw, Search, ShieldCheck, Trash2, X } from 'lucide-react'
 import { VaultGlyph as VaultIcon } from '../components/vault/VaultGlyph'
 import { Checkbox, ConfirmModal, DialogActions, FieldInput, Select, dialogButtonStyle } from './settings/primitives'
 import { Field, TabStrip, inputStyle } from '../components/sessions/formBits'
@@ -57,6 +57,9 @@ import { AreaHead, InfoBlocks, LearnMore, Pill, Rows, Sheet, TextButton, TextFie
 import { useEscapeOwner } from '../lib/overlayStack'
 import { LockedPlaces, NewRemoteButton, OrgGroupsLink, PlaceFilterField, RemoteRows, RotateNotice, useVaultPlaces, type VaultPlaces } from './vault/VaultPlaces'
 import { filterRemote, remoteRowsShown, type PlaceFilter } from '../lib/vaultPlaces'
+import { CopyToCloud } from '../components/vault/CopyToCloud'
+import { copyAvailable } from '../lib/vaultCloudCopy'
+import { cloudLaunched } from '../lib/cloudLaunch'
 
 type Lang = 'en' | 'pt'
 type State = { kind: 'loading' } | { kind: 'locked' } | { kind: 'code'; error: string | null } | { kind: 'ready' } | { kind: 'failed' }
@@ -262,6 +265,14 @@ export function SecretsArea({ lang, isMobile, personal, pending, onFlash, places
   const [confirmBatch, setConfirmBatch] = useState(false)
   const [batchBusy, setBatchBusy] = useState(false)
   const [place, setPlace] = useState<PlaceFilter>('all')
+  // Asked only once the Cloud is launched; whether the workspace is the person's OWN is the Cloud's to say, on the copy.
+  const [copyCloud, setCopyCloud] = useState(false)
+  useEffect(() => {
+    if (!cloudLaunched()) return
+    let on = true
+    void copyAvailable().then(r => { if (on && r.ok) setCopyCloud(r.available) })
+    return () => { on = false }
+  }, [])
   // A remote place hides the personal rows (and their personal-only controls); 'personal' hides the remote ones.
   const remotePlace = places && (place === 'ws' || place === 'org') ? place : null
   const showPersonal = !remotePlace
@@ -389,7 +400,7 @@ export function SecretsArea({ lang, isMobile, personal, pending, onFlash, places
             {showPersonal && rows.map(m => (
               <SecretRow key={m.id} m={m} lang={lang} isMobile={isMobile} group={groupName(m.groupId)} groups={groups}
                 gated={gated} onChanged={upsert} onRemoved={id => setItems(cur => cur.filter(x => x.id !== id))} onFlash={onFlash}
-                selecting={sel.on && !m.deletedAt} checked={sel.ids.has(m.id)} onTick={() => setSel(cur => toggleRow(cur, m.id))}
+                copyCloud={copyCloud} selecting={sel.on && !m.deletedAt} checked={sel.ids.has(m.id)} onTick={() => setSel(cur => toggleRow(cur, m.id))}
                 onEdit={replace => setDialog({ item: m, replace })} onVersions={() => setVersionsOf(m)} onMove={() => setMoving([m])} />
             ))}
             {showPersonal && paging.end >= shown.length && sysShown.map((i, n) => <SystemSecretRow key={`${i.file}-${n}`} item={i} lang={lang} isMobile={isMobile} onDetails={() => setSysDetails(i)} />)}
@@ -623,7 +634,7 @@ export function QuickVaultBody({ lang, isMobile, onNavigate, onAsking }: { lang:
 /** The field a row's own eye and copy act on: the password or the value (a login's user name is the other one). */
 const primaryField = (m: PersonalMeta): string => (m.fields.includes('password') ? 'password' : m.fields.includes('value') ? 'value' : m.fields[0] ?? 'value')
 
-function SecretRow({ m, lang, isMobile, group, groups, gated, onChanged, onRemoved, onFlash, onEdit, onVersions, onMove, compact = false, selecting = false, checked = false, onTick }: {
+function SecretRow({ m, lang, isMobile, group, groups, gated, onChanged, onRemoved, onFlash, onEdit, onVersions, onMove, compact = false, selecting = false, checked = false, onTick, copyCloud = false }: {
   m: PersonalMeta; lang: Lang; isMobile: boolean; group: string; groups: PersonalGroup[]; gated: Gated
   onChanged: (m: PersonalMeta) => void; onRemoved: (id: string) => void; onFlash: (s: string) => void
   /** Open the dialog; `replace` = the "Substituir valor" entry of a use-only secret (value fields only). */
@@ -632,6 +643,8 @@ function SecretRow({ m, lang, isMobile, group, groups, gated, onChanged, onRemov
   compact?: boolean
   /** The list's select mode: a checkbox leads the row and the row's own actions step aside. */
   selecting?: boolean; checked?: boolean; onTick?: () => void
+  /** This computer is paired with an account: the row offers "Copy to my workspace". */
+  copyCloud?: boolean
 }) {
   const t = (k: PKey, v?: Record<string, string | number>) => pt_(k, lang, v)
   const types = useVaultTypes()
@@ -640,6 +653,7 @@ function SecretRow({ m, lang, isMobile, group, groups, gated, onChanged, onRemov
   const [open, setOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [purgeAsk, setPurgeAsk] = useState(false)
+  const [copying, setCopying] = useState(false)
   const timers = useRef<ReturnType<typeof setTimeout>[]>([])
   useEffect(() => () => { timers.current.forEach(clearTimeout); setShown({}) }, [])
   const hideLater = (field: string) => { timers.current.push(setTimeout(() => setShown(s => { const n = { ...s }; delete n[field]; return n }), REVEAL_HIDE_MS)) }
@@ -690,6 +704,7 @@ function SecretRow({ m, lang, isMobile, group, groups, gated, onChanged, onRemov
       { id: 'edit', label: t('edit'), icon: <Pencil size={14} />, onSelect: () => onEdit(false) },
       ...(sealed ? [{ id: 'replace', label: t('replaceValue'), icon: <Replace size={14} />, onSelect: () => onEdit(true) }] : []),
       ...(compact ? [] : [
+        ...(copyCloud ? [{ id: 'copy-cloud', label: t('copyCloud'), icon: <CloudUpload size={14} />, onSelect: () => setCopying(true) }] : []),
         { id: 'versions', label: t('versions'), icon: <History size={14} />, onSelect: onVersions },
         ...(groups.length > 0 ? [{ id: 'move', label: t('moveTo'), icon: <FolderInput size={14} />, onSelect: onMove }] : []),
         { id: 'trash', label: t('delete'), icon: <Trash2 size={14} />, onSelect: () => { void act('trash') } },
@@ -739,6 +754,8 @@ function SecretRow({ m, lang, isMobile, group, groups, gated, onChanged, onRemov
       </VaultRow>
       <ConfirmModal open={purgeAsk} title={t('purge')} message={t('purgeConfirm', { name: m.name })} confirmLabel={t('purge')} cancelLabel={t('cancel')}
         onCancel={() => setPurgeAsk(false)} onConfirm={() => { setPurgeAsk(false); void act('purge') }} />
+      {copying && <CopyToCloud m={m} lang={lang} isMobile={isMobile} onClose={() => setCopying(false)}
+        send={run => gated(run, { action: 'personal-reveal', target: `${m.id}:${m.kind === 'login' || m.kind === 'password' ? 'password' : 'value'}` })} />}
     </>
   )
 }
