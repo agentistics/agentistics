@@ -62,6 +62,9 @@ export function TakeoutDialog({ lang, sessions, machines, result, onClose, onTak
         ))}
         {blocked && <p style={{ margin: 0, fontSize: 13 }}>{crt('nothingToTake', lang)}</p>}
         {!blocked && <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.55 }}>{crt('takeIntro', lang)}</p>}
+        {take.filter(x => x.redoPending).map(x => (
+          <Note key={x.id} tone="warn" icon={<AlertTriangle size={15} />}>{crt('takeNoRedo', lang, { name: sessionName(x) })}</Note>
+        ))}
         {machines.length === 0 && <Note tone="warn" icon={<AlertTriangle size={15} />}>{crt('noMachines', lang)}</Note>}
         <div role="radiogroup" aria-label={crt('computer', lang)} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           {machines.map(m => {

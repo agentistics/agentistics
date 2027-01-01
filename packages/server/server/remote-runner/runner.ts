@@ -106,7 +106,7 @@ export interface RunnerPorts {
   /** `lost`: the background processes that will not survive this checkpoint (kept with it, so a resume can list them). */
   checkpoint(seq: number, lost?: readonly string[]): Promise<TakeResult>
   /** `final`: the suspension's own commit, the only one that releases the lease on the hub. */
-  committed(r: TakeResult, o?: { final?: boolean; mode?: string }): Promise<void>
+  committed(r: TakeResult, o?: { final?: boolean; mode?: string; /** The lost request was typed and `open-turn` has not said so yet. */ resent?: boolean }): Promise<void>
   /** Stops what the harness is doing (Escape), without ending the session. */
   interrupt?(sessionId: string): Promise<boolean>
   /** Types `text` as the person's next request. Called at most once per run (the lost turn, redone). */
@@ -172,7 +172,7 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
     return { kind: 'refused', reason: e.code }
   } finally { clearInterval(beating) }
   if (gone) return { kind: 'lease_over' }
-  // Told to stop during the restore: nothing was done yet, and a commit now would erase the lost request the next run can still redo.
+  // Told to stop during the restore: nothing was done yet, so there is nothing to keep.
   if (!p.alive()) return { kind: 'stopped' }
   let seq = ws.nextSeq
   /** The last checkpoint the hub holds: `open-turn` names it. */
@@ -183,24 +183,24 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
   const tunnel = await p.startTunnel()
   let exit: RunnerExit | null = null
   try {
-    // The request of a turn the previous execution lost, redone once (the hub gives `redo: true` to one execution only). Only the turn
-    // that followed the last committed checkpoint: anything else is already in the conversation, or is not this one's to redo.
-    const claim = async (): Promise<string | null> => {
-      // A run that is leaving does not take the one redo.
+    // The request of a turn the previous execution lost. Reading it does not use it up: the hub keeps it until this execution says it
+    // TYPED it (`open-turn`, or `resent` on a commit). Only the turn that followed the last committed checkpoint.
+    const claim = async (): Promise<{ text: string; afterSeq: number } | null> => {
+      // A run that is leaving types nothing.
       if (!p.openTurn || suspendAsked || !p.alive()) return null
       try {
         const o = await p.openTurn.get()
-        return o?.redo === true && o.prompt && o.afterSeq === committedSeq ? o.prompt : null
+        return o?.redo === true && o.prompt && o.afterSeq === committedSeq ? { text: o.prompt, afterSeq: o.afterSeq } : null
       } catch (e) { p.log(`open-turn could not be read: ${(e as Error).message}`); return null }
     }
-    let redo: string | null = null
+    let redo: { text: string; afterSeq: number } | null = null
     let sessionId: string | null = null
     if (cfg.resume) {
       if (!ws.resumeRef) return { kind: 'refused', reason: 'nothing_to_resume' }
       const r = await p.resumeSession(ws.resumeRef, mode)
       if (!r.ok) return { kind: 'refused', reason: 'resume_failed' }
       sessionId = r.sessionId ?? null
-      // Claimed only now: a conversation that did not reopen leaves the one redo for the next execution.
+      // Read only once the conversation reopened: this is where it can be typed.
       redo = await claim()
     } else {
       redo = await claim()
@@ -212,21 +212,28 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
         sessionId = r.sessionId ?? null
       }
     }
-    // Told to stop while the conversation was being reopened: no commit, for the same reason as above.
+    // Told to stop while the conversation was being reopened: nothing to keep yet.
     if (!p.alive()) return { kind: 'stopped' }
     // The history never ends or holds up a run: whatever it throws is a log line.
     // `by`: the stop's deadline. Without one the report is dropped at the stop signal: the stop path sends the same turns itself.
     const history = async (by?: number) => {
       const withinMs = by === undefined ? undefined : by - p.now()
       if (withinMs !== undefined && withinMs <= 0) { p.log('history not sent: no time left before the checkpoint'); return }
-      const cut = by === undefined && !p.signalled?.() ? p.untilSignal?.() : undefined
+      // Told to stop already: the stop's own path sends these turns, inside its deadline.
+      if (by === undefined && p.signalled?.()) return
+      const cut = by === undefined ? p.untilSignal?.() : undefined
       try { await p.history({ ...(withinMs === undefined ? {} : { withinMs }), ...(cut ? { cut } : {}) }) } catch (e) { p.log(`history not sent: ${(e as Error).message}`) }
     }
     const stopBy = (): number => (toldAt ?? p.now()) + STOP_COMMIT_BY_MS
     // A resume squares the restored conversation with the hub's history BEFORE anything new is said (history.ts).
     if (cfg.resume) { await p.fleet(); await history() }
     // Sent from the main loop, so heartbeats, a suspension and SIGTERM keep being served while the harness gets ready.
-    let resend = redo && sessionId && p.sendPrompt ? { text: redo, until: p.now() + READY_WAIT_MS } : null
+    // While it is not typed, NOTHING is committed (RN.9-REENVIO): a commit would leave the `afterSeq` the typing confirms behind.
+    let resend = redo && sessionId && p.sendPrompt ? { ...redo, until: p.now() + READY_WAIT_MS } : null
+    /** Typed, and the hub not told yet: every commit says `resent` meanwhile. `refused`: this `open-turn` cannot pass any more. */
+    let unconfirmed: { body: OpenTurnPut; refused: boolean } | null = null
+    /** The next new request in the transcript is the one just typed: it is told already. */
+    let adopt = false
 
     const detector = createIdleDetector(cfg.idle)
     const turns = createTurnWatcher()
@@ -242,7 +249,8 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
     const nap = (ms: number): Promise<void> => p.untilSignal && !p.signalled?.() ? Promise.race([p.sleep(ms), p.untilSignal()]) : p.sleep(ms)
     // The hub stops this container BEFORE it answers a final commit: once told to stop, the answer is not waited for.
     const confirm = async (r: TakeResult, final: boolean): Promise<void> => {
-      const sent = p.committed(r, { ...(final ? { final: true } : {}), mode })
+      const resent = unconfirmed !== null
+      const sent = p.committed(r, { ...(final ? { final: true } : {}), mode, ...(resent ? { resent: true } : {}) }).then(() => { if (resent) unconfirmed = null })
       if (!final || !p.untilSignal) return sent
       if (await Promise.race([sent.then(() => 'answered'), p.untilSignal().then(() => 'stop')]) === 'answered') return
       if (await withDeadline(sent, cfg.ackAfterStopMs ?? ACK_AFTER_STOP_MS) === LATE) {
@@ -257,6 +265,10 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
           await confirm(r, final)
           committedSeq = r.seq
           openUncommitted = false
+          if (adopt) {
+            const t = await p.turnPrompt?.().catch(() => null)
+            if (t && t.id !== toldPrompt) { toldPrompt = t.id; adopt = false }
+          }
           return r
         } catch (e) {
           const wait = e instanceof CloudError && e.code === 'too_many_pending_uploads' ? PENDING_WAITS_MS[n] : undefined
@@ -299,11 +311,12 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
     const tellTurn = async (at: number) => {
       const t = await p.turnPrompt!()
       if (!t || t.id === toldPrompt) { retry = null; return }
+      if (adopt) { adopt = false; toldPrompt = t.id; retry = null; return }
       const attempt = retry?.id === t.id ? retry.n + 1 : 1
       // A request queued behind one that is not committed: redoing it alone would redo half, so the person is told to send it again.
       const body: OpenTurnPut = { afterSeq: committedSeq, at: new Date(toldThisTurn ? at : turnStartedAt).toISOString(), prompt: openUncommitted ? null : t.prompt, mode }
       const done = () => { toldPrompt = t.id; toldThisTurn = true; openUncommitted = true; retry = null }
-      try { await p.openTurn!.put(body); done() } catch (e) {
+      try { await p.openTurn!.put(body); unconfirmed = null; done() } catch (e) {
         p.log(`open-turn failed: ${(e as Error).message}`)
         if (e instanceof CloudError && e.outOfOrder) {
           // A later checkpoint landed during the call. Read what the hub holds and try that number once — no loop.
@@ -318,6 +331,15 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
           done()
         } else if (e instanceof LeaseEndedError || (e instanceof CloudError && permanent(e)) || attempt >= OPEN_TURN_ATTEMPTS) done()
         else retry = { id: t.id, n: attempt }
+      }
+    }
+
+    // Told right after the typing, without waiting for a model call. Failing, it is sent again on each tick.
+    const confirmResend = async () => {
+      const u = unconfirmed!
+      try { await p.openTurn!.put(u.body); unconfirmed = null } catch (e) {
+        p.log(`open-turn failed: ${(e as Error).message}`)
+        if (e instanceof CloudError && (e.outOfOrder || permanent(e))) u.refused = true
       }
     }
 
@@ -351,6 +373,12 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
       }
     }
 
+    /** After the history of a stop: a turn may have started meanwhile, and a checkpoint of it would not pair. */
+    const stillAtPrompt = async (by: number): Promise<boolean> => {
+      const v = await withDeadline(p.fleet(), Math.max(1_000, by - p.now()))
+      return v === LATE || !v || v.state === 'exited' || AT_PROMPT.has(v.state)
+    }
+
     while (p.alive()) {
       await nap(tick)
       // Told to stop during the sleep: nothing else of the tick runs, the stop's own checkpoint is the one.
@@ -365,6 +393,7 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
       }
       if (suspendAsked) {
         // Two-phase suspension (RN.4c §4): the hub keeps the lease until THIS commit says `final`. A failure is retried on the next tick.
+        // A request not typed yet is never typed now (this branch returns or continues), and the hub keeps it for the next execution.
         try {
           const by = stopBy()
           if (!await settled(by)) {
@@ -373,6 +402,11 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
           }
           await history(by)
           finalTries++
+          if (!await stillAtPrompt(by)) {
+            if (finalTries < (cfg.finalAttempts ?? 8)) continue
+            p.log('the turn did not stop: leaving without a checkpoint, the last committed one stands')
+            return { kind: 'suspend_failed', reason: 'turn_not_stopped' }
+          }
           const r = await commit(seq, lastChildren, true)
           return { kind: 'suspended', reason: 'owner', seq: r.seq, lost: [...lastChildren] }
         } catch (e) {
@@ -402,16 +436,25 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
       // A request comes with a model call (a repaint is not a turn) and is in the transcript by then. Looked at on EVERY new call while
       // working, not only at the turn's start: a queued request begins with no `waiting` between the two.
       if (state !== 'working' && state !== 'waiting-approval') { checkedModel = model; retry = null }
-      else if (state === 'working' && p.openTurn && p.turnPrompt && (retry || !p.lastModelCallAt || (model !== null && model !== checkedModel))) {
+      // Before the typing, an `open-turn` would be read by the hub as the lost request typed.
+      else if (!resend && state === 'working' && p.openTurn && p.turnPrompt && (retry || !p.lastModelCallAt || (model !== null && model !== checkedModel))) {
         checkedModel = model
         await tellTurn(at)
       }
+      if (unconfirmed && !unconfirmed.refused) await confirmResend()
       if (resend) {
         if (view && AT_PROMPT.has(view.state)) {
           // Checked right before typing: an execution told to stop does not start a turn.
           if (!p.alive()) break
-          if (!await p.sendPrompt!(view.sessionId, resend.text)) p.log('the lost request could not be sent again')
+          const { text, afterSeq } = resend
           resend = null
+          if (!await p.sendPrompt!(view.sessionId, text)) p.log('the lost request could not be sent again')
+          else {
+            unconfirmed = { body: { afterSeq, at: new Date(p.now()).toISOString(), prompt: text, mode }, refused: false }
+            openUncommitted = true
+            adopt = true
+            await confirmResend()
+          }
         } else if (at >= resend.until) {
           p.log('the harness was never ready: the lost request was not sent again')
           resend = null
@@ -419,9 +462,11 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
       }
       // A turn ended: checkpoint now. A failed one is logged and the run goes on (the next turn tries again). A turn end counts only
       // if the model was called since the last one: a byte written to the pty is not a turn, and must not buy an upload.
+      // (Never while the request waits to be typed: the first `waiting` types it, and a turn end takes two.)
       if (turns.observe(state) && (!p.lastModelCallAt || (model !== null && model !== modelAtLastTurn))) {
         modelAtLastTurn = model
         await history()
+        if (p.signalled?.()) break
         if (!turnEndOff) try { await commit(seq, lastChildren); seq++; turnEnd413 = 0; idleTries = 0 } catch (e) {
           if (over(e)) return { kind: 'lease_over' }
           p.log(`checkpoint at turn end failed: ${(e as Error).message}`)
@@ -440,8 +485,9 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
         children: m.children, ...(m.active ? { active: m.active } : {}), lastOutsideEventAt: lastEventAt, viewerConnected: viewerNow,
       }
       const v: IdleVerdict = detector.observe(sample)
-      if (v.idle) {
+      if (v.idle && !resend) {
         await history()
+        if (p.signalled?.()) break
         try {
           await commit(seq, v.lost, true)
           exit = { kind: 'suspended', reason: v.reason, seq, lost: v.lost }
@@ -464,11 +510,10 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
     if (exit) return exit
     // SIGTERM/SIGINT: take what was done since the last turn with us, then go. A failure is logged; the signal is not argued with.
     if (p.signalled?.()) {
-      // The lost request was claimed and never typed: committing would erase it unsent. Without a commit the hub says to send it again.
-      if (resend) { p.log('told to stop before the lost request was sent again: no checkpoint'); return { kind: 'stopped' } }
       const by = stopBy()
       if (!await settled(by)) { p.log('the turn did not stop: leaving without a checkpoint, the last committed one stands'); return { kind: 'stopped' } }
       await history(by)
+      if (!await stillAtPrompt(by) && !await settled(by)) { p.log('the turn did not stop: leaving without a checkpoint, the last committed one stands'); return { kind: 'stopped' } }
       try { await commit(seq, lastChildren); return { kind: 'stopped', seq } } catch (e) { if (over(e)) return { kind: 'lease_over' }; p.log(`checkpoint on stop failed: ${(e as Error).message}`) }
     }
     return { kind: 'stopped' }

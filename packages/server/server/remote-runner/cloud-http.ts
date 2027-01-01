@@ -32,6 +32,8 @@ interface Base { hubUrl: string; workspaceId: string; executionId: string; sessi
 /** A 401 this soon after the identity was issued is the hub not knowing it yet, not a credential that is gone. */
 export const FRESH_IDENTITY_MS = 60_000
 /** The waits before the same request is sent again, with the same token: never a renewal, never a new pairing. */
+/** The waits before a `committed` with `resent` that answered 500 is sent again. */
+export const RESENT_500_WAITS_MS = [1_000, 2_000]
 export const UNAUTHORIZED_WAITS_MS = [1_000, 2_000, 4_000, 8_000, 16_000]
 const freshIdentity = (b: Base): boolean => {
   const at = b.session.issuedAt?.()
@@ -164,8 +166,18 @@ export function cloudTransport(b: Base) {
       return { seq, stream }
     },
     /** `final: true` is the suspension's own commit: only it releases the lease (RN.4c §4). A plain one never does. */
-    async committed(t: TakeResult, o: { final?: boolean; mode?: string } = {}): Promise<void> {
-      const r = await call(b, 'POST', `${root}/${t.seq}/committed`, { json: { sha256: t.sha256, size: t.size, checkpointId: t.checkpointId, lost: t.lost, ...(o.final ? { final: true } : {}), ...(o.mode ? { mode: o.mode } : {}) } })
+    async committed(t: TakeResult, o: { final?: boolean; mode?: string; resent?: boolean } = {}): Promise<void> {
+      const send = (resent: boolean) => call(b, 'POST', `${root}/${t.seq}/committed`, { json: { sha256: t.sha256, size: t.size, checkpointId: t.checkpointId, lost: t.lost, ...(o.final ? { final: true } : {}), ...(o.mode ? { mode: o.mode } : {}), ...(resent ? { resent: true } : {}) } })
+      let r = await send(!!o.resent)
+      if (o.resent) {
+        // (RN.9-REENVIO) A 500 here may leave the request confirmed or not: sent again. A hub from before `resent` has a closed body.
+        for (const ms of RESENT_500_WAITS_MS) {
+          if (r.status !== 500) break
+          await (b.sleep ?? (n => new Promise<void>(res => setTimeout(res, n))))(ms)
+          r = await send(true)
+        }
+        if (r.status === 400) r = await send(false)
+      }
       if (r.status !== 200 && r.status !== 204) throw await refused(r, 'checkpoint.committed')
     },
   }

@@ -238,11 +238,11 @@ describe('what the stop must not lose', () => {
     expect(await runRemote(cfg, f.p)).toEqual({ kind: 'stopped' })
     expect(only(f.ev, /^(claim|send|ckpt)/)).toEqual([])
   })
-  test('a stop with the request claimed and not typed commits nothing', async () => {
-    // The harness is ready only after the signal: the stop could checkpoint, and must not.
+  test('a stop with the request claimed and not typed checkpoints, and types nothing', async () => {
+    // The harness is ready only after the signal. The hub keeps the request whatever is committed (RN.9-REENVIO).
     const f = lost(fake({ state: t => (t < 12 * S ? 'working' : 'waiting'), stopAt: 12 * S, stamp: t => t }))
-    expect(await runRemote(cfg, f.p)).toEqual({ kind: 'stopped' })
-    expect(only(f.ev, /^(claim|send|ckpt)/)).toEqual(['claim'])
+    expect(await runRemote(cfg, f.p)).toEqual({ kind: 'stopped', seq: 3 })
+    expect(only(f.ev, /^(claim|send)/)).toEqual(['claim'])
   })
   test('`suspending` before the restore leaves the redo unclaimed', async () => {
     const f = lost(fake({ suspendingAt: 0 }))

@@ -85,6 +85,10 @@ export interface CloudSession {
   handoff?: { machineId: string; seq: number; expiresAt: string }
   /** Already brought to a computer: running it here again makes two versions. */
   takenTo?: { machineId: string; at: string; seq: number }
+  /** RN.9: a suspended session whose last request the next resume types again. */
+  redoPending?: boolean
+  /** RN.9: what became of the request of a lost turn; `redone: false` = nobody will type it. Absent while it waits. */
+  discarded?: { redone: boolean }
 }
 
 /** What the local app is doing with a session offered to this computer. */

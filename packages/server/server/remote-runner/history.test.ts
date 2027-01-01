@@ -298,6 +298,10 @@ describe('the runner’s wiring', () => {
     const src = await Bun.file(new URL('./main.ts', import.meta.url)).text()
     const ports = src.slice(src.indexOf('const ports: RunnerPorts = {'), src.indexOf('const cfg: RunnerConfig'))
     expect(ports).toContain('...history.ports,')
+    // The commit port hands EVERY option on (`mode`, `final`, `resent`), and the transport is told about the stop.
+    expect(ports).toContain('transport.committed(r, o),')
+    expect(src).toMatch(/cloudTransport\(\{[^}]*\bstop \}\)/)
+    expect(src).toMatch(/cloudKms\(\{[^}]*\bstop \}\)/)
     expect(ports).not.toMatch(/\bhistory\s*(:\s*(async\s*)?\(|\()\s*\)/)
     expect(ports).toContain('history.restore(r.history)')
     expect(ports).toContain('history: history.cursor()')
