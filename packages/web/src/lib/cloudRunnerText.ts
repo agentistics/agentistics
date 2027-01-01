@@ -68,8 +68,8 @@ export const CLOUD_RUNNER_TEXT = {
   needTarget: { en: 'Say which process or MCP receives the generic key.', pt: 'Diga qual processo ou MCP recebe a chave genérica.' },
   grantAndRun: { en: 'Grant and run', pt: 'Conceder e rodar' },
   badRepo: {
-    en: 'This repository name cannot be sent: only ASCII characters, with no spaces (a non-ASCII domain goes as punycode). Choose another repository.',
-    pt: 'Este nome de repositório não pode ser enviado: só caracteres ASCII, sem espaço (domínio não-ASCII vai em punycode). Escolha outro repositório.',
+    en: 'This repository cannot be sent: the Cloud takes it only as owner/name, like acme/app. Choose another repository.',
+    pt: 'Este repositório não pode ser enviado: a Nuvem só o aceita como dono/nome, como acme/app. Escolha outro repositório.',
   },
   badBranch: {
     en: 'This branch name cannot be sent: it has spaces or invisible, control or text-direction characters. Choose another branch.',

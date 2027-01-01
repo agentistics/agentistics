@@ -17,17 +17,13 @@ test('a branch takes accents, "/" and "-", and nothing unseen', () => {
   refused('branch', '')
 })
 
-test('a repository and a model are printable ASCII with no space', () => {
-  for (const f of ['repo', 'model'] as const) {
-    for (const v of ['acme/app', 'xn--bcher-kva.example/acme/app', 'claude-sonnet-5']) kept(f, v)
-    for (const c of [...UNSEEN, 'é', 'а' /* Cyrillic */]) refused(f, `ac${c}me/app`)
-  }
-  refused('repo', 'x'.repeat(513))
+test('a model is printable ASCII with no space', () => {
+  for (const v of ['acme/app', 'claude-sonnet-5']) kept('model', v)
+  for (const c of [...UNSEEN, 'é', 'а' /* Cyrillic */]) refused('model', `ac${c}me/app`)
 })
 
-test('a non-ASCII host of a repository URL goes as punycode; a hidden character in it is refused, never dropped', () => {
-  expect(cleanCloudFields({ ...none, repo: 'https://bücher.example/acme/app' })).toEqual({ ok: true, value: { ...none, repo: 'https://xn--bcher-kva.example/acme/app' } })
-  expect(cleanCloudFields({ ...none, repo: 'git@bücher.example:acme/app.git' })).toEqual({ ok: true, value: { ...none, repo: 'git@xn--bcher-kva.example:acme/app.git' } })
-  refused('repo', `https://büch${String.fromCharCode(0x200b)}er.example/acme/app`)
-  refused('repo', 'https://bücher.example/acme/ação')
+test('a repository is owner/name and nothing else', () => {
+  for (const v of ['acme/app', 'Acme-1/my.app_2', 'acme/.github']) kept('repo', v)
+  for (const c of [...UNSEEN, 'é', 'а' /* Cyrillic */]) refused('repo', `acme/a${c}pp`)
+  for (const v of ['acme', 'github.com/acme/app', 'https://github.com/acme/app', 'git@github.com:acme/app.git', 'acme/app.git', 'acme/app.Git', 'acme/..', '-acme/app', 'acme-/app', `${'a'.repeat(40)}/app`, `acme/${'n'.repeat(101)}`]) refused('repo', v)
 })

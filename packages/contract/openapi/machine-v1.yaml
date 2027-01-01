@@ -39,6 +39,7 @@
 # 1.35 (RN.6c, rn6c-copy-intent.md) adds "copy to my workspace": `POST /v1/machine/vault/copy-intents`, `PUT .../{intentId}/value` and `GET .../{intentId}`,
 # a key of the personal vault sealed by the computer for the Cloud's vault service and written only after the person confirms in the browser;
 # fixture `vault-copy`; `x-agentistics-constants.vaultCopy`.
+# 1.37 (RN.2) narrows the cloud form's `repo` of `POST /v1/machine/run-intents` to `owner/name` (`RunIntentRepo`), the only form the runner could ever clone.
 # Browser routes (sign-in, `/authorize`, the
 # pairing approval screen, the consent switches of another computer, removing a computer, API tokens, approving a recovery passkey) are the Cloud's
 # own product surface and are NOT part of this contract; the loopback redirect's SHAPE is (fixture
@@ -58,7 +59,7 @@
 openapi: 3.1.0
 info:
   title: Agentistics machine contract
-  version: 1.36.0
+  version: 1.37.0
   description: |
     Machine ↔ Agentistics Cloud. All paths are relative to the Cloud's public URL (the `cloudUrl`
     the machine was paired against). A DPoP proof's `htu` is that public URL plus the path, without
@@ -70,7 +71,7 @@ info:
   license:
     name: Same licence as the public agentistics repository
 x-agentistics-constants:
-  contractVersion: 1.36.0
+  contractVersion: 1.37.0
   # 1.35 (RN.6c): the copy of a personal key into the personal workspace. The value is sealed with the same HPKE suite as `vault`, to the
   # `publicKey` of the intent; the aad is the JSON array of `aadFields`, in that order, a missing provider being "". `confirmPath` is
   # opened in the browser as `{cloudUrl}{confirmPath}#i={intentId}`. `disclosure` is shown by the app BEFORE it asks, and by the page.
@@ -667,7 +668,7 @@ components:
             harness: { type: string, enum: [claude, gemini, copilot] }
             mode: { $ref: '#/components/schemas/RunIntentMode' }
             pc: { $ref: '#/components/schemas/RunIntentPc' }
-            repo: { $ref: '#/components/schemas/RunIntentText' }
+            repo: { $ref: '#/components/schemas/RunIntentRepo' }
             branch: { $ref: '#/components/schemas/RunIntentText' }
             model: { $ref: '#/components/schemas/RunIntentText' }
             grantIds: { type: array, maxItems: 32, items: { type: string, pattern: '^[A-Za-z0-9_-]{1,128}$' } }
@@ -675,13 +676,20 @@ components:
     RunIntentId: { type: string, pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$', description: "a random UUID v4 the machine makes; repeating one is 409 (live, used, expired or another person's)" }
     RunIntentMode: { type: string, enum: [plan, ask, accept-edits, bypass], description: absent = ask }
     RunIntentPc: { type: string, pattern: '^[A-Za-z0-9_-]+$', maxLength: 1024 }
+    RunIntentRepo:
+      type: string
+      pattern: '^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?/(?!\.{1,2}$)(?!.*\.[Gg][Ii][Tt]$)[A-Za-z0-9._-]{1,100}$'
+      description: |
+        (1.37) `owner/name`, github.com implied. `owner`: a GitHub user or organization name (letters, digits and hyphen, 1 to 39,
+        no hyphen first or last). `name`: `[A-Za-z0-9._-]`, 1 to 100, never `.` or `..`, never ending in `.git` (any case).
+        Any other form (a host, a URL, SSH, `.git`, one more slash, a space) is 400 `{error: invalid_body, field: repo}`.
     RunIntentText:
       type: string
       pattern: '^[^\x00-\x1f]+$'
       maxLength: 512
       description: |
-        The repository, branch and model of the Cloud form are what the person reads before confirming, so they must run as they read.
-        `repo` and `model`: printable ASCII with no space (U+0021 to U+007E); a non-ASCII host goes as punycode. `branch`: accents are
+        The branch and model of the Cloud form are what the person reads before confirming, so they must run as they read (`repo`:
+        `RunIntentRepo`). `model`: printable ASCII with no space (U+0021 to U+007E). `branch`: accents are
         kept, but no control, format (bidi, zero width), space or separator, default-ignorable or blank braille (U+2800) character.
         Anything else is 400 `{error: invalid_body, field}`, `field` being `repo`, `branch` or `model`.
     RunIntentCreated:
@@ -3868,7 +3876,7 @@ paths:
           description: The intent exists until `exp`.
           content: { application/json: { schema: { $ref: '#/components/schemas/RunIntentCreated' } } }
         '400':
-          description: '`invalid_json` (not a JSON object), or `invalid_body`: not one of the two closed forms, or a value outside its pattern; a `repo`, `branch` or `model` that does not meet `RunIntentText` also names it in `field`. Checked before the target: the Cloud form with a bad body is 400 even where no runner is served.'
+          description: '`invalid_json` (not a JSON object), or `invalid_body`: not one of the two closed forms, or a value outside its pattern; a `repo` that does not meet `RunIntentRepo`, or a `branch` or `model` that does not meet `RunIntentText`, also names it in `field`. Checked before the target: the Cloud form with a bad body is 400 even where no runner is served.'
           content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
         '401': { $ref: '#/components/responses/MachineUnauthorized' }
         '404':

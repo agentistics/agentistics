@@ -1,5 +1,5 @@
 {
-  "contract": "1.36.0",
+  "contract": "1.37.0",
   "kind": "machine-handoffs",
   "description": "Take to a machine: the list a machine reads, the envelope of the checkpoint it downloads (header only, the key id is the machine's envelopeFingerprint) and the body of `done`.",
   "response": {

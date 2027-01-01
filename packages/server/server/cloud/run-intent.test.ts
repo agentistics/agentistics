@@ -197,6 +197,25 @@ describe('the Cloud form (a Nuvem run that asks for Vault keys)', () => {
     }
   })
 
+  test('the repository is owner/name and nothing else (contract 1.37)', () => {
+    const made = makeCloudRunIntent('https://cloud.example', { harness: 'claude', repo: 'acme/app' })
+    for (const repo of ['a/b', 'Acme-1/my.app_2-x', `${'a'.repeat(39)}/${'n'.repeat(100)}`, 'acme/...', 'acme/.github', 'acme/git']) {
+      expect({ repo, ok: validCloudRunIntentBody({ ...made.body, repo }) }).toEqual({ repo, ok: true })
+    }
+    for (const repo of ['', 'acme', 'github.com/acme/app', 'https://github.com/acme/app', 'git@github.com:acme/app', 'acme/app.git', 'acme/app.GiT',
+      'acme/.', 'acme/..', '-acme/app', 'acme-/app', 'ac_me/app', `${'a'.repeat(40)}/app`, `acme/${'n'.repeat(101)}`, 'acme/app/', 'acme/a pp', 'acme/app\n']) {
+      expect({ repo, ok: validCloudRunIntentBody({ ...made.body, repo }) }).toEqual({ repo, ok: false })
+    }
+  })
+
+  test('a repository in another form is refused on its field, and nothing is asked of the Cloud', async () => {
+    const asked: string[] = []
+    const ask = async (m: { op: string }) => { asked.push(m.op); return { ok: true, connected: true, cloudUrl: 'https://cloud.example' } }
+    expect(await initiateCloudRunIntent({ harness: 'claude', repo: 'https://github.com/acme/app' }, { enabled: async () => true, ask: ask as never }))
+      .toEqual({ ok: false, code: 'invalid_body', field: 'repo' })
+    expect(asked).toEqual(['cloud-status'])
+  })
+
   test('nothing is sent while the switch is off or the computer unpaired; a 404 is the runner not served', async () => {
     const asked: string[] = []
     const ports = (on: boolean, connected: boolean, reply: Record<string, unknown>) => ({

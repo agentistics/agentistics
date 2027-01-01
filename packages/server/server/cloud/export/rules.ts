@@ -6,6 +6,7 @@
  */
 import { defaultSecretClass, isEnvPath, looksLikeSecret, SCAN_HEAD_BYTES } from '../../../../vault/src/checkpoint/exclude'
 import { normalizeGitRemote } from '@agentistics/core'
+import { RUN_INTENT_REPO } from '@agentistics/contract'
 
 export type ExportCode =
   | 'not_connected' | 'access_lost' | 'cooling' | 'busy' | 'unavailable' | 'refused' | 'unreachable' | 'canceled'
@@ -87,11 +88,10 @@ export const conversationFiles = (conversationId: string, subagents: readonly st
 
 // ── the repository ──
 
-const SLUG = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/
-/** `owner/name` when the address is GitHub's, else null. */
+/** `owner/name` when the address is GitHub's and the Cloud takes that name, else null. */
 export function githubSlug(url: string): string | null {
   const m = /^(?:www\.|ssh\.)?github\.com\/(.+)$/.exec(normalizeGitRemote(url))
-  return m && SLUG.test(m[1]!) && !/\/\.{1,2}$/.test(m[1]!) ? m[1]! : null
+  return m && RUN_INTENT_REPO.test(m[1]!) ? m[1]! : null
 }
 
 // ── secrets ──

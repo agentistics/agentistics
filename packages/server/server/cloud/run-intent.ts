@@ -1,6 +1,7 @@
 /** Local initiator. Only the encrypted body crosses the machine-authenticated Cloud door. */
 import { createCipheriv, randomBytes, randomUUID } from 'node:crypto'
 import { HARNESS_ORDER, type HarnessId } from '@agentistics/core'
+import { RUN_INTENT_REPO } from '@agentistics/contract'
 import { clampMode, MODE_LADDER, type LadderMode } from './tunnel/remote-open'
 import { normalizeCloudUrl } from './url'
 import { SAFE_URL } from './browser-url'
@@ -57,7 +58,7 @@ export function validCloudRunIntentBody(raw: unknown): raw is CloudRunIntentBody
     && typeof b.harness === 'string' && CLOUD_INTENT_HARNESSES.includes(b.harness)
     && (b.mode === undefined || (MODE_LADDER as readonly unknown[]).includes(b.mode))
     && typeof b.pc === 'string' && /^[A-Za-z0-9_-]{39,1024}$/.test(b.pc)
-    && text(b.repo) && text(b.branch) && text(b.model)
+    && (b.repo === undefined || (typeof b.repo === 'string' && RUN_INTENT_REPO.test(b.repo))) && text(b.branch) && text(b.model)
 }
 
 /** Wire encoding: base64url(12-byte nonce || ciphertext || 16-byte GCM tag). */
@@ -214,6 +215,8 @@ export async function initiateCloudRunIntent(input: CloudRunInput, ports: Pick<R
   const status = await ports.ask({ op: 'cloud-status' })
   const cloudUrl = status?.ok && status.connected === true && typeof status.cloudUrl === 'string' ? normalizeCloudUrl(status.cloudUrl) : null
   if (!cloudUrl) return { ok: false as const, code: 'unlinked' as const }
+  // Said on the repository's own field, as the Cloud would say it; anything but `owner/name` is refused there.
+  if (input.repo && !RUN_INTENT_REPO.test(input.repo)) return { ok: false as const, code: 'invalid_body' as const, field: 'repo' as const }
   const intent = makeCloudRunIntent(cloudUrl, input)
   const reply = await ports.ask({ op: 'cloud-run-intent', intent: intent.body })
   if (reply?.ok && reply.connected !== false) return { ok: true as const, link: intent.link }

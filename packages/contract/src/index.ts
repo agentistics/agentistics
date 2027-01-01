@@ -11,7 +11,10 @@
  * status class. Response types below list what v1.5.0 sends; a MINOR may add fields.
  */
 
-export const CONTRACT_VERSION = '1.36.0'
+export const CONTRACT_VERSION = '1.37.0'
+
+/** (1.37) The only `repo` the cloud form of a run intent takes: `owner/name`, github.com implied (`RunIntentRepo`). */
+export const RUN_INTENT_REPO = /^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?\/(?!\.{1,2}$)(?!.*\.[Gg][Ii][Tt]$)[A-Za-z0-9._-]{1,100}$/
 
 // ── pairing and tokens ──────────────────────────────────────────────────────────────────────
 

@@ -12,6 +12,9 @@
  * `not_available`: never a guessed path.
  */
 
+// By file, as personalText does: the constants only.
+import { RUN_INTENT_REPO } from '../../../contract/src/index'
+
 export const CLOUD_PROXY = '/api/cloud/proxy'
 export const CLOUD_MACHINE_ID = 'nuvem'
 
@@ -26,25 +29,18 @@ export const isCloudField = (v: unknown): v is CloudField => (CLOUD_FIELDS as re
 
 /**
  * The Cloud's rule for the three words of a new session (RN.2: what the confirmation shows is, character by character, what runs).
- * A repository or a model id is printable ASCII with no space; a branch keeps its accents and takes nothing unseen: no control,
- * format (bidi, zero width), space, default-ignorable or blank braille. The same two expressions as the Cloud's own.
+ * A repository is `owner/name` (contract 1.37); a model id is printable ASCII with no space; a branch keeps its accents and takes
+ * nothing unseen: no control, format (bidi, zero width), space, default-ignorable or blank braille. The Cloud's own expressions.
  */
 const PLAIN = /^[\x21-\x7e]{1,512}$/
 const SEEN = /^[^\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]{1,512}$/u
 
-/** A repository URL with a non-ASCII host, the host in punycode. Anything unseen is left in, to be refused: the URL parser would drop it in silence. */
-function punycodeRepo(repo: string): string {
-  const url = /^((?:https?|ssh):\/\/(?:[^/@]*@)?|git@)([^/:@]+)(.*)$/.exec(repo)
-  if (!url || PLAIN.test(url[2]!) || !SEEN.test(url[2]!)) return repo
-  try { return `${url[1]}${new URL(`http://${url[2]}`).hostname}${url[3]}` } catch { return repo }
-}
-
 export interface CloudWords { repo: string | null; branch: string | null; model: string | null }
 /** Checked before anything is sent. A branch is never repaired; `null` stays `null` (not asked for). */
 export function cleanCloudFields(words: CloudWords): { ok: true; value: CloudWords } | { ok: false; field: CloudField } {
-  const value = { ...words, repo: words.repo === null ? null : punycodeRepo(words.repo) }
-  const bad = CLOUD_FIELDS.find(f => value[f] !== null && !(f === 'branch' ? SEEN : PLAIN).test(value[f]!))
-  return bad ? { ok: false, field: bad } : { ok: true, value }
+  const rule: Record<CloudField, RegExp> = { repo: RUN_INTENT_REPO, branch: SEEN, model: PLAIN }
+  const bad = CLOUD_FIELDS.find(f => words[f] !== null && !rule[f].test(words[f]!))
+  return bad ? { ok: false, field: bad } : { ok: true, value: { ...words } }
 }
 
 export interface CloudNuvem {
