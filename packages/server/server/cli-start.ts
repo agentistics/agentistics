@@ -142,7 +142,7 @@ import { readHarnessVersion } from './sessions/harness-version'
 import { answerStructured, ownerStructuredIntent, reopenOrigin, spawnOriginOf, structuredIntentOf } from './sessions/structured-route'
 import { agentisticsMcpLaunch } from './mcp-launch'
 import { applyAccountToPlan } from './sessions/account-plan'
-import { ensureClaudeProjectTrusted } from './sessions/claude-trust'
+import { assertFolderReviewed, ensureClaudeProjectTrusted } from './sessions/claude-trust'
 import { prependContext } from './sessions/agentistics-context'
 import { deliverWithQueued } from './sessions/notice-queue'
 const noticeStore = { rows: () => readRegistry(), drop: (qids: ReadonlySet<string>) => dropSessionNotices(qids) }
@@ -2364,6 +2364,9 @@ export async function spawnManaged(req: {
   if (!planned.ok) return { ok: false, message: explainSpawnError(planned.error, s) }
   provisionMark('plan')
   if (req.account) applyAccountToPlan(planned.plan, req.account)
+  try { await assertFolderReviewed(req.cwd) } catch (e) {
+    return { ok: false, message: e instanceof SessionNotice && lang === 'pt' && e.pt ? e.pt : e instanceof Error ? e.message : String(e) }
+  }
   const claudeConfigRoot = planned.plan.env?.CLAUDE_CONFIG_DIR
   if (req.harness === 'claude' && claudeConfigRoot && !req.account?.loginArgv) {
     try {

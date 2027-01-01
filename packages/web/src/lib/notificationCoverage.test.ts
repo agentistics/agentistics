@@ -35,7 +35,7 @@ const PLAN_CODES = new Set([
   // WITH their own pt/en `sentence`, never notified.
   'busy', 'conflict', 'locked',
   // Refusals of a session brought to this computer (cloud/handoff/op.ts): answered to the caller with their own pt/en sentence, never notified.
-  'unknown_handoff',
+  'unknown_handoff', 'not_reviewable',
 ])
 
 // 'owner_proof_required' / 'reserved_actor' / 'so_o_dono' are HTTP refusal codes of the request principal (delivery/principal.ts), not notifications.

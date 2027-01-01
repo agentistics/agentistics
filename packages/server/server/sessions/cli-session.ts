@@ -80,7 +80,7 @@ import { reportFreshSpawn } from './spawn-report'
 import { readHarnessAgents } from './harness-agents-io'
 import { planTakeover, type TakeoverRefusal } from './takeover'
 import { applyRoleTitle, deliverStoredRole, ensureSpawnRole, markRoleDelivered, rekeyStoredRole, spawnRoleOriginFor, storedRoleFor } from './session-roles'
-import { ensureClaudeProjectTrusted } from './claude-trust'
+import { assertFolderReviewed, ensureClaudeProjectTrusted } from './claude-trust'
 import type { BackendInitialPrompt, BackendSpawn, ManagedSession, SessionBackend, SpawnPlan, SpawnPlanError } from './types'
 import { structuredOnlyNotice } from './spawn-error'
 import { unattributedContext } from '../delivery/guard'
@@ -99,6 +99,7 @@ function spawnPromptArg(plan: SpawnPlan, harness: HarnessId): { initialPrompt?: 
 }
 
 async function managedSpawn(backend: SessionBackend, req: BackendSpawn): Promise<{ delivery?: Promise<void> } | void> {
+  await assertFolderReviewed(req.cwd)
   const harness = req.structured?.harness
   const claudeConfigRoot = req.env?.CLAUDE_CONFIG_DIR
   if (harness === 'claude' && claudeConfigRoot) await ensureClaudeProjectTrusted(claudeConfigRoot, req.cwd)

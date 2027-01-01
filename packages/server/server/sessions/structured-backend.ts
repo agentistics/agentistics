@@ -34,7 +34,7 @@ import type {
 import { answerFits, limitsOf, TUI_LIMITS } from '@agentistics/engine-api'
 import { SPAWN_SPECS } from './spawn-spec'
 import { prepareHarnessProviderEnv, type ProviderEnvEngine } from './harness-provider-env'
-import { ensureClaudeProjectTrusted } from './claude-trust'
+import { assertFolderReviewed, ensureClaudeProjectTrusted } from './claude-trust'
 import { forkUnavailableNotice, harnessBlockedNotice, lacksProvider, providerMissingNotice } from './harness-notice'
 import { provisionMark, provisionNote } from './provision-trace'
 import { SessionNotice } from './action-error'
@@ -748,6 +748,7 @@ export function withStructured(base: SessionBackend, provider: StructuredProvide
       return ok ? { ok: true } : { ok: false, why: 'spawn-failed' }
     },
     async spawn(req) {
+      await assertFolderReviewed(req.cwd)
       const harness = req.structured?.harness ?? harnessOfArgv(req.argv)
       const claudeConfigRoot = req.env?.CLAUDE_CONFIG_DIR
       if (harness === 'claude' && claudeConfigRoot) await ensureClaudeProjectTrusted(claudeConfigRoot, req.cwd)

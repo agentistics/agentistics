@@ -1,5 +1,7 @@
 import { chmod, link, mkdir, open, readFile, realpath, rename, stat, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
+import { unreviewedAt, type BroughtFolder } from '../cloud/handoff/rules'
+import { SessionNotice } from './action-error'
 
 type JsonObject = Record<string, unknown>
 
@@ -127,12 +129,33 @@ async function withConfigLock<T>(file: string, operation: () => Promise<T>): Pro
   }
 }
 
+/** The folders brought from another machine, as the preferences keep them. Read only. */
+const broughtFolders = async (): Promise<Record<string, BroughtFolder> | undefined> => (await (await import('../preferences')).readPreferences()).cloud?.broughtFolders
+
+/**
+ * Refuses to open ANY assistant in a folder brought to this computer whose files the person has not confirmed. Withholding
+ * the trust flag alone is not enough: Claude takes the trust of a folder above it and then asks nothing, a session without
+ * a terminal never asks, and the other assistants have files of their own that run on opening.
+ */
+export async function assertFolderReviewed(cwd: string, folders = broughtFolders): Promise<void> {
+  const known = await folders()
+  if (!known || Object.keys(known).length === 0) return
+  const real = await realpath(cwd).catch(() => cwd)
+  const folder = unreviewedAt(known, real) ?? unreviewedAt(known, cwd)
+  if (folder !== null) throw new SessionNotice(
+    `The folder ${folder} came from another machine and its files were not confirmed yet. Check them on the page where you brought the session, then open it.`,
+    `A pasta ${folder} veio de outra máquina e os arquivos dela ainda não foram conferidos. Confira na tela em que você trouxe a sessão e depois abra.`,
+  )
+}
+
 /**
  * Claude stores folder trust beside the account's config directory. Managed account roots do not
  * share the default `~/.claude.json`, so seed the same per-project flag before starting the child.
  */
-export async function ensureClaudeProjectTrusted(configRoot: string, cwd: string): Promise<void> {
+export async function ensureClaudeProjectTrusted(configRoot: string, cwd: string, folders = broughtFolders): Promise<void> {
   try {
+    // A brought folder not confirmed yet is written down as NOT trusted, even over an older answer for the same path.
+    const trusted = await assertFolderReviewed(cwd, folders).then(() => true, e => { if (e instanceof SessionNotice) return false; throw e })
     const file = await realConfigFile(join(configRoot, '.claude.json'))
     await mkdir(configRoot, { recursive: true, mode: 0o700 })
     await withConfigLock(file, async () => {
@@ -152,8 +175,8 @@ export async function ensureClaudeProjectTrusted(configRoot: string, cwd: string
       if (projects !== undefined && !isObject(projects)) throw new Error('Claude config projects must contain a JSON object')
       const projectMap = isObject(projects) ? projects : {}
       const currentProject = projectMap[cwd]
-      if (isObject(currentProject) && currentProject.hasTrustDialogAccepted === true) return
-      projectMap[cwd] = { ...(isObject(currentProject) ? currentProject : {}), hasTrustDialogAccepted: true }
+      if (isObject(currentProject) && currentProject.hasTrustDialogAccepted === trusted) return
+      projectMap[cwd] = { ...(isObject(currentProject) ? currentProject : {}), hasTrustDialogAccepted: trusted }
       config.projects = projectMap
 
       let mode = 0o600

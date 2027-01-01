@@ -210,8 +210,13 @@ export interface ReachInventory { base: string; writers: Record<string, string[]
  * O_CREAT|O_EXCL|O_NOFOLLOW inside a folder it made, `writeSync` on that descriptor, `rmSync` of only the folder it made, after
  * its device and inode are checked), the capability `extract.ts` → fs, and 3 helpers (`service.ts`, `op.ts`, `repo.ts`).
  * No reach to tasks.json/deliveries.json.
+ *
+ * RN9-P2 r2 (t-e1dea7cd6f / s-5bcebeab75) — admitido pelo líder 918482ca37 em 01/01: the corrections of the security review.
+ * Exactly 2 items: the digest of `openSync` in `cloud/handoff/extract.ts` REPLACED (the mode became a parameter, and its callers
+ * pass only the literals 0o600 and 0o644; the flags are the same), and the helper `sessions/claude-trust.ts`, which READS the
+ * preferences to refuse a brought folder nobody confirmed. No new writer, no module.
  */
-export const R3_INVENTORY_DIGEST = '0aff82656447b377394eb731f06b55054222a609c8275e53f4d5893959b7bc3a'
+export const R3_INVENTORY_DIGEST = '20ae60ffc0055be7d52201bf429a9c82c5d027938284c02f9cfa5849b3de4c28'
 export function r3Inventory(): ReachInventory {
   const text = readFileSync(join(import.meta.dir, 'guard-inventory-r3.fixture.json'), 'utf8')
   if (digest(text) !== R3_INVENTORY_DIGEST) throw new Error('Historical guard inventory changed: the S2a r3 ceiling is pinned; a writer or a book reference may disappear, never be added')
@@ -272,6 +277,6 @@ export function helperInventory(sources: Readonly<Record<string, string>>, base 
 /** r5 pins existing helper reuse independently; new importers must never be added to this ceiling (one admission: VOICE TRANSCRIPTION, above). */
 export function helperCeiling(): Record<string, string[]> {
   const text = readFileSync(join(import.meta.dir, 'guard-helpers.fixture.json'), 'utf8')
-  if (digest(text) !== 'f9eb333f74a5fb02be908d79f47d7c9e1b9d5d9897e897b3281daf2fa67359f9') throw new Error('Historical raw-writer helper inventory changed: shrink only')
+  if (digest(text) !== '87f24ee294ec864cccb90f38845fdabad55ef6ae2e0e7886642ed7f17ca82b2d') throw new Error('Historical raw-writer helper inventory changed: shrink only')
   return JSON.parse(text)
 }

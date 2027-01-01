@@ -97,6 +97,8 @@ export interface Preferences {
     boardWorkspace?: string
     /** The last point of each hosted session brought to this computer; an older one is refused. Only cloud/handoff writes it. */
     brought?: Record<string, { seq: number; handoffId: string; at: string }>
+    /** The folders those sessions arrived in, by real path, with what the person must read before one is opened. Only cloud/handoff writes it. */
+    broughtFolders?: Record<string, import('./cloud/handoff/rules').BroughtFolder>
   }
   /** Additional filesystem roots offered by the session/project discovery wizard. */
   scanRoots?: string[]

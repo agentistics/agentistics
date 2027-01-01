@@ -10,7 +10,7 @@ import type { MachineHandoff } from '@agentistics/contract'
 
 export type HandoffCode =
   | 'not_connected' | 'pair_again' | 'cooling' | 'unknown_handoff' | 'handoff_over' | 'busy' | 'unavailable' | 'unreachable'
-  | 'old_seq' | 'bad_checkpoint' | 'unsafe_content' | 'other_repo' | 'clone_failed' | 'base_gone' | 'repo_failed' | 'no_folder' | 'write_failed'
+  | 'old_seq' | 'bad_checkpoint' | 'unsafe_content' | 'other_repo' | 'clone_failed' | 'base_gone' | 'repo_failed' | 'no_folder' | 'write_failed' | 'too_many_files' | 'not_reviewable'
 
 export class HandoffError extends Error {
   override readonly name = 'HandoffError'
@@ -21,12 +21,15 @@ export class HandoffError extends Error {
 const HFS_IGNORED = /[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g
 const WINDOWS_DEVICE = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)/i
 
+/** The name a component opens on the most forgiving system (letter case, trailing dots, a stream, ignored code points). */
+const foldSegment = (segment: string): string => segment.normalize('NFC').replace(HFS_IGNORED, '').split(':')[0]!.replace(/[. ]+$/, '').toLowerCase()
+
 /**
  * Would this path component reach the repository's own folder on ANY system (letter case, the NTFS short name, trailing
  * dots and spaces, an alternate stream, ignored code points)? Refused everywhere: the folder may be copied or shared.
  */
 export function isGitSegment(segment: string): boolean {
-  const name = segment.normalize('NFC').replace(HFS_IGNORED, '').split(':')[0]!.replace(/[. ]+$/, '').toLowerCase()
+  const name = foldSegment(segment)
   return name === '.git' || /^git~[0-9]+$/.test(name)
 }
 
@@ -53,22 +56,29 @@ export function conversationFile(harness: string, conversationId: string | null,
   return null
 }
 
+/** Lines that make a resume act on the disk: a rewind restores or deletes the absolute paths it lists, a worktree is entered. */
+const ACTS_ON_DISK = /^(file-history|worktree-state)/
+
 /**
- * The conversation as this computer keeps it. Every `cwd` becomes the new folder: the sandbox's path does not exist here,
- * and a forged one would make a reopen start somewhere else on the machine. A recorded permission mode goes back to
- * `default`, so the session asks. A line that is not an object passes as it is.
+ * The conversation as this computer keeps it. Every line is PARSED and judged by its keys, never by its raw text (a key can
+ * be written with escapes). Every `cwd` becomes the new folder: the sandbox's path does not exist here, and a forged one
+ * would make a reopen start somewhere else on the machine. A recorded permission mode goes back to `default`, so the
+ * session asks. A line that is not an object, or that would act on files by itself, is left out.
  */
 export function localizeTranscript(text: string, folder: string): string {
-  return text.split('\n').map(line => {
-    if (!line.includes('"cwd"') && !line.includes('"permissionMode"')) return line
+  const out: string[] = []
+  for (const line of text.split('\n')) {
     let v: unknown
-    try { v = JSON.parse(line) } catch { return line }
-    if (v === null || typeof v !== 'object' || Array.isArray(v)) return line
+    try { v = JSON.parse(line) } catch { continue }
+    if (v === null || typeof v !== 'object' || Array.isArray(v)) continue
     const o = v as Record<string, unknown>
+    if (typeof o.type === 'string' && ACTS_ON_DISK.test(o.type)) continue
+    if ('trackedFileBackups' in o || (o.snapshot !== null && typeof o.snapshot === 'object' && 'trackedFileBackups' in o.snapshot)) continue
     if ('cwd' in o) o.cwd = folder
     if ('permissionMode' in o) o.permissionMode = 'default'
-    return JSON.stringify(o)
-  }).join('\n')
+    out.push(JSON.stringify(o))
+  }
+  return out.length > 0 ? out.join('\n') + '\n' : ''
 }
 
 /** `owner/name`, the one shape that is cloned. */
@@ -82,12 +92,78 @@ export function folderName(h: Pick<MachineHandoff, 'repo' | 'sessionId'>, attemp
   return `${repo}-nuvem-${slug}${attempt > 1 ? `-${attempt}` : ''}`
 }
 
-/** Files that make an assistant or an editor run something by itself: named to the person, who has not read them yet. */
-const RUNS_BY_ITSELF = /^(\.mcp\.json|\.claude\/.+|\.gemini\/.+|\.codex\/.+|\.cursor\/.+|\.vscode\/(tasks|settings|launch)\.json|\.envrc|\.husky\/.+)$/i
-/** Never cut short: a flood of files in one folder must not push another name off the list. Such a folder is named once. */
-export const filesToReview = (changed: readonly string[]): string[] =>
-  [...new Set(changed.filter(p => RUNS_BY_ITSELF.test(p)).map(p => p.toLowerCase())
-    .map(p => (/^\.[a-z]+\/(settings(\.local)?\.json|config\.toml|mcp\.json)$/.test(p) || !/^\.(claude|gemini|codex|cursor|husky)\//.test(p) ? p : p.slice(0, p.indexOf('/') + 1))))].sort()
+/** Folders an assistant or an editor obeys, at ANY depth: opening a folder below the root reads its own. */
+const OBEYED_FOLDER = new Set(['.claude', '.gemini', '.codex', '.cursor', '.opencode', '.agents', '.windsurf', '.kiro', '.vscode', '.idea', '.zed', '.devcontainer', '.husky', '.mise'])
+/** Files that run something, or tell an assistant what to do, as soon as the folder is opened (or at the next git command). */
+const OBEYED_FILE = /^(\.mcp\.json|claude\.md|claude\.local\.md|agents\.md|agents\.override\.md|gemini\.md|copilot-instructions\.md|\.cursorrules|\.windsurfrules|\.clinerules|opencode\.jsonc?|\.envrc|\.?mise(\.[^/]+)?\.toml|\.tool-versions|\.gitattributes|\.gitmodules|\.lfsconfig|.+\.code-workspace)$/
+/** Inside such a folder, the names worth reading one by one. */
+const NAMED = /^(settings(\.local)?\.json|config\.toml|mcp\.json|hooks\.json|tasks\.json)$/
+/** Files that run something only when the person installs or runs the project. */
+const RUNS_WHEN_ASKED = new Set(['package.json', '.npmrc', '.yarnrc', '.yarnrc.yml', '.pnpmfile.cjs', 'bunfig.toml'])
+/** How many names are kept to show. What does not fit is counted, never hidden, and nearest to the root comes first. */
+export const MAX_NAMED = 200
+
+export interface Review {
+  /** To be read before an assistant opens the folder. Empty = nothing opens by itself. */
+  review: string[]
+  /** How many more there are than `review` shows. */
+  more: number
+  /** To be read before installing or running the project: said, never a condition. */
+  warn: string[]
+}
+
+/**
+ * What of the WHOLE tree the person should read first. Never the difference to a commit: the checkpoint says itself which
+ * commit it started from, and GitHub serves by id a commit anybody pushed, so a difference can be made empty (A7).
+ */
+export function reviewTree(paths: Iterable<string>): Review {
+  const review = new Set<string>(); const warn = new Set<string>()
+  for (const path of paths) {
+    const parts = path.split('/').map(foldSegment)
+    const at = parts.findIndex(p => OBEYED_FOLDER.has(p))
+    const last = parts.at(-1)!
+    if (at >= 0) {
+      // One line per folder, so a flood inside it pushes no other name off the list.
+      const inside = parts.slice(at + 1)
+      review.add(inside.length === 1 && NAMED.test(inside[0]!) ? parts.join('/') : parts.slice(0, at + 1).join('/') + (inside.length > 0 ? '/' : ''))
+    } else if (OBEYED_FILE.test(last)) review.add(parts.join('/'))
+    else if (RUNS_WHEN_ASKED.has(last)) warn.add(parts.join('/'))
+  }
+  const near = (set: Set<string>) => [...set].map(p => ({ p, depth: p.split('/').length })).sort((a, b) => a.depth - b.depth || (a.p < b.p ? -1 : 1)).map(x => x.p)
+  return { review: near(review).slice(0, MAX_NAMED), more: Math.max(0, review.size - MAX_NAMED), warn: near(warn).slice(0, 20) }
+}
+
+/**
+ * May this symbolic link stay? Only when it is relative and climbs no further than the folder's own root. `..` after a
+ * name is refused too: through another link it would climb from somewhere the text does not show.
+ */
+export function linkStaysInside(path: string, target: string): boolean {
+  if (target === '' || target.startsWith('/') || target.includes('\\') || target.includes('\0') || /^[A-Za-z]:/.test(target)) return false
+  const parts = target.split('/').filter(p => p !== '' && p !== '.')
+  let up = 0
+  while (parts[up] === '..') up++
+  return up < path.split('/').length && !parts.slice(up).includes('..') && !parts.slice(up).some(isGitSegment)
+}
+
+/** A folder brought to this computer, as the preferences keep it (`cloud.broughtFolders`, by its real path). */
+export interface BroughtFolder extends Review {
+  sessionId: string
+  at: string
+  repo?: string
+  /** Still being written, or cut off in the middle: not for opening. */
+  arriving?: true
+  /** The person said, on this computer, that they read the list. */
+  reviewedAt?: string
+}
+export const awaitsReview = (f: BroughtFolder): boolean => f.arriving === true || (f.review.length > 0 && f.reviewedAt === undefined)
+
+/** The brought folder that `cwd` is, or is inside of, when the person has not confirmed it yet. */
+export function unreviewedAt(folders: Readonly<Record<string, BroughtFolder>> | undefined, cwd: string): string | null {
+  for (const [folder, f] of Object.entries(folders ?? {})) {
+    if (awaitsReview(f) && (cwd === folder || cwd.startsWith(folder + '/') || cwd.startsWith(folder + '\\'))) return folder
+  }
+  return null
+}
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/
 /** The list as the Cloud sent it, or what of it is well formed: a row this computer cannot read is not offered. */
