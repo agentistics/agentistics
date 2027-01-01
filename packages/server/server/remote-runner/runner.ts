@@ -185,13 +185,23 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
   try {
     // The request of a turn the previous execution lost. Reading it does not use it up: the hub keeps it until this execution says it
     // TYPED it (`open-turn`, or `resent` on a commit). Only the turn that followed the last committed checkpoint.
+    /**
+     * The read CLAIMED the lost request: until a commit moves the `afterSeq` on, the hub takes ANY `open-turn` of this execution at it
+     * as that request typed. Held while nothing was typed (or the read's answer never arrived): no request is told until then.
+     */
+    let claimedAt: number | null = null
     const claim = async (): Promise<{ text: string; afterSeq: number } | null> => {
       // A run that is leaving types nothing.
       if (!p.openTurn || suspendAsked || !p.alive()) return null
       try {
         const o = await p.openTurn.get()
         return o?.redo === true && o.prompt && o.afterSeq === committedSeq ? { text: o.prompt, afterSeq: o.afterSeq } : null
-      } catch (e) { p.log(`open-turn could not be read: ${(e as Error).message}`); return null }
+      } catch (e) {
+        // The hub may have claimed it and the answer been lost.
+        claimedAt = committedSeq
+        p.log(`open-turn could not be read: ${(e as Error).message}`)
+        return null
+      }
     }
     let redo: { text: string; afterSeq: number } | null = null
     let sessionId: string | null = null
@@ -234,6 +244,8 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
     let unconfirmed: { body: OpenTurnPut; refused: boolean } | null = null
     /** The next new request in the transcript is the one just typed: it is told already. */
     let adopt = false
+    if (redo && !resend) claimedAt = redo.afterSeq
+    let claimTries = 0
 
     const detector = createIdleDetector(cfg.idle)
     const turns = createTurnWatcher()
@@ -309,6 +321,8 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
 
     // Never fatal: a turn whose request could not be told is only one that cannot be redone.
     const tellTurn = async (at: number) => {
+      // See `claimedAt`: telling it now would audit a redo that never happened, and this request would not be redone.
+      if (claimedAt === committedSeq) return
       const t = await p.turnPrompt!()
       if (!t || t.id === toldPrompt) { retry = null; return }
       if (adopt) { adopt = false; toldPrompt = t.id; retry = null; return }
@@ -373,10 +387,10 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
       }
     }
 
-    /** After the history of a stop: a turn may have started meanwhile, and a checkpoint of it would not pair. */
-    const stillAtPrompt = async (by: number): Promise<boolean> => {
+    /** After a history: a turn may have started meanwhile, and a checkpoint of it would not pair. `was`: a state that is no news. */
+    const stillAtPrompt = async (by: number, was?: string | null): Promise<boolean> => {
       const v = await withDeadline(p.fleet(), Math.max(1_000, by - p.now()))
-      return v === LATE || !v || v.state === 'exited' || AT_PROMPT.has(v.state)
+      return v === LATE || !v || v.state === 'exited' || AT_PROMPT.has(v.state) || v.state === was
     }
 
     while (p.alive()) {
@@ -448,7 +462,8 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
           if (!p.alive()) break
           const { text, afterSeq } = resend
           resend = null
-          if (!await p.sendPrompt!(view.sessionId, text)) p.log('the lost request could not be sent again')
+          // abandonou antes de digitar: committed sem resent e sem PUT; o pedido segue pendente
+          if (!await p.sendPrompt!(view.sessionId, text)) { claimedAt = afterSeq; p.log('the lost request could not be sent again') }
           else {
             unconfirmed = { body: { afterSeq, at: new Date(p.now()).toISOString(), prompt: text, mode }, refused: false }
             openUncommitted = true
@@ -456,8 +471,22 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
             await confirmResend()
           }
         } else if (at >= resend.until) {
+          // abandonou antes de digitar: committed sem resent e sem PUT; o pedido segue pendente
           p.log('the harness was never ready: the lost request was not sent again')
+          claimedAt = resend.afterSeq
           resend = null
+        }
+      }
+      // Given up on the typing: commit at the first prompt, so the next request is told over a new `afterSeq`.
+      if (claimedAt !== null && claimedAt === committedSeq && view && AT_PROMPT.has(view.state) && claimTries < OPEN_TURN_ATTEMPTS) {
+        await history()
+        if (p.signalled?.()) break
+        if (await stillAtPrompt(p.now() + INTERRUPT_WAIT_MS)) {
+          claimTries++
+          try { await commit(seq, lastChildren); seq++ } catch (e) {
+            if (over(e)) return { kind: 'lease_over' }
+            p.log(`checkpoint after the request not sent again failed: ${(e as Error).message}`)
+          }
         }
       }
       // A turn ended: checkpoint now. A failed one is logged and the run goes on (the next turn tries again). A turn end counts only
@@ -488,6 +517,9 @@ export async function runRemote(cfg: RunnerConfig, p: RunnerPorts): Promise<Runn
       if (v.idle && !resend) {
         await history()
         if (p.signalled?.()) break
+        // A turn may have started during the history: this commit is final, and the run goes on instead.
+        // `state`: an idle machine is also judged from an approval left pending, or a pane scribbled `working` forever.
+        if (!await stillAtPrompt(p.now() + INTERRUPT_WAIT_MS, state)) continue
         try {
           await commit(seq, v.lost, true)
           exit = { kind: 'suspended', reason: v.reason, seq, lost: v.lost }
