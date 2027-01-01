@@ -73,6 +73,44 @@ describe('one deadline for the whole stop', () => {
   })
 })
 
+describe('the wait for the prompt never passes the deadline', () => {
+  /** Reads the harness by `state`, and keeps the time of the last read: where the wait gave up. */
+  const watched = (f: ReturnType<typeof fake>, state: (n: number) => string, stamp: (t: number) => number = t => t) => {
+    const seen = { at: 0 }
+    let n = 0
+    f.p.fleet = async () => { seen.at = f.p.now(); return { sessionId: 's', state: state(++n), conversationId: 'c', polledAtMs: stamp(f.p.now()) } }
+    return seen
+  }
+  test('with less left than the wait\'s own 10 s, it gives up at the deadline', async () => {
+    const f = fake({ signalAt: 7 * S, stopsAt: 0, slowMeasure: 14 * S })
+    const seen = watched(f, () => 'working')
+    expect(await runRemote(cfg, f.p)).toEqual({ kind: 'stopped' })
+    expect(seen.at).toBeLessThanOrEqual(7 * S + BY)
+  })
+  test('the extension to confirm the prompt stops there too', async () => {
+    // One snapshot that never changes: the prompt is seen late and never confirmed.
+    const f = fake({ signalAt: 7 * S, stopsAt: 0, slowMeasure: 14 * S })
+    let reads = 0
+    const seen = watched(f, () => (f.p.alive() || ++reads < 12 ? 'working' : 'waiting'), () => 1)
+    expect(await runRemote(cfg, f.p)).toEqual({ kind: 'stopped' })
+    expect(seen.at).toBeLessThanOrEqual(7 * S + BY)
+  })
+  test('the extension is given once: a prompt that comes and goes does not keep it open', async () => {
+    const f = fake({ signalAt: 10 * S, stopsAt: 0 })
+    const seen = watched(f, n => (n % 2 ? 'working' : 'waiting'))
+    expect(await runRemote(cfg, f.p)).toEqual({ kind: 'stopped' })
+    expect(seen.at - 10 * S).toBeLessThanOrEqual(10 * S + 500)
+  })
+})
+
+describe('the history of a resume', () => {
+  test('is sent before anything else happens', async () => {
+    const f = fake({ signalAt: 1 * S, stopsAt: 0 })
+    await runRemote({ ...cfg, resume: true }, { ...f.p, prepareWorkspace: async () => ({ baseCommit: 'a', resumeRef: 'c', nextSeq: 2 }) })
+    expect(f.histories[0]).toMatchObject({ at: 0, withinMs: undefined })
+  })
+})
+
 describe('the history of a normal turn', () => {
   test('keeps its own deadline, and is told what drops it', async () => {
     let t = 0

@@ -167,6 +167,12 @@ export const CLOUD_RUNNER_TEXT = {
     en: 'Suspended for idleness (5 min with no activity). Your work is saved, encrypted, and takes no slot. Resuming continues the conversation where it stopped.',
     pt: 'Suspensa por ociosidade (5 min sem atividade). Seu trabalho está guardado, cifrado, e não usa slot. Retomar abre a conversa de onde parou.',
   },
+  redoPending: { en: 'The last request will be redone when you resume.', pt: 'O último pedido será refeito quando você retomar.' },
+  redoInterrupted: { en: 'The last request was interrupted. Send it again.', pt: 'O último pedido foi interrompido. Mande de novo.' },
+  takeNoRedo: {
+    en: '{name}: the last request, still waiting to be redone, does not go along. Send it again on the computer.',
+    pt: '{name}: o último pedido, que ainda seria refeito, não vai junto. Mande de novo na máquina.',
+  },
   suspendedBg: {
     en: 'Suspended after 60 min with no events. Your work is saved, encrypted. These background processes were lost and do not come back on their own:',
     pt: 'Suspensa depois de 60 min sem nenhum evento. Seu trabalho está guardado, cifrado. Estes processos de fundo foram perdidos e não voltam sozinhos:',

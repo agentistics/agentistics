@@ -510,3 +510,29 @@ test('the HTTP client reads the runner’s key names and sends `keyIds`, never a
   expect(asked[1]!.url).toBe('/api/cloud/proxy/v1/runner/sessions')
   expect(JSON.parse(asked[1]!.body!)).toEqual({ harness: 'claude', keyIds: ['k'] })
 })
+
+for (const lang of ["pt", "en"] as const) {
+  test(`the lost request: redone on resume, or interrupted, in words (${lang})`, async () => {
+    const say = async (over: Partial<CloudSession>) => {
+      const m = await view(data({ sessions: [session(over)] }), "s1", lang)
+      const seen = [text().includes(crt("redoPending", lang)), text().includes(crt("redoInterrupted", lang))]
+      await m.unmount()
+      return seen
+    }
+    expect(await say({ state: "suspended", redoPending: true })).toEqual([true, false])
+    expect(await say({ state: "active", redoPending: true })).toEqual([false, false])
+    expect(await say({ state: "suspended", discarded: { redone: false } })).toEqual([false, true])
+    expect(await say({ state: "suspended", discarded: { redone: true } })).toEqual([false, false])
+    expect(await say({ state: "suspended" })).toEqual([false, false])
+  })
+
+  test(`take to: a request still to be redone does not go along, and the dialog says so (${lang})`, async () => {
+    const props = { lang, machines: [{ id: "m1", name: "Laptop", approved: true }], onClose: () => {}, onTake: () => {} }
+    const warning = crt("takeNoRedo", lang, { name: "app" })
+    for (const redoPending of [true, false]) {
+      const m = await mount(createElement(Dialogs.TakeoutDialog, { ...props, sessions: [session({ state: "suspended", redoPending })] }))
+      expect(text().includes(warning)).toBe(redoPending)
+      await m.unmount()
+    }
+  })
+}

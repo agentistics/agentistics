@@ -153,6 +153,8 @@ export function CloudSessionsView({ lang, id, client = defaultCloudClient, onOpe
           ))}
         </div>
       </> : <Note icon={<Pause size={15} />}>{crt(suspendedKey(session.reason), lang)}</Note>)}
+      {session.state === 'suspended' && session.redoPending && <Note tone="info" icon={<Info size={15} />}>{crt('redoPending', lang)}</Note>}
+      {session.discarded?.redone === false && <Note tone="warn" icon={<AlertTriangle size={15} />}>{crt('redoInterrupted', lang)}</Note>}
       {(look === 'failed' || look === 'canceled' || look === 'expired') && (
         <Note tone={look === 'failed' ? 'bad' : 'muted'} icon={<Info size={15} />} actions={<>
           {look !== 'canceled' && <Button write disabled={!canStart(state)} onClick={() => retry(session)}>{crt('requestAgain', lang)}</Button>}

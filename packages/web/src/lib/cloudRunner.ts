@@ -80,6 +80,10 @@ export interface CloudSession {
   history?: CloudHistoryEvent[]
   lostProcesses?: { command: string; note?: string }[]
   checkpoint?: { at: string; bytes: number }
+  /** RN.9: a suspended session whose last request the next resume types again. */
+  redoPending?: boolean
+  /** RN.9: what became of the request of a lost turn; `redone: false` = nobody will type it. Absent while it waits. */
+  discarded?: { redone: boolean }
 }
 export interface CloudData {
   nuvem: CloudNuvem | null

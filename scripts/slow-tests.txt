@@ -10,4 +10,5 @@ packages/server/server/sessions/notice-thread-http.test.ts  # ~13s, spawns a ser
 packages/server/server/sessions/voice-transcribe-http.test.ts  # spawns a server (CHAT.AUDIO-R2 transcribe route)
 packages/server/server/harness-models-http.test.ts  # spawns a server (per-account model catalog route)
 packages/server/server/model-catalog-newmachine.test.ts  # ~9s, waits out the 8s limit of a CLI that never answers
+packages/server/server/remote-runner/qa-settle.test.ts  # ~25s, real SessionHub on real time
 packages/server/server/vault/cloud-machine-migrate.reqa-lane.test.ts  # spawns bun test on the reqa file (FLAKE.VAULT-Q7B regression)

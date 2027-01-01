@@ -36,7 +36,6 @@ async function stop(stopsAfter: number | null, phase: number, push = false) {
 for (const push of [false, true]) for (const s of [null, 50, 400, 1_500, 3_500, 6_000]) {
   test.concurrent(`stops ${s} ms after Escape, adapter push ${push}`, async () => {
     const runs = await Promise.all([500, 2_500, 4_500].map(ph => stop(s, ph, push)))
-    console.log(`push=${push} stopsAfter=${s}: ${runs.map(r => (r.ev[0] ?? `NONE(${r.took}ms)`)).join(' | ')}`)
     // 6 s to stop with no word from the adapter: the first prompt is seen past the 10 s, and the last committed checkpoint stands.
     expect(runs.map(r => r.ev.length)).toEqual(Array(3).fill(!push && s === 6_000 ? 0 : 1))
   }, 40_000)

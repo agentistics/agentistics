@@ -344,7 +344,7 @@ export async function runCloudRunner(argv: readonly string[], processEnv: Record
       } catch (e) { return e instanceof LeaseEndedError && e.why === 'lease_over' ? 'lease_over' : 'ok' }
     },
     checkpoint: (seq, lost) => takeCheckpoint(ckPorts, { sessionId: env.sessionId, executionId: env.executionId, seq, baseCommit, ...(lost ? { lost } : {}), history: history.cursor() }, (s, stream) => transport.put(s, stream)),
-    committed: (r: TakeResult, o?: { final?: boolean; mode?: string }) => transport.committed(r, o),
+    committed: (r: TakeResult, o?: { final?: boolean; mode?: string; resent?: boolean }) => transport.committed(r, o),
     interrupt: id => act(local, { action: 'interrupt', id }),
     sendPrompt: (id, prompt) => act(local, { action: 'prompt', id, text: prompt }),
     openTurn: { put: t => transport.putOpenTurn(t), get: () => transport.getOpenTurn() },
