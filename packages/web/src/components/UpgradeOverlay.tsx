@@ -18,6 +18,7 @@ import { PHRASE_ROTATE_MS, pickPhrase, ut, versionSeed } from '../lib/updateI18n
 import { dismissFlow, restoreFailedUpgrade, startUpgrade, useUpgradeFlow } from '../lib/upgradeFlow'
 import { prefersReducedMotion } from '../lib/nayNotifyAnim'
 import { StageText, canvasStyle, titleText, useRunScene, useStageRefs } from './UpdateStage'
+import { ModalPortal } from './ModalPortal'
 
 const sentence = (text: string) => /[.!?…]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`
 
@@ -99,7 +100,7 @@ export function UpgradeOverlay({ lang, isMobile }: { lang: Lang; isMobile: boole
   const phraseKey = pickPhrase(step, versionSeed(flow.target), tick)
 
   return (
-    <div
+    <ModalPortal z={10050}><div
       role="dialog"
       aria-modal="true"
       aria-label={titleText(lang, 'loader.title', flow.from, flow.target)}
@@ -157,7 +158,7 @@ export function UpgradeOverlay({ lang, isMobile }: { lang: Lang; isMobile: boole
           </div>
         </div>
       )}
-    </div>
+    </div></ModalPortal>
   )
 }
 

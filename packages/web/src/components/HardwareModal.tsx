@@ -50,6 +50,7 @@ import {
 import {
   DISK_CRITICAL_PCT, DISK_WARN_PCT, RAM_CRITICAL_PCT, RAM_WARN_PCT,
 } from '../lib/hardwarePressure'
+import { ModalPortal } from './ModalPortal'
 
 interface DiskUsage {
   mountPath: string
@@ -626,7 +627,7 @@ export function HardwareModal({ lang, onClose }: { lang: Lang; onClose: () => vo
   }
 
   return (
-    <div
+    <ModalPortal z={1100}><div
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -720,6 +721,6 @@ export function HardwareModal({ lang, onClose }: { lang: Lang; onClose: () => vo
           <HardwareBody lang={lang} hardware={hardware} error={error} isMobile={isMobile} onNavigate={onClose} />
         </div>
       </div>
-    </div>
+    </div></ModalPortal>
   )
 }

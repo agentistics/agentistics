@@ -17,6 +17,7 @@ import { useCustomLayout, type GridItem } from '../hooks/useCustomLayout'
 import { formatProjectName } from '@agentistics/core'
 import { FiltersBar } from '../components/FiltersBar'
 import { useIsMobile } from '../hooks/useIsMobile'
+import { ModalPortal } from '../components/ModalPortal'
 
 const GRID_COLS = 12
 const GRID_ROW_HEIGHT = 40
@@ -1249,7 +1250,7 @@ export default function CustomPage() {
 
       {/*  Duplicate layout modal  */}
       {dupModal && (
-        <div
+        <ModalPortal z={1000}><div
           style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', backdropFilter: 'blur(4px)' }}
           onClick={e => { if (e.target === e.currentTarget) setDupModal(null) }}
         >
@@ -1320,12 +1321,12 @@ export default function CustomPage() {
               </button>
             </div>
           </div>
-        </div>
+        </div></ModalPortal>
       )}
 
       {/*  Delete-layout confirmation modal  */}
       {confirmDeleteName !== null && (
-        <div
+        <ModalPortal z={1000}><div
           style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', backdropFilter: 'blur(4px)', padding: isMobile ? 16 : 0 }}
           onClick={e => { if (e.target === e.currentTarget) setConfirmDeleteName(null) }}
         >
@@ -1355,12 +1356,12 @@ export default function CustomPage() {
               </button>
             </div>
           </div>
-        </div>
+        </div></ModalPortal>
       )}
 
       {/*  Manage layouts modal (bulk delete)  */}
       {manageOpen && (
-        <div
+        <ModalPortal z={1000}><div
           style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', backdropFilter: 'blur(4px)' }}
           onClick={e => { if (e.target === e.currentTarget) setManageOpen(false) }}
         >
@@ -1441,12 +1442,12 @@ export default function CustomPage() {
               </button>
             </div>
           </div>
-        </div>
+        </div></ModalPortal>
       )}
 
       {/*  Import modal  */}
       {importState && (
-        <div style={{
+        <ModalPortal z={1000}><div style={{
           position: 'fixed', inset: 0, zIndex: 1000,
           background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center',
           backdropFilter: 'blur(4px)',
@@ -1540,7 +1541,7 @@ export default function CustomPage() {
               </button>
             </div>
           </div>
-        </div>
+        </div></ModalPortal>
       )}
     </div>
   )

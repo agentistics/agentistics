@@ -94,6 +94,7 @@ import {
   visibleQuestions, type HarnessAnswer, type MissingAnswer, type WizardDraft,
   type WizardHarness,
 } from '../../lib/wizardSteps'
+import { ModalPortal } from '../ModalPortal'
 
 /** The `/api/fleet/new` harness shape — see `wizardSteps.ts`'s `HarnessAnswer`, the one mapping
  *  this and `StagedSessionCompose` both build a `WizardHarness` through. */
@@ -918,7 +919,7 @@ export function NewSessionModal({
   } as const
 
   return (
-    <div
+    <ModalPortal z={400}><div
       role="dialog"
       aria-modal="true"
       aria-label={pt ? 'Nova sessão' : 'New session'}
@@ -1457,6 +1458,6 @@ export function NewSessionModal({
         onConfirm={() => { setConfirmClose(false); onClose() }}
         focusCancel
       />
-    </div>
+    </div></ModalPortal>
   )
 }

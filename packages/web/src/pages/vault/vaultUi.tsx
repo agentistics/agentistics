@@ -12,6 +12,7 @@ import { dialogButtonStyle } from '../settings/primitives'
 import { Field, inputStyle } from '../../components/sessions/formBits'
 import { REVEAL_PAD, RevealButton } from '../../components/PasswordReveal'
 import { useEscapeOwner } from '../../lib/overlayStack'
+import { ModalPortal } from '../../components/ModalPortal'
 
 /** The page's outlined button (elevated, 12px) — 44px on mobile. */
 export function pageBtn(isMobile: boolean): React.CSSProperties {
@@ -140,7 +141,7 @@ export function Sheet({ closeLabel, isMobile, title, onClose, children, wide, fo
     ? { ...frame, maxWidth: 'none', width: '100%', height: 'calc(100dvh / var(--ui-zoom, 1))', maxHeight: 'calc(100dvh / var(--ui-zoom, 1))', borderRadius: 0, border: 'none' }
     : { ...frame, maxWidth: maxWidth ?? (wide ? 640 : 500), maxHeight: 'calc(90vh / var(--ui-zoom, 1))', boxShadow: '0 20px 60px rgba(0,0,0,0.55)' }
   return (
-    <div style={o} role="dialog" aria-modal="true" aria-label={title} onClick={onClose}>
+    <ModalPortal z={3000}><div style={o} role="dialog" aria-modal="true" aria-label={title} onClick={onClose}>
       <div style={c} onClick={e => e.stopPropagation()}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '14px 18px', borderBottom: '1px solid var(--border)', flexShrink: 0 }}>
           <span style={{ fontSize: 15, fontWeight: 650, color: 'var(--text-primary)', flex: 1, minWidth: 0 }}>{title}</span>
@@ -152,7 +153,7 @@ export function Sheet({ closeLabel, isMobile, title, onClose, children, wide, fo
         <div style={{ padding: 18, overflowY: 'auto', minHeight: 0, flex: isMobile ? 1 : undefined }}>{children}</div>
         {footer && <div data-sheet-footer style={{ padding: '0 18px 12px', borderTop: '1px solid var(--border)', flexShrink: 0 }}>{footer}</div>}
       </div>
-    </div>
+    </div></ModalPortal>
   )
 }
 

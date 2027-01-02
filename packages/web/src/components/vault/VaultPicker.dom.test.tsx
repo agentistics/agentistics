@@ -43,7 +43,7 @@ test('the picker re-reads the remote keys when its phase turns ready: a first re
     await act(async () => { root.render(<VaultPicker lang="en" isMobile={false} initial={null} onConfirm={() => {}} onClear={() => {}} onClose={() => {}} />); await tick(120) })
     await act(async () => { await tick(60) })
     expect(reads).toBeGreaterThanOrEqual(2)
-    expect(host.textContent).toContain('ORG_KEY_ONE')
+    expect(document.body.textContent).toContain('ORG_KEY_ONE')
   } finally {
     try { await act(async () => root.unmount()) } catch { /* the loader cancels its animation on unmount */ }
     host.remove(); setVaultPlacesSource(null)

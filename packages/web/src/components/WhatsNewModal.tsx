@@ -4,6 +4,7 @@ import { X, Sparkles, ExternalLink } from 'lucide-react'
 import { overlayPadding } from '../lib/mobileOverlay'
 import type { ReleaseEntry } from '../whatsNew/select'
 import { useEscapeOwner } from '../lib/overlayStack'
+import { ModalPortal } from './ModalPortal'
 
 interface Props {
   entries: ReleaseEntry[]
@@ -49,7 +50,7 @@ export function WhatsNewModal({ entries, lang, isMobile, onClose, autoOpened, on
   useEscapeOwner(true, onClose)
 
   return (
-    <div
+    <ModalPortal z={9999}><div
       onClick={onClose}
       data-testid="whats-new-modal"
       style={{
@@ -112,6 +113,6 @@ export function WhatsNewModal({ entries, lang, isMobile, onClose, autoOpened, on
           )}
         </div>
       </div>
-    </div>
+    </div></ModalPortal>
   )
 }

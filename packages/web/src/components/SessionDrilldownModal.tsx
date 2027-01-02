@@ -21,6 +21,7 @@ import { useEscapeOwner } from '../lib/overlayStack'
 import {
   SessionDrilldownBody, SessionDrilldownHead, type GlobalModelUsage,
 } from './SessionDrilldown'
+import { ModalPortal } from './ModalPortal'
 
 interface Props {
   session: SessionMeta
@@ -39,7 +40,7 @@ export function SessionDrilldownModal({ session, globalModelUsage, currency, brl
   useEscapeOwner(true, onClose)
 
   return (
-    <div
+    <ModalPortal z={350}><div
       onClick={onClose}
       style={{
         position: 'fixed', inset: 0, zIndex: 350,
@@ -105,6 +106,6 @@ export function SessionDrilldownModal({ session, globalModelUsage, currency, brl
           {...(workflows ? { workflows } : {})}
         />
       </div>
-    </div>
+    </div></ModalPortal>
   )
 }

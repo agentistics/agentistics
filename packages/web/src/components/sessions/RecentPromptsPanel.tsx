@@ -30,6 +30,7 @@ import { overlayPadding } from '../../lib/mobileOverlay'
 import {
   filterPrompts, promptPreview, restoreVerdict, type PromptEntry,
 } from '../../lib/promptHistory'
+import { ModalPortal } from '../ModalPortal'
 
 export interface RecentPromptsPanelProps {
   entries: readonly PromptEntry[]
@@ -91,7 +92,7 @@ export function RecentPromptsPanel({
       : (pt ? 'Suas mensagens' : 'Your messages')
 
   return (
-    <div
+    <ModalPortal z={200}><div
       role="dialog"
       aria-modal="true"
       aria-label={title}
@@ -205,7 +206,7 @@ export function RecentPromptsPanel({
           </>
         )}
       </div>
-    </div>
+    </div></ModalPortal>
   )
 }
 

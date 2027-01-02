@@ -53,7 +53,7 @@ export function offerState(s: EnvStatusView | null): Exclude<DockerState, 'refus
 }
 
 export interface EnvChipView { text: string; color: string; icon: 'dot' | 'check' | 'alert' }
-/** The session header's chip: where THIS session's commands run. `null` = nothing to say (flag off, or never offered). */
+/** The session header's chip: this session's Docker environment. `null` = nothing to say (flag off, or not in Docker). */
 export function chipView(s: EnvStatusView | null, lang: Lang): EnvChipView | null {
   if (!s?.flag) return null
   const pt = isPt(lang), last = s.session?.lastCleanup
@@ -61,17 +61,9 @@ export function chipView(s: EnvStatusView | null, lang: Lang): EnvChipView | nul
   // Docker is still there and the last cleanup did not take it: say so, never plain "Docker".
   if (last && last.state !== 'done' && s.session?.environment === 'docker') return { text: last.state === 'refused' ? (pt ? 'Docker · mantido' : 'Docker · kept') : pt ? 'Docker · limpeza incompleta' : 'Docker · cleanup unfinished', color: 'var(--anthropic-orange)', icon: 'alert' }
   if (s.session?.environment === 'removed') return { text: pt ? 'Docker · limpo' : 'Docker · cleaned', color: 'var(--accent-green)', icon: 'check' }
-  if (s.decision.docker) return { text: 'Docker', color: 'var(--accent-cyan)', icon: 'dot' }
-  const base = pt ? 'Isolamento padrão' : 'Default isolation'
-  const warn = (why: string): EnvChipView => ({ text: `${base} · ${why}`, color: 'var(--anthropic-orange)', icon: 'alert' })
-  switch (s.decision.reason) {
-    case 'suggest-docker': return null
-    case 'no-image': return warn(`${pt ? 'sem imagem (falta' : 'no image (missing'}: ${s.image.ok ? '?' : s.image.missing.join(', ')})`)
-    case 'docker-stopped-offered': case 'docker-stopped-chosen': return warn(pt ? 'Docker parado' : 'Docker stopped')
-    case 'docker-gone': return warn(pt ? 'Docker não encontrado' : 'Docker not found')
-    case 'api-too-old': return warn(pt ? 'Docker desatualizado' : 'Docker is out of date')
-    default: return { text: base, color: 'var(--text-tertiary)', icon: 'dot' }
-  }
+  // The app's own isolation is internal and INVISIBLE (owner, 29/12): the header names Docker or nothing,
+  // whatever the reason this session is not in it.
+  return s.decision.docker ? { text: 'Docker', color: 'var(--accent-cyan)', icon: 'dot' } : null
 }
 
 export function bytesText(n: number, lang: Lang): string {

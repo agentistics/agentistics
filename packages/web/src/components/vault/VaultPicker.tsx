@@ -16,6 +16,7 @@ import { stripVaultTrigger, type VaultSelection } from '../../lib/vaultChip'
 import { pt_, type PKey } from '../../lib/personalText'
 import { useEscapeOwner } from '../../lib/overlayStack'
 import { vaultPlacesSource, type RemoteKey } from '../../lib/vaultPlaces'
+import { ModalPortal } from '../ModalPortal'
 
 type Lang = 'en' | 'pt'
 const T = {
@@ -52,12 +53,12 @@ function Shell({ isMobile, title, onClose, children }: { isMobile: boolean; titl
     ? { ...card, maxWidth: 'none', width: '100%', height: 'calc(100dvh / var(--ui-zoom, 1))', maxHeight: 'calc(100dvh / var(--ui-zoom, 1))', borderRadius: 0, border: 'none', overflowY: 'auto', boxSizing: 'border-box' }
     : { ...card, maxWidth: 520, maxHeight: 'calc(88vh / var(--ui-zoom, 1))', overflowY: 'auto', boxSizing: 'border-box' }
   return (
-    <div style={o} role="dialog" aria-modal="true" aria-label={title} onClick={onClose}>
+    <ModalPortal z={3000}><div style={o} role="dialog" aria-modal="true" aria-label={title} onClick={onClose}>
       <div style={c} onClick={e => e.stopPropagation()}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 15, fontWeight: 700, marginBottom: 8 }}><KeyRound size={16} /> {title}</div>
         {children}
       </div>
-    </div>
+    </div></ModalPortal>
   )
 }
 

@@ -26,6 +26,7 @@ import { brandAsset } from '../lib/brand'
 import { prefersReducedMotion } from '../lib/nayNotifyAnim'
 import { INK_SOFT, StageText, TEXT_SHADOW, VersionTitle, canvasStyle, titleText, useStageRefs } from './UpdateStage'
 import { useEscapeOwner } from '../lib/overlayStack'
+import { ModalPortal } from './ModalPortal'
 
 export const FINALE_MS = 5600
 
@@ -86,7 +87,7 @@ export function UpdateFinale({ lang, version, from = '', onDone, isMobile = fals
   }, [reduced, refs])
 
   return (
-    <div
+    <ModalPortal z={10060}><div
       role="status"
       aria-live="polite"
       aria-label={titleText(lang, 'finale.updated', from, version)}
@@ -107,6 +108,6 @@ export function UpdateFinale({ lang, version, from = '', onDone, isMobile = fals
         <b style={{ fontSize: 22, fontWeight: 700, letterSpacing: '-.01em' }}><VersionTitle lang={lang} k="finale.updated" from={from} to={version} /></b>
         <small style={{ fontSize: 13, color: INK_SOFT }}>{ut(lang, 'finale.sub')}</small>
       </div>
-    </div>
+    </div></ModalPortal>
   )
 }

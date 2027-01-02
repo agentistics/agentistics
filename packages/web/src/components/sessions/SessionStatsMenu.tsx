@@ -17,6 +17,7 @@
 import { useEscapeOwner } from '../../lib/overlayStack'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { inModalLayerAbove } from '../ModalPortal'
 import { sessionOpened, sessionTime } from '../../lib/sessionTime'
 import { asideCache, asideKey } from '../../lib/asideCache'
 import { Activity, BarChart3, ChevronDown, ChevronRight, ChevronUp, ListChecks, PanelRight, X } from 'lucide-react'
@@ -305,7 +306,7 @@ export function SessionStatsMenu({
     if (!open || inline) return
     const away = (e: MouseEvent) => {
       const t = e.target as Node
-      if (boxRef.current?.contains(t) || panelRef.current?.contains(t)) return
+      if (boxRef.current?.contains(t) || panelRef.current?.contains(t) || inModalLayerAbove(t, panelRef.current)) return
       setOpen(false)
     }
     document.addEventListener('mousedown', away)

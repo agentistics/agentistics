@@ -149,11 +149,11 @@ for (const lang of ['pt', 'en'] as const) test(`Run on uses shared wizard pieces
   runOnEnabled = true
   cloudLinked = true
   const { root, host } = await open(lang)
-  const find = (label: string) => Array.from(host.querySelectorAll('button')).find(b => b.textContent === label)!
+  const find = (label: string) => Array.from(document.body.querySelectorAll('button')).find(b => b.textContent === label)!
   try {
     await click(find(lang === 'pt' ? 'Rodar em…' : 'Run on…'))
-    expect(host.textContent).not.toContain('This computer')
-    expect(host.querySelector('select')).toBeNull()
+    expect(document.body.textContent).not.toContain('This computer')
+    expect(document.body.querySelector('select')).toBeNull()
     const submit = find(lang === 'pt' ? 'Continuar na Cloud' : 'Continue in Cloud')
     expect(submit.disabled).toBe(true)
     expect(submit.dataset.agxWrite).toBe('true')
@@ -161,21 +161,21 @@ for (const lang of ['pt', 'en'] as const) test(`Run on uses shared wizard pieces
     const modeSentence = lang === 'pt'
       ? 'Vai rodar em Perguntar — o máximo que o Laptop aceita de longe.'
       : 'It will run in Ask — the most Laptop accepts remotely.'
-    expect(host.textContent).toContain(modeSentence)
+    expect(document.body.textContent).toContain(modeSentence)
     expect(runOnPosts).toEqual([])
-    await click(Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('Claude Code'))!)
-    await click(Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('/home/owner/project'))!)
-    expect(host.querySelector('[data-mode="no-questions"]')).toBeNull()
-    expect(host.querySelector('[data-mode="accept-edits"]')).toBeNull()
+    await click(Array.from(document.body.querySelectorAll('button')).find(b => b.textContent?.includes('Claude Code'))!)
+    await click(Array.from(document.body.querySelectorAll('button')).find(b => b.textContent?.includes('/home/owner/project'))!)
+    expect(document.body.querySelector('[data-mode="no-questions"]')).toBeNull()
+    expect(document.body.querySelector('[data-mode="accept-edits"]')).toBeNull()
     expect(submit.disabled).toBe(false)
-    expect(host.querySelector('textarea')).toBeNull()
+    expect(document.body.querySelector('textarea')).toBeNull()
     await click(submit)
     await settle()
     expect(runOnPosts).toEqual([{ url: '/api/cloud/run-intents', body: { machine: 'target', harness: 'claude', projectId: '-home-owner-project', mode: 'ask' } }])
-    expect(host.querySelector('a')?.getAttribute('href')).toContain('/app/rodar#i=')
-    expect(host.querySelector('a')?.getAttribute('rel')).toBe('noopener noreferrer')
-    expect(host.textContent).toContain('Nothing was started here.')
-    expect(host.textContent).toContain(modeSentence)
+    expect(document.body.querySelector('a')?.getAttribute('href')).toContain('/app/rodar#i=')
+    expect(document.body.querySelector('a')?.getAttribute('rel')).toBe('noopener noreferrer')
+    expect(document.body.textContent).toContain('Nothing was started here.')
+    expect(document.body.textContent).toContain(modeSentence)
     expect(find(lang === 'pt' ? 'Continuar na Cloud' : 'Continue in Cloud').disabled).toBe(true)
   } finally { await act(async () => root.unmount()) }
 })
@@ -217,7 +217,7 @@ test('Run on is hidden while the Cloud launch flag is off, even with machines an
   cloudLinked = true
   const { root, host } = await open()
   try {
-    expect(Array.from(host.querySelectorAll('button')).some(b => b.textContent === 'Run on…' || b.textContent === 'Rodar em…')).toBe(false)
+    expect(Array.from(document.body.querySelectorAll('button')).some(b => b.textContent === 'Run on…' || b.textContent === 'Rodar em…')).toBe(false)
   } finally { await act(async () => root.unmount()) }
 })
 
@@ -225,7 +225,7 @@ for (const [linked, enabled] of [[false, false], [true, false], [false, true]]) 
   cloudLinked = linked!
   runOnEnabled = enabled!
   const { root, host } = await open()
-  try { expect(host.textContent).not.toContain('Rodar em…') }
+  try { expect(document.body.textContent).not.toContain('Rodar em…') }
   finally { await act(async () => root.unmount()) }
 })
 
@@ -233,16 +233,16 @@ for (const lang of ['pt', 'en'] as const) for (const code of ['invalid_body', 'u
   runOnEnabled = cloudLinked = true
   runOnRefusal = { code, sentence: `${lang}: ${code}` }
   const { root, host } = await open(lang)
-  const find = (label: string) => Array.from(host.querySelectorAll('button')).find(b => b.textContent === label)!
+  const find = (label: string) => Array.from(document.body.querySelectorAll('button')).find(b => b.textContent === label)!
   try {
     await click(find(lang === 'pt' ? 'Rodar em…' : 'Run on…'))
     await click(find('Laptop'))
-    await click(Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('Claude Code'))!)
-    await click(Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('/home/owner/project'))!)
+    await click(Array.from(document.body.querySelectorAll('button')).find(b => b.textContent?.includes('Claude Code'))!)
+    await click(Array.from(document.body.querySelectorAll('button')).find(b => b.textContent?.includes('/home/owner/project'))!)
     await click(find(lang === 'pt' ? 'Continuar na Cloud' : 'Continue in Cloud'))
     await settle()
-    expect(host.textContent).toContain(runOnRefusal.sentence)
-    expect(host.querySelector('a')).toBeNull()
+    expect(document.body.textContent).toContain(runOnRefusal.sentence)
+    expect(document.body.querySelector('a')).toBeNull()
     expect(runOnPosts).toHaveLength(1)
     expect(runOnPosts[0]!.url).toBe('/api/cloud/run-intents')
   } finally { await act(async () => root.unmount()) }

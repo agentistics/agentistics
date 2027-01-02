@@ -25,6 +25,7 @@ import { useIsMobile } from '../../hooks/useIsMobile'
 import { useEscapeOwner } from '../../lib/overlayStack'
 import { setVaultPasswordPrompt, type PasswordAsk } from '../../lib/vaultApi'
 import { vt } from '../../lib/vaultText'
+import { ModalPortal } from '../ModalPortal'
 
 type Lang = 'en' | 'pt'
 
@@ -164,7 +165,7 @@ export function VaultPasswordPrompt({ lang, enabled }: { lang: Lang; enabled: bo
     ? { ...card, maxWidth: 'none', width: '100%', height: 'calc(100dvh / var(--ui-zoom, 1))', borderRadius: 0, border: 'none', boxSizing: 'border-box', overflowY: 'auto' }
     : { ...card, maxWidth: 400 }
   return (
-    <div style={o} role="dialog" aria-modal="true" aria-label={vt('pw_prompt_title', lang)} onClick={() => close(null)}>
+    <ModalPortal z={3300}><div style={o} role="dialog" aria-modal="true" aria-label={vt('pw_prompt_title', lang)} onClick={() => close(null)}>
       <form style={c} onClick={e => e.stopPropagation()} onSubmit={e => { e.preventDefault(); if (pw) close(pw) }} data-vault-pw-prompt>
         <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 6 }}>{vt('pw_prompt_title', lang)}</div>
         <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.6, marginBottom: 12 }}>{vt('pw_prompt_body', lang)}</div>
@@ -176,6 +177,6 @@ export function VaultPasswordPrompt({ lang, enabled }: { lang: Lang; enabled: bo
           <button data-agx-write type="submit" disabled={!pw} style={{ ...primaryBtn, minHeight: isMobile ? 44 : undefined }}>{vt('pw_prompt_go', lang)}</button>
         </div>
       </form>
-    </div>
+    </div></ModalPortal>
   )
 }

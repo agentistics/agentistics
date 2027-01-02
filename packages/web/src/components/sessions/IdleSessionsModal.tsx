@@ -48,6 +48,7 @@ import type { FleetState } from '../../lib/fleet'
 // containing block would then be smaller than the window.
 import { Select } from '../../pages/settings/primitives'
 import { useEscapeOwner } from '../../lib/overlayStack'
+import { ModalPortal } from '../ModalPortal'
 
 const NEW_GROUP = '__new__'
 
@@ -256,7 +257,7 @@ export function IdleSessionsModal({ lang, candidates, rows, underPressure, onClo
   const summary = idleSummaryText(frozen.length, freed !== null ? fmtGB(freed) : null, lang)
 
   return (
-    <div
+    <ModalPortal z={640}><div
       onClick={() => { if (!busy) onClose() }}
       role="dialog"
       aria-modal="true"
@@ -500,6 +501,6 @@ export function IdleSessionsModal({ lang, candidates, rows, underPressure, onClo
           )}
         </div>
       </div>
-    </div>
+    </div></ModalPortal>
   )
 }

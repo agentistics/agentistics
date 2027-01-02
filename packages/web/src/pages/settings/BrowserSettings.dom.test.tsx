@@ -58,23 +58,23 @@ async function mount(lang: 'en' | 'pt' = 'en', ask?: (typeof import('./BrowserSe
   })
   await act(async () => { await new Promise(r => setTimeout(r, 20)) })
 }
-const text = () => host.textContent ?? ''
+const text = () => document.body.textContent ?? ''
 const btn = (label: string) => Array.from(host.ownerDocument.querySelectorAll('button')).find(b => b.textContent === label) as HTMLButtonElement | undefined
 const click = async (el: Element) => { await act(async () => { (el as HTMLElement).click(); await new Promise(r => setTimeout(r, 20)) }) }
 
 describe('the switch', () => {
   test('absent preference reads as ON; the toggle writes browserEnabled:false', async () => {
     await mount()
-    const sw = host.querySelector('[role="switch"]') as HTMLElement
+    const sw = document.body.querySelector('[role="switch"]') as HTMLElement
     expect(sw.getAttribute('aria-checked')).toBe('true')
     await click(sw)
     expect(puts).toEqual([{ browserEnabled: false }])
-    expect(host.querySelector('[role="switch"]')!.getAttribute('aria-checked')).toBe('false')
+    expect(document.body.querySelector('[role="switch"]')!.getAttribute('aria-checked')).toBe('false')
   })
   test('explicit off: no numbers are fetched or drawn (the server answers 403 anyway)', async () => {
     prefs = { browserEnabled: false }; statusCode = 403
     await mount()
-    expect(host.querySelector('[role="switch"]')!.getAttribute('aria-checked')).toBe('false')
+    expect(document.body.querySelector('[role="switch"]')!.getAttribute('aria-checked')).toBe('false')
     expect(text()).not.toContain('Memory use')
     expect(text()).not.toContain('Delete profiles')
   })
@@ -87,9 +87,9 @@ describe('the numbers', () => {
       { key: 'personal', owner: { kind: 'personal' }, memory: { basis: 'pss', bytes: 950 * MB, action: 'trim' } },
     ]
     await mount()
-    const nums = Array.from(host.querySelectorAll('[data-browser-memory]')).map(e => e.textContent)
+    const nums = Array.from(document.body.querySelectorAll('[data-browser-memory]')).map(e => e.textContent)
     expect(nums).toEqual(['400 MB PSS', '950 MB PSS'])
-    expect(host.querySelector('[data-browser-total]')!.textContent).toBe('1.3 GB')
+    expect(document.body.querySelector('[data-browser-total]')!.textContent).toBe('1.3 GB')
     expect(text()).toContain('above 900 MB')
     expect(text()).toContain('Session abcdef12')
     expect(text()).toContain('above 1.2 GB')
@@ -100,7 +100,7 @@ describe('the numbers', () => {
     status.live = [{ key: 'a', owner: { kind: 'session', managedId: 'abcdef123456' }, memory: null }]
     await mount()
     expect(text()).toContain('not measured yet')
-    expect(host.querySelector('[data-browser-memory]')!.textContent).toBe('not measured yet')
+    expect(document.body.querySelector('[data-browser-memory]')!.textContent).toBe('not measured yet')
   })
   test('no executable: the server\'s sentence, not a path', async () => {
     status.executable = { found: false, sentence: 'This computer has no browser agentistics can use.' } as typeof status.executable
@@ -119,7 +119,7 @@ describe('Delete profiles', () => {
     await click(btn('Delete profiles')!)
     await click(btn('Delete')!)
     expect(deletes).toBe(1)
-    expect(host.querySelector('[data-browser-notice]')!.textContent).toBe('2 profile(s) deleted.')
+    expect(document.body.querySelector('[data-browser-notice]')!.textContent).toBe('2 profile(s) deleted.')
   })
   test('r4: confirming asks the vault for the owner grant and sends it as X-Agentop-Owner-Grant', async () => {
     await mount()
@@ -133,14 +133,14 @@ describe('Delete profiles', () => {
     await click(btn('Delete profiles')!)
     await click(btn('Delete')!)
     expect(deletes).toBe(0)
-    expect(host.querySelector('[data-browser-notice]')!.textContent).toBe('Confirm it is you to delete the profiles.')
+    expect(document.body.querySelector('[data-browser-notice]')!.textContent).toBe('Confirm it is you to delete the profiles.')
   })
   test('r4: the server refusing (403, spent grant) shows the server sentence', async () => {
     deleteAnswer = { status: 403, body: { ok: false, error: 'owner_proof_required', sentence: 'Confirm it is you.' } }
     await mount()
     await click(btn('Delete profiles')!)
     await click(btn('Delete')!)
-    expect(host.querySelector('[data-browser-notice]')!.textContent).toBe('Confirm it is you.')
+    expect(document.body.querySelector('[data-browser-notice]')!.textContent).toBe('Confirm it is you.')
   })
   test('refused while a browser is live: the button is disabled and the sentence says why', async () => {
     status.live = [{ key: 'a', owner: { kind: 'session', managedId: 'abcdef123456' }, memory: { basis: 'pss', bytes: 100 * MB, action: 'ok' } }]
@@ -155,7 +155,7 @@ describe('Delete profiles', () => {
     await mount()
     await click(btn('Delete profiles')!)
     await click(btn('Delete')!)
-    expect(host.querySelector('[data-browser-notice]')!.textContent).toBe('A browser is open right now. Close it first.')
+    expect(document.body.querySelector('[data-browser-notice]')!.textContent).toBe('A browser is open right now. Close it first.')
   })
   test('no stored profiles: nothing to delete', async () => {
     status.profiles.count = 0
@@ -167,7 +167,7 @@ describe('Delete profiles', () => {
 describe('the harness lines', () => {
   test('Hermes and Antigravity are named, in both languages', async () => {
     await mount('pt')
-    expect(host.querySelector('[data-browser-harness="hermes"]')!.textContent).toContain('Hermes ainda não recebe as ferramentas de navegador do agentistics')
-    expect(host.querySelector('[data-browser-harness="antigravity"]')!.textContent).toContain('navegador próprio')
+    expect(document.body.querySelector('[data-browser-harness="hermes"]')!.textContent).toContain('Hermes ainda não recebe as ferramentas de navegador do agentistics')
+    expect(document.body.querySelector('[data-browser-harness="antigravity"]')!.textContent).toContain('navegador próprio')
   })
 })

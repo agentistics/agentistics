@@ -55,6 +55,7 @@ import { SessionRowMenu } from './SessionRowMenu'
 import { NOTIFY_TOGGLE, notifyMenuExtras, useMutedKeys } from '../../lib/notifyMenu'
 import { toggleSessionMuted } from '../../lib/mutedSessions'
 import { useFleet } from '../../lib/fleet'
+import { ModalPortal } from '../ModalPortal'
 
 export interface GalleryTabProps {
   /** The session these files belong to — what a PRODUCED file's URL is resolved against. */
@@ -618,7 +619,7 @@ function MessageDialog({ group, pt, isMobile, now, onGoTo, onClose }: {
 
   const when = agoLabel(group.at, now, pt)
   return (
-    <div
+    <ModalPortal z={700}><div
       role="dialog"
       aria-modal="true"
       aria-label={pt ? 'A mensagem que levou este arquivo' : 'The message that carried this file'}
@@ -691,7 +692,7 @@ function MessageDialog({ group, pt, isMobile, now, onGoTo, onClose }: {
           </button>
         </div>
       </div>
-    </div>
+    </div></ModalPortal>
   )
 }
 

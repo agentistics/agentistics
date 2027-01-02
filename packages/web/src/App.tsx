@@ -194,6 +194,7 @@ import { sinceUpdate, useFinaleActive } from './lib/finaleGate'
 import { bootReleased, scheduleBootRelease, setBootStatus, useBootHold } from './lib/bootSplash'
 import { ASIDE_Z } from './lib/zLayers'
 import { GlobeSearchIcon } from './lib/panelIcons'
+import { ModalPortal } from './components/ModalPortal'
 
 setEnvNotifier(pushLocalNotification)
 
@@ -421,7 +422,7 @@ function ChartModal({ title, onClose, children }: {
   useEscapeOwner(true, onClose)
 
   return (
-    <div
+    <ModalPortal z={300}><div
       onClick={onClose}
       style={{
         position: 'fixed', inset: 0, zIndex: 300,
@@ -473,7 +474,7 @@ function ChartModal({ title, onClose, children }: {
         </div>
         {children}
       </div>
-    </div>
+    </div></ModalPortal>
   )
 }
 

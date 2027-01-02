@@ -5,6 +5,7 @@ import { useIsMobile } from '../../hooks/useIsMobile'
 import { useEscapeOwner } from '../../lib/overlayStack'
 import { PORTALLED_POPOVER_Z } from '../../lib/zLayers'
 import { RevealButton, REVEAL_PAD } from '../../components/PasswordReveal'
+import { ModalPortal } from '../../components/ModalPortal'
 
 // ScopeNote
 // A subtle info banner explaining WHICH resources the signed-in account can see on a governance
@@ -53,11 +54,9 @@ export function ConfirmModal({ write = true, open, title, message, confirmLabel,
   splitFrom?: number
   /** The confirmed action cannot be aborted once sent: while true, Cancel is disabled and Esc/backdrop do nothing. */
   lockCancel?: boolean
-  /** Render into `document.body` at this z-index instead of in place at 2000. For a dialog opened from
-   *  inside a panel whose stacking context sits UNDER the sidebar (z 200): in place, its `fixed`
-   *  backdrop is trapped in that context and the sidebar covers its left edge. A value between the
-   *  sidebar (200) and the Nay dock (`WINDOW_Z_BASE` 410) keeps the Nay chat above it, as it is meant
-   *  to be over everything. */
+  /** The dialog's tier instead of 2000 (`ModalPortal` always draws it on `<body>`, never below
+   *  `DIALOG_FLOOR_Z`). A value under the Nay dock (`WINDOW_Z_BASE` 410) keeps the Nay chat above it,
+   *  as it is meant to be over everything. */
   layer?: number
   open: boolean
   title: string
@@ -203,7 +202,7 @@ export function ConfirmModal({ write = true, open, title, message, confirmLabel,
       </div>
     </div>
   )
-  return layer !== undefined && typeof document !== 'undefined' ? createPortal(dialog, document.body) : dialog
+  return <ModalPortal z={layer ?? 2000}>{dialog}</ModalPortal>
 }
 
 // SettingsCard

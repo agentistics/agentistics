@@ -55,10 +55,10 @@ const screen = (pt = false) => createElement('div', null,
 
 function openFromMenu(pt = false) {
   mount(screen(pt))
-  const trigger = host.querySelector<HTMLButtonElement>(`button[aria-label="${pt ? 'Ações da sessão' : 'Session actions'}"]`)!
+  const trigger = document.body.querySelector<HTMLButtonElement>(`button[aria-label="${pt ? 'Ações da sessão' : 'Session actions'}"]`)!
   expect(trigger).toBeTruthy()
   click(trigger)
-  const item = Array.from(host.querySelectorAll('button')).find(b => /autonomous mode on this session|Modo autônomo nesta sessão/i.test(b.textContent ?? ''))!
+  const item = Array.from(document.body.querySelectorAll('button')).find(b => /autonomous mode on this session|Modo autônomo nesta sessão/i.test(b.textContent ?? ''))!
   expect(item).toBeTruthy()
   click(item)
   return trigger
@@ -134,7 +134,7 @@ describe('mobile: the away dialog inside the real session Drawer', () => {
         createElement(SessionActions, { inline: true, row, lang: 'en', act: act0, extra: awayMenuItems({ id: row.id, actionable: true, away: true }, false, false) }),
         createElement(AwayDialogHost)) }))
     await flush()
-    const item = Array.from(host.querySelectorAll('button')).find(b => /autonomous mode on this session/i.test(b.textContent ?? ''))!
+    const item = Array.from(document.body.querySelectorAll('button')).find(b => /autonomous mode on this session/i.test(b.textContent ?? ''))!
     expect(item).toBeTruthy()
     item.focus()
     click(item)

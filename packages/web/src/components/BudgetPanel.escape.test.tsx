@@ -34,7 +34,7 @@ describe('BudgetPanel Escape ownership', () => {
   test('editing registers an overlay; switching to a non-Claude harness releases it', () => {
     render('claude')
     expect(overlayDepth()).toBe(0)
-    act(() => { host.querySelector<HTMLButtonElement>('button')!.click() })
+    act(() => { document.body.querySelector<HTMLButtonElement>('button')!.click() })
     expect(overlayDepth()).toBe(1)
     render('codex')
     expect(overlayDepth()).toBe(0)

@@ -85,16 +85,16 @@ test('health wraps below its label on small screens and earlier rounds expand do
     for (const width of [1280, 390]) {
       ;(window as unknown as { happyDOM: { setViewport(v: { width: number; height: number }): void } }).happyDOM.setViewport({ width, height: 900 })
       act(() => root.render(<CheckinModalView round={{ ...round, health: [{ label: 'Ligações dos assistentes com o agentistics', value: fullText, state: 'warn' }] }} history={history} pt={false} isMobile={width < 768} onClose={() => {}} />))
-      const health = host.querySelector<HTMLElement>('.ag-checkin-health-row')!
+      const health = document.body.querySelector<HTMLElement>('.ag-checkin-health-row')!
       expect(health.textContent).toContain(fullText)
       expect(health.children[1]!.textContent).toBe('Ligações dos assistentes com o agentistics')
-      const pill = host.querySelector<HTMLElement>('[data-checkin-progress] > span')!
+      const pill = document.body.querySelector<HTMLElement>('[data-checkin-progress] > span')!
       expect(pill.textContent).toBe('Em andamento')
       expect(getComputedStyle(pill).whiteSpace).toBe('nowrap')
       expect(getComputedStyle(pill).flexShrink).toBe('0')
       expect(getComputedStyle(health).gridTemplateColumns).toBe(width <= 480 ? '8px minmax(0, 1fr)' : '8px 150px minmax(0, 1fr)')
       expect(getComputedStyle(health.querySelector('.ag-checkin-health-value')!).gridColumn).toBe(width <= 480 ? '2' : '')
-      const timeline = host.querySelector('[data-testid="checkin-timeline"]')!
+      const timeline = document.body.querySelector('[data-testid="checkin-timeline"]')!
       const button = timeline.querySelector<HTMLButtonElement>('button')!
       expect(button.getAttribute('aria-expanded')).toBe('false')
       expect(timeline.textContent).not.toContain(oldBody)

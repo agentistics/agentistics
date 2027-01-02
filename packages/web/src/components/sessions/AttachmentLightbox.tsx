@@ -13,6 +13,7 @@ import { ChevronLeft, ChevronRight, X } from 'lucide-react'
 import { attachmentUrl } from '../../lib/attachmentUrl'
 import { attachmentKind } from '../../lib/messageAttachments'
 import { useEscapeOwner } from '../../lib/overlayStack'
+import { ModalPortal } from '../ModalPortal'
 
 export interface AttachmentLightboxProps {
   paths: readonly string[]
@@ -78,7 +79,7 @@ export function AttachmentLightbox({
     : {}
 
   return (
-    <div
+    <ModalPortal z={500}><div
       role="dialog"
       aria-modal="true"
       onClick={onClose}
@@ -198,7 +199,7 @@ export function AttachmentLightbox({
           {index + 1} / {paths.length}
         </div>
       )}
-    </div>
+    </div></ModalPortal>
   )
 }
 

@@ -13,6 +13,7 @@ import { StagedSessionCompose } from './StagedSessionCompose'
 import { StagedSessionView } from './StagedSessionView'
 import { boardCopy, type Lang } from './copy'
 import type { StagedSessionWriteResult, Subtask, TaskFile } from '../../lib/tasks'
+import { ModalPortal } from '../ModalPortal'
 
 export interface StagedTarget {
   subtask: Subtask
@@ -83,7 +84,7 @@ export function useStagedDialogs<T extends StagedTarget>(lang: Lang, h: {
       />
 
       {error && (
-        <div
+        <ModalPortal z={435}><div
           role="alertdialog" aria-modal="true"
           onClick={e => { if (e.target === e.currentTarget) setError(null) }}
           style={{
@@ -105,7 +106,7 @@ export function useStagedDialogs<T extends StagedTarget>(lang: Lang, h: {
               }}
             >OK</button>
           </div>
-        </div>
+        </div></ModalPortal>
       )}
     </>
   )

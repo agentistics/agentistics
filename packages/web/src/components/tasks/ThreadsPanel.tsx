@@ -36,6 +36,7 @@ import { RESOLVED_FLASH_MS, resolveView } from './resolveFlow'
 import { focusComposer } from './focusComposer'
 import { commentAnchor, commentCandidates, commentIdFromHref, sessionCandidates } from './commentMention'
 import { commentNavigation, type CommentView } from './commentNavigation'
+import { ModalPortal } from '../ModalPortal'
 
 /** Today: the time. Otherwise: day and month. An inbox row has room for one short stamp. */
 function shortWhen(iso: string, lang: Lang): string {
@@ -335,7 +336,7 @@ export function ThreadsPanel({ id, detail, lang, reload, renderBody, loose }: {
           {inboxPane}
         </div>
         {selected && (
-          <div
+          <ModalPortal z={1000}><div
             role="dialog" aria-modal="true"
             style={{
               position: 'fixed', inset: 0, zIndex: 1000, background: 'var(--bg-card)', display: 'flex', flexDirection: 'column',
@@ -349,7 +350,7 @@ export function ThreadsPanel({ id, detail, lang, reload, renderBody, loose }: {
               </div>
             )}
             <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>{right}</div>
-          </div>
+          </div></ModalPortal>
         )}
       </div>
     )

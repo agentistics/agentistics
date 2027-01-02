@@ -19,6 +19,7 @@ import { phoneFacts } from '../../lib/phoneVault'
 import { PhoneRequests, VaultUnlock, usePhoneRequests } from './VaultUnlock'
 import { VaultPasswordPrompt } from './VaultPassword'
 import { useEscapeOwner } from '../../lib/overlayStack'
+import { ModalPortal } from '../ModalPortal'
 
 type Ask = { resolve: (ok: boolean) => void }
 let _ask: Ask | null = null
@@ -78,7 +79,7 @@ export function VaultUnlockHost({ lang, isMobile, enabled }: { lang: 'en' | 'pt'
       {/* COFRE.DESBLOQUEIO: the ONE vault-password prompt, wherever a request needs it. */}
       <VaultPasswordPrompt lang={lang} enabled={enabled} />
       {ask && (
-        <div style={o} role="dialog" aria-modal="true" aria-label={title} onClick={() => answer(false)}>
+        <ModalPortal z={3200}><div style={o} role="dialog" aria-modal="true" aria-label={title} onClick={() => answer(false)}>
           <div style={c} onClick={e => e.stopPropagation()}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
               <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-primary)', flex: 1 }}>{title}</div>
@@ -88,7 +89,7 @@ export function VaultUnlockHost({ lang, isMobile, enabled }: { lang: 'en' | 'pt'
             <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.6, marginBottom: 14 }}>{why}</div>
             <VaultUnlock lang={lang} isMobile={isMobile} onOpened={() => answer(true)} />
           </div>
-        </div>
+        </div></ModalPortal>
       )}
       {requests.length > 0 && (
         <div style={{ position: 'fixed', right: isMobile ? 12 : 20, left: isMobile ? 12 : undefined, bottom: isMobile ? 84 : 20, zIndex: 3100, width: isMobile ? undefined : 380 }}>

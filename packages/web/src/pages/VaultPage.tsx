@@ -57,6 +57,7 @@ import { AreaHead, InfoBlocks, LearnMore, Pill, Rows, Sheet, TextButton, TextFie
 import { useEscapeOwner } from '../lib/overlayStack'
 import { LockedPlaces, NewRemoteButton, OrgGroupsLink, PlaceFilterField, RemoteRows, RotateNotice, useVaultPlaces, type VaultPlaces } from './vault/VaultPlaces'
 import { filterRemote, remoteRowsShown, type PlaceFilter } from '../lib/vaultPlaces'
+import { ModalPortal } from '../components/ModalPortal'
 
 type Lang = 'en' | 'pt'
 type State = { kind: 'loading' } | { kind: 'locked' } | { kind: 'code'; error: string | null } | { kind: 'ready' } | { kind: 'failed' }
@@ -531,7 +532,7 @@ export function QuickVault({ lang, isMobile, onClose }: { lang: Lang; isMobile: 
     display: 'flex', flexDirection: 'column', gap: 0,
   }
   return (
-    <div style={o} role="dialog" aria-modal="true" aria-label={t('quickTitle')} onClick={onClose} data-quick-vault>
+    <ModalPortal z={3000}><div style={o} role="dialog" aria-modal="true" aria-label={t('quickTitle')} onClick={onClose} data-quick-vault>
       <div style={c} onClick={e => e.stopPropagation()}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 }}>
           <span aria-hidden style={{ display: 'inline-flex', padding: 8, borderRadius: 9, background: 'var(--anthropic-orange-dim)', color: 'var(--anthropic-orange)' }}><VaultIcon size={17} /></span>
@@ -541,7 +542,7 @@ export function QuickVault({ lang, isMobile, onClose }: { lang: Lang; isMobile: 
         </div>
         <QuickVaultBody lang={lang} isMobile={isMobile} onNavigate={onClose} onAsking={setAsking} />
       </div>
-    </div>
+    </div></ModalPortal>
   )
 }
 

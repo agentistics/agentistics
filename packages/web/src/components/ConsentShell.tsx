@@ -1,5 +1,6 @@
 import React from 'react'
 import { Globe } from 'lucide-react'
+import { ModalPortal } from './ModalPortal'
 
 interface Props {
   lang: string
@@ -15,7 +16,7 @@ interface Props {
 /** The one shell of a consent question: overlay, card, badge, language toggle and title. */
 export function ConsentShell({ lang, onLangChange, badge, title, corner, testId, children }: Props) {
   return (
-    <div
+    <ModalPortal z={10000}><div
       role="dialog"
       aria-modal="true"
       aria-label={title}
@@ -111,6 +112,6 @@ export function ConsentShell({ lang, onLangChange, badge, title, corner, testId,
 
         {children}
       </div>
-    </div>
+    </div></ModalPortal>
   )
 }

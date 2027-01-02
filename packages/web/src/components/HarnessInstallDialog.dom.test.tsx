@@ -33,7 +33,7 @@ beforeEach(() => {
 async function install(lang: 'pt' | 'en', signed: string[], closed: string[]) {
   const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host)
   await act(async () => { root.render(<HarnessInstallDialog target={{ id: 'codex', label: 'Codex' }} pt={lang === 'pt'} onClose={() => closed.push('x')} onDone={() => {}} onSignIn={() => signed.push('sign-in')} />) })
-  const button = (label: string) => Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === label)
+  const button = (label: string) => Array.from(document.body.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === label)
   await act(async () => button(lang === 'pt' ? 'Instalar' : 'Install')!.click())
   await act(async () => { await new Promise(r => setTimeout(r, 20)) })
   return { host, button, cleanup: async () => { await act(async () => root.unmount()); host.remove() } }
@@ -59,10 +59,10 @@ for (const lang of ['pt', 'en'] as const) {
       : Response.json([{ id: 'hermes', label: 'Hermes', installed: true, authReady: false, ready: false, models: [], defaultModel: '', setup: {} }])) as unknown as typeof fetch
     const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host)
     await act(async () => { root.render(<HarnessInstallDialog target={{ id: 'hermes', label: 'Hermes' }} pt={lang === 'pt'} onClose={() => {}} onDone={() => {}} />) })
-    const button = (label: string) => Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === label)
+    const button = (label: string) => Array.from(document.body.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === label)
     await act(async () => button(lang === 'pt' ? 'Instalar' : 'Install')!.click())
     await act(async () => { await new Promise(r => setTimeout(r, 20)) })
-    expect(host.textContent).toContain(lang === 'pt'
+    expect(document.body.textContent).toContain(lang === 'pt'
       ? 'Hermes foi instalado, mas ainda falta conectar um provedor de IA. Quer conectar agora?'
       : 'Hermes was installed, but it still needs an AI provider. Connect one now?')
     await act(async () => button(lang === 'pt' ? 'Conectar provedor' : 'Connect a provider')!.click())
@@ -76,9 +76,9 @@ for (const lang of ['pt', 'en'] as const) {
     authReady = true
     const { host, button, cleanup } = await install(lang, [], [])
     expect(button(lang === 'pt' ? 'Entrar agora' : 'Sign in now')).toBeUndefined()
-    expect(host.textContent).toContain(lang === 'pt' ? 'Pronto!' : 'Done!')
+    expect(document.body.textContent).toContain(lang === 'pt' ? 'Pronto!' : 'Done!')
     // QA F4 (OPENCODE.CORREÇÕES): the installer's last progress line does not stand beside "Done".
-    expect(host.textContent).not.toContain('Verificando a versão')
+    expect(document.body.textContent).not.toContain('Verificando a versão')
     await cleanup()
   })
   test(`hermes (managed): the confirm text says agentistics installs it in its own folder at a pinned version (${lang})`, async () => {

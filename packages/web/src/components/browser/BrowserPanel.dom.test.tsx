@@ -91,7 +91,7 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); host.remove(); drawerStore.setBrowserDrawerOpen(false); grantStore.clearPersonalGrant() })
 
 const JPEG = '/9j/4AAQSkZJRg=='
-const q = (sel: string) => host.querySelector(sel) as HTMLElement | null
+const q = (sel: string) => document.body.querySelector(sel) as HTMLElement | null
 const post = (answer: { status: number; body: unknown } = { status: 200, body: { ok: true } }) => async (u: string, b: unknown) => { posts.push([u, b]); return answer }
 const render = (o: { live: boolean; post?: ReturnType<typeof post>; hideCloseButton?: boolean; onClose?: () => void; tabsOverride?: { tabs: Array<{ id: string; active: boolean }>; asOf: number } }) => act(() => {
   root.render(createElement(Panel, { lang: 'pt', onClose: o.onClose ?? (() => {}), openStream, liveOverride: o.live, post: o.post ?? post(), ...(o.hideCloseButton ? { hideCloseButton: true } : {}), ...(o.tabsOverride ? { tabsOverride: o.tabsOverride } : {}) }))
@@ -122,7 +122,7 @@ describe('nothing open yet', () => {
 
   test('back / forward / reload are disabled with no page, never silently inert', () => {
     render({ live: false })
-    const btns = Array.from(host.querySelectorAll('[data-browser-address] button')) as HTMLButtonElement[]
+    const btns = Array.from(document.body.querySelectorAll('[data-browser-address] button')) as HTMLButtonElement[]
     expect(btns.length).toBe(3)
     expect(btns.every(b => b.disabled)).toBe(true)
   })
@@ -183,7 +183,7 @@ describe('open (b1-open)', () => {
     expect((q('[data-browser-url-input]') as HTMLInputElement).value).toBe('exemplo.com/docs/comecar')
     expect(q('[data-browser-screen] img')?.getAttribute('src')).toBe(`data:image/jpeg;base64,${JPEG}`)
     expect(q('[data-browser-pill]')).toBeNull()
-    expect(host.querySelector('[aria-label*="adeado"], [aria-label*="adlock"]')).toBeNull()
+    expect(document.body.querySelector('[aria-label*="adeado"], [aria-label*="adlock"]')).toBeNull()
   })
 
   test('the person\'s own input reaches the page from the first frame (no padlock to open)', () => {
@@ -200,7 +200,7 @@ describe('open (b1-open)', () => {
     render({ live: true }); feed()
     const strip = q('[data-browser-tabs]')!
     expect(strip).not.toBeNull()
-    const tabs = Array.from(host.querySelectorAll('[data-browser-tab]'))
+    const tabs = Array.from(document.body.querySelectorAll('[data-browser-tab]'))
     expect(tabs.map(t => t.textContent)).toEqual(['Documentação', 'Loja exemplo', 'Busca'])
     expect(strip.querySelector('button[aria-label="Abas do navegador"]')?.textContent).toContain('3')
     expect(strip.querySelector('button[aria-label="Nova aba"]')).not.toBeNull()
@@ -208,7 +208,7 @@ describe('open (b1-open)', () => {
 
   test('picking a tab, closing one and "+" go through tab_select / tab_close / tab_new', async () => {
     render({ live: true }); feed()
-    await act(async () => { (host.querySelectorAll('[data-browser-tab]')[1] as HTMLElement).click() })
+    await act(async () => { (document.body.querySelectorAll('[data-browser-tab]')[1] as HTMLElement).click() })
     expect(posts.at(-1)).toEqual(['/api/browser/personal/tab_select', { tab: 'T2' }])
     await act(async () => { (q('[data-browser-tabs] button[aria-label="Nova aba"]') as HTMLButtonElement).click() })
     expect(posts.at(-1)).toEqual(['/api/browser/personal/tab_new', {}])
@@ -216,7 +216,7 @@ describe('open (b1-open)', () => {
 
   test('back / forward / reload act on the active tab; Enter on a new address navigates that tab', async () => {
     render({ live: true }); feed()
-    const [back, fwd, reload] = Array.from(host.querySelectorAll('[data-browser-address] button')) as HTMLButtonElement[]
+    const [back, fwd, reload] = Array.from(document.body.querySelectorAll('[data-browser-address] button')) as HTMLButtonElement[]
     await act(async () => { back!.click() })
     await act(async () => { fwd!.click() })
     await act(async () => { reload!.click() })
@@ -230,7 +230,7 @@ describe('open (b1-open)', () => {
   test('the list button opens every tab and picks one', async () => {
     render({ live: true }); feed()
     await act(async () => { (q('[data-browser-tabs] button[aria-label="Abas do navegador"]') as HTMLButtonElement).click() })
-    const rows = Array.from(host.querySelectorAll('[data-browser-tab-list] [role="menuitem"]')) as HTMLElement[]
+    const rows = Array.from(document.body.querySelectorAll('[data-browser-tab-list] [role="menuitem"]')) as HTMLElement[]
     expect(rows.length).toBe(3)
     await act(async () => { rows[2]!.click() })
     expect(posts.at(-1)).toEqual(['/api/browser/personal/tab_select', { tab: 'T3' }])
@@ -238,7 +238,7 @@ describe('open (b1-open)', () => {
   })
 })
 
-const tabEls = () => Array.from(host.querySelectorAll('[data-browser-tab]')) as HTMLElement[]
+const tabEls = () => Array.from(document.body.querySelectorAll('[data-browser-tab]')) as HTMLElement[]
 const state2 = (id: string, url: string, title: string, tabs = state().tabs) => state({ tab: id, activeTab: id, url, title, tabs: tabs.map(t => ({ ...t, active: t.id === id })) })
 const feedFor = (id: string, url: string, title: string) => act(() => { stream().emit('state', state2(id, url, title)); stream().emit('frame', { ...frame, tab: id, seq: 2, url, title }) })
 
@@ -253,13 +253,13 @@ describe('F1 — switching tab switches the screen AND the address (S10 QA)', ()
     expect(FakeWs.all.at(-1)!.url).toBe(`ws://${window.location.host}/api/browser/input?owner=personal&tab=T2`)
     feedFor('T2', 'https://exemplo.com/loja', 'Loja exemplo')
     expect((q('[data-browser-url-input]') as HTMLInputElement).value).toBe('exemplo.com/loja')
-    expect(host.querySelector('[data-browser-screen] img')?.getAttribute('src')).toBe(`data:image/jpeg;base64,${JPEG}`)
+    expect(document.body.querySelector('[data-browser-screen] img')?.getAttribute('src')).toBe(`data:image/jpeg;base64,${JPEG}`)
   })
 
   test('the list button picks a tab the same way', async () => {
     render({ live: true }); feed()
     await act(async () => { (q('[data-browser-tabs] button[aria-label="Abas do navegador"]') as HTMLButtonElement).click() })
-    await act(async () => { (Array.from(host.querySelectorAll('[data-browser-tab-list] [role="menuitem"]'))[2] as HTMLElement).click() })
+    await act(async () => { (Array.from(document.body.querySelectorAll('[data-browser-tab-list] [role="menuitem"]'))[2] as HTMLElement).click() })
     expect(stream().url).toBe('/api/browser/stream?owner=personal&tab=T3')
   })
 
@@ -267,7 +267,7 @@ describe('F1 — switching tab switches the screen AND the address (S10 QA)', ()
     render({ live: true }); feed()
     await act(async () => { tabEls()[1]!.click() })
     feedFor('T2', 'https://exemplo.com/loja', 'Loja exemplo')
-    const [back] = Array.from(host.querySelectorAll('[data-browser-address] button')) as HTMLButtonElement[]
+    const [back] = Array.from(document.body.querySelectorAll('[data-browser-address] button')) as HTMLButtonElement[]
     await act(async () => { back!.click() })
     expect(posts.at(-1)).toEqual(['/api/browser/personal/back', { tab: 'T2' }])
   })
@@ -359,14 +359,14 @@ describe('F6 — after a link the address shows the URL, never the page title', 
 describe('F3 — the phone\'s close button is a 44px target', () => {
   test('on a phone the header close is 44×44; on a desktop it stays the compact 26×22', () => {
     render({ live: false })
-    const desk = host.querySelector('button[aria-label="Fechar navegador"]') as HTMLElement
+    const desk = document.body.querySelector('button[aria-label="Fechar navegador"]') as HTMLElement
     expect([desk.style.width, desk.style.height]).toEqual(['26px', '22px'])
     act(() => root.unmount()); root = createRoot(host)
     const w = window.innerWidth
     Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true })
     try {
       render({ live: false })
-      const phone = host.querySelector('button[aria-label="Fechar navegador"]') as HTMLElement
+      const phone = document.body.querySelector('button[aria-label="Fechar navegador"]') as HTMLElement
       expect([phone.style.width, phone.style.height]).toEqual(['44px', '44px'])
     } finally { Object.defineProperty(window, 'innerWidth', { value: w, configurable: true }) }
   })
@@ -411,7 +411,7 @@ describe('r3 — the owner\'s proof', () => {
       expect(q('[data-browser-locked]')).toBeNull()
       expect(q('[data-browser-unlock]')).toBeNull()
       expect(q('[data-browser-open-vault]')).toBeNull()
-      expect(host.textContent).not.toMatch(/Cofre|Vault/)
+      expect(document.body.textContent).not.toMatch(/Cofre|Vault/)
       expect(proofs).toBe(0)
       expect(q('[data-browser-address]')).toBeNull()
       expect(q('[data-browser-tabs]')).toBeNull()
@@ -426,7 +426,7 @@ describe('r3 — the owner\'s proof', () => {
       expect(q('[data-browser-address]')).not.toBeNull()
       expect(q('[data-browser-locked]')).toBeNull()
       expect(q('[data-browser-access-refused]')).toBeNull()
-      expect(host.textContent).not.toMatch(/Cofre|Vault/)
+      expect(document.body.textContent).not.toMatch(/Cofre|Vault/)
     })
   }
   // macOS / native Windows: no /proc, so the server cannot name a local caller. ONLY there the Vault stays as the way in.
@@ -506,13 +506,13 @@ describe('F5 — the server\'s refusal reads in the interface language', () => {
 describe('the panel header (b1-open)', () => {
   test('globe+search, "Navegador", no Flutuar until S11, own close only when the slot has no fixed controls', () => {
     render({ live: false })
-    expect(host.querySelector('header')?.textContent).toContain('Navegador')
+    expect(document.body.querySelector('header')?.textContent).toContain('Navegador')
     expect(q('[data-globe-search]')).not.toBeNull()
-    expect(host.textContent).not.toContain('Flutuar')
-    expect(host.querySelector('button[aria-label="Fechar navegador"]')).not.toBeNull()
+    expect(document.body.textContent).not.toContain('Flutuar')
+    expect(document.body.querySelector('button[aria-label="Fechar navegador"]')).not.toBeNull()
     act(() => root.unmount()); root = createRoot(host)
     render({ live: false, hideCloseButton: true })
-    expect(host.querySelector('button[aria-label="Fechar navegador"]')).toBeNull()
+    expect(document.body.querySelector('button[aria-label="Fechar navegador"]')).toBeNull()
   })
 
   test('the panel is NOT a session\'s browser: it never reads a session owner', () => {
@@ -535,7 +535,7 @@ describe('the phone drawer', () => {
       expect(d.style.position).toBe('fixed')
       expect(d.style.zIndex).toBe('660')
       expect(q('[data-browser-empty]')).not.toBeNull()
-      await act(async () => { (host.querySelector('button[aria-label="Fechar navegador"]') as HTMLButtonElement).click() })
+      await act(async () => { (document.body.querySelector('button[aria-label="Fechar navegador"]') as HTMLButtonElement).click() })
       expect(q('[data-browser-drawer]')).toBeNull()
     } finally { Object.defineProperty(window, 'innerWidth', { value: w, configurable: true }) }
   })

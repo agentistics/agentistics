@@ -64,6 +64,7 @@ import { QuoteBlock } from '../chat/QuoteBlock'
 import { shellRunViewModel } from '../../lib/shellRun'
 import { AgentiskillChips } from '../chat/Agentiskills'
 import { usePackCatalog } from '../../lib/agentiskills'
+import { ModalPortal } from '../ModalPortal'
 
 /** J.7: the Agentiskills a sent message carried, read-only (click → the card). Titles from the public catalog. */
 function SentPackChips({ ids, lang }: { ids: string[]; lang: 'pt' | 'en' }) {
@@ -1209,7 +1210,7 @@ const ChatBubbleInner = memo(function ChatBubbleInner({ turn, lang, harness, ses
 function VaultGrantModal({ grant, pt, isMobile, onClose }: { grant: VaultGrantMessage; pt: boolean; isMobile: boolean; onClose: () => void }) {
   useEscapeOwner(true, onClose)
   return (
-    <div style={{ ...overlay, zIndex: 3000 }} role="dialog" aria-modal="true" aria-label={pt ? 'Credencial anexada' : 'Credential attached'} onClick={onClose}>
+    <ModalPortal z={3000}><div style={{ ...overlay, zIndex: 3000 }} role="dialog" aria-modal="true" aria-label={pt ? 'Credencial anexada' : 'Credential attached'} onClick={onClose}>
       <div style={{ ...card, maxWidth: 520, width: '100%', maxHeight: 'calc(88vh / var(--ui-zoom, 1))', overflowY: 'auto', boxSizing: 'border-box' }} onClick={e => e.stopPropagation()}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 15, fontWeight: 700 }}>
           <KeyRound size={16} /> {pt ? 'Credencial anexada' : 'Credential attached'}
@@ -1230,7 +1231,7 @@ function VaultGrantModal({ grant, pt, isMobile, onClose }: { grant: VaultGrantMe
           <button type="button" onClick={onClose} style={dialogButtonStyle('secondary', isMobile)}>{pt ? 'Fechar' : 'Close'}</button>
         </div>
       </div>
-    </div>
+    </div></ModalPortal>
   )
 }
 

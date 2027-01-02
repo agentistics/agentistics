@@ -76,6 +76,7 @@ import {
   PinOff,
   X,
 } from 'lucide-react'
+import { ModalPortal } from './ModalPortal'
 
 /** The lazy terminal chunk: xterm's weight lands here, downloaded only when a card is expanded to
  *  watch a live session — never on the initial dashboard load. */
@@ -1200,7 +1201,7 @@ function ResumeCommandModal({
   const titleName = s.title || (s.project_path ? formatProjectName(s.project_path) : '') || s.session_id.slice(0, 8)
 
   return (
-    <div
+    <ModalPortal z={9999}><div
       onClick={onClose}
       style={{
         position: 'fixed',
@@ -1387,7 +1388,7 @@ function ResumeCommandModal({
         </div>
       </div>
 
-    </div>
+    </div></ModalPortal>
   )
 }
 
@@ -2521,7 +2522,7 @@ function CardModal({ statusPill, harness, title, meta, lang, onClose, children }
   }, [])
 
   return (
-    <div
+    <ModalPortal z={9998}><div
       onClick={onClose}
       style={{
         position: 'fixed', inset: 0, zIndex: 9998, background: 'rgba(0,0,0,0.7)', backdropFilter: 'blur(4px)',
@@ -2562,7 +2563,7 @@ function CardModal({ statusPill, harness, title, meta, lang, onClose, children }
           {children}
         </div>
       </div>
-    </div>
+    </div></ModalPortal>
   )
 }
 

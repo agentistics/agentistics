@@ -132,6 +132,7 @@ import {
 } from '../../lib/panelMenu'
 import type { OpenPlacement } from '../../lib/panelSlots'
 import type { HarnessId } from '@agentistics/core'
+import { ModalPortal } from '../ModalPortal'
 
 export interface StudioProps {
   sessionId: string
@@ -2511,7 +2512,7 @@ export function MoveToPicker({ sessionId, item, tree, isMobile, lang, onPick, on
   }
 
   return (
-    <div
+    <ModalPortal z={2000}><div
       onClick={onClose}
       style={{
         position: 'fixed', inset: 0, zIndex: 2000, display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -2595,7 +2596,7 @@ export function MoveToPicker({ sessionId, item, tree, isMobile, lang, onPick, on
           })}
         </div>
       </div>
-    </div>
+    </div></ModalPortal>
   )
 }
 

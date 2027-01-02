@@ -20,6 +20,7 @@ import { HandoffMeter } from '../components/sessions/HandoffWarning'
  */
 
 import { useEscapeOwner } from '../lib/overlayStack'
+import { inModalLayerAbove } from '../components/ModalPortal'
 import { AwayChip, awayMenuItems } from '../components/sessions/AwayChip'
 import { DockerChip } from '../components/env/DockerEnv'
 import { useAway } from '../lib/awayMode'
@@ -2580,7 +2581,8 @@ function SessionsPageBody({ pane, sessionId, splitRoute, publishesRightEdge }: S
     const onPointerDown = (e: MouseEvent) => {
       const target = e.target
       const overlayEl = rightAsideRef.current
-      const insideOverlay = !!(overlayEl && target instanceof Node && overlayEl.contains(target))
+      // A modal opened by the overlay is drawn on <body>; working in it is not "clicking away".
+      const insideOverlay = !!(overlayEl && target instanceof Node && overlayEl.contains(target)) || inModalLayerAbove(target, overlayEl)
       // A floating window counts as part of the workspace's own chrome here, like the rail: working
       // in one is not "clicking away" from the overlay.
       const insideRail = target instanceof Element

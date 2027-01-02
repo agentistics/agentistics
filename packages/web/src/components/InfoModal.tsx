@@ -1,6 +1,7 @@
 import React, { useEffect, useCallback } from 'react'
 import { X, ChevronLeft, ChevronRight, Calculator } from 'lucide-react'
 import { useEscapeOwner } from '../lib/overlayStack'
+import { ModalPortal } from './ModalPortal'
 
 interface InfoItem {
   label: string
@@ -54,7 +55,7 @@ export function InfoModal({ items, currentIndex, onClose, onNavigate, lang }: Pr
   }
 
   return (
-    <div
+    <ModalPortal z={600}><div
       onClick={onClose}
       style={{
         position: 'fixed',
@@ -334,6 +335,6 @@ export function InfoModal({ items, currentIndex, onClose, onNavigate, lang }: Pr
           </button>
         </div>
       </div>
-    </div>
+    </div></ModalPortal>
   )
 }

@@ -6,6 +6,7 @@ import { HarnessChat } from './HarnessChat'
 import { useIsMobile } from '../hooks/useIsMobile'
 import { OVERLAY_TOP } from '../lib/mobileOverlay'
 import { useEscapeOwner } from '../lib/overlayStack'
+import { ModalPortal } from './ModalPortal'
 
 interface TranscriptTarget {
   harness: HarnessId
@@ -34,7 +35,7 @@ export function TranscriptModal({ lang }: { lang: 'pt' | 'en' }) {
   const harnessLabel = HARNESS_LABELS[target.harness]
 
   return (
-    <div
+    <ModalPortal z={600}><div
       style={{
         position: 'fixed', inset: 0, zIndex: 600,
         background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(4px)',
@@ -112,6 +113,6 @@ export function TranscriptModal({ lang }: { lang: 'pt' | 'en' }) {
           />
         </div>
       </div>
-    </div>
+    </div></ModalPortal>
   )
 }

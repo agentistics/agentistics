@@ -38,6 +38,7 @@ import { useIsMobile } from '../../hooks/useIsMobile'
 import { overlayPadding } from '../../lib/mobileOverlay'
 import { Field, Muted, TabStrip, inputStyle } from './formBits'
 import { useEscapeOwner } from '../../lib/overlayStack'
+import { ModalPortal } from '../ModalPortal'
 
 /**
  * A MIRROR of the server's `MAX_BROADCAST`, kept so the client does not offer what will be refused
@@ -259,7 +260,7 @@ export function SessionPickModal({ kind, rows, lang, busy, forwardPreview, onClo
   const tap = isMobile ? 44 : 30
 
   return (
-    <div
+    <ModalPortal z={620}><div
       onClick={() => { if (!busy) onClose() }}
       style={{
         position: 'fixed', inset: 0, zIndex: 620,
@@ -672,6 +673,6 @@ export function SessionPickModal({ kind, rows, lang, busy, forwardPreview, onClo
           </button>
         </footer>
       </div>
-    </div>
+    </div></ModalPortal>
   )
 }

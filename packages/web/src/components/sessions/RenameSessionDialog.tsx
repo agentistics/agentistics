@@ -9,6 +9,7 @@
 
 import { useEscapeOwner } from '../../lib/overlayStack'
 import { useState } from 'react'
+import { ModalPortal } from '../ModalPortal'
 
 export interface RenameSessionDialogProps {
   lang: 'pt' | 'en'
@@ -25,7 +26,7 @@ export function RenameSessionDialog({ lang, title, onCancel, onSubmit }: RenameS
   const [busy, setBusy] = useState(false)
   useEscapeOwner(true, onCancel)
   return (
-    <div
+    <ModalPortal z={700}><div
       role="dialog"
       aria-label={pt ? 'Renomear sessão' : 'Rename session'}
       style={{ position: 'fixed', inset: 0, zIndex: 700, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
@@ -88,6 +89,6 @@ export function RenameSessionDialog({ lang, title, onCancel, onSubmit }: RenameS
           </button>
         </div>
       </form>
-    </div>
+    </div></ModalPortal>
   )
 }

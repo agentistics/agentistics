@@ -49,7 +49,7 @@ async function render(pathname = '/sessions') {
   await act(async () => {
     root.render(<MemoryRouter><MobileAreaBar lang="pt" pathname={pathname} onNavigate={to => went.push(to)} onSheetOpenChange={onSheetOpenChange} actions={[]} badges={{ tasks: 3, usage: 1, sessions: 2 }} /></MemoryRouter>)
   })
-  const nav = host.querySelector<HTMLElement>('nav[aria-label="Navegação principal"]')!
+  const nav = document.body.querySelector<HTMLElement>('nav[aria-label="Navegação principal"]')!
   const track = nav.firstElementChild as HTMLElement
   const buttons = Array.from(track.querySelectorAll('button'))
   return { nav, track, buttons, indicator: () => track.querySelector<HTMLElement>('[data-bar-indicator]')! }
@@ -183,11 +183,11 @@ test('releasing over More opens the existing area sheet; cancelling a drag resto
   await pointer(view.track, 'pointerdown', 20)
   await pointer(view.track, 'pointermove', 345)
   await pointer(view.track, 'pointerup', 345)
-  expect(host.querySelector('[role="dialog"][aria-label="Ir para"]')).not.toBeNull()
+  expect(document.body.querySelector('[role="dialog"][aria-label="Ir para"]')).not.toBeNull()
   expect(view.buttons[4]!.getAttribute('aria-expanded')).toBe('true')
   expect(sheetStates.at(-1)).toBe(true)
   expect(went).toEqual([])
-  await click(host.querySelector<HTMLButtonElement>('button[aria-label="Fechar"]')!)
+  await click(document.body.querySelector<HTMLButtonElement>('button[aria-label="Fechar"]')!)
   expect(sheetStates.at(-1)).toBe(false)
 })
 

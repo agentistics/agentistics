@@ -9,6 +9,7 @@ import { useIsMobile } from '../../hooks/useIsMobile'
 import { setBrowserDrawerOpen, useBrowserDrawerOpen } from '../../lib/browserDrawer'
 import { floatBrowser, updateBrowserWindows } from '../../lib/browserWindows'
 import { useEscapeOwner } from '../../lib/overlayStack'
+import { ModalPortal } from '../ModalPortal'
 
 export function BrowserDrawer({ lang }: { lang: 'pt' | 'en' }) {
   const mobile = useIsMobile()
@@ -16,13 +17,13 @@ export function BrowserDrawer({ lang }: { lang: 'pt' | 'en' }) {
   useEscapeOwner(open, () => setBrowserDrawerOpen(false))
   if (!open) return null
   return (
-    <div data-browser-drawer role="dialog" aria-modal="true" aria-label={lang === 'pt' ? 'Navegador' : 'Browser'} style={{
+    <ModalPortal z={660}><div data-browser-drawer role="dialog" aria-modal="true" aria-label={lang === 'pt' ? 'Navegador' : 'Browser'} style={{
       position: 'fixed', inset: 0, zIndex: 660, display: 'flex', flexDirection: 'column', background: 'var(--bg-card)',
       paddingTop: 'var(--safe-top, 0px)', paddingBottom: 'var(--safe-bottom, 0px)', boxSizing: 'border-box',
     }}>
       <BrowserPanel lang={lang} onClose={() => setBrowserDrawerOpen(false)}
         onFloat={() => { setBrowserDrawerOpen(false); updateBrowserWindows((s, vp) => floatBrowser(s, 'personal', vp)) }}
         onOpenVault={() => { setBrowserDrawerOpen(false); window.history.pushState({}, '', '/vault'); window.dispatchEvent(new PopStateEvent('popstate')) }} />
-    </div>
+    </div></ModalPortal>
   )
 }

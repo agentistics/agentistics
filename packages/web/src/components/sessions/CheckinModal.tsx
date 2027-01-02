@@ -151,7 +151,7 @@ export function CheckinModalView({ round, history, pt, isMobile, onClose }: { ro
   // The "needs you" box already says it; the chip only speaks when the state is something else.
   const chip = !(round.state === 'needs_you' && (round.needs?.length ?? 0) > 0)
   return (
-    <div data-testid="checkin-modal" className="ag-checkin-modal" style={{ overflowWrap: 'anywhere' }}>
+    <>
       <style>{`
         .ag-checkin-health-row { grid-template-columns: 8px 150px minmax(0, 1fr); }
         .ag-checkin-modal [data-checkin-progress] > span { flex-shrink: 0; max-width: 100%; box-sizing: border-box; }
@@ -161,7 +161,8 @@ export function CheckinModalView({ round, history, pt, isMobile, onClose }: { ro
         }
       `}</style>
       <Sheet closeLabel={c.close} isMobile={isMobile} title={checkinTitle(round, pt)} onClose={onClose} maxWidth={960} closeSize={32}>
-        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 18 }}>
+        {/* Inside the Sheet, not around it: the Sheet is drawn on <body>, out of any wrapper's CSS. */}
+        <div data-testid="checkin-modal" className="ag-checkin-modal" style={{ overflowWrap: 'anywhere', display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 18 }}>
           <header style={{ display: 'grid', gap: 6, justifyItems: 'start' }}>
             <div style={{ ...TEXT, fontSize: 16, fontWeight: 650, lineHeight: 1.35 }}>{round.headline ?? round.summary}</div>
             {chip && <RoundStateChip state={round.state} pt={pt} />}
@@ -170,7 +171,7 @@ export function CheckinModalView({ round, history, pt, isMobile, onClose }: { ro
           <CheckinTimeline history={earlier} pt={pt} isMobile={isMobile} />
         </div>
       </Sheet>
-    </div>
+    </>
   )
 }
 

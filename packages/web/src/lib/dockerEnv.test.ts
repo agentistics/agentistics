@@ -44,14 +44,13 @@ describe('what Docker is to this person', () => {
 
 describe('the session chip', () => {
   const text = (o: Over) => chipView(status(o), 'pt')?.text
-  test('says where the commands run and why not Docker', () => {
+  test('names Docker, and nothing for the default isolation, which is invisible', () => {
     expect(chipView(null, 'pt')).toBeNull()
     expect(text({})).toBeUndefined()
     expect(text({ flag: false })).toBeUndefined()
     expect(text({ decision: { docker: true, backend: 'docker', reason: 'chosen-docker' } })).toBe('Docker')
-    expect(text({ decision: { reason: 'chosen-namespace' } })).toBe('Isolamento padrão')
-    expect(text({ decision: { reason: 'docker-stopped-chosen' } })).toBe('Isolamento padrão · Docker parado')
-    expect(text({ decision: { reason: 'no-image' }, image: { ok: false, missing: ['git'] } })).toBe('Isolamento padrão · sem imagem (falta: git)')
+    for (const reason of ['chosen-namespace', 'docker-stopped-chosen', 'docker-gone', 'api-too-old'] as const) expect(text({ decision: { reason } })).toBeUndefined()
+    expect(text({ decision: { reason: 'no-image' }, image: { ok: false, missing: ['git'] } })).toBeUndefined()
   })
   test('a running cleanup, then the cleaned environment, come before the choice', () => {
     const using = { docker: true, backend: 'docker', reason: 'chosen-docker' } as const

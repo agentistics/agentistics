@@ -15,6 +15,7 @@
  */
 import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { inModalLayerAbove } from '../ModalPortal'
 import { ChevronDown } from 'lucide-react'
 import { useIsMobile } from '../../hooks/useIsMobile'
 import { BottomSheet } from '../BottomSheet'
@@ -86,7 +87,7 @@ export function ChipMenu({ open, onOpenChange, lang, title, trigger, children, m
     if (!open || isMobile) return
     const onDown = (e: MouseEvent) => {
       const t = e.target as Node
-      if (anchor.current?.contains(t) || menu.current?.contains(t)) return
+      if (anchor.current?.contains(t) || menu.current?.contains(t) || inModalLayerAbove(t, menu.current)) return
       onOpenChange(false)
     }
     document.addEventListener('mousedown', onDown)

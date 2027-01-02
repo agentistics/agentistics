@@ -31,6 +31,7 @@ import { reopeningLabel, withReopening } from '../../lib/reopeningStore'
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { flushSync } from 'react-dom'
+import { inModalLayerAbove } from '../ModalPortal'
 import { GROW_AT_PX, GROW_TURNS, INITIAL_TURNS, shownToInclude, windowStart } from '../../lib/turnWindow'
 import { ComposerAttachButton, ComposerAttachments, ComposerSegmentField, ComposerSendButton, ComposerShell, ComposerToolbar, composerFieldStyle } from '../chat/ComposerShell'
 import { ComposerSecretWarning } from '../chat/ComposerSecretWarning'
@@ -538,7 +539,7 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
       // A click INSIDE the menu (picking a model) must not be eaten by this — that path closes the
       // menu itself, and closing here first would cancel the pick.
       const target = e.target as Element
-      if (moreMenuRef.current?.contains(target) || target.closest?.('[data-composer-menu-trigger]')) return
+      if (moreMenuRef.current?.contains(target) || target.closest?.('[data-composer-menu-trigger]') || inModalLayerAbove(target, moreMenuRef.current)) return
       setMoreOpen(false)
     }
     document.addEventListener('mousedown', close)

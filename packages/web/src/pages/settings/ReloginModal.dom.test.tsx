@@ -68,35 +68,35 @@ test('pending login metadata refreshes only on the polling cadence and can finis
   const completed: unknown[] = []
   await mount(out => { completed.push(out) })
   expect(starts).toBe(1)
-  expect(host.querySelector('[data-login-url]')).not.toBeNull()
+  expect(document.body.querySelector('[data-login-url]')).not.toBeNull()
   expect(reads).toBe(1)
   await tick(); expect(reads).toBe(2)
   await tick(); expect(reads).toBe(3)
   status = 'done'; await tick()
   expect(completed).toEqual([{ same: true, boundId: 'acc_test' }])
-  expect(host.querySelector('[data-login-step="done"]')).not.toBeNull()
+  expect(document.body.querySelector('[data-login-step="done"]')).not.toBeNull()
   expect(poll).toBeUndefined()
 })
 
 test('a failed pending login shows a clear error and retry starts one new attempt', async () => {
   await mount()
   status = 'failed'; await tick()
-  expect(host.querySelector('[role="alert"]')?.textContent).toContain('Sign-in did not finish')
+  expect(document.body.querySelector('[role="alert"]')?.textContent).toContain('Sign-in did not finish')
   expect(poll).toBeUndefined()
   status = 'pending'
-  await act(async () => { (host.querySelector('[data-login-retry]') as HTMLButtonElement).click() })
+  await act(async () => { (document.body.querySelector('[data-login-retry]') as HTMLButtonElement).click() })
   await flush()
   expect(starts).toBe(2)
   expect(cancels).toBe(1)
   expect(reads).toBe(3)
-  expect(host.querySelector('[data-login-url]')).not.toBeNull()
+  expect(document.body.querySelector('[data-login-url]')).not.toBeNull()
 })
 
 test('a login launch refusal stays inside the dialog with a retry action', async () => {
   refuse = true; await mount()
   expect(reads).toBe(0)
-  expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not open this assistant')
-  expect(host.querySelector('[data-login-retry]')).not.toBeNull()
+  expect(document.body.querySelector('[role="alert"]')?.textContent).toContain('Could not open this assistant')
+  expect(document.body.querySelector('[data-login-retry]')).not.toBeNull()
 })
 
 test('slow status responses never overlap when the polling timer ticks', async () => {
@@ -116,16 +116,16 @@ test('a login that shows up after the server declared failure still finishes, an
   const completed: unknown[] = []
   await mount(out => { completed.push(out) })
   status = 'failed'; await tick()
-  expect(host.querySelector('[role="alert"]')).not.toBeNull()
-  expect(host.querySelector('[data-login-retry]')).not.toBeNull()
+  expect(document.body.querySelector('[role="alert"]')).not.toBeNull()
+  expect(document.body.querySelector('[data-login-retry]')).not.toBeNull()
   expect(latePoll).toBeDefined()
   // The credential lands; the server flips the very same attempt to done.
   status = 'done'
   await act(async () => { latePoll?.() }); await flush()
   expect(completed).toEqual([{ same: true, boundId: 'acc_test' }])
-  expect(host.querySelector('[role="alert"]')).toBeNull()
-  expect(host.querySelector('[data-login-retry]')).toBeNull()
-  expect(host.querySelector('[data-login-step="done"]')).not.toBeNull()
+  expect(document.body.querySelector('[role="alert"]')).toBeNull()
+  expect(document.body.querySelector('[data-login-retry]')).toBeNull()
+  expect(document.body.querySelector('[data-login-step="done"]')).not.toBeNull()
   expect(latePoll).toBeUndefined()
 })
 
@@ -133,6 +133,6 @@ test('a real failure stays failed while the late look finds nothing', async () =
   await mount()
   status = 'failed'; await tick()
   await act(async () => { latePoll?.() }); await flush()
-  expect(host.querySelector('[role="alert"]')?.textContent).toContain('Sign-in did not finish')
-  expect(host.querySelector('[data-login-retry]')).not.toBeNull()
+  expect(document.body.querySelector('[role="alert"]')?.textContent).toContain('Sign-in did not finish')
+  expect(document.body.querySelector('[data-login-retry]')).not.toBeNull()
 })

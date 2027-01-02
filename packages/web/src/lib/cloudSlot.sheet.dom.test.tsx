@@ -37,9 +37,9 @@ async function openSheet(lang: 'pt' | 'en') {
   await act(async () => {
     root.render(<MemoryRouter><MobileAreaBar lang={lang} pathname="/usage" onNavigate={() => {}} actions={[]} /></MemoryRouter>)
   })
-  const more = host.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!
+  const more = document.body.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!
   await act(async () => { more.click() })
-  return host.querySelector<HTMLElement>('[data-bottom-sheet]')!
+  return document.body.querySelector<HTMLElement>('[data-bottom-sheet]')!
 }
 
 for (const lang of ['pt', 'en'] as const) {

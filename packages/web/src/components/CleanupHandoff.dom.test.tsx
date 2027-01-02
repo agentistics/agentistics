@@ -30,38 +30,38 @@ for (const width of [1280, 390]) for (const lang of ['pt', 'en'] as const) test(
   // must not land the plan as the scan state.
   globalThis.fetch = (async (url: string) => Response.json(url.endsWith('/plan') ? plan : null)) as typeof fetch
   const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host)
-  const button = (label: string) => Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === label)!
+  const button = (label: string) => Array.from(document.body.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === label)!
   try {
     await act(async () => { root.render(<CleanDialog lang={lang} open onClose={() => {}} />) })
-    expect(host.querySelector('.clean-summary')!.textContent).toContain('606 MB')
+    expect(document.body.querySelector('.clean-summary')!.textContent).toContain('606 MB')
     // Count repository identities across every row, including kept items and repeated names.
-    expect(host.querySelector('.clean-summary')!.textContent).toContain(lang === 'pt' ? '2 projetos nesta lista' : '2 projects in this list')
-    const projectNames = Array.from(host.querySelectorAll(width < 768 ? '.clean-card-subtitle' : 'tbody td:nth-child(3)'))
+    expect(document.body.querySelector('.clean-summary')!.textContent).toContain(lang === 'pt' ? '2 projetos nesta lista' : '2 projects in this list')
+    const projectNames = Array.from(document.body.querySelectorAll(width < 768 ? '.clean-card-subtitle' : 'tbody td:nth-child(3)'))
     expect(projectNames).toHaveLength(3)
     for (const project of projectNames) expect(project.textContent).toContain(plan.items[0]!.project)
-    const chips = host.querySelector<HTMLElement>('.clean-filter-chips > div')!
+    const chips = document.body.querySelector<HTMLElement>('.clean-filter-chips > div')!
     expect(chips.style.flexWrap).toBe('wrap')
-    if (width < 768) expect(host.querySelector('.clean-mobile-sort button')!.getAttribute('aria-haspopup')).toBe('listbox')
-    expect(document.activeElement).toBe(host.querySelector('[role=dialog]'))
-    const names = Array.from(host.querySelectorAll(width < 768 ? '.clean-card-name' : '.clean-folder-label > b')).map(n => n.textContent)
+    if (width < 768) expect(document.body.querySelector('.clean-mobile-sort button')!.getAttribute('aria-haspopup')).toBe('listbox')
+    expect(document.activeElement).toBe(document.body.querySelector('[role=dialog]'))
+    const names = Array.from(document.body.querySelectorAll(width < 768 ? '.clean-card-name' : '.clean-folder-label > b')).map(n => n.textContent)
     expect(names).toEqual(['b', 'a', 'c'])
-    expect(host.querySelector('.clean-selected')!.textContent).not.toContain(lang === 'pt' ? 'fora deste filtro' : 'outside this filter')
+    expect(document.body.querySelector('.clean-selected')!.textContent).not.toContain(lang === 'pt' ? 'fora deste filtro' : 'outside this filter')
     await act(async () => button('node_modules 1').click())
-    expect(host.textContent).not.toContain('merged')
-    expect(host.querySelector('.clean-selected')!.textContent).toContain(lang === 'pt' ? '1 fora deste filtro' : '1 outside this filter')
-    const name = host.querySelector(width < 768 ? '.clean-card-name' : '.clean-folder-label > b')!
+    expect(document.body.textContent).not.toContain('merged')
+    expect(document.body.querySelector('.clean-selected')!.textContent).toContain(lang === 'pt' ? '1 fora deste filtro' : '1 outside this filter')
+    const name = document.body.querySelector(width < 768 ? '.clean-card-name' : '.clean-folder-label > b')!
     expect(name.textContent).toBe('b')
-    expect(width < 768 ? host.querySelector('.clean-card-subtitle')!.textContent : name.parentElement!.textContent).toContain('/node_modules')
-    expect(host.querySelectorAll(width < 768 ? '.clean-mobile-rows > div' : 'tbody tr')).toHaveLength(1)
+    expect(width < 768 ? document.body.querySelector('.clean-card-subtitle')!.textContent : name.parentElement!.textContent).toContain('/node_modules')
+    expect(document.body.querySelectorAll(width < 768 ? '.clean-mobile-rows > div' : 'tbody tr')).toHaveLength(1)
     await act(async () => button(lang === 'pt' ? 'Parados há +7 dias 1' : 'Idle for 7+ days 1').click())
-    expect(host.querySelectorAll(width < 768 ? '.clean-mobile-rows > div' : 'tbody tr')).toHaveLength(1)
-    expect(host.querySelector('.clean-selected')!.textContent).not.toContain(lang === 'pt' ? 'fora deste filtro' : 'outside this filter')
-    if (width < 768) expect(host.querySelector('.clean-mobile-controls')!.textContent).not.toContain('50 MB')
-    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="clean-apply"]')!.click())
-    expect(host.querySelector('.clean-number')!.textContent).toBe('50 MB')
-    expect(host.querySelector('.clean-selected')).toBeNull()
-    expect(host.textContent).not.toContain('606 MB')
-    expect(host.textContent!.match(new RegExp(lang === 'pt' ? 'itens serão removidos' : 'items will be removed', 'g'))).toHaveLength(1)
+    expect(document.body.querySelectorAll(width < 768 ? '.clean-mobile-rows > div' : 'tbody tr')).toHaveLength(1)
+    expect(document.body.querySelector('.clean-selected')!.textContent).not.toContain(lang === 'pt' ? 'fora deste filtro' : 'outside this filter')
+    if (width < 768) expect(document.body.querySelector('.clean-mobile-controls')!.textContent).not.toContain('50 MB')
+    await act(async () => document.body.querySelector<HTMLButtonElement>('[data-testid="clean-apply"]')!.click())
+    expect(document.body.querySelector('.clean-number')!.textContent).toBe('50 MB')
+    expect(document.body.querySelector('.clean-selected')).toBeNull()
+    expect(document.body.textContent).not.toContain('606 MB')
+    expect(document.body.textContent!.match(new RegExp(lang === 'pt' ? 'itens serão removidos' : 'items will be removed', 'g'))).toHaveLength(1)
   } finally { await act(async () => root.unmount()); host.remove() }
 })
 for (const pt of [true, false]) test(`handoff explanation occurs once; confirmation is in the footer (${pt ? 'pt' : 'en'})`, async () => {
@@ -91,10 +91,10 @@ for (const lang of ['pt', 'en'] as const) for (const skippedCount of [0, 2]) tes
   const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host)
   try {
     await act(async () => root.render(<CleanDialog lang={lang} open onClose={() => {}} />))
-    expect(host.textContent).toContain(lang === 'pt' ? 'Mantidos por segurança' : 'Kept for safety')
-    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="clean-apply"]')!.click())
-    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="clean-apply"]')!.click())
-    const cards = host.querySelectorAll('.clean-done-counts > div')
+    expect(document.body.textContent).toContain(lang === 'pt' ? 'Mantidos por segurança' : 'Kept for safety')
+    await act(async () => document.body.querySelector<HTMLButtonElement>('[data-testid="clean-apply"]')!.click())
+    await act(async () => document.body.querySelector<HTMLButtonElement>('[data-testid="clean-apply"]')!.click())
+    const cards = document.body.querySelectorAll('.clean-done-counts > div')
     expect(cards).toHaveLength(3)
     expect(cards[2]!.querySelector('b')!.textContent).toBe(String(skippedCount))
     expect(cards[2]!.querySelector('span')!.textContent).toBe(lang === 'pt' ? 'pulados na conferência final' : 'skipped by the final check')

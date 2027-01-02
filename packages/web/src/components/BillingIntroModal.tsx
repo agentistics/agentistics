@@ -4,6 +4,7 @@ import { Receipt, X } from 'lucide-react'
 import type { BillingGap, HarnessId, Lang } from '@agentistics/core'
 import { HARNESS_LABELS } from '../lib/harness'
 import { cloudCopy } from '../lib/cloudSlot'
+import { ModalPortal } from './ModalPortal'
 
 /**
  * The billing setup prompt — ONE component serving both entrances.
@@ -36,7 +37,7 @@ export function BillingIntroModal({ open, mode, gaps, lang, onClose, onNeverShow
   const go = () => { onClose(); navigate('/usage#contas') }
 
   return (
-    <div
+    <ModalPortal z={9000}><div
       onClick={onClose}
       style={{
         position: 'fixed', inset: 0, zIndex: 9000, background: 'rgba(0,0,0,0.55)',
@@ -124,7 +125,7 @@ export function BillingIntroModal({ open, mode, gaps, lang, onClose, onNeverShow
           )}
         </div>
       </div>
-    </div>
+    </div></ModalPortal>
   )
 }
 

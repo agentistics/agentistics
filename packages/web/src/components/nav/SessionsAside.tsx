@@ -119,6 +119,7 @@ import {
   applyStateFilter, filterTeamsByMatch, rowLineStatusKind, stateFilterCountLabel, toggleStateFilterKind, type LineStatusKind,
 } from '../../lib/lineStatus'
 import { STATE_ALL_ACTION, stateFilterMenuEntry, stateKindOfAction } from '../../lib/stateFilterMenu'
+import { ModalPortal } from '../ModalPortal'
 
 /** The row menu's client-side "open beside" entry — see `openSessionBeside`. */
 // OPEN_BESIDE / PIN_TOGGLE live in lib/rowMenuCascade.ts (the grouping reads them too).
@@ -2343,7 +2344,7 @@ export function SessionsAside({
           always red, which would read as a second "are you sure" over a move that simply cannot
           happen. */}
       {nestWarning !== null && (
-        <div
+        <ModalPortal z={700}><div
           role="alertdialog"
           aria-label={pt ? 'Não é possível' : 'Not possible'}
           style={{ position: 'fixed', inset: 0, zIndex: 700, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
@@ -2383,7 +2384,7 @@ export function SessionsAside({
               </button>
             </div>
           </div>
-        </div>
+        </div></ModalPortal>
       )}
 
       {/* Confirm before a folder actually moves into another — a drag lands on its target the
@@ -2391,7 +2392,7 @@ export function SessionsAside({
           have. Reported after several folders were dropped into each other by accident in one
           sitting; nothing is written to the store until this is confirmed. */}
       {pendingNest && (
-        <div
+        <ModalPortal z={700}><div
           role="dialog"
           aria-label={pt ? 'Mover pasta' : 'Move folder'}
           style={{ position: 'fixed', inset: 0, zIndex: 700, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
@@ -2442,7 +2443,7 @@ export function SessionsAside({
               </button>
             </div>
           </div>
-        </div>
+        </div></ModalPortal>
       )}
 
       {/* A tiny rename prompt, seeded with the row's current title — the same shape the panel's own
@@ -2463,7 +2464,7 @@ export function SessionsAside({
       {/* Create a group — from the "+ Novo grupo" control, or from a row menu's "Novo grupo…", in
           which case `forKey` files that session into it the moment it is created. */}
       {creatingGroup && (
-        <div
+        <ModalPortal z={700}><div
           role="dialog"
           aria-label={pt ? 'Novo grupo' : 'New group'}
           data-new-group-popover={creatingGroup.anchor ? '' : undefined}
@@ -2532,12 +2533,12 @@ export function SessionsAside({
               </button>
             </div>
           </form>
-        </div>
+        </div></ModalPortal>
       )}
 
       {/* Rename a group — same shape as the session rename dialog above. */}
       {renamingGroup && (
-        <div
+        <ModalPortal z={700}><div
           role="dialog"
           aria-label={pt ? 'Renomear grupo' : 'Rename group'}
           style={{ position: 'fixed', inset: 0, zIndex: 700, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
@@ -2601,7 +2602,7 @@ export function SessionsAside({
               </button>
             </div>
           </form>
-        </div>
+        </div></ModalPortal>
       )}
 
       {/* Deleting a group is ALWAYS behind a confirmation — it never deletes a session, only the

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react'
 import { X, Code2 } from 'lucide-react'
 import { useEscapeOwner } from '../lib/overlayStack'
+import { ModalPortal } from './ModalPortal'
 
 interface ConfigField {
   key: string
@@ -94,7 +95,7 @@ export function DevConfigPanel({ onClose }: { onClose: () => void }) {
     : ''
 
   return (
-    <div
+    <ModalPortal z={400}><div
       onClick={onClose}
       style={{
         position: 'fixed', inset: 0, zIndex: 400,
@@ -291,6 +292,6 @@ export function DevConfigPanel({ onClose }: { onClose: () => void }) {
           </div>
         )}
       </div>
-    </div>
+    </div></ModalPortal>
   )
 }

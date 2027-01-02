@@ -12,6 +12,7 @@ import { useIsMobile } from '../../hooks/useIsMobile'
 import { HarnessMark } from '../sessions/HarnessMark'
 import { HARNESS_LABELS } from '../../lib/harness'
 import { boardCopy, type Lang } from './copy'
+import { ModalPortal } from '../ModalPortal'
 
 export interface StagedSessionLaunchConfirmProps {
   lang: Lang
@@ -42,7 +43,7 @@ export function StagedSessionLaunchConfirm({
   const harness = draft.harness!
 
   return (
-    <div
+    <ModalPortal z={440}><div
       role="dialog" aria-modal="true" aria-label={copy.launchTitle}
       onClick={e => { if (e.target === e.currentTarget && !busy) onCancel() }}
       style={{
@@ -153,7 +154,7 @@ export function StagedSessionLaunchConfirm({
           >{busy ? copy.launching : copy.launch}</button>
         </div>
       </div>
-    </div>
+    </div></ModalPortal>
   )
 }
 

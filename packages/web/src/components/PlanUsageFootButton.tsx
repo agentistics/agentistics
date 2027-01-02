@@ -10,6 +10,7 @@ import { scrollClosesPopover } from '../lib/popoverScroll'
 import { LimitLevelIcon, PlanUsageSummary } from './PlanLimitMeter'
 import { usePlanAgentUse } from '../lib/usePlanAgentUse'
 import { ReloginModal } from '../pages/settings/ReloginModal'
+import { inModalLayerAbove } from './ModalPortal'
 import type { HarnessId } from '@agentistics/core'
 import { useNotInstalledHarnesses } from '../lib/notInstalledHarnesses'
 
@@ -97,7 +98,7 @@ export function PlanUsageFootButton({ lang, collapsed, footBtn }: { lang: 'pt' |
     const onScroll = (e: Event) => { if (scrollClosesPopover(popRef.current, e.target, lastGesture, Date.now())) close() }
     const onPress = (e: Event) => {
       const t = e.target as Node | null
-      if (t && (popRef.current?.contains(t) || btnRef.current?.contains(t))) return
+      if (t && (popRef.current?.contains(t) || btnRef.current?.contains(t) || inModalLayerAbove(t, popRef.current))) return
       close()
     }
     window.addEventListener('scroll', onScroll, true)

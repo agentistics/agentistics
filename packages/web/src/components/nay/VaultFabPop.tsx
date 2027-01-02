@@ -22,6 +22,7 @@ import {
   type VaultFabEvent, type VaultFabState,
 } from '../../lib/vaultFab'
 import { pt_ } from '../../lib/personalText'
+import { inModalLayerAbove } from '../ModalPortal'
 
 const QuickVault = lazy(() => import('../../pages/VaultPage').then(m => ({ default: m.QuickVault })))
 
@@ -91,7 +92,8 @@ export function VaultFabPop({ lang, isMobile, suppressed, call = null, onShownCh
     if (s.phase !== 'shown') return
     const onDown = (e: PointerEvent) => {
       const t = e.target as Node
-      if (iconRef.current?.contains(t) || wrapRef.current?.contains(t)) return
+      // The quick-vault sheet and its code dialogs are modals on <body>: a press in them is not "outside".
+      if (iconRef.current?.contains(t) || wrapRef.current?.contains(t) || inModalLayerAbove(t, wrapRef.current)) return
       dispatch({ type: 'dismiss' })
     }
     window.addEventListener('pointerdown', onDown, true)

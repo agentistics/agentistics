@@ -78,8 +78,8 @@ export const NOTIFICATION_TEXT: Record<string, { pt: Localized; en: Localized }>
     en: { title: 'Docker found', message: 'Agents can run in isolated boxes, removed after delivery.' },
   },
   'env.docker_declined': {
-    pt: { title: 'Docker recusado', message: 'Os agentes usam o isolamento padrão. Mude a qualquer momento clicando no chip da sessão.' },
-    en: { title: 'Docker declined', message: 'Agents use default isolation. Change it any time by clicking the session chip.' },
+    pt: { title: 'Docker recusado', message: 'Os agentes seguem sem Docker. Mude a qualquer momento em Ajustes → Ambiente.' },
+    en: { title: 'Docker declined', message: 'Agents carry on without Docker. Change it any time in Settings → Environment.' },
   },
   // Server-originated (env-lifecycle/session.ts): {freed} and {copy} are worded in `resolveNotification`.
   'env.cleaned': {

@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react'
 import { X } from 'lucide-react'
 import { useEscapeOwner } from '../lib/overlayStack'
+import { ModalPortal } from './ModalPortal'
 
 interface Props {
   title: React.ReactNode
@@ -12,7 +13,7 @@ export function ChartModal({ title, onClose, children }: Props) {
   useEscapeOwner(true, onClose)
 
   return (
-    <div
+    <ModalPortal z={300}><div
       onClick={onClose}
       style={{
         position: 'fixed', inset: 0, zIndex: 300,
@@ -64,6 +65,6 @@ export function ChartModal({ title, onClose, children }: Props) {
         </div>
         {children}
       </div>
-    </div>
+    </div></ModalPortal>
   )
 }

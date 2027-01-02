@@ -1,6 +1,7 @@
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { X } from 'lucide-react'
 import { useEscapeOwner } from '../lib/overlayStack'
+import { ModalPortal } from './ModalPortal'
 
 /** Shared phone sheet frame: one Escape owner, focus containment and safe-area padding. */
 export function BottomSheet({ open, onClose, title, lang, footer, children }: {
@@ -37,7 +38,7 @@ export function BottomSheet({ open, onClose, title, lang, footer, children }: {
   if (!open) return null
   const pt = lang === 'pt'
   return (
-    <div
+    <ModalPortal z={400}><div
       ref={dialog}
       role="dialog"
       data-bottom-sheet
@@ -86,6 +87,6 @@ export function BottomSheet({ open, onClose, title, lang, footer, children }: {
 
         {footer}
       </div>
-    </div>
+    </div></ModalPortal>
   )
 }

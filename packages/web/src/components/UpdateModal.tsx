@@ -4,6 +4,7 @@ import type { Lang } from '@agentistics/core'
 import { ut } from '../lib/updateI18n'
 import { startUpgrade } from '../lib/upgradeFlow'
 import { useEscapeOwner } from '../lib/overlayStack'
+import { ModalPortal } from './ModalPortal'
 
 interface Props {
   current: string
@@ -37,7 +38,7 @@ export function UpdateModal({ current, latest, critical, lang, onLater, onClose 
   }
 
   return (
-    <div
+    <ModalPortal z={9999}><div
       onClick={onClose}
       data-testid="update-modal"
       style={{
@@ -123,7 +124,7 @@ export function UpdateModal({ current, latest, critical, lang, onLater, onClose 
           <Btn onClick={() => { onLater(); onClose() }}>{ut(lang, 'prompt.later')}</Btn>
         </div>
       </div>
-    </div>
+    </div></ModalPortal>
   )
 }
 

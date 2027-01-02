@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import { X, Monitor, Globe, Download, BarChart2, Share } from 'lucide-react'
 import { useIsMobile } from '../hooks/useIsMobile'
+import { ModalPortal } from './ModalPortal'
 
 type PwaPrompt = Event & { prompt(): Promise<void>; userChoice: Promise<{ outcome: string }> }
 
@@ -61,7 +62,7 @@ export function InstallModal({ lang, pwaPrompt, onClose, onPwaInstalled }: Props
   }
 
   return (
-    <div
+    <ModalPortal z={3000}><div
       style={{
         position: 'fixed', inset: 0, zIndex: 3000,
         background: 'rgba(0,0,0,0.55)',
@@ -292,6 +293,6 @@ export function InstallModal({ lang, pwaPrompt, onClose, onPwaInstalled }: Props
           </button>
         </div>
       </div>
-    </div>
+    </div></ModalPortal>
   )
 }

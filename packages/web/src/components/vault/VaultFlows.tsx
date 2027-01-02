@@ -25,6 +25,7 @@ import {
   type UiAction, type UnlockMethodId, type VaultView, type WizardPhaseStep, type WizardStep,
 } from '../../lib/vaultApi'
 import { VaultPasswordSetup } from './VaultPassword'
+import { ModalPortal } from '../ModalPortal'
 
 /** "How your vault works": locked → you confirm → open for N min, with where you are now lit up. */
 export function HowStrip({ view, lang, isMobile, minutes, presWord }: { view: VaultView; lang: 'en' | 'pt'; isMobile: boolean; minutes: number; presWord: string }) {
@@ -208,7 +209,7 @@ export function GateDialog({ lang, view, isMobile, kind, minutes, authPolicy, en
   }
   useEscape(onCancel)
   return (
-    <div style={overlay} role="dialog" aria-modal="true" aria-label={title} onClick={onCancel}>
+    <ModalPortal z={1000}><div style={overlay} role="dialog" aria-modal="true" aria-label={title} onClick={onCancel}>
       <form onClick={e => e.stopPropagation()} onSubmit={e => { e.preventDefault(); void submit() }} style={card}>
         <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 6 }}>{title}</div>
         {kind === 'presence-off' && <Note tone="warn">{vt('pres_offConsequence', lang)}</Note>}
@@ -228,7 +229,7 @@ export function GateDialog({ lang, view, isMobile, kind, minutes, authPolicy, en
           </button>
         </div>
       </form>
-    </div>
+    </div></ModalPortal>
   )
 }
 
@@ -426,7 +427,7 @@ export function EnrolWizard({ lang, isMobile, initial, steps, onClose, fixedKind
   }
 
   return (
-    <div style={fullOnMobile(isMobile, card).o} role="dialog" aria-modal="true" aria-label={t('wiz_title')}>
+    <ModalPortal z={isMobile ? 3000 : 1000}><div style={fullOnMobile(isMobile, card).o} role="dialog" aria-modal="true" aria-label={t('wiz_title')}>
       <div className="ag-vault-wizard" style={fullOnMobile(isMobile, { ...card, maxWidth: 480, maxHeight: 'calc(92vh / var(--ui-zoom, 1))', overflowY: 'auto', boxSizing: 'border-box' }).c}>
         <style>{PRINT_CSS}</style>
         <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-primary)' }}>{t('wiz_title')}</div>
@@ -574,7 +575,7 @@ export function EnrolWizard({ lang, isMobile, initial, steps, onClose, fixedKind
           </button>
         )}
       </div>
-    </div>
+    </div></ModalPortal>
   )
 }
 
@@ -610,7 +611,7 @@ export function RecoverDialog({ lang, isMobile, loopback, onCancel, onRecovered 
     setTodo(r.todo)
   }
   return (
-    <div style={fullOnMobile(isMobile, card).o} role="dialog" aria-modal="true" aria-label={t('rec_recover_title')}>
+    <ModalPortal z={isMobile ? 3000 : 1000}><div style={fullOnMobile(isMobile, card).o} role="dialog" aria-modal="true" aria-label={t('rec_recover_title')}>
       <form onSubmit={e => { e.preventDefault(); void submit() }} className="ag-vault-recover" style={fullOnMobile(isMobile, { ...card, maxWidth: 560, maxHeight: 'calc(92vh / var(--ui-zoom, 1))', overflowY: 'auto', boxSizing: 'border-box' }).c}>
         <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 6 }}>{t('rec_recover_title')}</div>
         {todo ? (
@@ -644,7 +645,7 @@ export function RecoverDialog({ lang, isMobile, loopback, onCancel, onRecovered 
           </button>
         )}
       </form>
-    </div>
+    </div></ModalPortal>
   )
 }
 

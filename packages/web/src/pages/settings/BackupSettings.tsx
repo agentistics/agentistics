@@ -26,6 +26,7 @@ import { useIsMobile } from '../../hooks/useIsMobile'
 import { OVERLAY_TOP } from '../../lib/mobileOverlay'
 import { SectionHeader, Divider, RecordCard, Checkbox } from './primitives'
 import { BackupDestination } from './BackupDestination'
+import { ModalPortal } from '../../components/ModalPortal'
 
 // Redeclared from `server/backup/backup-plan.ts` / `server/backup/schedule.ts` — `packages/web`
 // may never import `packages/server` (Vite would try to bundle it and fail on Bun/Node APIs).
@@ -2022,7 +2023,7 @@ function GithubDisconnectModal({ repo, url, pt, busy, error, onCancel, onConfirm
   useEffect(() => { cancelRef.current?.focus() }, [])
 
   return (
-    <div
+    <ModalPortal z={2000}><div
       onClick={onCancel}
       role="presentation"
       style={{
@@ -2137,7 +2138,7 @@ function GithubDisconnectModal({ repo, url, pt, busy, error, onCancel, onConfirm
           />
         </div>
       </div>
-    </div>
+    </div></ModalPortal>
   )
 }
 
@@ -2930,7 +2931,7 @@ function RestoreConfirmModal({ release, machine, pt, starting, error, onCancel, 
     : (pt ? 'Restaurar só as métricas' : 'Restore metrics only')
 
   return (
-    <div
+    <ModalPortal z={2000}><div
       onClick={onCancel}
       role="presentation"
       style={{
@@ -3087,7 +3088,7 @@ function RestoreConfirmModal({ release, machine, pt, starting, error, onCancel, 
           />
         </div>
       </div>
-    </div>
+    </div></ModalPortal>
   )
 }
 

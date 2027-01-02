@@ -168,10 +168,10 @@ describe('the offer', () => {
 
 describe('one session', () => {
   test('the chip opens the scope dialog with session and project; each writes its own target', async () => {
-    status.choice = { backend: 'namespace', source: 'project' }; status.prefs = { projects: { '/home/me/app': 'namespace' } }; status.decision = { ...status.decision, reason: 'chosen-namespace' }
+    status.choice = { backend: 'docker', source: 'project' }; status.prefs = { projects: { '/home/me/app': 'docker' } }; status.decision = { ...status.decision, docker: true, reason: 'chosen-docker' }
     await show(all())
     const chip = document.querySelector('[data-testid="session-env-chip"]') as HTMLButtonElement
-    expect(chip.textContent).toBe('Isolamento padrão')
+    expect(chip.textContent).toBe('Docker')
     await act(async () => chip.click())
     expect(document.querySelectorAll('[role="radio"]')).toHaveLength(3)
     await press('Usar Docker')

@@ -9,6 +9,7 @@ import {
   prefersReducedMotion, swipeClosePx, swipeCloses, swipeIsHorizontal,
   DRAWER_CLOSE_MS, type DrawerPhase, type DrawerSide,
 } from '../lib/drawerMotion'
+import { ModalPortal } from './ModalPortal'
 
 /**
  * THE APP'S ONE SIDE PANEL. Moved here from `pages/settings/` when the phone's session screen
@@ -124,7 +125,7 @@ export function Drawer({ open, title, onClose, children, footer, dirty = false, 
 
   return (
     <>
-    <div
+    <ModalPortal z={1000}><div
       onClick={attemptClose}
       data-drawer-phase={phase}
       style={{
@@ -202,7 +203,7 @@ export function Drawer({ open, title, onClose, children, footer, dirty = false, 
           </div>
         )}
       </div>
-    </div>
+    </div></ModalPortal>
     {leave && <LeaveChangesDialog open={confirmDiscard} lang={lang} who={leave.who} changes={leave.changes}
       onKeep={() => setConfirmDiscard(false)} onDiscard={() => { setConfirmDiscard(false); onClose() }}
       onSave={() => { setConfirmDiscard(false); leave.onSave() }} />}

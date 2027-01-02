@@ -81,7 +81,7 @@ const render = async (width: number, lang: 'pt' | 'en') => {
 }
 const button = (text: string, scope: ParentNode = document) => Array.from(scope.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === text)!
 const open = async (lang: 'pt' | 'en') => {
-  const add = host.querySelector<HTMLButtonElement>(`[aria-label="${ADD_COPY(lang === 'pt').addTo('Gemini CLI')}"]`)!
+  const add = document.body.querySelector<HTMLButtonElement>(`[aria-label="${ADD_COPY(lang === 'pt').addTo('Gemini CLI')}"]`)!
   await act(async () => { add.click() })
   expect(document.querySelector('[role="dialog"]')).not.toBeNull()
 }
@@ -90,11 +90,11 @@ for (const width of [390, 1440]) for (const lang of ['pt', 'en'] as const) {
   describe(`Add account lifecycle ${lang} ${width}`, () => {
     test('the not-installed list is NOT repeated here (Usage → Assistants already shows it); only the no-second-account line stays', async () => {
       await render(width, lang)
-      expect(host.querySelector('[data-add-account] [data-not-installed]')).toBeNull()
-      const note = host.querySelector('[data-add-account] [data-no-second]')!
+      expect(document.body.querySelector('[data-add-account] [data-not-installed]')).toBeNull()
+      const note = document.body.querySelector('[data-add-account] [data-no-second]')!
       for (const name of ['Antigravity', 'OpenCode', 'Hermes']) expect(note.textContent).toContain(name)
       expect(note.textContent).not.toContain('Claude Code')
-      expect(host.querySelector('[data-add-account] a[href="/usage#assistentes"]')).toBeNull()
+      expect(document.body.querySelector('[data-add-account] a[href="/usage#assistentes"]')).toBeNull()
     })
     test('an uninstalled assistant with a saved account gets the install line, never a login button', async () => {
       await act(async () => {
@@ -103,17 +103,18 @@ for (const width of [390, 1440]) for (const lang of ['pt', 'en'] as const) {
           <AddAccount lang={lang} harnesses={['gemini', 'kimi']} catalog={CATALOG} onBound={() => {}} />
         </PageRouteFrame>)
       })
-      expect(host.querySelector(`[aria-label="${t.addTo('Gemini CLI')}"]`)).not.toBeNull()
-      expect(host.querySelector(`[aria-label="${t.addTo('Kimi')}"]`)).toBeNull()
-      expect(host.querySelector('[data-add-account] [data-not-installed]')).toBeNull()
+      expect(document.body.querySelector(`[aria-label="${t.addTo('Gemini CLI')}"]`)).not.toBeNull()
+      expect(document.body.querySelector(`[aria-label="${t.addTo('Kimi')}"]`)).toBeNull()
+      expect(document.body.querySelector('[data-add-account] [data-not-installed]')).toBeNull()
     })
     test('active pending card has only status; Cancel closes before slow deletion and never expires', async () => {
       await render(width, lang); await open(lang)
-      const card = host.querySelector('[data-add-account]')!
+      const card = document.body.querySelector('[data-add-account]')!
       expect(card.textContent).toContain(t.waiting)
-      expect(card.querySelectorAll('[data-login-url]')).toHaveLength(1)
-      expect(Array.from(card.querySelectorAll('button')).some(b => b.textContent === t.openLogin)).toBe(false)
-      expect(Array.from(card.querySelectorAll('button')).filter(b => b.textContent === t.cancelPending)).toHaveLength(1) // modal only
+      // The sign-in dialog is drawn on <body>; the card and the dialog together are the whole screen.
+      expect(document.querySelectorAll('[data-login-url]')).toHaveLength(1)
+      expect(Array.from(document.querySelectorAll('button')).some(b => b.textContent === t.openLogin)).toBe(false)
+      expect(Array.from(document.querySelectorAll('button')).filter(b => b.textContent === t.cancelPending)).toHaveLength(1) // modal only
       await act(async () => { button(t.cancelPending, document.querySelector('[role="dialog"]')!).click() })
       expect(document.querySelector('[role="dialog"]')).toBeNull()
       expect(deletes).toHaveLength(1)
@@ -181,8 +182,8 @@ describe('a fresh machine (no preference, no variable) can add an account (CONTA
       String(input) === '/api/experimental' ? json({ features: resolveExperimental(undefined, {}) }) : inner(input, init)) as typeof fetch
     await render(1440, 'pt')
     await act(async () => { await new Promise(r => setTimeout(r, 0)) })
-    expect(host.querySelector(`[aria-label="${ADD_COPY(true).addTo('Gemini CLI')}"]`)).not.toBeNull()
-    expect(host.textContent).not.toContain(ADD_COPY(true).flagOff)
+    expect(document.body.querySelector(`[aria-label="${ADD_COPY(true).addTo('Gemini CLI')}"]`)).not.toBeNull()
+    expect(document.body.textContent).not.toContain(ADD_COPY(true).flagOff)
   })
 })
 
@@ -211,7 +212,7 @@ describe('CONTAS.LOGIN r2 — "this account no longer exists" becomes a recovera
       }
     })
     await render(1440, 'pt'); await settle()
-    const card = host.querySelector('[data-pending-card]')!
+    const card = document.body.querySelector('[data-pending-card]')!
     expect(card.getAttribute('data-pending-card')).toBe('expired')
     expect(card.textContent).toContain(t.expired)
     expect(Array.from(card.querySelectorAll('button')).some(b => b.textContent === t.openLogin)).toBe(false)
@@ -230,14 +231,14 @@ describe('CONTAS.LOGIN r2 — "this account no longer exists" becomes a recovera
       if (init?.method === 'DELETE') { deletes.push(url); await held; rows = []; return gone() }
     })
     await render(1440, 'pt'); await settle()
-    const cancel = host.querySelector<HTMLButtonElement>(`[aria-label="${t.cancelAria('Gemini CLI')}"]`)!
-    expect(button(t.continueLogin, host.querySelector('[data-pending-card]')!)).toBeDefined()
+    const cancel = document.body.querySelector<HTMLButtonElement>(`[aria-label="${t.cancelAria('Gemini CLI')}"]`)!
+    expect(button(t.continueLogin, document.body.querySelector('[data-pending-card]')!)).toBeDefined()
     await act(async () => { cancel.click() })
     await act(async () => { cancel.click() })
     await act(async () => { release(); await Promise.resolve() }); await settle()
     expect(deletes).toHaveLength(1)
-    expect(host.querySelector('[data-pending-card]')).toBeNull()
-    expect(host.querySelector('[role="alert"]')).toBeNull()
+    expect(document.body.querySelector('[data-pending-card]')).toBeNull()
+    expect(document.body.querySelector('[role="alert"]')).toBeNull()
     expect(texts()).not.toContain(addErrorText({ error: 'not_found' }, true))
     noLooseError()
   })
@@ -327,16 +328,16 @@ describe('HARNESS.LOGIN.TODOS: a CLI installed a moment ago opens its sign-in', 
     const { accountSignInStore } = await import('../../lib/accountSignIn')
     installedNow = ['codex']; wire()
     await mount(['claude'])
-    expect(host.querySelector(`[aria-label="${ADD_COPY(true).addTo('Codex')}"]`)).not.toBeNull()
+    expect(document.body.querySelector(`[aria-label="${ADD_COPY(true).addTo('Codex')}"]`)).not.toBeNull()
     await act(async () => { accountSignInStore.request('codex'); await new Promise(r => setTimeout(r, 20)) })
     expect(document.querySelector('[role="dialog"]')).not.toBeNull()
-    expect(host.querySelector('[data-sign-in-notice]')).toBeNull()
+    expect(document.body.querySelector('[data-sign-in-notice]')).toBeNull()
   })
   test('an install that finished after the page loaded is found by the click itself (fresh look)', async () => {
     const { accountSignInStore } = await import('../../lib/accountSignIn')
     installedNow = []; wire()
     await mount(['claude'])
-    expect(host.querySelector(`[aria-label="${ADD_COPY(true).addTo('Codex')}"]`)).toBeNull()
+    expect(document.body.querySelector(`[aria-label="${ADD_COPY(true).addTo('Codex')}"]`)).toBeNull()
     installedNow = ['codex'] // installed meanwhile
     await act(async () => { accountSignInStore.request('codex'); await new Promise(r => setTimeout(r, 30)) })
     expect(document.querySelector('[role="dialog"]')).not.toBeNull()
@@ -346,21 +347,21 @@ describe('HARNESS.LOGIN.TODOS: a CLI installed a moment ago opens its sign-in', 
     installedNow = []; wire()
     await mount(['claude'])
     await act(async () => { accountSignInStore.request('codex'); await new Promise(r => setTimeout(r, 30)) })
-    const note = host.querySelector('[data-sign-in-notice="codex"]')!
+    const note = document.body.querySelector('[data-sign-in-notice="codex"]')!
     expect(note.getAttribute('role')).toBe('alert')
     expect(note.textContent).toContain(ADD_COPY(true).notFound('Codex'))
     expect(document.querySelector('[role="dialog"]')).toBeNull()
     installedNow = ['codex']
     await act(async () => { button(ADD_COPY(true).rescan, note).click(); await new Promise(r => setTimeout(r, 30)) })
     expect(document.querySelector('[role="dialog"]')).not.toBeNull()
-    expect(host.querySelector('[data-sign-in-notice]')).toBeNull()
+    expect(document.body.querySelector('[data-sign-in-notice]')).toBeNull()
   })
   test('antigravity: says how to sign in by hand instead of doing nothing', async () => {
     const { accountSignInStore } = await import('../../lib/accountSignIn')
     installedNow = []; wire()
     await mount(['antigravity'])
     await act(async () => { accountSignInStore.request('antigravity'); await new Promise(r => setTimeout(r, 30)) })
-    expect(host.querySelector('[data-sign-in-notice="antigravity"]')!.textContent).toContain('agy')
+    expect(document.body.querySelector('[data-sign-in-notice="antigravity"]')!.textContent).toContain('agy')
     expect(document.querySelector('[role="dialog"]')).toBeNull()
   })
   test('multiple accounts off: the notice is on the panel too, even with no row for that assistant', async () => {
@@ -369,6 +370,6 @@ describe('HARNESS.LOGIN.TODOS: a CLI installed a moment ago opens its sign-in', 
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => String(input) === '/api/experimental' ? json({ features: [] }) : inner(input, init)) as typeof fetch
     await mount(['claude'])
     await act(async () => { accountSignInStore.request('codex'); await new Promise(r => setTimeout(r, 20)) })
-    expect(host.querySelector('[data-sign-in-notice="codex"]')!.textContent).toContain(ADD_COPY(true).signInNeedsFlag)
+    expect(document.body.querySelector('[data-sign-in-notice="codex"]')!.textContent).toContain(ADD_COPY(true).signInNeedsFlag)
   })
 })

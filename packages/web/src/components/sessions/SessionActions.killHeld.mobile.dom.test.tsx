@@ -42,7 +42,7 @@ const row = {
   verbs: [{ action: 'kill', label: 'End', enabled: true }],
 } as unknown as FleetRow
 
-const byText = (host: HTMLElement, text: string) => Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes(text)) as HTMLButtonElement | undefined
+const byText = (host: HTMLElement, text: string) => Array.from(document.body.querySelectorAll('button')).find(b => b.textContent?.includes(text)) as HTMLButtonElement | undefined
 
 test('menu unmounted before the held refusal lands → the page-level host still asks, and its confirm forces', async () => {
   const calls: Array<{ id: string; action: string; force?: boolean }> = []

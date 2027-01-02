@@ -32,9 +32,9 @@ test('Mac recovery failure offers password fallback even with a fixed Touch ID c
   const host = document.createElement('div'); document.body.append(host)
   const { createRoot } = await import('react-dom/client')
   const root = createRoot(host)
-  const button = (text: string) => Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes(text))!
+  const button = (text: string) => Array.from(document.body.querySelectorAll('button')).find(b => b.textContent?.includes(text))!
   const click = async (b: HTMLButtonElement) => { expect(b).toBeDefined(); await act(async () => { b.click(); await tick() }) }
-  const submit = async () => { await act(async () => { host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await tick() }) }
+  const submit = async () => { await act(async () => { document.body.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await tick() }) }
   const fill = async (inputs: NodeListOf<HTMLInputElement>, value: string) => {
     await act(async () => {
       for (const input of Array.from(inputs)) {
@@ -50,24 +50,24 @@ test('Mac recovery failure offers password fallback even with a fixed Touch ID c
     await submit() // native enrol
     await submit() // show words
     await click(button('Já anotei'))
-    await fill(host.querySelectorAll('input'), 'abandon')
+    await fill(document.body.querySelectorAll('input'), 'abandon')
     await submit() // injected failure
     expect(button('Continuar sem Touch ID')).toBeDefined()
     await click(button('Continuar sem Touch ID'))
-    expect(host.querySelectorAll('input[type="password"]').length).toBe(2)
-    expect(host.textContent).not.toContain('abandon')
+    expect(document.body.querySelectorAll('input[type="password"]').length).toBe(2)
+    expect(document.body.textContent).not.toContain('abandon')
     expect(calls.filter(c => c.path.endsWith('/enroll'))).toHaveLength(1) // clicking fallback grants nothing
-    await fill(host.querySelectorAll('input[type="password"]'), 'Test-Only!Pw9')
+    await fill(document.body.querySelectorAll('input[type="password"]'), 'Test-Only!Pw9')
     await submit()
     const passwordCall = calls.filter(c => c.path.endsWith('/enroll')).at(-1)!
     expect(passwordCall.body.protector).toBe('password')
     expect(passwordCall.password).toBe('Test-Only!Pw9')
     expect(confirmed).toBe(false)
     await submit(); await click(button('Já anotei'))
-    await fill(host.querySelectorAll('input'), 'ability'); await submit()
+    await fill(document.body.querySelectorAll('input'), 'ability'); await submit()
     expect(confirmed).toBe(true)
     expect(begins).toBe(2)
-    expect(host.textContent).toContain('Pronto')
+    expect(document.body.textContent).toContain('Pronto')
   } finally {
     await act(async () => root.unmount()); host.remove(); globalThis.fetch = fetchBefore
   }
