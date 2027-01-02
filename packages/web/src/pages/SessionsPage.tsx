@@ -101,7 +101,9 @@ import { ArtifactsAside } from '../components/sessions/ArtifactsAside'
 import { HardwarePanel } from '../components/sessions/HardwarePanel'
 import { BrowserPanel } from '../components/browser/BrowserPanel'
 import { setBrowserDrawerOpen } from '../lib/browserDrawer'
-import { floatBrowser, updateBrowserWindows, useBrowserPlace } from '../lib/browserWindows'
+import { SessionBrowserPane } from '../components/browser/SessionBrowser'
+import { registerBrowserFocusHandler } from '../lib/browserFocus'
+import { floatBrowser, getBrowserWindows, sessionWindowId, updateBrowserWindows, useBrowserPlace } from '../lib/browserWindows'
 import { minimizePersonalBrowser } from '../lib/browserPersonal'
 import { UnsavedChangesGuard } from '../components/sessions/UnsavedChangesGuard'
 import { PanelFixedControls, PanelPinButton, PanelTileDropdown } from '../components/sessions/bandControls'
@@ -956,6 +958,22 @@ function SessionsPageBody({ pane, sessionId, splitRoute, publishesRightEdge }: S
   const rightIsHardware = slotLayout.right === 'hardware'
   const rightIsBrowser = slotLayout.right === 'browser'
   const bottomIsBrowser = slotLayout.bottom === 'browser'
+  // The agent started browsing (or the person tapped the chat's card): put the browser in front. On a phone
+  // only a tap opens the sheet — it covers the whole conversation.
+  useEffect(() => registerBrowserFocusHandler((sessionId, reason) => {
+    if (sessionId !== selected?.id) return false
+    if (isMobile) {
+      if (reason === 'click') setBrowserDrawerOpen(true, sessionId)
+      return reason === 'click'
+    }
+    if (relayed) return false
+    // Already on screen in a window of its own: nothing to open.
+    if (getBrowserWindows().windows.some(w => w.id === sessionWindowId(sessionId) && !w.minimized)) return true
+    if (floating.browser !== undefined) return true
+    if (rawSlotLayout.placement.browser === 'bottom') { openSlotPanel('browser', false); setSlotBandOpen(true) }
+    else { setEngineTabOn(false); openSlotPanel('browser', false); setRightOpen(true) }
+    return true
+  }), [selected?.id, isMobile, relayed, floating.browser, rawSlotLayout.placement.browser, openSlotPanel, setSlotBandOpen, setRightOpen])
   /** Is the right slot showing one of the ten former Contents tabs right now? Replaces the old
    *  `rightIsContents` — every one of the ten now carries its own occupancy directly. */
   const rightIsTab = slotLayout.right !== null && isTabPanelId(slotLayout.right)
@@ -1479,15 +1497,22 @@ function SessionsPageBody({ pane, sessionId, splitRoute, publishesRightEdge }: S
   /** THE PERSON'S OWN BROWSER (NAVEGADOR S10): one element for the right slot (header trio folded in) and one for the bottom band. */
   // S11 "Flutuar": the browser leaves its slot for the app-level window (`BrowserWindows`, mounted in App).
   const floatPersonalBrowser = () => { updateBrowserWindows((s, vp) => floatBrowser(s, 'personal', vp, undefined, routeLocation.pathname)); closeSlotPanel('browser') }
-  const browserPaneEl = <BrowserPanel lang={pt ? 'pt' : 'en'} onClose={() => closeSlotPanel('browser')} onFloat={floatPersonalBrowser} />
-  const browserPaneRightEl = (
+  /** The browser slot: the session's own browser while it has one, beside the person's (`SessionBrowserPane`). */
+  const browserSlot = (personal: React.ReactNode, onClose: () => void, controls?: React.ReactNode) => selected
+    ? <SessionBrowserPane managedId={selected.id} lang={pt ? 'pt' : 'en'} title={selected.title} personal={personal} onClose={onClose} {...(controls ? { controls } : {})} />
+    : personal
+  const browserPaneEl = browserSlot(
+    <BrowserPanel lang={pt ? 'pt' : 'en'} onClose={() => closeSlotPanel('browser')} onFloat={floatPersonalBrowser} />,
+    () => closeSlotPanel('browser'))
+  const browserControls = () => panelFixedControlsFor('browser', pt ? 'Navegador' : 'Browser', () => { void minimizePersonalBrowser(pt); closeSlotPanel('browser') })
+  const browserPaneRightEl = browserSlot(
     <BrowserPanel
       lang={pt ? 'pt' : 'en'}
       onClose={() => closeSlotPanel('browser')}
       onFloat={floatPersonalBrowser}
-      controls={panelFixedControlsFor('browser', pt ? 'Navegador' : 'Browser', () => { void minimizePersonalBrowser(pt); closeSlotPanel('browser') })}
-    />
-  )
+      controls={browserControls()}
+    />,
+    () => closeSlotPanel('browser'), panelFixedControlsFor('browser', pt ? 'Navegador' : 'Browser', () => closeSlotPanel('browser')))
   const hardwarePaneRightEl = (
     <HardwarePanel
       lang={pt ? 'pt' : 'en'}
@@ -1918,13 +1943,13 @@ function SessionsPageBody({ pane, sessionId, splitRoute, publishesRightEdge }: S
       )
     }
     if (id === 'browser') {
-      return (
+      return browserSlot(
         <BrowserPanel
           lang={pt ? 'pt' : 'en'}
           onClose={() => dockBack('browser')}
           controls={dockControls('browser', panelTitle('browser', pt), true)}
-        />
-      )
+        />,
+        () => dockBack('browser'), dockControls('browser', panelTitle('browser', pt), true))
     }
     if (id === 'hardware') {
       return (
@@ -2959,7 +2984,7 @@ function SessionsPageBody({ pane, sessionId, splitRoute, publishesRightEdge }: S
             globe+search glyph opens it full screen from the session's own bar. */}
         {!relayed && (
           <button
-            type="button" data-browser-open className="ag-tap-icon" onClick={() => setBrowserDrawerOpen(true)}
+            type="button" data-browser-open className="ag-tap-icon" onClick={() => setBrowserDrawerOpen(true, selected?.id ?? null)}
             aria-label={pt ? 'Abrir o navegador' : 'Open the browser'} title={pt ? 'Navegador' : 'Browser'}
             style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 44, height: 44, flexShrink: 0, border: 'none', borderRadius: 12, background: 'transparent', color: 'var(--anthropic-orange)', cursor: 'pointer', padding: 0 }}
           ><GlobeSearchIcon size={20} /></button>

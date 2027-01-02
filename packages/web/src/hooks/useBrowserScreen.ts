@@ -58,31 +58,47 @@ export function useBrowserScreen(owner: string | null, tab: string | null, watch
 /** How often a conversation asks the host whether its session has a browser open. */
 export const BROWSER_STATUS_POLL_MS = 5_000
 
+export interface SessionBrowserInfo {
+  live: boolean
+  /** The active tab's address and title, '' when there is none. */
+  url: string
+  title: string
+}
+
 /**
- * Does this session have a LIVE browser? Read off `GET /api/browser/status` (the host's own snapshot, never
- * guessed), while the page is visible. A refusal (exposed profile, the switch off, an older server) = no.
+ * Does this session have a LIVE browser, and on which page? Read off `GET /api/browser/status` (the host's own
+ * snapshot, never guessed), while the page is visible. `null` = not answered yet. A refusal (exposed profile,
+ * the switch off, an older server) = not live.
  */
-export function useSessionBrowserLive(managedId: string | null, poll = BROWSER_STATUS_POLL_MS): boolean {
-  const [live, setLive] = useState(false)
+export function useSessionBrowserInfo(managedId: string | null, poll = BROWSER_STATUS_POLL_MS): SessionBrowserInfo | null {
+  const [info, setInfo] = useState<(SessionBrowserInfo & { of: string }) | null>(null)
   useEffect(() => {
-    if (!managedId) { setLive(false); return }
+    if (!managedId) { setInfo(null); return }
     let stop = false
     let timer: ReturnType<typeof setTimeout> | null = null
+    const put = (live: boolean, url = '', title = '') => setInfo(cur =>
+      cur && cur.of === managedId && cur.live === live && cur.url === url && cur.title === title ? cur : { of: managedId, live, url, title })
     const tick = async () => {
       if (stop) return
       if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
         try {
           const r = await fetch('/api/browser/status')
           const body = r.ok ? await r.json().catch(() => null) : null
-          if (!stop) setLive(sessionBrowserOf(body, managedId) !== null)
-        } catch { if (!stop) setLive(false) }
+          const row = sessionBrowserOf(body, managedId)
+          const tab = row?.tabs.find(t => t.active) ?? row?.tabs[0]
+          if (!stop) put(row !== null, tab?.url ?? '', tab?.title ?? '')
+        } catch { if (!stop) put(false) }
       }
       if (!stop) timer = setTimeout(() => void tick(), poll)
     }
     void tick()
     return () => { stop = true; if (timer) clearTimeout(timer) }
   }, [managedId, poll])
-  return live
+  return info && info.of === managedId ? info : null
+}
+
+export function useSessionBrowserLive(managedId: string | null, poll = BROWSER_STATUS_POLL_MS): boolean {
+  return useSessionBrowserInfo(managedId, poll)?.live === true
 }
 
 export type BrowserInputEvent = BrowserInputOut extends infer U ? U extends { seq: number } ? Omit<U, 'seq'> : never : never

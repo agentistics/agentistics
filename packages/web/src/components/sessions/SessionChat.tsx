@@ -28,7 +28,7 @@ import { AccountLimitBand, AccountLoginBand } from './AccountSwitch'
 
 import { useEscapeOwner } from '../../lib/overlayStack'
 import { reopeningLabel, withReopening } from '../../lib/reopeningStore'
-import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { flushSync } from 'react-dom'
 import { GROW_AT_PX, GROW_TURNS, INITIAL_TURNS, shownToInclude, windowStart } from '../../lib/turnWindow'
@@ -68,7 +68,7 @@ import { enterSends } from '../../lib/composerEnter'
 import { WorkingNote } from './WorkingNote'
 import { ToolActivity } from './ToolActivity'
 import { chatActivityStore } from '../../lib/appFlags'
-import { groupConsecutive, markTrailingRunning, silentToolRuns, type ChatItem } from '../../lib/toolActivity'
+import { groupConsecutive, isBrowserStep, markTrailingRunning, silentToolRuns, type ActivityGroup, type ChatItem } from '../../lib/toolActivity'
 import { isImagePath, openComposerLightbox, previousPersonTurnMs } from '../../lib/attachmentPreview'
 import { promptCountLabel } from '../../lib/promptCount'
 import { splitImageAttachments } from '../../lib/attachmentPreview'
@@ -133,7 +133,7 @@ import { bandModel } from '../../lib/modelDisplay'
 import { handleComposerDrop } from '../../lib/mentionInsert'
 import { REPO_DRAG_MIME, readRepoDrag } from '../../lib/repoDrag'
 import { useNavigate } from 'react-router-dom'
-import { SessionBrowserBlock, SessionBrowserOverlay, useSessionBrowser } from '../browser/SessionBrowser'
+import { useChatBrowser } from '../browser/SessionBrowser'
 import { anchorItemPosition } from '../../lib/browserCard'
 import { packPillPosition } from '../../lib/packPill'
 import { readComposerMenuFolded, visibleComposerMenuGroups, writeComposerMenuFolded, type ComposerMenuGroupId } from '../../lib/composerMenuGroups'
@@ -2386,20 +2386,23 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
     [chatActivityOn, flowTurns, firstShown, showWorking, composing],
   )
   const liveActivity = chatActivityOn && activityItems[activityItems.length - 1]?.type === 'activity' && showWorking && !composing
-  // NAVEGADOR S5 — the session's browser card: ONE per session, after the item holding its first browser call
-  // (or at the end while the host says a browser is live). `browserAt` = the rendered item it follows; -1 = first.
-  const sessionBrowser = useSessionBrowser(session.id, turns)
-  const browserAt = useMemo(() => {
-    if (sessionBrowser.anchor === null) return null
-    const rel = sessionBrowser.anchor - firstShown
-    if (chatActivityOn) return anchorItemPosition(activityItems, rel)
+  // NAVEGADOR — the browser is in the side panel; the conversation holds one compact card per run of browser
+  // calls, after the item holding the run's first call. `-1` = before every item.
+  const browserCards = useChatBrowser(session.id, turns, {
+    lang, ready: payload != null, onUnhandledClick: () => navigate(`/sessions/${encodeURIComponent(session.id)}`),
+  })
+  const browserAt = new Map<number, ReactNode[]>()
+  {
     const n = turns.length - firstShown
-    return rel < 0 || n === 0 ? -1 : Math.min(rel, n - 1)
-  }, [sessionBrowser.anchor, firstShown, chatActivityOn, activityItems, turns.length])
-  const openVault = useCallback(() => navigate('/vault'), [navigate])
-  const browserBlock = browserAt === null ? null : (
-    <SessionBrowserBlock managedId={session.id} lang={lang} model={sessionBrowser} onOpenVault={openVault} title={session.title} />
-  )
+    for (const card of browserCards) {
+      const rel = card.anchor - firstShown
+      if (rel < 0) continue
+      const at = chatActivityOn ? anchorItemPosition(activityItems, rel) : n === 0 ? -1 : Math.min(rel, n - 1)
+      browserAt.set(at, [...(browserAt.get(at) ?? []), <Fragment key={`browser-${card.key}`}>{card.node}</Fragment>])
+    }
+  }
+  /** A run made only of browser calls IS the card: its activity line would say the same thing twice. */
+  const onlyBrowser = (g: ActivityGroup) => g.steps.length > 0 && g.steps.every(isBrowserStep)
   // Rendered per turn exactly as before; shared by both paths so the flag changes grouping only.
   const renderTurn = (t: ChatTurn, i: number) => (
             <Fragment key={i}>
@@ -3020,7 +3023,6 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
       }}
       onDrop={onDrop}
     >
-      <SessionBrowserOverlay managedId={session.id} lang={lang} model={sessionBrowser} onOpenVault={openVault} title={session.title} />
       <div
         ref={scrollRef}
         onScroll={onScroll}
@@ -3082,18 +3084,18 @@ export function SessionChat({ session, row, lang, act: actProp, onModel, onArtif
             }}>{payload.older}</p>
           )}
 
-          {browserAt === -1 && browserBlock}
+          {browserAt.get(-1)}
           {chatActivityOn
             ? activityItems.map((item, k) => [item.type === 'turn'
               ? renderTurn(item.turn, firstShown + item.index)
-              : <ToolActivity key={item.group.key} group={item.group} lang={lang} variant="live" />,
+              : onlyBrowser(item.group) ? null : <ToolActivity key={item.group.key} group={item.group} lang={lang} variant="live" />,
             k === packPillAt ? <Fragment key="session-packs">{packPills}</Fragment> : null,
-            k === browserAt ? <Fragment key="session-browser">{browserBlock}</Fragment> : null])
+            browserAt.get(k)])
             : turns.slice(firstShown).map((t, j) => {
               const silent = silentRuns.get(j)
-              return [silent ? <ToolActivity key={silent.key} group={silent} lang={lang} variant="live" /> : renderTurn(t, firstShown + j),
+              return [silent ? (onlyBrowser(silent) ? null : <ToolActivity key={silent.key} group={silent} lang={lang} variant="live" />) : renderTurn(t, firstShown + j),
                 j === packPillAt ? <Fragment key="session-packs">{packPills}</Fragment> : null,
-                j === browserAt ? <Fragment key="session-browser">{browserBlock}</Fragment> : null]
+                browserAt.get(j)]
             })}
           {placedAttention.after.map((m, j) => <AttentionMarkLine key={`am-end-${j}`} mark={m} pt={pt} />)}
 

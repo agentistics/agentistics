@@ -27,6 +27,44 @@ export interface BrowserScreenProps {
 
 const ORANGE = 'var(--anthropic-orange)'
 
+interface CursorAt { left: number; top: number; /** The action that brought it here — a new one pulses again. */ at: number }
+
+/**
+ * The agent's cursor: at the last point an action named, and STAYING there through actions that name none (a key
+ * press, a wait). Gone while the person holds the padlock — then the pointer on that picture is theirs.
+ */
+function useAgentCursor(
+  lastAction: { x?: number; y?: number; at: number } | null,
+  frame: { w: number; h: number } | null,
+  lock: BrowserLockMode,
+): CursorAt | null {
+  const last = useRef<CursorAt | null>(null)
+  const p = ringAt(lastAction as Parameters<typeof ringAt>[0], frame)
+  if (p && lastAction) last.current = { ...p, at: lastAction.at }
+  if (lock === 'unlocked') last.current = null
+  return lock === 'locked' ? last.current : null
+}
+
+function AgentCursor({ left, top, at }: CursorAt) {
+  return (
+    <span data-browser-cursor data-left={left.toFixed(1)} data-top={top.toFixed(1)} aria-hidden style={{
+      position: 'absolute', left: `${left}%`, top: `${top}%`, width: 0, height: 0, zIndex: 1, pointerEvents: 'none',
+      transition: 'left 380ms cubic-bezier(.2,.8,.2,1), top 380ms cubic-bezier(.2,.8,.2,1)',
+    }}>
+      <style>{'@keyframes ag-agent-pulse{from{transform:translate(-50%,-50%) scale(.25);opacity:1}to{transform:translate(-50%,-50%) scale(1.5);opacity:0}}@media (prefers-reduced-motion:reduce){[data-browser-cursor]{transition:none!important}[data-browser-pulse]{animation:none!important;opacity:.5}}'}</style>
+      <span key={at} data-browser-pulse style={{
+        position: 'absolute', left: 0, top: 0, width: 34, height: 34, borderRadius: '50%', boxSizing: 'border-box',
+        border: '3px solid var(--anthropic-orange-light, #F59E0B)', background: 'rgba(245,158,11,.2)',
+        animation: 'ag-agent-pulse 900ms ease-out 330ms both',
+      }} />
+      {/* The tip of the arrow is the point itself (the path starts at 1,1). */}
+      <svg width="20" height="22" viewBox="0 0 20 22" style={{ position: 'absolute', left: -1, top: -1, filter: 'drop-shadow(0 1px 3px rgba(0,0,0,.55))' }}>
+        <path d="M1 1 L18 9.5 L10.5 11.5 L7.5 19 Z" fill="#fff" stroke="var(--anthropic-orange, #D97706)" strokeWidth="1.6" strokeLinejoin="round" />
+      </svg>
+    </span>
+  )
+}
+
 export function BrowserScreen({ screen, lock, lang, onInput, noPill = false, onResize }: BrowserScreenProps) {
   const pt = lang === 'pt'
   const imgRef = useRef<HTMLImageElement | null>(null)
@@ -54,7 +92,7 @@ export function BrowserScreen({ screen, lock, lang, onInput, noPill = false, onR
     return () => { ro.disconnect(); if (timer) clearTimeout(timer) }
   }, [onResize])
   const fit = box ? containBox(box, frame) : null
-  const ring = lock === 'locked' ? ringAt(screen.state?.lastAction ?? null, frame) : null
+  const cursor = useAgentCursor(screen.state?.lastAction ?? null, frame, lock)
   const status = browserScreenStatus(screen, lang)
   const showStatus = !frame || screen.phase !== 'streaming' || !screen.watching
 
@@ -132,12 +170,7 @@ export function BrowserScreen({ screen, lock, lang, onInput, noPill = false, onR
             style={{ display: 'block', width: '100%', height: fit ? '100%' : 'auto', userSelect: 'none', pointerEvents: 'none' }}
           />
         )}
-        {ring && (
-          <span data-browser-ring aria-hidden style={{
-            position: 'absolute', left: `${ring.left}%`, top: `${ring.top}%`, width: 26, height: 26, transform: 'translate(-50%,-50%)',
-            border: '3px solid var(--anthropic-orange-light, #F59E0B)', borderRadius: '50%', boxShadow: '0 0 0 6px rgba(245,158,11,.25)', pointerEvents: 'none', boxSizing: 'border-box',
-          }} />
-        )}
+        {cursor && <AgentCursor {...cursor} />}
       </div>
       {!noPill && lock !== 'none' && (
         <div data-browser-pill style={pill}>

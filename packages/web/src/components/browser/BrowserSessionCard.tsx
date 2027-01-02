@@ -32,8 +32,11 @@ const ORANGE = 'var(--anthropic-orange)'
 export interface BrowserSessionCardProps {
   managedId: string
   lang: 'pt' | 'en'
-  maximized: boolean
-  onToggleMax: () => void
+  maximized?: boolean
+  /** Absent = no full-screen button (the side panel has its own). */
+  onToggleMax?: () => void
+  /** Fill the surface it is put in (the side panel / the phone's drawer) instead of a fixed height. */
+  fill?: boolean
   /** S11 (floating window). Absent = no Flutuar button (a control with nowhere to go is not drawn). */
   onFloat?: () => void
   /** Open the Vault (owner_proof_unavailable). */
@@ -44,7 +47,7 @@ export interface BrowserSessionCardProps {
   openStream?: OpenStream
 }
 
-export function BrowserSessionCard({ managedId, lang, maximized, onToggleMax, onFloat, onOpenVault, setLock = setBrowserLock, openStream }: BrowserSessionCardProps) {
+export function BrowserSessionCard({ managedId, lang, maximized = false, onToggleMax, fill = false, onFloat, onOpenVault, setLock = setBrowserLock, openStream }: BrowserSessionCardProps) {
   const pt = lang === 'pt'
   const mobile = useIsMobile()
   const cardFocus = useRef<HTMLDivElement | null>(null)
@@ -66,9 +69,9 @@ export function BrowserSessionCard({ managedId, lang, maximized, onToggleMax, on
   return (
     <div
       ref={cardFocus} tabIndex={maximized ? -1 : undefined}
-      onKeyDownCapture={maximized ? e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onToggleMax() } } : undefined}
+      onKeyDownCapture={maximized ? e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onToggleMax?.() } } : undefined}
       onKeyUpCapture={maximized ? e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation() } } : undefined}
-      style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0, ...(maximized ? { height: '100%' } : null) }}>
+      style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0, ...(maximized || fill ? { height: '100%' } : null) }}>
       <div
         ref={watchRef}
         data-browser-card={managedId}
@@ -76,7 +79,7 @@ export function BrowserSessionCard({ managedId, lang, maximized, onToggleMax, on
         data-maximized={maximized ? '' : undefined}
         style={{
           display: 'flex', flexDirection: 'column', minWidth: 0, overflow: 'hidden', boxSizing: 'border-box',
-          height: maximized ? '100%' : (mobile ? CARD_H_MOBILE : CARD_H_DESKTOP),
+          height: maximized || fill ? '100%' : (mobile ? CARD_H_MOBILE : CARD_H_DESKTOP),
           background: 'var(--bg-card)', borderRadius: radius,
           border: `1px solid ${unlocked ? ORANGE : 'var(--border-strong, var(--border))'}`,
           boxShadow: unlocked ? `0 0 0 1px ${ORANGE}` : 'none',
@@ -91,9 +94,9 @@ export function BrowserSessionCard({ managedId, lang, maximized, onToggleMax, on
             label={unlocked ? (pt ? 'Destravado — clique para devolver ao modelo' : 'Unlocked — click to hand it back to the model') : (pt ? 'Travado — clique para usar o navegador' : 'Locked — click to use the browser')}
             onClick={() => void toggleLock()} isMobile={mobile} tone={unlocked ? 'on' : 'framed'} pressed={unlocked} disabled={busy}
           >{unlocked ? <LockOpen size={15} /> : <Lock size={15} />}</IconButton>
-          <IconButton label={maximized ? (pt ? 'Sair da tela cheia' : 'Exit full screen') : (pt ? 'Tela cheia' : 'Full screen')} onClick={onToggleMax} isMobile={mobile}>
+          {onToggleMax && <IconButton label={maximized ? (pt ? 'Sair da tela cheia' : 'Exit full screen') : (pt ? 'Tela cheia' : 'Full screen')} onClick={onToggleMax} isMobile={mobile}>
             {maximized ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
-          </IconButton>
+          </IconButton>}
           {onFloat && (
             <button type="button" onClick={onFloat} title={pt ? 'Abrir numa janela flutuante, para acompanhar de qualquer página' : 'Open in a floating window, to follow it from any page'} style={{
               display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0, height: 28, padding: '0 9px', borderRadius: 8,
@@ -126,7 +129,7 @@ export function BrowserSessionCard({ managedId, lang, maximized, onToggleMax, on
           </div>
         )}
       </div>
-      {!maximized && !unlocked && (
+      {!maximized && !fill && !unlocked && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: 'var(--text-tertiary)' }}>
           <Activity size={12} aria-hidden />{pt ? 'O modelo continua aqui embaixo enquanto navega.' : 'The model keeps going below while it browses.'}
         </div>

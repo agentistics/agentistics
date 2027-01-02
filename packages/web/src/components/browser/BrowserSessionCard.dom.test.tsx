@@ -155,12 +155,12 @@ describe('locked (a1-locked)', () => {
     expect(stream().url).toBe('/api/browser/stream?owner=m1')
   })
 
-  test('shows the picture, the pill, the ring and the model\'s action — and NO input path', () => {
+  test('shows the picture, the pill, the agent cursor and the model\'s action — and NO input path', () => {
     render(); feed('locked')
     expect(q('[data-browser-screen] img')?.getAttribute('src')).toBe(`data:image/jpeg;base64,${JPEG}`)
     expect(q('[data-browser-pill]')?.textContent).toBe('Só olhando · clique no cadeado para usar')
     expect(q('[data-browser-caption]')?.textContent).toBe('Clicando em Entrar')
-    const ring = q('[data-browser-ring]')!
+    const ring = q('[data-browser-cursor]')!
     expect(ring.style.left).toBe(`${(742 / 1280) * 100}%`)
     expect(ring.style.top).toBe('50%')
     expect(q('[data-browser-url]')?.textContent).toBe('loja.exemplo/entrar')
@@ -206,11 +206,11 @@ describe('unlocked (a1-unlocked)', () => {
     expect(ws.sent).toEqual([{ op: 'key', type: 'down', key: 'a', code: 'KeyA', text: 'a', mods: 0, seq: 1 }])
   })
 
-  test('the pill, the caption and the orange frame say it is yours; no ring, no "continues below"', () => {
+  test('the pill, the caption and the orange frame say it is yours; no agent cursor, no "continues below"', () => {
     render(); feed('unlocked')
     expect(q('[data-browser-pill]')?.textContent).toBe('Você está usando · o modelo espera')
     expect(q('[data-browser-caption]')?.textContent).toBe('Sua vez. Trave o cadeado para devolver ao modelo.')
-    expect(q('[data-browser-ring]')).toBeNull()
+    expect(q('[data-browser-cursor]')).toBeNull()
     expect(q('[data-browser-card]')!.style.boxShadow).toContain('var(--anthropic-orange)')
     expect(host.textContent).not.toContain('continua aqui embaixo')
   })
@@ -264,16 +264,6 @@ describe('full screen (a1-max)', () => {
     expect(ws.sent).toEqual([])
   })
 
-  test('SessionBrowser mounts exactly one screen when maximized (QA M4)', async () => {
-    const { SessionBrowserBlock, SessionBrowserOverlay } = await import('./SessionBrowser')
-    for (const maximized of [false, true, false]) {
-      const props = { managedId: 'm1', lang: 'pt' as const, openStream, onOpenVault: () => {}, model: { anchor: 0, live: true, maximized, setMaximized: () => {} } }
-      act(() => root.render(createElement('div', {}, createElement(SessionBrowserBlock, props), createElement(SessionBrowserOverlay, props))))
-      expect(host.querySelectorAll('[data-browser-screen]').length).toBe(1)
-      expect(host.querySelectorAll('[data-browser-card]').length).toBe(1)
-      expect(host.querySelectorAll('[data-browser-max] [data-browser-screen]').length).toBe(maximized ? 1 : 0)
-    }
-  })
   test('the button toggles, and says which way', () => {
     let n = 0
     render({ onToggleMax: () => { n++ } }); feed('locked')
@@ -294,6 +284,28 @@ describe('full screen (a1-max)', () => {
     render({ maximized: true, onToggleMax: () => { n++ } })
     act(() => { q('[data-browser-card]')!.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }) as unknown as Event) })
     expect(n).toBe(1)
+  })
+})
+
+describe('the agent cursor follows the coordinates the tool resolved', () => {
+  const at = (x: number | undefined, y: number | undefined, t: number) => act(() => {
+    stream().emit('state', { tab: 't', tabs: [], activeTab: null, url: 'https://loja.exemplo/', lock: 'locked', lastAction: { kind: x === undefined ? 'press' : 'click', label: 'x', at: t, ...(x === undefined ? {} : { x, y }) } })
+  })
+
+  test('it moves to each point, pulses again, stays through a pointless action and hides while unlocked', () => {
+    render(); feed('locked')
+    at(128, 80, 10)
+    const cursor = q('[data-browser-cursor]')!
+    expect([cursor.dataset.left, cursor.dataset.top]).toEqual(['10.0', '10.0'])
+    const pulse = q('[data-browser-pulse]')
+    at(640, 400, 11)
+    expect(q('[data-browser-cursor]')).toBe(cursor) // the same element, so the move is animated
+    expect([cursor.dataset.left, cursor.dataset.top]).toEqual(['50.0', '50.0'])
+    expect(q('[data-browser-pulse]')).not.toBe(pulse) // a new action pulses again
+    at(undefined, undefined, 12)
+    expect(q('[data-browser-cursor]')!.dataset.left).toBe('50.0')
+    feed('unlocked')
+    expect(q('[data-browser-cursor]')).toBeNull()
   })
 })
 

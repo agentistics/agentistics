@@ -57,7 +57,7 @@ function useViewport(): { w: number; h: number } {
   return vp
 }
 
-/** "Voltar para a conversa": the window goes and the session opens, its card back in the conversation. */
+/** "Voltar para a barra": the window goes and the browser is the side panel's again (the phone's drawer). */
 export function useBrowserVoltar(): (id: BrowserWindowId) => void {
   const navigate = useNavigate()
   const location = useLocation()
@@ -68,6 +68,8 @@ export function useBrowserVoltar(): (id: BrowserWindowId) => void {
     const managedId = managedIdOf(id)
     if (managedId) {
       if (location.pathname !== `/sessions/${managedId}`) navigate(`/sessions/${encodeURIComponent(managedId)}`)
+      if (mobile) setBrowserDrawerOpen(true, managedId)
+      else showPanel('browser', 'main')
       return
     }
     // "Voltar para a barra": the phone has no rail — its browser is the full-screen drawer.
@@ -141,12 +143,8 @@ function windowTitle(win: Pick<BrowserWindow, 'id' | 'title'>, pt: boolean): str
   return managedIdOf(win.id) && win.title ? `${base} · ${win.title}` : base
 }
 
-const voltarLabel = (id: BrowserWindowId, pt: boolean) => managedIdOf(id)
-  ? (pt ? 'Voltar para a conversa' : 'Back to the conversation')
-  : (pt ? 'Voltar para a barra' : 'Back to the sidebar')
-const voltarTitle = (id: BrowserWindowId, pt: boolean) => managedIdOf(id)
-  ? (pt ? 'Voltar o navegador para a conversa da sessão' : "Put the browser back in the session's conversation")
-  : (pt ? 'Voltar o navegador para a barra da direita' : 'Put the browser back in the right sidebar')
+const voltarLabel = (_id: BrowserWindowId, pt: boolean) => (pt ? 'Voltar para a barra' : 'Back to the sidebar')
+const voltarTitle = (_id: BrowserWindowId, pt: boolean) => (pt ? 'Voltar o navegador para a barra da direita' : 'Put the browser back in the right sidebar')
 
 interface WindowProps {
   win: BrowserWindow

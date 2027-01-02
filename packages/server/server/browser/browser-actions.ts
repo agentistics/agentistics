@@ -275,6 +275,11 @@ async function pointOf(h: ActionHost, sid: string, backendNodeId: number): Promi
   return { x: (c[0]! + c[2]! + c[4]! + c[6]!) / 4, y: (c[1]! + c[3]! + c[5]! + c[7]!) / 4 }
 }
 
+/** Where the viewer draws the agent's cursor for an element action; `{}` when the element has no box. */
+async function cursorAt(h: ActionHost, sid: string, backendNodeId: number): Promise<{ x?: number; y?: number }> {
+  try { return await pointOf(h, sid, backendNodeId) } catch { return {} }
+}
+
 async function click(h: ActionHost, targetId: string, sid: string, a: Extract<ActionArgs, { action: 'click' }>): Promise<ActionResult> {
   let x: number, y: number, label = ''
   if (a.ref) {
@@ -311,7 +316,7 @@ async function typeInto(h: ActionHost, targetId: string, sid: string, ref: strin
   const b = await boundRef(h, targetId, sid, ref)
   if (!b.ok) return b.result
   const id = b.id
-  await h.cdp.send('DOM.scrollIntoViewIfNeeded', { backendNodeId: id }, sid).catch(() => {})
+  const at = await cursorAt(h, sid, id)
   await h.cdp.send('DOM.focus', { backendNodeId: id }, sid)
   const objectId = await objectOf(h, sid, id)
   // Fill semantics: what was in the field is replaced (a model re-typing must not append).
@@ -322,7 +327,7 @@ async function typeInto(h: ActionHost, targetId: string, sid: string, ref: strin
   if (text.length) await h.cdp.send('Input.insertText', { text }, sid)
   else await pressKey(h, sid, 'Backspace')
   const label = await nodeLabel(h, sid, id)
-  h.noteAction({ kind: 'type', label, at: h.now() })
+  h.noteAction({ kind: 'type', label, ...at, at: h.now() })
   if (submit) {
     const loaded = nextLoad(h, sid, 3_000)
     await pressKey(h, sid, 'Enter')
@@ -351,23 +356,25 @@ async function selectIn(h: ActionHost, targetId: string, sid: string, ref: strin
   if (v === 'not-select') return fail('not_select', 'That ref is not a <select>. For a custom dropdown, click it and then click the option.')
   if (v === 0) return fail('no_option', 'No option of that <select> matches those values or labels.')
   const label = await nodeLabel(h, sid, b.id)
-  h.noteAction({ kind: 'select', label, at: h.now() })
+  h.noteAction({ kind: 'select', label, ...(await cursorAt(h, sid, b.id)), at: h.now() })
   return { ok: true, tab: targetId, selected: v, ...(await pageInfo(h, targetId, sid)) }
 }
 
 async function scroll(h: ActionHost, targetId: string, sid: string, a: Extract<ActionArgs, { action: 'scroll' }>): Promise<ActionResult> {
+  let at: { x?: number; y?: number } = {}
   if (a.ref) {
     const b = await boundRef(h, targetId, sid, a.ref)
     if (!b.ok) return b.result
-    await h.cdp.send('DOM.scrollIntoViewIfNeeded', { backendNodeId: b.id }, sid)
+    at = await cursorAt(h, sid, b.id)
   } else {
     const m = await h.cdp.send<unknown>('Page.getLayoutMetrics', {}, sid)
     const vp = viewportRect(m)
     const x = vp ? vp.w / 2 : 400, y = vp ? vp.h / 2 : 300
     await h.cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: a.dx, deltaY: a.dy }, sid)
+    at = { x, y }
     await new Promise(r => setTimeout(r, 120))
   }
-  h.noteAction({ kind: 'scroll', label: a.ref ?? `${a.dx},${a.dy}`, at: h.now() })
+  h.noteAction({ kind: 'scroll', label: a.ref ?? `${a.dx},${a.dy}`, ...at, at: h.now() })
   const pos = await h.cdp.send<{ result: { value?: { x: number; y: number; h: number; vh: number } } }>('Runtime.evaluate', {
     expression: '({x: scrollX, y: scrollY, h: document.documentElement.scrollHeight, vh: innerHeight})', returnByValue: true,
   }, sid)

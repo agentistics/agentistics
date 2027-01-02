@@ -190,7 +190,7 @@ describe('A1 floating (a1-floating)', () => {
     expect(qa('[role="complementary"] header button').filter(b => b.getAttribute('aria-label') === 'Voltar')).toHaveLength(0)
   })
 
-  test('the window: title, and the prototype\'s button order — padlock, full screen, Voltar para a conversa, minimize', () => {
+  test('the window: title, and the prototype\'s button order — padlock, full screen, Voltar para a barra, minimize', () => {
     render('/tasks')
     floatA1()
     expect(q('[role="complementary"] header')!.textContent).toContain('Navegador · Testar login da loja')
@@ -198,7 +198,7 @@ describe('A1 floating (a1-floating)', () => {
     expect(b).toHaveLength(4)
     expect(b[0]).toContain('Travado')
     expect(b[1]).toBe('Tela cheia')
-    expect(b[2]).toBe('Voltar para a conversa')
+    expect(b[2]).toBe('Voltar para a barra')
     expect(b[3]).toBe('Minimizar')
     expect(q('[data-browser-address]')).not.toBeNull()
     expect(q('[data-browser-caption]')).not.toBeNull()
@@ -234,10 +234,10 @@ describe('A1 floating (a1-floating)', () => {
     expect(live()).toHaveLength(1)
   })
 
-  test('"Voltar para a conversa" docks it and opens the session', () => {
+  test('"Voltar para a barra" docks it and opens the session', () => {
     render('/usage')
     floatA1()
-    click(qa('[role="complementary"] header button').find(b => b.textContent === 'Voltar para a conversa')!)
+    click(qa('[role="complementary"] header button').find(b => b.textContent === 'Voltar para a barra')!)
     expect(store.placeOf(store.getBrowserWindows(), 's:m1')).toBe('docked')
     expect(path).toBe('/sessions/m1')
     expect(q('[role="complementary"]')).toBeNull()
@@ -247,7 +247,7 @@ describe('A1 floating (a1-floating)', () => {
     render('/tasks')
     floatA1()
     act(() => { store.updateBrowserWindows(s => store.minimizeBrowser(s, 's:m1')) })
-    click(q('[data-browser-chip="s:m1"] button[aria-label="Voltar o navegador para a conversa da sessão"]'))
+    click(q('[data-browser-chip="s:m1"] button[aria-label="Voltar o navegador para a barra da direita"]'))
     expect(store.getBrowserWindows().windows).toHaveLength(0)
     expect(path).toBe('/sessions/m1')
   })
@@ -339,47 +339,45 @@ describe('390: almost full width, "Voltar" is its icon alone', () => {
     floatA1()
     const f = q('[role="complementary"]')!
     expect(f.querySelector('[data-browser-window]')!.getAttribute('data-geometry')).toBe('8,84,374,380')
-    const voltar = qa('[role="complementary"] header button').find(b => b.getAttribute('aria-label') === 'Voltar para a conversa')!
+    const voltar = qa('[role="complementary"] header button').find(b => b.getAttribute('aria-label') === 'Voltar para a barra')!
     expect(voltar.textContent).toBe('')
   })
 })
 
 describe('one place on screen', () => {
-  const model = { anchor: 0, live: true, maximized: false, setMaximized: () => {} }
+  const pane = () => createElement(SB.SessionBrowserPane, {
+    managedId: 'm1', lang: 'pt', title: 'Testar login da loja', onClose: () => {}, openStream,
+    personal: createElement('div', { 'data-personal': '' }, 'meu'),
+  })
+  const liveBrowser = async () => {
+    globalThis.fetch = (async () => new Response(JSON.stringify({ live: [{ owner: { kind: 'session', managedId: 'm1' }, phase: 'ready', tabs: [] }] }), { headers: { 'content-type': 'application/json' } })) as never
+    render('/sessions', pane())
+    await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+  }
 
-  test('A1 floating: the card is a strip with "Voltar para a conversa" — one stream in the whole app', () => {
-    render('/sessions', createElement(SB.SessionBrowserBlock, { managedId: 'm1', lang: 'pt', model, onOpenVault: () => {}, openStream, title: 'Testar login da loja' }))
-    expect(q('[data-browser-card="m1"]')).not.toBeNull()
+  test("A1 floating: the panel says so and offers \"Voltar para a barra\" — one stream in the whole app", async () => {
+    await liveBrowser()
+    expect(q('[data-browser-pane="agent"] [data-browser-card="m1"]')).not.toBeNull()
     expect(live()).toHaveLength(1)
     click(qa('[data-browser-card="m1"] button').find(b => b.textContent === 'Flutuar')!)
     expect(q('[data-browser-card="m1"]')).toBeNull()
     expect(q('[data-browser-floating="floating"]')).not.toBeNull()
     expect(q('[data-browser-window="s:m1"]')).not.toBeNull()
-    expect(live()).toHaveLength(1) // the card's stream closed, the window's opened
+    expect(live()).toHaveLength(1) // the panel's stream closed, the window's opened
     expect(store.getBrowserWindows().windows[0]!.title).toBe('Testar login da loja')
-    click(qa('[data-browser-floating] button').find(b => b.textContent === 'Voltar para a conversa')!)
+    click(qa('[data-browser-floating] button').find(b => b.textContent === 'Voltar para a barra')!)
     expect(q('[data-browser-window="s:m1"]')).toBeNull()
     expect(q('[data-browser-card="m1"]')).not.toBeNull()
     expect(live()).toHaveLength(1)
   })
 
-  test('A1 minimized: still a strip (the chip owns it), never the card', () => {
-    render('/sessions', createElement(SB.SessionBrowserBlock, { managedId: 'm1', lang: 'pt', model, onOpenVault: () => {}, openStream }))
+  test('A1 minimized: the chip owns it, the panel never draws the screen', async () => {
+    await liveBrowser()
     floatA1()
     act(() => { store.updateBrowserWindows(s => store.minimizeBrowser(s, 's:m1')) })
     expect(q('[data-browser-floating="minimized"]')).not.toBeNull()
     expect(q('[data-browser-card="m1"]')).toBeNull()
     expect(live()).toHaveLength(0)
-  })
-
-  test('A1 from full screen: Flutuar leaves full screen first', () => {
-    let maximized = true
-    const m = { ...model, maximized: true, setMaximized: (v: boolean) => { maximized = v } }
-    render('/sessions', createElement(SB.SessionBrowserOverlay, { managedId: 'm1', lang: 'pt', model: m, onOpenVault: () => {}, openStream }))
-    click(qa('[data-browser-max] button').find(b => b.textContent === 'Flutuar')!)
-    expect(maximized).toBe(false)
-    expect(q('[data-browser-max]')).toBeNull()
-    expect(store.placeOf(store.getBrowserWindows(), 's:m1')).toBe('floating')
   })
 
   test('B1: the rail panel has Flutuar; floating makes it a placeholder with "Voltar para a barra"', () => {
