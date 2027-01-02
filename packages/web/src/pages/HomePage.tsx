@@ -55,13 +55,18 @@ import { Pill } from '../components/Pill'
 import { HomeAsk, type HomeMessage } from '../components/home/HomeAsk'
 import { handComposerOver, type ComposerHandle } from '../lib/composerFront'
 import { HomeEmpty, HomeLayout, HomeLink, HomeToday } from '../components/home/HomeLayout'
-import { SessionLine } from '../components/nav/SessionLine'
+import { SessionLine, type SessionLineProps } from '../components/nav/SessionLine'
+import { LooseSessions, SessionTeamCard, useIsLeaderRow } from '../components/nav/SessionTeams'
+import { homeTeams } from '../lib/homeTeams'
+import { commonProjectOf, looseFacts } from '../lib/teamMenu'
+import { sessionDisplayTitle } from '../lib/sessionDisplayTitle'
+import { toggleFoldedTeam, useFoldedTeams } from '../lib/sessionsAsidePrefs'
 import { ApprovalCard } from '../components/sessions/ApprovalCard'
 import { NewSessionModal } from '../components/sessions/NewSessionModal'
 import { PendingSessionCard } from '../components/sessions/PendingSessionCard'
 import { handAnswerOver } from '../lib/answerHandoff'
 import { approvalIdentity } from '../lib/approvalQuestion'
-import { endedAge, liveAge } from '../lib/asideTabs'
+import { endedAge, isLive, liveAge, teamSummary } from '../lib/asideTabs'
 import { loadClosedFleet, nudgeFleet, useFleet, useFleetIndex, type FleetPayload } from '../lib/fleet'
 import { greeting, homeSentence, homeToday, resumableRows, useHomeOn, waitingRows, workingRows, type HomeOption } from '../lib/homeScreen'
 import { dayKey, deliveriesBetween } from '../lib/overviewScope'
@@ -607,6 +612,8 @@ function Start() {
     () => resumableRows(fleet.rows, id => byId.get(id)?.verbs.some(v => v.action === 'resume' && v.enabled) === true).slice(0, RESUME_MAX),
     [fleet.rows, byId],
   )
+  const isLeaderRow = useIsLeaderRow()
+  const foldedTeams = useFoldedTeams()
   // Ended conversations come in pages; ask for the first one only when none is here yet.
   const askHistory = !loading && resume.length === 0 && (fleet.closedTotal ?? 0) > 0
   useEffect(() => { if (askHistory) loadClosedFleet() }, [askHistory])
@@ -660,15 +667,50 @@ function Start() {
     return null
   }
 
-  const line = (s: Row, ended = false) => {
+  const line = (s: Row, ended = false, extra: Partial<SessionLineProps> = {}) => {
     const verb = ended ? resumeVerb(s.id) : undefined
     return (
       <SessionLine key={s.id} session={s} selected={false} lang={lang} {...(isMobile ? { tap: 44 } : {})}
-        time={ended ? endedAge(s, now, pt) : liveAge(s, now, pt)} {...(s.project ? { facts: <span>{s.project}</span> } : {})}
-        onOpen={() => openRow(s.id)} {...(verb ? { reopenVerb: verb, onReopen: () => { void reopen(s) } } : {})} />
+        time={isLive(s.state) ? liveAge(s, now, pt) : endedAge(s, now, pt)}
+        onOpen={() => openRow(s.id)} {...(verb ? { reopenVerb: verb, onReopen: () => { void reopen(s) } } : {})} {...extra} />
     )
   }
-  const lines = (rows: readonly Row[], ended = false) => <div style={{ display: 'flex', flexDirection: 'column', margin: '0 -6px' }}>{rows.map(s => line(s, ended))}</div>
+  // A card's sessions in the sidebar's own hierarchy (`homeTeams.ts`, `SessionTeams.tsx`).
+  const lines = (rows: readonly Row[], ended = false) => {
+    const { teams, loose } = homeTeams(fleet.rows, rows, isLeaderRow)
+    const common = commonProjectOf(loose)
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, margin: '0 -6px' }}>
+        {teams.map(t => {
+          const folded = foldedTeams.includes(t.key)
+          const title = sessionDisplayTitle(t.leader.title)
+          return (
+            <SessionTeamCard key={t.key} teamKey={t.key} leaderTitle={t.leader.title} pt={pt} tap={isMobile ? 44 : undefined}
+              context={t.leaderContext} folded={folded} hasTeam={t.members.length > 0} showMembers={!folded && t.members.length > 0}
+              onToggle={() => toggleFoldedTeam(t.key)}
+              renderLeader={leading => line(t.leader, ended && !t.leaderContext, {
+                lead: true,
+                ...(leading ? { leading } : {}),
+                ...(folded && t.members.length > 0 ? {
+                  summary: teamSummary(t.members, pt), onOpen: () => toggleFoldedTeam(t.key),
+                  openLabel: pt ? `Mostrar a equipe de ${title}` : `Show ${title}'s team`,
+                } : {}),
+              })}>
+              {t.members.map(m => line(m, ended))}
+            </SessionTeamCard>
+          )
+        })}
+        {loose.length > 0 && (
+          <LooseSessions pt={pt}>
+            {loose.map(r => {
+              const facts = looseFacts(r, fleet.rows, pt, common)
+              return line(r, ended, facts ? { facts: <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{facts}</span> } : {})
+            })}
+          </LooseSessions>
+        )}
+      </div>
+    )
+  }
   const count = (n: number, warn: boolean) => (n > 0 ? <Pill tone={warn ? 'warn' : 'muted'}>{n}</Pill> : null)
   const link = (label: string, to: string) => <HomeLink isMobile={isMobile} onClick={() => navigate(to)}>{label}</HomeLink>
   const all = pt ? 'Ver todas' : 'See all'

@@ -43,7 +43,7 @@ describe('who is on the screen', () => {
     expect(workingRows(rows).map(r => r.id)).toEqual(['w'])
   })
   test('only ended rows that can be reopened, latest end first', () => {
-    const rows = [row('a', 'x', { state: 'exited', endedAt: 1 }), row('b', 'x', { state: 'closed', endedAt: 3 }), row('c', 'x', { state: 'lost', endedAt: 2 }), row('d', 'x', { state: 'lost' }), row('e', 'x', { endedAt: 9 })]
+    const rows = [row('a', 'um', { state: 'exited', endedAt: 1 }), row('b', 'dois', { state: 'closed', endedAt: 3 }), row('c', 'três', { state: 'lost', endedAt: 2 }), row('d', 'quatro', { state: 'lost' }), row('e', 'cinco', { endedAt: 9 })]
     expect(resumableRows(rows, id => id !== 'c').map(r => r.id)).toEqual(['b', 'a'])
   })
 })

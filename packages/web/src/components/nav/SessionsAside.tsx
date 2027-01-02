@@ -4,6 +4,7 @@ import { VoiceRowMark } from '../chat/VoiceMessage'
 import { scratchKey } from '../../lib/sessionScratch'
 import { ActionNotice } from '../sessions/ActionNotice'
 import { hasLeaderTitle, sessionDisplayTitle } from '../../lib/sessionDisplayTitle'
+import { LooseSessions, SessionTeamCard, useIsLeaderRow } from './SessionTeams'
 import { useEscapeOwner } from '../../lib/overlayStack'
 import { loadClosedFleet, needsClosedFleet, nudgeFleet } from '../../lib/fleet'
 import { TEAM_MOVE, TEAM_UNLINK, commonProjectOf, leaderPickerEntries, looseFacts, moveSessionTeam, teamMenuExtras } from '../../lib/teamMenu'
@@ -916,10 +917,7 @@ export function SessionsAside({
   const setTab = (t: AsideTab) => writeAsideGroupPrefs({ tab: t })
   const foldedTeams = useFoldedTeams()
   const now = Date.now()
-  const isLeaderRow = useCallback(
-    (r: ControlSession) => (roleOfRow(r) ?? (hasLeaderTitle(r.title) ? 'leader' : undefined)) === 'leader',
-    [roleOfRow],
-  )
+  const isLeaderRow = useIsLeaderRow()
   const isPinnedRow = useCallback((r: ControlSession) => pinned.has(pinKeyOf(r)), [pinned])
   const fellIdSet = useMemo(() => new Set(fellIds), [fellIds])
   /** Live rows of the WHOLE (value-filtered) fleet, in the chosen order — teams are built on these so
@@ -1941,57 +1939,29 @@ export function SessionsAside({
               // the name always opens the leader's session (a stored fold would otherwise just toggle).
               const foldable = hasTeam && !leadersOnly
               return (
-                <div key={t.key} data-team={t.key} style={{
-                  background: 'var(--bg-card)', border: '1px solid var(--border-subtle)', borderRadius: 10, padding: 4,
-                }}>
-                  {/* Under the Status filter a CONTEXT leader (it does not match, its workers do) is dimmed
-                      and not counted; a plain search leaves it at full opacity. */}
-                  <div data-team-leader-context={stateFiltered && t.leaderContext ? '' : undefined} style={stateFiltered && t.leaderContext ? { opacity: 0.5 } : undefined}>
-                  {renderLine(t.leader, {
+                // Under the Status filter a CONTEXT leader (it does not match, its workers do) is dimmed
+                // and not counted; a plain search leaves it at full opacity.
+                <SessionTeamCard
+                  key={t.key} teamKey={t.key} leaderTitle={t.leader.title} pt={pt} tap={tap}
+                  context={stateFiltered && t.leaderContext} folded={storedFold} hasTeam={hasTeam} showMembers={showMembers}
+                  onToggle={leadersOnly ? undefined : () => toggleFoldedTeam(t.key)}
+                  renderLeader={leading => renderLine(t.leader, {
                     lead: true,
                     ...(!showMembers && hasTeam ? { summary: teamSummary(teamsAll.teams.find(x => x.key === t.key)!.members, pt) } : {}),
-                    ...(leadersOnly ? {} : { leading: (
-                      <button
-                        type="button"
-                        data-team-fold
-                        aria-expanded={!storedFold}
-                        aria-label={storedFold
-                          ? (pt ? `Mostrar a equipe de ${leaderTitle}` : `Show ${leaderTitle}'s team`)
-                          : (pt ? `Esconder a equipe de ${leaderTitle}` : `Hide ${leaderTitle}'s team`)}
-                        disabled={!hasTeam}
-                        onClick={() => toggleFoldedTeam(t.key)}
-                        style={{
-                          visibility: hasTeam ? 'visible' : 'hidden',
-                          // Top-aligned at the row's own height, so it stays level with the crown / first
-                          // title line when the title wraps over several lines.
-                          alignSelf: 'flex-start', width: tap ?? 24, height: tap ?? 34, flexShrink: 0, border: 'none', background: 'transparent',
-                          color: 'var(--text-tertiary)', borderRadius: 6, cursor: 'pointer', padding: 0,
-                          display: 'flex', alignItems: 'center', justifyContent: 'center',
-                        }}
-                      >
-                        <ChevronDown size={14} style={{ transform: storedFold ? 'rotate(-90deg)' : 'none', transition: 'transform 0.15s' }} />
-                      </button>
-                    ) }),
+                    ...(leading ? { leading } : {}),
                     // Folded, the leader's name only unfolds; open, it opens the leader's session.
                     ...(storedFold && foldable ? {
                       onOpen: () => toggleFoldedTeam(t.key),
                       openLabel: pt ? `Mostrar a equipe de ${leaderTitle}` : `Show ${leaderTitle}'s team`,
                     } : {}),
                   })}
-                  </div>
-                  {showMembers && (
-                    <div data-team-members style={{ display: 'flex', flexDirection: 'column', marginLeft: 13, paddingLeft: 10, borderLeft: '1px solid var(--border)' }}>
-                      {t.members.map(m => renderLine(m))}
-                    </div>
-                  )}
-                </div>
+                >
+                  {t.members.map(m => renderLine(m))}
+                </SessionTeamCard>
               )
             })}
             {shownLoose.length > 0 && (
-              // Padded by exactly a team card's border + padding (1 + 4), so these rows' time, dot and
-              // trailing slots sit in the same columns as the rows inside the cards above.
-              <div data-team-loose style={{ padding: '0 5px' }}>
-                <div style={sectionHeading}>{pt ? 'Sem líder' : 'No leader'}</div>
+              <LooseSessions pt={pt}>
                 {/* An orphan says what it is — its project / who started it; its role is already the
                     icon at the start of the line, so no second, written role chip. */}
                 {(() => {
@@ -2001,7 +1971,7 @@ export function SessionsAside({
                   return renderLine(r, facts ? { facts: <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{facts}</span> } : {})
                   })
                 })()}
-              </div>
+              </LooseSessions>
             )}
             {shownTeams.length === 0 && shownLoose.length === 0 && (
               <EmptyReason

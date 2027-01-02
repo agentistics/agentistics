@@ -10,6 +10,7 @@ import { useEffect, useSyncExternalStore } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { needsOwner, type OwnerWaitRow, type SessionMeta } from '@agentistics/core'
 import { homeScreenStore } from './appFlags'
+import { dedupeEnded, type TeamRow } from './asideTabs'
 import { agentMinutesByDay, dayKey } from './overviewScope'
 
 export const HOME_PATH = '/home'
@@ -73,9 +74,13 @@ export function workingRows<T extends HomeRow>(rows: readonly T[]): T[] {
   return rows.filter(r => r.state === 'working').sort((a, b) => at(b) - at(a))
 }
 
-/** Ended conversations that can be reopened, the most recent end first. */
+/**
+ * Ended conversations that can be reopened, the most recent end first. One session is ONE row: its
+ * registry row and the history's `closed:` row are merged by the sidebar's own `dedupeEnded`.
+ */
 export function resumableRows<T extends HomeRow>(rows: readonly T[], canReopen: (id: string) => boolean): T[] {
-  return rows.filter(r => (r.state === 'exited' || r.state === 'lost' || r.state === 'closed') && r.endedAt !== undefined && canReopen(r.id))
+  const ended = rows.filter(r => (r.state === 'exited' || r.state === 'lost' || r.state === 'closed') && r.endedAt !== undefined && canReopen(r.id))
+  return (dedupeEnded(ended as unknown as (T & TeamRow)[]) as T[])
     .sort((a, b) => b.endedAt! - a.endedAt!)
 }
 
