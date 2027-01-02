@@ -237,7 +237,7 @@ export function PlanUsageCard({ limits, pending, accountLabel, now, lang, embedd
     {agentUse?.view
       ? <AgentUseBadge view={agentUse.view} lang={lang} />
       : agentUse && !agentUse.enabled && <span style={{ fontSize: 11.5, color: 'var(--text-tertiary)' }}>{pt ? 'Agentes não usam esta conta' : "Agents won't use this account"}</span>}
-    {agentUse?.accountId && <span data-agent-schedule-in-account style={{ fontSize: 11.5, color: 'var(--text-tertiary)' }}>{pt ? 'Dias e horários: nas contas (Uso → Contas).' : 'Days and hours: in Accounts (Usage → Accounts).'}</span>}
+    {agentUse?.accountId && <span data-agent-schedule-in-account style={{ fontSize: 11.5, color: 'var(--text-tertiary)' }}>{pt ? 'Dias e horários: em Uso → Agenda das contas.' : 'Days and hours: in Usage → Account schedule.'}</span>}
     {limits && <Unmeasured limits={limits} lang={lang} />}
     {limits && <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>{limits.windows.map(w => <div key={windowKey(w)} style={{ padding: 10, borderRadius: 10, background: 'var(--ag-tint-2)' }}><WindowRow w={w} now={now} observedAt={limits.updatedAt} lang={lang} ring={48} /></div>)}</div>}
     <span style={{ minHeight: 14, fontSize: 11, color: stale ? LIMIT_WARN : 'var(--text-tertiary)' }}>{limits ? updatedPhrase(limits, now, lang) : null}</span>

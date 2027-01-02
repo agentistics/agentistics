@@ -72,7 +72,9 @@ const BASE_AREAS: readonly Area[] = [
     { id: 'activity', path: '/tasks/activity', labelPt: 'Atividade', labelEn: 'Activity' },
   ] },
   { id: 'usage', icon: 'gauge', beta: true, labelPt: 'Uso', labelEn: 'Usage', pages: [
-    { id: 'now', path: '/usage', labelPt: 'Agora', labelEn: 'Now' },
+    { id: 'now', path: '/usage', labelPt: 'Uso', labelEn: 'Usage' },
+    { id: 'accounts', path: '/usage/accounts', labelPt: 'Contas e assistentes', labelEn: 'Accounts & assistants' },
+    { id: 'schedule', path: '/usage/schedule', labelPt: 'Agenda das contas', labelEn: 'Account schedule' },
   ] },
   { id: 'repositories', icon: 'git', labelPt: 'Repositórios', labelEn: 'Repositories', pages: [
     { id: 'list', path: '/repositories', also: ['/repo'], labelPt: 'Lista', labelEn: 'List' },

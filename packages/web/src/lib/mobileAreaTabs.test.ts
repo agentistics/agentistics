@@ -12,8 +12,8 @@ describe('option A destinations', () => {
     }
   })
 
-  test('mobile Usage has a single destination, including legacy History bookmarks', () => {
-    expect(APP_AREAS.find(a => a.id === 'usage')!.pages.map(p => p.path)).toEqual(['/usage'])
+  test('mobile Usage has its three pages, and legacy History bookmarks stay in the area', () => {
+    expect(APP_AREAS.find(a => a.id === 'usage')!.pages.map(p => p.path)).toEqual(['/usage', '/usage/accounts', '/usage/schedule'])
     expect(mobileAreaSlot('/usage/history')).toBe(mobileAreaSlot('/usage'))
   })
 

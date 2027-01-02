@@ -22,7 +22,7 @@ const reading = (account: string): PlanLimits => ({
   windows: [{ kind: '5h', usedPct: 47, resetsAt: 9e12 }, { kind: 'week', usedPct: 58, resetsAt: 9e12 }],
 })
 const view = (accounts: BillingAccount[], harnesses = ['claude'], extra: (r: BillingRowView) => Partial<BillingRowView> = () => ({})): BillingAccountListProps => ({
-  lang: 'en', now: 1, pendingIds: new Set(), failedIds: new Set(), selectedKey: null, onToggle: () => {}, onEdit: () => {},
+  lang: 'en', view: 'config', now: 1, selectedKey: null, onEdit: () => {},
   rows: billingRows(accounts, { profiles: {} }, harnesses as never, L as never, false).map(r => ({
     ...r, plan: { name: 'Claude Max 5x', price: '$ 100/mo', mode: 'subscription' as const }, problem: false, limits: r.account ? reading(r.account.id) : null, ...extra(r as BillingRowView),
   })),
@@ -33,19 +33,26 @@ const count = (h: string, s: string | RegExp) => (h.match(typeof s === 'string' 
 
 describe('BillingAccountList — every fact once', () => {
   for (const width of [1280, 390]) {
-    test(`one account (${width}px): one meter, the login once, the plan once, one switch, one edit`, () => {
+    test(`one account (${width}px): Usage has the meter, Accounts the plan and the edit, neither repeats the other`, () => {
       g.window = { innerWidth: width }
       try {
-        const h = renderToStaticMarkup(<BillingAccountList {...view([acc('c1', { label: 'me@private.io' })])} />)
-        expect(count(h, 'data-plan-limits=')).toBe(1)
-        expect(count(text(h), 'me@private.io')).toBe(1)
-        expect(count(text(h), 'Claude Max 5x')).toBe(1)
-        expect(count(text(h), 'Claude Code')).toBe(1)
-        expect(count(h, /role="switch"/g)).toBe(1)
-        expect(count(h, 'aria-label="Edit · me@private.io"')).toBe(1)
-        expect(count(h, 'data-usage-ring=')).toBe(2)
-        expect(h).toContain('lucide-pencil')
-        expect(h).not.toContain('(default)')
+        const props = view([acc('c1', { label: 'me@private.io' })])
+        const usage = renderToStaticMarkup(<BillingAccountList {...props} view="metrics" />)
+        expect(count(usage, 'data-plan-limits=')).toBe(1)
+        expect(count(usage, 'data-usage-ring=')).toBe(2)
+        expect(text(usage)).not.toContain('Claude Max 5x')
+        expect(usage).not.toContain('lucide-pencil')
+        const config = renderToStaticMarkup(<BillingAccountList {...props} />)
+        expect(count(config, 'data-usage-ring=')).toBe(0)
+        expect(count(text(config), 'me@private.io')).toBe(1)
+        expect(count(text(config), 'Claude Max 5x')).toBe(1)
+        expect(count(text(config), 'Claude Code')).toBe(1)
+        expect(count(config, 'aria-label="Edit · me@private.io"')).toBe(1)
+        expect(config).toContain('lucide-pencil')
+        for (const h of [usage, config]) {
+          expect(count(h, /role="switch"/g)).toBe(0) // agent use is on Account schedule
+          expect(h).not.toContain('(default)')
+        }
       } finally { g.window = { innerWidth: 1280 } }
     })
   }
@@ -53,8 +60,9 @@ describe('BillingAccountList — every fact once', () => {
   test('three accounts on two assistants: three rows, three meters, no assistant summary row', () => {
     const h = renderToStaticMarkup(<BillingAccountList {...view([acc('c1'), acc('c2', { nickname: 'Work' }), acc('x1', { harness: 'codex' })], ['claude', 'codex'])} />)
     expect(count(h, 'data-billing-row=')).toBe(3)
-    expect(count(h, 'data-plan-limits=')).toBe(3)
     expect(h).toContain('3 of 3 with a plan')
+    const usage = renderToStaticMarkup(<BillingAccountList {...view([acc('c1'), acc('c2', { nickname: 'Work' }), acc('x1', { harness: 'codex' })], ['claude', 'codex'])} view="metrics" />)
+    expect(count(usage, 'data-plan-limits=')).toBe(3)
   })
 
   test('no plan: the state and the action, never a zero', () => {
@@ -76,15 +84,14 @@ describe('BillingAccountList — every fact once', () => {
     }
   })
 
-  test('an assistant with no identified account is one row with no Agents switch', () => {
-    const h = renderToStaticMarkup(<BillingAccountList {...view([acc('', { harness: 'gemini', label: 'Conta padrão' })], ['gemini'])} />)
+  test('an assistant with no identified account is one row that says its limits are not reported', () => {
+    const h = renderToStaticMarkup(<BillingAccountList {...view([acc('', { harness: 'gemini', label: 'Conta padrão' })], ['gemini'])} view="metrics" />)
     expect(h).toContain('data-billing-row="harness:gemini"')
-    expect(count(h, /role="switch"/g)).toBe(0)
     expect(h).toContain('Not reported')
   })
 
   test('OpenCode states it has no plan quota, in both languages — never a percentage or "waiting"', () => {
-    const props = view([acc('', { harness: 'opencode', label: 'Conta padrão' })], ['opencode'])
+    const props = { ...view([acc('', { harness: 'opencode', label: 'Conta padrão' })], ['opencode']), view: 'metrics' as const }
     const en = renderToStaticMarkup(<BillingAccountList {...props} lang="en" />)
     expect(en).toContain('No plan quota for OpenCode')
     expect(en).not.toContain('Not reported')
@@ -103,7 +110,7 @@ for (const width of [1440, 390]) test(`a renewed Codex window is one ring whose 
   g.window = { innerWidth: width }
   try {
     const limits: PlanLimits = { ...reading('x1'), harness: 'codex', source: 'codex-rollout', windows: [{ kind: '5h', usedPct: 70, resetsAt: 1 }] }
-    const h = renderToStaticMarkup(<BillingAccountList {...view([acc('x1', { harness: 'codex' })], ['codex'], () => ({ limits }))} now={100000} lang="pt" />)
+    const h = renderToStaticMarkup(<BillingAccountList {...view([acc('x1', { harness: 'codex' })], ['codex'], () => ({ limits }))} view="metrics" now={100000} lang="pt" />)
     const usage = h.slice(h.indexOf('data-billing-usage'))
     expect(count(usage, 'data-usage-ring=')).toBe(1)
     expect(usage).toMatch(/title="Sessão 5 h: \d+% · renovado/)
@@ -136,7 +143,6 @@ test('at 390px the row wraps instead of scrolling and its controls are 44px targ
     expect(h).toContain('flex-wrap:wrap')
     expect(h).toContain('flex:1 1 220px')
     expect(h).toContain('width:44px;height:44px')
-    expect(h).toContain('min-height:44px')
     expect(h).not.toContain('<table')
   } finally { g.window = { innerWidth: 1280 } }
 })
@@ -147,7 +153,7 @@ for (const width of [1440, 390]) test(`an Antigravity scoped limit shows both mo
     const scope = (id: string, label: string) => ({ id, label, models: [id], providers: [id] })
     const limits: PlanLimits = { harness: 'antigravity', account: 'default', source: 'antigravity-quota-api', updatedAt: 1,
       windows: [{ kind: 'week', usedPct: 62, resetsAt: 9e12, scope: scope('google', 'Gemini models') }, { kind: 'week', usedPct: 4, resetsAt: 9e12, scope: scope('anthropic+openai', 'Claude and GPT models') }] } as PlanLimits
-    const h = renderToStaticMarkup(<BillingAccountList {...view([acc('default', { harness: 'antigravity', label: 'Antigravity' })], ['antigravity'], r => ({ limits: r.account ? limits : null }))} />)
+    const h = renderToStaticMarkup(<BillingAccountList {...view([acc('default', { harness: 'antigravity', label: 'Antigravity' })], ['antigravity'], r => ({ limits: r.account ? limits : null }))} view="metrics" />)
     const usage = h.slice(h.indexOf('data-billing-usage'))
     expect(usage).toContain('Gemini')
     expect(usage).toContain('Claude and GPT')
@@ -242,7 +248,7 @@ describe('USO.CARREGANDO: before the first plan-limits answer no row claims "No 
   // An assistant row with no identified account (the row the loading print showed saying "No reading yet").
   const noAccount = (lang: 'en' | 'pt') => {
     const rows = billingRows([], { profiles: {} }, ['claude'] as never, L as never, lang === 'pt').map(r => ({ ...r, plan: null, problem: false, limits: null }))
-    return { ...view([]), lang, rows, limitsReady: false }
+    return { ...view([]), view: 'metrics' as const, lang, rows, limitsReady: false }
   }
   for (const lang of ['en', 'pt'] as const) test(`while loading every row waits (${lang})`, () => {
     const h = renderToStaticMarkup(<BillingAccountList {...noAccount(lang)} />)

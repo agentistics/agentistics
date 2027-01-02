@@ -11,6 +11,8 @@ const CloudSessionsPage = lazy(() => import('./pages/CloudSessionsPage'))
 const HomePage = lazy(() => import('./pages/HomePage'))
 const StartPage = lazy(() => import('./pages/HomePage').then(m => ({ default: m.StartPage })))
 const UsageNowPage = lazy(() => import('./pages/usage/UsageNowPage'))
+const UsageAccountsPage = lazy(() => import('./pages/usage/UsageAccountsPage'))
+const UsageSchedulePage = lazy(() => import('./pages/usage/UsageSchedulePage'))
 const UsagePlanPage = lazy(() => import('./pages/usage/UsagePlanPage'))
 const UsageLimitsPage = lazy(() => import('./pages/usage/UsageLimitsPage'))
 const UsageHistoryPage = lazy(() => import('./pages/usage/UsageHistoryPage'))
@@ -80,6 +82,8 @@ export default function AppRouter() {
           <Route index element={<Suspense fallback={<PageFallback />}><HomePage /></Suspense>} />
           <Route path="home" element={<Suspense fallback={<PageFallback />}><StartPage /></Suspense>} />
           <Route path="usage" element={<Suspense fallback={<PageFallback />}><UsageNowPage /></Suspense>} />
+          <Route path="usage/accounts" element={<Suspense fallback={<PageFallback />}><UsageAccountsPage /></Suspense>} />
+          <Route path="usage/schedule" element={<Suspense fallback={<PageFallback />}><UsageSchedulePage /></Suspense>} />
           <Route path="usage/plan" element={<Suspense fallback={<PageFallback />}><UsagePlanPage /></Suspense>} />
           <Route path="usage/limits" element={<Suspense fallback={<PageFallback />}><UsageLimitsPage /></Suspense>} />
           <Route path="usage/history" element={<Suspense fallback={<PageFallback />}><UsageHistoryPage /></Suspense>} />
@@ -146,8 +150,8 @@ export default function AppRouter() {
             <Route path="data-sources" element={<Suspense fallback={<PageFallback />}><DataSourcesSettings /></Suspense>} />
             <Route path="backup" element={<Suspense fallback={<PageFallback />}><BackupSettings /></Suspense>} />
             <Route path="cloud" element={cloudLaunched() ? <Suspense fallback={<PageFallback />}><CloudSettings /></Suspense> : <Navigate to="/settings/preferences" replace />} />
-            {/* Install / update / uninstall moved to Usage → Assistants; an old bookmark lands there. */}
-            <Route path="harnesses" element={<Navigate to={{ pathname: '/usage', hash: '#assistentes' }} replace />} />
+            {/* Install / update / uninstall moved to Usage → Accounts & assistants; an old bookmark lands there. */}
+            <Route path="harnesses" element={<Navigate to={{ pathname: '/usage/accounts', hash: '#assistentes' }} replace />} />
             <Route path="pricing" element={<Suspense fallback={<PageFallback />}><PricingSettings /></Suspense>} />
             <Route path="billing" element={<Suspense fallback={<PageFallback />}><BillingSettings /></Suspense>} />
             <Route path="install" element={<Suspense fallback={<PageFallback />}><InstallSettings /></Suspense>} />

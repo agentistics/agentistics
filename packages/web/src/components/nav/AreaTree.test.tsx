@@ -39,7 +39,7 @@ describe('AreaTree', () => {
   it('expands only the current area and marks the current page', () => {
     const html = render({ at: '/usage' })
     expect(html).not.toContain('Histórico')
-    expect(html).toMatch(/aria-current="page"[^>]*>Agora/)
+    expect(html).toMatch(/aria-current="page"[^>]*>Uso/)
     expect(html).not.toContain('Modo autônomo')
     expect(html).not.toContain('Check-ins')
   })

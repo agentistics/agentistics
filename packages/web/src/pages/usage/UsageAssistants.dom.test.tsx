@@ -1,5 +1,5 @@
 /**
- * Usage → Assistants (option B1): the header counts, one row per assistant with ONE primary verb and a "⋯" menu,
+ * Usage → Accounts & assistants, the assistants section (option B1): the header counts, one row per assistant with ONE primary verb and a "⋯" menu,
  * the not-installed ones folded, the update notice at the top, and the uninstall flow that used to live in
  * Settings → AI assistants. Plus the plan-usage popup, which lists no account of an assistant that is not installed.
  */
@@ -10,7 +10,7 @@ import type { Root } from 'react-dom/client'
 
 let createRoot: typeof import('react-dom/client').createRoot
 let Router: typeof import('react-router-dom')
-let UsageNow: typeof import('./UsageNowPage')
+let Page: typeof import('./UsageAccountsPage')
 let FootButton: typeof import('../../components/PlanUsageFootButton').PlanUsageFootButton
 let Warm: typeof import('../../lib/usageWarmup')
 let Plan: typeof import('../../lib/planLimits')
@@ -41,7 +41,7 @@ beforeAll(async () => {
   ;Object.defineProperty(Element.prototype, 'animate', { value: undefined, configurable: true, writable: true })
   ;({ createRoot } = await import('react-dom/client'))
   Router = await import('react-router-dom')
-  UsageNow = await import('./UsageNowPage')
+  Page = await import('./UsageAccountsPage')
   FootButton = (await import('../../components/PlanUsageFootButton')).PlanUsageFootButton
   Warm = await import('../../lib/usageWarmup')
   Plan = await import('../../lib/planLimits')
@@ -84,21 +84,21 @@ async function mountPage(lang: 'en' | 'pt' = 'pt', width = 1280) {
   const { MemoryRouter, Routes, Route, Outlet } = Router
   const el = document.createElement('div'); document.body.append(el)
   root = createRoot(el)
-  act(() => root!.render(h(MemoryRouter, { initialEntries: ['/usage'] },
+  act(() => root!.render(h(MemoryRouter, { initialEntries: ['/usage/accounts'] },
     h(Routes, null, h(Route, { element: h(Outlet, { context: ctxOf(lang) }) },
-      h(Route, { path: 'usage', element: h(UsageNow.UsageNowContent, { lang, accounts: true }) }))))))
+      h(Route, { path: 'usage/accounts', element: h(Page.UsageAccountsContent, { lang }) }))))))
   await flush()
   return el
 }
 const rowOf = (el: HTMLElement, id: string) => el.querySelector(`[data-assistant-row="${id}"]`) as HTMLElement | null
 
 describe('the section', () => {
-  test('PT: sits between the charts and Contas, with the counts in the header', async () => {
+  test('PT: sits above Contas, with the counts in the header', async () => {
     const el = await mountPage('pt')
     const section = el.querySelector('[data-usage-assistants]') as HTMLElement
     expect(section).not.toBeNull()
     expect(section.textContent).toContain('Assistentes · 5 de 7 instalados · 1 atualização · 1 precisa entrar')
-    // reading order: charts, Assistentes, Contas
+    // reading order: Assistentes, Contas
     const accounts = el.querySelector('[data-usage-accounts]')!
     expect(section.compareDocumentPosition(accounts) & 4).toBeTruthy()
     expect(el.querySelector('[data-accounts-harnesses]')).toBeNull() // the old chips are gone
@@ -176,14 +176,12 @@ describe('update notice and dialogs', () => {
     expect(dialogTitles()[0]).toContain('Hermes')
   })
 
-  test('the update notice sits ABOVE the charts, and the assistants section BELOW them', async () => {
+  test('the update notice sits ABOVE the assistants section', async () => {
     const el = await mountPage('pt')
     const notice = el.querySelector('[data-assistant-update-notice]') as HTMLElement
-    const charts = el.querySelector('[data-usage-charts]') as HTMLElement
     const section = rowOf(el, 'hermes')!
-    expect(notice && charts && section).toBeTruthy()
-    expect(notice.compareDocumentPosition(charts) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(charts.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(notice && section).toBeTruthy()
+    expect(notice.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   test('"Depois" hides the notice and keeps the row button', async () => {
@@ -290,15 +288,6 @@ describe('r2 fixes', () => {
     expect(el.querySelector('[data-usage-assistants]')!.textContent).toContain('1 atualização · 1 precisa entrar') // kimi only
     await act(async () => (hermes.querySelector('[aria-label^="Mais ações"]') as HTMLElement).click())
     expect(document.querySelector('[data-assistant-menu="sign-in"]')).not.toBeNull()
-  })
-
-  test('the notice sits ABOVE the charts and the Assistants section', async () => {
-    const el = await mountPage('pt')
-    const notice = el.querySelector('[data-assistant-update-notice]')!
-    const section = el.querySelector('[data-usage-assistants]')!
-    expect(notice.compareDocumentPosition(section) & 4).toBeTruthy() // section FOLLOWS the notice
-    const between = Array.from(el.querySelectorAll('*')).filter(n => (notice.compareDocumentPosition(n) & 4) && (n.compareDocumentPosition(section) & 4) && n.tagName === 'svg')
-    expect(between.length).toBeGreaterThan(0) // the charts (svg) are drawn between the two
   })
 
   test('several updates waiting: one sentence naming them all, and the first version only', async () => {

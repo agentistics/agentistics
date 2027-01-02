@@ -281,7 +281,7 @@ describe('CONTAS.LOGIN r4: "Entrar" on the not-signed-in notice opens THIS dialo
     await act(async () => {
       resize(1440)
       root.render(<PageRouteFrame compact={false} scrollRef={null} maxWidth={1400}>
-        <BillingAccountList lang="pt" now={Date.now()} pendingIds={new Set()} failedIds={new Set()} selectedKey={null} onToggle={() => {}} onEdit={() => {}}
+        <BillingAccountList view="config" lang="pt" now={Date.now()} selectedKey={null} onEdit={() => {}}
           rows={[{ key: 'harness:gemini', harness: 'gemini', account: null, title: 'Gemini', sub: '', scope: { kind: 'default', harness: 'gemini' }, signedOut: true, plan: null, problem: false, limits: null }]}
           onSignIn={h => accountSignInStore.request(h)} />
         <AddAccount lang="pt" harnesses={['gemini']} onBound={() => {}} />

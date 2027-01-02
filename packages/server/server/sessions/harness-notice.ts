@@ -30,8 +30,8 @@ export const lacksProvider = (reason: string): boolean => /not connected to any 
 export function providerMissingNotice(harness: HarnessId): SessionNotice {
   const name = nameOf(harness)
   return new SessionNotice(
-    `${name} is not connected to any AI provider yet. Connect one in Usage → Accounts, then start the session again.`,
-    `O ${name} ainda não está conectado a nenhum provedor de IA. Conecte um em Uso → Contas e inicie a sessão de novo.`,
+    `${name} is not connected to any AI provider yet. Connect one in Usage → Accounts & assistants, then start the session again.`,
+    `O ${name} ainda não está conectado a nenhum provedor de IA. Conecte um em Uso → Contas e assistentes e inicie a sessão de novo.`,
     { kind: 'connect-provider', harness },
   )
 }

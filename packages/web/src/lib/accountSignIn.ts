@@ -1,5 +1,5 @@
 /**
- * "Entrar" (sign in) everywhere in the app opens the ONE in-app login: Usage → Accounts' "Add
+ * "Entrar" (sign in) everywhere in the app opens the ONE in-app login: Usage → Accounts & assistants' "Add
  * account" dialog, the paste-the-code flow. It used to start an ordinary session at the
  * assistant's own login instead — and a session born in the browser runs STRUCTURED (`claude -p`
  * stream-json) when the adapter chat is on, which has no interactive login and exits at once: the
@@ -23,7 +23,7 @@ export const accountSignInStore = {
 }
 
 /** Where the dialog lives. */
-export const ACCOUNTS_LOCATION = { pathname: '/usage', hash: '#contas' } as const
+export const ACCOUNTS_LOCATION = { pathname: '/usage/accounts', hash: '#contas' } as const
 
 /**
  * OpenCode and Hermes have no account to sign in to (and no second one to keep apart): what they are missing is a

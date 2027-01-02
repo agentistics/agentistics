@@ -50,15 +50,16 @@ function mount(at: string, lang: 'en' | 'pt' = 'en', billing: unknown = { profil
   root = createRoot(el)
   act(() => root!.render(h(MemoryRouter, { initialEntries: [at] },
     h(Routes, null, h(Route, { element: h(Outlet, { context: ctx }) },
-      h(Route, { path: 'usage', element: h(Billing.BillingAccountsPanel) }),
+      h(Route, { path: 'usage', element: h(Billing.BillingAccountsPanel, { view: 'metrics' }) }),
+      h(Route, { path: 'usage/accounts', element: h(Billing.BillingAccountsPanel, { view: 'config' }) }),
       h(Route, { path: 'settings/billing', element: h(Billing.default) }),
     )))))
   return el
 }
 
 describe('OpenCode provider login and plan on the Usage screen', () => {
-  test('/usage shows the provider section, the connected provider and the connect entry', async () => {
-    const el = mount('/usage')
+  test('/usage/accounts shows the provider section, the connected provider and the connect entry', async () => {
+    const el = mount('/usage/accounts')
     await flush()
     const section = el.querySelector('[data-opencode-providers]')
     expect(section).not.toBeNull()
@@ -68,7 +69,7 @@ describe('OpenCode provider login and plan on the Usage screen', () => {
   })
 
   test('the Portuguese entry is "Conectar provedor"', async () => {
-    const el = mount('/usage', 'pt')
+    const el = mount('/usage/accounts', 'pt')
     await flush()
     const section = el.querySelector('[data-opencode-providers]')
     expect(Array.from(section!.querySelectorAll('button')).some(b => b.textContent?.includes('Conectar provedor'))).toBe(true)
@@ -109,9 +110,13 @@ describe('OpenCode provider login and plan on the Usage screen', () => {
     }) as typeof fetch
     const el = mount('/usage', 'pt', { profiles: { opencode: { periods: [{ id: 'bp_go', mode: 'subscription', planId: 'other', label: 'Go', from: '2020-01-01', price: { amount: 10, currency: 'USD' } }] } } })
     await flush()
-    const subtitle = el.querySelector('[data-billing-row="harness:opencode"] [data-billing-subtitle]')!.textContent!
-    expect(subtitle).toBe(`OpenCode · Go · ${formatPrice(10, 'USD')}/mês`)
+    expect(el.querySelector('[data-billing-row="harness:opencode"] [data-billing-subtitle]')!.textContent).toBe('OpenCode')
     const balance = el.querySelector('[data-opencode-provider-row="deepseek"] [data-provider-balance]')!.textContent!
+    act(() => root!.unmount()); document.body.innerHTML = ''
+    const config = mount('/usage/accounts', 'pt', { profiles: { opencode: { periods: [{ id: 'bp_go', mode: 'subscription', planId: 'other', label: 'Go', from: '2020-01-01', price: { amount: 10, currency: 'USD' } }] } } })
+    await flush()
+    const subtitle = config.querySelector('[data-billing-row="harness:opencode"] [data-billing-subtitle]')!.textContent!
+    expect(subtitle).toBe(`OpenCode · Go · ${formatPrice(10, 'USD')}/mês`)
     expect(balance).toContain('110,00')
     expect(balance).toContain('100,00') // topped up
     expect(balance).toContain('10,00') // bonus
@@ -127,7 +132,7 @@ describe('OpenCode provider login and plan on the Usage screen', () => {
       }
       return Response.json({})
     }) as typeof fetch
-    const el = mount('/usage', 'en', { profiles: { kimi: { periods: [{ id: 'bp_k', mode: 'unknown', from: '2026-01-01' }] } } })
+    const el = mount('/usage/accounts', 'en', { profiles: { kimi: { periods: [{ id: 'bp_k', mode: 'unknown', from: '2026-01-01' }] } } })
     await flush()
     expect(el.querySelector('[data-billing-row="harness:claude"]')).not.toBeNull()
     expect(el.querySelector('[data-billing-row*="kimi"]')).toBeNull()

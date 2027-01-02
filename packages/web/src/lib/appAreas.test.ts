@@ -78,7 +78,7 @@ describe('every router path is in the registry or explicitly unlisted', () => {
 describe('searchAreas', () => {
   test('accent-insensitive, both languages', () => {
     expect(searchAreas('historico', 'pt')).toEqual([])
-    expect(APP_AREAS.find(a => a.id === 'usage')!.pages.map(p => p.id)).toEqual(['now'])
+    expect(APP_AREAS.find(a => a.id === 'usage')!.pages.map(p => p.id)).toEqual(['now', 'accounts', 'schedule'])
     expect(searchAreas('autônomo', 'pt').map(r => r.page.id)).toContain('away')
   })
   test('empty query finds nothing', () => {

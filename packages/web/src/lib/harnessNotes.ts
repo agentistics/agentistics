@@ -24,6 +24,6 @@ export function harnessSetupNote(id: string, lang: Lang): string | undefined {
 /** One sentence pointing at the action itself, for any place that used to print a command. */
 export function harnessActionHint(installed: boolean, lang: Lang): string {
   return installed
-    ? (lang === 'pt' ? 'Use o botão Entrar em Uso → Assistentes.' : 'Use the Sign in button in Usage → Assistants.')
-    : (lang === 'pt' ? 'Use o botão Instalar em Uso → Assistentes.' : 'Use the Install button in Usage → Assistants.')
+    ? (lang === 'pt' ? 'Use o botão Entrar em Uso → Contas e assistentes.' : 'Use the Sign in button in Usage → Accounts & assistants.')
+    : (lang === 'pt' ? 'Use o botão Instalar em Uso → Contas e assistentes.' : 'Use the Install button in Usage → Accounts & assistants.')
 }

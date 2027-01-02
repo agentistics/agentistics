@@ -1,6 +1,6 @@
 /**
- * "Open the plan usage" is a navigation to the Uso page (`/usage`), where the accounts, the limits and
- * the APIs (ElevenLabs key and balance included) live. It used to open a modal; there is no modal any
+ * "Open the plan usage" is a navigation to the Uso page (`/usage`), where the limits, the quotas and the
+ * API balances live (accounts and keys are on `/usage/accounts`). It used to open a modal; there is no modal any
  * more. The bus stays because the callers sit far from the router: the App subscribes once and navigates.
  */
 const listeners = new Set<() => void>()

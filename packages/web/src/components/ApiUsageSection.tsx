@@ -19,7 +19,13 @@ export function SectionTitle({ children, id }: { children: string; id?: string }
   return <div id={id} role="heading" aria-level={3} data-usage-section-title style={{ padding: '8px 4px 2px', fontSize: 11, letterSpacing: '.08em', textTransform: 'uppercase', fontWeight: 700, color: 'var(--text-secondary)' }}>{children}</div>
 }
 
-export function ApiUsageRow({ item, now, lang, bordered = true }: { item: ApiUsageItem; now: number; lang: Lang; bordered?: boolean }) {
+/**
+ * USO.TRES-PAGINAS: `metrics` draws the balance and no key control; `config` draws the key (and the state
+ * when it is not working) and no balance. Absent draws both (the popover).
+ */
+type ApiView = 'metrics' | 'config'
+
+export function ApiUsageRow({ item, now, lang, bordered = true, view }: { item: ApiUsageItem; now: number; lang: Lang; bordered?: boolean; view?: ApiView }) {
   const [open, setOpen] = useState(false)
   const pct = apiUsedPct(item)
   const bad = item.status === 'error' || item.status === 'no-permission'
@@ -30,17 +36,17 @@ export function ApiUsageRow({ item, now, lang, bordered = true }: { item: ApiUsa
     <div style={{ minWidth: 0 }}>
       <b style={{ display: 'block', fontSize: 13, overflowWrap: 'anywhere' }}>{item.label}</b>
       {item.plan && <span style={{ display: 'block', fontSize: 11.5, color: 'var(--text-tertiary)', overflowWrap: 'anywhere' }}>{item.plan}</span>}
-      <span data-api-line style={{ display: 'block', fontSize: 11.5, color: bad ? 'var(--anthropic-orange)' : 'var(--text-secondary)', overflowWrap: 'anywhere' }}>{apiRowLine(item, now, lang)}</span>
-      {item.config?.status === 'set' && <span data-api-config-detail style={{ display: 'block', fontSize: 11, color: 'var(--text-tertiary)', overflowWrap: 'anywhere' }}>{'•••• '}{item.config.last4 ?? '••••'}{item.config.where ? ` · ${item.config.where}` : ''}</span>}
+      {(view !== 'config' || item.status !== 'ok') && <span data-api-line style={{ display: 'block', fontSize: 11.5, color: bad ? 'var(--anthropic-orange)' : 'var(--text-secondary)', overflowWrap: 'anywhere' }}>{apiRowLine(item, now, lang)}</span>}
+      {view !== 'metrics' && item.config?.status === 'set' && <span data-api-config-detail style={{ display: 'block', fontSize: 11, color: 'var(--text-tertiary)', overflowWrap: 'anywhere' }}>{'•••• '}{item.config.last4 ?? '••••'}{item.config.where ? ` · ${item.config.where}` : ''}</span>}
       {item.detail && item.status === 'error' && <span style={{ display: 'block', fontSize: 11, color: 'var(--text-tertiary)', overflowWrap: 'anywhere' }}>{item.detail}</span>}
     </div>
-    <div style={{ gridColumn: '3 / -1', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
+    {view !== 'config' && <div style={{ gridColumn: '3 / -1', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
       <PlanUsageRing pct={pct} size={36}>{pct === null ? '–' : Math.round(pct)}</PlanUsageRing>
       <span style={{ fontSize: 11, whiteSpace: 'nowrap' }}>{lang === 'pt' ? 'Créditos' : 'Credits'}</span>
-    </div>
-    {item.config && <button data-agx-write type="button" data-api-config-open aria-label={lang === 'pt' ? `Editar chave · ${item.label}` : `Edit key · ${item.label}`} title={lang === 'pt' ? 'Editar' : 'Edit'} onClick={() => setOpen(true)} style={{ border: '1px solid var(--border)', background: 'transparent', color: 'var(--text-secondary)', borderRadius: 7, padding: 6, cursor: 'pointer', display: 'inline-flex', alignItems: 'center' }}><Pencil size={14} aria-hidden /></button>}
+    </div>}
+    {view !== 'metrics' && item.config && <button data-agx-write type="button" data-api-config-open aria-label={lang === 'pt' ? `Editar chave · ${item.label}` : `Edit key · ${item.label}`} title={lang === 'pt' ? 'Editar' : 'Edit'} onClick={() => setOpen(true)} style={{ border: '1px solid var(--border)', background: 'transparent', color: 'var(--text-secondary)', borderRadius: 7, padding: 6, cursor: 'pointer', display: 'inline-flex', alignItems: 'center' }}><Pencil size={14} aria-hidden /></button>}
   </div>
-  {item.config && <ApiKeyDialog item={item} lang={lang} open={open} onClose={() => setOpen(false)} onChanged={() => { setOpen(false); void refreshApiUsage() }} />}
+  {view !== 'metrics' && item.config && <ApiKeyDialog item={item} lang={lang} open={open} onClose={() => setOpen(false)} onChanged={() => { setOpen(false); void refreshApiUsage() }} />}
   </>
 }
 
@@ -99,15 +105,17 @@ function ApiKeyDialog({ item, lang, open, onClose, onChanged }: { item: ApiUsage
 }
 
 /** Rows only (the popover supplies its own title). */
-export function ApiUsageRows({ items, now, lang }: { items: ApiUsageItem[]; now: number; lang: Lang }) {
-  return <div data-api-usage>{items.map(i => <ApiUsageRow key={i.id} item={i} now={now} lang={lang} />)}</div>
+export function ApiUsageRows({ items, now, lang, view }: { items: ApiUsageItem[]; now: number; lang: Lang; view?: ApiView }) {
+  return <div data-api-usage>{items.map(i => <ApiUsageRow key={i.id} item={i} now={now} lang={lang} view={view} />)}</div>
 }
 
 /**
  * Titled section. `items` null (not answered yet) and an empty list both hide it unless `emptyNotice`
  * (the usage page), where an empty list says "no API connected" in a sentence.
  */
-export function ApiUsageSection({ items, now, lang, emptyNotice = false }: { items: ApiUsageItem[] | null; now: number; lang: Lang; emptyNotice?: boolean }) {
+export function ApiUsageSection({ items: all, now, lang, emptyNotice = false, view }: { items: ApiUsageItem[] | null; now: number; lang: Lang; emptyNotice?: boolean; view?: ApiView }) {
+  // The accounts page configures keys: an API with no key to set has nothing to show there.
+  const items = view === 'config' ? all?.filter(i => i.config) ?? null : all
   if (!items || items.length === 0) {
     if (!emptyNotice || items === null) return null
     return <section data-api-usage-section style={{ marginBottom: 20 }}>
@@ -117,6 +125,6 @@ export function ApiUsageSection({ items, now, lang, emptyNotice = false }: { ite
   }
   return <section data-api-usage-section style={{ marginBottom: 20, minWidth: 0 }}>
     <SectionTitle>{apiSectionTitle(lang)}</SectionTitle>
-    <ApiUsageRows items={items} now={now} lang={lang} />
+    <ApiUsageRows items={items} now={now} lang={lang} view={view} />
   </section>
 }

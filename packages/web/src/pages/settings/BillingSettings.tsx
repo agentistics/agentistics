@@ -10,10 +10,10 @@
  */
 import { resetUsageWarmup, takeWarmAccounts, takeWarmAccountsBody } from '../../lib/usageWarmup'
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { Navigate, useLocation, useOutletContext } from 'react-router-dom'
+import { Link, Navigate, useLocation, useOutletContext } from 'react-router-dom'
 import { signedOutHiddenStore } from '../../lib/appFlags'
 import { accountSignInStore } from '../../lib/accountSignIn'
-import { Pencil, Trash2, AlertTriangle, Sparkles, KeyRound } from 'lucide-react'
+import { Pencil, Trash2, AlertTriangle, Sparkles, KeyRound, CalendarClock } from 'lucide-react'
 import {
   findPlan,
   sortPeriods,
@@ -58,10 +58,9 @@ import {
 import { billingNotices, useNoticeSaveState } from '../../lib/billingNotices'
 import { BillingAccountList, loginOff, quietRelogin, type BillingRowView } from './AccountRow'
 import { ReloginModal } from './ReloginModal'
-import { AgentScheduleEditor } from '../../components/AgentScheduleEditor'
 import { AUTH_COPY } from '../../lib/accountRelogin'
 import {
-  accountsNeedingPlan, billingRows, closeBefore, defaultStart, limitsForRow, planOptionsFor, detectedPlanId, planDraftWrites, saveErrorPlace, saveThenClose, scopePeriods, toggleAvailability,
+  accountsNeedingPlan, billingRows, closeBefore, defaultStart, limitsForRow, planOptionsFor, detectedPlanId, planDraftWrites, saveErrorPlace, saveThenClose, scopePeriods,
   orphanTimelines, unknownPeriod, upcomingPeriod, withScopePeriods, withoutOrphan, type BillingAccount, type BillingRow, type OrphanTimeline, type SaveError,
 } from './accountBilling'
 import { createAccountMutator } from './accountMutations'
@@ -76,8 +75,8 @@ import { addErrorText } from './addAccountLogic'
 import { accountLabelKey, fmtWhen, usePlanLimits } from '../../lib/planLimits'
 import { hasMeasuredPace } from '../../lib/usagePlan'
 import { PlanLimitBars } from '../../components/PlanLimitMeter'
-import { AgentUseSwitches } from '../../components/AgentUseSwitches'
-import { agentUseChanges, agentUsePatch, draftOf, sameDraft, unsavedCountText, type AgentUseDraft } from '../../lib/agentUseDraft'
+import { unsavedCountText } from '../../lib/agentUseDraft'
+import { accountsPath, scheduleLink } from '../../lib/usagePaths'
 
 /** The wire shape of `GET /api/billing/plan-prices`. Declared here rather than imported: the web
  *  bundle must never reach into `packages/server`. */
@@ -97,18 +96,23 @@ const today = (): string => localDayFromMs(Date.now()) ?? ''
 const priceText = (p: BillingPeriod, pt: boolean): string | null =>
   p.price ? `${formatPrice(p.price.amount, p.price.currency)}${pt ? '/mês' : '/mo'}` : null
 
-/** The old Settings → Billing route: everything it held now lives in Usage → Accounts. */
+/** The old Settings → Billing route: everything it held now lives in Usage → Accounts & assistants. */
 export default function BillingSettings() {
-  return <Navigate to={{ pathname: '/usage', hash: '#contas' }} replace />
+  return <Navigate to={{ pathname: accountsPath, hash: '#contas' }} replace />
 }
 
-/** The anchor `/usage#contas` (and every old "adjust limits" / "manage plans" link) lands on. */
+/** The anchor `/usage/accounts#contas` (and every old "adjust limits" / "manage plans" link) lands on. */
 export const ACCOUNTS_ANCHOR = 'contas'
 
 /** What `GET /api/accounts` answers. */
-interface AccountsBody { accounts?: BillingAccount[]; notInstalled?: string[]; unverified?: string[] }
+export interface AccountsBody { accounts?: BillingAccount[]; notInstalled?: string[]; unverified?: string[] }
 
-export function BillingAccountsPanel({ catalog }: { catalog?: readonly HarnessChatStatus[] } = {}) {
+/**
+ * The account list, in one of its two halves (USO.TRES-PAGINAS): `metrics` is Usage's current quotas and
+ * balances; `config` is the accounts page — add, sign in, plan, nickname, providers.
+ */
+export function BillingAccountsPanel({ view, catalog }: { view: 'metrics' | 'config'; catalog?: readonly HarnessChatStatus[] }) {
+  const config = view === 'config'
   const ctx = useOutletContext<AppContext>()
   const pt = ctx.lang === 'pt'
   const isMobile = useIsMobile()
@@ -138,8 +142,6 @@ export function BillingAccountsPanel({ catalog }: { catalog?: readonly HarnessCh
   const [accountsSettled, setAccountsSettled] = useState(!!seeded.current?.accounts)
   // The answer never came or was not ok: say so instead of listing a generic row per assistant.
   const [accountsFailed, setAccountsFailed] = useState(false)
-  const [pendingIds, setPending] = useState<Set<string>>(new Set())
-  const [failedIds, setFailed] = useState<Set<string>>(new Set())
   const mutator = useRef(createAccountMutator<BillingAccount>((id, body) =>
     fetch(`/api/accounts/${encodeURIComponent(id)}`, {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
@@ -178,11 +180,11 @@ export function BillingAccountsPanel({ catalog }: { catalog?: readonly HarnessCh
     return () => { cancelled = true }
   }, [accountsReload])
 
-  // `/usage#contas` (and every redirect to it) lands on the list. The list is under the charts and
-  // both load late, so scroll once the accounts answered, then follow the anchor briefly while the
-  // charts above settle — and stop the moment the reader scrolls, types or touches anything.
+  // `/usage/accounts#contas` (and every redirect to it) lands on the list. The list is under the assistants
+  // and both load late, so scroll once the accounts answered, then follow the anchor briefly while the
+  // content above settles — and stop the moment the reader scrolls, types or touches anything.
   useEffect(() => {
-    if (hash !== `#${ACCOUNTS_ANCHOR}` || !accountsSettled) return
+    if (!config || hash !== `#${ACCOUNTS_ANCHOR}` || !accountsSettled) return
     const el = anchorRef.current
     if (!el) return
     let stopped = false
@@ -198,7 +200,7 @@ export function BillingAccountsPanel({ catalog }: { catalog?: readonly HarnessCh
       timers.forEach(clearTimeout)
       for (const e of events) window.removeEventListener(e, stop, { capture: true })
     }
-  }, [hash, locationKey, accountsSettled])
+  }, [config, hash, locationKey, accountsSettled])
 
   // Plans are an ADAPTER fact (a subscription to a vendor's CLI): the native harness has none. An
   // assistant is listed when it has sessions here or a signed-in account.
@@ -260,18 +262,6 @@ export function BillingAccountsPanel({ catalog }: { catalog?: readonly HarnessCh
     const who = o.harness ? (HARNESS_LABELS[o.harness] ?? o.harness) : (pt ? 'Conta' : 'Account')
     const which = o.kind === 'default' ? (pt ? 'padrão' : 'default') : (pt ? 'conta removida' : 'removed account')
     return `${who} (${which})${plan ? ` · ${plan}` : ''}`
-  }
-
-  const toggleAccount = async (a: BillingAccount) => {
-    if (mutator.has(a.id)) return
-    const k = accountLabelKey(a.harness, a.id)
-    setPending(h => new Set(h).add(k))
-    const res = await toggleAvailability(mutator, a)
-    setPending(h => { const n = new Set(h); n.delete(k); return n })
-    if (res.status === 'ok') {
-      setAccounts(h => h.map(x => x.id === a.id && x.harness === a.harness ? { ...x, ...res.account, agentUse: res.account.agentUse } : x))
-      setFailed(h => { const n = new Set(h); n.delete(k); return n })
-    } else if (res.status === 'failed') setFailed(h => new Set(h).add(k))
   }
 
   // ── the one editor ──────────────────────────────────────────────────────────────────────────
@@ -353,16 +343,9 @@ export function BillingAccountsPanel({ catalog }: { catalog?: readonly HarnessCh
   }
   const [folds, setFolds] = useState({ limits: false, plan: false, nickname: false })
   const toggleFold = (k: 'limits' | 'plan' | 'nickname') => setFolds(f => ({ ...f, [k]: !f[k] }))
-  const close = () => { setEditKey(null); setDraft(null); setChangingFrom(null); setAgentEdit(null); setFolds({ limits: false, plan: false, nickname: false }) }
-  // The drawer's ONE agent-use draft (the two switches + the schedule). It is saved by the drawer's
-  // single Save, together with the plan and the nickname — never on its own, never on a click.
-  const [agentEdit, setAgentEdit] = useState<{ key: string; draft: AgentUseDraft } | null>(null)
-  const agentSaved = useMemo(() => (row?.account?.id ? draftOf(row.account) : null), [row?.account])
-  const agentDraft: AgentUseDraft | null = agentSaved && agentEdit?.key === editKey ? agentEdit.draft : agentSaved
-  const agentDirty = agentSaved !== null && agentDraft !== null && !sameDraft(agentSaved, agentDraft)
-  const setAgentDraft = (next: AgentUseDraft) => { if (editKey) setAgentEdit({ key: editKey, draft: next }) }
+  const close = () => { setEditKey(null); setDraft(null); setChangingFrom(null); setFolds({ limits: false, plan: false, nickname: false }) }
   const planNickDirty = draft !== null && JSON.stringify([draft, nick]) !== origin
-  const dirty = planNickDirty || agentDirty
+  const dirty = planNickDirty
   /** WHAT is unsaved, in words, for the "Sair sem salvar?" dialog. */
   const unsavedChanges = (): string[] => {
     const out: string[] = []
@@ -370,7 +353,6 @@ export function BillingAccountsPanel({ catalog }: { catalog?: readonly HarnessCh
     if (a && nick.trim() !== (a.nickname ?? '')) out.push(`${pt ? 'Apelido' : 'Nickname'}: ${a.nickname || (pt ? '(nenhum)' : '(none)')} → ${nick.trim() || (pt ? '(nenhum)' : '(none)')}`)
     const before = (JSON.parse(origin || '[null]') as [PeriodDraft | null])[0]
     if (draft && planDraftWrites(draft, before)) out.push(pt ? 'Plano: dados alterados' : 'Plan: details changed')
-    if (agentSaved && agentDraft) out.push(...agentUseChanges(agentSaved, agentDraft, pt ? 'pt' : 'en'))
     return out
   }
 
@@ -422,20 +404,17 @@ export function BillingAccountsPanel({ catalog }: { catalog?: readonly HarnessCh
     return ok
   }, [row, needPlan, ctx, pt])
 
-  /** The nickname and the agent-use draft go in ONE request: the drawer has one Save, so one write. */
+  /** The nickname's own write. */
   const saveNickname = async (): Promise<boolean> => {
     const a = row?.account
     if (!a) return true
-    const nickChanged = nick.trim() !== (a.nickname ?? '')
-    const agent = agentSaved && agentDraft ? agentUsePatch(agentSaved, agentDraft) : null
-    if (!nickChanged && !agent) return true
-    const res = await mutator.patch(a.id, { ...(nickChanged ? { nickname: nick.trim() } : {}), ...(agent ?? {}) })
+    if (nick.trim() === (a.nickname ?? '')) return true
+    const res = await mutator.patch(a.id, { nickname: nick.trim() })
     if (res.status !== 'ok') {
       setSaveError({ msg: pt ? 'Não foi possível salvar. Tente de novo.' : 'Could not save. Try again.', id: null })
       return false
     }
-    setAccounts(h => h.map(x => x.id === a.id ? { ...x, ...res.account, agentSchedule: res.account.agentSchedule, agentUse: res.account.agentUse } : x))
-    setAgentEdit(null)
+    setAccounts(h => h.map(x => x.id === a.id ? { ...x, ...res.account } : x))
     return true
   }
 
@@ -474,8 +453,8 @@ export function BillingAccountsPanel({ catalog }: { catalog?: readonly HarnessCh
   const pace = row ? budgets.find(b => b.harness === row.harness && (b.account ?? 'default') === (row.account?.id || 'default')) ?? null : null
 
   return (
-    <div id={ACCOUNTS_ANCHOR} ref={anchorRef} data-usage-accounts style={{ scrollMarginTop: 72 }}>
-      <SectionHeader label={pt ? 'Contas' : 'Accounts'} />
+    <div id={config ? ACCOUNTS_ANCHOR : undefined} ref={anchorRef} data-usage-accounts={view} style={{ scrollMarginTop: 72 }}>
+      <SectionHeader label={config ? (pt ? 'Contas' : 'Accounts') : (pt ? 'Cotas por conta' : 'Quotas by account')} />
       {!accountsSettled && <div data-accounts-loading role="status" style={{ padding: '14px 2px', fontSize: 12.5, color: 'var(--text-tertiary)' }}>{pt ? 'Carregando contas…' : 'Loading accounts…'}</div>}
       {accountsSettled && accountsFailed && (
         <div data-accounts-error role="alert" style={{ padding: '14px 2px', fontSize: 12.5, color: 'var(--accent-red)', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -484,11 +463,12 @@ export function BillingAccountsPanel({ catalog }: { catalog?: readonly HarnessCh
             style={{ minHeight: 32, padding: '4px 12px', fontSize: 12.5, cursor: 'pointer' }}>{pt ? 'Tentar de novo' : 'Try again'}</button>
         </div>
       )}
-      {accountsSettled && !accountsFailed && <BillingAccountList lang={ctx.lang} rows={rows} now={limitsNow} pendingIds={pendingIds} failedIds={failedIds} limitsReady={planLimits !== null}
-        selectedKey={editKey} onToggle={a => { void toggleAccount(a) }} onEdit={openRow}
+      {accountsSettled && !accountsFailed && <BillingAccountList view={view} lang={ctx.lang} rows={rows} now={limitsNow} limitsReady={planLimits !== null}
+        selectedKey={editKey} onEdit={openRow}
         onSignIn={signIn} signingIn={null} signInError={signInError} providers={providerRows}
         hiddenSignedOut={hiddenSignedOut} onHideSignedOut={hideSignedOut}
         onRelogin={r => { if (r.account) setRelogin({ id: r.account.id, harness: r.harness, who: r.title }) }} />}
+      {config && <>
       {relogin && (
         <ReloginModal accountId={relogin.id} harness={relogin.harness} who={relogin.who} lang={pt ? 'pt' : 'en'}
           onClose={() => { setRelogin(null); reloadAccounts() }} onDone={() => reloadAccounts()} />
@@ -526,14 +506,15 @@ export function BillingAccountsPanel({ catalog }: { catalog?: readonly HarnessCh
         <SectionHeader label={pt ? 'Planos e custo' : 'Plans and cost'} />
         <p style={{ fontSize: 12.5, color: 'var(--text-tertiary)', lineHeight: 1.55, margin: '0 0 14px' }}>
           {pt
-            ? 'Todo custo no app é uma estimativa a preço de API até você cadastrar o plano de cada conta (no lápis da linha) — aí ele passa a refletir o que você realmente paga. Os agentes só usam as contas com “Agentes” ligado. Tudo fica nesta máquina.'
-            : 'Every cost in the app is an API-price estimate until you register each account’s plan (the row’s pencil) — then it reflects what you actually pay. Agents only use accounts with “Agents” on. It all stays on this machine.'}
+            ? 'Todo custo no app é uma estimativa a preço de API até você cadastrar o plano de cada conta (no lápis da linha) — aí ele passa a refletir o que você realmente paga. Quando os agentes usam cada conta se define na Agenda das contas. Tudo fica nesta máquina.'
+            : 'Every cost in the app is an API-price estimate until you register each account’s plan (the row’s pencil) — then it reflects what you actually pay. When agents use each account is set in Account schedule. It all stays on this machine.'}
         </p>
       </div>
 
       {errPlace === 'page' && saveError && (
         <div role="alert" style={{ marginTop: 10, fontSize: 12, color: 'var(--accent-red)' }}>{saveError.msg}</div>
       )}
+      </>}
 
       <Drawer open={draft !== null && row !== null} variant="account" title={row?.title ?? ''} onClose={close} lang={pt ? 'pt' : 'en'} dirty={dirty}
         leave={dirty ? { who: row?.title ?? '', changes: unsavedChanges(), onSave: () => { void save() } } : undefined}
@@ -607,18 +588,11 @@ export function BillingAccountsPanel({ catalog }: { catalog?: readonly HarnessCh
                 </button>
               </div>
             )}
-            {row.account && row.account.id && agentDraft && (
-              <div data-account-agents style={{ marginBottom: 14, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-                <span style={L}>{pt ? 'Uso por agentes' : 'Agent use'}</span>
-                <AgentUseSwitches enabled={agentDraft.enabled} override={agentDraft.override} view={row.account.agentUse}
-                  onEnabled={enabled => setAgentDraft({ ...agentDraft, enabled })} onOverride={override => setAgentDraft({ ...agentDraft, override })}
-                  lang={pt ? 'pt' : 'en'} isMobile={isMobile} who={row.title} />
-                <span style={{ ...L, marginTop: 18 }}>{pt ? 'Quando os agentes podem usar' : 'When agents may use it'}</span>
-                <div data-account-schedule style={{ minWidth: 0 }}>
-                  <AgentScheduleEditor draft={agentDraft.schedule} onChange={schedule => setAgentDraft({ ...agentDraft, schedule })} who={row.title}
-                    view={row.account.agentUse} lang={ctx.lang} isMobile={isMobile} muted={!agentDraft.enabled || agentDraft.override} overridden={agentDraft.enabled && agentDraft.override} />
-                </div>
-              </div>
+            {row.account && row.account.id && (
+              <Link data-account-schedule-link to={scheduleLink(row.harness, row.account.id)} onClick={() => { if (!dirty) close() }}
+                style={{ ...dialogButtonStyle('secondary', isMobile), display: 'inline-flex', alignItems: 'center', gap: 8, textDecoration: 'none', marginBottom: 14 }}>
+                <CalendarClock size={15} aria-hidden />{pt ? 'Agenda desta conta' : 'This account’s schedule'}
+              </Link>
             )}
             {timelineErrors.size > 0 && (
               <div role="alert" style={{ display: 'flex', gap: 9, alignItems: 'flex-start', marginBottom: 14, padding: '10px 12px', borderRadius: 'var(--radius-lg)', border: '1px solid var(--accent-red)' }}>
@@ -644,7 +618,7 @@ export function BillingAccountsPanel({ catalog }: { catalog?: readonly HarnessCh
             )}
                 {!(row.limits || (pace && hasMeasuredPace(pace))) && (
                   <p data-account-limits-empty style={{ margin: '0 0 8px', fontSize: 12, color: 'var(--text-tertiary)', lineHeight: 1.5 }}>
-                    {pt ? 'Sem leitura de limites desta conta ainda. A cota por dia fica no editor de dias acima (“Gastar no máximo”).' : 'No limit reading for this account yet. The per-day cap lives in the day editor above (“Spend at most”).'}
+                    {pt ? 'Sem leitura de limites desta conta ainda. O teto por dia fica na Agenda das contas (“Gastar no máximo”).' : 'No limit reading for this account yet. The per-day cap lives in Account schedule (“Spend at most”).'}
                   </p>
                 )}
               </DrawerFold>

@@ -1,10 +1,10 @@
 /**
  * AccountRow — Usage → Accounts' one list: a row per account (or per assistant that cannot say
  * which account is signed in), each saying ONCE who it is, what plan it pays, how much of its limits
- * it has used and whether agents may use it. The row's button is the only way into the editor.
+ * it has used. The row's button is the only way into the editor.
  * BillingSettings owns row data; the shared plan snapshot supplies the chart color identity set.
  *
- * Reuses the app's pieces only: Toggle, Pill, PlanUsageRing, HarnessMark, IconButton.
+ * Reuses the app's pieces only: Pill, PlanUsageRing, HarnessMark, IconButton.
  */
 import React from 'react'
 import { KeyRound, Pencil, X } from 'lucide-react'
@@ -17,7 +17,6 @@ import { IconButton } from '../../components/sessions/RepoSearchView'
 import { HARNESS_LABELS } from '../../lib/harness'
 import { currentUsedPct, resetPhrase, usePlanLimits, windowLabel, windowShort } from '../../lib/planLimits'
 import { usageColors, USAGE_NO_READING_COLOR } from '../../lib/usageColors'
-import { Toggle } from './primitives'
 import { AUTH_COPY } from '../../lib/accountRelogin'
 import { planCoverageText, REPORTS_LIMITS, type BillingAccount, type BillingRow } from './accountBilling'
 import type { OpencodeProviderRow } from './opencodeProviderRows'
@@ -28,7 +27,6 @@ const T = (pt: boolean) => ({
   account: pt ? 'Conta' : 'Account',
   plan: pt ? 'Plano' : 'Plan',
   usage: pt ? 'Uso' : 'Usage',
-  agents: pt ? 'Agentes' : 'Agents',
   edit: pt ? 'Editar' : 'Edit',
   setPlan: pt ? 'Definir plano' : 'Set plan',
   confirm: pt ? 'Confirmar plano' : 'Confirm plan',
@@ -49,7 +47,6 @@ const T = (pt: boolean) => ({
   signInNow: pt ? 'Entrar' : 'Sign in',
   signingIn: pt ? 'Abrindo…' : 'Opening…',
   hideNotice: (name: string) => (pt ? `Ocultar o aviso do ${name}` : `Hide the ${name} notice`),
-  saveFailed: (n: string) => (pt ? `Não foi possível salvar a conta “${n}”. Tente de novo.` : `Could not save the account “${n}”. Try again.`),
 })
 
 /** A row as drawn: the pure row plus what the page resolved for it. */
@@ -71,13 +68,10 @@ export interface BillingAccountListProps {
   lang: Lang
   rows: BillingRowView[]
   now: number
-  pendingIds: ReadonlySet<string>
-  failedIds: ReadonlySet<string>
   /** False until the first plan-limits answer: a row must not claim "not reported" before anybody was asked. */
   limitsReady?: boolean
   /** The row whose editor is open, so it reads as selected. */
   selectedKey: string | null
-  onToggle: (a: BillingAccount) => void
   onEdit: (row: BillingRowView) => void
   /** An assistant installed here with no login: its notice's "Sign in" (the install dialog's flow). */
   onSignIn?: (harness: BillingRowView['harness']) => void
@@ -92,6 +86,12 @@ export interface BillingAccountListProps {
   onRelogin?: (row: BillingRowView) => void
   /** The providers configured for OpenCode, each listed after its rows with its balance. */
   providers?: readonly OpencodeProviderRow[]
+  /**
+   * USO.TRES-PAGINAS: which half of a row is drawn, so no fact shows on two pages. `metrics` (Usage): the
+   * quota rings and provider balances, no plan and no control. `config` (Accounts & assistants): plan,
+   * sign-in and the pencil, no rings and no balances. Agent use is on Account schedule.
+   */
+  view: 'metrics' | 'config'
 }
 
 const cellText: React.CSSProperties = { display: 'block', whiteSpace: 'normal', overflowWrap: 'break-word' }
@@ -179,8 +179,8 @@ export const loginOff = (r: BillingRowView): boolean => r.account?.login === 'ex
 const actionLabel = (r: BillingRowView, t: ReturnType<typeof T>) => (r.problem ? t.review : r.plan || r.starts ? t.edit : r.detected ? t.confirm : t.setPlan)
 
 /**
- * One compact ROW per account: harness mark + name, the assistant and plan muted under it, the two
- * usage rings, the agent-use switch and a pencil. At phone width the row wraps to two lines — who
+ * One compact ROW per account: harness mark + name, the assistant muted under it, then the half the
+ * `view` asks for — the two usage rings (`metrics`), or the plan and a pencil (`config`). At phone width the row wraps to two lines — who
  * on the first, the controls on the second — so nothing scrolls sideways.
  */
 export function BillingAccountList(p: BillingAccountListProps) {
@@ -197,8 +197,9 @@ export function BillingAccountList(p: BillingAccountListProps) {
   ])
   // A harness with no login here is not an account: a closable notice, outside the list and its count.
   const accountRows = p.rows.filter(r => !r.signedOut)
-  const notices = p.rows.filter(r => r.signedOut && !p.hiddenSignedOut?.has(r.harness))
-  const providers = p.providers ?? []
+  const metrics = p.view === 'metrics', config = p.view === 'config'
+  const notices = !config ? [] : p.rows.filter(r => r.signedOut && !p.hiddenSignedOut?.has(r.harness))
+  const providers = metrics ? p.providers ?? [] : []
   // The provider rows follow OpenCode's own row, or close the list when it has none.
   const lastOpencode = accountRows.reduce((at, r, i) => r.harness === 'opencode' ? i : at, -1)
   const providersAt = lastOpencode >= 0 ? lastOpencode : accountRows.length - 1
@@ -242,7 +243,7 @@ export function BillingAccountList(p: BillingAccountListProps) {
         )
       })}
       {(accountRows.length > 0 || providers.length > 0) && <>
-      {accountRows.length > 0 && <div style={{ fontSize: 12, color: 'var(--text-tertiary)', margin: '0 0 10px' }}>{planCoverageText(accountRows, p.lang)}</div>}
+      {config && accountRows.length > 0 && <div style={{ fontSize: 12, color: 'var(--text-tertiary)', margin: '0 0 10px' }}>{planCoverageText(accountRows, p.lang)}</div>}
       <div role="list" style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-lg)', background: 'var(--bg-card)', overflow: 'hidden', marginBottom: 14 }}>
         {accountRows.length === 0 && providerRows(true)}
         {accountRows.map((r, i) => (
@@ -253,29 +254,22 @@ export function BillingAccountList(p: BillingAccountListProps) {
             dotColor={readings.some(a => a.harness === r.harness && a.account === (r.account?.id || 'default') && a.points.some(p => p.fiveHourPct != null || p.weekPct != null))
               ? colors.get(`${r.harness}:${r.account?.id || 'default'}`) ?? USAGE_NO_READING_COLOR : USAGE_NO_READING_COLOR}
             subtitle={<>
-              {HARNESS_LABELS[r.harness] ?? r.harness} · <PlanCell r={r} t={t} />
+              {HARNESS_LABELS[r.harness] ?? r.harness}{config && <> · <PlanCell r={r} t={t} /></>}
               {loginOff(r) && <> · <span data-account-login-state={r.account!.login}><Pill tone="error" nowrap>{r.account!.login === 'expired' ? a.rowExpired : a.rowSignedOut}</Pill></span></>}
-              {r.account?.authOverride && <> · <span data-account-auth-override><Pill tone="error" nowrap>{a.rowOverridden}</Pill></span></>}
+              {config && r.account?.authOverride && <> · <span data-account-auth-override><Pill tone="error" nowrap>{a.rowOverridden}</Pill></span></>}
               {r.installUnverified && <Unverified t={t} />}
             </>}>
-            {loginOff(r) && r.account!.relogin && p.onRelogin && (
+            {config && loginOff(r) && r.account!.relogin && p.onRelogin && (
               <button data-agx-write type="button" data-account-row-relogin onClick={() => p.onRelogin?.(r)} style={{
                 display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, order: isMobile ? 3 : undefined, flexBasis: isMobile ? '100%' : undefined, minHeight: target, padding: '0 12px', borderRadius: 'var(--radius-md, 8px)',
                 border: '1px solid var(--anthropic-orange)', background: 'transparent', color: 'var(--anthropic-orange)', fontSize: 12.5, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit',
               }}><KeyRound size={14} aria-hidden />{a.relogin}</button>
             )}
             <span style={{ display: 'flex', alignItems: 'center', gap: 12, marginLeft: 'auto', flexShrink: 0 }}>
-              <Usage r={r} now={p.now} lang={p.lang} t={t} ready={p.limitsReady ?? true} />
-              {r.account && (
-                <Toggle on={r.account.available} disabled={p.pendingIds.has(r.key)} label={`${t.agents} · ${r.title}`}
-                  targetSize={target} text={t.agents} onToggle={() => r.account && p.onToggle(r.account)} />
-              )}
-              <IconButton write label={`${actionLabel(r, t)} · ${r.title}`} size={target} onClick={() => p.onEdit(r)}
-                color={r.plan && !r.problem ? 'var(--text-secondary)' : 'var(--anthropic-orange)'}><Pencil size={15} /></IconButton>
+              {metrics && <Usage r={r} now={p.now} lang={p.lang} t={t} ready={p.limitsReady ?? true} />}
+              {config && <IconButton write label={`${actionLabel(r, t)} · ${r.title}`} size={target} onClick={() => p.onEdit(r)}
+                color={r.plan && !r.problem ? 'var(--text-secondary)' : 'var(--anthropic-orange)'}><Pencil size={15} /></IconButton>}
             </span>
-            {r.account && p.failedIds.has(r.key) && (
-              <p role="alert" style={{ flexBasis: '100%', margin: 0, fontSize: 12, color: 'var(--accent-red)' }}>{t.saveFailed(r.title)}</p>
-            )}
           </AccountLine>
           {i === providersAt && providerRows(false)}
           </React.Fragment>

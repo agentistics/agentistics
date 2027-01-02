@@ -1,4 +1,4 @@
-/** Usage → Accounts: the pencil opens the one editor, it saves through the existing APIs, and every old route lands here. */
+/** Usage → Accounts & assistants: the pencil opens the one editor, it saves through the existing APIs, and every old route lands here. */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
@@ -60,7 +60,8 @@ function mount(at: string, saves: unknown[] = [], billing: unknown = { profiles:
   root = createRoot(el)
   act(() => root!.render(h(MemoryRouter, { initialEntries: [at] },
     h(Routes, null, h(Route, { element: h(Outlet, { context: ctx }) },
-      h(Route, { path: 'usage', element: h('div', null, h(Where), h(Billing.BillingAccountsPanel)) }),
+      h(Route, { path: 'usage', element: h('div', null, h(Where), h(Billing.BillingAccountsPanel, { view: 'metrics' })) }),
+      h(Route, { path: 'usage/accounts', element: h('div', null, h(Where), h(Billing.BillingAccountsPanel, { view: 'config' })) }),
       h(Route, { path: 'usage/limits', element: h(LimitsPage) }),
       h(Route, { path: 'usage/plan', element: h(PlanPage) }),
       h(Route, { path: 'settings/billing', element: h(Billing.default) }),
@@ -70,7 +71,7 @@ function mount(at: string, saves: unknown[] = [], billing: unknown = { profiles:
 const where = () => document.querySelector('[data-where]')?.getAttribute('data-where')
 
 describe('old routes land on Usage', () => {
-  for (const [from, to] of [['/settings/billing', '/usage#contas'], ['/usage/limits', '/usage#contas'], ['/usage/plan', '/usage']] as const) {
+  for (const [from, to] of [['/settings/billing', '/usage/accounts#contas'], ['/usage/limits', '/usage/accounts#contas'], ['/usage/plan', '/usage']] as const) {
     test(`${from} → ${to}`, async () => {
       mount(from)
       await flush()
@@ -82,7 +83,7 @@ describe('old routes land on Usage', () => {
 describe('before the accounts arrive', () => {
   test('shows a loading state, never the generic one-row-per-assistant list', async () => {
     globalThis.fetch = (() => new Promise<Response>(() => {})) as unknown as typeof fetch // /api/accounts never answers
-    const el = mount('/usage')
+    const el = mount('/usage/accounts')
     await flush()
     expect(el.querySelector('[data-accounts-loading]')).not.toBeNull()
     expect(el.querySelectorAll('[data-billing-row]').length).toBe(0)
@@ -97,7 +98,7 @@ describe('when /api/accounts fails', () => {
     test(`${name}: an error with a retry, never the generic list`, async () => {
       const real = globalThis.fetch
       globalThis.fetch = ((u: unknown) => String(u).includes('/api/accounts') ? f() : real(u as string)) as unknown as typeof fetch
-      const el = mount('/usage')
+      const el = mount('/usage/accounts')
       await flush()
       expect(el.querySelector('[data-accounts-error]')?.textContent).toContain('Could not load the accounts')
       expect(el.querySelector('[data-accounts-retry]')).not.toBeNull()
@@ -108,12 +109,12 @@ describe('when /api/accounts fails', () => {
 })
 
 describe('the account row and its editor', () => {
-  test('one compact row per account, with the switch and the pencil', async () => {
-    const el = mount('/usage#contas')
+  test('one compact row per account with the pencil, and no agent switch (that is Account schedule)', async () => {
+    const el = mount('/usage/accounts#contas')
     await flush()
     expect(el.querySelectorAll('[data-billing-row]').length).toBe(1)
     expect(el.querySelector('#contas')).not.toBeNull()
-    expect(el.querySelector('[role=switch][aria-label="Agents · me@example.test"]')).not.toBeNull()
+    expect(el.querySelector('[role=switch]')).toBeNull()
     expect(el.querySelector('button[aria-label="Set plan · me@example.test"] .lucide-pencil')).not.toBeNull()
     expect(el.textContent).toContain('Plans and cost')
   })
@@ -129,7 +130,7 @@ describe('#contas lands on the list (QA P2-1)', () => {
   })
   afterEach(() => { Element.prototype.scrollIntoView = original })
 
-  for (const at of ['/usage#contas', '/usage/limits', '/settings/billing']) {
+  for (const at of ['/usage/accounts#contas', '/usage/limits', '/settings/billing']) {
     test(`${at} scrolls the Contas section into view once the accounts answered`, async () => {
       mount(at)
       await flush()
@@ -138,8 +139,8 @@ describe('#contas lands on the list (QA P2-1)', () => {
     })
   }
 
-  test('plain /usage does not jump to the list', async () => {
-    mount('/usage')
+  test('the plain address does not jump to the list', async () => {
+    mount('/usage/accounts')
     await flush()
     await act(async () => { await new Promise(r => setTimeout(r, 30)) })
     expect(scrolled).toEqual([])
@@ -147,29 +148,10 @@ describe('#contas lands on the list (QA P2-1)', () => {
 
   test('a failed accounts request still scrolls to the section', async () => {
     globalThis.fetch = (async () => { throw new Error('offline') }) as unknown as typeof fetch
-    mount('/usage#contas')
+    mount('/usage/accounts#contas')
     await flush()
     await act(async () => { await new Promise(r => setTimeout(r, 30)) })
     expect(scrolled).toContain('contas')
-  })
-})
-
-describe('the Agentes switch is a 44px target on a phone (QA P2-2)', () => {
-  test('at 390px the interactive switch owns the 44×44 target and its text toggles once', async () => {
-    const prev = window.innerWidth
-    ;(window as { innerWidth: number }).innerWidth = 390
-    try {
-      const el = mount('/usage')
-      await flush()
-      const target = el.querySelector('[role=switch]') as HTMLButtonElement
-      expect(target.tagName).toBe('BUTTON')
-      expect(target.style.minWidth).toBe('44px')
-      expect(target.style.minHeight).toBe('44px')
-      expect(target.textContent).toBe('Agents')
-      act(() => (target.lastElementChild as HTMLElement).click())
-      await flush()
-      expect(patches).toEqual([{ url: '/api/accounts/c1', body: { available: false } }])
-    } finally { (window as { innerWidth: number }).innerWidth = prev }
   })
 })
 
@@ -182,7 +164,7 @@ describe('removing a plan (CONTAS.MAC.NOVO)', () => {
   test('the plan in force is removed from its own editor and the account goes back to no plan', async () => {
     const saves: unknown[] = []
     const billing = { profiles: {}, accountProfiles: { 'claude:c1': { periods: [{ id: 'p1', mode: 'subscription', planId: 'claude-max-5x', label: 'Max 5x', price: { amount: 100, currency: 'USD' }, from: '2026-01-01' }] } } }
-    const el = mount('/usage', saves, billing)
+    const el = mount('/usage/accounts', saves, billing)
     await flush()
     act(() => (el.querySelector('button[aria-label="Edit · me@example.test"]') as HTMLButtonElement).click())
     await flush()
@@ -206,7 +188,7 @@ describe('removing a plan in the edge cases (CONTAS.MAC.NOVO)', () => {
     globalThis.fetch = (async (input: RequestInfo | URL) => String(input) === '/api/accounts' ? Response.json({ accounts: [] }) : Response.json({})) as typeof fetch
     const saves: unknown[] = []
     const billing = { profiles: { claude: { periods: [{ id: 'f1', mode: 'subscription', planId: 'claude-pro', price: { amount: 20, currency: 'USD' }, from: future }] } } }
-    const el = mount('/usage', saves, billing)
+    const el = mount('/usage/accounts', saves, billing)
     await flush()
     expect(el.textContent).toContain('Plan starts')
     expect(el.textContent).not.toContain('No plan')
@@ -219,7 +201,7 @@ describe('removing a plan in the edge cases (CONTAS.MAC.NOVO)', () => {
   test('a "not sure yet" plan can be removed', async () => {
     const saves: unknown[] = []
     const billing = { profiles: {}, accountProfiles: { 'claude:c1': { periods: [{ id: 'u1', mode: 'unknown', from: '2026-01-01' }] } } }
-    const el = mount('/usage', saves, billing)
+    const el = mount('/usage/accounts', saves, billing)
     await flush()
     act(() => (el.querySelector('button[aria-label="Edit · me@example.test"]') as HTMLButtonElement).click())
     await flush()
@@ -229,7 +211,7 @@ describe('removing a plan in the edge cases (CONTAS.MAC.NOVO)', () => {
   test('the plan of an account that left the list is listed and removable', async () => {
     const saves: unknown[] = []
     const billing = { profiles: {}, accountProfiles: { 'claude:gone': { periods: [{ id: 'g1', mode: 'unknown', from: '2026-01-01' }] } } }
-    const el = mount('/usage', saves, billing)
+    const el = mount('/usage/accounts', saves, billing)
     await flush()
     const del = el.querySelector('[data-orphan-plan="claude:gone"] button') as HTMLButtonElement
     expect(del).not.toBeNull()
@@ -238,155 +220,22 @@ describe('removing a plan in the edge cases (CONTAS.MAC.NOVO)', () => {
   })
 })
 
-describe('the agent use in the account editor (CONTAS.AGENDA-SALVAR)', () => {
-  /** The drawer slides out before it unmounts: wait for the end of the transition. */
-  const drawerClosed = async () => {
-    for (let i = 0; i < 25; i++) {
-      if (!document.querySelector('[role=dialog]')) return true
-      await act(async () => { await new Promise(r => setTimeout(r, 60)) })
-    }
-    return false
-  }
-  const openEditor = async () => {
-    const el = mount('/usage')
+describe('the account drawer leaves agent use to Account schedule', () => {
+  test('no switches and no schedule in the drawer: one link to this account on Account schedule', async () => {
+    const el = mount('/usage/accounts')
     await flush()
     act(() => (el.querySelector('button[aria-label="Set plan · me@example.test"]') as HTMLButtonElement).click())
     await flush()
-    return document.querySelector('[role=dialog]') as HTMLElement
-  }
-  const sw = (dialog: HTMLElement, label: string) => dialog.querySelector(`[role=switch][aria-label^="${label}"]`) as HTMLButtonElement
-  const press = (name: string) => act(() => (Array.from(document.querySelectorAll('button')).find(b => b.textContent === name) as HTMLButtonElement).click())
-
-  test('there is ONE Save: no schedule Save, and a switch alone writes nothing', async () => {
-    const dialog = await openEditor()
-    expect(dialog.querySelector('[data-agent-schedule-save]')).toBeNull()
-    expect(Array.from(dialog.querySelectorAll('button')).filter(b => b.textContent === 'Save')).toHaveLength(1)
-    act(() => sw(dialog, 'Schedule').click())
-    await flush()
-    expect(patches).toEqual([])
-  })
-
-  test('the switches, the schedule and the nickname go in ONE PATCH, at Save', async () => {
-    const dialog = await openEditor()
-    act(() => sw(dialog, 'Override the schedule').click())
-    act(() => (dialog.querySelector('[role=tab][data-segment="digitar"]') as HTMLButtonElement).click())
-    act(() => sw(dialog, 'Saturday').click())
-    const input = dialog.querySelector('input[maxlength="40"]') as HTMLInputElement
-    act(() => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Work')
-      input.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    await flush()
-    expect(patches).toEqual([])
-    press('Save')
-    await flush()
-    expect(patches).toHaveLength(1)
-    const body = patches[0]!.body as { nickname: string; agentOverride: boolean; agentUseEnabled?: boolean; agentSchedule: { enabled: boolean; days: Record<string, { windows: unknown[] }> } }
-    expect(patches[0]!.url).toBe('/api/accounts/c1')
-    expect(body.nickname).toBe('Work')
-    expect(body.agentOverride).toBe(true)
-    expect(body.agentUseEnabled).toBeUndefined() // only what changed
-    expect(body.agentSchedule.enabled).toBe(true)
-    expect(Object.keys(body.agentSchedule.days).sort()).toEqual(['fri', 'mon', 'sat', 'thu', 'tue', 'wed'])
-  })
-
-  test('Override is disabled while the Agenda is off, and says to turn the Agenda on first', async () => {
-    const dialog = await openEditor()
-    act(() => sw(dialog, 'Schedule').click())
-    await flush()
-    expect(sw(dialog, 'Override the schedule').disabled).toBe(true)
-    expect(dialog.querySelector('[data-agent-use-switches]')?.textContent).toContain('Turn the schedule on first.')
-    expect(dialog.querySelector('[data-agent-now-pill]')?.getAttribute('data-agent-now-pill')).toBe('off')
-  })
-
-  test('leaving with changes lists WHAT changed; Discard closes without writing', async () => {
-    const dialog = await openEditor()
-    act(() => sw(dialog, 'Schedule').click())
-    act(() => (dialog.querySelector('[role=tab][data-segment="digitar"]') as HTMLButtonElement).click())
-    act(() => sw(dialog, 'Saturday').click())
-    await flush()
-    expect(dialog.querySelector('[data-drawer-unsaved]')?.textContent).toBe('2 unsaved changes')
-    act(() => (dialog.querySelector('button[aria-label="Close"]') as HTMLButtonElement).click())
-    await flush()
-    const list = document.querySelector('[data-leave-changes]') as HTMLElement
-    expect(list).not.toBeNull()
-    const lines = Array.from(list.querySelectorAll('li')).map(li => li.textContent)
-    expect(lines.some(l => l?.includes('Schedule: on → off'))).toBe(true)
-    expect(lines.some(l => l?.includes('Saturday joined the schedule'))).toBe(true)
-    act(() => (document.querySelector('[data-leave-discard]') as HTMLButtonElement).click())
-    await flush()
-    expect(patches).toEqual([])
-    expect(await drawerClosed()).toBe(true)
-  })
-
-  test('leaving with changes and choosing Save writes the same one PATCH', async () => {
-    const dialog = await openEditor()
-    act(() => sw(dialog, 'Schedule').click())
-    await flush()
-    act(() => (dialog.querySelector('button[aria-label="Close"]') as HTMLButtonElement).click())
-    await flush()
-    act(() => (document.querySelector('[data-leave-save]') as HTMLButtonElement).click())
-    await flush()
-    expect(patches).toEqual([{ url: '/api/accounts/c1', body: { agentUseEnabled: false } }])
-  })
-
-  test('U4: the drawer footer is Discard + Save (this drawer only); Discard closes without writing', async () => {
-    const dialog = await openEditor()
-    const footer = Array.from((dialog.querySelector('[data-drawer-discard]') as HTMLElement).parentElement!.querySelectorAll('button')).map(b => b.textContent)
-    expect(footer).toEqual(['Discard', 'Save'])
-    const foot = dialog.querySelector('[data-drawer-footer]') as HTMLElement
-    expect(foot.style.flexDirection).toBe('row') // Discard then Save, side by side, also at 390
-    act(() => sw(dialog, 'Schedule').click())
-    await flush()
-    act(() => (dialog.querySelector('[data-drawer-discard]') as HTMLButtonElement).click())
-    await flush()
-    expect(patches).toEqual([])
-    expect(await drawerClosed()).toBe(true)
-  })
-
-  test('U4: the shared Drawer keeps its own footer slot — no hard-coded "Discard" label', () => {
-    const src = readFileSync(join(import.meta.dir, '../../components/Drawer.tsx'), 'utf8')
-    expect(src).not.toContain('data-drawer-discard')
-  })
-
-  test('U5/U6: the leave dialog reads title, list, buttons, THEN the Esc hint, with no icon by the title', async () => {
-    const dialog = await openEditor()
-    act(() => sw(dialog, 'Schedule').click())
-    await flush()
-    act(() => (dialog.querySelector('button[aria-label="Close"]') as HTMLButtonElement).click())
-    await flush()
-    const panel = (document.querySelector('[data-leave-changes]') as HTMLElement).closest('[role="dialog"]') as HTMLElement
-    const kids = Array.from(panel.querySelectorAll('[data-confirm-main] > *, [data-leave-changes], [data-leave-discard], [data-dialog-hint]'))
-    const order = (el: Element | null) => kids.indexOf(el!)
-    const list = panel.querySelector('[data-leave-changes]')
-    const discard = panel.querySelector('[data-leave-discard]')
-    const hint = panel.querySelector('[data-dialog-hint]')
-    expect(hint?.textContent).toBe('Esc goes back to editing.')
-    expect(order(list)).toBeLessThan(order(discard))
-    expect(discard!.compareDocumentPosition(hint!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    // U6: the title row holds only the title text — no icon chip
-    const titleRow = panel.querySelector('[id]')!.parentElement!
-    expect(titleRow.querySelector('svg')).toBeNull()
-  })
-
-  test('with nothing changed, closing asks nothing', async () => {
-    const dialog = await openEditor()
-    act(() => (dialog.querySelector('button[aria-label="Close"]') as HTMLButtonElement).click())
-    await flush()
-    expect(document.querySelector('[data-leave-changes]')).toBeNull()
-    expect(await drawerClosed()).toBe(true)
-  })
-
-  test('the "Now" line is drawn from the server state', async () => {
-    account = { ...account, available: false, agentSchedule: { enabled: true, days: {} }, agentUse: { reason: 'day-off', on: false, enabled: true, override: false, dayUsedPct: null, weekUsedPct: null } }
-    const dialog = await openEditor()
-    expect(dialog.querySelector('[data-agent-now-pill]')?.textContent).toContain('Day not scheduled')
+    const dialog = document.querySelector('[role=dialog]') as HTMLElement
+    expect(dialog.querySelector('[data-agent-use-switches]')).toBeNull()
+    expect(dialog.querySelector('[data-agent-schedule]')).toBeNull()
+    expect(dialog.querySelector('[data-account-schedule-link]')!.getAttribute('href')).toBe('/usage/schedule?account=claude%3Ac1')
   })
 })
 
 describe('the account drawer geometry and folds (CONTAS.AGENDA-SALVAR r4 · N2 + N3)', () => {
   const openEditor = async () => {
-    const el = mount('/usage')
+    const el = mount('/usage/accounts')
     await flush()
     act(() => (el.querySelector('button[aria-label="Set plan · me@example.test"]') as HTMLButtonElement).click())
     await flush()

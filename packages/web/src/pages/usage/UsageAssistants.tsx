@@ -184,7 +184,7 @@ export function UsageAssistants({ lang, catalog, loading, actions, accountCounts
   const [unfold, setUnfold] = useState(false)
   const [models, setModels] = useState<string | null>(null)
   const anchor = useRef<HTMLDivElement>(null)
-  // `/usage#assistentes` (the old Settings → AI assistants address lands here) scrolls to the section once it exists.
+  // `/usage/accounts#assistentes` (the old Settings → AI assistants address lands here) scrolls to the section once it exists.
   useEffect(() => {
     if (loading || catalog.length === 0 || typeof window === 'undefined' || window.location.hash !== `#${ASSISTANTS_ANCHOR}`) return
     anchor.current?.scrollIntoView?.({ block: 'start' })

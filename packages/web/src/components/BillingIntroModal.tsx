@@ -33,7 +33,7 @@ export function BillingIntroModal({ open, mode, gaps, lang, onClose, onNeverShow
   const pt = lang === 'pt'
   if (!open) return null
 
-  const go = () => { onClose(); navigate('/usage#contas') }
+  const go = () => { onClose(); navigate('/usage/accounts#contas') }
 
   return (
     <div

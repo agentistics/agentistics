@@ -155,8 +155,20 @@ exports[`no host slot: the app is unchanged areas, settings sections and their v
    {
     "id": "now",
     "path": "/usage",
-    "labelPt": "Agora",
-    "labelEn": "Now"
+    "labelPt": "Uso",
+    "labelEn": "Usage"
+   },
+   {
+    "id": "accounts",
+    "path": "/usage/accounts",
+    "labelPt": "Contas e assistentes",
+    "labelEn": "Accounts & assistants"
+   },
+   {
+    "id": "schedule",
+    "path": "/usage/schedule",
+    "labelPt": "Agenda das contas",
+    "labelEn": "Account schedule"
    }
   ]
  },

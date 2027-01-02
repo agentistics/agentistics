@@ -5,7 +5,7 @@ import { PageHeader } from './PageHeader'
 test('crumb comes from the registry, title defaults to the page label', () => {
   const html = renderToStaticMarkup(<PageHeader lang="pt" areaId="usage" pageId="now" status="2 de 3 planos acima do ritmo." />)
   expect(html).toContain('Uso')
-  expect(html).toContain('Agora')
+  expect(html).toContain('›')
   expect(html).toContain('2 de 3 planos acima do ritmo.')
 })
 

@@ -692,8 +692,8 @@ describe('withStructured — fallback', () => {
     const refuse = 'the agent did not open an ACP session (Internal error: Hermes is not connected to any AI provider yet. Run `hermes model` to pick one) — a login may be needed in that harness'
     const base = fakeBase(), eng = fakeEngine({ harnesses: ['hermes'], refuse })
     const e = await withStructured(base, provider(eng.reg)).spawn(web('hermes')).then(() => null, e => e as SessionNotice)
-    expect(e?.message).toBe('Hermes is not connected to any AI provider yet. Connect one in Usage → Accounts, then start the session again.')
-    expect(e?.pt).toBe('O Hermes ainda não está conectado a nenhum provedor de IA. Conecte um em Uso → Contas e inicie a sessão de novo.')
+    expect(e?.message).toBe('Hermes is not connected to any AI provider yet. Connect one in Usage → Accounts & assistants, then start the session again.')
+    expect(e?.pt).toBe('O Hermes ainda não está conectado a nenhum provedor de IA. Conecte um em Uso → Contas e assistentes e inicie a sessão de novo.')
     expect(e?.action).toEqual({ kind: 'connect-provider', harness: 'hermes' })
     expect(eng.started).toHaveLength(1)
     expect(base.calls).toEqual([])
